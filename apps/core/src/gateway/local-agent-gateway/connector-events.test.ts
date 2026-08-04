@@ -6,6 +6,7 @@ import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-
 import type { ConnectorEventEnvelope } from '@sapilume/contracts/connector-contract';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
+import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtime-repository.js';
 import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-session-repository.js';
 import { SqliteConnectorInboxRepository } from '../../adapters/sqlite/connector-inbox-repository.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
@@ -14,6 +15,8 @@ import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evi
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
+import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import {
@@ -80,6 +83,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
       sourceEvidence,
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
       database: db,
     });
     await gateway.syncCatalog({ initialDeploymentSync: true });
@@ -288,6 +292,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
       sourceEvidence: reloadedEvidence,
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
       database: db,
     });
     await reloadedGateway.syncCatalog({ initialDeploymentSync: false });
@@ -352,6 +357,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
       sourceEvidence,
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
       database: db,
     });
     dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');

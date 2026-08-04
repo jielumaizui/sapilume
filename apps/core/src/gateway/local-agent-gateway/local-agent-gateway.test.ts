@@ -6,10 +6,13 @@ import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/databas
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
+import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtime-repository.js';
 import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-session-repository.js';
 import { SqliteConnectorInboxRepository } from '../../adapters/sqlite/connector-inbox-repository.js';
 import { SqliteDurableJobRepository } from '../../adapters/sqlite/durable-job-repository.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
+import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
+import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
@@ -128,6 +131,7 @@ describe('LocalAgentGateway catalog sync', () => {
     sourceEvidence: new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle),
     dataLifecycle,
     limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+    agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
     database: db,
     });
   }
@@ -282,6 +286,7 @@ describe('LocalAgentGateway catalog sync', () => {
       ),
       dataLifecycle: secondDataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
       database: db,
     });
     await second.syncCatalog({ initialDeploymentSync: false });
@@ -482,7 +487,7 @@ describe('LocalAgentGateway catalog sync', () => {
 
     const status = gateway.connectorStatus('codex');
     expect(status).toMatchObject({
-      contractVersion: 4,
+      contractVersion: 5,
       agentType: 'codex',
       registration: { preference: 'enabled' },
       observed: { state: 'CONNECTING', reasonCode: 'CODEX_HOOK_TRUST_REQUIRED' },

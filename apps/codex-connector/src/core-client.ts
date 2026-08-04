@@ -11,6 +11,9 @@ import {
   BootstrapHandshakeResponseSchema,
   ExchangePreflightResponseSchema,
   ConnectorAcceptanceSchema,
+  ContextDeliveryResponseSchema,
+  type ContextDeliveryRequest,
+  type ContextDeliveryResponse,
   type BootstrapHandshakeRequest,
   type BootstrapHandshakeResponse,
   type ConnectorAcceptance,
@@ -142,6 +145,25 @@ export class CoreClient {
       throw new CoreClientError(
         'CORE_RESPONSE_INVALID',
         'core event acceptance response failed schema parse',
+      );
+    }
+    return parsed.data;
+  }
+
+  /** The bounded context seam: F0 always answers with an empty pack. */
+  async contextDelivery(
+    request: ContextDeliveryRequest,
+    bindingSecret: string,
+  ): Promise<ContextDeliveryResponse> {
+    const response = await this.post('/internal/v1/exchange/context', request, {
+      kind: 'binding',
+      bindingSecret,
+    });
+    const parsed = ContextDeliveryResponseSchema.safeParse(response);
+    if (!parsed.success) {
+      throw new CoreClientError(
+        'CORE_RESPONSE_INVALID',
+        'core context delivery response failed schema parse',
       );
     }
     return parsed.data;

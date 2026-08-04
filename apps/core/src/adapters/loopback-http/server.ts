@@ -13,6 +13,8 @@ import {
   ExchangePreflightResponseSchema,
   ConnectorAcceptanceSchema,
   ConnectorEventEnvelopeSchema,
+  ContextDeliveryRequestSchema,
+  ContextDeliveryResponseSchema,
 } from '@sapilume/contracts/connector-contract';
 import {
   AgentsCommandResponseSchema,
@@ -355,6 +357,33 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     try {
       return ConnectorAcceptanceSchema.parse(
         await options.agentGateway.handleExchangeEvent(parsed.data, token),
+      );
+    } catch (error) {
+      if (error instanceof AgentBindingInvalid) {
+        return sendError(reply, 401, error.code);
+      }
+      if (error instanceof LocalAgentGatewayNotSynced) {
+        return sendError(reply, 503, error.code);
+      }
+      throw error;
+    }
+  });
+
+  // The bounded F0 context seam (F0-08): binding-token authenticated; only
+  // CONTEXT_DELIVERY-eligible turns create a coordination record.
+  app.post('/internal/v1/exchange/context', async (request, reply) => {
+    if (!checkContractVersion(request, reply)) {
+      return;
+    }
+    const parsed = ContextDeliveryRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    }
+    const tokenHeader = request.headers['x-sapilume-agent-binding'];
+    const token = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
+    try {
+      return ContextDeliveryResponseSchema.parse(
+        await options.agentGateway.handleContextDelivery(parsed.data, token),
       );
     } catch (error) {
       if (error instanceof AgentBindingInvalid) {

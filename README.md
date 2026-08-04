@@ -1,7 +1,7 @@
 # Sapilume 代码仓库
 
-> 当前状态：P1_F0_IN_PROGRESS / F0_07_DONE
-> 产品阶段：P1-F0 计划已经用户确认；F0-01（双语 Control Center 底座）、F0-02（Project 与默认拒绝数据用途）、F0-03（SupportedAgentCatalog 与 Codex 探测）、F0-04（Codex Plugin 与无状态 bridges）、F0-05（Binding、AgentSession 与自动重连）、F0-06（默认拒绝 Hook 边界与 ProjectResolution）与 F0-07（授权事件从 Inbox 到 SourceEvidence）已完成，下一切片为 F0-08
+> 当前状态：P1_F0_IN_PROGRESS / F0_08_DONE
+> 产品阶段：P1-F0 计划已经用户确认；F0-01（双语 Control Center 底座）、F0-02（Project 与默认拒绝数据用途）、F0-03（SupportedAgentCatalog 与 Codex 探测）、F0-04（Codex Plugin 与无状态 bridges）、F0-05（Binding、AgentSession 与自动重连）、F0-06（默认拒绝 Hook 边界与 ProjectResolution）、F0-07（授权事件从 Inbox 到 SourceEvidence）与 F0-08（AgentRuntime 空 Context seam 与 RunStop 边界）已完成，下一切片为 F0-09
 
 本目录是 Sapilume 产品代码的独立本地 Git 仓库。架构、完整系统设计、路线图、P1-F0 Connector 详细设计和实施计划不复制到这里，其权威版本位于：
 
@@ -27,6 +27,8 @@ F0-05 边界：`uc_local_agent_bindings` 只存 binding 元数据与 secret 的 
 F0-06 边界：exchange 边界是无正文的 preflight（bridge 在提取/规范化/哈希/持久化任何正文前先问资格），拒绝不留 turn identity/正文/digest/可逆摘要；内容事件缺 native turn id 直接 CODEX_NATIVE_TURN_ID_MISSING；ProjectResolution 只认显式 native-session/cwd 映射与 registration 默认项目，冲突即 AMBIGUOUS、无映射无默认即 UNBOUND，悬挂默认 fail-closed 不 fallback；PROJECT_AMBIGUOUS/PROJECT_UNBOUND 由 core 注册表提供双语文案并经 Hook systemMessage 告知用户；目录映射经全守卫浏览器路由与 Agents 行管理（native_session 映射的 UI 归属后续切片）；GapMarker 有界轮转且无正文，`sapilume doctor` 离线可读；本切片无 Inbox/SourceEvidence 表（F0-07 接通），合同版本 v3。
 
 F0-07 边界：`se_*`（Source/SourceRevision/ContentObject）归 SourceEvidence、`lag_connector_inbox` 归 gateway、`dl_deletion_*` 归 DataLifecycle、`app_durable_jobs` 归支持层，互不跨表写；acceptance 与 durable job 同事务，drain 在同事务内复查 deletion barrier；撤权前瞻（撤权前已接受可排空、之后拒绝）；tombstone 按 deletion generation 阻止迟到正文复活（含未 drain 与崩溃窗口），删除后真正的新事件进入新 source generation；digest 带 `sha256:` 版本前缀；stop_cycle 按全状态 MAX+1 分配；backpressure 按字节有界；payload 在 commit/discard/终态即清，Inbox 不成第二正文库；bridge 只在 preflight captureEligible 时发送正文，非接受写无正文 GapMarker；合同版本 v4。
+
+F0-08 边界：`ar_*` 归 AgentRuntime；RunCoordinationRecord 只在 CONTEXT_DELIVERY 获准时创建，capture-only 或双关闭的 turn 不留持久元数据；Context seam 的 content 全链路接通（F0 恒 null，F1 接 Context owner 不改 Hook）；构建先完成、run+receipt 单事务落库、并发输家读冻结结果；撤权后重放返回冻结结果（前瞻不追溯）；RunStop 返回 UNSUPPORTED_BY_CONNECTOR 真实能力限制并落记录；删除 source 经 LifecycleParticipant 传播到 ar_*；合同版本 v5。
 
 F0-01—F0-10 只使用临时数据目录与隔离 Codex profile；尚未创建 Codex Connector、Cognition、Context、Action、Evolution，不注册启动项，不触碰真实用户数据。
 

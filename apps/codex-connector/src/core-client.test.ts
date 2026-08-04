@@ -11,7 +11,7 @@ const TEST_CREDENTIAL = 'test-connector-credential-that-is-long-enough';
 
 function statusPayload() {
   return {
-    contractVersion: 4,
+    contractVersion: 5,
     agentType: 'codex',
     registration: { agentRegistrationId: 'reg-1', preference: 'enabled' },
     observed: {

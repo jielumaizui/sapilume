@@ -14,6 +14,8 @@ import {
   type ExchangePreflightResponse,
   type ConnectorAcceptance,
   type ConnectorEventEnvelope,
+  type ContextDeliveryRequest,
+  type ContextDeliveryResponse,
 } from '@sapilume/contracts/connector-contract';
 import type { DataUsePermissionView } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { sourceTargetKey } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -22,6 +24,7 @@ import type {
   SupportedAgentType,
 } from '../../modules/user-control/user-control-contract.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import type { ConnectorInboxRecord } from '../../adapters/sqlite/connector-inbox-repository.js';
 import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
@@ -291,6 +294,13 @@ export function observedStateOf(
 }
 
 /** Versioned content digest (algorithm prefix) for identity/conflict checks. */
+function toWireDeliveryOutcome(
+  outcome: 'EMPTY_NO_CONSUMER' | 'DELIVERED_EMPTY' | 'DENIED' | 'TIMEOUT' | 'LIMIT_EXCEEDED',
+): ContextDeliveryResponse['outcome'] {
+  // 1:1 mapping: the stored receipt reason is reported exactly as recorded.
+  return outcome;
+}
+
 function sha256Hex(secret: string): string {
   return `sha256:${createHash('sha256').update(secret, 'utf8').digest('hex')}`;
 }
@@ -358,6 +368,7 @@ export class LocalAgentGateway {
       inbox: ConnectorInboxStore;
       jobs: DurableJobStore;
       sourceEvidence: SourceEvidence;
+      agentRuntime: AgentRuntime;
       dataLifecycle: GatewayDataLifecyclePort;
       limits: { inboxMaxPendingEvents: number; inboxMaxPendingPayloadBytes: number };
       database: SqliteDatabase;
@@ -730,6 +741,85 @@ export class LocalAgentGateway {
       contextEligible: contextGranted,
       captureGeneration: captureGranted ? (capture?.generation ?? null) : null,
       contextGeneration: contextGranted ? (context?.generation ?? null) : null,
+    };
+  }
+
+  /**
+   * The bounded F0 context seam. Only a turn with CONTEXT_DELIVERY granted
+   * produces a persistent RunCoordinationRecord; every other path returns a
+   * typed outcome without persisting any turn identity.
+   */
+  async handleContextDelivery(
+    request: ContextDeliveryRequest,
+    presentedSecret: string | undefined,
+  ): Promise<ContextDeliveryResponse> {
+    const connection = this.dependencies.userControl
+      .listAgentConnections()
+      .find((entry) => entry.agentType === 'codex');
+    if (connection === undefined) {
+      throw new LocalAgentGatewayNotSynced();
+    }
+    this.authenticateBinding(connection.agentRegistrationId, presentedSecret);
+
+    const base = {
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      contextText: null,
+      runId: null,
+    } as const;
+
+    // A replay of a turn with a frozen result returns it exactly, even if
+    // permissions or preference changed afterwards (revocation is
+    // prospective, never retroactive).
+    const existing = this.dependencies.agentRuntime.findRunForTurn(
+      connection.agentRegistrationId,
+      request.nativeSessionId,
+      request.nativeTurnId,
+    );
+    if (existing !== null) {
+      return {
+        ...base,
+        outcome: toWireDeliveryOutcome(existing.delivery.outcome),
+        runId: existing.record.runId,
+      };
+    }
+
+    if (connection.preference === 'disabled') {
+      return { ...base, outcome: 'AGENT_DISABLED' };
+    }
+
+    const resolution = this.dependencies.userControl.resolveAgentProject({
+      agentRegistrationId: connection.agentRegistrationId,
+      nativeSessionId: request.nativeSessionId,
+      cwd: request.projectHint?.cwd,
+    });
+    if (resolution.outcome === 'AMBIGUOUS') {
+      return { ...base, outcome: 'PROJECT_AMBIGUOUS' };
+    }
+    if (resolution.outcome === 'UNBOUND') {
+      return { ...base, outcome: 'PROJECT_UNBOUND' };
+    }
+
+    const permissions = this.dependencies.dataUsesProvider();
+    const context = permissions.find((entry) => entry.useKind === 'CONTEXT_DELIVERY');
+    if (context?.state !== 'granted') {
+      return { ...base, outcome: 'NOT_ELIGIBLE' };
+    }
+
+    const session = this.ensureOpenSession(connection.agentRegistrationId);
+    const { record, delivery, content } =
+      await this.dependencies.agentRuntime.beginTurnAndDeliverContext({
+        agentRegistrationId: connection.agentRegistrationId,
+        agentSessionGeneration: session.generation,
+        projectId: resolution.projectId,
+        nativeSessionId: request.nativeSessionId,
+        nativeTurnId: request.nativeTurnId,
+        contextPermissionGeneration: context.generation,
+      });
+    return {
+      ...base,
+      outcome: toWireDeliveryOutcome(delivery.outcome),
+      contextText: content,
+      runId: record.runId,
     };
   }
 

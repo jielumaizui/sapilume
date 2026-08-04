@@ -123,13 +123,16 @@ export async function reportSessionStart(
 export async function handleUserPromptEvent(
   event: ContentHookEvent,
   environment: HookBridgeEnvironment,
-): Promise<string | null> {
+): Promise<{ userAction: string | null; contextText: string | null }> {
   try {
-    const decision = await evaluateUserPrompt(event, environment);
+    const result = await evaluateUserPrompt(event, environment);
     // When the outcome needs a user action, surface the core-provided
     // bilingual text through the Hook's systemMessage channel.
-    const action = decision?.userAction ?? null;
-    return action === null ? null : `${action.zh} / ${action.en}`;
+    const action = result?.decision.userAction ?? null;
+    return {
+      userAction: action === null ? null : `${action.zh} / ${action.en}`,
+      contextText: result?.contextText ?? null,
+    };
   } catch (error) {
     appendGapMarker(environment.dataDir, {
       eventKind: event.kind,
@@ -149,7 +152,7 @@ export async function handleUserPromptEvent(
 export async function evaluateUserPrompt(
   event: ContentHookEvent,
   environment: HookBridgeEnvironment,
-): Promise<ExchangePreflightResponse | null> {
+): Promise<{ decision: ExchangePreflightResponse; contextText: string | null } | null> {
   const codexInstallationId = readCodexInstallationId(environment.codexHome);
   if (codexInstallationId === null) {
     throw new CoreClientError(
@@ -175,6 +178,7 @@ export async function evaluateUserPrompt(
       if (handshake.outcome !== 'CONNECTED' || handshake.bindingKeychainAccount === null) {
         return null;
       }
+      let contextText: string | null = null;
       const credentialReader = environment.credentialReader ?? readKeychainCredential;
       const bindingSecret = await credentialReader(
         AGENT_BINDING_CREDENTIAL_SERVICE,
@@ -197,6 +201,33 @@ export async function evaluateUserPrompt(
         },
         bindingSecret,
       );
+      // Context delivery is a separate data use from capture and only runs
+      // for a new user prompt. The F0 seam always returns an empty pack;
+      // failures degrade fail-open.
+      if (decision.contextEligible && event.kind === 'USER_PROMPT_SUBMITTED') {
+        try {
+          const delivery = await client.contextDelivery(
+            {
+              agentType: 'codex',
+              codexInstallationId,
+              nativeSessionId: event.sessionId,
+              nativeTurnId: event.turnId,
+              projectHint: { cwd: event.cwd },
+            },
+            bindingSecret,
+          );
+          contextText = delivery.contextText;
+        } catch (deliveryError) {
+          appendGapMarker(environment.dataDir, {
+            eventKind: event.kind,
+            errorCode:
+              deliveryError instanceof CoreClientError
+                ? deliveryError.code
+                : 'CONTEXT_DELIVERY_TIMEOUT',
+          });
+        }
+      }
+
       // Only an eligible event with real content crosses to the core; the
       // acceptance path re-checks everything and durably accepts it.
       if (decision.captureEligible && payload !== null && payload.length > 0) {
@@ -226,7 +257,7 @@ export async function evaluateUserPrompt(
           });
         }
       }
-      return decision;
+      return { decision, contextText };
     },
   );
 }
@@ -265,7 +296,14 @@ export async function runHookMain(
     ) {
       await reportSessionStart(event, env);
     } else if (event.kind === 'USER_PROMPT_SUBMITTED' || event.kind === 'ASSISTANT_STOP_OBSERVED') {
-      const userAction = await handleUserPromptEvent(event, env);
+      const { userAction, contextText } = await handleUserPromptEvent(event, env);
+      if (contextText !== null && event.kind === 'USER_PROMPT_SUBMITTED') {
+        // The F0 seam always answers null; F1 packs real content here.
+        process.stdout.write(
+          `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: contextText } })}\n`,
+        );
+        return;
+      }
       if (userAction !== null) {
         process.stdout.write(`${JSON.stringify({ systemMessage: userAction })}\n`);
         return;

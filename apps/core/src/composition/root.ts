@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { openDatabase } from '../adapters/sqlite/database.js';
+import { SqliteAgentRuntimeRepository } from '../adapters/sqlite/agent-runtime-repository.js';
 import { SqliteAgentSessionRepository } from '../adapters/sqlite/agent-session-repository.js';
 import { SqliteConnectorInboxRepository } from '../adapters/sqlite/connector-inbox-repository.js';
 import { SqliteDurableJobRepository } from '../adapters/sqlite/durable-job-repository.js';
@@ -28,6 +29,8 @@ import { MacosCodexProbe } from '../platform/macos-codex-probe.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
+import { EmptyContextPort } from '../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 import { DurableJobRunner } from '../support/durable-jobs/durable-jobs.js';
@@ -128,6 +131,11 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     // compatible => default enabled) from every later sync (never auto-enable).
     // beginCoreEpoch closes every open AgentSession generation left by a
     // previous core instance; the next handshake opens a fresh generation.
+    const agentRuntime = new AgentRuntime(
+      new SqliteAgentRuntimeRepository(db),
+      new EmptyContextPort(),
+      config.contextBuildTimeoutMs.value,
+    );
     const agentGateway = new LocalAgentGateway({
       userControl,
       probes: {
@@ -147,11 +155,12 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         inboxMaxPendingEvents: config.inboxMaxPendingEvents.value,
         inboxMaxPendingPayloadBytes: config.inboxMaxPendingPayloadBytes.value,
       },
+      agentRuntime,
       database: db,
     });
     agentGateway.beginCoreEpoch();
     // Inbox first: clears payload/references before SourceEvidence deletes content.
-    dataLifecycle.attachLifecycle([agentGateway, sourceEvidence], sourceEvidence);
+    dataLifecycle.attachLifecycle([agentGateway, agentRuntime, sourceEvidence], sourceEvidence);
 
     const durableJobRunner = new DurableJobRunner({
       jobs: durableJobs,

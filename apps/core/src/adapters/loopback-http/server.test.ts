@@ -15,10 +15,13 @@ import {
   type CodexPluginStatus,
   type CodexProbeResult,
 } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
+import { SqliteAgentRuntimeRepository } from '../sqlite/agent-runtime-repository.js';
 import { SqliteAgentSessionRepository } from '../sqlite/agent-session-repository.js';
 import { SqliteConnectorInboxRepository } from '../sqlite/connector-inbox-repository.js';
 import { SqliteDurableJobRepository } from '../sqlite/durable-job-repository.js';
 import { SqliteSourceEvidenceRepository } from '../sqlite/source-evidence-repository.js';
+import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
+import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
@@ -88,6 +91,7 @@ async function makeServerOptions(
     sourceEvidence,
     dataLifecycle,
     limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+    agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
     database: db,
   });
   await agentGateway.syncCatalog({ initialDeploymentSync: true });
@@ -730,7 +734,7 @@ describe('loopback http adapter', () => {
     });
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toMatchObject({
-      contractVersion: 4,
+      contractVersion: 5,
       agentType: 'codex',
       registration: { preference: 'disabled' },
       observed: { state: 'WAITING_FOR_AGENT', reasonCode: 'CODEX_NOT_FOUND' },
@@ -1305,6 +1309,69 @@ describe('loopback http adapter', () => {
     expect(denied.statusCode).toBe(200);
     expect(denied.json().outcome).toBe('PROJECT_UNBOUND');
     expect(denied.body).not.toContain('synthetic content');
+
+    // The context route enforces version, binding and body schema.
+    const contextBody = {
+      agentType: 'codex',
+      codexInstallationId: 'codex-installation-1',
+      nativeSessionId: 'n1',
+      nativeTurnId: 'turn-1',
+      projectHint: { cwd: '/Users/alice/work' },
+    };
+    const contextWrongVersion = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/context',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': '999',
+        'x-sapilume-agent-binding': secret as string,
+        'content-type': 'application/json',
+      },
+      payload: contextBody,
+    });
+    expect(contextWrongVersion.statusCode).toBe(409);
+
+    const contextForged = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/context',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'x-sapilume-agent-binding': 'forged',
+        'content-type': 'application/json',
+      },
+      payload: contextBody,
+    });
+    expect(contextForged.statusCode).toBe(401);
+
+    const contextMalformed = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/context',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'x-sapilume-agent-binding': secret as string,
+        'content-type': 'application/json',
+      },
+      payload: { agentType: 'codex' },
+    });
+    expect(contextMalformed.statusCode).toBe(400);
+
+    const contextOk = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/context',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'x-sapilume-agent-binding': secret as string,
+        'content-type': 'application/json',
+      },
+      payload: contextBody,
+    });
+    // No project bound here, so resolution blocks before eligibility.
+    expect(contextOk.statusCode).toBe(200);
+    expect(contextOk.json().outcome).toBe('PROJECT_UNBOUND');
+    expect(contextOk.json().contextText).toBeNull();
     await app.close();
   });
 });

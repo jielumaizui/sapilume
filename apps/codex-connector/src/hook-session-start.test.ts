@@ -51,7 +51,7 @@ describe('hook bridge SessionStart handshake', () => {
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(
           JSON.stringify({
-            contractVersion: 4,
+            contractVersion: 5,
             outcome: 'CONNECTED',
             reasonCode: null,
             bindingKeychainAccount: 'binding-reg-1',
@@ -145,7 +145,7 @@ const server = createServer((req, res) => {
     appendFileSync(${JSON.stringify(stubLog)}, body + '\\n');
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({
-      contractVersion: 4, outcome: 'CONNECTED', reasonCode: null,
+      contractVersion: 5, outcome: 'CONNECTED', reasonCode: null,
       bindingKeychainAccount: 'binding-reg-1', sessionGeneration: 1,
       preference: 'enabled', dataUses: [],
     }));

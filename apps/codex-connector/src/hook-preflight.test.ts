@@ -30,6 +30,8 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
   let calls: RecordedCall[];
   let preflightOutcome: string;
   let eventOutcome: string;
+  let contextEligible: boolean;
+  let contextFails: boolean;
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-preflight-bridge-'));
@@ -41,6 +43,8 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     calls = [];
     preflightOutcome = 'DATA_USE_DENIED';
     eventOutcome = 'ACCEPTED';
+    contextEligible = false;
+    contextFails = false;
 
     server = createServer((request, response) => {
       const chunks: Buffer[] = [];
@@ -56,6 +60,23 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
         const credHeader = request.headers['x-sapilume-connector-bootstrap'];
         if (isBootstrap && credHeader !== BINDING_CREDENTIAL) {
           response.writeHead(401).end(JSON.stringify({ error: { code: 'INVALID' } }));
+          return;
+        }
+        if (request.url === '/internal/v1/exchange/context') {
+          if (contextFails) {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify({ garbage: true }));
+            return;
+          }
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(
+            JSON.stringify({
+              contractVersion: CONNECTOR_CONTRACT_VERSION,
+              outcome: 'EMPTY_NO_CONSUMER',
+              contextText: null,
+              runId: 'run-1',
+            }),
+          );
           return;
         }
         if (request.url === '/internal/v1/exchange/events') {
@@ -92,7 +113,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
                     : null,
               projectId: null,
               captureEligible: preflightOutcome === 'ELIGIBLE',
-              contextEligible: false,
+              contextEligible,
               captureGeneration: null,
               contextGeneration: null,
               userAction:
@@ -185,7 +206,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     eventOutcome = 'DISCARDED_DELETED_GENERATION';
 
     await expect(evaluateUserPrompt(promptEvent(), environment())).resolves.toMatchObject({
-      outcome: 'ELIGIBLE',
+      decision: { outcome: 'ELIGIBLE' },
     });
     const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')
       .trim()
@@ -196,6 +217,39 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
       errorCode: 'DISCARDED_DELETED_GENERATION',
     });
     expect(JSON.stringify(markers)).not.toContain('Reply with exactly: ok');
+  });
+
+  it('marks a gap and still sends capture when the context call fails', async () => {
+    preflightOutcome = 'ELIGIBLE';
+    contextEligible = true;
+    contextFails = true;
+
+    await evaluateUserPrompt(promptEvent(), environment());
+
+    const paths = calls.map((call) => call.path);
+    expect(paths).toContain('/internal/v1/exchange/context');
+    expect(paths).toContain('/internal/v1/exchange/events');
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(markers.at(-1)).toMatchObject({ errorCode: 'CORE_RESPONSE_INVALID' });
+  });
+
+  it('calls the bounded context seam when context delivery is eligible', async () => {
+    preflightOutcome = 'ELIGIBLE';
+    contextEligible = true;
+
+    await evaluateUserPrompt(promptEvent(), environment());
+
+    const paths = calls.map((call) => call.path);
+    expect(paths).toContain('/internal/v1/exchange/context');
+    const contextCall = calls.find((call) => call.path === '/internal/v1/exchange/context');
+    expect(contextCall?.body).toMatchObject({
+      nativeTurnId: promptEvent().turnId,
+      projectHint: { cwd: '/tmp/sapilume-isolated/work' },
+    });
+    expect(JSON.stringify(contextCall?.body)).not.toContain('Reply with exactly: ok');
   });
 
   it('sends the content event only after an eligible preflight', async () => {
@@ -220,14 +274,15 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
 
   it('surfaces the bilingual user action when the boundary reports one', async () => {
     preflightOutcome = 'PROJECT_UNBOUND';
-    const action = await handleUserPromptEvent(promptEvent(), environment());
-    expect(action).toBe('未绑定提示 / Unbound hint');
+    const result = await handleUserPromptEvent(promptEvent(), environment());
+    expect(result.userAction).toBe('未绑定提示 / Unbound hint');
   });
 
   it('returns null without a user action on plain denials', async () => {
     preflightOutcome = 'DATA_USE_DENIED';
-    const action = await handleUserPromptEvent(promptEvent(), environment());
-    expect(action).toBeNull();
+    const result = await handleUserPromptEvent(promptEvent(), environment());
+    expect(result.userAction).toBeNull();
+    expect(result.contextText).toBeNull();
   });
 
   it('writes a bounded content-free GapMarker when core cannot evaluate', async () => {

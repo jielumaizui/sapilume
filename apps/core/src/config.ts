@@ -110,6 +110,13 @@ export const config = {
     defaultSource: 'F0-07 exponential backoff base (250ms × 2^n)',
     adjustableBy: 'owning slice after measurement',
   }),
+  contextBuildTimeoutMs: entry({
+    value: 1500,
+    unit: 'ms',
+    owner: 'agent-runtime',
+    defaultSource: 'F0-08 conservative bound well under the 10s hook timeout; F0-12 freezes after measurement',
+    adjustableBy: 'owning slice after measurement',
+  }),
   durableJobPollIntervalMs: entry({
     value: 250,
     unit: 'ms',

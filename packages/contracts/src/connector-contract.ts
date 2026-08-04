@@ -7,7 +7,7 @@ import { z } from 'zod';
  * browser-safe subpath exports.
  */
 
-export const CONNECTOR_CONTRACT_VERSION = 4;
+export const CONNECTOR_CONTRACT_VERSION = 5;
 
 /**
  * Keychain service name of the InstallationBootstrapCredential, shared by the
@@ -277,3 +277,38 @@ export const ConnectorAcceptanceSchema = z
   })
   .strict();
 export type ConnectorAcceptance = z.infer<typeof ConnectorAcceptanceSchema>;
+
+/** POST /internal/v1/exchange/context — F0-08 bounded context seam. */
+export const ContextDeliveryRequestSchema = z
+  .object({
+    agentType: z.literal('codex'),
+    codexInstallationId: z.string().min(1),
+    nativeSessionId: z.string().min(1),
+    nativeTurnId: z.string().min(1),
+    projectHint: z.object({ cwd: z.string().min(1) }).strict().nullable(),
+  })
+  .strict();
+export type ContextDeliveryRequest = z.infer<typeof ContextDeliveryRequestSchema>;
+
+export const ContextDeliveryOutcomeSchema = z.enum([
+  'EMPTY_NO_CONSUMER',
+  'DELIVERED_EMPTY',
+  'NOT_ELIGIBLE',
+  'TIMEOUT',
+  'DENIED',
+  'LIMIT_EXCEEDED',
+  'AGENT_DISABLED',
+  'PROJECT_AMBIGUOUS',
+  'PROJECT_UNBOUND',
+]);
+
+export const ContextDeliveryResponseSchema = z
+  .object({
+    contractVersion: z.literal(CONNECTOR_CONTRACT_VERSION),
+    outcome: ContextDeliveryOutcomeSchema,
+    /** F0 is always null: no fabricated context. F1 packs real content here. */
+    contextText: z.string().nullable(),
+    runId: z.string().min(1).nullable(),
+  })
+  .strict();
+export type ContextDeliveryResponse = z.infer<typeof ContextDeliveryResponseSchema>;
