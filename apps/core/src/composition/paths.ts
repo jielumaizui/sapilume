@@ -1,0 +1,11 @@
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// src/composition and dist/composition sit at the same depth, so these
+// resolve identically for vitest (ts) and built output (js).
+const here = dirname(fileURLToPath(import.meta.url));
+
+export const corePackageDir = resolve(here, '..', '..');
+export const repoRootDir = resolve(corePackageDir, '..', '..');
+export const defaultMigrationsDir = join(repoRootDir, 'db', 'migrations');
+export const defaultControlCenterUiDir = join(repoRootDir, 'apps', 'control-center', 'dist');

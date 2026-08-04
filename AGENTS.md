@@ -27,3 +27,10 @@
 - 测试跟随每个纵向切片；不建设 G1.5、独立 verifier、证明账本或认证系统。
 - Mnemos 只作限次参考；不得修改 `/Users/zhuwei/mnemos` 或读取其真实生产数据。
 - 每个完成切片形成可回退的本地 Git 提交；不得把未通过测试的空骨架标记为完成。
+
+## 构建与测试
+
+- `pnpm install`：安装锁定依赖；`better-sqlite3`/`esbuild` 的构建脚本经 `pnpm-workspace.yaml` 的 `onlyBuiltDependencies` 批准。
+- `pnpm build` / `pnpm test` / `pnpm typecheck`：构建、单元与集成测试（Vitest）、类型检查。
+- `pnpm test:e2e`：Playwright 浏览器关键路径（首次引导双语收藏建议、语言切换持久化、重启后地址与语言保持），使用临时数据目录与 `SAPILUME_NO_AUTO_OPEN=1`；首次运行前需执行一次 `pnpm exec playwright install chromium`。
+- 运行：`node apps/core/dist/main.js serve [--data-dir DIR] [--port N] [--no-open]`；`... open` 重新打开稳定地址。

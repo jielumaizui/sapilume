@@ -1,0 +1,57 @@
+/**
+ * Typed configuration registry (F0-01 subset).
+ *
+ * Every tunable records unit, owner, default source and who may adjust it.
+ * Values must not be re-declared as magic numbers elsewhere; defaults are
+ * frozen by the owning slice after measurement (implementation plan §11),
+ * never inherited from Mnemos.
+ */
+export interface ConfigEntry<T> {
+  readonly value: T;
+  readonly unit: string;
+  readonly owner: string;
+  readonly defaultSource: string;
+  readonly adjustableBy: string;
+}
+
+function entry<T>(definition: ConfigEntry<T>): ConfigEntry<T> {
+  return definition;
+}
+
+export const config = {
+  controlCenterDefaultPort: entry({
+    value: 23117,
+    unit: 'tcp-port',
+    owner: 'platform',
+    defaultSource: 'F0-01 fixed default; first run probes upward when occupied',
+    adjustableBy: 'installer slice',
+  }),
+  controlCenterPortProbeLimit: entry({
+    value: 20,
+    unit: 'ports',
+    owner: 'platform',
+    defaultSource: 'F0-01 bound on first-run probing; persisted ports never probe',
+    adjustableBy: 'installer slice',
+  }),
+  sqliteBusyTimeoutMs: entry({
+    value: 5000,
+    unit: 'ms',
+    owner: 'sqlite-adapter',
+    defaultSource: 'F0-01 conservative default pending plan §11 measurement',
+    adjustableBy: 'owning slice after measurement',
+  }),
+  webSessionTtlMs: entry({
+    value: 30 * 24 * 60 * 60 * 1000,
+    unit: 'ms',
+    owner: 'core-application',
+    defaultSource: 'F0-01 conservative default for a local browser session',
+    adjustableBy: 'owning slice',
+  }),
+  webSessionCookieName: entry({
+    value: 'sapilume_session',
+    unit: 'cookie-name',
+    owner: 'core-application',
+    defaultSource: 'F0-01 product cookie name',
+    adjustableBy: 'not user adjustable',
+  }),
+} as const;
