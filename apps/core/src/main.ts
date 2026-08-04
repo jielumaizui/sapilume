@@ -1,38 +1,90 @@
 #!/usr/bin/env node
-import { existsSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { openDatabase } from './adapters/sqlite/database.js';
-import { config } from './config.js';
-import { InstallationStore } from './composition/installation.js';
-import { startCore } from './composition/root.js';
+import {
+  ControlCenterRuntimeFiles,
+  type ControlCenterRuntimeDescriptor,
+} from './composition/control-center-runtime.js';
+import { startCore, type StartCoreOptions } from './composition/root.js';
 import { MacosPlatformAdapter } from './platform/macos-platform.js';
+import type { PlatformAdapter } from './platform/platform-adapter.js';
 
-interface CliFlags {
+export interface CliFlags {
   dataDir?: string | undefined;
   port?: number | undefined;
   noOpen: boolean;
 }
 
-function parseFlags(args: string[]): CliFlags {
+export interface CliInvocation {
+  command: 'serve' | 'open';
+  flags: CliFlags;
+}
+
+function requiredValue(args: string[], index: number, flag: string): string {
+  const value = args[index + 1];
+  if (value === undefined || value.length === 0 || value.startsWith('-')) {
+    throw new Error(`${flag} requires a value`);
+  }
+  return value;
+}
+
+function parseFlags(args: string[], command: CliInvocation['command']): CliFlags {
   const flags: CliFlags = { noOpen: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--data-dir') {
-      flags.dataDir = args[index + 1];
+      flags.dataDir = requiredValue(args, index, '--data-dir');
       index += 1;
     } else if (arg === '--port') {
-      const value = Number(args[index + 1]);
+      if (command !== 'serve') {
+        throw new Error('--port is only valid with serve');
+      }
+      const rawValue = requiredValue(args, index, '--port');
+      const value = Number(rawValue);
       if (!Number.isInteger(value) || value <= 0 || value > 65535) {
-        throw new Error(`invalid --port value: ${args[index + 1] ?? ''}`);
+        throw new Error(`invalid --port value: ${rawValue}`);
       }
       flags.port = value;
       index += 1;
     } else if (arg === '--no-open') {
+      if (command !== 'serve') {
+        throw new Error('--no-open is only valid with serve');
+      }
       flags.noOpen = true;
+    } else {
+      throw new Error(`unknown argument: ${arg ?? ''}`);
     }
   }
   return flags;
+}
+
+export function parseCliArguments(args: string[]): CliInvocation {
+  const first = args[0];
+  let command: CliInvocation['command'];
+  if (first === undefined || first.startsWith('-')) {
+    command = 'serve';
+  } else if (first === 'serve' || first === 'open') {
+    command = first;
+  } else {
+    throw new Error(`unknown command: ${first}`);
+  }
+  const flagArgs = first === 'serve' || first === 'open' ? args.slice(1) : args;
+  return { command, flags: parseFlags(flagArgs, command) };
+}
+
+export function toStartCoreOptions(flags: CliFlags): StartCoreOptions {
+  const options: StartCoreOptions = {};
+  if (flags.dataDir !== undefined) {
+    options.dataDir = flags.dataDir;
+  }
+  if (flags.port !== undefined) {
+    options.port = flags.port;
+  }
+  if (flags.noOpen) {
+    options.autoOpen = false;
+  }
+  return options;
 }
 
 function usage(): string {
@@ -44,11 +96,7 @@ function usage(): string {
 }
 
 async function commandServe(flags: CliFlags): Promise<void> {
-  const core = await startCore({
-    dataDir: flags.dataDir,
-    port: flags.port,
-    autoOpen: !flags.noOpen,
-  });
+  const core = await startCore(toStartCoreOptions(flags));
   console.log(`Sapilume Control Center: ${core.url}`);
   const shutdown = () => {
     void core.close().then(() => process.exit(0));
@@ -59,44 +107,94 @@ async function commandServe(flags: CliFlags): Promise<void> {
 
 async function commandOpen(flags: CliFlags): Promise<void> {
   const platform = new MacosPlatformAdapter();
-  const dataDir = flags.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? platform.defaultDataDir();
-  const dbFile = join(dataDir, 'sapilume.db');
-  if (!existsSync(dbFile)) {
-    console.error('SAPILUME_CORE_NOT_RUNNING: no local installation found; start it with `sapilume serve`.');
-    process.exit(1);
-  }
-  const db = openDatabase(dbFile, config.sqliteBusyTimeoutMs.value);
-  try {
-    const installation = new InstallationStore(db).get();
-    if (!installation) {
-      console.error('SAPILUME_CORE_NOT_RUNNING: installation record missing; start it with `sapilume serve`.');
-      process.exit(1);
-      return;
-    }
-    const url = `http://127.0.0.1:${installation.controlCenterPort}/`;
-    const response = await fetch(`${url}health/live`, { signal: AbortSignal.timeout(2000) }).catch(
-      () => null,
+  const opened = await openControlCenter(flags, platform);
+  console.log(`Opened ${opened.canonicalUrl}`);
+}
+
+export interface OpenedControlCenter {
+  canonicalUrl: string;
+  openUrl: string;
+}
+
+function requestBrowserOpenUrl(
+  runtime: ControlCenterRuntimeDescriptor,
+  bootstrapCredential: string,
+): Promise<string> {
+  const canonical = new URL(runtime.canonicalUrl);
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(
+      {
+        hostname: '127.0.0.1',
+        port: runtime.port,
+        path: '/api/v1/session/open-ticket',
+        method: 'POST',
+        headers: {
+          host: canonical.host,
+          'x-sapilume-bootstrap': bootstrapCredential,
+          'content-length': '0',
+        },
+        timeout: 2_000,
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => {
+          if (response.statusCode !== 200) {
+            reject(new Error(`WEB_SESSION_BOOTSTRAP_FAILED: ${response.statusCode ?? 0}`));
+            return;
+          }
+          try {
+            const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+              openUrl?: unknown;
+            };
+            if (typeof body.openUrl !== 'string') {
+              throw new Error('missing openUrl');
+            }
+            const openUrl = new URL(body.openUrl);
+            if (
+              openUrl.origin !== canonical.origin ||
+              !openUrl.hash.startsWith('#sapilume-bootstrap=')
+            ) {
+              throw new Error('invalid openUrl');
+            }
+            resolve(openUrl.href);
+          } catch {
+            reject(new Error('WEB_SESSION_BOOTSTRAP_RESPONSE_INVALID'));
+          }
+        });
+      },
     );
-    if (!response || !response.ok) {
-      console.error(
-        `SAPILUME_CORE_NOT_RUNNING: core is not answering on ${url}; start it with \`sapilume serve\`.`,
-      );
-      process.exit(1);
-      return;
-    }
-    // Opening the canonical URL re-establishes the browser session even when
-    // the previous cookie was lost; the bookmark itself never carries one.
-    await platform.openBrowser(url);
-    console.log(`Opened ${url}`);
-  } finally {
-    db.close();
+    request.on('timeout', () => request.destroy(new Error('CORE_OPEN_TIMEOUT')));
+    request.on('error', reject);
+    request.end();
+  });
+}
+
+/** Opens the running core without opening SQLite in this launcher process. */
+export async function openControlCenter(
+  flags: Pick<CliFlags, 'dataDir'>,
+  platform: PlatformAdapter,
+): Promise<OpenedControlCenter> {
+  const dataDir = flags.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? platform.defaultDataDir();
+  const runtimeFiles = new ControlCenterRuntimeFiles(dataDir);
+  const runtime = runtimeFiles.read();
+  const bootstrapCredential = runtimeFiles.readBootstrapCredential();
+  if (!runtime || !bootstrapCredential) {
+    throw new Error(
+      'SAPILUME_CORE_NOT_RUNNING: no active local core found; start it with `sapilume serve`.',
+    );
   }
+  const openUrl = await requestBrowserOpenUrl(runtime, bootstrapCredential).catch(() => {
+    throw new Error(
+      `SAPILUME_CORE_NOT_RUNNING: core is not answering on ${runtime.canonicalUrl}; start it with \`sapilume serve\`.`,
+    );
+  });
+  await platform.openBrowser(openUrl);
+  return { canonicalUrl: runtime.canonicalUrl, openUrl };
 }
 
 async function main(): Promise<void> {
-  const args = process.argv.slice(2);
-  const command = args[0] !== undefined && !args[0].startsWith('-') ? args[0] : 'serve';
-  const flags = parseFlags(command === 'serve' && args[0] !== 'serve' ? args : args.slice(1));
+  const { command, flags } = parseCliArguments(process.argv.slice(2));
   if (command === 'serve') {
     await commandServe(flags);
   } else if (command === 'open') {

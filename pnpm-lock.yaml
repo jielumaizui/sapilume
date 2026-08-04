@@ -14,6 +14,9 @@ importers:
 
   apps/control-center:
     dependencies:
+      '@sapilume/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       react:
         specifier: ^19.2.0
         version: 19.2.8
@@ -42,6 +45,9 @@ importers:
 
   apps/core:
     dependencies:
+      '@sapilume/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       better-sqlite3:
         specifier: ^12.4.1
         version: 12.11.1
@@ -61,6 +67,12 @@ importers:
       vitest:
         specifier: ^3.2.4
         version: 3.2.7(@types/node@24.13.3)
+
+  packages/contracts:
+    devDependencies:
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
 
 packages:
 

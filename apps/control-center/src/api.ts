@@ -1,19 +1,33 @@
-import type { Locale } from './i18n';
+import type {
+  ControlCenterSession,
+  Locale,
+  OnboardingStep,
+} from '@sapilume/contracts';
 
-export interface SessionInfo {
-  csrfToken: string;
-  preferences: {
-    locale: Locale | null;
-    onboardingCompleted: boolean;
-    onboardingStep: 'bookmark' | 'language' | 'done';
-  };
-  controlCenterAddress: string;
-}
+export type SessionInfo = ControlCenterSession;
 
 let csrfToken: string | null = null;
 
+function takeBootstrapTicket(): string | null {
+  const parameters = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const ticket = parameters.get('sapilume-bootstrap');
+  if (ticket !== null) {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  }
+  return ticket;
+}
+
 export async function fetchSession(): Promise<SessionInfo> {
-  const response = await fetch('/api/v1/session', { credentials: 'same-origin' });
+  const ticket = takeBootstrapTicket();
+  const response =
+    ticket === null
+      ? await fetch('/api/v1/session', { credentials: 'same-origin' })
+      : await fetch('/api/v1/session/bootstrap', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ticket }),
+        });
   if (!response.ok) {
     throw new Error(`session bootstrap failed: ${response.status}`);
   }
@@ -45,6 +59,6 @@ export function completeOnboarding(): Promise<void> {
   return postCommand('/api/v1/user-control/onboarding/complete');
 }
 
-export function saveOnboardingStep(step: 'bookmark' | 'language'): Promise<void> {
+export function saveOnboardingStep(step: Exclude<OnboardingStep, 'done'>): Promise<void> {
   return postCommand('/api/v1/user-control/onboarding/step', { step });
 }

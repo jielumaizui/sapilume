@@ -17,23 +17,31 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
     )
   `);
 
-  const appliedRows = db
-    .prepare('SELECT version FROM app_schema_migrations')
-    .all() as Array<{ version: number }>;
+  const appliedRows = db.all<{ version: number }>(
+    'SELECT version FROM app_schema_migrations',
+  );
   const applied = new Set(appliedRows.map((row) => row.version));
-  const maxApplied = applied.size === 0 ? 0 : Math.max(...applied);
+  let maxApplied = applied.size === 0 ? 0 : Math.max(...applied);
 
-  const files = readdirSync(migrationsDir)
+  const seenVersions = new Set<number>();
+  const migrations = readdirSync(migrationsDir)
     .filter((file) => file.endsWith('.sql'))
-    .sort();
+    .map((file) => {
+      const match = MIGRATION_NAME.exec(file);
+      if (!match || match[1] === undefined) {
+        throw new Error(`invalid migration file name: ${file}`);
+      }
+      const version = Number(match[1]);
+      if (seenVersions.has(version)) {
+        throw new Error(`duplicate migration version: ${version}`);
+      }
+      seenVersions.add(version);
+      return { file, version };
+    })
+    .sort((left, right) => left.version - right.version);
 
   const appliedNow: number[] = [];
-  for (const file of files) {
-    const match = MIGRATION_NAME.exec(file);
-    if (!match || match[1] === undefined) {
-      throw new Error(`invalid migration file name: ${file}`);
-    }
-    const version = Number(match[1]);
+  for (const { file, version } of migrations) {
     if (applied.has(version)) {
       continue;
     }
@@ -43,12 +51,15 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
     const sql = readFileSync(join(migrationsDir, file), 'utf8');
     db.transaction(() => {
       db.exec(sql);
-      db.prepare('INSERT INTO app_schema_migrations (version, applied_at_ms) VALUES (?, ?)').run(
+      db.run(
+        'INSERT INTO app_schema_migrations (version, applied_at_ms) VALUES (?, ?)',
         version,
         Date.now(),
       );
-    })();
+    });
     appliedNow.push(version);
+    applied.add(version);
+    maxApplied = version;
   }
   return appliedNow;
 }

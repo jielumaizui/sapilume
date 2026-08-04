@@ -1,13 +1,18 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import type { WebSessionStore } from '../../composition/web-sessions.js';
 import {
   isLocale,
   isOnboardingStep,
-  type UserControl,
-  type UserControlState,
-} from '../../modules/user-control/user-control.js';
+  type ControlCenterSession,
+  type UserPreferences,
+} from '@sapilume/contracts';
+import {
+  openTicketUrl,
+  type WebSessionBootstrap,
+} from '../../composition/web-session-bootstrap.js';
+import type { WebSessions } from '../../composition/web-sessions.js';
+import type { UserControl, UserControlState } from '../../modules/user-control/user-control.js';
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', '::1', 'localhost']);
 
@@ -22,11 +27,13 @@ export class NonLoopbackBindRejected extends Error {
 export interface ControlCenterServerOptions {
   host: string;
   port: number;
-  sessions: WebSessionStore;
+  sessions: WebSessions;
   userControl: UserControl;
   uiDir: string;
   cookieName: string;
   sessionTtlMs: number;
+  canonicalHostname: string;
+  sessionBootstrap: WebSessionBootstrap;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -45,7 +52,7 @@ function sendError(reply: FastifyReply, statusCode: number, code: string): Fasti
   return reply.code(statusCode).send({ error: { code } });
 }
 
-function toPreferences(state: UserControlState) {
+function toPreferences(state: UserControlState): UserPreferences {
   return {
     locale: state.locale,
     onboardingCompleted: state.onboardingCompleted,
@@ -68,8 +75,9 @@ function parseCookieHeader(header: string | undefined, name: string): string | u
 
 /**
  * Fastify loopback server: browser API (session + CSRF + Host/Origin),
- * liveness probe and the static Control Center build. Nothing here opens
- * CORS, listens on LAN addresses or puts secrets into URLs.
+ * liveness probe and the static Control Center build. It opens no CORS and
+ * listens on no LAN address. Only a short-lived one-time ticket is placed in
+ * a URL fragment; the installation credential and cookie never enter URLs.
  */
 export function buildControlCenterServer(options: ControlCenterServerOptions): FastifyInstance {
   if (!LOOPBACK_HOSTS.has(options.host)) {
@@ -78,22 +86,30 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
 
   const app = Fastify({ logger: false });
   const uiRoot = resolve(options.uiDir);
+  const canonicalHost = `${options.canonicalHostname}:${options.port}`.toLowerCase();
+  const canonicalOrigin = `http://${canonicalHost}`;
+  const canonicalAddress = `${canonicalOrigin}/`;
 
-  const allowedHosts = new Set([
+  const directLoopbackHosts = new Set([
     `127.0.0.1:${options.port}`,
     `localhost:${options.port}`,
     `[::1]:${options.port}`,
   ]);
-  const allowedOrigins = new Set([
-    `http://127.0.0.1:${options.port}`,
-    `http://localhost:${options.port}`,
-    `http://[::1]:${options.port}`,
-  ]);
 
-  // DNS-rebinding guard: only the canonical loopback Host values are served.
+  const requestPath = (request: FastifyRequest): string => request.url.split('?', 1)[0] ?? '';
+
+  // DNS-rebinding guard: browser content is only served on the installation-
+  // scoped hostname. Direct loopback hosts are limited to liveness and the
+  // credential-protected launcher handoff.
   app.addHook('onRequest', (request, reply, done) => {
     const host = request.headers.host?.toLowerCase();
-    if (!host || !allowedHosts.has(host)) {
+    const path = requestPath(request);
+    const directControlPath =
+      path === '/health/live' || path === '/api/v1/session/open-ticket';
+    if (
+      !host ||
+      (host !== canonicalHost && !(directControlPath && directLoopbackHosts.has(host)))
+    ) {
       sendError(reply, 403, 'HOST_NOT_ALLOWED');
       return;
     }
@@ -106,13 +122,26 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       done();
       return;
     }
-    if (!request.url.startsWith('/api/')) {
+    const path = requestPath(request);
+    if (!path.startsWith('/api/')) {
       sendError(reply, 404, 'NOT_FOUND');
       return;
     }
     const origin = request.headers.origin;
-    if (origin !== undefined && !allowedOrigins.has(origin.toLowerCase())) {
+    if (path === '/api/v1/session/open-ticket') {
+      if (origin !== undefined) {
+        sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
+        return;
+      }
+      done();
+      return;
+    }
+    if (origin === undefined || origin.toLowerCase() !== canonicalOrigin) {
       sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
+      return;
+    }
+    if (path === '/api/v1/session/bootstrap') {
+      done();
       return;
     }
     const session = options.sessions.verify(
@@ -131,36 +160,57 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
 
   app.get('/health/live', async () => ({ status: 'ok' }));
 
+  app.post('/api/v1/session/open-ticket', async (request, reply) => {
+    const header = request.headers['x-sapilume-bootstrap'];
+    const providedCredential = Array.isArray(header) ? header[0] : header;
+    const ticket = options.sessionBootstrap.issueOpenTicket(providedCredential);
+    if (!ticket) {
+      return sendError(reply, 401, 'WEB_BOOTSTRAP_CREDENTIAL_INVALID');
+    }
+    return { openUrl: openTicketUrl(canonicalAddress, ticket) };
+  });
+
+  app.post('/api/v1/session/bootstrap', async (request, reply) => {
+    const body = request.body as unknown;
+    const ticket =
+      typeof body === 'object' && body !== null ? (body as { ticket?: unknown }).ticket : undefined;
+    if (!options.sessionBootstrap.consumeOpenTicket(ticket)) {
+      return sendError(reply, 401, 'WEB_BOOTSTRAP_TICKET_INVALID');
+    }
+    const issued = options.sessions.issue();
+    reply.header(
+      'set-cookie',
+      `${options.cookieName}=${issued.sessionId}.${issued.secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(
+        options.sessionTtlMs / 1000,
+      )}`,
+    );
+    const state = options.userControl.getState();
+    return {
+      sessionId: issued.sessionId,
+      csrfToken: issued.csrfToken,
+      preferences: toPreferences(state),
+      controlCenterAddress: canonicalAddress,
+    } satisfies ControlCenterSession;
+  });
+
   app.get('/api/v1/session', async (request, reply) => {
     const existing = options.sessions.verify(
       parseCookieHeader(request.headers.cookie, options.cookieName),
     );
-    let sessionId: string;
-    let csrfToken: string;
-    if (existing) {
-      // Cookie recovery keeps the stable session; only the CSRF token is
-      // rotated (stored hashed, so the SPA gets a fresh one rather than us
-      // ever persisting it in clear). No new cookie is set.
-      sessionId = existing.sessionId;
-      csrfToken = options.sessions.rotateCsrfToken(existing.sessionId);
-    } else {
-      const issued = options.sessions.issue();
-      sessionId = issued.sessionId;
-      csrfToken = issued.csrfToken;
-      reply.header(
-        'set-cookie',
-        `${options.cookieName}=${issued.sessionId}.${issued.secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(
-          options.sessionTtlMs / 1000,
-        )}`,
+    if (!existing) {
+      return sendError(
+        reply,
+        401,
+        request.headers.cookie ? 'WEB_SESSION_INVALID' : 'WEB_SESSION_BOOTSTRAP_REQUIRED',
       );
     }
     const state = options.userControl.getState();
     return {
-      sessionId,
-      csrfToken,
+      sessionId: existing.sessionId,
+      csrfToken: existing.csrfToken,
       preferences: toPreferences(state),
-      controlCenterAddress: `http://127.0.0.1:${options.port}/`,
-    };
+      controlCenterAddress: canonicalAddress,
+    } satisfies ControlCenterSession;
   });
 
   app.post('/api/v1/user-control/locale', async (request, reply) => {

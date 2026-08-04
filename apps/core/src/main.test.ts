@@ -3,7 +3,35 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { isInvokedAsScript } from './main.js';
+import { isInvokedAsScript, parseCliArguments, toStartCoreOptions } from './main.js';
+
+describe('cli arguments', () => {
+  it('rejects --data-dir without a value', () => {
+    expect(() => parseCliArguments(['serve', '--data-dir'])).toThrow(/--data-dir requires/);
+    expect(() => parseCliArguments(['serve', '--data-dir', '--no-open'])).toThrow(
+      /--data-dir requires/,
+    );
+    expect(() => parseCliArguments(['serve', '--data-dir', '-x'])).toThrow(
+      /--data-dir requires/,
+    );
+  });
+
+  it('rejects unknown commands, flags and command-specific flags', () => {
+    expect(() => parseCliArguments(['unknown'])).toThrow(/unknown command/);
+    expect(() => parseCliArguments(['serve', '--unknown'])).toThrow(/unknown argument/);
+    expect(() => parseCliArguments(['open', '--port', '23117'])).toThrow(
+      /only valid with serve/,
+    );
+  });
+
+  it('leaves auto-open unspecified unless --no-open is explicit', () => {
+    const defaults = toStartCoreOptions(parseCliArguments(['serve']).flags);
+    expect(defaults).not.toHaveProperty('autoOpen');
+
+    const disabled = toStartCoreOptions(parseCliArguments(['serve', '--no-open']).flags);
+    expect(disabled.autoOpen).toBe(false);
+  });
+});
 
 describe('cli entry detection', () => {
   let dir: string;

@@ -1,4 +1,6 @@
-export type Locale = 'zh' | 'en';
+import type { Locale } from '@sapilume/contracts';
+
+export type { Locale } from '@sapilume/contracts';
 
 /**
  * Single bilingual string registry. The UI never hardcodes user-facing text;
@@ -11,6 +13,10 @@ export const STRINGS = {
   loadFailed: {
     zh: '无法连接 Sapilume 本机服务。请确认 core 已启动后刷新。',
     en: 'Cannot reach the Sapilume local service. Make sure core is running, then reload.',
+  },
+  commandFailed: {
+    zh: '操作未保存，请重试。界面仍显示上一次已确认的状态。',
+    en: 'The change was not saved. Try again; the screen still shows the last confirmed state.',
   },
   onboardingWelcomeTitle: { zh: '欢迎使用 Sapilume', en: 'Welcome to Sapilume' },
   bookmarkSuggestionZh: {

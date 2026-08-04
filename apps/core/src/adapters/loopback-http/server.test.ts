@@ -3,26 +3,75 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../sqlite/database.js';
+import { SqliteUserControlRepository } from '../sqlite/user-control-repository.js';
+import { SqliteWebSessionRepository } from '../sqlite/web-session-repository.js';
 import { runMigrations } from '../sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
-import { WebSessionStore } from '../../composition/web-sessions.js';
-import { UserControl, UserControlRepository } from '../../modules/user-control/user-control.js';
+import { WebSessionBootstrap } from '../../composition/web-session-bootstrap.js';
+import { UserControl } from '../../modules/user-control/user-control.js';
 import {
   buildControlCenterServer,
   NonLoopbackBindRejected,
   type ControlCenterServerOptions,
 } from './server.js';
 
+const TEST_BOOTSTRAP_CREDENTIAL = 'test-installation-bootstrap-credential';
+const TEST_CANONICAL_HOSTNAME = 'sapilume-test.localhost';
+
+function canonicalHost(port: number): string {
+  return `${TEST_CANONICAL_HOSTNAME}:${port}`;
+}
+
+function canonicalOrigin(port: number): string {
+  return `http://${canonicalHost(port)}`;
+}
+
 function makeServerOptions(db: SqliteDatabase): Omit<ControlCenterServerOptions, 'port'> {
   runMigrations(db, defaultMigrationsDir);
   return {
     host: '127.0.0.1',
-    sessions: new WebSessionStore(db, 60_000),
-    userControl: new UserControl(new UserControlRepository(db)),
+    sessions: new SqliteWebSessionRepository(db, 60_000),
+    userControl: new UserControl(new SqliteUserControlRepository(db)),
     uiDir: join(mkdtempSync(join(tmpdir(), 'sapilume-ui-')), 'missing-ui'),
     cookieName: 'sapilume_session',
     sessionTtlMs: 60_000,
+    canonicalHostname: TEST_CANONICAL_HOSTNAME,
+    sessionBootstrap: new WebSessionBootstrap(TEST_BOOTSTRAP_CREDENTIAL, 30_000),
   };
+}
+
+async function bootstrapSession(
+  app: ReturnType<typeof buildControlCenterServer>,
+  port: number,
+): Promise<{ cookie: string; csrf: string; body: Record<string, unknown> }> {
+  const ticketResponse = await app.inject({
+    method: 'POST',
+    url: '/api/v1/session/open-ticket',
+    headers: {
+      host: `127.0.0.1:${port}`,
+      'x-sapilume-bootstrap': TEST_BOOTSTRAP_CREDENTIAL,
+    },
+  });
+  expect(ticketResponse.statusCode).toBe(200);
+  const openUrl = new URL((ticketResponse.json() as { openUrl: string }).openUrl);
+  const ticket = new URLSearchParams(openUrl.hash.slice(1)).get('sapilume-bootstrap');
+  expect(ticket).toBeTruthy();
+
+  const response = await app.inject({
+    method: 'POST',
+    url: '/api/v1/session/bootstrap',
+    headers: {
+      host: canonicalHost(port),
+      origin: canonicalOrigin(port),
+      'content-type': 'application/json',
+    },
+    payload: { ticket },
+  });
+  expect(response.statusCode).toBe(200);
+  const setCookie = response.headers['set-cookie'] as string;
+  const cookie = setCookie.split(';')[0] as string;
+  const body = response.json() as Record<string, unknown>;
+  return { cookie, csrf: body['csrfToken'] as string, body };
 }
 
 describe('loopback http adapter', () => {
@@ -58,93 +107,143 @@ describe('loopback http adapter', () => {
     await app.close();
   });
 
-  it('issues a web session cookie and a CSRF token', async () => {
+  it('does not let an anonymous local client claim a web session', async () => {
     const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
     const response = await app.inject({
       method: 'GET',
       url: '/api/v1/session',
-      headers: { host: '127.0.0.1:23117' },
+      headers: { host: canonicalHost(23117) },
     });
-    expect(response.statusCode).toBe(200);
-    const cookie = response.headers['set-cookie'];
-    expect(cookie).toContain('sapilume_session=');
-    expect(cookie).toContain('HttpOnly');
-    expect(cookie).toContain('SameSite=Strict');
-    const body = response.json();
-    expect(body.csrfToken).toBeTruthy();
-    expect(body.preferences.onboardingCompleted).toBe(false);
-    expect(body.controlCenterAddress).toBe('http://127.0.0.1:23117/');
+
+    expect(response.statusCode).toBe(401);
+    expect(response.headers['set-cookie']).toBeUndefined();
+    expect(response.json().error.code).toBe('WEB_SESSION_BOOTSTRAP_REQUIRED');
     await app.close();
   });
 
-  it('keeps the session stable on recovery and rotates only the CSRF token', async () => {
+  it('issues a web session cookie and a CSRF token', async () => {
     const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
-    const host = { host: '127.0.0.1:23117' };
+    const bootstrapped = await bootstrapSession(app, 23117);
+    const cookie = bootstrapped.cookie;
+    expect(cookie).toContain('sapilume_session=');
+    expect(bootstrapped.csrf).toBeTruthy();
+    expect((bootstrapped.body['preferences'] as { onboardingCompleted: boolean }).onboardingCompleted).toBe(false);
+    expect(bootstrapped.body['controlCenterAddress']).toBe(`${canonicalOrigin(23117)}/`);
+    await app.close();
+  });
 
-    const first = await app.inject({ method: 'GET', url: '/api/v1/session', headers: host });
-    const cookie = (first.headers['set-cookie'] as string).split(';')[0] as string;
-    const firstBody = first.json();
+  it('requires the installation credential and consumes each open ticket once', async () => {
+    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const invalidCredential = await app.inject({
+      method: 'POST',
+      url: '/api/v1/session/open-ticket',
+      headers: {
+        host: '127.0.0.1:23117',
+        'x-sapilume-bootstrap': 'wrong',
+      },
+    });
+    expect(invalidCredential.statusCode).toBe(401);
 
+    const issued = await app.inject({
+      method: 'POST',
+      url: '/api/v1/session/open-ticket',
+      headers: {
+        host: '127.0.0.1:23117',
+        'x-sapilume-bootstrap': TEST_BOOTSTRAP_CREDENTIAL,
+      },
+    });
+    const openUrl = new URL((issued.json() as { openUrl: string }).openUrl);
+    const ticket = new URLSearchParams(openUrl.hash.slice(1)).get('sapilume-bootstrap');
+    const bootstrapRequest = {
+      method: 'POST' as const,
+      url: '/api/v1/session/bootstrap',
+      headers: {
+        host: canonicalHost(23117),
+        origin: canonicalOrigin(23117),
+        'content-type': 'application/json',
+      },
+      payload: { ticket },
+    };
+    expect((await app.inject(bootstrapRequest)).statusCode).toBe(200);
+    const replay = await app.inject(bootstrapRequest);
+    expect(replay.statusCode).toBe(401);
+    expect(replay.json().error.code).toBe('WEB_BOOTSTRAP_TICKET_INVALID');
+    await app.close();
+  });
+
+  it('keeps one CSRF token valid across simultaneous page loads', async () => {
+    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const host = { host: canonicalHost(23117) };
+    const origin = canonicalOrigin(23117);
+    const bootstrapped = await bootstrapSession(app, 23117);
+    const cookie = bootstrapped.cookie;
+
+    const first = await app.inject({
+      method: 'GET',
+      url: '/api/v1/session',
+      headers: { ...host, cookie },
+    });
     const second = await app.inject({
       method: 'GET',
       url: '/api/v1/session',
       headers: { ...host, cookie },
     });
+    expect(first.statusCode).toBe(200);
     expect(second.statusCode).toBe(200);
+    expect(first.headers['set-cookie']).toBeUndefined();
     expect(second.headers['set-cookie']).toBeUndefined();
-    expect(second.json().sessionId).toBe(firstBody.sessionId);
-    expect(second.json().csrfToken).not.toBe(firstBody.csrfToken);
+    expect(first.json().sessionId).toBe(second.json().sessionId);
+    expect(first.json().csrfToken).toBe(second.json().csrfToken);
 
-    // The rotated-out token no longer authorizes writes; the fresh one does.
-    const stale = await app.inject({
+    const firstTabWrite = await app.inject({
       method: 'POST',
       url: '/api/v1/user-control/locale',
       headers: {
         ...host,
+        origin,
         cookie,
         'content-type': 'application/json',
-        'x-sapilume-csrf': firstBody.csrfToken,
+        'x-sapilume-csrf': first.json().csrfToken,
       },
       payload: { locale: 'en' },
     });
-    expect(stale.statusCode).toBe(403);
-    const fresh = await app.inject({
+    expect(firstTabWrite.statusCode).toBe(200);
+    const secondTabWrite = await app.inject({
       method: 'POST',
       url: '/api/v1/user-control/locale',
       headers: {
         ...host,
+        origin,
         cookie,
         'content-type': 'application/json',
         'x-sapilume-csrf': second.json().csrfToken,
       },
-      payload: { locale: 'en' },
+      payload: { locale: 'zh' },
     });
-    expect(fresh.statusCode).toBe(200);
+    expect(secondTabWrite.statusCode).toBe(200);
     await app.close();
   });
 
   it('enforces session and CSRF on writes', async () => {
     const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
-    const host = { host: '127.0.0.1:23117' };
+    const host = { host: canonicalHost(23117) };
+    const origin = canonicalOrigin(23117);
 
     const noCookie = await app.inject({
       method: 'POST',
       url: '/api/v1/user-control/locale',
-      headers: { ...host, 'content-type': 'application/json' },
+      headers: { ...host, origin, 'content-type': 'application/json' },
       payload: { locale: 'en' },
     });
     expect(noCookie.statusCode).toBe(401);
     expect(noCookie.json().error.code).toBe('WEB_SESSION_INVALID');
 
-    const bootstrap = await app.inject({ method: 'GET', url: '/api/v1/session', headers: host });
-    const setCookie = bootstrap.headers['set-cookie'] as string;
-    const cookie = setCookie.split(';')[0] as string;
-    const csrf = bootstrap.json().csrfToken as string;
+    const { cookie, csrf } = await bootstrapSession(app, 23117);
 
     const noCsrf = await app.inject({
       method: 'POST',
       url: '/api/v1/user-control/locale',
-      headers: { ...host, cookie, 'content-type': 'application/json' },
+      headers: { ...host, origin, cookie, 'content-type': 'application/json' },
       payload: { locale: 'en' },
     });
     expect(noCsrf.statusCode).toBe(403);
@@ -153,7 +252,13 @@ describe('loopback http adapter', () => {
     const wrongCsrf = await app.inject({
       method: 'POST',
       url: '/api/v1/user-control/locale',
-      headers: { ...host, cookie, 'content-type': 'application/json', 'x-sapilume-csrf': 'wrong' },
+      headers: {
+        ...host,
+        origin,
+        cookie,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': 'wrong',
+      },
       payload: { locale: 'en' },
     });
     expect(wrongCsrf.statusCode).toBe(403);
@@ -161,7 +266,13 @@ describe('loopback http adapter', () => {
     const ok = await app.inject({
       method: 'POST',
       url: '/api/v1/user-control/locale',
-      headers: { ...host, cookie, 'content-type': 'application/json', 'x-sapilume-csrf': csrf },
+      headers: {
+        ...host,
+        origin,
+        cookie,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
       payload: { locale: 'en' },
     });
     expect(ok.statusCode).toBe(200);
@@ -171,10 +282,22 @@ describe('loopback http adapter', () => {
 
   it('rejects writes from foreign Origins', async () => {
     const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
-    const host = { host: '127.0.0.1:23117' };
-    const bootstrap = await app.inject({ method: 'GET', url: '/api/v1/session', headers: host });
-    const cookie = (bootstrap.headers['set-cookie'] as string).split(';')[0] as string;
-    const csrf = bootstrap.json().csrfToken as string;
+    const host = { host: canonicalHost(23117) };
+    const { cookie, csrf } = await bootstrapSession(app, 23117);
+
+    const missingOrigin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/locale',
+      headers: {
+        ...host,
+        cookie,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
+      payload: { locale: 'en' },
+    });
+    expect(missingOrigin.statusCode).toBe(403);
+    expect(missingOrigin.json().error.code).toBe('ORIGIN_NOT_ALLOWED');
 
     const evilOrigin = await app.inject({
       method: 'POST',
@@ -199,7 +322,7 @@ describe('loopback http adapter', () => {
         cookie,
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
-        origin: 'http://127.0.0.1:23117',
+        origin: canonicalOrigin(23117),
       },
       payload: { locale: 'en' },
     });
@@ -209,14 +332,18 @@ describe('loopback http adapter', () => {
 
   it('rejects invalid locale values', async () => {
     const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
-    const host = { host: '127.0.0.1:23117' };
-    const bootstrap = await app.inject({ method: 'GET', url: '/api/v1/session', headers: host });
-    const cookie = (bootstrap.headers['set-cookie'] as string).split(';')[0] as string;
-    const csrf = bootstrap.json().csrfToken as string;
+    const host = { host: canonicalHost(23117) };
+    const { cookie, csrf } = await bootstrapSession(app, 23117);
     const response = await app.inject({
       method: 'POST',
       url: '/api/v1/user-control/locale',
-      headers: { ...host, cookie, 'content-type': 'application/json', 'x-sapilume-csrf': csrf },
+      headers: {
+        ...host,
+        origin: canonicalOrigin(23117),
+        cookie,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
       payload: { locale: 'fr' },
     });
     expect(response.statusCode).toBe(400);
@@ -226,14 +353,17 @@ describe('loopback http adapter', () => {
 
   it('completes onboarding through the UserControl command', async () => {
     const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
-    const host = { host: '127.0.0.1:23117' };
-    const bootstrap = await app.inject({ method: 'GET', url: '/api/v1/session', headers: host });
-    const cookie = (bootstrap.headers['set-cookie'] as string).split(';')[0] as string;
-    const csrf = bootstrap.json().csrfToken as string;
+    const host = { host: canonicalHost(23117) };
+    const { cookie, csrf } = await bootstrapSession(app, 23117);
     const response = await app.inject({
       method: 'POST',
       url: '/api/v1/user-control/onboarding/complete',
-      headers: { ...host, cookie, 'x-sapilume-csrf': csrf },
+      headers: {
+        ...host,
+        origin: canonicalOrigin(23117),
+        cookie,
+        'x-sapilume-csrf': csrf,
+      },
     });
     expect(response.statusCode).toBe(200);
     expect(response.json().preferences.onboardingCompleted).toBe(true);
@@ -243,16 +373,21 @@ describe('loopback http adapter', () => {
 
   it('persists onboarding progress so the flow is resumable', async () => {
     const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
-    const host = { host: '127.0.0.1:23117' };
-    const bootstrap = await app.inject({ method: 'GET', url: '/api/v1/session', headers: host });
-    const cookie = (bootstrap.headers['set-cookie'] as string).split(';')[0] as string;
-    const csrf = bootstrap.json().csrfToken as string;
-    expect(bootstrap.json().preferences.onboardingStep).toBe('bookmark');
+    const host = { host: canonicalHost(23117) };
+    const origin = canonicalOrigin(23117);
+    const { cookie, csrf, body } = await bootstrapSession(app, 23117);
+    expect((body['preferences'] as { onboardingStep: string }).onboardingStep).toBe('bookmark');
 
     const saved = await app.inject({
       method: 'POST',
       url: '/api/v1/user-control/onboarding/step',
-      headers: { ...host, cookie, 'content-type': 'application/json', 'x-sapilume-csrf': csrf },
+      headers: {
+        ...host,
+        origin,
+        cookie,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
       payload: { step: 'language' },
     });
     expect(saved.statusCode).toBe(200);
@@ -261,7 +396,13 @@ describe('loopback http adapter', () => {
     const invalid = await app.inject({
       method: 'POST',
       url: '/api/v1/user-control/onboarding/step',
-      headers: { ...host, cookie, 'content-type': 'application/json', 'x-sapilume-csrf': csrf },
+      headers: {
+        ...host,
+        origin,
+        cookie,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
       payload: { step: 'done' },
     });
     expect(invalid.statusCode).toBe(400);

@@ -21,9 +21,9 @@ describe('sqlite adapter', () => {
 
   it('opens a file database in WAL mode with foreign keys and busy timeout', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
-    expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
-    expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
-    expect(db.pragma('busy_timeout', { simple: true })).toBe(5000);
+    expect(db.pragmaValue('journal_mode')).toBe('wal');
+    expect(db.pragmaValue('foreign_keys')).toBe(1);
+    expect(db.pragmaValue('busy_timeout')).toBe(5000);
   });
 
   it('applies migrations transactionally and never re-runs them', () => {
@@ -32,9 +32,9 @@ describe('sqlite adapter', () => {
     expect(first).toEqual([1, 2]);
     const second = runMigrations(db, defaultMigrationsDir);
     expect(second).toEqual([]);
-    const tables = db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-      .all() as Array<{ name: string }>;
+    const tables = db.all<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+    );
     const names = tables.map((row) => row.name);
     for (const expected of [
       'app_installations',
@@ -58,6 +58,21 @@ describe('sqlite adapter', () => {
     expect(() => runMigrations(db, migrations)).toThrow(/forward-only/);
   });
 
+  it('orders migration versions numerically within one run', () => {
+    const migrations = join(dir, 'migrations');
+    mkdirSync(migrations);
+    writeFileSync(join(migrations, '10_ten.sql'), 'INSERT INTO migration_order VALUES (10);');
+    writeFileSync(join(migrations, '2_two.sql'), 'INSERT INTO migration_order VALUES (2);');
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    db.exec('CREATE TABLE migration_order (version INTEGER NOT NULL);');
+
+    expect(runMigrations(db, migrations)).toEqual([2, 10]);
+    expect(db.all<{ version: number }>('SELECT version FROM migration_order ORDER BY rowid')).toEqual([
+      { version: 2 },
+      { version: 10 },
+    ]);
+  });
+
   it('rolls back a failed migration instead of serving a half schema', () => {
     const migrations = join(dir, 'migrations');
     mkdirSync(migrations);
@@ -67,16 +82,17 @@ describe('sqlite adapter', () => {
     );
     db = openDatabase(join(dir, 'test.db'), 5000);
     expect(() => runMigrations(db, migrations)).toThrow();
-    const row = db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'kept'")
-      .get();
+    const row = db.get(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'kept'",
+    );
     expect(row).toBeUndefined();
   });
 
   it('produces a consistent backup via the SQLite backup API', async () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, defaultMigrationsDir);
-    db.prepare('INSERT INTO app_settings (key, value, updated_at_ms) VALUES (?, ?, ?)').run(
+    db.run(
+      'INSERT INTO app_settings (key, value, updated_at_ms) VALUES (?, ?, ?)',
       'k',
       'v',
       1,
@@ -84,9 +100,7 @@ describe('sqlite adapter', () => {
     const backupPath = join(dir, 'backup.db');
     await db.backup(backupPath);
     const copy = openDatabase(backupPath, 5000);
-    const row = copy.prepare('SELECT value FROM app_settings WHERE key = ?').get('k') as
-      | { value: string }
-      | undefined;
+    const row = copy.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', 'k');
     expect(row?.value).toBe('v');
     copy.close();
   });

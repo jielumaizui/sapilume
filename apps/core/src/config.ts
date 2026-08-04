@@ -47,6 +47,13 @@ export const config = {
     defaultSource: 'F0-01 conservative default for a local browser session',
     adjustableBy: 'owning slice',
   }),
+  webSessionOpenTicketTtlMs: entry({
+    value: 30_000,
+    unit: 'ms',
+    owner: 'core-application',
+    defaultSource: 'F0-01 bounded handoff from local launcher to browser',
+    adjustableBy: 'owning slice',
+  }),
   webSessionCookieName: entry({
     value: 'sapilume_session',
     unit: 'cookie-name',
