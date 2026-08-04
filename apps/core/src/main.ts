@@ -1,14 +1,19 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs';
-import { request as httpRequest } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import {
-  ControlCenterRuntimeFiles,
-  type ControlCenterRuntimeDescriptor,
-} from './composition/control-center-runtime.js';
-import { startCore, type StartCoreOptions } from './composition/root.js';
+  openControlCenter,
+  type OpenedControlCenter,
+} from './composition/control-center-launcher.js';
+import {
+  startCore,
+  type RunningCore,
+  type StartCoreOptions,
+} from './composition/root.js';
 import { MacosPlatformAdapter } from './platform/macos-platform.js';
 import type { PlatformAdapter } from './platform/platform-adapter.js';
+
+export { openControlCenter } from './composition/control-center-launcher.js';
 
 export interface CliFlags {
   dataDir?: string | undefined;
@@ -95,8 +100,15 @@ function usage(): string {
   ].join('\n');
 }
 
+export function executeServeCommand(
+  flags: CliFlags,
+  platform: PlatformAdapter,
+): Promise<RunningCore> {
+  return startCore({ ...toStartCoreOptions(flags), platform });
+}
+
 async function commandServe(flags: CliFlags): Promise<void> {
-  const core = await startCore(toStartCoreOptions(flags));
+  const core = await executeServeCommand(flags, new MacosPlatformAdapter());
   console.log(`Sapilume Control Center: ${core.url}`);
   const shutdown = () => {
     void core.close().then(() => process.exit(0));
@@ -105,92 +117,16 @@ async function commandServe(flags: CliFlags): Promise<void> {
   process.on('SIGTERM', shutdown);
 }
 
-async function commandOpen(flags: CliFlags): Promise<void> {
-  const platform = new MacosPlatformAdapter();
-  const opened = await openControlCenter(flags, platform);
-  console.log(`Opened ${opened.canonicalUrl}`);
-}
-
-export interface OpenedControlCenter {
-  canonicalUrl: string;
-  openUrl: string;
-}
-
-function requestBrowserOpenUrl(
-  runtime: ControlCenterRuntimeDescriptor,
-  bootstrapCredential: string,
-): Promise<string> {
-  const canonical = new URL(runtime.canonicalUrl);
-  return new Promise((resolve, reject) => {
-    const request = httpRequest(
-      {
-        hostname: '127.0.0.1',
-        port: runtime.port,
-        path: '/api/v1/session/open-ticket',
-        method: 'POST',
-        headers: {
-          host: canonical.host,
-          'x-sapilume-bootstrap': bootstrapCredential,
-          'content-length': '0',
-        },
-        timeout: 2_000,
-      },
-      (response) => {
-        const chunks: Buffer[] = [];
-        response.on('data', (chunk: Buffer) => chunks.push(chunk));
-        response.on('end', () => {
-          if (response.statusCode !== 200) {
-            reject(new Error(`WEB_SESSION_BOOTSTRAP_FAILED: ${response.statusCode ?? 0}`));
-            return;
-          }
-          try {
-            const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
-              openUrl?: unknown;
-            };
-            if (typeof body.openUrl !== 'string') {
-              throw new Error('missing openUrl');
-            }
-            const openUrl = new URL(body.openUrl);
-            if (
-              openUrl.origin !== canonical.origin ||
-              !openUrl.hash.startsWith('#sapilume-bootstrap=')
-            ) {
-              throw new Error('invalid openUrl');
-            }
-            resolve(openUrl.href);
-          } catch {
-            reject(new Error('WEB_SESSION_BOOTSTRAP_RESPONSE_INVALID'));
-          }
-        });
-      },
-    );
-    request.on('timeout', () => request.destroy(new Error('CORE_OPEN_TIMEOUT')));
-    request.on('error', reject);
-    request.end();
-  });
-}
-
-/** Opens the running core without opening SQLite in this launcher process. */
-export async function openControlCenter(
-  flags: Pick<CliFlags, 'dataDir'>,
+export function executeOpenCommand(
+  flags: CliFlags,
   platform: PlatformAdapter,
 ): Promise<OpenedControlCenter> {
-  const dataDir = flags.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? platform.defaultDataDir();
-  const runtimeFiles = new ControlCenterRuntimeFiles(dataDir);
-  const runtime = runtimeFiles.read();
-  const bootstrapCredential = runtimeFiles.readBootstrapCredential();
-  if (!runtime || !bootstrapCredential) {
-    throw new Error(
-      'SAPILUME_CORE_NOT_RUNNING: no active local core found; start it with `sapilume serve`.',
-    );
-  }
-  const openUrl = await requestBrowserOpenUrl(runtime, bootstrapCredential).catch(() => {
-    throw new Error(
-      `SAPILUME_CORE_NOT_RUNNING: core is not answering on ${runtime.canonicalUrl}; start it with \`sapilume serve\`.`,
-    );
-  });
-  await platform.openBrowser(openUrl);
-  return { canonicalUrl: runtime.canonicalUrl, openUrl };
+  return openControlCenter(flags, platform);
+}
+
+async function commandOpen(flags: CliFlags): Promise<void> {
+  const opened = await executeOpenCommand(flags, new MacosPlatformAdapter());
+  console.log(`Opened ${opened.canonicalUrl}`);
 }
 
 async function main(): Promise<void> {

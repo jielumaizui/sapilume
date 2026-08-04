@@ -9,10 +9,12 @@
 
 当前仓库内容：
 
-- `apps/core`：唯一常驻有状态进程（Fastify loopback、SQLite 私有 Adapter、UserControl 最小 locale/onboarding、浏览器 session/CSRF/Host-Origin、持久端口与首次自动打开一次）；
-- `apps/control-center`：React + Vite 静态双语界面（收藏建议首屏、可续接引导、语言切换）；
-- `db/migrations`：forward-only raw SQL migration；
-- `tests/e2e`：Playwright 浏览器关键路径。
+- `apps/core`：唯一常驻有状态进程（Fastify loopback、SQLite 私有 Adapter、单行单表 UserControl、浏览器 session/CSRF/Host-Origin、持久端口、SecureCredentialStore/macOS Keychain 与公共 launcher composition）；
+- `apps/control-center`：React + Vite 静态双语界面（收藏建议首屏、服务端权威可续接引导、语言切换与动态文档语言）；
+- `db/migrations`：forward-only raw SQL migration；损坏的旧 UserControl 关联或完成态会整笔拒绝，不生成默认状态；
+- `tests/e2e`：Playwright 通过彼此独立的 Core、launcher 与 credential broker 进程，沿 CLI 的真实命令处理路径覆盖首次建议语言落库、重跑、稳定地址与 Core 重启；浏览器只消费 Fake OS Adapter 发出的打开动作，不读取私有 credential。
+
+F0-01 的长期 bootstrap credential 只由 Platform Adapter 的 `SecureCredentialStore` 持有；产品路径不创建或读取旧 `control-center.bootstrap`。Core 在成功取得安全凭据后只精确 unlink 该旧目录项，异常文件类型 fail-closed。自动测试使用临时 data-dir 与内存 SecureCredentialStore，不触碰当前用户默认 Sapilume data-dir 或真实 Keychain。
 
 F0-01—F0-10 只使用临时数据目录与隔离 Codex profile；尚未创建 Codex Connector、Cognition、Context、Action、Evolution，不注册启动项，不触碰真实用户数据。
 

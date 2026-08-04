@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -29,7 +29,7 @@ describe('sqlite adapter', () => {
   it('applies migrations transactionally and never re-runs them', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     const first = runMigrations(db, defaultMigrationsDir);
-    expect(first).toEqual([1, 2]);
+    expect(first).toEqual([1, 2, 3]);
     const second = runMigrations(db, defaultMigrationsDir);
     expect(second).toEqual([]);
     const tables = db.all<{ name: string }>(
@@ -42,7 +42,6 @@ describe('sqlite adapter', () => {
       'app_web_sessions',
       'app_schema_migrations',
       'uc_users',
-      'uc_user_preferences',
     ]) {
       expect(names).toContain(expected);
     }
@@ -86,6 +85,163 @@ describe('sqlite adapter', () => {
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'kept'",
     );
     expect(row).toBeUndefined();
+  });
+
+  it('migrates legacy onboarding into one authoritative UserControl row', () => {
+    const legacyMigrations = join(dir, 'legacy-migrations');
+    mkdirSync(legacyMigrations);
+    copyFileSync(
+      join(defaultMigrationsDir, '0001_init.sql'),
+      join(legacyMigrations, '0001_init.sql'),
+    );
+    copyFileSync(
+      join(defaultMigrationsDir, '0002_onboarding_step.sql'),
+      join(legacyMigrations, '0002_onboarding_step.sql'),
+    );
+
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    expect(runMigrations(db, legacyMigrations)).toEqual([1, 2]);
+    db.run('INSERT INTO uc_users (user_id, created_at_ms) VALUES (?, ?)', 'user-1', 1);
+    db.run(
+      `INSERT INTO uc_user_preferences
+         (user_id, locale, onboarding_completed, onboarding_step, updated_at_ms)
+       VALUES (?, ?, ?, ?, ?)`,
+      'user-1',
+      'en',
+      1,
+      'language',
+      2,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([3]);
+    expect(
+      db.get<{ locale: string; onboarding_step: string }>(
+        'SELECT locale, onboarding_step FROM uc_users WHERE user_id = ?',
+        'user-1',
+      ),
+    ).toEqual({ locale: 'en', onboarding_step: 'language' });
+    expect(
+      db.get(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'uc_user_preferences'",
+      ),
+    ).toBeUndefined();
+    expect(db.all<{ name: string }>('PRAGMA table_info(uc_users)').map((column) => column.name)).not.toContain(
+      'onboarding_completed',
+    );
+  });
+
+  it('rejects an incomplete legacy UserControl join instead of inventing defaults', () => {
+    const legacyMigrations = join(dir, 'legacy-migrations');
+    mkdirSync(legacyMigrations);
+    copyFileSync(
+      join(defaultMigrationsDir, '0001_init.sql'),
+      join(legacyMigrations, '0001_init.sql'),
+    );
+    copyFileSync(
+      join(defaultMigrationsDir, '0002_onboarding_step.sql'),
+      join(legacyMigrations, '0002_onboarding_step.sql'),
+    );
+
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, legacyMigrations);
+    db.run('INSERT INTO uc_users (user_id, created_at_ms) VALUES (?, ?)', 'orphan-user', 1);
+
+    expect(() => runMigrations(db, defaultMigrationsDir)).toThrow(
+      /USER_CONTROL_STATE_CORRUPT/,
+    );
+    expect(
+      db.get<{ user_id: string }>('SELECT user_id FROM uc_users WHERE user_id = ?', 'orphan-user'),
+    ).toEqual({ user_id: 'orphan-user' });
+    expect(
+      db.get(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'uc_user_preferences'",
+      ),
+    ).toBeDefined();
+    expect(
+      db.get('SELECT version FROM app_schema_migrations WHERE version = 3'),
+    ).toBeUndefined();
+  });
+
+  it('rejects legacy done state without a confirmed locale', () => {
+    const legacyMigrations = join(dir, 'legacy-migrations');
+    mkdirSync(legacyMigrations);
+    copyFileSync(
+      join(defaultMigrationsDir, '0001_init.sql'),
+      join(legacyMigrations, '0001_init.sql'),
+    );
+    copyFileSync(
+      join(defaultMigrationsDir, '0002_onboarding_step.sql'),
+      join(legacyMigrations, '0002_onboarding_step.sql'),
+    );
+
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, legacyMigrations);
+    db.run('INSERT INTO uc_users (user_id, created_at_ms) VALUES (?, ?)', 'user-1', 1);
+    db.run(
+      `INSERT INTO uc_user_preferences
+         (user_id, locale, onboarding_completed, onboarding_step, updated_at_ms)
+       VALUES (?, NULL, 1, 'done', ?)`,
+      'user-1',
+      2,
+    );
+
+    expect(() => runMigrations(db, defaultMigrationsDir)).toThrow(
+      /USER_CONTROL_STATE_CORRUPT/,
+    );
+    expect(
+      db.get('SELECT version FROM app_schema_migrations WHERE version = 3'),
+    ).toBeUndefined();
+  });
+
+  it('rejects multiple legacy local users instead of selecting one arbitrarily', () => {
+    const legacyMigrations = join(dir, 'legacy-migrations');
+    mkdirSync(legacyMigrations);
+    copyFileSync(
+      join(defaultMigrationsDir, '0001_init.sql'),
+      join(legacyMigrations, '0001_init.sql'),
+    );
+    copyFileSync(
+      join(defaultMigrationsDir, '0002_onboarding_step.sql'),
+      join(legacyMigrations, '0002_onboarding_step.sql'),
+    );
+
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, legacyMigrations);
+    for (const userId of ['user-1', 'user-2']) {
+      db.run('INSERT INTO uc_users (user_id, created_at_ms) VALUES (?, ?)', userId, 1);
+      db.run(
+        `INSERT INTO uc_user_preferences
+           (user_id, locale, onboarding_completed, onboarding_step, updated_at_ms)
+         VALUES (?, 'en', 1, 'done', ?)`,
+        userId,
+        2,
+      );
+    }
+
+    expect(() => runMigrations(db, defaultMigrationsDir)).toThrow(
+      /USER_CONTROL_STATE_CORRUPT/,
+    );
+    expect(
+      db.get('SELECT version FROM app_schema_migrations WHERE version = 3'),
+    ).toBeUndefined();
+  });
+
+  it('enforces one local UserControl row at the database boundary', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    db.run(
+      `INSERT INTO uc_users
+         (user_id, locale, onboarding_step, created_at_ms, updated_at_ms)
+       VALUES ('user-1', NULL, 'bookmark', 1, 1)`,
+    );
+
+    expect(() =>
+      db.run(
+        `INSERT INTO uc_users
+           (user_id, locale, onboarding_step, created_at_ms, updated_at_ms)
+         VALUES ('user-2', NULL, 'bookmark', 1, 1)`,
+      ),
+    ).toThrow(/UNIQUE/);
   });
 
   it('produces a consistent backup via the SQLite backup API', async () => {

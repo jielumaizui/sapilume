@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
-import type { OnboardingStep } from '@sapilume/contracts';
+import type {
+  OnboardingStep,
+  UserControlState,
+} from '@sapilume/core/user-control-contract';
 import * as api from './api';
 import type { SessionInfo } from './api';
 import { detectInitialLocale, STRINGS, translate as t, type Locale } from './i18n';
@@ -35,21 +38,20 @@ function LanguageSwitch(props: {
 
 function Onboarding(props: {
   locale: Locale;
-  initialStep: ActiveOnboardingStep;
+  step: ActiveOnboardingStep;
+  onAcknowledgeBookmark: () => Promise<void>;
   onSelectLocale: (locale: Locale) => Promise<void>;
   onFinish: () => Promise<void>;
 }) {
-  const [step, setStep] = useState<ActiveOnboardingStep>(props.initialStep);
   const [busy, setBusy] = useState(false);
   const [commandFailed, setCommandFailed] = useState(false);
   const { locale } = props;
 
-  const runCommand = async (command: () => Promise<void>, onSuccess?: () => void) => {
+  const runCommand = async (command: () => Promise<void>) => {
     setBusy(true);
     setCommandFailed(false);
     try {
       await command();
-      onSuccess?.();
     } catch {
       setCommandFailed(true);
     } finally {
@@ -57,8 +59,7 @@ function Onboarding(props: {
     }
   };
 
-  const goToLanguageStep = () =>
-    void runCommand(() => api.saveOnboardingStep('language'), () => setStep('language'));
+  const goToLanguageStep = () => void runCommand(props.onAcknowledgeBookmark);
 
   const selectLocale = (next: Locale) => void runCommand(() => props.onSelectLocale(next));
 
@@ -66,7 +67,7 @@ function Onboarding(props: {
 
   const error = commandFailed ? <p role="alert">{t('commandFailed', locale)}</p> : null;
 
-  if (step === 'bookmark') {
+  if (props.step === 'bookmark') {
     return (
       <main className="card">
         <header className="home-header">
@@ -78,7 +79,7 @@ function Onboarding(props: {
         <p className="bookmark-suggestion">{STRINGS.bookmarkSuggestionEn.en}</p>
         {error}
         <button type="button" className="primary" disabled={busy} onClick={goToLanguageStep}>
-          {t('bookmarkContinue', locale)} / {STRINGS.bookmarkContinue.en}
+          {STRINGS.bookmarkContinue.zh} / {STRINGS.bookmarkContinue.en}
         </button>
       </main>
     );
@@ -101,19 +102,19 @@ function Home(props: {
   locale: Locale;
   address: string;
   onSelectLocale: (locale: Locale) => Promise<void>;
-  onRerunOnboarding: () => void;
+  onRerunOnboarding: () => Promise<void>;
 }) {
   const { locale } = props;
   const [busy, setBusy] = useState(false);
   const [commandFailed, setCommandFailed] = useState(false);
-  const selectLocale = (next: Locale) => {
+  const runCommand = (command: () => Promise<void>) => {
     setBusy(true);
     setCommandFailed(false);
-    void props
-      .onSelectLocale(next)
+    void command()
       .catch(() => setCommandFailed(true))
       .finally(() => setBusy(false));
   };
+  const selectLocale = (next: Locale) => runCommand(() => props.onSelectLocale(next));
   return (
     <main className="card">
       <header className="home-header">
@@ -132,7 +133,7 @@ function Home(props: {
         </p>
         <p className="hint">{t('homeAddressHint', locale)}</p>
       </section>
-      <button type="button" onClick={props.onRerunOnboarding}>
+      <button type="button" disabled={busy} onClick={() => runCommand(props.onRerunOnboarding)}>
         {t('homeOnboardingRerun', locale)}
       </button>
     </main>
@@ -142,30 +143,38 @@ function Home(props: {
 export function App() {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [failed, setFailed] = useState(false);
-  const [locale, setLocale] = useState<Locale>(detectInitialLocale);
-  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [suggestedLocale] = useState<Locale>(detectInitialLocale);
+  const locale = session?.userControl.locale ?? suggestedLocale;
 
   useEffect(() => {
     api
       .fetchSession()
-      .then((info) => {
-        setSession(info);
-        if (info.preferences.locale !== null) {
-          setLocale(info.preferences.locale);
-        }
-        setShowOnboarding(!info.preferences.onboardingCompleted);
-      })
+      .then(setSession)
       .catch(() => setFailed(true));
   }, []);
 
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
+  const applyUserControl = (userControl: UserControlState): void => {
+    setSession((current) => (current === null ? current : { ...current, userControl }));
+  };
+
   const selectLocale = async (next: Locale): Promise<void> => {
-    await api.setLocale(next);
-    setLocale(next);
+    applyUserControl(await api.chooseLocale(next));
+  };
+
+  const acknowledgeBookmark = async (): Promise<void> => {
+    applyUserControl(await api.acknowledgeBookmark());
   };
 
   const finishOnboarding = async (): Promise<void> => {
-    await api.completeOnboarding();
-    setShowOnboarding(false);
+    applyUserControl(await api.completeOnboarding(locale));
+  };
+
+  const restartOnboarding = async (): Promise<void> => {
+    applyUserControl(await api.restartOnboarding());
   };
 
   if (failed) {
@@ -174,12 +183,12 @@ export function App() {
   if (!session) {
     return <main className="card">{t('loading', locale)}</main>;
   }
-  if (showOnboarding) {
-    const savedStep = session.preferences.onboardingStep;
+  if (session.userControl.onboardingStep !== 'done') {
     return (
       <Onboarding
         locale={locale}
-        initialStep={savedStep === 'language' ? 'language' : 'bookmark'}
+        step={session.userControl.onboardingStep}
+        onAcknowledgeBookmark={acknowledgeBookmark}
         onSelectLocale={selectLocale}
         onFinish={finishOnboarding}
       />
@@ -190,7 +199,7 @@ export function App() {
       locale={locale}
       address={session.controlCenterAddress}
       onSelectLocale={selectLocale}
-      onRerunOnboarding={() => setShowOnboarding(true)}
+      onRerunOnboarding={restartOnboarding}
     />
   );
 }

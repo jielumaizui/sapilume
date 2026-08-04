@@ -1,6 +1,6 @@
-import type { Locale } from '@sapilume/contracts';
+import type { Locale } from '@sapilume/core/user-control-contract';
 
-export type { Locale } from '@sapilume/contracts';
+export type { Locale } from '@sapilume/core/user-control-contract';
 
 /**
  * Single bilingual string registry. The UI never hardcodes user-facing text;

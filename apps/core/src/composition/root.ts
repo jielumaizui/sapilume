@@ -19,7 +19,15 @@ import { UserControl } from '../modules/user-control/user-control.js';
 import { defaultControlCenterUiDir, defaultMigrationsDir } from './paths.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
-import { openTicketUrl, WebSessionBootstrap } from './web-session-bootstrap.js';
+import {
+  CONTROL_CENTER_BOOTSTRAP_SERVICE,
+  ensureBootstrapCredential,
+} from './control-center-credential.js';
+import {
+  ControlCenterBrowserOpenFailed,
+  openControlCenter,
+} from './control-center-launcher.js';
+import { WebSessionBootstrap } from './web-session-bootstrap.js';
 
 const AUTO_OPEN_SETTING_KEY = 'control_center.auto_opened_at_ms';
 
@@ -77,6 +85,8 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
   })();
   const runtimeFiles = new ControlCenterRuntimeFiles(dataDir);
   let publishedRuntimeId: string | null = null;
+  let createdCredentialAccount: string | null = null;
+  let installationPersisted = false;
 
   try {
     runMigrations(db, options.migrationsDir ?? defaultMigrationsDir);
@@ -86,8 +96,14 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     const sessions = new SqliteWebSessionRepository(db, config.webSessionTtlMs.value);
     const userControl = new UserControl(new SqliteUserControlRepository(db));
     const existing = installations.get();
+    installationPersisted = existing !== null;
     const installationId = existing?.installationId ?? randomUUID();
-    const bootstrapCredential = runtimeFiles.ensureBootstrapCredential();
+    const ensuredCredential = await ensureBootstrapCredential(platform.credentials, installationId);
+    if (ensuredCredential.created) {
+      createdCredentialAccount = installationId;
+    }
+    runtimeFiles.clearLegacyBootstrapCredential();
+    const bootstrapCredential = ensuredCredential.secret;
     const sessionBootstrap = new WebSessionBootstrap(
       bootstrapCredential,
       config.webSessionOpenTicketTtlMs.value,
@@ -141,12 +157,14 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       try {
         if (!existing) {
           installations.create(port, installationId);
+          installationPersisted = true;
         } else if (existing.controlCenterPort !== port) {
           installations.updateControlCenterPort(port);
         }
 
         const url = `http://${canonicalHostname}:${port}/`;
         const runtime = runtimeFiles.publish({
+          installationId,
           pid: process.pid,
           port,
           canonicalUrl: url,
@@ -156,16 +174,19 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
 
         const autoOpen = options.autoOpen ?? process.env['SAPILUME_NO_AUTO_OPEN'] !== '1';
         if (autoOpen && settings.get(AUTO_OPEN_SETTING_KEY) === null) {
+          let browserOpened = false;
           try {
-            const ticket = sessionBootstrap.issueOpenTicket(bootstrapCredential);
-            if (!ticket) {
-              throw new Error('WEB_BOOTSTRAP_CREDENTIAL_INVALID');
+            await openControlCenter({ dataDir }, platform);
+            browserOpened = true;
+          } catch (error) {
+            if (!(error instanceof ControlCenterBrowserOpenFailed)) {
+              throw error;
             }
-            await platform.openBrowser(openTicketUrl(url, ticket));
+            // OS browser opening is the only best-effort operation. The core
+            // remains available and retries on a later start.
+          }
+          if (browserOpened) {
             settings.set(AUTO_OPEN_SETTING_KEY, String(Date.now()));
-          } catch {
-            // Best-effort only: a missing browser must not take down an
-            // already listening core. A later start retries.
           }
         }
 
@@ -205,6 +226,16 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       db.close();
     }
     instanceLock.release();
+    if (createdCredentialAccount !== null && !installationPersisted) {
+      try {
+        await platform.credentials.delete(
+          CONTROL_CENTER_BOOTSTRAP_SERVICE,
+          createdCredentialAccount,
+        );
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'CORE_START_AND_CREDENTIAL_CLEANUP_FAILED');
+      }
+    }
     throw error;
   }
 }

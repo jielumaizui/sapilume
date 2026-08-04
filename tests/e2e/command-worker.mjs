@@ -1,0 +1,126 @@
+import { createConnection } from 'node:net';
+import {
+  executeOpenCommand,
+  executeServeCommand,
+} from '../../apps/core/dist/main.js';
+
+const mode = process.argv[2];
+const dataDir = process.argv[3];
+const credentialSocketPath = process.argv[4];
+
+if (mode === undefined || dataDir === undefined || credentialSocketPath === undefined) {
+  throw new Error('command worker requires mode, data-dir and credential socket');
+}
+
+class BrokerSecureCredentialStore {
+  request(payload) {
+    return new Promise((resolveRequest, rejectRequest) => {
+      const connection = createConnection(credentialSocketPath);
+      connection.setEncoding('utf8');
+      let buffer = '';
+      connection.once('connect', () => connection.write(`${JSON.stringify(payload)}\n`));
+      connection.on('data', (chunk) => {
+        buffer += chunk;
+        const newline = buffer.indexOf('\n');
+        if (newline < 0) {
+          return;
+        }
+        const response = JSON.parse(buffer.slice(0, newline));
+        connection.end();
+        if (response.ok) {
+          resolveRequest(response.result);
+        } else {
+          const error = new Error(response.error?.message ?? 'credential broker failed');
+          error.code = response.error?.code;
+          rejectRequest(error);
+        }
+      });
+      connection.once('error', rejectRequest);
+    });
+  }
+
+  async read(service, account) {
+    const result = await this.request({ operation: 'read', service, account });
+    return result.value;
+  }
+
+  async create(service, account, secret) {
+    await this.request({ operation: 'create', service, account, secret });
+  }
+
+  async delete(service, account) {
+    await this.request({ operation: 'delete', service, account });
+  }
+}
+
+class E2EPlatformAdapter {
+  kind = 'e2e-process';
+  credentials = new BrokerSecureCredentialStore();
+
+  defaultDataDir() {
+    return dataDir;
+  }
+
+  openBrowser(url) {
+    return new Promise((resolveOpen, rejectOpen) => {
+      if (process.send === undefined) {
+        rejectOpen(new Error('command worker IPC is unavailable'));
+        return;
+      }
+      process.send({ type: 'browser-open', url }, (error) => {
+        if (error) {
+          rejectOpen(error);
+        } else {
+          resolveOpen();
+        }
+      });
+    });
+  }
+}
+
+function send(message) {
+  process.send?.(message);
+}
+
+async function runCore(platform) {
+  const rawPort = process.argv[5];
+  const flags = {
+    dataDir,
+    ...(rawPort === undefined ? {} : { port: Number(rawPort) }),
+    noOpen: false,
+  };
+  const core = await executeServeCommand(flags, platform);
+  send({ type: 'core-ready', canonicalUrl: core.url });
+  process.on('message', (message) => {
+    if (message?.type === 'stop') {
+      void core.close().then(() => {
+        send({ type: 'core-stopped' });
+        setImmediate(() => process.exit(0));
+      });
+    }
+  });
+}
+
+async function runLauncher(platform) {
+  const opened = await executeOpenCommand({ dataDir, noOpen: false }, platform);
+  send({ type: 'launcher-done', canonicalUrl: opened.canonicalUrl });
+  setImmediate(() => process.exit(0));
+}
+
+const platform = new E2EPlatformAdapter();
+const operation = mode === 'core' ? runCore(platform) : mode === 'open' ? runLauncher(platform) : null;
+
+if (operation === null) {
+  throw new Error(`unknown command worker mode: ${mode}`);
+}
+
+operation.catch((error) => {
+  send({
+    type: 'fatal',
+    error: {
+      code: error?.code,
+      message: error instanceof Error ? error.message : String(error),
+    },
+  });
+  setImmediate(() => process.exit(1));
+});

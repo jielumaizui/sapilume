@@ -127,7 +127,10 @@ describe('loopback http adapter', () => {
     const cookie = bootstrapped.cookie;
     expect(cookie).toContain('sapilume_session=');
     expect(bootstrapped.csrf).toBeTruthy();
-    expect((bootstrapped.body['preferences'] as { onboardingCompleted: boolean }).onboardingCompleted).toBe(false);
+    expect((bootstrapped.body['userControl'] as { onboardingStep: string }).onboardingStep).toBe(
+      'bookmark',
+    );
+    expect(bootstrapped.body['userControl']).not.toHaveProperty('onboardingCompleted');
     expect(bootstrapped.body['controlCenterAddress']).toBe(`${canonicalOrigin(23117)}/`);
     await app.close();
   });
@@ -276,7 +279,7 @@ describe('loopback http adapter', () => {
       payload: { locale: 'en' },
     });
     expect(ok.statusCode).toBe(200);
-    expect(ok.json().preferences.locale).toBe('en');
+    expect(ok.json().userControl.locale).toBe('en');
     await app.close();
   });
 
@@ -351,36 +354,49 @@ describe('loopback http adapter', () => {
     await app.close();
   });
 
-  it('completes onboarding through the UserControl command', async () => {
+  it('completes onboarding with one canonical step and the confirmed locale', async () => {
     const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
     const host = { host: canonicalHost(23117) };
     const { cookie, csrf } = await bootstrapSession(app, 23117);
+    const headers = {
+      ...host,
+      origin: canonicalOrigin(23117),
+      cookie,
+      'content-type': 'application/json',
+      'x-sapilume-csrf': csrf,
+    };
+    const acknowledged = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/onboarding/bookmark',
+      headers,
+      payload: {},
+    });
+    expect(acknowledged.statusCode).toBe(200);
+    expect(acknowledged.json().userControl.onboardingStep).toBe('language');
+
     const response = await app.inject({
       method: 'POST',
       url: '/api/v1/user-control/onboarding/complete',
-      headers: {
-        ...host,
-        origin: canonicalOrigin(23117),
-        cookie,
-        'x-sapilume-csrf': csrf,
-      },
+      headers,
+      payload: { locale: 'en' },
     });
     expect(response.statusCode).toBe(200);
-    expect(response.json().preferences.onboardingCompleted).toBe(true);
-    expect(response.json().preferences.onboardingStep).toBe('done');
+    expect(response.json().userControl.locale).toBe('en');
+    expect(response.json().userControl.onboardingStep).toBe('done');
+    expect(response.json().userControl).not.toHaveProperty('onboardingCompleted');
     await app.close();
   });
 
-  it('persists onboarding progress so the flow is resumable', async () => {
+  it('persists the canonical onboarding step so the flow is resumable', async () => {
     const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
     const host = { host: canonicalHost(23117) };
     const origin = canonicalOrigin(23117);
     const { cookie, csrf, body } = await bootstrapSession(app, 23117);
-    expect((body['preferences'] as { onboardingStep: string }).onboardingStep).toBe('bookmark');
+    expect((body['userControl'] as { onboardingStep: string }).onboardingStep).toBe('bookmark');
 
     const saved = await app.inject({
       method: 'POST',
-      url: '/api/v1/user-control/onboarding/step',
+      url: '/api/v1/user-control/onboarding/bookmark',
       headers: {
         ...host,
         origin,
@@ -388,25 +404,18 @@ describe('loopback http adapter', () => {
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
       },
-      payload: { step: 'language' },
+      payload: {},
     });
     expect(saved.statusCode).toBe(200);
-    expect(saved.json().preferences.onboardingStep).toBe('language');
+    expect(saved.json().userControl.onboardingStep).toBe('language');
 
-    const invalid = await app.inject({
-      method: 'POST',
-      url: '/api/v1/user-control/onboarding/step',
-      headers: {
-        ...host,
-        origin,
-        cookie,
-        'content-type': 'application/json',
-        'x-sapilume-csrf': csrf,
-      },
-      payload: { step: 'done' },
+    const resumed = await app.inject({
+      method: 'GET',
+      url: '/api/v1/session',
+      headers: { ...host, cookie },
     });
-    expect(invalid.statusCode).toBe(400);
-    expect(invalid.json().error.code).toBe('ONBOARDING_STEP_INVALID');
+    expect(resumed.statusCode).toBe(200);
+    expect(resumed.json().userControl.onboardingStep).toBe('language');
     await app.close();
   });
 });

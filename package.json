@@ -9,7 +9,7 @@
   "packageManager": "pnpm@10.30.3",
   "scripts": {
     "build": "pnpm -r build",
-    "test": "pnpm --filter @sapilume/contracts build && pnpm -r --if-present test",
+    "test": "pnpm --filter @sapilume/core build && pnpm -r --if-present test",
     "test:e2e": "pnpm build && playwright test",
     "typecheck": "pnpm -r typecheck"
   },

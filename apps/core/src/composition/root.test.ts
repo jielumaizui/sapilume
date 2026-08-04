@@ -1,12 +1,27 @@
 import { createServer as createTcpServer } from 'node:net';
 import { request as httpRequest } from 'node:http';
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { FakePlatformAdapter } from '../platform/platform-adapter.js';
-import { openControlCenter } from '../main.js';
+import {
+  FakePlatformAdapter,
+  InMemorySecureCredentialStore,
+  type SecureCredentialStore,
+} from '../platform/platform-adapter.js';
+import { executeOpenCommand } from '../main.js';
+import { CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
+import { openControlCenter } from './control-center-launcher.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import {
   ControlCenterPortConflict,
@@ -91,25 +106,18 @@ function http(
   });
 }
 
-async function bootstrapBrowserSession(dataDir: string): Promise<{
+async function bootstrapBrowserSession(
+  dataDir: string,
+  platform: FakePlatformAdapter,
+): Promise<{
   canonicalUrl: string;
   cookie: string;
   csrf: string;
 }> {
-  const files = new ControlCenterRuntimeFiles(dataDir);
-  const runtime = files.read();
-  const credential = files.readBootstrapCredential();
-  if (!runtime || !credential) {
-    throw new Error('missing test runtime');
-  }
-  const canonical = new URL(runtime.canonicalUrl);
-  const directBase = `http://127.0.0.1:${runtime.port}`;
-  const ticketResponse = await http('POST', `${directBase}/api/v1/session/open-ticket`, {
-    host: canonical.host,
-    'x-sapilume-bootstrap': credential,
-    'content-length': '0',
-  });
-  const openUrl = new URL((JSON.parse(ticketResponse.body) as { openUrl: string }).openUrl);
+  const opened = await openControlCenter({ dataDir }, platform);
+  const canonical = new URL(opened.canonicalUrl);
+  const directBase = `http://127.0.0.1:${canonical.port}`;
+  const openUrl = new URL(opened.openUrl);
   const ticket = new URLSearchParams(openUrl.hash.slice(1)).get('sapilume-bootstrap');
   if (!ticket) {
     throw new Error('missing test ticket');
@@ -127,7 +135,7 @@ async function bootstrapBrowserSession(dataDir: string): Promise<{
   const setCookie = bootstrap.headers['set-cookie'];
   const cookie = (Array.isArray(setCookie) ? setCookie[0] : setCookie)?.split(';')[0] as string;
   return {
-    canonicalUrl: runtime.canonicalUrl,
+    canonicalUrl: opened.canonicalUrl,
     cookie,
     csrf: (JSON.parse(bootstrap.body) as { csrfToken: string }).csrfToken,
   };
@@ -151,6 +159,26 @@ describe('core lifecycle', () => {
     running.push(second);
     expect(second.port).toBe(port);
     expect(platform.openedUrls).toHaveLength(1);
+  });
+
+  it('routes first auto-open through the same SecureCredentialStore launcher path', async () => {
+    const dataDir = makeDataDir();
+    let reads = 0;
+    const credentials: SecureCredentialStore = {
+      read: () => {
+        reads += 1;
+        return Promise.resolve(reads === 1 ? 'A'.repeat(43) : 'B'.repeat(43));
+      },
+      create: () => Promise.reject(new Error('unexpected create')),
+      delete: () => Promise.resolve(),
+    };
+    const platform = new FakePlatformAdapter(dataDir, credentials);
+
+    await expect(
+      startCore({ dataDir, platform, port: await freePort() }),
+    ).rejects.toMatchObject({ code: 'CONTROL_CENTER_BOOTSTRAP_CREDENTIAL_REJECTED' });
+    expect(reads).toBe(2);
+    expect(platform.openedUrls).toEqual([]);
   });
 
   it('persists an explicitly changed canonical port for later restarts', async () => {
@@ -225,31 +253,112 @@ describe('core lifecycle', () => {
     expect(recovered.port).toBeGreaterThan(0);
   });
 
-  it('reasserts owner-only permissions on the bootstrap credential', async () => {
+  it('stores the long-lived bootstrap credential only in SecureCredentialStore', async () => {
     const dataDir = makeDataDir();
     const platform = new FakePlatformAdapter(dataDir);
     const credentialPath = join(dataDir, 'control-center.bootstrap');
 
-    const first = await startCore({
+    const core = await startCore({
       dataDir,
       platform,
       port: await freePort(),
       autoOpen: false,
     });
-    await first.close();
-    chmodSync(credentialPath, 0o644);
+    running.push(core);
+    const runtime = new ControlCenterRuntimeFiles(dataDir).read();
 
-    const restarted = await startCore({
-      dataDir,
-      platform,
-      port: await freePort(),
-      autoOpen: false,
-    });
-    running.push(restarted);
-    expect(statSync(credentialPath).mode & 0o777).toBe(0o600);
+    expect(existsSync(credentialPath)).toBe(false);
+    expect(runtime).toMatchObject({ installationId: expect.any(String) });
+    expect(
+      await platform.credentials.read(
+        CONTROL_CENTER_BOOTSTRAP_SERVICE,
+        (runtime as { installationId: string }).installationId,
+      ),
+    ).toEqual(expect.any(String));
   });
 
-  it('recovers browser session cookies and preferences across core restarts', async () => {
+  it('deletes an exact legacy plaintext credential without importing its value', async () => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    const legacyCredentialPath = join(dataDir, 'control-center.bootstrap');
+    const legacySecret = 'legacy-secret-that-must-never-be-imported';
+    writeFileSync(legacyCredentialPath, legacySecret, { mode: 0o600 });
+
+    const core = await startCore({
+      dataDir,
+      platform,
+      port: await freePort(),
+      autoOpen: false,
+    });
+    running.push(core);
+    const runtime = new ControlCenterRuntimeFiles(dataDir).read();
+
+    expect(existsSync(legacyCredentialPath)).toBe(false);
+    expect(
+      await platform.credentials.read(
+        CONTROL_CENTER_BOOTSTRAP_SERVICE,
+        (runtime as { installationId: string }).installationId,
+      ),
+    ).not.toBe(legacySecret);
+  });
+
+  it('unlinks an exact legacy symlink without touching its target', async () => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    const target = join(dataDir, 'protected-target');
+    const legacyCredentialPath = join(dataDir, 'control-center.bootstrap');
+    writeFileSync(target, 'keep-me');
+    symlinkSync(target, legacyCredentialPath);
+
+    const core = await startCore({
+      dataDir,
+      platform,
+      port: await freePort(),
+      autoOpen: false,
+    });
+    running.push(core);
+
+    expect(existsSync(legacyCredentialPath)).toBe(false);
+    expect(readFileSync(target, 'utf8')).toBe('keep-me');
+  });
+
+  it('fails on an abnormal legacy path and removes a newly-created credential', async () => {
+    const dataDir = makeDataDir();
+    mkdirSync(join(dataDir, 'control-center.bootstrap'));
+    const memory = new InMemorySecureCredentialStore();
+    let createdAccount: string | null = null;
+    let deletedAccount: string | null = null;
+    const credentials: SecureCredentialStore = {
+      read: (service, account) => memory.read(service, account),
+      create: async (service, account, secret) => {
+        createdAccount = account;
+        await memory.create(service, account, secret);
+      },
+      delete: async (service, account) => {
+        deletedAccount = account;
+        await memory.delete(service, account);
+      },
+    };
+    const platform = new FakePlatformAdapter(dataDir, credentials);
+
+    await expect(
+      startCore({ dataDir, platform, port: await freePort(), autoOpen: false }),
+    ).rejects.toThrow('LEGACY_BOOTSTRAP_CREDENTIAL_UNSAFE_TYPE');
+
+    expect(createdAccount).not.toBeNull();
+    expect(deletedAccount).toBe(createdAccount);
+    if (createdAccount === null) {
+      throw new Error('credential was not created');
+    }
+    expect(
+      await memory.read(
+        CONTROL_CENTER_BOOTSTRAP_SERVICE,
+        createdAccount,
+      ),
+    ).toBeNull();
+  });
+
+  it('recovers browser session cookies and UserControl state across core restarts', async () => {
     const dataDir = makeDataDir();
     const platform = new FakePlatformAdapter(dataDir);
     const port = await freePort();
@@ -257,7 +366,7 @@ describe('core lifecycle', () => {
     const first = await startCore({ dataDir, platform, port });
     running.push(first);
     const base = `http://127.0.0.1:${port}`;
-    const browserSession = await bootstrapBrowserSession(dataDir);
+    const browserSession = await bootstrapBrowserSession(dataDir, platform);
     const canonical = new URL(browserSession.canonicalUrl);
 
     const setLocale = await http(
@@ -285,9 +394,9 @@ describe('core lifecycle', () => {
     });
     expect(recovered.status).toBe(200);
     const state = JSON.parse(recovered.body) as {
-      preferences: { locale: string | null; onboardingCompleted: boolean };
+      userControl: { locale: string | null; onboardingStep: 'bookmark' | 'language' | 'done' };
     };
-    expect(state.preferences.locale).toBe('en');
+    expect(state.userControl.locale).toBe('en');
   });
 
   it('serves liveness without installation details', async () => {
@@ -314,18 +423,49 @@ describe('core lifecycle', () => {
 
   it('opens the Control Center without opening SQLite in the launcher process', async () => {
     const dataDir = makeDataDir();
-    const corePlatform = new FakePlatformAdapter(dataDir);
-    const launcherPlatform = new FakePlatformAdapter(dataDir);
+    const systemCredentials = new InMemorySecureCredentialStore();
+    const corePlatform = new FakePlatformAdapter(dataDir, systemCredentials);
+    const launcherPlatform = new FakePlatformAdapter(dataDir, systemCredentials);
     const port = await freePort();
     const core = await startCore({ dataDir, platform: corePlatform, port, autoOpen: false });
     running.push(core);
 
     renameSync(join(dataDir, 'sapilume.db'), join(dataDir, 'sapilume.db.held-by-core'));
-    const opened = await openControlCenter({ dataDir }, launcherPlatform);
+    const opened = await executeOpenCommand(
+      { dataDir, noOpen: false },
+      launcherPlatform,
+    );
 
     expect(opened.canonicalUrl).toBe(core.url);
     expect(launcherPlatform.openedUrls).toEqual([opened.openUrl]);
     expect(new URL(opened.openUrl).hash).toMatch(/^#sapilume-bootstrap=/);
+  });
+
+  it('reports a rejected Keychain credential instead of disguising it as an offline core', async () => {
+    const dataDir = makeDataDir();
+    const corePlatform = new FakePlatformAdapter(dataDir);
+    const core = await startCore({
+      dataDir,
+      platform: corePlatform,
+      port: await freePort(),
+      autoOpen: false,
+    });
+    running.push(core);
+    const runtime = new ControlCenterRuntimeFiles(dataDir).read();
+    if (!runtime) {
+      throw new Error('missing runtime descriptor');
+    }
+    const wrongCredentials = new InMemorySecureCredentialStore();
+    await wrongCredentials.create(
+      CONTROL_CENTER_BOOTSTRAP_SERVICE,
+      runtime.installationId,
+      'wrong-credential-that-is-long-enough',
+    );
+    const launcherPlatform = new FakePlatformAdapter(dataDir, wrongCredentials);
+
+    await expect(
+      executeOpenCommand({ dataDir, noOpen: false }, launcherPlatform),
+    ).rejects.toMatchObject({ code: 'CONTROL_CENTER_BOOTSTRAP_CREDENTIAL_REJECTED' });
   });
 
   it('rejects invalid explicit ports instead of persisting them', async () => {

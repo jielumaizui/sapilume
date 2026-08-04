@@ -2,17 +2,25 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import {
-  isLocale,
-  isOnboardingStep,
-  type ControlCenterSession,
-  type UserPreferences,
-} from '@sapilume/contracts';
+  ControlCenterOpenTicketResponseSchema,
+  ControlCenterSessionSchema,
+} from './control-center-contract.js';
 import {
   openTicketUrl,
   type WebSessionBootstrap,
 } from '../../composition/web-session-bootstrap.js';
 import type { WebSessions } from '../../composition/web-sessions.js';
-import type { UserControl, UserControlState } from '../../modules/user-control/user-control.js';
+import {
+  UserControlStateCorrupt,
+  UserControlTransitionInvalid,
+  type UserControl,
+  type UserControlState,
+} from '../../modules/user-control/user-control.js';
+import {
+  UserControlCommandResponseSchema,
+  UserControlEmptyCommandSchema,
+  UserControlLocaleCommandSchema,
+} from '../../modules/user-control/user-control-contract.js';
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', '::1', 'localhost']);
 
@@ -52,12 +60,18 @@ function sendError(reply: FastifyReply, statusCode: number, code: string): Fasti
   return reply.code(statusCode).send({ error: { code } });
 }
 
-function toPreferences(state: UserControlState): UserPreferences {
-  return {
-    locale: state.locale,
-    onboardingCompleted: state.onboardingCompleted,
-    onboardingStep: state.onboardingStep,
-  };
+function userControlResponse(reply: FastifyReply, operation: () => UserControlState) {
+  try {
+    return UserControlCommandResponseSchema.parse({ userControl: operation() });
+  } catch (error) {
+    if (error instanceof UserControlTransitionInvalid) {
+      return sendError(reply, 409, error.code);
+    }
+    if (error instanceof UserControlStateCorrupt) {
+      return sendError(reply, 500, error.code);
+    }
+    throw error;
+  }
 }
 
 function parseCookieHeader(header: string | undefined, name: string): string | undefined {
@@ -167,7 +181,9 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     if (!ticket) {
       return sendError(reply, 401, 'WEB_BOOTSTRAP_CREDENTIAL_INVALID');
     }
-    return { openUrl: openTicketUrl(canonicalAddress, ticket) };
+    return ControlCenterOpenTicketResponseSchema.parse({
+      openUrl: openTicketUrl(canonicalAddress, ticket),
+    });
   });
 
   app.post('/api/v1/session/bootstrap', async (request, reply) => {
@@ -185,12 +201,12 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       )}`,
     );
     const state = options.userControl.getState();
-    return {
+    return ControlCenterSessionSchema.parse({
       sessionId: issued.sessionId,
       csrfToken: issued.csrfToken,
-      preferences: toPreferences(state),
+      userControl: state,
       controlCenterAddress: canonicalAddress,
-    } satisfies ControlCenterSession;
+    });
   });
 
   app.get('/api/v1/session', async (request, reply) => {
@@ -205,36 +221,44 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       );
     }
     const state = options.userControl.getState();
-    return {
+    return ControlCenterSessionSchema.parse({
       sessionId: existing.sessionId,
       csrfToken: existing.csrfToken,
-      preferences: toPreferences(state),
+      userControl: state,
       controlCenterAddress: canonicalAddress,
-    } satisfies ControlCenterSession;
+    });
   });
 
   app.post('/api/v1/user-control/locale', async (request, reply) => {
-    const body = request.body as unknown;
-    const locale =
-      typeof body === 'object' && body !== null ? (body as { locale?: unknown }).locale : undefined;
-    if (!isLocale(locale)) {
+    const parsed = UserControlLocaleCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
       return sendError(reply, 400, 'LOCALE_INVALID');
     }
-    return { preferences: toPreferences(options.userControl.setLocale(locale)) };
+    return userControlResponse(reply, () => options.userControl.chooseLocale(parsed.data.locale));
   });
 
-  app.post('/api/v1/user-control/onboarding/step', async (request, reply) => {
-    const body = request.body as unknown;
-    const step =
-      typeof body === 'object' && body !== null ? (body as { step?: unknown }).step : undefined;
-    if (!isOnboardingStep(step) || step === 'done') {
-      return sendError(reply, 400, 'ONBOARDING_STEP_INVALID');
+  app.post('/api/v1/user-control/onboarding/bookmark', async (request, reply) => {
+    if (!UserControlEmptyCommandSchema.safeParse(request.body).success) {
+      return sendError(reply, 400, 'ONBOARDING_COMMAND_INVALID');
     }
-    return { preferences: toPreferences(options.userControl.setOnboardingStep(step)) };
+    return userControlResponse(reply, () => options.userControl.acknowledgeBookmark());
   });
 
-  app.post('/api/v1/user-control/onboarding/complete', async () => {
-    return { preferences: toPreferences(options.userControl.completeOnboarding()) };
+  app.post('/api/v1/user-control/onboarding/complete', async (request, reply) => {
+    const parsed = UserControlLocaleCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'LOCALE_INVALID');
+    }
+    return userControlResponse(reply, () =>
+      options.userControl.completeOnboarding(parsed.data.locale),
+    );
+  });
+
+  app.post('/api/v1/user-control/onboarding/restart', async (request, reply) => {
+    if (!UserControlEmptyCommandSchema.safeParse(request.body).success) {
+      return sendError(reply, 400, 'ONBOARDING_COMMAND_INVALID');
+    }
+    return userControlResponse(reply, () => options.userControl.restartOnboarding());
   });
 
   app.setNotFoundHandler((request, reply) => {

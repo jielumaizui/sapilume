@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { config } from '../config.js';
 
 interface LockOwner {
   pid: number;
@@ -112,7 +113,7 @@ export function acquireCoreInstanceLock(requestedDataDir: string): CoreInstanceL
       // Treat it as live for a bounded interval instead of stealing it.
       if (!owner) {
         const ageMs = Date.now() - statSync(lockDir).mtimeMs;
-        if (ageMs < 5_000) {
+        if (ageMs < config.coreInstanceLockPublicationGraceMs.value) {
           throw new CoreAlreadyRunning(dataDir, null);
         }
       }

@@ -1,8 +1,13 @@
-import type {
-  ControlCenterSession,
-  Locale,
-  OnboardingStep,
-} from '@sapilume/contracts';
+import {
+  ControlCenterSessionSchema,
+  type ControlCenterSession,
+} from '@sapilume/core/control-center-contract';
+import {
+  UserControlCommandResponseSchema,
+  type Locale,
+  type UserControlCommandResponse,
+  type UserControlState,
+} from '@sapilume/core/user-control-contract';
 
 export type SessionInfo = ControlCenterSession;
 
@@ -31,12 +36,12 @@ export async function fetchSession(): Promise<SessionInfo> {
   if (!response.ok) {
     throw new Error(`session bootstrap failed: ${response.status}`);
   }
-  const info = (await response.json()) as SessionInfo;
+  const info = ControlCenterSessionSchema.parse(await response.json());
   csrfToken = info.csrfToken;
   return info;
 }
 
-async function postCommand(path: string, body?: unknown): Promise<void> {
+async function postCommand(path: string, body?: unknown): Promise<UserControlCommandResponse> {
   const response = await fetch(path, {
     method: 'POST',
     credentials: 'same-origin',
@@ -49,16 +54,21 @@ async function postCommand(path: string, body?: unknown): Promise<void> {
   if (!response.ok) {
     throw new Error(`command failed: ${path} -> ${response.status}`);
   }
+  return UserControlCommandResponseSchema.parse(await response.json());
 }
 
-export function setLocale(locale: Locale): Promise<void> {
-  return postCommand('/api/v1/user-control/locale', { locale });
+export async function chooseLocale(locale: Locale): Promise<UserControlState> {
+  return (await postCommand('/api/v1/user-control/locale', { locale })).userControl;
 }
 
-export function completeOnboarding(): Promise<void> {
-  return postCommand('/api/v1/user-control/onboarding/complete');
+export async function acknowledgeBookmark(): Promise<UserControlState> {
+  return (await postCommand('/api/v1/user-control/onboarding/bookmark')).userControl;
 }
 
-export function saveOnboardingStep(step: Exclude<OnboardingStep, 'done'>): Promise<void> {
-  return postCommand('/api/v1/user-control/onboarding/step', { step });
+export async function completeOnboarding(locale: Locale): Promise<UserControlState> {
+  return (await postCommand('/api/v1/user-control/onboarding/complete', { locale })).userControl;
+}
+
+export async function restartOnboarding(): Promise<UserControlState> {
+  return (await postCommand('/api/v1/user-control/onboarding/restart')).userControl;
 }

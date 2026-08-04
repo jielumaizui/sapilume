@@ -1,25 +1,35 @@
-import type {
-  Locale,
-  OnboardingStep,
-  UserPreferences,
-} from '@sapilume/contracts';
+import type { Locale, OnboardingStep, UserControlState } from './user-control-contract.js';
 
-export interface UserControlState {
-  userId: string;
-  /** Explicitly chosen UI language; null means "follow browser/OS". */
-  locale: Locale | null;
-  onboardingCompleted: boolean;
-  /** Persisted FirstRunOnboarding progress so the flow is resumable. */
-  onboardingStep: OnboardingStep;
-}
+export type { UserControlState } from './user-control-contract.js';
 
 /** UserControl persistence seam; implementations may only mutate uc_* state. */
 export interface UserControlRepository {
-  ensureUser(): string;
-  getPreferences(userId: string): UserPreferences;
-  setLocale(userId: string, locale: Locale): void;
-  setOnboardingStep(userId: string, step: OnboardingStep): void;
-  setOnboardingCompleted(userId: string): void;
+  getOrCreate(): UserControlState;
+  chooseLocale(userId: string, locale: Locale): boolean;
+  transitionOnboarding(
+    userId: string,
+    expectedStep: OnboardingStep,
+    nextStep: OnboardingStep,
+  ): boolean;
+  completeOnboarding(userId: string, locale: Locale): boolean;
+}
+
+export class UserControlStateCorrupt extends Error {
+  readonly code = 'USER_CONTROL_STATE_CORRUPT';
+
+  constructor() {
+    super('The authoritative UserControl state is missing or invalid');
+    this.name = 'UserControlStateCorrupt';
+  }
+}
+
+export class UserControlTransitionInvalid extends Error {
+  readonly code = 'USER_CONTROL_TRANSITION_INVALID';
+
+  constructor(readonly currentStep: OnboardingStep, readonly requestedStep: OnboardingStep) {
+    super(`Cannot move FirstRunOnboarding from ${currentStep} to ${requestedStep}`);
+    this.name = 'UserControlTransitionInvalid';
+  }
 }
 
 /**
@@ -31,26 +41,56 @@ export class UserControl {
   constructor(private readonly repository: UserControlRepository) {}
 
   getState(): UserControlState {
-    const userId = this.repository.ensureUser();
-    const preferences = this.repository.getPreferences(userId);
-    return { userId, ...preferences };
+    return this.repository.getOrCreate();
   }
 
-  setLocale(locale: Locale): UserControlState {
-    const userId = this.repository.ensureUser();
-    this.repository.setLocale(userId, locale);
+  chooseLocale(locale: Locale): UserControlState {
+    const current = this.getState();
+    if (!this.repository.chooseLocale(current.userId, locale)) {
+      throw new UserControlStateCorrupt();
+    }
     return this.getState();
   }
 
-  completeOnboarding(): UserControlState {
-    const userId = this.repository.ensureUser();
-    this.repository.setOnboardingCompleted(userId);
+  acknowledgeBookmark(): UserControlState {
+    const current = this.getState();
+    if (current.onboardingStep === 'language') {
+      return current;
+    }
+    if (current.onboardingStep !== 'bookmark') {
+      throw new UserControlTransitionInvalid(current.onboardingStep, 'language');
+    }
+    if (!this.repository.transitionOnboarding(current.userId, 'bookmark', 'language')) {
+      throw new UserControlStateCorrupt();
+    }
     return this.getState();
   }
 
-  setOnboardingStep(step: OnboardingStep): UserControlState {
-    const userId = this.repository.ensureUser();
-    this.repository.setOnboardingStep(userId, step);
+  completeOnboarding(locale: Locale): UserControlState {
+    const current = this.getState();
+    if (current.onboardingStep === 'done' && current.locale === locale) {
+      return current;
+    }
+    if (current.onboardingStep !== 'language') {
+      throw new UserControlTransitionInvalid(current.onboardingStep, 'done');
+    }
+    if (!this.repository.completeOnboarding(current.userId, locale)) {
+      throw new UserControlStateCorrupt();
+    }
+    return this.getState();
+  }
+
+  restartOnboarding(): UserControlState {
+    const current = this.getState();
+    if (current.onboardingStep === 'bookmark') {
+      return current;
+    }
+    if (current.onboardingStep !== 'done') {
+      throw new UserControlTransitionInvalid(current.onboardingStep, 'bookmark');
+    }
+    if (!this.repository.transitionOnboarding(current.userId, 'done', 'bookmark')) {
+      throw new UserControlStateCorrupt();
+    }
     return this.getState();
   }
 }

@@ -6,15 +6,25 @@
   "bin": {
     "sapilume": "dist/main.js"
   },
+  "exports": {
+    "./user-control-contract": {
+      "types": "./src/modules/user-control/user-control-contract.ts",
+      "import": "./dist/modules/user-control/user-control-contract.js"
+    },
+    "./control-center-contract": {
+      "types": "./src/adapters/loopback-http/control-center-contract.ts",
+      "import": "./dist/adapters/loopback-http/control-center-contract.js"
+    }
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "vitest run"
   },
   "dependencies": {
-    "@sapilume/contracts": "workspace:*",
     "better-sqlite3": "^12.4.1",
-    "fastify": "^5.6.2"
+    "fastify": "^5.6.2",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
