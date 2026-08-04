@@ -396,3 +396,73 @@ test('rerun state, stable address and language survive a core restart', async ({
   await expect(page.getByText('Healthy')).toBeVisible();
   await context.close();
 });
+
+test('projects can be created, renamed and selected while data uses stay off', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openControlCenter(page);
+  await expect(page.getByText('Healthy')).toBeVisible();
+
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+  await expect(page.getByText('No projects yet.')).toBeVisible();
+
+  const nameInput = page.getByRole('textbox', { name: 'New project name', exact: true });
+  await nameInput.fill('  Alpha Project  ');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(page.getByText('Alpha Project')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Set as current', exact: true }).click();
+  await expect(page.getByText('Current', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Rename', exact: true }).click();
+  const renameInput = page.getByRole('textbox', { name: 'Rename', exact: true });
+  await expect(renameInput).toHaveValue('Alpha Project');
+  await renameInput.fill('Alpha Renamed');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Alpha Renamed')).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText('Alpha Renamed')).toBeVisible();
+  await expect(page.getByText('Current', { exact: true })).toBeVisible();
+
+  await expect(page.getByRole('heading', { name: 'Data & privacy', exact: true })).toBeVisible();
+  await expect(page.getByText('New conversation capture')).toBeVisible();
+  await expect(page.getByText('Context delivery')).toBeVisible();
+  await expect(page.getByText('Off', { exact: true })).toHaveCount(2);
+
+  await page.getByRole('button', { name: '中文', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '项目', exact: true })).toBeVisible();
+  await expect(page.getByText('Alpha Renamed')).toBeVisible();
+  await expect(page.getByText('新对话采集')).toBeVisible();
+  await expect(page.getByText('Context 提供')).toBeVisible();
+  await expect(page.getByText('已关闭', { exact: true })).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await expect(page.getByText('Healthy')).toBeVisible();
+  await context.close();
+});
+
+test('a duplicate project name shows the conflict message instead of a generic failure', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openControlCenter(page);
+  await expect(page.getByText('Healthy')).toBeVisible();
+
+  const nameInput = page.getByRole('textbox', { name: 'New project name', exact: true });
+  await nameInput.fill('alpha renamed');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+
+  await expect(
+    page.getByText('A project with this name already exists. Please choose another name.'),
+  ).toBeVisible();
+  await expect(page.getByText('Alpha Renamed')).toHaveCount(1);
+  await context.close();
+});

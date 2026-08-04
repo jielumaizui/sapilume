@@ -11,7 +11,13 @@ describe('Control Center runtime contract', () => {
           userId: 'user-1',
           locale: 'en',
           onboardingStep: 'done',
+          defaultProjectId: null,
         },
+        projects: [{ projectId: 'project-1', name: 'Alpha' }],
+        dataUses: [
+          { useKind: 'NEW_CONVERSATION_CAPTURE', state: 'revoked', generation: 1 },
+          { useKind: 'CONTEXT_DELIVERY', state: 'granted', generation: 4 },
+        ],
         controlCenterAddress: 'http://sapilume-test.localhost:23117/',
       }).success,
     ).toBe(true);

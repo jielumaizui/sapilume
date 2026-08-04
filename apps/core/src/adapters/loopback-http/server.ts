@@ -10,13 +10,21 @@ import {
   type WebSessionBootstrap,
 } from '../../composition/web-session-bootstrap.js';
 import type { WebSessions } from '../../composition/web-sessions.js';
+import type { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import {
+  ProjectNameConflict,
+  ProjectNameInvalid,
+  ProjectUnknown,
   UserControlStateCorrupt,
   UserControlTransitionInvalid,
   type UserControl,
   type UserControlState,
 } from '../../modules/user-control/user-control.js';
 import {
+  ProjectCommandResponseSchema,
+  ProjectCreateCommandSchema,
+  ProjectRenameCommandSchema,
+  ProjectSelectCommandSchema,
   UserControlCommandResponseSchema,
   UserControlEmptyCommandSchema,
   UserControlLocaleCommandSchema,
@@ -37,6 +45,7 @@ export interface ControlCenterServerOptions {
   port: number;
   sessions: WebSessions;
   userControl: UserControl;
+  dataLifecycle: DataLifecycle;
   uiDir: string;
   cookieName: string;
   sessionTtlMs: number;
@@ -66,6 +75,36 @@ function userControlResponse(reply: FastifyReply, operation: () => UserControlSt
   } catch (error) {
     if (error instanceof UserControlTransitionInvalid) {
       return sendError(reply, 409, error.code);
+    }
+    if (error instanceof UserControlStateCorrupt) {
+      return sendError(reply, 500, error.code);
+    }
+    throw error;
+  }
+}
+
+function projectCommandResponse(
+  options: ControlCenterServerOptions,
+  reply: FastifyReply,
+  operation: () => unknown,
+) {
+  try {
+    // The operation result is deliberately discarded: the response re-reads
+    // the authoritative state after the write.
+    operation();
+    return ProjectCommandResponseSchema.parse({
+      userControl: options.userControl.getState(),
+      projects: options.userControl.listProjects(),
+    });
+  } catch (error) {
+    if (error instanceof ProjectNameInvalid) {
+      return sendError(reply, 400, error.code);
+    }
+    if (error instanceof ProjectNameConflict) {
+      return sendError(reply, 409, error.code);
+    }
+    if (error instanceof ProjectUnknown) {
+      return sendError(reply, 404, error.code);
     }
     if (error instanceof UserControlStateCorrupt) {
       return sendError(reply, 500, error.code);
@@ -172,6 +211,16 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     done();
   });
 
+  const sessionPayload = (session: { sessionId: string; csrfToken: string }) =>
+    ControlCenterSessionSchema.parse({
+      sessionId: session.sessionId,
+      csrfToken: session.csrfToken,
+      userControl: options.userControl.getState(),
+      projects: options.userControl.listProjects(),
+      dataUses: options.dataLifecycle.getPermissions(),
+      controlCenterAddress: canonicalAddress,
+    });
+
   app.get('/health/live', async () => ({ status: 'ok' }));
 
   app.post('/api/v1/session/open-ticket', async (request, reply) => {
@@ -200,13 +249,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
         options.sessionTtlMs / 1000,
       )}`,
     );
-    const state = options.userControl.getState();
-    return ControlCenterSessionSchema.parse({
-      sessionId: issued.sessionId,
-      csrfToken: issued.csrfToken,
-      userControl: state,
-      controlCenterAddress: canonicalAddress,
-    });
+    return sessionPayload(issued);
   });
 
   app.get('/api/v1/session', async (request, reply) => {
@@ -220,13 +263,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
         request.headers.cookie ? 'WEB_SESSION_INVALID' : 'WEB_SESSION_BOOTSTRAP_REQUIRED',
       );
     }
-    const state = options.userControl.getState();
-    return ControlCenterSessionSchema.parse({
-      sessionId: existing.sessionId,
-      csrfToken: existing.csrfToken,
-      userControl: state,
-      controlCenterAddress: canonicalAddress,
-    });
+    return sessionPayload(existing);
   });
 
   app.post('/api/v1/user-control/locale', async (request, reply) => {
@@ -259,6 +296,36 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       return sendError(reply, 400, 'ONBOARDING_COMMAND_INVALID');
     }
     return userControlResponse(reply, () => options.userControl.restartOnboarding());
+  });
+
+  app.post('/api/v1/user-control/projects', async (request, reply) => {
+    const parsed = ProjectCreateCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'PROJECT_COMMAND_INVALID');
+    }
+    return projectCommandResponse(options, reply, () =>
+      options.userControl.createProject(parsed.data.name),
+    );
+  });
+
+  app.post('/api/v1/user-control/projects/rename', async (request, reply) => {
+    const parsed = ProjectRenameCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'PROJECT_COMMAND_INVALID');
+    }
+    return projectCommandResponse(options, reply, () =>
+      options.userControl.renameProject(parsed.data.projectId, parsed.data.name),
+    );
+  });
+
+  app.post('/api/v1/user-control/projects/select', async (request, reply) => {
+    const parsed = ProjectSelectCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'PROJECT_COMMAND_INVALID');
+    }
+    return projectCommandResponse(options, reply, () =>
+      options.userControl.selectProject(parsed.data.projectId),
+    );
   });
 
   app.setNotFoundHandler((request, reply) => {

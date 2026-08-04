@@ -11,6 +11,10 @@
       "types": "./src/modules/user-control/user-control-contract.ts",
       "import": "./dist/modules/user-control/user-control-contract.js"
     },
+    "./data-lifecycle-contract": {
+      "types": "./src/modules/data-lifecycle/data-lifecycle-contract.ts",
+      "import": "./dist/modules/data-lifecycle/data-lifecycle-contract.js"
+    },
     "./control-center-contract": {
       "types": "./src/adapters/loopback-http/control-center-contract.ts",
       "import": "./dist/adapters/loopback-http/control-center-contract.js"

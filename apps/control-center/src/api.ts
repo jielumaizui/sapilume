@@ -1,15 +1,29 @@
 import {
+  ControlCenterErrorSchema,
   ControlCenterSessionSchema,
   type ControlCenterSession,
 } from '@sapilume/core/control-center-contract';
 import {
+  ProjectCommandResponseSchema,
   UserControlCommandResponseSchema,
   type Locale,
+  type ProjectCommandResponse,
   type UserControlCommandResponse,
   type UserControlState,
 } from '@sapilume/core/user-control-contract';
 
 export type SessionInfo = ControlCenterSession;
+
+/** A failed command whose server-side reason code is preserved for the UI. */
+export class ApiCommandError extends Error {
+  readonly code: string;
+
+  constructor(code: string, status: number) {
+    super(`command failed with ${status}: ${code}`);
+    this.name = 'ApiCommandError';
+    this.code = code;
+  }
+}
 
 let csrfToken: string | null = null;
 
@@ -20,6 +34,11 @@ function takeBootstrapTicket(): string | null {
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
   }
   return ticket;
+}
+
+async function errorCodeOf(response: Response): Promise<string> {
+  const parsed = ControlCenterErrorSchema.safeParse(await response.json().catch(() => null));
+  return parsed.success ? parsed.data.error.code : 'COMMAND_FAILED';
 }
 
 export async function fetchSession(): Promise<SessionInfo> {
@@ -41,7 +60,7 @@ export async function fetchSession(): Promise<SessionInfo> {
   return info;
 }
 
-async function postCommand(path: string, body?: unknown): Promise<UserControlCommandResponse> {
+async function post(path: string, body?: unknown): Promise<Response> {
   const response = await fetch(path, {
     method: 'POST',
     credentials: 'same-origin',
@@ -52,9 +71,19 @@ async function postCommand(path: string, body?: unknown): Promise<UserControlCom
     body: body === undefined ? '{}' : JSON.stringify(body),
   });
   if (!response.ok) {
-    throw new Error(`command failed: ${path} -> ${response.status}`);
+    throw new ApiCommandError(await errorCodeOf(response), response.status);
   }
+  return response;
+}
+
+async function postCommand(path: string, body?: unknown): Promise<UserControlCommandResponse> {
+  const response = await post(path, body);
   return UserControlCommandResponseSchema.parse(await response.json());
+}
+
+async function postProjectCommand(path: string, body: unknown): Promise<ProjectCommandResponse> {
+  const response = await post(path, body);
+  return ProjectCommandResponseSchema.parse(await response.json());
 }
 
 export async function chooseLocale(locale: Locale): Promise<UserControlState> {
@@ -71,4 +100,19 @@ export async function completeOnboarding(locale: Locale): Promise<UserControlSta
 
 export async function restartOnboarding(): Promise<UserControlState> {
   return (await postCommand('/api/v1/user-control/onboarding/restart')).userControl;
+}
+
+export async function createProject(name: string): Promise<ProjectCommandResponse> {
+  return postProjectCommand('/api/v1/user-control/projects', { name });
+}
+
+export async function renameProject(
+  projectId: string,
+  name: string,
+): Promise<ProjectCommandResponse> {
+  return postProjectCommand('/api/v1/user-control/projects/rename', { projectId, name });
+}
+
+export async function selectProject(projectId: string): Promise<ProjectCommandResponse> {
+  return postProjectCommand('/api/v1/user-control/projects/select', { projectId });
 }

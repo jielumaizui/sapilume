@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
+import type { DataUsePermissionView } from '@sapilume/core/data-lifecycle-contract';
 import type {
   OnboardingStep,
+  ProjectCommandResponse,
+  ProjectState,
   UserControlState,
 } from '@sapilume/core/user-control-contract';
 import * as api from './api';
@@ -98,13 +101,182 @@ function Onboarding(props: {
   );
 }
 
-function Home(props: {
+type ProjectFailure = 'conflict' | 'invalid' | 'generic' | null;
+
+function projectFailureOf(error: unknown): ProjectFailure {
+  if (error instanceof api.ApiCommandError) {
+    if (error.code === 'PROJECT_NAME_CONFLICT') {
+      return 'conflict';
+    }
+    if (error.code === 'PROJECT_NAME_INVALID') {
+      return 'invalid';
+    }
+  }
+  return 'generic';
+}
+
+function ProjectsSection(props: {
   locale: Locale;
-  address: string;
-  onSelectLocale: (locale: Locale) => Promise<void>;
-  onRerunOnboarding: () => Promise<void>;
+  projects: ProjectState[];
+  currentProjectId: string | null;
+  onCommand: (command: () => Promise<ProjectCommandResponse>) => Promise<void>;
 }) {
   const { locale } = props;
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<ProjectFailure>(null);
+  const [newName, setNewName] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
+  const runCommand = async (
+    command: () => Promise<ProjectCommandResponse>,
+    onSuccess?: () => void,
+  ) => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await props.onCommand(command);
+      onSuccess?.();
+    } catch (error) {
+      setFailure(projectFailureOf(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const failureMessage =
+    failure === 'conflict'
+      ? t('projectNameConflict', locale)
+      : failure === 'invalid'
+        ? t('projectNameInvalid', locale)
+        : failure === 'generic'
+          ? t('commandFailed', locale)
+          : null;
+
+  return (
+    <section>
+      <h2>{t('projectsTitle', locale)}</h2>
+      {props.projects.length === 0 ? <p className="hint">{t('projectsEmpty', locale)}</p> : null}
+      <ul className="project-list">
+        {props.projects.map((project) => {
+          const isCurrent = project.projectId === props.currentProjectId;
+          const isRenaming = renamingId === project.projectId;
+          return (
+            <li key={project.projectId} className="project-row">
+              {isRenaming ? (
+                <>
+                  <input
+                    type="text"
+                    value={renameDraft}
+                    disabled={busy}
+                    aria-label={t('projectRename', locale)}
+                    onChange={(event) => setRenameDraft(event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || renameDraft.trim().length === 0}
+                    onClick={() =>
+                      void runCommand(
+                        () => api.renameProject(project.projectId, renameDraft),
+                        () => setRenamingId(null),
+                      )
+                    }
+                  >
+                    {t('projectRenameSave', locale)}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => setRenamingId(null)}>
+                    {t('projectRenameCancel', locale)}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="project-name">{project.name}</span>
+                  {isCurrent ? (
+                    <span className="project-current">{t('projectCurrent', locale)}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void runCommand(() => api.selectProject(project.projectId))}
+                    >
+                      {t('projectSetCurrent', locale)}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setRenamingId(project.projectId);
+                      setRenameDraft(project.name);
+                    }}
+                  >
+                    {t('projectRename', locale)}
+                  </button>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <form
+        className="project-create"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void runCommand(() => api.createProject(newName), () => setNewName(''));
+        }}
+      >
+        <input
+          type="text"
+          value={newName}
+          disabled={busy}
+          placeholder={t('projectCreatePlaceholder', locale)}
+          aria-label={t('projectCreatePlaceholder', locale)}
+          onChange={(event) => setNewName(event.target.value)}
+        />
+        <button type="submit" disabled={busy || newName.trim().length === 0}>
+          {t('projectCreate', locale)}
+        </button>
+      </form>
+      {failureMessage ? <p role="alert">{failureMessage}</p> : null}
+    </section>
+  );
+}
+
+const DATA_USE_LABELS = {
+  NEW_CONVERSATION_CAPTURE: 'dataUseCapture',
+  CONTEXT_DELIVERY: 'dataUseContext',
+} as const;
+
+function DataPrivacySection(props: { locale: Locale; dataUses: DataUsePermissionView[] }) {
+  const { locale } = props;
+  return (
+    <section>
+      <h2>{t('dataPrivacyTitle', locale)}</h2>
+      <ul className="data-use-list">
+        {props.dataUses.map((permission) => (
+          <li key={permission.useKind} className="data-use-row">
+            <span>{t(DATA_USE_LABELS[permission.useKind], locale)}</span>
+            <span className={permission.state === 'granted' ? 'data-use-on' : 'data-use-off'}>
+              {permission.state === 'granted'
+                ? t('dataUseOn', locale)
+                : t('dataUseOff', locale)}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="hint">{t('dataUseHint', locale)}</p>
+    </section>
+  );
+}
+
+function Home(props: {
+  locale: Locale;
+  session: SessionInfo;
+  onSelectLocale: (locale: Locale) => Promise<void>;
+  onRerunOnboarding: () => Promise<void>;
+  onProjectCommand: (command: () => Promise<ProjectCommandResponse>) => Promise<void>;
+}) {
+  const { locale, session } = props;
   const [busy, setBusy] = useState(false);
   const [commandFailed, setCommandFailed] = useState(false);
   const runCommand = (command: () => Promise<void>) => {
@@ -129,10 +301,17 @@ function Home(props: {
       <section>
         <h2>{t('homeAddressTitle', locale)}</h2>
         <p>
-          <code>{props.address}</code>
+          <code>{session.controlCenterAddress}</code>
         </p>
         <p className="hint">{t('homeAddressHint', locale)}</p>
       </section>
+      <ProjectsSection
+        locale={locale}
+        projects={session.projects}
+        currentProjectId={session.userControl.defaultProjectId}
+        onCommand={props.onProjectCommand}
+      />
+      <DataPrivacySection locale={locale} dataUses={session.dataUses} />
       <button type="button" disabled={busy} onClick={() => runCommand(props.onRerunOnboarding)}>
         {t('homeOnboardingRerun', locale)}
       </button>
@@ -161,6 +340,14 @@ export function App() {
     setSession((current) => (current === null ? current : { ...current, userControl }));
   };
 
+  const applyProjectCommand = (result: ProjectCommandResponse): void => {
+    setSession((current) =>
+      current === null
+        ? current
+        : { ...current, userControl: result.userControl, projects: result.projects },
+    );
+  };
+
   const selectLocale = async (next: Locale): Promise<void> => {
     applyUserControl(await api.chooseLocale(next));
   };
@@ -175,6 +362,12 @@ export function App() {
 
   const restartOnboarding = async (): Promise<void> => {
     applyUserControl(await api.restartOnboarding());
+  };
+
+  const runProjectCommand = async (
+    command: () => Promise<ProjectCommandResponse>,
+  ): Promise<void> => {
+    applyProjectCommand(await command());
   };
 
   if (failed) {
@@ -197,9 +390,10 @@ export function App() {
   return (
     <Home
       locale={locale}
-      address={session.controlCenterAddress}
+      session={session}
       onSelectLocale={selectLocale}
       onRerunOnboarding={restartOnboarding}
+      onProjectCommand={runProjectCommand}
     />
   );
 }

@@ -43,6 +43,35 @@ export const STRINGS = {
     en: 'This address stays stable across restarts and is safe to bookmark; it carries no secrets.',
   },
   homeOnboardingRerun: { zh: '重新运行首次引导', en: 'Run first-time setup again' },
+  projectsTitle: { zh: '项目', en: 'Projects' },
+  projectsEmpty: {
+    zh: '还没有项目。创建一个项目来限定对话、认知和 Agent 的工作范围。',
+    en: 'No projects yet. Create one to scope conversations, cognition and agent work.',
+  },
+  projectCreatePlaceholder: { zh: '新项目名称', en: 'New project name' },
+  projectCreate: { zh: '创建', en: 'Create' },
+  projectCurrent: { zh: '当前', en: 'Current' },
+  projectSetCurrent: { zh: '设为当前', en: 'Set as current' },
+  projectRename: { zh: '重命名', en: 'Rename' },
+  projectRenameSave: { zh: '保存', en: 'Save' },
+  projectRenameCancel: { zh: '取消', en: 'Cancel' },
+  projectNameConflict: {
+    zh: '已存在同名项目，请换一个名称。',
+    en: 'A project with this name already exists. Please choose another name.',
+  },
+  projectNameInvalid: {
+    zh: '项目名称不能为空。',
+    en: 'The project name cannot be empty.',
+  },
+  dataPrivacyTitle: { zh: '数据与隐私', en: 'Data & privacy' },
+  dataUseCapture: { zh: '新对话采集', en: 'New conversation capture' },
+  dataUseContext: { zh: 'Context 提供', en: 'Context delivery' },
+  dataUseOn: { zh: '已开启', en: 'On' },
+  dataUseOff: { zh: '已关闭', en: 'Off' },
+  dataUseHint: {
+    zh: '两种数据用途相互独立，默认全部关闭；只有对应功能真实可用后才会开放授权。撤销数据用途、停止任务和删除数据是三个不同动作。',
+    en: 'These two data uses are independent and both stay off by default; granting opens only when the corresponding feature is real. Revoking data use, stopping a task and deleting data are three different actions.',
+  },
 } as const;
 
 export type StringKey = keyof typeof STRINGS;

@@ -11,6 +11,14 @@ function repositoryFor(state: UserControlState): UserControlRepository {
     chooseLocale: vi.fn(() => false),
     transitionOnboarding: vi.fn(() => false),
     completeOnboarding: vi.fn(() => false),
+    listProjects: vi.fn(() => []),
+    findProjectByName: vi.fn(() => null),
+    getProject: vi.fn(() => null),
+    insertProject: vi.fn(() => {
+      throw new Error('unexpected insertProject');
+    }),
+    renameProject: vi.fn(() => false),
+    setDefaultProject: vi.fn(() => false),
   };
 }
 
@@ -29,6 +37,7 @@ describe('UserControl transition invariants', () => {
       userId: 'user-1',
       locale: 'en',
       onboardingStep: 'done',
+      defaultProjectId: null,
     });
     expect(
       thrownBy(() => new UserControl(completedRepository).acknowledgeBookmark()),
@@ -39,6 +48,7 @@ describe('UserControl transition invariants', () => {
       userId: 'user-1',
       locale: null,
       onboardingStep: 'bookmark',
+      defaultProjectId: null,
     });
     expect(
       thrownBy(() => new UserControl(initialRepository).completeOnboarding('en')),
@@ -51,6 +61,7 @@ describe('UserControl transition invariants', () => {
       userId: 'user-1',
       locale: null,
       onboardingStep: 'language',
+      defaultProjectId: null,
     });
     expect(new UserControl(languageRepository).acknowledgeBookmark()).toMatchObject({
       onboardingStep: 'language',
@@ -61,6 +72,7 @@ describe('UserControl transition invariants', () => {
       userId: 'user-1',
       locale: 'en',
       onboardingStep: 'done',
+      defaultProjectId: null,
     });
     expect(new UserControl(completedRepository).completeOnboarding('en')).toMatchObject({
       onboardingStep: 'done',
@@ -71,6 +83,7 @@ describe('UserControl transition invariants', () => {
       userId: 'user-1',
       locale: null,
       onboardingStep: 'bookmark',
+      defaultProjectId: null,
     });
     expect(new UserControl(initialRepository).restartOnboarding()).toMatchObject({
       onboardingStep: 'bookmark',
@@ -82,22 +95,22 @@ describe('UserControl transition invariants', () => {
     const failures = [
       thrownBy(() =>
         new UserControl(
-          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'bookmark' }),
+          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'bookmark', defaultProjectId: null }),
         ).chooseLocale('en'),
       ),
       thrownBy(() =>
         new UserControl(
-          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'bookmark' }),
+          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'bookmark', defaultProjectId: null }),
         ).acknowledgeBookmark(),
       ),
       thrownBy(() =>
         new UserControl(
-          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'language' }),
+          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'language', defaultProjectId: null }),
         ).completeOnboarding('en'),
       ),
       thrownBy(() =>
         new UserControl(
-          repositoryFor({ userId: 'user-1', locale: 'en', onboardingStep: 'done' }),
+          repositoryFor({ userId: 'user-1', locale: 'en', onboardingStep: 'done', defaultProjectId: null }),
         ).restartOnboarding(),
       ),
     ];

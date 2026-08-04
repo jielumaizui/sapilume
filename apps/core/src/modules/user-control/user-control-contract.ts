@@ -11,6 +11,7 @@ const incompleteUserControlStateSchema = z
     userId: z.string().min(1),
     locale: LocaleSchema.nullable(),
     onboardingStep: z.enum(['bookmark', 'language']),
+    defaultProjectId: z.string().min(1).nullable(),
   })
   .strict();
 
@@ -19,6 +20,7 @@ const completedUserControlStateSchema = z
     userId: z.string().min(1),
     locale: LocaleSchema,
     onboardingStep: z.literal('done'),
+    defaultProjectId: z.string().min(1).nullable(),
   })
   .strict();
 
@@ -38,3 +40,29 @@ export const UserControlCommandResponseSchema = z
 export type UserControlCommandResponse = z.infer<
   typeof UserControlCommandResponseSchema
 >;
+
+export const ProjectStateSchema = z
+  .object({
+    projectId: z.string().min(1),
+    name: z.string().min(1),
+  })
+  .strict();
+export type ProjectState = z.infer<typeof ProjectStateSchema>;
+
+export const ProjectCreateCommandSchema = z.object({ name: z.string().min(1) }).strict();
+
+export const ProjectRenameCommandSchema = z
+  .object({ projectId: z.string().min(1), name: z.string().min(1) })
+  .strict();
+
+export const ProjectSelectCommandSchema = z
+  .object({ projectId: z.string().min(1) })
+  .strict();
+
+export const ProjectCommandResponseSchema = z
+  .object({
+    userControl: UserControlStateSchema,
+    projects: z.array(ProjectStateSchema),
+  })
+  .strict();
+export type ProjectCommandResponse = z.infer<typeof ProjectCommandResponseSchema>;

@@ -32,6 +32,7 @@ describe('UserControl', () => {
       userId: expect.any(String),
       locale: null,
       onboardingStep: 'bookmark',
+      defaultProjectId: null,
     });
     expect(userControl.getState()).toEqual(state);
   });

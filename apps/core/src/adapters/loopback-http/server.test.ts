@@ -3,11 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../sqlite/database.js';
+import { SqliteDataLifecycleRepository } from '../sqlite/data-lifecycle-repository.js';
 import { SqliteUserControlRepository } from '../sqlite/user-control-repository.js';
 import { SqliteWebSessionRepository } from '../sqlite/web-session-repository.js';
 import { runMigrations } from '../sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { WebSessionBootstrap } from '../../composition/web-session-bootstrap.js';
+import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import {
   buildControlCenterServer,
@@ -32,6 +34,7 @@ function makeServerOptions(db: SqliteDatabase): Omit<ControlCenterServerOptions,
     host: '127.0.0.1',
     sessions: new SqliteWebSessionRepository(db, 60_000),
     userControl: new UserControl(new SqliteUserControlRepository(db)),
+    dataLifecycle: new DataLifecycle(new SqliteDataLifecycleRepository(db)),
     uiDir: join(mkdtempSync(join(tmpdir(), 'sapilume-ui-')), 'missing-ui'),
     cookieName: 'sapilume_session',
     sessionTtlMs: 60_000,
@@ -416,6 +419,119 @@ describe('loopback http adapter', () => {
     });
     expect(resumed.statusCode).toBe(200);
     expect(resumed.json().userControl.onboardingStep).toBe('language');
+    await app.close();
+  });
+
+  it('serves projects and default-deny data uses in the session payload', async () => {
+    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const { body } = await bootstrapSession(app, 23117);
+
+    expect(body['projects']).toEqual([]);
+    expect(body['dataUses']).toEqual([
+      { useKind: 'NEW_CONVERSATION_CAPTURE', state: 'revoked', generation: 1 },
+      { useKind: 'CONTEXT_DELIVERY', state: 'revoked', generation: 1 },
+    ]);
+    expect(body['userControl']).toMatchObject({ defaultProjectId: null });
+    await app.close();
+  });
+
+  it('creates, renames and selects projects through guarded write routes', async () => {
+    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const host = { host: canonicalHost(23117) };
+    const origin = canonicalOrigin(23117);
+    const { cookie, csrf } = await bootstrapSession(app, 23117);
+    const headers = {
+      ...host,
+      origin,
+      cookie,
+      'content-type': 'application/json',
+      'x-sapilume-csrf': csrf,
+    };
+
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/projects',
+      headers,
+      payload: { name: '  Alpha  ' },
+    });
+    expect(created.statusCode).toBe(200);
+    expect(created.json().projects).toEqual([
+      { projectId: expect.any(String), name: 'Alpha' },
+    ]);
+    expect(created.json().userControl.defaultProjectId).toBeNull();
+    const projectId = created.json().projects[0].projectId as string;
+
+    const duplicate = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/projects',
+      headers,
+      payload: { name: 'ALPHA' },
+    });
+    expect(duplicate.statusCode).toBe(409);
+    expect(duplicate.json().error.code).toBe('PROJECT_NAME_CONFLICT');
+
+    const blank = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/projects',
+      headers,
+      payload: { name: '   ' },
+    });
+    expect(blank.statusCode).toBe(400);
+    expect(blank.json().error.code).toBe('PROJECT_NAME_INVALID');
+
+    const malformed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/projects',
+      headers,
+      payload: { name: '' },
+    });
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.json().error.code).toBe('PROJECT_COMMAND_INVALID');
+
+    const renamed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/projects/rename',
+      headers,
+      payload: { projectId, name: 'Beta' },
+    });
+    expect(renamed.statusCode).toBe(200);
+    expect(renamed.json().projects).toEqual([{ projectId, name: 'Beta' }]);
+
+    const renameMissing = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/projects/rename',
+      headers,
+      payload: { projectId: 'missing-project', name: 'Gamma' },
+    });
+    expect(renameMissing.statusCode).toBe(404);
+    expect(renameMissing.json().error.code).toBe('PROJECT_UNKNOWN');
+
+    const selected = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/projects/select',
+      headers,
+      payload: { projectId },
+    });
+    expect(selected.statusCode).toBe(200);
+    expect(selected.json().userControl.defaultProjectId).toBe(projectId);
+
+    const selectMissing = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/projects/select',
+      headers,
+      payload: { projectId: 'missing-project' },
+    });
+    expect(selectMissing.statusCode).toBe(404);
+    expect(selectMissing.json().error.code).toBe('PROJECT_UNKNOWN');
+
+    const session = await app.inject({
+      method: 'GET',
+      url: '/api/v1/session',
+      headers: { ...host, cookie },
+    });
+    expect(session.statusCode).toBe(200);
+    expect(session.json().projects).toEqual([{ projectId, name: 'Beta' }]);
+    expect(session.json().userControl.defaultProjectId).toBe(projectId);
     await app.close();
   });
 });

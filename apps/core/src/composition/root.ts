@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { openDatabase } from '../adapters/sqlite/database.js';
+import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
 import {
   SqliteInstallationRepository,
   SqliteSettingsRepository,
@@ -15,6 +16,7 @@ import {
 import { config } from '../config.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
+import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 import { defaultControlCenterUiDir, defaultMigrationsDir } from './paths.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
@@ -95,6 +97,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     const settings = new SqliteSettingsRepository(db);
     const sessions = new SqliteWebSessionRepository(db, config.webSessionTtlMs.value);
     const userControl = new UserControl(new SqliteUserControlRepository(db));
+    const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
     const existing = installations.get();
     installationPersisted = existing !== null;
     const installationId = existing?.installationId ?? randomUUID();
@@ -135,6 +138,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       host: '127.0.0.1',
       sessions,
       userControl,
+      dataLifecycle,
       uiDir: options.uiDir ?? process.env['SAPILUME_UI_DIR'] ?? defaultControlCenterUiDir,
       cookieName: config.webSessionCookieName.value,
       sessionTtlMs: config.webSessionTtlMs.value,
