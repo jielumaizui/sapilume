@@ -1,0 +1,27 @@
+{
+  "name": "@sapilume/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./connector-contract": {
+      "types": "./src/connector-contract.ts",
+      "import": "./dist/connector-contract.js"
+    },
+    "./runtime-descriptor": {
+      "types": "./src/runtime-descriptor.ts",
+      "import": "./dist/runtime-descriptor.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "^5.9.3"
+  }
+}

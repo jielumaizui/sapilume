@@ -10,34 +10,19 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { z } from 'zod';
+import {
+  RUNTIME_DESCRIPTOR_FILENAME,
+  RUNTIME_DESCRIPTOR_SCHEMA_VERSION,
+  RuntimeDescriptorSchema,
+  type RuntimeDescriptor,
+} from '@sapilume/contracts/runtime-descriptor';
 
-const RUNTIME_SCHEMA_VERSION = 1;
-const RUNTIME_FILE = 'control-center.runtime.json';
+const RUNTIME_FILE = RUNTIME_DESCRIPTOR_FILENAME;
 const LEGACY_BOOTSTRAP_CREDENTIAL_FILE = 'control-center.bootstrap';
 
-const ControlCenterRuntimeDescriptorSchema = z
-  .object({
-    schemaVersion: z.literal(RUNTIME_SCHEMA_VERSION),
-    runtimeId: z.string().min(1),
-    installationId: z.string().min(1),
-    pid: z.number().int().positive(),
-    port: z.number().int().min(1).max(65535),
-    canonicalUrl: z.url(),
-    startedAtMs: z.number().int().nonnegative(),
-  })
-  .strict()
-  .refine(
-    (descriptor) => {
-      const url = new URL(descriptor.canonicalUrl);
-      return url.protocol === 'http:' && Number(url.port) === descriptor.port;
-    },
-    { message: 'runtime URL and port must agree' },
-  );
-
-export type ControlCenterRuntimeDescriptor = z.infer<
-  typeof ControlCenterRuntimeDescriptorSchema
->;
+// The on-disk runtime descriptor is a cross-process contract shared with the
+// Codex bridges; its schema is owned by @sapilume/contracts.
+export type ControlCenterRuntimeDescriptor = RuntimeDescriptor;
 
 /**
  * Platform-level control files used by `sapilume open`. They contain no user
@@ -72,8 +57,8 @@ export class ControlCenterRuntimeFiles {
     input: Omit<ControlCenterRuntimeDescriptor, 'schemaVersion' | 'runtimeId'>,
   ): ControlCenterRuntimeDescriptor {
     mkdirSync(this.dataDir, { recursive: true });
-    const descriptor = ControlCenterRuntimeDescriptorSchema.parse({
-      schemaVersion: RUNTIME_SCHEMA_VERSION,
+    const descriptor = RuntimeDescriptorSchema.parse({
+      schemaVersion: RUNTIME_DESCRIPTOR_SCHEMA_VERSION,
       runtimeId: randomUUID(),
       ...input,
     });
@@ -91,7 +76,7 @@ export class ControlCenterRuntimeFiles {
   read(): ControlCenterRuntimeDescriptor | null {
     try {
       const parsed = JSON.parse(readFileSync(this.runtimeFile, 'utf8')) as unknown;
-      const result = ControlCenterRuntimeDescriptorSchema.safeParse(parsed);
+      const result = RuntimeDescriptorSchema.safeParse(parsed);
       return result.success ? result.data : null;
     } catch {
       return null;

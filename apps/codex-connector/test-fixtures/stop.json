@@ -1,0 +1,12 @@
+{
+  "_provenance": "Derived from the official Codex hooks reference (learn.chatgpt.com/docs/hooks.md) Stop schema; real payload capture requires an authenticated turn and is scheduled for F0-12 acceptance.",
+  "session_id": "019fcd20-37d7-7473-96b4-3b22e53f0ff9",
+  "turn_id": "019fcd20-3842-7a10-a40b-52868c345768",
+  "transcript_path": "/tmp/sapilume-isolated/home/sessions/2026/08/04/rollout.jsonl",
+  "cwd": "/tmp/sapilume-isolated/work",
+  "hook_event_name": "Stop",
+  "model": "gpt-5.5",
+  "permission_mode": "bypassPermissions",
+  "stop_hook_active": false,
+  "last_assistant_message": "ok"
+}

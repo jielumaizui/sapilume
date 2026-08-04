@@ -1,7 +1,7 @@
 # Sapilume 代码仓库
 
-> 当前状态：P1_F0_IN_PROGRESS / F0_03_DONE
-> 产品阶段：P1-F0 计划已经用户确认；F0-01（双语 Control Center 底座）、F0-02（Project 与默认拒绝数据用途）与 F0-03（SupportedAgentCatalog 与 Codex 探测）已完成，下一切片为 F0-04
+> 当前状态：P1_F0_IN_PROGRESS / F0_04_DONE
+> 产品阶段：P1-F0 计划已经用户确认；F0-01（双语 Control Center 底座）、F0-02（Project 与默认拒绝数据用途）、F0-03（SupportedAgentCatalog 与 Codex 探测）与 F0-04（Codex Plugin 与无状态 bridges）已完成，下一切片为 F0-05
 
 本目录是 Sapilume 产品代码的独立本地 Git 仓库。架构、完整系统设计、路线图、P1-F0 Connector 详细设计和实施计划不复制到这里，其权威版本位于：
 
@@ -19,6 +19,8 @@ F0-01 的长期 bootstrap credential 只由 Platform Adapter 的 `SecureCredenti
 F0-02 边界：UserControl 只写 `uc_*`，DataLifecycle 只写 `dl_*`；`UserControlAccessPort` 与 `DataEligibilityPort` 已建立，撤权以 generation 前瞻生效；尚无 consumer 的 RunStop、Deletion、LifecycleParticipant 与数据用途授权开关未创建（真实授权随 F1 consumer 开放）。
 
 F0-03 边界：Catalog 只列 Codex；Registration（UserControl 持久身份）、Preference（用户期望）与 ObservedState（gateway 内存观测，不落库）三者分离；首次部署已检测且兼容才默认 ENABLED，之后任何同步/重启都不自动打开；IDE-only 报 INCOMPATIBLE 不伪报支持；probe 按 surface 隔离失败并按 best-surface 仲裁。读取 `~/.codex` 配置的 Plugin/Hook 探测归属 F0-04；Binding、AgentSession、`lag_*` 表、bridge 与 NeedsAttention 均不在本切片。
+
+F0-04 边界：`packages/contracts` 只承载跨进程 wire 合同（connector status、runtime descriptor、合同版本与 Keychain service 命名）；`apps/codex-connector` 是两个无状态 bridge（`sapilume-codex --hook|--mcp`），不打开 SQLite、不持久化、stdout 只有 Hook 响应、永远 fail-open；插件安装/修复/卸载只走 `codex plugin marketplace add/remove` 与 `codex plugin add/remove` 官方命令，渲染绝对路径进 Sapilume 自有 marketplace 目录，不直接改 Codex 配置；插件探测纯文件只读（config.toml + cache），生产路径不 spawn codex；MCP 只暴露 content-free 的 `connector_status`，不是采集旁路；安装/修复动作不进 UI，真实 profile 改动留 F0-12。已核实事实：Hook schema 无稳定 invocation/retry identity（同进程重试幂等、新 invocation 新 observation，codec 已固化）；CLI 内容事件带稳定 session_id/turn_id（真实 payload fixture）；未信任 Hook 被 Codex 跳过、一次性 bypass 可运行（行为测试实证）；`.mcp.json` 不展开环境变量；插件 hooks.json 不接受顶层 description。留 F0-12 验收：Stop/SessionEnd 真实 payload、桌面端 payload 核实、信任持久化（普通重启不重问、Hook 定义变化后重新信任）。
 
 F0-01—F0-10 只使用临时数据目录与隔离 Codex profile；尚未创建 Codex Connector、Cognition、Context、Action、Evolution，不注册启动项，不触碰真实用户数据。
 

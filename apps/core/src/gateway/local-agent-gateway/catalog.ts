@@ -18,6 +18,8 @@ export interface SupportedAgentDescriptor {
    * older versions are reported INCOMPATIBLE instead of being assumed to work.
    */
   readonly minSupportedVersion: string;
+  /** Version rendered into the Sapilume plugin manifest by the installer. */
+  readonly expectedPluginVersion: string;
 }
 
 export const CODEX_AGENT_DESCRIPTOR: SupportedAgentDescriptor = {
@@ -25,6 +27,7 @@ export const CODEX_AGENT_DESCRIPTOR: SupportedAgentDescriptor = {
   displayName: 'Codex',
   supportedSurfaces: ['cli', 'desktop'],
   minSupportedVersion: '0.142.0',
+  expectedPluginVersion: '0.1.0',
 };
 
 export const SUPPORTED_AGENT_CATALOG: readonly SupportedAgentDescriptor[] = [

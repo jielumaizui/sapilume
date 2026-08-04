@@ -1,46 +1,29 @@
 import { z } from 'zod';
 import {
+  AgentConnectionReasonCodeSchema,
+  AgentConnectionStateSchema,
+  AgentObservedStateSchema,
+  type AgentConnectionReasonCode,
+  type AgentConnectionState,
+} from '@sapilume/contracts/connector-contract';
+import {
   AgentConnectionPreferenceSchema,
   SupportedAgentTypeSchema,
 } from '../../modules/user-control/user-control-contract.js';
 
-/**
- * AgentConnectionState vocabulary (v2.2). The LocalAgentGateway observes
- * these; they are never persisted as UserControl truth. F0-03 produces only
- * WAITING_FOR_AGENT / CONNECTING / INCOMPATIBLE / ERROR; the rest arrive with
- * their binding/session slices.
- */
-export const AgentConnectionStateSchema = z.enum([
-  'WAITING_FOR_AGENT',
-  'CONNECTING',
-  'CONNECTED',
-  'DETACHED',
-  'REBIND_REQUIRED',
-  'INCOMPATIBLE',
-  'ERROR',
-]);
-export type AgentConnectionState = z.infer<typeof AgentConnectionStateSchema>;
-
-/** Reason codes the gateway can report in F0-03. New codes join with their owning slice. */
-export const AgentConnectionReasonCodeSchema = z.enum([
-  'CODEX_NOT_FOUND',
-  'CODEX_PROBE_FAILED',
-  'CODEX_VERSION_UNSUPPORTED',
-  'CODEX_SURFACE_UNSUPPORTED',
-  'CODEX_PLUGIN_NOT_INSTALLED',
-]);
-export type AgentConnectionReasonCode = z.infer<typeof AgentConnectionReasonCodeSchema>;
-
-export const AgentObservedStateSchema = z
-  .object({
-    state: AgentConnectionStateSchema,
-    reasonCode: AgentConnectionReasonCodeSchema,
-    cliVersion: z.string().min(1).nullable(),
-    desktopVersion: z.string().min(1).nullable(),
-    ideExtensionDetected: z.boolean(),
-  })
-  .strict();
-export type AgentObservedState = z.infer<typeof AgentObservedStateSchema>;
+// The state/reason/observed wire vocabulary is owned by @sapilume/contracts
+// (shared with the Codex bridges); this module re-exports it so browser and
+// core consumers keep one definition.
+export {
+  AgentConnectionReasonCodeSchema,
+  AgentConnectionStateSchema,
+  AgentObservedStateSchema,
+} from '@sapilume/contracts/connector-contract';
+export type {
+  AgentConnectionReasonCode,
+  AgentConnectionState,
+  AgentObservedState,
+} from '@sapilume/contracts/connector-contract';
 
 export const AgentListEntrySchema = z
   .object({
@@ -58,16 +41,18 @@ export interface AgentConnectionStateText {
   readonly en: string;
 }
 
-export const AGENT_CONNECTION_STATE_TEXT: Record<AgentConnectionState, AgentConnectionStateText> =
-  {
-    WAITING_FOR_AGENT: { zh: '未检测到', en: 'Not detected' },
-    CONNECTING: { zh: '连接中', en: 'Connecting' },
-    CONNECTED: { zh: '已连接', en: 'Connected' },
-    DETACHED: { zh: '已断开', en: 'Detached' },
-    REBIND_REQUIRED: { zh: '需要重新绑定', en: 'Rebind required' },
-    INCOMPATIBLE: { zh: '不兼容', en: 'Incompatible' },
-    ERROR: { zh: '错误', en: 'Error' },
-  };
+export const AGENT_CONNECTION_STATE_TEXT: Record<
+  AgentConnectionState,
+  AgentConnectionStateText
+> = {
+  WAITING_FOR_AGENT: { zh: '未检测到', en: 'Not detected' },
+  CONNECTING: { zh: '连接中', en: 'Connecting' },
+  CONNECTED: { zh: '已连接', en: 'Connected' },
+  DETACHED: { zh: '已断开', en: 'Detached' },
+  REBIND_REQUIRED: { zh: '需要重新绑定', en: 'Rebind required' },
+  INCOMPATIBLE: { zh: '不兼容', en: 'Incompatible' },
+  ERROR: { zh: '错误', en: 'Error' },
+};
 
 export interface AgentConnectionReasonText {
   readonly title: string;
@@ -147,6 +132,42 @@ export const AGENT_CONNECTION_REASON_REGISTRY: Record<
       title: 'Waiting for the Sapilume Codex plugin',
       impact: 'Not connected yet; no conversation capture, history read or context delivery.',
       action: 'Plugin installation and the Hook trust prompt arrive with connector setup.',
+    },
+  },
+  CODEX_PLUGIN_DISABLED: {
+    zh: {
+      title: 'Sapilume Codex 插件已被禁用',
+      impact: '插件在 Codex 中被关闭，Hook 不会运行，不会采集对话或提供 Context。',
+      action: '在 Codex 的 /plugins 中重新启用 Sapilume 插件。',
+    },
+    en: {
+      title: 'Sapilume Codex plugin is disabled',
+      impact: 'The plugin is turned off in Codex; hooks do not run and nothing is captured.',
+      action: 'Re-enable the Sapilume plugin under /plugins in Codex.',
+    },
+  },
+  CODEX_PLUGIN_VERSION_MISMATCH: {
+    zh: {
+      title: 'Sapilume Codex 插件版本不匹配',
+      impact: '已安装的插件版本与当前 Sapilume 期望的版本不一致，无法保证接入行为正确。',
+      action: '通过 Connector 设置修复插件后重启 Sapilume。',
+    },
+    en: {
+      title: 'Sapilume Codex plugin version mismatch',
+      impact: 'The installed plugin version differs from what this Sapilume build expects.',
+      action: 'Repair the plugin from connector setup, then restart Sapilume.',
+    },
+  },
+  CODEX_HOOK_TRUST_REQUIRED: {
+    zh: {
+      title: '需要在 Codex 中确认 Hook 信任',
+      impact: '信任确认前 Codex 会跳过 Sapilume 的 Hook，不会采集对话或提供 Context。',
+      action: '在 Codex 中打开 /hooks，审查并信任 Sapilume 插件的 Hook；插件更新后需重新确认一次。',
+    },
+    en: {
+      title: 'Hook trust confirmation required in Codex',
+      impact: 'Until trusted, Codex skips the Sapilume hooks; nothing is captured or delivered.',
+      action: 'Open /hooks in Codex, review and trust the Sapilume plugin hooks. Plugin updates ask once again.',
     },
   },
 };

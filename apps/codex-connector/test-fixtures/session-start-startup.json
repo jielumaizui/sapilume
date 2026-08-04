@@ -1,0 +1,9 @@
+{
+  "session_id": "019fcd28-0bad-75e0-a7d3-cf2dff26b876",
+  "transcript_path": "/tmp/sapilume-isolated/home/sessions/2026/08/04/rollout-2026-08-04T22-23-01-019fcd28-0bad-75e0-a7d3-cf2dff26b876.jsonl",
+  "cwd": "/tmp/sapilume-isolated/work",
+  "hook_event_name": "SessionStart",
+  "model": "gpt-5.5",
+  "permission_mode": "bypassPermissions",
+  "source": "startup"
+}

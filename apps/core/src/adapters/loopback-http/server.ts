@@ -1,6 +1,11 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import { timingSafeEqual } from 'node:crypto';
+import {
+  CONNECTOR_CONTRACT_VERSION,
+  ConnectorStatusResponseSchema,
+} from '@sapilume/contracts/connector-contract';
 import {
   AgentsCommandResponseSchema,
   ControlCenterOpenTicketResponseSchema,
@@ -56,6 +61,7 @@ export interface ControlCenterServerOptions {
   sessionTtlMs: number;
   canonicalHostname: string;
   sessionBootstrap: WebSessionBootstrap;
+  connectorBootstrapCredential: string;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -157,13 +163,16 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   const requestPath = (request: FastifyRequest): string => request.url.split('?', 1)[0] ?? '';
 
   // DNS-rebinding guard: browser content is only served on the installation-
-  // scoped hostname. Direct loopback hosts are limited to liveness and the
-  // credential-protected launcher handoff.
+  // scoped hostname. Direct loopback hosts are limited to liveness, the
+  // credential-protected launcher handoff and the credential-protected
+  // connector bootstrap routes.
   app.addHook('onRequest', (request, reply, done) => {
     const host = request.headers.host?.toLowerCase();
     const path = requestPath(request);
     const directControlPath =
-      path === '/health/live' || path === '/api/v1/session/open-ticket';
+      path === '/health/live' ||
+      path === '/api/v1/session/open-ticket' ||
+      path.startsWith('/internal/v1/');
     if (
       !host ||
       (host !== canonicalHost && !(directControlPath && directLoopbackHosts.has(host)))
@@ -228,6 +237,27 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     });
 
   app.get('/health/live', async () => ({ status: 'ok' }));
+
+  // Internal connector bootstrap routes: no user content, gated by the
+  // Keychain-held InstallationBootstrapCredential plus the contract version.
+  app.get('/internal/v1/bootstrap/status', async (request, reply) => {
+    const credentialHeader = request.headers['x-sapilume-connector-bootstrap'];
+    const provided = Array.isArray(credentialHeader) ? credentialHeader[0] : credentialHeader;
+    const expected = Buffer.from(options.connectorBootstrapCredential, 'utf8');
+    const providedBuffer = Buffer.from(provided ?? '', 'utf8');
+    if (
+      providedBuffer.length !== expected.length ||
+      !timingSafeEqual(providedBuffer, expected)
+    ) {
+      return sendError(reply, 401, 'CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID');
+    }
+    const versionHeader = request.headers['x-sapilume-contract-version'];
+    const providedVersion = Array.isArray(versionHeader) ? versionHeader[0] : versionHeader;
+    if (providedVersion !== String(CONNECTOR_CONTRACT_VERSION)) {
+      return sendError(reply, 409, 'CONNECTOR_CONTRACT_VERSION_MISMATCH');
+    }
+    return ConnectorStatusResponseSchema.parse(options.agentGateway.connectorStatus('codex'));
+  });
 
   app.post('/api/v1/session/open-ticket', async (request, reply) => {
     const header = request.headers['x-sapilume-bootstrap'];

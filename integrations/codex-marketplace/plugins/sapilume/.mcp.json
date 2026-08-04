@@ -1,0 +1,6 @@
+{
+  "sapilume": {
+    "command": "__SAPILUME_NODE__",
+    "args": ["__SAPILUME_BRIDGE_MAIN__", "--mcp"]
+  }
+}

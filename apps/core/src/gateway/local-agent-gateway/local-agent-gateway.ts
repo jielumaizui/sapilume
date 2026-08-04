@@ -1,11 +1,13 @@
+import {
+  CONNECTOR_CONTRACT_VERSION,
+  type AgentConnectionReasonCode,
+  type AgentConnectionState,
+  type AgentObservedState,
+  type ConnectorStatusResponse,
+} from '@sapilume/contracts/connector-contract';
 import type { SupportedAgentType } from '../../modules/user-control/user-control-contract.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
-import type {
-  AgentConnectionReasonCode,
-  AgentConnectionState,
-  AgentListEntry,
-  AgentObservedState,
-} from './agent-connection-contract.js';
+import type { AgentListEntry } from './agent-connection-contract.js';
 import {
   SUPPORTED_AGENT_CATALOG,
   type SupportedAgentDescriptor,
@@ -31,6 +33,25 @@ export interface CodexProbeResult {
 
 export interface CodexInstallationProbe {
   probeCodex(): Promise<CodexProbeResult>;
+}
+
+/** Read-only Sapilume plugin state inside a Codex home. */
+export interface CodexPluginStatus {
+  readonly marketplaceRegistered: boolean;
+  readonly pluginInstalled: boolean;
+  readonly pluginEnabled: boolean;
+  readonly installedVersion: string | null;
+  readonly mcpServerConfigured: boolean;
+  readonly error: string | null;
+}
+
+export interface CodexPluginProbe {
+  probeCodexPlugin(): Promise<CodexPluginStatus>;
+}
+
+export interface CodexProbes {
+  readonly installation: CodexInstallationProbe;
+  readonly plugin: CodexPluginProbe;
 }
 
 export class LocalAgentGatewayNotSynced extends Error {
@@ -94,34 +115,61 @@ function classifyDetection(
   };
 }
 
+const PLUGIN_NOT_PROBED: CodexPluginStatus = {
+  marketplaceRegistered: false,
+  pluginInstalled: false,
+  pluginEnabled: false,
+  installedVersion: null,
+  mcpServerConfigured: false,
+  error: 'plugin probe has not run',
+};
+
 /**
- * Maps normalized detection facts to the observed connection state using
- * best-surface arbitration: any usable surface makes the agent connectable;
- * a present-but-outdated surface outranks probe errors; an IDE extension
- * alone is never reported as supported. The mapping is deliberately
- * preference-independent: AgentConnectionPreference is the user's
- * expectation and is displayed separately.
+ * Maps normalized detection and plugin facts to the observed connection
+ * state using best-surface arbitration: any usable surface makes the agent
+ * connectable; a present-but-outdated surface outranks probe errors; an IDE
+ * extension alone is never reported as supported. The mapping is deliberately
+ * preference-independent: AgentConnectionPreference is the user's expectation
+ * and is displayed separately.
  */
 export function observedStateOf(
   detection: CodexProbeResult,
+  plugin: CodexPluginStatus,
   descriptor: SupportedAgentDescriptor,
 ): AgentObservedState {
   const base = {
     cliVersion: detection.cli.version,
     desktopVersion: detection.desktop.version,
     ideExtensionDetected: detection.ideExtensionDetected,
+    pluginInstalled: plugin.pluginInstalled,
+    pluginVersion: plugin.installedVersion,
+    mcpServerConfigured: plugin.mcpServerConfigured,
   };
   const withReason = (
     state: AgentConnectionState,
     reasonCode: AgentConnectionReasonCode,
   ): AgentObservedState => ({ ...base, state, reasonCode });
 
-  const { cli, desktop } = classifyDetection(detection, descriptor);
-  if (cli.kind === 'usable' || desktop.kind === 'usable') {
-    // A compatible CLI/desktop surface is detected, but the Connector plugin,
-    // Hook trust and Binding only arrive with their own slices (F0-04/05).
-    return withReason('CONNECTING', 'CODEX_PLUGIN_NOT_INSTALLED');
+  const { cli, desktop, usable } = classifyDetection(detection, descriptor);
+  if (usable) {
+    if (plugin.error !== null) {
+      return withReason('ERROR', 'CODEX_PROBE_FAILED');
+    }
+    if (!plugin.marketplaceRegistered || !plugin.pluginInstalled) {
+      return withReason('CONNECTING', 'CODEX_PLUGIN_NOT_INSTALLED');
+    }
+    if (!plugin.pluginEnabled) {
+      return withReason('CONNECTING', 'CODEX_PLUGIN_DISABLED');
+    }
+    if (plugin.installedVersion !== descriptor.expectedPluginVersion) {
+      return withReason('INCOMPATIBLE', 'CODEX_PLUGIN_VERSION_MISMATCH');
+    }
+    // The plugin is in place; Hook trust is confirmed by the user in Codex
+    // and becomes visible to Sapilume through the first SessionStart
+    // handshake (F0-05).
+    return withReason('CONNECTING', 'CODEX_HOOK_TRUST_REQUIRED');
   }
+  // A known-outdated installation outranks errors on the other surface.
   if (cli.kind === 'outdated' || desktop.kind === 'outdated') {
     return withReason('INCOMPATIBLE', 'CODEX_VERSION_UNSUPPORTED');
   }
@@ -135,18 +183,19 @@ export function observedStateOf(
 }
 
 /**
- * LocalAgentGateway (F0-03): runs the SupportedAgentCatalog sync, owns the
- * transient observed state, and assembles the desired/observed read model.
- * It is an application gateway, not a domain module: registrations and
- * preferences stay with UserControl.
+ * LocalAgentGateway (F0-03/F0-04): runs the SupportedAgentCatalog sync, owns
+ * the transient observed state (installation + plugin facts), and assembles
+ * the desired/observed read model. It is an application gateway, not a
+ * domain module: registrations and preferences stay with UserControl.
  */
 export class LocalAgentGateway {
   private readonly detections = new Map<SupportedAgentType, CodexProbeResult>();
+  private readonly pluginStatuses = new Map<SupportedAgentType, CodexPluginStatus>();
 
   constructor(
     private readonly dependencies: {
       userControl: UserControl;
-      probes: Partial<Record<SupportedAgentType, CodexInstallationProbe>>;
+      probes: Partial<Record<SupportedAgentType, CodexProbes>>;
     },
   ) {}
 
@@ -158,8 +207,13 @@ export class LocalAgentGateway {
    */
   async syncCatalog(options: { initialDeploymentSync: boolean }): Promise<void> {
     for (const descriptor of SUPPORTED_AGENT_CATALOG) {
-      const detection = await this.safeProbe(descriptor);
+      const probes = this.dependencies.probes[descriptor.agentType];
+      const [detection, pluginStatus] = await Promise.all([
+        this.safeProbeInstallation(descriptor, probes?.installation),
+        this.safeProbePlugin(descriptor, probes?.plugin),
+      ]);
       this.detections.set(descriptor.agentType, detection);
+      this.pluginStatuses.set(descriptor.agentType, pluginStatus);
       const usable = classifyDetection(detection, descriptor).usable;
       const defaultPreference =
         options.initialDeploymentSync && usable ? 'enabled' : 'disabled';
@@ -171,8 +225,9 @@ export class LocalAgentGateway {
     const connections = this.dependencies.userControl.listAgentConnections();
     return SUPPORTED_AGENT_CATALOG.map((descriptor) => {
       const detection = this.detections.get(descriptor.agentType);
+      const pluginStatus = this.pluginStatuses.get(descriptor.agentType);
       const connection = connections.find((entry) => entry.agentType === descriptor.agentType);
-      if (detection === undefined || connection === undefined) {
+      if (detection === undefined || pluginStatus === undefined || connection === undefined) {
         throw new LocalAgentGatewayNotSynced();
       }
       return {
@@ -180,16 +235,53 @@ export class LocalAgentGateway {
         agentType: descriptor.agentType,
         displayName: descriptor.displayName,
         preference: connection.preference,
-        observed: observedStateOf(detection, descriptor),
+        observed: observedStateOf(detection, pluginStatus, descriptor),
       };
     });
   }
 
-  private async safeProbe(descriptor: SupportedAgentDescriptor): Promise<CodexProbeResult> {
+  /** Non-sensitive connector status for the MCP `connector_status` tool. */
+  connectorStatus(agentType: SupportedAgentType): ConnectorStatusResponse {
+    const descriptor = SUPPORTED_AGENT_CATALOG.find((entry) => entry.agentType === agentType);
+    const detection = this.detections.get(agentType);
+    const pluginStatus = this.pluginStatuses.get(agentType);
+    if (descriptor === undefined || detection === undefined || pluginStatus === undefined) {
+      throw new LocalAgentGatewayNotSynced();
+    }
+    const connection = this.dependencies.userControl
+      .listAgentConnections()
+      .find((entry) => entry.agentType === agentType);
+    return {
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      agentType,
+      registration:
+        connection === undefined
+          ? null
+          : {
+              agentRegistrationId: connection.agentRegistrationId,
+              preference: connection.preference,
+            },
+      observed: observedStateOf(detection, pluginStatus, descriptor),
+      plugin:
+        pluginStatus.error === null
+          ? {
+              marketplaceRegistered: pluginStatus.marketplaceRegistered,
+              installed: pluginStatus.pluginInstalled,
+              enabled: pluginStatus.pluginEnabled,
+              installedVersion: pluginStatus.installedVersion,
+              mcpServerConfigured: pluginStatus.mcpServerConfigured,
+            }
+          : null,
+    };
+  }
+
+  private async safeProbeInstallation(
+    descriptor: SupportedAgentDescriptor,
+    probe: CodexInstallationProbe | undefined,
+  ): Promise<CodexProbeResult> {
     const absent: CodexSurfaceProbe = { version: null, error: null };
-    const probe = this.dependencies.probes[descriptor.agentType];
     if (probe === undefined) {
-      const error = `no probe registered for ${descriptor.agentType}`;
+      const error = `no installation probe registered for ${descriptor.agentType}`;
       return {
         cli: { ...absent, error },
         desktop: { ...absent, error },
@@ -204,6 +296,23 @@ export class LocalAgentGateway {
         cli: { ...absent, error: message },
         desktop: { ...absent, error: message },
         ideExtensionDetected: false,
+      };
+    }
+  }
+
+  private async safeProbePlugin(
+    descriptor: SupportedAgentDescriptor,
+    probe: CodexPluginProbe | undefined,
+  ): Promise<CodexPluginStatus> {
+    if (probe === undefined) {
+      return { ...PLUGIN_NOT_PROBED, error: `no plugin probe registered for ${descriptor.agentType}` };
+    }
+    try {
+      return await probe.probeCodexPlugin();
+    } catch (error) {
+      return {
+        ...PLUGIN_NOT_PROBED,
+        error: error instanceof Error ? error.message : String(error),
       };
     }
   }

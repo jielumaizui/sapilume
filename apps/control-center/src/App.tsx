@@ -329,6 +329,14 @@ function AgentsSection(props: {
               <p className="agent-state">
                 {stateText} · {reason.title}
               </p>
+              {agent.observed.pluginInstalled ? (
+                <p className="hint">
+                  {t('agentPluginVersion', locale)} {agent.observed.pluginVersion} ·{' '}
+                  {agent.observed.mcpServerConfigured
+                    ? t('agentMcpConfigured', locale)
+                    : t('agentMcpMissing', locale)}
+                </p>
+              ) : null}
               <p className="hint">
                 {reason.impact} {reason.action}
               </p>

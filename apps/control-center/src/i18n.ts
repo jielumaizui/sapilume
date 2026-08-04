@@ -82,6 +82,9 @@ export const STRINGS = {
     en: 'Disabling only disconnects the agent; it does not revoke data uses or delete history.',
   },
   agentInstalledVersion: { zh: '已安装版本', en: 'Installed version' },
+  agentPluginVersion: { zh: '插件版本', en: 'Plugin version' },
+  agentMcpConfigured: { zh: 'MCP 已配置', en: 'MCP configured' },
+  agentMcpMissing: { zh: 'MCP 未配置', en: 'MCP not configured' },
 } as const;
 
 export type StringKey = keyof typeof STRINGS;

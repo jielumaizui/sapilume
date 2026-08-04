@@ -1,0 +1,10 @@
+{
+  "session_id": "019fcd20-37d7-7473-96b4-3b22e53f0ff9",
+  "turn_id": "019fcd20-3842-7a10-a40b-52868c345768",
+  "transcript_path": "/tmp/sapilume-isolated/home/sessions/2026/08/04/rollout-2026-08-04T22-14-28-019fcd20-37d7-7473-96b4-3b22e53f0ff9.jsonl",
+  "cwd": "/tmp/sapilume-isolated/work",
+  "hook_event_name": "UserPromptSubmit",
+  "model": "gpt-5.5",
+  "permission_mode": "bypassPermissions",
+  "prompt": "Reply with exactly: ok"
+}

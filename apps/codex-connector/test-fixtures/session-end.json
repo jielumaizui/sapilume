@@ -1,0 +1,8 @@
+{
+  "_provenance": "Derived from the official Codex hooks reference SessionEnd schema; real payload capture is scheduled for F0-12 acceptance.",
+  "session_id": "019fcd20-37d7-7473-96b4-3b22e53f0ff9",
+  "transcript_path": "/tmp/sapilume-isolated/home/sessions/2026/08/04/rollout.jsonl",
+  "cwd": "/tmp/sapilume-isolated/work",
+  "hook_event_name": "SessionEnd",
+  "reason": "other"
+}

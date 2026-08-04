@@ -1,0 +1,136 @@
+import { createServer, type Server } from 'node:http';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { CoreClient, CoreClientError } from './core-client.js';
+
+const TEST_CREDENTIAL = 'test-connector-credential-that-is-long-enough';
+
+function statusPayload() {
+  return {
+    contractVersion: 1,
+    agentType: 'codex',
+    registration: { agentRegistrationId: 'reg-1', preference: 'enabled' },
+    observed: {
+      state: 'CONNECTING',
+      reasonCode: 'CODEX_HOOK_TRUST_REQUIRED',
+      cliVersion: '0.142.0',
+      desktopVersion: null,
+      ideExtensionDetected: false,
+      pluginInstalled: true,
+      pluginVersion: '0.1.0',
+      mcpServerConfigured: true,
+    },
+    plugin: {
+      marketplaceRegistered: true,
+      installed: true,
+      enabled: true,
+      installedVersion: '0.1.0',
+      mcpServerConfigured: true,
+    },
+  };
+}
+
+describe('CoreClient', () => {
+  let dir: string;
+  let server: Server;
+  let port: number;
+  let lastRequestUrl: string | undefined;
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
+    lastRequestUrl = undefined;
+    server = createServer((request, response) => {
+      lastRequestUrl = request.url;
+      if (request.url !== '/internal/v1/bootstrap/status') {
+        response.writeHead(404).end(JSON.stringify({ error: { code: 'NOT_FOUND' } }));
+        return;
+      }
+      if (request.headers['x-sapilume-connector-bootstrap'] !== TEST_CREDENTIAL) {
+        response.writeHead(401).end(
+          JSON.stringify({ error: { code: 'CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID' } }),
+        );
+        return;
+      }
+      if (request.headers['x-sapilume-contract-version'] !== '1') {
+        response.writeHead(409).end(
+          JSON.stringify({ error: { code: 'CONNECTOR_CONTRACT_VERSION_MISMATCH' } }),
+        );
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(statusPayload()));
+    });
+    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    port = (server.address() as AddressInfo).port;
+
+    writeFileSync(
+      join(dir, 'control-center.runtime.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        runtimeId: 'runtime-1',
+        installationId: 'installation-1',
+        pid: process.pid,
+        port,
+        canonicalUrl: `http://sapilume-test.localhost:${port}/`,
+        startedAtMs: Date.now(),
+      }),
+    );
+  });
+
+  afterEach(async () => {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function clientWith(credential: string | null): Promise<CoreClient> {
+    return CoreClient.connect({
+      dataDir: dir,
+      credentialReader: () => Promise.resolve(credential),
+    });
+  }
+
+  it('fetches and parses the connector status through the guarded route', async () => {
+    const client = await clientWith(TEST_CREDENTIAL);
+    const status = await client.connectorStatus();
+    expect(status.observed?.reasonCode).toBe('CODEX_HOOK_TRUST_REQUIRED');
+    expect(status.registration?.preference).toBe('enabled');
+  });
+
+  it('surfaces credential rejection as a typed error', async () => {
+    const client = await clientWith('wrong-credential-that-is-long-enough');
+    await expect(client.connectorStatus()).rejects.toMatchObject({
+      code: 'CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID',
+    });
+  });
+
+  it('fails before any request when the credential is missing from the store', async () => {
+    await expect(clientWith(null)).rejects.toMatchObject({
+      code: 'CONNECTOR_BOOTSTRAP_CREDENTIAL_MISSING',
+    });
+  });
+
+  it('fails with a typed error when the runtime descriptor is missing', async () => {
+    rmSync(join(dir, 'control-center.runtime.json'));
+    await expect(clientWith(TEST_CREDENTIAL)).rejects.toMatchObject({
+      code: 'CORE_RUNTIME_DESCRIPTOR_MISSING',
+    });
+  });
+
+  it('fails with a typed error when the descriptor points at a dead port', async () => {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    const client = await clientWith(TEST_CREDENTIAL);
+    await expect(client.connectorStatus()).rejects.toMatchObject({ code: 'CORE_UNREACHABLE' });
+    // keep afterEach simple: replace the closed server with a dummy
+    server = createServer();
+  });
+
+  it('never puts the credential into the request URL', async () => {
+    const client = await clientWith(TEST_CREDENTIAL);
+    await client.connectorStatus();
+    expect(lastRequestUrl).toBe('/internal/v1/bootstrap/status');
+    expect(lastRequestUrl).not.toContain(TEST_CREDENTIAL);
+  });
+});

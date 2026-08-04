@@ -17,7 +17,9 @@ import { config } from '../config.js';
 import {
   LocalAgentGateway,
   type CodexInstallationProbe,
+  type CodexPluginProbe,
 } from '../gateway/local-agent-gateway/local-agent-gateway.js';
+import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
 import { MacosCodexProbe } from '../platform/macos-codex-probe.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
@@ -28,6 +30,7 @@ import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import {
   CONTROL_CENTER_BOOTSTRAP_SERVICE,
+  CONNECTOR_BOOTSTRAP_SERVICE,
   ensureBootstrapCredential,
 } from './control-center-credential.js';
 import {
@@ -63,6 +66,7 @@ export interface StartCoreOptions {
   uiDir?: string | undefined;
   migrationsDir?: string | undefined;
   codexProbe?: CodexInstallationProbe | undefined;
+  codexPluginProbe?: CodexPluginProbe | undefined;
 }
 
 export interface RunningCore {
@@ -94,7 +98,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
   })();
   const runtimeFiles = new ControlCenterRuntimeFiles(dataDir);
   let publishedRuntimeId: string | null = null;
-  let createdCredentialAccount: string | null = null;
+  const createdCredentialAccounts: Array<{ service: string; account: string }> = [];
   let installationPersisted = false;
 
   try {
@@ -113,7 +117,10 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     const agentGateway = new LocalAgentGateway({
       userControl,
       probes: {
-        codex: options.codexProbe ?? new MacosCodexProbe(config.codexProbeTimeoutMs.value),
+        codex: {
+          installation: options.codexProbe ?? new MacosCodexProbe(config.codexProbeTimeoutMs.value),
+          plugin: options.codexPluginProbe ?? new MacosCodexPluginProbe(),
+        },
       },
     });
     const initialCatalogSync = settings.get(AGENT_CATALOG_SYNC_SETTING_KEY) === null;
@@ -124,12 +131,30 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     const existing = installations.get();
     installationPersisted = existing !== null;
     const installationId = existing?.installationId ?? randomUUID();
-    const ensuredCredential = await ensureBootstrapCredential(platform.credentials, installationId);
+    const ensuredCredential = await ensureBootstrapCredential(
+      platform.credentials,
+      CONTROL_CENTER_BOOTSTRAP_SERVICE,
+      installationId,
+    );
     if (ensuredCredential.created) {
-      createdCredentialAccount = installationId;
+      createdCredentialAccounts.push({
+        service: CONTROL_CENTER_BOOTSTRAP_SERVICE,
+        account: installationId,
+      });
     }
     runtimeFiles.clearLegacyBootstrapCredential();
     const bootstrapCredential = ensuredCredential.secret;
+    const ensuredConnectorCredential = await ensureBootstrapCredential(
+      platform.credentials,
+      CONNECTOR_BOOTSTRAP_SERVICE,
+      installationId,
+    );
+    if (ensuredConnectorCredential.created) {
+      createdCredentialAccounts.push({
+        service: CONNECTOR_BOOTSTRAP_SERVICE,
+        account: installationId,
+      });
+    }
     const sessionBootstrap = new WebSessionBootstrap(
       bootstrapCredential,
       config.webSessionOpenTicketTtlMs.value,
@@ -163,6 +188,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       userControl,
       dataLifecycle,
       agentGateway,
+      connectorBootstrapCredential: ensuredConnectorCredential.secret,
       uiDir: options.uiDir ?? process.env['SAPILUME_UI_DIR'] ?? defaultControlCenterUiDir,
       cookieName: config.webSessionCookieName.value,
       sessionTtlMs: config.webSessionTtlMs.value,
@@ -254,14 +280,16 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       db.close();
     }
     instanceLock.release();
-    if (createdCredentialAccount !== null && !installationPersisted) {
-      try {
-        await platform.credentials.delete(
-          CONTROL_CENTER_BOOTSTRAP_SERVICE,
-          createdCredentialAccount,
-        );
-      } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], 'CORE_START_AND_CREDENTIAL_CLEANUP_FAILED');
+    if (!installationPersisted) {
+      for (const created of createdCredentialAccounts) {
+        try {
+          await platform.credentials.delete(created.service, created.account);
+        } catch (cleanupError) {
+          throw new AggregateError(
+            [error, cleanupError],
+            'CORE_START_AND_CREDENTIAL_CLEANUP_FAILED',
+          );
+        }
       }
     }
     throw error;

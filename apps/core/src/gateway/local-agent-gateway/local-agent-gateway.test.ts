@@ -12,6 +12,8 @@ import {
   compareVersions,
   LocalAgentGateway,
   type CodexInstallationProbe,
+  type CodexPluginProbe,
+  type CodexPluginStatus,
   type CodexProbeResult,
   type CodexSurfaceProbe,
 } from './local-agent-gateway.js';
@@ -41,6 +43,28 @@ const CLI_COMPATIBLE: CodexProbeResult = {
   desktop: ABSENT,
   ideExtensionDetected: false,
 };
+
+const PLUGIN_NOT_INSTALLED: CodexPluginStatus = {
+  marketplaceRegistered: false,
+  pluginInstalled: false,
+  pluginEnabled: false,
+  installedVersion: null,
+  mcpServerConfigured: false,
+  error: null,
+};
+
+const PLUGIN_INSTALLED: CodexPluginStatus = {
+  marketplaceRegistered: true,
+  pluginInstalled: true,
+  pluginEnabled: true,
+  installedVersion: '0.1.0',
+  mcpServerConfigured: true,
+  error: null,
+};
+
+function pluginProbeReturning(status: CodexPluginStatus): CodexPluginProbe {
+  return { probeCodexPlugin: () => Promise.resolve(status) };
+}
 
 function thrownBy(operation: () => unknown): unknown {
   try {
@@ -78,8 +102,14 @@ describe('LocalAgentGateway catalog sync', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  function gatewayWith(probe: CodexInstallationProbe): LocalAgentGateway {
-    return new LocalAgentGateway({ userControl, probes: { codex: probe } });
+  function gatewayWith(
+    probe: CodexInstallationProbe,
+    pluginProbe: CodexPluginProbe = pluginProbeReturning(PLUGIN_NOT_INSTALLED),
+  ): LocalAgentGateway {
+    return new LocalAgentGateway({
+      userControl,
+      probes: { codex: { installation: probe, plugin: pluginProbe } },
+    });
   }
 
   it('lists only catalog agents and ignores everything else', () => {
@@ -121,10 +151,7 @@ describe('LocalAgentGateway catalog sync', () => {
 
     // Codex gets installed after the first deployment; later syncs must not
     // auto-enable it — the user opens the switch manually.
-    const later = new LocalAgentGateway({
-      userControl,
-      probes: { codex: probeReturning(CLI_COMPATIBLE) },
-    });
+    const later = gatewayWith(probeReturning(CLI_COMPATIBLE));
     await later.syncCatalog({ initialDeploymentSync: false });
 
     expect(later.listAgents()[0]).toMatchObject({
@@ -215,7 +242,12 @@ describe('LocalAgentGateway catalog sync', () => {
     };
     const second = new LocalAgentGateway({
       userControl: new UserControl(new SqliteUserControlRepository(db)),
-      probes: { codex: probeReturning(outdatedDesktop) },
+      probes: {
+        codex: {
+          installation: probeReturning(outdatedDesktop),
+          plugin: pluginProbeReturning(PLUGIN_NOT_INSTALLED),
+        },
+      },
     });
     await second.syncCatalog({ initialDeploymentSync: false });
     expect(second.listAgents()[0]?.observed.state).toBe('CONNECTING');
@@ -331,5 +363,92 @@ describe('LocalAgentGateway catalog sync', () => {
     current = CLI_COMPATIBLE;
     await gateway.syncCatalog({ initialDeploymentSync: false });
     expect(gateway.listAgents()[0]?.observed.state).toBe('CONNECTING');
+  });
+
+  it('asks for plugin installation only when a usable surface exists', async () => {
+    const gateway = gatewayWith(probeReturning(CLI_COMPATIBLE));
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+
+    expect(gateway.listAgents()[0]?.observed).toMatchObject({
+      state: 'CONNECTING',
+      reasonCode: 'CODEX_PLUGIN_NOT_INSTALLED',
+      pluginInstalled: false,
+      pluginVersion: null,
+      mcpServerConfigured: false,
+    });
+  });
+
+  it('reports a disabled plugin with its own reason instead of as missing', async () => {
+    const gateway = gatewayWith(
+      probeReturning(CLI_COMPATIBLE),
+      pluginProbeReturning({ ...PLUGIN_INSTALLED, pluginEnabled: false }),
+    );
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+
+    expect(gateway.listAgents()[0]?.observed).toMatchObject({
+      state: 'CONNECTING',
+      reasonCode: 'CODEX_PLUGIN_DISABLED',
+    });
+  });
+
+  it('reports a plugin version mismatch as incompatible', async () => {
+    const gateway = gatewayWith(
+      probeReturning(CLI_COMPATIBLE),
+      pluginProbeReturning({ ...PLUGIN_INSTALLED, installedVersion: '0.0.9' }),
+    );
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+
+    expect(gateway.listAgents()[0]?.observed).toMatchObject({
+      state: 'INCOMPATIBLE',
+      reasonCode: 'CODEX_PLUGIN_VERSION_MISMATCH',
+      pluginInstalled: true,
+      pluginVersion: '0.0.9',
+    });
+  });
+
+  it('asks for hook trust once a matching plugin is installed and enabled', async () => {
+    const gateway = gatewayWith(
+      probeReturning(CLI_COMPATIBLE),
+      pluginProbeReturning(PLUGIN_INSTALLED),
+    );
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+
+    expect(gateway.listAgents()[0]?.observed).toMatchObject({
+      state: 'CONNECTING',
+      reasonCode: 'CODEX_HOOK_TRUST_REQUIRED',
+      pluginInstalled: true,
+      pluginVersion: '0.1.0',
+      mcpServerConfigured: true,
+    });
+  });
+
+  it('turns a plugin probe failure into ERROR instead of guessing installation state', async () => {
+    const gateway = gatewayWith(
+      probeReturning(CLI_COMPATIBLE),
+      pluginProbeReturning({ ...PLUGIN_NOT_INSTALLED, error: 'config.toml unreadable' }),
+    );
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+
+    expect(gateway.listAgents()[0]?.observed).toMatchObject({
+      state: 'ERROR',
+      reasonCode: 'CODEX_PROBE_FAILED',
+    });
+  });
+
+  it('serves a non-sensitive connector status for the MCP tool', async () => {
+    const gateway = gatewayWith(
+      probeReturning(CLI_COMPATIBLE),
+      pluginProbeReturning(PLUGIN_INSTALLED),
+    );
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+
+    const status = gateway.connectorStatus('codex');
+    expect(status).toMatchObject({
+      contractVersion: 1,
+      agentType: 'codex',
+      registration: { preference: 'enabled' },
+      observed: { state: 'CONNECTING', reasonCode: 'CODEX_HOOK_TRUST_REQUIRED' },
+      plugin: { installed: true, enabled: true, installedVersion: '0.1.0' },
+    });
   });
 });

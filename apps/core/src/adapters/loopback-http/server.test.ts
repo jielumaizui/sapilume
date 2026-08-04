@@ -11,6 +11,7 @@ import { defaultMigrationsDir } from '../../composition/paths.js';
 import { WebSessionBootstrap } from '../../composition/web-session-bootstrap.js';
 import {
   LocalAgentGateway,
+  type CodexPluginStatus,
   type CodexProbeResult,
 } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
@@ -22,12 +23,22 @@ import {
 } from './server.js';
 
 const TEST_BOOTSTRAP_CREDENTIAL = 'test-installation-bootstrap-credential';
+const TEST_CONNECTOR_CREDENTIAL = 'test-connector-bootstrap-credential';
 const TEST_CANONICAL_HOSTNAME = 'sapilume-test.localhost';
 
 const CODEX_NOT_DETECTED: CodexProbeResult = {
   cli: { version: null, error: null },
   desktop: { version: null, error: null },
   ideExtensionDetected: false,
+};
+
+const PLUGIN_NOT_INSTALLED: CodexPluginStatus = {
+  marketplaceRegistered: false,
+  pluginInstalled: false,
+  pluginEnabled: false,
+  installedVersion: null,
+  mcpServerConfigured: false,
+  error: null,
 };
 
 function canonicalHost(port: number): string {
@@ -41,12 +52,18 @@ function canonicalOrigin(port: number): string {
 async function makeServerOptions(
   db: SqliteDatabase,
   detection: CodexProbeResult = CODEX_NOT_DETECTED,
+  pluginStatus: CodexPluginStatus = PLUGIN_NOT_INSTALLED,
 ): Promise<Omit<ControlCenterServerOptions, 'port'>> {
   runMigrations(db, defaultMigrationsDir);
   const userControl = new UserControl(new SqliteUserControlRepository(db));
   const agentGateway = new LocalAgentGateway({
     userControl,
-    probes: { codex: { probeCodex: () => Promise.resolve(detection) } },
+    probes: {
+      codex: {
+        installation: { probeCodex: () => Promise.resolve(detection) },
+        plugin: { probeCodexPlugin: () => Promise.resolve(pluginStatus) },
+      },
+    },
   });
   await agentGateway.syncCatalog({ initialDeploymentSync: true });
   return {
@@ -60,6 +77,7 @@ async function makeServerOptions(
     sessionTtlMs: 60_000,
     canonicalHostname: TEST_CANONICAL_HOSTNAME,
     sessionBootstrap: new WebSessionBootstrap(TEST_BOOTSTRAP_CREDENTIAL, 30_000),
+    connectorBootstrapCredential: TEST_CONNECTOR_CREDENTIAL,
   };
 }
 
@@ -577,6 +595,9 @@ describe('loopback http adapter', () => {
           cliVersion: '0.142.0',
           desktopVersion: null,
           ideExtensionDetected: false,
+          pluginInstalled: false,
+          pluginVersion: null,
+          mcpServerConfigured: false,
         },
       },
     ]);
@@ -636,6 +657,71 @@ describe('loopback http adapter', () => {
       headers: { ...host, cookie },
     });
     expect(session.json().agents[0].preference).toBe('enabled');
+    await app.close();
+  });
+
+  it('guards the internal connector status route with credential and contract version', async () => {
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
+    const host = { host: `127.0.0.1:23117` };
+
+    const missingCredential = await app.inject({
+      method: 'GET',
+      url: '/internal/v1/bootstrap/status',
+      headers: host,
+    });
+    expect(missingCredential.statusCode).toBe(401);
+    expect(missingCredential.json().error.code).toBe('CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID');
+
+    const wrongCredential = await app.inject({
+      method: 'GET',
+      url: '/internal/v1/bootstrap/status',
+      headers: { ...host, 'x-sapilume-connector-bootstrap': 'wrong' },
+    });
+    expect(wrongCredential.statusCode).toBe(401);
+
+    const wrongVersion = await app.inject({
+      method: 'GET',
+      url: '/internal/v1/bootstrap/status',
+      headers: {
+        ...host,
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': '999',
+      },
+    });
+    expect(wrongVersion.statusCode).toBe(409);
+    expect(wrongVersion.json().error.code).toBe('CONNECTOR_CONTRACT_VERSION_MISMATCH');
+
+    const ok = await app.inject({
+      method: 'GET',
+      url: '/internal/v1/bootstrap/status',
+      headers: {
+        ...host,
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': '1',
+      },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({
+      contractVersion: 1,
+      agentType: 'codex',
+      registration: { preference: 'disabled' },
+      observed: { state: 'WAITING_FOR_AGENT', reasonCode: 'CODEX_NOT_FOUND' },
+    });
+    expect(ok.body).not.toContain(TEST_CONNECTOR_CREDENTIAL);
+    await app.close();
+  });
+
+  it('rejects connector status requests from browser origins without the credential', async () => {
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
+    const { cookie } = await bootstrapSession(app, 23117);
+
+    const fromBrowser = await app.inject({
+      method: 'GET',
+      url: '/internal/v1/bootstrap/status',
+      headers: { host: canonicalHost(23117), cookie },
+    });
+    expect(fromBrowser.statusCode).toBe(401);
+    expect(fromBrowser.json().error.code).toBe('CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID');
     await app.close();
   });
 });
