@@ -3,8 +3,12 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
 import {
+  BootstrapHandshakeRequestSchema,
+  BootstrapHandshakeResponseSchema,
   CONNECTOR_CONTRACT_VERSION,
   ConnectorStatusResponseSchema,
+  ExchangeHandshakeRequestSchema,
+  ExchangeHandshakeResponseSchema,
 } from '@sapilume/contracts/connector-contract';
 import {
   AgentsCommandResponseSchema,
@@ -16,7 +20,12 @@ import {
   type WebSessionBootstrap,
 } from '../../composition/web-session-bootstrap.js';
 import type { WebSessions } from '../../composition/web-sessions.js';
-import type { LocalAgentGateway } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
+import {
+  AgentBindingInvalid,
+  AgentConnectionDisabled,
+  LocalAgentGatewayNotSynced,
+  type LocalAgentGateway,
+} from '../../gateway/local-agent-gateway/local-agent-gateway.js';
 import type { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import {
   AgentRegistrationUnknown,
@@ -30,6 +39,7 @@ import {
 } from '../../modules/user-control/user-control.js';
 import {
   AgentPreferenceCommandSchema,
+  AgentRebindCommandSchema,
   ProjectCommandResponseSchema,
   ProjectCreateCommandSchema,
   ProjectRenameCommandSchema,
@@ -190,6 +200,12 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       return;
     }
     const path = requestPath(request);
+    // Internal connector routes carry their own credential checks and never
+    // accept browser cookies; they bypass the web write guard entirely.
+    if (path.startsWith('/internal/v1/')) {
+      done();
+      return;
+    }
     if (!path.startsWith('/api/')) {
       sendError(reply, 404, 'NOT_FOUND');
       return;
@@ -238,25 +254,82 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
 
   app.get('/health/live', async () => ({ status: 'ok' }));
 
-  // Internal connector bootstrap routes: no user content, gated by the
-  // Keychain-held InstallationBootstrapCredential plus the contract version.
-  app.get('/internal/v1/bootstrap/status', async (request, reply) => {
+  const checkConnectorBootstrap = (request: FastifyRequest, reply: FastifyReply): boolean => {
     const credentialHeader = request.headers['x-sapilume-connector-bootstrap'];
     const provided = Array.isArray(credentialHeader) ? credentialHeader[0] : credentialHeader;
     const expected = Buffer.from(options.connectorBootstrapCredential, 'utf8');
     const providedBuffer = Buffer.from(provided ?? '', 'utf8');
-    if (
-      providedBuffer.length !== expected.length ||
-      !timingSafeEqual(providedBuffer, expected)
-    ) {
-      return sendError(reply, 401, 'CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID');
+    if (providedBuffer.length !== expected.length || !timingSafeEqual(providedBuffer, expected)) {
+      sendError(reply, 401, 'CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID');
+      return false;
     }
+    return checkContractVersion(request, reply);
+  };
+
+  const checkContractVersion = (request: FastifyRequest, reply: FastifyReply): boolean => {
     const versionHeader = request.headers['x-sapilume-contract-version'];
     const providedVersion = Array.isArray(versionHeader) ? versionHeader[0] : versionHeader;
     if (providedVersion !== String(CONNECTOR_CONTRACT_VERSION)) {
-      return sendError(reply, 409, 'CONNECTOR_CONTRACT_VERSION_MISMATCH');
+      sendError(reply, 409, 'CONNECTOR_CONTRACT_VERSION_MISMATCH');
+      return false;
+    }
+    return true;
+  };
+
+  // Internal connector bootstrap routes: no user content, gated by the
+  // Keychain-held InstallationBootstrapCredential plus the contract version.
+  app.get('/internal/v1/bootstrap/status', async (request, reply) => {
+    if (!checkConnectorBootstrap(request, reply)) {
+      return;
     }
     return ConnectorStatusResponseSchema.parse(options.agentGateway.connectorStatus('codex'));
+  });
+
+  app.post('/internal/v1/bootstrap/handshake', async (request, reply) => {
+    if (!checkConnectorBootstrap(request, reply)) {
+      return;
+    }
+    const parsed = BootstrapHandshakeRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    }
+    try {
+      return BootstrapHandshakeResponseSchema.parse(
+        await options.agentGateway.handleBootstrapHandshake(parsed.data),
+      );
+    } catch (error) {
+      if (error instanceof LocalAgentGatewayNotSynced) {
+        return sendError(reply, 503, error.code);
+      }
+      throw error;
+    }
+  });
+
+  app.post('/internal/v1/exchange/handshake', async (request, reply) => {
+    if (!checkContractVersion(request, reply)) {
+      return;
+    }
+    const parsed = ExchangeHandshakeRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    }
+    const tokenHeader = request.headers['x-sapilume-agent-binding'];
+    const token = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
+    try {
+      const result = await options.agentGateway.handleExchangeHandshake(parsed.data, token);
+      return ExchangeHandshakeResponseSchema.parse(result);
+    } catch (error) {
+      if (error instanceof AgentBindingInvalid) {
+        return sendError(reply, 401, error.code);
+      }
+      if (error instanceof AgentConnectionDisabled) {
+        return sendError(reply, 403, error.code);
+      }
+      if (error instanceof LocalAgentGatewayNotSynced) {
+        return sendError(reply, 503, error.code);
+      }
+      throw error;
+    }
   });
 
   app.post('/api/v1/session/open-ticket', async (request, reply) => {
@@ -370,10 +443,15 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
     }
     try {
-      options.userControl.setAgentConnectionPreference(
+      const updated = options.userControl.setAgentConnectionPreference(
         parsed.data.agentRegistrationId,
         parsed.data.preference,
       );
+      // Closing the switch terminates the current sessions and stops new
+      // exchanges; the binding is kept for a later reconnect.
+      if (updated.preference === 'disabled') {
+        options.agentGateway.handlePreferenceDisabled(updated.agentRegistrationId);
+      }
     } catch (error) {
       if (error instanceof AgentRegistrationUnknown) {
         return sendError(reply, 404, error.code);
@@ -383,6 +461,18 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       }
       throw error;
     }
+    return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
+  });
+
+  app.post('/api/v1/user-control/agents/rebind', async (request, reply) => {
+    const parsed = AgentRebindCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
+    }
+    if (options.userControl.getAgentConnection(parsed.data.agentRegistrationId) === null) {
+      return sendError(reply, 404, 'AGENT_REGISTRATION_UNKNOWN');
+    }
+    await options.agentGateway.rebindAgent(parsed.data.agentRegistrationId);
     return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
   });
 

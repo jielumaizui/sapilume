@@ -26,6 +26,13 @@ function repositoryFor(state: UserControlState): UserControlRepository {
       throw new Error('unexpected insertAgentRegistration');
     }),
     setAgentConnectionPreference: vi.fn(() => false),
+    insertLocalAgentBinding: vi.fn(() => {
+      throw new Error('unexpected insertLocalAgentBinding');
+    }),
+    findActiveLocalAgentBinding: vi.fn(() => null),
+    getLocalAgentBinding: vi.fn(() => null),
+    revokeLocalAgentBinding: vi.fn(() => false),
+    replaceLocalAgentBindingSecretHash: vi.fn(() => false),
   };
 }
 

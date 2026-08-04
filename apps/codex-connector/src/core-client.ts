@@ -1,12 +1,16 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE,
   CONNECTOR_CONTRACT_VERSION,
   ConnectorInternalErrorSchema,
   ConnectorStatusResponseSchema,
+  BootstrapHandshakeResponseSchema,
+  type BootstrapHandshakeRequest,
+  type BootstrapHandshakeResponse,
   type ConnectorStatusResponse,
 } from '@sapilume/contracts/connector-contract';
 import {
@@ -95,10 +99,46 @@ export class CoreClient {
   }
 
   async connectorStatus(): Promise<ConnectorStatusResponse> {
+    const response = await this.get('/internal/v1/bootstrap/status');
+    const parsed = ConnectorStatusResponseSchema.safeParse(response);
+    if (!parsed.success) {
+      throw new CoreClientError('CORE_RESPONSE_INVALID', 'core status response failed schema parse');
+    }
+    return parsed.data;
+  }
+
+  /** Content-free SessionStart handshake over the bootstrap channel. */
+  async bootstrapHandshake(request: BootstrapHandshakeRequest): Promise<BootstrapHandshakeResponse> {
+    const response = await this.post('/internal/v1/bootstrap/handshake', request);
+    const parsed = BootstrapHandshakeResponseSchema.safeParse(response);
+    if (!parsed.success) {
+      throw new CoreClientError(
+        'CORE_RESPONSE_INVALID',
+        'core handshake response failed schema parse',
+      );
+    }
+    return parsed.data;
+  }
+
+  private async get(path: string): Promise<unknown> {
+    return this.request(path, { method: 'GET' });
+  }
+
+  private async post(path: string, body: unknown): Promise<unknown> {
+    return this.request(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  private async request(path: string, init: RequestInit): Promise<unknown> {
     let response: Response;
     try {
-      response = await fetch(`http://127.0.0.1:${this.port}/internal/v1/bootstrap/status`, {
+      response = await fetch(`http://127.0.0.1:${this.port}${path}`, {
+        ...init,
         headers: {
+          ...(init.headers ?? {}),
           'x-sapilume-connector-bootstrap': this.credential,
           'x-sapilume-contract-version': String(CONNECTOR_CONTRACT_VERSION),
         },
@@ -110,18 +150,13 @@ export class CoreClient {
         'Sapilume core is not reachable; start it with `sapilume serve` or `sapilume open`',
       );
     }
+    const parsedBody: unknown = await response.json().catch(() => null);
     if (!response.ok) {
-      const parsed = ConnectorInternalErrorSchema.safeParse(
-        await response.json().catch(() => null),
-      );
-      const code = parsed.success ? parsed.data.error.code : 'CORE_RESPONSE_INVALID';
+      const parsedError = ConnectorInternalErrorSchema.safeParse(parsedBody);
+      const code = parsedError.success ? parsedError.data.error.code : 'CORE_RESPONSE_INVALID';
       throw new CoreClientError(code, `core answered ${response.status}: ${code}`);
     }
-    const parsed = ConnectorStatusResponseSchema.safeParse(await response.json().catch(() => null));
-    if (!parsed.success) {
-      throw new CoreClientError('CORE_RESPONSE_INVALID', 'core status response failed schema parse');
-    }
-    return parsed.data;
+    return parsedBody;
   }
 }
 
@@ -158,4 +193,74 @@ function readRuntimeDescriptor(dataDir: string): RuntimeDescriptor {
     );
   }
   return parsed.data;
+}
+
+const KICKSTART_WAIT_TIMEOUT_MS = 4000;
+const KICKSTART_POLL_INTERVAL_MS = 200;
+
+/** Absolute path of the built core entry, resolved from this package layout. */
+export function defaultCoreMainPath(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  return join(here, '..', '..', 'core', 'dist', 'main.js');
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
+}
+
+/**
+ * One bounded core kickstart: when the core is unreachable, spawn it once,
+ * wait for the fresh runtime descriptor and retry the operation exactly once.
+ * No infinite restart loops.
+ */
+export async function withCoreKickstart<T>(
+  options: { dataDir: string; coreMainPath?: string },
+  operation: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    const kickstartable =
+      error instanceof CoreClientError &&
+      (error.code === 'CORE_UNREACHABLE' || error.code === 'CORE_RUNTIME_DESCRIPTOR_MISSING');
+    if (!kickstartable) {
+      throw error;
+    }
+  }
+
+  const coreMainPath = options.coreMainPath ?? defaultCoreMainPath();
+  const previousRuntimeId = (() => {
+    try {
+      return RuntimeDescriptorSchema.parse(
+        JSON.parse(readFileSync(join(options.dataDir, RUNTIME_DESCRIPTOR_FILENAME), 'utf8')),
+      ).runtimeId;
+    } catch {
+      return undefined;
+    }
+  })();
+
+  const child = spawn(process.execPath, [coreMainPath, 'serve', '--data-dir', options.dataDir, '--no-open'], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  child.unref();
+
+  const deadline = Date.now() + KICKSTART_WAIT_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    await sleep(KICKSTART_POLL_INTERVAL_MS);
+    try {
+      const descriptor = RuntimeDescriptorSchema.parse(
+        JSON.parse(readFileSync(join(options.dataDir, RUNTIME_DESCRIPTOR_FILENAME), 'utf8')),
+      );
+      if (descriptor.runtimeId !== previousRuntimeId) {
+        return await operation();
+      }
+    } catch {
+      // runtime descriptor not (re)published yet; keep waiting within the bound
+    }
+  }
+  throw new CoreClientError(
+    'CORE_UNREACHABLE',
+    'Sapilume core did not come up after one bounded kickstart',
+  );
 }

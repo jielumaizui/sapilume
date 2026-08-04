@@ -307,7 +307,10 @@ function AgentsSection(props: {
       <ul className="agent-list">
         {props.agents.map((agent) => {
           const enabled = agent.preference === 'enabled';
-          const reason = AGENT_CONNECTION_REASON_REGISTRY[agent.observed.reasonCode][locale];
+          const reason =
+            agent.observed.reasonCode === null
+              ? null
+              : AGENT_CONNECTION_REASON_REGISTRY[agent.observed.reasonCode][locale];
           const stateText = AGENT_CONNECTION_STATE_TEXT[agent.observed.state][locale];
           const version = agent.observed.cliVersion ?? agent.observed.desktopVersion;
           return (
@@ -325,9 +328,20 @@ function AgentsSection(props: {
                 <button type="button" disabled={busy} onClick={() => toggle(agent)}>
                   {enabled ? t('agentDisable', locale) : t('agentEnable', locale)}
                 </button>
+                {agent.observed.state === 'REBIND_REQUIRED' ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void runCommand(() => api.rebindAgent(agent.agentRegistrationId))
+                    }
+                  >
+                    {t('agentRebind', locale)}
+                  </button>
+                ) : null}
               </div>
               <p className="agent-state">
-                {stateText} · {reason.title}
+                {reason === null ? stateText : `${stateText} · ${reason.title}`}
               </p>
               {agent.observed.pluginInstalled ? (
                 <p className="hint">
@@ -337,9 +351,11 @@ function AgentsSection(props: {
                     : t('agentMcpMissing', locale)}
                 </p>
               ) : null}
-              <p className="hint">
-                {reason.impact} {reason.action}
-              </p>
+              {reason === null ? null : (
+                <p className="hint">
+                  {reason.impact} {reason.action}
+                </p>
+              )}
             </li>
           );
         })}

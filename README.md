@@ -1,7 +1,7 @@
 # Sapilume 代码仓库
 
-> 当前状态：P1_F0_IN_PROGRESS / F0_04_DONE
-> 产品阶段：P1-F0 计划已经用户确认；F0-01（双语 Control Center 底座）、F0-02（Project 与默认拒绝数据用途）、F0-03（SupportedAgentCatalog 与 Codex 探测）与 F0-04（Codex Plugin 与无状态 bridges）已完成，下一切片为 F0-05
+> 当前状态：P1_F0_IN_PROGRESS / F0_05_DONE
+> 产品阶段：P1-F0 计划已经用户确认；F0-01（双语 Control Center 底座）、F0-02（Project 与默认拒绝数据用途）、F0-03（SupportedAgentCatalog 与 Codex 探测）、F0-04（Codex Plugin 与无状态 bridges）与 F0-05（Binding、AgentSession 与自动重连）已完成，下一切片为 F0-06
 
 本目录是 Sapilume 产品代码的独立本地 Git 仓库。架构、完整系统设计、路线图、P1-F0 Connector 详细设计和实施计划不复制到这里，其权威版本位于：
 
@@ -20,7 +20,9 @@ F0-02 边界：UserControl 只写 `uc_*`，DataLifecycle 只写 `dl_*`；`UserCo
 
 F0-03 边界：Catalog 只列 Codex；Registration（UserControl 持久身份）、Preference（用户期望）与 ObservedState（gateway 内存观测，不落库）三者分离；首次部署已检测且兼容才默认 ENABLED，之后任何同步/重启都不自动打开；IDE-only 报 INCOMPATIBLE 不伪报支持；probe 按 surface 隔离失败并按 best-surface 仲裁。读取 `~/.codex` 配置的 Plugin/Hook 探测归属 F0-04；Binding、AgentSession、`lag_*` 表、bridge 与 NeedsAttention 均不在本切片。
 
-F0-04 边界：`packages/contracts` 只承载跨进程 wire 合同（connector status、runtime descriptor、合同版本与 Keychain service 命名）；`apps/codex-connector` 是两个无状态 bridge（`sapilume-codex --hook|--mcp`），不打开 SQLite、不持久化、stdout 只有 Hook 响应、永远 fail-open；插件安装/修复/卸载只走 `codex plugin marketplace add/remove` 与 `codex plugin add/remove` 官方命令，渲染绝对路径进 Sapilume 自有 marketplace 目录，不直接改 Codex 配置；插件探测纯文件只读（config.toml + cache），生产路径不 spawn codex；MCP 只暴露 content-free 的 `connector_status`，不是采集旁路；安装/修复动作不进 UI，真实 profile 改动留 F0-12。已核实事实：Hook schema 无稳定 invocation/retry identity（同进程重试幂等、新 invocation 新 observation，codec 已固化）；CLI 内容事件带稳定 session_id/turn_id（真实 payload fixture）；未信任 Hook 被 Codex 跳过、一次性 bypass 可运行（行为测试实证）；`.mcp.json` 不展开环境变量；插件 hooks.json 不接受顶层 description。留 F0-12 验收：Stop/SessionEnd 真实 payload、桌面端 payload 核实、信任持久化（普通重启不重问、Hook 定义变化后重新信任）。
+F0-04 边界：`packages/contracts` 只承载跨进程 wire 合同（connector status、runtime descriptor、合同版本 v2 与 Keychain service 命名）；`apps/codex-connector` 是两个无状态 bridge（`sapilume-codex --hook|--mcp`），不打开 SQLite、不持久化、stdout 只有 Hook 响应、永远 fail-open；插件安装/修复/卸载只走 `codex plugin marketplace add/remove` 与 `codex plugin add/remove` 官方命令，渲染绝对路径进 Sapilume 自有 marketplace 目录，不直接改 Codex 配置；插件探测纯文件只读（config.toml + cache），生产路径不 spawn codex；MCP 只暴露 content-free 的 `connector_status`，不是采集旁路；安装/修复动作不进 UI，真实 profile 改动留 F0-12。已核实事实：Hook schema 无稳定 invocation/retry identity（同进程重试幂等、新 invocation 新 observation，codec 已固化）；CLI 内容事件带稳定 session_id/turn_id（真实 payload fixture）；未信任 Hook 被 Codex 跳过、一次性 bypass 可运行（行为测试实证）；`.mcp.json` 不展开环境变量；插件 hooks.json 不接受顶层 description。留 F0-12 验收：Stop/SessionEnd 真实 payload、桌面端 payload 核实、信任持久化（普通重启不重问、Hook 定义变化后重新信任）。
+
+F0-05 边界：`uc_local_agent_bindings` 只存 binding 元数据与 secret 的 SHA-256 指纹，secret 只存 Keychain、不进 URL/命令行/日志；`lag_agent_sessions` 存 generation 与 native session last-seen；bootstrap（InstallationBootstrapCredential）与 exchange（Binding token）分路，无全局 principal 总闸门；generation 只在 core 重启或 rebind 时递增，resume/compact/并发会话不递增；binding 建立经 per-agent 串行段防止并发首握分裂 Keychain 与 DB 指纹；secret 丢失或指纹失配自动修复，installation 冲突必须用户在 Control Center 确认 rebind；关闭开关只终止 session 与新交换，不发 RunStop、不删历史，重开免重绑；bridge 的 core kickstart 只有一次有界尝试。
 
 F0-01—F0-10 只使用临时数据目录与隔离 Codex profile；尚未创建 Codex Connector、Cognition、Context、Action、Evolution，不注册启动项，不触碰真实用户数据。
 

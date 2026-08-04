@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
   AgentConnectionSchema,
+  LocalAgentBindingSchema,
   ProjectStateSchema,
   UserControlStateSchema,
   type AgentConnection,
   type AgentConnectionPreference,
+  type LocalAgentBinding,
   type Locale,
   type OnboardingStep,
   type ProjectState,
@@ -33,6 +35,15 @@ interface AgentConnectionRow {
   agent_registration_id: string;
   agent_type: string;
   preference: string | null;
+}
+
+interface LocalAgentBindingRow {
+  binding_id: string;
+  agent_registration_id: string;
+  agent_installation_id: string;
+  keychain_account: string;
+  secret_hash: string;
+  status: string;
 }
 
 const USER_COLUMNS = 'user_id, locale, onboarding_step, default_project_id';
@@ -280,6 +291,88 @@ export class SqliteUserControlRepository implements UserControlRepository {
     const parsed = ProjectStateSchema.safeParse({
       projectId: row.project_id,
       name: row.name,
+    });
+    if (!parsed.success) {
+      throw new UserControlStateCorrupt();
+    }
+    return parsed.data;
+  }
+
+  insertLocalAgentBinding(input: {
+    agentRegistrationId: string;
+    agentInstallationId: string;
+    keychainAccount: string;
+    secretHash: string;
+  }): LocalAgentBinding {
+    const bindingId = randomUUID();
+    this.db.run(
+      `INSERT INTO uc_local_agent_bindings
+         (binding_id, agent_registration_id, agent_installation_id, keychain_account, secret_hash, status, created_at_ms)
+       VALUES (?, ?, ?, ?, ?, 'active', ?)`,
+      bindingId,
+      input.agentRegistrationId,
+      input.agentInstallationId,
+      input.keychainAccount,
+      input.secretHash,
+      Date.now(),
+    );
+    const created = this.getLocalAgentBinding(bindingId);
+    if (created === null) {
+      throw new UserControlStateCorrupt();
+    }
+    return created;
+  }
+
+  findActiveLocalAgentBinding(agentRegistrationId: string): LocalAgentBinding | null {
+    const row = this.db.get<LocalAgentBindingRow>(
+      `SELECT binding_id, agent_registration_id, agent_installation_id, keychain_account, secret_hash, status
+       FROM uc_local_agent_bindings
+       WHERE agent_registration_id = ? AND status = 'active'`,
+      agentRegistrationId,
+    );
+    return row === undefined ? null : this.toLocalAgentBinding(row);
+  }
+
+  getLocalAgentBinding(bindingId: string): LocalAgentBinding | null {
+    const row = this.db.get<LocalAgentBindingRow>(
+      `SELECT binding_id, agent_registration_id, agent_installation_id, keychain_account, secret_hash, status
+       FROM uc_local_agent_bindings
+       WHERE binding_id = ?`,
+      bindingId,
+    );
+    return row === undefined ? null : this.toLocalAgentBinding(row);
+  }
+
+  revokeLocalAgentBinding(bindingId: string): boolean {
+    const result = this.db.run(
+      `UPDATE uc_local_agent_bindings
+       SET status = 'revoked', revoked_at_ms = ?
+       WHERE binding_id = ? AND status = 'active'`,
+      Date.now(),
+      bindingId,
+    );
+    return result.changes === 1;
+  }
+
+  replaceLocalAgentBindingSecretHash(bindingId: string, secretHash: string): boolean {
+    const result = this.db.run(
+      `UPDATE uc_local_agent_bindings
+       SET secret_hash = ?
+       WHERE binding_id = ? AND status = 'active'`,
+      secretHash,
+      bindingId,
+    );
+    return result.changes === 1;
+  }
+
+  private toLocalAgentBinding(row: LocalAgentBindingRow): LocalAgentBinding {
+    const parsed = LocalAgentBindingSchema.safeParse({
+      bindingId: row.binding_id,
+      agentRegistrationId: row.agent_registration_id,
+      agentInstallationId: row.agent_installation_id,
+      keychainAccount: row.keychain_account,
+      secretHash: row.secret_hash,
+      status: row.status,
     });
     if (!parsed.success) {
       throw new UserControlStateCorrupt();

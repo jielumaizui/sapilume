@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type {
@@ -60,11 +60,27 @@ export class MacosCodexProbe implements CodexInstallationProbe {
     private readonly timeoutMs: number,
     private readonly homeDir: string = homedir(),
     private readonly applicationsDir: string = '/Applications',
+    private readonly codexHome: string = process.env['CODEX_HOME'] ?? join(homeDir, '.codex'),
   ) {}
 
   async probeCodex(): Promise<CodexProbeResult> {
     const [cli, desktop] = await Promise.all([this.probeCli(), this.probeDesktop()]);
-    return { cli, desktop, ideExtensionDetected: this.probeIdeExtension() };
+    return {
+      cli,
+      desktop,
+      ideExtensionDetected: this.probeIdeExtension(),
+      codexInstallationId: this.probeInstallationId(),
+    };
+  }
+
+  /** Codex's own installation identity ($CODEX_HOME/installation_id). */
+  private probeInstallationId(): string | null {
+    try {
+      const value = readFileSync(join(this.codexHome, 'installation_id'), 'utf8').trim();
+      return value.length > 0 ? value : null;
+    } catch {
+      return null;
+    }
   }
 
   private async probeCli(): Promise<CodexSurfaceProbe> {

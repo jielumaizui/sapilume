@@ -125,11 +125,23 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
     // answers the SessionStart contract without an error.
     const workDir = join(scratch, 'work');
     mkdirSync(workDir, { recursive: true });
+    // The packaged bridge runs with a fully isolated environment; if it
+    // kickstarts a core, that core lives only inside the scratch dir and is
+    // collected below.
+    const bridgeDataDir = join(scratch, 'bridge-data');
     const evidence = await new Promise<{ completed: boolean; log: string }>((resolveRun) => {
       const child = spawn(
         'codex',
         ['exec', '--skip-git-repo-check', '--dangerously-bypass-hook-trust', 'hi'],
-        { env: { ...process.env, CODEX_HOME: codexHome }, cwd: workDir, stdio: ['ignore', 'pipe', 'pipe'] },
+        {
+          env: {
+            ...process.env,
+            CODEX_HOME: codexHome,
+            SAPILUME_DATA_DIR: bridgeDataDir,
+          },
+          cwd: workDir,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
       );
       const output: Buffer[] = [];
       child.stderr.on('data', (chunk: Buffer) => output.push(chunk));
@@ -145,6 +157,22 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
         }
       }, 250);
     });
+
+    // Collect any core the bridge kickstarted inside the scratch dir.
+    try {
+      const descriptor = JSON.parse(
+        readFileSync(join(bridgeDataDir, 'control-center.runtime.json'), 'utf8'),
+      ) as { pid?: number };
+      if (typeof descriptor.pid === 'number') {
+        try {
+          process.kill(descriptor.pid, 'SIGTERM');
+        } catch {
+          // already gone
+        }
+      }
+    } catch {
+      // no kickstarted core
+    }
 
     expect(evidence.completed).toBe(true);
     expect(evidence.log).not.toContain('hook: SessionStart Failed');

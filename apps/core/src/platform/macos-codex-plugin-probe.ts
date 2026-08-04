@@ -83,7 +83,10 @@ function readMcpServerConfigured(cachePluginDir: string, version: string | null)
  * effects on the real user profile.
  */
 export class MacosCodexPluginProbe implements CodexPluginProbe {
-  constructor(private readonly codexHome: string = join(homedir(), '.codex')) {}
+  constructor(
+    private readonly codexHome: string = process.env['CODEX_HOME'] ??
+      join(homedir(), '.codex'),
+  ) {}
 
   probeCodexPlugin(): Promise<CodexPluginStatus> {
     try {

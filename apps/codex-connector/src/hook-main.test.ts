@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-
 const here = dirname(fileURLToPath(import.meta.url));
 const mainPath = join(here, '..', 'dist', 'main.js');
 const fixturesDir = join(here, '..', 'test-fixtures');
@@ -16,8 +16,18 @@ interface HookRun {
 
 function runHookBridge(stdin: string): Promise<HookRun> {
   return new Promise((resolveRun, rejectRun) => {
+    // Hermetic: an isolated data dir and a codex home without an
+    // installation_id, so the bridge never contacts a real core, the real
+    // Keychain or the real user profile.
+    const isolated = mkdtempSync(join(tmpdir(), 'sapilume-hook-proc-'));
+    mkdirSync(join(isolated, 'codex-home'), { recursive: true });
     const child = spawn(process.execPath, [mainPath, '--hook'], {
       stdio: ['pipe', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        SAPILUME_DATA_DIR: join(isolated, 'data'),
+        CODEX_HOME: join(isolated, 'codex-home'),
+      },
     });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
@@ -32,6 +42,7 @@ function runHookBridge(stdin: string): Promise<HookRun> {
       }
     });
     child.once('close', (code) => {
+      rmSync(isolated, { recursive: true, force: true });
       resolveRun({
         stdout: Buffer.concat(stdout).toString('utf8'),
         stderr: Buffer.concat(stderr).toString('utf8'),

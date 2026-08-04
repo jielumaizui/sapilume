@@ -7,7 +7,7 @@ import { z } from 'zod';
  * browser-safe subpath exports.
  */
 
-export const CONNECTOR_CONTRACT_VERSION = 1;
+export const CONNECTOR_CONTRACT_VERSION = 2;
 
 /**
  * Keychain service name of the InstallationBootstrapCredential, shared by the
@@ -41,13 +41,16 @@ export const AgentConnectionReasonCodeSchema = z.enum([
   'CODEX_PLUGIN_DISABLED',
   'CODEX_PLUGIN_VERSION_MISMATCH',
   'CODEX_HOOK_TRUST_REQUIRED',
+  'BINDING_AUTO_REPAIRED',
+  'BINDING_CONFLICT',
 ]);
 export type AgentConnectionReasonCode = z.infer<typeof AgentConnectionReasonCodeSchema>;
 
 export const AgentObservedStateSchema = z
   .object({
     state: AgentConnectionStateSchema,
-    reasonCode: AgentConnectionReasonCodeSchema,
+    /** Null when the agent is connected with nothing to report. */
+    reasonCode: AgentConnectionReasonCodeSchema.nullable(),
     cliVersion: z.string().min(1).nullable(),
     desktopVersion: z.string().min(1).nullable(),
     ideExtensionDetected: z.boolean(),
@@ -85,6 +88,10 @@ export const ConnectorStatusResponseSchema = z
       })
       .strict()
       .nullable(),
+    /** Non-sensitive binding state; the secret never crosses this wire. */
+    binding: z.enum(['active', 'conflict', 'missing']),
+    /** Current open AgentSession generation, if any. */
+    sessionGeneration: z.number().int().min(1).nullable(),
   })
   .strict();
 export type ConnectorStatusResponse = z.infer<typeof ConnectorStatusResponseSchema>;
@@ -93,3 +100,73 @@ export type ConnectorStatusResponse = z.infer<typeof ConnectorStatusResponseSche
 export const ConnectorInternalErrorSchema = z
   .object({ error: z.object({ code: z.string().min(1) }).strict() })
   .strict();
+
+/**
+ * Keychain service name for LocalAgentBinding secrets, shared by the core
+ * (writer) and the Codex bridges (reader). The database only stores the
+ * secret's SHA-256 fingerprint.
+ */
+export const AGENT_BINDING_CREDENTIAL_SERVICE = 'com.sapilume.agent-binding';
+
+const dataUsePermissionViewSchema = z
+  .object({
+    useKind: z.enum(['NEW_CONVERSATION_CAPTURE', 'CONTEXT_DELIVERY']),
+    state: z.enum(['granted', 'revoked']),
+    generation: z.number().int().min(1),
+  })
+  .strict();
+
+/**
+ * POST /internal/v1/bootstrap/handshake — content-free: it carries only
+ * installation identity and lifecycle facts, never prompts or content.
+ */
+export const BootstrapHandshakeRequestSchema = z
+  .object({
+    agentType: z.literal('codex'),
+    codexInstallationId: z.string().min(1),
+    nativeSessionId: z.string().min(1),
+    sessionStartSource: z.enum(['startup', 'resume', 'clear', 'compact']),
+  })
+  .strict();
+export type BootstrapHandshakeRequest = z.infer<typeof BootstrapHandshakeRequestSchema>;
+
+export const BootstrapHandshakeOutcomeSchema = z.enum([
+  'CONNECTED',
+  'AGENT_DISABLED',
+  'REBIND_REQUIRED',
+]);
+
+export const BootstrapHandshakeResponseSchema = z
+  .object({
+    contractVersion: z.literal(CONNECTOR_CONTRACT_VERSION),
+    outcome: BootstrapHandshakeOutcomeSchema,
+    reasonCode: z
+      .enum(['BINDING_AUTO_REPAIRED', 'BINDING_CONFLICT', 'AGENT_DISABLED'])
+      .nullable(),
+    /** Keychain account the bridge reads the binding secret from. */
+    bindingKeychainAccount: z.string().min(1).nullable(),
+    sessionGeneration: z.number().int().min(1).nullable(),
+    preference: z.enum(['enabled', 'disabled']),
+    dataUses: z.array(dataUsePermissionViewSchema),
+  })
+  .strict();
+export type BootstrapHandshakeResponse = z.infer<typeof BootstrapHandshakeResponseSchema>;
+
+/** POST /internal/v1/exchange/handshake — reconcile for established bindings. */
+export const ExchangeHandshakeRequestSchema = z
+  .object({
+    agentType: z.literal('codex'),
+    nativeSessionId: z.string().min(1),
+  })
+  .strict();
+export type ExchangeHandshakeRequest = z.infer<typeof ExchangeHandshakeRequestSchema>;
+
+export const ExchangeHandshakeResponseSchema = z
+  .object({
+    contractVersion: z.literal(CONNECTOR_CONTRACT_VERSION),
+    preference: z.enum(['enabled', 'disabled']),
+    sessionGeneration: z.number().int().min(1),
+    dataUses: z.array(dataUsePermissionViewSchema),
+  })
+  .strict();
+export type ExchangeHandshakeResponse = z.infer<typeof ExchangeHandshakeResponseSchema>;

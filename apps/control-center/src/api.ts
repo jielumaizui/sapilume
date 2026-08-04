@@ -131,3 +131,8 @@ export async function setAgentConnectionPreference(
   });
   return AgentsCommandResponseSchema.parse(await response.json());
 }
+
+export async function rebindAgent(agentRegistrationId: string): Promise<AgentsCommandResponse> {
+  const response = await post('/api/v1/user-control/agents/rebind', { agentRegistrationId });
+  return AgentsCommandResponseSchema.parse(await response.json());
+}

@@ -55,6 +55,7 @@ describe('MacosCodexProbe', () => {
       cli: { version: '0.142.0', error: null },
       desktop: { version: null, error: null },
       ideExtensionDetected: false,
+      codexInstallationId: null,
     });
   });
 
@@ -122,5 +123,24 @@ describe('MacosCodexProbe', () => {
 
     expect(result.cli).toEqual({ version: null, error: null });
     expect(result.ideExtensionDetected).toBe(true);
+  });
+});
+
+describe('MacosCodexProbe installation identity', () => {
+  it('reads the codex installation_id from the codex home', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sapilume-probe-home-'));
+    const originalPath = process.env['PATH'];
+    try {
+      const home = join(dir, 'home');
+      mkdirSync(join(home, '.codex'), { recursive: true });
+      writeFileSync(join(home, '.codex', 'installation_id'), 'codex-installation-abc\n');
+      process.env['PATH'] = '';
+      const probe = new MacosCodexProbe(3000, home, join(dir, 'no-apps'));
+      const result = await probe.probeCodex();
+      expect(result.codexInstallationId).toBe('codex-installation-abc');
+    } finally {
+      process.env['PATH'] = originalPath;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

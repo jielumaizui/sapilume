@@ -170,4 +170,28 @@ export const AGENT_CONNECTION_REASON_REGISTRY: Record<
       action: 'Open /hooks in Codex, review and trust the Sapilume plugin hooks. Plugin updates ask once again.',
     },
   },
+  BINDING_AUTO_REPAIRED: {
+    zh: {
+      title: '本机绑定已自动修复',
+      impact: '丢失的绑定凭据已为同一台已知 Codex 安装重新签发，无需任何操作。',
+      action: '无需操作。',
+    },
+    en: {
+      title: 'Local binding repaired automatically',
+      impact: 'A lost binding credential was re-issued for the same known Codex installation.',
+      action: 'No action needed.',
+    },
+  },
+  BINDING_CONFLICT: {
+    zh: {
+      title: 'Codex 安装身份冲突',
+      impact: '当前 Codex 安装与已保存的绑定不一致，Sapilume 已停止自动重连，不会采集或提供 Context。',
+      action: '确认这是你的 Codex 安装后，在下方执行"重新绑定"。',
+    },
+    en: {
+      title: 'Codex installation identity conflict',
+      impact: 'This Codex installation does not match the saved binding; automatic reconnect is stopped.',
+      action: 'Confirm this is your Codex installation, then choose "Rebind" below.',
+    },
+  },
 };

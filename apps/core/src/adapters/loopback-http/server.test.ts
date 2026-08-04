@@ -9,11 +9,14 @@ import { SqliteWebSessionRepository } from '../sqlite/web-session-repository.js'
 import { runMigrations } from '../sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { WebSessionBootstrap } from '../../composition/web-session-bootstrap.js';
+import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
 import {
   LocalAgentGateway,
   type CodexPluginStatus,
   type CodexProbeResult,
 } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
+import { SqliteAgentSessionRepository } from '../sqlite/agent-session-repository.js';
+import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import {
@@ -24,12 +27,14 @@ import {
 
 const TEST_BOOTSTRAP_CREDENTIAL = 'test-installation-bootstrap-credential';
 const TEST_CONNECTOR_CREDENTIAL = 'test-connector-bootstrap-credential';
+const CONTRACT_VERSION_HEADER = String(CONNECTOR_CONTRACT_VERSION);
 const TEST_CANONICAL_HOSTNAME = 'sapilume-test.localhost';
 
 const CODEX_NOT_DETECTED: CodexProbeResult = {
   cli: { version: null, error: null },
   desktop: { version: null, error: null },
   ideExtensionDetected: false,
+  codexInstallationId: null,
 };
 
 const PLUGIN_NOT_INSTALLED: CodexPluginStatus = {
@@ -56,6 +61,7 @@ async function makeServerOptions(
 ): Promise<Omit<ControlCenterServerOptions, 'port'>> {
   runMigrations(db, defaultMigrationsDir);
   const userControl = new UserControl(new SqliteUserControlRepository(db));
+  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
   const agentGateway = new LocalAgentGateway({
     userControl,
     probes: {
@@ -64,13 +70,16 @@ async function makeServerOptions(
         plugin: { probeCodexPlugin: () => Promise.resolve(pluginStatus) },
       },
     },
+    sessions: new SqliteAgentSessionRepository(db),
+    credentials: new InMemorySecureCredentialStore(),
+    dataUsesProvider: () => dataLifecycle.getPermissions(),
   });
   await agentGateway.syncCatalog({ initialDeploymentSync: true });
   return {
     host: '127.0.0.1',
     sessions: new SqliteWebSessionRepository(db, 60_000),
     userControl,
-    dataLifecycle: new DataLifecycle(new SqliteDataLifecycleRepository(db)),
+    dataLifecycle,
     agentGateway,
     uiDir: join(mkdtempSync(join(tmpdir(), 'sapilume-ui-')), 'missing-ui'),
     cookieName: 'sapilume_session',
@@ -579,6 +588,7 @@ describe('loopback http adapter', () => {
       cli: { version: '0.142.0', error: null },
       desktop: { version: null, error: null },
       ideExtensionDetected: false,
+      codexInstallationId: 'codex-installation-1',
     };
     const app = buildControlCenterServer({ ...(await makeServerOptions(db, detected)), port: 23117 });
     const { body } = await bootstrapSession(app, 23117);
@@ -697,12 +707,12 @@ describe('loopback http adapter', () => {
       headers: {
         ...host,
         'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
-        'x-sapilume-contract-version': '1',
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
       },
     });
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toMatchObject({
-      contractVersion: 1,
+      contractVersion: 2,
       agentType: 'codex',
       registration: { preference: 'disabled' },
       observed: { state: 'WAITING_FOR_AGENT', reasonCode: 'CODEX_NOT_FOUND' },
@@ -722,6 +732,288 @@ describe('loopback http adapter', () => {
     });
     expect(fromBrowser.statusCode).toBe(401);
     expect(fromBrowser.json().error.code).toBe('CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID');
+    await app.close();
+  });
+
+  it('runs the bootstrap handshake only with credential, version and a content-free body', async () => {
+    const detected: CodexProbeResult = {
+      cli: { version: '0.142.0', error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+      codexInstallationId: 'codex-installation-1',
+    };
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db, detected)), port: 23117 });
+    const host = { host: '127.0.0.1:23117' };
+    const handshakeBody = {
+      agentType: 'codex',
+      codexInstallationId: 'codex-installation-1',
+      nativeSessionId: 'native-session-1',
+      sessionStartSource: 'startup',
+    };
+    const credentialHeaders = {
+      'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+      'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+    };
+
+    const noCredential = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers: { ...host, 'content-type': 'application/json' },
+      payload: handshakeBody,
+    });
+    expect(noCredential.statusCode).toBe(401);
+
+    const withContent = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers: { ...host, ...credentialHeaders, 'content-type': 'application/json' },
+      payload: { ...handshakeBody, prompt: 'user content must be rejected' },
+    });
+    expect(withContent.statusCode).toBe(400);
+    expect(withContent.json().error.code).toBe('CONNECTOR_REQUEST_INVALID');
+
+    const ok = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers: { ...host, ...credentialHeaders, 'content-type': 'application/json' },
+      payload: handshakeBody,
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({
+      outcome: 'CONNECTED',
+      sessionGeneration: 1,
+      preference: 'enabled',
+    });
+    expect(ok.json().bindingKeychainAccount).toEqual(expect.any(String));
+
+    // The exchange path authenticates with the binding secret, not the
+    // bootstrap credential.
+    const forged = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/handshake',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'x-sapilume-agent-binding': 'forged',
+        'content-type': 'application/json',
+      },
+      payload: { agentType: 'codex', nativeSessionId: 'native-session-1' },
+    });
+    expect(forged.statusCode).toBe(401);
+    expect(forged.json().error.code).toBe('AGENT_BINDING_INVALID');
+    await app.close();
+  });
+
+  it('rebinds through the guarded browser route after an identity conflict', async () => {
+    const detected: CodexProbeResult = {
+      cli: { version: '0.142.0', error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+      codexInstallationId: 'codex-installation-1',
+    };
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db, detected)), port: 23117 });
+    const host = { host: '127.0.0.1:23117' };
+    const { cookie, csrf, body } = await bootstrapSession(app, 23117);
+    const registrationId = (body['agents'] as Array<{ agentRegistrationId: string }>)[0]
+      ?.agentRegistrationId as string;
+
+    const handshake = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers: {
+        ...host,
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        nativeSessionId: 'native-session-1',
+        sessionStartSource: 'startup',
+      },
+    });
+    expect(handshake.json().outcome).toBe('CONNECTED');
+
+    const conflict = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers: {
+        ...host,
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'another-installation',
+        nativeSessionId: 'native-session-2',
+        sessionStartSource: 'startup',
+      },
+    });
+    expect(conflict.json()).toMatchObject({
+      outcome: 'REBIND_REQUIRED',
+      reasonCode: 'BINDING_CONFLICT',
+    });
+
+    const rebind = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/agents/rebind',
+      headers: {
+        host: canonicalHost(23117),
+        origin: canonicalOrigin(23117),
+        cookie,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
+      payload: { agentRegistrationId: registrationId },
+    });
+    expect(rebind.statusCode).toBe(200);
+    expect(rebind.json().agents[0].observed.state).not.toBe('CONNECTED');
+
+    const fresh = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers: {
+        ...host,
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'another-installation',
+        nativeSessionId: 'native-session-2',
+        sessionStartSource: 'startup',
+      },
+    });
+    expect(fresh.json()).toMatchObject({ outcome: 'CONNECTED', sessionGeneration: 2 });
+    await app.close();
+  });
+
+  it('enforces the contract version on both handshake routes', async () => {
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
+    const host = { host: '127.0.0.1:23117' };
+
+    const bootstrap = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers: {
+        ...host,
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': '999',
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        nativeSessionId: 'n1',
+        sessionStartSource: 'startup',
+      },
+    });
+    expect(bootstrap.statusCode).toBe(409);
+    expect(bootstrap.json().error.code).toBe('CONNECTOR_CONTRACT_VERSION_MISMATCH');
+
+    const exchange = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/handshake',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': '999',
+        'x-sapilume-agent-binding': 'anything',
+        'content-type': 'application/json',
+      },
+      payload: { agentType: 'codex', nativeSessionId: 'n1' },
+    });
+    expect(exchange.statusCode).toBe(409);
+    expect(exchange.json().error.code).toBe('CONNECTOR_CONTRACT_VERSION_MISMATCH');
+    await app.close();
+  });
+
+  it('closing the preference switch terminates the open session', async () => {
+    const detected: CodexProbeResult = {
+      cli: { version: '0.142.0', error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+      codexInstallationId: 'codex-installation-1',
+    };
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db, detected)), port: 23117 });
+    const host = { host: '127.0.0.1:23117' };
+    const { cookie, csrf, body } = await bootstrapSession(app, 23117);
+    const registrationId = (body['agents'] as Array<{ agentRegistrationId: string }>)[0]
+      ?.agentRegistrationId as string;
+
+    const handshake = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers: {
+        ...host,
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        nativeSessionId: 'n1',
+        sessionStartSource: 'startup',
+      },
+    });
+    expect(handshake.json().outcome).toBe('CONNECTED');
+
+    const status = await app.inject({
+      method: 'GET',
+      url: '/internal/v1/bootstrap/status',
+      headers: {
+        ...host,
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+      },
+    });
+    expect(status.json().sessionGeneration).toBe(1);
+
+    const disable = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/agents/preference',
+      headers: {
+        host: canonicalHost(23117),
+        origin: canonicalOrigin(23117),
+        cookie,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
+      payload: { agentRegistrationId: registrationId, preference: 'disabled' },
+    });
+    expect(disable.statusCode).toBe(200);
+
+    const after = await app.inject({
+      method: 'GET',
+      url: '/internal/v1/bootstrap/status',
+      headers: {
+        ...host,
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+      },
+    });
+    expect(after.json().sessionGeneration).toBeNull();
+
+    const disabledHandshake = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers: {
+        ...host,
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        nativeSessionId: 'n2',
+        sessionStartSource: 'startup',
+      },
+    });
+    expect(disabledHandshake.json().outcome).toBe('AGENT_DISABLED');
     await app.close();
   });
 });

@@ -36,6 +36,7 @@ const NOT_DETECTED_PROBE = {
       cli: { version: null, error: null },
       desktop: { version: null, error: null },
       ideExtensionDetected: false,
+      codexInstallationId: null,
     }),
 };
 
@@ -542,6 +543,7 @@ describe('core lifecycle', () => {
         cli: { version: '0.142.0', error: null },
         desktop: { version: null, error: null },
         ideExtensionDetected: false,
+        codexInstallationId: 'codex-installation-1',
       }),
   };
 

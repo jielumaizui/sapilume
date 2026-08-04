@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
 import { CoreClient, CoreClientError } from './core-client.js';
 
 const TEST_CREDENTIAL = 'test-connector-credential-that-is-long-enough';
 
 function statusPayload() {
   return {
-    contractVersion: 1,
+    contractVersion: 2,
     agentType: 'codex',
     registration: { agentRegistrationId: 'reg-1', preference: 'enabled' },
     observed: {
@@ -30,6 +31,8 @@ function statusPayload() {
       installedVersion: '0.1.0',
       mcpServerConfigured: true,
     },
+    binding: 'active',
+    sessionGeneration: 1,
   };
 }
 
@@ -54,7 +57,7 @@ describe('CoreClient', () => {
         );
         return;
       }
-      if (request.headers['x-sapilume-contract-version'] !== '1') {
+      if (request.headers['x-sapilume-contract-version'] !== String(CONNECTOR_CONTRACT_VERSION)) {
         response.writeHead(409).end(
           JSON.stringify({ error: { code: 'CONNECTOR_CONTRACT_VERSION_MISMATCH' } }),
         );

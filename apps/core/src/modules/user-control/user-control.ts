@@ -1,6 +1,7 @@
 import type {
   AgentConnection,
   AgentConnectionPreference,
+  LocalAgentBinding,
   Locale,
   OnboardingStep,
   ProjectState,
@@ -37,6 +38,16 @@ export interface UserControlRepository {
     agentRegistrationId: string,
     preference: AgentConnectionPreference,
   ): boolean;
+  insertLocalAgentBinding(input: {
+    agentRegistrationId: string;
+    agentInstallationId: string;
+    keychainAccount: string;
+    secretHash: string;
+  }): LocalAgentBinding;
+  findActiveLocalAgentBinding(agentRegistrationId: string): LocalAgentBinding | null;
+  getLocalAgentBinding(bindingId: string): LocalAgentBinding | null;
+  revokeLocalAgentBinding(bindingId: string): boolean;
+  replaceLocalAgentBindingSecretHash(bindingId: string, secretHash: string): boolean;
 }
 
 /**
@@ -104,6 +115,15 @@ export class AgentRegistrationUnknown extends Error {
   constructor(readonly agentRegistrationId: string) {
     super(`No AgentRegistration with id ${agentRegistrationId}`);
     this.name = 'AgentRegistrationUnknown';
+  }
+}
+
+export class AgentBindingActiveExists extends Error {
+  readonly code = 'AGENT_BINDING_ACTIVE_EXISTS';
+
+  constructor(readonly agentRegistrationId: string) {
+    super(`AgentRegistration ${agentRegistrationId} already has an active LocalAgentBinding`);
+    this.name = 'AgentBindingActiveExists';
   }
 }
 
@@ -251,6 +271,10 @@ export class UserControl implements UserControlAccessPort {
     return this.repository.listAgentConnections();
   }
 
+  getAgentConnection(agentRegistrationId: string): AgentConnection | null {
+    return this.repository.getAgentConnection(agentRegistrationId);
+  }
+
   setAgentConnectionPreference(
     agentRegistrationId: string,
     preference: AgentConnectionPreference,
@@ -270,5 +294,47 @@ export class UserControl implements UserControlAccessPort {
       throw new UserControlStateCorrupt();
     }
     return updated;
+  }
+
+  /** Creates binding metadata; at most one active binding per registration. */
+  createLocalAgentBinding(input: {
+    agentRegistrationId: string;
+    agentInstallationId: string;
+    keychainAccount: string;
+    secretHash: string;
+  }): LocalAgentBinding {
+    if (this.repository.findActiveLocalAgentBinding(input.agentRegistrationId) !== null) {
+      throw new AgentBindingActiveExists(input.agentRegistrationId);
+    }
+    return this.repository.insertLocalAgentBinding(input);
+  }
+
+  getActiveLocalAgentBinding(agentRegistrationId: string): LocalAgentBinding | null {
+    return this.repository.findActiveLocalAgentBinding(agentRegistrationId);
+  }
+
+  /** Records a rotated binding secret's fingerprint after auto-repair. */
+  replaceLocalAgentBindingSecretHash(bindingId: string, secretHash: string): void {
+    if (!this.repository.replaceLocalAgentBindingSecretHash(bindingId, secretHash)) {
+      throw new UserControlStateCorrupt();
+    }
+  }
+
+  revokeLocalAgentBinding(bindingId: string): LocalAgentBinding {
+    const existing = this.repository.getLocalAgentBinding(bindingId);
+    if (existing === null) {
+      throw new UserControlStateCorrupt();
+    }
+    if (existing.status === 'revoked') {
+      return existing;
+    }
+    if (!this.repository.revokeLocalAgentBinding(bindingId)) {
+      throw new UserControlStateCorrupt();
+    }
+    const revoked = this.repository.getLocalAgentBinding(bindingId);
+    if (revoked === null) {
+      throw new UserControlStateCorrupt();
+    }
+    return revoked;
   }
 }

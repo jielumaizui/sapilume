@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { openDatabase } from '../adapters/sqlite/database.js';
+import { SqliteAgentSessionRepository } from '../adapters/sqlite/agent-session-repository.js';
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
 import {
   SqliteInstallationRepository,
@@ -114,6 +115,8 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     // default preferences must exist when the first session payload is built.
     // The initial-sync marker distinguishes the first deployment (detected +
     // compatible => default enabled) from every later sync (never auto-enable).
+    // beginCoreEpoch closes every open AgentSession generation left by a
+    // previous core instance; the next handshake opens a fresh generation.
     const agentGateway = new LocalAgentGateway({
       userControl,
       probes: {
@@ -122,7 +125,11 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
           plugin: options.codexPluginProbe ?? new MacosCodexPluginProbe(),
         },
       },
+      sessions: new SqliteAgentSessionRepository(db),
+      credentials: platform.credentials,
+      dataUsesProvider: () => dataLifecycle.getPermissions(),
     });
+    agentGateway.beginCoreEpoch();
     const initialCatalogSync = settings.get(AGENT_CATALOG_SYNC_SETTING_KEY) === null;
     await agentGateway.syncCatalog({ initialDeploymentSync: initialCatalogSync });
     if (initialCatalogSync) {

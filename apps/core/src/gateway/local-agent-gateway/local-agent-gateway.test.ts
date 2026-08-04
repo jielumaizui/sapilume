@@ -6,7 +6,11 @@ import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/databas
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
+import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-session-repository.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
+import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
+import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
 import { SUPPORTED_AGENT_CATALOG } from './catalog.js';
 import {
   compareVersions,
@@ -36,12 +40,14 @@ const NOT_FOUND: CodexProbeResult = {
   cli: ABSENT,
   desktop: ABSENT,
   ideExtensionDetected: false,
+  codexInstallationId: null,
 };
 
 const CLI_COMPATIBLE: CodexProbeResult = {
   cli: surface('0.142.0'),
   desktop: ABSENT,
   ideExtensionDetected: false,
+  codexInstallationId: 'codex-installation-1',
 };
 
 const PLUGIN_NOT_INSTALLED: CodexPluginStatus = {
@@ -106,9 +112,13 @@ describe('LocalAgentGateway catalog sync', () => {
     probe: CodexInstallationProbe,
     pluginProbe: CodexPluginProbe = pluginProbeReturning(PLUGIN_NOT_INSTALLED),
   ): LocalAgentGateway {
+    const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
     return new LocalAgentGateway({
       userControl,
       probes: { codex: { installation: probe, plugin: pluginProbe } },
+      sessions: new SqliteAgentSessionRepository(db),
+      credentials: new InMemorySecureCredentialStore(),
+      dataUsesProvider: () => dataLifecycle.getPermissions(),
     });
   }
 
@@ -226,6 +236,7 @@ describe('LocalAgentGateway catalog sync', () => {
       cli: surface('0.100.0'),
       desktop: surface('0.142.0'),
       ideExtensionDetected: false,
+      codexInstallationId: 'codex-installation-1',
     };
     const gateway = gatewayWith(probeReturning(outdatedCli));
     await gateway.syncCatalog({ initialDeploymentSync: true });
@@ -239,6 +250,7 @@ describe('LocalAgentGateway catalog sync', () => {
       cli: surface('0.142.0'),
       desktop: surface('0.100.0'),
       ideExtensionDetected: false,
+      codexInstallationId: null,
     };
     const second = new LocalAgentGateway({
       userControl: new UserControl(new SqliteUserControlRepository(db)),
@@ -248,6 +260,10 @@ describe('LocalAgentGateway catalog sync', () => {
           plugin: pluginProbeReturning(PLUGIN_NOT_INSTALLED),
         },
       },
+      sessions: new SqliteAgentSessionRepository(db),
+      credentials: new InMemorySecureCredentialStore(),
+      dataUsesProvider: () =>
+        new DataLifecycle(new SqliteDataLifecycleRepository(db)).getPermissions(),
     });
     await second.syncCatalog({ initialDeploymentSync: false });
     expect(second.listAgents()[0]?.observed.state).toBe('CONNECTING');
@@ -259,6 +275,7 @@ describe('LocalAgentGateway catalog sync', () => {
         cli: failing('codex --version timed out'),
         desktop: surface('0.142.0'),
         ideExtensionDetected: false,
+        codexInstallationId: 'codex-installation-1',
       }),
     );
     await gateway.syncCatalog({ initialDeploymentSync: true });
@@ -275,6 +292,7 @@ describe('LocalAgentGateway catalog sync', () => {
         cli: failing('codex --version timed out'),
         desktop: ABSENT,
         ideExtensionDetected: false,
+        codexInstallationId: null,
       }),
     );
     await gateway.syncCatalog({ initialDeploymentSync: true });
@@ -291,6 +309,7 @@ describe('LocalAgentGateway catalog sync', () => {
         cli: failing('codex --version timed out'),
         desktop: surface('0.100.0'),
         ideExtensionDetected: false,
+        codexInstallationId: null,
       }),
     );
     await gateway.syncCatalog({ initialDeploymentSync: true });
@@ -444,7 +463,7 @@ describe('LocalAgentGateway catalog sync', () => {
 
     const status = gateway.connectorStatus('codex');
     expect(status).toMatchObject({
-      contractVersion: 1,
+      contractVersion: 2,
       agentType: 'codex',
       registration: { preference: 'enabled' },
       observed: { state: 'CONNECTING', reasonCode: 'CODEX_HOOK_TRUST_REQUIRED' },

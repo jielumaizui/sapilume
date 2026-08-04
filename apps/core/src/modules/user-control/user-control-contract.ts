@@ -89,3 +89,19 @@ export const AgentPreferenceCommandSchema = z
     preference: AgentConnectionPreferenceSchema,
   })
   .strict();
+
+export const LocalAgentBindingSchema = z
+  .object({
+    bindingId: z.string().min(1),
+    agentRegistrationId: z.string().min(1),
+    agentInstallationId: z.string().min(1),
+    keychainAccount: z.string().min(1),
+    secretHash: z.string().min(1),
+    status: z.enum(['active', 'revoked']),
+  })
+  .strict();
+export type LocalAgentBinding = z.infer<typeof LocalAgentBindingSchema>;
+
+export const AgentRebindCommandSchema = z
+  .object({ agentRegistrationId: z.string().min(1) })
+  .strict();

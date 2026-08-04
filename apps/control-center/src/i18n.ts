@@ -81,6 +81,7 @@ export const STRINGS = {
     zh: '关闭接入只断开连接，不会撤销数据用途或删除历史数据。',
     en: 'Disabling only disconnects the agent; it does not revoke data uses or delete history.',
   },
+  agentRebind: { zh: '重新绑定', en: 'Rebind' },
   agentInstalledVersion: { zh: '已安装版本', en: 'Installed version' },
   agentPluginVersion: { zh: '插件版本', en: 'Plugin version' },
   agentMcpConfigured: { zh: 'MCP 已配置', en: 'MCP configured' },

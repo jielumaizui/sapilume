@@ -1,0 +1,337 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
+import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
+import { runMigrations } from '../../adapters/sqlite/migrations.js';
+import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-session-repository.js';
+import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
+import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
+import { defaultMigrationsDir } from '../../composition/paths.js';
+import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { UserControl } from '../../modules/user-control/user-control.js';
+import {
+  InMemorySecureCredentialStore,
+  type SecureCredentialStore,
+} from '../../platform/platform-adapter.js';
+import {
+  LocalAgentGateway,
+  type CodexProbeResult,
+  type CodexPluginStatus,
+} from './local-agent-gateway.js';
+
+const DETECTED: CodexProbeResult = {
+  cli: { version: '0.142.0', error: null },
+  desktop: { version: null, error: null },
+  ideExtensionDetected: false,
+  codexInstallationId: 'codex-installation-1',
+};
+
+const PLUGIN_INSTALLED: CodexPluginStatus = {
+  marketplaceRegistered: true,
+  pluginInstalled: true,
+  pluginEnabled: true,
+  installedVersion: '0.1.0',
+  mcpServerConfigured: true,
+  error: null,
+};
+
+const HANDSHAKE = {
+  agentType: 'codex' as const,
+  codexInstallationId: 'codex-installation-1',
+  nativeSessionId: 'native-session-1',
+  sessionStartSource: 'startup' as const,
+};
+
+describe('LocalAgentGateway handshake, binding and session recovery', () => {
+  let dir: string;
+  let db: SqliteDatabase;
+  let userControl: UserControl;
+  let credentials: SecureCredentialStore;
+  let gateway: LocalAgentGateway;
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'sapilume-handshake-'));
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    userControl = new UserControl(new SqliteUserControlRepository(db));
+    credentials = new InMemorySecureCredentialStore();
+    const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    gateway = new LocalAgentGateway({
+      userControl,
+      probes: {
+        codex: {
+          installation: { probeCodex: () => Promise.resolve(DETECTED) },
+          plugin: { probeCodexPlugin: () => Promise.resolve(PLUGIN_INSTALLED) },
+        },
+      },
+      sessions: new SqliteAgentSessionRepository(db),
+      credentials,
+      dataUsesProvider: () => dataLifecycle.getPermissions(),
+    });
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+  });
+
+  afterEach(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('establishes a binding and first session generation on the first handshake', async () => {
+    const response = await gateway.handleBootstrapHandshake(HANDSHAKE);
+
+    expect(response).toMatchObject({
+      outcome: 'CONNECTED',
+      reasonCode: null,
+      sessionGeneration: 1,
+      preference: 'enabled',
+    });
+    expect(response.bindingKeychainAccount).toEqual(expect.any(String));
+    expect(response.dataUses).toEqual([
+      { useKind: 'NEW_CONVERSATION_CAPTURE', state: 'revoked', generation: 1 },
+      { useKind: 'CONTEXT_DELIVERY', state: 'revoked', generation: 1 },
+    ]);
+
+    const secret = await credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      response.bindingKeychainAccount as string,
+    );
+    expect(secret).toEqual(expect.any(String));
+    expect(gateway.listAgents()[0]?.observed).toMatchObject({ state: 'CONNECTED' });
+  });
+
+  it('reuses the binding and generation across restarts of a conversation', async () => {
+    const first = await gateway.handleBootstrapHandshake(HANDSHAKE);
+    const second = await gateway.handleBootstrapHandshake({
+      ...HANDSHAKE,
+      nativeSessionId: 'native-session-2',
+      sessionStartSource: 'resume',
+    });
+
+    expect(second.bindingKeychainAccount).toBe(first.bindingKeychainAccount);
+    expect(second.sessionGeneration).toBe(first.sessionGeneration);
+    expect(second.reasonCode).toBeNull();
+  });
+
+  it('bumps the generation only on a core epoch change, not on resume/compact', async () => {
+    await gateway.handleBootstrapHandshake(HANDSHAKE);
+
+    gateway.beginCoreEpoch();
+    const afterRestart = await gateway.handleBootstrapHandshake({
+      ...HANDSHAKE,
+      sessionStartSource: 'resume',
+    });
+    expect(afterRestart.sessionGeneration).toBe(2);
+
+    const compact = await gateway.handleBootstrapHandshake({
+      ...HANDSHAKE,
+      sessionStartSource: 'compact',
+    });
+    expect(compact.sessionGeneration).toBe(2);
+    expect(compact.bindingKeychainAccount).toBe(afterRestart.bindingKeychainAccount);
+  });
+
+  it('auto-repairs a lost binding secret for the same known installation', async () => {
+    const first = await gateway.handleBootstrapHandshake(HANDSHAKE);
+    await credentials.delete(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      first.bindingKeychainAccount as string,
+    );
+
+    const repaired = await gateway.handleBootstrapHandshake(HANDSHAKE);
+
+    expect(repaired.outcome).toBe('CONNECTED');
+    expect(repaired.reasonCode).toBe('BINDING_AUTO_REPAIRED');
+    expect(repaired.bindingKeychainAccount).toBe(first.bindingKeychainAccount);
+    const newSecret = await credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      first.bindingKeychainAccount as string,
+    );
+    expect(newSecret).toEqual(expect.any(String));
+  });
+
+  it('requires a rebind on installation identity conflict and never auto-repairs it', async () => {
+    const first = await gateway.handleBootstrapHandshake(HANDSHAKE);
+    const conflict = await gateway.handleBootstrapHandshake({
+      ...HANDSHAKE,
+      codexInstallationId: 'a-different-installation',
+    });
+
+    expect(conflict).toMatchObject({
+      outcome: 'REBIND_REQUIRED',
+      reasonCode: 'BINDING_CONFLICT',
+      bindingKeychainAccount: null,
+      sessionGeneration: null,
+    });
+    // Original binding untouched.
+    expect(
+      await credentials.read(
+        AGENT_BINDING_CREDENTIAL_SERVICE,
+        first.bindingKeychainAccount as string,
+      ),
+    ).toEqual(expect.any(String));
+
+    // User-confirmed rebind revokes the old binding; the next handshake
+    // establishes a fresh one for the new installation.
+    const registrationId = gateway.listAgents()[0]?.agentRegistrationId as string;
+    const oldBindingId = userControl.getActiveLocalAgentBinding(registrationId)?.bindingId;
+    const oldSecret = await credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      first.bindingKeychainAccount as string,
+    );
+    await gateway.rebindAgent(registrationId);
+    const fresh = await gateway.handleBootstrapHandshake({
+      ...HANDSHAKE,
+      codexInstallationId: 'a-different-installation',
+    });
+    expect(fresh.outcome).toBe('CONNECTED');
+    const newBinding = userControl.getActiveLocalAgentBinding(registrationId);
+    expect(newBinding?.bindingId).not.toBe(oldBindingId);
+    expect(newBinding?.agentInstallationId).toBe('a-different-installation');
+    const newSecret = await credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      fresh.bindingKeychainAccount as string,
+    );
+    expect(newSecret).toEqual(expect.any(String));
+    expect(newSecret).not.toBe(oldSecret);
+  });
+
+  it('authenticates exchange calls with the binding secret and rejects forgeries', async () => {
+    const handshake = await gateway.handleBootstrapHandshake(HANDSHAKE);
+    const secret = await credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      handshake.bindingKeychainAccount as string,
+    );
+
+    const exchange = await gateway.handleExchangeHandshake(
+      { agentType: 'codex', nativeSessionId: 'native-session-1' },
+      secret ?? undefined,
+    );
+    expect(exchange).toMatchObject({
+      preference: 'enabled',
+      sessionGeneration: handshake.sessionGeneration,
+    });
+
+    await expect(
+      gateway.handleExchangeHandshake(
+        { agentType: 'codex', nativeSessionId: 'native-session-1' },
+        'forged-secret',
+      ),
+    ).rejects.toMatchObject({ code: 'AGENT_BINDING_INVALID' });
+    await expect(
+      gateway.handleExchangeHandshake(
+        { agentType: 'codex', nativeSessionId: 'native-session-1' },
+        undefined,
+      ),
+    ).rejects.toMatchObject({ code: 'AGENT_BINDING_INVALID' });
+  });
+
+  it('refuses handshakes while the switch is off and reconnects without rebind after re-enable', async () => {
+    const handshake = await gateway.handleBootstrapHandshake(HANDSHAKE);
+    const registrationId = gateway.listAgents()[0]?.agentRegistrationId as string;
+
+    userControl.setAgentConnectionPreference(registrationId, 'disabled');
+    gateway.handlePreferenceDisabled(registrationId);
+
+    const whileDisabled = await gateway.handleBootstrapHandshake(HANDSHAKE);
+    expect(whileDisabled).toMatchObject({
+      outcome: 'AGENT_DISABLED',
+      bindingKeychainAccount: null,
+      sessionGeneration: null,
+    });
+
+    const secret = await credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      handshake.bindingKeychainAccount as string,
+    );
+    await expect(
+      gateway.handleExchangeHandshake(
+        { agentType: 'codex', nativeSessionId: 'native-session-1' },
+        secret ?? undefined,
+      ),
+    ).rejects.toMatchObject({ code: 'AGENT_DISABLED' });
+
+    userControl.setAgentConnectionPreference(registrationId, 'enabled');
+    const reconnected = await gateway.handleBootstrapHandshake(HANDSHAKE);
+    expect(reconnected.outcome).toBe('CONNECTED');
+    expect(reconnected.bindingKeychainAccount).toBe(handshake.bindingKeychainAccount);
+    expect(reconnected.sessionGeneration).toBe(
+      (handshake.sessionGeneration ?? 0) + 1,
+    );
+  });
+
+  it('keeps binding identity consistent under concurrent first handshakes', async () => {
+    const [first, second] = await Promise.all([
+      gateway.handleBootstrapHandshake(HANDSHAKE),
+      gateway.handleBootstrapHandshake({
+        ...HANDSHAKE,
+        nativeSessionId: 'native-session-concurrent',
+      }),
+    ]);
+
+    expect(first.outcome).toBe('CONNECTED');
+    expect(second.outcome).toBe('CONNECTED');
+    expect(first.bindingKeychainAccount).toBe(second.bindingKeychainAccount);
+    expect(first.sessionGeneration).toBe(second.sessionGeneration);
+
+    // The Keychain secret and the database fingerprint must match, so
+    // exchange authentication works immediately after the race.
+    const secret = await credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      first.bindingKeychainAccount as string,
+    );
+    const exchange = await gateway.handleExchangeHandshake(
+      { agentType: 'codex', nativeSessionId: 'native-session-1' },
+      secret ?? undefined,
+    );
+    expect(exchange.sessionGeneration).toBe(first.sessionGeneration);
+  });
+
+  it('self-heals a fingerprint-mismatched binding secret on the next handshake', async () => {
+    const first = await gateway.handleBootstrapHandshake(HANDSHAKE);
+    // Simulate a crash between the Keychain write and the hash persist:
+    // replace the stored secret so it no longer matches the database hash.
+    await credentials.delete(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      first.bindingKeychainAccount as string,
+    );
+    await credentials.create(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      first.bindingKeychainAccount as string,
+      'a-foreign-secret-that-does-not-match-the-hash',
+    );
+
+    const healed = await gateway.handleBootstrapHandshake(HANDSHAKE);
+
+    expect(healed.outcome).toBe('CONNECTED');
+    expect(healed.reasonCode).toBe('BINDING_AUTO_REPAIRED');
+    const secret = await credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      first.bindingKeychainAccount as string,
+    );
+    const exchange = await gateway.handleExchangeHandshake(
+      { agentType: 'codex', nativeSessionId: 'native-session-1' },
+      secret ?? undefined,
+    );
+    expect(exchange.sessionGeneration).toBeGreaterThanOrEqual(1);
+  });
+
+  it('connector_status answers with actionable state even without a binding', async () => {
+    const before = gateway.connectorStatus('codex');
+    expect(before).toMatchObject({
+      binding: 'missing',
+      sessionGeneration: null,
+      observed: { reasonCode: 'CODEX_HOOK_TRUST_REQUIRED' },
+    });
+
+    await gateway.handleBootstrapHandshake(HANDSHAKE);
+    const after = gateway.connectorStatus('codex');
+    expect(after).toMatchObject({
+      binding: 'active',
+      sessionGeneration: 1,
+      observed: { state: 'CONNECTED', reasonCode: null },
+    });
+    expect(JSON.stringify(after)).not.toContain('secret');
+  });
+});
