@@ -1,0 +1,515 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
+import type { ConnectorEventEnvelope } from '@sapilume/contracts/connector-contract';
+import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
+import { runMigrations } from '../../adapters/sqlite/migrations.js';
+import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-session-repository.js';
+import { SqliteConnectorInboxRepository } from '../../adapters/sqlite/connector-inbox-repository.js';
+import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
+import { SqliteDurableJobRepository } from '../../adapters/sqlite/durable-job-repository.js';
+import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
+import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
+import { defaultMigrationsDir } from '../../composition/paths.js';
+import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { UserControl } from '../../modules/user-control/user-control.js';
+import {
+  InMemorySecureCredentialStore,
+  type SecureCredentialStore,
+} from '../../platform/platform-adapter.js';
+import {
+  LocalAgentGateway,
+  type CodexProbeResult,
+  type CodexPluginStatus,
+} from './local-agent-gateway.js';
+
+const DETECTED: CodexProbeResult = {
+  cli: { version: '0.142.0', error: null },
+  desktop: { version: null, error: null },
+  ideExtensionDetected: false,
+  codexInstallationId: 'codex-installation-1',
+};
+
+const PLUGIN_INSTALLED: CodexPluginStatus = {
+  marketplaceRegistered: true,
+  pluginInstalled: true,
+  pluginEnabled: true,
+  installedVersion: '0.1.0',
+  mcpServerConfigured: true,
+  error: null,
+};
+
+describe('connector events: Inbox to SourceEvidence', () => {
+  let dir: string;
+  let db: SqliteDatabase;
+  let userControl: UserControl;
+  let dataLifecycle: DataLifecycle;
+  let sourceEvidence: SourceEvidence;
+  let credentials: SecureCredentialStore;
+  let inbox: SqliteConnectorInboxRepository;
+  let gateway: LocalAgentGateway;
+  let registrationId: string;
+  let bindingSecret: string;
+  let projectId: string;
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'sapilume-events-'));
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    userControl = new UserControl(new SqliteUserControlRepository(db));
+    dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle);
+    credentials = new InMemorySecureCredentialStore();
+    inbox = new SqliteConnectorInboxRepository(db);
+    gateway = new LocalAgentGateway({
+      userControl,
+      probes: {
+        codex: {
+          installation: { probeCodex: () => Promise.resolve(DETECTED) },
+          plugin: { probeCodexPlugin: () => Promise.resolve(PLUGIN_INSTALLED) },
+        },
+      },
+      sessions: new SqliteAgentSessionRepository(db),
+      credentials,
+      dataUsesProvider: () => dataLifecycle.getPermissions(),
+      inbox,
+      jobs: new SqliteDurableJobRepository(db),
+      sourceEvidence,
+      dataLifecycle,
+      limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      database: db,
+    });
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+    // Inbox first: clears payload/references before SourceEvidence deletes content.
+    dataLifecycle.attachLifecycle([gateway, sourceEvidence], sourceEvidence);
+    const handshake = await gateway.handleBootstrapHandshake({
+      agentType: 'codex',
+      codexInstallationId: 'codex-installation-1',
+      nativeSessionId: 'native-session-1',
+      sessionStartSource: 'startup',
+    });
+    registrationId = gateway.listAgents()[0]?.agentRegistrationId as string;
+    bindingSecret = (await credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      handshake.bindingKeychainAccount as string,
+    )) as string;
+    projectId = userControl.createProject('Alpha').projectId;
+    userControl.setAgentDefaultProject(registrationId, projectId);
+  });
+
+  afterEach(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function envelope(overrides: Partial<ConnectorEventEnvelope> = {}): ConnectorEventEnvelope {
+    return {
+      schemaVersion: 1,
+      connectorType: 'codex',
+      codexInstallationId: 'codex-installation-1',
+      nativeSessionId: 'native-session-1',
+      nativeTurnId: 'turn-1',
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      bridgeRequestId: 'bridge-request-1',
+      stopHookActive: null,
+      projectHint: null,
+      payload: 'remember this fact',
+      occurredAtMs: null,
+      capturedAtMs: Date.now(),
+      ...overrides,
+    };
+  }
+
+  function payloadOf(revisionId: string): string | null {
+    const row = db.get<{ payload: string }>(
+      `SELECT co.payload FROM se_source_revisions r
+       JOIN se_content_objects co ON co.content_id = r.content_id
+       WHERE r.source_revision_id = ?`,
+      revisionId,
+    );
+    return row?.payload ?? null;
+  }
+
+  it('accepts an eligible user prompt, drains it to SourceEvidence and clears the payload', async () => {
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+
+    const acceptance = await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    expect(acceptance).toMatchObject({ outcome: 'ACCEPTED', stopCycle: null });
+    expect(acceptance.inboxId).toEqual(expect.any(String));
+
+    expect(gateway.drainInboxEvent(acceptance.inboxId as string)).toBe('committed');
+
+    const stored = inbox.get(acceptance.inboxId as string);
+    expect(stored).toMatchObject({ status: 'committed', payload: null });
+    expect(stored?.sourceRevisionId).toEqual(expect.any(String));
+    expect(payloadOf(stored?.sourceRevisionId as string)).toBe('remember this fact');
+  });
+
+  it('rejects everything while capture is revoked (default deny)', async () => {
+    const acceptance = await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    expect(acceptance.outcome).toBe('DATA_USE_DENIED');
+    expect(inbox.pendingVolume().rows).toBe(0);
+  });
+
+  it('replays the same user event idempotently and flags conflicts', async () => {
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+
+    const first = await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    const replay = await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    expect(replay).toMatchObject({ outcome: 'NO_CHANGE_IDEMPOTENT', inboxId: first.inboxId });
+
+    const conflict = await gateway.handleExchangeEvent(
+      envelope({ payload: 'different content' }),
+      bindingSecret,
+    );
+    expect(conflict.outcome).toBe('SOURCE_EVENT_CONFLICT');
+    expect(inbox.pendingVolume().rows).toBe(1);
+  });
+
+  it('assigns incrementing stop cycles; same bridge request replays idempotently', async () => {
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    const userFragment = await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    gateway.drainInboxEvent(userFragment.inboxId as string);
+
+    const stop1 = await gateway.handleExchangeEvent(
+      envelope({
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        payload: 'first answer',
+        bridgeRequestId: 'bridge-stop-1',
+      }),
+      bindingSecret,
+    );
+    expect(stop1).toMatchObject({ outcome: 'ACCEPTED', stopCycle: 1 });
+
+    const replay = await gateway.handleExchangeEvent(
+      envelope({
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        payload: 'first answer',
+        bridgeRequestId: 'bridge-stop-1',
+      }),
+      bindingSecret,
+    );
+    expect(replay).toMatchObject({
+      outcome: 'NO_CHANGE_IDEMPOTENT',
+      inboxId: stop1.inboxId,
+      stopCycle: 1,
+    });
+
+    // A new invocation with different content is a new observation, never an
+    // overwrite of the first.
+    const stop2 = await gateway.handleExchangeEvent(
+      envelope({
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        payload: 'revised answer',
+        bridgeRequestId: 'bridge-stop-2',
+      }),
+      bindingSecret,
+    );
+    expect(stop2).toMatchObject({ outcome: 'ACCEPTED', stopCycle: 2 });
+
+    gateway.drainInboxEvent(stop1.inboxId as string);
+    gateway.drainInboxEvent(stop2.inboxId as string);
+    const revisions = db.all<{ stop_cycle: number }>(
+      'SELECT stop_cycle FROM se_source_revisions ORDER BY revision_seq',
+    );
+    expect(revisions.map((row) => row.stop_cycle)).toEqual([null, 1, 2]);
+    expect(payloadOf(stop1DrainRevision(stop1.inboxId as string))).toBe('first answer');
+    expect(payloadOf(stop1DrainRevision(stop2.inboxId as string))).toBe('revised answer');
+  });
+
+  function stop1DrainRevision(inboxId: string): string {
+    return inbox.get(inboxId)?.sourceRevisionId as string;
+  }
+
+  it('drains pre-revocation acceptances and rejects new events after revoke', async () => {
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    const accepted = await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    expect(accepted.outcome).toBe('ACCEPTED');
+
+    dataLifecycle.revokeUse('NEW_CONVERSATION_CAPTURE');
+
+    // The in-flight accepted event drains; the revocation is prospective.
+    expect(gateway.drainInboxEvent(accepted.inboxId as string)).toBe('committed');
+
+    const after = await gateway.handleExchangeEvent(
+      envelope({ nativeTurnId: 'turn-2', bridgeRequestId: 'bridge-request-2' }),
+      bindingSecret,
+    );
+    expect(after.outcome).toBe('DATA_USE_DENIED');
+  });
+
+  it('tombstone blocks late content across a restart: nothing resurrects', async () => {
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    const accepted = await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    expect(accepted.outcome).toBe('ACCEPTED');
+    gateway.drainInboxEvent(accepted.inboxId as string);
+
+    // Delete the source: generation + tombstone + participant propagation.
+    dataLifecycle.requestDeleteSource(registrationId, 'native-session-1');
+    expect(payloadOf(stop1DrainRevision(accepted.inboxId as string))).toBeNull();
+
+    // A late Stop for the deleted turn is discarded at acceptance.
+    const lateStop = await gateway.handleExchangeEvent(
+      envelope({
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        payload: 'late content',
+        bridgeRequestId: 'bridge-stop-late',
+      }),
+      bindingSecret,
+    );
+    expect(lateStop.outcome).toBe('DISCARDED_DELETED_GENERATION');
+
+    // A replay of the original prompt is idempotent against the kept receipt
+    // and never writes content back.
+    const replay = await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    expect(replay.outcome).toBe('NO_CHANGE_IDEMPOTENT');
+
+    // Simulate a core restart with fresh module instances on the same DB.
+    const reloadedEvidence = new SourceEvidence(
+      new SqliteSourceEvidenceRepository(db),
+      dataLifecycle,
+    );
+    const reloadedGateway = new LocalAgentGateway({
+      userControl: new UserControl(new SqliteUserControlRepository(db)),
+      probes: {
+        codex: {
+          installation: { probeCodex: () => Promise.resolve(DETECTED) },
+          plugin: { probeCodexPlugin: () => Promise.resolve(PLUGIN_INSTALLED) },
+        },
+      },
+      sessions: new SqliteAgentSessionRepository(db),
+      credentials,
+      dataUsesProvider: () => dataLifecycle.getPermissions(),
+      inbox: new SqliteConnectorInboxRepository(db),
+      jobs: new SqliteDurableJobRepository(db),
+      sourceEvidence: reloadedEvidence,
+      dataLifecycle,
+      limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      database: db,
+    });
+    await reloadedGateway.syncCatalog({ initialDeploymentSync: false });
+
+    const afterRestart = await reloadedGateway.handleExchangeEvent(
+      envelope({
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        payload: 'resurrected content',
+        bridgeRequestId: 'bridge-stop-after-restart',
+      }),
+      bindingSecret,
+    );
+    expect(afterRestart.outcome).toBe('DISCARDED_DELETED_GENERATION');
+    expect(
+      db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_source_revisions')?.n,
+    ).toBe(0);
+    expect(
+      db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_content_objects')?.n,
+    ).toBe(0);
+    expect(
+      db.get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM lag_connector_inbox WHERE payload IS NOT NULL',
+      )?.n,
+    ).toBe(0);
+  });
+
+  it('accepts a genuinely new event after deletion as a new source generation', async () => {
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    const first = await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    gateway.drainInboxEvent(first.inboxId as string);
+    dataLifecycle.requestDeleteSource(registrationId, 'native-session-1');
+
+    const fresh = await gateway.handleExchangeEvent(
+      envelope({ nativeTurnId: 'turn-2', bridgeRequestId: 'bridge-request-2' }),
+      bindingSecret,
+    );
+    expect(fresh.outcome).toBe('ACCEPTED');
+    expect(reloadedDrain(fresh.inboxId as string)).toBe('committed');
+    const stored = inbox.get(fresh.inboxId as string);
+    expect(stored?.sourceGeneration).toBe(2);
+    expect(payloadOf(stored?.sourceRevisionId as string)).toBe('remember this fact');
+  });
+
+  function reloadedDrain(inboxId: string): string {
+    return gateway.drainInboxEvent(inboxId);
+  }
+
+  it('applies backpressure instead of growing without bounds', async () => {
+    const tightGateway = new LocalAgentGateway({
+      userControl,
+      probes: {
+        codex: {
+          installation: { probeCodex: () => Promise.resolve(DETECTED) },
+          plugin: { probeCodexPlugin: () => Promise.resolve(PLUGIN_INSTALLED) },
+        },
+      },
+      sessions: new SqliteAgentSessionRepository(db),
+      credentials,
+      dataUsesProvider: () => dataLifecycle.getPermissions(),
+      inbox,
+      jobs: new SqliteDurableJobRepository(db),
+      sourceEvidence,
+      dataLifecycle,
+      limits: { inboxMaxPendingEvents: 1, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      database: db,
+    });
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+
+    const first = await tightGateway.handleExchangeEvent(envelope(), bindingSecret);
+    expect(first.outcome).toBe('ACCEPTED');
+    const second = await tightGateway.handleExchangeEvent(
+      envelope({ nativeTurnId: 'turn-2', bridgeRequestId: 'bridge-request-2' }),
+      bindingSecret,
+    );
+    expect(second.outcome).toBe('CAPTURE_BACKPRESSURE');
+    expect(inbox.pendingVolume().rows).toBe(1);
+  });
+
+  it('clears the payload and marks the job failed when drain keeps failing', async () => {
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    const accepted = await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    const inboxId = accepted.inboxId as string;
+
+    // Corrupt the path: drop the revisions table so commits throw.
+    db.exec('DROP TABLE se_source_revisions');
+    expect(() => gateway.drainInboxEvent(inboxId)).toThrow();
+    expect(() => gateway.drainInboxEvent(inboxId)).toThrow();
+
+    const stored = inbox.get(inboxId);
+    expect(stored?.status).toBe('accepted');
+    expect(stored?.payload).not.toBeNull();
+
+    // Terminal failure handling (what the runner does after max attempts).
+    inbox.markFailedTerminal(inboxId);
+    expect(inbox.get(inboxId)?.payload).toBeNull();
+    expect(inbox.get(inboxId)?.status).toBe('failed');
+  });
+
+  it('accepts events resolved through a cwd-only mapping (no default project)', async () => {
+    userControl.upsertAgentProjectMapping({
+      agentRegistrationId: registrationId,
+      kind: 'cwd',
+      key: '/Users/alice/work',
+      projectId,
+    });
+    // Remove the default so cwd is the only resolution source.
+    userControl.setAgentDefaultProject(registrationId, null);
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+
+    const acceptance = await gateway.handleExchangeEvent(
+      envelope({ projectHint: { cwd: '/Users/alice/work' } }),
+      bindingSecret,
+    );
+    expect(acceptance.outcome).toBe('ACCEPTED');
+    expect(gateway.drainInboxEvent(acceptance.inboxId as string)).toBe('committed');
+  });
+
+  it('discards a late Stop when the source was deleted before the prompt drained', async () => {
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    const accepted = await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    expect(accepted.outcome).toBe('ACCEPTED');
+    // NOT drained yet.
+
+    dataLifecycle.requestDeleteSource(registrationId, 'native-session-1');
+
+    const lateStop = await gateway.handleExchangeEvent(
+      envelope({
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        payload: 'late answer body',
+        bridgeRequestId: 'bridge-stop-late',
+      }),
+      bindingSecret,
+    );
+    expect(lateStop.outcome).toBe('DISCARDED_DELETED_GENERATION');
+
+    // The pre-delete acceptance is discarded by the tombstone propagation
+    // itself (and the drain double-check would catch it in a crash window).
+    const stored = inbox.get(accepted.inboxId as string);
+    expect(stored?.status).toBe('discarded');
+    expect(stored?.payload).toBeNull();
+    expect(gateway.drainInboxEvent(accepted.inboxId as string)).toBe('noop');
+    expect(
+      db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_source_revisions')?.n,
+    ).toBe(0);
+    expect(
+      db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_content_objects')?.n,
+    ).toBe(0);
+  });
+
+  it('accepts an in-flight Stop after capture is revoked, but rejects new prompts', async () => {
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    const prompt = await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    expect(prompt.outcome).toBe('ACCEPTED');
+
+    dataLifecycle.revokeUse('NEW_CONVERSATION_CAPTURE');
+
+    const stop = await gateway.handleExchangeEvent(
+      envelope({
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        payload: 'in-flight answer',
+        bridgeRequestId: 'bridge-stop-inflight',
+      }),
+      bindingSecret,
+    );
+    expect(stop.outcome).toBe('ACCEPTED');
+
+    const newPrompt = await gateway.handleExchangeEvent(
+      envelope({ nativeTurnId: 'turn-2', bridgeRequestId: 'bridge-request-2' }),
+      bindingSecret,
+    );
+    expect(newPrompt.outcome).toBe('DATA_USE_DENIED');
+  });
+
+  it('flags a same-request Stop replay with different content as a conflict', async () => {
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    const stop = await gateway.handleExchangeEvent(
+      envelope({
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        payload: 'first answer',
+        bridgeRequestId: 'bridge-stop-1',
+      }),
+      bindingSecret,
+    );
+    expect(stop.outcome).toBe('ACCEPTED');
+
+    const conflict = await gateway.handleExchangeEvent(
+      envelope({
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        payload: 'mutated answer',
+        bridgeRequestId: 'bridge-stop-1',
+      }),
+      bindingSecret,
+    );
+    expect(conflict.outcome).toBe('SOURCE_EVENT_CONFLICT');
+  });
+
+  it('assigns a fresh cycle after a terminal failure instead of colliding', async () => {
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    const stop1 = await gateway.handleExchangeEvent(
+      envelope({
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        payload: 'first answer',
+        bridgeRequestId: 'bridge-stop-1',
+      }),
+      bindingSecret,
+    );
+    expect(stop1.stopCycle).toBe(1);
+
+    // Terminal failure of the first observation (never committed).
+    inbox.markFailedTerminal(stop1.inboxId as string);
+
+    const stop2 = await gateway.handleExchangeEvent(
+      envelope({
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        payload: 'second answer',
+        bridgeRequestId: 'bridge-stop-2',
+      }),
+      bindingSecret,
+    );
+    expect(stop2.outcome).toBe('ACCEPTED');
+    expect(stop2.stopCycle).toBe(2);
+  });
+});

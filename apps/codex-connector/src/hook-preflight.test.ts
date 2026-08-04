@@ -29,6 +29,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
   let port: number;
   let calls: RecordedCall[];
   let preflightOutcome: string;
+  let eventOutcome: string;
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-preflight-bridge-'));
@@ -39,6 +40,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     writeFileSync(join(codexHome, 'installation_id'), 'codex-installation-xyz\n');
     calls = [];
     preflightOutcome = 'DATA_USE_DENIED';
+    eventOutcome = 'ACCEPTED';
 
     server = createServer((request, response) => {
       const chunks: Buffer[] = [];
@@ -54,6 +56,22 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
         const credHeader = request.headers['x-sapilume-connector-bootstrap'];
         if (isBootstrap && credHeader !== BINDING_CREDENTIAL) {
           response.writeHead(401).end(JSON.stringify({ error: { code: 'INVALID' } }));
+          return;
+        }
+        if (request.url === '/internal/v1/exchange/events') {
+          if (request.headers['x-sapilume-agent-binding'] !== BINDING_SECRET) {
+            response.writeHead(401).end(JSON.stringify({ error: { code: 'AGENT_BINDING_INVALID' } }));
+            return;
+          }
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(
+            JSON.stringify({
+              contractVersion: CONNECTOR_CONTRACT_VERSION,
+              outcome: eventOutcome,
+              inboxId: 'inbox-1',
+              stopCycle: null,
+            }),
+          );
           return;
         }
         if (request.url === '/internal/v1/exchange/preflight') {
@@ -130,6 +148,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
         Promise.resolve(
           service.includes('agent-binding') ? BINDING_SECRET : BINDING_CREDENTIAL,
         ),
+      bridgeRequestId: 'bridge-request-test',
     };
   }
 
@@ -159,6 +178,44 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
       projectHint: { cwd: '/tmp/sapilume-isolated/work' },
     });
     expect(preflight?.bindingHeader).toBe(BINDING_SECRET);
+  });
+
+  it('writes a content-free GapMarker when an eligible event is not accepted', async () => {
+    preflightOutcome = 'ELIGIBLE';
+    eventOutcome = 'DISCARDED_DELETED_GENERATION';
+
+    await expect(evaluateUserPrompt(promptEvent(), environment())).resolves.toMatchObject({
+      outcome: 'ELIGIBLE',
+    });
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(markers.at(-1)).toMatchObject({
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      errorCode: 'DISCARDED_DELETED_GENERATION',
+    });
+    expect(JSON.stringify(markers)).not.toContain('Reply with exactly: ok');
+  });
+
+  it('sends the content event only after an eligible preflight', async () => {
+    preflightOutcome = 'ELIGIBLE';
+    await evaluateUserPrompt(promptEvent(), environment());
+
+    const paths = calls.map((call) => call.path);
+    expect(paths).toEqual([
+      '/internal/v1/bootstrap/handshake',
+      '/internal/v1/exchange/preflight',
+      '/internal/v1/exchange/events',
+    ]);
+    const event = calls[2];
+    expect(event?.body).toMatchObject({
+      connectorType: 'codex',
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      nativeTurnId: promptEvent().turnId,
+      payload: 'Reply with exactly: ok',
+    });
+    expect(event?.bindingHeader).toBe(BINDING_SECRET);
   });
 
   it('surfaces the bilingual user action when the boundary reports one', async () => {

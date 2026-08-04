@@ -11,6 +11,8 @@ import {
   ExchangeHandshakeResponseSchema,
   ExchangePreflightRequestSchema,
   ExchangePreflightResponseSchema,
+  ConnectorAcceptanceSchema,
+  ConnectorEventEnvelopeSchema,
 } from '@sapilume/contracts/connector-contract';
 import {
   AgentsCommandResponseSchema,
@@ -329,6 +331,34 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       }
       if (error instanceof AgentConnectionDisabled) {
         return sendError(reply, 403, error.code);
+      }
+      if (error instanceof LocalAgentGatewayNotSynced) {
+        return sendError(reply, 503, error.code);
+      }
+      throw error;
+    }
+  });
+
+  // Durable acceptance of content events (F0-07). The core re-checks
+  // everything: binding, preference, resolution, eligibility, tombstones,
+  // idempotency and backpressure.
+  app.post('/internal/v1/exchange/events', async (request, reply) => {
+    if (!checkContractVersion(request, reply)) {
+      return;
+    }
+    const parsed = ConnectorEventEnvelopeSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    }
+    const tokenHeader = request.headers['x-sapilume-agent-binding'];
+    const token = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
+    try {
+      return ConnectorAcceptanceSchema.parse(
+        await options.agentGateway.handleExchangeEvent(parsed.data, token),
+      );
+    } catch (error) {
+      if (error instanceof AgentBindingInvalid) {
+        return sendError(reply, 401, error.code);
       }
       if (error instanceof LocalAgentGatewayNotSynced) {
         return sendError(reply, 503, error.code);

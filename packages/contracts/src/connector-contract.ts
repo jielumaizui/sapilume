@@ -7,7 +7,7 @@ import { z } from 'zod';
  * browser-safe subpath exports.
  */
 
-export const CONNECTOR_CONTRACT_VERSION = 3;
+export const CONNECTOR_CONTRACT_VERSION = 4;
 
 /**
  * Keychain service name of the InstallationBootstrapCredential, shared by the
@@ -192,6 +192,7 @@ export type ConnectorEventKind = z.infer<typeof ConnectorEventKindSchema>;
 export const ExchangePreflightRequestSchema = z
   .object({
     agentType: z.literal('codex'),
+    codexInstallationId: z.string().min(1),
     nativeSessionId: z.string().min(1),
     eventKind: ConnectorEventKindSchema,
     /** Required for content events; lifecycle events omit it. */
@@ -229,3 +230,50 @@ export const ExchangePreflightResponseSchema = z
   })
   .strict();
 export type ExchangePreflightResponse = z.infer<typeof ExchangePreflightResponseSchema>;
+
+/**
+ * POST /internal/v1/exchange/events — the durable acceptance of one content
+ * event. Only ever sent after a preflight said the use is eligible; the core
+ * re-checks everything at acceptance time.
+ */
+export const ConnectorEventEnvelopeSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    connectorType: z.literal('codex'),
+    codexInstallationId: z.string().min(1),
+    nativeSessionId: z.string().min(1),
+    nativeTurnId: z.string().min(1),
+    eventKind: z.enum(['USER_PROMPT_SUBMITTED', 'ASSISTANT_STOP_OBSERVED']),
+    /** One per bridge process; internal retries reuse it (stop-cycle dedupe). */
+    bridgeRequestId: z.string().min(1),
+    projectHint: z.object({ cwd: z.string().min(1) }).strict().nullable(),
+    stopHookActive: z.boolean().nullable(),
+    payload: z.string().min(1),
+    occurredAtMs: z.number().int().nonnegative().nullable(),
+    capturedAtMs: z.number().int().nonnegative(),
+  })
+  .strict();
+export type ConnectorEventEnvelope = z.infer<typeof ConnectorEventEnvelopeSchema>;
+
+export const ConnectorAcceptanceOutcomeSchema = z.enum([
+  'ACCEPTED',
+  'NO_CHANGE_IDEMPOTENT',
+  'SOURCE_EVENT_CONFLICT',
+  'DATA_USE_DENIED',
+  'PROJECT_AMBIGUOUS',
+  'PROJECT_UNBOUND',
+  'AGENT_DISABLED',
+  'CAPTURE_BACKPRESSURE',
+  'DISCARDED_DELETED_GENERATION',
+  'CODEX_NATIVE_TURN_ID_MISSING',
+]);
+
+export const ConnectorAcceptanceSchema = z
+  .object({
+    contractVersion: z.literal(CONNECTOR_CONTRACT_VERSION),
+    outcome: ConnectorAcceptanceOutcomeSchema,
+    inboxId: z.string().min(1).nullable(),
+    stopCycle: z.number().int().min(1).nullable(),
+  })
+  .strict();
+export type ConnectorAcceptance = z.infer<typeof ConnectorAcceptanceSchema>;

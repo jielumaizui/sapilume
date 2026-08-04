@@ -10,8 +10,11 @@ import {
   ConnectorStatusResponseSchema,
   BootstrapHandshakeResponseSchema,
   ExchangePreflightResponseSchema,
+  ConnectorAcceptanceSchema,
   type BootstrapHandshakeRequest,
   type BootstrapHandshakeResponse,
+  type ConnectorAcceptance,
+  type ConnectorEventEnvelope,
   type ConnectorStatusResponse,
   type ExchangePreflightRequest,
   type ExchangePreflightResponse,
@@ -120,6 +123,25 @@ export class CoreClient {
       throw new CoreClientError(
         'CORE_RESPONSE_INVALID',
         'core handshake response failed schema parse',
+      );
+    }
+    return parsed.data;
+  }
+
+  /** Durable acceptance of one content event (sent only after preflight eligibility). */
+  async exchangeEvent(
+    envelope: ConnectorEventEnvelope,
+    bindingSecret: string,
+  ): Promise<ConnectorAcceptance> {
+    const response = await this.post('/internal/v1/exchange/events', envelope, {
+      kind: 'binding',
+      bindingSecret,
+    });
+    const parsed = ConnectorAcceptanceSchema.safeParse(response);
+    if (!parsed.success) {
+      throw new CoreClientError(
+        'CORE_RESPONSE_INVALID',
+        'core event acceptance response failed schema parse',
       );
     }
     return parsed.data;

@@ -82,6 +82,7 @@ export type CodexHookEvent =
       readonly kind: 'ASSISTANT_STOP_OBSERVED';
       readonly sessionId: string;
       readonly turnId: string;
+      readonly cwd: string;
       readonly stopHookActive: boolean;
       readonly lastAssistantMessage: string | null;
     };
@@ -138,6 +139,7 @@ export function parseCodexHookPayload(raw: string): CodexHookEvent {
         kind: 'ASSISTANT_STOP_OBSERVED',
         sessionId: payload.session_id,
         turnId: payload.turn_id,
+        cwd: payload.cwd,
         stopHookActive: payload.stop_hook_active,
         lastAssistantMessage: payload.last_assistant_message,
       };

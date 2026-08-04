@@ -7,6 +7,10 @@ import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-session-repository.js';
+import { SqliteConnectorInboxRepository } from '../../adapters/sqlite/connector-inbox-repository.js';
+import { SqliteDurableJobRepository } from '../../adapters/sqlite/durable-job-repository.js';
+import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
+import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
@@ -119,6 +123,12 @@ describe('LocalAgentGateway catalog sync', () => {
       sessions: new SqliteAgentSessionRepository(db),
       credentials: new InMemorySecureCredentialStore(),
       dataUsesProvider: () => dataLifecycle.getPermissions(),
+    inbox: new SqliteConnectorInboxRepository(db),
+    jobs: new SqliteDurableJobRepository(db),
+    sourceEvidence: new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle),
+    dataLifecycle,
+    limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+    database: db,
     });
   }
 
@@ -252,6 +262,7 @@ describe('LocalAgentGateway catalog sync', () => {
       ideExtensionDetected: false,
       codexInstallationId: null,
     };
+    const secondDataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
     const second = new LocalAgentGateway({
       userControl: new UserControl(new SqliteUserControlRepository(db)),
       probes: {
@@ -262,8 +273,16 @@ describe('LocalAgentGateway catalog sync', () => {
       },
       sessions: new SqliteAgentSessionRepository(db),
       credentials: new InMemorySecureCredentialStore(),
-      dataUsesProvider: () =>
-        new DataLifecycle(new SqliteDataLifecycleRepository(db)).getPermissions(),
+      dataUsesProvider: () => secondDataLifecycle.getPermissions(),
+      inbox: new SqliteConnectorInboxRepository(db),
+      jobs: new SqliteDurableJobRepository(db),
+      sourceEvidence: new SourceEvidence(
+        new SqliteSourceEvidenceRepository(db),
+        secondDataLifecycle,
+      ),
+      dataLifecycle: secondDataLifecycle,
+      limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      database: db,
     });
     await second.syncCatalog({ initialDeploymentSync: false });
     expect(second.listAgents()[0]?.observed.state).toBe('CONNECTING');
@@ -463,7 +482,7 @@ describe('LocalAgentGateway catalog sync', () => {
 
     const status = gateway.connectorStatus('codex');
     expect(status).toMatchObject({
-      contractVersion: 3,
+      contractVersion: 4,
       agentType: 'codex',
       registration: { preference: 'enabled' },
       observed: { state: 'CONNECTING', reasonCode: 'CODEX_HOOK_TRUST_REQUIRED' },

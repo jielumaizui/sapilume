@@ -12,12 +12,18 @@ import {
   type ExchangeHandshakeResponse,
   type ExchangePreflightRequest,
   type ExchangePreflightResponse,
+  type ConnectorAcceptance,
+  type ConnectorEventEnvelope,
 } from '@sapilume/contracts/connector-contract';
 import type { DataUsePermissionView } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { sourceTargetKey } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type {
   LocalAgentBinding,
   SupportedAgentType,
 } from '../../modules/user-control/user-control-contract.js';
+import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import type { ConnectorInboxRecord } from '../../adapters/sqlite/connector-inbox-repository.js';
+import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
 import type { AgentSessionRecord } from '../../adapters/sqlite/agent-session-repository.js';
@@ -68,6 +74,53 @@ export interface CodexPluginProbe {
 export interface CodexProbes {
   readonly installation: CodexInstallationProbe;
   readonly plugin: CodexPluginProbe;
+}
+
+/** Narrow store port for the ConnectorInbox (lag_*). */
+export interface ConnectorInboxStore {
+  insertAccepted(input: {
+    identityKey: string;
+    agentRegistrationId: string;
+    agentSessionGeneration: number;
+    projectId: string;
+    eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED';
+    nativeSessionId: string;
+    nativeTurnId: string;
+    stopCycle: number | null;
+    stopHookActive: boolean | null;
+    bridgeRequestId: string;
+    payloadSha256: string;
+    payload: string;
+    permissionGeneration: number;
+    deletionGenerationObserved: number;
+  }): ConnectorInboxRecord;
+  get(inboxId: string): ConnectorInboxRecord | null;
+  findByIdentityKey(identityKey: string): ConnectorInboxRecord | null;
+  findStopByBridgeRequest(
+    agentRegistrationId: string,
+    nativeTurnId: string,
+    bridgeRequestId: string,
+  ): ConnectorInboxRecord | null;
+  maxStopCycleForTurn(agentRegistrationId: string, nativeTurnId: string): number;
+  pendingVolume(): { rows: number; payloadBytes: number };
+  markCommitted(inboxId: string, sourceRevisionId: string, sourceGeneration: number): void;
+  markDiscarded(inboxId: string): void;
+  markFailedTerminal(inboxId: string): void;
+  applyTombstone(agentRegistrationId: string, nativeSessionId: string, generation: number): void;
+}
+
+/** Narrow store port for durable jobs (app_durable_jobs). */
+export interface DurableJobStore {
+  enqueue(kind: 'connector-inbox-drain', referenceId: string): string;
+}
+
+/** Narrow DataLifecycle reads for the gateway. */
+export interface GatewayDataLifecyclePort {
+  getPermissions(): DataUsePermissionView[];
+  deletionBarrierFor(
+    targetType: 'source',
+    targetKey: string,
+  ): { generation: number; sourceGeneration: number } | null;
 }
 
 /** Narrow store port for AgentSession generations (lag_*). */
@@ -237,8 +290,30 @@ export function observedStateOf(
   return withReason('WAITING_FOR_AGENT', 'CODEX_NOT_FOUND');
 }
 
+/** Versioned content digest (algorithm prefix) for identity/conflict checks. */
 function sha256Hex(secret: string): string {
-  return createHash('sha256').update(secret, 'utf8').digest('hex');
+  return `sha256:${createHash('sha256').update(secret, 'utf8').digest('hex')}`;
+}
+
+function userFragmentIdentityKey(envelope: ConnectorEventEnvelope): string {
+  return [
+    'codex',
+    envelope.codexInstallationId,
+    envelope.nativeSessionId,
+    envelope.nativeTurnId,
+    'USER_PROMPT_SUBMITTED',
+  ].join('\u0000');
+}
+
+function stopObservationIdentityKey(envelope: ConnectorEventEnvelope, stopCycle: number): string {
+  return [
+    'codex',
+    envelope.codexInstallationId,
+    envelope.nativeSessionId,
+    envelope.nativeTurnId,
+    'ASSISTANT_STOP_OBSERVED',
+    String(stopCycle),
+  ].join('\u0000');
 }
 
 /**
@@ -280,6 +355,12 @@ export class LocalAgentGateway {
       credentials: SecureCredentialStore;
       /** Narrow read of current DataUsePermission (DataLifecycle). */
       dataUsesProvider: () => DataUsePermissionView[];
+      inbox: ConnectorInboxStore;
+      jobs: DurableJobStore;
+      sourceEvidence: SourceEvidence;
+      dataLifecycle: GatewayDataLifecyclePort;
+      limits: { inboxMaxPendingEvents: number; inboxMaxPendingPayloadBytes: number };
+      database: SqliteDatabase;
     },
   ) {}
 
@@ -597,8 +678,37 @@ export class LocalAgentGateway {
     const permissions = this.dependencies.dataUsesProvider();
     const capture = permissions.find((entry) => entry.useKind === 'NEW_CONVERSATION_CAPTURE');
     const context = permissions.find((entry) => entry.useKind === 'CONTEXT_DELIVERY');
-    const captureGranted = capture?.state === 'granted';
+    let captureGranted = capture?.state === 'granted';
     const contextGranted = context?.state === 'granted';
+
+    // A Stop observation stays eligible while its turn is in flight, even if
+    // capture was revoked after the user fragment was accepted — but never
+    // for a fragment the deletion barrier already tombstoned.
+    if (request.eventKind === 'ASSISTANT_STOP_OBSERVED') {
+      const fragment = this.dependencies.inbox.findByIdentityKey(
+        [
+          'codex',
+          request.codexInstallationId,
+          request.nativeSessionId,
+          request.nativeTurnId,
+          'USER_PROMPT_SUBMITTED',
+        ].join('\u0000'),
+      );
+      // Stop eligibility: never for a tombstoned turn; otherwise when
+      // capture is granted or the turn is still in flight.
+      const inFlight =
+        fragment !== null && (fragment.status === 'accepted' || fragment.status === 'committed');
+      const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
+        'source',
+        sourceTargetKey(connection.agentRegistrationId, request.nativeSessionId),
+      );
+      const tombstoned =
+        barrier !== null &&
+        fragment !== null &&
+        (fragment.status === 'discarded' ||
+          fragment.deletionGenerationObserved < barrier.generation);
+      captureGranted = !tombstoned && (captureGranted || inFlight);
+    }
 
     // Denial must not create anything: only an already-open session gets its
     // native-session last-seen refreshed; a denied preflight never opens a
@@ -636,6 +746,223 @@ export class LocalAgentGateway {
       throw new AgentBindingInvalid();
     }
     return binding;
+  }
+
+
+  /**
+   * Durable acceptance of one content event (F0-07). Everything is re-checked
+   * here: binding, preference, project resolution, current data eligibility,
+   * deletion barrier, idempotency and backpressure. The payload only enters
+   * the inbox after all of them pass; acceptance and its durable job commit
+   * in one transaction.
+   */
+  async handleExchangeEvent(
+    envelope: ConnectorEventEnvelope,
+    presentedSecret: string | undefined,
+  ): Promise<ConnectorAcceptance> {
+    const connection = this.dependencies.userControl
+      .listAgentConnections()
+      .find((entry) => entry.agentType === 'codex');
+    if (connection === undefined) {
+      throw new LocalAgentGatewayNotSynced();
+    }
+    this.authenticateBinding(connection.agentRegistrationId, presentedSecret);
+
+    const denied = (
+      outcome: ConnectorAcceptance['outcome'],
+      extra: Partial<Pick<ConnectorAcceptance, 'inboxId' | 'stopCycle'>> = {},
+    ): ConnectorAcceptance => ({
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      outcome,
+      inboxId: null,
+      stopCycle: null,
+      ...extra,
+    });
+
+    if (connection.preference === 'disabled') {
+      return denied('AGENT_DISABLED');
+    }
+
+    const resolution = this.dependencies.userControl.resolveAgentProject({
+      agentRegistrationId: connection.agentRegistrationId,
+      nativeSessionId: envelope.nativeSessionId,
+      cwd: envelope.projectHint?.cwd,
+    });
+    if (resolution.outcome === 'AMBIGUOUS') {
+      return denied('PROJECT_AMBIGUOUS');
+    }
+    if (resolution.outcome === 'UNBOUND') {
+      return denied('PROJECT_UNBOUND');
+    }
+
+    const permissions = this.dependencies.dataLifecycle.getPermissions();
+    const capture = permissions.find((entry) => entry.useKind === 'NEW_CONVERSATION_CAPTURE');
+    const captureGranted = capture?.state === 'granted';
+    const targetKey = sourceTargetKey(connection.agentRegistrationId, envelope.nativeSessionId);
+    const barrier = this.dependencies.dataLifecycle.deletionBarrierFor('source', targetKey);
+    const fragmentKey = userFragmentIdentityKey(envelope);
+
+    if (envelope.eventKind === 'USER_PROMPT_SUBMITTED') {
+      if (!captureGranted) {
+        return denied('DATA_USE_DENIED');
+      }
+    } else {
+      // A Stop observation joins an in-flight turn whose user fragment was
+      // accepted before any revocation; a tombstoned fragment can never be
+      // appended to again.
+      const fragment = this.dependencies.inbox.findByIdentityKey(fragmentKey);
+      const inFlight =
+        fragment !== null && (fragment.status === 'accepted' || fragment.status === 'committed');
+      if (!captureGranted && !inFlight) {
+        return denied('DATA_USE_DENIED');
+      }
+      // The fragment belongs to a tombstoned generation when its observed
+      // deletion generation predates the barrier — committed or not.
+      if (
+        barrier !== null &&
+        fragment !== null &&
+        (fragment.status === 'discarded' ||
+          fragment.deletionGenerationObserved < barrier.generation)
+      ) {
+        return denied('DISCARDED_DELETED_GENERATION');
+      }
+    }
+
+    let stopCycle: number | null = null;
+    if (envelope.eventKind === 'USER_PROMPT_SUBMITTED') {
+      const existing = this.dependencies.inbox.findByIdentityKey(fragmentKey);
+      if (existing !== null) {
+        const sameContent = existing.payloadSha256 === sha256Hex(envelope.payload);
+        return sameContent
+          ? denied('NO_CHANGE_IDEMPOTENT', { inboxId: existing.inboxId })
+          : denied('SOURCE_EVENT_CONFLICT');
+      }
+    } else {
+      const replay = this.dependencies.inbox.findStopByBridgeRequest(
+        connection.agentRegistrationId,
+        envelope.nativeTurnId,
+        envelope.bridgeRequestId,
+      );
+      if (replay !== null) {
+        if (replay.payloadSha256 !== sha256Hex(envelope.payload)) {
+          return denied('SOURCE_EVENT_CONFLICT');
+        }
+        return denied('NO_CHANGE_IDEMPOTENT', {
+          inboxId: replay.inboxId,
+          stopCycle: replay.stopCycle,
+        });
+      }
+      // Cycles are assigned from the max across every row of the turn:
+      // failed or discarded rows never free a cycle for reuse.
+      stopCycle = this.dependencies.inbox.maxStopCycleForTurn(
+        connection.agentRegistrationId,
+        envelope.nativeTurnId,
+      ) + 1;
+    }
+
+    const volume = this.dependencies.inbox.pendingVolume();
+    if (
+      volume.rows >= this.dependencies.limits.inboxMaxPendingEvents ||
+      volume.payloadBytes + Buffer.byteLength(envelope.payload, 'utf8') >
+        this.dependencies.limits.inboxMaxPendingPayloadBytes
+    ) {
+      return denied('CAPTURE_BACKPRESSURE');
+    }
+
+    const session = this.ensureOpenSession(connection.agentRegistrationId);
+    const payloadSha256 = sha256Hex(envelope.payload);
+    const accepted = this.dependencies.database.transaction(() => {
+      const row = this.dependencies.inbox.insertAccepted({
+        identityKey:
+          envelope.eventKind === 'USER_PROMPT_SUBMITTED'
+            ? fragmentKey
+            : stopObservationIdentityKey(envelope, stopCycle as number),
+        agentRegistrationId: connection.agentRegistrationId,
+        agentSessionGeneration: session.generation,
+        projectId: resolution.projectId,
+        eventKind: envelope.eventKind,
+        nativeSessionId: envelope.nativeSessionId,
+        nativeTurnId: envelope.nativeTurnId,
+        stopCycle,
+        stopHookActive: envelope.stopHookActive,
+        bridgeRequestId: envelope.bridgeRequestId,
+        payloadSha256,
+        payload: envelope.payload,
+        permissionGeneration: capture?.generation ?? 0,
+        deletionGenerationObserved: barrier?.generation ?? 0,
+      });
+      this.dependencies.jobs.enqueue('connector-inbox-drain', row.inboxId);
+      return row;
+    });
+
+    return {
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      outcome: 'ACCEPTED',
+      inboxId: accepted.inboxId,
+      stopCycle,
+    };
+  }
+
+  /**
+   * Drains one accepted inbox row into SourceEvidence. The deletion barrier
+   * is re-checked inside the same transaction: content accepted before a
+   * deletion can drain, content from a deleted generation never comes back.
+   */
+  drainInboxEvent(inboxId: string): 'committed' | 'discarded' | 'noop' {
+    const row = this.dependencies.inbox.get(inboxId);
+    if (row === null || row.status !== 'accepted') {
+      return 'noop';
+    }
+    return this.dependencies.database.transaction(() => {
+      const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
+        'source',
+        sourceTargetKey(row.agentRegistrationId, row.nativeSessionId),
+      );
+      if (barrier !== null && barrier.generation > row.deletionGenerationObserved) {
+        this.dependencies.inbox.markDiscarded(inboxId);
+        return 'discarded' as const;
+      }
+      if (row.payload === null) {
+        // An accepted row without payload is corrupt; fail terminally.
+        this.dependencies.inbox.markFailedTerminal(inboxId);
+        return 'noop' as const;
+      }
+      const result = this.dependencies.sourceEvidence.commitEvent({
+        agentRegistrationId: row.agentRegistrationId,
+        nativeSessionId: row.nativeSessionId,
+        nativeTurnId: row.nativeTurnId,
+        eventKind: row.eventKind,
+        payload: row.payload,
+        payloadSha256: row.payloadSha256,
+        stopCycle: row.stopCycle,
+        stopHookActive: row.stopHookActive,
+      });
+      this.dependencies.inbox.markCommitted(
+        inboxId,
+        result.sourceRevisionId,
+        result.sourceGeneration,
+      );
+      return 'committed' as const;
+    });
+  }
+
+  /** LifecycleParticipant: drop or clean every inbox row of a deleted source. */
+  propagateSourceDeletion(
+    agentRegistrationId: string,
+    nativeSessionId: string,
+    _maxSourceGeneration: number,
+  ): void {
+    const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
+      'source',
+      sourceTargetKey(agentRegistrationId, nativeSessionId),
+    );
+    if (barrier !== null) {
+      this.dependencies.inbox.applyTombstone(
+        agentRegistrationId,
+        nativeSessionId,
+        barrier.generation,
+      );
+    }
   }
 
   /**

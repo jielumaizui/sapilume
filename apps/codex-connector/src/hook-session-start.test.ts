@@ -51,7 +51,7 @@ describe('hook bridge SessionStart handshake', () => {
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(
           JSON.stringify({
-            contractVersion: 3,
+            contractVersion: 4,
             outcome: 'CONNECTED',
             reasonCode: null,
             bindingKeychainAccount: 'binding-reg-1',
@@ -90,6 +90,7 @@ describe('hook bridge SessionStart handshake', () => {
       codexHome,
       coreMainPath: join(dir, 'unused-core-main.js'),
       credentialReader: () => Promise.resolve(TEST_CREDENTIAL),
+      bridgeRequestId: 'bridge-request-test',
     };
   }
 
@@ -144,7 +145,7 @@ const server = createServer((req, res) => {
     appendFileSync(${JSON.stringify(stubLog)}, body + '\\n');
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({
-      contractVersion: 3, outcome: 'CONNECTED', reasonCode: null,
+      contractVersion: 4, outcome: 'CONNECTED', reasonCode: null,
       bindingKeychainAccount: 'binding-reg-1', sessionGeneration: 1,
       preference: 'enabled', dataUses: [],
     }));

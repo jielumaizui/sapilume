@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqliteAgentSessionRepository } from '../adapters/sqlite/agent-session-repository.js';
+import { SqliteConnectorInboxRepository } from '../adapters/sqlite/connector-inbox-repository.js';
+import { SqliteDurableJobRepository } from '../adapters/sqlite/durable-job-repository.js';
+import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
 import {
   SqliteInstallationRepository,
@@ -25,7 +28,9 @@ import { MacosCodexProbe } from '../platform/macos-codex-probe.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { UserControl } from '../modules/user-control/user-control.js';
+import { DurableJobRunner } from '../support/durable-jobs/durable-jobs.js';
 import { defaultControlCenterUiDir, defaultMigrationsDir } from './paths.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
@@ -110,6 +115,12 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     const sessions = new SqliteWebSessionRepository(db, config.webSessionTtlMs.value);
     const userControl = new UserControl(new SqliteUserControlRepository(db));
     const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    const sourceEvidence = new SourceEvidence(
+      new SqliteSourceEvidenceRepository(db),
+      dataLifecycle,
+    );
+    const connectorInbox = new SqliteConnectorInboxRepository(db);
+    const durableJobs = new SqliteDurableJobRepository(db);
 
     // SupportedAgentCatalog sync runs before serving: registrations and
     // default preferences must exist when the first session payload is built.
@@ -128,8 +139,34 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       sessions: new SqliteAgentSessionRepository(db),
       credentials: platform.credentials,
       dataUsesProvider: () => dataLifecycle.getPermissions(),
+      inbox: connectorInbox,
+      jobs: durableJobs,
+      sourceEvidence,
+      dataLifecycle,
+      limits: {
+        inboxMaxPendingEvents: config.inboxMaxPendingEvents.value,
+        inboxMaxPendingPayloadBytes: config.inboxMaxPendingPayloadBytes.value,
+      },
+      database: db,
     });
     agentGateway.beginCoreEpoch();
+    // Inbox first: clears payload/references before SourceEvidence deletes content.
+    dataLifecycle.attachLifecycle([agentGateway, sourceEvidence], sourceEvidence);
+
+    const durableJobRunner = new DurableJobRunner({
+      jobs: durableJobs,
+      handler: (kind, referenceId) => {
+        if (kind === 'connector-inbox-drain') {
+          agentGateway.drainInboxEvent(referenceId);
+        }
+      },
+      onTerminalFailure: (_kind, referenceId) => {
+        connectorInbox.markFailedTerminal(referenceId);
+      },
+      maxAttempts: config.durableJobMaxAttempts.value,
+      baseDelayMs: config.durableJobBaseDelayMs.value,
+    });
+    durableJobRunner.start(config.durableJobPollIntervalMs.value);
     const initialCatalogSync = settings.get(AGENT_CATALOG_SYNC_SETTING_KEY) === null;
     await agentGateway.syncCatalog({ initialDeploymentSync: initialCatalogSync });
     if (initialCatalogSync) {
@@ -261,6 +298,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
               return;
             }
             closed = true;
+            durableJobRunner.stop();
             runtimeFiles.clear(runtime.runtimeId);
             try {
               await app.close();

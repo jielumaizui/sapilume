@@ -7,6 +7,10 @@ import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/databas
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-session-repository.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
+import { SqliteConnectorInboxRepository } from '../../adapters/sqlite/connector-inbox-repository.js';
+import { SqliteDurableJobRepository } from '../../adapters/sqlite/durable-job-repository.js';
+import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
+import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
@@ -69,6 +73,12 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
       sessions: new SqliteAgentSessionRepository(db),
       credentials,
       dataUsesProvider: () => dataLifecycle.getPermissions(),
+    inbox: new SqliteConnectorInboxRepository(db),
+    jobs: new SqliteDurableJobRepository(db),
+    sourceEvidence: new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle),
+    dataLifecycle,
+    limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+    database: db,
     });
     await gateway.syncCatalog({ initialDeploymentSync: true });
   });

@@ -16,6 +16,10 @@ import {
   type CodexProbeResult,
 } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
 import { SqliteAgentSessionRepository } from '../sqlite/agent-session-repository.js';
+import { SqliteConnectorInboxRepository } from '../sqlite/connector-inbox-repository.js';
+import { SqliteDurableJobRepository } from '../sqlite/durable-job-repository.js';
+import { SqliteSourceEvidenceRepository } from '../sqlite/source-evidence-repository.js';
+import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
@@ -64,6 +68,7 @@ async function makeServerOptions(
   runMigrations(db, defaultMigrationsDir);
   const userControl = new UserControl(new SqliteUserControlRepository(db));
   const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+  const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle);
   const agentGateway = new LocalAgentGateway({
     userControl,
     probes: {
@@ -78,6 +83,12 @@ async function makeServerOptions(
       return lastCredentialsStore;
     })(),
     dataUsesProvider: () => dataLifecycle.getPermissions(),
+    inbox: new SqliteConnectorInboxRepository(db),
+    jobs: new SqliteDurableJobRepository(db),
+    sourceEvidence,
+    dataLifecycle,
+    limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+    database: db,
   });
   await agentGateway.syncCatalog({ initialDeploymentSync: true });
   return {
@@ -719,7 +730,7 @@ describe('loopback http adapter', () => {
     });
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toMatchObject({
-      contractVersion: 3,
+      contractVersion: 4,
       agentType: 'codex',
       registration: { preference: 'disabled' },
       observed: { state: 'WAITING_FOR_AGENT', reasonCode: 'CODEX_NOT_FOUND' },
@@ -1060,6 +1071,7 @@ describe('loopback http adapter', () => {
 
     const preflightBody = {
       agentType: 'codex',
+      codexInstallationId: 'codex-installation-1',
       nativeSessionId: 'n1',
       eventKind: 'USER_PROMPT_SUBMITTED',
       nativeTurnId: 'turn-1',
@@ -1191,6 +1203,108 @@ describe('loopback http adapter', () => {
     });
     expect(removed.statusCode).toBe(200);
     expect(removed.json().agents[0].projectMappings).toEqual([]);
+    await app.close();
+  });
+
+  it('accepts events over HTTP only with binding token and matching version', async () => {
+    const detected: CodexProbeResult = {
+      cli: { version: '0.142.0', error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+      codexInstallationId: 'codex-installation-1',
+    };
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db, detected)), port: 23117 });
+    const host = { host: '127.0.0.1:23117' };
+
+    const handshake = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers: {
+        ...host,
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        nativeSessionId: 'n1',
+        sessionStartSource: 'startup',
+      },
+    });
+    const account = handshake.json().bindingKeychainAccount as string;
+    const secret = await lastCredentialsStore?.read('com.sapilume.agent-binding', account);
+
+    const eventBody = {
+      schemaVersion: 1,
+      connectorType: 'codex',
+      codexInstallationId: 'codex-installation-1',
+      nativeSessionId: 'n1',
+      nativeTurnId: 'turn-1',
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      bridgeRequestId: 'bridge-request-1',
+      stopHookActive: null,
+      projectHint: null,
+      payload: 'synthetic content',
+      occurredAtMs: null,
+      capturedAtMs: Date.now(),
+    };
+
+    const malformed = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/events',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'x-sapilume-agent-binding': secret as string,
+        'content-type': 'application/json',
+      },
+      payload: { schemaVersion: 1, connectorType: 'codex' },
+    });
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.json().error.code).toBe('CONNECTOR_REQUEST_INVALID');
+
+    const forged = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/events',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'x-sapilume-agent-binding': 'forged',
+        'content-type': 'application/json',
+      },
+      payload: eventBody,
+    });
+    expect(forged.statusCode).toBe(401);
+
+    const wrongVersion = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/events',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': '999',
+        'x-sapilume-agent-binding': secret as string,
+        'content-type': 'application/json',
+      },
+      payload: eventBody,
+    });
+    expect(wrongVersion.statusCode).toBe(409);
+
+    // Default deny: capture revoked → typed denial, nothing persisted.
+    const denied = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/events',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'x-sapilume-agent-binding': secret as string,
+        'content-type': 'application/json',
+      },
+      payload: eventBody,
+    });
+    expect(denied.statusCode).toBe(200);
+    expect(denied.json().outcome).toBe('PROJECT_UNBOUND');
+    expect(denied.body).not.toContain('synthetic content');
     await app.close();
   });
 });

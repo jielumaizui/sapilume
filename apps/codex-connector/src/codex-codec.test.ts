@@ -43,6 +43,7 @@ describe('codex hook codec', () => {
       kind: 'ASSISTANT_STOP_OBSERVED',
       sessionId: expect.any(String),
       turnId: expect.any(String),
+      cwd: '/tmp/sapilume-isolated/work',
       stopHookActive: false,
       lastAssistantMessage: 'ok',
     });

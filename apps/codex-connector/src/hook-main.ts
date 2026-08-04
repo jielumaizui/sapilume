@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -48,6 +49,8 @@ export interface HookBridgeEnvironment {
   readonly codexHome: string;
   readonly coreMainPath: string;
   readonly credentialReader?: CredentialReader;
+  /** One id per bridge process; internal retries reuse it (stop-cycle dedupe). */
+  readonly bridgeRequestId: string;
 }
 
 export function defaultHookBridgeEnvironment(): HookBridgeEnvironment {
@@ -55,6 +58,7 @@ export function defaultHookBridgeEnvironment(): HookBridgeEnvironment {
     dataDir: process.env['SAPILUME_DATA_DIR'] ?? defaultConnectorDataDir(),
     codexHome: process.env['CODEX_HOME'] ?? join(homedir(), '.codex'),
     coreMainPath: defaultCoreMainPath(),
+    bridgeRequestId: randomUUID(),
   };
 }
 
@@ -74,7 +78,10 @@ type SessionStartEvent = Extract<
   { kind: 'SESSION_STARTED' | 'SESSION_RESUMED' | 'SESSION_COMPACTED' }
 >;
 
-type UserPromptEvent = Extract<CodexHookEvent, { kind: 'USER_PROMPT_SUBMITTED' }>;
+type ContentHookEvent = Extract<
+  CodexHookEvent,
+  { kind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED' }
+>;
 
 /**
  * Reports a SessionStart lifecycle event to core through the content-free
@@ -114,7 +121,7 @@ export async function reportSessionStart(
  * content-free GapMarker and rethrows so the bridge fails open.
  */
 export async function handleUserPromptEvent(
-  event: UserPromptEvent,
+  event: ContentHookEvent,
   environment: HookBridgeEnvironment,
 ): Promise<string | null> {
   try {
@@ -140,7 +147,7 @@ export async function handleUserPromptEvent(
  * denied or failed evaluation leaves nothing behind.
  */
 export async function evaluateUserPrompt(
-  event: UserPromptEvent,
+  event: ContentHookEvent,
   environment: HookBridgeEnvironment,
 ): Promise<ExchangePreflightResponse | null> {
   const codexInstallationId = readCodexInstallationId(environment.codexHome);
@@ -150,6 +157,8 @@ export async function evaluateUserPrompt(
       'codex installation identity is unavailable',
     );
   }
+  const payload =
+    event.kind === 'USER_PROMPT_SUBMITTED' ? event.prompt : event.lastAssistantMessage;
   return withCoreKickstart(
     { dataDir: environment.dataDir, coreMainPath: environment.coreMainPath },
     async () => {
@@ -177,16 +186,47 @@ export async function evaluateUserPrompt(
           'the binding secret is missing from the secure store',
         );
       }
-      return await client.exchangePreflight(
+      const decision = await client.exchangePreflight(
         {
           agentType: 'codex',
+          codexInstallationId,
           nativeSessionId: event.sessionId,
-          eventKind: 'USER_PROMPT_SUBMITTED',
+          eventKind: event.kind,
           nativeTurnId: event.turnId,
           projectHint: { cwd: event.cwd },
         },
         bindingSecret,
       );
+      // Only an eligible event with real content crosses to the core; the
+      // acceptance path re-checks everything and durably accepts it.
+      if (decision.captureEligible && payload !== null && payload.length > 0) {
+        const acceptance = await client.exchangeEvent(
+          {
+            schemaVersion: 1,
+            connectorType: 'codex',
+            codexInstallationId,
+            nativeSessionId: event.sessionId,
+            nativeTurnId: event.turnId,
+            eventKind: event.kind,
+            bridgeRequestId: environment.bridgeRequestId,
+            stopHookActive: event.kind === 'ASSISTANT_STOP_OBSERVED' ? event.stopHookActive : null,
+            projectHint: { cwd: event.cwd },
+            payload,
+            occurredAtMs: null,
+            capturedAtMs: Date.now(),
+          },
+          bindingSecret,
+        );
+        // A non-acceptance after an eligible preflight is a visible gap, not
+        // a silent loss (marker stays content-free).
+        if (acceptance.outcome !== 'ACCEPTED' && acceptance.outcome !== 'NO_CHANGE_IDEMPOTENT') {
+          appendGapMarker(environment.dataDir, {
+            eventKind: event.kind,
+            errorCode: acceptance.outcome,
+          });
+        }
+      }
+      return decision;
     },
   );
 }
@@ -224,7 +264,7 @@ export async function runHookMain(
       event.kind === 'SESSION_COMPACTED'
     ) {
       await reportSessionStart(event, env);
-    } else if (event.kind === 'USER_PROMPT_SUBMITTED') {
+    } else if (event.kind === 'USER_PROMPT_SUBMITTED' || event.kind === 'ASSISTANT_STOP_OBSERVED') {
       const userAction = await handleUserPromptEvent(event, env);
       if (userAction !== null) {
         process.stdout.write(`${JSON.stringify({ systemMessage: userAction })}\n`);
