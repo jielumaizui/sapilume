@@ -18,6 +18,21 @@ describe('Control Center runtime contract', () => {
           { useKind: 'NEW_CONVERSATION_CAPTURE', state: 'revoked', generation: 1 },
           { useKind: 'CONTEXT_DELIVERY', state: 'granted', generation: 4 },
         ],
+        agents: [
+          {
+            agentRegistrationId: 'registration-1',
+            agentType: 'codex',
+            displayName: 'Codex',
+            preference: 'enabled',
+            observed: {
+              state: 'CONNECTING',
+              reasonCode: 'CODEX_PLUGIN_NOT_INSTALLED',
+              cliVersion: '0.142.0',
+              desktopVersion: null,
+              ideExtensionDetected: false,
+            },
+          },
+        ],
         controlCenterAddress: 'http://sapilume-test.localhost:23117/',
       }).success,
     ).toBe(true);

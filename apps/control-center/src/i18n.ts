@@ -72,6 +72,16 @@ export const STRINGS = {
     zh: '两种数据用途相互独立，默认全部关闭；只有对应功能真实可用后才会开放授权。撤销数据用途、停止任务和删除数据是三个不同动作。',
     en: 'These two data uses are independent and both stay off by default; granting opens only when the corresponding feature is real. Revoking data use, stopping a task and deleting data are three different actions.',
   },
+  agentsTitle: { zh: 'Agent 接入', en: 'Agents' },
+  agentPreferenceOn: { zh: '已开启接入', en: 'Enabled' },
+  agentPreferenceOff: { zh: '已关闭接入', en: 'Disabled' },
+  agentEnable: { zh: '开启接入', en: 'Enable' },
+  agentDisable: { zh: '关闭接入', en: 'Disable' },
+  agentPreferenceHint: {
+    zh: '关闭接入只断开连接，不会撤销数据用途或删除历史数据。',
+    en: 'Disabling only disconnects the agent; it does not revoke data uses or delete history.',
+  },
+  agentInstalledVersion: { zh: '已安装版本', en: 'Installed version' },
 } as const;
 
 export type StringKey = keyof typeof STRINGS;

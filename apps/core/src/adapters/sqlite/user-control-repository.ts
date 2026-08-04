@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import {
+  AgentConnectionSchema,
   ProjectStateSchema,
   UserControlStateSchema,
+  type AgentConnection,
+  type AgentConnectionPreference,
   type Locale,
   type OnboardingStep,
   type ProjectState,
+  type SupportedAgentType,
 } from '../../modules/user-control/user-control-contract.js';
 import {
   UserControlStateCorrupt,
@@ -23,6 +27,12 @@ interface UserRow {
 interface ProjectRow {
   project_id: string;
   name: string;
+}
+
+interface AgentConnectionRow {
+  agent_registration_id: string;
+  agent_type: string;
+  preference: string | null;
 }
 
 const USER_COLUMNS = 'user_id, locale, onboarding_step, default_project_id';
@@ -159,6 +169,92 @@ export class SqliteUserControlRepository implements UserControlRepository {
     return result.changes === 1;
   }
 
+  listAgentConnections(): AgentConnection[] {
+    return this.db
+      .all<AgentConnectionRow>(
+        `SELECT r.agent_registration_id, r.agent_type, p.preference
+         FROM uc_agent_registrations AS r
+         LEFT JOIN uc_agent_connection_preferences AS p
+           ON p.agent_registration_id = r.agent_registration_id
+         ORDER BY r.created_at_ms, r.agent_registration_id`,
+      )
+      .map((row) => this.toAgentConnection(row));
+  }
+
+  findAgentConnection(agentType: SupportedAgentType): AgentConnection | null {
+    const row = this.db.get<AgentConnectionRow>(
+      `SELECT r.agent_registration_id, r.agent_type, p.preference
+       FROM uc_agent_registrations AS r
+       LEFT JOIN uc_agent_connection_preferences AS p
+         ON p.agent_registration_id = r.agent_registration_id
+       WHERE r.agent_type = ?`,
+      agentType,
+    );
+    return row === undefined ? null : this.toAgentConnection(row);
+  }
+
+  getAgentConnection(agentRegistrationId: string): AgentConnection | null {
+    const row = this.db.get<AgentConnectionRow>(
+      `SELECT r.agent_registration_id, r.agent_type, p.preference
+       FROM uc_agent_registrations AS r
+       LEFT JOIN uc_agent_connection_preferences AS p
+         ON p.agent_registration_id = r.agent_registration_id
+       WHERE r.agent_registration_id = ?`,
+      agentRegistrationId,
+    );
+    return row === undefined ? null : this.toAgentConnection(row);
+  }
+
+  insertAgentRegistration(
+    agentType: SupportedAgentType,
+    preference: AgentConnectionPreference,
+  ): AgentConnection {
+    const agentRegistrationId = randomUUID();
+    const now = Date.now();
+    // Registration and its preference are one authority: both rows land in a
+    // single transaction so a registration can never exist without its
+    // preference half.
+    return this.db.transaction(() => {
+      this.db.run(
+        `INSERT INTO uc_agent_registrations
+           (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
+         VALUES (?, ?, ?, ?)`,
+        agentRegistrationId,
+        agentType,
+        now,
+        now,
+      );
+      this.db.run(
+        `INSERT INTO uc_agent_connection_preferences
+           (agent_registration_id, preference, updated_at_ms)
+         VALUES (?, ?, ?)`,
+        agentRegistrationId,
+        preference,
+        now,
+      );
+      const created = this.getAgentConnection(agentRegistrationId);
+      if (created === null) {
+        throw new UserControlStateCorrupt();
+      }
+      return created;
+    });
+  }
+
+  setAgentConnectionPreference(
+    agentRegistrationId: string,
+    preference: AgentConnectionPreference,
+  ): boolean {
+    const result = this.db.run(
+      `UPDATE uc_agent_connection_preferences
+       SET preference = ?, updated_at_ms = ?
+       WHERE agent_registration_id = ?`,
+      preference,
+      Date.now(),
+      agentRegistrationId,
+    );
+    return result.changes === 1;
+  }
+
   private toState(row: UserRow | undefined): UserControlState {
     if (!row) {
       throw new UserControlStateCorrupt();
@@ -184,6 +280,20 @@ export class SqliteUserControlRepository implements UserControlRepository {
     const parsed = ProjectStateSchema.safeParse({
       projectId: row.project_id,
       name: row.name,
+    });
+    if (!parsed.success) {
+      throw new UserControlStateCorrupt();
+    }
+    return parsed.data;
+  }
+
+  private toAgentConnection(row: AgentConnectionRow): AgentConnection {
+    // The LEFT JOIN is deliberate: a missing preference row yields NULL and
+    // fails closed here instead of inventing a default preference.
+    const parsed = AgentConnectionSchema.safeParse({
+      agentRegistrationId: row.agent_registration_id,
+      agentType: row.agent_type,
+      preference: row.preference,
     });
     if (!parsed.success) {
       throw new UserControlStateCorrupt();

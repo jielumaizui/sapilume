@@ -19,6 +19,13 @@ function repositoryFor(state: UserControlState): UserControlRepository {
     }),
     renameProject: vi.fn(() => false),
     setDefaultProject: vi.fn(() => false),
+    listAgentConnections: vi.fn(() => []),
+    findAgentConnection: vi.fn(() => null),
+    getAgentConnection: vi.fn(() => null),
+    insertAgentRegistration: vi.fn(() => {
+      throw new Error('unexpected insertAgentRegistration');
+    }),
+    setAgentConnectionPreference: vi.fn(() => false),
   };
 }
 

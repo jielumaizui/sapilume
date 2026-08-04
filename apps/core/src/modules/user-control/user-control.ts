@@ -1,7 +1,10 @@
 import type {
+  AgentConnection,
+  AgentConnectionPreference,
   Locale,
   OnboardingStep,
   ProjectState,
+  SupportedAgentType,
   UserControlState,
 } from './user-control-contract.js';
 
@@ -23,6 +26,17 @@ export interface UserControlRepository {
   insertProject(name: string): ProjectState;
   renameProject(projectId: string, name: string): boolean;
   setDefaultProject(userId: string, projectId: string): boolean;
+  listAgentConnections(): AgentConnection[];
+  findAgentConnection(agentType: SupportedAgentType): AgentConnection | null;
+  getAgentConnection(agentRegistrationId: string): AgentConnection | null;
+  insertAgentRegistration(
+    agentType: SupportedAgentType,
+    preference: AgentConnectionPreference,
+  ): AgentConnection;
+  setAgentConnectionPreference(
+    agentRegistrationId: string,
+    preference: AgentConnectionPreference,
+  ): boolean;
 }
 
 /**
@@ -81,6 +95,15 @@ export class ProjectUnknown extends Error {
   constructor(readonly projectId: string) {
     super(`No Project with id ${projectId}`);
     this.name = 'ProjectUnknown';
+  }
+}
+
+export class AgentRegistrationUnknown extends Error {
+  readonly code = 'AGENT_REGISTRATION_UNKNOWN';
+
+  constructor(readonly agentRegistrationId: string) {
+    super(`No AgentRegistration with id ${agentRegistrationId}`);
+    this.name = 'AgentRegistrationUnknown';
   }
 }
 
@@ -206,5 +229,46 @@ export class UserControl implements UserControlAccessPort {
       throw new UserControlStateCorrupt();
     }
     return this.getState();
+  }
+
+  /**
+   * Registers a supported agent exactly once. A repeated registration for the
+   * same type is an idempotent read: the stored preference (possibly changed
+   * by the user) is never reset by re-registration.
+   */
+  registerAgent(
+    agentType: SupportedAgentType,
+    preference: AgentConnectionPreference,
+  ): AgentConnection {
+    const existing = this.repository.findAgentConnection(agentType);
+    if (existing !== null) {
+      return existing;
+    }
+    return this.repository.insertAgentRegistration(agentType, preference);
+  }
+
+  listAgentConnections(): AgentConnection[] {
+    return this.repository.listAgentConnections();
+  }
+
+  setAgentConnectionPreference(
+    agentRegistrationId: string,
+    preference: AgentConnectionPreference,
+  ): AgentConnection {
+    const current = this.repository.getAgentConnection(agentRegistrationId);
+    if (current === null) {
+      throw new AgentRegistrationUnknown(agentRegistrationId);
+    }
+    if (current.preference === preference) {
+      return current;
+    }
+    if (!this.repository.setAgentConnectionPreference(agentRegistrationId, preference)) {
+      throw new UserControlStateCorrupt();
+    }
+    const updated = this.repository.getAgentConnection(agentRegistrationId);
+    if (updated === null) {
+      throw new UserControlStateCorrupt();
+    }
+    return updated;
   }
 }

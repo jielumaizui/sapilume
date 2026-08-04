@@ -9,6 +9,10 @@ import { SqliteWebSessionRepository } from '../sqlite/web-session-repository.js'
 import { runMigrations } from '../sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { WebSessionBootstrap } from '../../composition/web-session-bootstrap.js';
+import {
+  LocalAgentGateway,
+  type CodexProbeResult,
+} from '../../gateway/local-agent-gateway/local-agent-gateway.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import {
@@ -20,6 +24,12 @@ import {
 const TEST_BOOTSTRAP_CREDENTIAL = 'test-installation-bootstrap-credential';
 const TEST_CANONICAL_HOSTNAME = 'sapilume-test.localhost';
 
+const CODEX_NOT_DETECTED: CodexProbeResult = {
+  cli: { version: null, error: null },
+  desktop: { version: null, error: null },
+  ideExtensionDetected: false,
+};
+
 function canonicalHost(port: number): string {
   return `${TEST_CANONICAL_HOSTNAME}:${port}`;
 }
@@ -28,13 +38,23 @@ function canonicalOrigin(port: number): string {
   return `http://${canonicalHost(port)}`;
 }
 
-function makeServerOptions(db: SqliteDatabase): Omit<ControlCenterServerOptions, 'port'> {
+async function makeServerOptions(
+  db: SqliteDatabase,
+  detection: CodexProbeResult = CODEX_NOT_DETECTED,
+): Promise<Omit<ControlCenterServerOptions, 'port'>> {
   runMigrations(db, defaultMigrationsDir);
+  const userControl = new UserControl(new SqliteUserControlRepository(db));
+  const agentGateway = new LocalAgentGateway({
+    userControl,
+    probes: { codex: { probeCodex: () => Promise.resolve(detection) } },
+  });
+  await agentGateway.syncCatalog({ initialDeploymentSync: true });
   return {
     host: '127.0.0.1',
     sessions: new SqliteWebSessionRepository(db, 60_000),
-    userControl: new UserControl(new SqliteUserControlRepository(db)),
+    userControl,
     dataLifecycle: new DataLifecycle(new SqliteDataLifecycleRepository(db)),
+    agentGateway,
     uiDir: join(mkdtempSync(join(tmpdir(), 'sapilume-ui-')), 'missing-ui'),
     cookieName: 'sapilume_session',
     sessionTtlMs: 60_000,
@@ -91,17 +111,18 @@ describe('loopback http adapter', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('rejects non-loopback bind addresses', () => {
-    expect(() => buildControlCenterServer({ ...makeServerOptions(db), host: '0.0.0.0', port: 1 })).toThrow(
+  it('rejects non-loopback bind addresses', async () => {
+    const baseOptions = await makeServerOptions(db);
+    expect(() => buildControlCenterServer({ ...baseOptions, host: '0.0.0.0', port: 1 })).toThrow(
       NonLoopbackBindRejected,
     );
     expect(() =>
-      buildControlCenterServer({ ...makeServerOptions(db), host: '192.168.1.10', port: 1 }),
+      buildControlCenterServer({ ...baseOptions, host: '192.168.1.10', port: 1 }),
     ).toThrow(NonLoopbackBindRejected);
   });
 
   it('rejects unexpected Host headers (DNS rebinding guard)', async () => {
-    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const ok = await app.inject({ method: 'GET', url: '/health/live', headers: { host: '127.0.0.1:23117' } });
     expect(ok.statusCode).toBe(200);
     const evil = await app.inject({ method: 'GET', url: '/health/live', headers: { host: 'evil.example.com' } });
@@ -111,7 +132,7 @@ describe('loopback http adapter', () => {
   });
 
   it('does not let an anonymous local client claim a web session', async () => {
-    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const response = await app.inject({
       method: 'GET',
       url: '/api/v1/session',
@@ -125,7 +146,7 @@ describe('loopback http adapter', () => {
   });
 
   it('issues a web session cookie and a CSRF token', async () => {
-    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const bootstrapped = await bootstrapSession(app, 23117);
     const cookie = bootstrapped.cookie;
     expect(cookie).toContain('sapilume_session=');
@@ -139,7 +160,7 @@ describe('loopback http adapter', () => {
   });
 
   it('requires the installation credential and consumes each open ticket once', async () => {
-    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const invalidCredential = await app.inject({
       method: 'POST',
       url: '/api/v1/session/open-ticket',
@@ -178,7 +199,7 @@ describe('loopback http adapter', () => {
   });
 
   it('keeps one CSRF token valid across simultaneous page loads', async () => {
-    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const host = { host: canonicalHost(23117) };
     const origin = canonicalOrigin(23117);
     const bootstrapped = await bootstrapSession(app, 23117);
@@ -231,7 +252,7 @@ describe('loopback http adapter', () => {
   });
 
   it('enforces session and CSRF on writes', async () => {
-    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const host = { host: canonicalHost(23117) };
     const origin = canonicalOrigin(23117);
 
@@ -287,7 +308,7 @@ describe('loopback http adapter', () => {
   });
 
   it('rejects writes from foreign Origins', async () => {
-    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const host = { host: canonicalHost(23117) };
     const { cookie, csrf } = await bootstrapSession(app, 23117);
 
@@ -337,7 +358,7 @@ describe('loopback http adapter', () => {
   });
 
   it('rejects invalid locale values', async () => {
-    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const host = { host: canonicalHost(23117) };
     const { cookie, csrf } = await bootstrapSession(app, 23117);
     const response = await app.inject({
@@ -358,7 +379,7 @@ describe('loopback http adapter', () => {
   });
 
   it('completes onboarding with one canonical step and the confirmed locale', async () => {
-    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const host = { host: canonicalHost(23117) };
     const { cookie, csrf } = await bootstrapSession(app, 23117);
     const headers = {
@@ -391,7 +412,7 @@ describe('loopback http adapter', () => {
   });
 
   it('persists the canonical onboarding step so the flow is resumable', async () => {
-    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const host = { host: canonicalHost(23117) };
     const origin = canonicalOrigin(23117);
     const { cookie, csrf, body } = await bootstrapSession(app, 23117);
@@ -423,7 +444,7 @@ describe('loopback http adapter', () => {
   });
 
   it('serves projects and default-deny data uses in the session payload', async () => {
-    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const { body } = await bootstrapSession(app, 23117);
 
     expect(body['projects']).toEqual([]);
@@ -436,7 +457,7 @@ describe('loopback http adapter', () => {
   });
 
   it('creates, renames and selects projects through guarded write routes', async () => {
-    const app = buildControlCenterServer({ ...makeServerOptions(db), port: 23117 });
+    const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const host = { host: canonicalHost(23117) };
     const origin = canonicalOrigin(23117);
     const { cookie, csrf } = await bootstrapSession(app, 23117);
@@ -532,6 +553,89 @@ describe('loopback http adapter', () => {
     expect(session.statusCode).toBe(200);
     expect(session.json().projects).toEqual([{ projectId, name: 'Beta' }]);
     expect(session.json().userControl.defaultProjectId).toBe(projectId);
+    await app.close();
+  });
+
+  it('serves the supported agent catalog with desired and observed state separated', async () => {
+    const detected: CodexProbeResult = {
+      cli: { version: '0.142.0', error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+    };
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db, detected)), port: 23117 });
+    const { body } = await bootstrapSession(app, 23117);
+
+    expect(body['agents']).toEqual([
+      {
+        agentRegistrationId: expect.any(String),
+        agentType: 'codex',
+        displayName: 'Codex',
+        preference: 'enabled',
+        observed: {
+          state: 'CONNECTING',
+          reasonCode: 'CODEX_PLUGIN_NOT_INSTALLED',
+          cliVersion: '0.142.0',
+          desktopVersion: null,
+          ideExtensionDetected: false,
+        },
+      },
+    ]);
+    await app.close();
+  });
+
+  it('toggles the connection preference through a guarded write route', async () => {
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
+    const host = { host: canonicalHost(23117) };
+    const origin = canonicalOrigin(23117);
+    const { cookie, csrf, body } = await bootstrapSession(app, 23117);
+    const headers = {
+      ...host,
+      origin,
+      cookie,
+      'content-type': 'application/json',
+      'x-sapilume-csrf': csrf,
+    };
+    const agents = body['agents'] as Array<{ agentRegistrationId: string; preference: string }>;
+    expect(agents[0]).toMatchObject({ agentType: 'codex', preference: 'disabled' });
+    const registrationId = agents[0]?.agentRegistrationId as string;
+
+    const enabled = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/agents/preference',
+      headers,
+      payload: { agentRegistrationId: registrationId, preference: 'enabled' },
+    });
+    expect(enabled.statusCode).toBe(200);
+    expect(enabled.json().agents[0]).toMatchObject({
+      agentRegistrationId: registrationId,
+      preference: 'enabled',
+      observed: { state: 'WAITING_FOR_AGENT', reasonCode: 'CODEX_NOT_FOUND' },
+    });
+
+    const unknown = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/agents/preference',
+      headers,
+      payload: { agentRegistrationId: 'missing-agent', preference: 'enabled' },
+    });
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json().error.code).toBe('AGENT_REGISTRATION_UNKNOWN');
+
+    const malformed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/agents/preference',
+      headers,
+      payload: { agentRegistrationId: registrationId, preference: 'sometimes' },
+    });
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.json().error.code).toBe('AGENT_COMMAND_INVALID');
+
+    const session = await app.inject({
+      method: 'GET',
+      url: '/api/v1/session',
+      headers: { ...host, cookie },
+    });
+    expect(session.json().agents[0].preference).toBe('enabled');
     await app.close();
   });
 });

@@ -66,3 +66,26 @@ export const ProjectCommandResponseSchema = z
   })
   .strict();
 export type ProjectCommandResponse = z.infer<typeof ProjectCommandResponseSchema>;
+
+/** Supported agent types with a production Connector (catalog grows per release). */
+export const SupportedAgentTypeSchema = z.enum(['codex']);
+export type SupportedAgentType = z.infer<typeof SupportedAgentTypeSchema>;
+
+export const AgentConnectionPreferenceSchema = z.enum(['enabled', 'disabled']);
+export type AgentConnectionPreference = z.infer<typeof AgentConnectionPreferenceSchema>;
+
+export const AgentConnectionSchema = z
+  .object({
+    agentRegistrationId: z.string().min(1),
+    agentType: SupportedAgentTypeSchema,
+    preference: AgentConnectionPreferenceSchema,
+  })
+  .strict();
+export type AgentConnection = z.infer<typeof AgentConnectionSchema>;
+
+export const AgentPreferenceCommandSchema = z
+  .object({
+    agentRegistrationId: z.string().min(1),
+    preference: AgentConnectionPreferenceSchema,
+  })
+  .strict();

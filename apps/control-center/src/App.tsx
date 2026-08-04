@@ -1,13 +1,19 @@
 import { useEffect, useState } from 'react';
 import type { DataUsePermissionView } from '@sapilume/core/data-lifecycle-contract';
+import {
+  AGENT_CONNECTION_REASON_REGISTRY,
+  AGENT_CONNECTION_STATE_TEXT,
+  type AgentListEntry,
+} from '@sapilume/core/agent-connection-contract';
 import type {
+  AgentConnectionPreference,
   OnboardingStep,
   ProjectCommandResponse,
   ProjectState,
   UserControlState,
 } from '@sapilume/core/user-control-contract';
 import * as api from './api';
-import type { SessionInfo } from './api';
+import type { AgentsCommandResponse, SessionInfo } from './api';
 import { detectInitialLocale, STRINGS, translate as t, type Locale } from './i18n';
 
 type ActiveOnboardingStep = Exclude<OnboardingStep, 'done'>;
@@ -269,12 +275,80 @@ function DataPrivacySection(props: { locale: Locale; dataUses: DataUsePermission
   );
 }
 
+function AgentsSection(props: {
+  locale: Locale;
+  agents: AgentListEntry[];
+  onCommand: (command: () => Promise<AgentsCommandResponse>) => Promise<void>;
+}) {
+  const { locale } = props;
+  const [busy, setBusy] = useState(false);
+  const [commandFailed, setCommandFailed] = useState(false);
+
+  const runCommand = async (command: () => Promise<AgentsCommandResponse>) => {
+    setBusy(true);
+    setCommandFailed(false);
+    try {
+      await props.onCommand(command);
+    } catch {
+      setCommandFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggle = (agent: AgentListEntry) => {
+    const next: AgentConnectionPreference = agent.preference === 'enabled' ? 'disabled' : 'enabled';
+    void runCommand(() => api.setAgentConnectionPreference(agent.agentRegistrationId, next));
+  };
+
+  return (
+    <section>
+      <h2>{t('agentsTitle', locale)}</h2>
+      <ul className="agent-list">
+        {props.agents.map((agent) => {
+          const enabled = agent.preference === 'enabled';
+          const reason = AGENT_CONNECTION_REASON_REGISTRY[agent.observed.reasonCode][locale];
+          const stateText = AGENT_CONNECTION_STATE_TEXT[agent.observed.state][locale];
+          const version = agent.observed.cliVersion ?? agent.observed.desktopVersion;
+          return (
+            <li key={agent.agentRegistrationId} className="agent-row">
+              <div className="agent-row-header">
+                <span className="agent-name">{agent.displayName}</span>
+                {version !== null ? (
+                  <span className="hint">
+                    {t('agentInstalledVersion', locale)} {version}
+                  </span>
+                ) : null}
+                <span className={enabled ? 'data-use-on' : 'data-use-off'}>
+                  {enabled ? t('agentPreferenceOn', locale) : t('agentPreferenceOff', locale)}
+                </span>
+                <button type="button" disabled={busy} onClick={() => toggle(agent)}>
+                  {enabled ? t('agentDisable', locale) : t('agentEnable', locale)}
+                </button>
+              </div>
+              <p className="agent-state">
+                {stateText} · {reason.title}
+              </p>
+              <p className="hint">
+                {reason.impact} {reason.action}
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="hint">{t('agentPreferenceHint', locale)}</p>
+      {commandFailed ? <p role="alert">{t('commandFailed', locale)}</p> : null}
+    </section>
+  );
+}
+
 function Home(props: {
   locale: Locale;
   session: SessionInfo;
   onSelectLocale: (locale: Locale) => Promise<void>;
   onRerunOnboarding: () => Promise<void>;
   onProjectCommand: (command: () => Promise<ProjectCommandResponse>) => Promise<void>;
+  onAgentCommand: (command: () => Promise<AgentsCommandResponse>) => Promise<void>;
 }) {
   const { locale, session } = props;
   const [busy, setBusy] = useState(false);
@@ -311,6 +385,7 @@ function Home(props: {
         currentProjectId={session.userControl.defaultProjectId}
         onCommand={props.onProjectCommand}
       />
+      <AgentsSection locale={locale} agents={session.agents} onCommand={props.onAgentCommand} />
       <DataPrivacySection locale={locale} dataUses={session.dataUses} />
       <button type="button" disabled={busy} onClick={() => runCommand(props.onRerunOnboarding)}>
         {t('homeOnboardingRerun', locale)}
@@ -370,6 +445,11 @@ export function App() {
     applyProjectCommand(await command());
   };
 
+  const runAgentCommand = async (command: () => Promise<AgentsCommandResponse>): Promise<void> => {
+    const result = await command();
+    setSession((current) => (current === null ? current : { ...current, agents: result.agents }));
+  };
+
   if (failed) {
     return <main className="card">{t('loadFailed', locale)}</main>;
   }
@@ -394,6 +474,7 @@ export function App() {
       onSelectLocale={selectLocale}
       onRerunOnboarding={restartOnboarding}
       onProjectCommand={runProjectCommand}
+      onAgentCommand={runAgentCommand}
     />
   );
 }

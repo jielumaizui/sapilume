@@ -1,11 +1,14 @@
 import {
+  AgentsCommandResponseSchema,
   ControlCenterErrorSchema,
   ControlCenterSessionSchema,
+  type AgentsCommandResponse,
   type ControlCenterSession,
 } from '@sapilume/core/control-center-contract';
 import {
   ProjectCommandResponseSchema,
   UserControlCommandResponseSchema,
+  type AgentConnectionPreference,
   type Locale,
   type ProjectCommandResponse,
   type UserControlCommandResponse,
@@ -13,6 +16,7 @@ import {
 } from '@sapilume/core/user-control-contract';
 
 export type SessionInfo = ControlCenterSession;
+export type { AgentsCommandResponse } from '@sapilume/core/control-center-contract';
 
 /** A failed command whose server-side reason code is preserved for the UI. */
 export class ApiCommandError extends Error {
@@ -115,4 +119,15 @@ export async function renameProject(
 
 export async function selectProject(projectId: string): Promise<ProjectCommandResponse> {
   return postProjectCommand('/api/v1/user-control/projects/select', { projectId });
+}
+
+export async function setAgentConnectionPreference(
+  agentRegistrationId: string,
+  preference: AgentConnectionPreference,
+): Promise<AgentsCommandResponse> {
+  const response = await post('/api/v1/user-control/agents/preference', {
+    agentRegistrationId,
+    preference,
+  });
+  return AgentsCommandResponseSchema.parse(await response.json());
 }

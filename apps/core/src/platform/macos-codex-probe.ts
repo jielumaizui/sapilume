@@ -1,0 +1,124 @@
+import { execFile } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import type {
+  CodexInstallationProbe,
+  CodexProbeResult,
+  CodexSurfaceProbe,
+} from '../gateway/local-agent-gateway/local-agent-gateway.js';
+
+const VERSION_OUTPUT = /(\d+\.\d+\.\d+)/;
+
+// Candidate desktop bundles and IDE extension prefixes, best-effort on macOS.
+// Detection through them is refined in F0-04/F0-12 with real installations;
+// the reference machine only ships the CLI.
+const DESKTOP_BUNDLES = ['Codex.app', 'ChatGPT.app'];
+const IDE_EXTENSION_PREFIXES = ['openai.chatgpt', 'openai.codex'];
+
+function runVersionCommand(
+  command: string,
+  args: string[],
+  timeoutMs: number,
+): Promise<string> {
+  return new Promise((resolveRun, rejectRun) => {
+    execFile(command, args, { timeout: timeoutMs }, (error, stdout) => {
+      if (error) {
+        rejectRun(error);
+        return;
+      }
+      resolveRun(stdout);
+    });
+  });
+}
+
+function parseVersionOutput(output: string): string | null {
+  return VERSION_OUTPUT.exec(output)?.[1] ?? null;
+}
+
+function isNotFound(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'ENOENT'
+  );
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * macOS read-only Codex probe. Each surface is probed independently and in
+ * parallel: a missing CLI is "not found" ({version: null}), while a failed
+ * probe (timeout, unreadable version, broken bundle metadata) sets that
+ * surface's error, never discarding facts from other surfaces.
+ */
+export class MacosCodexProbe implements CodexInstallationProbe {
+  constructor(
+    private readonly timeoutMs: number,
+    private readonly homeDir: string = homedir(),
+    private readonly applicationsDir: string = '/Applications',
+  ) {}
+
+  async probeCodex(): Promise<CodexProbeResult> {
+    const [cli, desktop] = await Promise.all([this.probeCli(), this.probeDesktop()]);
+    return { cli, desktop, ideExtensionDetected: this.probeIdeExtension() };
+  }
+
+  private async probeCli(): Promise<CodexSurfaceProbe> {
+    try {
+      const output = await runVersionCommand('codex', ['--version'], this.timeoutMs);
+      const version = parseVersionOutput(output);
+      return version === null
+        ? { version: null, error: `unparseable codex --version output: ${JSON.stringify(output)}` }
+        : { version, error: null };
+    } catch (error) {
+      return isNotFound(error)
+        ? { version: null, error: null }
+        : { version: null, error: errorMessage(error) };
+    }
+  }
+
+  private async probeDesktop(): Promise<CodexSurfaceProbe> {
+    const bundle = DESKTOP_BUNDLES.map((name) => join(this.applicationsDir, name)).find(
+      (candidate) => existsSync(join(candidate, 'Contents', 'Info.plist')),
+    );
+    if (bundle === undefined) {
+      return { version: null, error: null };
+    }
+    try {
+      const output = await runVersionCommand(
+        '/usr/bin/plutil',
+        [
+          '-extract',
+          'CFBundleShortVersionString',
+          'raw',
+          '-o',
+          '-',
+          join(bundle, 'Contents', 'Info.plist'),
+        ],
+        this.timeoutMs,
+      );
+      const version = parseVersionOutput(output);
+      return version === null
+        ? { version: null, error: `unparseable desktop bundle version: ${JSON.stringify(output)}` }
+        : { version, error: null };
+    } catch (error) {
+      return { version: null, error: errorMessage(error) };
+    }
+  }
+
+  private probeIdeExtension(): boolean {
+    const extensionsDir = join(this.homeDir, '.vscode', 'extensions');
+    try {
+      return readdirSync(extensionsDir).some((entry) =>
+        IDE_EXTENSION_PREFIXES.some((prefix) => entry.startsWith(prefix)),
+      );
+    } catch {
+      // A missing or unreadable extensions directory means no IDE evidence.
+      return false;
+    }
+  }
+}

@@ -14,6 +14,11 @@ import {
   type ControlCenterServerOptions,
 } from '../adapters/loopback-http/server.js';
 import { config } from '../config.js';
+import {
+  LocalAgentGateway,
+  type CodexInstallationProbe,
+} from '../gateway/local-agent-gateway/local-agent-gateway.js';
+import { MacosCodexProbe } from '../platform/macos-codex-probe.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
@@ -32,6 +37,7 @@ import {
 import { WebSessionBootstrap } from './web-session-bootstrap.js';
 
 const AUTO_OPEN_SETTING_KEY = 'control_center.auto_opened_at_ms';
+const AGENT_CATALOG_SYNC_SETTING_KEY = 'agent_catalog.initial_sync_completed_at_ms';
 
 export class ControlCenterPortConflict extends Error {
   readonly code = 'CONTROL_CENTER_PORT_CONFLICT';
@@ -56,6 +62,7 @@ export interface StartCoreOptions {
   autoOpen?: boolean | undefined;
   uiDir?: string | undefined;
   migrationsDir?: string | undefined;
+  codexProbe?: CodexInstallationProbe | undefined;
 }
 
 export interface RunningCore {
@@ -98,6 +105,22 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     const sessions = new SqliteWebSessionRepository(db, config.webSessionTtlMs.value);
     const userControl = new UserControl(new SqliteUserControlRepository(db));
     const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+
+    // SupportedAgentCatalog sync runs before serving: registrations and
+    // default preferences must exist when the first session payload is built.
+    // The initial-sync marker distinguishes the first deployment (detected +
+    // compatible => default enabled) from every later sync (never auto-enable).
+    const agentGateway = new LocalAgentGateway({
+      userControl,
+      probes: {
+        codex: options.codexProbe ?? new MacosCodexProbe(config.codexProbeTimeoutMs.value),
+      },
+    });
+    const initialCatalogSync = settings.get(AGENT_CATALOG_SYNC_SETTING_KEY) === null;
+    await agentGateway.syncCatalog({ initialDeploymentSync: initialCatalogSync });
+    if (initialCatalogSync) {
+      settings.set(AGENT_CATALOG_SYNC_SETTING_KEY, String(Date.now()));
+    }
     const existing = installations.get();
     installationPersisted = existing !== null;
     const installationId = existing?.installationId ?? randomUUID();
@@ -139,6 +162,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       sessions,
       userControl,
       dataLifecycle,
+      agentGateway,
       uiDir: options.uiDir ?? process.env['SAPILUME_UI_DIR'] ?? defaultControlCenterUiDir,
       cookieName: config.webSessionCookieName.value,
       sessionTtlMs: config.webSessionTtlMs.value,

@@ -2,6 +2,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import {
+  AgentsCommandResponseSchema,
   ControlCenterOpenTicketResponseSchema,
   ControlCenterSessionSchema,
 } from './control-center-contract.js';
@@ -10,8 +11,10 @@ import {
   type WebSessionBootstrap,
 } from '../../composition/web-session-bootstrap.js';
 import type { WebSessions } from '../../composition/web-sessions.js';
+import type { LocalAgentGateway } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
 import type { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import {
+  AgentRegistrationUnknown,
   ProjectNameConflict,
   ProjectNameInvalid,
   ProjectUnknown,
@@ -21,6 +24,7 @@ import {
   type UserControlState,
 } from '../../modules/user-control/user-control.js';
 import {
+  AgentPreferenceCommandSchema,
   ProjectCommandResponseSchema,
   ProjectCreateCommandSchema,
   ProjectRenameCommandSchema,
@@ -46,6 +50,7 @@ export interface ControlCenterServerOptions {
   sessions: WebSessions;
   userControl: UserControl;
   dataLifecycle: DataLifecycle;
+  agentGateway: LocalAgentGateway;
   uiDir: string;
   cookieName: string;
   sessionTtlMs: number;
@@ -218,6 +223,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       userControl: options.userControl.getState(),
       projects: options.userControl.listProjects(),
       dataUses: options.dataLifecycle.getPermissions(),
+      agents: options.agentGateway.listAgents(),
       controlCenterAddress: canonicalAddress,
     });
 
@@ -326,6 +332,28 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     return projectCommandResponse(options, reply, () =>
       options.userControl.selectProject(parsed.data.projectId),
     );
+  });
+
+  app.post('/api/v1/user-control/agents/preference', async (request, reply) => {
+    const parsed = AgentPreferenceCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
+    }
+    try {
+      options.userControl.setAgentConnectionPreference(
+        parsed.data.agentRegistrationId,
+        parsed.data.preference,
+      );
+    } catch (error) {
+      if (error instanceof AgentRegistrationUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (error instanceof UserControlStateCorrupt) {
+        return sendError(reply, 500, error.code);
+      }
+      throw error;
+    }
+    return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
   });
 
   app.setNotFoundHandler((request, reply) => {

@@ -75,4 +75,11 @@ export const config = {
     defaultSource: 'F0-01 product cookie name',
     adjustableBy: 'not user adjustable',
   }),
+  codexProbeTimeoutMs: entry({
+    value: 3000,
+    unit: 'ms',
+    owner: 'platform',
+    defaultSource: 'F0-03 conservative bound for read-only Codex CLI/bundle probes',
+    adjustableBy: 'owning slice after measurement',
+  }),
 } as const;

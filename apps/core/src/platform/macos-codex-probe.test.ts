@@ -1,0 +1,126 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { MacosCodexProbe } from './macos-codex-probe.js';
+
+describe('MacosCodexProbe', () => {
+  let dir: string;
+  let binDir: string;
+  let originalPath: string | undefined;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'sapilume-probe-'));
+    binDir = join(dir, 'bin');
+    mkdirSync(binDir);
+    originalPath = process.env['PATH'];
+  });
+
+  afterEach(() => {
+    process.env['PATH'] = originalPath;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function installFakeCodex(script: string): void {
+    const binary = join(binDir, 'codex');
+    writeFileSync(binary, script);
+    chmodSync(binary, 0o755);
+    process.env['PATH'] = `${binDir}:${originalPath ?? ''}`;
+  }
+
+  function installFakeDesktopBundle(infoPlist: string): string {
+    const applicationsDir = join(dir, 'Applications');
+    const contentsDir = join(applicationsDir, 'Codex.app', 'Contents');
+    mkdirSync(contentsDir, { recursive: true });
+    writeFileSync(join(contentsDir, 'Info.plist'), infoPlist);
+    return applicationsDir;
+  }
+
+  const VALID_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>CFBundleShortVersionString</key>
+  <string>0.143.2</string>
+</dict>
+</plist>
+`;
+
+  it('parses the CLI version from codex --version', async () => {
+    installFakeCodex('#!/bin/sh\necho "codex-cli 0.142.0"\n');
+
+    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), join(dir, 'no-apps'));
+    const result = await probe.probeCodex();
+
+    expect(result).toEqual({
+      cli: { version: '0.142.0', error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+    });
+  });
+
+  it('reports a missing CLI as not found, not as a probe failure', async () => {
+    process.env['PATH'] = binDir;
+
+    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), join(dir, 'no-apps'));
+    const result = await probe.probeCodex();
+
+    expect(result.cli).toEqual({ version: null, error: null });
+  });
+
+  it('turns a failing version command into a CLI surface error', async () => {
+    installFakeCodex('#!/bin/sh\nexit 1\n');
+
+    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), join(dir, 'no-apps'));
+    const result = await probe.probeCodex();
+
+    expect(result.cli.version).toBeNull();
+    expect(result.cli.error).toEqual(expect.any(String));
+  });
+
+  it('turns unparseable version output into a CLI surface error', async () => {
+    installFakeCodex('#!/bin/sh\necho "hello"\n');
+
+    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), join(dir, 'no-apps'));
+    const result = await probe.probeCodex();
+
+    expect(result.cli).toEqual({
+      version: null,
+      error: expect.stringMatching(/unparseable/),
+    });
+  });
+
+  it('reads the desktop bundle version through plutil', async () => {
+    process.env['PATH'] = binDir;
+    const applicationsDir = installFakeDesktopBundle(VALID_PLIST);
+
+    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), applicationsDir);
+    const result = await probe.probeCodex();
+
+    expect(result.desktop).toEqual({ version: '0.143.2', error: null });
+    expect(result.cli).toEqual({ version: null, error: null });
+  });
+
+  it('keeps CLI facts when the desktop bundle metadata is broken', async () => {
+    installFakeCodex('#!/bin/sh\necho "codex-cli 0.142.0"\n');
+    const applicationsDir = installFakeDesktopBundle('this is not a plist');
+
+    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), applicationsDir);
+    const result = await probe.probeCodex();
+
+    expect(result.cli).toEqual({ version: '0.142.0', error: null });
+    expect(result.desktop.version).toBeNull();
+    expect(result.desktop.error).toEqual(expect.any(String));
+  });
+
+  it('detects an IDE extension directory without claiming CLI support', async () => {
+    process.env['PATH'] = binDir;
+    const home = join(dir, 'home');
+    mkdirSync(join(home, '.vscode', 'extensions', 'openai.chatgpt-1.0.0'), { recursive: true });
+
+    const probe = new MacosCodexProbe(3000, home, join(dir, 'no-apps'));
+    const result = await probe.probeCodex();
+
+    expect(result.cli).toEqual({ version: null, error: null });
+    expect(result.ideExtensionDetected).toBe(true);
+  });
+});

@@ -430,8 +430,8 @@ test('projects can be created, renamed and selected while data uses stay off', a
   await expect(page.getByText('Current', { exact: true })).toBeVisible();
 
   await expect(page.getByRole('heading', { name: 'Data & privacy', exact: true })).toBeVisible();
-  await expect(page.getByText('New conversation capture')).toBeVisible();
-  await expect(page.getByText('Context delivery')).toBeVisible();
+  await expect(page.getByText('New conversation capture', { exact: true })).toBeVisible();
+  await expect(page.getByText('Context delivery', { exact: true })).toBeVisible();
   await expect(page.getByText('Off', { exact: true })).toHaveCount(2);
 
   await page.getByRole('button', { name: '中文', exact: true }).click();
@@ -464,5 +464,40 @@ test('a duplicate project name shows the conflict message instead of a generic f
     page.getByText('A project with this name already exists. Please choose another name.'),
   ).toBeVisible();
   await expect(page.getByText('Alpha Renamed')).toHaveCount(1);
+  await context.close();
+});
+
+test('the detected Codex is enabled by default and the toggle persists', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openControlCenter(page);
+  await expect(page.getByText('Healthy')).toBeVisible();
+
+  // The reference machine has a compatible Codex CLI: first deployment
+  // enables the switch, and the plugin-pending reason is shown honestly.
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
+  await expect(page.getByText('Codex', { exact: true })).toBeVisible();
+  await expect(page.getByText('Installed version')).toBeVisible();
+  await expect(page.getByText('Enabled', { exact: true })).toBeVisible();
+  await expect(page.getByText('Connecting · Waiting for the Sapilume Codex plugin')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Disable', exact: true }).click();
+  await expect(page.getByText('Disabled', { exact: true })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText('Disabled', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: '中文', exact: true }).click();
+  await expect(page.getByText('已关闭接入', { exact: true })).toBeVisible();
+  await expect(page.getByText('等待安装 Sapilume Codex 插件')).toBeVisible();
+  await page.getByRole('button', { name: '开启接入', exact: true }).click();
+  await expect(page.getByText('已开启接入', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await expect(page.getByText('Enabled', { exact: true })).toBeVisible();
   await context.close();
 });
