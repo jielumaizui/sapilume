@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { DataUsePermissionView } from '@sapilume/core/data-lifecycle-contract';
+import type { BackupPreview } from '@sapilume/core/control-center-contract';
 import {
   AGENT_CONNECTION_REASON_REGISTRY,
   AGENT_CONNECTION_STATE_TEXT,
@@ -272,6 +273,155 @@ function DataPrivacySection(props: { locale: Locale; dataUses: DataUsePermission
         ))}
       </ul>
       <p className="hint">{t('dataUseHint', locale)}</p>
+    </section>
+  );
+}
+
+type BackupFailureKey =
+  | 'commandFailed'
+  | 'backupFailedKeyMissing'
+  | 'backupFailedKeyInvalid'
+  | 'backupFailedArchiveInvalid'
+  | 'backupFailedIncompatible'
+  | 'backupFailedPath';
+
+function backupFailureKeyOf(error: unknown): BackupFailureKey {
+  if (error instanceof api.ApiCommandError) {
+    if (error.code === 'BACKUP_KEY_MISSING') {
+      return 'backupFailedKeyMissing';
+    }
+    if (error.code === 'BACKUP_KEY_INVALID') {
+      return 'backupFailedKeyInvalid';
+    }
+    if (error.code === 'BACKUP_ARCHIVE_INVALID') {
+      return 'backupFailedArchiveInvalid';
+    }
+    if (error.code === 'BACKUP_ARCHIVE_INCOMPATIBLE') {
+      return 'backupFailedIncompatible';
+    }
+    if (error.code === 'BACKUP_PATH_INVALID') {
+      return 'backupFailedPath';
+    }
+  }
+  return 'commandFailed';
+}
+
+function BackupSection(props: { locale: Locale; onRestored: () => Promise<void> }) {
+  const { locale } = props;
+  const [busy, setBusy] = useState(false);
+  const [createdPath, setCreatedPath] = useState<string | null>(null);
+  const [restorePath, setRestorePath] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [oldDataPreview, setOldDataPreview] = useState<BackupPreview | null>(null);
+  const [failure, setFailure] = useState<BackupFailureKey | null>(null);
+  const [restored, setRestored] = useState(false);
+
+  const runCreate = async () => {
+    setBusy(true);
+    setFailure(null);
+    setRestored(false);
+    try {
+      const result = await api.createBackup();
+      setCreatedPath(result.path);
+    } catch (error) {
+      setFailure(backupFailureKeyOf(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runRestore = async (confirmOldData: boolean) => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await api.restoreBackup(restorePath.trim(), confirmOldData);
+      setConfirming(false);
+      setOldDataPreview(null);
+      setCreatedPath(null);
+      setRestored(true);
+      await props.onRestored();
+    } catch (error) {
+      const preview = api.backupPreviewOf(error);
+      if (preview !== null && !confirmOldData) {
+        setOldDataPreview(preview);
+      } else {
+        setFailure(backupFailureKeyOf(error));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section>
+      <h2>{t('backupTitle', locale)}</h2>
+      <button type="button" disabled={busy} onClick={() => void runCreate()}>
+        {t('backupCreate', locale)}
+      </button>
+      {createdPath !== null ? (
+        <p className="hint">
+          {t('backupCreated', locale)}
+          <code>{createdPath}</code>
+        </p>
+      ) : null}
+      <form
+        className="mapping-create"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (restorePath.trim().length > 0) {
+            setConfirming(true);
+            setFailure(null);
+            setRestored(false);
+          }
+        }}
+      >
+        <input
+          type="text"
+          value={restorePath}
+          disabled={busy}
+          placeholder={t('backupPathPlaceholder', locale)}
+          aria-label={t('backupPathPlaceholder', locale)}
+          onChange={(event) => setRestorePath(event.target.value)}
+        />
+        <button type="submit" disabled={busy || restorePath.trim().length === 0}>
+          {t('backupRestore', locale)}
+        </button>
+      </form>
+      {confirming && oldDataPreview === null ? (
+        <div className="confirm-row">
+          <p role="alert">{t('backupRestoreConfirm', locale)}</p>
+          <button type="button" disabled={busy} onClick={() => void runRestore(false)}>
+            {t('backupRestoreConfirmButton', locale)}
+          </button>
+          <button type="button" disabled={busy} onClick={() => setConfirming(false)}>
+            {t('backupRestoreCancel', locale)}
+          </button>
+        </div>
+      ) : null}
+      {oldDataPreview !== null ? (
+        <div className="confirm-row">
+          <p role="alert">
+            {t('backupRestoreOldDataWarning', locale)}{' '}
+            {new Date(oldDataPreview.createdAtMs).toLocaleString()}
+          </p>
+          <button type="button" disabled={busy} onClick={() => void runRestore(true)}>
+            {t('backupRestoreOldDataButton', locale)}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setOldDataPreview(null);
+              setConfirming(false);
+            }}
+          >
+            {t('backupRestoreCancel', locale)}
+          </button>
+        </div>
+      ) : null}
+      {restored ? <p className="status-healthy">{t('backupRestored', locale)}</p> : null}
+      {failure !== null ? <p role="alert">{t(failure, locale)}</p> : null}
+      <p className="hint">{t('backupHint', locale)}</p>
     </section>
   );
 }
@@ -565,6 +715,7 @@ function Home(props: {
   onProjectCommand: (command: () => Promise<ProjectCommandResponse>) => Promise<void>;
   onAgentCommand: (command: () => Promise<AgentsCommandResponse>) => Promise<void>;
   onDismissIssue: (issueId: string) => Promise<void>;
+  onRestored: () => Promise<void>;
 }) {
   const { locale, session } = props;
   const [busy, setBusy] = useState(false);
@@ -612,6 +763,7 @@ function Home(props: {
         onCommand={props.onAgentCommand}
       />
       <DataPrivacySection locale={locale} dataUses={session.dataUses} />
+      <BackupSection locale={locale} onRestored={props.onRestored} />
       <NeedsAttentionSection
         locale={locale}
         issues={session.needsAttention}
@@ -700,6 +852,11 @@ export function App() {
     );
   };
 
+  // After a restore the whole server-side state changed: reload everything.
+  const reloadSession = async (): Promise<void> => {
+    setSession(await api.fetchSession());
+  };
+
   if (failed) {
     return <main className="card">{t('loadFailed', locale)}</main>;
   }
@@ -726,6 +883,7 @@ export function App() {
       onProjectCommand={runProjectCommand}
       onAgentCommand={runAgentCommand}
       onDismissIssue={dismissIssue}
+      onRestored={reloadSession}
     />
   );
 }

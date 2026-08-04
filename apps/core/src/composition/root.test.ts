@@ -459,7 +459,7 @@ describe('core lifecycle', () => {
 
     renameSync(join(dataDir, 'sapilume.db'), join(dataDir, 'sapilume.db.held-by-core'));
     const opened = await executeOpenCommand(
-      { dataDir, noOpen: false },
+      { dataDir, noOpen: false, confirmReintroduceOldData: false },
       launcherPlatform,
     );
 
@@ -492,7 +492,7 @@ describe('core lifecycle', () => {
     const launcherPlatform = new FakePlatformAdapter(dataDir, wrongCredentials);
 
     await expect(
-      executeOpenCommand({ dataDir, noOpen: false }, launcherPlatform),
+      executeOpenCommand({ dataDir, noOpen: false, confirmReintroduceOldData: false }, launcherPlatform),
     ).rejects.toMatchObject({ code: 'CONTROL_CENTER_BOOTSTRAP_CREDENTIAL_REJECTED' });
   });
 

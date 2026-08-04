@@ -105,6 +105,44 @@ export const STRINGS = {
   agentPluginVersion: { zh: '插件版本', en: 'Plugin version' },
   agentMcpConfigured: { zh: 'MCP 已配置', en: 'MCP configured' },
   agentMcpMissing: { zh: 'MCP 未配置', en: 'MCP not configured' },
+  backupTitle: { zh: '备份与恢复', en: 'Backup & restore' },
+  backupHint: {
+    zh: '备份整体加密，密钥只保存在本机钥匙串，归档不含任何密钥。恢复会用备份替换当前数据；替换前的当前数据库会保留为 .pre-restore 副本。',
+    en: 'Backups are fully encrypted; the key stays in this Mac’s Keychain and no secrets enter the archive. Restoring replaces current data with the backup; the current database is kept as a .pre-restore copy.',
+  },
+  backupCreate: { zh: '创建备份', en: 'Create backup' },
+  backupCreated: { zh: '备份已创建：', en: 'Backup created: ' },
+  backupPathPlaceholder: { zh: '备份文件路径（.sapbk）', en: 'Backup file path (.sapbk)' },
+  backupRestore: { zh: '从备份恢复', en: 'Restore from backup' },
+  backupRestoreConfirm: {
+    zh: '恢复会用备份内容替换当前 Sapilume 数据。确定继续？',
+    en: 'Restoring replaces the current Sapilume data with the backup. Continue?',
+  },
+  backupRestoreConfirmButton: { zh: '确认恢复', en: 'Confirm restore' },
+  backupRestoreCancel: { zh: '取消', en: 'Cancel' },
+  backupRestoreOldDataWarning: {
+    zh: '当前数据库不可读，备份之后发生的删除无法识别，恢复可能重新引入已删除的旧数据；恢复后数据用途保持关闭。',
+    en: 'The current database is unreadable, so deletions made after the backup cannot be honored and restore may reintroduce deleted old data. Data uses stay off after the restore.',
+  },
+  backupRestoreOldDataButton: { zh: '我了解风险，继续恢复', en: 'I understand, restore anyway' },
+  backupRestored: { zh: '恢复完成。', en: 'Restore complete.' },
+  backupFailedKeyMissing: {
+    zh: '本机没有备份密钥，无法恢复。',
+    en: 'No backup key exists on this Mac, so restore is impossible.',
+  },
+  backupFailedKeyInvalid: {
+    zh: '本机钥匙串中的备份密钥已损坏。可在“钥匙串访问”中删除 com.sapilume.backup 项以重置（既有备份将无法再恢复）。',
+    en: 'The backup key in this Mac’s Keychain is corrupt. Delete the com.sapilume.backup item in Keychain Access to reset it (existing backups stay unrestorable).',
+  },
+  backupFailedArchiveInvalid: {
+    zh: '备份文件无效、已损坏，或不属于本机的备份密钥。',
+    en: 'The backup file is invalid or corrupted, or it was created under a different backup key.',
+  },
+  backupFailedIncompatible: {
+    zh: '备份来自更新版本的 Sapilume，请先升级。',
+    en: 'The backup comes from a newer Sapilume build; update first.',
+  },
+  backupFailedPath: { zh: '备份路径无效。', en: 'The backup path is invalid.' },
 } as const;
 
 export type StringKey = keyof typeof STRINGS;

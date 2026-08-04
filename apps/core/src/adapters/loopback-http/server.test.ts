@@ -113,6 +113,10 @@ async function makeServerOptions(
     needsAttention: new NeedsAttention(db),
     activityLog: new ActivityLog(db),
     diagnosticsReadModel: new DiagnosticsReadModel(db, new ActivityLog(db)),
+    backupRestore: {
+      create: () => Promise.reject(new Error('backupRestore not wired in this test')),
+      restore: () => Promise.reject(new Error('backupRestore not wired in this test')),
+    },
   };
 }
 

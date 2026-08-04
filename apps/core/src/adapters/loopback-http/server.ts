@@ -19,9 +19,26 @@ import {
 } from '@sapilume/contracts/connector-contract';
 import {
   AgentsCommandResponseSchema,
+  BackupCreateCommandSchema,
+  BackupCreateResponseSchema,
+  BackupRestoreCommandSchema,
+  BackupRestoreResponseSchema,
   ControlCenterOpenTicketResponseSchema,
   ControlCenterSessionSchema,
 } from './control-center-contract.js';
+import {
+  BackupArchiveIncompatible,
+  BackupArchiveInvalid,
+  BackupKeyInvalid,
+  BackupKeyMissing,
+} from '../../composition/backup-archive.js';
+import {
+  BackupPathInvalid,
+  RestoreMayReintroduceOldData,
+  RestoreSwitchFailed,
+  type BackupCreateResult,
+  type BackupRestorePreview,
+} from '../../composition/backup-restore.js';
 import {
   openTicketUrl,
   type WebSessionBootstrap,
@@ -88,6 +105,20 @@ export interface ControlCenterServerOptions {
   needsAttention: NeedsAttention;
   activityLog: ActivityLog;
   diagnosticsReadModel: DiagnosticsReadModel;
+  backupRestore: BackupRestoreRoutes;
+}
+
+/**
+ * The backup/restore use cases the composition root wires in. Restore swaps
+ * the stack these handlers read, so the options object is mutated in place
+ * by the composition root after a successful switch.
+ */
+export interface BackupRestoreRoutes {
+  create(input: { destinationPath?: string | undefined }): Promise<BackupCreateResult>;
+  restore(input: {
+    path: string;
+    confirmReintroduceOldData?: boolean | undefined;
+  }): Promise<{ restored: true; backup: BackupRestorePreview }>;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -102,8 +133,35 @@ const CONTENT_TYPES: Record<string, string> = {
   '.map': 'application/json; charset=utf-8',
 };
 
-function sendError(reply: FastifyReply, statusCode: number, code: string): FastifyReply {
-  return reply.code(statusCode).send({ error: { code } });
+function sendError(
+  reply: FastifyReply,
+  statusCode: number,
+  code: string,
+  details?: Record<string, unknown>,
+): FastifyReply {
+  return reply
+    .code(statusCode)
+    .send({ error: details === undefined ? { code } : { code, details } });
+}
+
+/** Maps typed backup/restore failures; returns undefined for unexpected ones. */
+function backupErrorResponse(reply: FastifyReply, error: unknown): FastifyReply | undefined {
+  if (error instanceof BackupPathInvalid || error instanceof BackupArchiveInvalid) {
+    return sendError(reply, 400, error.code);
+  }
+  if (error instanceof BackupKeyMissing || error instanceof BackupKeyInvalid) {
+    return sendError(reply, 409, error.code);
+  }
+  if (error instanceof BackupArchiveIncompatible) {
+    return sendError(reply, 409, error.code);
+  }
+  if (error instanceof RestoreMayReintroduceOldData) {
+    return sendError(reply, 409, error.code, { backup: error.backup });
+  }
+  if (error instanceof RestoreSwitchFailed) {
+    return sendError(reply, 500, error.code);
+  }
+  return undefined;
 }
 
 function userControlResponse(reply: FastifyReply, operation: () => UserControlState) {
@@ -665,6 +723,42 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       'binding revoked by user',
     );
     return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
+  });
+
+  // Encrypted same-machine backup and atomic restore (F0-10). Restore swaps
+  // the live stack underneath these handlers via the options object.
+  app.post('/api/v1/backup/create', async (request, reply) => {
+    const parsed = BackupCreateCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'BACKUP_COMMAND_INVALID');
+    }
+    try {
+      const result = await options.backupRestore.create(parsed.data);
+      return BackupCreateResponseSchema.parse(result);
+    } catch (error) {
+      const mapped = backupErrorResponse(reply, error);
+      if (mapped !== undefined) {
+        return mapped;
+      }
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/backup/restore', async (request, reply) => {
+    const parsed = BackupRestoreCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'BACKUP_COMMAND_INVALID');
+    }
+    try {
+      const result = await options.backupRestore.restore(parsed.data);
+      return BackupRestoreResponseSchema.parse(result);
+    } catch (error) {
+      const mapped = backupErrorResponse(reply, error);
+      if (mapped !== undefined) {
+        return mapped;
+      }
+      throw error;
+    }
   });
 
   app.setNotFoundHandler((request, reply) => {

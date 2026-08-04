@@ -124,4 +124,11 @@ export const config = {
     defaultSource: 'F0-07 conservative default pending plan §11 measurement',
     adjustableBy: 'owning slice after measurement',
   }),
+  backupManagedRetentionCount: entry({
+    value: 10,
+    unit: 'archives',
+    owner: 'platform',
+    defaultSource: 'F0-10 bounded rotation for managed backups under dataDir/backups',
+    adjustableBy: 'owning slice after measurement',
+  }),
 } as const;

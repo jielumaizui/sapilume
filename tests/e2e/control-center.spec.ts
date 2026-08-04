@@ -576,3 +576,41 @@ test('needs attention, diagnostics and re-detect render and work', async ({
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await context.close();
 });
+
+test('backup and restore round-trip through the Data & privacy section', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openControlCenter(page);
+  await expect(page.getByText('Healthy')).toBeVisible();
+
+  // Anchor project exists before the backup.
+  await page.getByRole('textbox', { name: 'New project name' }).fill('Backup Anchor');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(page.locator('.project-list').getByText('Backup Anchor')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Create backup', exact: true }).click();
+  const createdPath = page.locator('code', { hasText: '.sapbk' });
+  await expect(createdPath).toBeVisible();
+  const backupPath = (await createdPath.textContent()) as string;
+
+  // Diverge after the backup: this project only exists in the live database.
+  await page.getByRole('textbox', { name: 'New project name' }).fill('After Backup');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(page.locator('.project-list').getByText('After Backup')).toBeVisible();
+
+  await page.getByRole('textbox', { name: 'Backup file path (.sapbk)' }).fill(backupPath);
+  await page.getByRole('button', { name: 'Restore from backup', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm restore', exact: true }).click();
+
+  await expect(page.getByText('Restore complete.')).toBeVisible();
+  await expect(page.locator('.project-list').getByText('Backup Anchor')).toBeVisible();
+  await expect(page.locator('.project-list').getByText('After Backup')).toHaveCount(0);
+  // The browser session survived the restore: a reload still lands on Home.
+  await page.reload();
+  await expect(page.getByText('Healthy')).toBeVisible();
+  await context.close();
+});

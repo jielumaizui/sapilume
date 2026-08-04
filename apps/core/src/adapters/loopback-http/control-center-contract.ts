@@ -63,7 +63,62 @@ export type ControlCenterOpenTicketResponse = z.infer<
   typeof ControlCenterOpenTicketResponseSchema
 >;
 
+/** Browser-facing backup/restore commands and previews (F0-10). */
+export const BackupInventoryPreviewSchema = z
+  .object({
+    projects: z.number().int().nonnegative(),
+    sources: z.number().int().nonnegative(),
+    sourceRevisions: z.number().int().nonnegative(),
+    pendingInboxEvents: z.number().int().nonnegative(),
+    deletionTombstones: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export const BackupPreviewSchema = z
+  .object({
+    createdAtMs: z.number().int().positive(),
+    maxMigrationVersion: z.number().int().nonnegative(),
+    installationId: z.string().min(1),
+    inventory: BackupInventoryPreviewSchema,
+  })
+  .strict();
+export type BackupPreview = z.infer<typeof BackupPreviewSchema>;
+
+export const BackupCreateCommandSchema = z
+  .object({ destinationPath: z.string().min(1).optional() })
+  .strict();
+export type BackupCreateCommand = z.infer<typeof BackupCreateCommandSchema>;
+
+export const BackupCreateResponseSchema = z
+  .object({
+    path: z.string().min(1),
+    createdAtMs: z.number().int().positive(),
+    sizeBytes: z.number().int().nonnegative(),
+  })
+  .strict();
+export type BackupCreateResponse = z.infer<typeof BackupCreateResponseSchema>;
+
+export const BackupRestoreCommandSchema = z
+  .object({
+    path: z.string().min(1),
+    confirmReintroduceOldData: z.boolean().optional(),
+  })
+  .strict();
+export type BackupRestoreCommand = z.infer<typeof BackupRestoreCommandSchema>;
+
+export const BackupRestoreResponseSchema = z
+  .object({ restored: z.literal(true), backup: BackupPreviewSchema })
+  .strict();
+export type BackupRestoreResponse = z.infer<typeof BackupRestoreResponseSchema>;
+
 /** Error envelope produced by the loopback API's sendError helper. */
 export const ControlCenterErrorSchema = z
-  .object({ error: z.object({ code: z.string().min(1) }).strict() })
+  .object({
+    error: z
+      .object({
+        code: z.string().min(1),
+        details: z.record(z.string(), z.unknown()).optional(),
+      })
+      .strict(),
+  })
   .strict();

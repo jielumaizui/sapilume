@@ -1,8 +1,14 @@
 import {
   AgentsCommandResponseSchema,
+  BackupCreateResponseSchema,
+  BackupPreviewSchema,
+  BackupRestoreResponseSchema,
   ControlCenterErrorSchema,
   ControlCenterSessionSchema,
   type AgentsCommandResponse,
+  type BackupCreateResponse,
+  type BackupPreview,
+  type BackupRestoreResponse,
   type ControlCenterSession,
 } from '@sapilume/core/control-center-contract';
 import {
@@ -21,11 +27,13 @@ export type { AgentsCommandResponse } from '@sapilume/core/control-center-contra
 /** A failed command whose server-side reason code is preserved for the UI. */
 export class ApiCommandError extends Error {
   readonly code: string;
+  readonly details: Record<string, unknown> | undefined;
 
-  constructor(code: string, status: number) {
+  constructor(code: string, status: number, details?: Record<string, unknown> | undefined) {
     super(`command failed with ${status}: ${code}`);
     this.name = 'ApiCommandError';
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -40,9 +48,13 @@ function takeBootstrapTicket(): string | null {
   return ticket;
 }
 
-async function errorCodeOf(response: Response): Promise<string> {
+async function errorOf(
+  response: Response,
+): Promise<{ code: string; details: Record<string, unknown> | undefined }> {
   const parsed = ControlCenterErrorSchema.safeParse(await response.json().catch(() => null));
-  return parsed.success ? parsed.data.error.code : 'COMMAND_FAILED';
+  return parsed.success
+    ? { code: parsed.data.error.code, details: parsed.data.error.details }
+    : { code: 'COMMAND_FAILED', details: undefined };
 }
 
 export async function fetchSession(): Promise<SessionInfo> {
@@ -75,7 +87,8 @@ async function post(path: string, body?: unknown): Promise<Response> {
     body: body === undefined ? '{}' : JSON.stringify(body),
   });
   if (!response.ok) {
-    throw new ApiCommandError(await errorCodeOf(response), response.status);
+    const failure = await errorOf(response);
+    throw new ApiCommandError(failure.code, response.status, failure.details);
   }
   return response;
 }
@@ -179,4 +192,29 @@ export async function setAgentDefaultProject(
     projectId,
   });
   return AgentsCommandResponseSchema.parse(await response.json());
+}
+
+export async function createBackup(destinationPath?: string): Promise<BackupCreateResponse> {
+  const response = await post(
+    '/api/v1/backup/create',
+    destinationPath === undefined ? {} : { destinationPath },
+  );
+  return BackupCreateResponseSchema.parse(await response.json());
+}
+
+export async function restoreBackup(
+  path: string,
+  confirmReintroduceOldData: boolean,
+): Promise<BackupRestoreResponse> {
+  const response = await post('/api/v1/backup/restore', { path, confirmReintroduceOldData });
+  return BackupRestoreResponseSchema.parse(await response.json());
+}
+
+/** Extracts the backup preview from the old-data confirmation error, if present. */
+export function backupPreviewOf(error: unknown): BackupPreview | null {
+  if (error instanceof ApiCommandError && error.code === 'RESTORE_MAY_REINTRODUCE_OLD_DATA') {
+    const parsed = BackupPreviewSchema.safeParse(error.details?.['backup']);
+    return parsed.success ? parsed.data : null;
+  }
+  return null;
 }

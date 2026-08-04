@@ -4,13 +4,24 @@ import type { SqliteDatabase } from './database.js';
 
 const MIGRATION_NAME = /^(\d+)_[a-z0-9_]+\.sql$/;
 
+/** Highest migration version this build ships; restore compatibility gate. */
+export function highestAvailableMigrationVersion(migrationsDir: string): number {
+  let highest = 0;
+  for (const file of readdirSync(migrationsDir)) {
+    const match = MIGRATION_NAME.exec(file);
+    if (match?.[1] !== undefined) {
+      highest = Math.max(highest, Number(match[1]));
+    }
+  }
+  return highest;
+}
+
 /**
  * Forward-only, transactional raw SQL migrations. A failed migration rolls
  * back its transaction so core never serves a half-applied schema; already
  * applied versions are never re-run and out-of-order versions are rejected.
  */
-export function runMigrations(db: SqliteDatabase, migrationsDir: string): number[] {
-  db.exec(`
+export function runMigrations(db: SqliteDatabase, migrationsDir: string): number[] {  db.exec(`
     CREATE TABLE IF NOT EXISTS app_schema_migrations (
       version INTEGER PRIMARY KEY,
       applied_at_ms INTEGER NOT NULL

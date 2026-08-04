@@ -7,6 +7,12 @@ import {
 } from './composition/control-center-launcher.js';
 import { formatDoctorReport, runDoctor } from './composition/doctor.js';
 import {
+  restoreOfflineBackup,
+  type OfflineRestoreResult,
+} from './composition/offline-restore.js';
+import { CoreAlreadyRunning } from './composition/core-instance-lock.js';
+import { RestoreMayReintroduceOldData } from './composition/backup-restore.js';
+import {
   startCore,
   type RunningCore,
   type StartCoreOptions,
@@ -20,10 +26,12 @@ export interface CliFlags {
   dataDir?: string | undefined;
   port?: number | undefined;
   noOpen: boolean;
+  backupPath?: string | undefined;
+  confirmReintroduceOldData: boolean;
 }
 
 export interface CliInvocation {
-  command: 'serve' | 'open' | 'doctor';
+  command: 'serve' | 'open' | 'doctor' | 'restore';
   flags: CliFlags;
 }
 
@@ -36,7 +44,7 @@ function requiredValue(args: string[], index: number, flag: string): string {
 }
 
 function parseFlags(args: string[], command: CliInvocation['command']): CliFlags {
-  const flags: CliFlags = { noOpen: false };
+  const flags: CliFlags = { noOpen: false, confirmReintroduceOldData: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--data-dir') {
@@ -58,9 +66,23 @@ function parseFlags(args: string[], command: CliInvocation['command']): CliFlags
         throw new Error('--no-open is only valid with serve');
       }
       flags.noOpen = true;
+    } else if (arg === '--backup') {
+      if (command !== 'restore') {
+        throw new Error('--backup is only valid with restore');
+      }
+      flags.backupPath = requiredValue(args, index, '--backup');
+      index += 1;
+    } else if (arg === '--confirm-reintroduce-old-data') {
+      if (command !== 'restore') {
+        throw new Error('--confirm-reintroduce-old-data is only valid with restore');
+      }
+      flags.confirmReintroduceOldData = true;
     } else {
       throw new Error(`unknown argument: ${arg ?? ''}`);
     }
+  }
+  if (command === 'restore' && flags.backupPath === undefined) {
+    throw new Error('restore requires --backup FILE');
   }
   return flags;
 }
@@ -70,13 +92,15 @@ export function parseCliArguments(args: string[]): CliInvocation {
   let command: CliInvocation['command'];
   if (first === undefined || first.startsWith('-')) {
     command = 'serve';
-  } else if (first === 'serve' || first === 'open' || first === 'doctor') {
+  } else if (first === 'serve' || first === 'open' || first === 'doctor' || first === 'restore') {
     command = first;
   } else {
     throw new Error(`unknown command: ${first}`);
   }
   const flagArgs =
-    first === 'serve' || first === 'open' || first === 'doctor' ? args.slice(1) : args;
+    first === 'serve' || first === 'open' || first === 'doctor' || first === 'restore'
+      ? args.slice(1)
+      : args;
   return { command, flags: parseFlags(flagArgs, command) };
 }
 
@@ -100,6 +124,7 @@ function usage(): string {
     '  sapilume serve  [--data-dir DIR] [--port N] [--no-open]',
     '  sapilume open   [--data-dir DIR]',
     '  sapilume doctor [--data-dir DIR]',
+    '  sapilume restore --backup FILE [--confirm-reintroduce-old-data] [--data-dir DIR]',
   ].join('\n');
 }
 
@@ -152,6 +177,58 @@ async function commandDoctor(flags: CliFlags): Promise<void> {
   console.log(await executeDoctorCommand(flags, new MacosPlatformAdapter()));
 }
 
+export function executeRestoreCommand(
+  flags: CliFlags,
+  platform: PlatformAdapter,
+): Promise<OfflineRestoreResult> {
+  if (flags.backupPath === undefined) {
+    throw new Error('restore requires --backup FILE');
+  }
+  return restoreOfflineBackup({
+    dataDir: flags.dataDir,
+    backupPath: flags.backupPath,
+    confirmReintroduceOldData: flags.confirmReintroduceOldData,
+    platform,
+  });
+}
+
+async function commandRestore(flags: CliFlags): Promise<void> {
+  try {
+    const result = await executeRestoreCommand(flags, new MacosPlatformAdapter());
+    const when = new Date(result.backup.createdAtMs).toISOString();
+    const inventory = result.backup.inventory;
+    console.log(
+      `Restored backup from ${when} (projects: ${inventory.projects}, sources: ${inventory.sources}, revisions: ${inventory.sourceRevisions}).`,
+    );
+    if (!result.mergedCurrentState) {
+      console.log(
+        'The previous database was unreadable or absent: restored permissions stay off (default deny).',
+      );
+    }
+  } catch (error) {
+    if (error instanceof CoreAlreadyRunning) {
+      console.error(
+        'Sapilume core is running. Restore from the Control Center (Data & privacy → Backup & restore), or stop the core first.',
+      );
+      process.exit(1);
+    }
+    if (error instanceof RestoreMayReintroduceOldData) {
+      const preview = error.backup;
+      console.error(
+        [
+          'The current database is unreadable, so deletions made after the backup cannot be honored.',
+          `Backup from ${new Date(preview.createdAtMs).toISOString()} ` +
+            `(projects: ${preview.inventory.projects}, sources: ${preview.inventory.sources}, revisions: ${preview.inventory.sourceRevisions}).`,
+          'Restoring may reintroduce deleted old data and keeps all data uses off.',
+          'Run again with --confirm-reintroduce-old-data to proceed.',
+        ].join('\n'),
+      );
+      process.exit(1);
+    }
+    throw error;
+  }
+}
+
 async function main(): Promise<void> {
   const { command, flags } = parseCliArguments(process.argv.slice(2));
   if (command === 'serve') {
@@ -160,6 +237,8 @@ async function main(): Promise<void> {
     await commandOpen(flags);
   } else if (command === 'doctor') {
     await commandDoctor(flags);
+  } else if (command === 'restore') {
+    await commandRestore(flags);
   } else {
     console.error(usage());
     process.exit(1);
