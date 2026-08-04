@@ -1,14 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import {
+  AGENT_BINDING_CREDENTIAL_SERVICE,
+  type ExchangePreflightResponse,
+} from '@sapilume/contracts/connector-contract';
 import { parseCodexHookPayload, type CodexHookEvent } from './codex-codec.js';
 import {
   CoreClient,
+  CoreClientError,
   defaultConnectorDataDir,
   defaultCoreMainPath,
+  readKeychainCredential,
   withCoreKickstart,
   type CredentialReader,
 } from './core-client.js';
+import { appendGapMarker } from './diagnostics.js';
 
 /**
  * Generous bound so a hostile or broken stdin cannot grow without limit;
@@ -67,6 +74,8 @@ type SessionStartEvent = Extract<
   { kind: 'SESSION_STARTED' | 'SESSION_RESUMED' | 'SESSION_COMPACTED' }
 >;
 
+type UserPromptEvent = Extract<CodexHookEvent, { kind: 'USER_PROMPT_SUBMITTED' }>;
+
 /**
  * Reports a SessionStart lifecycle event to core through the content-free
  * bootstrap handshake. Establishes/repairs the binding and the current
@@ -78,7 +87,10 @@ export async function reportSessionStart(
 ): Promise<void> {
   const codexInstallationId = readCodexInstallationId(environment.codexHome);
   if (codexInstallationId === null) {
-    throw new Error('codex installation identity is unavailable');
+    throw new CoreClientError(
+      'CODEX_INSTALLATION_IDENTITY_MISSING',
+      'codex installation identity is unavailable',
+    );
   }
   await withCoreKickstart(
     { dataDir: environment.dataDir, coreMainPath: environment.coreMainPath },
@@ -93,6 +105,88 @@ export async function reportSessionStart(
         nativeSessionId: event.sessionId,
         sessionStartSource: event.source,
       });
+    },
+  );
+}
+
+/**
+ * Evaluates a user prompt against the boundary; on failure records a bounded,
+ * content-free GapMarker and rethrows so the bridge fails open.
+ */
+export async function handleUserPromptEvent(
+  event: UserPromptEvent,
+  environment: HookBridgeEnvironment,
+): Promise<string | null> {
+  try {
+    const decision = await evaluateUserPrompt(event, environment);
+    // When the outcome needs a user action, surface the core-provided
+    // bilingual text through the Hook's systemMessage channel.
+    const action = decision?.userAction ?? null;
+    return action === null ? null : `${action.zh} / ${action.en}`;
+  } catch (error) {
+    appendGapMarker(environment.dataDir, {
+      eventKind: event.kind,
+      errorCode: error instanceof CoreClientError ? error.code : 'BRIDGE_EVALUATION_FAILED',
+    });
+    throw error;
+  }
+}
+
+/**
+ * The F0-06 default-deny boundary on the bridge side. The prompt stays in
+ * this process's short-lived memory: the bridge reconciles the binding and
+ * asks the content-free preflight before anything is extracted, normalized,
+ * hashed or persisted. The decision is only consumed by later slices; a
+ * denied or failed evaluation leaves nothing behind.
+ */
+export async function evaluateUserPrompt(
+  event: UserPromptEvent,
+  environment: HookBridgeEnvironment,
+): Promise<ExchangePreflightResponse | null> {
+  const codexInstallationId = readCodexInstallationId(environment.codexHome);
+  if (codexInstallationId === null) {
+    throw new CoreClientError(
+      'CODEX_INSTALLATION_IDENTITY_MISSING',
+      'codex installation identity is unavailable',
+    );
+  }
+  return withCoreKickstart(
+    { dataDir: environment.dataDir, coreMainPath: environment.coreMainPath },
+    async () => {
+      const client = await CoreClient.connect({
+        dataDir: environment.dataDir,
+        credentialReader: environment.credentialReader,
+      });
+      const handshake = await client.bootstrapHandshake({
+        agentType: 'codex',
+        codexInstallationId,
+        nativeSessionId: event.sessionId,
+        sessionStartSource: null,
+      });
+      if (handshake.outcome !== 'CONNECTED' || handshake.bindingKeychainAccount === null) {
+        return null;
+      }
+      const credentialReader = environment.credentialReader ?? readKeychainCredential;
+      const bindingSecret = await credentialReader(
+        AGENT_BINDING_CREDENTIAL_SERVICE,
+        handshake.bindingKeychainAccount,
+      );
+      if (bindingSecret === null) {
+        throw new CoreClientError(
+          'AGENT_BINDING_SECRET_MISSING',
+          'the binding secret is missing from the secure store',
+        );
+      }
+      return await client.exchangePreflight(
+        {
+          agentType: 'codex',
+          nativeSessionId: event.sessionId,
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          nativeTurnId: event.turnId,
+          projectHint: { cwd: event.cwd },
+        },
+        bindingSecret,
+      );
     },
   );
 }
@@ -123,13 +217,19 @@ export async function runHookMain(
   }
   try {
     const event = parseCodexHookPayload(raw);
+    const env = { ...defaultHookBridgeEnvironment(), ...environment };
     if (
       event.kind === 'SESSION_STARTED' ||
       event.kind === 'SESSION_RESUMED' ||
       event.kind === 'SESSION_COMPACTED'
     ) {
-      const env = { ...defaultHookBridgeEnvironment(), ...environment };
       await reportSessionStart(event, env);
+    } else if (event.kind === 'USER_PROMPT_SUBMITTED') {
+      const userAction = await handleUserPromptEvent(event, env);
+      if (userAction !== null) {
+        process.stdout.write(`${JSON.stringify({ systemMessage: userAction })}\n`);
+        return;
+      }
     }
   } catch (error) {
     process.stderr.write(`sapilume-codex hook: ${(error as Error).message}\n`);

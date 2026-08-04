@@ -9,9 +9,12 @@ import {
   ConnectorInternalErrorSchema,
   ConnectorStatusResponseSchema,
   BootstrapHandshakeResponseSchema,
+  ExchangePreflightResponseSchema,
   type BootstrapHandshakeRequest,
   type BootstrapHandshakeResponse,
   type ConnectorStatusResponse,
+  type ExchangePreflightRequest,
+  type ExchangePreflightResponse,
 } from '@sapilume/contracts/connector-contract';
 import {
   RUNTIME_DESCRIPTOR_FILENAME,
@@ -34,7 +37,7 @@ export type CredentialReader = (service: string, account: string) => Promise<str
 
 const STATUS_REQUEST_TIMEOUT_MS = 2000;
 
-function defaultCredentialReader(service: string, account: string): Promise<string | null> {
+export function readKeychainCredential(service: string, account: string): Promise<string | null> {
   return new Promise((resolveRead, rejectRead) => {
     execFile(
       '/usr/bin/security',
@@ -84,7 +87,7 @@ export class CoreClient {
   }): Promise<CoreClient> {
     const dataDir = options.dataDir ?? defaultConnectorDataDir();
     const descriptor = readRuntimeDescriptor(dataDir);
-    const credentialReader = options.credentialReader ?? defaultCredentialReader;
+    const credentialReader = options.credentialReader ?? readKeychainCredential;
     const credential = await credentialReader(
       CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE,
       descriptor.installationId,
@@ -109,7 +112,9 @@ export class CoreClient {
 
   /** Content-free SessionStart handshake over the bootstrap channel. */
   async bootstrapHandshake(request: BootstrapHandshakeRequest): Promise<BootstrapHandshakeResponse> {
-    const response = await this.post('/internal/v1/bootstrap/handshake', request);
+    const response = await this.post('/internal/v1/bootstrap/handshake', request, {
+      kind: 'bootstrap',
+    });
     const parsed = BootstrapHandshakeResponseSchema.safeParse(response);
     if (!parsed.success) {
       throw new CoreClientError(
@@ -120,26 +125,59 @@ export class CoreClient {
     return parsed.data;
   }
 
-  private async get(path: string): Promise<unknown> {
-    return this.request(path, { method: 'GET' });
-  }
-
-  private async post(path: string, body: unknown): Promise<unknown> {
-    return this.request(path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+  /** The content-free default-deny boundary on the exchange channel. */
+  async exchangePreflight(
+    request: ExchangePreflightRequest,
+    bindingSecret: string,
+  ): Promise<ExchangePreflightResponse> {
+    const response = await this.post('/internal/v1/exchange/preflight', request, {
+      kind: 'binding',
+      bindingSecret,
     });
+    const parsed = ExchangePreflightResponseSchema.safeParse(response);
+    if (!parsed.success) {
+      throw new CoreClientError(
+        'CORE_RESPONSE_INVALID',
+        'core preflight response failed schema parse',
+      );
+    }
+    return parsed.data;
   }
 
-  private async request(path: string, init: RequestInit): Promise<unknown> {
+  private async get(path: string): Promise<unknown> {
+    return this.request(path, { method: 'GET' }, { kind: 'bootstrap' });
+  }
+
+  private async post(
+    path: string,
+    body: unknown,
+    auth: { kind: 'bootstrap' } | { kind: 'binding'; bindingSecret: string },
+  ): Promise<unknown> {
+    return this.request(
+      path,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      auth,
+    );
+  }
+
+  private async request(
+    path: string,
+    init: RequestInit,
+    auth: { kind: 'bootstrap' } | { kind: 'binding'; bindingSecret: string },
+  ): Promise<unknown> {
     let response: Response;
     try {
       response = await fetch(`http://127.0.0.1:${this.port}${path}`, {
         ...init,
         headers: {
           ...(init.headers ?? {}),
-          'x-sapilume-connector-bootstrap': this.credential,
+          ...(auth.kind === 'bootstrap'
+            ? { 'x-sapilume-connector-bootstrap': this.credential }
+            : { 'x-sapilume-agent-binding': auth.bindingSecret }),
           'x-sapilume-contract-version': String(CONNECTOR_CONTRACT_VERSION),
         },
         signal: AbortSignal.timeout(STATUS_REQUEST_TIMEOUT_MS),

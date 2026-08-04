@@ -7,7 +7,7 @@ import { buildConnectorMcpServer } from './mcp-main.js';
 
 function statusPayload(): ConnectorStatusResponse {
   return {
-    contractVersion: 2,
+    contractVersion: 3,
     agentType: 'codex',
     registration: { agentRegistrationId: 'reg-1', preference: 'enabled' },
     observed: {

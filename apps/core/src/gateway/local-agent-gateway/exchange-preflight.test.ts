@@ -1,0 +1,271 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
+import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
+import { runMigrations } from '../../adapters/sqlite/migrations.js';
+import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-session-repository.js';
+import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
+import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
+import { defaultMigrationsDir } from '../../composition/paths.js';
+import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { UserControl } from '../../modules/user-control/user-control.js';
+import {
+  InMemorySecureCredentialStore,
+  type SecureCredentialStore,
+} from '../../platform/platform-adapter.js';
+import {
+  LocalAgentGateway,
+  type CodexProbeResult,
+  type CodexPluginStatus,
+} from './local-agent-gateway.js';
+
+const DETECTED: CodexProbeResult = {
+  cli: { version: '0.142.0', error: null },
+  desktop: { version: null, error: null },
+  ideExtensionDetected: false,
+  codexInstallationId: 'codex-installation-1',
+};
+
+const PLUGIN_INSTALLED: CodexPluginStatus = {
+  marketplaceRegistered: true,
+  pluginInstalled: true,
+  pluginEnabled: true,
+  installedVersion: '0.1.0',
+  mcpServerConfigured: true,
+  error: null,
+};
+
+describe('LocalAgentGateway exchange preflight (default-deny boundary)', () => {
+  let dir: string;
+  let db: SqliteDatabase;
+  let userControl: UserControl;
+  let dataLifecycle: DataLifecycle;
+  let credentials: SecureCredentialStore;
+  let gateway: LocalAgentGateway;
+  let registrationId: string;
+  let bindingSecret: string;
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'sapilume-preflight-'));
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    userControl = new UserControl(new SqliteUserControlRepository(db));
+    dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    credentials = new InMemorySecureCredentialStore();
+    gateway = new LocalAgentGateway({
+      userControl,
+      probes: {
+        codex: {
+          installation: { probeCodex: () => Promise.resolve(DETECTED) },
+          plugin: { probeCodexPlugin: () => Promise.resolve(PLUGIN_INSTALLED) },
+        },
+      },
+      sessions: new SqliteAgentSessionRepository(db),
+      credentials,
+      dataUsesProvider: () => dataLifecycle.getPermissions(),
+    });
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+    const handshake = await gateway.handleBootstrapHandshake({
+      agentType: 'codex',
+      codexInstallationId: 'codex-installation-1',
+      nativeSessionId: 'native-session-1',
+      sessionStartSource: 'startup',
+    });
+    registrationId = gateway.listAgents()[0]?.agentRegistrationId as string;
+    bindingSecret = (await credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      handshake.bindingKeychainAccount as string,
+    )) as string;
+  });
+
+  afterEach(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function preflight(overrides: Record<string, unknown> = {}) {
+    return gateway.handleExchangePreflight(
+      {
+        agentType: 'codex',
+        nativeSessionId: 'native-session-1',
+        eventKind: 'USER_PROMPT_SUBMITTED',
+        nativeTurnId: 'turn-1',
+        projectHint: { cwd: '/Users/alice/work' },
+        ...overrides,
+      } as never,
+      bindingSecret,
+    );
+  }
+
+  it('denies by default even when connected: both uses revoked', async () => {
+    const alpha = userControl.createProject('Alpha');
+    userControl.setAgentDefaultProject(registrationId, alpha.projectId);
+
+    const decision = await preflight();
+    expect(decision).toMatchObject({
+      outcome: 'DATA_USE_DENIED',
+      projectResolution: 'AUTHORIZED_DEFAULT',
+      projectId: alpha.projectId,
+      captureEligible: false,
+      contextEligible: false,
+    });
+  });
+
+  it('covers all four capture/context combinations independently', async () => {
+    const alpha = userControl.createProject('Alpha');
+    userControl.setAgentDefaultProject(registrationId, alpha.projectId);
+
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    let decision = await preflight();
+    expect(decision).toMatchObject({
+      outcome: 'ELIGIBLE',
+      captureEligible: true,
+      contextEligible: false,
+      captureGeneration: 2,
+      contextGeneration: null,
+    });
+
+    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    decision = await preflight();
+    expect(decision).toMatchObject({
+      outcome: 'ELIGIBLE',
+      captureEligible: true,
+      contextEligible: true,
+      captureGeneration: 2,
+      contextGeneration: 2,
+    });
+
+    dataLifecycle.revokeUse('NEW_CONVERSATION_CAPTURE');
+    decision = await preflight();
+    expect(decision).toMatchObject({
+      outcome: 'ELIGIBLE',
+      captureEligible: false,
+      contextEligible: true,
+      captureGeneration: null,
+      contextGeneration: 2,
+    });
+
+    dataLifecycle.revokeUse('CONTEXT_DELIVERY');
+    decision = await preflight();
+    expect(decision).toMatchObject({
+      outcome: 'DATA_USE_DENIED',
+      captureEligible: false,
+      contextEligible: false,
+    });
+  });
+
+  it('resolves EXACT mappings and reports AMBIGUOUS and UNBOUND without granting', async () => {
+    const alpha = userControl.createProject('Alpha');
+    const beta = userControl.createProject('Beta');
+    userControl.upsertAgentProjectMapping({
+      agentRegistrationId: registrationId,
+      kind: 'cwd',
+      key: '/Users/alice/work',
+      projectId: alpha.projectId,
+    });
+
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    const exact = await preflight();
+    expect(exact).toMatchObject({
+      outcome: 'ELIGIBLE',
+      projectResolution: 'EXACT',
+      projectId: alpha.projectId,
+    });
+
+    userControl.upsertAgentProjectMapping({
+      agentRegistrationId: registrationId,
+      kind: 'native_session',
+      key: 'native-session-1',
+      projectId: beta.projectId,
+    });
+    const ambiguous = await preflight();
+    expect(ambiguous).toMatchObject({
+      outcome: 'PROJECT_AMBIGUOUS',
+      projectResolution: 'AMBIGUOUS',
+      captureEligible: false,
+    });
+
+    userControl.removeAgentProjectMapping(
+      userControl
+        .listAgentProjectMappings(registrationId)
+        .find((mapping) => mapping.kind === 'cwd')?.mappingId as string,
+    );
+    userControl.removeAgentProjectMapping(
+      userControl
+        .listAgentProjectMappings(registrationId)
+        .find((mapping) => mapping.kind === 'native_session')?.mappingId as string,
+    );
+    const unbound = await preflight();
+    expect(unbound).toMatchObject({
+      outcome: 'PROJECT_UNBOUND',
+      projectResolution: 'UNBOUND',
+      captureEligible: false,
+    });
+  });
+
+  it('rejects content events without a native turn id before anything else', async () => {
+    const decision = await preflight({ nativeTurnId: null });
+    expect(decision).toMatchObject({
+      outcome: 'CODEX_NATIVE_TURN_ID_MISSING',
+      captureEligible: false,
+      contextEligible: false,
+    });
+  });
+
+  it('rejects when the switch is off, even with granted permissions', async () => {
+    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    userControl.setAgentConnectionPreference(registrationId, 'disabled');
+    gateway.handlePreferenceDisabled(registrationId);
+
+    const decision = await preflight();
+    expect(decision.outcome).toBe('AGENT_DISABLED');
+  });
+
+  it('leaves no turn identity, content or digest behind on denial', async () => {
+    const alpha = userControl.createProject('Alpha');
+    userControl.setAgentDefaultProject(registrationId, alpha.projectId);
+
+    const decision = await preflight({ nativeTurnId: 'turn-secret-xyz' });
+    expect(decision.outcome).toBe('DATA_USE_DENIED');
+
+    for (const table of [
+      'lag_agent_sessions',
+      'uc_agent_registrations',
+      'uc_agent_connection_preferences',
+      'uc_local_agent_bindings',
+      'dl_data_use_permissions',
+    ]) {
+      const rows = db.all(`SELECT * FROM ${table}`);
+      expect(JSON.stringify(rows)).not.toContain('turn-secret-xyz');
+    }
+  });
+
+  it('rejects forged or missing binding tokens without resolving anything', async () => {
+    await expect(
+      gateway.handleExchangePreflight(
+        {
+          agentType: 'codex',
+          nativeSessionId: 'native-session-1',
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          nativeTurnId: 'turn-1',
+          projectHint: null,
+        },
+        'forged',
+      ),
+    ).rejects.toMatchObject({ code: 'AGENT_BINDING_INVALID' });
+    await expect(
+      gateway.handleExchangePreflight(
+        {
+          agentType: 'codex',
+          nativeSessionId: 'native-session-1',
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          nativeTurnId: 'turn-1',
+          projectHint: null,
+        },
+        undefined,
+      ),
+    ).rejects.toMatchObject({ code: 'AGENT_BINDING_INVALID' });
+  });
+});

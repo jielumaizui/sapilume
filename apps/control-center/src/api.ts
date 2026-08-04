@@ -136,3 +136,38 @@ export async function rebindAgent(agentRegistrationId: string): Promise<AgentsCo
   const response = await post('/api/v1/user-control/agents/rebind', { agentRegistrationId });
   return AgentsCommandResponseSchema.parse(await response.json());
 }
+
+export async function addAgentProjectMapping(
+  agentRegistrationId: string,
+  kind: 'cwd' | 'native_session',
+  key: string,
+  projectId: string,
+): Promise<AgentsCommandResponse> {
+  const response = await post('/api/v1/user-control/agents/project-mappings', {
+    agentRegistrationId,
+    kind,
+    key,
+    projectId,
+  });
+  return AgentsCommandResponseSchema.parse(await response.json());
+}
+
+export async function removeAgentProjectMapping(
+  mappingId: string,
+): Promise<AgentsCommandResponse> {
+  const response = await post('/api/v1/user-control/agents/project-mappings/remove', {
+    mappingId,
+  });
+  return AgentsCommandResponseSchema.parse(await response.json());
+}
+
+export async function setAgentDefaultProject(
+  agentRegistrationId: string,
+  projectId: string | null,
+): Promise<AgentsCommandResponse> {
+  const response = await post('/api/v1/user-control/agents/default-project', {
+    agentRegistrationId,
+    projectId,
+  });
+  return AgentsCommandResponseSchema.parse(await response.json());
+}

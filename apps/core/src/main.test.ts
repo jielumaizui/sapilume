@@ -16,6 +16,14 @@ describe('cli arguments', () => {
     );
   });
 
+  it('parses the doctor command', () => {
+    expect(parseCliArguments(['doctor'])).toEqual({
+      command: 'doctor',
+      flags: { noOpen: false },
+    });
+    expect(parseCliArguments(['doctor', '--data-dir', '/tmp/x']).flags.dataDir).toBe('/tmp/x');
+  });
+
   it('rejects unknown commands, flags and command-specific flags', () => {
     expect(() => parseCliArguments(['unknown'])).toThrow(/unknown command/);
     expect(() => parseCliArguments(['serve', '--unknown'])).toThrow(/unknown argument/);

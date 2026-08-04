@@ -9,6 +9,8 @@ import {
   ConnectorStatusResponseSchema,
   ExchangeHandshakeRequestSchema,
   ExchangeHandshakeResponseSchema,
+  ExchangePreflightRequestSchema,
+  ExchangePreflightResponseSchema,
 } from '@sapilume/contracts/connector-contract';
 import {
   AgentsCommandResponseSchema,
@@ -38,7 +40,10 @@ import {
   type UserControlState,
 } from '../../modules/user-control/user-control.js';
 import {
+  AgentDefaultProjectCommandSchema,
   AgentPreferenceCommandSchema,
+  AgentProjectMappingCommandSchema,
+  AgentProjectMappingRemoveCommandSchema,
   AgentRebindCommandSchema,
   ProjectCommandResponseSchema,
   ProjectCreateCommandSchema,
@@ -332,6 +337,33 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     }
   });
 
+  // The default-deny boundary for connector content events. Content-free by
+  // contract: identity and project hints only; denial persists nothing.
+  app.post('/internal/v1/exchange/preflight', async (request, reply) => {
+    if (!checkContractVersion(request, reply)) {
+      return;
+    }
+    const parsed = ExchangePreflightRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    }
+    const tokenHeader = request.headers['x-sapilume-agent-binding'];
+    const token = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
+    try {
+      return ExchangePreflightResponseSchema.parse(
+        await options.agentGateway.handleExchangePreflight(parsed.data, token),
+      );
+    } catch (error) {
+      if (error instanceof AgentBindingInvalid) {
+        return sendError(reply, 401, error.code);
+      }
+      if (error instanceof LocalAgentGatewayNotSynced) {
+        return sendError(reply, 503, error.code);
+      }
+      throw error;
+    }
+  });
+
   app.post('/api/v1/session/open-ticket', async (request, reply) => {
     const header = request.headers['x-sapilume-bootstrap'];
     const providedCredential = Array.isArray(header) ? header[0] : header;
@@ -461,6 +493,59 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       }
       throw error;
     }
+    return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
+  });
+
+  app.post('/api/v1/user-control/agents/default-project', async (request, reply) => {
+    const parsed = AgentDefaultProjectCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
+    }
+    try {
+      options.userControl.setAgentDefaultProject(
+        parsed.data.agentRegistrationId,
+        parsed.data.projectId,
+      );
+    } catch (error) {
+      if (error instanceof AgentRegistrationUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (error instanceof ProjectUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (error instanceof UserControlStateCorrupt) {
+        return sendError(reply, 500, error.code);
+      }
+      throw error;
+    }
+    return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
+  });
+
+  app.post('/api/v1/user-control/agents/project-mappings', async (request, reply) => {
+    const parsed = AgentProjectMappingCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
+    }
+    try {
+      options.userControl.upsertAgentProjectMapping(parsed.data);
+    } catch (error) {
+      if (error instanceof AgentRegistrationUnknown || error instanceof ProjectUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (error instanceof UserControlStateCorrupt) {
+        return sendError(reply, 500, error.code);
+      }
+      throw error;
+    }
+    return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
+  });
+
+  app.post('/api/v1/user-control/agents/project-mappings/remove', async (request, reply) => {
+    const parsed = AgentProjectMappingRemoveCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
+    }
+    options.userControl.removeAgentProjectMapping(parsed.data.mappingId);
     return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
   });
 

@@ -7,7 +7,7 @@ import { z } from 'zod';
  * browser-safe subpath exports.
  */
 
-export const CONNECTOR_CONTRACT_VERSION = 2;
+export const CONNECTOR_CONTRACT_VERSION = 3;
 
 /**
  * Keychain service name of the InstallationBootstrapCredential, shared by the
@@ -125,7 +125,8 @@ export const BootstrapHandshakeRequestSchema = z
     agentType: z.literal('codex'),
     codexInstallationId: z.string().min(1),
     nativeSessionId: z.string().min(1),
-    sessionStartSource: z.enum(['startup', 'resume', 'clear', 'compact']),
+    /** Lifecycle source for SessionStart-driven handshakes; null for reconciles driven by other events. */
+    sessionStartSource: z.enum(['startup', 'resume', 'clear', 'compact']).nullable(),
   })
   .strict();
 export type BootstrapHandshakeRequest = z.infer<typeof BootstrapHandshakeRequestSchema>;
@@ -170,3 +171,61 @@ export const ExchangeHandshakeResponseSchema = z
   })
   .strict();
 export type ExchangeHandshakeResponse = z.infer<typeof ExchangeHandshakeResponseSchema>;
+
+/** Connector event kinds exchanged between bridge and core (F0-06+). */
+export const ConnectorEventKindSchema = z.enum([
+  'SESSION_STARTED',
+  'SESSION_RESUMED',
+  'SESSION_COMPACTED',
+  'SESSION_ENDED',
+  'USER_PROMPT_SUBMITTED',
+  'ASSISTANT_STOP_OBSERVED',
+]);
+export type ConnectorEventKind = z.infer<typeof ConnectorEventKindSchema>;
+
+/**
+ * POST /internal/v1/exchange/preflight — the default-deny boundary. It is
+ * content-free by construction: the bridge asks with identity and project
+ * hints only, before any prompt/content is extracted, normalized, hashed or
+ * persisted. A denied answer leaves no trace of the turn.
+ */
+export const ExchangePreflightRequestSchema = z
+  .object({
+    agentType: z.literal('codex'),
+    nativeSessionId: z.string().min(1),
+    eventKind: ConnectorEventKindSchema,
+    /** Required for content events; lifecycle events omit it. */
+    nativeTurnId: z.string().min(1).nullable(),
+    projectHint: z.object({ cwd: z.string().min(1) }).strict().nullable(),
+  })
+  .strict();
+export type ExchangePreflightRequest = z.infer<typeof ExchangePreflightRequestSchema>;
+
+export const ExchangePreflightOutcomeSchema = z.enum([
+  'ELIGIBLE',
+  'DATA_USE_DENIED',
+  'PROJECT_AMBIGUOUS',
+  'PROJECT_UNBOUND',
+  'AGENT_DISABLED',
+  'CODEX_NATIVE_TURN_ID_MISSING',
+]);
+
+export const ExchangePreflightResponseSchema = z
+  .object({
+    contractVersion: z.literal(CONNECTOR_CONTRACT_VERSION),
+    outcome: ExchangePreflightOutcomeSchema,
+    projectResolution: z.enum(['EXACT', 'AUTHORIZED_DEFAULT', 'AMBIGUOUS', 'UNBOUND']).nullable(),
+    projectId: z.string().min(1).nullable(),
+    captureEligible: z.boolean(),
+    contextEligible: z.boolean(),
+    captureGeneration: z.number().int().min(1).nullable(),
+    contextGeneration: z.number().int().min(1).nullable(),
+    /**
+     * A bilingual user action from the core's reason registry, present only
+     * when the outcome needs one (e.g. an unbound Project). The bridge may
+     * surface it through the Hook's systemMessage channel.
+     */
+    userAction: z.object({ zh: z.string().min(1), en: z.string().min(1) }).strict().nullable(),
+  })
+  .strict();
+export type ExchangePreflightResponse = z.infer<typeof ExchangePreflightResponseSchema>;

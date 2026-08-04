@@ -278,6 +278,7 @@ function DataPrivacySection(props: { locale: Locale; dataUses: DataUsePermission
 function AgentsSection(props: {
   locale: Locale;
   agents: AgentListEntry[];
+  projects: ProjectState[];
   onCommand: (command: () => Promise<AgentsCommandResponse>) => Promise<void>;
 }) {
   const { locale } = props;
@@ -299,6 +300,29 @@ function AgentsSection(props: {
   const toggle = (agent: AgentListEntry) => {
     const next: AgentConnectionPreference = agent.preference === 'enabled' ? 'disabled' : 'enabled';
     void runCommand(() => api.setAgentConnectionPreference(agent.agentRegistrationId, next));
+  };
+
+  const [mappingPath, setMappingPath] = useState('');
+  const [mappingProjectId, setMappingProjectId] = useState('');
+
+  const projectNameOf = (projectId: string): string =>
+    props.projects.find((project) => project.projectId === projectId)?.name ?? projectId;
+
+  const addMapping = (agentRegistrationId: string) => {
+    const path = mappingPath.trim();
+    if (path.length === 0 || mappingProjectId === '') {
+      return;
+    }
+    void runCommand(async () => {
+      const result = await api.addAgentProjectMapping(
+        agentRegistrationId,
+        'cwd',
+        path,
+        mappingProjectId,
+      );
+      setMappingPath('');
+      return result;
+    });
   };
 
   return (
@@ -339,6 +363,29 @@ function AgentsSection(props: {
                     {t('agentRebind', locale)}
                   </button>
                 ) : null}
+                <label className="hint">
+                  {t('agentDefaultProject', locale)}
+                  <select
+                    aria-label={t('agentDefaultProject', locale)}
+                    value={agent.defaultProjectId ?? ''}
+                    disabled={busy}
+                    onChange={(event) =>
+                      void runCommand(() =>
+                        api.setAgentDefaultProject(
+                          agent.agentRegistrationId,
+                          event.target.value === '' ? null : event.target.value,
+                        ),
+                      )
+                    }
+                  >
+                    <option value="">{t('agentNoDefaultProject', locale)}</option>
+                    {props.projects.map((project) => (
+                      <option key={project.projectId} value={project.projectId}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
               <p className="agent-state">
                 {reason === null ? stateText : `${stateText} · ${reason.title}`}
@@ -356,6 +403,59 @@ function AgentsSection(props: {
                   {reason.impact} {reason.action}
                 </p>
               )}
+              <div className="agent-mappings">
+                {agent.projectMappings.length === 0 ? null : (
+                  <ul className="mapping-list">
+                    {agent.projectMappings.map((mapping) => (
+                      <li key={mapping.mappingId}>
+                        <code>{mapping.key}</code> → {projectNameOf(mapping.projectId)}{' '}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void runCommand(() => api.removeAgentProjectMapping(mapping.mappingId))
+                          }
+                        >
+                          {t('agentMappingRemove', locale)}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <form
+                  className="mapping-create"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    addMapping(agent.agentRegistrationId);
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={mappingPath}
+                    disabled={busy}
+                    placeholder={t('agentMappingAddPlaceholder', locale)}
+                    aria-label={t('agentMappingAddPlaceholder', locale)}
+                    onChange={(event) => setMappingPath(event.target.value)}
+                  />
+                  <select
+                    aria-label={t('agentMappingsTitle', locale)}
+                    value={mappingProjectId}
+                    disabled={busy}
+                    onChange={(event) => setMappingProjectId(event.target.value)}
+                  >
+                    <option value="">{t('agentNoDefaultProject', locale)}</option>
+                    {props.projects.map((project) => (
+                      <option key={project.projectId} value={project.projectId}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="submit" disabled={busy}>
+                    {t('agentMappingAdd', locale)}
+                  </button>
+                </form>
+                <p className="hint">{t('agentMappingHint', locale)}</p>
+              </div>
             </li>
           );
         })}
@@ -409,7 +509,12 @@ function Home(props: {
         currentProjectId={session.userControl.defaultProjectId}
         onCommand={props.onProjectCommand}
       />
-      <AgentsSection locale={locale} agents={session.agents} onCommand={props.onAgentCommand} />
+      <AgentsSection
+        locale={locale}
+        agents={session.agents}
+        projects={session.projects}
+        onCommand={props.onAgentCommand}
+      />
       <DataPrivacySection locale={locale} dataUses={session.dataUses} />
       <button type="button" disabled={busy} onClick={() => runCommand(props.onRerunOnboarding)}>
         {t('homeOnboardingRerun', locale)}

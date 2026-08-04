@@ -27,3 +27,6 @@ export const RuntimeDescriptorSchema = z
     { message: 'runtime URL and port must agree' },
   );
 export type RuntimeDescriptor = z.infer<typeof RuntimeDescriptorSchema>;
+
+/** Bounded, content-free bridge diagnostics file inside the Sapilume data dir. */
+export const PLATFORM_DIAGNOSTICS_FILENAME = 'platform-diagnostics.jsonl';

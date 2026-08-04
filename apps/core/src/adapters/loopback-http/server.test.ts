@@ -54,6 +54,8 @@ function canonicalOrigin(port: number): string {
   return `http://${canonicalHost(port)}`;
 }
 
+let lastCredentialsStore: InMemorySecureCredentialStore | null = null;
+
 async function makeServerOptions(
   db: SqliteDatabase,
   detection: CodexProbeResult = CODEX_NOT_DETECTED,
@@ -71,7 +73,10 @@ async function makeServerOptions(
       },
     },
     sessions: new SqliteAgentSessionRepository(db),
-    credentials: new InMemorySecureCredentialStore(),
+    credentials: (() => {
+      lastCredentialsStore = new InMemorySecureCredentialStore();
+      return lastCredentialsStore;
+    })(),
     dataUsesProvider: () => dataLifecycle.getPermissions(),
   });
   await agentGateway.syncCatalog({ initialDeploymentSync: true });
@@ -599,6 +604,8 @@ describe('loopback http adapter', () => {
         agentType: 'codex',
         displayName: 'Codex',
         preference: 'enabled',
+        defaultProjectId: null,
+        projectMappings: [],
         observed: {
           state: 'CONNECTING',
           reasonCode: 'CODEX_PLUGIN_NOT_INSTALLED',
@@ -712,7 +719,7 @@ describe('loopback http adapter', () => {
     });
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toMatchObject({
-      contractVersion: 2,
+      contractVersion: 3,
       agentType: 'codex',
       registration: { preference: 'disabled' },
       observed: { state: 'WAITING_FOR_AGENT', reasonCode: 'CODEX_NOT_FOUND' },
@@ -1014,6 +1021,176 @@ describe('loopback http adapter', () => {
       },
     });
     expect(disabledHandshake.json().outcome).toBe('AGENT_DISABLED');
+    await app.close();
+  });
+
+  it('runs the preflight boundary over HTTP with binding auth and version guard', async () => {
+    const detected: CodexProbeResult = {
+      cli: { version: '0.142.0', error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+      codexInstallationId: 'codex-installation-1',
+    };
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db, detected)), port: 23117 });
+    const host = { host: '127.0.0.1:23117' };
+
+    const handshake = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers: {
+        ...host,
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        nativeSessionId: 'n1',
+        sessionStartSource: 'startup',
+      },
+    });
+    expect(handshake.json().outcome).toBe('CONNECTED');
+    const account = handshake.json().bindingKeychainAccount as string;
+    const secret = await lastCredentialsStore?.read(
+      'com.sapilume.agent-binding',
+      account,
+    );
+    expect(secret).toEqual(expect.any(String));
+
+    const preflightBody = {
+      agentType: 'codex',
+      nativeSessionId: 'n1',
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      nativeTurnId: 'turn-1',
+      projectHint: { cwd: '/Users/alice/work' },
+    };
+    const preflight = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/preflight',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'x-sapilume-agent-binding': secret as string,
+        'content-type': 'application/json',
+      },
+      payload: preflightBody,
+    });
+    expect(preflight.statusCode).toBe(200);
+    expect(preflight.json()).toMatchObject({
+      outcome: 'PROJECT_UNBOUND',
+      captureEligible: false,
+      contextEligible: false,
+    });
+    expect(preflight.json().userAction).toMatchObject({ zh: expect.any(String), en: expect.any(String) });
+
+    const wrongVersion = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/preflight',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': '999',
+        'x-sapilume-agent-binding': secret as string,
+        'content-type': 'application/json',
+      },
+      payload: preflightBody,
+    });
+    expect(wrongVersion.statusCode).toBe(409);
+
+    const forged = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/preflight',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'x-sapilume-agent-binding': 'forged',
+        'content-type': 'application/json',
+      },
+      payload: preflightBody,
+    });
+    expect(forged.statusCode).toBe(401);
+    expect(forged.json().error.code).toBe('AGENT_BINDING_INVALID');
+
+    const withContent = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/preflight',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'x-sapilume-agent-binding': secret as string,
+        'content-type': 'application/json',
+      },
+      payload: { ...preflightBody, prompt: 'must be rejected' },
+    });
+    expect(withContent.statusCode).toBe(400);
+    await app.close();
+  });
+
+  it('manages agent project mappings through guarded browser routes', async () => {
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
+    const { cookie, csrf } = await bootstrapSession(app, 23117);
+    const headers = {
+      host: canonicalHost(23117),
+      origin: canonicalOrigin(23117),
+      cookie,
+      'content-type': 'application/json',
+      'x-sapilume-csrf': csrf,
+    };
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/projects',
+      headers,
+      payload: { name: 'Alpha' },
+    });
+    const projectId = created.json().projects[0].projectId as string;
+    const sessionBody = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/v1/session',
+        headers: { host: canonicalHost(23117), cookie },
+      })
+    ).json();
+    const regId = sessionBody.agents[0].agentRegistrationId as string;
+
+    const mapped = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/agents/project-mappings',
+      headers,
+      payload: {
+        agentRegistrationId: regId,
+        kind: 'cwd',
+        key: '/Users/alice/work',
+        projectId,
+      },
+    });
+    expect(mapped.statusCode).toBe(200);
+    expect(mapped.json().agents[0].projectMappings).toEqual([
+      {
+        mappingId: expect.any(String),
+        agentRegistrationId: regId,
+        kind: 'cwd',
+        key: '/Users/alice/work',
+        projectId,
+      },
+    ]);
+
+    const unknownProject = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/agents/project-mappings',
+      headers,
+      payload: { agentRegistrationId: regId, kind: 'cwd', key: '/x', projectId: 'missing' },
+    });
+    expect(unknownProject.statusCode).toBe(404);
+
+    const mappingId = mapped.json().agents[0].projectMappings[0].mappingId as string;
+    const removed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/agents/project-mappings/remove',
+      headers,
+      payload: { mappingId },
+    });
+    expect(removed.statusCode).toBe(200);
+    expect(removed.json().agents[0].projectMappings).toEqual([]);
     await app.close();
   });
 });

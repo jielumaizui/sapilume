@@ -10,6 +10,8 @@ import {
   type ConnectorStatusResponse,
   type ExchangeHandshakeRequest,
   type ExchangeHandshakeResponse,
+  type ExchangePreflightRequest,
+  type ExchangePreflightResponse,
 } from '@sapilume/contracts/connector-contract';
 import type { DataUsePermissionView } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type {
@@ -146,6 +148,18 @@ function classifyDetection(
     usable: cli.kind === 'usable' || desktop.kind === 'usable',
   };
 }
+
+/** Bilingual user actions for preflight outcomes that need one. */
+const PREFLIGHT_USER_ACTIONS = {
+  PROJECT_AMBIGUOUS: {
+    zh: 'Sapilume 无法确定当前对话属于哪个项目：请在 Agents 页调整目录/会话映射或默认项目。',
+    en: 'Sapilume cannot tell which project this conversation belongs to: adjust the directory/session mapping or default project on the Agents page.',
+  },
+  PROJECT_UNBOUND: {
+    zh: '当前对话未绑定项目：请在 Agents 页为 Codex 选择默认项目或添加目录映射。',
+    en: 'This conversation is not bound to a project: set a default project for Codex or add a directory mapping on the Agents page.',
+  },
+} as const;
 
 const PLUGIN_NOT_PROBED: CodexPluginStatus = {
   marketplaceRegistered: false,
@@ -304,6 +318,10 @@ export class LocalAgentGateway {
         agentType: descriptor.agentType,
         displayName: descriptor.displayName,
         preference: connection.preference,
+        defaultProjectId: connection.defaultProjectId,
+        projectMappings: this.dependencies.userControl.listAgentProjectMappings(
+          connection.agentRegistrationId,
+        ),
         observed: observedStateOf(detection, pluginStatus, descriptor, {
           binding: this.dependencies.userControl.getActiveLocalAgentBinding(
             connection.agentRegistrationId,
@@ -497,16 +515,7 @@ export class LocalAgentGateway {
     if (connection === undefined) {
       throw new LocalAgentGatewayNotSynced();
     }
-    const binding = this.dependencies.userControl.getActiveLocalAgentBinding(
-      connection.agentRegistrationId,
-    );
-    if (
-      binding === null ||
-      presentedSecret === undefined ||
-      sha256Hex(presentedSecret) !== binding.secretHash
-    ) {
-      throw new AgentBindingInvalid();
-    }
+    const binding = this.authenticateBinding(connection.agentRegistrationId, presentedSecret);
     if (connection.preference === 'disabled') {
       throw new AgentConnectionDisabled();
     }
@@ -521,6 +530,112 @@ export class LocalAgentGateway {
       sessionGeneration: session.generation,
       dataUses: this.dependencies.dataUsesProvider(),
     };
+  }
+
+  /**
+   * The default-deny boundary (F0-06). Content-free by construction: the
+   * bridge asks with identity and project hints only. Nothing here persists
+   * the turn identity, content, digests or reversible summaries; denial
+   * leaves no trace of the turn.
+   */
+  async handleExchangePreflight(
+    request: ExchangePreflightRequest,
+    presentedSecret: string | undefined,
+  ): Promise<ExchangePreflightResponse> {
+    const connection = this.dependencies.userControl
+      .listAgentConnections()
+      .find((entry) => entry.agentType === request.agentType);
+    if (connection === undefined) {
+      throw new LocalAgentGatewayNotSynced();
+    }
+    this.authenticateBinding(connection.agentRegistrationId, presentedSecret);
+
+    const base = {
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      projectResolution: null,
+      projectId: null,
+      captureEligible: false,
+      contextEligible: false,
+      captureGeneration: null,
+      contextGeneration: null,
+      userAction: null,
+    } as const;
+
+    if (connection.preference === 'disabled') {
+      return { ...base, outcome: 'AGENT_DISABLED' };
+    }
+
+    const isContentEvent =
+      request.eventKind === 'USER_PROMPT_SUBMITTED' ||
+      request.eventKind === 'ASSISTANT_STOP_OBSERVED';
+    if (isContentEvent && request.nativeTurnId === null) {
+      return { ...base, outcome: 'CODEX_NATIVE_TURN_ID_MISSING' };
+    }
+
+    const resolution = this.dependencies.userControl.resolveAgentProject({
+      agentRegistrationId: connection.agentRegistrationId,
+      nativeSessionId: request.nativeSessionId,
+      cwd: request.projectHint?.cwd,
+    });
+    if (resolution.outcome === 'AMBIGUOUS') {
+      return {
+        ...base,
+        outcome: 'PROJECT_AMBIGUOUS',
+        projectResolution: 'AMBIGUOUS',
+        userAction: PREFLIGHT_USER_ACTIONS.PROJECT_AMBIGUOUS,
+      };
+    }
+    if (resolution.outcome === 'UNBOUND') {
+      return {
+        ...base,
+        outcome: 'PROJECT_UNBOUND',
+        projectResolution: 'UNBOUND',
+        userAction: PREFLIGHT_USER_ACTIONS.PROJECT_UNBOUND,
+      };
+    }
+
+    const permissions = this.dependencies.dataUsesProvider();
+    const capture = permissions.find((entry) => entry.useKind === 'NEW_CONVERSATION_CAPTURE');
+    const context = permissions.find((entry) => entry.useKind === 'CONTEXT_DELIVERY');
+    const captureGranted = capture?.state === 'granted';
+    const contextGranted = context?.state === 'granted';
+
+    // Denial must not create anything: only an already-open session gets its
+    // native-session last-seen refreshed; a denied preflight never opens a
+    // new generation.
+    const openSession = this.dependencies.sessions.findOpen(connection.agentRegistrationId);
+    if (openSession !== null) {
+      this.dependencies.sessions.recordNativeSession(
+        openSession.agentSessionId,
+        request.nativeSessionId,
+      );
+    }
+
+    return {
+      ...base,
+      outcome: captureGranted || contextGranted ? 'ELIGIBLE' : 'DATA_USE_DENIED',
+      projectResolution: resolution.outcome,
+      projectId: resolution.projectId,
+      captureEligible: captureGranted,
+      contextEligible: contextGranted,
+      captureGeneration: captureGranted ? (capture?.generation ?? null) : null,
+      contextGeneration: contextGranted ? (context?.generation ?? null) : null,
+    };
+  }
+
+  private authenticateBinding(
+    agentRegistrationId: string,
+    presentedSecret: string | undefined,
+  ): LocalAgentBinding {
+    const binding = this.dependencies.userControl.getActiveLocalAgentBinding(agentRegistrationId);
+    if (
+      binding === null ||
+      presentedSecret === undefined ||
+      sha256Hex(presentedSecret) !== binding.secretHash
+    ) {
+      throw new AgentBindingInvalid();
+    }
+    return binding;
   }
 
   /**

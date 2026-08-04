@@ -79,6 +79,8 @@ export const AgentConnectionSchema = z
     agentRegistrationId: z.string().min(1),
     agentType: SupportedAgentTypeSchema,
     preference: AgentConnectionPreferenceSchema,
+    /** Registration-level authorized default Project for ProjectResolution. */
+    defaultProjectId: z.string().min(1).nullable(),
   })
   .strict();
 export type AgentConnection = z.infer<typeof AgentConnectionSchema>;
@@ -104,4 +106,60 @@ export type LocalAgentBinding = z.infer<typeof LocalAgentBindingSchema>;
 
 export const AgentRebindCommandSchema = z
   .object({ agentRegistrationId: z.string().min(1) })
+  .strict();
+
+export const ProjectMappingKindSchema = z.enum(['cwd', 'native_session']);
+export type ProjectMappingKind = z.infer<typeof ProjectMappingKindSchema>;
+
+export const AgentProjectMappingSchema = z
+  .object({
+    mappingId: z.string().min(1),
+    agentRegistrationId: z.string().min(1),
+    kind: ProjectMappingKindSchema,
+    key: z.string().min(1),
+    projectId: z.string().min(1),
+  })
+  .strict();
+export type AgentProjectMapping = z.infer<typeof AgentProjectMappingSchema>;
+
+/** ProjectResolution (detailed design §6.5): never guess. */
+export const ProjectResolutionSchema = z.discriminatedUnion('outcome', [
+  z
+    .object({
+      outcome: z.literal('EXACT'),
+      projectId: z.string().min(1),
+      source: ProjectMappingKindSchema,
+    })
+    .strict(),
+  z
+    .object({ outcome: z.literal('AUTHORIZED_DEFAULT'), projectId: z.string().min(1) })
+    .strict(),
+  z
+    .object({
+      outcome: z.literal('AMBIGUOUS'),
+      candidateProjectIds: z.array(z.string().min(1)).min(2),
+    })
+    .strict(),
+  z.object({ outcome: z.literal('UNBOUND') }).strict(),
+]);
+export type ProjectResolution = z.infer<typeof ProjectResolutionSchema>;
+
+export const AgentDefaultProjectCommandSchema = z
+  .object({
+    agentRegistrationId: z.string().min(1),
+    projectId: z.string().min(1).nullable(),
+  })
+  .strict();
+
+export const AgentProjectMappingCommandSchema = z
+  .object({
+    agentRegistrationId: z.string().min(1),
+    kind: ProjectMappingKindSchema,
+    key: z.string().min(1),
+    projectId: z.string().min(1),
+  })
+  .strict();
+
+export const AgentProjectMappingRemoveCommandSchema = z
+  .object({ mappingId: z.string().min(1) })
   .strict();

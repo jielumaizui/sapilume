@@ -5,6 +5,7 @@ import {
   openControlCenter,
   type OpenedControlCenter,
 } from './composition/control-center-launcher.js';
+import { formatDoctorReport, runDoctor } from './composition/doctor.js';
 import {
   startCore,
   type RunningCore,
@@ -22,7 +23,7 @@ export interface CliFlags {
 }
 
 export interface CliInvocation {
-  command: 'serve' | 'open';
+  command: 'serve' | 'open' | 'doctor';
   flags: CliFlags;
 }
 
@@ -69,12 +70,13 @@ export function parseCliArguments(args: string[]): CliInvocation {
   let command: CliInvocation['command'];
   if (first === undefined || first.startsWith('-')) {
     command = 'serve';
-  } else if (first === 'serve' || first === 'open') {
+  } else if (first === 'serve' || first === 'open' || first === 'doctor') {
     command = first;
   } else {
     throw new Error(`unknown command: ${first}`);
   }
-  const flagArgs = first === 'serve' || first === 'open' ? args.slice(1) : args;
+  const flagArgs =
+    first === 'serve' || first === 'open' || first === 'doctor' ? args.slice(1) : args;
   return { command, flags: parseFlags(flagArgs, command) };
 }
 
@@ -95,8 +97,9 @@ export function toStartCoreOptions(flags: CliFlags): StartCoreOptions {
 function usage(): string {
   return [
     'Usage:',
-    '  sapilume serve [--data-dir DIR] [--port N] [--no-open]',
-    '  sapilume open  [--data-dir DIR]',
+    '  sapilume serve  [--data-dir DIR] [--port N] [--no-open]',
+    '  sapilume open   [--data-dir DIR]',
+    '  sapilume doctor [--data-dir DIR]',
   ].join('\n');
 }
 
@@ -129,12 +132,23 @@ async function commandOpen(flags: CliFlags): Promise<void> {
   console.log(`Opened ${opened.canonicalUrl}`);
 }
 
+export function executeDoctorCommand(flags: CliFlags, platform: PlatformAdapter): string {
+  const dataDir = flags.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? platform.defaultDataDir();
+  return formatDoctorReport(runDoctor(dataDir));
+}
+
+function commandDoctor(flags: CliFlags): void {
+  console.log(executeDoctorCommand(flags, new MacosPlatformAdapter()));
+}
+
 async function main(): Promise<void> {
   const { command, flags } = parseCliArguments(process.argv.slice(2));
   if (command === 'serve') {
     await commandServe(flags);
   } else if (command === 'open') {
     await commandOpen(flags);
+  } else if (command === 'doctor') {
+    commandDoctor(flags);
   } else {
     console.error(usage());
     process.exit(1);

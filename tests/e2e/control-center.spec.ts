@@ -413,7 +413,7 @@ test('projects can be created, renamed and selected while data uses stay off', a
   const nameInput = page.getByRole('textbox', { name: 'New project name', exact: true });
   await nameInput.fill('  Alpha Project  ');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(page.getByText('Alpha Project')).toBeVisible();
+  await expect(page.locator('.project-list').getByText('Alpha Project')).toBeVisible();
 
   await page.getByRole('button', { name: 'Set as current', exact: true }).click();
   await expect(page.getByText('Current', { exact: true })).toBeVisible();
@@ -423,10 +423,10 @@ test('projects can be created, renamed and selected while data uses stay off', a
   await expect(renameInput).toHaveValue('Alpha Project');
   await renameInput.fill('Alpha Renamed');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByText('Alpha Renamed')).toBeVisible();
+  await expect(page.locator('.project-list').getByText('Alpha Renamed')).toBeVisible();
 
   await page.reload();
-  await expect(page.getByText('Alpha Renamed')).toBeVisible();
+  await expect(page.locator('.project-list').getByText('Alpha Renamed')).toBeVisible();
   await expect(page.getByText('Current', { exact: true })).toBeVisible();
 
   await expect(page.getByRole('heading', { name: 'Data & privacy', exact: true })).toBeVisible();
@@ -436,7 +436,7 @@ test('projects can be created, renamed and selected while data uses stay off', a
 
   await page.getByRole('button', { name: '中文', exact: true }).click();
   await expect(page.getByRole('heading', { name: '项目', exact: true })).toBeVisible();
-  await expect(page.getByText('Alpha Renamed')).toBeVisible();
+  await expect(page.locator('.project-list').getByText('Alpha Renamed')).toBeVisible();
   await expect(page.getByText('新对话采集')).toBeVisible();
   await expect(page.getByText('Context 提供')).toBeVisible();
   await expect(page.getByText('已关闭', { exact: true })).toHaveCount(2);
@@ -463,7 +463,7 @@ test('a duplicate project name shows the conflict message instead of a generic f
   await expect(
     page.getByText('A project with this name already exists. Please choose another name.'),
   ).toBeVisible();
-  await expect(page.getByText('Alpha Renamed')).toHaveCount(1);
+  await expect(page.locator('.project-list').getByText('Alpha Renamed')).toHaveCount(1);
   await context.close();
 });
 
@@ -499,5 +499,49 @@ test('the detected Codex is enabled by default and the toggle persists', async (
 
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await expect(page.getByText('Enabled', { exact: true })).toBeVisible();
+  await context.close();
+});
+
+test('the agent default project can be chosen and persists across reload', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openControlCenter(page);
+  await expect(page.getByText('Healthy')).toBeVisible();
+
+  const selector = page.getByRole('combobox', { name: 'Default project' });
+  await expect(selector).toBeVisible();
+  await expect(selector).toHaveValue('');
+  await selector.selectOption({ label: 'Alpha Renamed' });
+  await expect(selector).not.toHaveValue('');
+
+  await page.reload();
+  await expect(page.getByRole('combobox', { name: 'Default project' })).not.toHaveValue('');
+  await context.close();
+});
+
+test('a directory mapping can be added and removed from the Agents section', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openControlCenter(page);
+  await expect(page.getByText('Healthy')).toBeVisible();
+
+  await page.getByRole('textbox', { name: 'Directory path, e.g. /Users/you/work' }).fill('/Users/alice/work');
+  await page.getByRole('combobox', { name: 'Directory mappings' }).selectOption({ label: 'Alpha Renamed' });
+  await page.getByRole('button', { name: 'Add mapping', exact: true }).click();
+  await expect(page.locator('.mapping-list').getByText('/Users/alice/work')).toBeVisible();
+
+  await page.reload();
+  await expect(page.locator('.mapping-list').getByText('/Users/alice/work')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(page.locator('.mapping-list')).toHaveCount(0);
   await context.close();
 });

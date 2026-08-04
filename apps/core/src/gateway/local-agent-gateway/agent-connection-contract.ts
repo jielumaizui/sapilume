@@ -8,6 +8,7 @@ import {
 } from '@sapilume/contracts/connector-contract';
 import {
   AgentConnectionPreferenceSchema,
+  AgentProjectMappingSchema,
   SupportedAgentTypeSchema,
 } from '../../modules/user-control/user-control-contract.js';
 
@@ -31,6 +32,8 @@ export const AgentListEntrySchema = z
     agentType: SupportedAgentTypeSchema,
     displayName: z.string().min(1),
     preference: AgentConnectionPreferenceSchema,
+    defaultProjectId: z.string().min(1).nullable(),
+    projectMappings: z.array(AgentProjectMappingSchema),
     observed: AgentObservedStateSchema,
   })
   .strict();

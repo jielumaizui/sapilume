@@ -24,6 +24,8 @@ describe('Control Center runtime contract', () => {
             agentType: 'codex',
             displayName: 'Codex',
             preference: 'enabled',
+            defaultProjectId: null,
+            projectMappings: [],
             observed: {
               state: 'CONNECTING',
               reasonCode: 'CODEX_PLUGIN_NOT_INSTALLED',

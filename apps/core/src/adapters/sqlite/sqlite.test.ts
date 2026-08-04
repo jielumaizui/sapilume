@@ -29,7 +29,7 @@ describe('sqlite adapter', () => {
   it('applies migrations transactionally and never re-runs them', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     const first = runMigrations(db, defaultMigrationsDir);
-    expect(first).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7]);
     const second = runMigrations(db, defaultMigrationsDir);
     expect(second).toEqual([]);
     const tables = db.all<{ name: string }>(
@@ -46,6 +46,7 @@ describe('sqlite adapter', () => {
       'uc_agent_registrations',
       'uc_agent_connection_preferences',
       'uc_local_agent_bindings',
+      'uc_agent_project_mappings',
       'lag_agent_sessions',
       'dl_data_use_permissions',
     ]) {
@@ -119,7 +120,7 @@ describe('sqlite adapter', () => {
       2,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([3, 4, 5, 6]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([3, 4, 5, 6, 7]);
     expect(
       db.get<{ locale: string; onboarding_step: string }>(
         'SELECT locale, onboarding_step FROM uc_users WHERE user_id = ?',
