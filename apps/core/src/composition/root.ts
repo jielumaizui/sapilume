@@ -33,7 +33,11 @@ import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { UserControl } from '../modules/user-control/user-control.js';
+import { ActivityLog } from '../support/activity-log.js';
+import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
 import { DurableJobRunner } from '../support/durable-jobs/durable-jobs.js';
+import { NeedsAttention } from '../support/needs-attention.js';
+import { projectGapMarkers } from '../support/gap-projection.js';
 import { defaultControlCenterUiDir, defaultMigrationsDir } from './paths.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
@@ -176,6 +180,12 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       baseDelayMs: config.durableJobBaseDelayMs.value,
     });
     durableJobRunner.start(config.durableJobPollIntervalMs.value);
+
+    const activityLog = new ActivityLog(db);
+    const needsAttention = new NeedsAttention(db);
+    const diagnosticsReadModel = new DiagnosticsReadModel(db, activityLog);
+    // Project any bridge GapMarkers recorded while the core was down.
+    projectGapMarkers(dataDir, needsAttention, activityLog);
     const initialCatalogSync = settings.get(AGENT_CATALOG_SYNC_SETTING_KEY) === null;
     await agentGateway.syncCatalog({ initialDeploymentSync: initialCatalogSync });
     if (initialCatalogSync) {
@@ -242,6 +252,9 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       dataLifecycle,
       agentGateway,
       connectorBootstrapCredential: ensuredConnectorCredential.secret,
+      needsAttention,
+      activityLog,
+      diagnosticsReadModel,
       uiDir: options.uiDir ?? process.env['SAPILUME_UI_DIR'] ?? defaultControlCenterUiDir,
       cookieName: config.webSessionCookieName.value,
       sessionTtlMs: config.webSessionTtlMs.value,

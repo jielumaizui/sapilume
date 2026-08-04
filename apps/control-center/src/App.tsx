@@ -3,6 +3,7 @@ import type { DataUsePermissionView } from '@sapilume/core/data-lifecycle-contra
 import {
   AGENT_CONNECTION_REASON_REGISTRY,
   AGENT_CONNECTION_STATE_TEXT,
+  NEEDS_ATTENTION_REGISTRY,
   type AgentListEntry,
 } from '@sapilume/core/agent-connection-contract';
 import type {
@@ -327,7 +328,16 @@ function AgentsSection(props: {
 
   return (
     <section>
-      <h2>{t('agentsTitle', locale)}</h2>
+      <div className="home-header">
+        <h2>{t('agentsTitle', locale)}</h2>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void runCommand(() => api.reprobeAgents())}
+        >
+          {t('agentsReprobe', locale)}
+        </button>
+      </div>
       <ul className="agent-list">
         {props.agents.map((agent) => {
           const enabled = agent.preference === 'enabled';
@@ -466,6 +476,87 @@ function AgentsSection(props: {
   );
 }
 
+function NeedsAttentionSection(props: {
+  locale: Locale;
+  issues: SessionInfo['needsAttention'];
+  onDismiss: (issueId: string) => Promise<void>;
+}) {
+  const { locale } = props;
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const dismiss = (issueId: string) => {
+    setBusy(true);
+    setFailed(false);
+    void props
+      .onDismiss(issueId)
+      .catch(() => setFailed(true))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <section>
+      <h2>{t('needsAttentionTitle', locale)}</h2>
+      {props.issues.length === 0 ? (
+        <p className="hint">{t('needsAttentionEmpty', locale)}</p>
+      ) : (
+        <ul className="issue-list">
+          {props.issues.map((issue) => {
+            const entry = NEEDS_ATTENTION_REGISTRY[issue.code]?.[locale];
+            return (
+              <li key={issue.issueId} className="issue-row">
+                <span>
+                  {entry
+                    ? `${entry.title} · ${entry.impact} · ${entry.action}（${issue.detail}）`
+                    : `${issue.code} · ${issue.detail}`}
+                </span>
+                <button type="button" disabled={busy} onClick={() => dismiss(issue.issueId)}>
+                  {t('needsAttentionDismiss', locale)}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {failed ? <p role="alert">{t('commandFailed', locale)}</p> : null}
+    </section>
+  );
+}
+
+function DiagnosticsSection(props: { locale: Locale; diagnostics: SessionInfo['diagnostics'] }) {
+  const { locale, diagnostics } = props;
+  return (
+    <section>
+      <h2>{t('diagnosticsTitle', locale)}</h2>
+      <ul className="data-use-list">
+        <li className="data-use-row">
+          <span>{t('diagnosticsVersion', locale)}</span>
+          <span>{diagnostics.coreVersion}</span>
+        </li>
+        <li className="data-use-row">
+          <span>{t('diagnosticsPendingJobs', locale)}</span>
+          <span>{diagnostics.pendingJobs}</span>
+        </li>
+        <li className="data-use-row">
+          <span>{t('diagnosticsFailedJobs', locale)}</span>
+          <span className={diagnostics.failedJobs > 0 ? 'status-attention' : undefined}>
+            {diagnostics.failedJobs}
+          </span>
+        </li>
+      </ul>
+      {diagnostics.recentActivity.length === 0 ? null : (
+        <ul className="issue-list">
+          {diagnostics.recentActivity.map((entry) => (
+            <li key={entry.entryId} className="issue-row">
+              <span className="hint">
+                {entry.kind} · {entry.summary}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function Home(props: {
   locale: Locale;
   session: SessionInfo;
@@ -473,6 +564,7 @@ function Home(props: {
   onRerunOnboarding: () => Promise<void>;
   onProjectCommand: (command: () => Promise<ProjectCommandResponse>) => Promise<void>;
   onAgentCommand: (command: () => Promise<AgentsCommandResponse>) => Promise<void>;
+  onDismissIssue: (issueId: string) => Promise<void>;
 }) {
   const { locale, session } = props;
   const [busy, setBusy] = useState(false);
@@ -494,7 +586,11 @@ function Home(props: {
       {commandFailed ? <p role="alert">{t('commandFailed', locale)}</p> : null}
       <section>
         <h2>{t('homeStatusTitle', locale)}</h2>
-        <p className="status-healthy">{t('statusHealthy', locale)}</p>
+        {session.diagnostics.failedJobs > 0 || session.needsAttention.length > 0 ? (
+          <p className="status-attention">{t('statusNeedsAttention', locale)}</p>
+        ) : (
+          <p className="status-healthy">{t('statusHealthy', locale)}</p>
+        )}
       </section>
       <section>
         <h2>{t('homeAddressTitle', locale)}</h2>
@@ -516,6 +612,12 @@ function Home(props: {
         onCommand={props.onAgentCommand}
       />
       <DataPrivacySection locale={locale} dataUses={session.dataUses} />
+      <NeedsAttentionSection
+        locale={locale}
+        issues={session.needsAttention}
+        onDismiss={props.onDismissIssue}
+      />
+      <DiagnosticsSection locale={locale} diagnostics={session.diagnostics} />
       <button type="button" disabled={busy} onClick={() => runCommand(props.onRerunOnboarding)}>
         {t('homeOnboardingRerun', locale)}
       </button>
@@ -579,6 +681,25 @@ export function App() {
     setSession((current) => (current === null ? current : { ...current, agents: result.agents }));
   };
 
+  const dismissIssue = async (issueId: string): Promise<void> => {
+    try {
+      await api.dismissNeedsAttention(issueId);
+    } catch (error) {
+      // Already dismissed elsewhere is the same end state.
+      if (!(error instanceof api.ApiCommandError && error.code === 'NEEDS_ATTENTION_NOT_FOUND')) {
+        throw error;
+      }
+    }
+    setSession((current) =>
+      current === null
+        ? current
+        : {
+            ...current,
+            needsAttention: current.needsAttention.filter((issue) => issue.issueId !== issueId),
+          },
+    );
+  };
+
   if (failed) {
     return <main className="card">{t('loadFailed', locale)}</main>;
   }
@@ -604,6 +725,7 @@ export function App() {
       onRerunOnboarding={restartOnboarding}
       onProjectCommand={runProjectCommand}
       onAgentCommand={runAgentCommand}
+      onDismissIssue={dismissIssue}
     />
   );
 }

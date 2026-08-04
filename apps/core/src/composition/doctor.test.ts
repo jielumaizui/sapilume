@@ -17,13 +17,13 @@ describe('sapilume doctor', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('reports a stopped core and no gaps on a fresh data dir', () => {
-    const report = runDoctor(dir);
+  it('reports a stopped core and no gaps on a fresh data dir', async () => {
+    const report = await runDoctor(dir);
     expect(report.coreRunning).toBe(false);
     expect(report.gapMarkerCount).toBe(0);
   });
 
-  it('reports recorded gap markers without opening any database', () => {
+  it('reports recorded gap markers without opening any database', async () => {
     writeFileSync(
       join(dir, 'platform-diagnostics.jsonl'),
       [
@@ -33,31 +33,32 @@ describe('sapilume doctor', () => {
       ].join('\n'),
     );
 
-    const report = runDoctor(dir);
+    const report = await runDoctor(dir);
     expect(report.gapMarkerCount).toBe(2);
     expect(report.recentGapMarkers[0]).toMatchObject({ errorCode: 'CORE_UNREACHABLE' });
   });
 
-  it('survives a core restart: markers persist across core processes', () => {
+  it('survives a core restart: markers persist across core processes', async () => {
     writeFileSync(
       join(dir, 'platform-diagnostics.jsonl'),
       JSON.stringify({ atMs: 1785000000000, eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_UNREACHABLE' }) + '\n',
     );
-    const before = runDoctor(dir);
-    const after = runDoctor(dir);
+    const before = await runDoctor(dir);
+    const after = await runDoctor(dir);
     expect(after.gapMarkerCount).toBe(before.gapMarkerCount);
   });
 
-  it('formats a readable report through the CLI command path', () => {
+  it('formats a readable report through the CLI command path', async () => {
     writeFileSync(
       join(dir, 'platform-diagnostics.jsonl'),
       JSON.stringify({ atMs: 1785000000000, eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_UNREACHABLE' }) + '\n',
     );
-    const output = executeDoctorCommand(
+    const output = await executeDoctorCommand(
       { dataDir: dir, noOpen: true },
       new FakePlatformAdapter(dir),
     );
     expect(output).toContain('core: not running');
+    expect(output).toContain('connector plugin:');
     expect(output).toContain('connector gaps: 1 recorded');
     expect(output).toContain('USER_PROMPT_SUBMITTED');
     expect(output).toContain('CORE_UNREACHABLE');

@@ -6,6 +6,36 @@ import {
   UserControlStateSchema,
 } from '../../modules/user-control/user-control-contract.js';
 
+export const NeedsAttentionIssueSchema = z
+  .object({
+    issueId: z.string().min(1),
+    code: z.string().min(1),
+    objectKey: z.string().min(1),
+    detail: z.string(),
+    updatedAtMs: z.number().int().nonnegative(),
+  })
+  .strict();
+export type NeedsAttentionIssue = z.infer<typeof NeedsAttentionIssueSchema>;
+
+export const DiagnosticsSummarySchema = z
+  .object({
+    coreVersion: z.string().min(1),
+    pendingJobs: z.number().int().nonnegative(),
+    failedJobs: z.number().int().nonnegative(),
+    recentActivity: z.array(
+      z
+        .object({
+          entryId: z.string().min(1),
+          kind: z.string().min(1),
+          summary: z.string(),
+          createdAtMs: z.number().int().nonnegative(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type DiagnosticsSummary = z.infer<typeof DiagnosticsSummarySchema>;
+
 export const ControlCenterSessionSchema = z
   .object({
     sessionId: z.string().min(1),
@@ -14,6 +44,8 @@ export const ControlCenterSessionSchema = z
     projects: z.array(ProjectStateSchema),
     dataUses: z.array(DataUsePermissionViewSchema),
     agents: z.array(AgentListEntrySchema),
+    needsAttention: z.array(NeedsAttentionIssueSchema),
+    diagnostics: DiagnosticsSummarySchema,
     controlCenterAddress: z.url(),
   })
   .strict();

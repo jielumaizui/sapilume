@@ -1,5 +1,6 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
+import { z } from 'zod';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
 import {
@@ -26,6 +27,9 @@ import {
   type WebSessionBootstrap,
 } from '../../composition/web-session-bootstrap.js';
 import type { WebSessions } from '../../composition/web-sessions.js';
+import type { ActivityLog } from '../../support/activity-log.js';
+import type { DiagnosticsReadModel } from '../../support/diagnostics-read-model.js';
+import type { NeedsAttention } from '../../support/needs-attention.js';
 import {
   AgentBindingInvalid,
   AgentConnectionDisabled,
@@ -81,6 +85,9 @@ export interface ControlCenterServerOptions {
   canonicalHostname: string;
   sessionBootstrap: WebSessionBootstrap;
   connectorBootstrapCredential: string;
+  needsAttention: NeedsAttention;
+  activityLog: ActivityLog;
+  diagnosticsReadModel: DiagnosticsReadModel;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -258,6 +265,8 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       projects: options.userControl.listProjects(),
       dataUses: options.dataLifecycle.getPermissions(),
       agents: options.agentGateway.listAgents(),
+      needsAttention: options.needsAttention.listOpen(),
+      diagnostics: options.diagnosticsReadModel.summary(),
       controlCenterAddress: canonicalAddress,
     });
 
@@ -303,9 +312,12 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
     }
     try {
-      return BootstrapHandshakeResponseSchema.parse(
+      const response = BootstrapHandshakeResponseSchema.parse(
         await options.agentGateway.handleBootstrapHandshake(parsed.data),
       );
+      // A successful handshake proves the connector path recovered.
+      options.needsAttention.resolveFor('CONNECTOR_GAP', 'codex');
+      return response;
     } catch (error) {
       if (error instanceof LocalAgentGatewayNotSynced) {
         return sendError(reply, 503, error.code);
@@ -543,6 +555,12 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       if (updated.preference === 'disabled') {
         options.agentGateway.handlePreferenceDisabled(updated.agentRegistrationId);
       }
+      options.activityLog.record(
+        'AGENT_PREFERENCE_CHANGED',
+        'agent_registration',
+        updated.agentRegistrationId,
+        `preference=${updated.preference}`,
+      );
     } catch (error) {
       if (error instanceof AgentRegistrationUnknown) {
         return sendError(reply, 404, error.code);
@@ -608,6 +626,29 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
   });
 
+  app.post('/api/v1/needs-attention/dismiss', async (request, reply) => {
+    const parsed = z.object({ issueId: z.string().min(1) }).strict().safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'NEEDS_ATTENTION_COMMAND_INVALID');
+    }
+    if (!options.needsAttention.dismiss(parsed.data.issueId)) {
+      return sendError(reply, 404, 'NEEDS_ATTENTION_NOT_FOUND');
+    }
+    options.activityLog.record('NEEDS_ATTENTION_DISMISSED', 'issue', parsed.data.issueId, 'dismissed');
+    return { ok: true };
+  });
+
+  // Re-probe is read-only: it re-runs the catalog sync without touching any
+  // persisted preference.
+  app.post('/api/v1/agents/reprobe', async (request, reply) => {
+    if (!UserControlEmptyCommandSchema.safeParse(request.body).success) {
+      return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
+    }
+    await options.agentGateway.syncCatalog({ initialDeploymentSync: false });
+    options.activityLog.record('AGENT_REPROBED', 'connector', 'codex', 'catalog re-synced');
+    return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
+  });
+
   app.post('/api/v1/user-control/agents/rebind', async (request, reply) => {
     const parsed = AgentRebindCommandSchema.safeParse(request.body);
     if (!parsed.success) {
@@ -617,6 +658,12 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       return sendError(reply, 404, 'AGENT_REGISTRATION_UNKNOWN');
     }
     await options.agentGateway.rebindAgent(parsed.data.agentRegistrationId);
+    options.activityLog.record(
+      'AGENT_REBOUND',
+      'agent_registration',
+      parsed.data.agentRegistrationId,
+      'binding revoked by user',
+    );
     return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
   });
 

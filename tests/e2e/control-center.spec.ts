@@ -545,3 +545,34 @@ test('a directory mapping can be added and removed from the Agents section', asy
   await expect(page.locator('.mapping-list')).toHaveCount(0);
   await context.close();
 });
+
+test('needs attention, diagnostics and re-detect render and work', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openControlCenter(page);
+  await expect(page.getByText('Healthy')).toBeVisible();
+
+  await expect(
+    page.getByRole('heading', { name: 'Needs attention', exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText('Nothing needs your attention.')).toBeVisible();
+
+  await expect(
+    page.getByRole('heading', { name: 'Diagnostics', exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText('Core version')).toBeVisible();
+  await expect(page.getByText('Pending background jobs')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Re-detect', exact: true }).click();
+  await expect(page.getByText('Codex', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: '中文', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '需要处理', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '诊断', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await context.close();
+});

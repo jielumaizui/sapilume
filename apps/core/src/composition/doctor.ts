@@ -5,11 +5,15 @@ import {
   RUNTIME_DESCRIPTOR_FILENAME,
   RuntimeDescriptorSchema,
 } from '@sapilume/contracts/runtime-descriptor';
+import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
 
 export interface DoctorReport {
   readonly coreRunning: boolean;
   readonly corePid: number | null;
   readonly port: number | null;
+  readonly pluginInstalled: boolean | null;
+  readonly pluginVersion: string | null;
+  readonly mcpConfigured: boolean | null;
   readonly gapMarkerCount: number;
   readonly recentGapMarkers: Array<{
     atMs: number;
@@ -22,12 +26,11 @@ const DIAGNOSTICS_FILE = PLATFORM_DIAGNOSTICS_FILENAME;
 const RECENT_LIMIT = 5;
 
 /**
- * Offline-capable diagnostics (F0-06 minimal form): reports whether a core is
- * running for this data dir and surfaces the bridge's content-free
- * GapMarkers. It opens no SQLite database and mutates nothing; the fuller
- * repair surface arrives with F0-09.
+ * Offline-capable diagnostics: reports whether a core is running for this
+ * data dir, the plugin facts probed from files, and the bridge's content-free
+ * GapMarkers. It opens no SQLite database and mutates nothing.
  */
-export function runDoctor(dataDir: string): DoctorReport {
+export async function runDoctor(dataDir: string): Promise<DoctorReport> {
   let corePid: number | null = null;
   let port: number | null = null;
   try {
@@ -36,13 +39,34 @@ export function runDoctor(dataDir: string): DoctorReport {
     );
     try {
       process.kill(descriptor.pid, 0);
-      corePid = descriptor.pid;
-      port = descriptor.port;
+      // A reused pid is not proof: only a live liveness answer counts.
+      const probe = await fetch(`http://127.0.0.1:${descriptor.port}/health/live`, {
+        signal: AbortSignal.timeout(1000),
+      });
+      if (probe.ok) {
+        corePid = descriptor.pid;
+        port = descriptor.port;
+      }
     } catch {
-      // stale descriptor: the core is not running
+      // stale descriptor or dead/reused pid: the core is not running
     }
   } catch {
     // no descriptor: core never ran here
+  }
+
+  // Read-only Codex plugin facts from files only; no SQLite, no Codex spawn.
+  let pluginInstalled: boolean | null = null;
+  let pluginVersion: string | null = null;
+  let mcpConfigured: boolean | null = null;
+  try {
+    const pluginStatus = await new MacosCodexPluginProbe().probeCodexPlugin();
+    if (pluginStatus.error === null) {
+      pluginInstalled = pluginStatus.pluginInstalled;
+      pluginVersion = pluginStatus.installedVersion;
+      mcpConfigured = pluginStatus.mcpServerConfigured;
+    }
+  } catch {
+    // plugin facts unavailable
   }
 
   const markers: Array<{ atMs: number; eventKind: string; errorCode: string }> = [];
@@ -76,6 +100,9 @@ export function runDoctor(dataDir: string): DoctorReport {
     coreRunning: corePid !== null,
     corePid,
     port,
+    pluginInstalled,
+    pluginVersion,
+    mcpConfigured,
     gapMarkerCount: markers.length,
     recentGapMarkers: markers.slice(-RECENT_LIMIT),
   };
@@ -88,6 +115,15 @@ export function formatDoctorReport(report: DoctorReport): string {
       ? `core: running (pid ${report.corePid}, port ${report.port})`
       : 'core: not running',
   );
+  if (report.pluginInstalled === null) {
+    lines.push('connector plugin: unknown (probe unavailable)');
+  } else {
+    lines.push(
+      report.pluginInstalled
+        ? `connector plugin: installed (v${report.pluginVersion ?? 'unknown'}), MCP ${report.mcpConfigured ? 'configured' : 'not configured'}`
+        : 'connector plugin: not installed',
+    );
+  }
   if (report.gapMarkerCount === 0) {
     lines.push('connector gaps: none recorded');
   } else {

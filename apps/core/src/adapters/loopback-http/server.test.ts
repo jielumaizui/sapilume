@@ -16,6 +16,9 @@ import {
   type CodexProbeResult,
 } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
 import { SqliteAgentRuntimeRepository } from '../sqlite/agent-runtime-repository.js';
+import { ActivityLog } from '../../support/activity-log.js';
+import { DiagnosticsReadModel } from '../../support/diagnostics-read-model.js';
+import { NeedsAttention } from '../../support/needs-attention.js';
 import { SqliteAgentSessionRepository } from '../sqlite/agent-session-repository.js';
 import { SqliteConnectorInboxRepository } from '../sqlite/connector-inbox-repository.js';
 import { SqliteDurableJobRepository } from '../sqlite/durable-job-repository.js';
@@ -107,6 +110,9 @@ async function makeServerOptions(
     canonicalHostname: TEST_CANONICAL_HOSTNAME,
     sessionBootstrap: new WebSessionBootstrap(TEST_BOOTSTRAP_CREDENTIAL, 30_000),
     connectorBootstrapCredential: TEST_CONNECTOR_CREDENTIAL,
+    needsAttention: new NeedsAttention(db),
+    activityLog: new ActivityLog(db),
+    diagnosticsReadModel: new DiagnosticsReadModel(db, new ActivityLog(db)),
   };
 }
 
@@ -1372,6 +1378,108 @@ describe('loopback http adapter', () => {
     expect(contextOk.statusCode).toBe(200);
     expect(contextOk.json().outcome).toBe('PROJECT_UNBOUND');
     expect(contextOk.json().contextText).toBeNull();
+    await app.close();
+  });
+
+  it('serves needs-attention and diagnostics, and dismisses issues', async () => {
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
+    const { cookie, csrf, body } = await bootstrapSession(app, 23117);
+    expect(body['needsAttention']).toEqual([]);
+    expect(body['diagnostics']).toMatchObject({ coreVersion: expect.any(String), pendingJobs: 0 });
+
+    // Seed one issue directly, then dismiss it through the guarded route.
+    db.run(
+      `INSERT INTO app_needs_attention (issue_id, code, object_key, state, detail, created_at_ms, updated_at_ms)
+       VALUES ('issue-1', 'CONNECTOR_GAP', 'codex', 'open', 'CORE_UNREACHABLE ×2', 1, 1)`,
+    );
+    const session = await app.inject({
+      method: 'GET',
+      url: '/api/v1/session',
+      headers: { host: canonicalHost(23117), cookie },
+    });
+    expect(session.statusCode, session.body).toBe(200);
+    expect(session.json().needsAttention).toEqual([
+      expect.objectContaining({ issueId: 'issue-1', code: 'CONNECTOR_GAP' }),
+    ]);
+
+    const dismissed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/needs-attention/dismiss',
+      headers: {
+        host: canonicalHost(23117),
+        origin: canonicalOrigin(23117),
+        cookie,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
+      payload: { issueId: 'issue-1' },
+    });
+    expect(dismissed.statusCode).toBe(200);
+
+    const missing = await app.inject({
+      method: 'POST',
+      url: '/api/v1/needs-attention/dismiss',
+      headers: {
+        host: canonicalHost(23117),
+        origin: canonicalOrigin(23117),
+        cookie,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
+      payload: { issueId: 'issue-1' },
+    });
+    expect(missing.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('re-probes the catalog through the guarded route without touching preferences', async () => {
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
+    const { cookie, csrf } = await bootstrapSession(app, 23117);
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/agents/reprobe',
+      headers: {
+        host: canonicalHost(23117),
+        origin: canonicalOrigin(23117),
+        cookie,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
+      payload: {},
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().agents[0]).toMatchObject({
+      agentType: 'codex',
+      preference: 'disabled',
+    });
+    await app.close();
+  });
+
+  it('serves the Control Center session even when the connector probe fails', async () => {
+    const broken: CodexPluginStatus = {
+      marketplaceRegistered: false,
+      pluginInstalled: false,
+      pluginEnabled: false,
+      installedVersion: null,
+      mcpServerConfigured: false,
+      error: 'config.toml unreadable',
+    };
+    const detected: CodexProbeResult = {
+      cli: { version: '0.142.0', error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+      codexInstallationId: 'codex-installation-1',
+    };
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db, detected, broken)),
+      port: 23117,
+    });
+    const { body } = await bootstrapSession(app, 23117);
+    expect((body['agents'] as Array<{ observed: { state: string } }>)[0]?.observed.state).toBe(
+      'ERROR',
+    );
+    expect(body['projects']).toEqual([]);
     await app.close();
   });
 });

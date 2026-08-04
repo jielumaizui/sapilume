@@ -38,6 +38,8 @@ describe('Control Center runtime contract', () => {
             },
           },
         ],
+        needsAttention: [],
+        diagnostics: { coreVersion: '0.0.0', pendingJobs: 0, failedJobs: 0, recentActivity: [] },
         controlCenterAddress: 'http://sapilume-test.localhost:23117/',
       }).success,
     ).toBe(true);

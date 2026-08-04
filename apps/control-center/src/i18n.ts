@@ -37,6 +37,7 @@ export const STRINGS = {
   languageLabel: { zh: '语言', en: 'Language' },
   homeStatusTitle: { zh: '系统状态', en: 'System status' },
   statusHealthy: { zh: '正常', en: 'Healthy' },
+  statusNeedsAttention: { zh: '需要处理', en: 'Needs attention' },
   homeAddressTitle: { zh: '本机地址', en: 'Local address' },
   homeAddressHint: {
     zh: '此地址跨重启保持稳定，可以安全收藏；地址本身不含任何秘密。',
@@ -88,6 +89,14 @@ export const STRINGS = {
   agentMappingAddPlaceholder: { zh: '目录路径，如 /Users/you/work', en: 'Directory path, e.g. /Users/you/work' },
   agentMappingAdd: { zh: '添加映射', en: 'Add mapping' },
   agentMappingRemove: { zh: '删除', en: 'Remove' },
+  diagnosticsTitle: { zh: '诊断', en: 'Diagnostics' },
+  diagnosticsVersion: { zh: 'Core 版本', en: 'Core version' },
+  diagnosticsPendingJobs: { zh: '待处理后台任务', en: 'Pending background jobs' },
+  diagnosticsFailedJobs: { zh: '失败任务', en: 'Failed jobs' },
+  needsAttentionTitle: { zh: '需要处理', en: 'Needs attention' },
+  needsAttentionDismiss: { zh: '忽略', en: 'Dismiss' },
+  needsAttentionEmpty: { zh: '没有待处理事项。', en: 'Nothing needs your attention.' },
+  agentsReprobe: { zh: '重新检测', en: 'Re-detect' },
   agentMappingHint: {
     zh: '当 Codex 在这些目录中运行时，对话归入对应项目；未映射时使用上方默认项目。',
     en: 'When Codex runs in these directories, conversations resolve to the mapped project; otherwise the default project above is used.',

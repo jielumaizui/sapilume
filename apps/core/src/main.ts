@@ -128,17 +128,28 @@ export function executeOpenCommand(
 }
 
 async function commandOpen(flags: CliFlags): Promise<void> {
-  const opened = await executeOpenCommand(flags, new MacosPlatformAdapter());
-  console.log(`Opened ${opened.canonicalUrl}`);
+  try {
+    const opened = await executeOpenCommand(flags, new MacosPlatformAdapter());
+    console.log(`Opened ${opened.canonicalUrl}`);
+  } catch (error) {
+    // Opening needs a running core; when it fails, give the offline
+    // diagnostics immediately instead of a bare error line.
+    console.error(error instanceof Error ? error.message : String(error));
+    console.log(await executeDoctorCommand(flags, new MacosPlatformAdapter()));
+    process.exit(1);
+  }
 }
 
-export function executeDoctorCommand(flags: CliFlags, platform: PlatformAdapter): string {
+export async function executeDoctorCommand(
+  flags: CliFlags,
+  platform: PlatformAdapter,
+): Promise<string> {
   const dataDir = flags.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? platform.defaultDataDir();
-  return formatDoctorReport(runDoctor(dataDir));
+  return formatDoctorReport(await runDoctor(dataDir));
 }
 
-function commandDoctor(flags: CliFlags): void {
-  console.log(executeDoctorCommand(flags, new MacosPlatformAdapter()));
+async function commandDoctor(flags: CliFlags): Promise<void> {
+  console.log(await executeDoctorCommand(flags, new MacosPlatformAdapter()));
 }
 
 async function main(): Promise<void> {
@@ -148,7 +159,7 @@ async function main(): Promise<void> {
   } else if (command === 'open') {
     await commandOpen(flags);
   } else if (command === 'doctor') {
-    commandDoctor(flags);
+    await commandDoctor(flags);
   } else {
     console.error(usage());
     process.exit(1);

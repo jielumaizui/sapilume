@@ -132,6 +132,15 @@ export async function setAgentConnectionPreference(
   return AgentsCommandResponseSchema.parse(await response.json());
 }
 
+export async function dismissNeedsAttention(issueId: string): Promise<void> {
+  await post('/api/v1/needs-attention/dismiss', { issueId });
+}
+
+export async function reprobeAgents(): Promise<AgentsCommandResponse> {
+  const response = await post('/api/v1/agents/reprobe', {});
+  return AgentsCommandResponseSchema.parse(await response.json());
+}
+
 export async function rebindAgent(agentRegistrationId: string): Promise<AgentsCommandResponse> {
   const response = await post('/api/v1/user-control/agents/rebind', { agentRegistrationId });
   return AgentsCommandResponseSchema.parse(await response.json());

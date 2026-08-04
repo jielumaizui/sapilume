@@ -198,3 +198,19 @@ export const AGENT_CONNECTION_REASON_REGISTRY: Record<
     },
   },
 };
+
+/** Bilingual text + preferred action for Needs Attention issue codes. */
+export const NEEDS_ATTENTION_REGISTRY: Record<string, AgentConnectionReasonEntry> = {
+  CONNECTOR_GAP: {
+    zh: {
+      title: '部分对话事件未能处理',
+      impact: 'core 不可用期间到达的 Hook 事件未被接收；已记录的对话不受影响。',
+      action: '确认 core 正在运行；若反复出现，运行 sapilume doctor 查看本机诊断。',
+    },
+    en: {
+      title: 'Some conversation events could not be processed',
+      impact: 'Hook events that arrived while core was down were not accepted; recorded conversations are unaffected.',
+      action: 'Make sure core is running; if this repeats, run sapilume doctor for local diagnostics.',
+    },
+  },
+};
