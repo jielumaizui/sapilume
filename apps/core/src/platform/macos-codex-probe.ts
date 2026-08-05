@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type {
@@ -117,8 +117,24 @@ export class MacosCodexProbe implements CodexInstallationProbe {
   }
 
   private async probeCliCommand(command: string): Promise<CodexSurfaceProbe> {
+    // npm-global style entries are symlinks to JS scripts whose
+    // `#!/usr/bin/env node` shebang cannot resolve outside a user PATH
+    // (launchd); run those with the current Node runtime directly.
+    let executable = command;
+    let args = ['--version'];
+    if (command.includes('/')) {
+      try {
+        const resolved = realpathSync(command);
+        if (/\.(cjs|mjs|js)$/.test(resolved)) {
+          executable = process.execPath;
+          args = [resolved, '--version'];
+        }
+      } catch {
+        // Unresolvable absolute candidate: execFile reports the failure.
+      }
+    }
     try {
-      const output = await runVersionCommand(command, ['--version'], this.timeoutMs);
+      const output = await runVersionCommand(executable, args, this.timeoutMs);
       const version = parseVersionOutput(output);
       return version === null
         ? { version: null, error: `unparseable codex --version output: ${JSON.stringify(output)}` }

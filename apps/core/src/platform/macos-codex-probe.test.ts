@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -76,6 +76,23 @@ describe('MacosCodexProbe', () => {
     const binary = join(fallbackBin, 'codex');
     writeFileSync(binary, '#!/bin/sh\necho "codex-cli 0.142.0"\n');
     chmodSync(binary, 0o755);
+
+    const probe = new MacosCodexProbe(3000, homeDir, join(dir, 'no-apps'));
+    const result = await probe.probeCodex();
+
+    expect(result.cli).toEqual({ version: '0.142.0', error: null });
+  });
+
+  it('runs a symlinked JS CLI candidate through the current Node runtime', async () => {
+    process.env['PATH'] = binDir;
+    const homeDir = join(dir, 'home');
+    const packageDir = join(homeDir, 'npm-global', 'lib', 'node_modules', '@openai', 'codex', 'bin');
+    mkdirSync(packageDir, { recursive: true });
+    const script = join(packageDir, 'codex.js');
+    writeFileSync(script, 'console.log("codex-cli 0.142.0");\n');
+    const binDir2 = join(homeDir, 'npm-global', 'bin');
+    mkdirSync(binDir2, { recursive: true });
+    symlinkSync(join('..', 'lib', 'node_modules', '@openai', 'codex', 'bin', 'codex.js'), join(binDir2, 'codex'));
 
     const probe = new MacosCodexProbe(3000, homeDir, join(dir, 'no-apps'));
     const result = await probe.probeCodex();
