@@ -73,14 +73,14 @@
 }
 
 .globalControls :global(.language-switch) button {
-  min-height: 36px;
-  padding: 5px 10px;
+  min-height: 42px;
+  padding: 8px 12px;
   font-size: 0.78rem;
 }
 
 .globalControls > button {
-  width: 38px;
-  min-height: 38px;
+  width: 42px;
+  min-height: 42px;
   padding: 0;
   border-radius: 50%;
 }

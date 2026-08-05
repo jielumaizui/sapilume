@@ -8,9 +8,13 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  expectInspectorGeometry,
+  expectLayoutIntegrity,
+  expectResponsiveColumns,
+} from './layout-audit';
 
 let dataDir: string;
-let port: number;
 let canonicalUrl: string;
 let credentialSocketPath: string;
 let credentialBroker: ChildProcess | null = null;
@@ -117,7 +121,10 @@ async function stopCoreInstance(): Promise<void> {
   await exited;
 }
 
-async function openControlCenter(page: Page): Promise<void> {
+async function openControlCenter(
+  page: Page,
+  initialPath: '/' | '/agents' | '/data-privacy' | '/settings' | '/system' = '/',
+): Promise<void> {
   const child = spawn(
     process.execPath,
     [commandWorkerScript, 'open', dataDir, credentialSocketPath],
@@ -173,8 +180,10 @@ async function openControlCenter(page: Page): Promise<void> {
       child.once('exit', onExit);
     });
   expect(opened.canonicalUrl).toBe(canonicalUrl);
-  await page.goto(opened.openedUrl);
-  await expect(page).toHaveURL(canonicalUrl);
+  const initialUrl = new URL(opened.openedUrl);
+  initialUrl.pathname = initialPath;
+  await page.goto(initialUrl.href);
+  await expect(page).toHaveURL(new URL(initialPath, canonicalUrl).href);
 }
 
 async function htmlLang(page: Page): Promise<string> {
@@ -202,18 +211,82 @@ async function navigateTo(page: Page, path: '/' | '/agents' | '/data-privacy' | 
   await expect(page).toHaveURL(new URL(path, canonicalUrl).href);
 }
 
-test.beforeAll(async () => {
+const LAYOUT_ROUTES = [
+  { path: '/', heading: { en: 'Projects', zh: '项目' } },
+  { path: '/agents', heading: { en: 'Agents', zh: 'Agent 接入' } },
+  { path: '/data-privacy', heading: { en: 'Data & privacy', zh: '数据与隐私' } },
+  { path: '/settings', heading: { en: 'Settings', zh: '系统设置' } },
+  { path: '/system', heading: { en: 'System & Diagnostics', zh: '系统与诊断' } },
+] as const;
+
+async function setInterfaceConfiguration(
+  page: Page,
+  locale: 'en' | 'zh',
+  theme: 'system' | 'dawn' | 'moon',
+  textScale: '100' | '125',
+  motion: 'system' | 'reduced',
+): Promise<void> {
+  await navigateTo(page, '/settings');
+  if ((await htmlLang(page)) !== locale) {
+    await page.getByRole('button', { name: locale === 'en' ? 'English' : '中文', exact: true }).click();
+  }
+  const names = locale === 'en'
+    ? { theme: 'Theme', motion: 'Motion', text: 'Text size' }
+    : { theme: '主题', motion: '动态效果', text: '界面字号' };
+  await page.getByRole('combobox', { name: names.theme, exact: true }).selectOption(theme);
+  await page.getByRole('combobox', { name: names.motion, exact: true }).selectOption(motion);
+  await page.getByRole('combobox', { name: names.text, exact: true }).selectOption(textScale);
+  await expect(page.locator('html')).toHaveAttribute('data-text-scale', textScale);
+}
+
+async function openReadyControlCenter(page: Page, locale: 'en' | 'zh' = 'en'): Promise<void> {
+  await openControlCenter(page);
+  const bookmarkContinue = page.getByRole('button', {
+    name: '我知道了，继续 / Got it, continue',
+    exact: true,
+  });
+  const readyHeading = page.getByRole('heading', {
+    name: locale === 'en' ? 'Projects' : '项目',
+    exact: true,
+  });
+  await expect(bookmarkContinue).toBeVisible();
+  await page.getByRole('button', { name: locale === 'en' ? 'English' : '中文', exact: true }).click();
+  await bookmarkContinue.click();
+  await page
+    .getByRole('button', {
+      name: locale === 'en' ? 'Finish and open the Control Center' : '完成，进入总控中心',
+      exact: true,
+    })
+    .click();
+  await expect(readyHeading).toBeVisible();
+}
+
+async function createProjectThroughUi(
+  page: Page,
+  name: string,
+): Promise<void> {
+  await navigateTo(page, '/');
+  const chinese = (await htmlLang(page)) === 'zh';
+  const regionName = chinese ? '项目' : 'Projects';
+  const inputName = chinese ? '新项目名称' : 'New project name';
+  const createName = chinese ? '创建' : 'Create';
+  await page.getByRole('textbox', { name: inputName, exact: true }).fill(name);
+  await page.getByRole('button', { name: createName, exact: true }).click();
+  const region = page.getByRole('region', { name: regionName });
+  await expect(region.getByText(name, { exact: true })).toBeVisible();
+}
+
+test.beforeEach(async () => {
   dataDir = mkdtempSync(join(tmpdir(), 'sapilume-e2e-'));
   credentialSocketPath = join(dataDir, 'credential.sock');
   credentialBroker = spawn(process.execPath, [credentialBrokerScript, credentialSocketPath], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
   await waitForProcessMessage(credentialBroker, 'credential-broker-ready');
-  port = await freePort();
-  await startCoreInstance(port);
+  await startCoreInstance(await freePort());
 });
 
-test.afterAll(async () => {
+test.afterEach(async () => {
   await stopCoreInstance();
   if (credentialBroker !== null) {
     const broker = credentialBroker;
@@ -224,8 +297,6 @@ test.afterAll(async () => {
   }
   rmSync(dataDir, { recursive: true, force: true });
 });
-
-test.describe.configure({ mode: 'serial' });
 
 test('first visit exposes and persists language choices from the bookmark step', async ({
   browser,
@@ -332,6 +403,11 @@ test('a fresh browser uses persisted locale, and confirmed language changes surv
 }: {
   browser: Browser;
 }) => {
+  const setupContext = await browser.newContext({ locale: 'en-US' });
+  const setupPage = await setupContext.newPage();
+  await openReadyControlCenter(setupPage, 'en');
+  await setupContext.close();
+
   const context = await browser.newContext({ locale: 'zh-CN' });
   const page = await context.newPage();
   await openControlCenter(page);
@@ -361,7 +437,7 @@ test('formal routes support deep links, refresh and browser history', async ({
 }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
-  await openControlCenter(page);
+  await openReadyControlCenter(page);
 
   await page.getByRole('link', { name: 'Agents', exact: true }).click();
   await expect(page).toHaveURL(`${canonicalUrl}agents`);
@@ -396,7 +472,7 @@ test('representative pages, Inspector and restore Dialog have no serious accessi
 }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
-  await openControlCenter(page);
+  await openReadyControlCenter(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
 
   await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
@@ -436,7 +512,7 @@ test('Garden stays honest while browser-only appearance preferences persist', as
 }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
-  await openControlCenter(page);
+  await openReadyControlCenter(page);
 
   await expect(page.getByText('Morning has arrived; cognition', { exact: true })).toBeVisible();
   await expect(page.getByText('grows in measured order.', { exact: true })).toBeVisible();
@@ -502,7 +578,7 @@ test('opening a second tab does not invalidate the first tab CSRF token', async 
 }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const first = await context.newPage();
-  await openControlCenter(first);
+  await openReadyControlCenter(first);
   await expect(first.getByText('Healthy')).toBeVisible();
 
   const second = await context.newPage();
@@ -527,7 +603,7 @@ test('a rejected language command does not create an optimistic local state', as
 }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
-  await openControlCenter(page);
+  await openReadyControlCenter(page);
   await expect(page.getByText('Healthy')).toBeVisible();
 
   await navigateTo(page, '/settings');
@@ -554,7 +630,7 @@ test('rerun state, stable address and language survive a core restart', async ({
 }) => {
   const context = await browser.newContext({ locale: 'zh-CN' });
   const page = await context.newPage();
-  await openControlCenter(page);
+  await openReadyControlCenter(page);
   await expect(page.getByText('Healthy')).toBeVisible();
 
   await navigateTo(page, '/settings');
@@ -608,7 +684,7 @@ test('projects can be created, renamed and selected while data uses stay off', a
 }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
-  await openControlCenter(page);
+  await openReadyControlCenter(page);
   await expect(page.getByText('Healthy')).toBeVisible();
 
   await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
@@ -669,7 +745,8 @@ test('a duplicate project name shows the conflict message instead of a generic f
 }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
-  await openControlCenter(page);
+  await openReadyControlCenter(page);
+  await createProjectThroughUi(page, 'Alpha Renamed');
   await expect(page.getByText('Healthy')).toBeVisible();
 
   const nameInput = page.getByRole('textbox', { name: 'New project name', exact: true });
@@ -692,7 +769,7 @@ test('the detected Codex is enabled by default and the toggle persists', async (
 }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
-  await openControlCenter(page);
+  await openReadyControlCenter(page);
   await expect(page.getByText('Healthy')).toBeVisible();
   await navigateTo(page, '/agents');
 
@@ -733,7 +810,8 @@ test('the agent default project can be chosen and persists across reload', async
 }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
-  await openControlCenter(page);
+  await openReadyControlCenter(page);
+  await createProjectThroughUi(page, 'Alpha Renamed');
   await expect(page.getByText('Healthy')).toBeVisible();
   await navigateTo(page, '/agents');
 
@@ -755,7 +833,8 @@ test('a directory mapping can be added and removed from the Agents section', asy
 }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
-  await openControlCenter(page);
+  await openReadyControlCenter(page);
+  await createProjectThroughUi(page, 'Alpha Renamed');
   await expect(page.getByText('Healthy')).toBeVisible();
   await navigateTo(page, '/agents');
 
@@ -783,7 +862,7 @@ test('needs attention, diagnostics and re-detect render and work', async ({
 }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
-  await openControlCenter(page);
+  await openReadyControlCenter(page);
   await expect(page.getByText('Healthy')).toBeVisible();
   await navigateTo(page, '/system');
 
@@ -819,7 +898,7 @@ test('Inspector keeps one URL, history and focus lifecycle across management pag
 }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
-  await openControlCenter(page);
+  await openReadyControlCenter(page);
   await navigateTo(page, '/agents');
 
   const agentDetails = page.getByRole('button', { name: 'View details', exact: true }).first();
@@ -876,7 +955,7 @@ test('backup and restore round-trip through the Data & privacy section', async (
 }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
-  await openControlCenter(page);
+  await openReadyControlCenter(page);
   await expect(page.getByText('Healthy')).toBeVisible();
 
   // Anchor project exists before the backup.
@@ -916,5 +995,259 @@ test('backup and restore round-trip through the Data & privacy section', async (
   // The browser session survived the restore: a reload still lands on Home.
   await page.reload();
   await expect(page.getByText('Healthy')).toBeVisible();
+  await context.close();
+});
+
+test('a direct Agents bootstrap keeps the route while consuming the one-time ticket', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const setupContext = await browser.newContext({ locale: 'en-US' });
+  const setupPage = await setupContext.newPage();
+  await openReadyControlCenter(setupPage);
+  await setupContext.close();
+
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openControlCenter(page, '/agents');
+
+  await expect(page.getByRole('heading', { level: 1, name: 'Agents', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(new URL('/agents', canonicalUrl).href);
+  expect(new URL(page.url()).hash).toBe('');
+
+  await navigateTo(page, '/settings');
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings', exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(new URL('/agents', canonicalUrl).href);
+  await page.goForward();
+  await expect(page).toHaveURL(new URL('/settings', canonicalUrl).href);
+  await context.close();
+});
+
+test('skip navigation reaches the real main landmark with the keyboard', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+
+  await page.keyboard.press('Tab');
+  const skipLink = page.getByRole('link', { name: 'Skip to main content', exact: true });
+  await expect(skipLink).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('main#main-content')).toBeFocused();
+  await context.close();
+});
+
+test('the stable address copy action writes the current canonical address', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
+    origin: new URL(canonicalUrl).origin,
+  });
+  await navigateTo(page, '/settings');
+
+  await page.getByRole('button', { name: 'Copy address', exact: true }).click();
+  await expect(page.getByText('Address copied.', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(canonicalUrl);
+  await context.close();
+});
+
+test('Project routing and Agent state remain coherent across pages and a Core restart', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+
+  await page.getByRole('textbox', { name: 'New project name' }).fill('Cross Slice Project');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  const projectRegion = page.getByRole('region', { name: 'Projects' });
+  await expect(projectRegion.getByText('Cross Slice Project', { exact: true })).toBeVisible();
+  await projectRegion.getByRole('button', { name: 'Set as current', exact: true }).last().click();
+
+  await navigateTo(page, '/agents');
+  const defaultProject = page.getByRole('combobox', { name: 'Default project' });
+  await defaultProject.selectOption({ label: 'Cross Slice Project' });
+  await page
+    .getByRole('textbox', { name: 'Directory path, e.g. /Users/you/work' })
+    .fill('/Users/alice/cross-slice');
+  await page
+    .getByRole('combobox', { name: 'Directory mappings' })
+    .selectOption({ label: 'Cross Slice Project' });
+  await page.getByRole('button', { name: 'Add mapping', exact: true }).click();
+  await expect(
+    page.getByRole('list', { name: 'Directory mappings' }).getByText('/Users/alice/cross-slice'),
+  ).toBeVisible();
+
+  await page.getByRole('button', { name: 'Disable', exact: true }).click();
+  await page.getByRole('button', { name: 'Re-detect', exact: true }).click();
+  const details = page.getByRole('button', { name: 'View details', exact: true }).first();
+  await details.click();
+  await expect(page.getByRole('dialog', { name: 'Codex details' })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(new URL('/agents', canonicalUrl).href);
+  await page.reload();
+  await expect(page.getByText('Disabled', { exact: true })).toBeVisible();
+
+  await navigateTo(page, '/data-privacy');
+  await expect(page.getByText('Off', { exact: true })).toHaveCount(2);
+  await navigateTo(page, '/system');
+  const activityDetails = page.getByRole('button', { name: 'View activity details' }).first();
+  await activityDetails.click();
+  await expect(page.getByRole('dialog', { name: 'Activity details' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(new URL('/system', canonicalUrl).href);
+  await expect(page.getByRole('dialog', { name: 'Activity details' })).toHaveCount(0);
+
+  const addressBeforeRestart = canonicalUrl;
+  await stopCoreInstance();
+  await startCoreInstance();
+  expect(canonicalUrl).toBe(addressBeforeRestart);
+  await page.reload();
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'System & Diagnostics', exact: true }),
+  ).toBeVisible();
+
+  await navigateTo(page, '/');
+  await expect(projectRegion.getByText('Cross Slice Project', { exact: true })).toBeVisible();
+  await expect(page.locator('aside select option:checked')).toHaveText('Cross Slice Project');
+  await navigateTo(page, '/agents');
+  await expect(defaultProject.locator('option:checked')).toHaveText('Cross Slice Project');
+  await expect(
+    page.getByRole('list', { name: 'Directory mappings' }).getByText('/Users/alice/cross-slice'),
+  ).toBeVisible();
+  await expect(page.getByText('Disabled', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Enable', exact: true }).click();
+  await page.getByRole('button', { name: 'Remove', exact: true }).last().click();
+  await context.close();
+});
+
+test('desktop layout matrix stays intact across widths, languages and themes', async ({
+  browser,
+}: {
+  browser: Browser;
+}, testInfo) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  const widths = [1024, 1280, 1440, 1512, 1728, 1920] as const;
+  const configurations = [
+    { locale: 'en', theme: 'dawn' },
+    { locale: 'zh', theme: 'dawn' },
+    { locale: 'en', theme: 'moon' },
+    { locale: 'zh', theme: 'moon' },
+  ] as const;
+
+  for (const [configurationIndex, configuration] of configurations.entries()) {
+    await setInterfaceConfiguration(
+      page,
+      configuration.locale,
+      configuration.theme,
+      '100',
+      'system',
+    );
+    await expect(page.locator('html')).toHaveAttribute('data-theme', configuration.theme);
+
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 1000 });
+      for (const route of LAYOUT_ROUTES) {
+        await navigateTo(page, route.path);
+        await expect(
+          page.getByRole('heading', {
+            name: route.heading[configuration.locale],
+            exact: true,
+          }),
+        ).toBeVisible();
+        const stateLabel = `${width}/${configuration.locale}/${configuration.theme}${route.path}`;
+        await expectLayoutIntegrity(page, stateLabel);
+        if (route.path === '/' && (width === 1024 || width === 1440 || width === 1920)) {
+          // Evidence only: these images are reviewed manually and are not
+          // auto-approved visual snapshots.
+          const screenshotName = `Garden-${width}-${configuration.locale}-${configuration.theme}.png`;
+          const screenshotPath = testInfo.outputPath(screenshotName);
+          await page.screenshot({ path: screenshotPath, fullPage: true });
+          await testInfo.attach(screenshotName, { path: screenshotPath, contentType: 'image/png' });
+        }
+        if (configurationIndex === 0) {
+          await expectResponsiveColumns(page, route.path, width < 1200);
+        }
+      }
+
+      if (configurationIndex === 0 && (width === 1024 || width === 1920)) {
+        await navigateTo(page, '/agents');
+        await page.getByRole('button', { name: 'View details', exact: true }).first().click();
+        await expect(page.getByRole('dialog', { name: 'Codex details' })).toBeVisible();
+        await expectInspectorGeometry(page, `${width}px`);
+        await expectLayoutIntegrity(page, `${width}px Inspector`);
+        await page.keyboard.press('Escape');
+      }
+    }
+  }
+
+  await setInterfaceConfiguration(page, 'en', 'system', '100', 'system');
+  await context.close();
+});
+
+test('125% text, system preferences and a 150% scale survive reload and Core restart', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({
+    locale: 'en-US',
+    colorScheme: 'dark',
+    reducedMotion: 'reduce',
+    viewport: { width: 1024, height: 900 },
+    deviceScaleFactor: 1.5,
+  });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await setInterfaceConfiguration(page, 'en', 'system', '100', 'system');
+
+  expect(await page.evaluate(() => window.devicePixelRatio)).toBe(1.5);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'moon');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
+  for (const route of LAYOUT_ROUTES) {
+    await navigateTo(page, route.path);
+    await expect(page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
+    await expectLayoutIntegrity(page, `150% scale ${route.path}`);
+  }
+
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dawn');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'full');
+
+  await setInterfaceConfiguration(page, 'en', 'moon', '125', 'reduced');
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings', exact: true })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'moon');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
+  await expect(page.locator('html')).toHaveAttribute('data-text-scale', '125');
+  await expectLayoutIntegrity(page, '125% text after reload');
+
+  const addressBeforeRestart = canonicalUrl;
+  await stopCoreInstance();
+  await startCoreInstance();
+  expect(canonicalUrl).toBe(addressBeforeRestart);
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings', exact: true })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'moon');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
+  await expect(page.locator('html')).toHaveAttribute('data-text-scale', '125');
+  await expectLayoutIntegrity(page, '125% text after Core restart');
   await context.close();
 });

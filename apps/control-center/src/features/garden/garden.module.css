@@ -45,7 +45,7 @@
 
 .heroCopy h1 {
   font-family: 'Iowan Old Style', Baskerville, 'Songti SC', STSong, Georgia, serif;
-  font-size: clamp(2.65rem, 4vw, 4rem);
+  font-size: clamp(2.35rem, 3vw, 4rem);
   font-weight: 500;
 }
 
@@ -166,14 +166,12 @@
     grid-template-columns: 1fr;
   }
 
+  .heroCopy h1 {
+    font-size: clamp(2.65rem, 4vw, 3.4rem);
+  }
+
   .illustration {
     min-height: 260px;
-  }
-}
-
-@media (min-width: 1200px) and (max-width: 1439px) {
-  .heroCopy h1 {
-    font-size: clamp(2.35rem, 3.15vw, 3rem);
   }
 }
 

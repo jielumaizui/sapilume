@@ -11,10 +11,12 @@
     "build": "pnpm -r build",
     "test": "pnpm -r build && pnpm -r --if-present test",
     "test:e2e": "pnpm build && playwright test",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck && tsc -p tsconfig.e2e.json"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.12.1",
-    "@playwright/test": "^1.62.1"
+    "@playwright/test": "^1.62.1",
+    "@types/node": "^24.10.1",
+    "typescript": "^5.9.3"
   }
 }

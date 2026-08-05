@@ -45,12 +45,20 @@ export function InspectorPanel() {
       return;
     }
     const previousOverflow = document.body.style.overflow;
+    const closeOnEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeInspector();
+      }
+    };
     document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', closeOnEscape);
     requestAnimationFrame(() => closeButton.current?.focus());
     return () => {
       document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', closeOnEscape);
     };
-  }, [descriptor]);
+  }, [closeInspector, descriptor]);
 
   if (descriptor === null || session === null) {
     return null;
@@ -73,11 +81,6 @@ export function InspectorPanel() {
   })();
 
   const keepFocusInside = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      closeInspector();
-      return;
-    }
     if (event.key !== 'Tab') {
       return;
     }
