@@ -1,0 +1,33 @@
+import type {
+  AgentsCommandResponse,
+  ControlCenterSession,
+} from '@sapilume/core/control-center-contract';
+import type {
+  ProjectCommandResponse,
+  UserControlState,
+} from '@sapilume/core/user-control-contract';
+
+export function replaceUserControl(
+  current: ControlCenterSession,
+  userControl: UserControlState,
+): ControlCenterSession {
+  return { ...current, userControl };
+}
+
+export function replaceProjectCommand(
+  current: ControlCenterSession,
+  result: ProjectCommandResponse,
+): ControlCenterSession {
+  return {
+    ...current,
+    userControl: result.userControl,
+    projects: result.projects,
+  };
+}
+
+export function replaceAgents(
+  current: ControlCenterSession,
+  agents: AgentsCommandResponse['agents'],
+): ControlCenterSession {
+  return { ...current, agents };
+}

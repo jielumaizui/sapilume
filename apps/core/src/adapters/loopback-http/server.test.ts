@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -78,6 +78,17 @@ function canonicalHost(port: number): string {
 
 function canonicalOrigin(port: number): string {
   return `http://${canonicalHost(port)}`;
+}
+
+function buildTestUi(root: string): string {
+  const uiDir = join(root, 'ui');
+  mkdirSync(join(uiDir, 'assets'), { recursive: true });
+  writeFileSync(
+    join(uiDir, 'index.html'),
+    '<!doctype html><html><body><div id="test-ui-entry">Sapilume UI</div></body></html>',
+  );
+  writeFileSync(join(uiDir, 'assets', 'app.js'), 'globalThis.sapilumeUiLoaded = true;');
+  return uiDir;
 }
 
 let lastCredentialsStore: InMemorySecureCredentialStore | null = null;
@@ -214,6 +225,89 @@ describe('loopback http adapter', () => {
     const evil = await app.inject({ method: 'GET', url: '/health/live', headers: { host: 'evil.example.com' } });
     expect(evil.statusCode).toBe(403);
     expect(evil.json().error.code).toBe('HOST_NOT_ALLOWED');
+    await app.close();
+  });
+
+  it('serves the SPA entry only for browser navigation requests', async () => {
+    const app = buildControlCenterServer({
+      ...await makeServerOptions(db),
+      port: 23117,
+      uiDir: buildTestUi(dir),
+    });
+
+    const navigation = await app.inject({
+      method: 'GET',
+      url: '/agents',
+      headers: { host: canonicalHost(23117), accept: 'text/html,application/xhtml+xml' },
+    });
+    expect(navigation.statusCode).toBe(200);
+    expect(navigation.headers['content-type']).toContain('text/html');
+    expect(navigation.body).toContain('test-ui-entry');
+
+    const headNavigation = await app.inject({
+      method: 'HEAD',
+      url: '/settings',
+      headers: { host: canonicalHost(23117), accept: 'text/html' },
+    });
+    expect(headNavigation.statusCode).toBe(200);
+    expect(headNavigation.headers['content-type']).toContain('text/html');
+
+    for (const accept of ['application/json', 'text/html;q=0, application/json']) {
+      const nonNavigation = await app.inject({
+        method: 'GET',
+        url: '/agents',
+        headers: { host: canonicalHost(23117), accept },
+      });
+      expect(nonNavigation.statusCode, accept).toBe(404);
+      expect(nonNavigation.json().error.code, accept).toBe('NOT_FOUND');
+    }
+
+    const wrongMethod = await app.inject({
+      method: 'POST',
+      url: '/agents',
+      headers: { host: canonicalHost(23117), accept: 'text/html' },
+    });
+    expect(wrongMethod.statusCode).toBe(404);
+    expect(wrongMethod.json().error.code).toBe('NOT_FOUND');
+    await app.close();
+  });
+
+  it('does not turn reserved or missing asset paths into an HTML success', async () => {
+    const app = buildControlCenterServer({
+      ...await makeServerOptions(db),
+      port: 23117,
+      uiDir: buildTestUi(dir),
+    });
+
+    const asset = await app.inject({
+      method: 'GET',
+      url: '/assets/app.js',
+      headers: { host: canonicalHost(23117), accept: '*/*' },
+    });
+    expect(asset.statusCode).toBe(200);
+    expect(asset.headers['content-type']).toContain('text/javascript');
+    expect(asset.body).toContain('sapilumeUiLoaded');
+
+    for (const path of [
+      '/api',
+      '/api/v1/missing',
+      '/health',
+      '/health/missing',
+      '/internal',
+      '/internal/missing',
+      '/assets',
+      '/assets/missing.js',
+      '/%2e%2e/package.json',
+    ]) {
+      const response = await app.inject({
+        method: 'GET',
+        url: path,
+        headers: { host: canonicalHost(23117), accept: 'text/html' },
+      });
+      expect(response.statusCode, path).toBe(404);
+      expect(response.headers['content-type'], path).toContain('application/json');
+      expect(response.json().error.code, path).toBe('NOT_FOUND');
+    }
     await app.close();
   });
 

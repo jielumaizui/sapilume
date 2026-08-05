@@ -1,5 +1,5 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
@@ -143,6 +143,8 @@ const CONTENT_TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.map': 'application/json; charset=utf-8',
 };
+
+const RESERVED_CONTROL_CENTER_PATHS = ['/api', '/health', '/internal', '/assets'] as const;
 
 function sendError(
   reply: FastifyReply,
@@ -879,32 +881,71 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       sendError(reply, 404, 'NOT_FOUND');
       return;
     }
-    if (request.url.startsWith('/api/')) {
+
+    const pathname = new URL(request.url, 'http://localhost').pathname;
+    const staticFile = resolveStaticFile(uiRoot, pathname);
+    if (staticFile !== null) {
+      serveStaticFile(staticFile, reply);
+      return;
+    }
+
+    if (!isBrowserNavigation(request, pathname)) {
       sendError(reply, 404, 'NOT_FOUND');
       return;
     }
-    serveStatic(uiRoot, request, reply);
+    serveStaticFile(join(uiRoot, 'index.html'), reply);
   });
 
   app.get('/', (_request, reply) => {
-    serveStatic(uiRoot, undefined, reply);
+    serveStaticFile(join(uiRoot, 'index.html'), reply);
   });
 
   return app;
 }
 
-function serveStatic(
-  uiRoot: string,
-  request: FastifyRequest | undefined,
-  reply: FastifyReply,
-): FastifyReply {
-  const rawPath = request === undefined ? '/' : new URL(request.url, 'http://localhost').pathname;
-  const relative = rawPath === '/' ? 'index.html' : rawPath.replace(/^\/+/, '');
-  const candidate = normalize(join(uiRoot, relative));
-  const filePath =
-    candidate.startsWith(uiRoot + sep) && existsSync(candidate) && statSync(candidate).isFile()
-      ? candidate
-      : join(uiRoot, 'index.html');
+function resolveStaticFile(uiRoot: string, pathname: string): string | null {
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+  const candidate = resolve(uiRoot, decodedPath.replace(/^\/+/, ''));
+  if (!candidate.startsWith(uiRoot + sep)) {
+    return null;
+  }
+  return existsSync(candidate) && statSync(candidate).isFile() ? candidate : null;
+}
+
+function isBrowserNavigation(request: FastifyRequest, pathname: string): boolean {
+  const accept = request.headers.accept;
+  if (typeof accept !== 'string' || !acceptsHtml(accept)) {
+    return false;
+  }
+  if (extname(pathname) !== '') {
+    return false;
+  }
+  return !RESERVED_CONTROL_CENTER_PATHS.some(
+    (reserved) => pathname === reserved || pathname.startsWith(`${reserved}/`),
+  );
+}
+
+function acceptsHtml(header: string): boolean {
+  return header.split(',').some((range) => {
+    const [mediaType, ...parameters] = range.split(';').map((part) => part.trim());
+    if (mediaType?.toLowerCase() !== 'text/html') {
+      return false;
+    }
+    const quality = parameters.find((parameter) => parameter.toLowerCase().startsWith('q='));
+    if (quality === undefined) {
+      return true;
+    }
+    const value = Number(quality.slice(2));
+    return Number.isFinite(value) && value > 0;
+  });
+}
+
+function serveStaticFile(filePath: string, reply: FastifyReply): FastifyReply {
   if (!existsSync(filePath)) {
     return reply
       .code(503)

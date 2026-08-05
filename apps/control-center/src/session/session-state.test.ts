@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import type { ControlCenterSession } from '@sapilume/core/control-center-contract';
+import {
+  replaceAgents,
+  replaceProjectCommand,
+  replaceUserControl,
+} from './session-state';
+
+function sessionFixture(): ControlCenterSession {
+  return {
+    sessionId: 'session-1',
+    csrfToken: 'csrf-1',
+    userControl: {
+      userId: 'user-1',
+      locale: 'en',
+      onboardingStep: 'done',
+      defaultProjectId: 'project-1',
+    },
+    projects: [{ projectId: 'project-1', name: 'Alpha' }],
+    dataUses: [
+      { useKind: 'NEW_CONVERSATION_CAPTURE', state: 'revoked', generation: 1 },
+      { useKind: 'CONTEXT_DELIVERY', state: 'revoked', generation: 1 },
+    ],
+    agents: [],
+    needsAttention: [],
+    diagnostics: {
+      coreVersion: '0.0.0',
+      pendingJobs: 0,
+      failedJobs: 0,
+      recentActivity: [],
+    },
+    controlCenterAddress: 'http://sapilume-test.localhost:23117/',
+  };
+}
+
+describe('session slice replacement', () => {
+  it('replaces only UserControl for a UserControl command', () => {
+    const current = sessionFixture();
+    const next = replaceUserControl(current, {
+      ...current.userControl,
+      locale: 'zh',
+    });
+
+    expect(next.userControl.locale).toBe('zh');
+    expect(next.projects).toBe(current.projects);
+    expect(next.agents).toBe(current.agents);
+    expect(next.diagnostics).toBe(current.diagnostics);
+  });
+
+  it('replaces UserControl and Projects atomically for a project command', () => {
+    const current = sessionFixture();
+    const next = replaceProjectCommand(current, {
+      userControl: { ...current.userControl, defaultProjectId: 'project-2' },
+      projects: [
+        ...current.projects,
+        { projectId: 'project-2', name: 'Beta' },
+      ],
+    });
+
+    expect(next.userControl.defaultProjectId).toBe('project-2');
+    expect(next.projects.map((project) => project.name)).toEqual(['Alpha', 'Beta']);
+    expect(next.dataUses).toBe(current.dataUses);
+    expect(next.agents).toBe(current.agents);
+  });
+
+  it('replaces only Agents for an agent command', () => {
+    const current = sessionFixture();
+    const agents = current.agents.slice();
+    const next = replaceAgents(current, agents);
+
+    expect(next.agents).toBe(agents);
+    expect(next.userControl).toBe(current.userControl);
+    expect(next.projects).toBe(current.projects);
+    expect(next.needsAttention).toBe(current.needsAttention);
+  });
+});

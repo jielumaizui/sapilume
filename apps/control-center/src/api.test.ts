@@ -1,12 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  ApiCommandError,
-  backupPreviewOf,
-  chooseLocale,
-  createProject,
-  fetchSession,
-  restoreBackup,
-} from './api';
+import { ApiCommandError } from './api/authenticated-client';
+import { fetchSession } from './api/session-api';
+import { chooseLocale } from './features/onboarding/api';
+import { createProject } from './features/projects/api';
+import { backupPreviewOf, restoreBackup } from './features/data-privacy/api';
 
 describe('Control Center API client', () => {
   afterEach(() => {

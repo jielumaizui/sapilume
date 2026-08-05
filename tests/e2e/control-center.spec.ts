@@ -180,6 +180,11 @@ async function htmlLang(page: Page): Promise<string> {
   return page.locator('html').getAttribute('lang').then((value) => value ?? '');
 }
 
+async function navigateTo(page: Page, path: '/' | '/agents' | '/data-privacy' | '/settings' | '/system') {
+  await page.locator(`nav a[href="${path}"]`).click();
+  await expect(page).toHaveURL(new URL(path, canonicalUrl).href);
+}
+
 test.beforeAll(async () => {
   dataDir = mkdtempSync(join(tmpdir(), 'sapilume-e2e-'));
   credentialSocketPath = join(dataDir, 'credential.sock');
@@ -317,16 +322,53 @@ test('a fresh browser uses persisted locale, and confirmed language changes surv
   await expect(page.getByText('Healthy')).toBeVisible();
   expect(await htmlLang(page)).toBe('en');
 
+  await navigateTo(page, '/settings');
+
   await page.getByRole('button', { name: '中文', exact: true }).click();
-  await expect(page.getByText('正常')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '系统设置', exact: true })).toBeVisible();
   expect(await htmlLang(page)).toBe('zh');
 
   await page.reload();
-  await expect(page.getByText('正常')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '系统设置', exact: true })).toBeVisible();
   expect(await htmlLang(page)).toBe('zh');
 
   await page.getByRole('button', { name: 'English', exact: true }).click();
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+  await context.close();
+});
+
+test('formal routes support deep links, refresh and browser history', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openControlCenter(page);
+
+  await page.getByRole('link', { name: 'Agents', exact: true }).click();
+  await expect(page).toHaveURL(`${canonicalUrl}agents`);
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await expect(page).toHaveURL(`${canonicalUrl}settings`);
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(`${canonicalUrl}agents`);
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveURL(`${canonicalUrl}settings`);
+
+  await page.goto(`${canonicalUrl}system`);
+  await expect(
+    page.getByRole('heading', { name: 'System & Diagnostics', exact: true }),
+  ).toBeVisible();
+
+  await page.goto(`${canonicalUrl}route-that-does-not-exist`);
+  await expect(page.getByRole('heading', { name: 'Page not found', exact: true })).toBeVisible();
   await context.close();
 });
 
@@ -344,12 +386,14 @@ test('opening a second tab does not invalidate the first tab CSRF token', async 
   await second.goto(canonicalUrl);
   await expect(second.getByText('Healthy')).toBeVisible();
 
+  await navigateTo(first, '/settings');
+  await navigateTo(second, '/settings');
   await first.getByRole('button', { name: '中文', exact: true }).click();
-  await expect(first.getByText('正常')).toBeVisible();
+  await expect(first.getByRole('heading', { name: '系统设置', exact: true })).toBeVisible();
 
   await second.getByRole('button', { name: 'English', exact: true }).click();
   await first.reload();
-  await expect(first.getByText('Healthy')).toBeVisible();
+  await expect(first.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
   await context.close();
 });
 
@@ -363,6 +407,8 @@ test('a rejected language command does not create an optimistic local state', as
   await openControlCenter(page);
   await expect(page.getByText('Healthy')).toBeVisible();
 
+  await navigateTo(page, '/settings');
+
   await page.route('**/api/v1/user-control/locale', async (route) => {
     await route.fulfill({
       status: 403,
@@ -372,7 +418,7 @@ test('a rejected language command does not create an optimistic local state', as
   });
   await page.getByRole('button', { name: '中文', exact: true }).click();
 
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
   expect(await htmlLang(page)).toBe('en');
   await expect(page.getByRole('alert')).toContainText('The change was not saved');
   await context.close();
@@ -387,6 +433,8 @@ test('rerun state, stable address and language survive a core restart', async ({
   const page = await context.newPage();
   await openControlCenter(page);
   await expect(page.getByText('Healthy')).toBeVisible();
+
+  await navigateTo(page, '/settings');
 
   await page
     .getByRole('button', { name: 'Run first-time setup again', exact: true })
@@ -462,19 +510,25 @@ test('projects can be created, renamed and selected while data uses stay off', a
   await expect(page.locator('.project-list').getByText('Alpha Renamed')).toBeVisible();
   await expect(page.getByText('Current', { exact: true })).toBeVisible();
 
+  await navigateTo(page, '/data-privacy');
   await expect(page.getByRole('heading', { name: 'Data & privacy', exact: true })).toBeVisible();
   await expect(page.getByText('New conversation capture', { exact: true })).toBeVisible();
   await expect(page.getByText('Context delivery', { exact: true })).toBeVisible();
   await expect(page.getByText('Off', { exact: true })).toHaveCount(2);
 
+  await navigateTo(page, '/settings');
   await page.getByRole('button', { name: '中文', exact: true }).click();
+  await navigateTo(page, '/');
   await expect(page.getByRole('heading', { name: '项目', exact: true })).toBeVisible();
   await expect(page.locator('.project-list').getByText('Alpha Renamed')).toBeVisible();
+  await navigateTo(page, '/data-privacy');
   await expect(page.getByText('新对话采集')).toBeVisible();
   await expect(page.getByText('Context 提供')).toBeVisible();
   await expect(page.getByText('已关闭', { exact: true })).toHaveCount(2);
 
+  await navigateTo(page, '/settings');
   await page.getByRole('button', { name: 'English', exact: true }).click();
+  await navigateTo(page, '/');
   await expect(page.getByText('Healthy')).toBeVisible();
   await context.close();
 });
@@ -509,6 +563,7 @@ test('the detected Codex is enabled by default and the toggle persists', async (
   const page = await context.newPage();
   await openControlCenter(page);
   await expect(page.getByText('Healthy')).toBeVisible();
+  await navigateTo(page, '/agents');
 
   // The worker runs the production read-only Codex probe. On the required
   // >=0.142.0 test host, first deployment enables the switch; only the plugin
@@ -525,13 +580,17 @@ test('the detected Codex is enabled by default and the toggle persists', async (
   await page.reload();
   await expect(page.getByText('Disabled', { exact: true })).toBeVisible();
 
+  await navigateTo(page, '/settings');
   await page.getByRole('button', { name: '中文', exact: true }).click();
+  await navigateTo(page, '/agents');
   await expect(page.getByText('已关闭接入', { exact: true })).toBeVisible();
   await expect(page.getByText('等待安装 Sapilume Codex 插件')).toBeVisible();
   await page.getByRole('button', { name: '开启接入', exact: true }).click();
   await expect(page.getByText('已开启接入', { exact: true })).toBeVisible();
 
+  await navigateTo(page, '/settings');
   await page.getByRole('button', { name: 'English', exact: true }).click();
+  await navigateTo(page, '/agents');
   await expect(page.getByText('Enabled', { exact: true })).toBeVisible();
   await context.close();
 });
@@ -545,6 +604,7 @@ test('the agent default project can be chosen and persists across reload', async
   const page = await context.newPage();
   await openControlCenter(page);
   await expect(page.getByText('Healthy')).toBeVisible();
+  await navigateTo(page, '/agents');
 
   const selector = page.getByRole('combobox', { name: 'Default project' });
   await expect(selector).toBeVisible();
@@ -566,6 +626,7 @@ test('a directory mapping can be added and removed from the Agents section', asy
   const page = await context.newPage();
   await openControlCenter(page);
   await expect(page.getByText('Healthy')).toBeVisible();
+  await navigateTo(page, '/agents');
 
   await page.getByRole('textbox', { name: 'Directory path, e.g. /Users/you/work' }).fill('/Users/alice/work');
   await page.getByRole('combobox', { name: 'Directory mappings' }).selectOption({ label: 'Alpha Renamed' });
@@ -589,6 +650,7 @@ test('needs attention, diagnostics and re-detect render and work', async ({
   const page = await context.newPage();
   await openControlCenter(page);
   await expect(page.getByText('Healthy')).toBeVisible();
+  await navigateTo(page, '/system');
 
   await expect(
     page.getByRole('heading', { name: 'Needs attention', exact: true }),
@@ -601,12 +663,16 @@ test('needs attention, diagnostics and re-detect render and work', async ({
   await expect(page.getByText('Core version')).toBeVisible();
   await expect(page.getByText('Pending background jobs')).toBeVisible();
 
+  await navigateTo(page, '/agents');
   await page.getByRole('button', { name: 'Re-detect', exact: true }).click();
   await expect(page.getByText('Codex', { exact: true })).toBeVisible();
 
+  await navigateTo(page, '/settings');
   await page.getByRole('button', { name: '中文', exact: true }).click();
+  await navigateTo(page, '/system');
   await expect(page.getByRole('heading', { name: '需要处理', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: '诊断', exact: true })).toBeVisible();
+  await navigateTo(page, '/settings');
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await context.close();
 });
@@ -626,21 +692,25 @@ test('backup and restore round-trip through the Data & privacy section', async (
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(page.locator('.project-list').getByText('Backup Anchor')).toBeVisible();
 
+  await navigateTo(page, '/data-privacy');
   await page.getByRole('button', { name: 'Create backup', exact: true }).click();
   const createdPath = page.locator('code', { hasText: '.sapbk' });
   await expect(createdPath).toBeVisible();
   const backupPath = (await createdPath.textContent()) as string;
 
   // Diverge after the backup: this project only exists in the live database.
+  await navigateTo(page, '/');
   await page.getByRole('textbox', { name: 'New project name' }).fill('After Backup');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(page.locator('.project-list').getByText('After Backup')).toBeVisible();
 
+  await navigateTo(page, '/data-privacy');
   await page.getByRole('textbox', { name: 'Backup file path (.sapbk)' }).fill(backupPath);
   await page.getByRole('button', { name: 'Restore from backup', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm restore', exact: true }).click();
 
   await expect(page.getByText('Restore complete.')).toBeVisible();
+  await navigateTo(page, '/');
   await expect(page.locator('.project-list').getByText('Backup Anchor')).toBeVisible();
   await expect(page.locator('.project-list').getByText('After Backup')).toHaveCount(0);
   // The browser session survived the restore: a reload still lands on Home.

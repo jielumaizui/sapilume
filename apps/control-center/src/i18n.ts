@@ -9,6 +9,24 @@ export type { Locale } from '@sapilume/core/user-control-contract';
  */
 export const STRINGS = {
   appName: { zh: 'Sapilume 总控中心', en: 'Sapilume Control Center' },
+  appTagline: { zh: '认知，在本机安静生长', en: 'Cognition, growing quietly on your Mac' },
+  skipToContent: { zh: '跳到主要内容', en: 'Skip to main content' },
+  localCoreLabel: { zh: '本机 Core', en: 'Local Core' },
+  localCoreConnected: { zh: '已连接', en: 'Connected' },
+  sidebarProjectLabel: { zh: '当前项目', en: 'Current project' },
+  sidebarNoProject: { zh: '尚未创建项目', en: 'No project yet' },
+  routeLoading: { zh: '正在打开页面…', en: 'Opening page…' },
+  routeFailed: {
+    zh: '页面模块未能加载。当前会话没有被修改。',
+    en: 'The page module could not load. Your current session was not changed.',
+  },
+  routeRetry: { zh: '重新加载页面', en: 'Reload page' },
+  notFoundTitle: { zh: '找不到这个页面', en: 'Page not found' },
+  notFoundBody: {
+    zh: '这个地址不是当前 F0 总控中心的正式页面。',
+    en: 'This address is not a current F0 Control Center page.',
+  },
+  notFoundHome: { zh: '返回晨光花园', en: 'Return to Lumen Garden' },
   loading: { zh: '正在连接本机服务…', en: 'Connecting to the local service…' },
   loadFailed: {
     zh: '无法连接 Sapilume 本机服务。请确认 core 已启动后刷新。',
@@ -44,6 +62,23 @@ export const STRINGS = {
     en: 'This address stays stable across restarts and is safe to bookmark; it carries no secrets.',
   },
   homeOnboardingRerun: { zh: '重新运行首次引导', en: 'Run first-time setup again' },
+  gardenDawnLine1: { zh: '晨光已至，认知', en: 'Morning has arrived; cognition' },
+  gardenDawnLine2: { zh: '正有序生长。', en: 'grows in measured order.' },
+  gardenMoonLine1: { zh: '梦境渐退，心智', en: 'Dreams recede; the mind' },
+  gardenMoonLine2: { zh: '正悄然成形。', en: 'quietly takes shape.' },
+  gardenWelcomeBody: {
+    zh: 'Sapilume 已在本机守候。先连接真实工作空间；认知能力会在下一阶段接入后从这里生长。',
+    en: 'Sapilume is ready on this Mac. Start with a real workspace; cognition will grow here once the next phase is connected.',
+  },
+  cognitionFlowTitle: { zh: '认知生长流', en: 'Cognition growth' },
+  cognitionWaiting: {
+    zh: '尚未开始 · 等待认知能力接入',
+    en: 'Not started · Waiting for cognition capabilities',
+  },
+  cognitionStageSource: { zh: '来源', en: 'Source' },
+  cognitionStageUnderstand: { zh: '理解', en: 'Understand' },
+  cognitionStageRefine: { zh: '提炼', en: 'Refine' },
+  cognitionStageShare: { zh: '共享', en: 'Share' },
   projectsTitle: { zh: '项目', en: 'Projects' },
   projectsEmpty: {
     zh: '还没有项目。创建一个项目来限定对话、认知和 Agent 的工作范围。',
@@ -154,6 +189,25 @@ export const STRINGS = {
   backupRestoredReloadFailed: {
     zh: '恢复已完成，但界面刷新失败；请重新加载页面。',
     en: 'The restore completed, but refreshing the view failed; reload the page.',
+  },
+  settingsAppearanceTitle: { zh: '界面外观', en: 'Appearance' },
+  settingsThemeLabel: { zh: '主题', en: 'Theme' },
+  settingsThemeSystem: { zh: '跟随系统', en: 'Follow system' },
+  settingsThemeDawn: { zh: '晨光', en: 'Dawn' },
+  settingsThemeMoon: { zh: '月光', en: 'Moon' },
+  settingsMotionLabel: { zh: '动态效果', en: 'Motion' },
+  settingsMotionSystem: { zh: '跟随系统', en: 'Follow system' },
+  settingsMotionReduced: { zh: '减少动态效果', en: 'Reduce motion' },
+  settingsTextScaleLabel: { zh: '界面字号', en: 'Text size' },
+  settingsLanguageTitle: { zh: '界面语言', en: 'Interface language' },
+  settingsAddressTitle: { zh: '稳定地址', en: 'Stable address' },
+  settingsScopeHint: {
+    zh: '这些偏好只影响当前浏览器中的界面，不改变 Project、Agent、权限或认知数据。',
+    en: 'These preferences affect only this browser interface. They do not change Projects, Agents, permissions or cognition data.',
+  },
+  refreshFailed: {
+    zh: '状态刷新失败；页面保留上一次由 Core 确认的快照。',
+    en: 'State refresh failed; the page keeps the last snapshot confirmed by Core.',
   },
 } as const;
 
