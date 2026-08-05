@@ -22,9 +22,9 @@
 ### 当前真实环境正向证据
 
 1. **失败证据未丢弃**：第一次普通 `codex exec` 暴露 bridge 把 shell 层级固定为祖父的错误假设，三个非结束 Hook 均记录 `CODEX_HOST_PROCESS_IDENTITY_UNAVAILABLE`。该次最终 `0` 未计入成功。修复真实 `exec` 拓扑后，原始 marker 由 Core 正常投影为 Needs Attention，随后通过受保护 Control Center dismiss 命令确认，Activity Log 保留记录；未直接删文件或改库。
-2. **repair 激活根因**：第一次真实 repair 因 plist/路径未漂移而保留旧 PID 38427，实际仍运行旧内存代码。installer 已改为：若本次未重装 LaunchAgent，则先确认健康 Core 确属该 LaunchAgent，再 kickstart 一次；本次已重装则不重复。真实 repair 随后使 runs 3→4、PID 38427→65520；connector 修订后的再次 repair 运行于 PID 66815。
+2. **repair 激活根因**：第一次真实 repair 因 plist/路径未漂移而保留旧 PID 38427，实际仍运行旧内存代码。installer 已改为：若本次未重装 LaunchAgent，则先确认健康 Core 确属该 LaunchAgent，再 kickstart 一次；本次已重装则不重复。真实 repair 随后使 runs 3→4、PID 38427→65520；connector 修订后运行于 PID 66815；产品提交 `1c92b2a` 完成并重新 build 后的最终 repair 再使 runs 5→6、PID 66815→82104，证明最后两项 watcher/进程识别修复也已进入真实运行进程。
 3. **生命周期纵向证据**：普通、持久信任、无 bypass 的 `codex exec --ephemeral --sandbox read-only` 执行期间，数据库 active native ref 从 0 明确变为 1；exec 输出 SessionStart、UserPromptSubmit、Stop 后进程退出，条件轮询恢复为 0。doctor 无新增 GapMarker，`SESSION_END_WATCH_FAILED` 为 0。
-4. **安全与数据不变量**：Codex CLI 0.146.0、插件 0.1.0、MCP configured，LaunchAgent PID 66815 / port 23117 / last exit 0。两项 DataUsePermission 均为 `revoked / generation 1`，Project、Source、SourceRevision、ConnectorInbox、DeletionTombstone 均为 0。
+4. **安全与数据不变量**：最终 repair 后 Codex CLI 0.146.0、插件 0.1.0、MCP configured，LaunchAgent PID 82104 / port 23117 / last exit 0，doctor 无 connector gap。active native ref 为 0，无 open Needs Attention；两项 DataUsePermission 均为 `revoked / generation 1`，Project、Source、SourceRevision、ConnectorInbox、DeletionTombstone 均为 0。
 5. **最终门禁**：strict `pnpm typecheck`、递归 build、Core 470 + Connector 63 + Control Center 38（共 571）项单元/集成测试全部通过；Playwright 27/27 通过。`git diff --check`、旧 transcript/synthetic SessionEnd owner、raw fetch、反向依赖、skip/only 与旧 API 扫描通过；三项 macOS 专用 `skipIf`（真实 Keychain、connector 进程记录、Core 进程 start marker）在本参考机均实际执行，并非跳过。
 
 ## 修复后现代码复验（2026-08-06）
