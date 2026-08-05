@@ -477,8 +477,9 @@ test('the detected Codex is enabled by default and the toggle persists', async (
   await openControlCenter(page);
   await expect(page.getByText('Healthy')).toBeVisible();
 
-  // The reference machine has a compatible Codex CLI: first deployment
-  // enables the switch, and the plugin-pending reason is shown honestly.
+  // The worker's deterministic probe reports a compatible Codex CLI with the
+  // plugin still pending: first deployment enables the switch, and the
+  // plugin-pending reason is shown honestly.
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
   await expect(page.getByText('Codex', { exact: true })).toBeVisible();
   await expect(page.getByText('Installed version')).toBeVisible();

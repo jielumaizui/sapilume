@@ -1,8 +1,32 @@
 import { createConnection } from 'node:net';
 import {
   executeOpenCommand,
-  executeServeCommand,
+  toStartCoreOptions,
 } from '../../apps/core/dist/main.js';
+import { startCore } from '../../apps/core/dist/composition/root.js';
+
+// The e2e UI suite must not depend on the machine's real Codex installation
+// state (a real install changes it): the probes are deterministic fixtures.
+const E2E_CODEX_PROBE = {
+  probeCodex: () =>
+    Promise.resolve({
+      cli: { version: '0.142.0', error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+      codexInstallationId: 'e2e-codex-installation',
+    }),
+};
+const E2E_PLUGIN_PROBE = {
+  probeCodexPlugin: () =>
+    Promise.resolve({
+      marketplaceRegistered: false,
+      pluginInstalled: false,
+      pluginEnabled: false,
+      installedVersion: null,
+      mcpServerConfigured: false,
+      error: null,
+    }),
+};
 
 const mode = process.argv[2];
 const dataDir = process.argv[3];
@@ -89,7 +113,12 @@ async function runCore(platform) {
     ...(rawPort === undefined ? {} : { port: Number(rawPort) }),
     noOpen: false,
   };
-  const core = await executeServeCommand(flags, platform);
+  const core = await startCore({
+    ...toStartCoreOptions(flags),
+    platform,
+    codexProbe: E2E_CODEX_PROBE,
+    codexPluginProbe: E2E_PLUGIN_PROBE,
+  });
   send({ type: 'core-ready', canonicalUrl: core.url });
   process.on('message', (message) => {
     if (message?.type === 'stop') {
