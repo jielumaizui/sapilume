@@ -4,6 +4,8 @@ import { translate as t } from '../../i18n';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
 import { useSession } from '../../session/SessionProvider';
 import { ProjectWorkspace } from '../projects/ProjectWorkspace';
+import { GardenIllustration } from './GardenIllustration';
+import styles from './garden.module.css';
 
 const COGNITION_STAGES = [
   'cognitionStageSource',
@@ -31,9 +33,9 @@ export default function GardenPage() {
       : (['gardenDawnLine1', 'gardenDawnLine2'] as const);
 
   return (
-    <div className="page-stack garden-page">
-      <section className="garden-hero">
-        <div className="garden-hero-copy">
+    <div className={`page-stack ${styles.page ?? ''}`}>
+      <section className={`surface-card ${styles.hero ?? ''}`}>
+        <div className={styles.heroCopy}>
           <p className="eyebrow">{route.title[locale]}</p>
           <h1>
             <span>{t(heroKeys[0], locale)}</span>
@@ -41,7 +43,7 @@ export default function GardenPage() {
           </h1>
           <p>{t('gardenWelcomeBody', locale)}</p>
         </div>
-        <dl className="garden-status-grid">
+        <dl className={styles.statusGrid}>
           <div>
             <dt>{t('homeStatusTitle', locale)}</dt>
             <dd className={needsAttention ? 'status-attention' : 'status-healthy'}>
@@ -69,19 +71,19 @@ export default function GardenPage() {
         </dl>
       </section>
 
-      <section className="garden-flow" aria-labelledby="cognition-growth-heading">
-        <header>
+      <section className={`surface-card ${styles.flow ?? ''}`} aria-labelledby="cognition-growth-heading">
+        <header className={styles.flowHeader}>
           <div>
             <p className="eyebrow">F0</p>
             <h2 id="cognition-growth-heading">{t('cognitionFlowTitle', locale)}</h2>
           </div>
-          <p className="waiting-pill">{t('cognitionWaiting', locale)}</p>
+          <p className={styles.waitingPill}>{t('cognitionWaiting', locale)}</p>
         </header>
-        <ol className="flower-stages">
+        <GardenIllustration theme={resolvedTheme} />
+        <ol className={styles.stageList}>
           {COGNITION_STAGES.map((key, index) => (
             <li key={key}>
-              <span className={`flower flower-${index + 1}`} aria-hidden="true">
-              </span>
+              <small>0{index + 1}</small>
               <span>{t(key, locale)}</span>
             </li>
           ))}

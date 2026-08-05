@@ -372,6 +372,72 @@ test('formal routes support deep links, refresh and browser history', async ({
   await context.close();
 });
 
+test('Garden stays honest while browser-only appearance preferences persist', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openControlCenter(page);
+
+  await expect(page.getByText('Morning has arrived; cognition', { exact: true })).toBeVisible();
+  await expect(page.getByText('grows in measured order.', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Not started · Waiting for cognition capabilities', { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('svg[data-garden-illustration]')).toBeVisible();
+  await expect(page.locator('nav a[href="/sources"]')).toHaveCount(0);
+  await expect(page.locator('nav a[href="/workshop"]')).toHaveCount(0);
+  await expect(page.locator('nav a[href="/hive"]')).toHaveCount(0);
+
+  const unsubmittedProject = page.getByRole('textbox', { name: 'New project name' });
+  await unsubmittedProject.fill('Unsubmitted draft');
+  await page.getByRole('button', { name: 'Theme', exact: true }).click();
+  await expect(unsubmittedProject).toHaveValue('Unsubmitted draft');
+  await expect(page).toHaveURL(canonicalUrl);
+  await unsubmittedProject.fill('');
+
+  await navigateTo(page, '/settings');
+  await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('moon');
+  await page.getByRole('combobox', { name: 'Motion', exact: true }).selectOption('reduced');
+  await page.getByRole('combobox', { name: 'Text size', exact: true }).selectOption('125');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'moon');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
+  await expect(page.locator('html')).toHaveAttribute('data-text-scale', '125');
+
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'moon');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
+  await expect(page.locator('html')).toHaveAttribute('data-text-scale', '125');
+  expect(
+    await page.evaluate(() => JSON.parse(localStorage.getItem('sapilume.ui-preferences.v1') ?? '{}')),
+  ).toEqual({
+    themePreference: 'moon',
+    reduceMotion: 'reduced',
+    textScale: '125',
+  });
+
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await navigateTo(page, '/');
+  await expect(page.getByText('Dreams recede; the mind', { exact: true })).toBeVisible();
+  await expect(page.getByText('quietly takes shape.', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+
+  await navigateTo(page, '/settings');
+  await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('dawn');
+  await navigateTo(page, '/');
+  await expect(page.getByText('Morning has arrived; cognition', { exact: true })).toBeVisible();
+  await expect(page.getByText('grows in measured order.', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  expect(await htmlLang(page)).toBe('en');
+  await context.close();
+});
+
 test('opening a second tab does not invalidate the first tab CSRF token', async ({
   browser,
 }: {
@@ -494,7 +560,9 @@ test('projects can be created, renamed and selected while data uses stay off', a
   const nameInput = page.getByRole('textbox', { name: 'New project name', exact: true });
   await nameInput.fill('  Alpha Project  ');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(page.locator('.project-list').getByText('Alpha Project')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Projects' }).getByText('Alpha Project'),
+  ).toBeVisible();
 
   await page.getByRole('button', { name: 'Set as current', exact: true }).click();
   await expect(page.getByText('Current', { exact: true })).toBeVisible();
@@ -504,10 +572,14 @@ test('projects can be created, renamed and selected while data uses stay off', a
   await expect(renameInput).toHaveValue('Alpha Project');
   await renameInput.fill('Alpha Renamed');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.locator('.project-list').getByText('Alpha Renamed')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Projects' }).getByText('Alpha Renamed'),
+  ).toBeVisible();
 
   await page.reload();
-  await expect(page.locator('.project-list').getByText('Alpha Renamed')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Projects' }).getByText('Alpha Renamed'),
+  ).toBeVisible();
   await expect(page.getByText('Current', { exact: true })).toBeVisible();
 
   await navigateTo(page, '/data-privacy');
@@ -520,7 +592,7 @@ test('projects can be created, renamed and selected while data uses stay off', a
   await page.getByRole('button', { name: '中文', exact: true }).click();
   await navigateTo(page, '/');
   await expect(page.getByRole('heading', { name: '项目', exact: true })).toBeVisible();
-  await expect(page.locator('.project-list').getByText('Alpha Renamed')).toBeVisible();
+  await expect(page.getByRole('region', { name: '项目' }).getByText('Alpha Renamed')).toBeVisible();
   await navigateTo(page, '/data-privacy');
   await expect(page.getByText('新对话采集')).toBeVisible();
   await expect(page.getByText('Context 提供')).toBeVisible();
@@ -550,7 +622,9 @@ test('a duplicate project name shows the conflict message instead of a generic f
   await expect(
     page.getByText('A project with this name already exists. Please choose another name.'),
   ).toBeVisible();
-  await expect(page.locator('.project-list').getByText('Alpha Renamed')).toHaveCount(1);
+  await expect(
+    page.getByRole('region', { name: 'Projects' }).getByText('Alpha Renamed'),
+  ).toHaveCount(1);
   await context.close();
 });
 
@@ -690,7 +764,9 @@ test('backup and restore round-trip through the Data & privacy section', async (
   // Anchor project exists before the backup.
   await page.getByRole('textbox', { name: 'New project name' }).fill('Backup Anchor');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(page.locator('.project-list').getByText('Backup Anchor')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Projects' }).getByText('Backup Anchor'),
+  ).toBeVisible();
 
   await navigateTo(page, '/data-privacy');
   await page.getByRole('button', { name: 'Create backup', exact: true }).click();
@@ -702,7 +778,9 @@ test('backup and restore round-trip through the Data & privacy section', async (
   await navigateTo(page, '/');
   await page.getByRole('textbox', { name: 'New project name' }).fill('After Backup');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(page.locator('.project-list').getByText('After Backup')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Projects' }).getByText('After Backup'),
+  ).toBeVisible();
 
   await navigateTo(page, '/data-privacy');
   await page.getByRole('textbox', { name: 'Backup file path (.sapbk)' }).fill(backupPath);
@@ -711,8 +789,12 @@ test('backup and restore round-trip through the Data & privacy section', async (
 
   await expect(page.getByText('Restore complete.')).toBeVisible();
   await navigateTo(page, '/');
-  await expect(page.locator('.project-list').getByText('Backup Anchor')).toBeVisible();
-  await expect(page.locator('.project-list').getByText('After Backup')).toHaveCount(0);
+  await expect(
+    page.getByRole('region', { name: 'Projects' }).getByText('Backup Anchor'),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Projects' }).getByText('After Backup'),
+  ).toHaveCount(0);
   // The browser session survived the restore: a reload still lands on Home.
   await page.reload();
   await expect(page.getByText('Healthy')).toBeVisible();

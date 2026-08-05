@@ -17,7 +17,7 @@ function Application() {
 
   if (loadState === 'failed') {
     return (
-      <main className="onboarding-card" role="alert">
+      <main className="application-gate" role="alert">
         <p>{t('loadFailed', locale)}</p>
         <button type="button" onClick={() => void refresh().catch(() => undefined)}>
           {t('routeRetry', locale)}
@@ -26,7 +26,7 @@ function Application() {
     );
   }
   if (loadState === 'loading' || session === null) {
-    return <main className="onboarding-card">{t('loading', locale)}</main>;
+    return <main className="application-gate">{t('loading', locale)}</main>;
   }
   if (session.userControl.onboardingStep !== 'done') {
     return (

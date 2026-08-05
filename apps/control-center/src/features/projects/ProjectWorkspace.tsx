@@ -4,6 +4,7 @@ import { ApiCommandError } from '../../api/authenticated-client';
 import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
 import { createProject, renameProject, selectProject } from './api';
+import styles from './projects.module.css';
 
 type ProjectFailure = 'conflict' | 'invalid' | 'generic' | null;
 
@@ -57,17 +58,17 @@ export function ProjectWorkspace({ locale }: { locale: Locale }) {
           : null;
 
   return (
-    <section className="surface-card" aria-labelledby="projects-heading">
+    <section className={`surface-card ${styles.workspace ?? ''}`} aria-labelledby="projects-heading">
       <h2 id="projects-heading">{t('projectsTitle', locale)}</h2>
       {session.projects.length === 0 ? (
         <p className="hint">{t('projectsEmpty', locale)}</p>
       ) : null}
-      <ul className="project-list">
+      <ul className={styles.list}>
         {session.projects.map((project) => {
           const isCurrent = project.projectId === session.userControl.defaultProjectId;
           const isRenaming = renamingId === project.projectId;
           return (
-            <li key={project.projectId} className="project-row">
+            <li key={project.projectId} className={styles.row}>
               {isRenaming ? (
                 <>
                   <input
@@ -95,9 +96,9 @@ export function ProjectWorkspace({ locale }: { locale: Locale }) {
                 </>
               ) : (
                 <>
-                  <span className="project-name">{project.name}</span>
+                  <span className={styles.name}>{project.name}</span>
                   {isCurrent ? (
-                    <span className="project-current">{t('projectCurrent', locale)}</span>
+                    <span className={styles.current}>{t('projectCurrent', locale)}</span>
                   ) : (
                     <button
                       type="button"
@@ -124,7 +125,7 @@ export function ProjectWorkspace({ locale }: { locale: Locale }) {
         })}
       </ul>
       <form
-        className="project-create"
+        className={styles.create}
         onSubmit={(event) => {
           event.preventDefault();
           void runCommand(() => createProject(newName), () => setNewName(''));
