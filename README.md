@@ -1,7 +1,16 @@
 # Sapilume 代码仓库
 
-> 当前状态：P1_F0_IN_PROGRESS / F0_09_DONE
-> 产品阶段：P1-F0 计划已经用户确认；F0-01（双语 Control Center 底座）、F0-02（Project 与默认拒绝数据用途）、F0-03（SupportedAgentCatalog 与 Codex 探测）、F0-04（Codex Plugin 与无状态 bridges）、F0-05（Binding、AgentSession 与自动重连）、F0-06（默认拒绝 Hook 边界与 ProjectResolution）、F0-07（授权事件从 Inbox 到 SourceEvidence）、F0-08（AgentRuntime 空 Context seam 与 RunStop 边界）与 F0-09（可离线运行的诊断与修复）已完成，下一切片为 F0-10
+> 当前状态：P1_F0_COMPLETE / F0_12_DONE
+> 产品阶段：P1-F0 计划已经用户确认；F0-01（双语 Control Center 底座）、F0-02（Project 与默认拒绝数据用途）、F0-03（SupportedAgentCatalog 与 Codex 探测）、F0-04（Codex Plugin 与无状态 bridges）、F0-05（Binding、AgentSession 与自动重连）、F0-06（默认拒绝 Hook 边界与 ProjectResolution）、F0-07（授权事件从 Inbox 到 SourceEvidence）、F0-08（AgentRuntime 空 Context seam 与 RunStop 边界）、F0-09（可离线运行的诊断与修复）、F0-10（加密的同机备份与原子恢复）、F0-11（安装器与可恢复卸载，仅隔离环境）与 F0-12（当前用户环境验收）已完成；F0 退出条件全部满足，可进入 P1-F1
+
+## 普通使用说明
+
+- 安装：`node apps/core/dist/main.js install`（注册 Codex 插件、加载 LaunchAgent、首次自动打开一次 Control Center；Hook 信任在 Codex 官方交互中完成一次）。
+- 打开：`node apps/core/dist/main.js open`（浏览器打开稳定本机地址，可收藏）。
+- 诊断：`node apps/core/dist/main.js doctor`（离线可读）。
+- 备份/恢复：Control Center「数据与隐私 → 备份与恢复」区；core 无法启动时用 `node apps/core/dist/main.js restore --backup FILE [--confirm-reintroduce-old-data]`。
+- 修复：`node apps/core/dist/main.js repair`；卸载：`node apps/core/dist/main.js uninstall`（保留用户数据目录）。
+- 本机验收基线与 F1 输入见 `docs/f0-local-acceptance-2026-08-05.md`。
 
 本目录是 Sapilume 产品代码的独立本地 Git 仓库。架构、完整系统设计、路线图、P1-F0 Connector 详细设计和实施计划不复制到这里，其权威版本位于：
 
@@ -32,7 +41,13 @@ F0-08 边界：`ar_*` 归 AgentRuntime；RunCoordinationRecord 只在 CONTEXT_DE
 
 F0-09 边界：`app_activity_log`/`app_needs_attention` 是支持层（最小摘要、无正文无秘密、保留上限 1000）；GapMarker 启动时投影为 Needs Attention（逐行容错、rename-aside 原子化、成功握手后自动 resolve）；`sapilume doctor` 离线报告进程/端口/插件/GapMarker 且不开 SQLite；`sapilume open` 失败时输出完整 doctor 报告；Diagnostics/Needs Attention 区收口、Agents 区提供重新检测与目录映射；插件 repair 编排只经隔离 CODEX_HOME 测试，真实 profile 安装动作留 F0-12；所有 reason/issue code 有双语文本、影响与首选动作。
 
-F0-01—F0-10 只使用临时数据目录与隔离 Codex profile；尚未创建 Codex Connector、Cognition、Context、Action、Evolution，不注册启动项，不触碰真实用户数据。
+F0-10 边界：备份为 AES-256-GCM 整体加密归档（密钥只在本机 Keychain 固定 account，Binding/Web secret 永不入归档）；快照经 VACUUM 物理清除已删正文；恢复先 staging 校验（格式/密钥/完整性/schema 版本）并把旧 schema 迁移到当前，再在同步临界区内合并当前安全状态（权限以当前库为准、删除屏障取 MAX、tombstone 并集、installation/settings/web session 以当前为准）；当前库不可读时必须显式确认 `RESTORE_MAY_REINTRODUCE_OLD_DATA` 且恢复为默认拒绝；文件切换经 adoptStagedDatabase 内聚回滚，启动时恢复崩溃窗口并清扫 scratch；托管备份轮转有界；CLI `restore` 覆盖 core 无法启动的离线路径。
+
+F0-11 边界：macOS 参考安装布局全部绝对路径；LaunchAgent 只经 `launchctl bootstrap/bootout` 管理（plist 0700/0600），Plugin/Marketplace 只经官方 Codex CLI 注册与移除；external change inventory 逐项记录精确对象与恢复动作（中途崩溃经 probe 补记）；installer/repair/uninstall 编排均有对偶，卸载不删除用户数据目录；健康等待比对 launchd pid 与 runtime 描述符 pid，外部 core 占用时明确报错；首次自动打开由 core 自身的设置标记唯一承载；真实 launchd 以唯一测试标签验证加载/杀后重生/卸载无残留，测试只用隔离 home 与 CODEX_HOME。
+
+F0-12 边界：真实 profile 与启动项已按已批准计划注册；验收证据与性能基线见 `docs/f0-local-acceptance-2026-08-05.md`；真实用户数据权限全程保持关闭；验收修复了 Keychain 空密码（两行 stdin + 回读验证 + 失败自清）与 launchd PATH 下 CLI 探测（绝对候选 + 经当前 Node 运行符号链接 JS 入口，候选可注入）两个真实缺陷；Hook 信任持久化由用户在 Codex 官方交互完成（一次性 bypass 仅用于合成验收会话）。
+
+F0-01—F0-12 已完成；F0 不代表 Cognition/自动蒸馏/用户文件/多类型 Agent/Windows 安装已实现。
 
 开始任何实现前，完整阅读：
 
