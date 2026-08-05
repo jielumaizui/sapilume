@@ -13,6 +13,20 @@ import {
 import { CoreAlreadyRunning } from './composition/core-instance-lock.js';
 import { RestoreMayReintroduceOldData } from './composition/backup-restore.js';
 import {
+  resolveInstallLayout,
+  SapilumeInstaller,
+  RuntimeFileCoreSupervision,
+  rotateCoreLogs,
+  type InstallLayout,
+} from './composition/installer.js';
+import {
+  CodexPluginInstaller,
+  ProcessCodexCliRunner,
+} from './gateway/local-agent-gateway/codex-plugin-installer.js';
+import { MacosCodexPluginProbe } from './platform/macos-codex-plugin-probe.js';
+import { MacosCoreLauncher, ProcessLaunchctlRunner } from './platform/macos-launcher.js';
+import { config } from './config.js';
+import {
   startCore,
   type RunningCore,
   type StartCoreOptions,
@@ -31,7 +45,7 @@ export interface CliFlags {
 }
 
 export interface CliInvocation {
-  command: 'serve' | 'open' | 'doctor' | 'restore';
+  command: 'serve' | 'open' | 'doctor' | 'restore' | 'install' | 'repair' | 'uninstall';
   flags: CliFlags;
 }
 
@@ -89,18 +103,16 @@ function parseFlags(args: string[], command: CliInvocation['command']): CliFlags
 
 export function parseCliArguments(args: string[]): CliInvocation {
   const first = args[0];
+  const commands = ['serve', 'open', 'doctor', 'restore', 'install', 'repair', 'uninstall'] as const;
   let command: CliInvocation['command'];
   if (first === undefined || first.startsWith('-')) {
     command = 'serve';
-  } else if (first === 'serve' || first === 'open' || first === 'doctor' || first === 'restore') {
-    command = first;
+  } else if ((commands as readonly string[]).includes(first)) {
+    command = first as CliInvocation['command'];
   } else {
     throw new Error(`unknown command: ${first}`);
   }
-  const flagArgs =
-    first === 'serve' || first === 'open' || first === 'doctor' || first === 'restore'
-      ? args.slice(1)
-      : args;
+  const flagArgs = (commands as readonly string[]).includes(first ?? '') ? args.slice(1) : args;
   return { command, flags: parseFlags(flagArgs, command) };
 }
 
@@ -125,6 +137,9 @@ function usage(): string {
     '  sapilume open   [--data-dir DIR]',
     '  sapilume doctor [--data-dir DIR]',
     '  sapilume restore --backup FILE [--confirm-reintroduce-old-data] [--data-dir DIR]',
+    '  sapilume install [--data-dir DIR]',
+    '  sapilume repair [--data-dir DIR]',
+    '  sapilume uninstall [--data-dir DIR]',
   ].join('\n');
 }
 
@@ -136,6 +151,10 @@ export function executeServeCommand(
 }
 
 async function commandServe(flags: CliFlags): Promise<void> {
+  const dataDir =
+    flags.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? new MacosPlatformAdapter().defaultDataDir();
+  // Bound launchd-captured logs even under a KeepAlive crash loop.
+  rotateCoreLogs(dataDir);
   const core = await executeServeCommand(flags, new MacosPlatformAdapter());
   console.log(`Sapilume Control Center: ${core.url}`);
   const shutdown = () => {
@@ -192,6 +211,47 @@ export function executeRestoreCommand(
   });
 }
 
+/** Builds the production installer for the resolved layout. */
+function buildInstaller(
+  layout: InstallLayout,
+  platform: PlatformAdapter,
+): SapilumeInstaller {
+  return new SapilumeInstaller(layout, {
+    launcher: new MacosCoreLauncher(
+      { plistPath: layout.launcherPlistPath, label: layout.launcherLabel },
+      new ProcessLaunchctlRunner(config.launchctlTimeoutMs.value),
+    ),
+    pluginInstaller: new CodexPluginInstaller(
+      {
+        templatesDir: layout.templatesDir,
+        nodePath: layout.nodePath,
+        bridgeMainPath: layout.bridgeMainPath,
+      },
+      new ProcessCodexCliRunner(config.codexCliMutationTimeoutMs.value),
+    ),
+    supervision: new RuntimeFileCoreSupervision(layout.dataDir),
+    probePlugin: () => new MacosCodexPluginProbe(layout.codexHome).probeCodexPlugin(),
+  });
+}
+
+export function executeInstallCommand(
+  flags: CliFlags,
+  platform: PlatformAdapter,
+): Promise<void> {
+  return buildInstaller(resolveInstallLayout(process.env, flags.dataDir), platform).install();
+}
+
+export function executeRepairCommand(flags: CliFlags, platform: PlatformAdapter): Promise<void> {
+  return buildInstaller(resolveInstallLayout(process.env, flags.dataDir), platform).repair();
+}
+
+export function executeUninstallCommand(
+  flags: CliFlags,
+  platform: PlatformAdapter,
+): Promise<void> {
+  return buildInstaller(resolveInstallLayout(process.env, flags.dataDir), platform).uninstall();
+}
+
 async function commandRestore(flags: CliFlags): Promise<void> {
   try {
     const result = await executeRestoreCommand(flags, new MacosPlatformAdapter());
@@ -239,9 +299,37 @@ async function main(): Promise<void> {
     await commandDoctor(flags);
   } else if (command === 'restore') {
     await commandRestore(flags);
+  } else if (command === 'install' || command === 'repair' || command === 'uninstall') {
+    await commandInstallLifecycle(command, flags);
   } else {
     console.error(usage());
     process.exit(1);
+  }
+}
+
+async function commandInstallLifecycle(
+  command: 'install' | 'repair' | 'uninstall',
+  flags: CliFlags,
+): Promise<void> {
+  const platform = new MacosPlatformAdapter();
+  const layout = resolveInstallLayout(process.env, flags.dataDir);
+  console.log(
+    `Targets: data dir ${layout.dataDir} · Codex home ${layout.codexHome} · LaunchAgent ${layout.launcherPlistPath}`,
+  );
+  if (command === 'install') {
+    await executeInstallCommand(flags, platform);
+    console.log(
+      'Sapilume installed: Codex plugin registered and the core LaunchAgent loaded. ' +
+        'The Control Center opens once automatically on the first core start; hook trust completes in Codex itself.',
+    );
+  } else if (command === 'repair') {
+    await executeRepairCommand(flags, platform);
+    console.log('Sapilume repair complete: plugin and LaunchAgent verified or restored.');
+  } else {
+    await executeUninstallCommand(flags, platform);
+    console.log(
+      'Sapilume uninstalled: LaunchAgent and Codex plugin removed. Your data directory was kept.',
+    );
   }
 }
 

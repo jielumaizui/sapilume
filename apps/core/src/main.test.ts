@@ -57,6 +57,17 @@ describe('cli arguments', () => {
       parseCliArguments(['restore', '--backup', '/tmp/a.sapbk', '--port', '23117']),
     ).toThrow(/only valid with serve/);
   });
+
+  it('parses the install lifecycle commands', () => {
+    for (const command of ['install', 'repair', 'uninstall'] as const) {
+      expect(parseCliArguments([command]).command).toBe(command);
+      expect(parseCliArguments([command, '--data-dir', '/tmp/x']).flags.dataDir).toBe('/tmp/x');
+    }
+    expect(() => parseCliArguments(['install', '--no-open'])).toThrow(/only valid with serve/);
+    expect(() => parseCliArguments(['uninstall', '--backup', '/tmp/a.sapbk'])).toThrow(
+      /only valid with restore/,
+    );
+  });
 });
 
 describe('cli entry detection', () => {

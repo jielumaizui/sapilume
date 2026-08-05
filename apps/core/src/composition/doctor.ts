@@ -6,6 +6,7 @@ import {
   RuntimeDescriptorSchema,
 } from '@sapilume/contracts/runtime-descriptor';
 import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
+import { config } from '../config.js';
 
 export interface DoctorReport {
   readonly coreRunning: boolean;
@@ -41,7 +42,7 @@ export async function runDoctor(dataDir: string): Promise<DoctorReport> {
       process.kill(descriptor.pid, 0);
       // A reused pid is not proof: only a live liveness answer counts.
       const probe = await fetch(`http://127.0.0.1:${descriptor.port}/health/live`, {
-        signal: AbortSignal.timeout(1000),
+        signal: AbortSignal.timeout(config.coreHealthProbeTimeoutMs.value),
       });
       if (probe.ok) {
         corePid = descriptor.pid;
