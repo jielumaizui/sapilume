@@ -274,6 +274,106 @@ describe('sqlite adapter', () => {
     ).toThrow(/UNIQUE/);
   });
 
+  it('migrates the deployed v15 lifecycle schema instead of assuming current migration files', () => {
+    const v15Migrations = join(dir, 'v15-migrations');
+    mkdirSync(v15Migrations);
+    for (const file of readdirSync(defaultMigrationsDir)) {
+      const version = Number(file.slice(0, 4));
+      if (Number.isInteger(version) && version >= 1 && version <= 15) {
+        copyFileSync(join(defaultMigrationsDir, file), join(v15Migrations, file));
+      }
+    }
+
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    expect(runMigrations(db, v15Migrations)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    ]);
+
+    // Captured from the F0-12 database that had already applied migrations
+    // 1..15. This predecessor shape is intentionally independent from the
+    // current 0012 file: upgrade tests must exercise persisted schemas, not
+    // reconstruct history from files that may have changed since deployment.
+    db.exec(`
+      DROP TABLE dl_lifecycle_participant_results;
+      DROP TABLE dl_lifecycle_operations;
+
+      CREATE TABLE dl_lifecycle_operations (
+        operation_id TEXT PRIMARY KEY,
+        target_type TEXT NOT NULL CHECK (target_type = 'source'),
+        target_key TEXT NOT NULL,
+        agent_registration_id TEXT NOT NULL,
+        connector_installation_id TEXT NOT NULL,
+        native_session_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        deletion_generation INTEGER NOT NULL CHECK (deletion_generation >= 1),
+        source_generation INTEGER NOT NULL CHECK (source_generation >= 0),
+        status TEXT NOT NULL CHECK (status IN ('pending', 'completed')),
+        created_at_ms INTEGER NOT NULL,
+        completed_at_ms INTEGER,
+        UNIQUE (target_type, target_key, deletion_generation)
+      );
+
+      CREATE TABLE dl_lifecycle_participant_results (
+        operation_id TEXT NOT NULL REFERENCES dl_lifecycle_operations (operation_id) ON DELETE CASCADE,
+        participant_name TEXT NOT NULL,
+        participant_order INTEGER NOT NULL CHECK (participant_order >= 0),
+        status TEXT NOT NULL CHECK (status IN ('pending', 'completed')),
+        attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        next_retry_at_ms INTEGER NOT NULL,
+        last_error_code TEXT,
+        completed_at_ms INTEGER,
+        PRIMARY KEY (operation_id, participant_name),
+        UNIQUE (operation_id, participant_order)
+      );
+    `);
+    const legacyTargetKey = 'registration-legacy\u0000session-legacy';
+    db.run(
+      `INSERT INTO dl_lifecycle_operations
+         (operation_id, target_type, target_key, agent_registration_id,
+          connector_installation_id, native_session_id, project_id,
+          deletion_generation, source_generation, status, created_at_ms,
+          completed_at_ms)
+       VALUES ('operation-legacy', 'source', ?, 'registration-legacy',
+               'installation-legacy', 'session-legacy', 'project-legacy',
+               2, 4, 'pending', 1, NULL)`,
+      legacyTargetKey,
+    );
+    db.run(
+      `INSERT INTO dl_lifecycle_participant_results
+         (operation_id, participant_name, participant_order, status, attempts,
+          next_retry_at_ms, last_error_code, completed_at_ms)
+       VALUES ('operation-legacy', 'legacy-owner', 0, 'pending', 1,
+               2, 'RETRYABLE_LEGACY_FAILURE', NULL)`,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17]);
+    expect(
+      db.all<{ name: string }>('PRAGMA table_info(dl_lifecycle_operations)'),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'turn_id' }),
+        expect.objectContaining({ name: 'native_turn_id' }),
+        expect.objectContaining({ name: 'failed_at_ms' }),
+      ]),
+    );
+    expect(
+      db.get<{
+        identity_scope: string;
+        turn_id: string | null;
+        native_turn_id: string | null;
+        status: string;
+      }>(
+        `SELECT identity_scope, turn_id, native_turn_id, status
+         FROM dl_lifecycle_operations WHERE operation_id = 'operation-legacy'`,
+      ),
+    ).toEqual({
+      identity_scope: 'LEGACY_UNSCOPED',
+      turn_id: null,
+      native_turn_id: null,
+      status: 'pending',
+    });
+  });
+
   it('migrates v16 Stop ownership into the canonical bridge identity', () => {
     const v16Migrations = join(dir, 'v16-migrations');
     mkdirSync(v16Migrations);

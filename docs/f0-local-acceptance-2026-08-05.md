@@ -1,8 +1,34 @@
 # Sapilume P1-F0 本机验收基线（2026-08-05）
 
-本文记录 F0-12 在当前用户真实环境的历史验收结果。普通记录，不是认证材料。
+本文记录 F0-12 在当前用户真实环境的历史验收与修复后复验结果。普通记录，不是认证材料。
 
-> 证据状态（2026-08-05 深审后）：下述真实安装、性能和连接结果属于修复前提交。深审修复已通过隔离环境全量门禁，但尚未对当前用户 Codex profile、`com.sapilume.core` LaunchAgent、Keychain 与运行中 core 执行 repair/重启/复验。因此本文保留历史事实，但不再作为现代码 F0-12 已完成的依据。
+> 证据状态（2026-08-06）：当前用户 Codex profile、`com.sapilume.core` LaunchAgent、Keychain、旧数据库与桌面 Control Center 已按现代码重新验收。2026-08-05 的性能数字继续作为历史基线；修复后完成性以本节新增的 2026-08-06 证据为准。
+
+## 修复后现代码复验（2026-08-06）
+
+### 环境与安全边界
+
+- macOS 15.7.4（24G517），当前用户 `zhuwei`，Node.js 26.5.0，codex-cli 0.146.0，Sapilume 插件 0.1.0。
+- 动作前已报告精确对象：`~/.codex` 中的 `sapilume-local` marketplace/Plugin、`~/Library/LaunchAgents/com.sapilume.core.plist` 与 label、Sapilume runtime/inventory、确定性 bootstrap/binding Keychain account。`~/Library/Application Support/Sapilume` 的数据库与日志必须保留；真实 capture/context 权限不开放。
+- 初始 installation id 为 `6cc9a34d-22ba-4336-860e-f71af29ba5eb`，端口 23117。复验前后 installation id、端口、数据库与权限状态均未漂移。
+
+### 真实环境暴露的根因与修复
+
+1. **已应用 migration 被事后改写，后继迁移假定了不存在的列**：真实 v15 数据库执行现代码 `repair` 时以 `no such column: turn_id` 失败；新建测试库会从被改写后的 0012 重放，因此此前全绿没有覆盖已落盘 predecessor。修复为恢复 0012 的已部署历史形状，让 0016 显式拥有 `identity_scope`、turn 字段与 terminal failure 的升级；旧 pending deletion 保持 `LEGACY_UNSCOPED`，通过既有 legacy owner 续跑，不丢弃、不伪造 ConnectorTurn。新增独立于当前 migration 文件的真实 v15 schema 回归及非空 pending operation 升级测试。
+2. **凭据命名已迁移，卸载所有权验证仍停留在旧命名**：第一次真实卸载已正确撤销插件、LaunchAgent 与 runtime，却因 identity registry 中三条确定性 account 被旧 validator 判为外部对象而返回 incomplete。没有靠重试利用“对象已删”绕过；新增红测后，让卸载器从 data-dir 与受支持 Agent catalog 推导精确 account，并继续兼容本安装已登记的历史 account。真实卸载随后一次通过，重装也恢复相同确定性所有权。
+
+### 复验动作与结果
+
+1. **repair 与旧库升级**：修复后 `repair` 成功，数据库 migration 1—17 连续；旧库复制品也原位升级通过。最终真实库两项 DataUsePermission 均为 `revoked / generation 1`，Project、Source、SourceRevision、ContentObject、ConnectorInbox、ConnectorTurn 均为 0。
+2. **普通受信任 Hook**：独立 Codex 会话明确清除父任务 thread 环境变量，且没有使用 `--dangerously-bypass-hook-trust`；SessionStart、UserPromptSubmit、Stop 均由已持久信任插件执行并正常返回。另以交互会话正常退出，数据库中的该 native session 随 SessionEnd 移除；第一次继承父 thread id 的混合证据被废弃，未计入结论。
+3. **桌面 Control Center**：重装前后均由产品 `open` 命令打开同一稳定地址。重装后实读显示系统正常、Codex 0.146.0、插件 0.1.0、MCP 已配置、两个数据用途关闭；Core 重启后没有活动 Hook 时如实显示“已断开”，没有沿用旧连接造绿。
+4. **launchd 重生**：先核对 PID 39975 的完整命令确为本仓库 Core，再执行强制终止；launchd 在 1.3 秒内以 PID 41143 拉起，端口 23117 与 canonical URL 不变，`doctor` 无 Connector gap。
+5. **卸载/重装对偶**：卸载后 Plugin、marketplace、LaunchAgent/plist、runtime、inventory、uninstall marker 与本安装三类确定性凭据均不存在；数据库、日志、installation identity 与 revoked 权限保留。随后 `install` 通过官方 Codex CLI 与 launchctl 恢复外部对象，三类凭据均存在，官方 `codex plugin list` / `codex mcp list` 与 `doctor` 一致。没有声称删除或保留一个复验前未确认存在的 backup key。
+6. **全量门禁**：`pnpm build`、strict `pnpm typecheck`、Core 456 + Connector 53 + Control Center 7（共 516）项单元/集成测试与 12 项 Playwright E2E 全部通过；真实 CLI 测试使用隔离 CODEX_HOME，真实 launchd 测试使用独立 label，未削减测试或功能。
+
+本次临时旧库复制品已移动到废纸篓 `/Users/zhuwei/.Trash/sapilume-f0-12-migration-repro.HLXbtv-20260806`，可恢复；真实数据目录未删除。
+
+## 2026-08-05 历史验收
 
 ## 环境
 
@@ -36,14 +62,12 @@
 - Hook 路径预算远低于 Codex 上游 10s deadline（约 60 倍余量），fail-open 保证 Codex 不被阻塞。
 - Inbox drain 的授权路径数字来自隔离测试环境（真实机数据权限保持关闭，不产生授权流量）。
 
-## 当前限制与复验项
+## 当前限制
 
-- 修复后 connector contract 已升级到 v7，Hook 定义与 bridge 构建已变化；必须在 Codex 官方交互中重新核实 Hook 信任、真实 Stop/SessionEnd payload 和普通重启后的持久性。一次性 bypass 只能证明协议链路，不能代替这项用户交互。
-- 桌面端与 CLI 共享同一插件面；修复后版本仍需一次真实桌面会话 smoke。
 - CLI 探测候选列表覆盖参考机布局（homebrew / npm-global）；新布局出现时扩充列表。错误或不可解析的 CLI/Plugin 定义现在会显式报错，不再伪装成“未安装”。
 - IDE extension 可检测但明确不支持（UNSUPPORTED_SURFACE），不报 CONNECTED。
 - F0 参考安装使用当前仓库的绝对 Node/core/bridge 路径；签名 runtime bundle、自动升级和面向其他用户的分发留到发布阶段。
-- 当前真实 LaunchAgent 指向本仓库构建产物。此次只完成源码与隔离验证，没有重启真实 core；在用户明确授权 F0-12 复验前，不声明当前运行进程已经加载本次修复。
+- capture/context 仍按 F0 边界保持关闭；这不是连接失败，只有 F1 出现真实 consumer 后才开放相应用途授权。
 
 ## F1 输入
 
@@ -54,7 +78,7 @@
 
 ## §12.2 退出条件走查（历史版本）
 
-修复前版本在当时的证据范围内全部满足；证据分布在各切片测试与本次真实验收：稳定地址双语首屏（F0-01/02 E2E + 真实首开）、检测默认 ENABLED 与期望/实际分离（真实观测）、未信任不报 CONNECTED 且不采集（真实观测 + 零落库）、CLI 真实连接（generation 1→2）、权限独立与未授权零保存（真实零落库）、身份稳定与 generation 语义（F0-05—07 测试 + 真实递增）、幂等/冲突/Stop cycle（F0-07）、Inbox 不成第二正文库（F0-07）、重启恢复与 Binding 修复（真实 kill -9 + F0-05）、删除/tombstone/备份不复活（F0-07/10）、关闭与撤权排空语义（F0-07）、失败全部安全可执行（各切片 + F0-10 备份失败族）、Hook 不阻塞（fail-open + 基线数字）、无空表空工具（ar_* seam 有真实行为与测试）。本次深审已证明其中部分跨切片契约仍有缺口，所以现版本必须重新执行 F0-12 才能恢复“全部满足”结论。
+修复前版本在当时的证据范围内全部满足；证据分布在各切片测试与本次真实验收：稳定地址双语首屏（F0-01/02 E2E + 真实首开）、检测默认 ENABLED 与期望/实际分离（真实观测）、未信任不报 CONNECTED 且不采集（真实观测 + 零落库）、CLI 真实连接（generation 1→2）、权限独立与未授权零保存（真实零落库）、身份稳定与 generation 语义（F0-05—07 测试 + 真实递增）、幂等/冲突/Stop cycle（F0-07）、Inbox 不成第二正文库（F0-07）、重启恢复与 Binding 修复（真实 kill -9 + F0-05）、删除/tombstone/备份不复活（F0-07/10）、关闭与撤权排空语义（F0-07）、失败全部安全可执行（各切片 + F0-10 备份失败族）、Hook 不阻塞（fail-open + 基线数字）、无空表空工具（ar_* seam 有真实行为与测试）。二次深审发现的跨切片缺口已按根因修复，并由 2026-08-06 现代码复验恢复“全部满足”结论。
 
 禁区确认：无越权持久化、无错误 Project 写入、无删除后复活、无伪报连接、无已接受事件无提示丢失、无重复事件覆盖原内容。
 
@@ -89,4 +113,4 @@ F0 完成不代表：Cognition 已实现、自动蒸馏可用、用户文件已�
 
 最终代码门禁：root typecheck、递归 build、453 core + 53 connector + 7 Control Center 单元/集成测试（共 513）与 12 Playwright E2E 全部通过；包含隔离 CODEX_HOME 的真实 Codex CLI/Hook、测试 label 的真实 launchd、真实浏览器跨端口与多标签页路径。`git diff --check` 和跳过/忽略/TODO 扫描通过。
 
-当前退出结论：代码与隔离验收已收口；真实 F0-12 复验尚未授权执行。必须先报告精确 profile、marketplace/plugin、LaunchAgent、Keychain account 与数据保留边界，再执行 repair/重启/真实 Hook/桌面 smoke，之后才能把仓库状态恢复为 `F0_12_DONE`。
+当前退出结论：代码、隔离验收与当前参考机 F0-12 复验均已收口；2026-08-06 真实环境再发现的 migration predecessor 与确定性凭据卸载所有权根因也已修复并纳入全量门禁。仓库状态可恢复为 `F0_12_REVALIDATED`；该结论仍不扩大为 F1 能力或发布认证。

@@ -868,23 +868,25 @@ export class SapilumeInstaller {
     // even if that directory and its identity/database files were manually
     // removed before uninstall.
     const scopedAccount = bootstrapCredentialAccount(this.layout.dataDir);
+    const scopedBindingAccounts = new Set(
+      SUPPORTED_AGENT_CATALOG.map((descriptor) =>
+        agentBindingCredentialAccount(this.layout.dataDir, descriptor.agentType),
+      ),
+    );
     addCredential(CONTROL_CENTER_BOOTSTRAP_SERVICE, scopedAccount);
     addCredential(CONNECTOR_BOOTSTRAP_SERVICE, scopedAccount);
-    for (const descriptor of SUPPORTED_AGENT_CATALOG) {
-      addCredential(
-        AGENT_BINDING_CREDENTIAL_SERVICE,
-        agentBindingCredentialAccount(this.layout.dataDir, descriptor.agentType),
-      );
+    for (const account of scopedBindingAccounts) {
+      addCredential(AGENT_BINDING_CREDENTIAL_SERVICE, account);
     }
     for (const entry of registeredAccounts) {
       const ownedBootstrap =
         (entry.service === CONTROL_CENTER_BOOTSTRAP_SERVICE ||
           entry.service === CONNECTOR_BOOTSTRAP_SERVICE) &&
-        retainedInstallationId !== null &&
-        entry.account === retainedInstallationId;
+        (entry.account === scopedAccount ||
+          (retainedInstallationId !== null && entry.account === retainedInstallationId));
       const ownedBinding =
         entry.service === AGENT_BINDING_CREDENTIAL_SERVICE &&
-        entry.account.startsWith('binding-');
+        (entry.account.startsWith('binding-') || scopedBindingAccounts.has(entry.account));
       if (ownedBootstrap || ownedBinding) {
         addCredential(entry.service, entry.account);
       } else {

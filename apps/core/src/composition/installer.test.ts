@@ -576,6 +576,33 @@ describe('SapilumeInstaller (fake ports)', () => {
     ).resolves.toBeNull();
   });
 
+  it('accepts registered deterministic credentials as owned during uninstall', async () => {
+    const homeDir = makeDir();
+    const layout = makeLayout(homeDir);
+    const ports = makePorts(homeDir);
+    const runtimeFiles = new ControlCenterRuntimeFiles(layout.dataDir);
+    runtimeFiles.ensureInstallationIdentity('installation-deterministic');
+    const scopedAccount = bootstrapCredentialAccount(layout.dataDir);
+    const bindingAccount = agentBindingCredentialAccount(layout.dataDir, 'codex');
+    const accounts = [
+      ['com.sapilume.control-center.bootstrap', scopedAccount],
+      ['com.sapilume.connector.bootstrap', scopedAccount],
+      [AGENT_BINDING_CREDENTIAL_SERVICE, bindingAccount],
+    ] as const;
+    for (const [service, account] of accounts) {
+      runtimeFiles.recordCredentialAccount(service, account);
+      await ports.credentials.create(service, account, 'secret-that-is-long-enough');
+    }
+
+    await new SapilumeInstaller(layout, ports).uninstall();
+
+    for (const [service, account] of accounts) {
+      await expect(ports.credentials.read(service, account)).resolves.toBeNull();
+    }
+    expect(runtimeFiles.listCredentialAccounts()).toEqual([]);
+    expect(existsSync(join(layout.dataDir, 'uninstall.in-progress'))).toBe(false);
+  });
+
   it('uses the retained account registry to clean every Keychain item when SQLite is corrupt', async () => {
     const homeDir = makeDir();
     const layout = makeLayout(homeDir);

@@ -40,7 +40,7 @@ export interface DataLifecycleRepository {
   nextDeletionParticipant(
     operationId: string,
     nowMs: number,
-  ): { deletion: SourceDeletion; participantName: string; attempts: number } | null;
+  ): { deletion: DurableSourceDeletion; participantName: string; attempts: number } | null;
   completeDeletionParticipant(operationId: string, participantName: string): void;
   recordDeletionParticipantFailure(input: {
     operationId: string;
@@ -103,6 +103,23 @@ export interface LegacySourceDeletion extends LegacySourceIdentity {
   readonly deletionGeneration: number;
   readonly sourceGeneration: number;
 }
+
+/**
+ * Durable work may predate ConnectorTurn. Its scope remains explicit so an
+ * in-flight legacy deletion is resumed through the existing legacy owner
+ * contract instead of being discarded or assigned an invented turn.
+ */
+export type DurableSourceDeletion =
+  | {
+      readonly identityScope: 'TURN_SCOPED';
+      readonly targetKey: string;
+      readonly deletion: SourceDeletion;
+    }
+  | {
+      readonly identityScope: 'LEGACY_UNSCOPED';
+      readonly targetKey: string;
+      readonly deletion: LegacySourceDeletion;
+    };
 
 /** Narrow read of a source's current generation for tombstone pinning. */
 export interface SourceGenerationPort {
@@ -388,7 +405,7 @@ export class DataLifecycle implements DataEligibilityPort {
         return terminal
           ? {
               operationId,
-              targetKey: sourceTargetKey(work.deletion),
+              targetKey: work.deletion.targetKey,
               participantName: work.participantName,
               errorCode: 'LIFECYCLE_PARTICIPANT_MISSING',
               attempts,
@@ -397,7 +414,11 @@ export class DataLifecycle implements DataEligibilityPort {
       }
       try {
         this.repository.transact(() => {
-          participant.propagateSourceDeletion(work.deletion);
+          if (work.deletion.identityScope === 'TURN_SCOPED') {
+            participant.propagateSourceDeletion(work.deletion.deletion);
+          } else {
+            participant.propagateLegacySourceDeletion(work.deletion.deletion);
+          }
           this.repository.completeDeletionParticipant(operationId, work.participantName);
         });
       } catch (error) {
@@ -425,7 +446,7 @@ export class DataLifecycle implements DataEligibilityPort {
         return terminal
           ? {
               operationId,
-              targetKey: sourceTargetKey(work.deletion),
+              targetKey: work.deletion.targetKey,
               participantName: work.participantName,
               errorCode: code,
               attempts,

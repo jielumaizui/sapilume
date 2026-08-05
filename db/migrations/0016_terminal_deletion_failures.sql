@@ -5,11 +5,12 @@ CREATE TABLE dl_lifecycle_operations_v2 (
   operation_id TEXT PRIMARY KEY,
   target_type TEXT NOT NULL CHECK (target_type = 'source'),
   target_key TEXT NOT NULL,
-  turn_id TEXT NOT NULL,
+  identity_scope TEXT NOT NULL CHECK (identity_scope IN ('TURN_SCOPED', 'LEGACY_UNSCOPED')),
+  turn_id TEXT,
   agent_registration_id TEXT NOT NULL,
   connector_installation_id TEXT NOT NULL,
   native_session_id TEXT NOT NULL,
-  native_turn_id TEXT NOT NULL,
+  native_turn_id TEXT,
   project_id TEXT NOT NULL,
   deletion_generation INTEGER NOT NULL CHECK (deletion_generation >= 1),
   source_generation INTEGER NOT NULL CHECK (source_generation >= 0),
@@ -21,6 +22,17 @@ CREATE TABLE dl_lifecycle_operations_v2 (
     (status = 'pending' AND completed_at_ms IS NULL AND failed_at_ms IS NULL)
     OR (status = 'completed' AND completed_at_ms IS NOT NULL AND failed_at_ms IS NULL)
     OR (status = 'failed' AND completed_at_ms IS NULL AND failed_at_ms IS NOT NULL)
+  ),
+  CHECK (
+    (identity_scope = 'TURN_SCOPED'
+      AND turn_id IS NOT NULL AND native_turn_id IS NOT NULL
+      AND target_key = turn_id || char(0) || agent_registration_id || char(0)
+        || connector_installation_id || char(0) || native_session_id || char(0)
+        || native_turn_id || char(0) || project_id)
+    OR
+    (identity_scope = 'LEGACY_UNSCOPED'
+      AND turn_id IS NULL AND native_turn_id IS NULL
+      AND target_key = agent_registration_id || char(0) || native_session_id)
   ),
   UNIQUE (target_type, target_key, deletion_generation)
 );
@@ -47,14 +59,38 @@ CREATE TABLE dl_lifecycle_participant_results_v2 (
   UNIQUE (operation_id, participant_order)
 );
 
+-- The predecessor schema did not enforce completion-shape invariants. Refuse
+-- corrupt persisted state instead of inventing timestamps or retry outcomes.
+CREATE TEMP TABLE migration_0016_state_guard (
+  valid INTEGER NOT NULL CHECK (valid = 1)
+);
+
+INSERT INTO migration_0016_state_guard (valid)
+SELECT CASE WHEN NOT EXISTS (
+  SELECT 1 FROM dl_lifecycle_operations
+  WHERE (status = 'pending' AND completed_at_ms IS NOT NULL)
+     OR (status = 'completed' AND completed_at_ms IS NULL)
+) THEN 1 ELSE 0 END;
+
+DELETE FROM migration_0016_state_guard;
+INSERT INTO migration_0016_state_guard (valid)
+SELECT CASE WHEN NOT EXISTS (
+  SELECT 1 FROM dl_lifecycle_participant_results
+  WHERE (status = 'pending' AND completed_at_ms IS NOT NULL)
+     OR (status = 'completed' AND completed_at_ms IS NULL)
+) THEN 1 ELSE 0 END;
+
+DROP TABLE migration_0016_state_guard;
+
 INSERT INTO dl_lifecycle_operations_v2 (
-  operation_id, target_type, target_key, turn_id, agent_registration_id,
+  operation_id, target_type, target_key, identity_scope, turn_id, agent_registration_id,
   connector_installation_id, native_session_id, native_turn_id, project_id,
   deletion_generation, source_generation, status, created_at_ms,
   completed_at_ms, failed_at_ms
 )
-SELECT operation_id, target_type, target_key, turn_id, agent_registration_id,
-       connector_installation_id, native_session_id, native_turn_id, project_id,
+SELECT operation_id, target_type, target_key, 'LEGACY_UNSCOPED', NULL,
+       agent_registration_id, connector_installation_id, native_session_id,
+       NULL, project_id,
        deletion_generation, source_generation, status, created_at_ms,
        completed_at_ms, NULL
 FROM dl_lifecycle_operations;

@@ -7,6 +7,7 @@ import {
 } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import {
   DataLifecycleStateCorrupt,
+  type DurableSourceDeletion,
   type DeletionOperationStatus,
   type DeletionTerminalFailure,
   type DataLifecycleRepository,
@@ -25,11 +26,13 @@ interface DeletionWorkRow {
   participant_name: string;
   attempts: number;
   next_retry_at_ms: number;
-  turn_id: string;
+  target_key: string;
+  identity_scope: string;
+  turn_id: string | null;
   agent_registration_id: string;
   connector_installation_id: string;
   native_session_id: string;
-  native_turn_id: string;
+  native_turn_id: string | null;
   project_id: string;
   deletion_generation: number;
   source_generation: number;
@@ -165,10 +168,10 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     );
     this.db.run(
       `INSERT INTO dl_lifecycle_operations
-         (operation_id, target_type, target_key, turn_id, agent_registration_id,
+         (operation_id, target_type, target_key, identity_scope, turn_id, agent_registration_id,
           connector_installation_id, native_session_id, native_turn_id, project_id,
           deletion_generation, source_generation, status, created_at_ms)
-       VALUES (?, 'source', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+       VALUES (?, 'source', ?, 'TURN_SCOPED', ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
       input.operationId,
       input.targetKey,
       input.turnId,
@@ -223,11 +226,12 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
   nextDeletionParticipant(
     operationId: string,
     nowMs: number,
-  ): { deletion: SourceDeletion; participantName: string; attempts: number } | null {
+  ): { deletion: DurableSourceDeletion; participantName: string; attempts: number } | null {
     const row = this.db.get<DeletionWorkRow>(
       `SELECT participant.participant_name, participant.attempts,
               participant.next_retry_at_ms,
-              operation.turn_id, operation.agent_registration_id,
+              operation.target_key, operation.identity_scope, operation.turn_id,
+              operation.agent_registration_id,
               operation.connector_installation_id, operation.native_session_id,
               operation.native_turn_id, operation.project_id,
               operation.deletion_generation, operation.source_generation
@@ -243,19 +247,49 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     if (row === undefined || row.next_retry_at_ms > nowMs) {
       return null;
     }
+    let deletion: DurableSourceDeletion;
+    if (
+      row.identity_scope === 'TURN_SCOPED' &&
+      row.turn_id !== null &&
+      row.native_turn_id !== null
+    ) {
+      deletion = {
+        identityScope: 'TURN_SCOPED',
+        targetKey: row.target_key,
+        deletion: {
+          turnId: row.turn_id,
+          agentRegistrationId: row.agent_registration_id,
+          connectorInstallationId: row.connector_installation_id,
+          nativeSessionId: row.native_session_id,
+          nativeTurnId: row.native_turn_id,
+          projectId: row.project_id,
+          deletionGeneration: row.deletion_generation,
+          sourceGeneration: row.source_generation,
+        },
+      };
+    } else if (
+      row.identity_scope === 'LEGACY_UNSCOPED' &&
+      row.turn_id === null &&
+      row.native_turn_id === null &&
+      row.target_key === `${row.agent_registration_id}\u0000${row.native_session_id}`
+    ) {
+      deletion = {
+        identityScope: 'LEGACY_UNSCOPED',
+        targetKey: row.target_key,
+        deletion: {
+          agentRegistrationId: row.agent_registration_id,
+          nativeSessionId: row.native_session_id,
+          deletionGeneration: row.deletion_generation,
+          sourceGeneration: row.source_generation,
+        },
+      };
+    } else {
+      throw new DataLifecycleStateCorrupt();
+    }
     return {
       participantName: row.participant_name,
       attempts: row.attempts,
-      deletion: {
-        turnId: row.turn_id,
-        agentRegistrationId: row.agent_registration_id,
-        connectorInstallationId: row.connector_installation_id,
-        nativeSessionId: row.native_session_id,
-        nativeTurnId: row.native_turn_id,
-        projectId: row.project_id,
-        deletionGeneration: row.deletion_generation,
-        sourceGeneration: row.source_generation,
-      },
+      deletion,
     };
   }
 
@@ -427,7 +461,8 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     const now = Date.now();
     this.db.run(
       `UPDATE dl_lifecycle_operations
-       SET turn_id = ?, agent_registration_id = ?, connector_installation_id = ?,
+       SET identity_scope = 'TURN_SCOPED', turn_id = ?,
+           agent_registration_id = ?, connector_installation_id = ?,
            native_session_id = ?, native_turn_id = ?, project_id = ?,
            source_generation = MAX(source_generation, ?),
            status = 'pending', completed_at_ms = NULL, failed_at_ms = NULL

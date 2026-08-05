@@ -1,7 +1,7 @@
 # Sapilume 代码仓库
 
-> 当前状态：P1_F0_REVIEW_REMEDIATED / F0_12_REVALIDATION_PENDING
-> 产品阶段：F0-01—F0-12 功能已经实现；2026-08-05 连片深审发现的根因已在代码与隔离环境修复并通过全量门禁。历史 F0-12 验收针对修复前版本，当前用户 Codex profile、LaunchAgent 与运行中 core 尚未按本次修复重新执行 repair/验收，因此不能把历史绿灯冒充为现代码的真实环境结论。
+> 当前状态：P1_F0_REVIEW_REMEDIATED / F0_12_REVALIDATED
+> 产品阶段：F0-01—F0-12 功能已经实现；2026-08-05 连片深审发现的根因已在代码与隔离环境修复。2026-08-06 又在当前用户真实环境发现并修复旧数据库迁移链与确定性 Keychain 凭据卸载所有权两个根因，随后完成普通 Hook、桌面 Control Center、repair、重启、卸载/重装对偶与全量门禁复验。
 
 ## 普通使用说明
 
@@ -29,7 +29,7 @@ F0-02 边界：UserControl 只写 `uc_*`，DataLifecycle 只写 `dl_*`；`UserCo
 
 F0-03 边界：Catalog 只列 Codex；Registration（UserControl 持久身份）、Preference（用户期望）与 ObservedState（gateway 内存观测，不落库）三者分离；首次部署已检测且兼容才默认 ENABLED，之后任何同步/重启都不自动打开；IDE-only 报 INCOMPATIBLE 不伪报支持；probe 按 surface 隔离失败并按 best-surface 仲裁。读取 `~/.codex` 配置的 Plugin/Hook 探测归属 F0-04；Binding、AgentSession、`lag_*` 表、bridge 与 NeedsAttention 均不在本切片。
 
-F0-04 边界：`packages/contracts` 只承载跨进程 wire 合同（当前 connector contract v7、runtime descriptor schema v2 与 Keychain service/account 命名）；`apps/codex-connector` 是两个无状态 bridge（`sapilume-codex --hook|--mcp`），不打开 SQLite、不持久化、stdout 只有 Hook 响应、永远 fail-open；插件安装/修复/卸载只走 `codex plugin marketplace add/remove` 与 `codex plugin add/remove` 官方命令，渲染绝对路径进 Sapilume 自有 marketplace 目录，不直接改 Codex 配置；插件探测纯文件只读（config.toml + cache），生产路径不 spawn codex；MCP 只暴露 content-free 的 `connector_status`，不是采集旁路。已核实事实：Hook schema 无稳定 invocation/retry identity（同进程重试幂等、新 invocation 新 observation，codec 已固化）；CLI 内容事件带稳定 session_id/turn_id（真实 payload fixture）；未信任 Hook 被 Codex 跳过、一次性 bypass 可运行（行为测试实证）；`.mcp.json` 不展开环境变量；插件 hooks.json 不接受顶层 description。现代码仍需 F0-12 复验真实 Stop/SessionEnd、桌面端 payload 与信任持久化。
+F0-04 边界：`packages/contracts` 只承载跨进程 wire 合同（当前 connector contract v7、runtime descriptor schema v2 与 Keychain service/account 命名）；`apps/codex-connector` 是两个无状态 bridge（`sapilume-codex --hook|--mcp`），不打开 SQLite、不持久化、stdout 只有 Hook 响应、永远 fail-open；插件安装/修复/卸载只走 `codex plugin marketplace add/remove` 与 `codex plugin add/remove` 官方命令，渲染绝对路径进 Sapilume 自有 marketplace 目录，不直接改 Codex 配置；插件探测纯文件只读（config.toml + cache），生产路径不 spawn codex；MCP 只暴露 content-free 的 `connector_status`，不是采集旁路。已核实事实：Hook schema 无稳定 invocation/retry identity（同进程重试幂等、新 invocation 新 observation，codec 已固化）；CLI 内容事件带稳定 session_id/turn_id（真实 payload fixture）；未信任 Hook 被 Codex 跳过、一次性 bypass 可运行（行为测试实证）；`.mcp.json` 不展开环境变量；插件 hooks.json 不接受顶层 description。2026-08-06 已在当前真实 profile 以持久信任且不带 bypass 的独立 Codex 会话复验 SessionStart、UserPromptSubmit、Stop 与正常退出的 SessionEnd。
 
 F0-05 边界：`uc_local_agent_bindings` 只存 binding 元数据与 secret 的 SHA-256 指纹，secret 只存 Keychain、不进 URL/命令行/日志；`lag_agent_sessions` 存 generation 与 native session last-seen；bootstrap（InstallationBootstrapCredential）与 exchange（Binding token）分路，无全局 principal 总闸门；generation 只在 core 重启或 rebind 时递增，resume/compact/并发会话不递增；binding 建立经 per-agent 串行段防止并发首握分裂 Keychain 与 DB 指纹；secret 丢失或指纹失配自动修复，installation 冲突必须用户在 Control Center 确认 rebind；关闭开关只终止 session 与新交换，不发 RunStop、不删历史，重开免重绑；bridge 的 core kickstart 只有一次有界尝试。
 
@@ -45,9 +45,9 @@ F0-10 边界：备份为 AES-256-GCM 整体加密归档（密钥只在本机 Key
 
 F0-11 边界：macOS 参考安装布局全部绝对路径；LaunchAgent 只经 `launchctl bootstrap/bootout` 管理（plist 0700/0600），Plugin/Marketplace 只经官方 Codex CLI 注册与移除；external change inventory 逐项记录精确对象与恢复动作（中途崩溃经 probe 补记）；installer/repair/uninstall 编排均有对偶，卸载不删除用户数据目录；健康等待比对 launchd pid 与 runtime 描述符 pid，外部 core 占用时明确报错；首次自动打开由 core 自身的设置标记唯一承载；真实 launchd 以唯一测试标签验证加载/杀后重生/卸载无残留，测试只用隔离 home 与 CODEX_HOME。
 
-F0-12 边界：修复前版本曾在真实 profile 与启动项完成验收，历史证据与性能基线见 `docs/f0-local-acceptance-2026-08-05.md`。本次深审后只完成源码、临时数据库、隔离 CODEX_HOME、测试 LaunchAgent 与浏览器 E2E 验证；没有对当前用户 profile、`com.sapilume.core` LaunchAgent 或 Keychain 执行 install/repair/uninstall，也没有重启当前真实 core。重新触及这些对象前必须先输出精确目标清单，再经用户明确授权执行 F0-12 复验。
+F0-12 边界：当前用户真实 profile、`com.sapilume.core` LaunchAgent、确定性 Keychain account 与保留的数据目录已按授权完成复验。真实旧库从 migration 1—15 升至 17；`repair`、普通受信任 Hook、正常 SessionEnd、桌面 Control Center、精确 PID 强杀后的 launchd 重生、完整卸载与重装均通过。卸载保留数据库和日志，移除并在重装时恢复 marketplace/plugin、LaunchAgent、runtime/inventory 与本安装拥有的三类凭据；真实数据用途保持 revoked generation 1，业务数据计数为 0。证据与历史性能基线见 `docs/f0-local-acceptance-2026-08-05.md`。
 
-F0-01—F0-11 的现代码门禁已收口，F0-12 现版本复验待执行；F0 不代表 Cognition/自动蒸馏/用户文件/多类型 Agent/Windows 安装已实现。
+F0-01—F0-12 的现代码与当前参考机验收均已收口；F0 不代表 Cognition/自动蒸馏/用户文件/多类型 Agent/Windows 安装已实现。
 
 开始任何实现前，完整阅读：
 

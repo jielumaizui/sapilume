@@ -233,6 +233,56 @@ describe('DataLifecycle data use permissions', () => {
     expect(completed).toEqual(['inbox', 'source:4']);
   });
 
+  it('resumes migrated pre-ConnectorTurn deletion work through the legacy owner contract', () => {
+    const targetKey = 'registration-legacy\u0000session-legacy';
+    db.run(
+      `INSERT INTO dl_lifecycle_operations
+         (operation_id, target_type, target_key, identity_scope, turn_id,
+          agent_registration_id, connector_installation_id, native_session_id,
+          native_turn_id, project_id, deletion_generation, source_generation,
+          status, created_at_ms)
+       VALUES ('operation-legacy', 'source', ?, 'LEGACY_UNSCOPED', NULL,
+               'registration-legacy', 'installation-legacy', 'session-legacy',
+               NULL, 'project-legacy', 2, 4, 'pending', 1)`,
+      targetKey,
+    );
+    db.run(
+      `INSERT INTO dl_lifecycle_participant_results
+         (operation_id, participant_name, participant_order, status, attempts,
+          next_retry_at_ms, last_error_code, completed_at_ms, failed_at_ms)
+       VALUES ('operation-legacy', 'legacy-owner', 0, 'pending', 1,
+               2, 'RETRYABLE_LEGACY_FAILURE', NULL, NULL)`,
+    );
+    const applied: string[] = [];
+    dataLifecycle.attachLifecycle(
+      [
+        {
+          participantName: 'legacy-owner',
+          propagateSourceDeletion: () => {
+            throw new Error('legacy work must not be assigned an invented ConnectorTurn');
+          },
+          propagateLegacySourceDeletion: (deletion) =>
+            applied.push(
+              `${deletion.agentRegistrationId}:${deletion.nativeSessionId}:${deletion.sourceGeneration}`,
+            ),
+        },
+      ],
+      { currentSourceGeneration: () => null },
+      TEST_DELETION_RETRY_POLICY,
+    );
+
+    expect(dataLifecycle.resumePendingDeletions(2)).toEqual({
+      attemptedOperations: 1,
+      terminalFailures: [],
+    });
+    expect(applied).toEqual(['registration-legacy:session-legacy:4']);
+    expect(
+      db.get<{ status: string }>(
+        "SELECT status FROM dl_lifecycle_operations WHERE operation_id = 'operation-legacy'",
+      ),
+    ).toEqual({ status: 'completed' });
+  });
+
   it('ends a repeatedly failing deletion honestly and blocks later owners without retrying forever', () => {
     let failing = true;
     const completed: string[] = [];
