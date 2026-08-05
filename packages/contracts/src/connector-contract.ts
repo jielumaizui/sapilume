@@ -7,7 +7,7 @@ import { z } from 'zod';
  * browser-safe subpath exports.
  */
 
-export const CONNECTOR_CONTRACT_VERSION = 7;
+export const CONNECTOR_CONTRACT_VERSION = 8;
 
 /**
  * Keychain service name of the InstallationBootstrapCredential, shared by the
@@ -192,6 +192,63 @@ export const SessionEndedResponseSchema = z
   })
   .strict();
 export type SessionEndedResponse = z.infer<typeof SessionEndedResponseSchema>;
+
+/** Canonical wire representation of macOS `ps lstart` output. */
+export function canonicalProcessStartMarker(value: string): string {
+  return value.trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * A process identity is PID + immutable start marker, never PID alone. The
+ * marker prevents a reused PID from being mistaken for the Codex host that
+ * emitted the Stop observation. No command line or user content crosses the
+ * wire.
+ */
+export const HostProcessIdentitySchema = z
+  .object({
+    // Darwin's pid_max is 99,999; bounding here also prevents one malformed
+    // bootstrap request from invalidating the whole batched `ps -p` probe.
+    pid: z.number().int().min(2).max(99_999),
+    startedAt: z
+      .string()
+      .min(1)
+      .max(128)
+      .refine((value) => value === canonicalProcessStartMarker(value), {
+        message: 'process start marker must use canonical whitespace',
+      }),
+  })
+  .strict();
+export type HostProcessIdentity = z.infer<typeof HostProcessIdentitySchema>;
+
+/**
+ * POST /internal/v1/bootstrap/session-end-watch — registers positive
+ * process-exit evidence from a non-terminal Hook observation. Stop itself is
+ * not a terminal signal: another hook may request continuation and produce
+ * another Stop.
+ */
+export const SessionEndWatchRequestSchema = z
+  .object({
+    agentType: z.literal('codex'),
+    codexInstallationId: z.string().min(1),
+    nativeSessionId: z.string().min(1),
+    hostProcess: HostProcessIdentitySchema,
+  })
+  .strict();
+export type SessionEndWatchRequest = z.infer<typeof SessionEndWatchRequestSchema>;
+
+export const SessionEndWatchResponseSchema = z
+  .object({
+    contractVersion: z.literal(CONNECTOR_CONTRACT_VERSION),
+    outcome: z.enum([
+      'WATCHING',
+      'ALREADY_WATCHING',
+      'WATCH_REPLACED',
+      'ENDED',
+      'NO_ACTIVE_SESSION',
+    ]),
+  })
+  .strict();
+export type SessionEndWatchResponse = z.infer<typeof SessionEndWatchResponseSchema>;
 
 /** Connector event kinds exchanged between bridge and core (F0-06+). */
 export const ConnectorEventKindSchema = z.enum([

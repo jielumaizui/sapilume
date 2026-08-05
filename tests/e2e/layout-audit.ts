@@ -59,7 +59,7 @@ export async function expectLayoutIntegrity(page: Page, label: string): Promise<
       }
     }
 
-    const stack = main?.querySelector<HTMLElement>(':scope > .page-stack');
+    const stack = main?.querySelector<HTMLElement>(':scope > [data-page-stack]');
     const stackChildren = Array.from(stack?.children ?? []).filter(isRendered);
     for (let index = 1; index < stackChildren.length; index += 1) {
       const previous = stackChildren[index - 1];
@@ -78,7 +78,7 @@ export async function expectLayoutIntegrity(page: Page, label: string): Promise<
 
     const controls = Array.from(
       document.querySelectorAll<HTMLElement>(
-        'button, input:not([type="hidden"]), select, a.button-link',
+        'button, input:not([type="hidden"]), select, textarea, a[href], [role="button"]',
       ),
     ).filter(isRendered);
     for (const control of controls) {
@@ -140,6 +140,32 @@ export async function expectLayoutIntegrity(page: Page, label: string): Promise<
   });
 
   expect(issues, `${label} layout issues`).toEqual([]);
+}
+
+export async function expectFixedGardenHeroLines(page: Page, label: string): Promise<void> {
+  const result = await page.locator('[data-garden-hero]').evaluate((hero) => {
+    const lines = Array.from(hero.querySelectorAll<HTMLElement>('[data-garden-hero-line]'));
+    return {
+      lineCount: lines.length,
+      lines: lines.map((line) => {
+        const range = document.createRange();
+        range.selectNodeContents(line);
+        return {
+          fragments: Array.from(range.getClientRects()).filter(
+            (rect) => rect.width > 0 && rect.height > 0,
+          ).length,
+          overflow: line.scrollWidth - line.clientWidth,
+          whiteSpace: getComputedStyle(line).whiteSpace,
+        };
+      }),
+    };
+  });
+  expect(result.lineCount, `${label} fixed hero slot count`).toBe(2);
+  for (const [index, line] of result.lines.entries()) {
+    expect(line.fragments, `${label} hero slot ${index + 1} visual lines`).toBe(1);
+    expect(line.overflow, `${label} hero slot ${index + 1} overflow`).toBeLessThanOrEqual(1);
+    expect(line.whiteSpace, `${label} hero slot ${index + 1} wrapping rule`).toBe('nowrap');
+  }
 }
 
 async function expectPairMode(

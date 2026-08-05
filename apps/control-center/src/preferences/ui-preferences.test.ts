@@ -14,7 +14,7 @@ describe('UI preferences', () => {
     expect(parseUiPreferences('null')).toEqual(DEFAULT_UI_PREFERENCES);
   });
 
-  it('keeps valid fields while rejecting invalid fields independently', () => {
+  it('resets the whole object when any field is invalid or unknown', () => {
     expect(
       parseUiPreferences(
         JSON.stringify({
@@ -24,11 +24,17 @@ describe('UI preferences', () => {
           businessState: 'must-not-enter-ui-preferences',
         }),
       ),
-    ).toEqual({
-      themePreference: 'moon',
-      reduceMotion: 'system',
-      textScale: '125',
-    });
+    ).toEqual(DEFAULT_UI_PREFERENCES);
+    expect(
+      parseUiPreferences(
+        JSON.stringify({
+          themePreference: 'moon',
+          reduceMotion: 'reduced',
+          textScale: '125',
+          businessState: 'must-not-enter-ui-preferences',
+        }),
+      ),
+    ).toEqual(DEFAULT_UI_PREFERENCES);
   });
 
   it('serializes only the versioned preference contract', () => {

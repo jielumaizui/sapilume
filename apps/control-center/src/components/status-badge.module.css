@@ -25,11 +25,16 @@
   color: var(--healthy-ink);
 }
 
-.attention,
-.failed {
+.attention {
   border-color: color-mix(in srgb, var(--attention-ink) 24%, transparent);
   background: var(--attention-bg);
   color: var(--attention-ink);
+}
+
+.failed {
+  border-color: color-mix(in srgb, var(--failed-ink) 24%, transparent);
+  background: var(--failed-bg);
+  color: var(--failed-ink);
 }
 
 .failed .marker {

@@ -3,18 +3,17 @@ import {
   NEEDS_ATTENTION_REGISTRY,
   type AgentConnectionReasonEntry,
 } from '@sapilume/core/agent-connection-contract';
+import { controlCenterClient } from '../../api/control-center-client';
+import { commandErrorText } from '../../api/command-error';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
 import { AgentInspectorContent } from '../../features/agents/AgentInspectorContent';
-import { chooseLocale } from '../../features/onboarding/api';
-import {
-  DiagnosticActivityInspectorContent,
-  NeedsAttentionInspectorContent,
-} from '../../features/system/SystemInspectorContent';
+import { DiagnosticActivityInspectorContent } from '../../features/diagnostics/DiagnosticActivityInspectorContent';
+import { NeedsAttentionInspectorContent } from '../../features/needs-attention/NeedsAttentionInspectorContent';
 import { translate as t } from '../../i18n';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
 import { useSession } from '../../session/SessionProvider';
-import { resolveInspectorEntity } from './inspector-model';
-import { useInspector } from './InspectorProvider';
+import { useInspector } from '../../inspector/InspectorProvider';
+import { resolveInspectorEntity } from '../../inspector/inspector-model';
 import styles from './inspector.module.css';
 
 const FOCUSABLE = [
@@ -33,7 +32,7 @@ export function InspectorPanel() {
   const closeButton = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const [languageBusy, setLanguageBusy] = useState(false);
-  const [languageFailed, setLanguageFailed] = useState(false);
+  const [languageError, setLanguageError] = useState<unknown | null>(null);
   const locale = session?.userControl.locale ?? 'en';
   const entity = useMemo(
     () => (session === null || descriptor === null ? null : resolveInspectorEntity(session, descriptor)),
@@ -103,11 +102,11 @@ export function InspectorPanel() {
 
   const changeLocale = async (nextLocale: 'zh' | 'en') => {
     setLanguageBusy(true);
-    setLanguageFailed(false);
+    setLanguageError(null);
     try {
-      replaceUserControl(await chooseLocale(nextLocale));
-    } catch {
-      setLanguageFailed(true);
+      replaceUserControl(await controlCenterClient.chooseLocale(nextLocale));
+    } catch (error) {
+      setLanguageError(() => error);
     } finally {
       setLanguageBusy(false);
     }
@@ -159,7 +158,9 @@ export function InspectorPanel() {
               <span aria-hidden="true">{resolvedTheme === 'dawn' ? '☼' : '☾'}</span>
             </button>
           </div>
-          {languageFailed ? <p role="alert">{t('commandFailed', locale)}</p> : null}
+          {languageError === null ? null : (
+            <p role="alert">{commandErrorText(languageError, locale)}</p>
+          )}
         </header>
         <div className={styles.body}>
           {entity?.kind === 'agent' ? (

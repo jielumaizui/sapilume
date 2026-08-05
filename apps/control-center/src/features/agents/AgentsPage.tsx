@@ -10,47 +10,36 @@ import type {
   Locale,
   ProjectState,
 } from '@sapilume/core/user-control-contract';
-import { useInspector } from '../../app/inspector/InspectorProvider';
-import { routeForId } from '../../app/route-registry';
+import { controlCenterClient } from '../../api/control-center-client';
+import { commandErrorText } from '../../api/command-error';
+import { useInspector } from '../../inspector/InspectorProvider';
 import { PageHeader } from '../../components/PageHeader';
-import { StatusBadge, type StatusTone } from '../../components/StatusBadge';
+import { StatusBadge } from '../../components/StatusBadge';
+import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
-import {
-  addAgentProjectMapping,
-  rebindAgent,
-  removeAgentProjectMapping,
-  reprobeAgents,
-  setAgentConnectionPreference,
-  setAgentDefaultProject,
-} from './api';
+import { agentObservedTone } from './agent-presentation';
 import styles from './agents.module.css';
 
 type RunAgentCommand = (
+  area: 'connection' | 'routing',
   command: () => Promise<AgentsCommandResponse>,
   onSuccess?: () => void,
 ) => void;
-
-function observedTone(state: AgentListEntry['observed']['state']): StatusTone {
-  if (state === 'CONNECTED') return 'healthy';
-  if (state === 'CONNECTING') return 'progress';
-  if (state === 'INCOMPATIBLE' || state === 'ERROR' || state === 'REBIND_REQUIRED') {
-    return 'attention';
-  }
-  return 'limited';
-}
 
 function AgentCard({
   agent,
   projects,
   locale,
   busy,
+  failure,
   runCommand,
 }: {
   agent: AgentListEntry;
   projects: readonly ProjectState[];
   locale: Locale;
   busy: boolean;
+  failure: { area: 'connection' | 'routing'; error: unknown } | null;
   runCommand: RunAgentCommand;
 }) {
   const { openInspector } = useInspector();
@@ -68,7 +57,9 @@ function AgentCard({
 
   const toggle = () => {
     const next: AgentConnectionPreference = enabled ? 'disabled' : 'enabled';
-    runCommand(() => setAgentConnectionPreference(agent.agentRegistrationId, next));
+    runCommand('connection', () =>
+      controlCenterClient.setAgentConnectionPreference(agent.agentRegistrationId, next),
+    );
   };
 
   return (
@@ -79,7 +70,7 @@ function AgentCard({
             <h2>{agent.displayName}</h2>
           </div>
           {version === null ? null : (
-            <p className="hint">{t('agentInstalledVersion', locale)} {version}</p>
+            <p className={primitives.hint}>{t('agentInstalledVersion', locale)} {version}</p>
           )}
         </div>
         <button
@@ -97,7 +88,7 @@ function AgentCard({
 
       <div className={styles.connectionGrid}>
         <section aria-labelledby={`expected-${agent.agentRegistrationId}`}>
-          <p className="eyebrow" id={`expected-${agent.agentRegistrationId}`}>
+          <p className={primitives.eyebrow} id={`expected-${agent.agentRegistrationId}`}>
             {t('agentExpectedConnection', locale)}
           </p>
           <strong>
@@ -108,30 +99,37 @@ function AgentCard({
           </button>
         </section>
         <section aria-labelledby={`observed-${agent.agentRegistrationId}`}>
-          <p className="eyebrow" id={`observed-${agent.agentRegistrationId}`}>
+          <p className={primitives.eyebrow} id={`observed-${agent.agentRegistrationId}`}>
             {t('agentObservedConnection', locale)}
           </p>
-          <StatusBadge tone={observedTone(agent.observed.state)}>{stateText}</StatusBadge>
+          <StatusBadge tone={agentObservedTone(agent.observed.state)}>{stateText}</StatusBadge>
           <p>{reason === null ? stateText : `${stateText} · ${reason.title}`}</p>
           {agent.observed.state === 'REBIND_REQUIRED' ? (
             <button
               type="button"
               disabled={busy}
-              onClick={() => runCommand(() => rebindAgent(agent.agentRegistrationId))}
+              onClick={() =>
+                runCommand('connection', () =>
+                  controlCenterClient.rebindAgent(agent.agentRegistrationId),
+                )
+              }
             >
               {t('agentRebind', locale)}
             </button>
           ) : null}
         </section>
       </div>
+      {failure?.area === 'connection' ? (
+        <p role="alert">{commandErrorText(failure.error, locale)}</p>
+      ) : null}
 
       <section className={styles.routing} aria-labelledby={`routing-${agent.agentRegistrationId}`}>
         <div className={styles.routingHeader}>
           <div>
-            <p className="eyebrow" id={`routing-${agent.agentRegistrationId}`}>
+            <p className={primitives.eyebrow} id={`routing-${agent.agentRegistrationId}`}>
               {t('agentRoutingTitle', locale)}
             </p>
-            <p className="hint">{t('agentMappingHint', locale)}</p>
+            <p className={primitives.hint}>{t('agentMappingHint', locale)}</p>
           </div>
           <label>
             <span>{t('agentDefaultProject', locale)}</span>
@@ -140,8 +138,8 @@ function AgentCard({
               value={agent.defaultProjectId ?? ''}
               disabled={busy}
               onChange={(event) =>
-                runCommand(() =>
-                  setAgentDefaultProject(
+                runCommand('routing', () =>
+                  controlCenterClient.setAgentDefaultProject(
                     agent.agentRegistrationId,
                     event.target.value === '' ? null : event.target.value,
                   ),
@@ -157,7 +155,7 @@ function AgentCard({
         </div>
 
         {agent.projectMappings.length === 0 ? (
-          <p className="hint">{t('agentMappingsEmpty', locale)}</p>
+          <p className={primitives.hint}>{t('agentMappingsEmpty', locale)}</p>
         ) : (
           <ul className={styles.mappingList} aria-label={t('agentMappingsTitle', locale)}>
             {agent.projectMappings.map((mapping) => (
@@ -167,7 +165,9 @@ function AgentCard({
                   type="button"
                   disabled={busy}
                   onClick={() =>
-                    runCommand(() => removeAgentProjectMapping(mapping.mappingId))
+                    runCommand('routing', () =>
+                      controlCenterClient.removeAgentProjectMapping(mapping.mappingId),
+                    )
                   }
                 >
                   {t('agentMappingRemove', locale)}
@@ -184,8 +184,9 @@ function AgentCard({
             const path = mappingPath.trim();
             if (path.length === 0 || mappingProjectId === '') return;
             runCommand(
+              'routing',
               () =>
-                addAgentProjectMapping(
+                controlCenterClient.addAgentProjectMapping(
                   agent.agentRegistrationId,
                   'cwd',
                   path,
@@ -216,29 +217,54 @@ function AgentCard({
           </select>
           <button type="submit" disabled={busy}>{t('agentMappingAdd', locale)}</button>
         </form>
+        {failure?.area === 'routing' ? (
+          <p role="alert">{commandErrorText(failure.error, locale)}</p>
+        ) : null}
       </section>
     </li>
   );
 }
 
-export default function AgentsPage() {
+export default function AgentsPage({ eyebrow, title }: { eyebrow: string; title: string }) {
   const { session, replaceAgents } = useSession();
   const locale = session?.userControl.locale ?? 'en';
-  const route = routeForId('agents');
   const [busy, setBusy] = useState(false);
-  const [commandFailed, setCommandFailed] = useState(false);
+  const [reprobeError, setReprobeError] = useState<unknown | null>(null);
+  const [agentFailure, setAgentFailure] = useState<{
+    agentRegistrationId: string;
+    area: 'connection' | 'routing';
+    error: unknown;
+  } | null>(null);
 
   if (session === null) return null;
 
-  const runCommand: RunAgentCommand = (command, onSuccess) => {
+  const runAgentCommand = (
+    agentRegistrationId: string,
+    area: 'connection' | 'routing',
+    command: () => Promise<AgentsCommandResponse>,
+    onSuccess?: () => void,
+  ) => {
     void (async () => {
       setBusy(true);
-      setCommandFailed(false);
+      setAgentFailure(null);
       try {
         replaceAgents(await command());
         onSuccess?.();
-      } catch {
-        setCommandFailed(true);
+      } catch (error) {
+        setAgentFailure({ agentRegistrationId, area, error });
+      } finally {
+        setBusy(false);
+      }
+    })();
+  };
+  const runReprobe = () => {
+    void (async () => {
+      setBusy(true);
+      setReprobeError(null);
+      try {
+        replaceAgents(await controlCenterClient.reprobeAgents());
+      } catch (error) {
+        setReprobeError(() => error);
       } finally {
         setBusy(false);
       }
@@ -248,25 +274,31 @@ export default function AgentsPage() {
   const connected = session.agents.filter((agent) => agent.observed.state === 'CONNECTED').length;
 
   return (
-    <div className="page-stack">
+    <div className={primitives.pageStack} data-page-stack>
       <PageHeader
-        eyebrow={route.label[locale]}
-        title={route.title[locale]}
+        eyebrow={eyebrow}
+        title={title}
         description={t('agentsDescription', locale)}
         action={
-          <button type="button" disabled={busy} onClick={() => runCommand(reprobeAgents)}>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={runReprobe}
+          >
             {t('agentsReprobe', locale)}
           </button>
         }
       />
-      {commandFailed ? <p role="alert">{t('commandFailed', locale)}</p> : null}
+      {reprobeError === null ? null : (
+        <p role="alert">{commandErrorText(reprobeError, locale)}</p>
+      )}
       <section className={styles.summary} aria-label={t('agentsTitle', locale)}>
         <div><span>{t('agentsDetectedSummary', locale)}</span><strong>{session.agents.length}</strong></div>
         <div><span>{t('agentsExpectedSummary', locale)}</span><strong>{expected}</strong></div>
         <div><span>{t('agentsObservedSummary', locale)}</span><strong>{connected}</strong></div>
       </section>
       {session.agents.length === 0 ? (
-        <section className="surface-card"><p>{t('agentsEmpty', locale)}</p></section>
+        <section className={primitives.surfaceCard}><p>{t('agentsEmpty', locale)}</p></section>
       ) : (
         <ul className={styles.agentList} aria-label={t('agentsListLabel', locale)}>
           {session.agents.map((agent) => (
@@ -276,7 +308,14 @@ export default function AgentsPage() {
               projects={session.projects}
               locale={locale}
               busy={busy}
-              runCommand={runCommand}
+              failure={
+                agentFailure?.agentRegistrationId === agent.agentRegistrationId
+                  ? agentFailure
+                  : null
+              }
+              runCommand={(area, command, onSuccess) =>
+                runAgentCommand(agent.agentRegistrationId, area, command, onSuccess)
+              }
             />
           ))}
         </ul>

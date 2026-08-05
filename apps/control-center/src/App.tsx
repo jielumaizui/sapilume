@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import { BrowserRouter } from 'react-router';
 import { AppRouter } from './app/AppRouter';
 import { InspectorPanel } from './app/inspector/InspectorPanel';
-import { InspectorProvider } from './app/inspector/InspectorProvider';
+import { InspectorProvider } from './inspector/InspectorProvider';
 import { Onboarding } from './features/onboarding/Onboarding';
 import { detectInitialLocale, translate as t, type Locale } from './i18n';
 import { UiPreferencesProvider } from './preferences/UiPreferencesProvider';
 import { SessionProvider, useSession } from './session/SessionProvider';
+import styles from './app/application-gate.module.css';
 
 function Application() {
   const { session, loadState, refresh } = useSession();
@@ -19,7 +20,7 @@ function Application() {
 
   if (loadState === 'failed') {
     return (
-      <main className="application-gate" role="alert">
+      <main className={styles.gate} role="alert">
         <p>{t('loadFailed', locale)}</p>
         <button type="button" onClick={() => void refresh().catch(() => undefined)}>
           {t('routeRetry', locale)}
@@ -28,7 +29,7 @@ function Application() {
     );
   }
   if (loadState === 'loading' || session === null) {
-    return <main className="application-gate">{t('loading', locale)}</main>;
+    return <main className={styles.gate}>{t('loading', locale)}</main>;
   }
   if (session.userControl.onboardingStep !== 'done') {
     return (

@@ -7,10 +7,11 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
 import { CORE_UNINSTALL_MARKER_FILENAME } from '@sapilume/contracts/runtime-descriptor';
-import { parseCodexHookMetadata } from './codex-codec.js';
+import { deferCodexHookContent, parseCodexHookMetadata } from './codex-codec.js';
 import {
   reportSessionEnd,
   reportSessionStart,
+  watchSessionEndForObservation,
   type HookBridgeEnvironment,
 } from './hook-main.js';
 
@@ -65,14 +66,28 @@ describe('hook bridge SessionStart handshake', () => {
           return;
         }
         response.writeHead(200, { 'content-type': 'application/json' });
+        if (path === '/internal/v1/bootstrap/session-end-watch') {
+          response.end(
+            JSON.stringify({
+              contractVersion: CONNECTOR_CONTRACT_VERSION,
+              outcome: 'WATCHING',
+            }),
+          );
+          return;
+        }
         if (path === '/internal/v1/bootstrap/session-ended') {
-          response.end(JSON.stringify({ contractVersion: 7, outcome: 'ENDED' }));
+          response.end(
+            JSON.stringify({
+              contractVersion: CONNECTOR_CONTRACT_VERSION,
+              outcome: 'ENDED',
+            }),
+          );
           return;
         }
         if (path === '/internal/v1/exchange/context/replay') {
           response.end(
             JSON.stringify({
-              contractVersion: 7,
+              contractVersion: CONNECTOR_CONTRACT_VERSION,
               outcome: 'DELIVERED',
               contextText: 'frozen compact context',
               contextPackIdentity: 'context-pack-1',
@@ -83,7 +98,7 @@ describe('hook bridge SessionStart handshake', () => {
         }
         response.end(
           JSON.stringify({
-            contractVersion: 7,
+            contractVersion: CONNECTOR_CONTRACT_VERSION,
             outcome: 'CONNECTED',
             reasonCode: null,
             bindingKeychainAccount: 'binding-reg-1',
@@ -124,6 +139,10 @@ describe('hook bridge SessionStart handshake', () => {
       // Keep kickstart tests off the machine's real LaunchAgent.
       launchAgentPlistPath: join(dir, 'no-such-agent.plist'),
       credentialReader: () => Promise.resolve(TEST_CREDENTIAL),
+      hostProcessIdentityReader: () => ({
+        pid: 300,
+        startedAt: 'Wed Aug 6 05:20:00 2026',
+      }),
       bridgeRequestId: 'bridge-request-test',
     };
   }
@@ -158,6 +177,19 @@ describe('hook bridge SessionStart handshake', () => {
     return event;
   }
 
+  function stopEvent() {
+    const fixture = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures', 'stop.json'),
+      'utf8',
+    );
+    const raw = fixture;
+    const event = parseCodexHookMetadata(raw);
+    if (event.kind !== 'ASSISTANT_STOP_OBSERVED') {
+      throw new Error('fixture mismatch');
+    }
+    return deferCodexHookContent(raw, event);
+  }
+
   it('reports SessionStart through the bootstrap channel with installation identity', async () => {
     await reportSessionStart(sessionStartEvent(), environment());
 
@@ -168,6 +200,19 @@ describe('hook bridge SessionStart handshake', () => {
       codexInstallationId: 'codex-installation-xyz',
       nativeSessionId: sessionStartEvent().sessionId,
       sessionStartSource: 'startup',
+    });
+  });
+
+  it('can register host exit from SessionStart before any Stop exists', async () => {
+    const event = sessionStartEvent();
+
+    await expect(watchSessionEndForObservation(event, environment())).resolves.toBe(true);
+
+    expect(received).toHaveLength(1);
+    expect(received[0]?.path).toBe('/internal/v1/bootstrap/session-end-watch');
+    expect(received[0]?.body).toMatchObject({
+      nativeSessionId: event.sessionId,
+      hostProcess: { pid: 300, startedAt: 'Wed Aug 6 05:20:00 2026' },
     });
   });
 
@@ -182,6 +227,47 @@ describe('hook bridge SessionStart handshake', () => {
       nativeSessionId: sessionEndEvent().sessionId,
       reason: sessionEndEvent().reason,
     });
+  });
+
+  it('registers the exact Codex host after Stop without synthesizing SessionEnd', async () => {
+    const event = stopEvent();
+
+    await expect(watchSessionEndForObservation(event, environment())).resolves.toBe(true);
+
+    expect(received).toHaveLength(1);
+    expect(received[0]?.path).toBe('/internal/v1/bootstrap/session-end-watch');
+    expect(received[0]?.body).toEqual({
+      agentType: 'codex',
+      codexInstallationId: 'codex-installation-xyz',
+      nativeSessionId: event.sessionId,
+      hostProcess: {
+        pid: 300,
+        startedAt: 'Wed Aug 6 05:20:00 2026',
+      },
+    });
+  });
+
+  it('registers repeated Stop continuations but never closes from Stop itself', async () => {
+    const event = stopEvent();
+
+    await expect(watchSessionEndForObservation(event, environment())).resolves.toBe(true);
+    await expect(watchSessionEndForObservation(event, environment())).resolves.toBe(true);
+
+    expect(received.map((request) => request.path)).toEqual([
+      '/internal/v1/bootstrap/session-end-watch',
+      '/internal/v1/bootstrap/session-end-watch',
+    ]);
+  });
+
+  it('records a gap instead of watching an unidentified process', async () => {
+    await expect(
+      watchSessionEndForObservation(stopEvent(), {
+        ...environment(),
+        hostProcessIdentityReader: () => null,
+      }),
+    ).resolves.toBe(false);
+
+    expect(received).toHaveLength(0);
   });
 
   it('replays the frozen Context on compact without calling the build route', async () => {
@@ -241,7 +327,7 @@ const server = createServer((req, res) => {
     appendFileSync(${JSON.stringify(stubLog)}, body + '\\n');
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({
-      contractVersion: 7, outcome: 'CONNECTED', reasonCode: null,
+      contractVersion: ${CONNECTOR_CONTRACT_VERSION}, outcome: 'CONNECTED', reasonCode: null,
       bindingKeychainAccount: 'binding-reg-1', sessionGeneration: 1,
       preference: 'enabled', dataUses: [],
     }));

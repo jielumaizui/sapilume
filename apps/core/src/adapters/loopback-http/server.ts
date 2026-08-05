@@ -1,8 +1,8 @@
-import { createReadStream, existsSync, statSync } from 'node:fs';
-import { extname, join, resolve, sep } from 'node:path';
+import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
+import { extname, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   BootstrapHandshakeRequestSchema,
   BootstrapHandshakeResponseSchema,
@@ -19,12 +19,16 @@ import {
   ContextReplayRequestSchema,
   SessionEndedRequestSchema,
   SessionEndedResponseSchema,
+  SessionEndWatchRequestSchema,
+  SessionEndWatchResponseSchema,
 } from '@sapilume/contracts/connector-contract';
 import {
   AgentsCommandResponseSchema,
   BackupCreateCommandSchema,
   BackupCreateResponseSchema,
   BackupRestoreCommandSchema,
+  BackupRestoreReceiptCommandSchema,
+  BackupRestoreReceiptResponseSchema,
   BackupRestoreResponseSchema,
   ControlCenterSessionBootstrapSchema,
   ControlCenterOpenTicketResponseSchema,
@@ -54,6 +58,11 @@ import type { ActivityLog } from '../../support/activity-log.js';
 import type { DiagnosticsReadModel } from '../../support/diagnostics-read-model.js';
 import type { NeedsAttention } from '../../support/needs-attention.js';
 import { RequestQuiescenceGate } from '../../support/request-quiescence.js';
+import {
+  SessionEndWatchCapacityExceeded,
+  SessionEndWatcherClosed,
+  type SessionEndWatcher,
+} from '../../support/session-end-watcher.js';
 import {
   AgentBindingInvalid,
   AgentConnectionDisabled,
@@ -112,6 +121,7 @@ export interface ControlCenterServerOptions {
   activityLog: ActivityLog;
   diagnosticsReadModel: DiagnosticsReadModel;
   backupRestore: BackupRestoreRoutes;
+  sessionEndWatcher: Pick<SessionEndWatcher, 'register' | 'cancel'>;
   transaction<T>(operation: () => T): T;
   requestGate?: RequestQuiescenceGate | undefined;
 }
@@ -145,6 +155,7 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 const RESERVED_CONTROL_CENTER_PATHS = ['/api', '/health', '/internal', '/assets'] as const;
+const NON_STATIC_CONTROL_CENTER_PATHS = ['/api', '/health', '/internal'] as const;
 
 function sendError(
   reply: FastifyReply,
@@ -245,6 +256,30 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   const canonicalHost = `${options.canonicalHostname}:${options.port}`.toLowerCase();
   const canonicalOrigin = `http://${canonicalHost}`;
   const canonicalAddress = `${canonicalOrigin}/`;
+  const restoreReceiptLifetimeMs = 5 * 60 * 1000;
+  const restoreReceipts = new Map<string, { sessionId: string; expiresAtMs: number }>();
+
+  const createRestoreReceipt = (): string => randomBytes(24).toString('base64url');
+
+  const registerRestoreReceipt = (sessionId: string, receipt: string): void => {
+    const now = Date.now();
+    for (const [storedReceipt, record] of restoreReceipts) {
+      if (record.expiresAtMs <= now) restoreReceipts.delete(storedReceipt);
+    }
+    restoreReceipts.set(receipt, { sessionId, expiresAtMs: now + restoreReceiptLifetimeMs });
+  };
+
+  const consumeRestoreReceipt = (sessionId: string, receipt: string): boolean => {
+    const record = restoreReceipts.get(receipt);
+    if (record === undefined) return false;
+    if (record.expiresAtMs <= Date.now()) {
+      restoreReceipts.delete(receipt);
+      return false;
+    }
+    if (record.sessionId !== sessionId) return false;
+    restoreReceipts.delete(receipt);
+    return true;
+  };
 
   const directLoopbackHosts = new Set([
     `127.0.0.1:${options.port}`,
@@ -450,11 +485,61 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
     }
     try {
-      return SessionEndedResponseSchema.parse(
+      const response = SessionEndedResponseSchema.parse(
         options.agentGateway.handleSessionEnded(parsed.data),
       );
+      await options.sessionEndWatcher.cancel(parsed.data);
+      return response;
     } catch (error) {
       if (error instanceof LocalAgentGatewayNotSynced) {
+        return sendError(reply, 503, error.code);
+      }
+      throw error;
+    }
+  });
+
+  app.post('/internal/v1/bootstrap/session-end-watch', async (request, reply) => {
+    if (!checkConnectorBootstrap(request, reply)) {
+      return;
+    }
+    const parsed = SessionEndWatchRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    }
+    try {
+      if (!options.agentGateway.isNativeSessionActive(parsed.data)) {
+        return SessionEndWatchResponseSchema.parse({
+          contractVersion: CONNECTOR_CONTRACT_VERSION,
+          outcome: 'NO_ACTIVE_SESSION',
+        });
+      }
+      const response = SessionEndWatchResponseSchema.parse(
+        await options.sessionEndWatcher.register(parsed.data),
+      );
+      if (response.outcome === 'ENDED') {
+        SessionEndedResponseSchema.parse(
+          options.agentGateway.handleSessionEnded({
+            agentType: parsed.data.agentType,
+            codexInstallationId: parsed.data.codexInstallationId,
+            nativeSessionId: parsed.data.nativeSessionId,
+            reason: 'codex_host_process_exited',
+          }),
+        );
+      } else if (!options.agentGateway.isNativeSessionActive(parsed.data)) {
+        // SessionEnd may have landed while the process probe was in flight.
+        // Its earlier cancel saw no watch, so retire the just-added fallback.
+        await options.sessionEndWatcher.cancel(parsed.data);
+        return SessionEndWatchResponseSchema.parse({
+          contractVersion: CONNECTOR_CONTRACT_VERSION,
+          outcome: 'NO_ACTIVE_SESSION',
+        });
+      }
+      return response;
+    } catch (error) {
+      if (error instanceof SessionEndWatchCapacityExceeded) {
+        return sendError(reply, 429, error.code);
+      }
+      if (error instanceof SessionEndWatcherClosed || error instanceof LocalAgentGatewayNotSynced) {
         return sendError(reply, 503, error.code);
       }
       throw error;
@@ -869,11 +954,23 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     if (!parsed.success) {
       return sendError(reply, 400, 'BACKUP_COMMAND_INVALID');
     }
+    const requestingSession = options.sessions.verify(webSessionToken(request));
+    if (requestingSession === null) {
+      return sendError(reply, 401, 'WEB_SESSION_INVALID');
+    }
     try {
       const result = await options.backupRestore.restore(parsed.data, (operation) =>
         requestGate.runExclusive(request.id, operation),
       );
-      return BackupRestoreResponseSchema.parse(result);
+      const receipt = createRestoreReceipt();
+      const response = BackupRestoreResponseSchema.parse({
+        ...result,
+        receipt,
+      });
+      // Register only after the complete response satisfies the public schema;
+      // an internal restore-contract failure must not leave an orphan receipt.
+      registerRestoreReceipt(requestingSession.sessionId, receipt);
+      return response;
     } catch (error) {
       const mapped = backupErrorResponse(reply, error);
       if (mapped !== undefined) {
@@ -883,13 +980,35 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     }
   });
 
+  app.post('/api/v1/backup/restore/receipt', async (request, reply) => {
+    const parsed = BackupRestoreReceiptCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'BACKUP_RESTORE_RECEIPT_INVALID');
+    }
+    const requestingSession = options.sessions.verify(webSessionToken(request));
+    if (requestingSession === null) {
+      return sendError(reply, 401, 'WEB_SESSION_INVALID');
+    }
+    return BackupRestoreReceiptResponseSchema.parse({
+      verified: consumeRestoreReceipt(requestingSession.sessionId, parsed.data.receipt),
+    });
+  });
+
   app.setNotFoundHandler((request, reply) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       sendError(reply, 404, 'NOT_FOUND');
       return;
     }
 
-    const pathname = new URL(request.url, 'http://localhost').pathname;
+    const pathname = decodeRequestPathname(new URL(request.url, 'http://localhost').pathname);
+    if (pathname === null) {
+      sendError(reply, 404, 'NOT_FOUND');
+      return;
+    }
+    if (isInReservedNamespace(pathname, NON_STATIC_CONTROL_CENTER_PATHS)) {
+      sendError(reply, 404, 'NOT_FOUND');
+      return;
+    }
     const staticFile = resolveStaticFile(uiRoot, pathname);
     if (staticFile !== null) {
       serveStaticFile(staticFile, reply);
@@ -900,28 +1019,51 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       sendError(reply, 404, 'NOT_FOUND');
       return;
     }
-    serveStaticFile(join(uiRoot, 'index.html'), reply);
+    serveUiEntry(uiRoot, reply);
   });
 
   app.get('/', (_request, reply) => {
-    serveStaticFile(join(uiRoot, 'index.html'), reply);
+    serveUiEntry(uiRoot, reply);
   });
 
   return app;
 }
 
 function resolveStaticFile(uiRoot: string, pathname: string): string | null {
-  let decodedPath: string;
+  const candidate = resolve(uiRoot, pathname.replace(/^\/+/, ''));
+  if (
+    !candidate.startsWith(uiRoot + sep) ||
+    !existsSync(candidate) ||
+    !statSync(candidate).isFile()
+  ) {
+    return null;
+  }
   try {
-    decodedPath = decodeURIComponent(pathname);
+    const realRoot = realpathSync(uiRoot);
+    const realCandidate = realpathSync(candidate);
+    return realCandidate.startsWith(realRoot + sep) ? realCandidate : null;
   } catch {
     return null;
   }
-  const candidate = resolve(uiRoot, decodedPath.replace(/^\/+/, ''));
-  if (!candidate.startsWith(uiRoot + sep)) {
+}
+
+function decodeRequestPathname(pathname: string): string | null {
+  let decoded = pathname;
+  for (let pass = 0; pass < 4; pass += 1) {
+    let next: string;
+    try {
+      next = decodeURIComponent(decoded);
+    } catch {
+      return null;
+    }
+    if (next === decoded) return decoded.includes('\0') ? null : decoded;
+    decoded = next;
+  }
+  try {
+    return decodeURIComponent(decoded) === decoded && !decoded.includes('\0') ? decoded : null;
+  } catch {
     return null;
   }
-  return existsSync(candidate) && statSync(candidate).isFile() ? candidate : null;
 }
 
 function isBrowserNavigation(request: FastifyRequest, pathname: string): boolean {
@@ -932,7 +1074,14 @@ function isBrowserNavigation(request: FastifyRequest, pathname: string): boolean
   if (extname(pathname) !== '') {
     return false;
   }
-  return !RESERVED_CONTROL_CENTER_PATHS.some(
+  return !isInReservedNamespace(pathname, RESERVED_CONTROL_CENTER_PATHS);
+}
+
+function isInReservedNamespace(
+  pathname: string,
+  namespaces: readonly string[],
+): boolean {
+  return namespaces.some(
     (reserved) => pathname === reserved || pathname.startsWith(`${reserved}/`),
   );
 }
@@ -943,13 +1092,26 @@ function acceptsHtml(header: string): boolean {
     if (mediaType?.toLowerCase() !== 'text/html') {
       return false;
     }
-    const quality = parameters.find((parameter) => parameter.toLowerCase().startsWith('q='));
-    if (quality === undefined) {
+    const quality = parameters
+      .map((parameter) => /^q\s*=\s*(.+)$/i.exec(parameter))
+      .find((match) => match !== null);
+    if (quality === undefined || quality === null) {
       return true;
     }
-    const value = Number(quality.slice(2));
+    const value = Number(quality[1]);
     return Number.isFinite(value) && value > 0;
   });
+}
+
+function serveUiEntry(uiRoot: string, reply: FastifyReply): FastifyReply {
+  const entry = resolveStaticFile(uiRoot, '/index.html');
+  if (entry === null) {
+    return reply
+      .code(503)
+      .type('text/plain; charset=utf-8')
+      .send('Control Center UI has not been built yet (apps/control-center/dist missing).');
+  }
+  return serveStaticFile(entry, reply);
 }
 
 function serveStaticFile(filePath: string, reply: FastifyReply): FastifyReply {

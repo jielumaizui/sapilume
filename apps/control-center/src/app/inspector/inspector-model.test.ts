@@ -5,7 +5,7 @@ import {
   removeInspectorDescriptor,
   resolveInspectorEntity,
   writeInspectorDescriptor,
-} from './inspector-model';
+} from '../../inspector/inspector-model';
 
 const session = {
   agents: [{ agentRegistrationId: 'agent/one' }],

@@ -1,0 +1,103 @@
+.sectionHeading {
+  display: flex;
+  min-width: 0;
+  align-items: start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.sectionHeading h2,
+.sectionHeading p {
+  margin-top: 0;
+}
+
+.permissionGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.permissionGrid li {
+  display: grid;
+  min-width: 0;
+  min-height: 210px;
+  align-content: space-between;
+  gap: 18px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  padding: 22px;
+  background:
+    linear-gradient(140deg, color-mix(in srgb, var(--sage) 44%, transparent), transparent 55%),
+    var(--surface-soft);
+}
+
+.permissionTitle {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.permissionTitle h3 {
+  margin: 0;
+  color: var(--forest);
+  font-size: 1.05rem;
+}
+
+.permissionGrid li > p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.permissionHint {
+  margin: 22px 0 0;
+  border-left: 3px solid var(--sun);
+  padding: 9px 0 9px 16px;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.boundarySection > div {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.boundarySection article {
+  min-width: 0;
+  border-top: 2px solid var(--moss);
+  padding: 16px 10px 0;
+}
+
+.boundarySection article > span {
+  color: var(--leaf);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.13em;
+}
+
+.boundarySection h3 {
+  margin: 8px 0 6px;
+  color: var(--forest);
+  font-size: 0.95rem;
+}
+
+.boundarySection p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.83rem;
+}
+
+@media (max-width: 1199px) {
+  .permissionGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .boundarySection > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

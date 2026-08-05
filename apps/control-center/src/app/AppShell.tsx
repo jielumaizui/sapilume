@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router';
+import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { translate as t } from '../i18n';
+import { controlCenterClient } from '../api/control-center-client';
+import { commandErrorText } from '../api/command-error';
 import { useUiPreferences } from '../preferences/UiPreferencesProvider';
 import { useSession } from '../session/SessionProvider';
-import { selectProject } from '../features/projects/api';
 import {
   CONTROL_CENTER_ROUTES,
-  NAVIGATION_GROUP_LABELS,
+  NAVIGATION_GROUP_LABEL_KEYS,
+  pathForRoute,
   routeForPath,
   type NavigationGroup,
 } from './route-registry';
@@ -19,12 +21,13 @@ export function AppShell() {
   const { session, replaceProjectCommand } = useSession();
   const { resolvedTheme, setThemePreference } = useUiPreferences();
   const [projectBusy, setProjectBusy] = useState(false);
-  const [projectFailed, setProjectFailed] = useState(false);
+  const [projectError, setProjectError] = useState<unknown | null>(null);
   const locale = session?.userControl.locale ?? 'en';
   const currentRoute = routeForPath(location.pathname);
 
   useEffect(() => {
-    const title = currentRoute?.title[locale] ?? t('notFoundTitle', locale);
+    const title =
+      currentRoute === undefined ? t('notFoundTitle', locale) : t(currentRoute.titleKey, locale);
     document.title = `${title} · Sapilume`;
   }, [currentRoute, locale]);
 
@@ -34,11 +37,11 @@ export function AppShell() {
 
   const chooseProject = async (projectId: string) => {
     setProjectBusy(true);
-    setProjectFailed(false);
+    setProjectError(null);
     try {
-      replaceProjectCommand(await selectProject(projectId));
-    } catch {
-      setProjectFailed(true);
+      replaceProjectCommand(await controlCenterClient.selectProject(projectId));
+    } catch (error) {
+      setProjectError(() => error);
     } finally {
       setProjectBusy(false);
     }
@@ -50,13 +53,17 @@ export function AppShell() {
         {t('skipToContent', locale)}
       </a>
       <aside className={styles.sidebar} aria-label={t('appName', locale)}>
-        <NavLink className={styles.brand ?? ''} to="/" aria-label={t('appName', locale)}>
+        <Link
+          className={styles.brand ?? ''}
+          to={pathForRoute('garden')}
+          aria-label={t('appName', locale)}
+        >
           <span className={styles.brandMark} aria-hidden="true">S</span>
           <span>
             <strong>Sapilume</strong>
             <small>{t('appTagline', locale)}</small>
           </span>
-        </NavLink>
+        </Link>
 
         <label className={styles.projectPicker}>
           <span>{t('sidebarProjectLabel', locale)}</span>
@@ -76,22 +83,25 @@ export function AppShell() {
               </option>
             ))}
           </select>
-          {projectFailed ? <span role="alert">{t('commandFailed', locale)}</span> : null}
+          {projectError === null ? null : (
+            <span role="alert">{commandErrorText(projectError, locale)}</span>
+          )}
         </label>
 
         <nav className={styles.navigation} aria-label={t('appName', locale)}>
           {GROUP_ORDER.map((group) => (
             <div className={styles.navigationGroup} key={group}>
-              <p>{NAVIGATION_GROUP_LABELS[group][locale]}</p>
+              <p>{t(NAVIGATION_GROUP_LABEL_KEYS[group], locale)}</p>
               {CONTROL_CENTER_ROUTES.filter((route) => route.group === group).map((route) => (
                 <NavLink
                   key={route.id}
                   to={route.path}
-                  end={route.path === '/'}
+                  end
+                  caseSensitive
                   className={({ isActive }) => (isActive ? styles.activeNav : styles.navItem)}
                 >
                   <span className={styles.navGlyph} aria-hidden="true" data-route={route.id} />
-                  <span>{route.label[locale]}</span>
+                  <span>{t(route.labelKey, locale)}</span>
                 </NavLink>
               ))}
             </div>
@@ -110,14 +120,22 @@ export function AppShell() {
       <div className={styles.workspace}>
         <header className={styles.topbar}>
           <div>
-            <p>{currentRoute?.label[locale] ?? t('notFoundTitle', locale)}</p>
-            <strong>{currentRoute?.title[locale] ?? t('notFoundTitle', locale)}</strong>
+            <p>
+              {currentRoute === undefined
+                ? t('notFoundTitle', locale)
+                : t(currentRoute.labelKey, locale)}
+            </p>
+            <strong>
+              {currentRoute === undefined
+                ? t('notFoundTitle', locale)
+                : t(currentRoute.titleKey, locale)}
+            </strong>
           </div>
           <div className={styles.topActions}>
             {session.needsAttention.length > 0 ? (
-              <NavLink to="/system">
+              <Link to={pathForRoute('system')}>
                 {t('needsAttentionTitle', locale)} · {session.needsAttention.length}
-              </NavLink>
+              </Link>
             ) : null}
             <button
               type="button"

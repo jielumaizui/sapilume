@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -88,6 +88,12 @@ function buildTestUi(root: string): string {
     '<!doctype html><html><body><div id="test-ui-entry">Sapilume UI</div></body></html>',
   );
   writeFileSync(join(uiDir, 'assets', 'app.js'), 'globalThis.sapilumeUiLoaded = true;');
+  writeFileSync(join(uiDir, 'api'), 'reserved API namespace must win');
+  writeFileSync(join(uiDir, 'health'), 'reserved health namespace must win');
+  writeFileSync(join(uiDir, 'internal'), 'reserved internal namespace must win');
+  const outsideFile = join(root, 'outside-ui.txt');
+  writeFileSync(outsideFile, 'must not be served through a UI symlink');
+  symlinkSync(outsideFile, join(uiDir, 'assets', 'outside-ui.txt'));
   return uiDir;
 }
 
@@ -151,6 +157,11 @@ async function makeServerOptions(
     backupRestore: {
       create: () => Promise.reject(new Error('backupRestore not wired in this test')),
       restore: () => Promise.reject(new Error('backupRestore not wired in this test')),
+    },
+    sessionEndWatcher: {
+      register: () =>
+        Promise.resolve({ contractVersion: CONNECTOR_CONTRACT_VERSION, outcome: 'WATCHING' }),
+      cancel: () => Promise.resolve(),
     },
     transaction: <T>(operation: () => T): T => db.transaction(operation),
   };
@@ -252,7 +263,11 @@ describe('loopback http adapter', () => {
     expect(headNavigation.statusCode).toBe(200);
     expect(headNavigation.headers['content-type']).toContain('text/html');
 
-    for (const accept of ['application/json', 'text/html;q=0, application/json']) {
+    for (const accept of [
+      'application/json',
+      'text/html;q=0, application/json',
+      'text/html; q = 0, application/json',
+    ]) {
       const nonNavigation = await app.inject({
         method: 'GET',
         url: '/agents',
@@ -291,12 +306,20 @@ describe('loopback http adapter', () => {
     for (const path of [
       '/api',
       '/api/v1/missing',
+      '/%61pi',
+      '/%61pi/v1/missing',
+      '/api%2Fv1/missing',
+      '/%2561pi/v1/missing',
       '/health',
       '/health/missing',
+      '/%68ealth/missing',
       '/internal',
       '/internal/missing',
+      '/%69nternal/missing',
       '/assets',
       '/assets/missing.js',
+      '/assets/outside-ui.txt',
+      '/%61ssets/missing',
       '/%2e%2e/package.json',
     ]) {
       const response = await app.inject({
@@ -916,7 +939,7 @@ describe('loopback http adapter', () => {
     });
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toMatchObject({
-      contractVersion: 7,
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
       agentType: 'codex',
       registration: { preference: 'disabled' },
       observed: { state: 'WAITING_FOR_AGENT', reasonCode: 'CODEX_NOT_FOUND' },
@@ -1022,6 +1045,217 @@ describe('loopback http adapter', () => {
     });
     expect(forged.statusCode).toBe(401);
     expect(forged.json().error.code).toBe('AGENT_BINDING_INVALID');
+    await app.close();
+  });
+
+  it('guards host-exit watches and lets real SessionEnd cancel the fallback', async () => {
+    const detected: CodexProbeResult = {
+      cli: { version: '0.142.0', error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+      ideExtensionError: null,
+      codexInstallationId: 'codex-installation-1',
+      codexInstallationIdError: null,
+    };
+    const options = await makeServerOptions(db, detected);
+    const registered: unknown[] = [];
+    const cancelled: unknown[] = [];
+    let watchOutcome: 'WATCHING' | 'ENDED' = 'WATCHING';
+    options.sessionEndWatcher = {
+      register: (request) => {
+        registered.push(request);
+        return Promise.resolve({
+          contractVersion: CONNECTOR_CONTRACT_VERSION,
+          outcome: watchOutcome,
+        });
+      },
+      cancel: (request) => {
+        cancelled.push(request);
+        return Promise.resolve();
+      },
+    };
+    const app = buildControlCenterServer({ ...options, port: 23117 });
+    const headers = {
+      host: '127.0.0.1:23117',
+      'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+      'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+      'content-type': 'application/json',
+    };
+    const identity = {
+      agentType: 'codex',
+      codexInstallationId: 'codex-installation-1',
+      nativeSessionId: 'native-session-1',
+    } as const;
+    const handshake = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers,
+      payload: { ...identity, sessionStartSource: 'startup' },
+    });
+    expect(handshake.json().outcome).toBe('CONNECTED');
+
+    const forgedContent = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/session-end-watch',
+      headers,
+      payload: {
+        ...identity,
+        hostProcess: { pid: 300, startedAt: 'Wed Aug 6 05:20:00 2026' },
+        prompt: 'must not cross the bootstrap route',
+      },
+    });
+    expect(forgedContent.statusCode).toBe(400);
+
+    const watch = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/session-end-watch',
+      headers,
+      payload: {
+        ...identity,
+        hostProcess: { pid: 300, startedAt: 'Wed Aug 6 05:20:00 2026' },
+      },
+    });
+    expect(watch.statusCode).toBe(200);
+    expect(watch.json()).toEqual({
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      outcome: 'WATCHING',
+    });
+    expect(registered).toHaveLength(1);
+    expect(cancelled).toHaveLength(0);
+
+    const ended = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/session-ended',
+      headers,
+      payload: { ...identity, reason: 'other' },
+    });
+    expect(ended.statusCode).toBe(200);
+    expect(ended.json()).toMatchObject({ outcome: 'ENDED' });
+    expect(cancelled).toEqual([{ ...identity, reason: 'other' }]);
+
+    const staleWatch = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/session-end-watch',
+      headers,
+      payload: {
+        ...identity,
+        hostProcess: { pid: 300, startedAt: 'Wed Aug 6 05:20:00 2026' },
+      },
+    });
+    expect(staleWatch.json()).toEqual({
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      outcome: 'NO_ACTIVE_SESSION',
+    });
+    expect(registered).toHaveLength(1);
+
+    const nextIdentity = { ...identity, nativeSessionId: 'native-session-2' };
+    const nextHandshake = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers,
+      payload: { ...nextIdentity, sessionStartSource: 'startup' },
+    });
+    expect(nextHandshake.json().outcome).toBe('CONNECTED');
+    watchOutcome = 'ENDED';
+    const alreadyExited = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/session-end-watch',
+      headers,
+      payload: {
+        ...nextIdentity,
+        hostProcess: { pid: 301, startedAt: 'Wed Aug 6 05:21:00 2026' },
+      },
+    });
+    expect(alreadyExited.json()).toEqual({
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      outcome: 'ENDED',
+    });
+    const registrationId = options.agentGateway.connectorStatus('codex').registration
+      ?.agentRegistrationId;
+    expect(registrationId).toEqual(expect.any(String));
+    expect(
+      new SqliteAgentSessionRepository(db).findOpen(registrationId as string)
+        ?.activeNativeSessionIds,
+    ).toEqual([]);
+    expect(cancelled).toHaveLength(1);
+    await app.close();
+  });
+
+  it('retires a watch when SessionEnd races its asynchronous process probe', async () => {
+    const detected: CodexProbeResult = {
+      cli: { version: '0.142.0', error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+      ideExtensionError: null,
+      codexInstallationId: 'codex-installation-1',
+      codexInstallationIdError: null,
+    };
+    const options = await makeServerOptions(db, detected);
+    const probeStarted = deferred();
+    const releaseProbe = deferred();
+    const cancelled: unknown[] = [];
+    options.sessionEndWatcher = {
+      register: async () => {
+        probeStarted.resolve();
+        await releaseProbe.promise;
+        return { contractVersion: CONNECTOR_CONTRACT_VERSION, outcome: 'WATCHING' };
+      },
+      cancel: (request) => {
+        cancelled.push(request);
+        return Promise.resolve();
+      },
+    };
+    const app = buildControlCenterServer({ ...options, port: 23117 });
+    const headers = {
+      host: '127.0.0.1:23117',
+      'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+      'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+      'content-type': 'application/json',
+    };
+    const identity = {
+      agentType: 'codex',
+      codexInstallationId: 'codex-installation-1',
+      nativeSessionId: 'native-session-race',
+    } as const;
+    const handshake = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers,
+      payload: { ...identity, sessionStartSource: 'startup' },
+    });
+    expect(handshake.json().outcome).toBe('CONNECTED');
+
+    const watchPromise = app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/session-end-watch',
+      headers,
+      payload: {
+        ...identity,
+        hostProcess: { pid: 300, startedAt: 'Wed Aug 6 05:20:00 2026' },
+      },
+    });
+    await probeStarted.promise;
+    const ended = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/session-ended',
+      headers,
+      payload: { ...identity, reason: 'other' },
+    });
+    expect(ended.json().outcome).toBe('ENDED');
+    releaseProbe.resolve();
+
+    const watch = await watchPromise;
+    expect(watch.json()).toEqual({
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      outcome: 'NO_ACTIVE_SESSION',
+    });
+    expect(cancelled).toEqual([
+      { ...identity, reason: 'other' },
+      {
+        ...identity,
+        hostProcess: { pid: 300, startedAt: 'Wed Aug 6 05:20:00 2026' },
+      },
+    ]);
     await app.close();
   });
 
@@ -1911,6 +2145,65 @@ describe('loopback http adapter', () => {
     const body = response.json() as { error: { code: string; details?: { backup?: unknown } } };
     expect(body.error.code).toBe('RESTORE_MAY_REINTRODUCE_OLD_DATA');
     expect(body.error.details?.backup).toEqual(preview);
+    await app.close();
+  });
+
+  it('issues a one-time restore receipt that only the restoring Web session can consume', async () => {
+    const preview = {
+      createdAtMs: 1_760_000_000_000,
+      maxMigrationVersion: 10,
+      installationId: 'installation-1',
+      inventory: {
+        projects: 1,
+        sources: 2,
+        sourceRevisions: 5,
+        pendingInboxEvents: 0,
+        deletionTombstones: 1,
+      },
+    };
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: 23117,
+      backupRestore: {
+        create: () => Promise.reject(new Error('not wired')),
+        restore: () => Promise.resolve({ restored: true as const, backup: preview }),
+      },
+    });
+    const restoringSession = await bootstrapSession(app, 23117);
+    const otherSession = await bootstrapSession(app, 23117);
+    const restore = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backup/restore',
+      headers: {
+        host: canonicalHost(23117),
+        origin: canonicalOrigin(23117),
+        'x-sapilume-web-session': restoringSession.sessionToken,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': restoringSession.csrf,
+      },
+      payload: { path: '/tmp/whatever.sapbk' },
+    });
+    expect(restore.statusCode).toBe(200);
+    const receipt = (restore.json() as { receipt: string }).receipt;
+    expect(receipt).toHaveLength(32);
+
+    const consume = (session: typeof restoringSession) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/backup/restore/receipt',
+        headers: {
+          host: canonicalHost(23117),
+          origin: canonicalOrigin(23117),
+          'x-sapilume-web-session': session.sessionToken,
+          'content-type': 'application/json',
+          'x-sapilume-csrf': session.csrf,
+        },
+        payload: { receipt },
+      });
+
+    expect((await consume(otherSession)).json()).toEqual({ verified: false });
+    expect((await consume(restoringSession)).json()).toEqual({ verified: true });
+    expect((await consume(restoringSession)).json()).toEqual({ verified: false });
     await app.close();
   });
 

@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
-import { routeForId } from '../../app/route-registry';
+import { controlCenterClient } from '../../api/control-center-client';
+import { commandErrorText } from '../../api/command-error';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
 import { PageHeader } from '../../components/PageHeader';
+import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
 import type {
@@ -11,33 +12,42 @@ import type {
   ThemePreference,
 } from '../../preferences/ui-preferences';
 import { useSession } from '../../session/SessionProvider';
-import { chooseLocale, restartOnboarding } from '../onboarding/api';
 import styles from './settings.module.css';
 
 type CopyState = 'idle' | 'copied' | 'failed';
 
-export default function SettingsPage() {
-  const navigate = useNavigate();
+export default function SettingsPage({
+  eyebrow,
+  title,
+  onOnboardingRestarted,
+}: {
+  eyebrow: string;
+  title: string;
+  onOnboardingRestarted: () => void;
+}) {
   const { session, replaceUserControl } = useSession();
   const { preferences, setThemePreference, setReduceMotion, setTextScale } =
     useUiPreferences();
   const locale = session?.userControl.locale ?? 'en';
-  const route = routeForId('settings');
-  const [busy, setBusy] = useState(false);
-  const [commandFailed, setCommandFailed] = useState(false);
+  const [languageBusy, setLanguageBusy] = useState(false);
+  const [languageError, setLanguageError] = useState<unknown | null>(null);
+  const [onboardingBusy, setOnboardingBusy] = useState(false);
+  const [onboardingError, setOnboardingError] = useState<unknown | null>(null);
   const [copyState, setCopyState] = useState<CopyState>('idle');
 
   if (session === null) return null;
 
-  const runUserControlCommand = async (command: () => ReturnType<typeof chooseLocale>) => {
-    setBusy(true);
-    setCommandFailed(false);
+  const runUserControlCommand = async (
+    command: () => ReturnType<typeof controlCenterClient.chooseLocale>,
+  ) => {
+    setLanguageBusy(true);
+    setLanguageError(null);
     try {
       replaceUserControl(await command());
-    } catch {
-      setCommandFailed(true);
+    } catch (error) {
+      setLanguageError(() => error);
     } finally {
-      setBusy(false);
+      setLanguageBusy(false);
     }
   };
 
@@ -52,29 +62,32 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="page-stack">
+    <div className={primitives.pageStack} data-page-stack>
       <PageHeader
-        eyebrow={route.label[locale]}
-        title={route.title[locale]}
+        eyebrow={eyebrow}
+        title={title}
         description={t('settingsDescription', locale)}
       />
-      {commandFailed ? <p role="alert">{t('commandFailed', locale)}</p> : null}
-
       <section className={styles.languageCard} aria-labelledby="language-heading">
         <div>
-          <p className="eyebrow">{t('languageLabel', locale)}</p>
+          <p className={primitives.eyebrow}>{t('languageLabel', locale)}</p>
           <h2 id="language-heading">{t('settingsLanguageTitle', locale)}</h2>
           <p>{t('chooseLanguageHint', locale)}</p>
         </div>
         <LanguageSwitch
           locale={locale}
-          disabled={busy}
-          onSelect={(next) => void runUserControlCommand(() => chooseLocale(next))}
+          disabled={languageBusy}
+          onSelect={(next) =>
+            void runUserControlCommand(() => controlCenterClient.chooseLocale(next))
+          }
         />
+        {languageError === null ? null : (
+          <p role="alert">{commandErrorText(languageError, locale)}</p>
+        )}
       </section>
 
       <section className={styles.appearanceCard} aria-labelledby="appearance-heading">
-        <p className="eyebrow">UI</p>
+        <p className={primitives.eyebrow}>UI</p>
         <h2 id="appearance-heading">{t('settingsAppearanceTitle', locale)}</h2>
         <div className={styles.preferenceGrid}>
           <label>
@@ -123,7 +136,7 @@ export default function SettingsPage() {
 
       <div className={styles.secondaryGrid}>
         <section aria-labelledby="stable-address-heading">
-          <p className="eyebrow">Local</p>
+          <p className={primitives.eyebrow}>{t('settingsLocalEyebrow', locale)}</p>
           <h2 id="stable-address-heading">{t('settingsAddressTitle', locale)}</h2>
           <p>{t('settingsAddressDescription', locale)}</p>
           <code>{session.controlCenterAddress}</code>
@@ -135,30 +148,33 @@ export default function SettingsPage() {
         </section>
 
         <section aria-labelledby="setup-heading">
-          <p className="eyebrow">Setup</p>
+          <p className={primitives.eyebrow}>{t('settingsSetupEyebrow', locale)}</p>
           <h2 id="setup-heading">{t('settingsSetupTitle', locale)}</h2>
           <p>{t('settingsSetupDescription', locale)}</p>
           <button
             type="button"
-            disabled={busy}
+            disabled={onboardingBusy}
             onClick={() =>
               void (async () => {
-                setBusy(true);
-                setCommandFailed(false);
+                setOnboardingBusy(true);
+                setOnboardingError(null);
                 try {
-                  const next = await restartOnboarding();
-                  navigate('/', { replace: true });
+                  const next = await controlCenterClient.restartOnboarding();
+                  onOnboardingRestarted();
                   replaceUserControl(next);
-                } catch {
-                  setCommandFailed(true);
+                } catch (error) {
+                  setOnboardingError(() => error);
                 } finally {
-                  setBusy(false);
+                  setOnboardingBusy(false);
                 }
               })()
             }
           >
             {t('homeOnboardingRerun', locale)}
           </button>
+          {onboardingError === null ? null : (
+            <p role="alert">{commandErrorText(onboardingError, locale)}</p>
+          )}
         </section>
       </div>
     </div>

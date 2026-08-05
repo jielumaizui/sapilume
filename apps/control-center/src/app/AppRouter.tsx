@@ -1,10 +1,24 @@
-import { Component, Suspense, lazy, type ErrorInfo, type ReactNode } from 'react';
+import {
+  Component,
+  Suspense,
+  lazy,
+  type ComponentType,
+  type ErrorInfo,
+  type ReactNode,
+} from 'react';
 import { Route, Routes, useLocation } from 'react-router';
 import { translate as t } from '../i18n';
+import { NotFoundPage } from '../pages/NotFoundPage';
+import type { PageEntryProps } from '../pages/page-entry';
 import { useSession } from '../session/SessionProvider';
 import { AppShell } from './AppShell';
-import { NotFoundPage } from './NotFoundPage';
-import { CONTROL_CENTER_ROUTES } from './route-registry';
+import {
+  CONTROL_CENTER_ROUTES,
+  pathForRoute,
+  type ControlCenterRoute,
+} from './route-registry';
+import primitives from '../components/primitives.module.css';
+import styles from './app-router.module.css';
 
 const LAZY_ROUTES = CONTROL_CENTER_ROUTES.map((route) => ({
   route,
@@ -34,7 +48,7 @@ function PageLoadFailure() {
   const { session } = useSession();
   const locale = session?.userControl.locale ?? 'en';
   return (
-    <section className="surface-card" role="alert">
+    <section className={primitives.surfaceCard} role="alert">
       <h1>{t('routeFailed', locale)}</h1>
       <button type="button" onClick={() => window.location.reload()}>
         {t('routeRetry', locale)}
@@ -49,10 +63,32 @@ function LazyPage({ children }: { children: ReactNode }) {
   const locale = session?.userControl.locale ?? 'en';
   return (
     <RouteErrorBoundary key={location.pathname} fallback={<PageLoadFailure />}>
-      <Suspense fallback={<p className="page-loading">{t('routeLoading', locale)}</p>}>
+      <Suspense fallback={<p className={styles.pageLoading}>{t('routeLoading', locale)}</p>}>
         {children}
       </Suspense>
     </RouteErrorBoundary>
+  );
+}
+
+function RegisteredPage({
+  Component,
+  route,
+}: {
+  Component: ComponentType<PageEntryProps>;
+  route: ControlCenterRoute;
+}) {
+  const { session } = useSession();
+  if (session === null) return null;
+  const locale = session.userControl.locale ?? 'en';
+  return (
+    <LazyPage>
+      <Component
+        eyebrow={t(route.labelKey, locale)}
+        title={t(route.titleKey, locale)}
+        gardenPath={pathForRoute('garden')}
+        dataPrivacyPath={pathForRoute('dataPrivacy')}
+      />
+    </LazyPage>
   );
 }
 
@@ -65,25 +101,18 @@ export function AppRouter() {
             <Route
               key={route.id}
               index
-              element={
-                <LazyPage>
-                  <Component />
-                </LazyPage>
-              }
+              element={<RegisteredPage Component={Component} route={route} />}
             />
           ) : (
             <Route
               key={route.id}
               path={route.path}
-              element={
-                <LazyPage>
-                  <Component />
-                </LazyPage>
-              }
+              caseSensitive
+              element={<RegisteredPage Component={Component} route={route} />}
             />
           ),
         )}
-        <Route path="*" element={<NotFoundPage />} />
+        <Route path="*" element={<NotFoundPage gardenPath={pathForRoute('garden')} />} />
       </Route>
     </Routes>
   );

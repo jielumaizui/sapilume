@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -15,7 +16,7 @@ import type {
   ProjectCommandResponse,
   UserControlState,
 } from '@sapilume/core/user-control-contract';
-import { fetchSession } from '../api/session-api';
+import { controlCenterClient } from '../api/control-center-client';
 import {
   replaceAgents as withAgents,
   replaceProjectCommand as withProjectCommand,
@@ -40,28 +41,28 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<ControlCenterSession | null>(null);
   const [loadState, setLoadState] = useState<SessionLoadState>('loading');
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const hasStableSession = useRef(false);
 
   const refresh = useCallback(async () => {
     try {
-      const next = await fetchSession();
+      const next = await controlCenterClient.loadSession();
       setSession(next);
+      hasStableSession.current = true;
       setLoadState('ready');
       setRefreshFailed(false);
     } catch (error) {
-      if (session === null) {
+      if (!hasStableSession.current) {
         setLoadState('failed');
       } else {
         setRefreshFailed(true);
       }
       throw error;
     }
-  }, [session]);
+  }, []);
 
   useEffect(() => {
     void refresh().catch(() => undefined);
-    // Initial loading is intentionally owned by the first refresh only.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [refresh]);
 
   const replaceUserControl = useCallback((next: UserControlState) => {
     setSession((current) => (current === null ? current : withUserControl(current, next)));

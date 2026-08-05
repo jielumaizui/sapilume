@@ -184,6 +184,10 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
         Promise.resolve(
           service.includes('agent-binding') ? BINDING_SECRET : BINDING_CREDENTIAL,
         ),
+      hostProcessIdentityReader: () => ({
+        pid: 300,
+        startedAt: 'Wed Aug 6 05:20:00 2026',
+      }),
       bridgeRequestId: 'bridge-request-test',
     };
   }

@@ -1,13 +1,16 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { ConnectorStatusResponse } from '@sapilume/contracts/connector-contract';
+import {
+  CONNECTOR_CONTRACT_VERSION,
+  type ConnectorStatusResponse,
+} from '@sapilume/contracts/connector-contract';
 import { describe, expect, it } from 'vitest';
 import { CoreClientError } from './core-client.js';
 import { buildConnectorMcpServer } from './mcp-main.js';
 
 function statusPayload(): ConnectorStatusResponse {
   return {
-    contractVersion: 7,
+    contractVersion: CONNECTOR_CONTRACT_VERSION,
     agentType: 'codex',
     registration: { agentRegistrationId: 'reg-1', preference: 'enabled' },
     observed: {

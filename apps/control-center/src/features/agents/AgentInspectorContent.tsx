@@ -5,23 +5,11 @@ import {
 } from '@sapilume/core/agent-connection-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { StatusBadge } from '../../components/StatusBadge';
+import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
+import primitives from '../../components/primitives.module.css';
+import { agentObservedTone } from './agent-presentation';
 import styles from './agents.module.css';
-
-function observedTone(agent: AgentListEntry) {
-  switch (agent.observed.state) {
-    case 'CONNECTED':
-      return 'healthy' as const;
-    case 'CONNECTING':
-      return 'progress' as const;
-    case 'INCOMPATIBLE':
-    case 'ERROR':
-    case 'REBIND_REQUIRED':
-      return 'attention' as const;
-    default:
-      return 'limited' as const;
-  }
-}
 
 function availableVersion(agent: AgentListEntry, locale: Locale): string {
   return agent.observed.cliVersion ?? agent.observed.desktopVersion ?? t('valueNotDetected', locale);
@@ -35,19 +23,19 @@ export function AgentInspectorContent({ agent, locale }: { agent: AgentListEntry
   const stateText = AGENT_CONNECTION_STATE_TEXT[agent.observed.state][locale];
 
   return (
-    <div className={styles.inspectorStack}>
+    <div className={inspector.stack}>
       <section>
-        <p className="eyebrow">{t('agentExpectedConnection', locale)}</p>
+        <p className={primitives.eyebrow}>{t('agentExpectedConnection', locale)}</p>
         <StatusBadge tone={agent.preference === 'enabled' ? 'healthy' : 'neutral'}>
           {agent.preference === 'enabled'
             ? t('agentPreferenceOn', locale)
             : t('agentPreferenceOff', locale)}
         </StatusBadge>
-        <p className="hint">{t('agentPreferenceHint', locale)}</p>
+        <p className={primitives.hint}>{t('agentPreferenceHint', locale)}</p>
       </section>
       <section>
-        <p className="eyebrow">{t('agentObservedConnection', locale)}</p>
-        <StatusBadge tone={observedTone(agent)}>{stateText}</StatusBadge>
+        <p className={primitives.eyebrow}>{t('agentObservedConnection', locale)}</p>
+        <StatusBadge tone={agentObservedTone(agent.observed.state)}>{stateText}</StatusBadge>
         {reason === null ? null : (
           <div className={styles.reasonBlock}>
             <strong>{reason.title}</strong>
@@ -57,8 +45,8 @@ export function AgentInspectorContent({ agent, locale }: { agent: AgentListEntry
         )}
       </section>
       <section>
-        <p className="eyebrow">{t('agentInstalledSurfaces', locale)}</p>
-        <dl className={styles.factList}>
+        <p className={primitives.eyebrow}>{t('agentInstalledSurfaces', locale)}</p>
+        <dl className={inspector.factList}>
           <div>
             <dt>{t('agentInstalledVersion', locale)}</dt>
             <dd>{availableVersion(agent, locale)}</dd>
@@ -90,7 +78,7 @@ export function AgentInspectorContent({ agent, locale }: { agent: AgentListEntry
         </dl>
       </section>
       <section>
-        <p className="eyebrow">{t('technicalDetailsTitle', locale)}</p>
+        <p className={primitives.eyebrow}>{t('technicalDetailsTitle', locale)}</p>
         <code>{agent.agentRegistrationId}</code>
         {agent.observed.reasonCode === null ? null : <code>{agent.observed.reasonCode}</code>}
       </section>

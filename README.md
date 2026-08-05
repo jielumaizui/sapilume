@@ -1,7 +1,7 @@
 # Sapilume 代码仓库
 
-> 当前状态：P1_F0_REVIEW_REMEDIATED / F0_12_REVALIDATED
-> 产品阶段：F0-01—F0-12 功能已经实现；2026-08-05 连片深审发现的根因已在代码与隔离环境修复。2026-08-06 又在当前用户真实环境发现并修复旧数据库迁移链与确定性 Keychain 凭据卸载所有权两个根因，随后完成普通 Hook、桌面 Control Center、repair、重启、卸载/重装对偶与全量门禁复验。
+> 当前状态：P1_F0_REVIEW_REMEDIATED / F0_WEB_A_PLUS_COMPLETE / F0_12_REVALIDATED
+> 产品阶段：F0-01—F0-12 与 F0 Web A+ 已实现并完成连片根因深审。2026-08-06 当前真实环境除旧数据库迁移链与确定性 Keychain 所有权外，又暴露 `codex exec` 缺少 SessionEnd、Stop continuation、Hook shell `exec` 进程拓扑、repair 未激活已运行代码，以及 watcher 故障被永久去重五个跨切片根因；均修在原 owner，并以普通受信任执行、真实 LaunchAgent 与全量门禁重新验证。
 
 ## 普通使用说明
 
@@ -19,7 +19,7 @@
 当前仓库内容：
 
 - `apps/core`：唯一常驻有状态进程（Fastify loopback、SQLite 私有 Adapter、UserControl 模块与 DataLifecycle 模块、LocalAgentGateway 应用网关、浏览器 session/CSRF/Host-Origin、持久端口、SecureCredentialStore/macOS Keychain 与公共 launcher composition）；
-- `apps/control-center`：React + Vite 静态双语界面（收藏建议首屏、服务端权威可续接引导、语言切换与动态文档语言、Project 创建/重命名/选择、只读的默认拒绝数据用途展示、Agents 接入开关与观测状态/reason-action 展示）；
+- `apps/control-center`：React + Vite 的 F0 Web A+ 总控；正式五路由、单一 Session snapshot owner、统一 typed client、晨光/月光与 Reduce Motion、诚实 Garden、Project/Agents/Data & Privacy/Settings/System、统一 Inspector、双语与可访问性均由可维护的 page/feature/design-system 边界承载；
 - `db/migrations`：forward-only raw SQL migration；损坏的旧 UserControl 关联或完成态会整笔拒绝，不生成默认状态；F0-02 迁移建立 `uc_projects`、`uc_users.default_project_id` 与默认拒绝的 `dl_data_use_permissions`；F0-03 迁移建立 `uc_agent_registrations` 与 `uc_agent_connection_preferences`（同事务创建，缺半 fail-closed）；
 - `tests/e2e`：Playwright 通过彼此独立的 Core、launcher 与 credential broker 进程，沿 CLI 的真实命令处理路径覆盖首次建议语言落库、重跑、稳定地址、Core 重启、Project 与 Agents 关键路径；浏览器只消费 Fake OS Adapter 发出的打开动作，不读取私有 credential。
 
@@ -29,7 +29,7 @@ F0-02 边界：UserControl 只写 `uc_*`，DataLifecycle 只写 `dl_*`；`UserCo
 
 F0-03 边界：Catalog 只列 Codex；Registration（UserControl 持久身份）、Preference（用户期望）与 ObservedState（gateway 内存观测，不落库）三者分离；首次部署已检测且兼容才默认 ENABLED，之后任何同步/重启都不自动打开；IDE-only 报 INCOMPATIBLE 不伪报支持；probe 按 surface 隔离失败并按 best-surface 仲裁。读取 `~/.codex` 配置的 Plugin/Hook 探测归属 F0-04；Binding、AgentSession、`lag_*` 表、bridge 与 NeedsAttention 均不在本切片。
 
-F0-04 边界：`packages/contracts` 只承载跨进程 wire 合同（当前 connector contract v7、runtime descriptor schema v2 与 Keychain service/account 命名）；`apps/codex-connector` 是两个无状态 bridge（`sapilume-codex --hook|--mcp`），不打开 SQLite、不持久化、stdout 只有 Hook 响应、永远 fail-open；插件安装/修复/卸载只走 `codex plugin marketplace add/remove` 与 `codex plugin add/remove` 官方命令，渲染绝对路径进 Sapilume 自有 marketplace 目录，不直接改 Codex 配置；插件探测纯文件只读（config.toml + cache），生产路径不 spawn codex；MCP 只暴露 content-free 的 `connector_status`，不是采集旁路。已核实事实：Hook schema 无稳定 invocation/retry identity（同进程重试幂等、新 invocation 新 observation，codec 已固化）；CLI 内容事件带稳定 session_id/turn_id（真实 payload fixture）；未信任 Hook 被 Codex 跳过、一次性 bypass 可运行（行为测试实证）；`.mcp.json` 不展开环境变量；插件 hooks.json 不接受顶层 description。2026-08-06 已在当前真实 profile 以持久信任且不带 bypass 的独立 Codex 会话复验 SessionStart、UserPromptSubmit、Stop 与正常退出的 SessionEnd。
+F0-04 边界：`packages/contracts` 只承载跨进程 wire 合同（当前 connector contract v8、runtime descriptor schema v2 与 Keychain service/account 命名）；`apps/codex-connector` 是两个无状态 bridge（`sapilume-codex --hook|--mcp`），不打开 SQLite、不持久化、stdout 只有 Hook 响应、永远 fail-open；插件安装/修复/卸载只走 `codex plugin marketplace add/remove` 与 `codex plugin add/remove` 官方命令，渲染绝对路径进 Sapilume 自有 marketplace 目录，不直接改 Codex 配置；插件探测纯文件只读（config.toml + cache），生产路径不 spawn codex；MCP 只暴露 content-free 的 `connector_status`，不是采集旁路。Hook codec 不读取或解析 transcript。非结束 Hook 只向 Core 注册经过正向验证的 Codex 宿主 PID + canonical start marker；bridge 同时接受 shell 保留和 shell `exec` 后 Codex 成为直接父进程两种真实拓扑，且只读 `pid/ppid/lstart/comm`，不读可能含 prompt 的 argv。Stop 永远只是 observation，不能由 `stop_hook_active`、quiet period 或 synthetic SessionEnd 猜结束。
 
 F0-05 边界：`uc_local_agent_bindings` 只存 binding 元数据与 secret 的 SHA-256 指纹，secret 只存 Keychain、不进 URL/命令行/日志；`lag_agent_sessions` 存 generation 与 native session last-seen；bootstrap（InstallationBootstrapCredential）与 exchange（Binding token）分路，无全局 principal 总闸门；generation 只在 core 重启或 rebind 时递增，resume/compact/并发会话不递增；binding 建立经 per-agent 串行段防止并发首握分裂 Keychain 与 DB 指纹；secret 丢失或指纹失配自动修复，installation 冲突必须用户在 Control Center 确认 rebind；关闭开关只终止 session 与新交换，不发 RunStop、不删历史，重开免重绑；bridge 的 core kickstart 只有一次有界尝试。
 
@@ -43,9 +43,9 @@ F0-09 边界：`app_activity_log`/`app_needs_attention` 是支持层（最小摘
 
 F0-10 边界：备份为 AES-256-GCM 整体加密归档（密钥只在本机 Keychain 固定 account，Binding/Web secret 永不入归档）；快照经 VACUUM 物理清除已删正文；恢复先 staging 校验（格式/密钥/完整性/schema 版本）并把旧 schema 迁移到当前，再在同步临界区内合并当前安全状态（权限以当前库为准、删除屏障取 MAX、tombstone 并集、installation/settings/web session 以当前为准）；当前库不可读时必须显式确认 `RESTORE_MAY_REINTRODUCE_OLD_DATA` 且恢复为默认拒绝；文件切换经 adoptStagedDatabase 内聚回滚，启动时恢复崩溃窗口并清扫 scratch；托管备份轮转有界；CLI `restore` 覆盖 core 无法启动的离线路径。
 
-F0-11 边界：macOS 参考安装布局全部绝对路径；LaunchAgent 只经 `launchctl bootstrap/bootout` 管理（plist 0700/0600），Plugin/Marketplace 只经官方 Codex CLI 注册与移除；external change inventory 逐项记录精确对象与恢复动作（中途崩溃经 probe 补记）；installer/repair/uninstall 编排均有对偶，卸载不删除用户数据目录；健康等待比对 launchd pid 与 runtime 描述符 pid，外部 core 占用时明确报错；首次自动打开由 core 自身的设置标记唯一承载；真实 launchd 以唯一测试标签验证加载/杀后重生/卸载无残留，测试只用隔离 home 与 CODEX_HOME。
+F0-11 边界：macOS 参考安装布局全部绝对路径；LaunchAgent 只经 `launchctl bootstrap/bootout` 管理（plist 0700/0600），Plugin/Marketplace 只经官方 Codex CLI 注册与移除；external change inventory 逐项记录精确对象与恢复动作（中途崩溃经 probe 补记）；installer/repair/uninstall 编排均有对偶，卸载不删除用户数据目录；健康等待比对 launchd pid 与 runtime 描述符 pid，外部 core 占用时明确报错；`repair` 即使发现 plist/路径未漂移，也会在确认健康 Core 确属该 LaunchAgent 后 kickstart 一次，使可变 runtime 文件的修复真正进入运行进程；若本次已重装 LaunchAgent 则不重复重启。
 
-F0-12 边界：当前用户真实 profile、`com.sapilume.core` LaunchAgent、确定性 Keychain account 与保留的数据目录已按授权完成复验。真实旧库从 migration 1—15 升至 17；`repair`、普通受信任 Hook、正常 SessionEnd、桌面 Control Center、精确 PID 强杀后的 launchd 重生、完整卸载与重装均通过。卸载保留数据库和日志，移除并在重装时恢复 marketplace/plugin、LaunchAgent、runtime/inventory 与本安装拥有的三类凭据；真实数据用途保持 revoked generation 1，业务数据计数为 0。证据与历史性能基线见 `docs/f0-local-acceptance-2026-08-05.md`。
+F0-12 边界：当前用户真实 profile、`com.sapilume.core` LaunchAgent、确定性 Keychain account 与保留的数据目录已按授权完成复验。真实 `codex exec` 0.146.0 不发 SessionEnd，Core 因此拥有有界、内存态、批量 `ps` 的精确宿主退出观察；真实 SessionEnd 到达时撤销 watch，宿主退出只关闭仍活跃的对应 native session。watcher 故障只在连续故障期内去重，持久投影失败会重试，完整健康轮次或最后一个 watch 被真实 SessionEnd 撤销后结束故障期；后续同类故障会重新进入 Needs Attention。当前参考机已观察同一次普通受信任 ephemeral 执行的 active native ref `0 → 1 → 0`，doctor 无新增 GapMarker，watcher failure 为 0；数据用途保持 revoked generation 1，Project/Source/Revision/Inbox/Tombstone 均为 0。F0 Web 五路由、真实 Chrome 150% 缩放及跨页/重启串联 27/27 通过；最终单元/集成为 571/571。证据与历史性能基线见 `docs/f0-local-acceptance-2026-08-05.md`。
 
 F0-01—F0-12 的现代码与当前参考机验收均已收口；F0 不代表 Cognition/自动蒸馏/用户文件/多类型 Agent/Windows 安装已实现。
 

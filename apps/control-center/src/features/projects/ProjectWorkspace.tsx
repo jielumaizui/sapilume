@@ -1,29 +1,28 @@
 import { useState } from 'react';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import { ApiCommandError } from '../../api/authenticated-client';
+import { ApiCommandError, controlCenterClient } from '../../api/control-center-client';
+import { commandErrorText } from '../../api/command-error';
 import { translate as t } from '../../i18n';
+import primitives from '../../components/primitives.module.css';
 import { useSession } from '../../session/SessionProvider';
-import { createProject, renameProject, selectProject } from './api';
 import styles from './projects.module.css';
 
-type ProjectFailure = 'conflict' | 'invalid' | 'generic' | null;
-
-function projectFailureOf(error: unknown): ProjectFailure {
+function projectFailureMessage(error: unknown, locale: Locale): string {
   if (error instanceof ApiCommandError) {
     if (error.code === 'PROJECT_NAME_CONFLICT') {
-      return 'conflict';
+      return t('projectNameConflict', locale);
     }
     if (error.code === 'PROJECT_NAME_INVALID') {
-      return 'invalid';
+      return t('projectNameInvalid', locale);
     }
   }
-  return 'generic';
+  return commandErrorText(error, locale);
 }
 
 export function ProjectWorkspace({ locale }: { locale: Locale }) {
   const { session, replaceProjectCommand } = useSession();
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<ProjectFailure>(null);
+  const [failure, setFailure] = useState<unknown | null>(null);
   const [newName, setNewName] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -33,7 +32,7 @@ export function ProjectWorkspace({ locale }: { locale: Locale }) {
   }
 
   const runCommand = async (
-    command: () => ReturnType<typeof createProject>,
+    command: () => ReturnType<typeof controlCenterClient.createProject>,
     onSuccess?: () => void,
   ) => {
     setBusy(true);
@@ -42,26 +41,22 @@ export function ProjectWorkspace({ locale }: { locale: Locale }) {
       replaceProjectCommand(await command());
       onSuccess?.();
     } catch (error) {
-      setFailure(projectFailureOf(error));
+      setFailure(() => error);
     } finally {
       setBusy(false);
     }
   };
 
-  const failureMessage =
-    failure === 'conflict'
-      ? t('projectNameConflict', locale)
-      : failure === 'invalid'
-        ? t('projectNameInvalid', locale)
-        : failure === 'generic'
-          ? t('commandFailed', locale)
-          : null;
+  const failureMessage = failure === null ? null : projectFailureMessage(failure, locale);
 
   return (
-    <section className={`surface-card ${styles.workspace ?? ''}`} aria-labelledby="projects-heading">
+    <section
+      className={`${primitives.surfaceCard} ${styles.workspace ?? ''}`}
+      aria-labelledby="projects-heading"
+    >
       <h2 id="projects-heading">{t('projectsTitle', locale)}</h2>
       {session.projects.length === 0 ? (
-        <p className="hint">{t('projectsEmpty', locale)}</p>
+        <p className={primitives.hint}>{t('projectsEmpty', locale)}</p>
       ) : null}
       <ul className={styles.list}>
         {session.projects.map((project) => {
@@ -83,7 +78,7 @@ export function ProjectWorkspace({ locale }: { locale: Locale }) {
                     disabled={busy || renameDraft.trim().length === 0}
                     onClick={() =>
                       void runCommand(
-                        () => renameProject(project.projectId, renameDraft),
+                        () => controlCenterClient.renameProject(project.projectId, renameDraft),
                         () => setRenamingId(null),
                       )
                     }
@@ -103,7 +98,9 @@ export function ProjectWorkspace({ locale }: { locale: Locale }) {
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void runCommand(() => selectProject(project.projectId))}
+                      onClick={() =>
+                        void runCommand(() => controlCenterClient.selectProject(project.projectId))
+                      }
                     >
                       {t('projectSetCurrent', locale)}
                     </button>
@@ -128,7 +125,7 @@ export function ProjectWorkspace({ locale }: { locale: Locale }) {
         className={styles.create}
         onSubmit={(event) => {
           event.preventDefault();
-          void runCommand(() => createProject(newName), () => setNewName(''));
+          void runCommand(() => controlCenterClient.createProject(newName), () => setNewName(''));
         }}
       >
         <input

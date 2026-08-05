@@ -6,6 +6,14 @@
 export const STRINGS = {
   appName: { zh: 'Sapilume 总控中心', en: 'Sapilume Control Center' },
   appTagline: { zh: '认知，在本机安静生长', en: 'Cognition, growing quietly on your Mac' },
+  navigationToday: { zh: '今日', en: 'Today' },
+  navigationRun: { zh: '运行', en: 'Run' },
+  navigationSystem: { zh: '系统', en: 'System' },
+  navigationGarden: { zh: '首页', en: 'Garden' },
+  navigationAgents: { zh: 'Agent', en: 'Agents' },
+  gardenTitle: { zh: '晨光花园', en: 'Lumen Garden' },
+  settingsTitle: { zh: '系统设置', en: 'Settings' },
+  systemTitle: { zh: '系统与诊断', en: 'System & Diagnostics' },
   skipToContent: { zh: '跳到主要内容', en: 'Skip to main content' },
   localCoreLabel: { zh: '本机 Core', en: 'Local Core' },
   localCoreConnected: { zh: '已连接', en: 'Connected' },
@@ -32,6 +40,7 @@ export const STRINGS = {
     zh: '操作未保存，请重试。界面仍显示上一次已确认的状态。',
     en: 'The change was not saved. Try again; the screen still shows the last confirmed state.',
   },
+  commandErrorReference: { zh: '错误参考：', en: 'Error reference:' },
   onboardingWelcomeTitle: { zh: '欢迎使用 Sapilume', en: 'Welcome to Sapilume' },
   bookmarkSuggestionZh: {
     zh: '建议将此 Sapilume 本机地址添加到浏览器收藏夹，便于以后打开总控中心。',
@@ -105,7 +114,6 @@ export const STRINGS = {
   },
   dataUsesSectionTitle: { zh: '数据用途', en: 'Data uses' },
   dataUseReadOnly: { zh: '当前只读', en: 'Read only for now' },
-  dataUseGeneration: { zh: '授权代次', en: 'Permission generation' },
   dataUseCapture: { zh: '新对话采集', en: 'New conversation capture' },
   dataUseContext: { zh: 'Context 提供', en: 'Context delivery' },
   dataUseCaptureDescription: {
@@ -248,6 +256,11 @@ export const STRINGS = {
   },
   backupRestoreOldDataButton: { zh: '我了解风险，继续恢复', en: 'I understand, restore anyway' },
   backupRestored: { zh: '恢复完成。', en: 'Restore complete.' },
+  backupInventoryProjects: { zh: '项目', en: 'Projects' },
+  backupInventorySources: { zh: '来源', en: 'Sources' },
+  backupInventorySourceRevisions: { zh: '来源版本', en: 'Source revisions' },
+  backupInventoryPendingInboxEvents: { zh: '待处理接收事件', en: 'Pending inbox events' },
+  backupInventoryDeletionTombstones: { zh: '删除屏障', en: 'Deletion tombstones' },
   backupFailedKeyMissing: {
     zh: '本机没有备份密钥，无法恢复。',
     en: 'No backup key exists on this Mac, so restore is impossible.',
@@ -273,7 +286,13 @@ export const STRINGS = {
     zh: '恢复已完成，但界面刷新失败；请重新加载页面。',
     en: 'The restore completed, but refreshing the view failed; reload the page.',
   },
+  backupRestoreReceiptUnverified: {
+    zh: '无法向 Core 核验上一次恢复结果；请重新加载页面后检查数据。',
+    en: 'Core could not verify the previous restore result. Reload and inspect the restored data.',
+  },
   settingsAppearanceTitle: { zh: '界面外观', en: 'Appearance' },
+  settingsLocalEyebrow: { zh: '本机', en: 'Local' },
+  settingsSetupEyebrow: { zh: '首次设置', en: 'Setup' },
   settingsDescription: {
     zh: '只配置当前已经真实生效的界面行为；模型与认知参数会在其 owner 到位后再出现。',
     en: 'Configure only interface behavior that works today. Model and cognition settings appear only after their owners exist.',

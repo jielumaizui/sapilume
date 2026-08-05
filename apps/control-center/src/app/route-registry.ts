@@ -1,23 +1,24 @@
 import type { ComponentType } from 'react';
-import type { Locale } from '@sapilume/core/user-control-contract';
+import { matchPath } from 'react-router';
+import type { StringKey } from '../i18n';
+import type { PageEntryProps } from '../pages/page-entry';
 
 export type RouteId = 'garden' | 'agents' | 'dataPrivacy' | 'settings' | 'system';
 export type NavigationGroup = 'today' | 'run' | 'system';
-export type BilingualText = Readonly<Record<Locale, string>>;
 
 export interface ControlCenterRoute {
   readonly id: RouteId;
   readonly path: '/' | '/agents' | '/data-privacy' | '/settings' | '/system';
   readonly group: NavigationGroup;
-  readonly label: BilingualText;
-  readonly title: BilingualText;
-  readonly load: () => Promise<{ default: ComponentType }>;
+  readonly labelKey: StringKey;
+  readonly titleKey: StringKey;
+  readonly load: () => Promise<{ default: ComponentType<PageEntryProps> }>;
 }
 
-export const NAVIGATION_GROUP_LABELS: Readonly<Record<NavigationGroup, BilingualText>> = {
-  today: { zh: '今日', en: 'Today' },
-  run: { zh: '运行', en: 'Run' },
-  system: { zh: '系统', en: 'System' },
+export const NAVIGATION_GROUP_LABEL_KEYS: Readonly<Record<NavigationGroup, StringKey>> = {
+  today: 'navigationToday',
+  run: 'navigationRun',
+  system: 'navigationSystem',
 };
 
 export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
@@ -25,52 +26,55 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
     id: 'garden',
     path: '/',
     group: 'today',
-    label: { zh: '首页', en: 'Garden' },
-    title: { zh: '晨光花园', en: 'Lumen Garden' },
-    load: () => import('../features/garden/GardenPage'),
+    labelKey: 'navigationGarden',
+    titleKey: 'gardenTitle',
+    load: () => import('../pages/GardenPage'),
   },
   {
     id: 'agents',
     path: '/agents',
     group: 'run',
-    label: { zh: 'Agent', en: 'Agents' },
-    title: { zh: 'Agent 接入', en: 'Agents' },
-    load: () => import('../features/agents/AgentsPage'),
+    labelKey: 'navigationAgents',
+    titleKey: 'agentsTitle',
+    load: () => import('../pages/AgentsPage'),
   },
   {
     id: 'dataPrivacy',
     path: '/data-privacy',
     group: 'system',
-    label: { zh: '数据与隐私', en: 'Data & Privacy' },
-    title: { zh: '数据与隐私', en: 'Data & privacy' },
-    load: () => import('../features/data-privacy/DataPrivacyPage'),
+    labelKey: 'dataPrivacyTitle',
+    titleKey: 'dataPrivacyTitle',
+    load: () => import('../pages/DataPrivacyPage'),
   },
   {
     id: 'settings',
     path: '/settings',
     group: 'system',
-    label: { zh: '系统设置', en: 'Settings' },
-    title: { zh: '系统设置', en: 'Settings' },
-    load: () => import('../features/settings/SettingsPage'),
+    labelKey: 'settingsTitle',
+    titleKey: 'settingsTitle',
+    load: () => import('../pages/SettingsPage'),
   },
   {
     id: 'system',
     path: '/system',
     group: 'system',
-    label: { zh: '系统与诊断', en: 'System & Diagnostics' },
-    title: { zh: '系统与诊断', en: 'System & Diagnostics' },
-    load: () => import('../features/system/SystemPage'),
+    labelKey: 'systemTitle',
+    titleKey: 'systemTitle',
+    load: () => import('../pages/SystemPage'),
   },
 ] as const;
 
 export function routeForPath(pathname: string): ControlCenterRoute | undefined {
-  return CONTROL_CENTER_ROUTES.find((route) => route.path === pathname);
+  return CONTROL_CENTER_ROUTES.find(
+    (route) =>
+      matchPath({ path: route.path, end: true, caseSensitive: true }, pathname) !== null,
+  );
 }
 
-export function routeForId(id: RouteId): ControlCenterRoute {
-  const route = CONTROL_CENTER_ROUTES.find((candidate) => candidate.id === id);
+export function pathForRoute(routeId: RouteId): ControlCenterRoute['path'] {
+  const route = CONTROL_CENTER_ROUTES.find((candidate) => candidate.id === routeId);
   if (route === undefined) {
-    throw new Error(`missing Control Center route: ${id}`);
+    throw new Error(`route registry is missing ${routeId}`);
   }
-  return route;
+  return route.path;
 }

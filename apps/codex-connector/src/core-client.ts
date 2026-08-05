@@ -12,11 +12,14 @@ import {
   ConnectorAcceptanceSchema,
   ContextDeliveryResponseSchema,
   SessionEndedResponseSchema,
+  SessionEndWatchResponseSchema,
   type ContextDeliveryRequest,
   type ContextDeliveryResponse,
   type ContextReplayRequest,
   type SessionEndedRequest,
   type SessionEndedResponse,
+  type SessionEndWatchRequest,
+  type SessionEndWatchResponse,
   type BootstrapHandshakeRequest,
   type BootstrapHandshakeResponse,
   type ConnectorAcceptance,
@@ -216,6 +219,21 @@ export class CoreClient {
       throw new CoreClientError(
         'CORE_RESPONSE_INVALID',
         'core SessionEnd response failed schema parse',
+      );
+    }
+    return parsed.data;
+  }
+
+  /** Registers exact Codex host-exit evidence; Stop itself never ends a session. */
+  async watchSessionEnd(request: SessionEndWatchRequest): Promise<SessionEndWatchResponse> {
+    const response = await this.post('/internal/v1/bootstrap/session-end-watch', request, {
+      kind: 'bootstrap',
+    });
+    const parsed = SessionEndWatchResponseSchema.safeParse(response);
+    if (!parsed.success) {
+      throw new CoreClientError(
+        'CORE_RESPONSE_INVALID',
+        'core session-end watch response failed schema parse',
       );
     }
     return parsed.data;

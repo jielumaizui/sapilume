@@ -1,0 +1,16 @@
+.linkButton {
+  display: inline-flex;
+  min-height: var(--control-min-height);
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  padding: var(--space-2) var(--space-4);
+  background: var(--surface);
+  color: var(--forest);
+  text-decoration: none;
+}
+
+.linkButton:hover {
+  background: var(--sage);
+}

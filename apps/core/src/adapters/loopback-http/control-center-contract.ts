@@ -125,9 +125,28 @@ export const BackupRestoreCommandSchema = z
 export type BackupRestoreCommand = z.infer<typeof BackupRestoreCommandSchema>;
 
 export const BackupRestoreResponseSchema = z
-  .object({ restored: z.literal(true), backup: BackupPreviewSchema })
+  .object({
+    restored: z.literal(true),
+    backup: BackupPreviewSchema,
+    /**
+     * Short-lived, same-Web-session proof that Core completed the restore.
+     * The browser keeps it only across the mandatory reload and must ask Core
+     * to consume it before rendering a success state.
+     */
+    receipt: z.string().min(32),
+  })
   .strict();
 export type BackupRestoreResponse = z.infer<typeof BackupRestoreResponseSchema>;
+
+export const BackupRestoreReceiptCommandSchema = z
+  .object({ receipt: z.string().min(32) })
+  .strict();
+export type BackupRestoreReceiptCommand = z.infer<typeof BackupRestoreReceiptCommandSchema>;
+
+export const BackupRestoreReceiptResponseSchema = z
+  .object({ verified: z.boolean() })
+  .strict();
+export type BackupRestoreReceiptResponse = z.infer<typeof BackupRestoreReceiptResponseSchema>;
 
 /** Error envelope produced by the loopback API's sendError helper. */
 export const ControlCenterErrorSchema = z

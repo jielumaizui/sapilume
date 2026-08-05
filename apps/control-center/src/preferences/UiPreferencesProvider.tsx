@@ -63,8 +63,15 @@ function useMediaPreference(query: string): boolean {
   return matches;
 }
 
+function pageVisibility(): 'visible' | 'hidden' {
+  return typeof document === 'undefined' || document.visibilityState !== 'hidden'
+    ? 'visible'
+    : 'hidden';
+}
+
 export function UiPreferencesProvider({ children }: { children: ReactNode }) {
   const [preferences, setPreferences] = useState<UiPreferences>(storedPreferences);
+  const [visibility, setVisibility] = useState(pageVisibility);
   const systemPrefersMoon = useMediaPreference('(prefers-color-scheme: dark)');
   const systemRequiresReducedMotion = useMediaPreference('(prefers-reduced-motion: reduce)');
   const resolvedTheme = resolveTheme(preferences.themePreference, systemPrefersMoon);
@@ -89,7 +96,14 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
     root.dataset['theme'] = resolvedTheme;
     root.dataset['motion'] = resolvedMotion;
     root.dataset['textScale'] = preferences.textScale;
-  }, [preferences.textScale, resolvedMotion, resolvedTheme]);
+    root.dataset['pageVisibility'] = visibility;
+  }, [preferences.textScale, resolvedMotion, resolvedTheme, visibility]);
+
+  useEffect(() => {
+    const update = () => setVisibility(pageVisibility());
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, []);
 
   const setThemePreference = useCallback((value: ThemePreference) => {
     setPreferences((current) => ({ ...current, themePreference: value }));

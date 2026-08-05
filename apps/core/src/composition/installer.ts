@@ -662,11 +662,13 @@ export class SapilumeInstaller {
       );
     }
     inventory.upsert(this.launchAgentEntry('LaunchAgent repair started; the object may already exist'));
+    let launcherReinstalled = false;
     await this.step('core-launch-agent', 'Resolve the reported launchctl error, then re-run `sapilume repair`.', async () => {
       const rendered = this.ports.launcher.renderPlist(this.launchDescriptor());
       const installed = this.ports.launcher.readInstalledPlist();
       if (installed !== rendered || !(await this.ports.launcher.isLoaded())) {
         await this.ports.launcher.install(this.launchDescriptor());
+        launcherReinstalled = true;
       }
       inventory.upsert(
         this.launchAgentEntry(
@@ -674,24 +676,32 @@ export class SapilumeInstaller {
         ),
       );
     });
-    const healthy = await this.ports.supervision.waitUntilHealthy().then(
-      () => true,
-      () => false,
-    );
-    if (!healthy) {
+    if (!launcherReinstalled) {
       await this.step(
-        'core-start',
-        `Check ${join(this.layout.dataDir, 'logs')} and run \`sapilume doctor\`.`,
+        'core-restart',
+        `If another core owns ${this.layout.dataDir}, stop it first; otherwise check ${join(this.layout.dataDir, 'logs')} and re-run \`sapilume repair\`.`,
         async () => {
+          // Never use kickstart to hide a manually served core. When a
+          // healthy runtime exists it must already belong to this LaunchAgent.
+          if ((await this.ports.supervision.healthyCorePid()) !== null) {
+            await this.assertLauncherOwnsCore();
+          }
           await this.ports.launcher.kickstart();
-          await this.ports.supervision.waitUntilHealthy();
         },
       );
     }
     await this.step(
       'core-start',
-      `A core is running outside the LaunchAgent; stop it first, then re-run \`sapilume repair\`.`,
-      () => this.assertLauncherOwnsCore(),
+      `Check ${join(this.layout.dataDir, 'logs')} and run \`sapilume doctor\`. If a core is running outside the LaunchAgent, stop it first.`,
+      async () => {
+        await this.ports.supervision.waitUntilHealthy();
+        await this.assertLauncherOwnsCore();
+        inventory.upsert(
+          this.launchAgentEntry(
+            `plist verified or rewritten; repaired runtime activated and healthy under launchctl (label ${this.layout.launcherLabel})`,
+          ),
+        );
+      },
     );
   }
 

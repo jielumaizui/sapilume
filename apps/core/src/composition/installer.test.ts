@@ -349,20 +349,22 @@ describe('SapilumeInstaller (fake ports)', () => {
     ).toEqual(['codex-marketplace', 'codex-plugin', 'core-launch-agent']);
   });
 
-  it('repair bootstraps when the service was unloaded externally, and kickstarts an unhealthy core', async () => {
+  it('repair activates current runtime, bootstraps an unloaded service, and surfaces an unhealthy core', async () => {
     const homeDir = makeDir();
     const layout = makeLayout(homeDir);
     const ports = makePorts(homeDir);
     const installer = new SapilumeInstaller(layout, ports);
     await installer.install();
 
-    // Unchanged plist + loaded + healthy: no launcher writes at all.
+    // An unchanged plist still points at mutable runtime files: repair must
+    // restart once so the running process actually loads the repaired build.
     ports.launcher.calls = [];
     await installer.repair();
-    expect(ports.launcher.calls).toEqual([]);
+    expect(ports.launcher.calls).toEqual(['kickstart']);
 
     // Unloaded externally: re-install.
     ports.launcher.forceUnloaded();
+    ports.launcher.calls = [];
     await installer.repair();
     expect(ports.launcher.calls).toEqual(['install']);
 

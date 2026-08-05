@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
@@ -581,7 +582,7 @@ describe('LocalAgentGateway catalog sync', () => {
 
     const status = gateway.connectorStatus('codex');
     expect(status).toMatchObject({
-      contractVersion: 7,
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
       agentType: 'codex',
       registration: { preference: 'enabled' },
       observed: { state: 'CONNECTING', reasonCode: 'CODEX_HOOK_TRUST_REQUIRED' },

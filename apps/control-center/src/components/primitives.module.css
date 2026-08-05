@@ -1,0 +1,30 @@
+.pageStack {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-6);
+}
+
+.eyebrow {
+  margin: 0 0 var(--space-2);
+  color: var(--leaf);
+  font-size: var(--type-eyebrow-size);
+  font-weight: 760;
+  line-height: var(--type-eyebrow-line);
+  letter-spacing: var(--type-eyebrow-tracking);
+  text-transform: uppercase;
+}
+
+.surfaceCard {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: clamp(26px, 3vw, 42px);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  box-shadow: var(--shadow-soft);
+}
+
+.hint {
+  color: var(--muted);
+  font-size: var(--type-body-small-size);
+  line-height: var(--type-body-small-line);
+}

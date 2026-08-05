@@ -33,12 +33,12 @@ export function GardenIllustration({ theme }: { theme: ResolvedTheme }) {
       <ellipse cx="920" cy="95" rx="210" ry="150" fill="url(#garden-glow)" />
 
       {theme === 'dawn' ? (
-        <g className={styles.celestial}>
+        <g className={styles.celestial} data-garden-celestial>
           <circle cx="964" cy="82" r="40" fill="var(--sun)" opacity="0.9" />
           <circle cx="964" cy="82" r="64" fill="none" stroke="var(--sun)" strokeWidth="2" opacity="0.24" />
         </g>
       ) : (
-        <g className={styles.celestial}>
+        <g className={styles.celestial} data-garden-celestial>
           <circle cx="970" cy="86" r="43" fill="var(--garden-moon)" />
           <circle cx="990" cy="67" r="42" fill="var(--garden-sky-top)" />
           {[

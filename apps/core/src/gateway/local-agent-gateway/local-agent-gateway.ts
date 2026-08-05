@@ -795,6 +795,25 @@ export class LocalAgentGateway {
     return { contractVersion: CONNECTOR_CONTRACT_VERSION, outcome: 'ENDED' };
   }
 
+  /** Read-only admission check for Core-owned native-session exit observation. */
+  isNativeSessionActive(
+    request: Pick<
+      SessionEndedRequest,
+      'agentType' | 'codexInstallationId' | 'nativeSessionId'
+    >,
+  ): boolean {
+    const connection = this.dependencies.userControl
+      .listAgentConnections()
+      .find((entry) => entry.agentType === request.agentType);
+    if (connection === undefined || connection.preference === 'disabled') return false;
+    const binding = this.dependencies.userControl.getActiveLocalAgentBinding(
+      connection.agentRegistrationId,
+    );
+    if (binding?.agentInstallationId !== request.codexInstallationId) return false;
+    const session = this.dependencies.sessions.findOpen(connection.agentRegistrationId);
+    return session?.activeNativeSessionIds.includes(request.nativeSessionId) ?? false;
+  }
+
   /**
    * The default-deny boundary (F0-06). Content-free by construction: the
    * bridge asks with identity and project hints only. Nothing here persists

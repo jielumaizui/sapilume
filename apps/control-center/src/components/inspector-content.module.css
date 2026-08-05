@@ -1,0 +1,42 @@
+.stack {
+  display: grid;
+  gap: 26px;
+}
+
+.stack section {
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 24px;
+}
+
+.stack section:last-child {
+  border-bottom: 0;
+}
+
+.stack code + code {
+  margin-left: 8px;
+}
+
+.factList {
+  display: grid;
+  gap: 0;
+  margin: 0;
+}
+
+.factList div {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.8fr) minmax(0, 1.2fr);
+  gap: 14px;
+  border-bottom: 1px solid var(--line);
+  padding: 11px 0;
+}
+
+.factList dt {
+  color: var(--muted);
+}
+
+.factList dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}

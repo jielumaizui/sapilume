@@ -22,7 +22,6 @@ const commonFields = {
   session_id: z.string().min(1),
   cwd: z.string().min(1),
   model: z.string().min(1).optional(),
-  transcript_path: z.string().nullable().optional(),
   permission_mode: z.string().optional(),
 };
 
@@ -78,7 +77,11 @@ export type CodexHookMetadata =
       readonly source: CodexSessionStartSource;
       readonly cwd: string;
     }
-  | { readonly kind: 'SESSION_ENDED'; readonly sessionId: string; readonly reason: string }
+  | {
+      readonly kind: 'SESSION_ENDED';
+      readonly sessionId: string;
+      readonly reason: string;
+    }
   | {
       readonly kind: 'USER_PROMPT_SUBMITTED';
       readonly sessionId: string;
@@ -146,7 +149,11 @@ export function parseCodexHookMetadata(raw: string): CodexHookMetadata {
         cwd: payload.cwd,
       };
     case 'SessionEnd':
-      return { kind: 'SESSION_ENDED', sessionId: payload.session_id, reason: payload.reason };
+      return {
+        kind: 'SESSION_ENDED',
+        sessionId: payload.session_id,
+        reason: payload.reason,
+      };
     case 'UserPromptSubmit':
       return {
         kind: 'USER_PROMPT_SUBMITTED',

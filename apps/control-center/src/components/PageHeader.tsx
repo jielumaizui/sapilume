@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import styles from './page-header.module.css';
+import primitives from './primitives.module.css';
 
 export function PageHeader({
   eyebrow,
@@ -15,7 +16,7 @@ export function PageHeader({
   return (
     <header className={styles.header}>
       <div>
-        <p className="eyebrow">{eyebrow}</p>
+        <p className={primitives.eyebrow}>{eyebrow}</p>
         <h1>{title}</h1>
         {description === undefined ? null : <p className={styles.description}>{description}</p>}
       </div>

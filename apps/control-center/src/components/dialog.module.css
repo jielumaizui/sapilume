@@ -18,7 +18,7 @@
   border: 1px solid var(--line-strong);
   border-radius: 28px;
   background: var(--surface);
-  box-shadow: 0 28px 90px color-mix(in srgb, var(--paper-deep) 50%, transparent);
+  box-shadow: var(--shadow-float);
 }
 
 .surface header {

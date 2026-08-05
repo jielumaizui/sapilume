@@ -1,0 +1,9 @@
+.gate {
+  width: min(680px, calc(100vw - var(--space-16)));
+  margin: 9vh auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: clamp(32px, 5vw, 58px);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: var(--shadow-soft);
+}

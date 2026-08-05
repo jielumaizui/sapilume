@@ -25,13 +25,13 @@
 
 .card {
   position: relative;
-  z-index: 1;
+  z-index: var(--layer-content);
   width: min(760px, calc(100vw - 112px));
   border: 1px solid var(--line);
   border-radius: 34px;
   padding: clamp(36px, 5vw, 64px);
   background: color-mix(in srgb, var(--surface) 94%, transparent);
-  box-shadow: 0 32px 90px color-mix(in srgb, var(--forest) 16%, transparent);
+  box-shadow: var(--shadow-float);
   backdrop-filter: blur(18px);
 }
 
@@ -41,7 +41,7 @@
   gap: 11px;
   margin-bottom: 34px;
   color: var(--forest);
-  font-family: 'Iowan Old Style', Baskerville, Georgia, serif;
+  font-family: var(--font-display-en);
   font-size: 1.05rem;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -68,7 +68,7 @@
 .card h1 {
   max-width: 620px;
   margin-bottom: 28px;
-  font-family: 'Iowan Old Style', Baskerville, 'Songti SC', STSong, Georgia, serif;
+  font-family: var(--font-display-mixed);
   font-weight: 500;
 }
 

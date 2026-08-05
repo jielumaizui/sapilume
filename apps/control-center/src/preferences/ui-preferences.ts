@@ -22,36 +22,30 @@ const THEMES = new Set<ThemePreference>(['system', 'dawn', 'moon']);
 const MOTION_PREFERENCES = new Set<ReduceMotionPreference>(['system', 'reduced']);
 const TEXT_SCALES = new Set<TextScale>(['100', '112.5', '125']);
 
-function storedValue(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
-}
-
-function oneOf<T extends string>(value: unknown, allowed: ReadonlySet<T>, fallback: T): T {
-  return typeof value === 'string' && allowed.has(value as T) ? (value as T) : fallback;
-}
-
 export function parseUiPreferences(raw: string | null): UiPreferences {
-  let candidate: Record<string, unknown> = {};
-  if (raw !== null) {
-    try {
-      candidate = storedValue(JSON.parse(raw) as unknown);
-    } catch {
-      candidate = {};
+  if (raw === null) return { ...DEFAULT_UI_PREFERENCES };
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return { ...DEFAULT_UI_PREFERENCES };
     }
+    const candidate = parsed as Record<string, unknown>;
+    if (
+      Object.keys(candidate).length !== 3 ||
+      !THEMES.has(candidate['themePreference'] as ThemePreference) ||
+      !MOTION_PREFERENCES.has(candidate['reduceMotion'] as ReduceMotionPreference) ||
+      !TEXT_SCALES.has(candidate['textScale'] as TextScale)
+    ) {
+      return { ...DEFAULT_UI_PREFERENCES };
+    }
+    return {
+      themePreference: candidate['themePreference'] as ThemePreference,
+      reduceMotion: candidate['reduceMotion'] as ReduceMotionPreference,
+      textScale: candidate['textScale'] as TextScale,
+    };
+  } catch {
+    return { ...DEFAULT_UI_PREFERENCES };
   }
-  return {
-    themePreference: oneOf(
-      candidate['themePreference'],
-      THEMES,
-      DEFAULT_UI_PREFERENCES.themePreference,
-    ),
-    reduceMotion: oneOf(
-      candidate['reduceMotion'],
-      MOTION_PREFERENCES,
-      DEFAULT_UI_PREFERENCES.reduceMotion,
-    ),
-    textScale: oneOf(candidate['textScale'], TEXT_SCALES, DEFAULT_UI_PREFERENCES.textScale),
-  };
 }
 
 export function serializeUiPreferences(preferences: UiPreferences): string {

@@ -83,6 +83,29 @@ export const config = {
       'F0-05 bound for the transient native-session last-seen map; an evicted session is re-observed on its next event',
     adjustableBy: 'owning slice after measurement',
   }),
+  codexHostProcessMaxWatches: entry({
+    value: 64,
+    unit: 'host-processes',
+    owner: 'session-end-watcher',
+    defaultSource:
+      'F0-12 bounded fallback registry for Codex surfaces that omit SessionEnd; repeated Hook observations coalesce by native session',
+    adjustableBy: 'owning slice after measurement',
+  }),
+  codexHostProcessPollIntervalMs: entry({
+    value: 500,
+    unit: 'ms',
+    owner: 'session-end-watcher',
+    defaultSource:
+      'F0-12 bounded process-exit observation cadence; every poll reads all watched PIDs in one ps invocation',
+    adjustableBy: 'owning slice after measurement',
+  }),
+  codexHostProcessProbeTimeoutMs: entry({
+    value: 1000,
+    unit: 'ms',
+    owner: 'platform',
+    defaultSource: 'F0-12 bound for one content-free Codex host identity probe',
+    adjustableBy: 'owning slice after measurement',
+  }),
   inboxMaxPendingEvents: entry({
     value: 1000,
     unit: 'events',

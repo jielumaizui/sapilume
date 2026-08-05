@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   AGENT_BINDING_CREDENTIAL_SERVICE,
   type ExchangePreflightResponse,
+  type HostProcessIdentity,
 } from '@sapilume/contracts/connector-contract';
 import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
 import {
@@ -23,6 +24,7 @@ import {
   type CredentialReader,
 } from './core-client.js';
 import { appendGapMarker } from './diagnostics.js';
+import { readCodexHostProcessIdentity } from './codex-host-process.js';
 
 /**
  * Generous bound so a hostile or broken stdin cannot grow without limit;
@@ -71,6 +73,8 @@ export interface HookBridgeEnvironment {
   /** The installed LaunchAgent plist used for kickstart; absent paths disable auto-start. */
   readonly launchAgentPlistPath?: string | undefined;
   readonly credentialReader?: CredentialReader;
+  /** Content-free exact identity of the Codex process that owns this Hook. */
+  readonly hostProcessIdentityReader: () => HostProcessIdentity | null;
   /** One id per bridge process; internal retries reuse it (stop-cycle dedupe). */
   readonly bridgeRequestId: string;
 }
@@ -85,6 +89,7 @@ export function defaultHookBridgeEnvironment(): HookBridgeEnvironment {
       'LaunchAgents',
       `${CORE_LAUNCH_AGENT_LABEL}.plist`,
     ),
+    hostProcessIdentityReader: readCodexHostProcessIdentity,
     bridgeRequestId: randomUUID(),
   };
 }
@@ -111,7 +116,10 @@ type SessionStartEvent = Extract<
   { kind: 'SESSION_STARTED' | 'SESSION_RESUMED' | 'SESSION_COMPACTED' }
 >;
 
-type SessionEndEvent = Extract<CodexHookMetadata, { kind: 'SESSION_ENDED' }>;
+type SessionEndEvent = Pick<
+  Extract<CodexHookMetadata, { kind: 'SESSION_ENDED' }>,
+  'sessionId' | 'reason'
+>;
 
 /**
  * Reports a SessionStart lifecycle event to core through the content-free
@@ -206,6 +214,72 @@ export async function reportSessionEnd(
       });
     },
   );
+}
+
+/** Registers a content-free Core-owned fallback for surfaces missing SessionEnd. */
+async function reportSessionEndWatch(
+  event: { readonly sessionId: string },
+  hostProcess: HostProcessIdentity,
+  environment: HookBridgeEnvironment,
+): Promise<void> {
+  const codexInstallationId = readCodexInstallationId(environment.codexHome);
+  if (codexInstallationId === null) {
+    throw new CoreClientError(
+      'CODEX_INSTALLATION_IDENTITY_MISSING',
+      'codex installation identity is unavailable',
+    );
+  }
+  await withCoreKickstart(
+    {
+      dataDir: environment.dataDir,
+      launchAgentPlistPath: environment.launchAgentPlistPath,
+    },
+    async () => {
+      const client = await CoreClient.connect({
+        dataDir: environment.dataDir,
+        credentialReader: environment.credentialReader,
+      });
+      await client.watchSessionEnd({
+        agentType: 'codex',
+        codexInstallationId,
+        nativeSessionId: event.sessionId,
+        hostProcess,
+      });
+    },
+  );
+}
+
+/**
+ * A non-terminal Hook registers only the exact Codex host process. Starting
+ * at SessionStart also closes exec sessions that fail before their first
+ * Stop. Stop itself is not terminal because another Stop hook may request a
+ * continuation. A real SessionEnd remains authoritative; otherwise Core ends
+ * the session after that PID + immutable start marker disappears.
+ */
+export async function watchSessionEndForObservation(
+  event: { readonly sessionId: string },
+  environment: HookBridgeEnvironment,
+): Promise<boolean> {
+  const hostProcess = environment.hostProcessIdentityReader();
+  if (hostProcess === null) {
+    recordGapMarker(
+      environment,
+      'SESSION_END_WATCH',
+      'CODEX_HOST_PROCESS_IDENTITY_UNAVAILABLE',
+    );
+    return false;
+  }
+  try {
+    await reportSessionEndWatch(event, hostProcess, environment);
+    return true;
+  } catch (error) {
+    recordGapMarker(
+      environment,
+      'SESSION_END_WATCH',
+      error instanceof CoreClientError ? error.code : 'SESSION_END_WATCH_FAILED',
+    );
+    return false;
+  }
 }
 
 /**
@@ -402,7 +476,12 @@ export async function runHookMain(
       event.kind === 'SESSION_RESUMED' ||
       event.kind === 'SESSION_COMPACTED'
     ) {
-      const contextText = await reportSessionStart(event, env);
+      let contextText: string | null;
+      try {
+        contextText = await reportSessionStart(event, env);
+      } finally {
+        await watchSessionEndForObservation(event, env);
+      }
       if (contextText !== null && event.kind === 'SESSION_COMPACTED') {
         process.stdout.write(
           `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: contextText } })}\n`,
@@ -412,10 +491,14 @@ export async function runHookMain(
     } else if (event.kind === 'SESSION_ENDED') {
       await reportSessionEnd(event, env);
     } else if (event.kind === 'USER_PROMPT_SUBMITTED' || event.kind === 'ASSISTANT_STOP_OBSERVED') {
-      const { userAction, contextText } = await handleUserPromptEvent(
-        deferCodexHookContent(raw, event),
-        env,
-      );
+      const deferredEvent = deferCodexHookContent(raw, event);
+      let result: Awaited<ReturnType<typeof handleUserPromptEvent>>;
+      try {
+        result = await handleUserPromptEvent(deferredEvent, env);
+      } finally {
+        await watchSessionEndForObservation(deferredEvent, env);
+      }
+      const { userAction, contextText } = result;
       if (contextText !== null && event.kind === 'USER_PROMPT_SUBMITTED') {
         // The F0 seam always answers null; F1 packs real content here.
         process.stdout.write(

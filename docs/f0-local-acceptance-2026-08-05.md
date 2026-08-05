@@ -4,6 +4,29 @@
 
 > 证据状态（2026-08-06）：当前用户 Codex profile、`com.sapilume.core` LaunchAgent、Keychain、旧数据库与桌面 Control Center 已按现代码重新验收。2026-08-05 的性能数字继续作为历史基线；修复后完成性以本节新增的 2026-08-06 证据为准。
 
+## F0 Web A+ 与会话生命周期最终复验（2026-08-06）
+
+### Web 总控实现与连片深审
+
+1. **A+ 完整实现**：Control Center 已改为正式 `/`、`/agents`、`/data-privacy`、`/settings`、`/system` 五路由；页面、feature、统一 design token/primitive、单一 `ControlCenterSession` owner、中央 typed client 和统一 Inspector 形成明确依赖方向。旧 feature API、旧 session API、单体页面 owner 和重复系统状态实现已删除，没有保留兼容双轨。
+2. **真实且可维护**：Garden 只展示 F0 真实状态；没有假 Cognition、假数量、假 Job 或不可用模型设置。命令失败不乐观改状态，dismiss/restore 重新读取 Core 权威 snapshot；偏好只保存 `themePreference`、`reduceMotion`、`textScale`，损坏记录整体恢复默认。
+3. **多切片串联**：27 项 Playwright E2E 覆盖正式深链/刷新/历史、跨页 Project/Agent 状态与 Core 重启、真实 GapMarker→Needs Attention→dismiss→refresh→Activity→Inspector、备份恢复、多标签 session、双语/主题/动效、axe、1024—1920 布局和真实 Chrome 150% 浏览器缩放。五个 route 各自只有一个当前主导航；未靠固定 sleep、业务 localStorage 注入或隐藏错误换绿。
+
+### `codex exec` 生命周期根因与实现
+
+1. **废弃错误路径**：早期修订曾在识别为 exec 的第一个 Stop 后合成 SessionEnd。官方 Codex 0.146 源码证明 Stop Hook 可以返回 continuation 并再次采样/再次 Stop，因此第一 Stop 不是终止事实。该实现与 transcript 首行 surface classifier 已整体删除；codec 不读取 `transcript_path`。
+2. **唯一终止事实**：connector contract 升至 v8。每个非结束 Hook 只注册内容为空的 Codex 宿主 `PID + canonical lstart`；Core 在内存中有界保存 watch，并用一次批量 `ps` 读取所有 PID。真实 SessionEnd 先关闭 native session 并撤销 watch；上游缺少 SessionEnd 时，只有同一 PID 的 start marker 消失才关闭。
+3. **进程拓扑根因**：Codex 以 `SHELL -lc` 启动 Hook，但 shell 可 `exec` 最后一个 Node 命令。bridge 因而可能以 Codex 为直接父进程，也可能以 shell 为父、Codex 为祖父。实现对两种拓扑都要求 `comm` 正向识别 Codex，只读取 `pid/ppid/lstart/comm`，不读取可能含用户 prompt 的 argv。
+4. **竞态、容量与故障可见性**：Core 只为当前权威状态中仍活跃的 native session 接受 watch，并在异步进程探测前后各验证一次；若 SessionEnd 落在探测中间，刚加入的 watch 会撤销。重复 observation 幂等合并，不活跃/禁用/冲突会话不占容量；restore、宿主退出、错误投影和恢复投影共用 request quiescence gate。故障码只在一次连续故障期内去重，持久投影未成功不会进入去重；完整健康轮次或真实 SessionEnd 移除最后一个相关 watch 会 resolve，之后同类故障再次发生仍会重新记录并进入 Needs Attention。
+
+### 当前真实环境正向证据
+
+1. **失败证据未丢弃**：第一次普通 `codex exec` 暴露 bridge 把 shell 层级固定为祖父的错误假设，三个非结束 Hook 均记录 `CODEX_HOST_PROCESS_IDENTITY_UNAVAILABLE`。该次最终 `0` 未计入成功。修复真实 `exec` 拓扑后，原始 marker 由 Core 正常投影为 Needs Attention，随后通过受保护 Control Center dismiss 命令确认，Activity Log 保留记录；未直接删文件或改库。
+2. **repair 激活根因**：第一次真实 repair 因 plist/路径未漂移而保留旧 PID 38427，实际仍运行旧内存代码。installer 已改为：若本次未重装 LaunchAgent，则先确认健康 Core 确属该 LaunchAgent，再 kickstart 一次；本次已重装则不重复。真实 repair 随后使 runs 3→4、PID 38427→65520；connector 修订后的再次 repair 运行于 PID 66815。
+3. **生命周期纵向证据**：普通、持久信任、无 bypass 的 `codex exec --ephemeral --sandbox read-only` 执行期间，数据库 active native ref 从 0 明确变为 1；exec 输出 SessionStart、UserPromptSubmit、Stop 后进程退出，条件轮询恢复为 0。doctor 无新增 GapMarker，`SESSION_END_WATCH_FAILED` 为 0。
+4. **安全与数据不变量**：Codex CLI 0.146.0、插件 0.1.0、MCP configured，LaunchAgent PID 66815 / port 23117 / last exit 0。两项 DataUsePermission 均为 `revoked / generation 1`，Project、Source、SourceRevision、ConnectorInbox、DeletionTombstone 均为 0。
+5. **最终门禁**：strict `pnpm typecheck`、递归 build、Core 470 + Connector 63 + Control Center 38（共 571）项单元/集成测试全部通过；Playwright 27/27 通过。`git diff --check`、旧 transcript/synthetic SessionEnd owner、raw fetch、反向依赖、skip/only 与旧 API 扫描通过；三项 macOS 专用 `skipIf`（真实 Keychain、connector 进程记录、Core 进程 start marker）在本参考机均实际执行，并非跳过。
+
 ## 修复后现代码复验（2026-08-06）
 
 ### 环境与安全边界

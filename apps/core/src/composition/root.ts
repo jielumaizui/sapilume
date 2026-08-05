@@ -35,6 +35,7 @@ import {
 } from '../gateway/local-agent-gateway/local-agent-gateway.js';
 import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
 import { MacosCodexProbe } from '../platform/macos-codex-probe.js';
+import { MacosProcessStartMarkerProbe } from '../platform/macos-process-identity.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
 import {
@@ -77,6 +78,7 @@ import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import { attachDeletionOwners } from './deletion-projection.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { RequestQuiescenceGate } from '../support/request-quiescence.js';
+import { SessionEndWatcher } from '../support/session-end-watcher.js';
 import {
   CONTROL_CENTER_BOOTSTRAP_SERVICE,
   CONNECTOR_BOOTSTRAP_SERVICE,
@@ -761,6 +763,68 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     for (const port of candidatePorts) {
       const runtimeId = randomUUID();
       const canonicalHostname = `sapilume-${installationId}-${port}.localhost`;
+      const requestGate = new RequestQuiescenceGate();
+      const reportedWatcherErrors = new Set<string>();
+      const sessionEndWatcher = new SessionEndWatcher(
+        new MacosProcessStartMarkerProbe(config.codexHostProcessProbeTimeoutMs.value),
+        config.codexHostProcessPollIntervalMs.value,
+        config.codexHostProcessMaxWatches.value,
+        async (request) => {
+          const leaseId = `session-end-watch:${randomUUID()}`;
+          await requestGate.enter(leaseId);
+          try {
+            live.stack.agentGateway.handleSessionEnded(request);
+          } finally {
+            requestGate.leave(leaseId);
+          }
+        },
+        async (error) => {
+          const errorCode = supportErrorCode(error);
+          if (reportedWatcherErrors.has(errorCode)) return;
+          const leaseId = `session-end-watch-error:${randomUUID()}`;
+          await requestGate.enter(leaseId);
+          try {
+            const detail = `Codex host-exit observation failed (${errorCode})`;
+            live.stack.db.transaction(() => {
+              live.stack.activityLog.record(
+                'SESSION_END_WATCH_FAILED',
+                'agent',
+                'codex',
+                detail,
+              );
+              live.stack.needsAttention.open('CONNECTOR_GAP', 'session-end-watcher', detail);
+            });
+            // Deduplicate only after the durable projection succeeds. A failed
+            // projection must be retried on the next poll, not silenced.
+            reportedWatcherErrors.add(errorCode);
+          } catch (reportingError) {
+            process.stderr.write(
+              `[sapilume] session-end watcher failure could not be persisted (${supportErrorCode(reportingError)})\n`,
+            );
+          } finally {
+            requestGate.leave(leaseId);
+          }
+        },
+        async () => {
+          if (reportedWatcherErrors.size === 0) return;
+          const leaseId = `session-end-watch-recovery:${randomUUID()}`;
+          await requestGate.enter(leaseId);
+          try {
+            live.stack.db.transaction(() => {
+              live.stack.needsAttention.resolveFor('CONNECTOR_GAP', 'session-end-watcher');
+              live.stack.activityLog.record(
+                'SESSION_END_WATCH_RECOVERED',
+                'agent',
+                'codex',
+                'Codex host-exit observation recovered',
+              );
+            });
+            reportedWatcherErrors.clear();
+          } finally {
+            requestGate.leave(leaseId);
+          }
+        },
+      );
       const serverOptions: ControlCenterServerOptions = {
         host: '127.0.0.1',
         port,
@@ -777,19 +841,29 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         uiDir: options.uiDir ?? process.env['SAPILUME_UI_DIR'] ?? defaultControlCenterUiDir,
         sessionBootstrap,
         backupRestore,
+        sessionEndWatcher,
         transaction: <T>(operation: () => T): T => live.stack.db.transaction(operation),
-        requestGate: new RequestQuiescenceGate(),
+        requestGate,
       };
       liveServerOptions.current = serverOptions;
       const app = buildControlCenterServer(serverOptions);
       try {
         await app.listen({ host: '127.0.0.1', port });
       } catch (error) {
+        const cleanupErrors: unknown[] = [];
         try {
           await app.close();
         } catch (closeError) {
+          cleanupErrors.push(closeError);
+        }
+        try {
+          await sessionEndWatcher.close();
+        } catch (closeError) {
+          cleanupErrors.push(closeError);
+        }
+        if (cleanupErrors.length > 0) {
           throw new AggregateError(
-            [error, closeError],
+            [error, ...cleanupErrors],
             'CONTROL_CENTER_LISTEN_AND_CLEANUP_FAILED',
           );
         }
@@ -842,6 +916,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         let durableWorkStopped = false;
         let runtimeCleared = false;
         let serverClosed = false;
+        let sessionEndWatcherClosed = false;
         let databaseClosed = false;
         let instanceLockReleased = false;
         const closeResources = async (): Promise<void> => {
@@ -861,6 +936,14 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
             try {
               await app.close();
               serverClosed = true;
+            } catch (error) {
+              cleanupFailures.push(error);
+            }
+          }
+          if (!sessionEndWatcherClosed) {
+            try {
+              await sessionEndWatcher.close();
+              sessionEndWatcherClosed = true;
             } catch (error) {
               cleanupFailures.push(error);
             }
@@ -926,11 +1009,20 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
           },
         };
       } catch (error) {
+        const cleanupErrors: unknown[] = [];
         try {
           await app.close();
         } catch (closeError) {
+          cleanupErrors.push(closeError);
+        }
+        try {
+          await sessionEndWatcher.close();
+        } catch (closeError) {
+          cleanupErrors.push(closeError);
+        }
+        if (cleanupErrors.length > 0) {
           throw new AggregateError(
-            [error, closeError],
+            [error, ...cleanupErrors],
             'CONTROL_CENTER_START_AND_CLEANUP_FAILED',
           );
         }

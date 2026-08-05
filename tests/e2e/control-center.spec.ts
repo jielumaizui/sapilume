@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { chromium, expect, test, type Browser, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -8,8 +8,10 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { appendGapMarker } from '../../apps/codex-connector/src/diagnostics.js';
 import {
   expectInspectorGeometry,
+  expectFixedGardenHeroLines,
   expectLayoutIntegrity,
   expectResponsiveColumns,
 } from './layout-audit';
@@ -352,7 +354,9 @@ test('first visit exposes and persists language choices from the bookmark step',
     await page.evaluate(() => sessionStorage.getItem('sapilume.web-session.v1')),
   ).toBeNull();
 
-  // Same host, different port: browser-managed credentials must not cross.
+  // Same host, different port: neither an ambient Cookie nor an ambient custom
+  // header exists. The product transport's no-arbitrary-URL interface is
+  // separately covered by ControlCenterClient tests.
   const attackerPort = await freePort();
   let resolveHeaders: (headers: Record<string, string | string[] | undefined>) => void = () => {};
   const receivedHeaders = new Promise<Record<string, string | string[] | undefined>>(
@@ -438,6 +442,7 @@ test('formal routes support deep links, refresh and browser history', async ({
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
+  await expect(page.locator('aside a[aria-current="page"]')).toHaveCount(1);
 
   await page.getByRole('link', { name: 'Agents', exact: true }).click();
   await expect(page).toHaveURL(`${canonicalUrl}agents`);
@@ -462,6 +467,13 @@ test('formal routes support deep links, refresh and browser history', async ({
 
   await page.goto(`${canonicalUrl}route-that-does-not-exist`);
   await expect(page.getByRole('heading', { name: 'Page not found', exact: true })).toBeVisible();
+  await expect(page.locator('nav a[aria-current="page"]')).toHaveCount(0);
+
+  for (const unknownPath of ['AGENTS', 'agents/extra']) {
+    await page.goto(`${canonicalUrl}${unknownPath}`);
+    await expect(page.getByRole('heading', { name: 'Page not found', exact: true })).toBeVisible();
+    await expect(page.locator('nav a[aria-current="page"]')).toHaveCount(0);
+  }
   await context.close();
 });
 
@@ -619,7 +631,35 @@ test('a rejected language command does not create an optimistic local state', as
 
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
   expect(await htmlLang(page)).toBe('en');
-  await expect(page.getByRole('alert')).toContainText('The change was not saved');
+  await expect(
+    page.getByRole('region', { name: 'Interface language' }).getByRole('alert'),
+  ).toContainText('The change was not saved');
+  await context.close();
+});
+
+test('an Agent command failure stays with the exact card and action area', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await navigateTo(page, '/agents');
+  await page.route('**/api/v1/user-control/agents/preference', async (route) => {
+    await route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'AGENT_PREFERENCE_CONFLICT' } }),
+    });
+  });
+
+  const codexCard = page.getByRole('listitem').filter({ hasText: 'Codex' }).first();
+  await codexCard.getByRole('button', { name: 'Disable', exact: true }).click();
+
+  await expect(codexCard.getByText('Enabled', { exact: true })).toBeVisible();
+  await expect(codexCard.getByRole('alert')).toContainText('AGENT_PREFERENCE_CONFLICT');
+  await expect(page.locator('main > [role="alert"]')).toHaveCount(0);
   await context.close();
 });
 
@@ -998,6 +1038,127 @@ test('backup and restore round-trip through the Data & privacy section', async (
   await context.close();
 });
 
+test('Needs Attention UI reconciles dismiss through the typed network contract', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  let issueOpen = true;
+  await page.route('**/api/v1/session', async (route) => {
+    const response = await route.fetch();
+    const session = (await response.json()) as Record<string, unknown>;
+    await route.fulfill({
+      response,
+      json: {
+        ...session,
+        needsAttention: issueOpen
+          ? [
+              {
+                issueId: 'ui-contract-issue',
+                code: 'AGENT_REPROBE_FAILED',
+                objectKey: 'codex',
+                detail: 'The post-restore probe needs review.',
+                updatedAtMs: 1_780_000_000_000,
+              },
+            ]
+          : [],
+      },
+    });
+  });
+  await page.route('**/api/v1/needs-attention/dismiss', async (route) => {
+    issueOpen = false;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+  });
+
+  await page.reload();
+  const attentionLink = page.getByRole('link', { name: 'Needs attention · 1' });
+  await expect(attentionLink).toBeVisible();
+  await expectLayoutIntegrity(page, 'Needs Attention topbar entry');
+  await attentionLink.click();
+  await page.getByRole('button', { name: 'View details', exact: true }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Agent re-detection failed after a restore' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('Nothing needs your attention.')).toBeVisible();
+  await expect(attentionLink).toHaveCount(0);
+  await context.close();
+});
+
+test('a real connector gap flows through Core dismiss, refresh, Activity and Inspector', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  const addressBeforeRestart = canonicalUrl;
+
+  await stopCoreInstance();
+  expect(
+    appendGapMarker(dataDir, {
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      errorCode: 'CORE_UNREACHABLE',
+    }),
+  ).toBe(true);
+  await startCoreInstance();
+  expect(canonicalUrl).toBe(addressBeforeRestart);
+  await page.reload();
+
+  const attentionLink = page.getByRole('link', { name: 'Needs attention · 1' });
+  await expect(attentionLink).toBeVisible();
+  await attentionLink.click();
+  await expect(
+    page.getByText('Some conversation events could not be processed', { exact: true }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'View details', exact: true }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Some conversation events could not be processed' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('Nothing needs your attention.')).toBeVisible();
+  await expect(attentionLink).toHaveCount(0);
+  const activity = page.getByRole('listitem').filter({ hasText: 'dismissed' }).first();
+  await expect(activity).toBeVisible();
+  await activity.getByRole('button', { name: 'View activity details', exact: true }).click();
+  const activityInspector = page.getByRole('dialog', { name: 'Activity details' });
+  await expect(activityInspector).toBeVisible();
+  await expect(activityInspector.getByText('NEEDS_ATTENTION_DISMISSED', { exact: true })).toBeVisible();
+  await context.close();
+});
+
+test('Garden motion pauses while the page is hidden', async ({ browser }: { browser: Browser }) => {
+  const context = await browser.newContext({ locale: 'en-US', reducedMotion: 'no-preference' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  const celestial = page.locator('[data-garden-celestial]');
+  await expect(page.locator('html')).toHaveAttribute('data-page-visibility', 'visible');
+  await expect(celestial).toHaveCSS('animation-play-state', 'running');
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.locator('html')).toHaveAttribute('data-page-visibility', 'hidden');
+  await expect(celestial).toHaveCSS('animation-play-state', 'paused');
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.locator('html')).toHaveAttribute('data-page-visibility', 'visible');
+  await expect(celestial).toHaveCSS('animation-play-state', 'running');
+  await context.close();
+});
+
 test('a direct Agents bootstrap keeps the route while consuming the one-time ticket', async ({
   browser,
 }: {
@@ -1174,6 +1335,9 @@ test('desktop layout matrix stays intact across widths, languages and themes', a
         ).toBeVisible();
         const stateLabel = `${width}/${configuration.locale}/${configuration.theme}${route.path}`;
         await expectLayoutIntegrity(page, stateLabel);
+        if (route.path === '/') {
+          await expectFixedGardenHeroLines(page, stateLabel);
+        }
         if (route.path === '/' && (width === 1024 || width === 1440 || width === 1920)) {
           // Evidence only: these images are reviewed manually and are not
           // auto-approved visual snapshots.
@@ -1202,7 +1366,7 @@ test('desktop layout matrix stays intact across widths, languages and themes', a
   await context.close();
 });
 
-test('125% text, system preferences and a 150% scale survive reload and Core restart', async ({
+test('125% text, system preferences and a 150% effective viewport survive reload and Core restart', async ({
   browser,
 }: {
   browser: Browser;
@@ -1211,7 +1375,8 @@ test('125% text, system preferences and a 150% scale survive reload and Core res
     locale: 'en-US',
     colorScheme: 'dark',
     reducedMotion: 'reduce',
-    viewport: { width: 1024, height: 900 },
+    // A 1440px desktop viewport at 150% browser zoom exposes about 960 CSS px.
+    viewport: { width: 960, height: 900 },
     deviceScaleFactor: 1.5,
   });
   const page = await context.newPage();
@@ -1219,12 +1384,16 @@ test('125% text, system preferences and a 150% scale survive reload and Core res
   await setInterfaceConfiguration(page, 'en', 'system', '100', 'system');
 
   expect(await page.evaluate(() => window.devicePixelRatio)).toBe(1.5);
+  expect(await page.evaluate(() => window.innerWidth)).toBe(960);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'moon');
   await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
   for (const route of LAYOUT_ROUTES) {
     await navigateTo(page, route.path);
     await expect(page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
     await expectLayoutIntegrity(page, `150% scale ${route.path}`);
+    if (route.path === '/') {
+      await expectFixedGardenHeroLines(page, '150% effective viewport');
+    }
   }
 
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
@@ -1237,7 +1406,15 @@ test('125% text, system preferences and a 150% scale survive reload and Core res
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'moon');
   await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
   await expect(page.locator('html')).toHaveAttribute('data-text-scale', '125');
-  await expectLayoutIntegrity(page, '125% text after reload');
+  for (const route of LAYOUT_ROUTES) {
+    await navigateTo(page, route.path);
+    await expect(page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
+    await expectLayoutIntegrity(page, `150% effective viewport + 125% text ${route.path}`);
+    if (route.path === '/') {
+      await expectFixedGardenHeroLines(page, '150% effective viewport + 125% text');
+    }
+  }
+  await navigateTo(page, '/settings');
 
   const addressBeforeRestart = canonicalUrl;
   await stopCoreInstance();
@@ -1250,4 +1427,49 @@ test('125% text, system preferences and a 150% scale survive reload and Core res
   await expect(page.locator('html')).toHaveAttribute('data-text-scale', '125');
   await expectLayoutIntegrity(page, '125% text after Core restart');
   await context.close();
+});
+
+test('Chrome at a real 150% browser zoom keeps every F0 route readable', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'sapilume-browser-zoom-'));
+  const context = await chromium.launchPersistentContext(profile, {
+    channel: 'chrome',
+    headless: true,
+    locale: 'en-US',
+    viewport: { width: 1440, height: 900 },
+  });
+  try {
+    const page = context.pages()[0] ?? (await context.newPage());
+    await page.goto('chrome://settings/appearance');
+    const browserZoom = page.getByRole('combobox').filter({
+      has: page.getByRole('option', { name: '150%', exact: true }),
+    });
+    await browserZoom.selectOption({ label: '150%' });
+
+    await openReadyControlCenter(page);
+    expect(
+      await page.evaluate(() => ({
+        innerWidth: window.innerWidth,
+        outerWidth: window.outerWidth,
+        devicePixelRatio: window.devicePixelRatio,
+        visualScale: window.visualViewport?.scale,
+      })),
+    ).toEqual({
+      innerWidth: 960,
+      outerWidth: 1440,
+      devicePixelRatio: 1.5,
+      visualScale: 1,
+    });
+
+    for (const route of LAYOUT_ROUTES) {
+      await navigateTo(page, route.path);
+      await expect(page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
+      await expectLayoutIntegrity(page, `real browser 150% ${route.path}`);
+      if (route.path === '/') {
+        await expectFixedGardenHeroLines(page, 'real browser 150%');
+      }
+    }
+  } finally {
+    await context.close();
+    rmSync(profile, { recursive: true, force: true });
+  }
 });
