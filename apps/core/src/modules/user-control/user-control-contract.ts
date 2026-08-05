@@ -99,6 +99,7 @@ export const LocalAgentBindingSchema = z
     agentInstallationId: z.string().min(1),
     keychainAccount: z.string().min(1),
     secretHash: z.string().min(1),
+    observedPluginDefinitionDigest: z.string().min(1).nullable(),
     status: z.enum(['active', 'revoked']),
   })
   .strict();
@@ -115,6 +116,7 @@ export const AgentProjectMappingSchema = z
   .object({
     mappingId: z.string().min(1),
     agentRegistrationId: z.string().min(1),
+    connectorInstallationId: z.string().min(1).nullable(),
     kind: ProjectMappingKindSchema,
     key: z.string().min(1),
     projectId: z.string().min(1),
@@ -154,11 +156,28 @@ export const AgentDefaultProjectCommandSchema = z
 export const AgentProjectMappingCommandSchema = z
   .object({
     agentRegistrationId: z.string().min(1),
+    connectorInstallationId: z.string().min(1).nullable(),
     kind: ProjectMappingKindSchema,
     key: z.string().min(1),
     projectId: z.string().min(1),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (value.kind === 'cwd' && value.connectorInstallationId !== null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['connectorInstallationId'],
+        message: 'cwd mappings are installation-independent',
+      });
+    }
+    if (value.kind === 'native_session' && value.connectorInstallationId === null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['connectorInstallationId'],
+        message: 'native-session mappings require a connector installation identity',
+      });
+    }
+  });
 
 export const AgentProjectMappingRemoveCommandSchema = z
   .object({ mappingId: z.string().min(1) })

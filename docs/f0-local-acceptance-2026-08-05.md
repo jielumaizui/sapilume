@@ -1,6 +1,8 @@
 # Sapilume P1-F0 本机验收基线（2026-08-05）
 
-本文记录 F0-12 在当前用户真实环境的验收结果。普通记录，不是认证材料。
+本文记录 F0-12 在当前用户真实环境的历史验收结果。普通记录，不是认证材料。
+
+> 证据状态（2026-08-05 深审后）：下述真实安装、性能和连接结果属于修复前提交。深审修复已通过隔离环境全量门禁，但尚未对当前用户 Codex profile、`com.sapilume.core` LaunchAgent、Keychain 与运行中 core 执行 repair/重启/复验。因此本文保留历史事实，但不再作为现代码 F0-12 已完成的依据。
 
 ## 环境
 
@@ -34,32 +36,31 @@
 - Hook 路径预算远低于 Codex 上游 10s deadline（约 60 倍余量），fail-open 保证 Codex 不被阻塞。
 - Inbox drain 的授权路径数字来自隔离测试环境（真实机数据权限保持关闭，不产生授权流量）。
 
-## 已知限制（合法带入 F1）
+## 当前限制与复验项
 
-- Hook 信任的持久化由 Codex 官方交互完成：用户在 Codex TUI 中对 Sapilume 插件 Hook 确认一次；普通重启不重问。验收会话使用一次性 bypass 证明协议链路。
-- 桌面端与 CLI 共享同一插件面；桌面端 smoke 以一次真实桌面会话为残留用户动作（检测已证实）。
-- CLI 探测候选列表覆盖参考机布局（homebrew / npm-global）；新布局出现时扩充列表。
+- 修复后 connector contract 已升级到 v7，Hook 定义与 bridge 构建已变化；必须在 Codex 官方交互中重新核实 Hook 信任、真实 Stop/SessionEnd payload 和普通重启后的持久性。一次性 bypass 只能证明协议链路，不能代替这项用户交互。
+- 桌面端与 CLI 共享同一插件面；修复后版本仍需一次真实桌面会话 smoke。
+- CLI 探测候选列表覆盖参考机布局（homebrew / npm-global）；新布局出现时扩充列表。错误或不可解析的 CLI/Plugin 定义现在会显式报错，不再伪装成“未安装”。
 - IDE extension 可检测但明确不支持（UNSUPPORTED_SURFACE），不报 CONNECTED。
-- 插件 repair 编排只经 CLI 在用户 PATH 下执行；launchd core 不执行插件变更命令。
-- doctor 与 UI 的插件状态只读注册事实（config.toml 与缓存），不逐一 existence-check 渲染进插件的绝对路径；桥路径漂移同时会破坏 core 主路径，此时 doctor 以 "core: not running" 呈现。修复动作是 `sapilume repair`。
-- 数据目录被手动删除后重装会产生新的 installationId；此前遗留的 Keychain 引导凭据没有回收路径（无害孤儿项）。
+- F0 参考安装使用当前仓库的绝对 Node/core/bridge 路径；签名 runtime bundle、自动升级和面向其他用户的分发留到发布阶段。
+- 当前真实 LaunchAgent 指向本仓库构建产物。此次只完成源码与隔离验证，没有重启真实 core；在用户明确授权 F0-12 复验前，不声明当前运行进程已经加载本次修复。
 
 ## F1 输入
 
 - Context seam：`EmptyContextPort` 位于 `apps/core/src/modules/agent-runtime/`，F1 接入真实 Context owner 不改 Hook。
-- 采集管线：preflight → Inbox → Durable Job → SourceEvidence 已冻结；F1 consumer 从 SourceEvidence 读取。
+- 采集管线：preflight → ConnectorTurn/ConnectorInbox → SourceEvidence 已冻结；Inbox 自身拥有短期耐久重试状态，SourceEvidence 拥有长期幂等，不存在复制状态的通用 Durable Job。
 - RunCoordinationRecord 仅在 CONTEXT_DELIVERY 获准时创建；F1 的 Context 构建复用该 seam。
 - 配置默认值已在 `apps/core/src/config.ts` registry 冻结；性能数字见上表。
 
-## §12.2 退出条件走查
+## §12.2 退出条件走查（历史版本）
 
-全部满足；证据分布在各切片测试与本次真实验收：稳定地址双语首屏（F0-01/02 E2E + 真实首开）、检测默认 ENABLED 与期望/实际分离（真实观测）、未信任不报 CONNECTED 且不采集（真实观测 + 零落库）、CLI 真实连接（generation 1→2）、权限独立与未授权零保存（真实零落库）、身份稳定与 generation 语义（F0-05—07 测试 + 真实递增）、幂等/冲突/Stop cycle（F0-07）、Inbox 不成第二正文库（F0-07）、重启恢复与 Binding 修复（真实 kill -9 + F0-05）、删除/tombstone/备份不复活（F0-07/10）、关闭与撤权排空语义（F0-07）、失败全部安全可执行（各切片 + F0-10 备份失败族）、Hook 不阻塞（fail-open + 基线数字）、无空表空工具（ar_* seam 有真实行为与测试）。
+修复前版本在当时的证据范围内全部满足；证据分布在各切片测试与本次真实验收：稳定地址双语首屏（F0-01/02 E2E + 真实首开）、检测默认 ENABLED 与期望/实际分离（真实观测）、未信任不报 CONNECTED 且不采集（真实观测 + 零落库）、CLI 真实连接（generation 1→2）、权限独立与未授权零保存（真实零落库）、身份稳定与 generation 语义（F0-05—07 测试 + 真实递增）、幂等/冲突/Stop cycle（F0-07）、Inbox 不成第二正文库（F0-07）、重启恢复与 Binding 修复（真实 kill -9 + F0-05）、删除/tombstone/备份不复活（F0-07/10）、关闭与撤权排空语义（F0-07）、失败全部安全可执行（各切片 + F0-10 备份失败族）、Hook 不阻塞（fail-open + 基线数字）、无空表空工具（ar_* seam 有真实行为与测试）。本次深审已证明其中部分跨切片契约仍有缺口，所以现版本必须重新执行 F0-12 才能恢复“全部满足”结论。
 
 禁区确认：无越权持久化、无错误 Project 写入、无删除后复活、无伪报连接、无已接受事件无提示丢失、无重复事件覆盖原内容。
 
 F0 完成不代表：Cognition 已实现、自动蒸馏可用、用户文件已支持、多类型 Agent 已接入、Windows 可安装、发布认证完成。
 
-## F0-01—F0-12 连片深审（2026-08-05，用户信任 Hook 后执行）
+## F0-01—F0-12 第一轮连片深审（2026-08-05，用户信任 Hook 后执行）
 
 四路独立交叉审核（合同与代数不变量 / 生命周期级联与状态切换 / 安装与环境交叉 / UI 与注册表）针对"单切片正确、组合出错"的缝隙。发现并修复：
 
@@ -69,4 +70,23 @@ F0 完成不代表：Cognition 已实现、自动蒸馏可用、用户文件已�
 - **AGENT_REPROBE_FAILED 无注册表条目且无消解路径（major）**：补齐双语条目、类型化 code 联合、reprobe/恢复/启动三处成功同步后自动消解、完整性单测。
 - minor 批：备份/恢复进程内互斥（409）、preference 在 Keychain await 后重检（防幻影 generation）、日志轮转移到实例锁之后、healthyCorePid 校验 pid 存活、卸载清理本安装的 Keychain 引导凭据（备份密钥保留）、plist 延迟到进程停止后删除（杜绝卸载窗口的裸 spawn）、UI 恢复后刷新失败的提示不再自相矛盾、409 接缝测试、删除零调用的 F0-09 repair 死代码。
 
-复核确认：全部修复经四路复核通过；最终门禁 build/typecheck/307 core + 36 connector + 7 UI 单测/12 E2E 全绿。
+历史复核结果：当时门禁 build/typecheck/307 core + 36 connector + 7 UI 单测/12 E2E 全绿；该计数已被下面的二次深审结果取代。
+
+## F0-00—F0-12 二次根因深审与修复（2026-08-05）
+
+本轮按“单切片 + 多切片串联”复审 owner、状态转换、数据库约束、真实进程/浏览器边界和测试有效性。不是为了变绿而加 fallback；发现复杂局部边界错误时，直接重构 owner。主要根因与修复如下：
+
+1. **Turn 与事件身份被多个切片各自重建**：新增唯一 `ConnectorTurn` owner，冻结 installation/native session/native turn/Project/session generation/permission generation/deletion generation；Stop 序号由该 owner 在 acceptance 事务中单调预留，Stop 长期身份改为 bridge request，不再从可清理的 Inbox 或 `MAX+1` 猜测。
+2. **Inbox 与通用 DurableJobs 形成双状态机**：删除 `app_durable_jobs` 与重复 repository/service；ConnectorInbox 直接拥有 accepted/retry/terminal receipt，DataLifecycle 直接拥有删除 operation/participant receipt。重试有界，终态失败进入 Needs Attention，terminal receipt 有界保留，失败不再无限 pending。
+3. **短期 receipt 被误当作长期幂等真值**：Inbox receipt 过期后由 SourceEvidence 继续核对 event identity、正文 digest、event kind、Stop hook 状态和 canonical content；精确重放返回原结果，冲突返回 `SOURCE_EVENT_CONFLICT`。
+4. **Inbox、ConnectorTurn、SourceRevision 单表各自合法但串联可错**：migration 0017 和 restore 语义校验强制三者在身份、acceptance sequence、permission/deletion generation、时间、Stop 字段、source generation 与 content digest 上一致；旧 v16 Stop identity 有真实升级回归。测试夹具也改为走真实 acceptance→commit 链，而不是制造产品不可能出现的行。
+5. **删除与恢复只保留屏障、未完整拥有传播终态**：删除 operation/participant 增加 pending/completed/failed 代数、失败次数与终态投影；同 target 历史有界压缩；删除按 turn→Inbox link→SourceEvidence 的外键顺序传播；备份恢复重放物理删除并校验 WAL/SHM、中断切换、目标文件竞态和 SourceEvidence digest，旧内容不能复活。
+6. **Context seam 的跨字段合同可被假 fixture 绕过**：ContextBuildResult 改为判别联合，delivery outcome 与 pack identity/content 在 schema、adapter、SQLite trigger 三层一致；测试必须断言真实 content，不再只断言“有对象”。
+7. **在线恢复、HTTP abort 与资源生命周期割裂**：请求 admission 与整个 response 生命周期分开计数，socket abort 不会提前释放 restore lease；listener、database、锁、timer、后台 runner 和失败启动路径统一按逆序清理，慢探测与启动 TDZ 有真实回归。
+8. **安装、探测与凭据 owner 不精确**：runtime descriptor 增加 runtimeId 与确定性 data-dir scoped Keychain account；安装/修复/卸载在动作前打印精确对象，官方 Codex CLI 操作后重新探测实际 marketplace/plugin 状态；损坏 TOML/JSON、错误 source、残留 render tree、PID/runtime 不一致均显式失败；已登记凭据可精确回收。
+9. **Cookie 修复造成新的多标签页缺陷**：Cookie 会自动跨同主机端口发送，已改为应用主动附加的 Web session Header；凭据的 owner 是包含端口的同源 `localStorage`，既不自动跨端口，又能支持稳定书签和多标签页。E2E 同时证明不同端口无 Cookie/Header 与两个标签页 CSRF 均有效。
+10. **死代码与假绿**：删除重复 DurableJobs 模块及其旧测试，并用唯一 owner 的 8 个 DurableWork 测试替代；另移除无调用内部声明。未删除业务能力、未放宽断言、未加 `.only`/业务 `.skip`/类型忽略；唯一 `skipIf` 是非 macOS 跳过真实 Keychain 测试，本机 macOS 全量运行时实际执行。
+
+最终代码门禁：root typecheck、递归 build、453 core + 53 connector + 7 Control Center 单元/集成测试（共 513）与 12 Playwright E2E 全部通过；包含隔离 CODEX_HOME 的真实 Codex CLI/Hook、测试 label 的真实 launchd、真实浏览器跨端口与多标签页路径。`git diff --check` 和跳过/忽略/TODO 扫描通过。
+
+当前退出结论：代码与隔离验收已收口；真实 F0-12 复验尚未授权执行。必须先报告精确 profile、marketplace/plugin、LaunchAgent、Keychain account 与数据保留边界，再执行 repair/重启/真实 Hook/桌面 smoke，之后才能把仓库状态恢复为 `F0_12_DONE`。

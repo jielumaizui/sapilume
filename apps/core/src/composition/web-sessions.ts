@@ -1,6 +1,6 @@
 export interface IssuedWebSession {
   sessionId: string;
-  /** Cookie secret, returned once at issue time and never stored in clear. */
+  /** Bearer secret, returned once at issue time and never stored in clear. */
   secret: string;
   /** Per-session CSRF token handed to the SPA; stored only as a hash. */
   csrfToken: string;
@@ -14,6 +14,6 @@ export interface VerifiedWebSession {
 
 export interface WebSessions {
   issue(): IssuedWebSession;
-  verify(cookieValue: string | undefined): VerifiedWebSession | null;
+  verify(sessionToken: string | undefined): VerifiedWebSession | null;
   verifyCsrfToken(session: VerifiedWebSession, csrfToken: unknown): boolean;
 }

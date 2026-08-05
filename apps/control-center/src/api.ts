@@ -4,7 +4,9 @@ import {
   BackupPreviewSchema,
   BackupRestoreResponseSchema,
   ControlCenterErrorSchema,
+  ControlCenterSessionBootstrapSchema,
   ControlCenterSessionSchema,
+  WEB_SESSION_HEADER,
   type AgentsCommandResponse,
   type BackupCreateResponse,
   type BackupPreview,
@@ -38,6 +40,42 @@ export class ApiCommandError extends Error {
 }
 
 let csrfToken: string | null = null;
+let webSessionToken: string | null = null;
+const WEB_SESSION_STORAGE_KEY = 'sapilume.web-session.v1';
+
+function loadWebSessionToken(): string | null {
+  if (webSessionToken !== null) {
+    return webSessionToken;
+  }
+  const originStorage = typeof window === 'undefined' ? undefined : window.localStorage;
+  const legacyTabStorage = typeof window === 'undefined' ? undefined : window.sessionStorage;
+  if (originStorage !== undefined) {
+    webSessionToken = originStorage.getItem(WEB_SESSION_STORAGE_KEY);
+  }
+  if (webSessionToken === null && legacyTabStorage !== undefined) {
+    // One-time migration from the earlier tab-scoped owner. Origin storage is
+    // required so the stable bookmark works in a new tab without weakening
+    // the explicit, port-scoped header boundary.
+    webSessionToken = legacyTabStorage.getItem(WEB_SESSION_STORAGE_KEY);
+    if (webSessionToken !== null && originStorage !== undefined) {
+      originStorage.setItem(WEB_SESSION_STORAGE_KEY, webSessionToken);
+      legacyTabStorage.removeItem(WEB_SESSION_STORAGE_KEY);
+    }
+  }
+  return webSessionToken;
+}
+
+function storeWebSessionToken(token: string): void {
+  webSessionToken = token;
+  const originStorage = typeof window === 'undefined' ? undefined : window.localStorage;
+  const legacyTabStorage = typeof window === 'undefined' ? undefined : window.sessionStorage;
+  if (originStorage !== undefined) {
+    originStorage.setItem(WEB_SESSION_STORAGE_KEY, token);
+  }
+  if (legacyTabStorage !== undefined) {
+    legacyTabStorage.removeItem(WEB_SESSION_STORAGE_KEY);
+  }
+}
 
 function takeBootstrapTicket(): string | null {
   const parameters = new URLSearchParams(window.location.hash.replace(/^#/, ''));
@@ -59,19 +97,30 @@ async function errorOf(
 
 export async function fetchSession(): Promise<SessionInfo> {
   const ticket = takeBootstrapTicket();
+  const existingToken = loadWebSessionToken();
   const response =
     ticket === null
-      ? await fetch('/api/v1/session', { credentials: 'same-origin' })
+      ? await fetch('/api/v1/session', {
+          headers: existingToken === null ? {} : { [WEB_SESSION_HEADER]: existingToken },
+        })
       : await fetch('/api/v1/session/bootstrap', {
           method: 'POST',
-          credentials: 'same-origin',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ ticket }),
         });
   if (!response.ok) {
     throw new Error(`session bootstrap failed: ${response.status}`);
   }
-  const info = ControlCenterSessionSchema.parse(await response.json());
+  const body: unknown = await response.json();
+  const info =
+    ticket === null
+      ? ControlCenterSessionSchema.parse(body)
+      : (() => {
+          const bootstrapped = ControlCenterSessionBootstrapSchema.parse(body);
+          storeWebSessionToken(bootstrapped.sessionToken);
+          const { sessionToken: _sessionToken, ...session } = bootstrapped;
+          return ControlCenterSessionSchema.parse(session);
+        })();
   csrfToken = info.csrfToken;
   return info;
 }
@@ -79,9 +128,9 @@ export async function fetchSession(): Promise<SessionInfo> {
 async function post(path: string, body?: unknown): Promise<Response> {
   const response = await fetch(path, {
     method: 'POST',
-    credentials: 'same-origin',
     headers: {
       'content-type': 'application/json',
+      [WEB_SESSION_HEADER]: loadWebSessionToken() ?? '',
       'x-sapilume-csrf': csrfToken ?? '',
     },
     body: body === undefined ? '{}' : JSON.stringify(body),
@@ -167,6 +216,7 @@ export async function addAgentProjectMapping(
 ): Promise<AgentsCommandResponse> {
   const response = await post('/api/v1/user-control/agents/project-mappings', {
     agentRegistrationId,
+    connectorInstallationId: null,
     kind,
     key,
     projectId,

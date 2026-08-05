@@ -14,9 +14,35 @@ export interface DiagnosticsSummary {
   }>;
 }
 
+export class CoreVersionUnavailable extends Error {
+  readonly code = 'CORE_VERSION_UNAVAILABLE';
+
+  constructor(detail: string) {
+    super(`the installed core package version is unavailable: ${detail}`);
+    this.name = 'CoreVersionUnavailable';
+  }
+}
+
+export function readInstalledCoreVersion(
+  packageUrl: URL = new URL('../../package.json', import.meta.url),
+): string {
+  try {
+    const pkg = JSON.parse(readFileSync(packageUrl, 'utf8')) as { version?: unknown };
+    if (typeof pkg.version !== 'string' || pkg.version.length === 0) {
+      throw new CoreVersionUnavailable('package.json has no non-empty version');
+    }
+    return pkg.version;
+  } catch (error) {
+    if (error instanceof CoreVersionUnavailable) {
+      throw error;
+    }
+    throw new CoreVersionUnavailable(error instanceof Error ? error.message : String(error));
+  }
+}
+
 /**
  * Small support-layer read model for the Diagnostics section: version and
- * Durable Job depth/failures. Read-only; never a business truth source.
+ * Owner-state work depth/failures. Read-only; never a business truth source.
  */
 export class DiagnosticsReadModel {
   private readonly coreVersion: string;
@@ -25,16 +51,7 @@ export class DiagnosticsReadModel {
     private readonly db: SqliteDatabase,
     private readonly activityLog: ActivityLog,
   ) {
-    this.coreVersion = (() => {
-      try {
-        const pkg = JSON.parse(
-          readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
-        ) as { version?: string };
-        return pkg.version ?? '0.0.0';
-      } catch {
-        return '0.0.0';
-      }
-    })();
+    this.coreVersion = readInstalledCoreVersion();
   }
 
   summary(): DiagnosticsSummary {
@@ -42,11 +59,15 @@ export class DiagnosticsReadModel {
       coreVersion: this.coreVersion,
       pendingJobs:
         this.db.get<{ n: number }>(
-          "SELECT COUNT(*) AS n FROM app_durable_jobs WHERE status = 'pending'",
+          `SELECT
+             (SELECT COUNT(*) FROM lag_connector_inbox WHERE status = 'accepted') +
+             (SELECT COUNT(*) FROM dl_lifecycle_operations WHERE status = 'pending') AS n`,
         )?.n ?? 0,
       failedJobs:
         this.db.get<{ n: number }>(
-          "SELECT COUNT(*) AS n FROM app_durable_jobs WHERE status = 'failed'",
+          `SELECT
+             (SELECT COUNT(*) FROM lag_connector_inbox WHERE status = 'failed') +
+             (SELECT COUNT(*) FROM dl_lifecycle_operations WHERE status = 'failed') AS n`,
         )?.n ?? 0,
       recentActivity: this.activityLog.recent(5).map((entry) => ({
         entryId: entry.entryId,

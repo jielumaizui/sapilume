@@ -5,21 +5,14 @@ import {
 } from '../../apps/core/dist/main.js';
 import { startCore } from '../../apps/core/dist/composition/root.js';
 
-// The e2e UI suite must not depend on the machine's real Codex installation
-// state (a real install changes it): the probes are deterministic fixtures.
-const E2E_CODEX_PROBE = {
-  probeCodex: () =>
-    Promise.resolve({
-      cli: { version: '0.142.0', error: null },
-      desktop: { version: null, error: null },
-      ideExtensionDetected: false,
-      codexInstallationId: 'e2e-codex-installation',
-    }),
-};
+// Installation detection is the production read-only probe. The plugin probe
+// stays deterministic because E2E must never install into the user's profile.
 const E2E_PLUGIN_PROBE = {
   probeCodexPlugin: () =>
     Promise.resolve({
       marketplaceRegistered: false,
+      pluginRegistered: false,
+      cachePresent: false,
       pluginInstalled: false,
       pluginEnabled: false,
       installedVersion: null,
@@ -116,7 +109,6 @@ async function runCore(platform) {
   const core = await startCore({
     ...toStartCoreOptions(flags),
     platform,
-    codexProbe: E2E_CODEX_PROBE,
     codexPluginProbe: E2E_PLUGIN_PROBE,
   });
   send({ type: 'core-ready', canonicalUrl: core.url });

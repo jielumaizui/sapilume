@@ -23,7 +23,9 @@ const NOT_DETECTED_PROBE = {
       cli: { version: null, error: null },
       desktop: { version: null, error: null },
       ideExtensionDetected: false,
+      ideExtensionError: null,
       codexInstallationId: null,
+      codexInstallationIdError: null,
     }),
 };
 
@@ -31,10 +33,14 @@ const PLUGIN_NOT_INSTALLED_PROBE = {
   probeCodexPlugin: () =>
     Promise.resolve({
       marketplaceRegistered: false,
+      marketplaceSource: null,
+      pluginRegistered: false,
+      cachePresent: false,
       pluginInstalled: false,
       pluginEnabled: false,
       installedVersion: null,
       mcpServerConfigured: false,
+      definitionDigest: null,
       error: null,
     }),
 };

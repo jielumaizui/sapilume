@@ -1,8 +1,7 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import {
   CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE,
   CONNECTOR_CONTRACT_VERSION,
@@ -12,8 +11,12 @@ import {
   ExchangePreflightResponseSchema,
   ConnectorAcceptanceSchema,
   ContextDeliveryResponseSchema,
+  SessionEndedResponseSchema,
   type ContextDeliveryRequest,
   type ContextDeliveryResponse,
+  type ContextReplayRequest,
+  type SessionEndedRequest,
+  type SessionEndedResponse,
   type BootstrapHandshakeRequest,
   type BootstrapHandshakeResponse,
   type ConnectorAcceptance,
@@ -23,7 +26,9 @@ import {
   type ExchangePreflightResponse,
 } from '@sapilume/contracts/connector-contract';
 import {
+  CoreLivenessPayloadSchema,
   CORE_LAUNCH_AGENT_LABEL,
+  CORE_UNINSTALL_MARKER_FILENAME,
   RUNTIME_DESCRIPTOR_FILENAME,
   RuntimeDescriptorSchema,
   type RuntimeDescriptor,
@@ -43,6 +48,73 @@ export class CoreClientError extends Error {
 export type CredentialReader = (service: string, account: string) => Promise<string | null>;
 
 const STATUS_REQUEST_TIMEOUT_MS = 2000;
+const MAX_CORE_RESPONSE_BYTES = 256 * 1024;
+
+async function readBoundedJsonResponse(response: Response): Promise<unknown> {
+  if (response.body === null) {
+    return null;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) {
+        break;
+      }
+      totalBytes += next.value.byteLength;
+      if (totalBytes > MAX_CORE_RESPONSE_BYTES) {
+        await reader.cancel();
+        throw new CoreClientError(
+          'CORE_RESPONSE_TOO_LARGE',
+          `core response exceeded ${MAX_CORE_RESPONSE_BYTES} bytes`,
+        );
+      }
+      chunks.push(next.value);
+    }
+  } catch (error) {
+    if (error instanceof CoreClientError) {
+      throw error;
+    }
+    throw new CoreClientError('CORE_RESPONSE_INVALID', 'core response body could not be read');
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString('utf8')) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+async function verifyRuntimeIdentity(descriptor: RuntimeDescriptor): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`http://127.0.0.1:${descriptor.port}/health/live`, {
+      signal: AbortSignal.timeout(STATUS_REQUEST_TIMEOUT_MS),
+    });
+  } catch {
+    throw new CoreClientError(
+      'CORE_UNREACHABLE',
+      'Sapilume core is not reachable; start it with `sapilume serve` or `sapilume open`',
+    );
+  }
+  let body: unknown;
+  try {
+    body = await readBoundedJsonResponse(response);
+  } catch {
+    throw new CoreClientError(
+      'CORE_RUNTIME_IDENTITY_MISMATCH',
+      'The loopback listener does not match the active Sapilume runtime descriptor',
+    );
+  }
+  const parsed = CoreLivenessPayloadSchema.safeParse(body);
+  if (!response.ok || !parsed.success || parsed.data.runtimeId !== descriptor.runtimeId) {
+    throw new CoreClientError(
+      'CORE_RUNTIME_IDENTITY_MISMATCH',
+      'The loopback listener does not match the active Sapilume runtime descriptor',
+    );
+  }
+}
 
 export function readKeychainCredential(service: string, account: string): Promise<string | null> {
   return new Promise((resolveRead, rejectRead) => {
@@ -94,10 +166,13 @@ export class CoreClient {
   }): Promise<CoreClient> {
     const dataDir = options.dataDir ?? defaultConnectorDataDir();
     const descriptor = readRuntimeDescriptor(dataDir);
+    // A crashed core leaves a stale descriptor. Never send a Keychain bearer
+    // to a process that later reused its port without proving runtimeId first.
+    await verifyRuntimeIdentity(descriptor);
     const credentialReader = options.credentialReader ?? readKeychainCredential;
     const credential = await credentialReader(
       CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE,
-      descriptor.installationId,
+      descriptor.bootstrapCredentialAccount,
     );
     if (credential === null || credential.length < 32) {
       throw new CoreClientError(
@@ -127,6 +202,20 @@ export class CoreClient {
       throw new CoreClientError(
         'CORE_RESPONSE_INVALID',
         'core handshake response failed schema parse',
+      );
+    }
+    return parsed.data;
+  }
+
+  async sessionEnded(request: SessionEndedRequest): Promise<SessionEndedResponse> {
+    const response = await this.post('/internal/v1/bootstrap/session-ended', request, {
+      kind: 'bootstrap',
+    });
+    const parsed = SessionEndedResponseSchema.safeParse(response);
+    if (!parsed.success) {
+      throw new CoreClientError(
+        'CORE_RESPONSE_INVALID',
+        'core SessionEnd response failed schema parse',
       );
     }
     return parsed.data;
@@ -165,6 +254,24 @@ export class CoreClient {
       throw new CoreClientError(
         'CORE_RESPONSE_INVALID',
         'core context delivery response failed schema parse',
+      );
+    }
+    return parsed.data;
+  }
+
+  async contextReplay(
+    request: ContextReplayRequest,
+    bindingSecret: string,
+  ): Promise<ContextDeliveryResponse> {
+    const response = await this.post('/internal/v1/exchange/context/replay', request, {
+      kind: 'binding',
+      bindingSecret,
+    });
+    const parsed = ContextDeliveryResponseSchema.safeParse(response);
+    if (!parsed.success) {
+      throw new CoreClientError(
+        'CORE_RESPONSE_INVALID',
+        'core context replay response failed schema parse',
       );
     }
     return parsed.data;
@@ -233,7 +340,7 @@ export class CoreClient {
         'Sapilume core is not reachable; start it with `sapilume serve` or `sapilume open`',
       );
     }
-    const parsedBody: unknown = await response.json().catch(() => null);
+    const parsedBody = await readBoundedJsonResponse(response);
     if (!response.ok) {
       const parsedError = ConnectorInternalErrorSchema.safeParse(parsedBody);
       const code = parsedError.success ? parsedError.data.error.code : 'CORE_RESPONSE_INVALID';
@@ -281,12 +388,6 @@ function readRuntimeDescriptor(dataDir: string): RuntimeDescriptor {
 const KICKSTART_WAIT_TIMEOUT_MS = 6000;
 const KICKSTART_POLL_INTERVAL_MS = 200;
 
-/** Absolute path of the built core entry, resolved from this package layout. */
-export function defaultCoreMainPath(): string {
-  const here = dirname(fileURLToPath(import.meta.url));
-  return join(here, '..', '..', 'core', 'dist', 'main.js');
-}
-
 function sleep(ms: number): Promise<void> {
   return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 }
@@ -300,29 +401,52 @@ function defaultLaunchAgentPlistPath(): string {
  * a detached `serve` process would fight launchd for the instance lock, and
  * whichever loses crash-loops while repair/uninstall report a foreign core.
  */
-function kickstartViaLaunchAgent(plistPath: string): boolean {
+function runLaunchctl(args: string[]): Promise<void> {
+  return new Promise((resolveRun, rejectRun) => {
+    execFile('launchctl', args, (error) => {
+      if (error) {
+        rejectRun(error);
+        return;
+      }
+      resolveRun();
+    });
+  });
+}
+
+async function kickstartViaLaunchAgent(plistPath: string): Promise<boolean> {
   if (!existsSync(plistPath)) {
     return false;
   }
   const uid = process.getuid?.() ?? 501;
   const domain = `gui/${uid}`;
-  execFile('launchctl', ['kickstart', '-k', `${domain}/${CORE_LAUNCH_AGENT_LABEL}`], (error) => {
-    if (error) {
-      // Plist present but not loaded (e.g. after a bootout): load it instead.
-      execFile('launchctl', ['bootstrap', domain, plistPath], () => undefined);
+  try {
+    await runLaunchctl(['kickstart', '-k', `${domain}/${CORE_LAUNCH_AGENT_LABEL}`]);
+  } catch (kickstartError) {
+    // Plist present but not loaded (e.g. after a bootout): load it instead.
+    try {
+      await runLaunchctl(['bootstrap', domain, plistPath]);
+    } catch (bootstrapError) {
+      throw new CoreClientError(
+        'CORE_LAUNCH_AGENT_START_FAILED',
+        `launchctl could neither kickstart nor bootstrap the managed core: kickstart: ${errorMessage(kickstartError)}; bootstrap: ${errorMessage(bootstrapError)}`,
+      );
     }
-  });
+  }
   return true;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**
  * One bounded core kickstart: when the core is unreachable, restart it once
- * (through the LaunchAgent when installed, a detached spawn otherwise), wait
- * for the fresh runtime descriptor and retry the operation exactly once.
+ * through the installed LaunchAgent, wait for the fresh runtime descriptor,
+ * and retry the operation exactly once. It never spawns an unmanaged core.
  * No infinite restart loops.
  */
 export async function withCoreKickstart<T>(
-  options: { dataDir: string; coreMainPath?: string; launchAgentPlistPath?: string | undefined },
+  options: { dataDir: string; launchAgentPlistPath?: string | undefined },
   operation: () => Promise<T>,
 ): Promise<T> {
   try {
@@ -330,7 +454,9 @@ export async function withCoreKickstart<T>(
   } catch (error) {
     const kickstartable =
       error instanceof CoreClientError &&
-      (error.code === 'CORE_UNREACHABLE' || error.code === 'CORE_RUNTIME_DESCRIPTOR_MISSING');
+      (error.code === 'CORE_UNREACHABLE' ||
+        error.code === 'CORE_RUNTIME_DESCRIPTOR_MISSING' ||
+        error.code === 'CORE_RUNTIME_IDENTITY_MISMATCH');
     if (!kickstartable) {
       throw error;
     }
@@ -338,36 +464,53 @@ export async function withCoreKickstart<T>(
 
   const previousRuntimeId = (() => {
     try {
-      return RuntimeDescriptorSchema.parse(
-        JSON.parse(readFileSync(join(options.dataDir, RUNTIME_DESCRIPTOR_FILENAME), 'utf8')),
-      ).runtimeId;
-    } catch {
-      return undefined;
+      return readRuntimeDescriptor(options.dataDir).runtimeId;
+    } catch (error) {
+      if (
+        error instanceof CoreClientError &&
+        error.code === 'CORE_RUNTIME_DESCRIPTOR_MISSING'
+      ) {
+        return undefined;
+      }
+      throw error;
     }
   })();
 
-  if (!kickstartViaLaunchAgent(options.launchAgentPlistPath ?? defaultLaunchAgentPlistPath())) {
-    const coreMainPath = options.coreMainPath ?? defaultCoreMainPath();
-    const child = spawn(process.execPath, [coreMainPath, 'serve', '--data-dir', options.dataDir, '--no-open'], {
-      detached: true,
-      stdio: 'ignore',
-    });
-    child.unref();
+  if (existsSync(join(options.dataDir, CORE_UNINSTALL_MARKER_FILENAME))) {
+    throw new CoreClientError(
+      'CORE_UNINSTALL_IN_PROGRESS',
+      'Sapilume uninstall owns core shutdown; the connector will not restart it',
+    );
+  }
+  if (!(await kickstartViaLaunchAgent(options.launchAgentPlistPath ?? defaultLaunchAgentPlistPath()))) {
+    throw new CoreClientError(
+      'CORE_LAUNCH_AGENT_MISSING',
+      'Sapilume core auto-start requires its installed LaunchAgent; run `sapilume repair`',
+    );
   }
 
   const deadline = Date.now() + KICKSTART_WAIT_TIMEOUT_MS;
+  let lastDescriptorError: CoreClientError | null = null;
   while (Date.now() < deadline) {
     await sleep(KICKSTART_POLL_INTERVAL_MS);
     try {
-      const descriptor = RuntimeDescriptorSchema.parse(
-        JSON.parse(readFileSync(join(options.dataDir, RUNTIME_DESCRIPTOR_FILENAME), 'utf8')),
-      );
+      const descriptor = readRuntimeDescriptor(options.dataDir);
       if (descriptor.runtimeId !== previousRuntimeId) {
         return await operation();
       }
-    } catch {
-      // runtime descriptor not (re)published yet; keep waiting within the bound
+    } catch (error) {
+      if (error instanceof CoreClientError) {
+        lastDescriptorError = error;
+        continue;
+      }
+      throw error;
     }
+  }
+  if (
+    lastDescriptorError !== null &&
+    lastDescriptorError.code !== 'CORE_RUNTIME_DESCRIPTOR_MISSING'
+  ) {
+    throw lastDescriptorError;
   }
   throw new CoreClientError(
     'CORE_UNREACHABLE',

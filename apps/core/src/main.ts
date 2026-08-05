@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   openControlCenter,
@@ -32,6 +33,20 @@ import {
 } from './composition/root.js';
 import { MacosPlatformAdapter } from './platform/macos-platform.js';
 import type { PlatformAdapter } from './platform/platform-adapter.js';
+import {
+  agentBindingCredentialAccount,
+  bootstrapCredentialAccount,
+} from '@sapilume/contracts/credential-account';
+import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
+import {
+  CODEX_MARKETPLACE_NAME,
+  CODEX_PLUGIN_ID,
+} from './gateway/local-agent-gateway/codex-plugin-identity.js';
+import {
+  CONNECTOR_BOOTSTRAP_SERVICE,
+  CONTROL_CENTER_BOOTSTRAP_SERVICE,
+} from './composition/control-center-credential.js';
+import { BACKUP_KEY_ACCOUNT, BACKUP_KEY_SERVICE } from './composition/backup-archive.js';
 
 export { openControlCenter } from './composition/control-center-launcher.js';
 
@@ -152,11 +167,41 @@ export function executeServeCommand(
 async function commandServe(flags: CliFlags): Promise<void> {
   const core = await executeServeCommand(flags, new MacosPlatformAdapter());
   console.log(`Sapilume Control Center: ${core.url}`);
-  const shutdown = () => {
-    void core.close().then(() => process.exit(0));
-  };
+  const shutdown = createCoreShutdownHandler(core);
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+}
+
+/**
+ * One signal starts one shutdown. Cleanup rejection is consumed, reported and
+ * converted to a non-zero exit instead of becoming an unhandled promise.
+ */
+export function createCoreShutdownHandler(
+  core: Pick<RunningCore, 'close'>,
+  ports: {
+    exit(code: number): void;
+    reportError(message: string): void;
+  } = {
+    exit: (code) => process.exit(code),
+    reportError: (message) => console.error(message),
+  },
+): () => void {
+  let shutdownStarted = false;
+  return () => {
+    if (shutdownStarted) {
+      return;
+    }
+    shutdownStarted = true;
+    void core.close().then(
+      () => ports.exit(0),
+      (error: unknown) => {
+        ports.reportError(
+          `Sapilume core shutdown failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        ports.exit(1);
+      },
+    );
+  };
 }
 
 export function executeOpenCommand(
@@ -225,7 +270,11 @@ function buildInstaller(
       new ProcessCodexCliRunner(config.codexCliMutationTimeoutMs.value),
     ),
     supervision: new RuntimeFileCoreSupervision(layout.dataDir),
-    probePlugin: () => new MacosCodexPluginProbe(layout.codexHome).probeCodexPlugin(),
+    probePlugin: () =>
+      new MacosCodexPluginProbe(layout.codexHome, {
+        nodePath: layout.nodePath,
+        bridgeMainPath: layout.bridgeMainPath,
+      }).probeCodexPlugin(),
     credentials: platform.credentials,
   });
 }
@@ -309,9 +358,7 @@ async function commandInstallLifecycle(
 ): Promise<void> {
   const platform = new MacosPlatformAdapter();
   const layout = resolveInstallLayout(process.env, flags.dataDir);
-  console.log(
-    `Targets: data dir ${layout.dataDir} · Codex home ${layout.codexHome} · LaunchAgent ${layout.launcherPlistPath}`,
-  );
+  console.log(formatInstallLifecycleTargets(command, layout));
   if (command === 'install') {
     await executeInstallCommand(flags, platform);
     console.log(
@@ -327,6 +374,35 @@ async function commandInstallLifecycle(
       'Sapilume uninstalled: LaunchAgent and Codex plugin removed. Your data directory was kept.',
     );
   }
+}
+
+/** Exact F0-12 mutation boundary, printed before install/repair/uninstall starts. */
+export function formatInstallLifecycleTargets(
+  command: 'install' | 'repair' | 'uninstall',
+  layout: InstallLayout,
+): string {
+  const bootstrapAccount = bootstrapCredentialAccount(layout.dataDir);
+  const bindingAccount = agentBindingCredentialAccount(layout.dataDir, 'codex');
+  const bootstrapAction = command === 'uninstall' ? 'delete' : 'core start creates or verifies';
+  const bindingAction =
+    command === 'uninstall' ? 'delete' : 'verified Codex Hook binding may create or verify';
+  return [
+    `Planned ${command} targets (reported before mutation):`,
+    `- Sapilume data directory: ${layout.dataDir} (preserved by uninstall)`,
+    `- SQLite user data: ${join(layout.dataDir, 'sapilume.db')} (preserved by uninstall)`,
+    `- Sapilume control files: ${join(layout.dataDir, 'installation.identity.json')} · ${join(layout.dataDir, 'external-change-inventory.json')} · ${join(layout.dataDir, 'control-center.runtime.json')}`,
+    `- Temporary uninstall owner marker: ${join(layout.dataDir, 'uninstall.in-progress')}`,
+    `- LaunchAgent logs: ${join(layout.dataDir, 'logs', 'core.stdout.log')} · ${join(layout.dataDir, 'logs', 'core.stderr.log')}`,
+    `- Codex profile: ${layout.codexHome}`,
+    `- Codex marketplace: ${CODEX_MARKETPLACE_NAME} -> ${join(layout.dataDir, 'codex-marketplace')}`,
+    `- Codex plugin: ${CODEX_PLUGIN_ID}`,
+    `- LaunchAgent: ${layout.launcherLabel} -> ${layout.launcherPlistPath}`,
+    `- Keychain ${bootstrapAction}: ${CONTROL_CENTER_BOOTSTRAP_SERVICE} / ${bootstrapAccount}`,
+    `- Keychain ${bootstrapAction}: ${CONNECTOR_BOOTSTRAP_SERVICE} / ${bootstrapAccount}`,
+    `- Keychain ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${bindingAccount}`,
+    `- Keychain preserved: ${BACKUP_KEY_SERVICE} / ${BACKUP_KEY_ACCOUNT} (keeps existing backups restorable)`,
+    `- Runtime references (read-only): node ${layout.nodePath} · core ${layout.coreMainPath} · bridge ${layout.bridgeMainPath} · templates ${layout.templatesDir}`,
+  ].join('\n');
 }
 
 /**

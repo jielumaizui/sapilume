@@ -55,7 +55,9 @@ describe('MacosCodexProbe', () => {
       cli: { version: '0.142.0', error: null },
       desktop: { version: null, error: null },
       ideExtensionDetected: false,
+      ideExtensionError: null,
       codexInstallationId: null,
+      codexInstallationIdError: null,
     });
   });
 
@@ -81,6 +83,24 @@ describe('MacosCodexProbe', () => {
     const result = await probe.probeCodex();
 
     expect(result.cli).toEqual({ version: '0.142.0', error: null });
+  });
+
+  it('reports an unresolvable absolute candidate instead of treating it as absent', async () => {
+    process.env['PATH'] = binDir;
+    const candidate = join(dir, 'candidate-bin', 'codex');
+    mkdirSync(join(dir, 'candidate-bin'));
+    symlinkSync(candidate, candidate);
+
+    const result = await new MacosCodexProbe(
+      3000,
+      join(dir, 'no-home'),
+      join(dir, 'no-apps'),
+      join(dir, 'no-home', '.codex'),
+      [candidate],
+    ).probeCodex();
+
+    expect(result.cli.version).toBeNull();
+    expect(result.cli.error).toEqual(expect.any(String));
   });
 
   it('runs a symlinked JS CLI candidate through the current Node runtime', async () => {
@@ -155,6 +175,25 @@ describe('MacosCodexProbe', () => {
 
     expect(result.cli).toEqual({ version: null, error: null });
     expect(result.ideExtensionDetected).toBe(true);
+    expect(result.ideExtensionError).toBeNull();
+  });
+
+  it('reports damaged IDE extension metadata instead of disguising it as absent', async () => {
+    process.env['PATH'] = binDir;
+    const home = join(dir, 'home');
+    mkdirSync(join(home, '.vscode'), { recursive: true });
+    writeFileSync(join(home, '.vscode', 'extensions'), 'not a directory');
+
+    const result = await new MacosCodexProbe(
+      3000,
+      home,
+      join(dir, 'no-apps'),
+      join(home, '.codex'),
+      [],
+    ).probeCodex();
+
+    expect(result.ideExtensionDetected).toBe(false);
+    expect(result.ideExtensionError).toEqual(expect.any(String));
   });
 });
 
@@ -170,6 +209,29 @@ describe('MacosCodexProbe installation identity', () => {
       const probe = new MacosCodexProbe(3000, home, join(dir, 'no-apps'), join(home, '.codex'), []);
       const result = await probe.probeCodex();
       expect(result.codexInstallationId).toBe('codex-installation-abc');
+      expect(result.codexInstallationIdError).toBeNull();
+    } finally {
+      process.env['PATH'] = originalPath;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports an unreadable installation identity instead of treating it as absent', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sapilume-probe-home-'));
+    const originalPath = process.env['PATH'];
+    try {
+      const home = join(dir, 'home');
+      mkdirSync(join(home, '.codex', 'installation_id'), { recursive: true });
+      process.env['PATH'] = '';
+      const result = await new MacosCodexProbe(
+        3000,
+        home,
+        join(dir, 'no-apps'),
+        join(home, '.codex'),
+        [],
+      ).probeCodex();
+      expect(result.codexInstallationId).toBeNull();
+      expect(result.codexInstallationIdError).toEqual(expect.any(String));
     } finally {
       process.env['PATH'] = originalPath;
       rmSync(dir, { recursive: true, force: true });

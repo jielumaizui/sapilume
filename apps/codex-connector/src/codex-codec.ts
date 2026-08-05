@@ -32,18 +32,26 @@ const sessionStartPayloadSchema = z.object({
   source: z.enum(['startup', 'resume', 'clear', 'compact']),
 });
 
-const userPromptSubmitPayloadSchema = z.object({
+const userPromptSubmitMetadataSchema = z.object({
   ...commonFields,
   hook_event_name: z.literal('UserPromptSubmit'),
   turn_id: z.string().min(1),
-  prompt: z.string(),
 });
 
-const stopPayloadSchema = z.object({
+const stopMetadataSchema = z.object({
   ...commonFields,
   hook_event_name: z.literal('Stop'),
   turn_id: z.string().min(1),
   stop_hook_active: z.boolean(),
+});
+
+const userPromptSubmitContentSchema = z.object({
+  hook_event_name: z.literal('UserPromptSubmit'),
+  prompt: z.string().min(1),
+});
+
+const stopContentSchema = z.object({
+  hook_event_name: z.literal('Stop'),
   last_assistant_message: z.string().nullable(),
 });
 
@@ -53,17 +61,17 @@ const sessionEndPayloadSchema = z.object({
   reason: z.string().min(1),
 });
 
-const codexHookPayloadSchema = z.discriminatedUnion('hook_event_name', [
+const codexHookMetadataSchema = z.discriminatedUnion('hook_event_name', [
   sessionStartPayloadSchema,
-  userPromptSubmitPayloadSchema,
-  stopPayloadSchema,
+  userPromptSubmitMetadataSchema,
+  stopMetadataSchema,
   sessionEndPayloadSchema,
 ]);
 
 export type CodexSessionStartSource = 'startup' | 'resume' | 'clear' | 'compact';
 
 /** Normalized hook events; Codex hook names never leave the codec. */
-export type CodexHookEvent =
+export type CodexHookMetadata =
   | {
       readonly kind: 'SESSION_STARTED' | 'SESSION_RESUMED' | 'SESSION_COMPACTED';
       readonly sessionId: string;
@@ -75,7 +83,6 @@ export type CodexHookEvent =
       readonly kind: 'USER_PROMPT_SUBMITTED';
       readonly sessionId: string;
       readonly turnId: string;
-      readonly prompt: string;
       readonly cwd: string;
     }
   | {
@@ -84,8 +91,17 @@ export type CodexHookEvent =
       readonly turnId: string;
       readonly cwd: string;
       readonly stopHookActive: boolean;
-      readonly lastAssistantMessage: string | null;
     };
+
+export type CodexContentHookMetadata = Extract<
+  CodexHookMetadata,
+  { kind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED' }
+>;
+
+/** Raw stdin stays transient; this function is the post-preflight content boundary. */
+export type DeferredCodexContentHook = CodexContentHookMetadata & {
+  readonly readPayload: () => string | null;
+};
 
 export class CodexPayloadInvalid extends Error {
   readonly code = 'CODEX_PAYLOAD_INVALID';
@@ -104,14 +120,19 @@ const LIFECYCLE_KIND = {
   clear: 'SESSION_STARTED',
 } as const;
 
-export function parseCodexHookPayload(raw: string): CodexHookEvent {
+function parseJson(raw: string): unknown {
   let parsedJson: unknown;
   try {
     parsedJson = JSON.parse(raw);
   } catch {
     throw new CodexPayloadInvalid('not JSON');
   }
-  const result = codexHookPayloadSchema.safeParse(parsedJson);
+  return parsedJson;
+}
+
+/** Parses identity, lifecycle and routing metadata while ignoring content. */
+export function parseCodexHookMetadata(raw: string): CodexHookMetadata {
+  const result = codexHookMetadataSchema.safeParse(parseJson(raw));
   if (!result.success) {
     throw new CodexPayloadInvalid(result.error.issues[0]?.message ?? 'schema mismatch');
   }
@@ -131,7 +152,6 @@ export function parseCodexHookPayload(raw: string): CodexHookEvent {
         kind: 'USER_PROMPT_SUBMITTED',
         sessionId: payload.session_id,
         turnId: payload.turn_id,
-        prompt: payload.prompt,
         cwd: payload.cwd,
       };
     case 'Stop':
@@ -141,7 +161,33 @@ export function parseCodexHookPayload(raw: string): CodexHookEvent {
         turnId: payload.turn_id,
         cwd: payload.cwd,
         stopHookActive: payload.stop_hook_active,
-        lastAssistantMessage: payload.last_assistant_message,
       };
   }
+}
+
+/** Validates and extracts content only after core authorizes its use. */
+export function parseCodexHookContent(
+  raw: string,
+  event: CodexContentHookMetadata,
+): string | null {
+  const parsedJson = parseJson(raw);
+  if (event.kind === 'USER_PROMPT_SUBMITTED') {
+    const result = userPromptSubmitContentSchema.safeParse(parsedJson);
+    if (!result.success) {
+      throw new CodexPayloadInvalid(result.error.issues[0]?.message ?? 'content schema mismatch');
+    }
+    return result.data.prompt;
+  }
+  const result = stopContentSchema.safeParse(parsedJson);
+  if (!result.success) {
+    throw new CodexPayloadInvalid(result.error.issues[0]?.message ?? 'content schema mismatch');
+  }
+  return result.data.last_assistant_message;
+}
+
+export function deferCodexHookContent(
+  raw: string,
+  event: CodexContentHookMetadata,
+): DeferredCodexContentHook {
+  return { ...event, readPayload: () => parseCodexHookContent(raw, event) };
 }

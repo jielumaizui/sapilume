@@ -1,17 +1,23 @@
 import { createServer, type Server } from 'node:http';
-import { mkdirSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
-import { parseCodexHookPayload } from './codex-codec.js';
-import { reportSessionStart, type HookBridgeEnvironment } from './hook-main.js';
+import { CORE_UNINSTALL_MARKER_FILENAME } from '@sapilume/contracts/runtime-descriptor';
+import { parseCodexHookMetadata } from './codex-codec.js';
+import {
+  reportSessionEnd,
+  reportSessionStart,
+  type HookBridgeEnvironment,
+} from './hook-main.js';
 
 const TEST_CREDENTIAL = 'test-connector-credential-that-is-long-enough';
 
 interface HandshakeRecord {
+  path: string;
   headers: Record<string, string | string[] | undefined>;
   body: unknown;
 }
@@ -34,24 +40,50 @@ describe('hook bridge SessionStart handshake', () => {
     received = [];
 
     server = createServer((request, response) => {
+      if (request.url === '/health/live') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' }));
+        return;
+      }
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
         received.push({
+          path: request.url ?? '',
           headers: request.headers,
           body: JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'),
         });
+        const path = request.url ?? '';
+        const expectedCredentialHeader = path.startsWith('/internal/v1/bootstrap/')
+          ? 'x-sapilume-connector-bootstrap'
+          : 'x-sapilume-agent-binding';
         if (
-          request.headers['x-sapilume-connector-bootstrap'] !== TEST_CREDENTIAL ||
+          request.headers[expectedCredentialHeader] !== TEST_CREDENTIAL ||
           request.headers['x-sapilume-contract-version'] !== String(CONNECTOR_CONTRACT_VERSION)
         ) {
           response.writeHead(401).end(JSON.stringify({ error: { code: 'INVALID' } }));
           return;
         }
         response.writeHead(200, { 'content-type': 'application/json' });
+        if (path === '/internal/v1/bootstrap/session-ended') {
+          response.end(JSON.stringify({ contractVersion: 7, outcome: 'ENDED' }));
+          return;
+        }
+        if (path === '/internal/v1/exchange/context/replay') {
+          response.end(
+            JSON.stringify({
+              contractVersion: 7,
+              outcome: 'DELIVERED',
+              contextText: 'frozen compact context',
+              contextPackIdentity: 'context-pack-1',
+              runId: 'run-1',
+            }),
+          );
+          return;
+        }
         response.end(
           JSON.stringify({
-            contractVersion: 5,
+            contractVersion: 7,
             outcome: 'CONNECTED',
             reasonCode: null,
             bindingKeychainAccount: 'binding-reg-1',
@@ -68,9 +100,10 @@ describe('hook bridge SessionStart handshake', () => {
     writeFileSync(
       join(dataDir, 'control-center.runtime.json'),
       JSON.stringify({
-        schemaVersion: 1,
+        schemaVersion: 2,
         runtimeId: 'runtime-1',
         installationId: 'installation-1',
+        bootstrapCredentialAccount: 'bootstrap-account-1',
         pid: process.pid,
         port,
         canonicalUrl: `http://sapilume-test.localhost:${port}/`,
@@ -88,7 +121,6 @@ describe('hook bridge SessionStart handshake', () => {
     return {
       dataDir,
       codexHome,
-      coreMainPath: join(dir, 'unused-core-main.js'),
       // Keep kickstart tests off the machine's real LaunchAgent.
       launchAgentPlistPath: join(dir, 'no-such-agent.plist'),
       credentialReader: () => Promise.resolve(TEST_CREDENTIAL),
@@ -96,13 +128,31 @@ describe('hook bridge SessionStart handshake', () => {
     };
   }
 
-  function sessionStartEvent() {
+  function sessionStartEvent(source: 'startup' | 'compact' = 'startup') {
     const fixture = readFileSync(
       join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures', 'session-start-startup.json'),
       'utf8',
     );
-    const event = parseCodexHookPayload(fixture);
-    if (event.kind !== 'SESSION_STARTED') {
+    const payload = JSON.parse(fixture) as Record<string, unknown>;
+    payload['source'] = source;
+    const event = parseCodexHookMetadata(JSON.stringify(payload));
+    if (
+      event.kind !== 'SESSION_STARTED' &&
+      event.kind !== 'SESSION_RESUMED' &&
+      event.kind !== 'SESSION_COMPACTED'
+    ) {
+      throw new Error('fixture mismatch');
+    }
+    return event;
+  }
+
+  function sessionEndEvent() {
+    const fixture = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures', 'session-end.json'),
+      'utf8',
+    );
+    const event = parseCodexHookMetadata(fixture);
+    if (event.kind !== 'SESSION_ENDED') {
       throw new Error('fixture mismatch');
     }
     return event;
@@ -112,6 +162,7 @@ describe('hook bridge SessionStart handshake', () => {
     await reportSessionStart(sessionStartEvent(), environment());
 
     expect(received).toHaveLength(1);
+    expect(received[0]?.path).toBe('/internal/v1/bootstrap/handshake');
     expect(received[0]?.body).toEqual({
       agentType: 'codex',
       codexInstallationId: 'codex-installation-xyz',
@@ -120,16 +171,54 @@ describe('hook bridge SessionStart handshake', () => {
     });
   });
 
-  it('fails with a typed error when the codex installation identity is unreadable', async () => {
+  it('reports SessionEnd through the closing route without opening a new session', async () => {
+    await reportSessionEnd(sessionEndEvent(), environment());
+
+    expect(received).toHaveLength(1);
+    expect(received[0]?.path).toBe('/internal/v1/bootstrap/session-ended');
+    expect(received[0]?.body).toEqual({
+      agentType: 'codex',
+      codexInstallationId: 'codex-installation-xyz',
+      nativeSessionId: sessionEndEvent().sessionId,
+      reason: sessionEndEvent().reason,
+    });
+  });
+
+  it('replays the frozen Context on compact without calling the build route', async () => {
+    const contextText = await reportSessionStart(sessionStartEvent('compact'), environment());
+
+    expect(contextText).toBe('frozen compact context');
+    expect(received.map((request) => request.path)).toEqual([
+      '/internal/v1/bootstrap/handshake',
+      '/internal/v1/exchange/context/replay',
+    ]);
+    expect(received[1]?.body).toEqual({
+      agentType: 'codex',
+      codexInstallationId: 'codex-installation-xyz',
+      nativeSessionId: sessionStartEvent('compact').sessionId,
+    });
+  });
+
+  it('fails with a typed error when the codex installation identity is missing', async () => {
     rmSync(join(codexHome, 'installation_id'));
 
-    await expect(reportSessionStart(sessionStartEvent(), environment())).rejects.toThrow(
-      /installation identity/,
-    );
+    await expect(reportSessionStart(sessionStartEvent(), environment())).rejects.toMatchObject({
+      code: 'CODEX_INSTALLATION_IDENTITY_MISSING',
+    });
     expect(received).toHaveLength(0);
   });
 
-  it('kickstarts a missing core once and retries the handshake', async () => {
+  it('does not disguise an unreadable installation identity as a missing file', async () => {
+    rmSync(join(codexHome, 'installation_id'));
+    mkdirSync(join(codexHome, 'installation_id'));
+
+    await expect(reportSessionStart(sessionStartEvent(), environment())).rejects.toMatchObject({
+      code: 'CODEX_INSTALLATION_IDENTITY_UNREADABLE',
+    });
+    expect(received).toHaveLength(0);
+  });
+
+  it('kickstarts the managed LaunchAgent once and retries the handshake', async () => {
     // A stub "core" that publishes a fresh runtime descriptor and records
     // handshakes to a file the test can inspect.
     const stubCore = join(dir, 'stub-core.mjs');
@@ -141,13 +230,18 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const dataDir = process.argv[process.argv.indexOf('--data-dir') + 1];
 const server = createServer((req, res) => {
+  if (req.url === '/health/live') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ status: 'ok', runtimeId: 'fresh-runtime' }));
+    return;
+  }
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
     appendFileSync(${JSON.stringify(stubLog)}, body + '\\n');
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({
-      contractVersion: 5, outcome: 'CONNECTED', reasonCode: null,
+      contractVersion: 7, outcome: 'CONNECTED', reasonCode: null,
       bindingKeychainAccount: 'binding-reg-1', sessionGeneration: 1,
       preference: 'enabled', dataUses: [],
     }));
@@ -156,7 +250,8 @@ const server = createServer((req, res) => {
 });
 server.listen(${port}, '127.0.0.1', () => {
   writeFileSync(join(dataDir, 'control-center.runtime.json'), JSON.stringify({
-    schemaVersion: 1, runtimeId: 'fresh-runtime', installationId: 'installation-1',
+    schemaVersion: 2, runtimeId: 'fresh-runtime', installationId: 'installation-1',
+    bootstrapCredentialAccount: 'bootstrap-account-1',
     pid: process.pid, port: ${port},
     canonicalUrl: 'http://sapilume-test.localhost:${port}/', startedAtMs: Date.now(),
   }));
@@ -166,11 +261,25 @@ server.listen(${port}, '127.0.0.1', () => {
 
     // Start from a state where nothing listens and the descriptor is stale.
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
-
-    await reportSessionStart(sessionStartEvent(), {
-      ...environment(),
-      coreMainPath: stubCore,
-    });
+    const binDir = join(dir, 'managed-launchctl-bin');
+    mkdirSync(binDir);
+    const plistPath = join(dir, 'com.sapilume.core.plist');
+    writeFileSync(plistPath, '<plist/>');
+    writeFileSync(
+      join(binDir, 'launchctl'),
+      `#!/bin/sh\n${JSON.stringify(process.execPath)} ${JSON.stringify(stubCore)} --data-dir ${JSON.stringify(dataDir)} --no-open >/dev/null 2>&1 &\n`,
+      { mode: 0o755 },
+    );
+    const originalPath = process.env['PATH'];
+    process.env['PATH'] = `${binDir}:${originalPath ?? ''}`;
+    try {
+      await reportSessionStart(sessionStartEvent(), {
+        ...environment(),
+        launchAgentPlistPath: plistPath,
+      });
+    } finally {
+      process.env['PATH'] = originalPath;
+    }
 
     const stubRequests = readFileSync(stubLog, 'utf8').trim().split('\n');
     expect(stubRequests).toHaveLength(1);
@@ -182,7 +291,31 @@ server.listen(${port}, '127.0.0.1', () => {
     server = createServer(); // placeholder for afterEach
   });
 
-  it('restarts through the installed LaunchAgent instead of spawning an unmanaged core', async () => {
+  it('refuses to spawn an unmanaged core when the LaunchAgent is absent', async () => {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    server = createServer(); // placeholder for afterEach
+
+    await expect(reportSessionStart(sessionStartEvent(), environment())).rejects.toMatchObject({
+      code: 'CORE_LAUNCH_AGENT_MISSING',
+    });
+  });
+
+  it('does not restart a managed core while uninstall owns shutdown', async () => {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    server = createServer(); // placeholder for afterEach
+    writeFileSync(join(dataDir, CORE_UNINSTALL_MARKER_FILENAME), 'uninstalling\n');
+    const plistPath = join(dir, 'com.sapilume.core.plist');
+    writeFileSync(plistPath, '<plist/>');
+
+    await expect(
+      reportSessionStart(sessionStartEvent(), {
+        ...environment(),
+        launchAgentPlistPath: plistPath,
+      }),
+    ).rejects.toMatchObject({ code: 'CORE_UNINSTALL_IN_PROGRESS' });
+  });
+
+  it('surfaces both managed LaunchAgent start failures instead of hiding them as a timeout', async () => {
     // Core unreachable: stop the test server, leaving a stale descriptor.
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     server = createServer(); // placeholder for afterEach
@@ -205,11 +338,12 @@ server.listen(${port}, '127.0.0.1', () => {
           ...environment(),
           launchAgentPlistPath: plistPath,
         }),
-      ).rejects.toThrow(/did not come up/);
+      ).rejects.toMatchObject({ code: 'CORE_LAUNCH_AGENT_START_FAILED' });
     } finally {
       process.env['PATH'] = originalPath;
     }
-    // launchctl kickstart was used (and failed here), so no bare core spawn.
+    // Both managed recovery operations were attempted; no bare core spawned.
     expect(readFileSync(launchctlLog, 'utf8')).toContain('kickstart -k');
-  }, 15_000);
+    expect(readFileSync(launchctlLog, 'utf8')).toContain('bootstrap');
+  });
 });

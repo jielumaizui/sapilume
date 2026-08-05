@@ -46,19 +46,27 @@ export interface UserControlRepository {
     agentInstallationId: string;
     keychainAccount: string;
     secretHash: string;
+    observedPluginDefinitionDigest: string | null;
   }): LocalAgentBinding;
   findActiveLocalAgentBinding(agentRegistrationId: string): LocalAgentBinding | null;
   getLocalAgentBinding(bindingId: string): LocalAgentBinding | null;
   revokeLocalAgentBinding(bindingId: string): boolean;
-  replaceLocalAgentBindingSecretHash(bindingId: string, secretHash: string): boolean;
+  replaceLocalAgentBindingCredential(
+    bindingId: string,
+    keychainAccount: string,
+    secretHash: string,
+  ): boolean;
+  observeLocalAgentBindingPluginDefinition(bindingId: string, digest: string): boolean;
   setAgentDefaultProject(agentRegistrationId: string, projectId: string | null): boolean;
   findAgentProjectMapping(
     agentRegistrationId: string,
+    connectorInstallationId: string | null,
     kind: ProjectMappingKind,
     key: string,
   ): AgentProjectMapping | null;
   upsertAgentProjectMapping(input: {
     agentRegistrationId: string;
+    connectorInstallationId: string | null;
     kind: ProjectMappingKind;
     key: string;
     projectId: string;
@@ -319,6 +327,7 @@ export class UserControl implements UserControlAccessPort {
     agentInstallationId: string;
     keychainAccount: string;
     secretHash: string;
+    observedPluginDefinitionDigest: string | null;
   }): LocalAgentBinding {
     if (this.repository.findActiveLocalAgentBinding(input.agentRegistrationId) !== null) {
       throw new AgentBindingActiveExists(input.agentRegistrationId);
@@ -350,6 +359,7 @@ export class UserControl implements UserControlAccessPort {
 
   upsertAgentProjectMapping(input: {
     agentRegistrationId: string;
+    connectorInstallationId: string | null;
     kind: ProjectMappingKind;
     key: string;
     projectId: string;
@@ -362,6 +372,12 @@ export class UserControl implements UserControlAccessPort {
     }
     const key = input.key.trim();
     if (key.length === 0) {
+      throw new UserControlStateCorrupt();
+    }
+    if (
+      (input.kind === 'cwd' && input.connectorInstallationId !== null) ||
+      (input.kind === 'native_session' && input.connectorInstallationId === null)
+    ) {
       throw new UserControlStateCorrupt();
     }
     return this.repository.upsertAgentProjectMapping({ ...input, key });
@@ -383,18 +399,20 @@ export class UserControl implements UserControlAccessPort {
    */
   resolveAgentProject(input: {
     agentRegistrationId: string;
+    connectorInstallationId: string;
     nativeSessionId?: string | undefined;
     cwd?: string | undefined;
   }): ProjectResolution {
     const sessionHit = input.nativeSessionId
       ? this.repository.findAgentProjectMapping(
           input.agentRegistrationId,
+          input.connectorInstallationId,
           'native_session',
           input.nativeSessionId,
         )
       : null;
     const cwdHit = input.cwd
-      ? this.repository.findAgentProjectMapping(input.agentRegistrationId, 'cwd', input.cwd)
+      ? this.repository.findAgentProjectMapping(input.agentRegistrationId, null, 'cwd', input.cwd)
       : null;
 
     if (sessionHit !== null && cwdHit !== null && sessionHit.projectId !== cwdHit.projectId) {
@@ -426,11 +444,33 @@ export class UserControl implements UserControlAccessPort {
     return { outcome: 'UNBOUND' };
   }
 
-  /** Records a rotated binding secret's fingerprint after auto-repair. */
-  replaceLocalAgentBindingSecretHash(bindingId: string, secretHash: string): void {
-    if (!this.repository.replaceLocalAgentBindingSecretHash(bindingId, secretHash)) {
+  /** Atomically records the binding credential account and its secret fingerprint. */
+  replaceLocalAgentBindingCredential(
+    bindingId: string,
+    keychainAccount: string,
+    secretHash: string,
+  ): void {
+    if (
+      !this.repository.replaceLocalAgentBindingCredential(
+        bindingId,
+        keychainAccount,
+        secretHash,
+      )
+    ) {
       throw new UserControlStateCorrupt();
     }
+  }
+
+  /** Records the exact plugin definition that produced a successful Hook handshake. */
+  observeLocalAgentBindingPluginDefinition(bindingId: string, digest: string): LocalAgentBinding {
+    if (!this.repository.observeLocalAgentBindingPluginDefinition(bindingId, digest)) {
+      throw new UserControlStateCorrupt();
+    }
+    const observed = this.repository.getLocalAgentBinding(bindingId);
+    if (observed === null) {
+      throw new UserControlStateCorrupt();
+    }
+    return observed;
   }
 
   revokeLocalAgentBinding(bindingId: string): LocalAgentBinding {

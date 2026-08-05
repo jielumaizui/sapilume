@@ -32,7 +32,8 @@ function repositoryFor(state: UserControlState): UserControlRepository {
     findActiveLocalAgentBinding: vi.fn(() => null),
     getLocalAgentBinding: vi.fn(() => null),
     revokeLocalAgentBinding: vi.fn(() => false),
-    replaceLocalAgentBindingSecretHash: vi.fn(() => false),
+    replaceLocalAgentBindingCredential: vi.fn(() => false),
+    observeLocalAgentBindingPluginDefinition: vi.fn(() => false),
     setAgentDefaultProject: vi.fn(() => false),
     findAgentProjectMapping: vi.fn(() => null),
     upsertAgentProjectMapping: vi.fn(() => {

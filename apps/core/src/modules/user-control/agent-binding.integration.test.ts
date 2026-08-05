@@ -44,6 +44,7 @@ describe('UserControl local agent bindings', () => {
       agentInstallationId: 'codex-installation-1',
       keychainAccount: `binding-${agentRegistrationId}`,
       secretHash: 'a'.repeat(64),
+      observedPluginDefinitionDigest: null,
     };
   }
 
@@ -70,6 +71,19 @@ describe('UserControl local agent bindings', () => {
     ).toThrowError(/already has an active/);
     expect(thrownBy(() => userControl.createLocalAgentBinding(bindingInput(registrationId))))
       .toMatchObject({ code: 'AGENT_BINDING_ACTIVE_EXISTS' });
+  });
+
+  it('persists the exact plugin definition observed by a successful Hook handshake', () => {
+    const registrationId = registeredAgentId();
+    const binding = userControl.createLocalAgentBinding(bindingInput(registrationId));
+
+    const observed = userControl.observeLocalAgentBindingPluginDefinition(
+      binding.bindingId,
+      'sha256:plugin-definition-1',
+    );
+
+    expect(observed.observedPluginDefinitionDigest).toBe('sha256:plugin-definition-1');
+    expect(userControl.getActiveLocalAgentBinding(registrationId)).toEqual(observed);
   });
 
   it('revokes a binding and allows a fresh one after revocation', () => {

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -10,7 +10,9 @@ import {
 import { MacosCodexPluginProbe } from '../../platform/macos-codex-plugin-probe.js';
 import {
   CodexPluginInstaller,
+  marketplaceRenderArtifactPaths,
   ProcessCodexCliRunner,
+  type CodexCliRunner,
   type CodexPluginLayout,
 } from './codex-plugin-installer.js';
 
@@ -43,7 +45,18 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
   });
 
   async function status() {
-    return new MacosCodexPluginProbe(codexHome).probeCodexPlugin();
+    return new MacosCodexPluginProbe(codexHome, {
+      nodePath: layout.nodePath,
+      bridgeMainPath: layout.bridgeMainPath,
+    }).probeCodexPlugin();
+  }
+
+  function writeRegisteredConfig(source: string = marketplaceDir): void {
+    mkdirSync(codexHome, { recursive: true });
+    writeFileSync(
+      join(codexHome, 'config.toml'),
+      `[marketplaces.sapilume-local]\nsource_type = "local"\nsource = "${source}"\n\n[plugins."sapilume@sapilume-local"]\nenabled = true\n`,
+    );
   }
 
   it('installs marketplace and plugin through the official command surface', { timeout: 60_000 }, async () => {
@@ -51,12 +64,16 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
 
     expect(after).toMatchObject({
       marketplaceRegistered: true,
+      marketplaceSource: realpathSync(marketplaceDir),
+      pluginRegistered: true,
+      cachePresent: true,
       pluginInstalled: true,
       pluginEnabled: true,
       installedVersion: '0.1.0',
       mcpServerConfigured: true,
       error: null,
     });
+    expect(after.definitionDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
 
     // The rendered hook commands point at the absolute bridge entry.
     const cachedHooks = readFileSync(
@@ -76,11 +93,106 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
     expect(cachedHooks).toContain(process.execPath);
   });
 
+  it('keeps the previous marketplace tree when rendering the replacement fails', () => {
+    mkdirSync(marketplaceDir, { recursive: true });
+    writeFileSync(join(marketplaceDir, 'keep.txt'), 'previous-tree');
+    const broken = new CodexPluginInstaller(
+      { ...layout, templatesDir: join(scratch, 'missing-templates') },
+      new ProcessCodexCliRunner(30_000),
+    );
+
+    expect(() => broken.renderMarketplace(marketplaceDir)).toThrow();
+    expect(readFileSync(join(marketplaceDir, 'keep.txt'), 'utf8')).toBe('previous-tree');
+    expect(readdirSync(scratch).some((name) => name.includes('.render-'))).toBe(false);
+  });
+
+  it('recovers fixed and legacy interrupted render states before a retry', () => {
+    const broken = new CodexPluginInstaller(
+      { ...layout, templatesDir: join(scratch, 'missing-templates') },
+      new ProcessCodexCliRunner(30_000),
+    );
+    const fixedPrevious = `${marketplaceDir}.previous`;
+    mkdirSync(fixedPrevious, { recursive: true });
+    writeFileSync(join(fixedPrevious, 'keep.txt'), 'fixed-previous');
+    mkdirSync(`${marketplaceDir}.rendering`, { recursive: true });
+
+    expect(() => broken.renderMarketplace(marketplaceDir)).toThrow();
+    expect(readFileSync(join(marketplaceDir, 'keep.txt'), 'utf8')).toBe('fixed-previous');
+    expect(
+      marketplaceRenderArtifactPaths(marketplaceDir)
+        .filter((artifact) => artifact !== marketplaceDir)
+        .some((artifact) => existsSync(artifact)),
+    ).toBe(false);
+
+    rmSync(marketplaceDir, { recursive: true, force: true });
+    const legacyPrevious = `${marketplaceDir}.previous-legacy`;
+    mkdirSync(legacyPrevious, { recursive: true });
+    writeFileSync(join(legacyPrevious, 'keep.txt'), 'legacy-previous');
+    mkdirSync(`${marketplaceDir}.render-legacy`, { recursive: true });
+
+    expect(() => broken.renderMarketplace(marketplaceDir)).toThrow();
+    expect(readFileSync(join(marketplaceDir, 'keep.txt'), 'utf8')).toBe('legacy-previous');
+    expect(readdirSync(scratch).some((name) => /\.render-|\.previous-/.test(name))).toBe(false);
+  });
+
   it('is idempotent across repeated installs', { timeout: 90_000 }, async () => {
     await installer.install(codexHome, marketplaceDir);
     const second = await installer.install(codexHome, marketplaceDir);
 
     expect(second).toMatchObject({ pluginInstalled: true, installedVersion: '0.1.0' });
+  });
+
+  it('replaces a same-name marketplace that points at the wrong render tree', {
+    timeout: 90_000,
+  }, async () => {
+    const wrongMarketplaceDir = join(scratch, 'wrong-marketplace');
+    mkdirSync(codexHome, { recursive: true });
+    installer.renderMarketplace(wrongMarketplaceDir);
+    const runner = new ProcessCodexCliRunner(30_000);
+    await runner.run(['plugin', 'marketplace', 'add', wrongMarketplaceDir], codexHome);
+    await runner.run(['plugin', 'add', 'sapilume@sapilume-local'], codexHome);
+
+    await installer.install(codexHome, marketplaceDir);
+
+    const config = readFileSync(join(codexHome, 'config.toml'), 'utf8');
+    expect(config).toContain(`source = "${realpathSync(marketplaceDir)}"`);
+    expect(config).not.toContain(`source = "${realpathSync(wrongMarketplaceDir)}"`);
+    expect(await status()).toMatchObject({ pluginInstalled: true, error: null });
+  });
+
+  it('rejects a successful CLI exit when the registered marketplace source did not change', async () => {
+    const wrongMarketplaceDir = join(scratch, 'wrong-marketplace');
+    installer.renderMarketplace(wrongMarketplaceDir);
+    writeRegisteredConfig(wrongMarketplaceDir);
+    const cacheDir = join(
+      codexHome,
+      'plugins',
+      'cache',
+      'sapilume-local',
+      'sapilume',
+      '0.1.0',
+    );
+    mkdirSync(cacheDir, { recursive: true });
+    cpSync(join(wrongMarketplaceDir, 'plugins', 'sapilume'), cacheDir, {
+      recursive: true,
+    });
+    const calls: string[][] = [];
+    const lyingRunner: CodexCliRunner = {
+      run: (args) => {
+        calls.push(args);
+        return Promise.resolve('success without mutation');
+      },
+    };
+
+    await expect(
+      new CodexPluginInstaller(layout, lyingRunner).install(codexHome, marketplaceDir),
+    ).rejects.toThrow(/marketplace source mismatch/);
+    expect(calls).toEqual([
+      ['plugin', 'remove', 'sapilume@sapilume-local'],
+      ['plugin', 'marketplace', 'remove', 'sapilume-local'],
+      ['plugin', 'marketplace', 'add', marketplaceDir],
+      ['plugin', 'add', 'sapilume@sapilume-local'],
+    ]);
   });
 
   it('repairs a damaged cache copy by reinstalling', { timeout: 90_000 }, async () => {
@@ -115,14 +227,106 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
     expect(after.marketplaceRegistered).toBe(false);
   });
 
-  it('runs the packaged Sapilume bridge through a real Codex hook invocation', {
+  it('stops repair at the original plugin-remove failure instead of adding around it', async () => {
+    writeRegisteredConfig();
+    const calls: string[][] = [];
+    const runner: CodexCliRunner = {
+      run: (args) => {
+        calls.push(args);
+        return Promise.reject(new Error('official remove failed'));
+      },
+    };
+    const failing = new CodexPluginInstaller(layout, runner);
+
+    await expect(failing.install(codexHome, marketplaceDir)).rejects.toThrow(
+      'official remove failed',
+    );
+    expect(calls).toEqual([['plugin', 'remove', 'sapilume@sapilume-local']]);
+  });
+
+  it('stops uninstall when the registered plugin cannot be removed', async () => {
+    writeRegisteredConfig();
+    const calls: string[][] = [];
+    const runner: CodexCliRunner = {
+      run: (args) => {
+        calls.push(args);
+        return Promise.reject(new Error('official remove failed'));
+      },
+    };
+    const failing = new CodexPluginInstaller(layout, runner);
+
+    await expect(failing.uninstall(codexHome)).rejects.toThrow('official remove failed');
+    expect(calls).toEqual([['plugin', 'remove', 'sapilume@sapilume-local']]);
+  });
+
+  it('fails closed before uninstall when the profile cannot be probed', async () => {
+    mkdirSync(codexHome, { recursive: true });
+    mkdirSync(join(codexHome, 'config.toml'));
+    const calls: string[][] = [];
+    const failing = new CodexPluginInstaller(layout, {
+      run: (args) => {
+        calls.push(args);
+        return Promise.resolve('');
+      },
+    });
+
+    await expect(failing.uninstall(codexHome)).rejects.toThrow(
+      /cannot prove the pre-uninstall plugin state/,
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it('fails uninstall when a malformed cache directory remains', async () => {
+    mkdirSync(
+      join(codexHome, 'plugins', 'cache', 'sapilume-local', 'sapilume'),
+      { recursive: true },
+    );
+    const calls: string[][] = [];
+    const failing = new CodexPluginInstaller(layout, {
+      run: (args) => {
+        calls.push(args);
+        return Promise.resolve('');
+      },
+    });
+
+    await expect(failing.uninstall(codexHome)).rejects.toThrow(
+      /cache or marketplace still present/,
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it('fails closed when post-uninstall verification itself becomes unreadable', async () => {
+    writeRegisteredConfig();
+    const calls: string[][] = [];
+    const failing = new CodexPluginInstaller(layout, {
+      run: (args) => {
+        calls.push(args);
+        if (args[1] === 'marketplace') {
+          rmSync(join(codexHome, 'config.toml'));
+          mkdirSync(join(codexHome, 'config.toml'));
+        }
+        return Promise.resolve('');
+      },
+    });
+
+    await expect(failing.uninstall(codexHome)).rejects.toThrow(
+      /cannot verify plugin removal/,
+    );
+    expect(calls).toEqual([
+      ['plugin', 'remove', 'sapilume@sapilume-local'],
+      ['plugin', 'marketplace', 'remove', 'sapilume-local'],
+    ]);
+  });
+
+  it('runs the packaged bridge through a real Hook without starting an unmanaged core', {
     timeout: 90_000,
   }, async () => {
     await installer.install(codexHome, marketplaceDir);
 
-    // With the documented one-off trust bypass, Codex must invoke the packaged
-    // bridge command (absolute node + dist/main.js --hook) and the bridge
-    // answers the SessionStart contract without an error.
+    // With the documented one-off trust bypass, Codex invokes the packaged
+    // bridge command (absolute node + dist/main.js --hook). No LaunchAgent is
+    // installed in this isolated HOME, so the fail-open Hook must complete
+    // without using the removed bare-process fallback.
     const workDir = join(scratch, 'work');
     mkdirSync(workDir, { recursive: true });
     // The packaged bridge runs with a fully isolated environment; if it
@@ -136,6 +340,7 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
         {
           env: {
             ...process.env,
+            HOME: scratch,
             CODEX_HOME: codexHome,
             SAPILUME_DATA_DIR: bridgeDataDir,
           },
@@ -176,6 +381,7 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
 
     expect(evidence.completed).toBe(true);
     expect(evidence.log).not.toContain('hook: SessionStart Failed');
+    expect(existsSync(join(bridgeDataDir, 'control-center.runtime.json'))).toBe(false);
   });
 });
 
@@ -263,19 +469,31 @@ describe('Codex hook trust gate (real Codex CLI, isolated CODEX_HOME)', () => {
       const stderr: Buffer[] = [];
       child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
       const startedAt = Date.now();
+      let settled = false;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        clearInterval(poll);
+        const wasRunning = child.exitCode === null && child.signalCode === null;
+        if (wasRunning) child.kill('SIGTERM');
+        setTimeout(() => {
+          resolveRun({
+            markerWritten: existsSync(markerFile),
+            log: Buffer.concat(stderr).toString('utf8'),
+          });
+        }, wasRunning ? 500 : 0);
+      };
       const poll = setInterval(() => {
         const elapsed = Date.now() - startedAt;
         if (existsSync(markerFile) || elapsed > 20_000) {
-          clearInterval(poll);
-          child.kill('SIGTERM');
-          setTimeout(() => {
-            resolveRun({
-              markerWritten: existsSync(markerFile),
-              log: Buffer.concat(stderr).toString('utf8'),
-            });
-          }, 500);
+          finish();
         }
       }, 250);
+      // A completed process is authoritative: it cannot run another Hook.
+      // Resolving on close avoids an unconditional 20-second wait and keeps
+      // the real-CLI proof bounded when the full suite is under load.
+      child.once('close', finish);
+      child.once('error', finish);
     });
   }
 

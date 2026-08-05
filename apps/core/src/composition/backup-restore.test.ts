@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { SqliteConnectorInboxRepository } from '../adapters/sqlite/connector-inbox-repository.js';
+import { SqliteConnectorTurnRepository } from '../adapters/sqlite/connector-turn-repository.js';
 import { SqliteAgentRuntimeRepository } from '../adapters/sqlite/agent-runtime-repository.js';
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
 import {
@@ -27,6 +28,10 @@ import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repos
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { sourceTargetKey } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import { ConnectorTurns } from '../modules/connector-turn/connector-turn.js';
+import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
+import { EmptyContextPort } from '../modules/agent-runtime/agent-runtime-contract.js';
+import { ConnectorCaptureLifecycle } from '../gateway/local-agent-gateway/connector-capture-lifecycle.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import {
@@ -40,6 +45,7 @@ import {
   BackupPathInvalid,
   RestoreMayReintroduceOldData,
   adoptStagedDatabase,
+  adoptStagedDatabaseAsync,
   applyCurrentSafetyStateOrDefaultDeny,
   cleanupStagedRestore,
   createBackup,
@@ -53,6 +59,7 @@ import { defaultMigrationsDir } from './paths.js';
 
 const tempDirs: string[] = [];
 const openDbs: SqliteDatabase[] = [];
+const TEST_DELETION_RETRY_POLICY = { maxAttempts: 5, delayMs: () => 1 } as const;
 
 afterEach(() => {
   while (openDbs.length > 0) {
@@ -91,11 +98,14 @@ function makeDeps(dataDir: string, credentials: InMemorySecureCredentialStore): 
 }
 
 interface Seeded {
+  db: SqliteDatabase;
   userControl: UserControl;
   dataLifecycle: DataLifecycle;
   sourceEvidence: SourceEvidence;
   registrationId: string;
   projectId: string;
+  connectorInstallationId: string;
+  turns: ConnectorTurns;
 }
 
 function seedDomain(db: SqliteDatabase): Seeded {
@@ -105,36 +115,129 @@ function seedDomain(db: SqliteDatabase): Seeded {
     new SqliteSourceEvidenceRepository(db),
     dataLifecycle,
   );
-  // Mirror the production participant order (inbox → runtime → evidence).
+  const connectorInstallationId = 'codex-installation-test';
+  const turns = new ConnectorTurns(new SqliteConnectorTurnRepository(db));
+  // Mirror the production participant order (inbox → runtime → turn → evidence).
   const inbox = new SqliteConnectorInboxRepository(db);
   const arRepository = new SqliteAgentRuntimeRepository(db);
-  const inboxParticipant = {
-    propagateSourceDeletion(agentRegistrationId: string, nativeSessionId: string): void {
-      const barrier = dataLifecycle.deletionBarrierFor(
-        'source',
-        sourceTargetKey(agentRegistrationId, nativeSessionId),
-      );
-      if (barrier !== null) {
-        inbox.applyTombstone(agentRegistrationId, nativeSessionId, barrier.generation);
-      }
-    },
-  };
-  const runtimeParticipant = {
-    propagateSourceDeletion(agentRegistrationId: string, nativeSessionId: string): void {
-      arRepository.deleteRunsForNativeSession(agentRegistrationId, nativeSessionId);
-    },
-  };
   dataLifecycle.attachLifecycle(
-    [inboxParticipant, runtimeParticipant, sourceEvidence],
+    [
+      new ConnectorCaptureLifecycle(inbox, turns),
+      new AgentRuntime(arRepository, new EmptyContextPort(), 1500),
+      sourceEvidence,
+    ],
     sourceEvidence,
+    TEST_DELETION_RETRY_POLICY,
   );
   const projectId = userControl.createProject('Alpha').projectId;
   const registrationId = userControl.registerAgent('codex', 'enabled').agentRegistrationId;
-  return { userControl, dataLifecycle, sourceEvidence, registrationId, projectId };
+  return {
+    db,
+    userControl,
+    dataLifecycle,
+    sourceEvidence,
+    registrationId,
+    projectId,
+    connectorInstallationId,
+    turns,
+  };
 }
 
 function sha256(payload: string): string {
-  return createHash('sha256').update(payload, 'utf8').digest('hex');
+  return `sha256:${createHash('sha256').update(payload, 'utf8').digest('hex')}`;
+}
+
+function connectorEventIdentity(
+  seeded: Seeded,
+  nativeSessionId: string,
+  nativeTurnId: string,
+  eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED' =
+    'USER_PROMPT_SUBMITTED',
+  bridgeRequestId?: string,
+): string {
+  return [
+    'codex',
+    seeded.connectorInstallationId,
+    nativeSessionId,
+    nativeTurnId,
+    eventKind,
+    ...(eventKind === 'ASSISTANT_STOP_OBSERVED' ? [bridgeRequestId as string] : []),
+  ].join('\u0000');
+}
+
+function sourceScope(seeded: Seeded, nativeSessionId: string) {
+  return {
+    agentRegistrationId: seeded.registrationId,
+    connectorInstallationId: seeded.connectorInstallationId,
+    nativeSessionId,
+    projectId: seeded.projectId,
+  };
+}
+
+function sourceIdentity(seeded: Seeded, nativeSessionId: string, nativeTurnId = 'turn-1') {
+  const turn = seeded.turns.find({
+    agentRegistrationId: seeded.registrationId,
+    connectorInstallationId: seeded.connectorInstallationId,
+    nativeSessionId,
+    nativeTurnId,
+  });
+  if (turn === null) {
+    throw new Error('seed turn is missing');
+  }
+  return {
+    ...sourceScope(seeded, nativeSessionId),
+    turnId: turn.turnId,
+    nativeTurnId,
+  };
+}
+
+function beginSeedTurn(seeded: Seeded, nativeSessionId: string, nativeTurnId: string) {
+  return seeded.turns.begin({
+    ...sourceScope(seeded, nativeSessionId),
+    nativeTurnId,
+    agentSessionGeneration: 1,
+    projectResolution: 'AUTHORIZED_DEFAULT',
+    capturePermissionGeneration: 2,
+    contextPermissionGeneration: null,
+    deletionGenerationObserved: 0,
+  });
+}
+
+function commitSeedEvent(
+  seeded: Seeded,
+  input: {
+    nativeSessionId: string;
+    nativeTurnId: string;
+    payload: string;
+  },
+) {
+  const turn = beginSeedTurn(seeded, input.nativeSessionId, input.nativeTurnId);
+  const acceptanceSeq =
+    (seeded.db.get<{ n: number }>(
+      'SELECT COALESCE(MAX(acceptance_seq), 0) + 1 AS n FROM se_source_revisions',
+    )?.n ?? 1);
+  return seeded.sourceEvidence.commitEvent({
+    ...sourceScope(seeded, input.nativeSessionId),
+    turnId: turn.turnId,
+    eventIdentityKey: connectorEventIdentity(
+      seeded,
+      input.nativeSessionId,
+      input.nativeTurnId,
+    ),
+    acceptanceSeq,
+    agentSessionGeneration: 1,
+    nativeTurnId: input.nativeTurnId,
+    eventKind: 'USER_PROMPT_SUBMITTED',
+    payload: input.payload,
+    payloadSha256: sha256(input.payload),
+    stopCycle: null,
+    stopHookActive: null,
+    permissionGeneration: 2,
+    deletionGenerationObserved: turn.deletionGenerationObserved,
+    occurredAtMs: null,
+    capturedAtMs: 1,
+    receivedAtMs: 1,
+  });
 }
 
 function reopenRestored(deps: BackupCreateDeps): SqliteDatabase {
@@ -171,11 +274,15 @@ describe('createBackup', () => {
     const db = buildDatabase(dir);
     const seeded = seedDomain(db);
     const inbox = new SqliteConnectorInboxRepository(db);
+    const turn = beginSeedTurn(seeded, 'native-1', 'turn-1');
     inbox.insertAccepted({
-      identityKey: 'identity-1',
+      identityKey: connectorEventIdentity(seeded, 'native-1', 'turn-1'),
+      turnId: turn.turnId,
       agentRegistrationId: seeded.registrationId,
+      connectorInstallationId: seeded.connectorInstallationId,
       agentSessionGeneration: 1,
       projectId: seeded.projectId,
+      projectResolution: 'AUTHORIZED_DEFAULT',
       eventKind: 'USER_PROMPT_SUBMITTED',
       nativeSessionId: 'native-1',
       nativeTurnId: 'turn-1',
@@ -184,8 +291,10 @@ describe('createBackup', () => {
       bridgeRequestId: 'bridge-1',
       payloadSha256: sha256('pending-payload-marker'),
       payload: 'pending-payload-marker',
-      permissionGeneration: 1,
+      permissionGeneration: 2,
       deletionGenerationObserved: 0,
+      occurredAtMs: null,
+      capturedAtMs: 1,
     });
 
     const result = await createBackup(makeDeps(dir, credentials), db, undefined);
@@ -199,7 +308,11 @@ describe('createBackup', () => {
     const stagedDb = openDatabase(stagedPath, 1000);
     openDbs.push(stagedDb);
     const stagedInbox = new SqliteConnectorInboxRepository(stagedDb);
-    expect(stagedInbox.findByIdentityKey('identity-1')).toMatchObject({
+    expect(
+      stagedInbox.findByIdentityKey(
+        connectorEventIdentity(seeded, 'native-1', 'turn-1'),
+      ),
+    ).toMatchObject({
       status: 'accepted',
       payload: 'pending-payload-marker',
     });
@@ -228,6 +341,25 @@ describe('createBackup', () => {
     }
   });
 
+  it('does not publish a backup whose SourceEvidence content is not restorable', async () => {
+    const dir = makeDir();
+    const credentials = new InMemorySecureCredentialStore();
+    const db = buildDatabase(dir);
+    const seeded = seedDomain(db);
+    commitSeedEvent(seeded, {
+      nativeSessionId: 'native-corrupt',
+      nativeTurnId: 'turn-corrupt',
+      payload: 'original payload',
+    });
+    db.run("UPDATE se_content_objects SET payload = 'corrupt payload'");
+    const destination = join(makeDir(), 'must-not-exist.sapbk');
+
+    await expect(
+      createBackup(makeDeps(dir, credentials), db, destination),
+    ).rejects.toThrow('SourceEvidence content digest mismatch');
+    expect(existsSync(destination)).toBe(false);
+  });
+
   it('rejects destinations inside the data directory or over an existing file', async () => {
     const dir = makeDir();
     const credentials = new InMemorySecureCredentialStore();
@@ -249,6 +381,25 @@ describe('createBackup', () => {
     // The default managed location stays inside dataDir/backups and works.
     const created = await createBackup(deps, db, undefined);
     expect(existsSync(created.path)).toBe(true);
+  });
+
+  it('does not overwrite a destination created while the snapshot is running', async () => {
+    const dir = makeDir();
+    const credentials = new InMemorySecureCredentialStore();
+    const db = buildDatabase(dir);
+    const destinationDir = makeDir();
+    const destination = join(destinationDir, 'raced.sapbk');
+    const backup = db.backup.bind(db);
+    db.backup = async (snapshotPath: string) => {
+      await backup(snapshotPath);
+      writeFileSync(destination, 'created-by-another-owner');
+    };
+
+    await expect(
+      createBackup(makeDeps(dir, credentials), db, destination),
+    ).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(readFileSync(destination, 'utf8')).toBe('created-by-another-owner');
+    expect(readdirSync(destinationDir)).toEqual(['raced.sapbk']);
   });
 
   it('rotates managed backups so the data directory cannot grow unboundedly', async () => {
@@ -356,6 +507,35 @@ describe('stageRestoredDatabase', () => {
     );
   });
 
+  it('rejects authenticated manifest inventory that disagrees with the database', async () => {
+    const dir = makeDir();
+    const credentials = new InMemorySecureCredentialStore();
+    const db = buildDatabase(dir);
+    seedDomain(db);
+    const backup = await createBackup(makeDeps(dir, credentials), db, undefined);
+    const key = await ensureBackupKey(credentials);
+    const decoded = decodeBackupArchive(key, readFileSync(backup.path), 999);
+    const forgedPath = join(makeDir(), 'forged-inventory.sapbk');
+    writeFileSync(
+      forgedPath,
+      encodeBackupArchive(
+        key,
+        {
+          ...decoded.manifest,
+          inventory: {
+            ...decoded.manifest.inventory,
+            projects: decoded.manifest.inventory.projects + 1,
+          },
+        },
+        decoded.databaseBytes,
+      ),
+    );
+
+    await expect(stageRestoredDatabase(makeDeps(dir, credentials), forgedPath)).rejects.toMatchObject(
+      { code: 'BACKUP_ARCHIVE_INVALID' },
+    );
+  });
+
   it('restores a backup taken on an older schema version by migrating the staging copy', async () => {
     // Fabricate a v7 archive: a database built only up to migration 0007
     // (pre-evidence schema), encoded directly. createBackup itself always runs
@@ -426,6 +606,154 @@ describe('stageRestoredDatabase', () => {
       new SqliteDataLifecycleRepository(restored).getPermission('NEW_CONVERSATION_CAPTURE'),
     ).toMatchObject({ state: 'revoked', generation: 1 });
   });
+
+  it('migrates and replays a pre-ConnectorTurn Tombstone without resurrecting legacy content', async () => {
+    const oldMigrations = makeDir();
+    for (const file of readdirSync(defaultMigrationsDir)) {
+      const version = Number(file.slice(0, 4));
+      if (version <= 10) {
+        copyFileSync(join(defaultMigrationsDir, file), join(oldMigrations, file));
+      }
+    }
+    const sourceDir = makeDir();
+    const credentials = new InMemorySecureCredentialStore();
+    const sourceDb = buildDatabase(sourceDir, oldMigrations);
+    sourceDb.run(
+      `INSERT INTO app_installations
+         (installation_id, control_center_port, created_at_ms)
+       VALUES ('installation-legacy', 12345, 1)`,
+    );
+    sourceDb.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-legacy', 'Legacy', 1, 1)`,
+    );
+    sourceDb.run(
+      `INSERT INTO uc_agent_registrations
+         (agent_registration_id, agent_type, default_project_id, created_at_ms, updated_at_ms)
+       VALUES ('registration-legacy', 'codex', 'project-legacy', 1, 1)`,
+    );
+    sourceDb.run(
+      `INSERT INTO uc_agent_connection_preferences
+         (agent_registration_id, preference, updated_at_ms)
+       VALUES ('registration-legacy', 'enabled', 1)`,
+    );
+    sourceDb.run(
+      `INSERT INTO se_content_objects (content_id, sha256, payload, created_at_ms)
+       VALUES ('content-legacy', ?, 'legacy-deleted-marker', 1)`,
+      sha256('legacy-deleted-marker'),
+    );
+    sourceDb.run(
+      `INSERT INTO se_sources
+         (source_id, agent_registration_id, native_session_id, source_generation, created_at_ms)
+       VALUES ('source-legacy', 'registration-legacy', 'session-legacy', 1, 1)`,
+    );
+    sourceDb.run(
+      `INSERT INTO se_source_revisions
+         (source_revision_id, source_id, revision_seq, event_kind, role,
+          native_turn_id, stop_cycle, stop_hook_active, content_id, committed_at_ms)
+       VALUES ('revision-legacy', 'source-legacy', 1, 'USER_PROMPT_SUBMITTED',
+               'user', 'turn-legacy', NULL, NULL, 'content-legacy', 1)`,
+    );
+    sourceDb.run(
+      `INSERT INTO lag_connector_inbox
+         (inbox_id, identity_key, agent_registration_id, agent_session_generation,
+          project_id, event_kind, native_session_id, native_turn_id, stop_cycle,
+          stop_hook_active, bridge_request_id, payload_sha256, payload, status,
+          source_revision_id, source_generation, permission_generation,
+          deletion_generation_observed, received_at_ms, processed_at_ms,
+          retry_count, next_retry_at_ms)
+       VALUES ('inbox-legacy', 'identity-legacy', 'registration-legacy', 1,
+               'project-legacy', 'USER_PROMPT_SUBMITTED', 'session-legacy',
+               'turn-legacy', NULL, NULL, 'bridge-legacy', ?,
+               'legacy-terminal-payload',
+               'committed', 'revision-legacy', 1, 2, 0, 1, 1, 0, NULL)`,
+      sha256('legacy-deleted-marker'),
+    );
+    sourceDb.run(
+      `INSERT INTO ar_run_coordination_records
+         (run_id, agent_registration_id, agent_session_generation, project_id,
+          native_session_id, native_turn_id, context_permission_generation,
+          observability, state, created_at_ms)
+       VALUES ('run-legacy', 'registration-legacy', 1, 'project-legacy',
+               'session-legacy', 'turn-legacy', 2, 'OBSERVABLE', 'OPEN', 1)`,
+    );
+    const legacyTargetKey = 'registration-legacy\u0000session-legacy';
+    sourceDb.run(
+      `INSERT INTO dl_deletion_generations
+         (target_type, target_key, generation, updated_at_ms)
+       VALUES ('source', ?, 1, 1)`,
+      legacyTargetKey,
+    );
+    sourceDb.run(
+      `INSERT INTO dl_deletion_tombstones
+         (tombstone_id, target_type, target_key, generation, source_generation, created_at_ms)
+       VALUES ('tombstone-legacy', 'source', ?, 1, 1, 1)`,
+      legacyTargetKey,
+    );
+    sourceDb.close();
+
+    const key = await ensureBackupKey(credentials);
+    const archivePath = join(makeDir(), 'legacy-tombstone.sapbk');
+    writeFileSync(
+      archivePath,
+      encodeBackupArchive(
+        key,
+        {
+          formatVersion: 1,
+          createdAtMs: Date.now(),
+          installationId: 'installation-legacy',
+          maxMigrationVersion: 10,
+          inventory: {
+            projects: 1,
+            sources: 1,
+            sourceRevisions: 1,
+            pendingInboxEvents: 0,
+            deletionTombstones: 1,
+          },
+        },
+        readFileSync(join(sourceDir, 'sapilume.db')),
+      ),
+    );
+
+    const targetDir = makeDir();
+    const targetDb = buildDatabase(targetDir);
+    const staged = await stageRestoredDatabase(makeDeps(targetDir, credentials), archivePath);
+    expect(
+      staged.stagingDb.get<{ payload: string | null }>(
+        "SELECT payload FROM lag_connector_inbox WHERE inbox_id = 'inbox-legacy'",
+      ),
+    ).toEqual({ payload: null });
+    expect(
+      applyCurrentSafetyStateOrDefaultDeny(
+        staged.stagingDb,
+        { db: targetDb, exists: true },
+        { preview: staged.preview },
+      ),
+    ).toBe('merged');
+
+    expect(staged.stagingDb.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_sources')?.n).toBe(0);
+    expect(
+      staged.stagingDb.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_content_objects')?.n,
+    ).toBe(0);
+    expect(
+      staged.stagingDb.get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM ar_run_coordination_records',
+      )?.n,
+    ).toBe(0);
+    expect(
+      staged.stagingDb.get<{ source_revision_id: string | null }>(
+        "SELECT source_revision_id FROM lag_connector_inbox WHERE inbox_id = 'inbox-legacy'",
+      ),
+    ).toEqual({ source_revision_id: null });
+    expect(
+      new SqliteDataLifecycleRepository(staged.stagingDb).latestTombstone(
+        'source',
+        legacyTargetKey,
+      ),
+    ).not.toBeNull();
+    staged.stagingDb.close();
+    cleanupStagedRestore(staged.stagingPath);
+  });
 });
 
 describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  async function makeSourceBackup() {
@@ -434,23 +762,19 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     const sourceDb = buildDatabase(sourceDir);
     const source = seedDomain(sourceDb);
     source.dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
-    source.sourceEvidence.commitEvent({
-      agentRegistrationId: source.registrationId,
+    commitSeedEvent(source, {
       nativeSessionId: 'native-1',
       nativeTurnId: 'turn-1',
-      eventKind: 'USER_PROMPT_SUBMITTED',
       payload: 'deleted-content-marker',
-      payloadSha256: sha256('deleted-content-marker'),
-      stopCycle: null,
-      stopHookActive: null,
     });
-    source.dataLifecycle.requestDeleteSource(source.registrationId, 'native-1');
+    const deletedIdentity = sourceIdentity(source, 'native-1');
+    source.dataLifecycle.requestDeleteSource(deletedIdentity);
     const backup = await createBackup(makeDeps(sourceDir, credentials), sourceDb, undefined);
-    return { backup, credentials, sourceRegistrationId: source.registrationId };
+    return { backup, credentials, sourceIdentity: deletedIdentity };
   }
 
   it('merges current safety state: newer tombstones, permissions, sessions and settings win', async () => {
-    const { backup, credentials, sourceRegistrationId } = await makeSourceBackup();
+    const { backup, credentials, sourceIdentity: backupSourceIdentity } = await makeSourceBackup();
 
     // Current database: capture revoked again (gen 3), two deletion bumps,
     // its own installation/settings/web session.
@@ -459,14 +783,55 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     const current = seedDomain(currentDb);
     current.dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
     current.dataLifecycle.revokeUse('NEW_CONVERSATION_CAPTURE');
-    current.dataLifecycle.requestDeleteSource(current.registrationId, 'native-1');
-    current.dataLifecycle.requestDeleteSource(current.registrationId, 'native-1');
+    beginSeedTurn(current, 'native-current', 'turn-current');
+    const currentSourceIdentity = sourceIdentity(current, 'native-current', 'turn-current');
+    current.dataLifecycle.requestDeleteSource(currentSourceIdentity);
+    current.dataLifecycle.requestDeleteSource(currentSourceIdentity);
     new SqliteInstallationRepository(currentDb).create(23456, 'current-installation');
     new SqliteSettingsRepository(currentDb).set('marker-key', 'current-value');
     new SqliteWebSessionRepository(currentDb, 60_000).issue();
+    currentDb.run(
+      `INSERT INTO app_activity_log
+         (entry_id, kind, object_type, object_id, summary, created_at_ms)
+       VALUES ('current-activity', 'CONNECTOR_GAP', 'connector', 'codex', 'current gap', 20)`,
+    );
+    currentDb.run(
+      `INSERT INTO app_needs_attention
+         (issue_id, code, object_key, state, detail, created_at_ms, updated_at_ms)
+       VALUES ('current-issue', 'CONNECTOR_GAP', 'codex', 'dismissed', 'current decision', 20, 21)`,
+    );
+    currentDb.run(
+      `INSERT INTO app_gap_marker_projection_receipts (marker_id, projected_at_ms)
+       VALUES ('current-marker', 20)`,
+    );
 
     const deps = makeDeps(currentDir, credentials);
     const staged = await stageRestoredDatabase(deps, backup.path);
+    const collidingCurrentTombstone = currentDb.get<{ tombstone_id: string }>(
+      `SELECT tombstone_id FROM dl_deletion_tombstones
+       WHERE target_type = 'source' AND target_key = ?`,
+      sourceTargetKey(currentSourceIdentity),
+    );
+    staged.stagingDb.run(
+      `UPDATE dl_deletion_tombstones SET tombstone_id = ?
+       WHERE target_type = 'source' AND target_key = ?`,
+      collidingCurrentTombstone?.tombstone_id as string,
+      sourceTargetKey(backupSourceIdentity),
+    );
+    staged.stagingDb.run(
+      `INSERT INTO app_activity_log
+         (entry_id, kind, object_type, object_id, summary, created_at_ms)
+       VALUES ('current-activity', 'BACKUP_CREATED', 'backup', 'old', 'backup collision activity', 10)`,
+    );
+    staged.stagingDb.run(
+      `INSERT INTO app_needs_attention
+         (issue_id, code, object_key, state, detail, created_at_ms, updated_at_ms)
+       VALUES ('backup-issue', 'CONNECTOR_GAP', 'codex', 'open', 'old gap', 10, 10)`,
+    );
+    staged.stagingDb.run(
+      `INSERT INTO app_gap_marker_projection_receipts (marker_id, projected_at_ms)
+       VALUES ('backup-marker', 10)`,
+    );
     const outcome = applyCurrentSafetyStateOrDefaultDeny(
       staged.stagingDb,
       { db: currentDb, exists: true },
@@ -488,15 +853,18 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     expect(
       lifecycleRepo.latestTombstone(
         'source',
-        sourceTargetKey(current.registrationId, 'native-1'),
+        sourceTargetKey(currentSourceIdentity),
       ),
     ).toMatchObject({ generation: 2 });
     expect(
       lifecycleRepo.latestTombstone(
         'source',
-        sourceTargetKey(sourceRegistrationId, 'native-1'),
+        sourceTargetKey(backupSourceIdentity),
       ),
     ).not.toBeNull();
+    expect(
+      restored.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')?.n,
+    ).toBe(2);
     // Backup content arrives, current machine state stays.
     expect(
       new SqliteUserControlRepository(restored).listProjects().map((project) => project.name),
@@ -507,6 +875,23 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
       controlCenterPort: 23456,
     });
     expect(restored.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_web_sessions')?.n).toBe(1);
+    // A restore cannot erase the only surviving projection of a post-backup
+    // connector gap. Current decisions win; history and receipts are unioned.
+    expect(
+      restored.all<{ summary: string }>(
+        "SELECT summary FROM app_activity_log WHERE summary IN ('backup collision activity', 'current gap') ORDER BY summary",
+      ),
+    ).toEqual([{ summary: 'backup collision activity' }, { summary: 'current gap' }]);
+    expect(
+      restored.get<{ issue_id: string; state: string; detail: string }>(
+        "SELECT issue_id, state, detail FROM app_needs_attention WHERE code = 'CONNECTOR_GAP' AND object_key = 'codex'",
+      ),
+    ).toEqual({ issue_id: 'current-issue', state: 'dismissed', detail: 'current decision' });
+    expect(
+      restored.all<{ marker_id: string }>(
+        'SELECT marker_id FROM app_gap_marker_projection_receipts ORDER BY marker_id',
+      ),
+    ).toEqual([{ marker_id: 'backup-marker' }, { marker_id: 'current-marker' }]);
     // The deleted content never resurrects: not even as raw bytes in the db file.
     restored.close();
     expect(readFileSync(deps.dbPath).includes('deleted-content-marker')).toBe(false);
@@ -521,31 +906,82 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     const seeded = seedDomain(db);
     seeded.dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
     const commit = {
-      agentRegistrationId: seeded.registrationId,
       nativeSessionId: 'native-post-backup',
       nativeTurnId: 'turn-1',
-      eventKind: 'USER_PROMPT_SUBMITTED' as const,
       payload: 'deleted-after-backup-marker',
-      payloadSha256: sha256('deleted-after-backup-marker'),
+    };
+    // A pending inbox row plus a DRAINED (committed, link-carrying) inbox row
+    // across three turns in one native session. Deleting turn 1 must scrub its
+    // FK link before deleting the referenced revision, while turns 2 and 3
+    // remain intact.
+    const inboxRepo = new SqliteConnectorInboxRepository(db);
+    const turn1Record = beginSeedTurn(seeded, 'native-post-backup', 'turn-1');
+    const committedRow = inboxRepo.insertAccepted({
+      identityKey: connectorEventIdentity(
+        seeded,
+        'native-post-backup',
+        'turn-1',
+      ),
+      turnId: turn1Record.turnId,
+      agentRegistrationId: seeded.registrationId,
+      connectorInstallationId: seeded.connectorInstallationId,
+      agentSessionGeneration: 1,
+      projectId: seeded.projectId,
+      projectResolution: 'AUTHORIZED_DEFAULT',
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      nativeSessionId: 'native-post-backup',
+      nativeTurnId: 'turn-1',
       stopCycle: null,
       stopHookActive: null,
-    };
-    seeded.sourceEvidence.commitEvent(commit);
-    // A pending inbox row plus a DRAINED (committed, link-carrying) inbox row
-    // for the same session: the replay must scrub the FK link before deleting
-    // the referenced revisions.
-    const turn2 = seeded.sourceEvidence.commitEvent({
+      bridgeRequestId: 'bridge-post-backup-committed',
+      payloadSha256: sha256(commit.payload),
+      payload: commit.payload,
+      permissionGeneration: 2,
+      deletionGenerationObserved: turn1Record.deletionGenerationObserved,
+      occurredAtMs: null,
+      capturedAtMs: 1,
+    });
+    const turn1 = seeded.sourceEvidence.commitEvent({
+      ...sourceScope(seeded, 'native-post-backup'),
+      turnId: turn1Record.turnId,
+      eventIdentityKey: committedRow.identityKey,
+      acceptanceSeq: committedRow.acceptanceSeq,
+      agentSessionGeneration: committedRow.agentSessionGeneration,
+      nativeTurnId: committedRow.nativeTurnId,
+      eventKind: committedRow.eventKind,
+      payload: committedRow.payload as string,
+      payloadSha256: committedRow.payloadSha256,
+      stopCycle: committedRow.stopCycle,
+      stopHookActive: committedRow.stopHookActive,
+      permissionGeneration: committedRow.permissionGeneration,
+      deletionGenerationObserved: committedRow.deletionGenerationObserved,
+      occurredAtMs: committedRow.occurredAtMs,
+      capturedAtMs: committedRow.capturedAtMs,
+      receivedAtMs: committedRow.receivedAtMs,
+    });
+    inboxRepo.markCommitted(
+      committedRow.inboxId,
+      turn1.sourceRevisionId,
+      turn1.sourceGeneration,
+    );
+    const turn2 = commitSeedEvent(seeded, {
       ...commit,
       nativeTurnId: 'turn-2',
       payload: 'inbox-payload-marker',
-      payloadSha256: sha256('inbox-payload-marker'),
     });
-    const inboxRepo = new SqliteConnectorInboxRepository(db);
+    const turn3Record = beginSeedTurn(seeded, 'native-post-backup', 'turn-3');
     const acceptedRow = inboxRepo.insertAccepted({
-      identityKey: 'identity-post-backup',
+      identityKey: connectorEventIdentity(
+        seeded,
+        'native-post-backup',
+        'turn-3',
+      ),
+      turnId: turn3Record.turnId,
       agentRegistrationId: seeded.registrationId,
+      connectorInstallationId: seeded.connectorInstallationId,
       agentSessionGeneration: 1,
       projectId: seeded.projectId,
+      projectResolution: 'AUTHORIZED_DEFAULT',
       eventKind: 'USER_PROMPT_SUBMITTED',
       nativeSessionId: 'native-post-backup',
       nativeTurnId: 'turn-3',
@@ -556,31 +992,26 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
       payload: 'pending-inbox-marker',
       permissionGeneration: 2,
       deletionGenerationObserved: 0,
+      occurredAtMs: null,
+      capturedAtMs: 1,
     });
-    const committedRow = inboxRepo.insertAccepted({
-      identityKey: 'identity-post-backup-committed',
-      agentRegistrationId: seeded.registrationId,
-      agentSessionGeneration: 1,
-      projectId: seeded.projectId,
-      eventKind: 'USER_PROMPT_SUBMITTED',
-      nativeSessionId: 'native-post-backup',
-      nativeTurnId: 'turn-2',
-      stopCycle: null,
-      stopHookActive: null,
-      bridgeRequestId: 'bridge-post-backup-committed',
-      payloadSha256: sha256('inbox-payload-marker'),
-      payload: 'inbox-payload-marker',
-      permissionGeneration: 2,
-      deletionGenerationObserved: 0,
-    });
-    inboxRepo.markCommitted(committedRow.inboxId, turn2.sourceRevisionId, turn2.sourceGeneration);
     void acceptedRow;
     db.run(
       `INSERT INTO ar_run_coordination_records
-         (run_id, agent_registration_id, agent_session_generation, project_id, native_session_id,
-          native_turn_id, context_permission_generation, observability, state, created_at_ms)
-       VALUES ('run-post-backup', ?, 1, ?, 'native-post-backup', 'turn-1', 2, 'UNOBSERVABLE', 'OPEN', 1)`,
+         (run_id, turn_id, agent_registration_id, connector_installation_id,
+          agent_session_generation, project_id, native_session_id, native_turn_id,
+          context_permission_generation, deletion_generation_observed,
+          observability, state, created_at_ms)
+       VALUES ('run-post-backup', ?, ?, ?, 1, ?, 'native-post-backup',
+               'turn-1', 2, 0, 'UNOBSERVABLE', 'OPEN', 1)`,
+      seeded.turns.find({
+        agentRegistrationId: seeded.registrationId,
+        connectorInstallationId: seeded.connectorInstallationId,
+        nativeSessionId: 'native-post-backup',
+        nativeTurnId: 'turn-1',
+      })?.turnId as string,
       seeded.registrationId,
+      seeded.connectorInstallationId,
       seeded.projectId,
     );
 
@@ -589,9 +1020,16 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
 
     // The user deletes the source AFTER the backup: content physically gone
     // from the current db, tombstone committed.
-    seeded.dataLifecycle.requestDeleteSource(seeded.registrationId, 'native-post-backup');
+    const deletedIdentity = sourceIdentity(seeded, 'native-post-backup');
+    seeded.dataLifecycle.requestDeleteSource(deletedIdentity);
     expect(
       db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_content_objects')?.n,
+    ).toBe(1);
+    expect(
+      db.get<{ n: number }>(
+        `SELECT COUNT(*) AS n
+         FROM se_content_objects WHERE payload = 'deleted-after-backup-marker'`,
+      )?.n,
     ).toBe(0);
 
     const staged = await stageRestoredDatabase(deps, backup.path);
@@ -611,27 +1049,33 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     expect(
       lifecycleRepo.latestTombstone(
         'source',
-        sourceTargetKey(seeded.registrationId, 'native-post-backup'),
+        sourceTargetKey(deletedIdentity),
       ),
     ).not.toBeNull();
-    // ...AND the deletion effect was replayed: no source, no content, no runs.
-    expect(restored.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_sources')?.n).toBe(0);
-    expect(restored.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_content_objects')?.n).toBe(0);
+    // ...AND the effect is turn-scoped: turn 1 and its run disappear, while
+    // the neighbouring source and pending work in turns 2/3 survive.
+    expect(restored.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_sources')?.n).toBe(1);
+    expect(
+      restored.get<{ source_revision_id: string }>(
+        "SELECT source_revision_id FROM se_source_revisions WHERE native_turn_id = 'turn-2'",
+      )?.source_revision_id,
+    ).toBe(turn2.sourceRevisionId);
+    expect(restored.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_content_objects')?.n).toBe(1);
     expect(
       restored.get<{ n: number }>('SELECT COUNT(*) AS n FROM ar_run_coordination_records')?.n,
     ).toBe(0);
     const inboxRow = restored.get<{ status: string; payload: string | null }>(
       'SELECT status, payload FROM lag_connector_inbox WHERE identity_key = ?',
-      'identity-post-backup',
+      connectorEventIdentity(seeded, 'native-post-backup', 'turn-3'),
     );
-    expect(inboxRow).toMatchObject({ status: 'discarded', payload: null });
+    expect(inboxRow).toMatchObject({ status: 'accepted', payload: 'pending-inbox-marker' });
     const committedInboxRow = restored.get<{
       status: string;
       payload: string | null;
       source_revision_id: string | null;
     }>(
       'SELECT status, payload, source_revision_id FROM lag_connector_inbox WHERE identity_key = ?',
-      'identity-post-backup-committed',
+      connectorEventIdentity(seeded, 'native-post-backup', 'turn-1'),
     );
     expect(committedInboxRow).toMatchObject({
       status: 'committed',
@@ -641,8 +1085,8 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     restored.close();
     // Not even as free-page bytes: the sealed staging image was compacted.
     expect(readFileSync(deps.dbPath).includes('deleted-after-backup-marker')).toBe(false);
-    expect(readFileSync(deps.dbPath).includes('inbox-payload-marker')).toBe(false);
-    expect(readFileSync(deps.dbPath).includes('pending-inbox-marker')).toBe(false);
+    expect(readFileSync(deps.dbPath).includes('inbox-payload-marker')).toBe(true);
+    expect(readFileSync(deps.dbPath).includes('pending-inbox-marker')).toBe(true);
   });
 
   it('requires explicit confirmation when the current database is unreadable, then forces default-deny', async () => {
@@ -744,6 +1188,8 @@ describe('adoptStagedDatabase', () => {
     const dir = makeDir();
     const dbPath = join(dir, 'sapilume.db');
     writeFileSync(dbPath, 'healthy-current');
+    writeFileSync(`${dbPath}-wal`, 'uncheckpointed-current');
+    writeFileSync(`${dbPath}-shm`, 'current-index');
     const staging = join(dir, 'staging.db');
     writeFileSync(staging, 'broken-new');
     expect(() =>
@@ -752,7 +1198,56 @@ describe('adoptStagedDatabase', () => {
       }),
     ).toThrow('migration exploded');
     expect(readFileSync(dbPath, 'utf8')).toBe('healthy-current');
+    expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('uncheckpointed-current');
+    expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('current-index');
     expect(existsSync(`${dbPath}.pre-restore`)).toBe(false);
+  });
+
+  it('restores the previous file when asynchronous stack validation fails', async () => {
+    const dir = makeDir();
+    const current = join(dir, 'sapilume.db');
+    const staging = join(dir, 'staging.db');
+    writeFileSync(current, 'CURRENT');
+    writeFileSync(staging, 'STAGED');
+
+    await expect(
+      adoptStagedDatabaseAsync(current, staging, async (adoptedPath) => {
+        expect(readFileSync(adoptedPath, 'utf8')).toBe('STAGED');
+        throw new Error('candidate stack did not synchronize');
+      }),
+    ).rejects.toThrow('candidate stack did not synchronize');
+    expect(readFileSync(current, 'utf8')).toBe('CURRENT');
+  });
+
+  it('preserves the adoption error and every rollback failure without hiding the recoverable copy', () => {
+    const dir = makeDir();
+    const current = join(dir, 'sapilume.db');
+    const staging = join(dir, 'staging.db');
+    writeFileSync(current, 'CURRENT');
+    writeFileSync(`${current}-wal`, 'CURRENT-WAL');
+    writeFileSync(staging, 'STAGED');
+
+    let failure: unknown;
+    try {
+      adoptStagedDatabase(current, staging, (adoptedPath) => {
+        rmSync(adoptedPath);
+        mkdirSync(adoptedPath);
+        mkdirSync(`${adoptedPath}-wal`);
+        throw new Error('candidate adoption failed');
+      });
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect((failure as AggregateError).errors[0]).toMatchObject({
+      message: 'candidate adoption failed',
+    });
+    const rollback = (failure as AggregateError).errors[1];
+    expect(rollback).toBeInstanceOf(AggregateError);
+    expect((rollback as AggregateError).errors.length).toBeGreaterThanOrEqual(2);
+    expect(readFileSync(`${current}.pre-restore`, 'utf8')).toBe('CURRENT');
+    expect(readFileSync(`${current}.pre-restore-wal`, 'utf8')).toBe('CURRENT-WAL');
   });
 
   it('keeps only the latest pre-restore copy', () => {
@@ -787,12 +1282,44 @@ describe('adoptStagedDatabase', () => {
     const dbPath = join(dir, 'sapilume.db');
     // Crash window: current moved aside, staged never landed.
     writeFileSync(`${dbPath}.pre-restore`, 'the-real-data');
+    writeFileSync(`${dbPath}.pre-restore-wal`, 'the-uncheckpointed-data');
+    writeFileSync(`${dbPath}.pre-restore-shm`, 'the-wal-index');
     recoverInterruptedSwitch(dbPath);
     expect(readFileSync(dbPath, 'utf8')).toBe('the-real-data');
+    expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('the-uncheckpointed-data');
+    expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('the-wal-index');
     expect(existsSync(`${dbPath}.pre-restore`)).toBe(false);
     // A healthy database is never disturbed.
     recoverInterruptedSwitch(dbPath);
     expect(readFileSync(dbPath, 'utf8')).toBe('the-real-data');
+  });
+
+  it('reassembles old WAL/SHM files left at the live path by a mid-move crash', () => {
+    const dir = makeDir();
+    const dbPath = join(dir, 'sapilume.db');
+    writeFileSync(`${dbPath}.pre-restore`, 'the-real-data');
+    writeFileSync(`${dbPath}-wal`, 'the-uncheckpointed-data');
+    writeFileSync(`${dbPath}-shm`, 'the-wal-index');
+
+    recoverInterruptedSwitch(dbPath);
+
+    expect(readFileSync(dbPath, 'utf8')).toBe('the-real-data');
+    expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('the-uncheckpointed-data');
+    expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('the-wal-index');
+  });
+
+  it('preserves both sidecars when interrupted-switch ownership is ambiguous', () => {
+    const dir = makeDir();
+    const dbPath = join(dir, 'sapilume.db');
+    writeFileSync(`${dbPath}.pre-restore`, 'the-real-data');
+    writeFileSync(`${dbPath}.pre-restore-wal`, 'already-moved-wal');
+    writeFileSync(`${dbPath}-wal`, 'second-wal');
+
+    expect(() => recoverInterruptedSwitch(dbPath)).toThrow(
+      'interrupted restore has conflicting SQLite sidecars',
+    );
+    expect(readFileSync(`${dbPath}.pre-restore-wal`, 'utf8')).toBe('already-moved-wal');
+    expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('second-wal');
   });
 
   it('sweeps crash-orphaned scratch files but never real databases or backups', () => {

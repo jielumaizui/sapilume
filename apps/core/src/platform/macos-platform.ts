@@ -122,11 +122,26 @@ export class MacosSecureCredentialStore implements SecureCredentialStore {
     // The CLI accepts a mismatched/empty store without a failing exit code;
     // only a round-trip read proves the secret landed. A poisoned item is
     // removed again so the next start retries the create cleanly.
-    const stored = await this.read(service, account);
-    if (stored !== secret) {
-      await this.delete(service, account).catch(() => undefined);
-      throw new SecureCredentialVerificationFailed();
+    let verificationFailure: unknown = null;
+    try {
+      const stored = await this.read(service, account);
+      if (stored === secret) {
+        return;
+      }
+      verificationFailure = new SecureCredentialVerificationFailed();
+    } catch (error) {
+      verificationFailure = error;
     }
+
+    try {
+      await this.delete(service, account);
+    } catch (cleanupFailure) {
+      throw new AggregateError(
+        [verificationFailure, cleanupFailure],
+        'credential verification failed and the unverified Keychain item could not be removed',
+      );
+    }
+    throw verificationFailure;
   }
 
   async delete(service: string, account: string): Promise<void> {

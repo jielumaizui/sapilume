@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type {
@@ -85,21 +85,27 @@ export class MacosCodexProbe implements CodexInstallationProbe {
 
   async probeCodex(): Promise<CodexProbeResult> {
     const [cli, desktop] = await Promise.all([this.probeCli(), this.probeDesktop()]);
+    const installationIdentity = this.probeInstallationId();
+    const ideExtension = this.probeIdeExtension();
     return {
       cli,
       desktop,
-      ideExtensionDetected: this.probeIdeExtension(),
-      codexInstallationId: this.probeInstallationId(),
+      ideExtensionDetected: ideExtension.detected,
+      ideExtensionError: ideExtension.error,
+      codexInstallationId: installationIdentity.value,
+      codexInstallationIdError: installationIdentity.error,
     };
   }
 
   /** Codex's own installation identity ($CODEX_HOME/installation_id). */
-  private probeInstallationId(): string | null {
+  private probeInstallationId(): { value: string | null; error: string | null } {
     try {
       const value = readFileSync(join(this.codexHome, 'installation_id'), 'utf8').trim();
-      return value.length > 0 ? value : null;
-    } catch {
-      return null;
+      return { value: value.length > 0 ? value : null, error: null };
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT'
+        ? { value: null, error: null }
+        : { value: null, error: errorMessage(error) };
     }
   }
 
@@ -110,9 +116,6 @@ export class MacosCodexProbe implements CodexInstallationProbe {
       return fromPath;
     }
     for (const candidate of this.cliCandidates) {
-      if (!existsSync(candidate)) {
-        continue;
-      }
       const probed = await this.probeCliCommand(candidate);
       if (probed.version !== null || probed.error !== null) {
         return probed;
@@ -152,9 +155,18 @@ export class MacosCodexProbe implements CodexInstallationProbe {
   }
 
   private async probeDesktop(): Promise<CodexSurfaceProbe> {
-    const bundle = DESKTOP_BUNDLES.map((name) => join(this.applicationsDir, name)).find(
-      (candidate) => existsSync(join(candidate, 'Contents', 'Info.plist')),
-    );
+    let bundle: string | undefined;
+    for (const candidate of DESKTOP_BUNDLES.map((name) => join(this.applicationsDir, name))) {
+      try {
+        lstatSync(join(candidate, 'Contents', 'Info.plist'));
+        bundle = candidate;
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          return { version: null, error: errorMessage(error) };
+        }
+      }
+    }
     if (bundle === undefined) {
       return { version: null, error: null };
     }
@@ -180,15 +192,19 @@ export class MacosCodexProbe implements CodexInstallationProbe {
     }
   }
 
-  private probeIdeExtension(): boolean {
+  private probeIdeExtension(): { detected: boolean; error: string | null } {
     const extensionsDir = join(this.homeDir, '.vscode', 'extensions');
     try {
-      return readdirSync(extensionsDir).some((entry) =>
-        IDE_EXTENSION_PREFIXES.some((prefix) => entry.startsWith(prefix)),
-      );
-    } catch {
-      // A missing or unreadable extensions directory means no IDE evidence.
-      return false;
+      return {
+        detected: readdirSync(extensionsDir).some((entry) =>
+          IDE_EXTENSION_PREFIXES.some((prefix) => entry.startsWith(prefix)),
+        ),
+        error: null,
+      };
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT'
+        ? { detected: false, error: null }
+        : { detected: false, error: errorMessage(error) };
     }
   }
 }

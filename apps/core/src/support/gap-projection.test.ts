@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -39,7 +39,7 @@ describe('projectGapMarkers', () => {
       JSON.stringify({ atMs: 3, eventKind: 'ASSISTANT_STOP_OBSERVED', errorCode: 'CAPTURE_BACKPRESSURE' }),
     ]);
 
-    const count = projectGapMarkers(dir, needsAttention, activityLog);
+    const count = projectGapMarkers(dir, db, needsAttention, activityLog);
 
     expect(count).toBe(3);
     const issues = needsAttention.listOpen();
@@ -48,23 +48,30 @@ describe('projectGapMarkers', () => {
     expect(issues[0]?.detail).toContain('CORE_UNREACHABLE ×2');
     expect(issues[0]?.detail).toContain('CAPTURE_BACKPRESSURE ×1');
     // Source log moved aside and removed; nothing re-projects next time.
-    expect(projectGapMarkers(dir, needsAttention, activityLog)).toBe(0);
+    expect(projectGapMarkers(dir, db, needsAttention, activityLog)).toBe(0);
     expect(activityLog.recent(1)[0]?.kind).toBe('GAP_MARKERS_PROJECTED');
+    expect(
+      db.get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM app_gap_marker_projection_receipts',
+      )?.n,
+    ).toBe(0);
   });
 
-  it('skips truncated lines and still projects the valid ones', () => {
+  it('projects a corrupt-marker gap instead of silently deleting a truncated line', () => {
     writeMarkers([
       JSON.stringify({ atMs: 1, eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_UNREACHABLE' }),
       '{"atMs":2,"eventKind":"USER_PROM', // interrupted write
       JSON.stringify({ atMs: 3, eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_UNREACHABLE' }),
     ]);
 
-    expect(projectGapMarkers(dir, needsAttention, activityLog)).toBe(2);
-    expect(needsAttention.listOpen()[0]?.detail).toContain('CORE_UNREACHABLE ×2');
+    expect(projectGapMarkers(dir, db, needsAttention, activityLog)).toBe(3);
+    const detail = needsAttention.listOpen()[0]?.detail;
+    expect(detail).toContain('CORE_UNREACHABLE ×2');
+    expect(detail).toContain('GAP_MARKER_CORRUPT ×1');
   });
 
   it('does nothing when no diagnostics file exists', () => {
-    expect(projectGapMarkers(dir, needsAttention, activityLog)).toBe(0);
+    expect(projectGapMarkers(dir, db, needsAttention, activityLog)).toBe(0);
     expect(needsAttention.listOpen()).toEqual([]);
   });
 
@@ -72,17 +79,77 @@ describe('projectGapMarkers', () => {
     writeMarkers([
       JSON.stringify({ atMs: 1, eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_UNREACHABLE' }),
     ]);
-    projectGapMarkers(dir, needsAttention, activityLog);
+    projectGapMarkers(dir, db, needsAttention, activityLog);
     const first = needsAttention.listOpen()[0];
     needsAttention.dismiss(first?.issueId as string);
 
     writeMarkers([
       JSON.stringify({ atMs: 2, eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CAPTURE_BACKPRESSURE' }),
     ]);
-    projectGapMarkers(dir, needsAttention, activityLog);
+    projectGapMarkers(dir, db, needsAttention, activityLog);
 
     const reopened = needsAttention.listOpen();
     expect(reopened).toHaveLength(1);
     expect(reopened[0]?.detail).toContain('CAPTURE_BACKPRESSURE');
+  });
+
+  it('recovers files left after a crash in the projecting phase', () => {
+    writeFileSync(
+      join(dir, 'platform-diagnostics.jsonl.projecting-crash'),
+      `${JSON.stringify({
+        markerId: 'marker-crash-1',
+        atMs: 1,
+        eventKind: 'USER_PROMPT_SUBMITTED',
+        errorCode: 'CORE_UNREACHABLE',
+      })}\n`,
+    );
+
+    expect(projectGapMarkers(dir, db, needsAttention, activityLog)).toBe(1);
+    expect(needsAttention.listOpen()[0]?.detail).toContain('CORE_UNREACHABLE ×1');
+  });
+
+  it('deduplicates a claim replayed after database commit but before file removal', () => {
+    const marker = JSON.stringify({
+      markerId: 'marker-replayed-1',
+      atMs: 1,
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      errorCode: 'CORE_UNREACHABLE',
+    });
+    db.run(
+      `INSERT INTO app_gap_marker_projection_receipts (marker_id, projected_at_ms)
+       VALUES ('marker-replayed-1', 1)`,
+    );
+    writeFileSync(join(dir, 'platform-diagnostics.jsonl.projecting-replay'), `${marker}\n`);
+    expect(projectGapMarkers(dir, db, needsAttention, activityLog)).toBe(0);
+    expect(activityLog.recent(10)).toHaveLength(0);
+    // Once the retained claim is removed, its crash-dedup receipt is no
+    // longer operationally needed and must not become permanent history.
+    expect(
+      db.get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM app_gap_marker_projection_receipts',
+      )?.n,
+    ).toBe(0);
+  });
+
+  it('projects lock-contention spill files together with the base log', () => {
+    writeFileSync(
+      join(dir, 'platform-diagnostics.jsonl.pending-bridge-1'),
+      `${JSON.stringify({ markerId: 'pending-1', errorCode: 'CORE_UNREACHABLE' })}\n`,
+    );
+    writeMarkers([
+      JSON.stringify({ markerId: 'base-1', errorCode: 'CAPTURE_BACKPRESSURE' }),
+    ]);
+
+    expect(projectGapMarkers(dir, db, needsAttention, activityLog)).toBe(2);
+    expect(needsAttention.listOpen()[0]?.detail).toContain('CORE_UNREACHABLE ×1');
+    expect(needsAttention.listOpen()[0]?.detail).toContain('CAPTURE_BACKPRESSURE ×1');
+  });
+
+  it('projects an explicit failure fact when an existing marker claim is unreadable', () => {
+    mkdirSync(join(dir, 'platform-diagnostics.jsonl.projecting-unreadable'));
+
+    expect(projectGapMarkers(dir, db, needsAttention, activityLog)).toBe(1);
+    expect(needsAttention.listOpen()[0]?.detail).toContain('GAP_MARKER_UNREADABLE ×1');
+    expect(activityLog.recent(1)[0]?.summary).toContain('GAP_MARKER_UNREADABLE ×1');
   });
 });

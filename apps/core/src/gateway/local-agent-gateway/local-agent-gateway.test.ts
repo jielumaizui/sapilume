@@ -9,11 +9,12 @@ import { defaultMigrationsDir } from '../../composition/paths.js';
 import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtime-repository.js';
 import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-session-repository.js';
 import { SqliteConnectorInboxRepository } from '../../adapters/sqlite/connector-inbox-repository.js';
-import { SqliteDurableJobRepository } from '../../adapters/sqlite/durable-job-repository.js';
+import { SqliteConnectorTurnRepository } from '../../adapters/sqlite/connector-turn-repository.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
@@ -47,31 +48,43 @@ const NOT_FOUND: CodexProbeResult = {
   cli: ABSENT,
   desktop: ABSENT,
   ideExtensionDetected: false,
+  ideExtensionError: null,
   codexInstallationId: null,
+  codexInstallationIdError: null,
 };
 
 const CLI_COMPATIBLE: CodexProbeResult = {
   cli: surface('0.142.0'),
   desktop: ABSENT,
   ideExtensionDetected: false,
+  ideExtensionError: null,
   codexInstallationId: 'codex-installation-1',
+  codexInstallationIdError: null,
 };
 
 const PLUGIN_NOT_INSTALLED: CodexPluginStatus = {
   marketplaceRegistered: false,
+  marketplaceSource: null,
+  pluginRegistered: false,
+  cachePresent: false,
   pluginInstalled: false,
   pluginEnabled: false,
   installedVersion: null,
   mcpServerConfigured: false,
+  definitionDigest: null,
   error: null,
 };
 
 const PLUGIN_INSTALLED: CodexPluginStatus = {
   marketplaceRegistered: true,
+  marketplaceSource: '/marketplace',
+  pluginRegistered: true,
+  cachePresent: true,
   pluginInstalled: true,
   pluginEnabled: true,
   installedVersion: '0.1.0',
   mcpServerConfigured: true,
+  definitionDigest: 'sha256:test-plugin-definition',
   error: null,
 };
 
@@ -125,9 +138,10 @@ describe('LocalAgentGateway catalog sync', () => {
       probes: { codex: { installation: probe, plugin: pluginProbe } },
       sessions: new SqliteAgentSessionRepository(db),
       credentials: new InMemorySecureCredentialStore(),
+      bindingCredentialAccount: () => 'binding-test-codex',
       dataUsesProvider: () => dataLifecycle.getPermissions(),
     inbox: new SqliteConnectorInboxRepository(db),
-    jobs: new SqliteDurableJobRepository(db),
+    turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
     sourceEvidence: new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle),
     dataLifecycle,
     limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
@@ -181,6 +195,28 @@ describe('LocalAgentGateway catalog sync', () => {
     expect(later.listAgents()[0]).toMatchObject({
       preference: 'disabled',
       observed: { state: 'CONNECTING', reasonCode: 'CODEX_PLUGIN_NOT_INSTALLED' },
+    });
+  });
+
+  it('does not publish a new observed catalog when its commit participant fails', async () => {
+    let observed: CodexProbeResult = NOT_FOUND;
+    const gateway = gatewayWith({ probeCodex: () => Promise.resolve(observed) });
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+    expect(gateway.listAgents()[0]?.observed.state).toBe('WAITING_FOR_AGENT');
+
+    observed = CLI_COMPATIBLE;
+    await expect(
+      gateway.syncCatalog({
+        initialDeploymentSync: false,
+        onCommit: () => {
+          throw new Error('activity commit rejected');
+        },
+      }),
+    ).rejects.toThrow('activity commit rejected');
+
+    expect(gateway.listAgents()[0]).toMatchObject({
+      preference: 'disabled',
+      observed: { state: 'WAITING_FOR_AGENT', reasonCode: 'CODEX_NOT_FOUND' },
     });
   });
 
@@ -250,7 +286,9 @@ describe('LocalAgentGateway catalog sync', () => {
       cli: surface('0.100.0'),
       desktop: surface('0.142.0'),
       ideExtensionDetected: false,
+      ideExtensionError: null,
       codexInstallationId: 'codex-installation-1',
+      codexInstallationIdError: null,
     };
     const gateway = gatewayWith(probeReturning(outdatedCli));
     await gateway.syncCatalog({ initialDeploymentSync: true });
@@ -264,7 +302,9 @@ describe('LocalAgentGateway catalog sync', () => {
       cli: surface('0.142.0'),
       desktop: surface('0.100.0'),
       ideExtensionDetected: false,
+      ideExtensionError: null,
       codexInstallationId: null,
+      codexInstallationIdError: null,
     };
     const secondDataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
     const second = new LocalAgentGateway({
@@ -277,9 +317,10 @@ describe('LocalAgentGateway catalog sync', () => {
       },
       sessions: new SqliteAgentSessionRepository(db),
       credentials: new InMemorySecureCredentialStore(),
+      bindingCredentialAccount: () => 'binding-test-codex',
       dataUsesProvider: () => secondDataLifecycle.getPermissions(),
       inbox: new SqliteConnectorInboxRepository(db),
-      jobs: new SqliteDurableJobRepository(db),
+      turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
       sourceEvidence: new SourceEvidence(
         new SqliteSourceEvidenceRepository(db),
         secondDataLifecycle,
@@ -299,7 +340,9 @@ describe('LocalAgentGateway catalog sync', () => {
         cli: failing('codex --version timed out'),
         desktop: surface('0.142.0'),
         ideExtensionDetected: false,
+        ideExtensionError: null,
         codexInstallationId: 'codex-installation-1',
+        codexInstallationIdError: null,
       }),
     );
     await gateway.syncCatalog({ initialDeploymentSync: true });
@@ -316,7 +359,25 @@ describe('LocalAgentGateway catalog sync', () => {
         cli: failing('codex --version timed out'),
         desktop: ABSENT,
         ideExtensionDetected: false,
+        ideExtensionError: null,
         codexInstallationId: null,
+        codexInstallationIdError: null,
+      }),
+    );
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+
+    expect(gateway.listAgents()[0]).toMatchObject({
+      preference: 'disabled',
+      observed: { state: 'ERROR', reasonCode: 'CODEX_PROBE_FAILED' },
+    });
+  });
+
+  it('does not enable or report usable when the Codex installation identity is unreadable', async () => {
+    const gateway = gatewayWith(
+      probeReturning({
+        ...CLI_COMPATIBLE,
+        codexInstallationId: null,
+        codexInstallationIdError: 'EACCES: installation_id',
       }),
     );
     await gateway.syncCatalog({ initialDeploymentSync: true });
@@ -333,7 +394,9 @@ describe('LocalAgentGateway catalog sync', () => {
         cli: failing('codex --version timed out'),
         desktop: surface('0.100.0'),
         ideExtensionDetected: false,
+        ideExtensionError: null,
         codexInstallationId: null,
+        codexInstallationIdError: null,
       }),
     );
     await gateway.syncCatalog({ initialDeploymentSync: true });
@@ -351,6 +414,18 @@ describe('LocalAgentGateway catalog sync', () => {
     expect(gateway.listAgents()[0]).toMatchObject({
       preference: 'disabled',
       observed: { state: 'INCOMPATIBLE', reasonCode: 'CODEX_SURFACE_UNSUPPORTED' },
+    });
+  });
+
+  it('reports an IDE metadata probe failure instead of claiming Codex is absent', async () => {
+    const gateway = gatewayWith(
+      probeReturning({ ...NOT_FOUND, ideExtensionError: 'ENOTDIR: extensions' }),
+    );
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+
+    expect(gateway.listAgents()[0]).toMatchObject({
+      preference: 'disabled',
+      observed: { state: 'ERROR', reasonCode: 'CODEX_PROBE_FAILED' },
     });
   });
 
@@ -434,6 +509,25 @@ describe('LocalAgentGateway catalog sync', () => {
     });
   });
 
+  it('reports a present plugin with an invalid Hook or MCP definition as damaged', async () => {
+    const gateway = gatewayWith(
+      probeReturning(CLI_COMPATIBLE),
+      pluginProbeReturning({
+        ...PLUGIN_INSTALLED,
+        mcpServerConfigured: false,
+        definitionDigest: null,
+      }),
+    );
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+
+    expect(gateway.listAgents()[0]?.observed).toMatchObject({
+      state: 'ERROR',
+      reasonCode: 'CODEX_PLUGIN_DAMAGED',
+      pluginInstalled: true,
+      pluginVersion: '0.1.0',
+    });
+  });
+
   it('reports a plugin version mismatch as incompatible', async () => {
     const gateway = gatewayWith(
       probeReturning(CLI_COMPATIBLE),
@@ -487,7 +581,7 @@ describe('LocalAgentGateway catalog sync', () => {
 
     const status = gateway.connectorStatus('codex');
     expect(status).toMatchObject({
-      contractVersion: 5,
+      contractVersion: 7,
       agentType: 'codex',
       registration: { preference: 'enabled' },
       observed: { state: 'CONNECTING', reasonCode: 'CODEX_HOOK_TRUST_REQUIRED' },

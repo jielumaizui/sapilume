@@ -316,6 +316,7 @@ function BackupSection(props: { locale: Locale; onRestored: () => Promise<void> 
   const { locale } = props;
   const [busy, setBusy] = useState(false);
   const [createdPath, setCreatedPath] = useState<string | null>(null);
+  const [createSupportWarning, setCreateSupportWarning] = useState(false);
   const [restorePath, setRestorePath] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [oldDataPreview, setOldDataPreview] = useState<BackupPreview | null>(null);
@@ -326,9 +327,11 @@ function BackupSection(props: { locale: Locale; onRestored: () => Promise<void> 
     setBusy(true);
     setFailure(null);
     setRestored(false);
+    setCreateSupportWarning(false);
     try {
       const result = await api.createBackup();
       setCreatedPath(result.path);
+      setCreateSupportWarning(result.supportWarning === 'ACTIVITY_LOG_WRITE_FAILED');
     } catch (error) {
       setFailure(backupFailureKeyOf(error));
     } finally {
@@ -378,6 +381,9 @@ function BackupSection(props: { locale: Locale; onRestored: () => Promise<void> 
           {t('backupCreated', locale)}
           <code>{createdPath}</code>
         </p>
+      ) : null}
+      {createSupportWarning ? (
+        <p role="alert">{t('backupActivityLogWarning', locale)}</p>
       ) : null}
       <form
         className="mapping-create"

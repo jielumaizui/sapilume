@@ -11,6 +11,10 @@
     "./runtime-descriptor": {
       "types": "./src/runtime-descriptor.ts",
       "import": "./dist/runtime-descriptor.js"
+    },
+    "./credential-account": {
+      "types": "./src/credential-account.ts",
+      "import": "./dist/credential-account.js"
     }
   },
   "scripts": {

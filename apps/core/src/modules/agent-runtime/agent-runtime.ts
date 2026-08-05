@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ContextBuildResultSchema } from './agent-runtime-contract.js';
 import type {
   ContextBuildRequest,
   ContextDeliveryOutcome,
@@ -6,6 +7,7 @@ import type {
   ContextPort,
   RunCoordinationRecord,
 } from './agent-runtime-contract.js';
+import type { LegacySourceDeletion } from '../data-lifecycle/data-lifecycle.js';
 
 export class AgentRuntimeStateCorrupt extends Error {
   readonly code = 'AGENT_RUNTIME_STATE_CORRUPT';
@@ -13,6 +15,20 @@ export class AgentRuntimeStateCorrupt extends Error {
   constructor() {
     super('The authoritative AgentRuntime state is missing or invalid');
     this.name = 'AgentRuntimeStateCorrupt';
+  }
+}
+
+/**
+ * The Context build finished after the authoritative ConnectorTurn stopped
+ * being eligible to commit. The gateway maps this internal coordination
+ * result back to the current public lifecycle outcome.
+ */
+export class AgentRuntimeCommitRejected extends Error {
+  readonly code = 'AGENT_RUNTIME_COMMIT_REJECTED';
+
+  constructor() {
+    super('The Context build no longer belongs to an open connector turn');
+    this.name = 'AgentRuntimeCommitRejected';
   }
 }
 
@@ -28,7 +44,7 @@ export interface AgentRuntimeRepository {
       content: string | null;
     },
   ): TurnDelivery;
-  findRun(agentRegistrationId: string, nativeSessionId: string, nativeTurnId: string): RunCoordinationRecord | null;
+  findRunByTurnId(turnId: string): RunCoordinationRecord | null;
   insertDeliveryResult(input: {
     runId: string;
     outcome: ContextDeliveryOutcome;
@@ -37,17 +53,35 @@ export interface AgentRuntimeRepository {
   }): ContextDeliveryResult;
   latestDeliveryResult(runId: string): ContextDeliveryResult | null;
   recordRunStopResult(runId: string, result: string): boolean;
-  /** LifecycleParticipant: remove every run of the deleted native session. */
-  deleteRunsForNativeSession(agentRegistrationId: string, nativeSessionId: string): void;
+  /** LifecycleParticipant: remove only runs older than the exact tombstone. */
+  deleteRunsForConversation(input: {
+    turnId: string;
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    nativeSessionId: string;
+    nativeTurnId: string;
+    projectId: string;
+    deletionGeneration: number;
+  }): void;
+  /** Restore-only deletion of rows migrated from the pre-ConnectorTurn schema. */
+  deleteLegacyRunsForConversation(input: LegacySourceDeletion): void;
+  /** Removes transient coordination once its canonical turn can no longer replay. */
+  purgeRunsForClosedTurns(): number;
 }
 
 export interface BeginTurnInput {
+  readonly turnId: string;
+  readonly userId: string;
   readonly agentRegistrationId: string;
+  readonly connectorInstallationId: string;
   readonly agentSessionGeneration: number;
   readonly projectId: string;
   readonly nativeSessionId: string;
   readonly nativeTurnId: string;
   readonly contextPermissionGeneration: number;
+  readonly deletionGenerationObserved: number;
+  readonly taskText: string;
+  readonly currentCwd: string | null;
 }
 
 export interface TurnDelivery {
@@ -55,15 +89,6 @@ export interface TurnDelivery {
   readonly delivery: ContextDeliveryResult;
   /** Transient pack content (always null in F0); never persisted in ar_*. */
   readonly content: string | null;
-}
-
-/** Reads the frozen result of an earlier delivery for the same turn. */
-export interface TurnDeliveryLookup {
-  findRunForTurn(
-    agentRegistrationId: string,
-    nativeSessionId: string,
-    nativeTurnId: string,
-  ): TurnDelivery | null;
 }
 
 export interface RunStopResult {
@@ -78,6 +103,8 @@ export interface RunStopResult {
  * content and never pretends to control the Codex internal loop.
  */
 export class AgentRuntime {
+  readonly participantName = 'agent-runtime';
+
   constructor(
     private readonly repository: AgentRuntimeRepository,
     private readonly context: ContextPort,
@@ -85,12 +112,8 @@ export class AgentRuntime {
   ) {}
 
   /** Reads the frozen delivery result of a turn, or null if never begun. */
-  findRunForTurn(
-    agentRegistrationId: string,
-    nativeSessionId: string,
-    nativeTurnId: string,
-  ): TurnDelivery | null {
-    const record = this.repository.findRun(agentRegistrationId, nativeSessionId, nativeTurnId);
+  async findRunForTurn(turnId: string): Promise<TurnDelivery | null> {
+    const record = this.repository.findRunByTurnId(turnId);
     if (record === null) {
       return null;
     }
@@ -98,8 +121,26 @@ export class AgentRuntime {
     if (delivery === null) {
       throw new AgentRuntimeStateCorrupt();
     }
-    // Frozen receipts carry no transient content.
-    return { record, delivery, content: null };
+    const content =
+      delivery.contextPackIdentity === null
+        ? null
+        : await this.context.readFrozenContextPack(delivery.contextPackIdentity);
+    if (
+      (delivery.outcome === 'DELIVERED' || delivery.outcome === 'TRUNCATED') &&
+      content === null
+    ) {
+      throw new AgentRuntimeStateCorrupt();
+    }
+    return { record, delivery, content };
+  }
+
+  /**
+   * Run coordination is only needed while Context can replay for an open
+   * turn. ConnectorTurn keeps the durable identity barrier; ar_* must not
+   * grow as an unbounded second turn history.
+   */
+  purgeClosedTurns(): number {
+    return this.repository.purgeRunsForClosedTurns();
   }
 
   /**
@@ -107,28 +148,37 @@ export class AgentRuntime {
    * in one transaction. A concurrent duplicate loses to the unique constraint
    * and reads the frozen result instead of corrupting the turn.
    */
-  async beginTurnAndDeliverContext(input: BeginTurnInput): Promise<TurnDelivery> {
-    const frozen = this.findRunForTurn(
-      input.agentRegistrationId,
-      input.nativeSessionId,
-      input.nativeTurnId,
-    );
+  async beginTurnAndDeliverContext(
+    input: BeginTurnInput,
+    commitAllowed: () => boolean,
+  ): Promise<TurnDelivery> {
+    const frozen = await this.findRunForTurn(input.turnId);
     if (frozen !== null) {
       return frozen;
     }
 
     const startedAt = Date.now();
     const build = await this.buildWithBudget(input, startedAt);
+    // No asynchronous work may occur between this authoritative lifecycle
+    // check and the synchronous SQLite transaction below. Delete and Agent
+    // switch therefore cannot close the turn and then be overwritten by this
+    // older build.
+    if (!commitAllowed()) {
+      throw new AgentRuntimeCommitRejected();
+    }
     try {
       return this.repository.insertRunWithDelivery(
         {
           runId: randomUUID(),
+          turnId: input.turnId,
           agentRegistrationId: input.agentRegistrationId,
+          connectorInstallationId: input.connectorInstallationId,
           agentSessionGeneration: input.agentSessionGeneration,
           projectId: input.projectId,
           nativeSessionId: input.nativeSessionId,
           nativeTurnId: input.nativeTurnId,
           contextPermissionGeneration: input.contextPermissionGeneration,
+          deletionGenerationObserved: input.deletionGenerationObserved,
           observability: 'OBSERVABLE',
           state: 'OPEN',
         },
@@ -136,11 +186,7 @@ export class AgentRuntime {
       );
     } catch (error) {
       if (isUniqueConflict(error)) {
-        const winner = this.findRunForTurn(
-          input.agentRegistrationId,
-          input.nativeSessionId,
-          input.nativeTurnId,
-        );
+        const winner = await this.findRunForTurn(input.turnId);
         if (winner !== null) {
           return winner;
         }
@@ -154,21 +200,31 @@ export class AgentRuntime {
     startedAt: number,
   ): Promise<{ outcome: ContextDeliveryOutcome; contextPackIdentity: string | null; durationMs: number; content: string | null }> {
     const request: ContextBuildRequest = {
+      userId: input.userId,
       projectId: input.projectId,
       agentRegistrationId: input.agentRegistrationId,
+      connectorInstallationId: input.connectorInstallationId,
+      agentSessionGeneration: input.agentSessionGeneration,
       nativeSessionId: input.nativeSessionId,
       nativeTurnId: input.nativeTurnId,
+      taskText: input.taskText,
+      currentCwd: input.currentCwd,
+      deletionGenerationObserved: input.deletionGenerationObserved,
     };
     try {
       const result = await this.withTimeout(
         this.context.buildContextPack(request),
         this.contextTimeoutMs,
       );
+      const parsed = ContextBuildResultSchema.safeParse(result);
+      if (!parsed.success) {
+        throw new AgentRuntimeStateCorrupt();
+      }
       return {
-        outcome: result.outcome,
-        contextPackIdentity: result.packIdentity,
+        outcome: parsed.data.outcome,
+        contextPackIdentity: parsed.data.packIdentity,
         durationMs: Date.now() - startedAt,
-        content: result.content,
+        content: parsed.data.content,
       };
     } catch (error) {
       if (error instanceof ContextBuildTimeout) {
@@ -200,8 +256,20 @@ export class AgentRuntime {
   }
 
   /** LifecycleParticipant: deletion of a source removes its coordination records. */
-  propagateSourceDeletion(agentRegistrationId: string, nativeSessionId: string): void {
-    this.repository.deleteRunsForNativeSession(agentRegistrationId, nativeSessionId);
+  propagateSourceDeletion(input: {
+    turnId: string;
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    nativeSessionId: string;
+    nativeTurnId: string;
+    projectId: string;
+    deletionGeneration: number;
+  }): void {
+    this.repository.deleteRunsForConversation(input);
+  }
+
+  propagateLegacySourceDeletion(input: LegacySourceDeletion): void {
+    this.repository.deleteLegacyRunsForConversation(input);
   }
 
   /**

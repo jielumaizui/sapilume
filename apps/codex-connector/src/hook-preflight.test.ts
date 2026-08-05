@@ -1,5 +1,12 @@
 import { createServer, type Server } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
 import { appendGapMarker } from './diagnostics.js';
 import { evaluateUserPrompt, handleUserPromptEvent, type HookBridgeEnvironment } from './hook-main.js';
-import { parseCodexHookPayload } from './codex-codec.js';
+import { deferCodexHookContent, parseCodexHookMetadata } from './codex-codec.js';
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures');
 
@@ -47,6 +54,11 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     contextFails = false;
 
     server = createServer((request, response) => {
+      if (request.url === '/health/live') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' }));
+        return;
+      }
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
@@ -72,8 +84,9 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
           response.end(
             JSON.stringify({
               contractVersion: CONNECTOR_CONTRACT_VERSION,
-              outcome: 'EMPTY_NO_CONSUMER',
-              contextText: null,
+              outcome: 'DELIVERED',
+              contextText: 'bounded synthetic context',
+              contextPackIdentity: 'pack-test-1',
               runId: 'run-1',
             }),
           );
@@ -144,9 +157,10 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     writeFileSync(
       join(dataDir, 'control-center.runtime.json'),
       JSON.stringify({
-        schemaVersion: 1,
+        schemaVersion: 2,
         runtimeId: 'runtime-1',
         installationId: 'installation-1',
+        bootstrapCredentialAccount: 'bootstrap-account-1',
         pid: process.pid,
         port,
         canonicalUrl: `http://sapilume-test.localhost:${port}/`,
@@ -164,10 +178,9 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     return {
       dataDir,
       codexHome,
-      coreMainPath: join(dir, 'unused-core-main.js'),
       // Keep kickstart tests off the machine's real LaunchAgent.
       launchAgentPlistPath: join(dir, 'no-such-agent.plist'),
-      credentialReader: (service, account) =>
+      credentialReader: (service, _account) =>
         Promise.resolve(
           service.includes('agent-binding') ? BINDING_SECRET : BINDING_CREDENTIAL,
         ),
@@ -175,15 +188,66 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     };
   }
 
-  function promptEvent() {
-    const event = parseCodexHookPayload(
-      readFileSync(join(fixturesDir, 'user-prompt-submit.json'), 'utf8'),
-    );
+  function promptEvent(payload?: string) {
+    const fixture = readFileSync(join(fixturesDir, 'user-prompt-submit.json'), 'utf8');
+    const raw =
+      payload === undefined
+        ? fixture
+        : JSON.stringify({ ...(JSON.parse(fixture) as object), prompt: payload });
+    const event = parseCodexHookMetadata(raw);
     if (event.kind !== 'USER_PROMPT_SUBMITTED') {
       throw new Error('fixture mismatch');
     }
-    return event;
+    return deferCodexHookContent(raw, event);
   }
+
+  function stopEvent(payload: string | null) {
+    const fixture = JSON.parse(
+      readFileSync(join(fixturesDir, 'stop.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    const raw = JSON.stringify({ ...fixture, last_assistant_message: payload });
+    const event = parseCodexHookMetadata(raw);
+    if (event.kind !== 'ASSISTANT_STOP_OBSERVED') {
+      throw new Error('fixture mismatch');
+    }
+    return deferCodexHookContent(raw, event);
+  }
+
+  it('does not read or validate content when preflight denies both uses', async () => {
+    const event = promptEvent();
+    let reads = 0;
+    await evaluateUserPrompt(
+      {
+        ...event,
+        readPayload: () => {
+          reads += 1;
+          throw new Error('content must remain untouched');
+        },
+      },
+      environment(),
+    );
+
+    expect(reads).toBe(0);
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v1/bootstrap/handshake',
+      '/internal/v1/exchange/preflight',
+    ]);
+  });
+
+  it('requires valid content after an eligible preflight', async () => {
+    preflightOutcome = 'ELIGIBLE';
+    const event = promptEvent();
+    await expect(
+      evaluateUserPrompt(
+        { ...event, readPayload: () => { throw new Error('invalid deferred content'); } },
+        environment(),
+      ),
+    ).rejects.toThrow('invalid deferred content');
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v1/bootstrap/handshake',
+      '/internal/v1/exchange/preflight',
+    ]);
+  });
 
   it('asks the boundary with identity and hints only, never the prompt', async () => {
     await evaluateUserPrompt(promptEvent(), environment());
@@ -221,6 +285,40 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     expect(JSON.stringify(markers)).not.toContain('Reply with exactly: ok');
   });
 
+  it('records a typed gap instead of silently dropping a missing Stop fragment', async () => {
+    preflightOutcome = 'ELIGIBLE';
+
+    await evaluateUserPrompt(stopEvent(null), environment());
+
+    expect(calls.map((call) => call.path)).not.toContain('/internal/v1/exchange/events');
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(markers.at(-1)).toMatchObject({
+      eventKind: 'ASSISTANT_STOP_OBSERVED',
+      errorCode: 'ASSISTANT_FRAGMENT_MISSING',
+    });
+  });
+
+  it('records the codec failure instead of silently dropping an empty eligible prompt', async () => {
+    preflightOutcome = 'ELIGIBLE';
+
+    await expect(handleUserPromptEvent(promptEvent(''), environment())).rejects.toMatchObject({
+      code: 'CODEX_PAYLOAD_INVALID',
+    });
+
+    expect(calls.map((call) => call.path)).not.toContain('/internal/v1/exchange/events');
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(markers.at(-1)).toMatchObject({
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      errorCode: 'CODEX_PAYLOAD_INVALID',
+    });
+  });
+
   it('marks a gap and still sends capture when the context call fails', async () => {
     preflightOutcome = 'ELIGIBLE';
     contextEligible = true;
@@ -242,16 +340,17 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     preflightOutcome = 'ELIGIBLE';
     contextEligible = true;
 
-    await evaluateUserPrompt(promptEvent(), environment());
+    const result = await evaluateUserPrompt(promptEvent(), environment());
 
     const paths = calls.map((call) => call.path);
     expect(paths).toContain('/internal/v1/exchange/context');
+    expect(result?.contextText).toBe('bounded synthetic context');
     const contextCall = calls.find((call) => call.path === '/internal/v1/exchange/context');
     expect(contextCall?.body).toMatchObject({
       nativeTurnId: promptEvent().turnId,
+      taskText: 'Reply with exactly: ok',
       projectHint: { cwd: '/tmp/sapilume-isolated/work' },
     });
-    expect(JSON.stringify(contextCall?.body)).not.toContain('Reply with exactly: ok');
   });
 
   it('sends the content event only after an eligible preflight', async () => {
@@ -300,7 +399,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     expect(markers.length).toBeGreaterThanOrEqual(1);
     const marker = markers.at(-1) as Record<string, unknown>;
     expect(marker['eventKind']).toBe('USER_PROMPT_SUBMITTED');
-    expect(marker['errorCode']).toBe('CORE_UNREACHABLE');
+    expect(marker['errorCode']).toBe('CORE_LAUNCH_AGENT_MISSING');
     expect(JSON.stringify(marker)).not.toContain('Reply with exactly: ok');
     expect(JSON.stringify(marker)).not.toContain(promptEvent().sessionId);
 
@@ -313,7 +412,12 @@ describe('GapMarker rotation', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sapilume-gap-'));
     try {
       for (let index = 0; index < 5000; index += 1) {
-        appendGapMarker(dir, { eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_UNREACHABLE' });
+        expect(
+          appendGapMarker(dir, {
+            eventKind: 'USER_PROMPT_SUBMITTED',
+            errorCode: 'CORE_UNREACHABLE',
+          }),
+        ).toBe(true);
       }
       const content = readFileSync(join(dir, 'platform-diagnostics.jsonl'), 'utf8');
       expect(content.length).toBeLessThanOrEqual(256 * 1024 + 512);
@@ -321,6 +425,96 @@ describe('GapMarker rotation', () => {
       for (const line of lines) {
         expect(() => JSON.parse(line)).not.toThrow();
       }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('spills to a unique file instead of writing through another bridge lock', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sapilume-gap-lock-'));
+    try {
+      mkdirSync(join(dir, 'platform-diagnostics.jsonl.lock'));
+
+      expect(
+        appendGapMarker(dir, {
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          errorCode: 'CORE_UNREACHABLE',
+        }),
+      ).toBe(true);
+
+      const pending = readdirSync(dir).filter((name) =>
+        name.startsWith('platform-diagnostics.jsonl.pending-'),
+      );
+      expect(pending).toHaveLength(1);
+      expect(
+        JSON.parse(readFileSync(join(dir, pending[0] as string), 'utf8')),
+      ).toMatchObject({ markerId: expect.any(String), errorCode: 'CORE_UNREACHABLE' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps lock-contention spill strictly bounded', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sapilume-gap-lock-cap-'));
+    try {
+      mkdirSync(join(dir, 'platform-diagnostics.jsonl.lock'));
+      for (let slot = 0; slot < 64; slot += 1) {
+        writeFileSync(
+          join(
+            dir,
+            `platform-diagnostics.jsonl.pending-${slot.toString().padStart(2, '0')}`,
+          ),
+          '{}\n',
+        );
+      }
+
+      expect(
+        appendGapMarker(dir, {
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          errorCode: 'CORE_UNREACHABLE',
+        }),
+      ).toBe(false);
+      expect(
+        readdirSync(dir).filter((name) =>
+          name.startsWith('platform-diagnostics.jsonl.pending-'),
+        ),
+      ).toHaveLength(64);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not treat an unexpected lock file as ordinary contention', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sapilume-gap-lock-type-'));
+    try {
+      writeFileSync(join(dir, 'platform-diagnostics.jsonl.lock'), 'not-a-lock-directory');
+      expect(
+        appendGapMarker(dir, {
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          errorCode: 'CORE_UNREACHABLE',
+        }),
+      ).toBe(false);
+      expect(
+        readdirSync(dir).some((name) =>
+          name.startsWith('platform-diagnostics.jsonl.pending-'),
+        ),
+      ).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports when the content-free marker itself cannot be persisted', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sapilume-gap-write-failure-'));
+    try {
+      const notADirectory = join(dir, 'ordinary-file');
+      writeFileSync(notADirectory, 'not a directory');
+      expect(
+        appendGapMarker(notADirectory, {
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          errorCode: 'CORE_UNREACHABLE',
+        }),
+      ).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -16,6 +16,9 @@ import {
   ConnectorEventEnvelopeSchema,
   ContextDeliveryRequestSchema,
   ContextDeliveryResponseSchema,
+  ContextReplayRequestSchema,
+  SessionEndedRequestSchema,
+  SessionEndedResponseSchema,
 } from '@sapilume/contracts/connector-contract';
 import {
   AgentsCommandResponseSchema,
@@ -23,8 +26,11 @@ import {
   BackupCreateResponseSchema,
   BackupRestoreCommandSchema,
   BackupRestoreResponseSchema,
+  ControlCenterSessionBootstrapSchema,
   ControlCenterOpenTicketResponseSchema,
   ControlCenterSessionSchema,
+  WEB_SESSION_HEADER,
+  type BackupCreateResponse,
 } from './control-center-contract.js';
 import {
   BackupArchiveIncompatible,
@@ -37,7 +43,6 @@ import {
   BackupOperationInProgress,
   RestoreMayReintroduceOldData,
   RestoreSwitchFailed,
-  type BackupCreateResult,
   type BackupRestorePreview,
 } from '../../composition/backup-restore.js';
 import {
@@ -48,6 +53,7 @@ import type { WebSessions } from '../../composition/web-sessions.js';
 import type { ActivityLog } from '../../support/activity-log.js';
 import type { DiagnosticsReadModel } from '../../support/diagnostics-read-model.js';
 import type { NeedsAttention } from '../../support/needs-attention.js';
+import { RequestQuiescenceGate } from '../../support/request-quiescence.js';
 import {
   AgentBindingInvalid,
   AgentConnectionDisabled,
@@ -93,13 +99,12 @@ export class NonLoopbackBindRejected extends Error {
 export interface ControlCenterServerOptions {
   host: string;
   port: number;
+  runtimeId: string;
   sessions: WebSessions;
   userControl: UserControl;
   dataLifecycle: DataLifecycle;
   agentGateway: LocalAgentGateway;
   uiDir: string;
-  cookieName: string;
-  sessionTtlMs: number;
   canonicalHostname: string;
   sessionBootstrap: WebSessionBootstrap;
   connectorBootstrapCredential: string;
@@ -107,6 +112,8 @@ export interface ControlCenterServerOptions {
   activityLog: ActivityLog;
   diagnosticsReadModel: DiagnosticsReadModel;
   backupRestore: BackupRestoreRoutes;
+  transaction<T>(operation: () => T): T;
+  requestGate?: RequestQuiescenceGate | undefined;
 }
 
 /**
@@ -115,11 +122,14 @@ export interface ControlCenterServerOptions {
  * by the composition root after a successful switch.
  */
 export interface BackupRestoreRoutes {
-  create(input: { destinationPath?: string | undefined }): Promise<BackupCreateResult>;
+  create(input: { destinationPath?: string | undefined }): Promise<BackupCreateResponse>;
   restore(input: {
     path: string;
     confirmReintroduceOldData?: boolean | undefined;
-  }): Promise<{ restored: true; backup: BackupRestorePreview }>;
+  }, runExclusive: <T>(operation: () => Promise<T>) => Promise<T>): Promise<{
+    restored: true;
+    backup: BackupRestorePreview;
+  }>;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -212,24 +222,11 @@ function projectCommandResponse(
   }
 }
 
-function parseCookieHeader(header: string | undefined, name: string): string | undefined {
-  if (!header) {
-    return undefined;
-  }
-  for (const part of header.split(';')) {
-    const [rawKey, ...rest] = part.trim().split('=');
-    if (rawKey === name) {
-      return rest.join('=');
-    }
-  }
-  return undefined;
-}
-
 /**
  * Fastify loopback server: browser API (session + CSRF + Host/Origin),
  * liveness probe and the static Control Center build. It opens no CORS and
  * listens on no LAN address. Only a short-lived one-time ticket is placed in
- * a URL fragment; the installation credential and cookie never enter URLs.
+ * a URL fragment; installation and session credentials never enter URLs.
  */
 export function buildControlCenterServer(options: ControlCenterServerOptions): FastifyInstance {
   if (!LOOPBACK_HOSTS.has(options.host)) {
@@ -237,6 +234,11 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   }
 
   const app = Fastify({ logger: false });
+  const requestGate = options.requestGate ?? new RequestQuiescenceGate();
+  const requestAbortControllers = new Map<
+    string,
+    { controller: AbortController; onAborted: () => void }
+  >();
   const uiRoot = resolve(options.uiDir);
   const canonicalHost = `${options.canonicalHostname}:${options.port}`.toLowerCase();
   const canonicalOrigin = `http://${canonicalHost}`;
@@ -249,6 +251,10 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   ]);
 
   const requestPath = (request: FastifyRequest): string => request.url.split('?', 1)[0] ?? '';
+  const webSessionToken = (request: FastifyRequest): string | undefined => {
+    const header = request.headers[WEB_SESSION_HEADER];
+    return Array.isArray(header) ? header[0] : header;
+  };
 
   // DNS-rebinding guard: browser content is only served on the installation-
   // scoped hostname. Direct loopback hosts are limited to liveness, the
@@ -271,6 +277,48 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     done();
   });
 
+  const releaseRequestLease = (request: FastifyRequest): void => {
+    const tracked = requestAbortControllers.get(request.id);
+    if (tracked !== undefined) {
+      request.raw.off('aborted', tracked.onAborted);
+      requestAbortControllers.delete(request.id);
+    }
+    requestGate.leave(request.id);
+  };
+
+  app.addHook('onRequest', async (request) => {
+    const controller = new AbortController();
+    const onAborted = (): void => {
+      // Abort only cancels a request that is still waiting to enter. Fastify
+      // lets an already-running handler finish after the client disconnects;
+      // releasing that lease here would let restore close its SQLite handle
+      // underneath the still-running handler.
+      controller.abort();
+    };
+    requestAbortControllers.set(request.id, { controller, onAborted });
+    request.raw.once('aborted', onAborted);
+    try {
+      await requestGate.enter(request.id, controller.signal);
+    } catch (error) {
+      releaseRequestLease(request);
+      throw error;
+    }
+  });
+  // Fastify still runs onSend when an aborted async handler eventually
+  // resolves, while onResponse is intentionally skipped. This is therefore
+  // the earliest lifecycle point at which the handler's database work is
+  // known to be complete on both connected and disconnected requests.
+  app.addHook('onSend', async (request, _reply, payload) => {
+    releaseRequestLease(request);
+    return payload;
+  });
+  app.addHook('onResponse', async (request) => {
+    releaseRequestLease(request);
+  });
+  app.addHook('onError', async (request) => {
+    releaseRequestLease(request);
+  });
+
   // Write guard: valid web session + per-session CSRF token + Origin check.
   app.addHook('preHandler', (request, reply, done) => {
     if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS') {
@@ -279,7 +327,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     }
     const path = requestPath(request);
     // Internal connector routes carry their own credential checks and never
-    // accept browser cookies; they bypass the web write guard entirely.
+    // accept browser session headers; they bypass the web write guard entirely.
     if (path.startsWith('/internal/v1/')) {
       done();
       return;
@@ -305,9 +353,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       done();
       return;
     }
-    const session = options.sessions.verify(
-      parseCookieHeader(request.headers.cookie, options.cookieName),
-    );
+    const session = options.sessions.verify(webSessionToken(request));
     if (!session) {
       sendError(reply, 401, 'WEB_SESSION_INVALID');
       return;
@@ -332,7 +378,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       controlCenterAddress: canonicalAddress,
     });
 
-  app.get('/health/live', async () => ({ status: 'ok' }));
+  app.get('/health/live', async () => ({ status: 'ok' as const, runtimeId: options.runtimeId }));
 
   const checkConnectorBootstrap = (request: FastifyRequest, reply: FastifyReply): boolean => {
     const credentialHeader = request.headers['x-sapilume-connector-bootstrap'];
@@ -377,9 +423,27 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       const response = BootstrapHandshakeResponseSchema.parse(
         await options.agentGateway.handleBootstrapHandshake(parsed.data),
       );
-      // A successful handshake proves the connector path recovered.
-      options.needsAttention.resolveFor('CONNECTOR_GAP', 'codex');
       return response;
+    } catch (error) {
+      if (error instanceof LocalAgentGatewayNotSynced) {
+        return sendError(reply, 503, error.code);
+      }
+      throw error;
+    }
+  });
+
+  app.post('/internal/v1/bootstrap/session-ended', async (request, reply) => {
+    if (!checkConnectorBootstrap(request, reply)) {
+      return;
+    }
+    const parsed = SessionEndedRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    }
+    try {
+      return SessionEndedResponseSchema.parse(
+        options.agentGateway.handleSessionEnded(parsed.data),
+      );
     } catch (error) {
       if (error instanceof LocalAgentGatewayNotSynced) {
         return sendError(reply, 503, error.code);
@@ -470,6 +534,31 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     }
   });
 
+  app.post('/internal/v1/exchange/context/replay', async (request, reply) => {
+    if (!checkContractVersion(request, reply)) {
+      return;
+    }
+    const parsed = ContextReplayRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    }
+    const tokenHeader = request.headers['x-sapilume-agent-binding'];
+    const token = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
+    try {
+      return ContextDeliveryResponseSchema.parse(
+        await options.agentGateway.handleContextReplay(parsed.data, token),
+      );
+    } catch (error) {
+      if (error instanceof AgentBindingInvalid) {
+        return sendError(reply, 401, error.code);
+      }
+      if (error instanceof LocalAgentGatewayNotSynced) {
+        return sendError(reply, 503, error.code);
+      }
+      throw error;
+    }
+  });
+
   // The default-deny boundary for connector content events. Content-free by
   // contract: identity and project hints only; denial persists nothing.
   app.post('/internal/v1/exchange/preflight', async (request, reply) => {
@@ -517,24 +606,20 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       return sendError(reply, 401, 'WEB_BOOTSTRAP_TICKET_INVALID');
     }
     const issued = options.sessions.issue();
-    reply.header(
-      'set-cookie',
-      `${options.cookieName}=${issued.sessionId}.${issued.secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(
-        options.sessionTtlMs / 1000,
-      )}`,
-    );
-    return sessionPayload(issued);
+    return ControlCenterSessionBootstrapSchema.parse({
+      ...sessionPayload(issued),
+      sessionToken: `${issued.sessionId}.${issued.secret}`,
+    });
   });
 
   app.get('/api/v1/session', async (request, reply) => {
-    const existing = options.sessions.verify(
-      parseCookieHeader(request.headers.cookie, options.cookieName),
-    );
+    const token = webSessionToken(request);
+    const existing = options.sessions.verify(token);
     if (!existing) {
       return sendError(
         reply,
         401,
-        request.headers.cookie ? 'WEB_SESSION_INVALID' : 'WEB_SESSION_BOOTSTRAP_REQUIRED',
+        token ? 'WEB_SESSION_INVALID' : 'WEB_SESSION_BOOTSTRAP_REQUIRED',
       );
     }
     return sessionPayload(existing);
@@ -608,21 +693,23 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
     }
     try {
-      const updated = options.userControl.setAgentConnectionPreference(
-        parsed.data.agentRegistrationId,
-        parsed.data.preference,
-      );
-      // Closing the switch terminates the current sessions and stops new
-      // exchanges; the binding is kept for a later reconnect.
-      if (updated.preference === 'disabled') {
-        options.agentGateway.handlePreferenceDisabled(updated.agentRegistrationId);
-      }
-      options.activityLog.record(
-        'AGENT_PREFERENCE_CHANGED',
-        'agent_registration',
-        updated.agentRegistrationId,
-        `preference=${updated.preference}`,
-      );
+      options.transaction(() => {
+        const updated = options.userControl.setAgentConnectionPreference(
+          parsed.data.agentRegistrationId,
+          parsed.data.preference,
+        );
+        // Closing the switch terminates the current sessions and stops new
+        // exchanges; the binding is kept for a later reconnect.
+        if (updated.preference === 'disabled') {
+          options.agentGateway.handlePreferenceDisabled(updated.agentRegistrationId);
+        }
+        options.activityLog.record(
+          'AGENT_PREFERENCE_CHANGED',
+          'agent_registration',
+          updated.agentRegistrationId,
+          `preference=${updated.preference}`,
+        );
+      });
     } catch (error) {
       if (error instanceof AgentRegistrationUnknown) {
         return sendError(reply, 404, error.code);
@@ -693,10 +780,21 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     if (!parsed.success) {
       return sendError(reply, 400, 'NEEDS_ATTENTION_COMMAND_INVALID');
     }
-    if (!options.needsAttention.dismiss(parsed.data.issueId)) {
+    const dismissed = options.transaction(() => {
+      if (!options.needsAttention.dismiss(parsed.data.issueId)) {
+        return false;
+      }
+      options.activityLog.record(
+        'NEEDS_ATTENTION_DISMISSED',
+        'issue',
+        parsed.data.issueId,
+        'dismissed',
+      );
+      return true;
+    });
+    if (!dismissed) {
       return sendError(reply, 404, 'NEEDS_ATTENTION_NOT_FOUND');
     }
-    options.activityLog.record('NEEDS_ATTENTION_DISMISSED', 'issue', parsed.data.issueId, 'dismissed');
     return { ok: true };
   });
 
@@ -706,9 +804,13 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     if (!UserControlEmptyCommandSchema.safeParse(request.body).success) {
       return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
     }
-    await options.agentGateway.syncCatalog({ initialDeploymentSync: false });
-    options.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex');
-    options.activityLog.record('AGENT_REPROBED', 'connector', 'codex', 'catalog re-synced');
+    await options.agentGateway.syncCatalog({
+      initialDeploymentSync: false,
+      onCommit: () => {
+        options.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex');
+        options.activityLog.record('AGENT_REPROBED', 'connector', 'codex', 'catalog re-synced');
+      },
+    });
     return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
   });
 
@@ -720,12 +822,16 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     if (options.userControl.getAgentConnection(parsed.data.agentRegistrationId) === null) {
       return sendError(reply, 404, 'AGENT_REGISTRATION_UNKNOWN');
     }
-    await options.agentGateway.rebindAgent(parsed.data.agentRegistrationId);
-    options.activityLog.record(
-      'AGENT_REBOUND',
-      'agent_registration',
+    await options.agentGateway.rebindAgent(
       parsed.data.agentRegistrationId,
-      'binding revoked by user',
+      () => {
+        options.activityLog.record(
+          'AGENT_REBOUND',
+          'agent_registration',
+          parsed.data.agentRegistrationId,
+          'binding revoked by user',
+        );
+      },
     );
     return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
   });
@@ -755,7 +861,9 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       return sendError(reply, 400, 'BACKUP_COMMAND_INVALID');
     }
     try {
-      const result = await options.backupRestore.restore(parsed.data);
+      const result = await options.backupRestore.restore(parsed.data, (operation) =>
+        requestGate.runExclusive(request.id, operation),
+      );
       return BackupRestoreResponseSchema.parse(result);
     } catch (error) {
       const mapped = backupErrorResponse(reply, error);

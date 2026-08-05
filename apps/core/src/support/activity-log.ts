@@ -19,22 +19,25 @@ export class ActivityLog {
   constructor(private readonly db: SqliteDatabase) {}
 
   record(kind: string, objectType: string, objectId: string, summary: string): void {
-    this.db.run(
-      `INSERT INTO app_activity_log (entry_id, kind, object_type, object_id, summary, created_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      randomUUID(),
-      kind,
-      objectType,
-      objectId,
-      summary,
-      Date.now(),
-    );
-    // Bounded: keep the newest 1000 entries.
-    this.db.run(
-      `DELETE FROM app_activity_log WHERE entry_id NOT IN (
-         SELECT entry_id FROM app_activity_log ORDER BY created_at_ms DESC, entry_id DESC LIMIT 1000
-       )`,
-    );
+    this.db.transaction(() => {
+      this.db.run(
+        `INSERT INTO app_activity_log (entry_id, kind, object_type, object_id, summary, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        randomUUID(),
+        kind,
+        objectType,
+        objectId,
+        summary,
+        Date.now(),
+      );
+      // Bounded: insert and pruning are one commit. A pruning failure cannot
+      // leave the table beyond its declared bound.
+      this.db.run(
+        `DELETE FROM app_activity_log WHERE entry_id NOT IN (
+           SELECT entry_id FROM app_activity_log ORDER BY created_at_ms DESC, entry_id DESC LIMIT 1000
+         )`,
+      );
+    });
   }
 
   recent(limit: number): ActivityLogEntry[] {

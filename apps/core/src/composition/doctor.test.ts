@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -20,7 +20,9 @@ describe('sapilume doctor', () => {
   it('reports a stopped core and no gaps on a fresh data dir', async () => {
     const report = await runDoctor(dir);
     expect(report.coreRunning).toBe(false);
+    expect(report.coreError).toBeNull();
     expect(report.gapMarkerCount).toBe(0);
+    expect(report.gapMarkerError).toBeNull();
   });
 
   it('reports recorded gap markers without opening any database', async () => {
@@ -34,8 +36,45 @@ describe('sapilume doctor', () => {
     );
 
     const report = await runDoctor(dir);
-    expect(report.gapMarkerCount).toBe(2);
+    expect(report.gapMarkerCount).toBe(3);
     expect(report.recentGapMarkers[0]).toMatchObject({ errorCode: 'CORE_UNREACHABLE' });
+    expect(report.recentGapMarkers[2]).toMatchObject({ errorCode: 'GAP_MARKER_CORRUPT' });
+  });
+
+  it('does not report none when a gap file exists but is unreadable', async () => {
+    mkdirSync(join(dir, 'platform-diagnostics.jsonl'));
+
+    const report = await runDoctor(dir);
+    expect(report.gapMarkerCount).toBe(0);
+    expect(report.gapMarkerError).toContain('gap file unreadable');
+  });
+
+  it('does not disguise a damaged runtime descriptor as a normally stopped core', async () => {
+    writeFileSync(join(dir, 'control-center.runtime.json'), '{"broken":');
+
+    const report = await runDoctor(dir);
+    expect(report.coreRunning).toBe(false);
+    expect(report.coreError).toContain('runtime descriptor is unreadable or invalid');
+  });
+
+  it('reports the concrete plugin probe error instead of only saying unknown', async () => {
+    const codexHome = join(dir, 'codex-home');
+    mkdirSync(codexHome);
+    mkdirSync(join(codexHome, 'config.toml'));
+    const previous = process.env['CODEX_HOME'];
+    process.env['CODEX_HOME'] = codexHome;
+    try {
+      const report = await runDoctor(dir);
+      expect(report.pluginInstalled).toBeNull();
+      expect(report.pluginError).toEqual(expect.any(String));
+      expect(report.pluginError).not.toBe('probe unavailable');
+    } finally {
+      if (previous === undefined) {
+        delete process.env['CODEX_HOME'];
+      } else {
+        process.env['CODEX_HOME'] = previous;
+      }
+    }
   });
 
   it('survives a core restart: markers persist across core processes', async () => {

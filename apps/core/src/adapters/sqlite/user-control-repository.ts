@@ -44,6 +44,7 @@ interface AgentConnectionRow {
 interface AgentProjectMappingRow {
   mapping_id: string;
   agent_registration_id: string;
+  connector_installation_id: string | null;
   kind: string;
   mapping_key: string;
   project_id: string;
@@ -55,6 +56,7 @@ interface LocalAgentBindingRow {
   agent_installation_id: string;
   keychain_account: string;
   secret_hash: string;
+  observed_plugin_definition_digest: string | null;
   status: string;
 }
 
@@ -315,17 +317,20 @@ export class SqliteUserControlRepository implements UserControlRepository {
     agentInstallationId: string;
     keychainAccount: string;
     secretHash: string;
+    observedPluginDefinitionDigest: string | null;
   }): LocalAgentBinding {
     const bindingId = randomUUID();
     this.db.run(
       `INSERT INTO uc_local_agent_bindings
-         (binding_id, agent_registration_id, agent_installation_id, keychain_account, secret_hash, status, created_at_ms)
-       VALUES (?, ?, ?, ?, ?, 'active', ?)`,
+         (binding_id, agent_registration_id, agent_installation_id, keychain_account,
+          secret_hash, observed_plugin_definition_digest, status, created_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?, 'active', ?)`,
       bindingId,
       input.agentRegistrationId,
       input.agentInstallationId,
       input.keychainAccount,
       input.secretHash,
+      input.observedPluginDefinitionDigest,
       Date.now(),
     );
     const created = this.getLocalAgentBinding(bindingId);
@@ -337,7 +342,8 @@ export class SqliteUserControlRepository implements UserControlRepository {
 
   findActiveLocalAgentBinding(agentRegistrationId: string): LocalAgentBinding | null {
     const row = this.db.get<LocalAgentBindingRow>(
-      `SELECT binding_id, agent_registration_id, agent_installation_id, keychain_account, secret_hash, status
+      `SELECT binding_id, agent_registration_id, agent_installation_id, keychain_account,
+              secret_hash, observed_plugin_definition_digest, status
        FROM uc_local_agent_bindings
        WHERE agent_registration_id = ? AND status = 'active'`,
       agentRegistrationId,
@@ -347,7 +353,8 @@ export class SqliteUserControlRepository implements UserControlRepository {
 
   getLocalAgentBinding(bindingId: string): LocalAgentBinding | null {
     const row = this.db.get<LocalAgentBindingRow>(
-      `SELECT binding_id, agent_registration_id, agent_installation_id, keychain_account, secret_hash, status
+      `SELECT binding_id, agent_registration_id, agent_installation_id, keychain_account,
+              secret_hash, observed_plugin_definition_digest, status
        FROM uc_local_agent_bindings
        WHERE binding_id = ?`,
       bindingId,
@@ -366,12 +373,28 @@ export class SqliteUserControlRepository implements UserControlRepository {
     return result.changes === 1;
   }
 
-  replaceLocalAgentBindingSecretHash(bindingId: string, secretHash: string): boolean {
+  replaceLocalAgentBindingCredential(
+    bindingId: string,
+    keychainAccount: string,
+    secretHash: string,
+  ): boolean {
     const result = this.db.run(
       `UPDATE uc_local_agent_bindings
-       SET secret_hash = ?
+       SET keychain_account = ?, secret_hash = ?
        WHERE binding_id = ? AND status = 'active'`,
+      keychainAccount,
       secretHash,
+      bindingId,
+    );
+    return result.changes === 1;
+  }
+
+  observeLocalAgentBindingPluginDefinition(bindingId: string, digest: string): boolean {
+    const result = this.db.run(
+      `UPDATE uc_local_agent_bindings
+       SET observed_plugin_definition_digest = ?
+       WHERE binding_id = ? AND status = 'active'`,
+      digest,
       bindingId,
     );
     return result.changes === 1;
@@ -389,14 +412,18 @@ export class SqliteUserControlRepository implements UserControlRepository {
 
   findAgentProjectMapping(
     agentRegistrationId: string,
+    connectorInstallationId: string | null,
     kind: ProjectMappingKind,
     key: string,
   ): AgentProjectMapping | null {
     const row = this.db.get<AgentProjectMappingRow>(
-      `SELECT mapping_id, agent_registration_id, kind, mapping_key, project_id
+      `SELECT mapping_id, agent_registration_id, connector_installation_id,
+              kind, mapping_key, project_id
        FROM uc_agent_project_mappings
-       WHERE agent_registration_id = ? AND kind = ? AND mapping_key = ?`,
+       WHERE agent_registration_id = ? AND connector_installation_id IS ?
+         AND kind = ? AND mapping_key = ?`,
       agentRegistrationId,
+      connectorInstallationId,
       kind,
       key,
     );
@@ -405,27 +432,48 @@ export class SqliteUserControlRepository implements UserControlRepository {
 
   upsertAgentProjectMapping(input: {
     agentRegistrationId: string;
+    connectorInstallationId: string | null;
     kind: ProjectMappingKind;
     key: string;
     projectId: string;
   }): AgentProjectMapping {
-    const mappingId = randomUUID();
     const now = Date.now();
-    this.db.run(
-      `INSERT INTO uc_agent_project_mappings
-         (mapping_id, agent_registration_id, kind, mapping_key, project_id, created_at_ms, updated_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (agent_registration_id, kind, mapping_key)
-       DO UPDATE SET project_id = excluded.project_id, updated_at_ms = excluded.updated_at_ms`,
-      mappingId,
+    const existing = this.findAgentProjectMapping(
       input.agentRegistrationId,
+      input.connectorInstallationId,
       input.kind,
       input.key,
-      input.projectId,
-      now,
-      now,
     );
-    const stored = this.findAgentProjectMapping(input.agentRegistrationId, input.kind, input.key);
+    if (existing === null) {
+      this.db.run(
+        `INSERT INTO uc_agent_project_mappings
+           (mapping_id, agent_registration_id, connector_installation_id, kind,
+            mapping_key, project_id, created_at_ms, updated_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        randomUUID(),
+        input.agentRegistrationId,
+        input.connectorInstallationId,
+        input.kind,
+        input.key,
+        input.projectId,
+        now,
+        now,
+      );
+    } else {
+      this.db.run(
+        `UPDATE uc_agent_project_mappings
+         SET project_id = ?, updated_at_ms = ? WHERE mapping_id = ?`,
+        input.projectId,
+        now,
+        existing.mappingId,
+      );
+    }
+    const stored = this.findAgentProjectMapping(
+      input.agentRegistrationId,
+      input.connectorInstallationId,
+      input.kind,
+      input.key,
+    );
     if (stored === null) {
       throw new UserControlStateCorrupt();
     }
@@ -443,7 +491,8 @@ export class SqliteUserControlRepository implements UserControlRepository {
   listAgentProjectMappings(agentRegistrationId: string): AgentProjectMapping[] {
     return this.db
       .all<AgentProjectMappingRow>(
-        `SELECT mapping_id, agent_registration_id, kind, mapping_key, project_id
+        `SELECT mapping_id, agent_registration_id, connector_installation_id,
+                kind, mapping_key, project_id
          FROM uc_agent_project_mappings
          WHERE agent_registration_id = ?
          ORDER BY kind, mapping_key`,
@@ -456,6 +505,7 @@ export class SqliteUserControlRepository implements UserControlRepository {
     const parsed = AgentProjectMappingSchema.safeParse({
       mappingId: row.mapping_id,
       agentRegistrationId: row.agent_registration_id,
+      connectorInstallationId: row.connector_installation_id,
       kind: row.kind,
       key: row.mapping_key,
       projectId: row.project_id,
@@ -473,6 +523,7 @@ export class SqliteUserControlRepository implements UserControlRepository {
       agentInstallationId: row.agent_installation_id,
       keychainAccount: row.keychain_account,
       secretHash: row.secret_hash,
+      observedPluginDefinitionDigest: row.observed_plugin_definition_digest,
       status: row.status,
     });
     if (!parsed.success) {

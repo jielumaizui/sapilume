@@ -9,11 +9,12 @@ import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtim
 import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-session-repository.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
 import { SqliteConnectorInboxRepository } from '../../adapters/sqlite/connector-inbox-repository.js';
-import { SqliteDurableJobRepository } from '../../adapters/sqlite/durable-job-repository.js';
+import { SqliteConnectorTurnRepository } from '../../adapters/sqlite/connector-turn-repository.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
@@ -32,15 +33,21 @@ const DETECTED: CodexProbeResult = {
   cli: { version: '0.142.0', error: null },
   desktop: { version: null, error: null },
   ideExtensionDetected: false,
+  ideExtensionError: null,
   codexInstallationId: 'codex-installation-1',
+  codexInstallationIdError: null,
 };
 
 const PLUGIN_INSTALLED: CodexPluginStatus = {
   marketplaceRegistered: true,
+  marketplaceSource: '/marketplace',
+  pluginRegistered: true,
+  cachePresent: true,
   pluginInstalled: true,
   pluginEnabled: true,
   installedVersion: '0.1.0',
   mcpServerConfigured: true,
+  definitionDigest: 'sha256:test-plugin-definition',
   error: null,
 };
 
@@ -51,33 +58,49 @@ const HANDSHAKE = {
   sessionStartSource: 'startup' as const,
 };
 
+class ControllableCredentialStore extends InMemorySecureCredentialStore {
+  failNextDelete: Error | null = null;
+
+  override delete(service: string, account: string): Promise<void> {
+    if (this.failNextDelete !== null) {
+      const failure = this.failNextDelete;
+      this.failNextDelete = null;
+      return Promise.reject(failure);
+    }
+    return super.delete(service, account);
+  }
+}
+
 describe('LocalAgentGateway handshake, binding and session recovery', () => {
   let dir: string;
   let db: SqliteDatabase;
   let userControl: UserControl;
-  let credentials: SecureCredentialStore;
+  let credentials: ControllableCredentialStore;
   let gateway: LocalAgentGateway;
+  let currentPluginStatus: CodexPluginStatus;
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-handshake-'));
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, defaultMigrationsDir);
     userControl = new UserControl(new SqliteUserControlRepository(db));
-    credentials = new InMemorySecureCredentialStore();
+    credentials = new ControllableCredentialStore();
+    currentPluginStatus = PLUGIN_INSTALLED;
     const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
     gateway = new LocalAgentGateway({
       userControl,
       probes: {
         codex: {
           installation: { probeCodex: () => Promise.resolve(DETECTED) },
-          plugin: { probeCodexPlugin: () => Promise.resolve(PLUGIN_INSTALLED) },
+          plugin: { probeCodexPlugin: () => Promise.resolve(currentPluginStatus) },
         },
       },
       sessions: new SqliteAgentSessionRepository(db),
       credentials,
+      bindingCredentialAccount: () => 'binding-test-codex',
       dataUsesProvider: () => dataLifecycle.getPermissions(),
     inbox: new SqliteConnectorInboxRepository(db),
-    jobs: new SqliteDurableJobRepository(db),
+    turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
     sourceEvidence: new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle),
     dataLifecycle,
     limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
@@ -132,6 +155,7 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
     await gateway.handleBootstrapHandshake(HANDSHAKE);
 
     gateway.beginCoreEpoch();
+    expect(gateway.listAgents()[0]?.observed).toMatchObject({ state: 'DETACHED' });
     const afterRestart = await gateway.handleBootstrapHandshake({
       ...HANDSHAKE,
       sessionStartSource: 'resume',
@@ -144,6 +168,58 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
     });
     expect(compact.sessionGeneration).toBe(2);
     expect(compact.bindingKeychainAccount).toBe(afterRestart.bindingKeychainAccount);
+  });
+
+  it('keeps CONNECTED until every concurrently observed native session has ended', async () => {
+    await gateway.handleBootstrapHandshake(HANDSHAKE);
+    await gateway.handleBootstrapHandshake({
+      ...HANDSHAKE,
+      nativeSessionId: 'native-session-2',
+      sessionStartSource: 'startup',
+    });
+
+    expect(
+      gateway.handleSessionEnded({
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        nativeSessionId: 'native-session-1',
+        reason: 'logout',
+      }).outcome,
+    ).toBe('ENDED');
+    expect(gateway.listAgents()[0]?.observed.state).toBe('CONNECTED');
+
+    expect(
+      gateway.handleSessionEnded({
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        nativeSessionId: 'native-session-2',
+        reason: 'logout',
+      }).outcome,
+    ).toBe('ENDED');
+    expect(gateway.listAgents()[0]?.observed).toMatchObject({
+      state: 'DETACHED',
+      reasonCode: null,
+    });
+  });
+
+  it('requires a real Hook observation again when the installed plugin definition changes', async () => {
+    await gateway.handleBootstrapHandshake(HANDSHAKE);
+    currentPluginStatus = {
+      ...PLUGIN_INSTALLED,
+      definitionDigest: 'sha256:updated-plugin-definition',
+    };
+    await gateway.syncCatalog({ initialDeploymentSync: false });
+
+    expect(gateway.listAgents()[0]?.observed).toMatchObject({
+      state: 'CONNECTING',
+      reasonCode: 'CODEX_HOOK_TRUST_REQUIRED',
+    });
+
+    await gateway.handleBootstrapHandshake(HANDSHAKE);
+    expect(gateway.listAgents()[0]?.observed).toMatchObject({
+      state: 'CONNECTED',
+      reasonCode: null,
+    });
   });
 
   it('auto-repairs a lost binding secret for the same known installation', async () => {
@@ -211,6 +287,58 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
     expect(newSecret).not.toBe(oldSecret);
   });
 
+  it('keeps the binding authoritative when credential deletion fails, then retries cleanly', async () => {
+    const connected = await gateway.handleBootstrapHandshake(HANDSHAKE);
+    const registrationId = gateway.listAgents()[0]?.agentRegistrationId as string;
+    const binding = userControl.getActiveLocalAgentBinding(registrationId);
+    credentials.failNextDelete = new Error('keychain delete failed');
+
+    await expect(gateway.rebindAgent(registrationId)).rejects.toThrow('keychain delete failed');
+    expect(userControl.getActiveLocalAgentBinding(registrationId)?.bindingId).toBe(
+      binding?.bindingId,
+    );
+    expect(
+      await credentials.read(
+        AGENT_BINDING_CREDENTIAL_SERVICE,
+        connected.bindingKeychainAccount as string,
+      ),
+    ).not.toBeNull();
+
+    await gateway.rebindAgent(registrationId);
+    expect(userControl.getActiveLocalAgentBinding(registrationId)).toBeNull();
+    expect(
+      await credentials.read(
+        AGENT_BINDING_CREDENTIAL_SERVICE,
+        connected.bindingKeychainAccount as string,
+      ),
+    ).toBeNull();
+  });
+
+  it('restores the same credential when database revocation fails', async () => {
+    const connected = await gateway.handleBootstrapHandshake(HANDSHAKE);
+    const registrationId = gateway.listAgents()[0]?.agentRegistrationId as string;
+    const account = connected.bindingKeychainAccount as string;
+    const originalSecret = await credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, account);
+    db.exec(`
+      CREATE TRIGGER reject_binding_revoke
+      BEFORE UPDATE OF status ON uc_local_agent_bindings
+      WHEN NEW.status = 'revoked'
+      BEGIN
+        SELECT RAISE(ABORT, 'revoke rejected');
+      END
+    `);
+
+    await expect(gateway.rebindAgent(registrationId)).rejects.toThrow(/revoke rejected/);
+    expect(userControl.getActiveLocalAgentBinding(registrationId)).not.toBeNull();
+    expect(await credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, account)).toBe(
+      originalSecret,
+    );
+
+    db.exec('DROP TRIGGER reject_binding_revoke');
+    await gateway.rebindAgent(registrationId);
+    expect(userControl.getActiveLocalAgentBinding(registrationId)).toBeNull();
+  });
+
   it('authenticates exchange calls with the binding secret and rejects forgeries', async () => {
     const handshake = await gateway.handleBootstrapHandshake(HANDSHAKE);
     const secret = await credentials.read(
@@ -219,7 +347,7 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
     );
 
     const exchange = await gateway.handleExchangeHandshake(
-      { agentType: 'codex', nativeSessionId: 'native-session-1' },
+      { agentType: 'codex', codexInstallationId: 'codex-installation-1', nativeSessionId: 'native-session-1' },
       secret ?? undefined,
     );
     expect(exchange).toMatchObject({
@@ -229,13 +357,13 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
 
     await expect(
       gateway.handleExchangeHandshake(
-        { agentType: 'codex', nativeSessionId: 'native-session-1' },
+        { agentType: 'codex', codexInstallationId: 'codex-installation-1', nativeSessionId: 'native-session-1' },
         'forged-secret',
       ),
     ).rejects.toMatchObject({ code: 'AGENT_BINDING_INVALID' });
     await expect(
       gateway.handleExchangeHandshake(
-        { agentType: 'codex', nativeSessionId: 'native-session-1' },
+        { agentType: 'codex', codexInstallationId: 'codex-installation-1', nativeSessionId: 'native-session-1' },
         undefined,
       ),
     ).rejects.toMatchObject({ code: 'AGENT_BINDING_INVALID' });
@@ -261,7 +389,7 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
     );
     await expect(
       gateway.handleExchangeHandshake(
-        { agentType: 'codex', nativeSessionId: 'native-session-1' },
+        { agentType: 'codex', codexInstallationId: 'codex-installation-1', nativeSessionId: 'native-session-1' },
         secret ?? undefined,
       ),
     ).rejects.toMatchObject({ code: 'AGENT_DISABLED' });
@@ -296,7 +424,7 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
       first.bindingKeychainAccount as string,
     );
     const exchange = await gateway.handleExchangeHandshake(
-      { agentType: 'codex', nativeSessionId: 'native-session-1' },
+      { agentType: 'codex', codexInstallationId: 'codex-installation-1', nativeSessionId: 'native-session-1' },
       secret ?? undefined,
     );
     expect(exchange.sessionGeneration).toBe(first.sessionGeneration);
@@ -325,7 +453,7 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
       first.bindingKeychainAccount as string,
     );
     const exchange = await gateway.handleExchangeHandshake(
-      { agentType: 'codex', nativeSessionId: 'native-session-1' },
+      { agentType: 'codex', codexInstallationId: 'codex-installation-1', nativeSessionId: 'native-session-1' },
       secret ?? undefined,
     );
     expect(exchange.sessionGeneration).toBeGreaterThanOrEqual(1);
@@ -379,9 +507,10 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
       },
       sessions: new SqliteAgentSessionRepository(db),
       credentials: gated,
+      bindingCredentialAccount: () => 'binding-test-codex',
       dataUsesProvider: () => dataLifecycle.getPermissions(),
       inbox: new SqliteConnectorInboxRepository(db),
-      jobs: new SqliteDurableJobRepository(db),
+      turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
       sourceEvidence: new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle),
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },

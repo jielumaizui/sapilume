@@ -51,6 +51,19 @@ export const ControlCenterSessionSchema = z
   .strict();
 export type ControlCenterSession = z.infer<typeof ControlCenterSessionSchema>;
 
+/** Explicit bearer header: unlike a Cookie, the browser never sends it to a
+ * different port automatically. The SPA keeps the value in origin-scoped
+ * localStorage, whose origin includes the port and is shared by bookmark-opened
+ * tabs. */
+export const WEB_SESSION_HEADER = 'x-sapilume-web-session';
+
+export const ControlCenterSessionBootstrapSchema = ControlCenterSessionSchema.extend({
+  sessionToken: z.string().min(32),
+}).strict();
+export type ControlCenterSessionBootstrap = z.infer<
+  typeof ControlCenterSessionBootstrapSchema
+>;
+
 export const AgentsCommandResponseSchema = z
   .object({ agents: z.array(AgentListEntrySchema) })
   .strict();
@@ -94,6 +107,7 @@ export const BackupCreateResponseSchema = z
     path: z.string().min(1),
     createdAtMs: z.number().int().positive(),
     sizeBytes: z.number().int().nonnegative(),
+    supportWarning: z.literal('ACTIVITY_LOG_WRITE_FAILED').nullable(),
   })
   .strict();
 export type BackupCreateResponse = z.infer<typeof BackupCreateResponseSchema>;

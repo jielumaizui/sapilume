@@ -22,18 +22,84 @@ export const DataUsePermissionViewSchema = z
   .strict();
 export type DataUsePermissionView = z.infer<typeof DataUsePermissionViewSchema>;
 
-export const DeletionTargetTypeSchema = z.enum(['source']);
-export type DeletionTargetType = z.infer<typeof DeletionTargetTypeSchema>;
-
-export const DeletionBarrierSchema = z
-  .object({
-    generation: z.number().int().min(1),
-    sourceGeneration: z.number().int().min(0),
-  })
-  .strict();
-
 /** Canonical deletion-target key for a conversation source. NUL-separated so
  * the parts can never be ambiguous. */
-export function sourceTargetKey(agentRegistrationId: string, nativeSessionId: string): string {
-  return `${agentRegistrationId}\u0000${nativeSessionId}`;
+export function sourceTargetKey(input: {
+  turnId: string;
+  agentRegistrationId: string;
+  connectorInstallationId: string;
+  nativeSessionId: string;
+  nativeTurnId: string;
+  projectId: string;
+}): string {
+  return [
+    input.turnId,
+    input.agentRegistrationId,
+    input.connectorInstallationId,
+    input.nativeSessionId,
+    input.nativeTurnId,
+    input.projectId,
+  ].join('\u0000');
+}
+
+export function parseSourceTargetKey(targetKey: string): {
+  turnId: string;
+  agentRegistrationId: string;
+  connectorInstallationId: string;
+  nativeSessionId: string;
+  nativeTurnId: string;
+  projectId: string;
+} | null {
+  const parts = targetKey.split('\u0000');
+  if (parts.length !== 6 || parts.some((part) => part.length === 0)) {
+    return null;
+  }
+  const [
+    turnId,
+    agentRegistrationId,
+    connectorInstallationId,
+    nativeSessionId,
+    nativeTurnId,
+    projectId,
+  ] = parts;
+  if (
+    turnId === undefined ||
+    agentRegistrationId === undefined ||
+    connectorInstallationId === undefined ||
+    nativeSessionId === undefined ||
+    nativeTurnId === undefined ||
+    projectId === undefined
+  ) {
+    return null;
+  }
+  return {
+    turnId,
+    agentRegistrationId,
+    connectorInstallationId,
+    nativeSessionId,
+    nativeTurnId,
+    projectId,
+  };
+}
+
+/**
+ * Identity used by databases created before ConnectorTurn became canonical.
+ * It is accepted only while projecting an existing Tombstone during restore;
+ * new deletion requests always use the six-part turn-scoped key above.
+ */
+export interface LegacySourceIdentity {
+  readonly agentRegistrationId: string;
+  readonly nativeSessionId: string;
+}
+
+export function parseLegacySourceTargetKey(targetKey: string): LegacySourceIdentity | null {
+  const parts = targetKey.split('\u0000');
+  if (parts.length !== 2 || parts.some((part) => part.length === 0)) {
+    return null;
+  }
+  const [agentRegistrationId, nativeSessionId] = parts;
+  if (agentRegistrationId === undefined || nativeSessionId === undefined) {
+    return null;
+  }
+  return { agentRegistrationId, nativeSessionId };
 }

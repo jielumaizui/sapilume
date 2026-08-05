@@ -55,6 +55,56 @@ export class NeedsAttention {
     );
   }
 
+  /** Reconciles a derived issue family before its current authoritative rows are reopened. */
+  resolveAllForCode(code: NeedsAttentionCode): void {
+    this.db.run(
+      `UPDATE app_needs_attention SET state = 'resolved', updated_at_ms = ?
+       WHERE code = ? AND state != 'resolved'`,
+      Date.now(),
+      code,
+    );
+  }
+
+  /**
+   * Reconciles one aggregate issue with its current owner-state summary.
+   * Dismissal remains respected while the detail is unchanged; a changed or
+   * newly recurring failure reopens the issue.
+   */
+  synchronize(
+    code: NeedsAttentionCode,
+    objectKey: string,
+    detail: string | null,
+  ): void {
+    if (detail === null) {
+      this.resolveFor(code, objectKey);
+      return;
+    }
+    const now = Date.now();
+    this.db.run(
+      `INSERT INTO app_needs_attention
+         (issue_id, code, object_key, state, detail, created_at_ms, updated_at_ms)
+       VALUES (?, ?, ?, 'open', ?, ?, ?)
+       ON CONFLICT (code, object_key) DO UPDATE SET
+         state = CASE
+           WHEN app_needs_attention.state = 'resolved'
+             OR app_needs_attention.detail != excluded.detail THEN 'open'
+           ELSE app_needs_attention.state
+         END,
+         detail = excluded.detail,
+         updated_at_ms = CASE
+           WHEN app_needs_attention.state = 'resolved'
+             OR app_needs_attention.detail != excluded.detail THEN excluded.updated_at_ms
+           ELSE app_needs_attention.updated_at_ms
+         END`,
+      randomUUID(),
+      code,
+      objectKey,
+      detail,
+      now,
+      now,
+    );
+  }
+
   listOpen(): NeedsAttentionIssue[] {
     return this.db
       .all<{

@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -249,11 +250,43 @@ test('first visit exposes and persists language choices from the bookmark step',
   expect(await htmlLang(page)).toBe('en');
 
   expect(page.url()).toBe(canonicalUrl);
-  const sessionCookie = (await context.cookies()).find(
-    (cookie) => cookie.name === 'sapilume_session',
+  expect((await context.cookies()).find((cookie) => cookie.name === 'sapilume_session')).toBeUndefined();
+  const storedSession = await page.evaluate(() =>
+    localStorage.getItem('sapilume.web-session.v1'),
   );
-  expect(sessionCookie?.domain).toBe(new URL(canonicalUrl).hostname);
-  expect(sessionCookie?.domain).not.toBe('127.0.0.1');
+  expect(storedSession).toMatch(/^[^.]+\.[^.]+$/);
+  expect(
+    await page.evaluate(() => sessionStorage.getItem('sapilume.web-session.v1')),
+  ).toBeNull();
+
+  // Same host, different port: browser-managed credentials must not cross.
+  const attackerPort = await freePort();
+  let resolveHeaders: (headers: Record<string, string | string[] | undefined>) => void = () => {};
+  const receivedHeaders = new Promise<Record<string, string | string[] | undefined>>(
+    (resolve) => {
+      resolveHeaders = resolve;
+    },
+  );
+  const attacker = createHttpServer((request, response) => {
+    resolveHeaders(request.headers);
+    response.writeHead(200, {
+      'access-control-allow-origin': new URL(canonicalUrl).origin,
+      'content-type': 'text/plain',
+    });
+    response.end('ok');
+  });
+  await new Promise<void>((resolve) => attacker.listen(attackerPort, '127.0.0.1', resolve));
+  try {
+    const attackerUrl = new URL(canonicalUrl);
+    attackerUrl.port = String(attackerPort);
+    attackerUrl.pathname = '/probe';
+    await page.evaluate((url) => fetch(url).then((response) => response.text()), attackerUrl.href);
+    const headers = await receivedHeaders;
+    expect(headers['cookie']).toBeUndefined();
+    expect(headers['x-sapilume-web-session']).toBeUndefined();
+  } finally {
+    await new Promise<void>((resolve) => attacker.close(() => resolve()));
+  }
 
   await page
     .getByRole('button', { name: '我知道了，继续 / Got it, continue', exact: true })
@@ -477,9 +510,9 @@ test('the detected Codex is enabled by default and the toggle persists', async (
   await openControlCenter(page);
   await expect(page.getByText('Healthy')).toBeVisible();
 
-  // The worker's deterministic probe reports a compatible Codex CLI with the
-  // plugin still pending: first deployment enables the switch, and the
-  // plugin-pending reason is shown honestly.
+  // The worker runs the production read-only Codex probe. On the required
+  // >=0.142.0 test host, first deployment enables the switch; only the plugin
+  // mutation remains an isolated fixture.
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
   await expect(page.getByText('Codex', { exact: true })).toBeVisible();
   await expect(page.getByText('Installed version')).toBeVisible();

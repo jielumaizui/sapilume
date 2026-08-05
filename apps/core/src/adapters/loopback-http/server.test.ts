@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -13,7 +14,10 @@ import {
   RestoreMayReintroduceOldData,
 } from '../../composition/backup-restore.js';
 import { WebSessionBootstrap } from '../../composition/web-session-bootstrap.js';
-import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
+import {
+  AGENT_BINDING_CREDENTIAL_SERVICE,
+  CONNECTOR_CONTRACT_VERSION,
+} from '@sapilume/contracts/connector-contract';
 import {
   LocalAgentGateway,
   type CodexPluginStatus,
@@ -25,14 +29,16 @@ import { DiagnosticsReadModel } from '../../support/diagnostics-read-model.js';
 import { NeedsAttention } from '../../support/needs-attention.js';
 import { SqliteAgentSessionRepository } from '../sqlite/agent-session-repository.js';
 import { SqliteConnectorInboxRepository } from '../sqlite/connector-inbox-repository.js';
-import { SqliteDurableJobRepository } from '../sqlite/durable-job-repository.js';
+import { SqliteConnectorTurnRepository } from '../sqlite/connector-turn-repository.js';
 import { SqliteSourceEvidenceRepository } from '../sqlite/source-evidence-repository.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
+import { RequestQuiescenceGate } from '../../support/request-quiescence.js';
 import {
   buildControlCenterServer,
   NonLoopbackBindRejected,
@@ -48,15 +54,21 @@ const CODEX_NOT_DETECTED: CodexProbeResult = {
   cli: { version: null, error: null },
   desktop: { version: null, error: null },
   ideExtensionDetected: false,
+  ideExtensionError: null,
   codexInstallationId: null,
+  codexInstallationIdError: null,
 };
 
 const PLUGIN_NOT_INSTALLED: CodexPluginStatus = {
   marketplaceRegistered: false,
+  marketplaceSource: null,
+  pluginRegistered: false,
+  cachePresent: false,
   pluginInstalled: false,
   pluginEnabled: false,
   installedVersion: null,
   mcpServerConfigured: false,
+  definitionDigest: null,
   error: null,
 };
 
@@ -69,6 +81,14 @@ function canonicalOrigin(port: number): string {
 }
 
 let lastCredentialsStore: InMemorySecureCredentialStore | null = null;
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
 
 async function makeServerOptions(
   db: SqliteDatabase,
@@ -92,9 +112,10 @@ async function makeServerOptions(
       lastCredentialsStore = new InMemorySecureCredentialStore();
       return lastCredentialsStore;
     })(),
+    bindingCredentialAccount: () => 'binding-test-codex',
     dataUsesProvider: () => dataLifecycle.getPermissions(),
     inbox: new SqliteConnectorInboxRepository(db),
-    jobs: new SqliteDurableJobRepository(db),
+    turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
     sourceEvidence,
     dataLifecycle,
     limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
@@ -104,13 +125,12 @@ async function makeServerOptions(
   await agentGateway.syncCatalog({ initialDeploymentSync: true });
   return {
     host: '127.0.0.1',
+    runtimeId: 'runtime-test-1',
     sessions: new SqliteWebSessionRepository(db, 60_000),
     userControl,
     dataLifecycle,
     agentGateway,
     uiDir: join(mkdtempSync(join(tmpdir(), 'sapilume-ui-')), 'missing-ui'),
-    cookieName: 'sapilume_session',
-    sessionTtlMs: 60_000,
     canonicalHostname: TEST_CANONICAL_HOSTNAME,
     sessionBootstrap: new WebSessionBootstrap(TEST_BOOTSTRAP_CREDENTIAL, 30_000),
     connectorBootstrapCredential: TEST_CONNECTOR_CREDENTIAL,
@@ -121,13 +141,14 @@ async function makeServerOptions(
       create: () => Promise.reject(new Error('backupRestore not wired in this test')),
       restore: () => Promise.reject(new Error('backupRestore not wired in this test')),
     },
+    transaction: <T>(operation: () => T): T => db.transaction(operation),
   };
 }
 
 async function bootstrapSession(
   app: ReturnType<typeof buildControlCenterServer>,
   port: number,
-): Promise<{ cookie: string; csrf: string; body: Record<string, unknown> }> {
+): Promise<{ sessionToken: string; csrf: string; body: Record<string, unknown> }> {
   const ticketResponse = await app.inject({
     method: 'POST',
     url: '/api/v1/session/open-ticket',
@@ -152,10 +173,13 @@ async function bootstrapSession(
     payload: { ticket },
   });
   expect(response.statusCode).toBe(200);
-  const setCookie = response.headers['set-cookie'] as string;
-  const cookie = setCookie.split(';')[0] as string;
+  expect(response.headers['set-cookie']).toBeUndefined();
   const body = response.json() as Record<string, unknown>;
-  return { cookie, csrf: body['csrfToken'] as string, body };
+  return {
+    sessionToken: body['sessionToken'] as string,
+    csrf: body['csrfToken'] as string,
+    body,
+  };
 }
 
 describe('loopback http adapter', () => {
@@ -185,6 +209,7 @@ describe('loopback http adapter', () => {
   it('rejects unexpected Host headers (DNS rebinding guard)', async () => {
     const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const ok = await app.inject({ method: 'GET', url: '/health/live', headers: { host: '127.0.0.1:23117' } });
+    expect(ok.json()).toEqual({ status: 'ok', runtimeId: 'runtime-test-1' });
     expect(ok.statusCode).toBe(200);
     const evil = await app.inject({ method: 'GET', url: '/health/live', headers: { host: 'evil.example.com' } });
     expect(evil.statusCode).toBe(403);
@@ -206,17 +231,28 @@ describe('loopback http adapter', () => {
     await app.close();
   });
 
-  it('issues a web session cookie and a CSRF token', async () => {
+  it('issues an explicit web session token and no Cookie', async () => {
     const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const bootstrapped = await bootstrapSession(app, 23117);
-    const cookie = bootstrapped.cookie;
-    expect(cookie).toContain('sapilume_session=');
+    expect(bootstrapped.sessionToken).toMatch(/^[^.]+\.[^.]+$/);
+    expect(bootstrapped.body['sessionToken']).toBe(bootstrapped.sessionToken);
+    expect(bootstrapped.body['sessionToken']).not.toContain('sapilume_session=');
     expect(bootstrapped.csrf).toBeTruthy();
     expect((bootstrapped.body['userControl'] as { onboardingStep: string }).onboardingStep).toBe(
       'bookmark',
     );
     expect(bootstrapped.body['userControl']).not.toHaveProperty('onboardingCompleted');
     expect(bootstrapped.body['controlCenterAddress']).toBe(`${canonicalOrigin(23117)}/`);
+    const cookieOnly = await app.inject({
+      method: 'GET',
+      url: '/api/v1/session',
+      headers: {
+        host: canonicalHost(23117),
+        cookie: `sapilume_session=${bootstrapped.sessionToken}`,
+      },
+    });
+    expect(cookieOnly.statusCode).toBe(401);
+    expect(cookieOnly.json().error.code).toBe('WEB_SESSION_BOOTSTRAP_REQUIRED');
     await app.close();
   });
 
@@ -264,17 +300,17 @@ describe('loopback http adapter', () => {
     const host = { host: canonicalHost(23117) };
     const origin = canonicalOrigin(23117);
     const bootstrapped = await bootstrapSession(app, 23117);
-    const cookie = bootstrapped.cookie;
+    const sessionToken = bootstrapped.sessionToken;
 
     const first = await app.inject({
       method: 'GET',
       url: '/api/v1/session',
-      headers: { ...host, cookie },
+      headers: { ...host, 'x-sapilume-web-session': sessionToken },
     });
     const second = await app.inject({
       method: 'GET',
       url: '/api/v1/session',
-      headers: { ...host, cookie },
+      headers: { ...host, 'x-sapilume-web-session': sessionToken },
     });
     expect(first.statusCode).toBe(200);
     expect(second.statusCode).toBe(200);
@@ -289,7 +325,7 @@ describe('loopback http adapter', () => {
       headers: {
         ...host,
         origin,
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': first.json().csrfToken,
       },
@@ -302,7 +338,7 @@ describe('loopback http adapter', () => {
       headers: {
         ...host,
         origin,
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': second.json().csrfToken,
       },
@@ -326,12 +362,12 @@ describe('loopback http adapter', () => {
     expect(noCookie.statusCode).toBe(401);
     expect(noCookie.json().error.code).toBe('WEB_SESSION_INVALID');
 
-    const { cookie, csrf } = await bootstrapSession(app, 23117);
+    const { sessionToken, csrf } = await bootstrapSession(app, 23117);
 
     const noCsrf = await app.inject({
       method: 'POST',
       url: '/api/v1/user-control/locale',
-      headers: { ...host, origin, cookie, 'content-type': 'application/json' },
+      headers: { ...host, origin, 'x-sapilume-web-session': sessionToken, 'content-type': 'application/json' },
       payload: { locale: 'en' },
     });
     expect(noCsrf.statusCode).toBe(403);
@@ -343,7 +379,7 @@ describe('loopback http adapter', () => {
       headers: {
         ...host,
         origin,
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': 'wrong',
       },
@@ -357,7 +393,7 @@ describe('loopback http adapter', () => {
       headers: {
         ...host,
         origin,
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
       },
@@ -371,14 +407,14 @@ describe('loopback http adapter', () => {
   it('rejects writes from foreign Origins', async () => {
     const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const host = { host: canonicalHost(23117) };
-    const { cookie, csrf } = await bootstrapSession(app, 23117);
+    const { sessionToken, csrf } = await bootstrapSession(app, 23117);
 
     const missingOrigin = await app.inject({
       method: 'POST',
       url: '/api/v1/user-control/locale',
       headers: {
         ...host,
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
       },
@@ -392,7 +428,7 @@ describe('loopback http adapter', () => {
       url: '/api/v1/user-control/locale',
       headers: {
         ...host,
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
         origin: 'http://evil.example.com',
@@ -407,7 +443,7 @@ describe('loopback http adapter', () => {
       url: '/api/v1/user-control/locale',
       headers: {
         ...host,
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
         origin: canonicalOrigin(23117),
@@ -421,14 +457,14 @@ describe('loopback http adapter', () => {
   it('rejects invalid locale values', async () => {
     const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const host = { host: canonicalHost(23117) };
-    const { cookie, csrf } = await bootstrapSession(app, 23117);
+    const { sessionToken, csrf } = await bootstrapSession(app, 23117);
     const response = await app.inject({
       method: 'POST',
       url: '/api/v1/user-control/locale',
       headers: {
         ...host,
         origin: canonicalOrigin(23117),
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
       },
@@ -442,11 +478,11 @@ describe('loopback http adapter', () => {
   it('completes onboarding with one canonical step and the confirmed locale', async () => {
     const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const host = { host: canonicalHost(23117) };
-    const { cookie, csrf } = await bootstrapSession(app, 23117);
+    const { sessionToken, csrf } = await bootstrapSession(app, 23117);
     const headers = {
       ...host,
       origin: canonicalOrigin(23117),
-      cookie,
+      'x-sapilume-web-session': sessionToken,
       'content-type': 'application/json',
       'x-sapilume-csrf': csrf,
     };
@@ -476,7 +512,7 @@ describe('loopback http adapter', () => {
     const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const host = { host: canonicalHost(23117) };
     const origin = canonicalOrigin(23117);
-    const { cookie, csrf, body } = await bootstrapSession(app, 23117);
+    const { sessionToken, csrf, body } = await bootstrapSession(app, 23117);
     expect((body['userControl'] as { onboardingStep: string }).onboardingStep).toBe('bookmark');
 
     const saved = await app.inject({
@@ -485,7 +521,7 @@ describe('loopback http adapter', () => {
       headers: {
         ...host,
         origin,
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
       },
@@ -497,7 +533,7 @@ describe('loopback http adapter', () => {
     const resumed = await app.inject({
       method: 'GET',
       url: '/api/v1/session',
-      headers: { ...host, cookie },
+      headers: { ...host, 'x-sapilume-web-session': sessionToken },
     });
     expect(resumed.statusCode).toBe(200);
     expect(resumed.json().userControl.onboardingStep).toBe('language');
@@ -521,11 +557,11 @@ describe('loopback http adapter', () => {
     const app = buildControlCenterServer({ ...await makeServerOptions(db), port: 23117 });
     const host = { host: canonicalHost(23117) };
     const origin = canonicalOrigin(23117);
-    const { cookie, csrf } = await bootstrapSession(app, 23117);
+    const { sessionToken, csrf } = await bootstrapSession(app, 23117);
     const headers = {
       ...host,
       origin,
-      cookie,
+      'x-sapilume-web-session': sessionToken,
       'content-type': 'application/json',
       'x-sapilume-csrf': csrf,
     };
@@ -609,7 +645,7 @@ describe('loopback http adapter', () => {
     const session = await app.inject({
       method: 'GET',
       url: '/api/v1/session',
-      headers: { ...host, cookie },
+      headers: { ...host, 'x-sapilume-web-session': sessionToken },
     });
     expect(session.statusCode).toBe(200);
     expect(session.json().projects).toEqual([{ projectId, name: 'Beta' }]);
@@ -622,7 +658,9 @@ describe('loopback http adapter', () => {
       cli: { version: '0.142.0', error: null },
       desktop: { version: null, error: null },
       ideExtensionDetected: false,
+      ideExtensionError: null,
       codexInstallationId: 'codex-installation-1',
+      codexInstallationIdError: null,
     };
     const app = buildControlCenterServer({ ...(await makeServerOptions(db, detected)), port: 23117 });
     const { body } = await bootstrapSession(app, 23117);
@@ -654,11 +692,11 @@ describe('loopback http adapter', () => {
     const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
     const host = { host: canonicalHost(23117) };
     const origin = canonicalOrigin(23117);
-    const { cookie, csrf, body } = await bootstrapSession(app, 23117);
+    const { sessionToken, csrf, body } = await bootstrapSession(app, 23117);
     const headers = {
       ...host,
       origin,
-      cookie,
+      'x-sapilume-web-session': sessionToken,
       'content-type': 'application/json',
       'x-sapilume-csrf': csrf,
     };
@@ -700,9 +738,45 @@ describe('loopback http adapter', () => {
     const session = await app.inject({
       method: 'GET',
       url: '/api/v1/session',
-      headers: { ...host, cookie },
+      headers: { ...host, 'x-sapilume-web-session': sessionToken },
     });
     expect(session.json().agents[0].preference).toBe('enabled');
+    await app.close();
+  });
+
+  it('rolls back preference and session changes when their Activity Log commit fails', async () => {
+    const options = await makeServerOptions(db);
+    const app = buildControlCenterServer({ ...options, port: 23117 });
+    const { sessionToken, csrf, body } = await bootstrapSession(app, 23117);
+    const registrationId = (body['agents'] as Array<{ agentRegistrationId: string }>)[0]
+      ?.agentRegistrationId as string;
+    db.exec(
+      `CREATE TRIGGER reject_preference_activity
+       BEFORE INSERT ON app_activity_log
+       WHEN NEW.kind = 'AGENT_PREFERENCE_CHANGED'
+       BEGIN SELECT RAISE(ABORT, 'activity log rejected'); END`,
+    );
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/agents/preference',
+      headers: {
+        host: canonicalHost(23117),
+        origin: canonicalOrigin(23117),
+        'x-sapilume-web-session': sessionToken,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
+      payload: { agentRegistrationId: registrationId, preference: 'enabled' },
+    });
+
+    expect(response.statusCode).toBe(500);
+    expect(options.userControl.getAgentConnection(registrationId)?.preference).toBe('disabled');
+    expect(
+      db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM app_activity_log WHERE kind = 'AGENT_PREFERENCE_CHANGED'",
+      )?.n,
+    ).toBe(0);
     await app.close();
   });
 
@@ -748,7 +822,7 @@ describe('loopback http adapter', () => {
     });
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toMatchObject({
-      contractVersion: 5,
+      contractVersion: 7,
       agentType: 'codex',
       registration: { preference: 'disabled' },
       observed: { state: 'WAITING_FOR_AGENT', reasonCode: 'CODEX_NOT_FOUND' },
@@ -759,12 +833,12 @@ describe('loopback http adapter', () => {
 
   it('rejects connector status requests from browser origins without the credential', async () => {
     const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
-    const { cookie } = await bootstrapSession(app, 23117);
+    const { sessionToken } = await bootstrapSession(app, 23117);
 
     const fromBrowser = await app.inject({
       method: 'GET',
       url: '/internal/v1/bootstrap/status',
-      headers: { host: canonicalHost(23117), cookie },
+      headers: { host: canonicalHost(23117), 'x-sapilume-web-session': sessionToken },
     });
     expect(fromBrowser.statusCode).toBe(401);
     expect(fromBrowser.json().error.code).toBe('CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID');
@@ -776,7 +850,9 @@ describe('loopback http adapter', () => {
       cli: { version: '0.142.0', error: null },
       desktop: { version: null, error: null },
       ideExtensionDetected: false,
+      ideExtensionError: null,
       codexInstallationId: 'codex-installation-1',
+      codexInstallationIdError: null,
     };
     const app = buildControlCenterServer({ ...(await makeServerOptions(db, detected)), port: 23117 });
     const host = { host: '127.0.0.1:23117' };
@@ -808,6 +884,12 @@ describe('loopback http adapter', () => {
     expect(withContent.statusCode).toBe(400);
     expect(withContent.json().error.code).toBe('CONNECTOR_REQUEST_INVALID');
 
+    db.run(
+      `INSERT INTO app_needs_attention
+         (issue_id, code, object_key, state, detail, created_at_ms, updated_at_ms)
+       VALUES ('historical-gap', 'CONNECTOR_GAP', 'codex', 'open', 'lost event', 1, 1)`,
+    );
+
     const ok = await app.inject({
       method: 'POST',
       url: '/internal/v1/bootstrap/handshake',
@@ -821,6 +903,11 @@ describe('loopback http adapter', () => {
       preference: 'enabled',
     });
     expect(ok.json().bindingKeychainAccount).toEqual(expect.any(String));
+    expect(
+      db.get<{ state: string }>(
+        "SELECT state FROM app_needs_attention WHERE issue_id = 'historical-gap'",
+      ),
+    ).toEqual({ state: 'open' });
 
     // The exchange path authenticates with the binding secret, not the
     // bootstrap credential.
@@ -833,7 +920,11 @@ describe('loopback http adapter', () => {
         'x-sapilume-agent-binding': 'forged',
         'content-type': 'application/json',
       },
-      payload: { agentType: 'codex', nativeSessionId: 'native-session-1' },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        nativeSessionId: 'native-session-1',
+      },
     });
     expect(forged.statusCode).toBe(401);
     expect(forged.json().error.code).toBe('AGENT_BINDING_INVALID');
@@ -845,11 +936,13 @@ describe('loopback http adapter', () => {
       cli: { version: '0.142.0', error: null },
       desktop: { version: null, error: null },
       ideExtensionDetected: false,
+      ideExtensionError: null,
       codexInstallationId: 'codex-installation-1',
+      codexInstallationIdError: null,
     };
     const app = buildControlCenterServer({ ...(await makeServerOptions(db, detected)), port: 23117 });
     const host = { host: '127.0.0.1:23117' };
-    const { cookie, csrf, body } = await bootstrapSession(app, 23117);
+    const { sessionToken, csrf, body } = await bootstrapSession(app, 23117);
     const registrationId = (body['agents'] as Array<{ agentRegistrationId: string }>)[0]
       ?.agentRegistrationId as string;
 
@@ -898,7 +991,7 @@ describe('loopback http adapter', () => {
       headers: {
         host: canonicalHost(23117),
         origin: canonicalOrigin(23117),
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
       },
@@ -924,6 +1017,77 @@ describe('loopback http adapter', () => {
       },
     });
     expect(fresh.json()).toMatchObject({ outcome: 'CONNECTED', sessionGeneration: 2 });
+    await app.close();
+  });
+
+  it('restores the Binding credential when the rebind Activity Log commit fails', async () => {
+    const detected: CodexProbeResult = {
+      cli: { version: '0.142.0', error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+      ideExtensionError: null,
+      codexInstallationId: 'codex-installation-1',
+      codexInstallationIdError: null,
+    };
+    const options = await makeServerOptions(db, detected);
+    const app = buildControlCenterServer({ ...options, port: 23117 });
+    const { sessionToken, csrf, body } = await bootstrapSession(app, 23117);
+    const registrationId = (body['agents'] as Array<{ agentRegistrationId: string }>)[0]
+      ?.agentRegistrationId as string;
+    const handshake = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers: {
+        host: '127.0.0.1:23117',
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        nativeSessionId: 'native-session-1',
+        sessionStartSource: 'startup',
+      },
+    });
+    expect(handshake.json().outcome).toBe('CONNECTED');
+    const binding = options.userControl.getActiveLocalAgentBinding(registrationId);
+    const credentials = lastCredentialsStore;
+    if (binding === null || credentials === null) {
+      throw new Error('binding credential was not established');
+    }
+    const secret = await credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      binding.keychainAccount,
+    );
+    db.exec(
+      `CREATE TRIGGER reject_rebind_activity
+       BEFORE INSERT ON app_activity_log
+       WHEN NEW.kind = 'AGENT_REBOUND'
+       BEGIN SELECT RAISE(ABORT, 'activity log rejected'); END`,
+    );
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/agents/rebind',
+      headers: {
+        host: canonicalHost(23117),
+        origin: canonicalOrigin(23117),
+        'x-sapilume-web-session': sessionToken,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
+      payload: { agentRegistrationId: registrationId },
+    });
+
+    expect(response.statusCode).toBe(500);
+    expect(options.userControl.getActiveLocalAgentBinding(registrationId)?.bindingId).toBe(
+      binding.bindingId,
+    );
+    await expect(
+      credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount),
+    ).resolves.toBe(secret);
+    expect(options.agentGateway.connectorStatus('codex').sessionGeneration).toBe(1);
     await app.close();
   });
 
@@ -971,11 +1135,13 @@ describe('loopback http adapter', () => {
       cli: { version: '0.142.0', error: null },
       desktop: { version: null, error: null },
       ideExtensionDetected: false,
+      ideExtensionError: null,
       codexInstallationId: 'codex-installation-1',
+      codexInstallationIdError: null,
     };
     const app = buildControlCenterServer({ ...(await makeServerOptions(db, detected)), port: 23117 });
     const host = { host: '127.0.0.1:23117' };
-    const { cookie, csrf, body } = await bootstrapSession(app, 23117);
+    const { sessionToken, csrf, body } = await bootstrapSession(app, 23117);
     const registrationId = (body['agents'] as Array<{ agentRegistrationId: string }>)[0]
       ?.agentRegistrationId as string;
 
@@ -1014,7 +1180,7 @@ describe('loopback http adapter', () => {
       headers: {
         host: canonicalHost(23117),
         origin: canonicalOrigin(23117),
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
       },
@@ -1058,7 +1224,9 @@ describe('loopback http adapter', () => {
       cli: { version: '0.142.0', error: null },
       desktop: { version: null, error: null },
       ideExtensionDetected: false,
+      ideExtensionError: null,
       codexInstallationId: 'codex-installation-1',
+      codexInstallationIdError: null,
     };
     const app = buildControlCenterServer({ ...(await makeServerOptions(db, detected)), port: 23117 });
     const host = { host: '127.0.0.1:23117' };
@@ -1158,11 +1326,11 @@ describe('loopback http adapter', () => {
 
   it('manages agent project mappings through guarded browser routes', async () => {
     const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
-    const { cookie, csrf } = await bootstrapSession(app, 23117);
+    const { sessionToken, csrf } = await bootstrapSession(app, 23117);
     const headers = {
       host: canonicalHost(23117),
       origin: canonicalOrigin(23117),
-      cookie,
+      'x-sapilume-web-session': sessionToken,
       'content-type': 'application/json',
       'x-sapilume-csrf': csrf,
     };
@@ -1177,7 +1345,7 @@ describe('loopback http adapter', () => {
       await app.inject({
         method: 'GET',
         url: '/api/v1/session',
-        headers: { host: canonicalHost(23117), cookie },
+        headers: { host: canonicalHost(23117), 'x-sapilume-web-session': sessionToken },
       })
     ).json();
     const regId = sessionBody.agents[0].agentRegistrationId as string;
@@ -1188,6 +1356,7 @@ describe('loopback http adapter', () => {
       headers,
       payload: {
         agentRegistrationId: regId,
+        connectorInstallationId: null,
         kind: 'cwd',
         key: '/Users/alice/work',
         projectId,
@@ -1198,6 +1367,7 @@ describe('loopback http adapter', () => {
       {
         mappingId: expect.any(String),
         agentRegistrationId: regId,
+        connectorInstallationId: null,
         kind: 'cwd',
         key: '/Users/alice/work',
         projectId,
@@ -1208,7 +1378,13 @@ describe('loopback http adapter', () => {
       method: 'POST',
       url: '/api/v1/user-control/agents/project-mappings',
       headers,
-      payload: { agentRegistrationId: regId, kind: 'cwd', key: '/x', projectId: 'missing' },
+      payload: {
+        agentRegistrationId: regId,
+        connectorInstallationId: null,
+        kind: 'cwd',
+        key: '/x',
+        projectId: 'missing',
+      },
     });
     expect(unknownProject.statusCode).toBe(404);
 
@@ -1229,7 +1405,9 @@ describe('loopback http adapter', () => {
       cli: { version: '0.142.0', error: null },
       desktop: { version: null, error: null },
       ideExtensionDetected: false,
+      ideExtensionError: null,
       codexInstallationId: 'codex-installation-1',
+      codexInstallationIdError: null,
     };
     const app = buildControlCenterServer({ ...(await makeServerOptions(db, detected)), port: 23117 });
     const host = { host: '127.0.0.1:23117' };
@@ -1282,6 +1460,32 @@ describe('loopback http adapter', () => {
     expect(malformed.statusCode).toBe(400);
     expect(malformed.json().error.code).toBe('CONNECTOR_REQUEST_INVALID');
 
+    const userWithStopState = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/events',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'x-sapilume-agent-binding': secret as string,
+        'content-type': 'application/json',
+      },
+      payload: { ...eventBody, stopHookActive: false },
+    });
+    expect(userWithStopState.statusCode).toBe(400);
+
+    const stopWithoutStopState = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/exchange/events',
+      headers: {
+        ...host,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'x-sapilume-agent-binding': secret as string,
+        'content-type': 'application/json',
+      },
+      payload: { ...eventBody, eventKind: 'ASSISTANT_STOP_OBSERVED', stopHookActive: null },
+    });
+    expect(stopWithoutStopState.statusCode).toBe(400);
+
     const forged = await app.inject({
       method: 'POST',
       url: '/internal/v1/exchange/events',
@@ -1330,6 +1534,7 @@ describe('loopback http adapter', () => {
       codexInstallationId: 'codex-installation-1',
       nativeSessionId: 'n1',
       nativeTurnId: 'turn-1',
+      taskText: 'context task',
       projectHint: { cwd: '/Users/alice/work' },
     };
     const contextWrongVersion = await app.inject({
@@ -1391,7 +1596,7 @@ describe('loopback http adapter', () => {
 
   it('serves needs-attention and diagnostics, and dismisses issues', async () => {
     const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
-    const { cookie, csrf, body } = await bootstrapSession(app, 23117);
+    const { sessionToken, csrf, body } = await bootstrapSession(app, 23117);
     expect(body['needsAttention']).toEqual([]);
     expect(body['diagnostics']).toMatchObject({ coreVersion: expect.any(String), pendingJobs: 0 });
 
@@ -1403,7 +1608,7 @@ describe('loopback http adapter', () => {
     const session = await app.inject({
       method: 'GET',
       url: '/api/v1/session',
-      headers: { host: canonicalHost(23117), cookie },
+      headers: { host: canonicalHost(23117), 'x-sapilume-web-session': sessionToken },
     });
     expect(session.statusCode, session.body).toBe(200);
     expect(session.json().needsAttention).toEqual([
@@ -1416,7 +1621,7 @@ describe('loopback http adapter', () => {
       headers: {
         host: canonicalHost(23117),
         origin: canonicalOrigin(23117),
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
       },
@@ -1430,7 +1635,7 @@ describe('loopback http adapter', () => {
       headers: {
         host: canonicalHost(23117),
         origin: canonicalOrigin(23117),
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
       },
@@ -1440,9 +1645,45 @@ describe('loopback http adapter', () => {
     await app.close();
   });
 
+  it('keeps a Needs Attention issue open when its dismissal log cannot commit', async () => {
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
+    const { sessionToken, csrf } = await bootstrapSession(app, 23117);
+    db.run(
+      `INSERT INTO app_needs_attention (issue_id, code, object_key, state, detail, created_at_ms, updated_at_ms)
+       VALUES ('issue-log-failure', 'CONNECTOR_GAP', 'codex', 'open', 'gap', 1, 1)`,
+    );
+    db.exec(
+      `CREATE TRIGGER reject_dismiss_activity
+       BEFORE INSERT ON app_activity_log
+       WHEN NEW.kind = 'NEEDS_ATTENTION_DISMISSED'
+       BEGIN SELECT RAISE(ABORT, 'activity log rejected'); END`,
+    );
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/needs-attention/dismiss',
+      headers: {
+        host: canonicalHost(23117),
+        origin: canonicalOrigin(23117),
+        'x-sapilume-web-session': sessionToken,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
+      payload: { issueId: 'issue-log-failure' },
+    });
+
+    expect(response.statusCode).toBe(500);
+    expect(
+      db.get<{ state: string }>(
+        "SELECT state FROM app_needs_attention WHERE issue_id = 'issue-log-failure'",
+      ),
+    ).toEqual({ state: 'open' });
+    await app.close();
+  });
+
   it('re-probes the catalog through the guarded route without touching preferences', async () => {
     const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
-    const { cookie, csrf } = await bootstrapSession(app, 23117);
+    const { sessionToken, csrf } = await bootstrapSession(app, 23117);
 
     const response = await app.inject({
       method: 'POST',
@@ -1450,7 +1691,7 @@ describe('loopback http adapter', () => {
       headers: {
         host: canonicalHost(23117),
         origin: canonicalOrigin(23117),
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
       },
@@ -1464,20 +1705,62 @@ describe('loopback http adapter', () => {
     await app.close();
   });
 
+  it('does not resolve a reprobe issue when the reprobe Activity Log cannot commit', async () => {
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
+    const { sessionToken, csrf } = await bootstrapSession(app, 23117);
+    db.run(
+      `INSERT INTO app_needs_attention (issue_id, code, object_key, state, detail, created_at_ms, updated_at_ms)
+       VALUES ('reprobe-failure', 'AGENT_REPROBE_FAILED', 'codex', 'open', 'probe failed', 1, 1)`,
+    );
+    db.exec(
+      `CREATE TRIGGER reject_reprobe_activity
+       BEFORE INSERT ON app_activity_log
+       WHEN NEW.kind = 'AGENT_REPROBED'
+       BEGIN SELECT RAISE(ABORT, 'activity log rejected'); END`,
+    );
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/agents/reprobe',
+      headers: {
+        host: canonicalHost(23117),
+        origin: canonicalOrigin(23117),
+        'x-sapilume-web-session': sessionToken,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
+      payload: {},
+    });
+
+    expect(response.statusCode).toBe(500);
+    expect(
+      db.get<{ state: string }>(
+        "SELECT state FROM app_needs_attention WHERE issue_id = 'reprobe-failure'",
+      ),
+    ).toEqual({ state: 'open' });
+    await app.close();
+  });
+
   it('serves the Control Center session even when the connector probe fails', async () => {
     const broken: CodexPluginStatus = {
       marketplaceRegistered: false,
+      marketplaceSource: null,
+      pluginRegistered: false,
+      cachePresent: false,
       pluginInstalled: false,
       pluginEnabled: false,
       installedVersion: null,
       mcpServerConfigured: false,
+      definitionDigest: null,
       error: 'config.toml unreadable',
     };
     const detected: CodexProbeResult = {
       cli: { version: '0.142.0', error: null },
       desktop: { version: null, error: null },
       ideExtensionDetected: false,
+      ideExtensionError: null,
       codexInstallationId: 'codex-installation-1',
+      codexInstallationIdError: null,
     };
     const app = buildControlCenterServer({
       ...(await makeServerOptions(db, detected, broken)),
@@ -1512,14 +1795,14 @@ describe('loopback http adapter', () => {
         restore: () => Promise.reject(new RestoreMayReintroduceOldData(preview)),
       },
     });
-    const { cookie, csrf } = await bootstrapSession(app, 23117);
+    const { sessionToken, csrf } = await bootstrapSession(app, 23117);
     const response = await app.inject({
       method: 'POST',
       url: '/api/v1/backup/restore',
       headers: {
         host: canonicalHost(23117),
         origin: canonicalOrigin(23117),
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
       },
@@ -1541,14 +1824,14 @@ describe('loopback http adapter', () => {
         restore: () => Promise.reject(new Error('not wired')),
       },
     });
-    const { cookie, csrf } = await bootstrapSession(app, 23117);
+    const { sessionToken, csrf } = await bootstrapSession(app, 23117);
     const response = await app.inject({
       method: 'POST',
       url: '/api/v1/backup/create',
       headers: {
         host: canonicalHost(23117),
         origin: canonicalOrigin(23117),
-        cookie,
+        'x-sapilume-web-session': sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': csrf,
       },
@@ -1557,5 +1840,59 @@ describe('loopback http adapter', () => {
     expect(response.statusCode).toBe(409);
     expect(response.json().error.code).toBe('BACKUP_OPERATION_IN_PROGRESS');
     await app.close();
+  });
+
+  it('keeps an aborted request leased until its handler has actually finished', async () => {
+    const gate = new RequestQuiescenceGate();
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: 23117,
+      requestGate: gate,
+    });
+    const handlerStarted = deferred();
+    const releaseHandler = deferred();
+    const abortObserved = deferred();
+    app.addHook('onRequestAbort', async (_request) => abortObserved.resolve());
+    app.get('/test/slow-handler', async () => {
+      handlerStarted.resolve();
+      await releaseHandler.promise;
+      return { ok: true };
+    });
+
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      const address = app.server.address();
+      if (address === null || typeof address === 'string') {
+        throw new Error('test server did not publish a TCP address');
+      }
+      const client = httpRequest({
+        host: '127.0.0.1',
+        port: address.port,
+        path: '/test/slow-handler',
+        headers: { host: canonicalHost(23117) },
+      });
+      client.on('error', () => undefined);
+      client.end();
+      await handlerStarted.promise;
+      client.destroy();
+      await abortObserved.promise;
+
+      await gate.enter('restore');
+      let exclusiveEntered = false;
+      const exclusive = gate.runExclusive('restore', async () => {
+        exclusiveEntered = true;
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(exclusiveEntered).toBe(false);
+
+      releaseHandler.resolve();
+      await exclusive;
+      expect(exclusiveEntered).toBe(true);
+      gate.leave('restore');
+    } finally {
+      releaseHandler.resolve();
+      gate.leave('restore');
+      await app.close();
+    }
   });
 });

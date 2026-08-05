@@ -8,18 +8,20 @@ import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtime-repository.js';
 import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-session-repository.js';
 import { SqliteConnectorInboxRepository } from '../../adapters/sqlite/connector-inbox-repository.js';
+import { SqliteConnectorTurnRepository } from '../../adapters/sqlite/connector-turn-repository.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
-import { SqliteDurableJobRepository } from '../../adapters/sqlite/durable-job-repository.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import {
   EmptyContextPort,
+  type ContextBuildResult,
   type ContextPort,
 } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import {
   InMemorySecureCredentialStore,
@@ -30,26 +32,53 @@ import {
   type CodexPluginStatus,
   type CodexProbeResult,
 } from './local-agent-gateway.js';
+import { ConnectorCaptureLifecycle } from './connector-capture-lifecycle.js';
+
+const TEST_DELETION_RETRY_POLICY = { maxAttempts: 5, delayMs: () => 1 } as const;
 
 const DETECTED: CodexProbeResult = {
   cli: { version: '0.142.0', error: null },
   desktop: { version: null, error: null },
   ideExtensionDetected: false,
+  ideExtensionError: null,
   codexInstallationId: 'codex-installation-1',
+  codexInstallationIdError: null,
 };
 
 const PLUGIN_INSTALLED: CodexPluginStatus = {
   marketplaceRegistered: true,
+  marketplaceSource: '/marketplace',
+  pluginRegistered: true,
+  cachePresent: true,
   pluginInstalled: true,
   pluginEnabled: true,
   installedVersion: '0.1.0',
   mcpServerConfigured: true,
+  definitionDigest: 'sha256:test-plugin-definition',
   error: null,
 };
 
 class SlowContextPort implements ContextPort {
   buildContextPack(): Promise<never> {
     return new Promise(() => undefined); // never resolves
+  }
+
+  readFrozenContextPack(): Promise<null> {
+    return Promise.resolve(null);
+  }
+}
+
+class InvalidContextPort implements ContextPort {
+  buildContextPack(): Promise<ContextBuildResult> {
+    return Promise.resolve({
+      outcome: 'DELIVERED',
+      content: null,
+      packIdentity: null,
+    } as unknown as ContextBuildResult);
+  }
+
+  readFrozenContextPack(): Promise<null> {
+    return Promise.resolve(null);
   }
 }
 
@@ -62,7 +91,7 @@ describe('AgentRuntime bounded context seam', () => {
   let gateway: LocalAgentGateway;
   let registrationId: string;
   let bindingSecret: string;
-  let contextPort: ContextPort;
+  let projectId: string;
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-runtime-'));
@@ -71,30 +100,7 @@ describe('AgentRuntime bounded context seam', () => {
     userControl = new UserControl(new SqliteUserControlRepository(db));
     dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
     credentials = new InMemorySecureCredentialStore();
-    contextPort = new EmptyContextPort();
-    const sourceEvidence = new SourceEvidence(
-      new SqliteSourceEvidenceRepository(db),
-      dataLifecycle,
-    );
-    gateway = new LocalAgentGateway({
-      userControl,
-      probes: {
-        codex: {
-          installation: { probeCodex: () => Promise.resolve(DETECTED) },
-          plugin: { probeCodexPlugin: () => Promise.resolve(PLUGIN_INSTALLED) },
-        },
-      },
-      sessions: new SqliteAgentSessionRepository(db),
-      credentials,
-      dataUsesProvider: () => dataLifecycle.getPermissions(),
-      inbox: new SqliteConnectorInboxRepository(db),
-      jobs: new SqliteDurableJobRepository(db),
-      sourceEvidence,
-      dataLifecycle,
-      limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
-      agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), contextPort, 50),
-      database: db,
-    });
+    gateway = createGateway(new EmptyContextPort());
     await gateway.syncCatalog({ initialDeploymentSync: true });
     const handshake = await gateway.handleBootstrapHandshake({
       agentType: 'codex',
@@ -107,7 +113,7 @@ describe('AgentRuntime bounded context seam', () => {
       AGENT_BINDING_CREDENTIAL_SERVICE,
       handshake.bindingKeychainAccount as string,
     )) as string;
-    const projectId = userControl.createProject('Alpha').projectId;
+    projectId = userControl.createProject('Alpha').projectId;
     userControl.setAgentDefaultProject(registrationId, projectId);
   });
 
@@ -122,12 +128,40 @@ describe('AgentRuntime bounded context seam', () => {
       codexInstallationId: 'codex-installation-1',
       nativeSessionId: 'native-session-1',
       nativeTurnId: 'turn-1',
+      taskText: 'the current prompt',
       projectHint: { cwd: '/Users/alice/work' },
     };
   }
 
   function runRecordCount(): number {
     return db.get<{ n: number }>('SELECT COUNT(*) AS n FROM ar_run_coordination_records')?.n ?? -1;
+  }
+
+  function deliveryResultCount(): number {
+    return db.get<{ n: number }>('SELECT COUNT(*) AS n FROM ar_context_delivery_results')?.n ?? -1;
+  }
+
+  function createGateway(context: ContextPort): LocalAgentGateway {
+    return new LocalAgentGateway({
+      userControl,
+      probes: {
+        codex: {
+          installation: { probeCodex: () => Promise.resolve(DETECTED) },
+          plugin: { probeCodexPlugin: () => Promise.resolve(PLUGIN_INSTALLED) },
+        },
+      },
+      sessions: new SqliteAgentSessionRepository(db),
+      credentials,
+      bindingCredentialAccount: () => 'binding-test-codex',
+      dataUsesProvider: () => dataLifecycle.getPermissions(),
+      inbox: new SqliteConnectorInboxRepository(db),
+      turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
+      sourceEvidence: new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle),
+      dataLifecycle,
+      limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), context, 50),
+      database: db,
+    });
   }
 
   it('creates a coordination record with an honest empty delivery when context is granted', async () => {
@@ -145,6 +179,55 @@ describe('AgentRuntime bounded context seam', () => {
       response.runId as string,
     );
     expect(run).toEqual({ state: 'OPEN', observability: 'OBSERVABLE' });
+  });
+
+  it('removes transient Context coordination when SessionEnd closes the canonical turn', async () => {
+    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    await gateway.handleContextDelivery(contextRequest(), bindingSecret);
+    expect(runRecordCount()).toBe(1);
+
+    expect(
+      gateway.handleSessionEnded({
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        nativeSessionId: 'native-session-1',
+        reason: 'normal shutdown',
+      }),
+    ).toMatchObject({ outcome: 'ENDED' });
+    expect(runRecordCount()).toBe(0);
+    expect(
+      db.get<{ n: number }>('SELECT COUNT(*) AS n FROM ar_context_delivery_results')?.n,
+    ).toBe(0);
+    expect(
+      db.get<{ state: string }>(
+        `SELECT state FROM lag_connector_turns
+         WHERE native_session_id = 'native-session-1' AND native_turn_id = 'turn-1'`,
+      )?.state,
+    ).toBe('ENDED');
+  });
+
+  it('purges the previous turn when another turn starts in the same native session', async () => {
+    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    const first = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
+    expect(runRecordCount()).toBe(1);
+
+    const second = await gateway.handleContextDelivery(
+      { ...contextRequest(), nativeTurnId: 'turn-2', taskText: 'next prompt' },
+      bindingSecret,
+    );
+
+    expect(second.runId).not.toBe(first.runId);
+    expect(runRecordCount()).toBe(1);
+    expect(
+      db.all<{ native_turn_id: string }>(
+        'SELECT native_turn_id FROM ar_run_coordination_records',
+      ),
+    ).toEqual([{ native_turn_id: 'turn-2' }]);
+    expect(
+      db.get<{ state: string }>(
+        "SELECT state FROM lag_connector_turns WHERE native_turn_id = 'turn-1'",
+      )?.state,
+    ).toBe('ENDED');
   });
 
   it('creates no persistent turn metadata when context is not granted', async () => {
@@ -221,25 +304,7 @@ describe('AgentRuntime bounded context seam', () => {
   });
 
   it('fails open with TIMEOUT when the context build exceeds the budget', async () => {
-    const slowGateway = new LocalAgentGateway({
-      userControl,
-      probes: {
-        codex: {
-          installation: { probeCodex: () => Promise.resolve(DETECTED) },
-          plugin: { probeCodexPlugin: () => Promise.resolve(PLUGIN_INSTALLED) },
-        },
-      },
-      sessions: new SqliteAgentSessionRepository(db),
-      credentials,
-      dataUsesProvider: () => dataLifecycle.getPermissions(),
-      inbox: new SqliteConnectorInboxRepository(db),
-      jobs: new SqliteDurableJobRepository(db),
-      sourceEvidence: new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle),
-      dataLifecycle,
-      limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
-      agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new SlowContextPort(), 50),
-      database: db,
-    });
+    const slowGateway = createGateway(new SlowContextPort());
     dataLifecycle.grantUse('CONTEXT_DELIVERY');
 
     const response = await slowGateway.handleContextDelivery(contextRequest(), bindingSecret);
@@ -250,6 +315,43 @@ describe('AgentRuntime bounded context seam', () => {
       response.runId as string,
     );
     expect(delivery?.outcome).toBe('TIMEOUT');
+  });
+
+  it('rejects an invalid Context owner result before persisting coordination state', async () => {
+    const invalidGateway = createGateway(new InvalidContextPort());
+    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+
+    await expect(
+      invalidGateway.handleContextDelivery(contextRequest(), bindingSecret),
+    ).rejects.toMatchObject({ code: 'AGENT_RUNTIME_STATE_CORRUPT' });
+
+    expect(runRecordCount()).toBe(0);
+    expect(deliveryResultCount()).toBe(0);
+  });
+
+  it('rejects a persisted delivery receipt whose outcome and pack identity disagree', async () => {
+    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    const response = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
+    expect(() =>
+      db.run(
+        'UPDATE ar_context_delivery_results SET outcome = ? WHERE run_id = ?',
+        'DELIVERED',
+        response.runId as string,
+      ),
+    ).toThrow('invalid ContextDelivery result state');
+
+    // Simulate a database created before migration 0015 so the adapter's
+    // read boundary remains independently covered.
+    db.exec('DROP TRIGGER ar_context_delivery_state_contract_update');
+    db.run(
+      'UPDATE ar_context_delivery_results SET outcome = ? WHERE run_id = ?',
+      'DELIVERED',
+      response.runId as string,
+    );
+
+    await expect(
+      gateway.handleContextDelivery(contextRequest(), bindingSecret),
+    ).rejects.toMatchObject({ code: 'AGENT_RUNTIME_STATE_CORRUPT' });
   });
 
   it('returns the frozen result on a repeated request for the same turn', async () => {
@@ -347,13 +449,35 @@ describe('AgentRuntime bounded context seam', () => {
 
   it('propagates source deletion to coordination records', async () => {
     dataLifecycle.grantUse('CONTEXT_DELIVERY');
-    const response = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
+    await gateway.handleContextDelivery(contextRequest(), bindingSecret);
     expect(runRecordCount()).toBe(1);
 
     const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 50);
     const evidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle);
-    dataLifecycle.attachLifecycle([gateway, runtime, evidence], evidence);
-    dataLifecycle.requestDeleteSource(registrationId, 'native-session-1');
+    dataLifecycle.attachLifecycle(
+      [
+        new ConnectorCaptureLifecycle(
+          new SqliteConnectorInboxRepository(db),
+          new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
+        ),
+        runtime,
+        evidence,
+      ],
+      evidence,
+      TEST_DELETION_RETRY_POLICY,
+    );
+    const turnId = db.get<{ turn_id: string }>(
+      "SELECT turn_id FROM lag_connector_turns WHERE native_session_id = 'native-session-1' AND native_turn_id = 'turn-1'",
+    )?.turn_id;
+    expect(turnId).toBeDefined();
+    dataLifecycle.requestDeleteSource({
+      turnId: turnId as string,
+      agentRegistrationId: registrationId,
+      connectorInstallationId: 'codex-installation-1',
+      nativeSessionId: 'native-session-1',
+      nativeTurnId: 'turn-1',
+      projectId,
+    });
     expect(runRecordCount()).toBe(0);
     expect(
       db.get<{ n: number }>('SELECT COUNT(*) AS n FROM ar_context_delivery_results')?.n,

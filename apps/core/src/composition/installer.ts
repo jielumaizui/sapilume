@@ -1,10 +1,21 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
+import { dirname, join, resolve } from 'node:path';
+import {
+  CORE_LAUNCH_AGENT_LABEL,
+  CORE_UNINSTALL_MARKER_FILENAME,
+} from '@sapilume/contracts/runtime-descriptor';
+import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
+import {
+  agentBindingCredentialAccount,
+  bootstrapCredentialAccount,
+} from '@sapilume/contracts/credential-account';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { config } from '../config.js';
+import { verifyCoreLiveness } from '../support/core-liveness.js';
+import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
 import {
@@ -12,22 +23,25 @@ import {
   CODEX_PLUGIN_ID,
 } from '../gateway/local-agent-gateway/codex-plugin-identity.js';
 import type { CodexPluginStatus } from '../gateway/local-agent-gateway/local-agent-gateway.js';
+import { SUPPORTED_AGENT_CATALOG } from '../gateway/local-agent-gateway/catalog.js';
 import {
   codexPluginTemplatesDir,
   corePackageDir,
   defaultCodexBridgeMainPath,
 } from './paths.js';
+import { marketplaceRenderArtifactPaths } from '../gateway/local-agent-gateway/codex-plugin-installer.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
+import { acquireInstallerOperationLock } from './installer-operation-lock.js';
 import {
   CONTROL_CENTER_BOOTSTRAP_SERVICE,
   CONNECTOR_BOOTSTRAP_SERVICE,
 } from './control-center-credential.js';
 
 /**
- * F0-11 installer / repair / uninstall orchestration. Every external
- * side effect (Codex marketplace + plugin registration, the current-user
- * LaunchAgent) is recorded in the external change inventory with its exact
- * object and recovery action, and every step has a repair/uninstall dual.
+ * F0-11 installer / repair / uninstall orchestration. Codex registration and
+ * the current-user LaunchAgent are recorded in the external change inventory;
+ * Keychain ownership is recorded separately in installation.identity.json.
+ * Every step has a repair/uninstall dual.
  * The data directory's user content (SourceEvidence, Projects, backups) is
  * never removed by uninstall.
  *
@@ -50,17 +64,38 @@ export interface InstallLayout {
 
 export const CORE_LAUNCHER_LABEL = CORE_LAUNCH_AGENT_LABEL;
 
+export class InstallLayoutInvalid extends Error {
+  readonly code = 'INSTALL_LAYOUT_INVALID';
+
+  constructor(readonly field: string) {
+    super(`Sapilume install layout requires a non-empty ${field} path`);
+    this.name = 'InstallLayoutInvalid';
+  }
+}
+
+function absoluteLayoutPath(value: string, field: string): string {
+  if (value.trim().length === 0) {
+    throw new InstallLayoutInvalid(field);
+  }
+  return resolve(value);
+}
+
 /** Resolves the reference macOS install layout; env overrides keep tests isolated. */
 export function resolveInstallLayout(
   env: NodeJS.ProcessEnv = process.env,
   dataDirOverride?: string,
 ): InstallLayout {
-  const homeDir = env['HOME'] ?? homedir();
-  const dataDir =
+  const homeDir = absoluteLayoutPath(env['HOME'] ?? homedir(), 'HOME');
+  const dataDir = absoluteLayoutPath(
     dataDirOverride ??
     env['SAPILUME_DATA_DIR'] ??
-    join(homeDir, 'Library', 'Application Support', 'Sapilume');
-  const codexHome = env['CODEX_HOME'] ?? join(homeDir, '.codex');
+    join(homeDir, 'Library', 'Application Support', 'Sapilume'),
+    'data directory',
+  );
+  const codexHome = absoluteLayoutPath(
+    env['CODEX_HOME'] ?? join(homeDir, '.codex'),
+    'CODEX_HOME',
+  );
   return {
     homeDir,
     dataDir,
@@ -146,10 +181,33 @@ interface InventoryFile {
 }
 
 const INVENTORY_FILENAME = 'external-change-inventory.json';
+const EXTERNAL_CHANGE_KINDS = new Set<ExternalChangeEntry['kind']>([
+  'codex-marketplace',
+  'codex-plugin',
+  'core-launch-agent',
+]);
+
+function isExternalChangeEntry(value: unknown): value is ExternalChangeEntry {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const entry = value as Record<string, unknown>;
+  return (
+    typeof entry['kind'] === 'string' &&
+    EXTERNAL_CHANGE_KINDS.has(entry['kind'] as ExternalChangeEntry['kind']) &&
+    typeof entry['objectRef'] === 'string' &&
+    entry['objectRef'].length > 0 &&
+    typeof entry['action'] === 'string' &&
+    entry['action'].length > 0 &&
+    typeof entry['revertAction'] === 'string' &&
+    entry['revertAction'].length > 0
+  );
+}
 
 /**
- * The durable record of what Sapilume changed outside its own data
- * directory, with per-object recovery actions. Rewritten atomically after
+ * The durable record of non-secret registration/filesystem changes outside
+ * the data directory, with per-object recovery actions. Keychain accounts
+ * are tracked by ControlCenterRuntimeFiles instead. Rewritten atomically before
  * every mutation step so a crash mid-install still leaves an accurate record.
  * A corrupt inventory is preserved aside (never silently trusted, never
  * silently discarded) and rebuilt as steps re-record themselves.
@@ -164,18 +222,29 @@ export class ExternalChangeInventory {
     let raw: string;
     try {
       raw = readFileSync(inventory.filePath, 'utf8');
-    } catch {
-      return inventory;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return inventory;
+      }
+      throw error;
     }
     try {
-      const parsed = JSON.parse(raw) as InventoryFile;
-      if (parsed.version === 1 && Array.isArray(parsed.entries)) {
+      const parsed = JSON.parse(raw) as Partial<InventoryFile>;
+      if (
+        parsed.version === 1 &&
+        Array.isArray(parsed.entries) &&
+        parsed.entries.every(isExternalChangeEntry) &&
+        new Set(parsed.entries.map((entry) => entry.kind)).size === parsed.entries.length
+      ) {
         inventory.entries = parsed.entries;
       } else {
         throw new Error('unsupported inventory shape');
       }
     } catch {
-      renameSync(inventory.filePath, `${inventory.filePath}.corrupt-${Date.now()}`);
+      renameSync(
+        inventory.filePath,
+        `${inventory.filePath}.corrupt-${Date.now()}-${randomUUID()}`,
+      );
     }
     return inventory;
   }
@@ -185,43 +254,56 @@ export class ExternalChangeInventory {
   }
 
   upsert(entry: ExternalChangeEntry): void {
-    this.entries = [...this.entries.filter((existing) => existing.kind !== entry.kind), entry];
-    this.persist();
+    const next = [...this.entries.filter((existing) => existing.kind !== entry.kind), entry];
+    this.persist(next);
+    this.entries = next;
   }
 
   remove(kind: ExternalChangeEntry['kind']): void {
-    this.entries = this.entries.filter((entry) => entry.kind !== kind);
-    this.persist();
+    const next = this.entries.filter((entry) => entry.kind !== kind);
+    this.persist(next);
+    this.entries = next;
   }
 
   /** Removes the inventory file itself (nothing external remains). */
   clear(): void {
-    this.entries = [];
     rmSync(this.filePath, { force: true });
+    this.entries = [];
   }
 
-  private persist(): void {
-    const temporary = `${this.filePath}.tmp`;
+  private persist(entries: ExternalChangeEntry[]): void {
+    const temporary = `${this.filePath}.tmp-${randomUUID()}`;
     const payload: InventoryFile = {
       version: 1,
       updatedAtMs: Date.now(),
-      entries: this.entries,
+      entries,
     };
     mkdirSync(dirname(this.filePath), { recursive: true });
-    writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
-    renameSync(temporary, this.filePath);
+    try {
+      writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
+      renameSync(temporary, this.filePath);
+    } catch (error) {
+      cleanupAndRethrow(error, 'external change inventory write failed and its temporary file remained', [
+        () => rmSync(temporary, { force: true }),
+      ]);
+    }
   }
 }
 
 /** How the installer observes the core it just started. */
 export interface CoreSupervision {
   waitUntilHealthy(): Promise<void>;
-  waitUntilDown(): Promise<void>;
+  /** Waits for the exact managed pid; null means no managed pid was observed. */
+  waitUntilDown(expectedPid: number | null): Promise<void>;
   /** The pid of the healthy core answering on the runtime descriptor. */
   healthyCorePid(): Promise<number | null>;
 }
 
-async function waitFor(condition: () => Promise<boolean>, timeoutMs: number): Promise<boolean> {
+async function waitFor(
+  condition: () => Promise<boolean>,
+  timeoutMs: number,
+  pollIntervalMs: number,
+): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     if (await condition()) {
@@ -231,14 +313,25 @@ async function waitFor(condition: () => Promise<boolean>, timeoutMs: number): Pr
       return false;
     }
     await new Promise((resolveSleep) =>
-      setTimeout(resolveSleep, config.installerPollIntervalMs.value),
+      setTimeout(resolveSleep, pollIntervalMs),
     );
   }
 }
 
 /** Production supervision: runtime descriptor + /health/live. */
 export class RuntimeFileCoreSupervision implements CoreSupervision {
-  constructor(private readonly dataDir: string) {}
+  constructor(
+    private readonly dataDir: string,
+    private readonly timing: {
+      startTimeoutMs: number;
+      stopTimeoutMs: number;
+      pollIntervalMs: number;
+    } = {
+      startTimeoutMs: config.installerCoreStartTimeoutMs.value,
+      stopTimeoutMs: config.installerCoreStopTimeoutMs.value,
+      pollIntervalMs: config.installerPollIntervalMs.value,
+    },
+  ) {}
 
   async healthyCorePid(): Promise<number | null> {
     const runtime = new ControlCenterRuntimeFiles(this.dataDir).read();
@@ -253,51 +346,56 @@ export class RuntimeFileCoreSupervision implements CoreSupervision {
         return null;
       }
     }
-    const response = await fetch(`http://127.0.0.1:${runtime.port}/health/live`, {
-      signal: AbortSignal.timeout(config.coreHealthProbeTimeoutMs.value),
-    }).catch(() => null);
-    return response !== null && response.ok ? runtime.pid : null;
+    try {
+      await verifyCoreLiveness({
+        port: runtime.port,
+        runtimeId: runtime.runtimeId,
+        timeoutMs: config.coreHealthProbeTimeoutMs.value,
+      });
+    } catch {
+      return null;
+    }
+    return runtime.pid;
   }
 
   async waitUntilHealthy(): Promise<void> {
     const healthy = await waitFor(
       async () => (await this.healthyCorePid()) !== null,
-      config.installerCoreStartTimeoutMs.value,
+      this.timing.startTimeoutMs,
+      this.timing.pollIntervalMs,
     );
     if (!healthy) {
       throw new Error(
-        `core did not become healthy within ${config.installerCoreStartTimeoutMs.value}ms`,
+        `core did not become healthy within ${this.timing.startTimeoutMs}ms`,
       );
     }
   }
 
-  async waitUntilDown(): Promise<void> {
+  async waitUntilDown(expectedPid: number | null): Promise<void> {
     const down = await waitFor(async () => {
       const runtime = new ControlCenterRuntimeFiles(this.dataDir).read();
-      if (runtime === null) {
+      const pid = expectedPid ?? runtime?.pid ?? null;
+      if (pid === null) {
         return true;
       }
-      // A descriptor whose process is dead and which no longer answers is a
-      // leftover, not a running core: clear it and call it down, so uninstall
-      // can never wedge on a stale file. Only ESRCH means dead (EPERM = alive).
+      // Only ESRCH proves process exit. A failed health request can mean a
+      // hung or shutting-down process and must never be promoted to "down".
       try {
-        process.kill(runtime.pid, 0);
+        process.kill(pid, 0);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
           return false;
         }
-        new ControlCenterRuntimeFiles(this.dataDir).clear(runtime.runtimeId);
-        return true;
-      }
-      if ((await this.healthyCorePid()) === null) {
-        new ControlCenterRuntimeFiles(this.dataDir).clear(runtime.runtimeId);
+        if (runtime?.pid === pid) {
+          new ControlCenterRuntimeFiles(this.dataDir).clear(runtime.runtimeId);
+        }
         return true;
       }
       return false;
-    }, config.installerCoreStopTimeoutMs.value);
+    }, this.timing.stopTimeoutMs, this.timing.pollIntervalMs);
     if (!down) {
       throw new Error(
-        `core did not stop within ${config.installerCoreStopTimeoutMs.value}ms`,
+        `core did not stop within ${this.timing.stopTimeoutMs}ms`,
       );
     }
   }
@@ -330,8 +428,14 @@ export function rotateCoreLogs(dataDir: string): void {
       if (statSync(path).size > config.coreLogMaxBytes.value) {
         renameSync(path, `${path}.prev`);
       }
-    } catch {
-      // Missing or unreadable logs never block a core start.
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        // Rotation is the owner of the bounded-log guarantee. Permission,
+        // type and rename failures must remain visible instead of starting a
+        // crash-looping core with silently unbounded logs.
+        throw error;
+      }
+      // A log that has never been created needs no rotation.
     }
   }
 }
@@ -344,6 +448,10 @@ export class SapilumeInstaller {
 
   private marketplaceDir(): string {
     return join(this.layout.dataDir, 'codex-marketplace');
+  }
+
+  private uninstallMarkerPath(): string {
+    return join(this.layout.dataDir, CORE_UNINSTALL_MARKER_FILENAME);
   }
 
   /** The launch descriptor: absolute runtime paths, plain serve. */
@@ -364,12 +472,21 @@ export class SapilumeInstaller {
 
   /** Runtime moved/upgraded detection: every absolute path must exist. */
   verifyRuntime(): void {
-    const missing = [
-      this.layout.nodePath,
-      this.layout.coreMainPath,
-      this.layout.bridgeMainPath,
-      this.layout.templatesDir,
-    ].filter((path) => !existsSync(path));
+    const required = [
+      { path: this.layout.nodePath, kind: 'file' as const },
+      { path: this.layout.coreMainPath, kind: 'file' as const },
+      { path: this.layout.bridgeMainPath, kind: 'file' as const },
+      { path: this.layout.templatesDir, kind: 'directory' as const },
+    ];
+    const missing = required.flatMap((entry) => {
+      try {
+        const stat = statSync(entry.path);
+        const correctType = entry.kind === 'file' ? stat.isFile() : stat.isDirectory();
+        return correctType ? [] : [entry.path];
+      } catch {
+        return [entry.path];
+      }
+    });
     if (missing.length > 0) {
       throw new InstallerRuntimeInvalid(
         missing,
@@ -395,6 +512,16 @@ export class SapilumeInstaller {
     ];
   }
 
+  /** Write-ahead ownership: a crash after a CLI mutation can never lose its recovery dual. */
+  private journalPluginMutation(inventory: ExternalChangeInventory): void {
+    for (const entry of this.pluginEntries()) {
+      inventory.upsert({
+        ...entry,
+        action: 'Codex plugin mutation started; the object may already exist',
+      });
+    }
+  }
+
   private launchAgentEntry(action: string): ExternalChangeEntry {
     return {
       kind: 'core-launch-agent',
@@ -407,37 +534,65 @@ export class SapilumeInstaller {
   /** After a plugin-step failure, record whatever the probe still finds. */
   private async recordPluginState(inventory: ExternalChangeInventory): Promise<void> {
     const status = await this.ports.probePlugin().catch(() => null);
-    if (status === null) {
+    if (status === null || status.error !== null) {
+      // Keep the write-ahead entries: absence is not proven.
       return;
     }
     const [marketplace, plugin] = this.pluginEntries();
     if (status.marketplaceRegistered) {
       inventory.upsert(marketplace as ExternalChangeEntry);
+    } else {
+      inventory.remove('codex-marketplace');
     }
-    if (status.pluginInstalled) {
+    if (status.pluginRegistered || status.cachePresent) {
       inventory.upsert(plugin as ExternalChangeEntry);
+    } else {
+      inventory.remove('codex-plugin');
     }
   }
 
   async install(): Promise<void> {
+    const lock = acquireInstallerOperationLock(this.layout.dataDir);
+    try {
+      await this.installOwned();
+    } catch (error) {
+      cleanupAndRethrow(error, 'install failed and its lifecycle lock could not release', [
+        () => lock.release(),
+      ]);
+    }
+    lock.release();
+  }
+
+  private async installOwned(): Promise<void> {
     this.verifyRuntime();
+    rmSync(this.uninstallMarkerPath(), { force: true });
     mkdirSync(join(this.layout.dataDir, 'logs'), { recursive: true });
     const inventory = ExternalChangeInventory.load(this.layout.dataDir);
 
+    this.journalPluginMutation(inventory);
     try {
       await this.ports.pluginInstaller.install(this.layout.codexHome, this.marketplaceDir());
       for (const entry of this.pluginEntries()) {
         inventory.upsert(entry);
       }
     } catch (error) {
-      await this.recordPluginState(inventory);
+      let cause: unknown = error;
+      try {
+        await this.recordPluginState(inventory);
+      } catch (recordError) {
+        cause = new AggregateError(
+          [error, recordError],
+          'plugin installation failed and its observed inventory state could not be recorded',
+        );
+      }
       throw new InstallerStepFailed(
         'codex-plugin',
         'Run `sapilume repair` to retry the plugin installation.',
-        error,
+        cause,
       );
     }
 
+    inventory.upsert(this.launchAgentEntry('LaunchAgent installation started; the object may already exist'));
     await this.step('core-launch-agent', 'Run `sapilume repair` to rewrite and reload the LaunchAgent.', async () => {
       await this.ports.launcher.install(this.launchDescriptor());
       inventory.upsert(
@@ -469,21 +624,44 @@ export class SapilumeInstaller {
   }
 
   async repair(): Promise<void> {
+    const lock = acquireInstallerOperationLock(this.layout.dataDir);
+    try {
+      await this.repairOwned();
+    } catch (error) {
+      cleanupAndRethrow(error, 'repair failed and its lifecycle lock could not release', [
+        () => lock.release(),
+      ]);
+    }
+    lock.release();
+  }
+
+  private async repairOwned(): Promise<void> {
     this.verifyRuntime();
+    rmSync(this.uninstallMarkerPath(), { force: true });
     const inventory = ExternalChangeInventory.load(this.layout.dataDir);
+    this.journalPluginMutation(inventory);
     try {
       await this.ports.pluginInstaller.install(this.layout.codexHome, this.marketplaceDir());
       for (const entry of this.pluginEntries()) {
         inventory.upsert(entry);
       }
     } catch (error) {
-      await this.recordPluginState(inventory);
+      let cause: unknown = error;
+      try {
+        await this.recordPluginState(inventory);
+      } catch (recordError) {
+        cause = new AggregateError(
+          [error, recordError],
+          'plugin repair failed and its observed inventory state could not be recorded',
+        );
+      }
       throw new InstallerStepFailed(
         'codex-plugin',
         'Resolve the reported Codex CLI error, then re-run `sapilume repair`.',
-        error,
+        cause,
       );
     }
+    inventory.upsert(this.launchAgentEntry('LaunchAgent repair started; the object may already exist'));
     await this.step('core-launch-agent', 'Resolve the reported launchctl error, then re-run `sapilume repair`.', async () => {
       const rendered = this.ports.launcher.renderPlist(this.launchDescriptor());
       const installed = this.ports.launcher.readInstalledPlist();
@@ -519,15 +697,40 @@ export class SapilumeInstaller {
 
   /** Revertible uninstall: every step has a recorded dual; user data stays. */
   async uninstall(): Promise<void> {
+    const lock = acquireInstallerOperationLock(this.layout.dataDir);
+    try {
+      await this.uninstallOwned();
+    } catch (error) {
+      cleanupAndRethrow(error, 'uninstall failed and its lifecycle lock could not release', [
+        () => lock.release(),
+      ]);
+    }
+    lock.release();
+  }
+
+  private async uninstallOwned(): Promise<void> {
+    try {
+      mkdirSync(this.layout.dataDir, { recursive: true });
+      writeFileSync(this.uninstallMarkerPath(), 'uninstalling\n', { mode: 0o600 });
+    } catch (error) {
+      throw new InstallerUninstallIncomplete([
+        {
+          step: 'uninstall-marker',
+          message: error instanceof Error ? error.message : String(error),
+          recoveryAction: `make ${this.layout.dataDir} writable, then retry uninstall`,
+        },
+      ]);
+    }
     const inventory = ExternalChangeInventory.load(this.layout.dataDir);
     const failures: UninstallFailure[] = [];
+    let managedPid: number | null = null;
 
     try {
-      // Unload first and keep the plist until the process is down: while the
-      // plist exists, a firing bridge hook kickstarts the MANAGED agent
-      // instead of spawning an unmanaged core that would fight the lock.
+      // Unload first and keep the plist until the process is down. The bridge
+      // never spawns an unmanaged core, and the uninstall marker also forbids
+      // a LaunchAgent kickstart during this shutdown window.
+      managedPid = await this.ports.launcher.loadedPid();
       await this.ports.launcher.unload();
-      inventory.remove('core-launch-agent');
     } catch (error) {
       failures.push({
         step: 'core-launch-agent',
@@ -539,7 +742,7 @@ export class SapilumeInstaller {
     // to die; a lingering core is its own failure with its own recovery.
     if (!failures.some((failure) => failure.step === 'core-launch-agent')) {
       try {
-        await this.ports.supervision.waitUntilDown();
+        await this.ports.supervision.waitUntilDown(managedPid);
       } catch (error) {
         failures.push({
           step: 'core-stop',
@@ -549,7 +752,16 @@ export class SapilumeInstaller {
       }
       if (!failures.some((failure) => failure.step === 'core-stop')) {
         try {
+          if (await this.ports.launcher.isLoaded()) {
+            throw new Error(`launchd still reports ${this.layout.launcherLabel} as loaded`);
+          }
           this.ports.launcher.removePlist();
+          if (this.ports.launcher.readInstalledPlist() !== null) {
+            throw new Error(`LaunchAgent plist still exists at ${this.layout.launcherPlistPath}`);
+          }
+          // The inventory entry is removed only after all three facts hold:
+          // launchd unloaded, exact pid exited, and plist absent.
+          inventory.remove('core-launch-agent');
         } catch (error) {
           failures.push({
             step: 'core-launch-agent',
@@ -575,49 +787,160 @@ export class SapilumeInstaller {
     }
     // Only a fully deregistered marketplace render directory may be removed.
     if (pluginRemoved) {
-      try {
-        rmSync(this.marketplaceDir(), { recursive: true, force: true });
-      } catch (error) {
-        failures.push({
-          step: 'marketplace-render-dir',
-          message: error instanceof Error ? error.message : String(error),
-          recoveryAction: `rm -rf ${this.marketplaceDir()}`,
-        });
+      for (const artifact of marketplaceRenderArtifactPaths(this.marketplaceDir())) {
+        try {
+          rmSync(artifact, { recursive: true, force: true });
+        } catch (error) {
+          failures.push({
+            step: 'marketplace-render-dir',
+            message: error instanceof Error ? error.message : String(error),
+            recoveryAction: `remove the exact render artifact ${artifact}`,
+          });
+        }
       }
     }
 
-    // This installation's bootstrap credentials leave the Keychain as well.
-    // The backup key deliberately stays: archived backups restorability
-    // depends on it.
-    let installationId: string | null = null;
+    // Every registered, non-backup credential leaves the Keychain. Account
+    // references are durable outside SQLite, so database corruption cannot
+    // silently turn cleanup into a no-op. The backup key deliberately stays:
+    // archived backups restorability depends on it.
+    const runtimeFiles = new ControlCenterRuntimeFiles(this.layout.dataDir);
+    let retainedInstallationId: string | null = null;
+    let registeredAccounts: Array<{ service: string; account: string }> = [];
+    try {
+      retainedInstallationId = runtimeFiles.readInstallationIdentity();
+      registeredAccounts = runtimeFiles.listCredentialAccounts();
+    } catch (error) {
+      failures.push({
+        step: 'installation-identity',
+        message: error instanceof Error ? error.message : String(error),
+        recoveryAction: `repair ${join(this.layout.dataDir, 'installation.identity.json')} before retrying uninstall`,
+      });
+    }
+
+    let databaseInstallationId: string | null = null;
+    let databaseBindingAccounts: string[] = [];
+    let databaseUnreadable = false;
     const dbPath = join(this.layout.dataDir, 'sapilume.db');
     if (existsSync(dbPath)) {
       try {
         const db = openDatabase(dbPath, config.sqliteBusyTimeoutMs.value);
         try {
-          installationId = new SqliteInstallationRepository(db).get()?.installationId ?? null;
+          databaseInstallationId =
+            new SqliteInstallationRepository(db).get()?.installationId ?? null;
+          databaseBindingAccounts = db
+            .all<{ keychain_account: string }>(
+              'SELECT DISTINCT keychain_account FROM uc_local_agent_bindings',
+            )
+            .map((row) => row.keychain_account);
         } finally {
           db.close();
         }
-      } catch {
-        installationId = null;
+      } catch (error) {
+        databaseUnreadable = true;
+        if (retainedInstallationId === null) {
+          failures.push({
+            step: 'keychain-credentials',
+            message: `database is unreadable and no retained installation identity is available: ${error instanceof Error ? error.message : String(error)}`,
+            recoveryAction: 'restore installation.identity.json or the database, then re-run uninstall',
+          });
+        }
       }
     }
-    if (installationId !== null) {
+
+    const identityMismatch =
+      retainedInstallationId !== null &&
+      databaseInstallationId !== null &&
+      retainedInstallationId !== databaseInstallationId;
+    if (identityMismatch) {
+      failures.push({
+        step: 'installation-identity',
+        message: `identity file names ${retainedInstallationId}, database names ${databaseInstallationId}`,
+        recoveryAction: 'resolve the installation identity mismatch before retrying uninstall',
+      });
+    }
+
+    const credentialAccounts = new Map<string, { service: string; account: string }>();
+    const addCredential = (service: string, account: string): void => {
+      credentialAccounts.set(`${service}\u0000${account}`, { service, account });
+    };
+    // These accounts are recoverable from the requested data-directory path,
+    // even if that directory and its identity/database files were manually
+    // removed before uninstall.
+    const scopedAccount = bootstrapCredentialAccount(this.layout.dataDir);
+    addCredential(CONTROL_CENTER_BOOTSTRAP_SERVICE, scopedAccount);
+    addCredential(CONNECTOR_BOOTSTRAP_SERVICE, scopedAccount);
+    for (const descriptor of SUPPORTED_AGENT_CATALOG) {
+      addCredential(
+        AGENT_BINDING_CREDENTIAL_SERVICE,
+        agentBindingCredentialAccount(this.layout.dataDir, descriptor.agentType),
+      );
+    }
+    for (const entry of registeredAccounts) {
+      const ownedBootstrap =
+        (entry.service === CONTROL_CENTER_BOOTSTRAP_SERVICE ||
+          entry.service === CONNECTOR_BOOTSTRAP_SERVICE) &&
+        retainedInstallationId !== null &&
+        entry.account === retainedInstallationId;
+      const ownedBinding =
+        entry.service === AGENT_BINDING_CREDENTIAL_SERVICE &&
+        entry.account.startsWith('binding-');
+      if (ownedBootstrap || ownedBinding) {
+        addCredential(entry.service, entry.account);
+      } else {
+        failures.push({
+          step: 'installation-identity',
+          message: `unrecognized credential account ${entry.service}/${entry.account}`,
+          recoveryAction: 'repair the installation identity credential registry before retrying uninstall',
+        });
+      }
+    }
+    const trustedInstallationId =
+      identityMismatch ? null : retainedInstallationId ?? databaseInstallationId;
+    if (trustedInstallationId !== null) {
+      addCredential(CONTROL_CENTER_BOOTSTRAP_SERVICE, trustedInstallationId);
+      addCredential(CONNECTOR_BOOTSTRAP_SERVICE, trustedInstallationId);
+    }
+    if (!identityMismatch && !databaseUnreadable) {
+      for (const account of databaseBindingAccounts) {
+        addCredential(AGENT_BINDING_CREDENTIAL_SERVICE, account);
+      }
+    }
+
+    for (const { service, account } of credentialAccounts.values()) {
       try {
-        await this.ports.credentials.delete(CONTROL_CENTER_BOOTSTRAP_SERVICE, installationId);
-        await this.ports.credentials.delete(CONNECTOR_BOOTSTRAP_SERVICE, installationId);
+        await this.ports.credentials.delete(service, account);
+        runtimeFiles.forgetCredentialAccount(service, account);
       } catch (error) {
         failures.push({
           step: 'keychain-credentials',
           message: error instanceof Error ? error.message : String(error),
-          recoveryAction: `security delete-generic-password -s ${CONTROL_CENTER_BOOTSTRAP_SERVICE} -a ${installationId} && security delete-generic-password -s ${CONNECTOR_BOOTSTRAP_SERVICE} -a ${installationId}`,
+          recoveryAction: `security delete-generic-password -s ${service} -a ${account}`,
         });
       }
     }
 
     if (failures.length === 0) {
-      inventory.clear();
+      try {
+        rmSync(this.uninstallMarkerPath(), { force: true });
+      } catch (error) {
+        failures.push({
+          step: 'uninstall-marker',
+          message: error instanceof Error ? error.message : String(error),
+          recoveryAction: `rm ${this.uninstallMarkerPath()}`,
+        });
+      }
+    }
+    if (failures.length === 0) {
+      try {
+        inventory.clear();
+      } catch (error) {
+        failures.push({
+          step: 'external-change-inventory',
+          message: error instanceof Error ? error.message : String(error),
+          recoveryAction: `remove ${join(this.layout.dataDir, INVENTORY_FILENAME)} after verifying every external object is absent`,
+        });
+      }
     }
     if (failures.length > 0) {
       throw new InstallerUninstallIncomplete(failures);

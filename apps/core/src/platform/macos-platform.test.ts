@@ -54,13 +54,51 @@ describe('macOS SecureCredentialStore adapter', () => {
   });
 
   it('fails create when the round-trip read cannot prove the secret landed', async () => {
+    const commands: SecurityCommand[] = [];
     const runner: SecurityCommandRunner = {
       // The CLI accepts the write but stores an empty value (single-line stdin bug class).
-      run: () => Promise.resolve({ stdout: '' }),
+      run: (command) => {
+        commands.push(command);
+        return Promise.resolve({ stdout: '' });
+      },
     };
     await expect(
       new MacosSecureCredentialStore(runner).create('service', 'account', 'top-secret'),
     ).rejects.toBeInstanceOf(SecureCredentialVerificationFailed);
+    expect(commands.map((command) => command.args[0])).toEqual([
+      'add-generic-password',
+      'find-generic-password',
+      'delete-generic-password',
+    ]);
+  });
+
+  it('preserves both verification and cleanup failures when a bad item cannot be removed', async () => {
+    const commands: SecurityCommand[] = [];
+    const cleanupFailure = new SecurityCommandFailed(1, 'delete denied');
+    const runner: SecurityCommandRunner = {
+      run: (command) => {
+        commands.push(command);
+        if (command.args[0] === 'delete-generic-password') {
+          return Promise.reject(cleanupFailure);
+        }
+        return Promise.resolve({ stdout: '' });
+      },
+    };
+
+    const result = new MacosSecureCredentialStore(runner).create(
+      'service',
+      'account',
+      'top-secret',
+    );
+    await expect(result).rejects.toBeInstanceOf(AggregateError);
+    await expect(result).rejects.toMatchObject({
+      errors: [expect.any(SecureCredentialVerificationFailed), cleanupFailure],
+    });
+    expect(commands.map((command) => command.args[0])).toEqual([
+      'add-generic-password',
+      'find-generic-password',
+      'delete-generic-password',
+    ]);
   });
 
   it('rejects secrets with line breaks before anything is stored', async () => {

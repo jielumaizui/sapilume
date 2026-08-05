@@ -2,7 +2,11 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { parseCodexHookPayload } from './codex-codec.js';
+import {
+  deferCodexHookContent,
+  parseCodexHookContent,
+  parseCodexHookMetadata,
+} from './codex-codec.js';
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures');
 
@@ -12,7 +16,7 @@ function fixture(name: string): string {
 
 describe('codex hook codec', () => {
   it('parses a real SessionStart(startup) payload captured from Codex CLI 0.142.0', () => {
-    const event = parseCodexHookPayload(fixture('session-start-startup.json'));
+    const event = parseCodexHookMetadata(fixture('session-start-startup.json'));
     expect(event).toEqual({
       kind: 'SESSION_STARTED',
       sessionId: expect.any(String),
@@ -22,42 +26,46 @@ describe('codex hook codec', () => {
   });
 
   it('parses a real SessionStart(resume) payload as SESSION_RESUMED', () => {
-    const event = parseCodexHookPayload(fixture('session-start-resume.json'));
+    const event = parseCodexHookMetadata(fixture('session-start-resume.json'));
     expect(event).toMatchObject({ kind: 'SESSION_RESUMED', source: 'resume' });
   });
 
   it('parses a real UserPromptSubmit payload with its native turn identity', () => {
-    const event = parseCodexHookPayload(fixture('user-prompt-submit.json'));
+    const raw = fixture('user-prompt-submit.json');
+    const event = parseCodexHookMetadata(raw);
     expect(event).toEqual({
       kind: 'USER_PROMPT_SUBMITTED',
       sessionId: expect.any(String),
       turnId: expect.any(String),
-      prompt: 'Reply with exactly: ok',
       cwd: '/tmp/sapilume-isolated/work',
     });
+    if (event.kind !== 'USER_PROMPT_SUBMITTED') throw new Error('fixture mismatch');
+    expect(parseCodexHookContent(raw, event)).toBe('Reply with exactly: ok');
   });
 
   it('parses the documented Stop payload shape with stop_hook_active', () => {
-    const event = parseCodexHookPayload(fixture('stop.json'));
+    const raw = fixture('stop.json');
+    const event = parseCodexHookMetadata(raw);
     expect(event).toEqual({
       kind: 'ASSISTANT_STOP_OBSERVED',
       sessionId: expect.any(String),
       turnId: expect.any(String),
       cwd: '/tmp/sapilume-isolated/work',
       stopHookActive: false,
-      lastAssistantMessage: 'ok',
     });
+    if (event.kind !== 'ASSISTANT_STOP_OBSERVED') throw new Error('fixture mismatch');
+    expect(parseCodexHookContent(raw, event)).toBe('ok');
   });
 
   it('parses the documented SessionEnd payload shape', () => {
-    const event = parseCodexHookPayload(fixture('session-end.json'));
+    const event = parseCodexHookMetadata(fixture('session-end.json'));
     expect(event).toMatchObject({ kind: 'SESSION_ENDED', reason: 'other' });
   });
 
   it('maps a cleared conversation to SESSION_STARTED', () => {
     const payload = JSON.parse(fixture('session-start-startup.json')) as Record<string, unknown>;
     payload['source'] = 'clear';
-    expect(parseCodexHookPayload(JSON.stringify(payload))).toMatchObject({
+    expect(parseCodexHookMetadata(JSON.stringify(payload))).toMatchObject({
       kind: 'SESSION_STARTED',
       source: 'clear',
     });
@@ -66,7 +74,7 @@ describe('codex hook codec', () => {
   it('maps compact to SESSION_COMPACTED', () => {
     const payload = JSON.parse(fixture('session-start-startup.json')) as Record<string, unknown>;
     payload['source'] = 'compact';
-    expect(parseCodexHookPayload(JSON.stringify(payload))).toMatchObject({
+    expect(parseCodexHookMetadata(JSON.stringify(payload))).toMatchObject({
       kind: 'SESSION_COMPACTED',
       source: 'compact',
     });
@@ -75,26 +83,26 @@ describe('codex hook codec', () => {
   it('rejects content events without a native turn id instead of inventing one', () => {
     const promptPayload = JSON.parse(fixture('user-prompt-submit.json')) as Record<string, unknown>;
     delete promptPayload['turn_id'];
-    expect(() => parseCodexHookPayload(JSON.stringify(promptPayload))).toThrowError(
+    expect(() => parseCodexHookMetadata(JSON.stringify(promptPayload))).toThrowError(
       /invalid/,
     );
 
     const stopPayload = JSON.parse(fixture('stop.json')) as Record<string, unknown>;
     delete stopPayload['turn_id'];
-    expect(() => parseCodexHookPayload(JSON.stringify(stopPayload))).toThrowError(/invalid/);
+    expect(() => parseCodexHookMetadata(JSON.stringify(stopPayload))).toThrowError(/invalid/);
   });
 
   it('rejects non-JSON input and unknown hook events', () => {
-    expect(() => parseCodexHookPayload('not json')).toThrowError(/not JSON/);
+    expect(() => parseCodexHookMetadata('not json')).toThrowError(/not JSON/);
     expect(() =>
-      parseCodexHookPayload(JSON.stringify({ hook_event_name: 'PreToolUse' })),
+      parseCodexHookMetadata(JSON.stringify({ hook_event_name: 'PreToolUse' })),
     ).toThrowError(/invalid/);
   });
 
   it('strips unknown fields so additive Codex changes do not break parsing', () => {
     const payload = JSON.parse(fixture('user-prompt-submit.json')) as Record<string, unknown>;
     payload['future_codex_field'] = { nested: true };
-    expect(parseCodexHookPayload(JSON.stringify(payload))).toMatchObject({
+    expect(parseCodexHookMetadata(JSON.stringify(payload))).toMatchObject({
       kind: 'USER_PROMPT_SUBMITTED',
     });
   });
@@ -105,11 +113,39 @@ describe('codex hook codec', () => {
     // a bridge-internal retry yields an equal event and each new Codex
     // invocation becomes a distinct observation downstream (F0-07).
     const raw = fixture('stop.json');
-    const first = parseCodexHookPayload(raw);
-    const second = parseCodexHookPayload(raw);
+    const first = parseCodexHookMetadata(raw);
+    const second = parseCodexHookMetadata(raw);
     expect(second).toEqual(first);
     expect(first).not.toHaveProperty('invocationId');
     expect(first).not.toHaveProperty('retryId');
     expect(first).not.toHaveProperty('stopCycle');
+  });
+
+  it('defers content validation and extraction until the explicit read boundary', () => {
+    const raw = JSON.stringify({
+      hook_event_name: 'UserPromptSubmit',
+      session_id: 'session-1',
+      turn_id: 'turn-1',
+      cwd: '/tmp/work',
+      prompt: { invalid: 'body' },
+    });
+    const metadata = parseCodexHookMetadata(raw);
+    expect(metadata).toMatchObject({ kind: 'USER_PROMPT_SUBMITTED', turnId: 'turn-1' });
+    if (metadata.kind !== 'USER_PROMPT_SUBMITTED') throw new Error('fixture mismatch');
+    expect(() => deferCodexHookContent(raw, metadata).readPayload()).toThrowError(/invalid/);
+  });
+
+  it('rejects an empty prompt at the deferred content boundary', () => {
+    const raw = JSON.stringify({
+      hook_event_name: 'UserPromptSubmit',
+      session_id: 'session-1',
+      turn_id: 'turn-1',
+      cwd: '/tmp/work',
+      prompt: '',
+    });
+    const metadata = parseCodexHookMetadata(raw);
+    if (metadata.kind !== 'USER_PROMPT_SUBMITTED') throw new Error('fixture mismatch');
+
+    expect(() => deferCodexHookContent(raw, metadata).readPayload()).toThrowError(/invalid/);
   });
 });

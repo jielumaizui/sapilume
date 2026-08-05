@@ -7,7 +7,7 @@ import { z } from 'zod';
  * browser-safe subpath exports.
  */
 
-export const CONNECTOR_CONTRACT_VERSION = 5;
+export const CONNECTOR_CONTRACT_VERSION = 7;
 
 /**
  * Keychain service name of the InstallationBootstrapCredential, shared by the
@@ -38,6 +38,7 @@ export const AgentConnectionReasonCodeSchema = z.enum([
   'CODEX_VERSION_UNSUPPORTED',
   'CODEX_SURFACE_UNSUPPORTED',
   'CODEX_PLUGIN_NOT_INSTALLED',
+  'CODEX_PLUGIN_DAMAGED',
   'CODEX_PLUGIN_DISABLED',
   'CODEX_PLUGIN_VERSION_MISMATCH',
   'CODEX_HOOK_TRUST_REQUIRED',
@@ -157,6 +158,7 @@ export type BootstrapHandshakeResponse = z.infer<typeof BootstrapHandshakeRespon
 export const ExchangeHandshakeRequestSchema = z
   .object({
     agentType: z.literal('codex'),
+    codexInstallationId: z.string().min(1),
     nativeSessionId: z.string().min(1),
   })
   .strict();
@@ -171,6 +173,25 @@ export const ExchangeHandshakeResponseSchema = z
   })
   .strict();
 export type ExchangeHandshakeResponse = z.infer<typeof ExchangeHandshakeResponseSchema>;
+
+/** Content-free lifecycle notification for a native Codex session. */
+export const SessionEndedRequestSchema = z
+  .object({
+    agentType: z.literal('codex'),
+    codexInstallationId: z.string().min(1),
+    nativeSessionId: z.string().min(1),
+    reason: z.string().min(1),
+  })
+  .strict();
+export type SessionEndedRequest = z.infer<typeof SessionEndedRequestSchema>;
+
+export const SessionEndedResponseSchema = z
+  .object({
+    contractVersion: z.literal(CONNECTOR_CONTRACT_VERSION),
+    outcome: z.enum(['ENDED', 'NO_OPEN_TURN', 'REBIND_REQUIRED', 'AGENT_DISABLED']),
+  })
+  .strict();
+export type SessionEndedResponse = z.infer<typeof SessionEndedResponseSchema>;
 
 /** Connector event kinds exchanged between bridge and core (F0-06+). */
 export const ConnectorEventKindSchema = z.enum([
@@ -208,6 +229,7 @@ export const ExchangePreflightOutcomeSchema = z.enum([
   'PROJECT_AMBIGUOUS',
   'PROJECT_UNBOUND',
   'AGENT_DISABLED',
+  'STALE_AGENT_SESSION',
   'CODEX_NATIVE_TURN_ID_MISSING',
 ]);
 
@@ -252,7 +274,23 @@ export const ConnectorEventEnvelopeSchema = z
     occurredAtMs: z.number().int().nonnegative().nullable(),
     capturedAtMs: z.number().int().nonnegative(),
   })
-  .strict();
+  .strict()
+  .superRefine((event, context) => {
+    const validStopState =
+      event.eventKind === 'ASSISTANT_STOP_OBSERVED'
+        ? typeof event.stopHookActive === 'boolean'
+        : event.stopHookActive === null;
+    if (!validStopState) {
+      context.addIssue({
+        code: 'custom',
+        path: ['stopHookActive'],
+        message:
+          event.eventKind === 'ASSISTANT_STOP_OBSERVED'
+            ? 'Stop observations require stopHookActive'
+            : 'user fragments cannot carry Stop state',
+      });
+    }
+  });
 export type ConnectorEventEnvelope = z.infer<typeof ConnectorEventEnvelopeSchema>;
 
 export const ConnectorAcceptanceOutcomeSchema = z.enum([
@@ -265,6 +303,7 @@ export const ConnectorAcceptanceOutcomeSchema = z.enum([
   'AGENT_DISABLED',
   'CAPTURE_BACKPRESSURE',
   'DISCARDED_DELETED_GENERATION',
+  'STALE_AGENT_SESSION',
   'CODEX_NATIVE_TURN_ID_MISSING',
 ]);
 
@@ -285,6 +324,7 @@ export const ContextDeliveryRequestSchema = z
     codexInstallationId: z.string().min(1),
     nativeSessionId: z.string().min(1),
     nativeTurnId: z.string().min(1),
+    taskText: z.string().min(1),
     projectHint: z.object({ cwd: z.string().min(1) }).strict().nullable(),
   })
   .strict();
@@ -292,6 +332,8 @@ export type ContextDeliveryRequest = z.infer<typeof ContextDeliveryRequestSchema
 
 export const ContextDeliveryOutcomeSchema = z.enum([
   'EMPTY_NO_CONSUMER',
+  'DELIVERED',
+  'TRUNCATED',
   'DELIVERED_EMPTY',
   'NOT_ELIGIBLE',
   'TIMEOUT',
@@ -300,6 +342,8 @@ export const ContextDeliveryOutcomeSchema = z.enum([
   'AGENT_DISABLED',
   'PROJECT_AMBIGUOUS',
   'PROJECT_UNBOUND',
+  'DISCARDED_DELETED_GENERATION',
+  'STALE_AGENT_SESSION',
 ]);
 
 export const ContextDeliveryResponseSchema = z
@@ -308,7 +352,18 @@ export const ContextDeliveryResponseSchema = z
     outcome: ContextDeliveryOutcomeSchema,
     /** F0 is always null: no fabricated context. F1 packs real content here. */
     contextText: z.string().nullable(),
+    contextPackIdentity: z.string().min(1).nullable(),
     runId: z.string().min(1).nullable(),
   })
   .strict();
 export type ContextDeliveryResponse = z.infer<typeof ContextDeliveryResponseSchema>;
+
+/** Compact may only replay the one frozen pack of the current open turn. */
+export const ContextReplayRequestSchema = z
+  .object({
+    agentType: z.literal('codex'),
+    codexInstallationId: z.string().min(1),
+    nativeSessionId: z.string().min(1),
+  })
+  .strict();
+export type ContextReplayRequest = z.infer<typeof ContextReplayRequestSchema>;

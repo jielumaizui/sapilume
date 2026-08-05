@@ -2,9 +2,9 @@
  * Typed configuration registry (F0-01 subset).
  *
  * Every tunable records unit, owner, default source and who may adjust it.
- * Values must not be re-declared as magic numbers elsewhere; defaults are
- * frozen by the owning slice after measurement (implementation plan §11),
- * never inherited from Mnemos.
+ * Values must not be re-declared as magic numbers elsewhere. Each default
+ * records the bounded behavior it protects and may only be changed by its
+ * owner; none are inherited from Mnemos.
  */
 export interface ConfigEntry<T> {
   readonly value: T;
@@ -51,7 +51,7 @@ export const config = {
     value: 5000,
     unit: 'ms',
     owner: 'sqlite-adapter',
-    defaultSource: 'F0-01 conservative default pending plan §11 measurement',
+    defaultSource: 'F0-01 bounded wait before SQLite writer contention is surfaced',
     adjustableBy: 'owning slice after measurement',
   }),
   webSessionTtlMs: entry({
@@ -68,13 +68,6 @@ export const config = {
     defaultSource: 'F0-01 bounded handoff from local launcher to browser',
     adjustableBy: 'owning slice',
   }),
-  webSessionCookieName: entry({
-    value: 'sapilume_session',
-    unit: 'cookie-name',
-    owner: 'core-application',
-    defaultSource: 'F0-01 product cookie name',
-    adjustableBy: 'not user adjustable',
-  }),
   codexProbeTimeoutMs: entry({
     value: 3000,
     unit: 'ms',
@@ -82,11 +75,19 @@ export const config = {
     defaultSource: 'F0-03 conservative bound for read-only Codex CLI/bundle probes',
     adjustableBy: 'owning slice after measurement',
   }),
+  agentNativeSessionMaxTracked: entry({
+    value: 256,
+    unit: 'native-sessions',
+    owner: 'local-agent-gateway',
+    defaultSource:
+      'F0-05 bound for the transient native-session last-seen map; an evicted session is re-observed on its next event',
+    adjustableBy: 'owning slice after measurement',
+  }),
   inboxMaxPendingEvents: entry({
     value: 1000,
     unit: 'events',
     owner: 'local-agent-gateway',
-    defaultSource: 'F0-07 bound: ~2KB typical prompt × offline window; p95 measured at F0-12',
+    defaultSource: 'F0-07 bounded offline acceptance budget paired with the 32MiB byte cap',
     adjustableBy: 'owning slice after measurement',
   }),
   inboxMaxPendingPayloadBytes: entry({
@@ -96,32 +97,47 @@ export const config = {
     defaultSource: 'F0-07 bound: 1000 events × 32KB p95 payload budget',
     adjustableBy: 'owning slice after measurement',
   }),
-  durableJobMaxAttempts: entry({
+  inboxTerminalReceiptRetentionMs: entry({
+    value: 24 * 60 * 60 * 1000,
+    unit: 'ms',
+    owner: 'local-agent-gateway',
+    defaultSource:
+      'F0-07 24h bridge-retry window; canonical user-event idempotency remains in SourceEvidence',
+    adjustableBy: 'owning slice after measurement',
+  }),
+  durableWorkMaxAttempts: entry({
     value: 5,
     unit: 'attempts',
     owner: 'support',
     defaultSource: 'F0-07 bounded retry; terminal failure clears payload and stays visible',
     adjustableBy: 'owning slice after measurement',
   }),
-  durableJobBaseDelayMs: entry({
+  durableWorkBaseDelayMs: entry({
     value: 250,
     unit: 'ms',
     owner: 'support',
     defaultSource: 'F0-07 exponential backoff base (250ms × 2^n)',
     adjustableBy: 'owning slice after measurement',
   }),
+  durableWorkJitterRatio: entry({
+    value: 0.2,
+    unit: 'ratio',
+    owner: 'support',
+    defaultSource: 'F0-07 deterministic ±20% jitter prevents synchronized retries',
+    adjustableBy: 'owning slice after measurement',
+  }),
   contextBuildTimeoutMs: entry({
     value: 1500,
     unit: 'ms',
     owner: 'agent-runtime',
-    defaultSource: 'F0-08 conservative bound well under the 10s hook timeout; F0-12 freezes after measurement',
+    defaultSource: 'F0-08 bounded below the 10s Hook timeout, leaving bridge and network budget',
     adjustableBy: 'owning slice after measurement',
   }),
-  durableJobPollIntervalMs: entry({
+  durableWorkPollIntervalMs: entry({
     value: 250,
     unit: 'ms',
     owner: 'support',
-    defaultSource: 'F0-07 conservative default pending plan §11 measurement',
+    defaultSource: 'F0-07 bounded owner polling cadence; due work also runs immediately at boot',
     adjustableBy: 'owning slice after measurement',
   }),
   backupManagedRetentionCount: entry({

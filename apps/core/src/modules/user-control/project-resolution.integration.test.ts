@@ -18,6 +18,7 @@ function thrownBy(operation: () => unknown): unknown {
 }
 
 describe('UserControl ProjectResolution', () => {
+  const connectorInstallationId = 'codex-installation-1';
   let dir: string;
   let db: SqliteDatabase;
   let userControl: UserControl;
@@ -44,6 +45,7 @@ describe('UserControl ProjectResolution', () => {
     expect(
       userControl.resolveAgentProject({
         agentRegistrationId: registrationId,
+        connectorInstallationId,
         nativeSessionId: 'session-1',
         cwd: '/Users/alice/work',
       }),
@@ -54,41 +56,45 @@ describe('UserControl ProjectResolution', () => {
     const alpha = project('Alpha');
     userControl.upsertAgentProjectMapping({
       agentRegistrationId: registrationId,
+      connectorInstallationId,
       kind: 'native_session',
       key: 'session-1',
       projectId: alpha.projectId,
     });
 
     expect(
-      userControl.resolveAgentProject({ agentRegistrationId: registrationId, nativeSessionId: 'session-1' }),
+      userControl.resolveAgentProject({
+        agentRegistrationId: registrationId,
+        connectorInstallationId,
+        nativeSessionId: 'session-1',
+      }),
     ).toEqual({ outcome: 'EXACT', projectId: alpha.projectId, source: 'native_session' });
+  });
+
+  it('does not carry a native-session mapping across connector installations', () => {
+    const alpha = project('Alpha');
+    userControl.upsertAgentProjectMapping({
+      agentRegistrationId: registrationId,
+      connectorInstallationId,
+      kind: 'native_session',
+      key: 'session-1',
+      projectId: alpha.projectId,
+    });
+
+    expect(
+      userControl.resolveAgentProject({
+        agentRegistrationId: registrationId,
+        connectorInstallationId: 'codex-installation-2',
+        nativeSessionId: 'session-1',
+      }),
+    ).toEqual({ outcome: 'UNBOUND' });
   });
 
   it('resolves EXACT from a cwd mapping', () => {
     const beta = project('Beta');
     userControl.upsertAgentProjectMapping({
       agentRegistrationId: registrationId,
-      kind: 'cwd',
-      key: '/Users/alice/work',
-      projectId: beta.projectId,
-    });
-
-    expect(
-      userControl.resolveAgentProject({ agentRegistrationId: registrationId, cwd: '/Users/alice/work' }),
-    ).toEqual({ outcome: 'EXACT', projectId: beta.projectId, source: 'cwd' });
-  });
-
-  it('resolves AMBIGUOUS when session and cwd mappings disagree', () => {
-    const alpha = project('Alpha');
-    const beta = project('Beta');
-    userControl.upsertAgentProjectMapping({
-      agentRegistrationId: registrationId,
-      kind: 'native_session',
-      key: 'session-1',
-      projectId: alpha.projectId,
-    });
-    userControl.upsertAgentProjectMapping({
-      agentRegistrationId: registrationId,
+      connectorInstallationId: null,
       kind: 'cwd',
       key: '/Users/alice/work',
       projectId: beta.projectId,
@@ -97,6 +103,34 @@ describe('UserControl ProjectResolution', () => {
     expect(
       userControl.resolveAgentProject({
         agentRegistrationId: registrationId,
+        connectorInstallationId,
+        cwd: '/Users/alice/work',
+      }),
+    ).toEqual({ outcome: 'EXACT', projectId: beta.projectId, source: 'cwd' });
+  });
+
+  it('resolves AMBIGUOUS when session and cwd mappings disagree', () => {
+    const alpha = project('Alpha');
+    const beta = project('Beta');
+    userControl.upsertAgentProjectMapping({
+      agentRegistrationId: registrationId,
+      connectorInstallationId,
+      kind: 'native_session',
+      key: 'session-1',
+      projectId: alpha.projectId,
+    });
+    userControl.upsertAgentProjectMapping({
+      agentRegistrationId: registrationId,
+      connectorInstallationId: null,
+      kind: 'cwd',
+      key: '/Users/alice/work',
+      projectId: beta.projectId,
+    });
+
+    expect(
+      userControl.resolveAgentProject({
+        agentRegistrationId: registrationId,
+        connectorInstallationId,
         nativeSessionId: 'session-1',
         cwd: '/Users/alice/work',
       }),
@@ -108,7 +142,11 @@ describe('UserControl ProjectResolution', () => {
     userControl.setAgentDefaultProject(registrationId, alpha.projectId);
 
     expect(
-      userControl.resolveAgentProject({ agentRegistrationId: registrationId, cwd: '/nowhere' }),
+      userControl.resolveAgentProject({
+        agentRegistrationId: registrationId,
+        connectorInstallationId,
+        cwd: '/nowhere',
+      }),
     ).toEqual({ outcome: 'AUTHORIZED_DEFAULT', projectId: alpha.projectId });
   });
 
@@ -118,13 +156,18 @@ describe('UserControl ProjectResolution', () => {
     userControl.setAgentDefaultProject(registrationId, alpha.projectId);
     userControl.upsertAgentProjectMapping({
       agentRegistrationId: registrationId,
+      connectorInstallationId: null,
       kind: 'cwd',
       key: '/Users/alice/work',
       projectId: beta.projectId,
     });
 
     expect(
-      userControl.resolveAgentProject({ agentRegistrationId: registrationId, cwd: '/Users/alice/work' }),
+      userControl.resolveAgentProject({
+        agentRegistrationId: registrationId,
+        connectorInstallationId,
+        cwd: '/Users/alice/work',
+      }),
     ).toEqual({ outcome: 'EXACT', projectId: beta.projectId, source: 'cwd' });
   });
 
@@ -138,7 +181,11 @@ describe('UserControl ProjectResolution', () => {
     const reloaded = new UserControl(new SqliteUserControlRepository(db));
     expect(
       thrownBy(() =>
-        reloaded.resolveAgentProject({ agentRegistrationId: registrationId, cwd: '/nowhere' }),
+        reloaded.resolveAgentProject({
+          agentRegistrationId: registrationId,
+          connectorInstallationId,
+          cwd: '/nowhere',
+        }),
       ),
     ).toMatchObject({ code: 'USER_CONTROL_STATE_CORRUPT' });
   });
@@ -153,6 +200,7 @@ describe('UserControl ProjectResolution', () => {
       thrownBy(() =>
         userControl.upsertAgentProjectMapping({
           agentRegistrationId: registrationId,
+          connectorInstallationId: null,
           kind: 'cwd',
           key: '/x',
           projectId: 'missing',
@@ -166,12 +214,14 @@ describe('UserControl ProjectResolution', () => {
     const beta = project('Beta');
     const first = userControl.upsertAgentProjectMapping({
       agentRegistrationId: registrationId,
+      connectorInstallationId: null,
       kind: 'cwd',
       key: '/Users/alice/work',
       projectId: alpha.projectId,
     });
     const second = userControl.upsertAgentProjectMapping({
       agentRegistrationId: registrationId,
+      connectorInstallationId: null,
       kind: 'cwd',
       key: '/Users/alice/work',
       projectId: beta.projectId,
@@ -191,7 +241,11 @@ describe('UserControl ProjectResolution', () => {
     userControl.setAgentDefaultProject(registrationId, null);
 
     expect(
-      userControl.resolveAgentProject({ agentRegistrationId: registrationId, cwd: '/nowhere' }),
+      userControl.resolveAgentProject({
+        agentRegistrationId: registrationId,
+        connectorInstallationId,
+        cwd: '/nowhere',
+      }),
     ).toEqual({ outcome: 'UNBOUND' });
     expect(userControl.getAgentConnection(registrationId)?.defaultProjectId).toBeNull();
   });

@@ -1,21 +1,8 @@
-import { randomUUID } from 'node:crypto';
-import {
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { join } from 'node:path';
 import { config } from '../config.js';
-
-interface LockOwner {
-  pid: number;
-  token: string;
-  acquiredAtMs: number;
-}
+import {
+  acquireProcessDirectoryLock,
+  type ProcessDirectoryLock,
+} from './process-directory-lock.js';
 
 export class CoreAlreadyRunning extends Error {
   readonly code = 'CORE_ALREADY_RUNNING';
@@ -33,102 +20,31 @@ export class CoreAlreadyRunning extends Error {
   }
 }
 
-export interface CoreInstanceLock {
-  readonly dataDir: string;
-  release(): void;
-}
+/** The reserved lock path exists, but is not a lock Sapilume can safely own or clean. */
+export class CoreInstanceLockInvalid extends Error {
+  readonly code = 'CORE_INSTANCE_LOCK_INVALID';
 
-function readOwner(ownerFile: string): LockOwner | null {
-  try {
-    const value = JSON.parse(readFileSync(ownerFile, 'utf8')) as Partial<LockOwner>;
-    return Number.isInteger(value.pid) && typeof value.token === 'string'
-      ? {
-          pid: value.pid as number,
-          token: value.token,
-          acquiredAtMs:
-            typeof value.acquiredAtMs === 'number' ? value.acquiredAtMs : 0,
-        }
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function processIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
-  }
-}
-
-/**
- * Owns one canonical data directory before SQLite is opened. `mkdir` is the
- * atomic arbitration point; the owner token prevents an old process from
- * deleting a newer process's lock during shutdown.
- */
-export function acquireCoreInstanceLock(requestedDataDir: string): CoreInstanceLock {
-  mkdirSync(requestedDataDir, { recursive: true });
-  const dataDir = realpathSync(requestedDataDir);
-  const lockDir = join(dataDir, '.sapilume-core.lock');
-  const ownerFile = join(lockDir, 'owner.json');
-
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const token = randomUUID();
-    try {
-      mkdirSync(lockDir, { mode: 0o700 });
-      writeFileSync(
-        ownerFile,
-        JSON.stringify({ pid: process.pid, token, acquiredAtMs: Date.now() } satisfies LockOwner),
-        { encoding: 'utf8', flag: 'wx', mode: 0o600 },
-      );
-
-      let released = false;
-      return {
-        dataDir,
-        release() {
-          if (released) {
-            return;
-          }
-          released = true;
-          const current = readOwner(ownerFile);
-          if (current?.token === token) {
-            rmSync(lockDir, { recursive: true, force: true });
-          }
-        },
-      };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
-        rmSync(lockDir, { recursive: true, force: true });
-        throw error;
-      }
-
-      const owner = readOwner(ownerFile);
-      if (owner && processIsAlive(owner.pid)) {
-        throw new CoreAlreadyRunning(dataDir, owner.pid);
-      }
-
-      // A just-created lock can briefly exist before owner.json is written.
-      // Treat it as live for a bounded interval instead of stealing it.
-      if (!owner) {
-        const ageMs = Date.now() - statSync(lockDir).mtimeMs;
-        if (ageMs < config.coreInstanceLockPublicationGraceMs.value) {
-          throw new CoreAlreadyRunning(dataDir, null);
-        }
-      }
-
-      const staleDir = `${lockDir}.stale-${randomUUID()}`;
-      try {
-        renameSync(lockDir, staleDir);
-        rmSync(staleDir, { recursive: true, force: true });
-      } catch (renameError) {
-        if ((renameError as NodeJS.ErrnoException).code !== 'ENOENT') {
-          throw renameError;
-        }
-      }
+  constructor(
+    readonly path: string,
+    detail: string,
+    cause?: unknown,
+  ) {
+    super(`Sapilume core lock is invalid at ${path}: ${detail}`);
+    this.name = 'CoreInstanceLockInvalid';
+    if (cause !== undefined) {
+      this.cause = cause;
     }
   }
+}
 
-  throw new CoreAlreadyRunning(dataDir, null);
+export interface CoreInstanceLock extends ProcessDirectoryLock {}
+
+/** Owns one canonical data directory before SQLite is opened. */
+export function acquireCoreInstanceLock(requestedDataDir: string): CoreInstanceLock {
+  return acquireProcessDirectoryLock(requestedDataDir, {
+    lockDirectoryName: '.sapilume-core.lock',
+    publicationGraceMs: config.coreInstanceLockPublicationGraceMs.value,
+    inProgress: (dataDir, ownerPid) => new CoreAlreadyRunning(dataDir, ownerPid),
+    invalid: (path, detail, cause) => new CoreInstanceLockInvalid(path, detail, cause),
+  });
 }

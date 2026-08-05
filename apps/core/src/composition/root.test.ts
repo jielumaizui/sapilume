@@ -14,15 +14,25 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
+import { bootstrapCredentialAccount } from '@sapilume/contracts/credential-account';
 import {
   FakePlatformAdapter,
   InMemorySecureCredentialStore,
   type SecureCredentialStore,
 } from '../platform/platform-adapter.js';
 import { executeOpenCommand } from '../main.js';
-import { CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
+import { BACKUP_KEY_SERVICE } from './backup-archive.js';
+import { openDatabase } from '../adapters/sqlite/database.js';
+import { runMigrations } from '../adapters/sqlite/migrations.js';
+import { ActivityLog } from '../support/activity-log.js';
+import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
+import {
+  CONTROL_CENTER_BOOTSTRAP_SERVICE,
+  CONNECTOR_BOOTSTRAP_SERVICE,
+} from './control-center-credential.js';
 import { openControlCenter } from './control-center-launcher.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
+import { defaultMigrationsDir } from './paths.js';
 import {
   ControlCenterPortConflict,
   ControlCenterPortInvalid,
@@ -36,7 +46,9 @@ const NOT_DETECTED_PROBE = {
       cli: { version: null, error: null },
       desktop: { version: null, error: null },
       ideExtensionDetected: false,
+      ideExtensionError: null,
       codexInstallationId: null,
+      codexInstallationIdError: null,
     }),
 };
 
@@ -44,10 +56,14 @@ const PLUGIN_NOT_INSTALLED_PROBE = {
   probeCodexPlugin: () =>
     Promise.resolve({
       marketplaceRegistered: false,
+      marketplaceSource: null,
+      pluginRegistered: false,
+      cachePresent: false,
       pluginInstalled: false,
       pluginEnabled: false,
       installedVersion: null,
       mcpServerConfigured: false,
+      definitionDigest: null,
       error: null,
     }),
 };
@@ -128,12 +144,51 @@ function http(
   });
 }
 
+class PausableBackupCredentialStore implements SecureCredentialStore {
+  private readonly memory = new InMemorySecureCredentialStore();
+  private pausedRead: {
+    started: () => void;
+    release: Promise<void>;
+  } | null = null;
+
+  pauseNextBackupRead(): { started: Promise<void>; release: () => void } {
+    let markStarted: () => void = () => {};
+    let releaseRead: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const release = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    this.pausedRead = { started: markStarted, release };
+    return { started, release: releaseRead };
+  }
+
+  async read(service: string, account: string): Promise<string | null> {
+    if (service === BACKUP_KEY_SERVICE && this.pausedRead !== null) {
+      const pause = this.pausedRead;
+      this.pausedRead = null;
+      pause.started();
+      await pause.release;
+    }
+    return this.memory.read(service, account);
+  }
+
+  create(service: string, account: string, secret: string): Promise<void> {
+    return this.memory.create(service, account, secret);
+  }
+
+  delete(service: string, account: string): Promise<void> {
+    return this.memory.delete(service, account);
+  }
+}
+
 async function bootstrapBrowserSession(
   dataDir: string,
   platform: FakePlatformAdapter,
 ): Promise<{
   canonicalUrl: string;
-  cookie: string;
+  sessionToken: string;
   csrf: string;
 }> {
   const opened = await openControlCenter({ dataDir }, platform);
@@ -154,12 +209,14 @@ async function bootstrapBrowserSession(
     },
     JSON.stringify({ ticket }),
   );
-  const setCookie = bootstrap.headers['set-cookie'];
-  const cookie = (Array.isArray(setCookie) ? setCookie[0] : setCookie)?.split(';')[0] as string;
+  const bootstrapBody = JSON.parse(bootstrap.body) as {
+    sessionToken: string;
+    csrfToken: string;
+  };
   return {
     canonicalUrl: opened.canonicalUrl,
-    cookie,
-    csrf: (JSON.parse(bootstrap.body) as { csrfToken: string }).csrfToken,
+    sessionToken: bootstrapBody.sessionToken,
+    csrf: bootstrapBody.csrfToken,
   };
 }
 
@@ -185,11 +242,17 @@ describe('core lifecycle', () => {
 
   it('routes first auto-open through the same SecureCredentialStore launcher path', async () => {
     const dataDir = makeDataDir();
-    let reads = 0;
+    const reads: Array<{ service: string; account: string }> = [];
+    const scopedAccount = bootstrapCredentialAccount(dataDir);
     const credentials: SecureCredentialStore = {
-      read: () => {
-        reads += 1;
-        return Promise.resolve(reads === 1 ? 'A'.repeat(43) : 'B'.repeat(43));
+      read: (service, account) => {
+        reads.push({ service, account });
+        const scopedControlReads = reads.filter(
+          (entry) =>
+            entry.service === CONTROL_CENTER_BOOTSTRAP_SERVICE &&
+            entry.account === scopedAccount,
+        ).length;
+        return Promise.resolve(scopedControlReads === 1 ? 'A'.repeat(43) : 'B'.repeat(43));
       },
       create: () => Promise.reject(new Error('unexpected create')),
       delete: () => Promise.resolve(),
@@ -199,7 +262,13 @@ describe('core lifecycle', () => {
     await expect(
       startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, port: await freePort() }),
     ).rejects.toMatchObject({ code: 'CONTROL_CENTER_BOOTSTRAP_CREDENTIAL_REJECTED' });
-    expect(reads).toBe(3);
+    expect(
+      reads.filter(
+        (entry) =>
+          entry.service === CONTROL_CENTER_BOOTSTRAP_SERVICE &&
+          entry.account === scopedAccount,
+      ),
+    ).toHaveLength(2);
     expect(platform.openedUrls).toEqual([]);
   });
 
@@ -257,6 +326,71 @@ describe('core lifecycle', () => {
     expect(live.status).toBe(200);
   });
 
+  it('still closes the server, database and instance lock when runtime cleanup fails', async () => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    const port = await freePort();
+    const first = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port,
+      autoOpen: false,
+    });
+    writeFileSync(join(dataDir, 'control-center.runtime.json'), '{"broken":');
+
+    await expect(first.close()).rejects.toBeInstanceOf(AggregateError);
+    const second = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port,
+      autoOpen: false,
+    });
+    running.push(second);
+    expect(second.port).toBe(port);
+    // The first close committed all successful resource steps. A retry only
+    // revisits the failed runtime cleanup and must not close the new core.
+    await expect(first.close()).resolves.toBeUndefined();
+    const live = await http('GET', `http://127.0.0.1:${port}/health/live`);
+    expect(live.status).toBe(200);
+  });
+
+  it('releases the instance lock when a pre-open log rotation fails', async () => {
+    const dataDir = makeDataDir();
+    const logsDir = join(dataDir, 'logs');
+    mkdirSync(logsDir);
+    const liveLog = join(logsDir, 'core.stdout.log');
+    writeFileSync(liveLog, 'x'.repeat(11 * 1024 * 1024));
+    mkdirSync(`${liveLog}.prev`);
+    const platform = new FakePlatformAdapter(dataDir);
+
+    await expect(
+      startCore({
+        codexProbe: NOT_DETECTED_PROBE,
+        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+        dataDir,
+        platform,
+        port: await freePort(),
+        autoOpen: false,
+      }),
+    ).rejects.toThrow();
+
+    rmSync(`${liveLog}.prev`, { recursive: true });
+    const recovered = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port: await freePort(),
+      autoOpen: false,
+    });
+    running.push(recovered);
+    expect(recovered.port).toBeGreaterThan(0);
+  });
+
   it('releases the instance lock when SQLite cannot be opened', async () => {
     const dataDir = makeDataDir();
     const platform = new FakePlatformAdapter(dataDir);
@@ -277,6 +411,194 @@ describe('core lifecycle', () => {
     expect(recovered.port).toBeGreaterThan(0);
   });
 
+  it('establishes installation identity before a slow catalog probe can expose background failures', async () => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    let signalProbeStarted: (() => void) | null = null;
+    const probeStarted = new Promise<void>((resolveStarted) => {
+      signalProbeStarted = resolveStarted;
+    });
+    let releaseProbe: (
+      value: Awaited<ReturnType<typeof NOT_DETECTED_PROBE.probeCodex>>,
+    ) => void = () => {
+      throw new Error('probe release was not initialized');
+    };
+    const delayedProbeResult = new Promise<
+      Awaited<ReturnType<typeof NOT_DETECTED_PROBE.probeCodex>>
+    >((resolveProbe) => {
+      releaseProbe = resolveProbe;
+    });
+    const starting = startCore({
+      codexProbe: {
+        probeCodex: () => {
+          signalProbeStarted?.();
+          return delayedProbeResult;
+        },
+      },
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port: await freePort(),
+      autoOpen: false,
+    });
+    await probeStarted;
+
+    const observer = openDatabase(join(dataDir, 'sapilume.db'), 5000);
+    let issue: { code: string; object_key: string; detail: string } | undefined;
+    try {
+      // The initial owner pass has completed before syncCatalog. Breaking its
+      // queue now forces the interval reporter to run while the probe awaits.
+      observer.run('DROP TABLE lag_connector_inbox');
+      const deadline = Date.now() + 2_000;
+      while (Date.now() < deadline) {
+        issue = observer.get<{ code: string; object_key: string; detail: string }>(
+          "SELECT code, object_key, detail FROM app_needs_attention WHERE code = 'BACKGROUND_WORK_FAILED'",
+        );
+        if (issue !== undefined) {
+          break;
+        }
+        await new Promise<void>((resolveWait) => setTimeout(resolveWait, 25));
+      }
+    } finally {
+      releaseProbe(await NOT_DETECTED_PROBE.probeCodex());
+      observer.close();
+    }
+
+    const core = await starting;
+    running.push(core);
+    expect(issue).toMatchObject({
+      code: 'BACKGROUND_WORK_FAILED',
+      object_key: 'core',
+    });
+    expect(issue?.detail).not.toContain('initialization');
+  });
+
+  it(
+    'projects an exhausted deletion owner as a durable terminal failure instead of retrying forever',
+    async () => {
+      const dataDir = makeDataDir();
+      const platform = new FakePlatformAdapter(dataDir);
+      const databasePath = join(dataDir, 'sapilume.db');
+      const seed = openDatabase(databasePath, 5000);
+      runMigrations(seed, defaultMigrationsDir);
+      const targetKey = [
+        'turn-terminal-owner',
+        'registration-terminal-owner',
+        'installation-terminal-owner',
+        'session-terminal-owner',
+        'native-turn-terminal-owner',
+        'project-terminal-owner',
+      ].join('\u0000');
+      seed.run(
+        `INSERT INTO dl_deletion_generations
+           (target_type, target_key, generation, updated_at_ms)
+         VALUES ('source', ?, 1, 1)`,
+        targetKey,
+      );
+      seed.run(
+        `INSERT INTO dl_deletion_tombstones
+           (tombstone_id, target_type, target_key, generation, source_generation, created_at_ms)
+         VALUES ('tombstone-terminal-owner', 'source', ?, 1, 0, 1)`,
+        targetKey,
+      );
+      seed.run(
+        `INSERT INTO dl_lifecycle_operations
+           (operation_id, target_type, target_key, turn_id, agent_registration_id,
+            connector_installation_id, native_session_id, native_turn_id, project_id,
+            deletion_generation, source_generation, status, created_at_ms)
+         VALUES ('operation-terminal-owner', 'source', ?, 'turn-terminal-owner',
+                 'registration-terminal-owner', 'installation-terminal-owner',
+                 'session-terminal-owner', 'native-turn-terminal-owner',
+                 'project-terminal-owner', 1, 0, 'pending', 1)`,
+        targetKey,
+      );
+      seed.run(
+        `INSERT INTO dl_lifecycle_participant_results
+           (operation_id, participant_name, participant_order, status,
+            attempts, next_retry_at_ms)
+         VALUES ('operation-terminal-owner', 'retired-owner', 0, 'pending', 0, 1)`,
+      );
+      seed.close();
+
+      const core = await startCore({
+        codexProbe: NOT_DETECTED_PROBE,
+        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+        dataDir,
+        platform,
+        port: await freePort(),
+        autoOpen: false,
+      });
+      running.push(core);
+      const observer = openDatabase(databasePath, 5000);
+      let operation: { status: string } | undefined;
+      const deadline = Date.now() + 7_000;
+      while (Date.now() < deadline) {
+        operation = observer.get<{ status: string }>(
+          "SELECT status FROM dl_lifecycle_operations WHERE operation_id = 'operation-terminal-owner'",
+        );
+        if (operation?.status === 'failed') {
+          break;
+        }
+        await new Promise<void>((resolveWait) => setTimeout(resolveWait, 25));
+      }
+
+      expect(operation).toEqual({ status: 'failed' });
+      expect(
+        observer.get<{ status: string; attempts: number; next_retry_at_ms: number | null }>(
+          `SELECT status, attempts, next_retry_at_ms
+           FROM dl_lifecycle_participant_results
+           WHERE operation_id = 'operation-terminal-owner' AND participant_name = 'retired-owner'`,
+        ),
+      ).toEqual({ status: 'failed', attempts: 5, next_retry_at_ms: null });
+      expect(
+        observer.get<{ code: string; object_key: string }>(
+          `SELECT code, object_key FROM app_needs_attention
+           WHERE code = 'SOURCE_DELETION_FAILED' AND object_key = 'source-deletion'`,
+        ),
+      ).toEqual({ code: 'SOURCE_DELETION_FAILED', object_key: 'source-deletion' });
+      expect(new DiagnosticsReadModel(observer, new ActivityLog(observer)).summary()).toMatchObject({
+        pendingJobs: 0,
+        failedJobs: 1,
+      });
+      await new Promise<void>((resolveWait) => setTimeout(resolveWait, 500));
+      expect(
+        observer.get<{ attempts: number }>(
+          `SELECT attempts FROM dl_lifecycle_participant_results
+           WHERE operation_id = 'operation-terminal-owner' AND participant_name = 'retired-owner'`,
+        ),
+      ).toEqual({ attempts: 5 });
+      observer.close();
+      await core.close();
+      running.pop();
+
+      // Needs Attention is a projection. If it is lost, the failed owner row
+      // recreates it at the next boot instead of relying on the callback gap.
+      const withoutProjection = openDatabase(databasePath, 5000);
+      withoutProjection.run(
+        "DELETE FROM app_needs_attention WHERE code = 'SOURCE_DELETION_FAILED'",
+      );
+      withoutProjection.close();
+      const restarted = await startCore({
+        codexProbe: NOT_DETECTED_PROBE,
+        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+        dataDir,
+        platform,
+        port: core.port,
+        autoOpen: false,
+      });
+      running.push(restarted);
+      const afterRestart = openDatabase(databasePath, 5000);
+      expect(
+        afterRestart.get<{ code: string; object_key: string }>(
+          `SELECT code, object_key FROM app_needs_attention
+           WHERE code = 'SOURCE_DELETION_FAILED' AND object_key = 'source-deletion'`,
+        ),
+      ).toEqual({ code: 'SOURCE_DELETION_FAILED', object_key: 'source-deletion' });
+      afterRestart.close();
+    },
+    12_000,
+  );
+
   it('stores the long-lived bootstrap credential only in SecureCredentialStore', async () => {
     const dataDir = makeDataDir();
     const platform = new FakePlatformAdapter(dataDir);
@@ -290,14 +612,28 @@ describe('core lifecycle', () => {
       autoOpen: false,
     });
     running.push(core);
-    const runtime = new ControlCenterRuntimeFiles(dataDir).read();
+    const runtimeFiles = new ControlCenterRuntimeFiles(dataDir);
+    const runtime = runtimeFiles.read();
 
     expect(existsSync(credentialPath)).toBe(false);
     expect(runtime).toMatchObject({ installationId: expect.any(String) });
+    expect(runtimeFiles.readInstallationIdentity()).toBe(runtime?.installationId);
+    expect(runtimeFiles.listCredentialAccounts()).toEqual(
+      expect.arrayContaining([
+        {
+          service: CONTROL_CENTER_BOOTSTRAP_SERVICE,
+          account: runtime?.bootstrapCredentialAccount,
+        },
+        {
+          service: CONNECTOR_BOOTSTRAP_SERVICE,
+          account: runtime?.bootstrapCredentialAccount,
+        },
+      ]),
+    );
     expect(
       await platform.credentials.read(
         CONTROL_CENTER_BOOTSTRAP_SERVICE,
-        (runtime as { installationId: string }).installationId,
+        (runtime as { bootstrapCredentialAccount: string }).bootstrapCredentialAccount,
       ),
     ).toEqual(expect.any(String));
   });
@@ -323,7 +659,7 @@ describe('core lifecycle', () => {
     expect(
       await platform.credentials.read(
         CONTROL_CENTER_BOOTSTRAP_SERVICE,
-        (runtime as { installationId: string }).installationId,
+        (runtime as { bootstrapCredentialAccount: string }).bootstrapCredentialAccount,
       ),
     ).not.toBe(legacySecret);
   });
@@ -385,7 +721,114 @@ describe('core lifecycle', () => {
     ).toBeNull();
   });
 
-  it('recovers browser session cookies and UserControl state across core restarts', async () => {
+  it('attempts cleanup of every newly-created credential before reporting startup failure', async () => {
+    const dataDir = makeDataDir();
+    const memory = new InMemorySecureCredentialStore();
+    const deleteAttempts: string[] = [];
+    const credentials: SecureCredentialStore = {
+      read: (service, account) => memory.read(service, account),
+      create: (service, account, secret) => memory.create(service, account, secret),
+      delete: (service) => {
+        deleteAttempts.push(service);
+        return Promise.reject(new Error(`delete failed: ${service}`));
+      },
+    };
+
+    const result = startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform: new FakePlatformAdapter(dataDir, credentials),
+      port: 0,
+      autoOpen: false,
+    });
+
+    await expect(result).rejects.toMatchObject({
+      errors: [
+        expect.any(ControlCenterPortInvalid),
+        expect.any(Error),
+        expect.any(Error),
+      ],
+    });
+    expect(deleteAttempts).toEqual([
+      CONTROL_CENTER_BOOTSTRAP_SERVICE,
+      CONNECTOR_BOOTSTRAP_SERVICE,
+    ]);
+  });
+
+  it('holds new mutations outside the whole online restore, including staging', async () => {
+    const dataDir = makeDataDir();
+    const credentials = new PausableBackupCredentialStore();
+    const platform = new FakePlatformAdapter(dataDir, credentials);
+    const port = await freePort();
+    const core = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port,
+      autoOpen: false,
+    });
+    running.push(core);
+    const browser = await bootstrapBrowserSession(dataDir, platform);
+    const canonical = new URL(browser.canonicalUrl);
+    const base = `http://127.0.0.1:${port}`;
+    const writeHeaders = {
+      host: canonical.host,
+      origin: canonical.origin,
+      'x-sapilume-web-session': browser.sessionToken,
+      'content-type': 'application/json',
+      'x-sapilume-csrf': browser.csrf,
+    };
+    const backupPath = join(dataDir, 'before-online-restore.sapbk');
+    const backup = await http(
+      'POST',
+      `${base}/api/v1/backup/create`,
+      writeHeaders,
+      JSON.stringify({ destinationPath: backupPath }),
+    );
+    expect(backup.status).toBe(200);
+
+    const pause = credentials.pauseNextBackupRead();
+    const restoring = http(
+      'POST',
+      `${base}/api/v1/backup/restore`,
+      writeHeaders,
+      JSON.stringify({ path: backupPath }),
+    );
+    await pause.started;
+
+    let lateMutationSettled = false;
+    const lateMutation = http(
+      'POST',
+      `${base}/api/v1/user-control/projects`,
+      writeHeaders,
+      JSON.stringify({ name: 'After restore started' }),
+    ).then((response) => {
+      lateMutationSettled = true;
+      return response;
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(lateMutationSettled).toBe(false);
+
+    pause.release();
+    expect((await restoring).status).toBe(200);
+    expect((await lateMutation).status).toBe(200);
+    const session = await http('GET', `${base}/api/v1/session`, {
+      host: canonical.host,
+      'x-sapilume-web-session': browser.sessionToken,
+    });
+    expect(session.status).toBe(200);
+    expect(
+      (JSON.parse(session.body) as { projects: Array<{ name: string }> }).projects,
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'After restore started' }),
+      ]),
+    );
+  });
+
+  it('recovers explicit browser sessions and UserControl state across core restarts', async () => {
     const dataDir = makeDataDir();
     const platform = new FakePlatformAdapter(dataDir);
     const port = await freePort();
@@ -402,7 +845,7 @@ describe('core lifecycle', () => {
       {
         host: canonical.host,
         origin: canonical.origin,
-        cookie: browserSession.cookie,
+        'x-sapilume-web-session': browserSession.sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': browserSession.csrf,
       },
@@ -417,7 +860,7 @@ describe('core lifecycle', () => {
 
     const recovered = await http('GET', `${base}/api/v1/session`, {
       host: canonical.host,
-      cookie: browserSession.cookie,
+      'x-sapilume-web-session': browserSession.sessionToken,
     });
     expect(recovered.status).toBe(200);
     const state = JSON.parse(recovered.body) as {
@@ -435,7 +878,7 @@ describe('core lifecycle', () => {
 
     const live = await http('GET', `http://127.0.0.1:${port}/health/live`);
     expect(live.status).toBe(200);
-    expect(JSON.parse(live.body)).toEqual({ status: 'ok' });
+    expect(JSON.parse(live.body)).toMatchObject({ status: 'ok', runtimeId: expect.any(String) });
   });
 
   it('keeps the SQLite handle private to the core composition', async () => {
@@ -486,7 +929,7 @@ describe('core lifecycle', () => {
     const wrongCredentials = new InMemorySecureCredentialStore();
     await wrongCredentials.create(
       CONTROL_CENTER_BOOTSTRAP_SERVICE,
-      runtime.installationId,
+      runtime.bootstrapCredentialAccount,
       'wrong-credential-that-is-long-enough',
     );
     const launcherPlatform = new FakePlatformAdapter(dataDir, wrongCredentials);
@@ -543,7 +986,9 @@ describe('core lifecycle', () => {
         cli: { version: '0.142.0', error: null },
         desktop: { version: null, error: null },
         ideExtensionDetected: false,
+        ideExtensionError: null,
         codexInstallationId: 'codex-installation-1',
+        codexInstallationIdError: null,
       }),
   };
 
@@ -556,7 +1001,7 @@ describe('core lifecycle', () => {
     const canonical = new URL(browserSession.canonicalUrl);
     const response = await http('GET', `http://127.0.0.1:${port}/api/v1/session`, {
       host: canonical.host,
-      cookie: browserSession.cookie,
+      'x-sapilume-web-session': browserSession.sessionToken,
     });
     expect(response.status).toBe(200);
     return (JSON.parse(response.body) as { agents: Array<Record<string, unknown>> }).agents;
@@ -630,7 +1075,7 @@ describe('core lifecycle', () => {
       {
         host: canonical.host,
         origin: canonical.origin,
-        cookie: browserSession.cookie,
+        'x-sapilume-web-session': browserSession.sessionToken,
         'content-type': 'application/json',
         'x-sapilume-csrf': browserSession.csrf,
       },

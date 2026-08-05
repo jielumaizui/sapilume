@@ -8,8 +8,8 @@ import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtime-repository.js';
 import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-session-repository.js';
 import { SqliteConnectorInboxRepository } from '../../adapters/sqlite/connector-inbox-repository.js';
+import { SqliteConnectorTurnRepository } from '../../adapters/sqlite/connector-turn-repository.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
-import { SqliteDurableJobRepository } from '../../adapters/sqlite/durable-job-repository.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
@@ -17,6 +17,7 @@ import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import {
   InMemorySecureCredentialStore,
@@ -37,15 +38,21 @@ const DETECTED: CodexProbeResult = {
   cli: { version: '0.142.0', error: null },
   desktop: { version: null, error: null },
   ideExtensionDetected: false,
+  ideExtensionError: null,
   codexInstallationId: 'codex-installation-1',
+  codexInstallationIdError: null,
 };
 
 const PLUGIN_INSTALLED: CodexPluginStatus = {
   marketplaceRegistered: true,
+  marketplaceSource: '/marketplace',
+  pluginRegistered: true,
+  cachePresent: true,
   pluginInstalled: true,
   pluginEnabled: true,
   installedVersion: '0.1.0',
   mcpServerConfigured: true,
+  definitionDigest: 'sha256:test-plugin-definition',
   error: null,
 };
 
@@ -87,9 +94,10 @@ describe('secret and content hygiene scan', () => {
       },
       sessions: new SqliteAgentSessionRepository(db),
       credentials,
+      bindingCredentialAccount: () => 'binding-test-codex',
       dataUsesProvider: () => dataLifecycle.getPermissions(),
       inbox: new SqliteConnectorInboxRepository(db),
-      jobs: new SqliteDurableJobRepository(db),
+      turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
       sourceEvidence,
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },

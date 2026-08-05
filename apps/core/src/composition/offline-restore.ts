@@ -9,6 +9,7 @@ import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { config } from '../config.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
 import { ActivityLog } from '../support/activity-log.js';
+import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import { defaultMigrationsDir } from './paths.js';
 import {
@@ -20,6 +21,7 @@ import {
   sealStagedDatabase,
   stageRestoredDatabase,
   type BackupRestorePreview,
+  type StagedRestore,
 } from './backup-restore.js';
 
 export interface OfflineRestoreResult {
@@ -46,6 +48,7 @@ export async function restoreOfflineBackup(input: {
   const requestedDataDir =
     input.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? input.platform.defaultDataDir();
   const lock = acquireCoreInstanceLock(requestedDataDir);
+  let result: OfflineRestoreResult;
   try {
     const dataDir = lock.dataDir;
     const dbPath = join(dataDir, 'sapilume.db');
@@ -58,28 +61,43 @@ export async function restoreOfflineBackup(input: {
     const exists = existsSync(dbPath);
     let currentDb: SqliteDatabase | null = null;
     if (exists) {
+      let candidate: SqliteDatabase | null = null;
       try {
-        const candidate = openDatabase(dbPath, busyTimeoutMs);
+        candidate = openDatabase(dbPath, busyTimeoutMs);
         if (databaseReadable(candidate)) {
           currentDb = candidate;
-        } else {
-          candidate.close();
+          candidate = null;
         }
       } catch {
         currentDb = null;
+      } finally {
+        if (candidate !== null && candidate.isOpen) {
+          candidate.close();
+        }
       }
     }
 
-    const staged = await stageRestoredDatabase(
-      {
-        dataDir,
-        dbPath,
-        credentials: input.platform.credentials,
-        migrationsDir,
-        sqliteBusyTimeoutMs: busyTimeoutMs,
-      },
-      input.backupPath,
-    );
+    let staged: StagedRestore;
+    try {
+      staged = await stageRestoredDatabase(
+        {
+          dataDir,
+          dbPath,
+          credentials: input.platform.credentials,
+          migrationsDir,
+          sqliteBusyTimeoutMs: busyTimeoutMs,
+        },
+        input.backupPath,
+      );
+    } catch (error) {
+      cleanupAndRethrow(error, 'offline restore staging failed and the current database stayed open', [
+        () => {
+          if (currentDb !== null && currentDb.isOpen) {
+            currentDb.close();
+          }
+        },
+      ]);
+    }
 
     let outcome: 'merged' | 'default-deny';
     try {
@@ -92,48 +110,64 @@ export async function restoreOfflineBackup(input: {
         },
       );
       sealStagedDatabase(staged);
-    } catch (error) {
-      if (staged.stagingDb.isOpen) {
-        staged.stagingDb.close();
-      }
-      cleanupStagedRestore(staged.stagingPath);
-      if (currentDb !== null && currentDb.isOpen) {
+      if (currentDb !== null) {
+        if (outcome === 'merged') {
+          checkpointTruncate(currentDb);
+        } else {
+          try {
+            checkpointTruncate(currentDb);
+          } catch {
+            // The explicitly confirmed unreadable-current path still preserves
+            // the main file and WAL/SHM set as its exact rollback image.
+          }
+        }
         currentDb.close();
       }
-      throw error;
-    }
 
-    if (currentDb !== null) {
       try {
-        checkpointTruncate(currentDb);
-      } catch {
-        // Best-effort durability for the pre-restore copy.
-      }
-      currentDb.close();
-    }
-    try {
-      adoptStagedDatabase(dbPath, staged.stagingPath, (adoptedPath) => {
-        const verify = openDatabase(adoptedPath, busyTimeoutMs);
-        try {
-          runMigrations(verify, migrationsDir);
-          new ActivityLog(verify).record(
-            'BACKUP_RESTORED',
-            'backup',
-            input.backupPath,
-            outcome === 'merged'
-              ? `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()}`
-              : `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()} with default-deny permissions (offline, current database unreadable or absent)`,
-          );
-        } finally {
+        adoptStagedDatabase(dbPath, staged.stagingPath, (adoptedPath) => {
+          const verify = openDatabase(adoptedPath, busyTimeoutMs);
+          try {
+            runMigrations(verify, migrationsDir);
+            new ActivityLog(verify).record(
+              'BACKUP_RESTORED',
+              'backup',
+              input.backupPath,
+              outcome === 'merged'
+                ? `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()}`
+                : `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()} with default-deny permissions (offline, current database unreadable or absent)`,
+            );
+          } catch (error) {
+            cleanupAndRethrow(error, 'restored database validation failed and its handle stayed open', [
+              () => verify.close(),
+            ]);
+          }
           verify.close();
-        }
-      });
+        });
+      } catch (error) {
+        throw new RestoreSwitchFailed(error);
+      }
     } catch (error) {
-      cleanupStagedRestore(staged.stagingPath);
-      throw new RestoreSwitchFailed(error);
+      cleanupAndRethrow(error, 'offline restore failed and one or more resources remained', [
+        () => {
+          if (staged.stagingDb.isOpen) {
+            staged.stagingDb.close();
+          }
+        },
+        () => cleanupStagedRestore(staged.stagingPath),
+        () => {
+          if (currentDb !== null && currentDb.isOpen) {
+            currentDb.close();
+          }
+        },
+      ]);
     }
-    return { backup: staged.preview, mergedCurrentState: outcome === 'merged' };
-  } finally {
-    lock.release();
+    result = { backup: staged.preview, mergedCurrentState: outcome === 'merged' };
+  } catch (error) {
+    cleanupAndRethrow(error, 'offline restore failed and its instance lock could not release', [
+      () => lock.release(),
+    ]);
   }
+  lock.release();
+  return result;
 }

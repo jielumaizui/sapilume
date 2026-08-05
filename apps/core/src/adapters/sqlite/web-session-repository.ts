@@ -54,16 +54,16 @@ export class SqliteWebSessionRepository implements WebSessions {
     return session;
   }
 
-  verify(cookieValue: string | undefined): VerifiedWebSession | null {
-    if (!cookieValue) {
+  verify(sessionToken: string | undefined): VerifiedWebSession | null {
+    if (!sessionToken) {
       return null;
     }
-    const separator = cookieValue.indexOf('.');
+    const separator = sessionToken.indexOf('.');
     if (separator <= 0) {
       return null;
     }
-    const sessionId = cookieValue.slice(0, separator);
-    const secret = cookieValue.slice(separator + 1);
+    const sessionId = sessionToken.slice(0, separator);
+    const secret = sessionToken.slice(separator + 1);
     const row = this.db.get<WebSessionRow>(
       'SELECT session_id, secret_hash, csrf_token_hash, expires_at_ms FROM app_web_sessions WHERE session_id = ?',
       sessionId,

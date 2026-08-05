@@ -2,8 +2,15 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { isInvokedAsScript, parseCliArguments, toStartCoreOptions } from './main.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createCoreShutdownHandler,
+  formatInstallLifecycleTargets,
+  isInvokedAsScript,
+  parseCliArguments,
+  toStartCoreOptions,
+} from './main.js';
+import { resolveInstallLayout } from './composition/installer.js';
 
 describe('cli arguments', () => {
   it('rejects --data-dir without a value', () => {
@@ -70,6 +77,27 @@ describe('cli arguments', () => {
   });
 });
 
+describe('install lifecycle target report', () => {
+  it('names every external mutation and preservation boundary before F0-12 actions', () => {
+    const layout = resolveInstallLayout(
+      { HOME: '/tmp/sapilume-report-home', CODEX_HOME: '/tmp/sapilume-report-codex' },
+      '/tmp/sapilume-report-data',
+    );
+    const report = formatInstallLifecycleTargets('uninstall', layout);
+
+    expect(report).toContain('reported before mutation');
+    expect(report).toContain('/tmp/sapilume-report-data (preserved by uninstall)');
+    expect(report).toContain('/tmp/sapilume-report-codex');
+    expect(report).toContain('sapilume-local -> /tmp/sapilume-report-data/codex-marketplace');
+    expect(report).toContain('sapilume@sapilume-local');
+    expect(report).toContain('com.sapilume.core ->');
+    expect(report).toContain('Keychain delete: com.sapilume.control-center.bootstrap');
+    expect(report).toContain('Keychain delete: com.sapilume.connector.bootstrap');
+    expect(report).toContain('Keychain delete: com.sapilume.agent-binding');
+    expect(report).toContain('Keychain preserved: com.sapilume.backup / local-backup-key');
+  });
+});
+
 describe('cli entry detection', () => {
   let dir: string;
 
@@ -104,5 +132,46 @@ describe('cli entry detection', () => {
     expect(isInvokedAsScript(pathToFileURL(main).href, other)).toBe(false);
     expect(isInvokedAsScript(pathToFileURL(main).href, undefined)).toBe(false);
     expect(isInvokedAsScript(pathToFileURL(main).href, join(dir, 'missing.js'))).toBe(false);
+  });
+});
+
+describe('serve shutdown', () => {
+  it('coalesces repeated signals into one close and exits zero after cleanup', async () => {
+    let finishClose: (() => void) | null = null;
+    const close = vi.fn(
+      () =>
+        new Promise<void>((resolveClose) => {
+          finishClose = resolveClose;
+        }),
+    );
+    const exits: number[] = [];
+    const shutdown = createCoreShutdownHandler(
+      { close },
+      { exit: (code) => exits.push(code), reportError: vi.fn() },
+    );
+
+    shutdown();
+    shutdown();
+    expect(close).toHaveBeenCalledTimes(1);
+    (finishClose as (() => void) | null)?.();
+    await Promise.resolve();
+    expect(exits).toEqual([0]);
+  });
+
+  it('reports cleanup failure and exits non-zero without an unhandled rejection', async () => {
+    const reports: string[] = [];
+    const exits: number[] = [];
+    const shutdown = createCoreShutdownHandler(
+      { close: () => Promise.reject(new Error('database close failed')) },
+      { exit: (code) => exits.push(code), reportError: (message) => reports.push(message) },
+    );
+
+    shutdown();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(reports).toEqual([
+      'Sapilume core shutdown failed: database close failed',
+    ]);
+    expect(exits).toEqual([1]);
   });
 });

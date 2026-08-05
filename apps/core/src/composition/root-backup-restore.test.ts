@@ -1,11 +1,12 @@
 import { createServer as createTcpServer } from 'node:net';
 import { request as httpRequest } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
+import { openDatabase } from '../adapters/sqlite/database.js';
 import { openControlCenter } from './control-center-launcher.js';
 import { startCore, type RunningCore } from './root.js';
 
@@ -15,7 +16,9 @@ const NOT_DETECTED_PROBE = {
       cli: { version: null, error: null },
       desktop: { version: null, error: null },
       ideExtensionDetected: false,
+      ideExtensionError: null,
       codexInstallationId: null,
+      codexInstallationIdError: null,
     }),
 };
 
@@ -23,10 +26,14 @@ const PLUGIN_NOT_INSTALLED_PROBE = {
   probeCodexPlugin: () =>
     Promise.resolve({
       marketplaceRegistered: false,
+      marketplaceSource: null,
+      pluginRegistered: false,
+      cachePresent: false,
       pluginInstalled: false,
       pluginEnabled: false,
       installedVersion: null,
       mcpServerConfigured: false,
+      definitionDigest: null,
       error: null,
     }),
 };
@@ -118,16 +125,17 @@ async function bootstrapBrowserSession(
     },
     JSON.stringify({ ticket }),
   );
-  const setCookie = bootstrap.headers['set-cookie'];
-  const cookie = (Array.isArray(setCookie) ? setCookie[0] : setCookie)?.split(';')[0] as string;
-  const csrf = (JSON.parse(bootstrap.body) as { csrfToken: string }).csrfToken;
+  const bootstrapBody = JSON.parse(bootstrap.body) as {
+    sessionToken: string;
+    csrfToken: string;
+  };
   return {
     base: `http://127.0.0.1:${canonical.port}`,
     headers: {
       host: canonical.host,
       origin: canonical.origin,
-      cookie,
-      'x-sapilume-csrf': csrf,
+      'x-sapilume-web-session': bootstrapBody.sessionToken,
+      'x-sapilume-csrf': bootstrapBody.csrfToken,
       'content-type': 'application/json',
     },
   };
@@ -144,6 +152,14 @@ async function startTestCore(dataDir: string, platform: FakePlatformAdapter): Pr
   });
   running.push(core);
   return core;
+}
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
 }
 
 async function createProjectViaApi(session: BrowserSession, name: string): Promise<void> {
@@ -180,6 +196,7 @@ describe('online backup/restore through the loopback API', () => {
     expect(created.status).toBe(200);
     const backup = JSON.parse(created.body) as { path: string; sizeBytes: number };
     expect(backup.path.endsWith('.sapbk')).toBe(true);
+    expect(JSON.parse(created.body)).toMatchObject({ supportWarning: null });
 
     // State diverges after the backup: a new project exists only in the live db.
     await createProjectViaApi(session, 'after-backup');
@@ -198,7 +215,7 @@ describe('online backup/restore through the loopback API', () => {
     };
     expect(restoreBody.backup.inventory.projects).toBe(1);
 
-    // The same cookie/CSRF pair still works against the restored database,
+    // The same explicit session/CSRF pair still works against the restored database,
     // and the post-backup project is gone.
     expect(await projectNamesViaApi(session)).toEqual(['before-backup']);
 
@@ -232,6 +249,135 @@ describe('online backup/restore through the loopback API', () => {
     expect(JSON.parse(response.body)).toMatchObject({
       error: { code: 'BACKUP_ARCHIVE_INVALID' },
     });
+    expect(await projectNamesViaApi(session)).toEqual(['stable']);
+  });
+
+  it('reports a completed backup plus a durable warning when its support log fails', async () => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    await startTestCore(dataDir, platform);
+    const session = await bootstrapBrowserSession(dataDir, platform);
+    const database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
+    try {
+      database.exec(
+        `CREATE TRIGGER reject_backup_activity
+         BEFORE INSERT ON app_activity_log
+         WHEN NEW.kind = 'BACKUP_CREATED'
+         BEGIN SELECT RAISE(ABORT, 'backup activity rejected'); END`,
+      );
+    } finally {
+      database.close();
+    }
+
+    const firstPath = join(dataDir, 'warning-first.sapbk');
+    const created = await http(
+      'POST',
+      `${session.base}/api/v1/backup/create`,
+      session.headers,
+      JSON.stringify({ destinationPath: firstPath }),
+    );
+    expect(created.status).toBe(200);
+    expect(JSON.parse(created.body)).toMatchObject({
+      path: firstPath,
+      supportWarning: 'ACTIVITY_LOG_WRITE_FAILED',
+    });
+    expect(existsSync(firstPath)).toBe(true);
+
+    const warnedSession = await http('GET', `${session.base}/api/v1/session`, session.headers);
+    expect(warnedSession.status).toBe(200);
+    expect(
+      (JSON.parse(warnedSession.body) as { needsAttention: Array<{ code: string }> })
+        .needsAttention,
+    ).toContainEqual(expect.objectContaining({ code: 'ACTIVITY_LOG_WRITE_FAILED' }));
+
+    const repairedDatabase = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
+    try {
+      repairedDatabase.exec('DROP TRIGGER reject_backup_activity');
+    } finally {
+      repairedDatabase.close();
+    }
+    const second = await http(
+      'POST',
+      `${session.base}/api/v1/backup/create`,
+      session.headers,
+      JSON.stringify({ destinationPath: join(dataDir, 'warning-second.sapbk') }),
+    );
+    expect(second.status).toBe(200);
+    expect(JSON.parse(second.body)).toMatchObject({ supportWarning: null });
+    const recoveredSession = await http('GET', `${session.base}/api/v1/session`, session.headers);
+    expect(
+      (JSON.parse(recoveredSession.body) as { needsAttention: Array<{ code: string }> })
+        .needsAttention,
+    ).not.toContainEqual(expect.objectContaining({ code: 'ACTIVITY_LOG_WRITE_FAILED' }));
+  });
+
+  it('waits for an in-flight database request before switching and queues later requests', async () => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    let blockProbe = false;
+    const probeStarted = deferred();
+    const releaseProbe = deferred();
+    const core = await startCore({
+      codexProbe: {
+        probeCodex: async () => {
+          if (blockProbe) {
+            probeStarted.resolve();
+            await releaseProbe.promise;
+          }
+          return {
+            cli: { version: null, error: null },
+            desktop: { version: null, error: null },
+            ideExtensionDetected: false,
+            ideExtensionError: null,
+            codexInstallationId: null,
+            codexInstallationIdError: null,
+          };
+        },
+      },
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port: await freePort(),
+      autoOpen: false,
+    });
+    running.push(core);
+    const session = await bootstrapBrowserSession(dataDir, platform);
+    await createProjectViaApi(session, 'stable');
+    const created = await http(
+      'POST',
+      `${session.base}/api/v1/backup/create`,
+      session.headers,
+      '{}',
+    );
+    const backup = JSON.parse(created.body) as { path: string };
+
+    blockProbe = true;
+    const reprobe = http(
+      'POST',
+      `${session.base}/api/v1/agents/reprobe`,
+      session.headers,
+      '{}',
+    );
+    await probeStarted.promise;
+    const restore = http(
+      'POST',
+      `${session.base}/api/v1/backup/restore`,
+      session.headers,
+      JSON.stringify({ path: backup.path }),
+    );
+    const queuedRead = http('GET', `${session.base}/api/v1/session`, session.headers);
+
+    const early = await Promise.race([
+      Promise.all([restore, queuedRead]).then(() => 'settled' as const),
+      new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 50)),
+    ]);
+    expect(early).toBe('waiting');
+
+    blockProbe = false;
+    releaseProbe.resolve();
+    expect((await reprobe).status).toBe(200);
+    expect((await restore).status).toBe(200);
+    expect((await queuedRead).status).toBe(200);
     expect(await projectNamesViaApi(session)).toEqual(['stable']);
   });
 

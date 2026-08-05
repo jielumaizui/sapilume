@@ -1,7 +1,5 @@
 import { z } from 'zod';
 import {
-  AgentConnectionReasonCodeSchema,
-  AgentConnectionStateSchema,
   AgentObservedStateSchema,
   type AgentConnectionReasonCode,
   type AgentConnectionState,
@@ -137,6 +135,18 @@ export const AGENT_CONNECTION_REASON_REGISTRY: Record<
       action: 'Plugin installation and the Hook trust prompt arrive with connector setup.',
     },
   },
+  CODEX_PLUGIN_DAMAGED: {
+    zh: {
+      title: 'Sapilume Codex 插件不完整或被修改',
+      impact: '插件清单、Hook 或 MCP 命令与当前 Sapilume 不一致，连接不会被标记为可用。',
+      action: '通过 Connector 设置修复插件，然后在 Codex 中重新确认 Hook 信任。',
+    },
+    en: {
+      title: 'Sapilume Codex plugin is incomplete or modified',
+      impact: 'Its manifest, hooks or MCP command does not match this Sapilume build.',
+      action: 'Repair the plugin from connector setup, then confirm Hook trust again in Codex.',
+    },
+  },
   CODEX_PLUGIN_DISABLED: {
     zh: {
       title: 'Sapilume Codex 插件已被禁用',
@@ -200,7 +210,14 @@ export const AGENT_CONNECTION_REASON_REGISTRY: Record<
 };
 
 /** Every Needs Attention issue code the backend can produce. */
-export const NEEDS_ATTENTION_CODES = ['CONNECTOR_GAP', 'AGENT_REPROBE_FAILED'] as const;
+export const NEEDS_ATTENTION_CODES = [
+  'CONNECTOR_GAP',
+  'AGENT_REPROBE_FAILED',
+  'CONNECTOR_EVENT_FAILED',
+  'SOURCE_DELETION_FAILED',
+  'BACKGROUND_WORK_FAILED',
+  'ACTIVITY_LOG_WRITE_FAILED',
+] as const;
 export type NeedsAttentionCode = (typeof NEEDS_ATTENTION_CODES)[number];
 
 /** Bilingual text + preferred action for Needs Attention issue codes. */
@@ -227,6 +244,54 @@ export const NEEDS_ATTENTION_REGISTRY: Record<NeedsAttentionCode, AgentConnectio
       title: 'Agent re-detection failed after a restore',
       impact: 'The restore completed, but agent state may be stale afterwards.',
       action: 'Use "Re-detect" in the Agents section; if it keeps failing, run sapilume doctor for local diagnostics.',
+    },
+  },
+  CONNECTOR_EVENT_FAILED: {
+    zh: {
+      title: '已接受的对话事件处理失败',
+      impact: '至少一个已耐久接受的事件在有界重试后仍未提交；其临时正文已按 Inbox 规则清理，不会继续无限重试。',
+      action: '运行 sapilume doctor 查看最后错误；修复原因后由新的 Hook observation 重新提交。',
+    },
+    en: {
+      title: 'An accepted conversation event failed',
+      impact: 'At least one durably accepted event did not commit after bounded retries; its temporary Inbox content was cleared and it will not retry forever.',
+      action: 'Run sapilume doctor for the latest error, then let a new Hook observation submit again after fixing the cause.',
+    },
+  },
+  SOURCE_DELETION_FAILED: {
+    zh: {
+      title: '来源删除未完全传播',
+      impact: '删除屏障仍然有效，旧内容不会复活，但至少一个 Sapilume 存储 owner 在有界重试后仍未完成清理。',
+      action: '运行 sapilume doctor 排查失败 owner；修复原因后重新发起该来源删除。',
+    },
+    en: {
+      title: 'Source deletion did not fully propagate',
+      impact: 'The deletion barrier remains effective and prevents old content from returning, but at least one Sapilume storage owner did not finish cleanup after bounded retries.',
+      action: 'Run sapilume doctor to inspect the failed owner, then request deletion again after fixing the cause.',
+    },
+  },
+  BACKGROUND_WORK_FAILED: {
+    zh: {
+      title: '后台持久任务执行失败',
+      impact: '待处理工作仍保留在各自的权威状态中，但当前执行循环发生了结构性异常。',
+      action: '运行 sapilume doctor 查看诊断；重启后若仍出现，请保留日志排查。',
+    },
+    en: {
+      title: 'Background durable work failed',
+      impact: 'Pending work remains in its authoritative owner state, but the worker loop hit an unexpected structural failure.',
+      action: 'Run sapilume doctor; if the issue returns after restart, retain the logs for diagnosis.',
+    },
+  },
+  ACTIVITY_LOG_WRITE_FAILED: {
+    zh: {
+      title: '操作日志写入失败',
+      impact: '主操作已按界面上的结果完成，但对应的支持诊断记录未能保存。',
+      action: '运行 sapilume doctor 查看诊断；若重启后仍出现，请保留日志排查。',
+    },
+    en: {
+      title: 'Activity log write failed',
+      impact: 'The primary operation completed as reported in the UI, but its supporting diagnostic record could not be saved.',
+      action: 'Run sapilume doctor; if the issue returns after restart, retain the logs for diagnosis.',
     },
   },
 };

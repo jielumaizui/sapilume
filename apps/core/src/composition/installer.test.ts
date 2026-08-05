@@ -1,7 +1,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
+import {
+  agentBindingCredentialAccount,
+  bootstrapCredentialAccount,
+} from '@sapilume/contracts/credential-account';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
@@ -11,6 +18,7 @@ import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
 import {
   ExternalChangeInventory,
+  InstallLayoutInvalid,
   InstallerRuntimeInvalid,
   InstallerStepFailed,
   InstallerUninstallIncomplete,
@@ -24,7 +32,8 @@ import {
   type PluginInstallPort,
 } from './installer.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
-import { codexPluginTemplatesDir, defaultCodexBridgeMainPath, defaultMigrationsDir } from './paths.js';
+import { InstallerOperationInProgress } from './installer-operation-lock.js';
+import { codexPluginTemplatesDir, defaultMigrationsDir } from './paths.js';
 
 const tempDirs: string[] = [];
 
@@ -147,16 +156,22 @@ class FakeLauncher implements CoreLauncher {
 
 class FakeSupervision implements CoreSupervision {
   downWaits = 0;
+  readonly downPids: Array<number | null> = [];
   healthy = true;
   /** Pid reported by the healthy runtime descriptor; matches the launcher by default. */
   healthyPid: number | null = 4242;
+  failOnDown: Error | null = null;
 
   waitUntilHealthy(): Promise<void> {
     return this.healthy ? Promise.resolve() : Promise.reject(new Error('core never came up'));
   }
 
-  waitUntilDown(): Promise<void> {
+  waitUntilDown(expectedPid: number | null): Promise<void> {
     this.downWaits += 1;
+    this.downPids.push(expectedPid);
+    if (this.failOnDown !== null) {
+      return Promise.reject(this.failOnDown);
+    }
     return Promise.resolve();
   }
 
@@ -201,16 +216,39 @@ function makePorts(homeDir: string): InstallerPorts & {
     probePlugin: () =>
       Promise.resolve({
         marketplaceRegistered: false,
+        marketplaceSource: null,
+        pluginRegistered: false,
+        cachePresent: false,
         pluginInstalled: false,
         pluginEnabled: false,
         installedVersion: null,
         mcpServerConfigured: false,
+        definitionDigest: null,
         error: null,
       }),
   };
 }
 
 describe('SapilumeInstaller (fake ports)', () => {
+  it('serializes install, repair and uninstall across the whole lifecycle', async () => {
+    const homeDir = makeDir();
+    const layout = makeLayout(homeDir);
+    const ports = makePorts(homeDir);
+    let finishPluginInstall: (() => void) | null = null;
+    ports.pluginInstaller.install = () =>
+      new Promise<void>((resolveInstall) => {
+        finishPluginInstall = resolveInstall;
+      });
+    const installer = new SapilumeInstaller(layout, ports);
+
+    const first = installer.install();
+    await Promise.resolve();
+    await expect(installer.repair()).rejects.toBeInstanceOf(InstallerOperationInProgress);
+    await expect(installer.uninstall()).rejects.toBeInstanceOf(InstallerOperationInProgress);
+    (finishPluginInstall as (() => void) | null)?.();
+    await first;
+  });
+
   it('installs fresh: plugin, launcher, health wait with pid match, full inventory', async () => {
     const homeDir = makeDir();
     const layout = makeLayout(homeDir);
@@ -369,10 +407,14 @@ describe('SapilumeInstaller (fake ports)', () => {
     ports.probePlugin = () =>
       Promise.resolve({
         marketplaceRegistered: true,
+        marketplaceSource: '/marketplace',
+        pluginRegistered: false,
+        cachePresent: false,
         pluginInstalled: false,
         pluginEnabled: false,
         installedVersion: null,
         mcpServerConfigured: false,
+        definitionDigest: null,
         error: null,
       });
     const failure = await new SapilumeInstaller(layout, ports)
@@ -400,12 +442,56 @@ describe('SapilumeInstaller (fake ports)', () => {
     expect(readdirSync(layout.dataDir).some((name) => name.startsWith('external-change-inventory.json.corrupt-'))).toBe(true);
   });
 
+  it('does not advance in-memory inventory state when the atomic rename fails', () => {
+    const homeDir = makeDir();
+    const layout = makeLayout(homeDir);
+    const inventory = ExternalChangeInventory.load(layout.dataDir);
+    inventory.upsert({
+      kind: 'codex-plugin',
+      objectRef: 'sapilume@sapilume-local',
+      action: 'installed',
+      revertAction: 'remove plugin',
+    });
+    const inventoryPath = join(layout.dataDir, 'external-change-inventory.json');
+    rmSync(inventoryPath);
+    mkdirSync(inventoryPath);
+
+    expect(() =>
+      inventory.upsert({
+        kind: 'core-launch-agent',
+        objectRef: layout.launcherPlistPath,
+        action: 'installed',
+        revertAction: 'remove launch agent',
+      }),
+    ).toThrow();
+    expect(inventory.list().map((entry) => entry.kind)).toEqual(['codex-plugin']);
+    expect(
+      readdirSync(layout.dataDir).filter((name) =>
+        name.startsWith('external-change-inventory.json.tmp-'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('does not treat an unreadable inventory path as an empty ownership record', async () => {
+    const homeDir = makeDir();
+    const layout = makeLayout(homeDir);
+    mkdirSync(join(layout.dataDir, 'external-change-inventory.json'), { recursive: true });
+    const ports = makePorts(homeDir);
+
+    await expect(new SapilumeInstaller(layout, ports).install()).rejects.toThrow();
+    expect(ports.pluginInstaller.calls).toEqual([]);
+    expect(ports.launcher.calls).toEqual([]);
+  });
+
   it('uninstall reverts every external change but keeps user data', async () => {
     const homeDir = makeDir();
     const layout = makeLayout(homeDir);
     const ports = makePorts(homeDir);
     const installer = new SapilumeInstaller(layout, ports);
     await installer.install();
+    new ControlCenterRuntimeFiles(layout.dataDir).ensureInstallationIdentity(
+      'installation-user-data',
+    );
     // User data marker: SourceEvidence/Projects live in this file family.
     writeFileSync(join(layout.dataDir, 'sapilume.db'), 'user-data');
 
@@ -414,6 +500,7 @@ describe('SapilumeInstaller (fake ports)', () => {
     expect(ports.launcher.calls).toContain('removePlist');
     expect(ports.pluginInstaller.calls.some((call) => call.startsWith('uninstall:'))).toBe(true);
     expect(ports.supervision.downWaits).toBe(1);
+    expect(ports.supervision.downPids).toEqual([4242]);
     expect(existsSync(join(layout.dataDir, 'external-change-inventory.json'))).toBe(false);
     expect(readFileSync(join(layout.dataDir, 'sapilume.db'), 'utf8')).toBe('user-data');
   });
@@ -451,6 +538,90 @@ describe('SapilumeInstaller (fake ports)', () => {
     expect(existsSync(join(layout.dataDir, 'sapilume.db'))).toBe(true);
   });
 
+  it('removes every deterministic credential after the whole data directory was deleted', async () => {
+    const homeDir = makeDir();
+    const layout = makeLayout(homeDir);
+    const ports = makePorts(homeDir);
+    const scopedAccount = bootstrapCredentialAccount(layout.dataDir);
+    const bindingAccount = agentBindingCredentialAccount(layout.dataDir, 'codex');
+    await ports.credentials.create(
+      'com.sapilume.control-center.bootstrap',
+      scopedAccount,
+      'control-secret-that-is-long-enough',
+    );
+    await ports.credentials.create(
+      'com.sapilume.connector.bootstrap',
+      scopedAccount,
+      'connector-secret-that-is-long-enough',
+    );
+    await ports.credentials.create(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      bindingAccount,
+      'binding-secret-that-is-long-enough',
+    );
+    mkdirSync(layout.dataDir, { recursive: true });
+    writeFileSync(join(layout.dataDir, 'installation.identity.json'), 'lost with data dir');
+    rmSync(layout.dataDir, { recursive: true });
+
+    await new SapilumeInstaller(layout, ports).uninstall();
+
+    await expect(
+      ports.credentials.read('com.sapilume.control-center.bootstrap', scopedAccount),
+    ).resolves.toBeNull();
+    await expect(
+      ports.credentials.read('com.sapilume.connector.bootstrap', scopedAccount),
+    ).resolves.toBeNull();
+    await expect(
+      ports.credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, bindingAccount),
+    ).resolves.toBeNull();
+  });
+
+  it('uses the retained account registry to clean every Keychain item when SQLite is corrupt', async () => {
+    const homeDir = makeDir();
+    const layout = makeLayout(homeDir);
+    const ports = makePorts(homeDir);
+    const runtimeFiles = new ControlCenterRuntimeFiles(layout.dataDir);
+    runtimeFiles.ensureInstallationIdentity('installation-corrupt-db');
+    const accounts = [
+      ['com.sapilume.control-center.bootstrap', 'installation-corrupt-db'],
+      ['com.sapilume.connector.bootstrap', 'installation-corrupt-db'],
+      [AGENT_BINDING_CREDENTIAL_SERVICE, 'binding-registration-1'],
+    ] as const;
+    for (const [service, account] of accounts) {
+      runtimeFiles.recordCredentialAccount(service, account);
+      await ports.credentials.create(service, account, 'secret');
+    }
+    writeFileSync(join(layout.dataDir, 'sapilume.db'), 'not a sqlite database');
+
+    await new SapilumeInstaller(layout, ports).uninstall();
+
+    for (const [service, account] of accounts) {
+      await expect(ports.credentials.read(service, account)).resolves.toBeNull();
+    }
+    expect(runtimeFiles.listCredentialAccounts()).toEqual([]);
+    expect(readFileSync(join(layout.dataDir, 'sapilume.db'), 'utf8')).toBe(
+      'not a sqlite database',
+    );
+  });
+
+  it('reports an unverifiable credential cleanup instead of silently succeeding', async () => {
+    const homeDir = makeDir();
+    const layout = makeLayout(homeDir);
+    const ports = makePorts(homeDir);
+    mkdirSync(layout.dataDir, { recursive: true });
+    writeFileSync(join(layout.dataDir, 'sapilume.db'), 'not a sqlite database');
+
+    const failure = await new SapilumeInstaller(layout, ports)
+      .uninstall()
+      .catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(InstallerUninstallIncomplete);
+    expect((failure as InstallerUninstallIncomplete).failures).toEqual(
+      expect.arrayContaining([expect.objectContaining({ step: 'keychain-credentials' })]),
+    );
+    expect(existsSync(join(layout.dataDir, 'uninstall.in-progress'))).toBe(true);
+  });
+
   it('a failing revert keeps the inventory entry and reports recovery actions', async () => {
     const homeDir = makeDir();
     const layout = makeLayout(homeDir);
@@ -475,6 +646,31 @@ describe('SapilumeInstaller (fake ports)', () => {
     await installer.uninstall();
     expect(ExternalChangeInventory.load(layout.dataDir).list()).toEqual([]);
   });
+
+  it('keeps the LaunchAgent inventory and shutdown marker until the exact pid is down', async () => {
+    const homeDir = makeDir();
+    const layout = makeLayout(homeDir);
+    const ports = makePorts(homeDir);
+    const installer = new SapilumeInstaller(layout, ports);
+    await installer.install();
+    ports.supervision.failOnDown = new Error('pid still alive');
+
+    const failure = await installer.uninstall().catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(InstallerUninstallIncomplete);
+    expect((failure as InstallerUninstallIncomplete).failures).toEqual(
+      expect.arrayContaining([expect.objectContaining({ step: 'core-stop' })]),
+    );
+    expect(
+      ExternalChangeInventory.load(layout.dataDir).list().map((entry) => entry.kind),
+    ).toContain('core-launch-agent');
+    expect(ports.launcher.readInstalledPlist()).not.toBeNull();
+    expect(existsSync(join(layout.dataDir, 'uninstall.in-progress'))).toBe(true);
+
+    ports.supervision.failOnDown = null;
+    await installer.uninstall();
+    expect(existsSync(join(layout.dataDir, 'uninstall.in-progress'))).toBe(false);
+  });
 });
 
 describe('resolveInstallLayout', () => {
@@ -498,39 +694,94 @@ describe('resolveInstallLayout', () => {
       '/tmp/flag-data',
     );
   });
+
+  it('normalizes relative paths and rejects empty overrides', () => {
+    const layout = resolveInstallLayout(
+      { HOME: 'relative-home', CODEX_HOME: 'relative-codex' },
+      'relative-data',
+    );
+    expect(layout.homeDir).toMatch(/^\//);
+    expect(layout.dataDir).toMatch(/^\//);
+    expect(layout.codexHome).toMatch(/^\//);
+    expect(() => resolveInstallLayout({ HOME: '' })).toThrow(InstallLayoutInvalid);
+    expect(() => resolveInstallLayout({ HOME: '/tmp/home', CODEX_HOME: '' })).toThrow(
+      InstallLayoutInvalid,
+    );
+  });
 });
 
 describe('RuntimeFileCoreSupervision', () => {
+  it('does not mistake an arbitrary local HTTP 200 for the managed core', async () => {
+    const dir = makeDir();
+    let payload: unknown = { status: 'ok', service: 'unrelated' };
+    const server = createServer((_request, response) => {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify(payload));
+    });
+    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      new ControlCenterRuntimeFiles(dir).publish({
+        runtimeId: 'runtime-reused-port',
+        installationId: 'installation-reused-port',
+        bootstrapCredentialAccount: 'bootstrap-account-reused-port',
+        pid: process.pid,
+        port,
+        canonicalUrl: `http://sapilume-installation-reused-port-${port}.localhost:${port}/`,
+        startedAtMs: Date.now(),
+      });
+      const supervision = new RuntimeFileCoreSupervision(dir);
+
+      await expect(supervision.healthyCorePid()).resolves.toBeNull();
+      payload = { status: 'ok', runtimeId: 'unrelated-runtime' };
+      await expect(supervision.healthyCorePid()).resolves.toBeNull();
+      payload = { status: 'ok', runtimeId: 'runtime-reused-port' };
+      await expect(supervision.healthyCorePid()).resolves.toBe(process.pid);
+    } finally {
+      await new Promise<void>((resolveClose, rejectClose) =>
+        server.close((error) => (error ? rejectClose(error) : resolveClose())),
+      );
+    }
+  });
+
   it('treats a descriptor with a dead pid as down and clears the stale file', async () => {
     const dir = makeDir();
     const files = new ControlCenterRuntimeFiles(dir);
     // A pid that cannot exist: way beyond any live process.
     files.publish({
+      runtimeId: 'runtime-dead',
       installationId: 'installation-dead',
+      bootstrapCredentialAccount: 'bootstrap-account-dead',
       pid: 16_777_200,
       port: 1,
       canonicalUrl: 'http://sapilume-installation-dead-1.localhost:1/',
       startedAtMs: Date.now(),
     });
     const supervision = new RuntimeFileCoreSupervision(dir);
-    await supervision.waitUntilDown();
+    await supervision.waitUntilDown(null);
     expect(files.read()).toBeNull();
   });
 
-  it('clears a descriptor whose live pid does not answer health (reused or hung)', async () => {
+  it('does not call a live but unhealthy pid down', async () => {
     const dir = makeDir();
     const files = new ControlCenterRuntimeFiles(dir);
     // The current test process is alive but answers no Sapilume health probe.
     files.publish({
+      runtimeId: 'runtime-hung',
       installationId: 'installation-hung',
+      bootstrapCredentialAccount: 'bootstrap-account-hung',
       pid: process.pid,
       port: 1,
       canonicalUrl: 'http://sapilume-installation-hung-1.localhost:1/',
       startedAtMs: Date.now(),
     });
-    const supervision = new RuntimeFileCoreSupervision(dir);
-    await supervision.waitUntilDown();
-    expect(files.read()).toBeNull();
+    const supervision = new RuntimeFileCoreSupervision(dir, {
+      startTimeoutMs: 50,
+      stopTimeoutMs: 50,
+      pollIntervalMs: 5,
+    });
+    await expect(supervision.waitUntilDown(process.pid)).rejects.toThrow(/did not stop/);
+    expect(files.read()).not.toBeNull();
   });
 });
 
@@ -554,6 +805,20 @@ describe('rotateCoreLogs', () => {
       'core.stdout.log.prev',
     ]);
   });
+
+  it('surfaces a rotation failure instead of pretending the bounded-log guarantee held', () => {
+    const dir = makeDir();
+    const logsDir = join(dir, 'logs');
+    mkdirSync(logsDir, { recursive: true });
+    const live = join(logsDir, 'core.stdout.log');
+    writeFileSync(live, 'x'.repeat(11 * 1024 * 1024));
+    // A directory at the exact rotation target makes rename fail reliably.
+    mkdirSync(`${live}.prev`);
+
+    expect(() => rotateCoreLogs(dir)).toThrow();
+    expect(existsSync(live)).toBe(true);
+    expect(existsSync(`${live}.prev`)).toBe(true);
+  });
 });
 
 describe('SapilumeInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
@@ -564,8 +829,8 @@ describe('SapilumeInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
     const pluginInstaller = new CodexPluginInstaller(
       {
         templatesDir: codexPluginTemplatesDir,
-        nodePath: process.execPath,
-        bridgeMainPath: defaultCodexBridgeMainPath,
+        nodePath: layout.nodePath,
+        bridgeMainPath: layout.bridgeMainPath,
         pluginVersion: '0.1.0',
       },
       new ProcessCodexCliRunner(30_000),
@@ -573,14 +838,23 @@ describe('SapilumeInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
     const installer = new SapilumeInstaller(layout, {
       ...ports,
       pluginInstaller,
-      probePlugin: () => new MacosCodexPluginProbe(layout.codexHome).probeCodexPlugin(),
+      probePlugin: () =>
+        new MacosCodexPluginProbe(layout.codexHome, {
+          nodePath: layout.nodePath,
+          bridgeMainPath: layout.bridgeMainPath,
+        }).probeCodexPlugin(),
     });
-    const probe = new MacosCodexPluginProbe(layout.codexHome);
+    const probe = new MacosCodexPluginProbe(layout.codexHome, {
+      nodePath: layout.nodePath,
+      bridgeMainPath: layout.bridgeMainPath,
+    });
 
     await installer.install();
     const installed = await probe.probeCodexPlugin();
     expect(installed).toMatchObject({
       marketplaceRegistered: true,
+      pluginRegistered: true,
+      cachePresent: true,
       pluginInstalled: true,
       installedVersion: '0.1.0',
     });
@@ -591,11 +865,20 @@ describe('SapilumeInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
     expect((await probe.probeCodexPlugin()).pluginInstalled).toBe(true);
 
     writeFileSync(join(layout.dataDir, 'sapilume.db'), 'user-data');
+    for (const suffix of ['.previous', '.rendering', '.previous-legacy', '.render-legacy']) {
+      mkdirSync(join(layout.dataDir, `codex-marketplace${suffix}`), { recursive: true });
+    }
+    new ControlCenterRuntimeFiles(layout.dataDir).ensureInstallationIdentity(
+      'plugin-only-installation',
+    );
     await installer.uninstall();
     const removed = await probe.probeCodexPlugin();
     expect(removed.pluginInstalled).toBe(false);
     expect(removed.marketplaceRegistered).toBe(false);
     expect(existsSync(join(layout.dataDir, 'codex-marketplace'))).toBe(false);
+    expect(
+      readdirSync(layout.dataDir).some((entry) => entry.startsWith('codex-marketplace.')),
+    ).toBe(false);
     expect(readFileSync(join(layout.dataDir, 'sapilume.db'), 'utf8')).toBe('user-data');
     expect(existsSync(join(layout.dataDir, 'external-change-inventory.json'))).toBe(false);
   });

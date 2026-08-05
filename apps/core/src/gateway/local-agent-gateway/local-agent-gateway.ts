@@ -16,6 +16,9 @@ import {
   type ConnectorEventEnvelope,
   type ContextDeliveryRequest,
   type ContextDeliveryResponse,
+  type ContextReplayRequest,
+  type SessionEndedRequest,
+  type SessionEndedResponse,
 } from '@sapilume/contracts/connector-contract';
 import type { DataUsePermissionView } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { sourceTargetKey } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -24,7 +27,18 @@ import type {
   SupportedAgentType,
 } from '../../modules/user-control/user-control-contract.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
-import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
+import {
+  AgentRuntimeCommitRejected,
+  type AgentRuntime,
+} from '../../modules/agent-runtime/agent-runtime.js';
+import {
+  ConnectorTurnStale,
+  type ConnectorTurns,
+} from '../../modules/connector-turn/connector-turn.js';
+import type {
+  ConnectorTurnRecord,
+  ConversationIdentity,
+} from '../../modules/connector-turn/connector-turn-contract.js';
 import type { ConnectorInboxRecord } from '../../adapters/sqlite/connector-inbox-repository.js';
 import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
@@ -52,8 +66,12 @@ export interface CodexProbeResult {
   readonly cli: CodexSurfaceProbe;
   readonly desktop: CodexSurfaceProbe;
   readonly ideExtensionDetected: boolean;
+  /** A missing extension directory is normal absence; unreadable metadata is a probe failure. */
+  readonly ideExtensionError: string | null;
   /** Codex's own installation identity ($CODEX_HOME/installation_id). */
   readonly codexInstallationId: string | null;
+  /** Distinguishes normal absence from an unreadable/damaged identity path. */
+  readonly codexInstallationIdError: string | null;
 }
 
 export interface CodexInstallationProbe {
@@ -63,10 +81,16 @@ export interface CodexInstallationProbe {
 /** Read-only Sapilume plugin state inside a Codex home. */
 export interface CodexPluginStatus {
   readonly marketplaceRegistered: boolean;
+  /** Exact local source recorded by Codex for the Sapilume marketplace. */
+  readonly marketplaceSource: string | null;
+  readonly pluginRegistered: boolean;
+  readonly cachePresent: boolean;
   readonly pluginInstalled: boolean;
   readonly pluginEnabled: boolean;
   readonly installedVersion: string | null;
   readonly mcpServerConfigured: boolean;
+  /** Canonical digest of the validated manifest, Hook and MCP definitions. */
+  readonly definitionDigest: string | null;
   readonly error: string | null;
 }
 
@@ -83,9 +107,12 @@ export interface CodexProbes {
 export interface ConnectorInboxStore {
   insertAccepted(input: {
     identityKey: string;
+    turnId: string;
     agentRegistrationId: string;
+    connectorInstallationId: string;
     agentSessionGeneration: number;
     projectId: string;
+    projectResolution: 'EXACT' | 'AUTHORIZED_DEFAULT';
     eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED';
     nativeSessionId: string;
     nativeTurnId: string;
@@ -96,25 +123,23 @@ export interface ConnectorInboxStore {
     payload: string;
     permissionGeneration: number;
     deletionGenerationObserved: number;
+    occurredAtMs: number | null;
+    capturedAtMs: number;
   }): ConnectorInboxRecord;
   get(inboxId: string): ConnectorInboxRecord | null;
   findByIdentityKey(identityKey: string): ConnectorInboxRecord | null;
   findStopByBridgeRequest(
     agentRegistrationId: string,
+    connectorInstallationId: string,
+    nativeSessionId: string,
     nativeTurnId: string,
     bridgeRequestId: string,
   ): ConnectorInboxRecord | null;
-  maxStopCycleForTurn(agentRegistrationId: string, nativeTurnId: string): number;
   pendingVolume(): { rows: number; payloadBytes: number };
+  hasEarlierAccepted(turnId: string, acceptanceSeq: number): boolean;
   markCommitted(inboxId: string, sourceRevisionId: string, sourceGeneration: number): void;
   markDiscarded(inboxId: string): void;
-  markFailedTerminal(inboxId: string): void;
-  applyTombstone(agentRegistrationId: string, nativeSessionId: string, generation: number): void;
-}
-
-/** Narrow store port for durable jobs (app_durable_jobs). */
-export interface DurableJobStore {
-  enqueue(kind: 'connector-inbox-drain', referenceId: string): string;
+  markFailedTerminal(inboxId: string, errorCode?: string): void;
 }
 
 /** Narrow DataLifecycle reads for the gateway. */
@@ -131,8 +156,14 @@ export interface AgentSessionStore {
   closeAllOpen(): void;
   closeOpen(agentRegistrationId: string): void;
   findOpen(agentRegistrationId: string): AgentSessionRecord | null;
-  openNext(agentRegistrationId: string, agentSessionId: string): AgentSessionRecord;
-  recordNativeSession(agentSessionId: string, nativeSessionId: string): void;
+  observeNativeSession(agentRegistrationId: string, nativeSessionId: string): AgentSessionRecord;
+  endNativeSession(agentRegistrationId: string, nativeSessionId: string): boolean;
+  openNext(
+    agentRegistrationId: string,
+    connectorInstallationId: string,
+    agentSessionId: string,
+    nativeSessionId: string,
+  ): AgentSessionRecord;
 }
 
 export class LocalAgentGatewayNotSynced extends Error {
@@ -154,6 +185,17 @@ export class AgentBindingInvalid extends Error {
 }
 
 const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+
+function conversationIdentityForTurn(turn: ConnectorTurnRecord): ConversationIdentity {
+  return {
+    turnId: turn.turnId,
+    agentRegistrationId: turn.agentRegistrationId,
+    connectorInstallationId: turn.connectorInstallationId,
+    nativeSessionId: turn.nativeSessionId,
+    nativeTurnId: turn.nativeTurnId,
+    projectId: turn.projectId,
+  };
+}
 
 /** Numeric semver compare; returns a negative, zero or positive number. */
 export function compareVersions(left: string, right: string): number {
@@ -219,10 +261,14 @@ const PREFLIGHT_USER_ACTIONS = {
 
 const PLUGIN_NOT_PROBED: CodexPluginStatus = {
   marketplaceRegistered: false,
+  marketplaceSource: null,
+  pluginRegistered: false,
+  cachePresent: false,
   pluginInstalled: false,
   pluginEnabled: false,
   installedVersion: null,
   mcpServerConfigured: false,
+  definitionDigest: null,
   error: 'plugin probe has not run',
 };
 
@@ -236,7 +282,7 @@ export function observedStateOf(
   detection: CodexProbeResult,
   plugin: CodexPluginStatus,
   descriptor: SupportedAgentDescriptor,
-  link: { binding: LocalAgentBinding | null; hasOpenSession: boolean },
+  link: { binding: LocalAgentBinding | null; session: AgentSessionRecord | null },
 ): AgentObservedState {
   const base = {
     cliVersion: detection.cli.version,
@@ -252,11 +298,14 @@ export function observedStateOf(
   ): AgentObservedState => ({ ...base, state, reasonCode });
 
   const { cli, desktop, usable } = classifyDetection(detection, descriptor);
+  if (detection.codexInstallationIdError !== null) {
+    return withReason('ERROR', 'CODEX_PROBE_FAILED');
+  }
   if (usable) {
     if (plugin.error !== null) {
       return withReason('ERROR', 'CODEX_PROBE_FAILED');
     }
-    if (!plugin.marketplaceRegistered || !plugin.pluginInstalled) {
+    if (!plugin.marketplaceRegistered || plugin.installedVersion === null) {
       return withReason('CONNECTING', 'CODEX_PLUGIN_NOT_INSTALLED');
     }
     if (!plugin.pluginEnabled) {
@@ -264,6 +313,9 @@ export function observedStateOf(
     }
     if (plugin.installedVersion !== descriptor.expectedPluginVersion) {
       return withReason('INCOMPATIBLE', 'CODEX_PLUGIN_VERSION_MISMATCH');
+    }
+    if (!plugin.pluginInstalled || plugin.definitionDigest === null) {
+      return withReason('ERROR', 'CODEX_PLUGIN_DAMAGED');
     }
     if (link.binding === null) {
       // No successful handshake yet: Hook trust has not been confirmed.
@@ -275,16 +327,24 @@ export function observedStateOf(
     ) {
       return withReason('REBIND_REQUIRED', 'BINDING_CONFLICT');
     }
-    // A binding exists, so Hook trust was proven by a real handshake. An open
-    // generation means the agent is currently connected; otherwise the next
-    // lifecycle event will reopen one.
-    return link.hasOpenSession ? withReason('CONNECTED', null) : withReason('CONNECTING', null);
+    if (link.binding.observedPluginDefinitionDigest !== plugin.definitionDigest) {
+      return withReason('CONNECTING', 'CODEX_HOOK_TRUST_REQUIRED');
+    }
+    // CONNECTED is now produced only by at least one authenticated native
+    // lifecycle observed in this core epoch. SessionEnd removes that exact
+    // native session; no binding/open-row surrogate can manufacture green.
+    return (link.session?.activeNativeSessionIds.length ?? 0) > 0
+      ? withReason('CONNECTED', null)
+      : withReason('DETACHED', null);
   }
   // A known-outdated installation outranks errors on the other surface.
   if (cli.kind === 'outdated' || desktop.kind === 'outdated') {
     return withReason('INCOMPATIBLE', 'CODEX_VERSION_UNSUPPORTED');
   }
   if (cli.kind === 'probe-error' || desktop.kind === 'probe-error') {
+    return withReason('ERROR', 'CODEX_PROBE_FAILED');
+  }
+  if (detection.ideExtensionError !== null) {
     return withReason('ERROR', 'CODEX_PROBE_FAILED');
   }
   if (detection.ideExtensionDetected) {
@@ -295,7 +355,14 @@ export function observedStateOf(
 
 /** Versioned content digest (algorithm prefix) for identity/conflict checks. */
 function toWireDeliveryOutcome(
-  outcome: 'EMPTY_NO_CONSUMER' | 'DELIVERED_EMPTY' | 'DENIED' | 'TIMEOUT' | 'LIMIT_EXCEEDED',
+  outcome:
+    | 'EMPTY_NO_CONSUMER'
+    | 'DELIVERED'
+    | 'TRUNCATED'
+    | 'DELIVERED_EMPTY'
+    | 'DENIED'
+    | 'TIMEOUT'
+    | 'LIMIT_EXCEEDED',
 ): ContextDeliveryResponse['outcome'] {
   // 1:1 mapping: the stored receipt reason is reported exactly as recorded.
   return outcome;
@@ -315,14 +382,14 @@ function userFragmentIdentityKey(envelope: ConnectorEventEnvelope): string {
   ].join('\u0000');
 }
 
-function stopObservationIdentityKey(envelope: ConnectorEventEnvelope, stopCycle: number): string {
+function stopObservationIdentityKey(envelope: ConnectorEventEnvelope): string {
   return [
     'codex',
     envelope.codexInstallationId,
     envelope.nativeSessionId,
     envelope.nativeTurnId,
     'ASSISTANT_STOP_OBSERVED',
-    String(stopCycle),
+    envelope.bridgeRequestId,
   ].join('\u0000');
 }
 
@@ -363,11 +430,12 @@ export class LocalAgentGateway {
       probes: Partial<Record<SupportedAgentType, CodexProbes>>;
       sessions: AgentSessionStore;
       credentials: SecureCredentialStore;
+      bindingCredentialAccount: (agentType: SupportedAgentType) => string;
       /** Narrow read of current DataUsePermission (DataLifecycle). */
       dataUsesProvider: () => DataUsePermissionView[];
       inbox: ConnectorInboxStore;
-      jobs: DurableJobStore;
       sourceEvidence: SourceEvidence;
+      turns: ConnectorTurns;
       agentRuntime: AgentRuntime;
       dataLifecycle: GatewayDataLifecyclePort;
       limits: { inboxMaxPendingEvents: number; inboxMaxPendingPayloadBytes: number };
@@ -378,21 +446,50 @@ export class LocalAgentGateway {
   /** Core restart bumps the epoch: all open generations close. */
   beginCoreEpoch(): void {
     this.dependencies.sessions.closeAllOpen();
+    this.dependencies.turns.closeAllOpen();
+    this.purgeClosedTurnRuntimeState();
   }
 
-  async syncCatalog(options: { initialDeploymentSync: boolean }): Promise<void> {
+  async syncCatalog(options: {
+    initialDeploymentSync: boolean;
+    onCommit?: (() => void) | undefined;
+  }): Promise<void> {
+    const observations: Array<{
+      descriptor: SupportedAgentDescriptor;
+      detection: CodexProbeResult;
+      pluginStatus: CodexPluginStatus;
+      defaultPreference: 'enabled' | 'disabled';
+    }> = [];
     for (const descriptor of SUPPORTED_AGENT_CATALOG) {
       const probes = this.dependencies.probes[descriptor.agentType];
       const [detection, pluginStatus] = await Promise.all([
         this.safeProbeInstallation(descriptor, probes?.installation),
         this.safeProbePlugin(descriptor, probes?.plugin),
       ]);
-      this.detections.set(descriptor.agentType, detection);
-      this.pluginStatuses.set(descriptor.agentType, pluginStatus);
-      const usable = classifyDetection(detection, descriptor).usable;
+      const usable =
+        detection.codexInstallationIdError === null &&
+        classifyDetection(detection, descriptor).usable;
       const defaultPreference =
         options.initialDeploymentSync && usable ? 'enabled' : 'disabled';
-      this.dependencies.userControl.registerAgent(descriptor.agentType, defaultPreference);
+      observations.push({ descriptor, detection, pluginStatus, defaultPreference });
+    }
+    this.dependencies.database.transaction(() => {
+      for (const observation of observations) {
+        this.dependencies.userControl.registerAgent(
+          observation.descriptor.agentType,
+          observation.defaultPreference,
+        );
+      }
+      options.onCommit?.();
+    });
+    // Publish observed memory only after every durable commit participant
+    // succeeded; a failed support write cannot leave a half-reprobed view.
+    for (const observation of observations) {
+      this.detections.set(observation.descriptor.agentType, observation.detection);
+      this.pluginStatuses.set(
+        observation.descriptor.agentType,
+        observation.pluginStatus,
+      );
     }
   }
 
@@ -418,8 +515,7 @@ export class LocalAgentGateway {
           binding: this.dependencies.userControl.getActiveLocalAgentBinding(
             connection.agentRegistrationId,
           ),
-          hasOpenSession:
-            this.dependencies.sessions.findOpen(connection.agentRegistrationId) !== null,
+          session: this.dependencies.sessions.findOpen(connection.agentRegistrationId),
         }),
       };
     });
@@ -458,7 +554,7 @@ export class LocalAgentGateway {
             },
       observed: observedStateOf(detection, pluginStatus, descriptor, {
         binding,
-        hasOpenSession: openSession !== null,
+        session: openSession,
       }),
       plugin:
         pluginStatus.error === null
@@ -520,6 +616,8 @@ export class LocalAgentGateway {
       let binding = this.dependencies.userControl.getActiveLocalAgentBinding(
         connection.agentRegistrationId,
       );
+      const observedPluginDefinitionDigest =
+        this.pluginStatuses.get(request.agentType)?.definitionDigest ?? null;
       let reasonCode: 'BINDING_AUTO_REPAIRED' | null = null;
 
       if (
@@ -536,7 +634,7 @@ export class LocalAgentGateway {
       }
 
     if (binding === null) {
-      const keychainAccount = `binding-${connection.agentRegistrationId}`;
+      const keychainAccount = this.dependencies.bindingCredentialAccount(request.agentType);
       const secret = randomBytes(32).toString('base64url');
       // A leftover secret under this account with no active binding is
       // orphaned; replace it instead of failing the handshake.
@@ -551,6 +649,7 @@ export class LocalAgentGateway {
         agentInstallationId: request.codexInstallationId,
         keychainAccount,
         secretHash: sha256Hex(secret),
+        observedPluginDefinitionDigest,
       });
     } else {
       const secret = await this.dependencies.credentials.read(
@@ -572,8 +671,9 @@ export class LocalAgentGateway {
           binding.keychainAccount,
           regenerated,
         );
-        this.dependencies.userControl.replaceLocalAgentBindingSecretHash(
+        this.dependencies.userControl.replaceLocalAgentBindingCredential(
           binding.bindingId,
+          binding.keychainAccount,
           sha256Hex(regenerated),
         );
         reasonCode = 'BINDING_AUTO_REPAIRED';
@@ -597,9 +697,19 @@ export class LocalAgentGateway {
         };
       }
 
-      const session = this.ensureOpenSession(connection.agentRegistrationId);
-      this.dependencies.sessions.recordNativeSession(
-        session.agentSessionId,
+      if (
+        observedPluginDefinitionDigest !== null &&
+        binding.observedPluginDefinitionDigest !== observedPluginDefinitionDigest
+      ) {
+        binding = this.dependencies.userControl.observeLocalAgentBindingPluginDefinition(
+          binding.bindingId,
+          observedPluginDefinitionDigest,
+        );
+      }
+
+      const session = this.ensureOpenSession(
+        connection.agentRegistrationId,
+        request.codexInstallationId,
         request.nativeSessionId,
       );
 
@@ -624,13 +734,17 @@ export class LocalAgentGateway {
     if (connection === undefined) {
       throw new LocalAgentGatewayNotSynced();
     }
-    const binding = this.authenticateBinding(connection.agentRegistrationId, presentedSecret);
+    this.authenticateBinding(
+      connection.agentRegistrationId,
+      request.codexInstallationId,
+      presentedSecret,
+    );
     if (connection.preference === 'disabled') {
       throw new AgentConnectionDisabled();
     }
-    const session = this.ensureOpenSession(connection.agentRegistrationId);
-    this.dependencies.sessions.recordNativeSession(
-      session.agentSessionId,
+    const session = this.ensureOpenSession(
+      connection.agentRegistrationId,
+      request.codexInstallationId,
       request.nativeSessionId,
     );
     return {
@@ -639,6 +753,46 @@ export class LocalAgentGateway {
       sessionGeneration: session.generation,
       dataUses: this.dependencies.dataUsesProvider(),
     };
+  }
+
+  /** SessionEnd closes this native lifecycle and its canonical open turn; it never opens one. */
+  handleSessionEnded(request: SessionEndedRequest): SessionEndedResponse {
+    const connection = this.dependencies.userControl
+      .listAgentConnections()
+      .find((entry) => entry.agentType === request.agentType);
+    if (connection === undefined) {
+      throw new LocalAgentGatewayNotSynced();
+    }
+    if (connection.preference === 'disabled') {
+      return { contractVersion: CONNECTOR_CONTRACT_VERSION, outcome: 'AGENT_DISABLED' };
+    }
+    const binding = this.dependencies.userControl.getActiveLocalAgentBinding(
+      connection.agentRegistrationId,
+    );
+    if (binding === null || binding.agentInstallationId !== request.codexInstallationId) {
+      return { contractVersion: CONNECTOR_CONTRACT_VERSION, outcome: 'REBIND_REQUIRED' };
+    }
+    const sessionEnded = this.dependencies.sessions.endNativeSession(
+      connection.agentRegistrationId,
+      request.nativeSessionId,
+    );
+    const openTurn = this.dependencies.turns.findLatestOpenForNativeSession({
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: request.codexInstallationId,
+      nativeSessionId: request.nativeSessionId,
+    });
+    if (!sessionEnded && openTurn === null) {
+      return { contractVersion: CONNECTOR_CONTRACT_VERSION, outcome: 'NO_OPEN_TURN' };
+    }
+    if (openTurn !== null) {
+      this.dependencies.turns.closeOpenForNativeSession({
+        agentRegistrationId: connection.agentRegistrationId,
+        connectorInstallationId: request.codexInstallationId,
+        nativeSessionId: request.nativeSessionId,
+      });
+    }
+    this.purgeClosedTurnRuntimeState();
+    return { contractVersion: CONNECTOR_CONTRACT_VERSION, outcome: 'ENDED' };
   }
 
   /**
@@ -657,7 +811,11 @@ export class LocalAgentGateway {
     if (connection === undefined) {
       throw new LocalAgentGatewayNotSynced();
     }
-    this.authenticateBinding(connection.agentRegistrationId, presentedSecret);
+    this.authenticateBinding(
+      connection.agentRegistrationId,
+      request.codexInstallationId,
+      presentedSecret,
+    );
 
     const base = {
       contractVersion: CONNECTOR_CONTRACT_VERSION,
@@ -681,11 +839,33 @@ export class LocalAgentGateway {
       return { ...base, outcome: 'CODEX_NATIVE_TURN_ID_MISSING' };
     }
 
-    const resolution = this.dependencies.userControl.resolveAgentProject({
-      agentRegistrationId: connection.agentRegistrationId,
-      nativeSessionId: request.nativeSessionId,
-      cwd: request.projectHint?.cwd,
-    });
+    const openSession = this.dependencies.sessions.findOpen(connection.agentRegistrationId);
+    const existingTurn =
+      request.nativeTurnId === null ||
+      openSession === null ||
+      openSession.connectorInstallationId !== request.codexInstallationId
+        ? null
+        : this.dependencies.turns.findOpen(
+            {
+              agentRegistrationId: connection.agentRegistrationId,
+              connectorInstallationId: request.codexInstallationId,
+              nativeSessionId: request.nativeSessionId,
+              nativeTurnId: request.nativeTurnId,
+            },
+            openSession.generation,
+          );
+    const resolution =
+      existingTurn === null
+        ? this.dependencies.userControl.resolveAgentProject({
+            agentRegistrationId: connection.agentRegistrationId,
+            connectorInstallationId: request.codexInstallationId,
+            nativeSessionId: request.nativeSessionId,
+            cwd: request.projectHint?.cwd,
+          })
+        : {
+            outcome: existingTurn.projectResolution,
+            projectId: existingTurn.projectId,
+          };
     if (resolution.outcome === 'AMBIGUOUS') {
       return {
         ...base,
@@ -713,40 +893,22 @@ export class LocalAgentGateway {
     // capture was revoked after the user fragment was accepted — but never
     // for a fragment the deletion barrier already tombstoned.
     if (request.eventKind === 'ASSISTANT_STOP_OBSERVED') {
-      const fragment = this.dependencies.inbox.findByIdentityKey(
-        [
-          'codex',
-          request.codexInstallationId,
-          request.nativeSessionId,
-          request.nativeTurnId,
-          'USER_PROMPT_SUBMITTED',
-        ].join('\u0000'),
-      );
-      // Stop eligibility: never for a tombstoned turn; otherwise when
-      // capture is granted or the turn is still in flight.
-      const inFlight =
-        fragment !== null && (fragment.status === 'accepted' || fragment.status === 'committed');
+      if (existingTurn === null || existingTurn.capturePermissionGeneration === null) {
+        return {
+          ...base,
+          outcome: 'STALE_AGENT_SESSION',
+          projectResolution: resolution.outcome,
+          projectId: 'projectId' in resolution ? resolution.projectId : null,
+        };
+      }
       const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
         'source',
-        sourceTargetKey(connection.agentRegistrationId, request.nativeSessionId),
+        sourceTargetKey(conversationIdentityForTurn(existingTurn)),
       );
       const tombstoned =
         barrier !== null &&
-        fragment !== null &&
-        (fragment.status === 'discarded' ||
-          fragment.deletionGenerationObserved < barrier.generation);
-      captureGranted = !tombstoned && (captureGranted || inFlight);
-    }
-
-    // Denial must not create anything: only an already-open session gets its
-    // native-session last-seen refreshed; a denied preflight never opens a
-    // new generation.
-    const openSession = this.dependencies.sessions.findOpen(connection.agentRegistrationId);
-    if (openSession !== null) {
-      this.dependencies.sessions.recordNativeSession(
-        openSession.agentSessionId,
-        request.nativeSessionId,
-      );
+        existingTurn.deletionGenerationObserved < barrier.generation;
+      captureGranted = !tombstoned;
     }
 
     return {
@@ -776,39 +938,69 @@ export class LocalAgentGateway {
     if (connection === undefined) {
       throw new LocalAgentGatewayNotSynced();
     }
-    this.authenticateBinding(connection.agentRegistrationId, presentedSecret);
+    this.authenticateBinding(
+      connection.agentRegistrationId,
+      request.codexInstallationId,
+      presentedSecret,
+    );
 
     const base = {
       contractVersion: CONNECTOR_CONTRACT_VERSION,
       contextText: null,
+      contextPackIdentity: null,
       runId: null,
     } as const;
-
-    // A replay of a turn with a frozen result returns it exactly, even if
-    // permissions or preference changed afterwards (revocation is
-    // prospective, never retroactive).
-    const existing = this.dependencies.agentRuntime.findRunForTurn(
-      connection.agentRegistrationId,
-      request.nativeSessionId,
-      request.nativeTurnId,
-    );
-    if (existing !== null) {
-      return {
-        ...base,
-        outcome: toWireDeliveryOutcome(existing.delivery.outcome),
-        runId: existing.record.runId,
-      };
-    }
 
     if (connection.preference === 'disabled') {
       return { ...base, outcome: 'AGENT_DISABLED' };
     }
 
-    const resolution = this.dependencies.userControl.resolveAgentProject({
+    const turnIdentity = {
       agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: request.codexInstallationId,
       nativeSessionId: request.nativeSessionId,
-      cwd: request.projectHint?.cwd,
-    });
+      nativeTurnId: request.nativeTurnId,
+    };
+    const knownTurn = this.dependencies.turns.find(turnIdentity);
+    if (knownTurn?.state === 'DELETED') {
+      return { ...base, outcome: 'DISCARDED_DELETED_GENERATION' };
+    }
+    if (knownTurn?.state === 'ENDED') {
+      return { ...base, outcome: 'STALE_AGENT_SESSION' };
+    }
+
+    // A replay is valid only while the authoritative turn remains open. Its
+    // content is read from Context by the frozen pack identity.
+    const existing =
+      knownTurn === null
+        ? null
+        : await this.dependencies.agentRuntime.findRunForTurn(knownTurn.turnId);
+    if (existing !== null && knownTurn !== null) {
+      const continuationOutcome = this.contextContinuationOutcome(knownTurn);
+      if (continuationOutcome !== null) {
+        return { ...base, outcome: continuationOutcome };
+      }
+      return {
+        ...base,
+        outcome: toWireDeliveryOutcome(existing.delivery.outcome),
+        contextText: existing.content,
+        contextPackIdentity: existing.delivery.contextPackIdentity,
+        runId: existing.record.runId,
+      };
+    }
+
+    const resolution =
+      knownTurn === null
+        ? this.dependencies.userControl.resolveAgentProject({
+            agentRegistrationId: connection.agentRegistrationId,
+            connectorInstallationId: request.codexInstallationId,
+            nativeSessionId: request.nativeSessionId,
+            cwd: request.projectHint?.cwd,
+          })
+        : {
+            outcome: knownTurn.projectResolution,
+            projectId: knownTurn.projectId,
+          };
     if (resolution.outcome === 'AMBIGUOUS') {
       return { ...base, outcome: 'PROJECT_AMBIGUOUS' };
     }
@@ -822,31 +1014,152 @@ export class LocalAgentGateway {
       return { ...base, outcome: 'NOT_ELIGIBLE' };
     }
 
-    const session = this.ensureOpenSession(connection.agentRegistrationId);
-    const { record, delivery, content } =
-      await this.dependencies.agentRuntime.beginTurnAndDeliverContext({
-        agentRegistrationId: connection.agentRegistrationId,
+    const session = this.ensureOpenSession(
+      connection.agentRegistrationId,
+      request.codexInstallationId,
+      request.nativeSessionId,
+    );
+    const barrier =
+      knownTurn === null
+        ? null
+        : this.dependencies.dataLifecycle.deletionBarrierFor(
+            'source',
+            sourceTargetKey(conversationIdentityForTurn(knownTurn)),
+          );
+    let turn: ConnectorTurnRecord;
+    try {
+      turn = this.dependencies.turns.begin({
+        ...turnIdentity,
         agentSessionGeneration: session.generation,
         projectId: resolution.projectId,
-        nativeSessionId: request.nativeSessionId,
-        nativeTurnId: request.nativeTurnId,
+        projectResolution: resolution.outcome,
+        capturePermissionGeneration: null,
         contextPermissionGeneration: context.generation,
+        deletionGenerationObserved: barrier?.generation ?? 0,
       });
+      // begin() closes the preceding native turn. Its Context coordination is
+      // operational state, not history, so purge it at the transition itself.
+      this.purgeClosedTurnRuntimeState();
+    } catch (error) {
+      if (error instanceof ConnectorTurnStale) {
+        return { ...base, outcome: 'STALE_AGENT_SESSION' };
+      }
+      throw error;
+    }
+    let delivered: Awaited<ReturnType<AgentRuntime['beginTurnAndDeliverContext']>>;
+    try {
+      delivered = await this.dependencies.agentRuntime.beginTurnAndDeliverContext(
+        {
+          turnId: turn.turnId,
+          userId: this.dependencies.userControl.getState().userId,
+          agentRegistrationId: connection.agentRegistrationId,
+          connectorInstallationId: request.codexInstallationId,
+          agentSessionGeneration: session.generation,
+          projectId: turn.projectId,
+          nativeSessionId: request.nativeSessionId,
+          nativeTurnId: request.nativeTurnId,
+          contextPermissionGeneration: context.generation,
+          deletionGenerationObserved: turn.deletionGenerationObserved,
+          taskText: request.taskText,
+          currentCwd: request.projectHint?.cwd ?? null,
+        },
+        () => this.contextContinuationOutcome(turn) === null,
+      );
+    } catch (error) {
+      if (error instanceof AgentRuntimeCommitRejected) {
+        return {
+          ...base,
+          outcome: this.contextContinuationOutcome(turn) ?? 'STALE_AGENT_SESSION',
+        };
+      }
+      throw error;
+    }
+    const continuationOutcome = this.contextContinuationOutcome(turn);
+    if (continuationOutcome !== null) {
+      return { ...base, outcome: continuationOutcome };
+    }
+    const { record, delivery, content } = delivered;
     return {
       ...base,
       outcome: toWireDeliveryOutcome(delivery.outcome),
       contextText: content,
+      contextPackIdentity: delivery.contextPackIdentity,
       runId: record.runId,
+    };
+  }
+
+  /** Reads, but never rebuilds, the frozen pack of the one current open turn. */
+  async handleContextReplay(
+    request: ContextReplayRequest,
+    presentedSecret: string | undefined,
+  ): Promise<ContextDeliveryResponse> {
+    const connection = this.dependencies.userControl
+      .listAgentConnections()
+      .find((entry) => entry.agentType === request.agentType);
+    if (connection === undefined) {
+      throw new LocalAgentGatewayNotSynced();
+    }
+    this.authenticateBinding(
+      connection.agentRegistrationId,
+      request.codexInstallationId,
+      presentedSecret,
+    );
+    const base = {
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      contextText: null,
+      contextPackIdentity: null,
+      runId: null,
+    } as const;
+    if (connection.preference === 'disabled') {
+      return { ...base, outcome: 'AGENT_DISABLED' };
+    }
+    const session = this.dependencies.sessions.findOpen(connection.agentRegistrationId);
+    const turn = this.dependencies.turns.findLatestOpenForNativeSession({
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: request.codexInstallationId,
+      nativeSessionId: request.nativeSessionId,
+    });
+    if (
+      session === null ||
+      session.connectorInstallationId !== request.codexInstallationId ||
+      turn === null ||
+      turn.agentSessionGeneration !== session.generation
+    ) {
+      return { ...base, outcome: 'STALE_AGENT_SESSION' };
+    }
+    const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
+      'source',
+      sourceTargetKey(conversationIdentityForTurn(turn)),
+    );
+    if (barrier !== null && turn.deletionGenerationObserved < barrier.generation) {
+      return { ...base, outcome: 'DISCARDED_DELETED_GENERATION' };
+    }
+    const frozen = await this.dependencies.agentRuntime.findRunForTurn(turn.turnId);
+    const continuationOutcome = this.contextContinuationOutcome(turn);
+    if (continuationOutcome !== null) {
+      return { ...base, outcome: continuationOutcome };
+    }
+    if (frozen === null) {
+      return { ...base, outcome: 'NOT_ELIGIBLE' };
+    }
+    return {
+      ...base,
+      outcome: toWireDeliveryOutcome(frozen.delivery.outcome),
+      contextText: frozen.content,
+      contextPackIdentity: frozen.delivery.contextPackIdentity,
+      runId: frozen.record.runId,
     };
   }
 
   private authenticateBinding(
     agentRegistrationId: string,
+    connectorInstallationId: string,
     presentedSecret: string | undefined,
   ): LocalAgentBinding {
     const binding = this.dependencies.userControl.getActiveLocalAgentBinding(agentRegistrationId);
     if (
       binding === null ||
+      binding.agentInstallationId !== connectorInstallationId ||
       presentedSecret === undefined ||
       sha256Hex(presentedSecret) !== binding.secretHash
     ) {
@@ -855,13 +1168,65 @@ export class LocalAgentGateway {
     return binding;
   }
 
+  /**
+   * Re-reads the canonical owners after an asynchronous Context operation.
+   * Context permission is intentionally absent: revocation is prospective,
+   * while Delete and Agent/session closure invalidate an in-flight commit.
+   */
+  private contextContinuationOutcome(
+    expectedTurn: ConnectorTurnRecord,
+  ): 'AGENT_DISABLED' | 'DISCARDED_DELETED_GENERATION' | 'STALE_AGENT_SESSION' | null {
+    const currentConnection = this.dependencies.userControl
+      .listAgentConnections()
+      .find((entry) => entry.agentRegistrationId === expectedTurn.agentRegistrationId);
+    if (currentConnection?.preference === 'disabled') {
+      return 'AGENT_DISABLED';
+    }
+    if (currentConnection === undefined) {
+      return 'STALE_AGENT_SESSION';
+    }
+
+    const currentTurn = this.dependencies.turns.find({
+      agentRegistrationId: expectedTurn.agentRegistrationId,
+      connectorInstallationId: expectedTurn.connectorInstallationId,
+      nativeSessionId: expectedTurn.nativeSessionId,
+      nativeTurnId: expectedTurn.nativeTurnId,
+    });
+    if (currentTurn?.state === 'DELETED') {
+      return 'DISCARDED_DELETED_GENERATION';
+    }
+    if (
+      currentTurn === null ||
+      currentTurn.state !== 'OPEN' ||
+      currentTurn.turnId !== expectedTurn.turnId ||
+      currentTurn.agentSessionGeneration !== expectedTurn.agentSessionGeneration
+    ) {
+      return 'STALE_AGENT_SESSION';
+    }
+
+    const session = this.dependencies.sessions.findOpen(expectedTurn.agentRegistrationId);
+    if (
+      session === null ||
+      session.connectorInstallationId !== expectedTurn.connectorInstallationId ||
+      session.generation !== expectedTurn.agentSessionGeneration
+    ) {
+      return 'STALE_AGENT_SESSION';
+    }
+    const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
+      'source',
+      sourceTargetKey(conversationIdentityForTurn(currentTurn)),
+    );
+    return barrier !== null && barrier.generation > currentTurn.deletionGenerationObserved
+      ? 'DISCARDED_DELETED_GENERATION'
+      : null;
+  }
+
 
   /**
    * Durable acceptance of one content event (F0-07). Everything is re-checked
    * here: binding, preference, project resolution, current data eligibility,
    * deletion barrier, idempotency and backpressure. The payload only enters
-   * the inbox after all of them pass; acceptance and its durable job commit
-   * in one transaction.
+   * the inbox after all of them pass; that accepted row is the durable work.
    */
   async handleExchangeEvent(
     envelope: ConnectorEventEnvelope,
@@ -873,7 +1238,11 @@ export class LocalAgentGateway {
     if (connection === undefined) {
       throw new LocalAgentGatewayNotSynced();
     }
-    this.authenticateBinding(connection.agentRegistrationId, presentedSecret);
+    this.authenticateBinding(
+      connection.agentRegistrationId,
+      envelope.codexInstallationId,
+      presentedSecret,
+    );
 
     const denied = (
       outcome: ConnectorAcceptance['outcome'],
@@ -890,11 +1259,92 @@ export class LocalAgentGateway {
       return denied('AGENT_DISABLED');
     }
 
-    const resolution = this.dependencies.userControl.resolveAgentProject({
+    let session = this.dependencies.sessions.findOpen(connection.agentRegistrationId);
+    const turnIdentity = {
       agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: envelope.codexInstallationId,
       nativeSessionId: envelope.nativeSessionId,
-      cwd: envelope.projectHint?.cwd,
-    });
+      nativeTurnId: envelope.nativeTurnId,
+    };
+    const knownTurn = this.dependencies.turns.find(turnIdentity);
+    let turn =
+      session === null || session.connectorInstallationId !== envelope.codexInstallationId
+        ? null
+        : this.dependencies.turns.findOpen(turnIdentity, session.generation);
+    if (knownTurn?.state === 'DELETED') {
+      return denied('DISCARDED_DELETED_GENERATION');
+    }
+    const fragmentKey = userFragmentIdentityKey(envelope);
+    if (envelope.eventKind === 'USER_PROMPT_SUBMITTED') {
+      const existing = this.dependencies.inbox.findByIdentityKey(fragmentKey);
+      if (existing !== null) {
+        return existing.eventKind === envelope.eventKind &&
+          existing.stopHookActive === envelope.stopHookActive &&
+          existing.payloadSha256 === sha256Hex(envelope.payload)
+          ? denied('NO_CHANGE_IDEMPOTENT', { inboxId: existing.inboxId })
+          : denied('SOURCE_EVENT_CONFLICT');
+      }
+      // Inbox is a bounded acceptance buffer, not the long-lived idempotency
+      // owner. Once its compact receipt expires, the canonical SourceRevision
+      // still answers the same user-fragment identity without re-admission.
+      const sourceReplay = this.dependencies.sourceEvidence.committedEventReplay(
+        fragmentKey,
+        envelope.eventKind,
+        envelope.stopHookActive,
+        envelope.payload,
+      );
+      if (sourceReplay.outcome !== 'absent') {
+        return sourceReplay.outcome === 'match'
+          ? denied('NO_CHANGE_IDEMPOTENT')
+          : denied('SOURCE_EVENT_CONFLICT');
+      }
+    } else {
+      const replay = this.dependencies.inbox.findStopByBridgeRequest(
+        connection.agentRegistrationId,
+        envelope.codexInstallationId,
+        envelope.nativeSessionId,
+        envelope.nativeTurnId,
+        envelope.bridgeRequestId,
+      );
+      if (replay !== null) {
+        if (
+          replay.stopHookActive !== envelope.stopHookActive ||
+          replay.payloadSha256 !== sha256Hex(envelope.payload)
+        ) {
+          return denied('SOURCE_EVENT_CONFLICT');
+        }
+        return denied('NO_CHANGE_IDEMPOTENT', {
+          inboxId: replay.inboxId,
+          stopCycle: replay.stopCycle,
+        });
+      }
+      const sourceReplay = this.dependencies.sourceEvidence.committedEventReplay(
+        stopObservationIdentityKey(envelope),
+        envelope.eventKind,
+        envelope.stopHookActive,
+        envelope.payload,
+      );
+      if (sourceReplay.outcome !== 'absent') {
+        return sourceReplay.outcome === 'match'
+          ? denied('NO_CHANGE_IDEMPOTENT', { stopCycle: sourceReplay.stopCycle })
+          : denied('SOURCE_EVENT_CONFLICT');
+      }
+    }
+    if (envelope.eventKind === 'ASSISTANT_STOP_OBSERVED' && turn === null) {
+      return denied('STALE_AGENT_SESSION');
+    }
+    const resolution =
+      turn === null
+        ? this.dependencies.userControl.resolveAgentProject({
+            agentRegistrationId: connection.agentRegistrationId,
+            connectorInstallationId: envelope.codexInstallationId,
+            nativeSessionId: envelope.nativeSessionId,
+            cwd: envelope.projectHint?.cwd,
+          })
+        : {
+            outcome: turn.projectResolution,
+            projectId: turn.projectId,
+          };
     if (resolution.outcome === 'AMBIGUOUS') {
       return denied('PROJECT_AMBIGUOUS');
     }
@@ -905,66 +1355,27 @@ export class LocalAgentGateway {
     const permissions = this.dependencies.dataLifecycle.getPermissions();
     const capture = permissions.find((entry) => entry.useKind === 'NEW_CONVERSATION_CAPTURE');
     const captureGranted = capture?.state === 'granted';
-    const targetKey = sourceTargetKey(connection.agentRegistrationId, envelope.nativeSessionId);
-    const barrier = this.dependencies.dataLifecycle.deletionBarrierFor('source', targetKey);
-    const fragmentKey = userFragmentIdentityKey(envelope);
-
+    const barrier =
+      turn === null
+        ? null
+        : this.dependencies.dataLifecycle.deletionBarrierFor(
+            'source',
+            sourceTargetKey(conversationIdentityForTurn(turn)),
+          );
     if (envelope.eventKind === 'USER_PROMPT_SUBMITTED') {
       if (!captureGranted) {
         return denied('DATA_USE_DENIED');
       }
     } else {
-      // A Stop observation joins an in-flight turn whose user fragment was
-      // accepted before any revocation; a tombstoned fragment can never be
-      // appended to again.
-      const fragment = this.dependencies.inbox.findByIdentityKey(fragmentKey);
-      const inFlight =
-        fragment !== null && (fragment.status === 'accepted' || fragment.status === 'committed');
-      if (!captureGranted && !inFlight) {
-        return denied('DATA_USE_DENIED');
+      // A retained Inbox receipt answers only an exact replay above. The
+      // ConnectorTurn remains the authority for every new Stop observation's
+      // prospective revocation and deletion eligibility.
+      if (turn === null || turn.capturePermissionGeneration === null) {
+        return denied('STALE_AGENT_SESSION');
       }
-      // The fragment belongs to a tombstoned generation when its observed
-      // deletion generation predates the barrier — committed or not.
-      if (
-        barrier !== null &&
-        fragment !== null &&
-        (fragment.status === 'discarded' ||
-          fragment.deletionGenerationObserved < barrier.generation)
-      ) {
+      if (barrier !== null && turn.deletionGenerationObserved < barrier.generation) {
         return denied('DISCARDED_DELETED_GENERATION');
       }
-    }
-
-    let stopCycle: number | null = null;
-    if (envelope.eventKind === 'USER_PROMPT_SUBMITTED') {
-      const existing = this.dependencies.inbox.findByIdentityKey(fragmentKey);
-      if (existing !== null) {
-        const sameContent = existing.payloadSha256 === sha256Hex(envelope.payload);
-        return sameContent
-          ? denied('NO_CHANGE_IDEMPOTENT', { inboxId: existing.inboxId })
-          : denied('SOURCE_EVENT_CONFLICT');
-      }
-    } else {
-      const replay = this.dependencies.inbox.findStopByBridgeRequest(
-        connection.agentRegistrationId,
-        envelope.nativeTurnId,
-        envelope.bridgeRequestId,
-      );
-      if (replay !== null) {
-        if (replay.payloadSha256 !== sha256Hex(envelope.payload)) {
-          return denied('SOURCE_EVENT_CONFLICT');
-        }
-        return denied('NO_CHANGE_IDEMPOTENT', {
-          inboxId: replay.inboxId,
-          stopCycle: replay.stopCycle,
-        });
-      }
-      // Cycles are assigned from the max across every row of the turn:
-      // failed or discarded rows never free a cycle for reuse.
-      stopCycle = this.dependencies.inbox.maxStopCycleForTurn(
-        connection.agentRegistrationId,
-        envelope.nativeTurnId,
-      ) + 1;
     }
 
     const volume = this.dependencies.inbox.pendingVolume();
@@ -976,17 +1387,60 @@ export class LocalAgentGateway {
       return denied('CAPTURE_BACKPRESSURE');
     }
 
-    const session = this.ensureOpenSession(connection.agentRegistrationId);
+    // New content is hashed only after the authoritative Project,
+    // permission, deletion and capacity checks pass. Receipt replay is the
+    // sole earlier digest use because it compares against an already accepted
+    // event rather than admitting a new behavior.
     const payloadSha256 = sha256Hex(envelope.payload);
-    const accepted = this.dependencies.database.transaction(() => {
-      const row = this.dependencies.inbox.insertAccepted({
+
+    if (session === null || session.connectorInstallationId !== envelope.codexInstallationId) {
+      session = this.ensureOpenSession(
+        connection.agentRegistrationId,
+        envelope.codexInstallationId,
+        envelope.nativeSessionId,
+      );
+    }
+    if (turn === null || envelope.eventKind === 'USER_PROMPT_SUBMITTED') {
+      try {
+        turn = this.dependencies.turns.begin({
+          agentRegistrationId: connection.agentRegistrationId,
+          connectorInstallationId: envelope.codexInstallationId,
+          nativeSessionId: envelope.nativeSessionId,
+          nativeTurnId: envelope.nativeTurnId,
+          agentSessionGeneration: session.generation,
+          projectId: resolution.projectId,
+          projectResolution: resolution.outcome,
+          capturePermissionGeneration: capture?.generation ?? null,
+          contextPermissionGeneration: null,
+          deletionGenerationObserved: turn?.deletionGenerationObserved ?? 0,
+        });
+        this.purgeClosedTurnRuntimeState();
+      } catch (error) {
+        if (error instanceof ConnectorTurnStale) {
+          return denied('STALE_AGENT_SESSION');
+        }
+        throw error;
+      }
+    }
+    const acceptance = this.dependencies.database.transaction(() => {
+      // ConnectorTurn owns the acceptance-time sequence. Reserving and
+      // inserting the Inbox row are one commit, so a failed insert cannot
+      // consume a cycle and expired Inbox receipts cannot permit reuse.
+      const stopCycle =
+        envelope.eventKind === 'ASSISTANT_STOP_OBSERVED'
+          ? this.dependencies.turns.reserveNextStopCycle(turn.turnId)
+          : null;
+      const accepted = this.dependencies.inbox.insertAccepted({
         identityKey:
           envelope.eventKind === 'USER_PROMPT_SUBMITTED'
             ? fragmentKey
-            : stopObservationIdentityKey(envelope, stopCycle as number),
+            : stopObservationIdentityKey(envelope),
+        turnId: turn.turnId,
         agentRegistrationId: connection.agentRegistrationId,
+        connectorInstallationId: envelope.codexInstallationId,
         agentSessionGeneration: session.generation,
-        projectId: resolution.projectId,
+        projectId: turn.projectId,
+        projectResolution: turn.projectResolution,
         eventKind: envelope.eventKind,
         nativeSessionId: envelope.nativeSessionId,
         nativeTurnId: envelope.nativeTurnId,
@@ -995,18 +1449,22 @@ export class LocalAgentGateway {
         bridgeRequestId: envelope.bridgeRequestId,
         payloadSha256,
         payload: envelope.payload,
-        permissionGeneration: capture?.generation ?? 0,
-        deletionGenerationObserved: barrier?.generation ?? 0,
+        permissionGeneration:
+          envelope.eventKind === 'USER_PROMPT_SUBMITTED'
+            ? (capture?.generation ?? 0)
+            : (turn.capturePermissionGeneration ?? 0),
+        deletionGenerationObserved: turn.deletionGenerationObserved,
+        occurredAtMs: envelope.occurredAtMs,
+        capturedAtMs: envelope.capturedAtMs,
       });
-      this.dependencies.jobs.enqueue('connector-inbox-drain', row.inboxId);
-      return row;
+      return { accepted, stopCycle };
     });
 
     return {
       contractVersion: CONNECTOR_CONTRACT_VERSION,
       outcome: 'ACCEPTED',
-      inboxId: accepted.inboxId,
-      stopCycle,
+      inboxId: acceptance.accepted.inboxId,
+      stopCycle: acceptance.stopCycle,
     };
   }
 
@@ -1015,34 +1473,69 @@ export class LocalAgentGateway {
    * is re-checked inside the same transaction: content accepted before a
    * deletion can drain, content from a deleted generation never comes back.
    */
-  drainInboxEvent(inboxId: string): 'committed' | 'discarded' | 'noop' {
+  drainInboxEvent(
+    inboxId: string,
+  ):
+    | 'committed'
+    | 'discarded'
+    | 'not-found'
+    | 'already-terminal'
+    | 'failed-corrupt'
+    | 'deferred-order' {
     const row = this.dependencies.inbox.get(inboxId);
-    if (row === null || row.status !== 'accepted') {
-      return 'noop';
+    if (row === null) {
+      return 'not-found';
+    }
+    if (row.status !== 'accepted') {
+      return 'already-terminal';
     }
     return this.dependencies.database.transaction(() => {
+      if (row.payload === null || row.turnId === null) {
+        // An accepted row without payload is corrupt; fail terminally.
+        this.dependencies.inbox.markFailedTerminal(inboxId, 'CONNECTOR_INBOX_STATE_CORRUPT');
+        return 'failed-corrupt' as const;
+      }
+      if (this.dependencies.inbox.hasEarlierAccepted(row.turnId, row.acceptanceSeq)) {
+        // The public drain seam obeys the same canonical turn ordering as the
+        // durable runner; callers cannot create an assistant-only aggregate by
+        // manually overtaking the user fragment.
+        return 'deferred-order' as const;
+      }
       const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
         'source',
-        sourceTargetKey(row.agentRegistrationId, row.nativeSessionId),
+        sourceTargetKey({
+          turnId: row.turnId,
+          agentRegistrationId: row.agentRegistrationId,
+          connectorInstallationId: row.connectorInstallationId,
+          nativeSessionId: row.nativeSessionId,
+          nativeTurnId: row.nativeTurnId,
+          projectId: row.projectId,
+        }),
       );
       if (barrier !== null && barrier.generation > row.deletionGenerationObserved) {
         this.dependencies.inbox.markDiscarded(inboxId);
         return 'discarded' as const;
       }
-      if (row.payload === null) {
-        // An accepted row without payload is corrupt; fail terminally.
-        this.dependencies.inbox.markFailedTerminal(inboxId);
-        return 'noop' as const;
-      }
       const result = this.dependencies.sourceEvidence.commitEvent({
+        turnId: row.turnId,
         agentRegistrationId: row.agentRegistrationId,
+        connectorInstallationId: row.connectorInstallationId,
         nativeSessionId: row.nativeSessionId,
+        projectId: row.projectId,
+        eventIdentityKey: row.identityKey,
+        acceptanceSeq: row.acceptanceSeq,
+        agentSessionGeneration: row.agentSessionGeneration,
         nativeTurnId: row.nativeTurnId,
         eventKind: row.eventKind,
         payload: row.payload,
         payloadSha256: row.payloadSha256,
         stopCycle: row.stopCycle,
         stopHookActive: row.stopHookActive,
+        permissionGeneration: row.permissionGeneration,
+        deletionGenerationObserved: row.deletionGenerationObserved,
+        occurredAtMs: row.occurredAtMs,
+        capturedAtMs: row.capturedAtMs,
+        receivedAtMs: row.receivedAtMs,
       });
       this.dependencies.inbox.markCommitted(
         inboxId,
@@ -1053,52 +1546,114 @@ export class LocalAgentGateway {
     });
   }
 
-  /** LifecycleParticipant: drop or clean every inbox row of a deleted source. */
-  propagateSourceDeletion(
-    agentRegistrationId: string,
-    nativeSessionId: string,
-    _maxSourceGeneration: number,
-  ): void {
-    const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
-      'source',
-      sourceTargetKey(agentRegistrationId, nativeSessionId),
-    );
-    if (barrier !== null) {
-      this.dependencies.inbox.applyTombstone(
-        agentRegistrationId,
-        nativeSessionId,
-        barrier.generation,
-      );
-    }
-  }
-
   /**
    * User-confirmed rebind: revoke the current binding, delete its secret and
    * close open generations. The next handshake establishes a fresh binding.
    */
-  async rebindAgent(agentRegistrationId: string): Promise<void> {
+  async rebindAgent(agentRegistrationId: string, onCommit?: () => void): Promise<void> {
     await this.serialized('codex', async () => {
       const binding = this.dependencies.userControl.getActiveLocalAgentBinding(agentRegistrationId);
+      let existingSecret: string | null = null;
       if (binding !== null) {
-        this.dependencies.userControl.revokeLocalAgentBinding(binding.bindingId);
-        await this.dependencies.credentials.delete(
+        existingSecret = await this.dependencies.credentials.read(
           AGENT_BINDING_CREDENTIAL_SERVICE,
           binding.keychainAccount,
         );
+        // Delete the external credential first while the authoritative binding
+        // still identifies it. A deletion failure leaves the active binding
+        // intact, so the same responsibility path can be retried.
+        try {
+          await this.dependencies.credentials.delete(
+            AGENT_BINDING_CREDENTIAL_SERVICE,
+            binding.keychainAccount,
+          );
+        } catch (error) {
+          if (existingSecret !== null) {
+            try {
+              const afterFailure = await this.dependencies.credentials.read(
+                AGENT_BINDING_CREDENTIAL_SERVICE,
+                binding.keychainAccount,
+              );
+              if (afterFailure === null) {
+                await this.dependencies.credentials.create(
+                  AGENT_BINDING_CREDENTIAL_SERVICE,
+                  binding.keychainAccount,
+                  existingSecret,
+                );
+              } else if (afterFailure !== existingSecret) {
+                throw new Error('binding credential changed during failed deletion');
+              }
+            } catch (compensationError) {
+              throw new AggregateError(
+                [error, compensationError],
+                'credential deletion failed and the active binding credential could not be preserved',
+              );
+            }
+          }
+          throw error;
+        }
       }
-      this.dependencies.sessions.closeOpen(agentRegistrationId);
+      try {
+        this.dependencies.database.transaction(() => {
+          if (binding !== null) {
+            this.dependencies.userControl.revokeLocalAgentBinding(binding.bindingId);
+          }
+          this.dependencies.sessions.closeOpen(agentRegistrationId);
+          this.dependencies.turns.closeOpenForRegistration(agentRegistrationId);
+          this.purgeClosedTurnRuntimeState();
+          onCommit?.();
+        });
+      } catch (error) {
+        if (binding !== null && existingSecret !== null) {
+          try {
+            await this.dependencies.credentials.create(
+              AGENT_BINDING_CREDENTIAL_SERVICE,
+              binding.keychainAccount,
+              existingSecret,
+            );
+          } catch (compensationError) {
+            throw new AggregateError(
+              [error, compensationError],
+              'binding revocation failed and its credential could not be restored',
+            );
+          }
+        }
+        throw error;
+      }
     });
   }
 
   /** Closing the switch terminates open generations; the binding is kept. */
   handlePreferenceDisabled(agentRegistrationId: string): void {
     this.dependencies.sessions.closeOpen(agentRegistrationId);
+    this.dependencies.turns.closeOpenForRegistration(agentRegistrationId);
+    this.purgeClosedTurnRuntimeState();
   }
 
-  private ensureOpenSession(agentRegistrationId: string): AgentSessionRecord {
-    return (
-      this.dependencies.sessions.findOpen(agentRegistrationId) ??
-      this.dependencies.sessions.openNext(agentRegistrationId, randomUUID())
+  private purgeClosedTurnRuntimeState(): void {
+    this.dependencies.agentRuntime.purgeClosedTurns();
+  }
+
+  private ensureOpenSession(
+    agentRegistrationId: string,
+    connectorInstallationId: string,
+    nativeSessionId: string,
+  ): AgentSessionRecord {
+    const current = this.dependencies.sessions.findOpen(agentRegistrationId);
+    if (current !== null) {
+      if (current.connectorInstallationId !== connectorInstallationId) {
+        throw new AgentBindingInvalid();
+      }
+      return this.dependencies.sessions.observeNativeSession(
+        agentRegistrationId,
+        nativeSessionId,
+      );
+    }
+    return this.dependencies.sessions.openNext(
+      agentRegistrationId,
+      connectorInstallationId,
+      randomUUID(),
+      nativeSessionId,
     );
   }
 
@@ -1113,7 +1668,9 @@ export class LocalAgentGateway {
         cli: { ...absent, error },
         desktop: { ...absent, error },
         ideExtensionDetected: false,
+        ideExtensionError: error,
         codexInstallationId: null,
+        codexInstallationIdError: `no installation probe registered for ${descriptor.agentType}`,
       };
     }
     try {
@@ -1124,7 +1681,9 @@ export class LocalAgentGateway {
         cli: { ...absent, error: message },
         desktop: { ...absent, error: message },
         ideExtensionDetected: false,
+        ideExtensionError: message,
         codexInstallationId: null,
+        codexInstallationIdError: error instanceof Error ? error.message : String(error),
       };
     }
   }

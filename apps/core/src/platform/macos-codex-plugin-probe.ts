@@ -1,6 +1,8 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   CodexPluginProbe,
   CodexPluginStatus,
@@ -23,57 +25,179 @@ function readTomlSection(content: string, sectionHeader: string): Map<string, st
   let inSection = false;
   let found = false;
   const values = new Map<string, string>();
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
     if (trimmed.startsWith('[')) {
-      if (inSection) {
-        break;
+      const header = /^\[([^\]]+)\]\s*(?:#.*)?$/.exec(trimmed);
+      if (header?.[1] === undefined) {
+        throw new Error(`invalid Codex TOML section header at line ${index + 1}`);
       }
-      inSection = trimmed === `[${sectionHeader}]`;
-      found = found || inSection;
+      inSection = header[1] === sectionHeader;
+      if (inSection && found) {
+        throw new Error(`duplicate Codex TOML section [${sectionHeader}]`);
+      }
+      found ||= inSection;
       continue;
     }
     if (!inSection || trimmed.length === 0 || trimmed.startsWith('#')) {
       continue;
     }
-    const match = /^([A-Za-z0-9_-]+)\s*=\s*(.+)$/.exec(trimmed);
-    if (match?.[1] !== undefined && match[2] !== undefined) {
-      values.set(match[1], match[2].replace(/^"|"$/g, ''));
+    const match = /^([A-Za-z0-9_-]+)\s*=\s*("(?:[^"\\]|\\.)*"|true|false)$/.exec(
+      trimmed,
+    );
+    if (match?.[1] === undefined || match[2] === undefined) {
+      throw new Error(
+        `unsupported Codex TOML value in [${sectionHeader}] at line ${index + 1}`,
+      );
     }
+    if (values.has(match[1])) {
+      throw new Error(`duplicate Codex TOML key ${match[1]} in [${sectionHeader}]`);
+    }
+    const value = match[2].startsWith('"')
+      ? (JSON.parse(match[2]) as unknown)
+      : match[2];
+    if (typeof value !== 'string') {
+      throw new Error(`invalid Codex TOML string at line ${index + 1}`);
+    }
+    values.set(match[1], value);
   }
   return found ? values : null;
 }
 
-function readInstalledVersion(cachePluginDir: string): string | null {
-  if (!existsSync(cachePluginDir)) {
-    return null;
+interface InstalledCacheState {
+  present: boolean;
+  version: string | null;
+}
+
+function readInstalledCacheState(cachePluginDir: string): InstalledCacheState {
+  try {
+    const stat = lstatSync(cachePluginDir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new Error('plugin cache path must be a non-symbolic-link directory');
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { present: false, version: null };
+    }
+    throw error;
   }
   const versions = readdirSync(cachePluginDir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && /^\d+\.\d+\.\d+$/.test(entry.name))
     .map((entry) => entry.name)
     .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
-  return versions.at(-1) ?? null;
+  return { present: true, version: versions.at(-1) ?? null };
 }
 
-function readMcpServerConfigured(cachePluginDir: string, version: string | null): boolean {
-  if (version === null) {
-    return false;
+export interface CodexPluginExpectation {
+  readonly nodePath: string;
+  readonly bridgeMainPath: string;
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalize);
   }
-  const mcpConfigPath = join(cachePluginDir, version, '.mcp.json');
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, child]) => [key, canonicalize(child)]),
+    );
+  }
+  return value;
+}
+
+function definitionDigest(definition: unknown): string {
+  return `sha256:${createHash('sha256')
+    .update(JSON.stringify(canonicalize(definition)), 'utf8')
+    .digest('hex')}`;
+}
+
+function readJson(path: string): unknown {
+  return JSON.parse(readFileSync(path, 'utf8')) as unknown;
+}
+
+function definitionStatus(
+  pluginDir: string,
+  version: string,
+  expected: CodexPluginExpectation | undefined,
+): {
+  valid: boolean;
+  mcpServerConfigured: boolean;
+  digest: string | null;
+  error: string | null;
+} {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(mcpConfigPath, 'utf8'));
-    if (typeof parsed !== 'object' || parsed === null) {
-      return false;
+    const manifest = readJson(join(pluginDir, '.codex-plugin', 'plugin.json'));
+    const hooks = readJson(join(pluginDir, 'hooks', 'hooks.json'));
+    const mcp = readJson(join(pluginDir, '.mcp.json'));
+    if (
+      typeof manifest !== 'object' ||
+      manifest === null ||
+      typeof mcp !== 'object' ||
+      mcp === null
+    ) {
+      return { valid: false, mcpServerConfigured: false, digest: null, error: null };
     }
-    const direct = parsed as Record<string, unknown>;
-    const wrapped = direct['mcp_servers'];
-    const servers =
-      typeof wrapped === 'object' && wrapped !== null
-        ? (wrapped as Record<string, unknown>)
-        : direct;
-    return Object.hasOwn(servers, CODEX_MCP_SERVER_NAME);
-  } catch {
-    return false;
+    const manifestRecord = manifest as Record<string, unknown>;
+    const server = (mcp as Record<string, unknown>)[CODEX_MCP_SERVER_NAME];
+    if (typeof server !== 'object' || server === null) {
+      return { valid: false, mcpServerConfigured: false, digest: null, error: null };
+    }
+    const serverRecord = server as Record<string, unknown>;
+    const command = expected?.nodePath ?? serverRecord['command'];
+    const bridgeMainPath = expected?.bridgeMainPath ??
+      (Array.isArray(serverRecord['args']) ? serverRecord['args'][0] : undefined);
+    if (
+      typeof command !== 'string' ||
+      !isAbsolute(command) ||
+      typeof bridgeMainPath !== 'string' ||
+      !isAbsolute(bridgeMainPath)
+    ) {
+      return { valid: false, mcpServerConfigured: false, digest: null, error: null };
+    }
+    const expectedMcpServer = { command, args: [bridgeMainPath, '--mcp'] };
+    const mcpServerConfigured = isDeepStrictEqual(server, expectedMcpServer);
+    const hookCommand = `"${command}" "${bridgeMainPath}" --hook`;
+    const commandHook = (timeout: number, additionalContextLimit?: number) => ({
+      hooks: [
+        {
+          type: 'command',
+          command: hookCommand,
+          timeout,
+          ...(additionalContextLimit === undefined ? {} : { additionalContextLimit }),
+        },
+      ],
+    });
+    const expectedHooks = {
+      hooks: {
+        SessionStart: [commandHook(10)],
+        UserPromptSubmit: [commandHook(10, 2500)],
+        Stop: [commandHook(10)],
+        SessionEnd: [commandHook(3)],
+      },
+    };
+    const manifestValid =
+      manifestRecord['name'] === CODEX_PLUGIN_NAME &&
+      manifestRecord['version'] === version &&
+      manifestRecord['hooks'] === './hooks/hooks.json' &&
+      manifestRecord['mcpServers'] === './.mcp.json';
+    const valid = manifestValid && mcpServerConfigured && isDeepStrictEqual(hooks, expectedHooks);
+    return {
+      valid,
+      mcpServerConfigured,
+      digest: valid ? definitionDigest({ manifest, hooks, mcp }) : null,
+      error: null,
+    };
+  } catch (error) {
+    return {
+      valid: false,
+      mcpServerConfigured: false,
+      digest: null,
+      error: `plugin definition could not be read: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    };
   }
 }
 
@@ -86,6 +210,7 @@ export class MacosCodexPluginProbe implements CodexPluginProbe {
   constructor(
     private readonly codexHome: string = process.env['CODEX_HOME'] ??
       join(homedir(), '.codex'),
+    private readonly expected?: CodexPluginExpectation,
   ) {}
 
   probeCodexPlugin(): Promise<CodexPluginStatus> {
@@ -94,10 +219,14 @@ export class MacosCodexPluginProbe implements CodexPluginProbe {
     } catch (error) {
       return Promise.resolve({
         marketplaceRegistered: false,
+        marketplaceSource: null,
+        pluginRegistered: false,
+        cachePresent: false,
         pluginInstalled: false,
         pluginEnabled: false,
         installedVersion: null,
         mcpServerConfigured: false,
+        definitionDigest: null,
         error: error instanceof Error ? error.message : String(error),
       });
     }
@@ -127,18 +256,27 @@ export class MacosCodexPluginProbe implements CodexPluginProbe {
       `marketplaces.${CODEX_MARKETPLACE_NAME}`,
     );
     const pluginSection = readTomlSection(configContent, `plugins."${CODEX_PLUGIN_ID}"`);
-    const installedVersion = readInstalledVersion(cachePluginDir);
+    const cache = readInstalledCacheState(cachePluginDir);
+    const cachedVersion = cache.version;
+    const definition =
+      cachedVersion === null
+        ? { valid: false, mcpServerConfigured: false, digest: null, error: null }
+        : definitionStatus(join(cachePluginDir, cachedVersion), cachedVersion, this.expected);
 
-    const pluginInstalled = pluginSection !== null && installedVersion !== null;
+    const pluginRegistered = pluginSection !== null;
+    const cachePresent = cache.present;
+    const pluginInstalled = pluginRegistered && cachedVersion !== null;
     return {
       marketplaceRegistered: marketplaceSection !== null,
+      marketplaceSource: marketplaceSection?.get('source') ?? null,
+      pluginRegistered,
+      cachePresent,
       pluginInstalled,
-      pluginEnabled: pluginSection !== null && pluginSection.get('enabled') !== 'false',
-      installedVersion: pluginInstalled ? installedVersion : null,
-      mcpServerConfigured: pluginInstalled
-        ? readMcpServerConfigured(cachePluginDir, installedVersion)
-        : false,
-      error: null,
+      pluginEnabled: pluginSection?.get('enabled') === 'true',
+      installedVersion: pluginSection === null ? null : cachedVersion,
+      mcpServerConfigured: pluginSection !== null && definition.mcpServerConfigured,
+      definitionDigest: pluginInstalled && definition.valid ? definition.digest : null,
+      error: definition.error,
     };
   }
 }

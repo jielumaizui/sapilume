@@ -7,12 +7,17 @@ import {
   type ExchangePreflightResponse,
 } from '@sapilume/contracts/connector-contract';
 import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
-import { parseCodexHookPayload, type CodexHookEvent } from './codex-codec.js';
+import {
+  CodexPayloadInvalid,
+  deferCodexHookContent,
+  parseCodexHookMetadata,
+  type CodexHookMetadata,
+  type DeferredCodexContentHook,
+} from './codex-codec.js';
 import {
   CoreClient,
   CoreClientError,
   defaultConnectorDataDir,
-  defaultCoreMainPath,
   readKeychainCredential,
   withCoreKickstart,
   type CredentialReader,
@@ -21,11 +26,26 @@ import { appendGapMarker } from './diagnostics.js';
 
 /**
  * Generous bound so a hostile or broken stdin cannot grow without limit;
- * real hook payloads are a few KiB. Frozen after F0-12 measurement.
+ * real hook payloads are expected to be much smaller than this hard safety
+ * ceiling.
  */
 export const HOOK_PAYLOAD_MAX_BYTES = 8 * 1024 * 1024;
 
 const EMPTY_HOOK_RESPONSE = '{}';
+
+function recordGapMarker(
+  environment: HookBridgeEnvironment,
+  eventKind: string,
+  errorCode: string,
+): void {
+  if (!appendGapMarker(environment.dataDir, { eventKind, errorCode })) {
+    // The Hook remains fail-open, but a filesystem failure must not turn an
+    // unrecorded event gap into silence. launchd/Codex retains stderr.
+    process.stderr.write(
+      `sapilume-codex hook: gap marker could not be persisted (${errorCode})\n`,
+    );
+  }
+}
 
 function readStdinBounded(maxBytes: number): Promise<string> {
   return new Promise((resolveRead, rejectRead) => {
@@ -48,8 +68,7 @@ function readStdinBounded(maxBytes: number): Promise<string> {
 export interface HookBridgeEnvironment {
   readonly dataDir: string;
   readonly codexHome: string;
-  readonly coreMainPath: string;
-  /** The installed LaunchAgent plist used for kickstart; absent paths force the bare-spawn fallback. */
+  /** The installed LaunchAgent plist used for kickstart; absent paths disable auto-start. */
   readonly launchAgentPlistPath?: string | undefined;
   readonly credentialReader?: CredentialReader;
   /** One id per bridge process; internal retries reuse it (stop-cycle dedupe). */
@@ -60,7 +79,6 @@ export function defaultHookBridgeEnvironment(): HookBridgeEnvironment {
   return {
     dataDir: process.env['SAPILUME_DATA_DIR'] ?? defaultConnectorDataDir(),
     codexHome: process.env['CODEX_HOME'] ?? join(homedir(), '.codex'),
-    coreMainPath: defaultCoreMainPath(),
     launchAgentPlistPath: join(
       homedir(),
       'Library',
@@ -76,21 +94,24 @@ export function readCodexInstallationId(codexHome: string): string | null {
   try {
     const value = readFileSync(join(codexHome, 'installation_id'), 'utf8').trim();
     return value.length > 0 ? value : null;
-  } catch {
-    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return null;
+    }
+    throw new CoreClientError(
+      'CODEX_INSTALLATION_IDENTITY_UNREADABLE',
+      `codex installation identity could not be read: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 }
 
 
 type SessionStartEvent = Extract<
-  CodexHookEvent,
+  CodexHookMetadata,
   { kind: 'SESSION_STARTED' | 'SESSION_RESUMED' | 'SESSION_COMPACTED' }
 >;
 
-type ContentHookEvent = Extract<
-  CodexHookEvent,
-  { kind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED' }
->;
+type SessionEndEvent = Extract<CodexHookMetadata, { kind: 'SESSION_ENDED' }>;
 
 /**
  * Reports a SessionStart lifecycle event to core through the content-free
@@ -99,6 +120,65 @@ type ContentHookEvent = Extract<
  */
 export async function reportSessionStart(
   event: SessionStartEvent,
+  environment: HookBridgeEnvironment,
+): Promise<string | null> {
+  const codexInstallationId = readCodexInstallationId(environment.codexHome);
+  if (codexInstallationId === null) {
+    throw new CoreClientError(
+      'CODEX_INSTALLATION_IDENTITY_MISSING',
+      'codex installation identity is unavailable',
+    );
+  }
+  return withCoreKickstart(
+    {
+      dataDir: environment.dataDir,
+      launchAgentPlistPath: environment.launchAgentPlistPath,
+    },
+    async () => {
+      const client = await CoreClient.connect({
+        dataDir: environment.dataDir,
+        credentialReader: environment.credentialReader,
+      });
+      const handshake = await client.bootstrapHandshake({
+        agentType: 'codex',
+        codexInstallationId,
+        nativeSessionId: event.sessionId,
+        sessionStartSource: event.source,
+      });
+      if (
+        event.source !== 'compact' ||
+        handshake.outcome !== 'CONNECTED' ||
+        handshake.bindingKeychainAccount === null
+      ) {
+        return null;
+      }
+      const credentialReader = environment.credentialReader ?? readKeychainCredential;
+      const bindingSecret = await credentialReader(
+        AGENT_BINDING_CREDENTIAL_SERVICE,
+        handshake.bindingKeychainAccount,
+      );
+      if (bindingSecret === null) {
+        throw new CoreClientError(
+          'AGENT_BINDING_SECRET_MISSING',
+          'the binding secret is missing from the secure store',
+        );
+      }
+      const replay = await client.contextReplay(
+        {
+          agentType: 'codex',
+          codexInstallationId,
+          nativeSessionId: event.sessionId,
+        },
+        bindingSecret,
+      );
+      return replay.contextText;
+    },
+  );
+}
+
+/** Reports SessionEnd without opening a replacement AgentSession generation. */
+export async function reportSessionEnd(
+  event: SessionEndEvent,
   environment: HookBridgeEnvironment,
 ): Promise<void> {
   const codexInstallationId = readCodexInstallationId(environment.codexHome);
@@ -111,7 +191,6 @@ export async function reportSessionStart(
   await withCoreKickstart(
     {
       dataDir: environment.dataDir,
-      coreMainPath: environment.coreMainPath,
       launchAgentPlistPath: environment.launchAgentPlistPath,
     },
     async () => {
@@ -119,11 +198,11 @@ export async function reportSessionStart(
         dataDir: environment.dataDir,
         credentialReader: environment.credentialReader,
       });
-      await client.bootstrapHandshake({
+      await client.sessionEnded({
         agentType: 'codex',
         codexInstallationId,
         nativeSessionId: event.sessionId,
-        sessionStartSource: event.source,
+        reason: event.reason,
       });
     },
   );
@@ -134,7 +213,7 @@ export async function reportSessionStart(
  * content-free GapMarker and rethrows so the bridge fails open.
  */
 export async function handleUserPromptEvent(
-  event: ContentHookEvent,
+  event: DeferredCodexContentHook,
   environment: HookBridgeEnvironment,
 ): Promise<{ userAction: string | null; contextText: string | null }> {
   try {
@@ -147,10 +226,13 @@ export async function handleUserPromptEvent(
       contextText: result?.contextText ?? null,
     };
   } catch (error) {
-    appendGapMarker(environment.dataDir, {
-      eventKind: event.kind,
-      errorCode: error instanceof CoreClientError ? error.code : 'BRIDGE_EVALUATION_FAILED',
-    });
+    recordGapMarker(
+      environment,
+      event.kind,
+      error instanceof CoreClientError || error instanceof CodexPayloadInvalid
+        ? error.code
+        : 'BRIDGE_EVALUATION_FAILED',
+    );
     throw error;
   }
 }
@@ -158,12 +240,11 @@ export async function handleUserPromptEvent(
 /**
  * The F0-06 default-deny boundary on the bridge side. The prompt stays in
  * this process's short-lived memory: the bridge reconciles the binding and
- * asks the content-free preflight before anything is extracted, normalized,
- * hashed or persisted. The decision is only consumed by later slices; a
- * denied or failed evaluation leaves nothing behind.
+ * asks the content-free preflight before content is validated or extracted.
+ * A denied or failed evaluation leaves nothing behind.
  */
 export async function evaluateUserPrompt(
-  event: ContentHookEvent,
+  event: DeferredCodexContentHook,
   environment: HookBridgeEnvironment,
 ): Promise<{ decision: ExchangePreflightResponse; contextText: string | null } | null> {
   const codexInstallationId = readCodexInstallationId(environment.codexHome);
@@ -173,12 +254,9 @@ export async function evaluateUserPrompt(
       'codex installation identity is unavailable',
     );
   }
-  const payload =
-    event.kind === 'USER_PROMPT_SUBMITTED' ? event.prompt : event.lastAssistantMessage;
   return withCoreKickstart(
     {
       dataDir: environment.dataDir,
-      coreMainPath: environment.coreMainPath,
       launchAgentPlistPath: environment.launchAgentPlistPath,
     },
     async () => {
@@ -218,6 +296,22 @@ export async function evaluateUserPrompt(
         },
         bindingSecret,
       );
+      // This is the only content extraction point. Denied exchanges never
+      // validate or materialize the prompt/assistant body in application code.
+      const needsPayload =
+        decision.captureEligible ||
+        (decision.contextEligible && event.kind === 'USER_PROMPT_SUBMITTED');
+      const payload = needsPayload ? event.readPayload() : null;
+      if (
+        decision.captureEligible &&
+        event.kind === 'ASSISTANT_STOP_OBSERVED' &&
+        (payload === null || payload.length === 0)
+      ) {
+        // A missing Stop fragment is an observed gap in an otherwise eligible
+        // turn. It must not be fabricated as an empty assistant observation
+        // or silently treated as though no Hook ran.
+        recordGapMarker(environment, event.kind, 'ASSISTANT_FRAGMENT_MISSING');
+      }
       // Context delivery is a separate data use from capture and only runs
       // for a new user prompt. The F0 seam always returns an empty pack;
       // failures degrade fail-open.
@@ -229,19 +323,20 @@ export async function evaluateUserPrompt(
               codexInstallationId,
               nativeSessionId: event.sessionId,
               nativeTurnId: event.turnId,
+              taskText: payload as string,
               projectHint: { cwd: event.cwd },
             },
             bindingSecret,
           );
           contextText = delivery.contextText;
         } catch (deliveryError) {
-          appendGapMarker(environment.dataDir, {
-            eventKind: event.kind,
-            errorCode:
-              deliveryError instanceof CoreClientError
-                ? deliveryError.code
-                : 'CONTEXT_DELIVERY_TIMEOUT',
-          });
+          recordGapMarker(
+            environment,
+            event.kind,
+            deliveryError instanceof CoreClientError
+              ? deliveryError.code
+              : 'CONTEXT_DELIVERY_TIMEOUT',
+          );
         }
       }
 
@@ -268,10 +363,7 @@ export async function evaluateUserPrompt(
         // A non-acceptance after an eligible preflight is a visible gap, not
         // a silent loss (marker stays content-free).
         if (acceptance.outcome !== 'ACCEPTED' && acceptance.outcome !== 'NO_CHANGE_IDEMPOTENT') {
-          appendGapMarker(environment.dataDir, {
-            eventKind: event.kind,
-            errorCode: acceptance.outcome,
-          });
+          recordGapMarker(environment, event.kind, acceptance.outcome);
         }
       }
       return { decision, contextText };
@@ -281,9 +373,8 @@ export async function evaluateUserPrompt(
 
 /**
  * The stateless Hook bridge: parse and validate the Codex payload, report
- * lifecycle events through the bootstrap handshake (F0-05), then answer the
- * hook contract. Content events are validated but not yet exchanged — that
- * path arrives with F0-06/F0-07 against real permissions.
+ * lifecycle events through the bootstrap handshake, evaluates permissions,
+ * exchanges eligible content, and answers the hook contract.
  *
  * Fail-open discipline: stdout only ever carries the hook response, the
  * process always exits 0 (a non-zero exit would block prompts or force
@@ -304,16 +395,27 @@ export async function runHookMain(
     return;
   }
   try {
-    const event = parseCodexHookPayload(raw);
+    const event = parseCodexHookMetadata(raw);
     const env = { ...defaultHookBridgeEnvironment(), ...environment };
     if (
       event.kind === 'SESSION_STARTED' ||
       event.kind === 'SESSION_RESUMED' ||
       event.kind === 'SESSION_COMPACTED'
     ) {
-      await reportSessionStart(event, env);
+      const contextText = await reportSessionStart(event, env);
+      if (contextText !== null && event.kind === 'SESSION_COMPACTED') {
+        process.stdout.write(
+          `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: contextText } })}\n`,
+        );
+        return;
+      }
+    } else if (event.kind === 'SESSION_ENDED') {
+      await reportSessionEnd(event, env);
     } else if (event.kind === 'USER_PROMPT_SUBMITTED' || event.kind === 'ASSISTANT_STOP_OBSERVED') {
-      const { userAction, contextText } = await handleUserPromptEvent(event, env);
+      const { userAction, contextText } = await handleUserPromptEvent(
+        deferCodexHookContent(raw, event),
+        env,
+      );
       if (contextText !== null && event.kind === 'USER_PROMPT_SUBMITTED') {
         // The F0 seam always answers null; F1 packs real content here.
         process.stdout.write(

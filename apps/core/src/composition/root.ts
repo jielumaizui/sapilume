@@ -1,11 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import {
+  agentBindingCredentialAccount,
+  bootstrapCredentialAccount,
+} from '@sapilume/contracts/credential-account';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
-import { checkpointTruncate } from '../adapters/sqlite/backup-restore-support.js';
+import {
+  checkpointTruncate,
+  restorableDatabaseIssue,
+} from '../adapters/sqlite/backup-restore-support.js';
 import { SqliteAgentRuntimeRepository } from '../adapters/sqlite/agent-runtime-repository.js';
 import { SqliteAgentSessionRepository } from '../adapters/sqlite/agent-session-repository.js';
 import { SqliteConnectorInboxRepository } from '../adapters/sqlite/connector-inbox-repository.js';
-import { SqliteDurableJobRepository } from '../adapters/sqlite/durable-job-repository.js';
+import { SqliteConnectorTurnRepository } from '../adapters/sqlite/connector-turn-repository.js';
 import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
 import {
@@ -30,21 +37,27 @@ import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
 import { MacosCodexProbe } from '../platform/macos-codex-probe.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
-import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import {
+  DataLifecycle,
+  type DeletionTerminalFailure,
+} from '../modules/data-lifecycle/data-lifecycle.js';
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import { ConnectorTurns } from '../modules/connector-turn/connector-turn.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 import { ActivityLog } from '../support/activity-log.js';
 import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
-import { DurableJobRunner } from '../support/durable-jobs/durable-jobs.js';
+import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
+import { BoundedRetryPolicy } from '../support/durable-work/bounded-retry-policy.js';
 import { NeedsAttention } from '../support/needs-attention.js';
 import { projectGapMarkers } from '../support/gap-projection.js';
+import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { rotateCoreLogs } from './installer.js';
 import {
   RestoreSwitchFailed,
   BackupOperationInProgress,
-  adoptStagedDatabase,
+  adoptStagedDatabaseAsync,
   applyCurrentSafetyStateOrDefaultDeny,
   cleanupStagedRestore,
   createBackup,
@@ -55,19 +68,29 @@ import {
   type BackupCreateDeps,
   type BackupRestorePreview,
 } from './backup-restore.js';
-import { defaultControlCenterUiDir, defaultMigrationsDir } from './paths.js';
+import {
+  defaultCodexBridgeMainPath,
+  defaultControlCenterUiDir,
+  defaultMigrationsDir,
+} from './paths.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
+import { attachDeletionOwners } from './deletion-projection.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
+import { RequestQuiescenceGate } from '../support/request-quiescence.js';
 import {
   CONTROL_CENTER_BOOTSTRAP_SERVICE,
   CONNECTOR_BOOTSTRAP_SERVICE,
-  ensureBootstrapCredential,
 } from './control-center-credential.js';
 import {
   ControlCenterBrowserOpenFailed,
   openControlCenter,
 } from './control-center-launcher.js';
 import { WebSessionBootstrap } from './web-session-bootstrap.js';
+import { RegisteredSecureCredentialStore } from './registered-credentials.js';
+import {
+  ensureOwnedBootstrapCredential,
+  migrateBindingCredentialOwnership,
+} from './credential-ownership.js';
 
 const AUTO_OPEN_SETTING_KEY = 'control_center.auto_opened_at_ms';
 const AGENT_CATALOG_SYNC_SETTING_KEY = 'agent_catalog.initial_sync_completed_at_ms';
@@ -116,10 +139,67 @@ interface CoreStack {
   dataLifecycle: DataLifecycle;
   sourceEvidence: SourceEvidence;
   agentGateway: LocalAgentGateway;
-  durableJobRunner: DurableJobRunner;
+  durableWorkRunner: DurableWorkRunner;
   activityLog: ActivityLog;
   needsAttention: NeedsAttention;
   diagnosticsReadModel: DiagnosticsReadModel;
+}
+
+type ActivitySupportWarning = 'ACTIVITY_LOG_WRITE_FAILED';
+
+interface ActivitySupportResult {
+  warning: ActivitySupportWarning | null;
+  /** Present only when neither the activity log nor Needs Attention could persist diagnostics. */
+  reportingFailure: AggregateError | null;
+}
+
+interface ActivitySupportProjection {
+  db: SqliteDatabase;
+  activityLog: ActivityLog;
+  needsAttention: NeedsAttention;
+}
+
+function supportErrorCode(error: unknown): string {
+  const candidate = error instanceof Error ? error.name : 'UnknownError';
+  return /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(candidate) ? candidate : 'UnknownError';
+}
+
+/**
+ * Activity Log is a support projection, not the authority for the operation.
+ * Filesystem side effects such as a completed backup cannot share a SQLite
+ * transaction with it, so a failed projection is surfaced explicitly and
+ * persisted in Needs Attention whenever that support table remains writable.
+ */
+function recordActivityWithAttention(
+  stack: ActivitySupportProjection,
+  kind: string,
+  objectType: string,
+  objectId: string,
+  summary: string,
+): ActivitySupportResult {
+  try {
+    stack.db.transaction(() => {
+      stack.activityLog.record(kind, objectType, objectId, summary);
+      stack.needsAttention.resolveFor('ACTIVITY_LOG_WRITE_FAILED', kind);
+    });
+    return { warning: null, reportingFailure: null };
+  } catch (activityError) {
+    try {
+      stack.needsAttention.open(
+        'ACTIVITY_LOG_WRITE_FAILED',
+        kind,
+        `${kind} support record failed with ${supportErrorCode(activityError)}`,
+      );
+      return { warning: 'ACTIVITY_LOG_WRITE_FAILED', reportingFailure: null };
+    } catch (attentionError) {
+      const reportingFailure = new AggregateError(
+        [activityError, attentionError],
+        `${kind} activity log and Needs Attention writes both failed`,
+      );
+      process.stderr.write(`[sapilume] ${reportingFailure.message}\n`);
+      return { warning: 'ACTIVITY_LOG_WRITE_FAILED', reportingFailure };
+    }
+  }
 }
 
 /**
@@ -134,25 +214,31 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     options.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? platform.defaultDataDir();
   const instanceLock = acquireCoreInstanceLock(requestedDataDir);
   const dataDir = instanceLock.dataDir;
-  // Bound launchd-captured logs even under a KeepAlive crash loop. Only the
-  // process that actually owns the data directory rotates: a second `serve`
-  // must never rename the live core's log out from under it.
-  rotateCoreLogs(dataDir);
   const dbPath = join(dataDir, 'sapilume.db');
-  // A crash inside a restore switch leaves only the pre-restore copy; put it
-  // back instead of booting into a fresh empty database. Then sweep any
-  // crash-orphaned backup/restore scratch files.
-  recoverInterruptedSwitch(dbPath);
-  sweepBackupScratchFiles(dataDir);
   const db = (() => {
     try {
+      // Bound launchd-captured logs even under a KeepAlive crash loop. Only
+      // the process that owns the data directory may rotate them.
+      rotateCoreLogs(dataDir);
+      // A crash inside a restore switch leaves only the pre-restore copy; put
+      // it back instead of booting into a fresh empty database. Then sweep
+      // crash-orphaned backup/restore scratch files.
+      recoverInterruptedSwitch(dbPath);
+      sweepBackupScratchFiles(dataDir);
       return openDatabase(dbPath, config.sqliteBusyTimeoutMs.value);
     } catch (error) {
-      instanceLock.release();
-      throw error;
+      // Every operation after lock acquisition belongs to the same startup
+      // transaction. Pre-open filesystem failures must not leak the lock.
+      cleanupAndRethrow(error, 'core startup failed and its instance lock could not release', [
+        () => instanceLock.release(),
+      ]);
     }
   })();
   const runtimeFiles = new ControlCenterRuntimeFiles(dataDir);
+  const registeredCredentials = new RegisteredSecureCredentialStore(
+    platform.credentials,
+    runtimeFiles,
+  );
   let publishedRuntimeId: string | null = null;
   const createdCredentialAccounts: Array<{ service: string; account: string }> = [];
   let installationPersisted = false;
@@ -161,6 +247,24 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
   try {
     const migrationsDir = options.migrationsDir ?? defaultMigrationsDir;
     runMigrations(db, migrationsDir);
+    // Establish the installation identity before any background owner starts.
+    // Durable work can report a failure while the asynchronous catalog probe
+    // is still pending; its diagnostics must never close over an
+    // uninitialized installationId.
+    const existing = new SqliteInstallationRepository(db).get();
+    installationPersisted = existing !== null;
+    const retainedInstallationId = runtimeFiles.readInstallationIdentity();
+    const installationId = existing?.installationId ?? retainedInstallationId ?? randomUUID();
+    // Credential ownership is derived from the stable requested path, not a
+    // transient realpath alias (for example /var versus /private/var). The
+    // same account must remain computable after the directory is deleted.
+    const scopedBootstrapAccount = bootstrapCredentialAccount(requestedDataDir);
+    runtimeFiles.ensureInstallationIdentity(installationId);
+    const durableRetryPolicy = new BoundedRetryPolicy({
+      maxAttempts: config.durableWorkMaxAttempts.value,
+      baseDelayMs: config.durableWorkBaseDelayMs.value,
+      jitterRatio: config.durableWorkJitterRatio.value,
+    });
 
     // Every database-bound object is rebuilt as one stack: backup restore
     // swaps the SQLite file underneath a running server and then rebinds the
@@ -176,7 +280,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         dataLifecycle,
       );
       const connectorInbox = new SqliteConnectorInboxRepository(database);
-      const durableJobs = new SqliteDurableJobRepository(database);
+      const connectorTurns = new ConnectorTurns(new SqliteConnectorTurnRepository(database));
 
       // SupportedAgentCatalog sync runs before serving: registrations and
       // default preferences must exist when the first session payload is built.
@@ -192,14 +296,21 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         probes: {
           codex: {
             installation: options.codexProbe ?? new MacosCodexProbe(config.codexProbeTimeoutMs.value),
-            plugin: options.codexPluginProbe ?? new MacosCodexPluginProbe(),
+            plugin:
+              options.codexPluginProbe ??
+              new MacosCodexPluginProbe(undefined, {
+                nodePath: process.execPath,
+                bridgeMainPath: defaultCodexBridgeMainPath,
+              }),
           },
         },
         sessions: new SqliteAgentSessionRepository(database),
-        credentials: platform.credentials,
+        credentials: registeredCredentials,
+        bindingCredentialAccount: (agentType) =>
+          agentBindingCredentialAccount(requestedDataDir, agentType),
         dataUsesProvider: () => dataLifecycle.getPermissions(),
         inbox: connectorInbox,
-        jobs: durableJobs,
+        turns: connectorTurns,
         sourceEvidence,
         dataLifecycle,
         limits: {
@@ -210,25 +321,106 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         database,
       });
       agentGateway.beginCoreEpoch();
-      // Inbox first: clears payload/references before SourceEvidence deletes content.
-      dataLifecycle.attachLifecycle([agentGateway, agentRuntime, sourceEvidence], sourceEvidence);
-
-      const durableJobRunner = new DurableJobRunner({
-        jobs: durableJobs,
-        handler: (kind, referenceId) => {
-          if (kind === 'connector-inbox-drain') {
-            agentGateway.drainInboxEvent(referenceId);
-          }
-        },
-        onTerminalFailure: (_kind, referenceId) => {
-          connectorInbox.markFailedTerminal(referenceId);
-        },
-        maxAttempts: config.durableJobMaxAttempts.value,
-        baseDelayMs: config.durableJobBaseDelayMs.value,
+      // The real owner path is shared with staged restore projection.
+      attachDeletionOwners({
+        dataLifecycle,
+        connectorInbox,
+        connectorTurns,
+        agentRuntime,
+        sourceEvidence,
+        retryPolicy: durableRetryPolicy,
       });
 
       const activityLog = new ActivityLog(database);
       const needsAttention = new NeedsAttention(database);
+      const supportProjection = { db: database, activityLog, needsAttention };
+      const synchronizeDurableFailures = (snapshot: {
+        inbox: ReturnType<SqliteConnectorInboxRepository['terminalFailureSummary']>;
+        deletions: readonly DeletionTerminalFailure[];
+      }): void => {
+        const latestDeletion = snapshot.deletions.at(-1);
+        needsAttention.synchronize(
+          'SOURCE_DELETION_FAILED',
+          'source-deletion',
+          latestDeletion === undefined
+            ? null
+            : `${snapshot.deletions.length} source deletion(s) failed; latest owner ${latestDeletion.participantName} exhausted ${latestDeletion.attempts} attempts (${latestDeletion.errorCode})`,
+        );
+        needsAttention.synchronize(
+          'CONNECTOR_EVENT_FAILED',
+          'codex',
+          snapshot.inbox === null
+            ? null
+            : `${snapshot.inbox.count} accepted event(s) failed; latest ${snapshot.inbox.latestEventKind} exhausted ${snapshot.inbox.latestAttempts} attempts (${snapshot.inbox.latestErrorCode})`,
+        );
+      };
+      try {
+        synchronizeDurableFailures({
+          inbox: connectorInbox.terminalFailureSummary(),
+          deletions: dataLifecycle.failedDeletionOperations(),
+        });
+      } catch (error) {
+        process.stderr.write(
+          `[sapilume] durable failure projection failed (${supportErrorCode(error)})\n`,
+        );
+      }
+      const durableWorkRunner = new DurableWorkRunner({
+        inbox: connectorInbox,
+        dataLifecycle,
+        drainInbox: (inboxId) => {
+          agentGateway.drainInboxEvent(inboxId);
+        },
+        retryPolicy: durableRetryPolicy,
+        terminalReceiptRetentionMs: config.inboxTerminalReceiptRetentionMs.value,
+        onInboxTerminalFailure: (failure) => {
+          recordActivityWithAttention(
+            supportProjection,
+            'CONNECTOR_EVENT_FAILED',
+            'connector-inbox',
+            failure.inboxId,
+            `${failure.eventKind} exhausted ${failure.attempts} attempts (${failure.errorCode})`,
+          );
+        },
+        onDeletionTerminalFailure: (failure) => {
+          recordActivityWithAttention(
+            supportProjection,
+            'SOURCE_DELETION_FAILED',
+            'deletion-operation',
+            failure.operationId,
+            `${failure.participantName} exhausted bounded retries (${failure.errorCode})`,
+          );
+        },
+        onFailureSnapshot: (snapshot) => {
+          try {
+            synchronizeDurableFailures(snapshot);
+          } catch (error) {
+            process.stderr.write(
+              `[sapilume] durable failure projection failed (${supportErrorCode(error)})\n`,
+            );
+          }
+        },
+        onUnexpectedFailure: (errorCode) => {
+          try {
+            needsAttention.open(
+              'BACKGROUND_WORK_FAILED',
+              'core',
+              `durable owner loop failed with ${errorCode}`,
+            );
+          } catch (error) {
+            process.stderr.write(
+              `[sapilume] background failure attention write failed (${supportErrorCode(error)})\n`,
+            );
+          }
+          recordActivityWithAttention(
+            supportProjection,
+            'BACKGROUND_WORK_FAILED',
+            'core',
+            installationId,
+            `durable owner loop failed with ${errorCode}`,
+          );
+        },
+      });
+
       const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog);
       return {
         db: database,
@@ -239,7 +431,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         dataLifecycle,
         sourceEvidence,
         agentGateway,
-        durableJobRunner,
+        durableWorkRunner,
         activityLog,
         needsAttention,
         diagnosticsReadModel,
@@ -247,44 +439,60 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     };
 
     const live: { stack: CoreStack } = { stack: buildStack(db) };
-    live.stack.durableJobRunner.start(config.durableJobPollIntervalMs.value);
-    startedJobRunner = live.stack.durableJobRunner;
+    live.stack.durableWorkRunner.runDueNow();
+    live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
+    startedJobRunner = live.stack.durableWorkRunner;
     // Project any bridge GapMarkers recorded while the core was down.
-    projectGapMarkers(dataDir, live.stack.needsAttention, live.stack.activityLog);
+    projectGapMarkers(
+      dataDir,
+      live.stack.db,
+      live.stack.needsAttention,
+      live.stack.activityLog,
+    );
     // The initial-sync marker distinguishes the first deployment (detected +
     // compatible => default enabled) from every later sync (never auto-enable).
     const initialCatalogSync = live.stack.settings.get(AGENT_CATALOG_SYNC_SETTING_KEY) === null;
-    await live.stack.agentGateway.syncCatalog({ initialDeploymentSync: initialCatalogSync });
-    // A successful boot sync also retires any stale post-restore reprobe issue.
-    live.stack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex');
+    await live.stack.agentGateway.syncCatalog({
+      initialDeploymentSync: initialCatalogSync,
+      // A successful boot sync also retires any stale post-restore reprobe issue.
+      onCommit: () => live.stack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex'),
+    });
     if (initialCatalogSync) {
       live.stack.settings.set(AGENT_CATALOG_SYNC_SETTING_KEY, String(Date.now()));
     }
-    const existing = live.stack.installations.get();
-    installationPersisted = existing !== null;
-    const installationId = existing?.installationId ?? randomUUID();
-    const ensuredCredential = await ensureBootstrapCredential(
-      platform.credentials,
-      CONTROL_CENTER_BOOTSTRAP_SERVICE,
-      installationId,
-    );
+    await migrateBindingCredentialOwnership({
+      credentials: registeredCredentials,
+      registry: runtimeFiles,
+      owner: live.stack.userControl,
+      accountForAgent: (agentType) =>
+        agentBindingCredentialAccount(requestedDataDir, agentType),
+    });
+    const ensuredCredential = await ensureOwnedBootstrapCredential({
+      credentials: registeredCredentials,
+      registry: runtimeFiles,
+      service: CONTROL_CENTER_BOOTSTRAP_SERVICE,
+      scopedAccount: scopedBootstrapAccount,
+      legacyInstallationAccount: installationId,
+    });
     if (ensuredCredential.created) {
       createdCredentialAccounts.push({
         service: CONTROL_CENTER_BOOTSTRAP_SERVICE,
-        account: installationId,
+        account: scopedBootstrapAccount,
       });
     }
     runtimeFiles.clearLegacyBootstrapCredential();
     const bootstrapCredential = ensuredCredential.secret;
-    const ensuredConnectorCredential = await ensureBootstrapCredential(
-      platform.credentials,
-      CONNECTOR_BOOTSTRAP_SERVICE,
-      installationId,
-    );
+    const ensuredConnectorCredential = await ensureOwnedBootstrapCredential({
+      credentials: registeredCredentials,
+      registry: runtimeFiles,
+      service: CONNECTOR_BOOTSTRAP_SERVICE,
+      scopedAccount: scopedBootstrapAccount,
+      legacyInstallationAccount: installationId,
+    });
     if (ensuredConnectorCredential.created) {
       createdCredentialAccounts.push({
         service: CONNECTOR_BOOTSTRAP_SERVICE,
-        account: installationId,
+        account: scopedBootstrapAccount,
       });
     }
     const sessionBootstrap = new WebSessionBootstrap(
@@ -352,165 +560,211 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         backupOperationInFlight = true;
         try {
           const result = await createBackup(backupDeps, live.stack.db, input.destinationPath);
-          live.stack.activityLog.record(
+          const activity = recordActivityWithAttention(
+            live.stack,
             'BACKUP_CREATED',
             'backup',
             result.path,
             `${result.sizeBytes} bytes`,
           );
-          return result;
+          return { ...result, supportWarning: activity.warning };
         } finally {
           backupOperationInFlight = false;
         }
       },
-      restore: async (input) => {
+      restore: async (input, runExclusive) => {
         if (backupOperationInFlight) {
           throw new BackupOperationInProgress();
         }
         backupOperationInFlight = true;
         try {
-          return await restoreExclusive(input);
+          return await restorePrepared(input, runExclusive);
         } finally {
           backupOperationInFlight = false;
         }
       },
     };
-    const restoreExclusive = async (input: {
-      path: string;
-      confirmReintroduceOldData?: boolean | undefined;
-    }): Promise<{ restored: true; backup: BackupRestorePreview }> => {
-        // Phase 1 (async, current stack still serving): decrypt, validate and
-        // migrate the staging database. Nothing about the current database is
-        // touched yet, so any failure here leaves the core untouched.
-        const staged = await stageRestoredDatabase(backupDeps, input.path);
-        // Phase 2 (synchronous critical section — the consumer is paused and
-        // no request can interleave): merge the current safety state, seal the
-        // staging copy, then swap files and reopen.
-        live.stack.durableJobRunner.stop();
+    const restorePrepared = async (
+      input: {
+        path: string;
+        confirmReintroduceOldData?: boolean | undefined;
+      },
+      runExclusive: <T>(operation: () => Promise<T>) => Promise<T>,
+    ): Promise<{ restored: true; backup: BackupRestorePreview }> => {
+      return runExclusive(async () => {
+        // Restore is one quiesced transaction from staging through adoption.
+        // Accepting new connector work while staging an older snapshot would
+        // acknowledge data and then silently discard it at the file switch.
+        // Existing leases drain before this callback; new leases wait.
+        live.stack.durableWorkRunner.stop();
+        let staged: Awaited<ReturnType<typeof stageRestoredDatabase>>;
+        try {
+          staged = await stageRestoredDatabase(backupDeps, input.path);
+        } catch (error) {
+          live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
+          throw error;
+        }
+
+        // With requests and the durable consumer paused, merge current safety
+        // state, seal the staging copy, swap files and reopen.
         const previousDb = live.stack.db;
-        let database: SqliteDatabase;
         let outcome: 'merged' | 'default-deny';
         let switchAttempted = false;
+        const adopted: { stack: CoreStack | null } = { stack: null };
         try {
           outcome = applyCurrentSafetyStateOrDefaultDeny(
             staged.stagingDb,
             { db: previousDb, exists: true },
             { confirmReintroduceOldData: input.confirmReintroduceOldData, preview: staged.preview },
           );
+          const stagedIssue = restorableDatabaseIssue(staged.stagingDb, installationId);
+          if (stagedIssue !== null) {
+            throw new Error(`RESTORED_DATABASE_STATE_CORRUPT: ${stagedIssue}`);
+          }
           sealStagedDatabase(staged);
-          try {
-            checkpointTruncate(previousDb);
-          } catch {
-            // A corrupt current database keeps whatever durability it has.
-          }
-          try {
-            previousDb.close();
-          } catch {
-            // A corrupt handle releases for good at process exit.
-          }
+          // With every request quiesced and durable work stopped, failure to
+          // checkpoint or close is a real switch failure. Do not rename an
+          // open database and do not discard a WAL to make restore look green.
+          checkpointTruncate(previousDb);
+          previousDb.close();
           switchAttempted = true;
-          let adopted: SqliteDatabase | undefined;
-          adoptStagedDatabase(backupDeps.dbPath, staged.stagingPath, (adoptedPath) => {
+          await adoptStagedDatabaseAsync(
+            backupDeps.dbPath,
+            staged.stagingPath,
+            async (adoptedPath) => {
             const opened = openDatabase(adoptedPath, config.sqliteBusyTimeoutMs.value);
             try {
               runMigrations(opened, migrationsDir);
+              const candidate = buildStack(opened);
+              await candidate.agentGateway.syncCatalog({
+                initialDeploymentSync: false,
+                onCommit: () => candidate.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex'),
+              });
+              candidate.durableWorkRunner.runDueNow();
+              const issue = restorableDatabaseIssue(opened, installationId);
+              if (issue !== null) {
+                throw new Error(`RESTORED_DATABASE_STATE_CORRUPT: ${issue}`);
+              }
+              candidate.activityLog.record(
+                'BACKUP_RESTORED',
+                'backup',
+                input.path,
+                outcome === 'merged'
+                  ? `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()}`
+                  : `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()} with default-deny permissions (current database unreadable)`,
+              );
+              adopted.stack = candidate;
             } catch (error) {
-              opened.close();
+              if (opened.isOpen) {
+                try {
+                  opened.close();
+                } catch (closeError) {
+                  throw new AggregateError(
+                    [error, closeError],
+                    'restored candidate validation and database close both failed',
+                  );
+                }
+              }
               throw error;
             }
-            adopted = opened;
-          });
-          if (adopted === undefined) {
-            throw new Error('adopt callback did not run');
+            },
+          );
+          if (adopted.stack === null) {
+            throw new Error('adopt callback did not produce a validated stack');
           }
-          database = adopted;
         } catch (error) {
+          const cleanupFailures: unknown[] = [];
           if (staged.stagingDb.isOpen) {
-            staged.stagingDb.close();
+            try {
+              staged.stagingDb.close();
+            } catch (closeError) {
+              cleanupFailures.push(closeError);
+            }
           }
-          cleanupStagedRestore(staged.stagingPath);
+          try {
+            cleanupStagedRestore(staged.stagingPath);
+          } catch (cleanupError) {
+            cleanupFailures.push(cleanupError);
+          }
+          const restoreError =
+            cleanupFailures.length === 0
+              ? error
+              : new AggregateError(
+                  [error, ...cleanupFailures],
+                  'restore failed and staging cleanup was incomplete',
+                );
           if (!switchAttempted) {
             // The current stack is fully intact; resume and report.
-            live.stack.durableJobRunner.start(config.durableJobPollIntervalMs.value);
-            throw error;
+            live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
+            throw restoreError;
           }
-          // adoptStagedDatabase already put the previous file back; boot it.
+          // The async adopter already put the previous file back; boot and
+          // synchronize it before publishing the fallback stack.
+          let supportReportingFailure: AggregateError | null = null;
           try {
             const fallback = openDatabase(backupDeps.dbPath, config.sqliteBusyTimeoutMs.value);
             try {
               runMigrations(fallback, migrationsDir);
-            } catch (migrationError) {
-              fallback.close();
-              throw migrationError;
-            }
-            const fallbackStack = buildStack(fallback);
-            live.stack = fallbackStack;
-            rewireServerStack(fallbackStack);
-            fallbackStack.durableJobRunner.start(config.durableJobPollIntervalMs.value);
-            // The rolled-back stack must still know the agent catalog, or
-            // every UI payload 500s with LocalAgentGatewayNotSynced.
-            try {
+              const fallbackStack = buildStack(fallback);
               await fallbackStack.agentGateway.syncCatalog({ initialDeploymentSync: false });
-            } catch {
-              // The UI shows the reprobe action; the next boot re-syncs anyway.
-            }
-            try {
-              fallbackStack.activityLog.record(
+              fallbackStack.durableWorkRunner.runDueNow();
+              supportReportingFailure = recordActivityWithAttention(
+                fallbackStack,
                 'BACKUP_RESTORE_FAILED',
                 'backup',
                 input.path,
-                `restore switch failed; the previous database is serving again (${error instanceof Error ? error.message : String(error)})`,
-              );
-            } catch {
-              // The failure log is best-effort; the rollback itself already succeeded.
+                `restore switch failed; the previous database is serving again (${restoreError instanceof Error ? restoreError.message : String(restoreError)})`,
+              ).reportingFailure;
+              live.stack = fallbackStack;
+              rewireServerStack(fallbackStack);
+              fallbackStack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
+            } catch (rollbackBootError) {
+              if (fallback.isOpen) {
+                try {
+                  fallback.close();
+                } catch (closeError) {
+                  throw new AggregateError(
+                    [rollbackBootError, closeError],
+                    'rollback database boot and close both failed',
+                  );
+                }
+              }
+              throw rollbackBootError;
             }
           } catch (rollbackError) {
             // Catastrophic: even the previous file refused to boot again. The
             // `.pre-restore` database remains on disk for the offline path.
             throw new RestoreSwitchFailed(
               new AggregateError(
-                [error, rollbackError],
+                [restoreError, rollbackError],
                 'restore switch failed and the rollback could not boot either',
               ),
             );
           }
-          throw new RestoreSwitchFailed(error);
-        }
-        const next = buildStack(database);
-        live.stack = next;
-        rewireServerStack(next);
-        next.durableJobRunner.start(config.durableJobPollIntervalMs.value);
-        // Re-probe the machine against the restored registrations/bindings;
-        // the next handshake re-checks or auto-repairs each binding secret.
-        // The restore is already committed at this point, so a probe failure
-        // surfaces as an attention item instead of a fake restore failure.
-        try {
-          await next.agentGateway.syncCatalog({ initialDeploymentSync: false });
-          // A successful re-probe retires any earlier post-restore failure.
-          next.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex');
-        } catch (error) {
-          next.needsAttention.open(
-            'AGENT_REPROBE_FAILED',
-            'codex',
-            error instanceof Error ? error.message : String(error),
+          throw new RestoreSwitchFailed(
+            supportReportingFailure === null
+              ? restoreError
+              : new AggregateError(
+                  [restoreError, supportReportingFailure],
+                  'restore switch and support diagnostics both failed',
+                ),
           );
         }
-        next.activityLog.record(
-          'BACKUP_RESTORED',
-          'backup',
-          input.path,
-          outcome === 'merged'
-            ? `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()}`
-            : `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()} with default-deny permissions (current database unreadable)`,
-        );
+        const next = adopted.stack;
+        live.stack = next;
+        rewireServerStack(next);
+        next.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
         return { restored: true as const, backup: staged.preview };
+      });
     };
 
     for (const port of candidatePorts) {
+      const runtimeId = randomUUID();
       const canonicalHostname = `sapilume-${installationId}-${port}.localhost`;
       const serverOptions: ControlCenterServerOptions = {
         host: '127.0.0.1',
         port,
+        runtimeId,
         canonicalHostname,
         sessions: live.stack.sessions,
         userControl: live.stack.userControl,
@@ -521,17 +775,24 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         activityLog: live.stack.activityLog,
         diagnosticsReadModel: live.stack.diagnosticsReadModel,
         uiDir: options.uiDir ?? process.env['SAPILUME_UI_DIR'] ?? defaultControlCenterUiDir,
-        cookieName: config.webSessionCookieName.value,
-        sessionTtlMs: config.webSessionTtlMs.value,
         sessionBootstrap,
         backupRestore,
+        transaction: <T>(operation: () => T): T => live.stack.db.transaction(operation),
+        requestGate: new RequestQuiescenceGate(),
       };
       liveServerOptions.current = serverOptions;
       const app = buildControlCenterServer(serverOptions);
       try {
         await app.listen({ host: '127.0.0.1', port });
       } catch (error) {
-        await app.close().catch(() => undefined);
+        try {
+          await app.close();
+        } catch (closeError) {
+          throw new AggregateError(
+            [error, closeError],
+            'CONTROL_CENTER_LISTEN_AND_CLEANUP_FAILED',
+          );
+        }
         if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') {
           continue;
         }
@@ -548,7 +809,9 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
 
         const url = `http://${canonicalHostname}:${port}/`;
         const runtime = runtimeFiles.publish({
+          runtimeId,
           installationId,
+          bootstrapCredentialAccount: scopedBootstrapAccount,
           pid: process.pid,
           port,
           canonicalUrl: url,
@@ -574,55 +837,148 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
           }
         }
 
-        let closed = false;
+        let fullyClosed = false;
+        let closePromise: Promise<void> | null = null;
+        let durableWorkStopped = false;
+        let runtimeCleared = false;
+        let serverClosed = false;
+        let databaseClosed = false;
+        let instanceLockReleased = false;
+        const closeResources = async (): Promise<void> => {
+          const cleanupFailures: unknown[] = [];
+          if (!runtimeCleared) {
+            try {
+              runtimeFiles.clear(runtime.runtimeId);
+              runtimeCleared = true;
+            } catch (error) {
+              cleanupFailures.push(error);
+            }
+          }
+          // Fastify first stops accepting and drains in-flight restore
+          // requests. Only then is it safe to freeze whichever stack is
+          // current and close that stack's database.
+          if (!serverClosed) {
+            try {
+              await app.close();
+              serverClosed = true;
+            } catch (error) {
+              cleanupFailures.push(error);
+            }
+          }
+          if (!durableWorkStopped) {
+            try {
+              live.stack.durableWorkRunner.stop();
+              durableWorkStopped = true;
+            } catch (error) {
+              cleanupFailures.push(error);
+            }
+          }
+          if (!databaseClosed) {
+            if (!live.stack.db.isOpen) {
+              databaseClosed = true;
+            } else {
+              try {
+                live.stack.db.close();
+                databaseClosed = true;
+              } catch (error) {
+                cleanupFailures.push(error);
+              }
+            }
+          }
+          if (!instanceLockReleased) {
+            try {
+              instanceLock.release();
+              instanceLockReleased = true;
+            } catch (error) {
+              cleanupFailures.push(error);
+            }
+          }
+          if (cleanupFailures.length > 0) {
+            throw new AggregateError(
+              cleanupFailures,
+              'CORE_SHUTDOWN_CLEANUP_FAILED',
+            );
+          }
+        };
         return {
           url,
           port,
           dataDir,
-          close: async () => {
-            if (closed) {
-              return;
+          close: () => {
+            if (fullyClosed) {
+              return Promise.resolve();
             }
-            closed = true;
-            live.stack.durableJobRunner.stop();
-            runtimeFiles.clear(runtime.runtimeId);
-            try {
-              await app.close();
-            } finally {
-              if (live.stack.db.isOpen) {
-                live.stack.db.close();
-              }
-              instanceLock.release();
+            if (closePromise !== null) {
+              return closePromise;
             }
+            closePromise = closeResources().then(
+              () => {
+                fullyClosed = true;
+              },
+              (error: unknown) => {
+                // Successful resource steps stay committed; only failed
+                // steps are retried on the next close call.
+                closePromise = null;
+                throw error;
+              },
+            );
+            return closePromise;
           },
         };
       } catch (error) {
-        await app.close().catch(() => undefined);
+        try {
+          await app.close();
+        } catch (closeError) {
+          throw new AggregateError(
+            [error, closeError],
+            'CONTROL_CENTER_START_AND_CLEANUP_FAILED',
+          );
+        }
         throw error;
       }
     }
 
     throw new ControlCenterPortConflict(candidatePorts);
   } catch (error) {
-    startedJobRunner?.stop();
+    const cleanupErrors: unknown[] = [];
+    try {
+      startedJobRunner?.stop();
+    } catch (cleanupError) {
+      cleanupErrors.push(cleanupError);
+    }
     if (publishedRuntimeId) {
-      runtimeFiles.clear(publishedRuntimeId);
+      try {
+        runtimeFiles.clear(publishedRuntimeId);
+      } catch (cleanupError) {
+        cleanupErrors.push(cleanupError);
+      }
     }
     if (db.isOpen) {
-      db.close();
+      try {
+        db.close();
+      } catch (cleanupError) {
+        cleanupErrors.push(cleanupError);
+      }
     }
-    instanceLock.release();
+    try {
+      instanceLock.release();
+    } catch (cleanupError) {
+      cleanupErrors.push(cleanupError);
+    }
     if (!installationPersisted) {
       for (const created of createdCredentialAccounts) {
         try {
-          await platform.credentials.delete(created.service, created.account);
+          await registeredCredentials.delete(created.service, created.account);
         } catch (cleanupError) {
-          throw new AggregateError(
-            [error, cleanupError],
-            'CORE_START_AND_CREDENTIAL_CLEANUP_FAILED',
-          );
+          cleanupErrors.push(cleanupError);
         }
       }
+    }
+    if (cleanupErrors.length > 0) {
+      throw new AggregateError(
+        [error, ...cleanupErrors],
+        'CORE_START_AND_RESOURCE_CLEANUP_FAILED',
+      );
     }
     throw error;
   }

@@ -5,11 +5,13 @@ import {
   mkdirSync,
   openSync,
   fsyncSync,
+  linkSync,
   readFileSync,
   readdirSync,
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { isAbsolute, dirname, join, resolve, sep } from 'node:path';
@@ -26,10 +28,13 @@ import {
   maxAppliedMigrationVersion,
   mergeCurrentSafetyStateIntoStaging,
   readBackupInventory,
-  replayDeletionEffects,
+  restorableDatabaseIssue,
 } from '../adapters/sqlite/backup-restore-support.js';
 import { config } from '../config.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import { cleanupAndRethrow } from '../support/resource-cleanup.js';
+import { replayDeletionBarriersThroughOwners } from './deletion-projection.js';
+import { BoundedRetryPolicy } from '../support/durable-work/bounded-retry-policy.js';
 import {
   BACKUP_ARCHIVE_EXTENSION,
   BackupArchiveIncompatible,
@@ -203,14 +208,130 @@ function writeFileDurably(path: string, bytes: Buffer): void {
   try {
     writeFileSync(fd, bytes);
     fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+  } catch (error) {
+    cleanupAndRethrow(error, 'durable file write failed and the descriptor could not close', [
+      () => closeSync(fd),
+    ]);
   }
+  closeSync(fd);
 }
 
 function removeDatabaseSideFiles(basePath: string): void {
-  rmSync(`${basePath}-wal`, { force: true });
-  rmSync(`${basePath}-shm`, { force: true });
+  removeDatabasePaths(
+    [`${basePath}-wal`, `${basePath}-shm`],
+    'one or more SQLite sidecars could not be removed',
+  );
+}
+
+function removeDatabaseFileSet(basePath: string): void {
+  removeDatabasePaths(
+    [basePath, `${basePath}-wal`, `${basePath}-shm`],
+    'one or more SQLite database files could not be removed',
+  );
+}
+
+function removeDatabasePaths(paths: string[], message: string): void {
+  const failures: unknown[] = [];
+  for (const path of paths) {
+    try {
+      rmSync(path, { force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) {
+    throw new AggregateError(failures, message);
+  }
+}
+
+/** Moves the SQLite main file and any WAL/SHM sidecars as one recoverable set. */
+function moveDatabaseFileSet(sourceBase: string, targetBase: string): void {
+  if (!existsSync(sourceBase)) {
+    throw new Error(`database file is missing: ${sourceBase}`);
+  }
+  const movedSuffixes: string[] = [];
+  try {
+    for (const suffix of ['', '-wal', '-shm']) {
+      const source = `${sourceBase}${suffix}`;
+      if (!existsSync(source)) {
+        continue;
+      }
+      renameSync(source, `${targetBase}${suffix}`);
+      movedSuffixes.push(suffix);
+    }
+  } catch (error) {
+    const rollbackFailures: unknown[] = [];
+    for (const suffix of movedSuffixes.reverse()) {
+      try {
+        renameSync(`${targetBase}${suffix}`, `${sourceBase}${suffix}`);
+      } catch (rollbackError) {
+        rollbackFailures.push(rollbackError);
+      }
+    }
+    if (rollbackFailures.length > 0) {
+      throw new AggregateError(
+        [error, ...rollbackFailures],
+        'SQLite file-set move failed and one or more moved files could not be rolled back',
+      );
+    }
+    throw error;
+  }
+}
+
+interface DatabaseSwitch {
+  readonly preRestore: string;
+  readonly hadCurrent: boolean;
+}
+
+function switchToStagedDatabase(dbPath: string, stagingPath: string): DatabaseSwitch {
+  const preRestore = `${dbPath}.pre-restore`;
+  removeDatabaseFileSet(preRestore);
+  const hadCurrent = existsSync(dbPath);
+  if (hadCurrent) {
+    moveDatabaseFileSet(dbPath, preRestore);
+  } else {
+    // An interrupted external cleanup can leave sidecars without a main file;
+    // they cannot belong to the incoming staged database.
+    removeDatabaseSideFiles(dbPath);
+  }
+  try {
+    moveDatabaseFileSet(stagingPath, dbPath);
+  } catch (error) {
+    if (hadCurrent) {
+      try {
+        moveDatabaseFileSet(preRestore, dbPath);
+      } catch (rollbackError) {
+        throw new AggregateError(
+          [error, rollbackError],
+          'staged database switch failed and the previous file set could not be restored',
+        );
+      }
+    }
+    throw error;
+  }
+  return { preRestore, hadCurrent };
+}
+
+function rollBackDatabaseSwitch(dbPath: string, switched: DatabaseSwitch): void {
+  const rollbackFailures: unknown[] = [];
+  try {
+    removeDatabaseFileSet(dbPath);
+  } catch (error) {
+    rollbackFailures.push(error);
+  }
+  if (switched.hadCurrent) {
+    try {
+      moveDatabaseFileSet(switched.preRestore, dbPath);
+    } catch (error) {
+      rollbackFailures.push(error);
+    }
+  }
+  if (rollbackFailures.length > 0) {
+    throw new AggregateError(
+      rollbackFailures,
+      'one or more SQLite files could not be restored after adoption failure',
+    );
+  }
 }
 
 /** Managed backups rotate: only the newest few live in the data directory. */
@@ -219,20 +340,26 @@ function pruneManagedBackups(dataDir: string): void {
   let names: string[];
   try {
     names = readdirSync(backupsDir).filter((name) => MANAGED_BACKUP_NAME.test(name));
-  } catch {
-    return;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return;
+    }
+    throw error;
   }
   const keep = config.backupManagedRetentionCount.value;
   if (names.length <= keep) {
     return;
   }
   const oldestFirst = names
-    .map((name) => {
+    .flatMap((name) => {
       try {
-        return { name, mtimeMs: statSync(join(backupsDir, name)).mtimeMs };
-      } catch {
-        // An entry removed concurrently sorts oldest and is pruned first.
-        return { name, mtimeMs: 0 };
+        return [{ name, mtimeMs: statSync(join(backupsDir, name)).mtimeMs }];
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          // A concurrently removed entry no longer counts toward retention.
+          return [];
+        }
+        throw error;
       }
     })
     .sort((left, right) => left.mtimeMs - right.mtimeMs);
@@ -250,13 +377,15 @@ export function sweepBackupScratchFiles(dataDir: string): void {
   let names: string[];
   try {
     names = readdirSync(dataDir);
-  } catch {
-    return;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return;
+    }
+    throw error;
   }
   for (const name of names) {
     if (name.startsWith('sapilume.db.restore-staging-') || name.startsWith('.backup-snapshot-')) {
-      rmSync(join(dataDir, name), { force: true });
-      removeDatabaseSideFiles(join(dataDir, name));
+      removeDatabaseFileSet(join(dataDir, name));
     }
   }
 }
@@ -276,6 +405,8 @@ export async function createBackup(
   const destination = resolveCreateDestination(deps.dataDir, destinationPath);
   const key = await ensureBackupKey(deps.credentials);
   const snapshotPath = join(deps.dataDir, `.backup-snapshot-${randomUUID()}.db`);
+  let result: BackupCreateResult;
+  let destinationCommitted = false;
   try {
     await liveDb.backup(snapshotPath);
     const snapshot = openDatabase(snapshotPath, deps.sqliteBusyTimeoutMs);
@@ -288,6 +419,10 @@ export async function createBackup(
       if (!databaseIntegrityOk(snapshot)) {
         throw new Error('backup snapshot failed the SQLite integrity check');
       }
+      const semanticIssue = restorableDatabaseIssue(snapshot, deps.installationId);
+      if (semanticIssue !== null) {
+        throw new Error(`backup snapshot is not restorable: ${semanticIssue}`);
+      }
       manifest = {
         formatVersion: 1,
         createdAtMs: Date.now(),
@@ -295,26 +430,43 @@ export async function createBackup(
         maxMigrationVersion: maxAppliedMigrationVersion(snapshot),
         inventory: readBackupInventory(snapshot),
       };
-    } finally {
-      snapshot.close();
+    } catch (error) {
+      cleanupAndRethrow(error, 'backup snapshot failed and its database could not close', [
+        () => snapshot.close(),
+      ]);
     }
+    snapshot.close();
     const archive = encodeBackupArchive(key, manifest, readFileSync(snapshotPath));
     const temporary = `${destination}.tmp-${randomBytes(4).toString('hex')}`;
     try {
       writeFileDurably(temporary, archive);
-      renameSync(temporary, destination);
+      // The earlier existence check is only user feedback; the hard-link
+      // publication is the actual no-clobber boundary. A file created by
+      // another process during snapshotting wins instead of being replaced.
+      linkSync(temporary, destination);
+      destinationCommitted = true;
+      unlinkSync(temporary);
     } catch (error) {
-      rmSync(temporary, { force: true });
-      throw error;
+      cleanupAndRethrow(error, 'backup archive write failed and its temporary file remained', [
+        () => rmSync(temporary, { force: true }),
+      ]);
     }
     if (managed) {
       pruneManagedBackups(deps.dataDir);
     }
-    return { path: destination, createdAtMs: manifest.createdAtMs, sizeBytes: archive.length };
-  } finally {
-    rmSync(snapshotPath, { force: true });
-    removeDatabaseSideFiles(snapshotPath);
+    removeDatabaseFileSet(snapshotPath);
+    result = { path: destination, createdAtMs: manifest.createdAtMs, sizeBytes: archive.length };
+  } catch (error) {
+    cleanupAndRethrow(error, 'backup failed and one or more output or snapshot files remained', [
+      () => removeDatabaseFileSet(snapshotPath),
+      () => {
+        if (destinationCommitted) {
+          rmSync(destination);
+        }
+      },
+    ]);
   }
+  return result;
 }
 
 /**
@@ -341,9 +493,9 @@ export async function stageRestoredDatabase(
   const preview = previewOf(manifest);
 
   const stagingPath = join(deps.dataDir, `sapilume.db.restore-staging-${randomUUID()}`);
-  writeFileSync(stagingPath, databaseBytes, { mode: 0o600 });
   let staging: SqliteDatabase | null = null;
   try {
+    writeFileSync(stagingPath, databaseBytes, { mode: 0o600 });
     try {
       staging = openDatabase(stagingPath, deps.sqliteBusyTimeoutMs);
     } catch {
@@ -367,18 +519,45 @@ export async function stageRestoredDatabase(
         `backup schema v${applied} is newer than this build (v${highestAvailable})`,
       );
     }
+    if (applied !== manifest.maxMigrationVersion) {
+      throw new BackupArchiveInvalid(
+        'manifest schema version does not match the embedded database',
+      );
+    }
+    if (applied >= 4) {
+      const actualProjects =
+        staging.get<{ n: number }>('SELECT COUNT(*) AS n FROM uc_projects')?.n ?? 0;
+      if (actualProjects !== manifest.inventory.projects) {
+        throw new BackupArchiveInvalid('manifest project inventory does not match the database');
+      }
+      if (applied >= 8) {
+        const actualInventory = readBackupInventory(staging);
+        if (JSON.stringify(actualInventory) !== JSON.stringify(manifest.inventory)) {
+          throw new BackupArchiveInvalid('manifest inventory does not match the database');
+        }
+      }
+    }
     // Migrate the staging copy forward so a backup taken on an older build
     // restores against the current schema. The post-switch migration then
     // finds nothing to do.
     runMigrations(staging, deps.migrationsDir);
+    if (maxAppliedMigrationVersion(staging) !== highestAvailable) {
+      throw new BackupArchiveInvalid('embedded database did not migrate to the current schema');
+    }
+    const semanticIssue = restorableDatabaseIssue(staging, manifest.installationId);
+    if (semanticIssue !== null) {
+      throw new BackupArchiveInvalid(semanticIssue);
+    }
     return { stagingPath, stagingDb: staging, preview };
   } catch (error) {
-    if (staging !== null && staging.isOpen) {
-      staging.close();
-    }
-    rmSync(stagingPath, { force: true });
-    removeDatabaseSideFiles(stagingPath);
-    throw error;
+    cleanupAndRethrow(error, 'restore staging failed and one or more resources remained', [
+      () => {
+        if (staging !== null && staging.isOpen) {
+          staging.close();
+        }
+      },
+      () => removeDatabaseFileSet(stagingPath),
+    ]);
   }
 }
 
@@ -400,13 +579,22 @@ export function applyCurrentSafetyStateOrDefaultDeny(
     preview: BackupRestorePreview;
   },
 ): 'merged' | 'default-deny' {
+  const deletionRetryPolicy = new BoundedRetryPolicy({
+    maxAttempts: config.durableWorkMaxAttempts.value,
+    baseDelayMs: config.durableWorkBaseDelayMs.value,
+    jitterRatio: config.durableWorkJitterRatio.value,
+  });
   if (current.db !== null) {
     try {
       // Merge and the deletion replay commit atomically: a backup must not
       // resurrect content the current database deleted after the backup.
       stagingDb.transaction(() => {
         mergeCurrentSafetyStateIntoStaging(current.db as SqliteDatabase, stagingDb);
-        replayDeletionEffects(stagingDb);
+        replayDeletionBarriersThroughOwners(
+          stagingDb,
+          config.contextBuildTimeoutMs.value,
+          deletionRetryPolicy,
+        );
       });
       return 'merged';
     } catch (error) {
@@ -422,9 +610,13 @@ export function applyCurrentSafetyStateOrDefaultDeny(
   }
   stagingDb.transaction(() => {
     forceDefaultDenyPermissions(stagingDb, Date.now());
-    // The backup's own tombstones may carry an unfinished cascade (a crash
-    // between the tombstone commit and propagation); replay is idempotent.
-    replayDeletionEffects(stagingDb);
+    // The backup's own tombstones may carry an unfinished cascade. Rebuild
+    // the real owners and replay through the same path as live deletion.
+    replayDeletionBarriersThroughOwners(
+      stagingDb,
+      config.contextBuildTimeoutMs.value,
+      deletionRetryPolicy,
+    );
   });
   return 'default-deny';
 }
@@ -456,29 +648,40 @@ export function adoptStagedDatabase(
   stagingPath: string,
   adopt: (dbPath: string) => void,
 ): void {
-  const preRestore = `${dbPath}.pre-restore`;
-  rmSync(preRestore, { force: true, recursive: true });
-  removeDatabaseSideFiles(preRestore);
-  let switched = false;
+  const switched = switchToStagedDatabase(dbPath, stagingPath);
   try {
-    if (existsSync(dbPath)) {
-      renameSync(dbPath, preRestore);
-    }
-    removeDatabaseSideFiles(dbPath);
-    renameSync(stagingPath, dbPath);
-    switched = true;
     adopt(dbPath);
   } catch (error) {
-    if (switched) {
-      if (existsSync(dbPath)) {
-        rmSync(dbPath, { force: true });
-      }
-      removeDatabaseSideFiles(dbPath);
-      if (existsSync(preRestore)) {
-        renameSync(preRestore, dbPath);
-      }
-    } else if (!existsSync(dbPath) && existsSync(preRestore)) {
-      renameSync(preRestore, dbPath);
+    try {
+      rollBackDatabaseSwitch(dbPath, switched);
+    } catch (rollbackError) {
+      throw new AggregateError(
+        [error, rollbackError],
+        'database adoption failed and the previous file set could not be restored',
+      );
+    }
+    throw error;
+  }
+}
+
+/** Async adoption variant: validation/synchronization can fail before the new
+ * database is published; any such failure restores the previous file. */
+export async function adoptStagedDatabaseAsync(
+  dbPath: string,
+  stagingPath: string,
+  adopt: (dbPath: string) => Promise<void>,
+): Promise<void> {
+  const switched = switchToStagedDatabase(dbPath, stagingPath);
+  try {
+    await adopt(dbPath);
+  } catch (error) {
+    try {
+      rollBackDatabaseSwitch(dbPath, switched);
+    } catch (rollbackError) {
+      throw new AggregateError(
+        [error, rollbackError],
+        'database adoption failed and the previous file set could not be restored',
+      );
     }
     throw error;
   }
@@ -491,12 +694,29 @@ export function adoptStagedDatabase(
  */
 export function recoverInterruptedSwitch(dbPath: string): void {
   if (!existsSync(dbPath) && existsSync(`${dbPath}.pre-restore`)) {
-    renameSync(`${dbPath}.pre-restore`, dbPath);
+    const preRestore = `${dbPath}.pre-restore`;
+    // moveDatabaseFileSet moves main, WAL and SHM separately. A crash can
+    // therefore leave the main file under `.pre-restore` while one or both
+    // sidecars still sit at the live path. Reassemble that exact old set;
+    // never delete a sidecar that may contain uncheckpointed transactions.
+    for (const suffix of ['-wal', '-shm']) {
+      const remainder = `${dbPath}${suffix}`;
+      if (!existsSync(remainder)) {
+        continue;
+      }
+      const recovered = `${preRestore}${suffix}`;
+      if (existsSync(recovered)) {
+        throw new Error(
+          `interrupted restore has conflicting SQLite sidecars: ${remainder} and ${recovered}`,
+        );
+      }
+      renameSync(remainder, recovered);
+    }
+    moveDatabaseFileSet(preRestore, dbPath);
   }
 }
 
 /** Removes staging leftovers; safe to call after a successful adoption. */
 export function cleanupStagedRestore(stagingPath: string): void {
-  rmSync(stagingPath, { force: true });
-  removeDatabaseSideFiles(stagingPath);
+  removeDatabaseFileSet(stagingPath);
 }

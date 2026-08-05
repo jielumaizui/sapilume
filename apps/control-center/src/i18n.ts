@@ -112,6 +112,10 @@ export const STRINGS = {
   },
   backupCreate: { zh: '创建备份', en: 'Create backup' },
   backupCreated: { zh: '备份已创建：', en: 'Backup created: ' },
+  backupActivityLogWarning: {
+    zh: '备份文件已成功创建，但本次操作日志未能保存。请查看“需要处理”；若未显示，运行 sapilume doctor。',
+    en: 'The backup file was created, but its activity record could not be saved. Check Needs attention; if no issue appears, run sapilume doctor.',
+  },
   backupPathPlaceholder: { zh: '备份文件路径（.sapbk）', en: 'Backup file path (.sapbk)' },
   backupRestore: { zh: '从备份恢复', en: 'Restore from backup' },
   backupRestoreConfirm: {
