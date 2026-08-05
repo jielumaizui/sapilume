@@ -1,11 +1,7 @@
-import type { Locale } from '@sapilume/core/user-control-contract';
-
-export type { Locale } from '@sapilume/core/user-control-contract';
-
 /**
  * Single bilingual string registry. The UI never hardcodes user-facing text;
  * every key must carry both languages (parity is covered by a unit test).
- * Reason-code and status translations join this registry in later slices.
+ * Status and explanatory text stay here; domain reason codes remain owned by Core.
  */
 export const STRINGS = {
   appName: { zh: 'Sapilume 总控中心', en: 'Sapilume Control Center' },
@@ -56,6 +52,9 @@ export const STRINGS = {
   homeStatusTitle: { zh: '系统状态', en: 'System status' },
   statusHealthy: { zh: '正常', en: 'Healthy' },
   statusNeedsAttention: { zh: '需要处理', en: 'Needs attention' },
+  statusFailed: { zh: '存在失败', en: 'Failed' },
+  statusLimited: { zh: '能力受限', en: 'Limited' },
+  statusInProgress: { zh: '处理中', en: 'In progress' },
   homeAddressTitle: { zh: '本机地址', en: 'Local address' },
   homeAddressHint: {
     zh: '此地址跨重启保持稳定，可以安全收藏；地址本身不含任何秘密。',
@@ -100,15 +99,41 @@ export const STRINGS = {
     en: 'The project name cannot be empty.',
   },
   dataPrivacyTitle: { zh: '数据与隐私', en: 'Data & privacy' },
+  dataPrivacyDescription: {
+    zh: '每种数据用途独立、默认关闭；备份加密且只在本机恢复。',
+    en: 'Each data use is independent and off by default. Backups are encrypted and restore only on this Mac.',
+  },
+  dataUsesSectionTitle: { zh: '数据用途', en: 'Data uses' },
+  dataUseReadOnly: { zh: '当前只读', en: 'Read only for now' },
+  dataUseGeneration: { zh: '授权代次', en: 'Permission generation' },
   dataUseCapture: { zh: '新对话采集', en: 'New conversation capture' },
   dataUseContext: { zh: 'Context 提供', en: 'Context delivery' },
+  dataUseCaptureDescription: {
+    zh: '允许未来真实 Connector 将新的对话事件交给 Core；当前 F0 尚未开放授权。',
+    en: 'Allows a future real Connector to submit new conversation events to Core. F0 does not expose granting yet.',
+  },
+  dataUseContextDescription: {
+    zh: '允许未来真实 Context consumer 接收内容；当前 F0 尚未开放授权。',
+    en: 'Allows a future real Context consumer to receive content. F0 does not expose granting yet.',
+  },
   dataUseOn: { zh: '已开启', en: 'On' },
   dataUseOff: { zh: '已关闭', en: 'Off' },
   dataUseHint: {
-    zh: '两种数据用途相互独立，默认全部关闭；只有对应功能真实可用后才会开放授权。撤销数据用途、停止任务和删除数据是三个不同动作。',
-    en: 'These two data uses are independent and both stay off by default; granting opens only when the corresponding feature is real. Revoking data use, stopping a task and deleting data are three different actions.',
+    zh: '两种数据用途相互独立，默认全部关闭；只有对应功能真实可用后才会开放授权。Agent 接入、数据用途撤权、停止任务和删除数据是四个不同动作。',
+    en: 'These two data uses are independent and both stay off by default; granting opens only when the corresponding feature is real. Agent access, revoking data use, stopping a task and deleting data are four different actions.',
   },
   agentsTitle: { zh: 'Agent 接入', en: 'Agents' },
+  agentsDescription: {
+    zh: '分别管理期望接入、实际连接与 Project 归属；任何开关都不会替代数据用途、任务停止或删除。',
+    en: 'Manage expected access, observed connection and Project routing separately. No switch substitutes for data use, stopping work or deletion.',
+  },
+  agentsDetectedSummary: { zh: '已登记 Agent', en: 'Registered agents' },
+  agentsExpectedSummary: { zh: '期望接入', en: 'Expected to connect' },
+  agentsObservedSummary: { zh: '实际已连接', en: 'Observed connected' },
+  agentsListLabel: { zh: 'Agent 列表', en: 'Agent list' },
+  agentsEmpty: { zh: '尚未登记受支持的 Agent。', en: 'No supported agent is registered yet.' },
+  agentRoutingTitle: { zh: 'Project 归属', en: 'Project routing' },
+  agentMappingsEmpty: { zh: '尚未添加目录映射。', en: 'No directory mappings yet.' },
   agentPreferenceOn: { zh: '已开启接入', en: 'Enabled' },
   agentPreferenceOff: { zh: '已关闭接入', en: 'Disabled' },
   agentEnable: { zh: '开启接入', en: 'Enable' },
@@ -117,6 +142,17 @@ export const STRINGS = {
     zh: '关闭接入只断开连接，不会撤销数据用途或删除历史数据。',
     en: 'Disabling only disconnects the agent; it does not revoke data uses or delete history.',
   },
+  agentExpectedConnection: { zh: '期望接入', en: 'Expected connection' },
+  agentObservedConnection: { zh: '实际连接', en: 'Observed connection' },
+  agentInstalledSurfaces: { zh: '已检测接入面', en: 'Detected surfaces' },
+  agentPluginLabel: { zh: 'Sapilume 插件', en: 'Sapilume plugin' },
+  agentIdeSurfaceLabel: { zh: 'IDE 扩展', en: 'IDE extension' },
+  valueInstalled: { zh: '已安装', en: 'Installed' },
+  valueNotInstalled: { zh: '未安装', en: 'Not installed' },
+  valueDetected: { zh: '已检测', en: 'Detected' },
+  valueNotDetected: { zh: '未检测', en: 'Not detected' },
+  viewDetails: { zh: '查看详情', en: 'View details' },
+  viewActivityDetails: { zh: '查看活动详情', en: 'View activity details' },
   agentRebind: { zh: '重新绑定', en: 'Rebind' },
   agentDefaultProject: { zh: '默认项目', en: 'Default project' },
   agentNoDefaultProject: { zh: '未设置', en: 'Not set' },
@@ -128,9 +164,41 @@ export const STRINGS = {
   diagnosticsVersion: { zh: 'Core 版本', en: 'Core version' },
   diagnosticsPendingJobs: { zh: '待处理后台任务', en: 'Pending background jobs' },
   diagnosticsFailedJobs: { zh: '失败任务', en: 'Failed jobs' },
+  activityDetailsTitle: { zh: '活动详情', en: 'Activity details' },
+  activitySummaryTitle: { zh: '活动摘要', en: 'Activity summary' },
+  activityKindLabel: { zh: '活动类型', en: 'Activity kind' },
+  activityTimeLabel: { zh: '发生时间', en: 'Time' },
+  technicalDetailsTitle: { zh: '技术详情', en: 'Technical details' },
+  inspectorEyebrow: { zh: '详情', en: 'Details' },
+  inspectorDetailsSuffix: { zh: '详情', en: 'details' },
+  inspectorClose: { zh: '关闭详情', en: 'Close details' },
+  inspectorUnavailableTitle: { zh: '详情不可用', en: 'Details unavailable' },
+  inspectorUnavailableBody: {
+    zh: '此项目已不在 Core 当前确认的状态快照中。',
+    en: 'This item is no longer in the current Core snapshot.',
+  },
   needsAttentionTitle: { zh: '需要处理', en: 'Needs attention' },
   needsAttentionDismiss: { zh: '忽略', en: 'Dismiss' },
   needsAttentionEmpty: { zh: '没有待处理事项。', en: 'Nothing needs your attention.' },
+  needsAttentionDetailsTitle: { zh: '待处理事项详情', en: 'Needs attention details' },
+  needsAttentionDismissHint: {
+    zh: '忽略只关闭当前提示；如果底层问题发生变化或再次出现，Core 会重新打开它。',
+    en: 'Dismiss hides this notice only. Core reopens it if the underlying problem changes or recurs.',
+  },
+  issueImpactTitle: { zh: '影响', en: 'Impact' },
+  issueReasonTitle: { zh: '当前原因', en: 'Current reason' },
+  issuePreferredActionTitle: { zh: '首选动作', en: 'Preferred action' },
+  issueImpactUnknown: {
+    zh: '当前没有已登记的影响说明。',
+    en: 'No registered impact description is available.',
+  },
+  issueActionUnknown: {
+    zh: '运行 sapilume doctor 查看本机诊断。',
+    en: 'Run sapilume doctor for local diagnostics.',
+  },
+  issueCodeLabel: { zh: '问题代码', en: 'Issue code' },
+  issueObjectLabel: { zh: '对象', en: 'Object' },
+  issueUpdatedLabel: { zh: '更新时间', en: 'Updated' },
   agentsReprobe: { zh: '重新检测', en: 'Re-detect' },
   agentMappingHint: {
     zh: '当 Codex 在这些目录中运行时，对话归入对应项目；未映射时使用上方默认项目。',
@@ -141,6 +209,21 @@ export const STRINGS = {
   agentMcpConfigured: { zh: 'MCP 已配置', en: 'MCP configured' },
   agentMcpMissing: { zh: 'MCP 未配置', en: 'MCP not configured' },
   backupTitle: { zh: '备份与恢复', en: 'Backup & restore' },
+  backupDescription: {
+    zh: '创建加密归档，或在明确预览影响后用归档替换当前数据。',
+    en: 'Create an encrypted archive, or replace current data after reviewing the restore impact.',
+  },
+  backupRestoreDialogTitle: { zh: '确认恢复备份', en: 'Confirm backup restore' },
+  dialogClose: { zh: '关闭对话框', en: 'Close dialog' },
+  dataBoundariesTitle: { zh: '四种不同动作', en: 'Four separate actions' },
+  boundaryAgentTitle: { zh: 'Agent 接入', en: 'Agent access' },
+  boundaryAgentBody: { zh: '控制是否建立新连接。', en: 'Controls whether new connections are established.' },
+  boundaryDataTitle: { zh: '数据用途', en: 'Data use' },
+  boundaryDataBody: { zh: '控制特定内容用途是否被允许。', en: 'Controls whether a specific content use is permitted.' },
+  boundaryRunTitle: { zh: '停止任务', en: 'Stop work' },
+  boundaryRunBody: { zh: '停止运行中的处理，不等于撤权。', en: 'Stops active processing; it does not revoke permission.' },
+  boundaryDeleteTitle: { zh: '删除', en: 'Delete' },
+  boundaryDeleteBody: { zh: '删除已保存数据并建立防复活屏障。', en: 'Deletes stored data and establishes an anti-resurrection barrier.' },
   backupHint: {
     zh: '备份整体加密，密钥只保存在本机钥匙串，归档不含任何密钥。恢复会用备份替换当前数据；替换前的当前数据库会保留为 .pre-restore 副本。',
     en: 'Backups are fully encrypted; the key stays in this Mac’s Keychain and no secrets enter the archive. Restoring replaces current data with the backup; the current database is kept as a .pre-restore copy.',
@@ -191,6 +274,10 @@ export const STRINGS = {
     en: 'The restore completed, but refreshing the view failed; reload the page.',
   },
   settingsAppearanceTitle: { zh: '界面外观', en: 'Appearance' },
+  settingsDescription: {
+    zh: '只配置当前已经真实生效的界面行为；模型与认知参数会在其 owner 到位后再出现。',
+    en: 'Configure only interface behavior that works today. Model and cognition settings appear only after their owners exist.',
+  },
   settingsThemeLabel: { zh: '主题', en: 'Theme' },
   settingsThemeSystem: { zh: '跟随系统', en: 'Follow system' },
   settingsThemeDawn: { zh: '晨光', en: 'Dawn' },
@@ -201,6 +288,30 @@ export const STRINGS = {
   settingsTextScaleLabel: { zh: '界面字号', en: 'Text size' },
   settingsLanguageTitle: { zh: '界面语言', en: 'Interface language' },
   settingsAddressTitle: { zh: '稳定地址', en: 'Stable address' },
+  settingsThemeDescription: {
+    zh: '跟随系统，或为这个浏览器固定晨光/月光。',
+    en: 'Follow macOS, or pin Dawn or Moon for this browser.',
+  },
+  settingsMotionDescription: {
+    zh: '系统“减少动态效果”始终优先；也可在此浏览器主动减少。',
+    en: 'macOS Reduce Motion always wins; this browser can also opt in explicitly.',
+  },
+  settingsTextScaleDescription: {
+    zh: '放大界面文字与控件，不改变存储内容。',
+    en: 'Scale interface text and controls without changing stored content.',
+  },
+  settingsAddressDescription: {
+    zh: '此本机地址跨 Core 重启保持不变，且地址本身不携带认证秘密。',
+    en: 'This local address survives Core restarts and carries no authentication secret.',
+  },
+  settingsCopyAddress: { zh: '复制地址', en: 'Copy address' },
+  settingsAddressCopied: { zh: '地址已复制。', en: 'Address copied.' },
+  settingsAddressCopyFailed: { zh: '无法复制，请手动选择地址。', en: 'Could not copy; select the address manually.' },
+  settingsSetupTitle: { zh: '首次引导', en: 'First-time setup' },
+  settingsSetupDescription: {
+    zh: '重新展示收藏建议与语言确认；不会删除 Project、Agent 或数据。',
+    en: 'Show the bookmark and language steps again. Projects, Agents and data are not deleted.',
+  },
   settingsScopeHint: {
     zh: '这些偏好只影响当前浏览器中的界面，不改变 Project、Agent、权限或认知数据。',
     en: 'These preferences affect only this browser interface. They do not change Projects, Agents, permissions or cognition data.',
@@ -209,16 +320,35 @@ export const STRINGS = {
     zh: '状态刷新失败；页面保留上一次由 Core 确认的快照。',
     en: 'State refresh failed; the page keeps the last snapshot confirmed by Core.',
   },
+  systemDescription: {
+    zh: '查看 Core 健康、可执行问题与最近支持活动；这里只显示真实运行状态。',
+    en: 'Review Core health, actionable issues and recent support activity. Only real runtime state appears here.',
+  },
+  systemHealthSummary: { zh: '综合健康', en: 'Overall health' },
+  healthFailedDescription: {
+    zh: '至少一个持久后台任务已失败，权威状态仍保留以便排查。',
+    en: 'At least one durable background task failed; its authoritative state remains available for diagnosis.',
+  },
+  healthAttentionDescription: {
+    zh: 'Core 已记录一个需要你确认或处理的问题。',
+    en: 'Core has recorded an issue that needs your review or action.',
+  },
+  healthLimitedDescription: {
+    zh: 'Core 可用，但至少一个已开启 Agent 的实际接入能力受限。',
+    en: 'Core is available, but at least one enabled agent has limited observed connectivity.',
+  },
+  healthProgressDescription: {
+    zh: 'Core 正在处理已持久化的后台工作。',
+    en: 'Core is processing durable background work.',
+  },
+  healthHealthyDescription: {
+    zh: 'Core 可用，当前没有失败任务或待处理事项。',
+    en: 'Core is available with no failed work or open attention items.',
+  },
+  diagnosticsJobsTitle: { zh: '后台工作', en: 'Background work' },
+  recentActivityTitle: { zh: '最近活动', en: 'Recent activity' },
+  recentActivityEmpty: { zh: '尚无支持活动记录。', en: 'No support activity has been recorded yet.' },
+  systemBackupLink: { zh: '前往备份与恢复', en: 'Open Backup & restore' },
 } as const;
 
 export type StringKey = keyof typeof STRINGS;
-
-export function translate(key: StringKey, locale: Locale): string {
-  return STRINGS[key][locale];
-}
-
-export function detectInitialLocale(): Locale {
-  return typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh')
-    ? 'zh'
-    : 'en';
-}

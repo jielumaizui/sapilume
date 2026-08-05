@@ -380,6 +380,13 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       controlCenterAddress: canonicalAddress,
     });
 
+  const agentsCommandPayload = () =>
+    AgentsCommandResponseSchema.parse({
+      agents: options.agentGateway.listAgents(),
+      needsAttention: options.needsAttention.listOpen(),
+      diagnostics: options.diagnosticsReadModel.summary(),
+    });
+
   app.get('/health/live', async () => ({ status: 'ok' as const, runtimeId: options.runtimeId }));
 
   const checkConnectorBootstrap = (request: FastifyRequest, reply: FastifyReply): boolean => {
@@ -721,7 +728,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       }
       throw error;
     }
-    return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
+    return agentsCommandPayload();
   });
 
   app.post('/api/v1/user-control/agents/default-project', async (request, reply) => {
@@ -746,7 +753,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       }
       throw error;
     }
-    return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
+    return agentsCommandPayload();
   });
 
   app.post('/api/v1/user-control/agents/project-mappings', async (request, reply) => {
@@ -765,7 +772,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       }
       throw error;
     }
-    return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
+    return agentsCommandPayload();
   });
 
   app.post('/api/v1/user-control/agents/project-mappings/remove', async (request, reply) => {
@@ -774,7 +781,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
     }
     options.userControl.removeAgentProjectMapping(parsed.data.mappingId);
-    return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
+    return agentsCommandPayload();
   });
 
   app.post('/api/v1/needs-attention/dismiss', async (request, reply) => {
@@ -813,7 +820,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
         options.activityLog.record('AGENT_REPROBED', 'connector', 'codex', 'catalog re-synced');
       },
     });
-    return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
+    return agentsCommandPayload();
   });
 
   app.post('/api/v1/user-control/agents/rebind', async (request, reply) => {
@@ -835,7 +842,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
         );
       },
     );
-    return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
+    return agentsCommandPayload();
   });
 
   // Encrypted same-machine backup and atomic restore (F0-10). Restore swaps

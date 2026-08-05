@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { routeForId } from '../../app/route-registry';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
+import { PageHeader } from '../../components/PageHeader';
 import { translate as t } from '../../i18n';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
 import type {
@@ -11,24 +12,22 @@ import type {
 } from '../../preferences/ui-preferences';
 import { useSession } from '../../session/SessionProvider';
 import { chooseLocale, restartOnboarding } from '../onboarding/api';
+import styles from './settings.module.css';
+
+type CopyState = 'idle' | 'copied' | 'failed';
 
 export default function SettingsPage() {
   const navigate = useNavigate();
   const { session, replaceUserControl } = useSession();
-  const {
-    preferences,
-    setThemePreference,
-    setReduceMotion,
-    setTextScale,
-  } = useUiPreferences();
+  const { preferences, setThemePreference, setReduceMotion, setTextScale } =
+    useUiPreferences();
   const locale = session?.userControl.locale ?? 'en';
   const route = routeForId('settings');
   const [busy, setBusy] = useState(false);
   const [commandFailed, setCommandFailed] = useState(false);
+  const [copyState, setCopyState] = useState<CopyState>('idle');
 
-  if (session === null) {
-    return null;
-  }
+  if (session === null) return null;
 
   const runUserControlCommand = async (command: () => ReturnType<typeof chooseLocale>) => {
     setBusy(true);
@@ -42,20 +41,30 @@ export default function SettingsPage() {
     }
   };
 
+  const copyAddress = async () => {
+    setCopyState('idle');
+    try {
+      await navigator.clipboard.writeText(session.controlCenterAddress);
+      setCopyState('copied');
+    } catch {
+      setCopyState('failed');
+    }
+  };
+
   return (
     <div className="page-stack">
-      <header className="page-header">
-        <div>
-          <p className="eyebrow">{route.label[locale]}</p>
-          <h1>{route.title[locale]}</h1>
-        </div>
-      </header>
+      <PageHeader
+        eyebrow={route.label[locale]}
+        title={route.title[locale]}
+        description={t('settingsDescription', locale)}
+      />
       {commandFailed ? <p role="alert">{t('commandFailed', locale)}</p> : null}
 
-      <section className="surface-card settings-grid" aria-labelledby="language-heading">
+      <section className={styles.languageCard} aria-labelledby="language-heading">
         <div>
+          <p className="eyebrow">{t('languageLabel', locale)}</p>
           <h2 id="language-heading">{t('settingsLanguageTitle', locale)}</h2>
-          <p className="hint">{t('chooseLanguageHint', locale)}</p>
+          <p>{t('chooseLanguageHint', locale)}</p>
         </div>
         <LanguageSwitch
           locale={locale}
@@ -64,17 +73,17 @@ export default function SettingsPage() {
         />
       </section>
 
-      <section className="surface-card" aria-labelledby="appearance-heading">
+      <section className={styles.appearanceCard} aria-labelledby="appearance-heading">
+        <p className="eyebrow">UI</p>
         <h2 id="appearance-heading">{t('settingsAppearanceTitle', locale)}</h2>
-        <div className="settings-fields">
+        <div className={styles.preferenceGrid}>
           <label>
             <span>{t('settingsThemeLabel', locale)}</span>
+            <small>{t('settingsThemeDescription', locale)}</small>
             <select
               aria-label={t('settingsThemeLabel', locale)}
               value={preferences.themePreference}
-              onChange={(event) =>
-                setThemePreference(event.target.value as ThemePreference)
-              }
+              onChange={(event) => setThemePreference(event.target.value as ThemePreference)}
             >
               <option value="system">{t('settingsThemeSystem', locale)}</option>
               <option value="dawn">{t('settingsThemeDawn', locale)}</option>
@@ -83,6 +92,7 @@ export default function SettingsPage() {
           </label>
           <label>
             <span>{t('settingsMotionLabel', locale)}</span>
+            <small>{t('settingsMotionDescription', locale)}</small>
             <select
               aria-label={t('settingsMotionLabel', locale)}
               value={preferences.reduceMotion}
@@ -96,6 +106,7 @@ export default function SettingsPage() {
           </label>
           <label>
             <span>{t('settingsTextScaleLabel', locale)}</span>
+            <small>{t('settingsTextScaleDescription', locale)}</small>
             <select
               aria-label={t('settingsTextScaleLabel', locale)}
               value={preferences.textScale}
@@ -107,40 +118,49 @@ export default function SettingsPage() {
             </select>
           </label>
         </div>
-        <p className="hint">{t('settingsScopeHint', locale)}</p>
+        <p className={styles.scopeHint}>{t('settingsScopeHint', locale)}</p>
       </section>
 
-      <section className="surface-card" aria-labelledby="stable-address-heading">
-        <h2 id="stable-address-heading">{t('settingsAddressTitle', locale)}</h2>
-        <p>
+      <div className={styles.secondaryGrid}>
+        <section aria-labelledby="stable-address-heading">
+          <p className="eyebrow">Local</p>
+          <h2 id="stable-address-heading">{t('settingsAddressTitle', locale)}</h2>
+          <p>{t('settingsAddressDescription', locale)}</p>
           <code>{session.controlCenterAddress}</code>
-        </p>
-        <p className="hint">{t('homeAddressHint', locale)}</p>
-      </section>
+          <button type="button" onClick={() => void copyAddress()}>
+            {t('settingsCopyAddress', locale)}
+          </button>
+          {copyState === 'copied' ? <p className={styles.success}>{t('settingsAddressCopied', locale)}</p> : null}
+          {copyState === 'failed' ? <p role="alert">{t('settingsAddressCopyFailed', locale)}</p> : null}
+        </section>
 
-      <section className="surface-card">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() =>
-            void (async () => {
-              setBusy(true);
-              setCommandFailed(false);
-              try {
-                const next = await restartOnboarding();
-                navigate('/', { replace: true });
-                replaceUserControl(next);
-              } catch {
-                setCommandFailed(true);
-              } finally {
-                setBusy(false);
-              }
-            })()
-          }
-        >
-          {t('homeOnboardingRerun', locale)}
-        </button>
-      </section>
+        <section aria-labelledby="setup-heading">
+          <p className="eyebrow">Setup</p>
+          <h2 id="setup-heading">{t('settingsSetupTitle', locale)}</h2>
+          <p>{t('settingsSetupDescription', locale)}</p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void (async () => {
+                setBusy(true);
+                setCommandFailed(false);
+                try {
+                  const next = await restartOnboarding();
+                  navigate('/', { replace: true });
+                  replaceUserControl(next);
+                } catch {
+                  setCommandFailed(true);
+                } finally {
+                  setBusy(false);
+                }
+              })()
+            }
+          >
+            {t('homeOnboardingRerun', locale)}
+          </button>
+        </section>
+      </div>
     </div>
   );
 }

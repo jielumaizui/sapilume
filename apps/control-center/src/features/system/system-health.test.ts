@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import type { ControlCenterSession } from '@sapilume/core/control-center-contract';
+import { deriveSystemHealth } from './system-health';
+
+function sessionWith(input: {
+  failedJobs?: number;
+  pendingJobs?: number;
+  openIssues?: number;
+  agentState?: ControlCenterSession['agents'][number]['observed']['state'];
+}): Pick<ControlCenterSession, 'agents' | 'diagnostics' | 'needsAttention'> {
+  const agentState = input.agentState ?? 'CONNECTED';
+  return {
+    diagnostics: {
+      coreVersion: '0.0.0',
+      failedJobs: input.failedJobs ?? 0,
+      pendingJobs: input.pendingJobs ?? 0,
+      recentActivity: [],
+    },
+    needsAttention: Array.from({ length: input.openIssues ?? 0 }, (_, index) => ({
+      issueId: `issue-${index}`,
+      code: 'BACKGROUND_WORK_FAILED',
+      objectKey: `object-${index}`,
+      detail: 'failed',
+      updatedAtMs: index,
+    })),
+    agents: [
+      {
+        agentRegistrationId: 'agent-1',
+        agentType: 'codex',
+        displayName: 'Codex',
+        preference: 'enabled',
+        defaultProjectId: null,
+        projectMappings: [],
+        observed: {
+          state: agentState,
+          reasonCode: agentState === 'INCOMPATIBLE' ? 'CODEX_VERSION_UNSUPPORTED' : null,
+          cliVersion: '0.142.0',
+          desktopVersion: null,
+          ideExtensionDetected: false,
+          pluginInstalled: true,
+          pluginVersion: '0.0.0',
+          mcpServerConfigured: true,
+        },
+      },
+    ],
+  };
+}
+
+describe('deriveSystemHealth', () => {
+  it('uses the single documented priority order', () => {
+    expect(
+      deriveSystemHealth(
+        sessionWith({ failedJobs: 1, openIssues: 1, pendingJobs: 1, agentState: 'INCOMPATIBLE' }),
+      ),
+    ).toBe('failed');
+    expect(
+      deriveSystemHealth(
+        sessionWith({ openIssues: 1, pendingJobs: 1, agentState: 'INCOMPATIBLE' }),
+      ),
+    ).toBe('needs-attention');
+    expect(deriveSystemHealth(sessionWith({ pendingJobs: 1, agentState: 'INCOMPATIBLE' }))).toBe(
+      'limited',
+    );
+    expect(deriveSystemHealth(sessionWith({ pendingJobs: 1 }))).toBe('in-progress');
+    expect(deriveSystemHealth(sessionWith({}))).toBe('healthy');
+  });
+
+  it('does not turn a user-disabled agent into a system limitation', () => {
+    const session = sessionWith({ agentState: 'DETACHED' });
+    session.agents[0]!.preference = 'disabled';
+    expect(deriveSystemHealth(session)).toBe('healthy');
+  });
+});

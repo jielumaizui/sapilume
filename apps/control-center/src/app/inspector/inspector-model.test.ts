@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest';
+import type { ControlCenterSession } from '@sapilume/core/control-center-contract';
+import {
+  parseInspectorDescriptor,
+  removeInspectorDescriptor,
+  resolveInspectorEntity,
+  writeInspectorDescriptor,
+} from './inspector-model';
+
+const session = {
+  agents: [{ agentRegistrationId: 'agent/one' }],
+  needsAttention: [{ issueId: 'issue one' }],
+  diagnostics: { recentActivity: [{ entryId: 'activity?one' }] },
+} as Pick<ControlCenterSession, 'agents' | 'diagnostics' | 'needsAttention'>;
+
+describe('Inspector query model', () => {
+  it('round-trips only an opaque kind-specific id and preserves unrelated query state', () => {
+    const initial = new URLSearchParams('keep=yes&agentId=stale&issueId=stale');
+    const written = writeInspectorDescriptor(initial, { kind: 'agent', id: 'agent/one' });
+
+    expect(written.toString()).toBe('keep=yes&inspect=agent&agentId=agent%2Fone');
+    expect(parseInspectorDescriptor(written)).toEqual({ kind: 'agent', id: 'agent/one' });
+    expect(removeInspectorDescriptor(written).toString()).toBe('keep=yes');
+  });
+
+  it('rejects incomplete and unknown descriptors', () => {
+    expect(parseInspectorDescriptor(new URLSearchParams('inspect=agent'))).toBeNull();
+    expect(parseInspectorDescriptor(new URLSearchParams('inspect=unknown&id=agent-1'))).toBeNull();
+  });
+
+  it('resolves all three descriptor kinds from the current session instead of copied state', () => {
+    expect(resolveInspectorEntity(session, { kind: 'agent', id: 'agent/one' })?.kind).toBe('agent');
+    expect(
+      resolveInspectorEntity(session, { kind: 'needs-attention', id: 'issue one' })?.kind,
+    ).toBe('needs-attention');
+    expect(
+      resolveInspectorEntity(session, { kind: 'diagnostic-activity', id: 'activity?one' })?.kind,
+    ).toBe('diagnostic-activity');
+    expect(resolveInspectorEntity(session, { kind: 'agent', id: 'missing' })).toBeNull();
+  });
+});

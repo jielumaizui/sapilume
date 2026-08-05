@@ -1,9 +1,10 @@
 import { AGENT_CONNECTION_STATE_TEXT } from '@sapilume/core/agent-connection-contract';
 import { routeForId } from '../../app/route-registry';
-import { translate as t } from '../../i18n';
+import { translate as t, type StringKey } from '../../i18n';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
 import { useSession } from '../../session/SessionProvider';
 import { ProjectWorkspace } from '../projects/ProjectWorkspace';
+import { deriveSystemHealth, type SystemHealth } from '../system/system-health';
 import { GardenIllustration } from './GardenIllustration';
 import styles from './garden.module.css';
 
@@ -13,6 +14,14 @@ const COGNITION_STAGES = [
   'cognitionStageRefine',
   'cognitionStageShare',
 ] as const;
+
+const HEALTH_LABELS: Record<SystemHealth, StringKey> = {
+  failed: 'statusFailed',
+  'needs-attention': 'statusNeedsAttention',
+  limited: 'statusLimited',
+  'in-progress': 'statusInProgress',
+  healthy: 'statusHealthy',
+};
 
 export default function GardenPage() {
   const { session } = useSession();
@@ -24,8 +33,7 @@ export default function GardenPage() {
     return null;
   }
 
-  const needsAttention =
-    session.diagnostics.failedJobs > 0 || session.needsAttention.length > 0;
+  const health = deriveSystemHealth(session);
   const codex = session.agents.find((agent) => agent.agentType === 'codex');
   const heroKeys =
     resolvedTheme === 'moon'
@@ -46,10 +54,8 @@ export default function GardenPage() {
         <dl className={styles.statusGrid}>
           <div>
             <dt>{t('homeStatusTitle', locale)}</dt>
-            <dd className={needsAttention ? 'status-attention' : 'status-healthy'}>
-              {needsAttention
-                ? t('statusNeedsAttention', locale)
-                : t('statusHealthy', locale)}
+            <dd className={health === 'healthy' ? 'status-healthy' : 'status-attention'}>
+              {t(HEALTH_LABELS[health], locale)}
             </dd>
           </div>
           <div>

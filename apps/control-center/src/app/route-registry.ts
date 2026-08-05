@@ -42,7 +42,7 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
     path: '/data-privacy',
     group: 'system',
     label: { zh: '数据与隐私', en: 'Data & Privacy' },
-    title: { zh: '数据与隐私', en: 'Data & Privacy' },
+    title: { zh: '数据与隐私', en: 'Data & privacy' },
     load: () => import('../features/data-privacy/DataPrivacyPage'),
   },
   {

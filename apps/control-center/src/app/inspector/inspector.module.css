@@ -1,0 +1,125 @@
+.scrim {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
+  display: flex;
+  justify-content: flex-end;
+  background: color-mix(in srgb, var(--paper-deep) 56%, transparent);
+  backdrop-filter: blur(4px);
+  animation: scrim-in var(--duration-normal) ease-out both;
+}
+
+.panel {
+  width: min(520px, calc(100vw - 28px));
+  height: 100dvh;
+  overflow: auto;
+  border-left: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: -24px 0 70px color-mix(in srgb, var(--paper-deep) 45%, transparent);
+  color: var(--ink);
+  animation: panel-in var(--duration-normal) var(--ease-out) both;
+}
+
+.header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px;
+  border-bottom: 1px solid var(--line);
+  padding: 24px 26px 20px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(18px);
+}
+
+.titleBlock {
+  min-width: 0;
+}
+
+.titleBlock p {
+  margin: 0 0 5px;
+  color: var(--leaf);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.titleBlock h2 {
+  margin: 0;
+  font-family: 'Iowan Old Style', Baskerville, 'Songti SC', STSong, Georgia, serif;
+  font-size: 1.55rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.closeButton {
+  display: grid;
+  width: 42px;
+  min-height: 42px;
+  padding: 0;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 1.45rem;
+}
+
+.globalControls {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.globalControls :global(.language-switch) button {
+  min-height: 36px;
+  padding: 5px 10px;
+  font-size: 0.78rem;
+}
+
+.globalControls > button {
+  width: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.header > [role='alert'] {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.body {
+  padding: 28px 26px 52px;
+}
+
+.unavailable {
+  display: grid;
+  gap: 18px;
+}
+
+.unavailable p {
+  color: var(--muted);
+}
+
+@keyframes scrim-in {
+  from {
+    background: transparent;
+    backdrop-filter: blur(0);
+  }
+}
+
+@keyframes panel-in {
+  from { transform: translateX(34px); }
+  to { transform: translateX(0); }
+}
+
+:global(:root[data-motion='reduced']) .scrim {
+  animation-duration: var(--duration-fast);
+}
+
+:global(:root[data-motion='reduced']) .panel {
+  animation: none;
+}

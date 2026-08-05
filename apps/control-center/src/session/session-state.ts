@@ -27,7 +27,12 @@ export function replaceProjectCommand(
 
 export function replaceAgents(
   current: ControlCenterSession,
-  agents: AgentsCommandResponse['agents'],
+  result: AgentsCommandResponse,
 ): ControlCenterSession {
-  return { ...current, agents };
+  return {
+    ...current,
+    agents: result.agents,
+    needsAttention: result.needsAttention,
+    diagnostics: result.diagnostics,
+  };
 }

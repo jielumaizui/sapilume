@@ -65,7 +65,11 @@ export type ControlCenterSessionBootstrap = z.infer<
 >;
 
 export const AgentsCommandResponseSchema = z
-  .object({ agents: z.array(AgentListEntrySchema) })
+  .object({
+    agents: z.array(AgentListEntrySchema),
+    needsAttention: z.array(NeedsAttentionIssueSchema),
+    diagnostics: DiagnosticsSummarySchema,
+  })
   .strict();
 export type AgentsCommandResponse = z.infer<typeof AgentsCommandResponseSchema>;
 

@@ -48,7 +48,7 @@ function LazyPage({ children }: { children: ReactNode }) {
   const { session } = useSession();
   const locale = session?.userControl.locale ?? 'en';
   return (
-    <RouteErrorBoundary key={location.key} fallback={<PageLoadFailure />}>
+    <RouteErrorBoundary key={location.pathname} fallback={<PageLoadFailure />}>
       <Suspense fallback={<p className="page-loading">{t('routeLoading', locale)}</p>}>
         {children}
       </Suspense>

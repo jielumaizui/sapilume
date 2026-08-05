@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
@@ -178,6 +179,22 @@ async function openControlCenter(page: Page): Promise<void> {
 
 async function htmlLang(page: Page): Promise<string> {
   return page.locator('html').getAttribute('lang').then((value) => value ?? '');
+}
+
+async function expectNoSeriousAccessibilityViolations(page: Page, label: string): Promise<void> {
+  const result = await new AxeBuilder({ page }).analyze();
+  const violations = result.violations
+    .filter((violation) => violation.impact === 'serious' || violation.impact === 'critical')
+    .map((violation) => ({
+      id: violation.id,
+      impact: violation.impact,
+      nodes: violation.nodes.map((node) => ({
+        target: node.target,
+        html: node.html,
+        failureSummary: node.failureSummary,
+      })),
+    }));
+  expect(violations, label).toEqual([]);
 }
 
 async function navigateTo(page: Page, path: '/' | '/agents' | '/data-privacy' | '/settings' | '/system') {
@@ -369,6 +386,46 @@ test('formal routes support deep links, refresh and browser history', async ({
 
   await page.goto(`${canonicalUrl}route-that-does-not-exist`);
   await expect(page.getByRole('heading', { name: 'Page not found', exact: true })).toBeVisible();
+  await context.close();
+});
+
+test('representative pages, Inspector and restore Dialog have no serious accessibility violations', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openControlCenter(page);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+  await expectNoSeriousAccessibilityViolations(page, 'Garden');
+  const managementPages = [
+    ['/agents', 'Agents'],
+    ['/data-privacy', 'Data & privacy'],
+    ['/settings', 'Settings'],
+    ['/system', 'System & Diagnostics'],
+  ] as const;
+  for (const [path, heading] of managementPages) {
+    await navigateTo(page, path);
+    await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible();
+    await expectNoSeriousAccessibilityViolations(page, path);
+  }
+
+  await navigateTo(page, '/agents');
+  await page.getByRole('button', { name: 'View details', exact: true }).first().click();
+  await expect(page.getByRole('dialog', { name: 'Codex details' })).toBeVisible();
+  await expectNoSeriousAccessibilityViolations(page, 'Agent Inspector');
+  await page.keyboard.press('Escape');
+
+  await navigateTo(page, '/data-privacy');
+  await page.getByRole('textbox', { name: 'Backup file path (.sapbk)' }).fill('/tmp/missing.sapbk');
+  await page.getByRole('button', { name: 'Restore from backup', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Confirm backup restore' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Close dialog' })).toBeFocused();
+  await expectNoSeriousAccessibilityViolations(page, 'Restore Dialog');
+  await page.getByRole('button', { name: 'Close dialog' }).click();
   await context.close();
 });
 
@@ -705,13 +762,17 @@ test('a directory mapping can be added and removed from the Agents section', asy
   await page.getByRole('textbox', { name: 'Directory path, e.g. /Users/you/work' }).fill('/Users/alice/work');
   await page.getByRole('combobox', { name: 'Directory mappings' }).selectOption({ label: 'Alpha Renamed' });
   await page.getByRole('button', { name: 'Add mapping', exact: true }).click();
-  await expect(page.locator('.mapping-list').getByText('/Users/alice/work')).toBeVisible();
+  await expect(
+    page.getByRole('list', { name: 'Directory mappings' }).getByText('/Users/alice/work'),
+  ).toBeVisible();
 
   await page.reload();
-  await expect(page.locator('.mapping-list').getByText('/Users/alice/work')).toBeVisible();
+  await expect(
+    page.getByRole('list', { name: 'Directory mappings' }).getByText('/Users/alice/work'),
+  ).toBeVisible();
 
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
-  await expect(page.locator('.mapping-list')).toHaveCount(0);
+  await expect(page.getByRole('list', { name: 'Directory mappings' })).toHaveCount(0);
   await context.close();
 });
 
@@ -748,6 +809,63 @@ test('needs attention, diagnostics and re-detect render and work', async ({
   await expect(page.getByRole('heading', { name: '诊断', exact: true })).toBeVisible();
   await navigateTo(page, '/settings');
   await page.getByRole('button', { name: 'English', exact: true }).click();
+  await context.close();
+});
+
+test('Inspector keeps one URL, history and focus lifecycle across management pages', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openControlCenter(page);
+  await navigateTo(page, '/agents');
+
+  const agentDetails = page.getByRole('button', { name: 'View details', exact: true }).first();
+  await agentDetails.click();
+  await expect(page).toHaveURL(/\/agents\?inspect=agent&agentId=/);
+  const inspector = page.getByRole('dialog', { name: 'Codex details' });
+  await expect(inspector).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Close details' })).toBeFocused();
+  await expect(inspector.getByText('Expected connection')).toBeVisible();
+  await expect(inspector.getByText('Observed connection')).toBeVisible();
+
+  await inspector.getByRole('button', { name: 'Theme', exact: true }).click();
+  await expect(inspector).toBeVisible();
+  await inspector.getByRole('button', { name: '中文', exact: true }).click();
+  const chineseInspector = page.getByRole('dialog', { name: 'Codex 详情' });
+  await expect(chineseInspector).toBeVisible();
+  await chineseInspector.getByRole('button', { name: 'English', exact: true }).click();
+
+  await page.keyboard.press('Shift+Tab');
+  expect(
+    await page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null),
+  ).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(new URL('/agents', canonicalUrl).href);
+  await expect(agentDetails).toBeFocused();
+
+  await agentDetails.click();
+  await page.goBack();
+  await expect(page).toHaveURL(new URL('/agents', canonicalUrl).href);
+  await expect(inspector).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Re-detect', exact: true }).click();
+  await navigateTo(page, '/system');
+  const activityDetails = page.getByRole('button', { name: 'View activity details' }).first();
+  await activityDetails.click();
+  await expect(page).toHaveURL(/\/system\?inspect=diagnostic-activity&activityId=/);
+  await expect(page.getByRole('dialog', { name: 'Activity details' })).toBeVisible();
+  await page.locator('[data-inspector-scrim]').click({ position: { x: 8, y: 8 } });
+  await expect(page).toHaveURL(new URL('/system', canonicalUrl).href);
+  await expect(activityDetails).toBeFocused();
+
+  await page.goto(new URL('/system?inspect=needs-attention&issueId=missing', canonicalUrl).href);
+  await expect(page.getByRole('dialog', { name: 'Details unavailable' })).toBeVisible();
+  await expect(page.getByText('This item is no longer in the current Core snapshot.')).toBeVisible();
+  await page.getByRole('button', { name: 'Close details' }).click();
+  await expect(page).toHaveURL(new URL('/system', canonicalUrl).href);
   await context.close();
 });
 

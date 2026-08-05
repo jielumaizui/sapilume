@@ -1796,6 +1796,11 @@ describe('loopback http adapter', () => {
       agentType: 'codex',
       preference: 'disabled',
     });
+    expect(response.json().diagnostics.recentActivity[0]).toMatchObject({
+      kind: 'AGENT_REPROBED',
+      summary: 'catalog re-synced',
+    });
+    expect(response.json().needsAttention).toEqual([]);
     await app.close();
   });
 

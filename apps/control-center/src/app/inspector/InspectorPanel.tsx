@@ -1,0 +1,181 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  NEEDS_ATTENTION_REGISTRY,
+  type AgentConnectionReasonEntry,
+} from '@sapilume/core/agent-connection-contract';
+import { LanguageSwitch } from '../../components/LanguageSwitch';
+import { AgentInspectorContent } from '../../features/agents/AgentInspectorContent';
+import { chooseLocale } from '../../features/onboarding/api';
+import {
+  DiagnosticActivityInspectorContent,
+  NeedsAttentionInspectorContent,
+} from '../../features/system/SystemInspectorContent';
+import { translate as t } from '../../i18n';
+import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
+import { useSession } from '../../session/SessionProvider';
+import { resolveInspectorEntity } from './inspector-model';
+import { useInspector } from './InspectorProvider';
+import styles from './inspector.module.css';
+
+const FOCUSABLE = [
+  'button:not([disabled])',
+  'a[href]',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+export function InspectorPanel() {
+  const { descriptor, closeInspector } = useInspector();
+  const { session, replaceUserControl } = useSession();
+  const { resolvedTheme, setThemePreference } = useUiPreferences();
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const [languageBusy, setLanguageBusy] = useState(false);
+  const [languageFailed, setLanguageFailed] = useState(false);
+  const locale = session?.userControl.locale ?? 'en';
+  const entity = useMemo(
+    () => (session === null || descriptor === null ? null : resolveInspectorEntity(session, descriptor)),
+    [descriptor, session],
+  );
+
+  useEffect(() => {
+    if (descriptor === null) {
+      return;
+    }
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    requestAnimationFrame(() => closeButton.current?.focus());
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [descriptor]);
+
+  if (descriptor === null || session === null) {
+    return null;
+  }
+
+  const title = (() => {
+    if (entity?.kind === 'agent') {
+      return `${entity.value.displayName} ${t('inspectorDetailsSuffix', locale)}`;
+    }
+    if (entity?.kind === 'needs-attention') {
+      const entry = (NEEDS_ATTENTION_REGISTRY as Record<string, AgentConnectionReasonEntry>)[
+        entity.value.code
+      ]?.[locale];
+      return entry?.title ?? t('needsAttentionDetailsTitle', locale);
+    }
+    if (entity?.kind === 'diagnostic-activity') {
+      return t('activityDetailsTitle', locale);
+    }
+    return t('inspectorUnavailableTitle', locale);
+  })();
+
+  const keepFocusInside = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeInspector();
+      return;
+    }
+    if (event.key !== 'Tab') {
+      return;
+    }
+    const focusable = Array.from(panel.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
+    if (focusable.length === 0) {
+      event.preventDefault();
+      closeButton.current?.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
+  };
+
+  const changeLocale = async (nextLocale: 'zh' | 'en') => {
+    setLanguageBusy(true);
+    setLanguageFailed(false);
+    try {
+      replaceUserControl(await chooseLocale(nextLocale));
+    } catch {
+      setLanguageFailed(true);
+    } finally {
+      setLanguageBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className={styles.scrim}
+      data-inspector-scrim
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          closeInspector();
+        }
+      }}
+    >
+      <aside
+        ref={panel}
+        className={styles.panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="inspector-title"
+        onKeyDown={keepFocusInside}
+      >
+        <header className={styles.header}>
+          <div className={styles.titleBlock}>
+            <p>{t('inspectorEyebrow', locale)}</p>
+            <h2 id="inspector-title">{title}</h2>
+          </div>
+          <button
+            ref={closeButton}
+            type="button"
+            className={styles.closeButton}
+            aria-label={t('inspectorClose', locale)}
+            onClick={closeInspector}
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+          <div className={styles.globalControls}>
+            <LanguageSwitch
+              locale={locale}
+              disabled={languageBusy}
+              onSelect={(next) => void changeLocale(next)}
+            />
+            <button
+              type="button"
+              aria-label={t('settingsThemeLabel', locale)}
+              onClick={() => setThemePreference(resolvedTheme === 'dawn' ? 'moon' : 'dawn')}
+            >
+              <span aria-hidden="true">{resolvedTheme === 'dawn' ? '☼' : '☾'}</span>
+            </button>
+          </div>
+          {languageFailed ? <p role="alert">{t('commandFailed', locale)}</p> : null}
+        </header>
+        <div className={styles.body}>
+          {entity?.kind === 'agent' ? (
+            <AgentInspectorContent agent={entity.value} locale={locale} />
+          ) : entity?.kind === 'needs-attention' ? (
+            <NeedsAttentionInspectorContent
+              issue={entity.value}
+              locale={locale}
+              onDismissed={closeInspector}
+            />
+          ) : entity?.kind === 'diagnostic-activity' ? (
+            <DiagnosticActivityInspectorContent activity={entity.value} locale={locale} />
+          ) : (
+            <div className={styles.unavailable}>
+              <p>{t('inspectorUnavailableBody', locale)}</p>
+            </div>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}

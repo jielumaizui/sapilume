@@ -1,0 +1,55 @@
+.badge {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.marker {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.healthy {
+  border-color: color-mix(in srgb, var(--healthy-ink) 24%, transparent);
+  background: var(--healthy-bg);
+  color: var(--healthy-ink);
+}
+
+.attention,
+.failed {
+  border-color: color-mix(in srgb, var(--attention-ink) 24%, transparent);
+  background: var(--attention-bg);
+  color: var(--attention-ink);
+}
+
+.failed .marker {
+  border-radius: 2px;
+}
+
+.limited {
+  border-color: color-mix(in srgb, var(--limited-ink) 24%, transparent);
+  background: var(--limited-bg);
+  color: var(--limited-ink);
+}
+
+.progress {
+  border-color: color-mix(in srgb, var(--progress-ink) 24%, transparent);
+  background: var(--progress-bg);
+  color: var(--progress-ink);
+}
+
+.neutral {
+  border-color: var(--line);
+  background: var(--surface-soft);
+  color: var(--muted);
+}

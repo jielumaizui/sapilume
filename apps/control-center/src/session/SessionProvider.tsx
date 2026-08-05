@@ -70,7 +70,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setSession((current) => (current === null ? current : withProjectCommand(current, result)));
   }, []);
   const replaceAgents = useCallback((result: AgentsCommandResponse) => {
-    setSession((current) => (current === null ? current : withAgents(current, result.agents)));
+    setSession((current) => (current === null ? current : withAgents(current, result)));
   }, []);
 
   const value = useMemo<SessionContextValue>(

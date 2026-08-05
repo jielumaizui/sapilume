@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter } from 'react-router';
 import { AppRouter } from './app/AppRouter';
+import { InspectorPanel } from './app/inspector/InspectorPanel';
+import { InspectorProvider } from './app/inspector/InspectorProvider';
 import { Onboarding } from './features/onboarding/Onboarding';
 import { detectInitialLocale, translate as t, type Locale } from './i18n';
 import { UiPreferencesProvider } from './preferences/UiPreferencesProvider';
@@ -38,7 +40,10 @@ function Application() {
   }
   return (
     <BrowserRouter>
-      <AppRouter />
+      <InspectorProvider>
+        <AppRouter />
+        <InspectorPanel />
+      </InspectorProvider>
     </BrowserRouter>
   );
 }

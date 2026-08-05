@@ -1,0 +1,51 @@
+.dialog {
+  width: min(620px, calc(100vw - 64px));
+  max-width: none;
+  max-height: min(84dvh, 760px);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+}
+
+.dialog::backdrop {
+  background: color-mix(in srgb, var(--paper-deep) 62%, transparent);
+  backdrop-filter: blur(5px);
+}
+
+.surface {
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 28px;
+  background: var(--surface);
+  box-shadow: 0 28px 90px color-mix(in srgb, var(--paper-deep) 50%, transparent);
+}
+
+.surface header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  border-bottom: 1px solid var(--line);
+  padding: 22px 24px;
+}
+
+.surface header h2 {
+  margin: 0;
+}
+
+.surface header button {
+  display: grid;
+  width: 42px;
+  min-height: 42px;
+  padding: 0;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 1.3rem;
+}
+
+.body {
+  overflow-y: auto;
+  max-height: calc(84dvh - 88px);
+  padding: 26px 24px 30px;
+}

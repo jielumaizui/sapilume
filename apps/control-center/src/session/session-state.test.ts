@@ -63,14 +63,33 @@ describe('session slice replacement', () => {
     expect(next.agents).toBe(current.agents);
   });
 
-  it('replaces only Agents for an agent command', () => {
+  it('atomically replaces every slice affected by an agent command', () => {
     const current = sessionFixture();
-    const agents = current.agents.slice();
-    const next = replaceAgents(current, agents);
+    const result = {
+      agents: current.agents.slice(),
+      needsAttention: [{
+        issueId: 'issue-1',
+        code: 'AGENT_REPROBE_FAILED',
+        objectKey: 'codex',
+        detail: 'probe failed',
+        updatedAtMs: 1,
+      }],
+      diagnostics: {
+        ...current.diagnostics,
+        recentActivity: [{
+          entryId: 'activity-1',
+          kind: 'AGENT_REPROBED',
+          summary: 'catalog re-synced',
+          createdAtMs: 1,
+        }],
+      },
+    };
+    const next = replaceAgents(current, result);
 
-    expect(next.agents).toBe(agents);
+    expect(next.agents).toBe(result.agents);
     expect(next.userControl).toBe(current.userControl);
     expect(next.projects).toBe(current.projects);
-    expect(next.needsAttention).toBe(current.needsAttention);
+    expect(next.needsAttention).toBe(result.needsAttention);
+    expect(next.diagnostics).toBe(result.diagnostics);
   });
 });
