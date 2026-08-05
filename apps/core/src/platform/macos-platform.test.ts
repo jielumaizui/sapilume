@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   MacosSecureCredentialStore,
+  SecureCredentialVerificationFailed,
   SecurityCommandFailed,
   type SecurityCommand,
   type SecurityCommandRunner,
@@ -58,7 +60,21 @@ describe('macOS SecureCredentialStore adapter', () => {
     };
     await expect(
       new MacosSecureCredentialStore(runner).create('service', 'account', 'top-secret'),
+    ).rejects.toBeInstanceOf(SecureCredentialVerificationFailed);
+  });
+
+  it('rejects secrets with line breaks before anything is stored', async () => {
+    const commands: SecurityCommand[] = [];
+    const runner: SecurityCommandRunner = {
+      run: (command) => {
+        commands.push(command);
+        return Promise.resolve({ stdout: '' });
+      },
+    };
+    await expect(
+      new MacosSecureCredentialStore(runner).create('service', 'account', 'line\nbreak'),
     ).rejects.toThrow(SecurityCommandFailed);
+    expect(commands).toEqual([]);
   });
 
   it('maps the native atomic duplicate result to create-only semantics', async () => {
@@ -115,9 +131,9 @@ describe('macOS SecureCredentialStore adapter', () => {
 // The real `security` CLI: the only test level that sees the interactive
 // prompt behavior of add-generic-password. Creates and deletes one uniquely
 // named entry; nothing else in the login keychain is touched.
-describe('macOS SecureCredentialStore (real Keychain)', () => {
+describe.skipIf(process.platform !== 'darwin')('macOS SecureCredentialStore (real Keychain)', () => {
   it('creates, reads back and deletes a real credential', async () => {
-    const service = `com.sapilume.test.${Date.now().toString(36)}`;
+    const service = `com.sapilume.test.${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
     const secret = `roundtrip-${Date.now()}-${'x'.repeat(24)}`;
     const store = new MacosSecureCredentialStore();
     try {

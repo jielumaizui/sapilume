@@ -268,7 +268,8 @@ describe('MacosCoreLauncher (real launchd, test label)', () => {
 
     await launcher.uninstall();
     loadedTestLabels.pop(); // uninstall succeeded; no defensive cleanup needed
-    expect(await launcher.isLoaded()).toBe(false);
+    // launchd state settles asynchronously after bootout.
+    await waitFor(() => launcher.isLoaded().then((loaded) => !loaded), 10_000);
     expect(readFileSyncOrNull(launcher.plistPath)).toBeNull();
     // No residual process: both pids are gone.
     await waitFor(async () => {

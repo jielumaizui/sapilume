@@ -48,7 +48,7 @@ describe('MacosCodexProbe', () => {
   it('parses the CLI version from codex --version', async () => {
     installFakeCodex('#!/bin/sh\necho "codex-cli 0.142.0"\n');
 
-    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), join(dir, 'no-apps'));
+    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), join(dir, 'no-apps'), join(dir, 'no-home', '.codex'), []);
     const result = await probe.probeCodex();
 
     expect(result).toEqual({
@@ -62,7 +62,7 @@ describe('MacosCodexProbe', () => {
   it('reports a missing CLI as not found, not as a probe failure', async () => {
     process.env['PATH'] = binDir;
 
-    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), join(dir, 'no-apps'));
+    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), join(dir, 'no-apps'), join(dir, 'no-home', '.codex'), []);
     const result = await probe.probeCodex();
 
     expect(result.cli).toEqual({ version: null, error: null });
@@ -77,7 +77,7 @@ describe('MacosCodexProbe', () => {
     writeFileSync(binary, '#!/bin/sh\necho "codex-cli 0.142.0"\n');
     chmodSync(binary, 0o755);
 
-    const probe = new MacosCodexProbe(3000, homeDir, join(dir, 'no-apps'));
+    const probe = new MacosCodexProbe(3000, homeDir, join(dir, 'no-apps'), join(homeDir, '.codex'), [binary]);
     const result = await probe.probeCodex();
 
     expect(result.cli).toEqual({ version: '0.142.0', error: null });
@@ -94,7 +94,7 @@ describe('MacosCodexProbe', () => {
     mkdirSync(binDir2, { recursive: true });
     symlinkSync(join('..', 'lib', 'node_modules', '@openai', 'codex', 'bin', 'codex.js'), join(binDir2, 'codex'));
 
-    const probe = new MacosCodexProbe(3000, homeDir, join(dir, 'no-apps'));
+    const probe = new MacosCodexProbe(3000, homeDir, join(dir, 'no-apps'), join(homeDir, '.codex'), [join(binDir2, 'codex')]);
     const result = await probe.probeCodex();
 
     expect(result.cli).toEqual({ version: '0.142.0', error: null });
@@ -103,7 +103,7 @@ describe('MacosCodexProbe', () => {
   it('turns a failing version command into a CLI surface error', async () => {
     installFakeCodex('#!/bin/sh\nexit 1\n');
 
-    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), join(dir, 'no-apps'));
+    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), join(dir, 'no-apps'), join(dir, 'no-home', '.codex'), []);
     const result = await probe.probeCodex();
 
     expect(result.cli.version).toBeNull();
@@ -113,7 +113,7 @@ describe('MacosCodexProbe', () => {
   it('turns unparseable version output into a CLI surface error', async () => {
     installFakeCodex('#!/bin/sh\necho "hello"\n');
 
-    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), join(dir, 'no-apps'));
+    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), join(dir, 'no-apps'), join(dir, 'no-home', '.codex'), []);
     const result = await probe.probeCodex();
 
     expect(result.cli).toEqual({
@@ -126,7 +126,7 @@ describe('MacosCodexProbe', () => {
     process.env['PATH'] = binDir;
     const applicationsDir = installFakeDesktopBundle(VALID_PLIST);
 
-    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), applicationsDir);
+    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), applicationsDir, join(dir, 'no-home', '.codex'), []);
     const result = await probe.probeCodex();
 
     expect(result.desktop).toEqual({ version: '0.143.2', error: null });
@@ -137,7 +137,7 @@ describe('MacosCodexProbe', () => {
     installFakeCodex('#!/bin/sh\necho "codex-cli 0.142.0"\n');
     const applicationsDir = installFakeDesktopBundle('this is not a plist');
 
-    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), applicationsDir);
+    const probe = new MacosCodexProbe(3000, join(dir, 'no-home'), applicationsDir, join(dir, 'no-home', '.codex'), []);
     const result = await probe.probeCodex();
 
     expect(result.cli).toEqual({ version: '0.142.0', error: null });
@@ -150,7 +150,7 @@ describe('MacosCodexProbe', () => {
     const home = join(dir, 'home');
     mkdirSync(join(home, '.vscode', 'extensions', 'openai.chatgpt-1.0.0'), { recursive: true });
 
-    const probe = new MacosCodexProbe(3000, home, join(dir, 'no-apps'));
+    const probe = new MacosCodexProbe(3000, home, join(dir, 'no-apps'), join(home, '.codex'), []);
     const result = await probe.probeCodex();
 
     expect(result.cli).toEqual({ version: null, error: null });
@@ -167,7 +167,7 @@ describe('MacosCodexProbe installation identity', () => {
       mkdirSync(join(home, '.codex'), { recursive: true });
       writeFileSync(join(home, '.codex', 'installation_id'), 'codex-installation-abc\n');
       process.env['PATH'] = '';
-      const probe = new MacosCodexProbe(3000, home, join(dir, 'no-apps'));
+      const probe = new MacosCodexProbe(3000, home, join(dir, 'no-apps'), join(home, '.codex'), []);
       const result = await probe.probeCodex();
       expect(result.codexInstallationId).toBe('codex-installation-abc');
     } finally {

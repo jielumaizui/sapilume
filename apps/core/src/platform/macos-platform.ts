@@ -27,6 +27,16 @@ export class SecurityCommandFailed extends Error {
   }
 }
 
+/** The post-create round-trip read did not return the secret we stored. */
+export class SecureCredentialVerificationFailed extends Error {
+  readonly code = 'SECURE_CREDENTIAL_VERIFICATION_FAILED';
+
+  constructor() {
+    super('credential round-trip verification failed after create');
+    this.name = 'SecureCredentialVerificationFailed';
+  }
+}
+
 function isMissingCredential(error: unknown): boolean {
   return (
     error instanceof SecurityCommandFailed &&
@@ -90,6 +100,11 @@ export class MacosSecureCredentialStore implements SecureCredentialStore {
   }
 
   async create(service: string, account: string, secret: string): Promise<void> {
+    // The security CLI's prompt pair is line-based: a secret containing a
+    // line break could never round-trip, so reject it before storing anything.
+    if (/[\r\n]/.test(secret)) {
+      throw new SecurityCommandFailed(null, 'secret must not contain line breaks');
+    }
     try {
       // `security add-generic-password -w` without a value prompts twice on
       // stdin ("password data" + "retype password"); a single line silently
@@ -105,13 +120,12 @@ export class MacosSecureCredentialStore implements SecureCredentialStore {
       throw error;
     }
     // The CLI accepts a mismatched/empty store without a failing exit code;
-    // only a round-trip read proves the secret landed.
+    // only a round-trip read proves the secret landed. A poisoned item is
+    // removed again so the next start retries the create cleanly.
     const stored = await this.read(service, account);
     if (stored !== secret) {
-      throw new SecurityCommandFailed(
-        null,
-        'credential round-trip verification failed after create',
-      );
+      await this.delete(service, account).catch(() => undefined);
+      throw new SecureCredentialVerificationFailed();
     }
   }
 

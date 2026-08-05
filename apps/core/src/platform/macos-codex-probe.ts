@@ -69,6 +69,10 @@ function errorMessage(error: unknown): string {
  * parallel: a missing CLI is "not found" ({version: null}), while a failed
  * probe (timeout, unreadable version, broken bundle metadata) sets that
  * surface's error, never discarding facts from other surfaces.
+ *
+ * CLI resolution order mirrors the shell: PATH first (a PATH result, even an
+ * error, wins); only a PATH "not found" falls through to the absolute
+ * candidate list, where the first existing candidate's result is definitive.
  */
 export class MacosCodexProbe implements CodexInstallationProbe {
   constructor(
@@ -76,6 +80,7 @@ export class MacosCodexProbe implements CodexInstallationProbe {
     private readonly homeDir: string = homedir(),
     private readonly applicationsDir: string = '/Applications',
     private readonly codexHome: string = process.env['CODEX_HOME'] ?? join(homeDir, '.codex'),
+    private readonly cliCandidates: string[] = codexCliCandidates(homeDir),
   ) {}
 
   async probeCodex(): Promise<CodexProbeResult> {
@@ -104,7 +109,7 @@ export class MacosCodexProbe implements CodexInstallationProbe {
     if (fromPath.version !== null || fromPath.error !== null) {
       return fromPath;
     }
-    for (const candidate of codexCliCandidates(this.homeDir)) {
+    for (const candidate of this.cliCandidates) {
       if (!existsSync(candidate)) {
         continue;
       }
