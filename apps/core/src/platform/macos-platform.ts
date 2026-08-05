@@ -91,15 +91,27 @@ export class MacosSecureCredentialStore implements SecureCredentialStore {
 
   async create(service: string, account: string, secret: string): Promise<void> {
     try {
+      // `security add-generic-password -w` without a value prompts twice on
+      // stdin ("password data" + "retype password"); a single line silently
+      // stores an EMPTY secret, so both lines carry the secret.
       await this.runner.run({
         args: ['add-generic-password', '-s', service, '-a', account, '-w'],
-        stdin: `${secret}\n`,
+        stdin: `${secret}\n${secret}\n`,
       });
     } catch (error) {
       if (isDuplicateCredential(error)) {
         throw new SecureCredentialAlreadyExists();
       }
       throw error;
+    }
+    // The CLI accepts a mismatched/empty store without a failing exit code;
+    // only a round-trip read proves the secret landed.
+    const stored = await this.read(service, account);
+    if (stored !== secret) {
+      throw new SecurityCommandFailed(
+        null,
+        'credential round-trip verification failed after create',
+      );
     }
   }
 

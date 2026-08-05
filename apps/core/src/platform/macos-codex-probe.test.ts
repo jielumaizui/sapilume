@@ -68,6 +68,21 @@ describe('MacosCodexProbe', () => {
     expect(result.cli).toEqual({ version: null, error: null });
   });
 
+  it('falls back to absolute candidate locations when PATH has no codex', async () => {
+    process.env['PATH'] = binDir;
+    const homeDir = join(dir, 'home');
+    const fallbackBin = join(homeDir, 'npm-global', 'bin');
+    mkdirSync(fallbackBin, { recursive: true });
+    const binary = join(fallbackBin, 'codex');
+    writeFileSync(binary, '#!/bin/sh\necho "codex-cli 0.142.0"\n');
+    chmodSync(binary, 0o755);
+
+    const probe = new MacosCodexProbe(3000, homeDir, join(dir, 'no-apps'));
+    const result = await probe.probeCodex();
+
+    expect(result.cli).toEqual({ version: '0.142.0', error: null });
+  });
+
   it('turns a failing version command into a CLI surface error', async () => {
     installFakeCodex('#!/bin/sh\nexit 1\n');
 

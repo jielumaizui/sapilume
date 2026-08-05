@@ -16,6 +16,21 @@ const VERSION_OUTPUT = /(\d+\.\d+\.\d+)/;
 const DESKTOP_BUNDLES = ['Codex.app', 'ChatGPT.app'];
 const IDE_EXTENSION_PREFIXES = ['openai.chatgpt', 'openai.codex'];
 
+/**
+ * Absolute CLI fallbacks when PATH lookup fails. A launchd-started core runs
+ * with the system PATH, which never includes user package-manager bins; the
+ * list covers the standard macOS locations plus the F0 reference machine's
+ * npm prefix. New layouts join the list when they appear on a real machine.
+ */
+function codexCliCandidates(homeDir: string): string[] {
+  return [
+    '/opt/homebrew/bin/codex',
+    '/usr/local/bin/codex',
+    join(homeDir, 'npm-global', 'bin', 'codex'),
+    join(homeDir, '.npm-global', 'bin', 'codex'),
+  ];
+}
+
 function runVersionCommand(
   command: string,
   args: string[],
@@ -84,8 +99,26 @@ export class MacosCodexProbe implements CodexInstallationProbe {
   }
 
   private async probeCli(): Promise<CodexSurfaceProbe> {
+    const fromPath = await this.probeCliCommand('codex');
+    // A PATH failure other than "not found" is a real probe error: surface it.
+    if (fromPath.version !== null || fromPath.error !== null) {
+      return fromPath;
+    }
+    for (const candidate of codexCliCandidates(this.homeDir)) {
+      if (!existsSync(candidate)) {
+        continue;
+      }
+      const probed = await this.probeCliCommand(candidate);
+      if (probed.version !== null || probed.error !== null) {
+        return probed;
+      }
+    }
+    return fromPath;
+  }
+
+  private async probeCliCommand(command: string): Promise<CodexSurfaceProbe> {
     try {
-      const output = await runVersionCommand('codex', ['--version'], this.timeoutMs);
+      const output = await runVersionCommand(command, ['--version'], this.timeoutMs);
       const version = parseVersionOutput(output);
       return version === null
         ? { version: null, error: `unparseable codex --version output: ${JSON.stringify(output)}` }

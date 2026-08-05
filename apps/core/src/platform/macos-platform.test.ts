@@ -7,32 +7,58 @@ import {
 } from './macos-platform.js';
 
 describe('macOS SecureCredentialStore adapter', () => {
-  it('writes a Keychain secret through stdin and never argv', async () => {
+  it('writes a Keychain secret through stdin (prompt pair) and never argv', async () => {
     const commands: SecurityCommand[] = [];
     const runner: SecurityCommandRunner = {
       run: (command) => {
         commands.push(command);
-        return Promise.resolve({ stdout: '' });
+        // The round-trip read after create returns the stored value.
+        return Promise.resolve({
+          stdout: command.args[0] === 'find-generic-password' ? 'top-secret' : '',
+        });
       },
     };
     const store = new MacosSecureCredentialStore(runner);
 
     await store.create('com.sapilume.bootstrap', 'installation-1', 'top-secret');
 
-    expect(commands).toEqual([{
-      args: [
-        'add-generic-password',
-        '-s',
-        'com.sapilume.bootstrap',
-        '-a',
-        'installation-1',
-        '-w',
-      ],
-      stdin: 'top-secret\n',
-    }]);
+    expect(commands).toEqual([
+      {
+        args: [
+          'add-generic-password',
+          '-s',
+          'com.sapilume.bootstrap',
+          '-a',
+          'installation-1',
+          '-w',
+        ],
+        // The CLI prompts "password data" + "retype password": both lines.
+        stdin: 'top-secret\ntop-secret\n',
+      },
+      {
+        args: [
+          'find-generic-password',
+          '-s',
+          'com.sapilume.bootstrap',
+          '-a',
+          'installation-1',
+          '-w',
+        ],
+      },
+    ]);
     for (const command of commands) {
       expect(command.args).not.toContain('top-secret');
     }
+  });
+
+  it('fails create when the round-trip read cannot prove the secret landed', async () => {
+    const runner: SecurityCommandRunner = {
+      // The CLI accepts the write but stores an empty value (single-line stdin bug class).
+      run: () => Promise.resolve({ stdout: '' }),
+    };
+    await expect(
+      new MacosSecureCredentialStore(runner).create('service', 'account', 'top-secret'),
+    ).rejects.toThrow(SecurityCommandFailed);
   });
 
   it('maps the native atomic duplicate result to create-only semantics', async () => {
@@ -83,5 +109,26 @@ describe('macOS SecureCredentialStore adapter', () => {
 
     await expect(store.read('service', 'empty')).resolves.toBe('');
     await expect(store.read('service', 'spaced')).resolves.toBe('  damaged value  ');
+  });
+});
+
+// The real `security` CLI: the only test level that sees the interactive
+// prompt behavior of add-generic-password. Creates and deletes one uniquely
+// named entry; nothing else in the login keychain is touched.
+describe('macOS SecureCredentialStore (real Keychain)', () => {
+  it('creates, reads back and deletes a real credential', async () => {
+    const service = `com.sapilume.test.${Date.now().toString(36)}`;
+    const secret = `roundtrip-${Date.now()}-${'x'.repeat(24)}`;
+    const store = new MacosSecureCredentialStore();
+    try {
+      await store.create(service, 'acceptance', secret);
+      await expect(store.read(service, 'acceptance')).resolves.toBe(secret);
+      await expect(store.create(service, 'acceptance', secret)).rejects.toMatchObject({
+        code: 'SECURE_CREDENTIAL_ALREADY_EXISTS',
+      });
+    } finally {
+      await store.delete(service, 'acceptance');
+    }
+    await expect(store.read(service, 'acceptance')).resolves.toBeNull();
   });
 });
