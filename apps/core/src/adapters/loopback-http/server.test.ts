@@ -8,6 +8,10 @@ import { SqliteUserControlRepository } from '../sqlite/user-control-repository.j
 import { SqliteWebSessionRepository } from '../sqlite/web-session-repository.js';
 import { runMigrations } from '../sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
+import {
+  BackupOperationInProgress,
+  RestoreMayReintroduceOldData,
+} from '../../composition/backup-restore.js';
 import { WebSessionBootstrap } from '../../composition/web-session-bootstrap.js';
 import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
 import {
@@ -1484,6 +1488,74 @@ describe('loopback http adapter', () => {
       'ERROR',
     );
     expect(body['projects']).toEqual([]);
+    await app.close();
+  });
+
+  it('maps the restore confirmation gate to a 409 carrying the backup preview', async () => {
+    const preview = {
+      createdAtMs: 1_760_000_000_000,
+      maxMigrationVersion: 10,
+      installationId: 'installation-1',
+      inventory: {
+        projects: 1,
+        sources: 2,
+        sourceRevisions: 5,
+        pendingInboxEvents: 0,
+        deletionTombstones: 1,
+      },
+    };
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: 23117,
+      backupRestore: {
+        create: () => Promise.reject(new Error('not wired')),
+        restore: () => Promise.reject(new RestoreMayReintroduceOldData(preview)),
+      },
+    });
+    const { cookie, csrf } = await bootstrapSession(app, 23117);
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backup/restore',
+      headers: {
+        host: canonicalHost(23117),
+        origin: canonicalOrigin(23117),
+        cookie,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
+      payload: { path: '/tmp/whatever.sapbk' },
+    });
+    expect(response.statusCode).toBe(409);
+    const body = response.json() as { error: { code: string; details?: { backup?: unknown } } };
+    expect(body.error.code).toBe('RESTORE_MAY_REINTRODUCE_OLD_DATA');
+    expect(body.error.details?.backup).toEqual(preview);
+    await app.close();
+  });
+
+  it('maps a concurrent backup operation to 409', async () => {
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: 23117,
+      backupRestore: {
+        create: () => Promise.reject(new BackupOperationInProgress()),
+        restore: () => Promise.reject(new Error('not wired')),
+      },
+    });
+    const { cookie, csrf } = await bootstrapSession(app, 23117);
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backup/create',
+      headers: {
+        host: canonicalHost(23117),
+        origin: canonicalOrigin(23117),
+        cookie,
+        'content-type': 'application/json',
+        'x-sapilume-csrf': csrf,
+      },
+      payload: {},
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.code).toBe('BACKUP_OPERATION_IN_PROGRESS');
     await app.close();
   });
 });

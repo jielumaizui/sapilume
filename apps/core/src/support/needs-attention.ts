@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import type { NeedsAttentionCode } from '../gateway/local-agent-gateway/agent-connection-contract.js';
 
 export interface NeedsAttentionIssue {
   readonly issueId: string;
@@ -19,7 +20,7 @@ export class NeedsAttention {
   constructor(private readonly db: SqliteDatabase) {}
 
   /** Opens (or reopens with new detail) an issue for (code, objectKey). */
-  open(code: string, objectKey: string, detail: string): void {
+  open(code: NeedsAttentionCode, objectKey: string, detail: string): void {
     this.db.run(
       `INSERT INTO app_needs_attention (issue_id, code, object_key, state, detail, created_at_ms, updated_at_ms)
        VALUES (?, ?, ?, 'open', ?, ?, ?)
@@ -44,7 +45,7 @@ export class NeedsAttention {
     return result.changes === 1;
   }
 
-  resolveFor(code: string, objectKey: string): void {
+  resolveFor(code: NeedsAttentionCode, objectKey: string): void {
     this.db.run(
       `UPDATE app_needs_attention SET state = 'resolved', updated_at_ms = ?
        WHERE code = ? AND object_key = ? AND state != 'resolved'`,

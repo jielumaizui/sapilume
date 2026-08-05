@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,6 +89,8 @@ describe('hook bridge SessionStart handshake', () => {
       dataDir,
       codexHome,
       coreMainPath: join(dir, 'unused-core-main.js'),
+      // Keep kickstart tests off the machine's real LaunchAgent.
+      launchAgentPlistPath: join(dir, 'no-such-agent.plist'),
       credentialReader: () => Promise.resolve(TEST_CREDENTIAL),
       bridgeRequestId: 'bridge-request-test',
     };
@@ -179,4 +181,35 @@ server.listen(${port}, '127.0.0.1', () => {
     });
     server = createServer(); // placeholder for afterEach
   });
+
+  it('restarts through the installed LaunchAgent instead of spawning an unmanaged core', async () => {
+    // Core unreachable: stop the test server, leaving a stale descriptor.
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    server = createServer(); // placeholder for afterEach
+    // A fake launchctl records its invocation; the plist "exists".
+    const binDir = join(dir, 'fake-bin');
+    mkdirSync(binDir);
+    const launchctlLog = join(dir, 'launchctl.log');
+    writeFileSync(
+      join(binDir, 'launchctl'),
+      `#!/bin/sh\necho "$@" >> ${launchctlLog}\nexit 1\n`,
+      { mode: 0o755 },
+    );
+    const plistPath = join(dir, 'com.sapilume.core.plist');
+    writeFileSync(plistPath, '<plist/>');
+    const originalPath = process.env['PATH'];
+    process.env['PATH'] = `${binDir}:${originalPath ?? ''}`;
+    try {
+      await expect(
+        reportSessionStart(sessionStartEvent(), {
+          ...environment(),
+          launchAgentPlistPath: plistPath,
+        }),
+      ).rejects.toThrow(/did not come up/);
+    } finally {
+      process.env['PATH'] = originalPath;
+    }
+    // launchctl kickstart was used (and failed here), so no bare core spawn.
+    expect(readFileSync(launchctlLog, 'utf8')).toContain('kickstart -k');
+  }, 15_000);
 });

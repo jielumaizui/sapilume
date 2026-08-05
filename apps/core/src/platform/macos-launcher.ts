@@ -56,6 +56,10 @@ export interface CoreLauncher {
   readInstalledPlist(): string | null;
   install(descriptor: CoreLaunchDescriptor): Promise<void>;
   kickstart(): Promise<void>;
+  /** Unloads the service but keeps the plist (bridge kickstarts stay managed). */
+  unload(): Promise<void>;
+  /** Removes the plist file; call only after the service is fully down. */
+  removePlist(): void;
   uninstall(): Promise<void>;
   isLoaded(): Promise<boolean>;
   /** The running service's pid per launchd, or null when not running. */
@@ -147,12 +151,21 @@ ${environment}
     await this.runner.run(['kickstart', '-k', this.serviceTarget]);
   }
 
-  /** Unloads the service and removes the plist; safe when nothing is loaded. */
-  async uninstall(): Promise<void> {
+  /** Unloads the service; the plist stays so bridge kickstarts stay managed. */
+  async unload(): Promise<void> {
     if (await this.isLoaded()) {
       await this.runner.run(['bootout', this.serviceTarget]);
     }
+  }
+
+  removePlist(): void {
     rmSync(this.plistPath, { force: true });
+  }
+
+  /** Unloads the service and removes the plist; safe when nothing is loaded. */
+  async uninstall(): Promise<void> {
+    await this.unload();
+    this.removePlist();
   }
 
   async isLoaded(): Promise<boolean> {

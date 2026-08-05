@@ -199,8 +199,12 @@ export const AGENT_CONNECTION_REASON_REGISTRY: Record<
   },
 };
 
+/** Every Needs Attention issue code the backend can produce. */
+export const NEEDS_ATTENTION_CODES = ['CONNECTOR_GAP', 'AGENT_REPROBE_FAILED'] as const;
+export type NeedsAttentionCode = (typeof NEEDS_ATTENTION_CODES)[number];
+
 /** Bilingual text + preferred action for Needs Attention issue codes. */
-export const NEEDS_ATTENTION_REGISTRY: Record<string, AgentConnectionReasonEntry> = {
+export const NEEDS_ATTENTION_REGISTRY: Record<NeedsAttentionCode, AgentConnectionReasonEntry> = {
   CONNECTOR_GAP: {
     zh: {
       title: '部分对话事件未能处理',
@@ -211,6 +215,18 @@ export const NEEDS_ATTENTION_REGISTRY: Record<string, AgentConnectionReasonEntry
       title: 'Some conversation events could not be processed',
       impact: 'Hook events that arrived while core was down were not accepted; recorded conversations are unaffected.',
       action: 'Make sure core is running; if this repeats, run sapilume doctor for local diagnostics.',
+    },
+  },
+  AGENT_REPROBE_FAILED: {
+    zh: {
+      title: '恢复后重新检测 Agent 失败',
+      impact: '备份恢复已完成，但恢复后的 Agent 状态可能不是最新的。',
+      action: '在 Agents 区点“重新检测”；若仍失败，运行 sapilume doctor 查看本机诊断。',
+    },
+    en: {
+      title: 'Agent re-detection failed after a restore',
+      impact: 'The restore completed, but agent state may be stale afterwards.',
+      action: 'Use "Re-detect" in the Agents section; if it keeps failing, run sapilume doctor for local diagnostics.',
     },
   },
 };

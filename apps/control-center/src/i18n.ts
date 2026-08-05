@@ -143,6 +143,14 @@ export const STRINGS = {
     en: 'The backup comes from a newer Sapilume build; update first.',
   },
   backupFailedPath: { zh: '备份路径无效。', en: 'The backup path is invalid.' },
+  backupBusy: {
+    zh: '另一个备份或恢复操作正在进行，请稍候。',
+    en: 'Another backup or restore operation is in progress; try again shortly.',
+  },
+  backupRestoredReloadFailed: {
+    zh: '恢复已完成，但界面刷新失败；请重新加载页面。',
+    en: 'The restore completed, but refreshing the view failed; reload the page.',
+  },
 } as const;
 
 export type StringKey = keyof typeof STRINGS;

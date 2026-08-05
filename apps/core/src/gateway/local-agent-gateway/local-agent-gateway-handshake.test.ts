@@ -348,4 +348,63 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
     });
     expect(JSON.stringify(after)).not.toContain('secret');
   });
+
+  it('a preference disabled while the handshake awaited the Keychain never opens a generation', async () => {
+    const first = await gateway.handleBootstrapHandshake(HANDSHAKE);
+    expect(first.outcome).toBe('CONNECTED');
+
+    // Rebuild the gateway over a gated credential store so the second
+    // handshake blocks on the Keychain read until the test releases it.
+    let releaseRead!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    const inner = credentials;
+    const gated: SecureCredentialStore = {
+      read: async (service, account) => {
+        await gate;
+        return inner.read(service, account);
+      },
+      create: (service, account, secret) => inner.create(service, account, secret),
+      delete: (service, account) => inner.delete(service, account),
+    };
+    const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    gateway = new LocalAgentGateway({
+      userControl,
+      probes: {
+        codex: {
+          installation: { probeCodex: () => Promise.resolve(DETECTED) },
+          plugin: { probeCodexPlugin: () => Promise.resolve(PLUGIN_INSTALLED) },
+        },
+      },
+      sessions: new SqliteAgentSessionRepository(db),
+      credentials: gated,
+      dataUsesProvider: () => dataLifecycle.getPermissions(),
+      inbox: new SqliteConnectorInboxRepository(db),
+      jobs: new SqliteDurableJobRepository(db),
+      sourceEvidence: new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle),
+      dataLifecycle,
+      limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
+      database: db,
+    });
+    await gateway.syncCatalog({ initialDeploymentSync: false });
+
+    const pending = gateway.handleBootstrapHandshake(HANDSHAKE);
+    // Let the handshake reach the gated credential read.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const registrationId = userControl.listAgentConnections()[0]?.agentRegistrationId as string;
+    userControl.setAgentConnectionPreference(registrationId, 'disabled');
+    gateway.handlePreferenceDisabled(registrationId);
+    releaseRead();
+
+    const response = await pending;
+    expect(response.outcome).toBe('AGENT_DISABLED');
+    expect(response.sessionGeneration).toBeNull();
+    const sessions = db.all<{ generation: number; closed_at_ms: number | null }>(
+      'SELECT generation, closed_at_ms FROM lag_agent_sessions',
+    );
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]?.closed_at_ms).not.toBeNull();
+  });
 });

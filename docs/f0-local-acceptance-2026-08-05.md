@@ -41,6 +41,8 @@
 - CLI 探测候选列表覆盖参考机布局（homebrew / npm-global）；新布局出现时扩充列表。
 - IDE extension 可检测但明确不支持（UNSUPPORTED_SURFACE），不报 CONNECTED。
 - 插件 repair 编排只经 CLI 在用户 PATH 下执行；launchd core 不执行插件变更命令。
+- doctor 与 UI 的插件状态只读注册事实（config.toml 与缓存），不逐一 existence-check 渲染进插件的绝对路径；桥路径漂移同时会破坏 core 主路径，此时 doctor 以 "core: not running" 呈现。修复动作是 `sapilume repair`。
+- 数据目录被手动删除后重装会产生新的 installationId；此前遗留的 Keychain 引导凭据没有回收路径（无害孤儿项）。
 
 ## F1 输入
 
@@ -56,3 +58,15 @@
 禁区确认：无越权持久化、无错误 Project 写入、无删除后复活、无伪报连接、无已接受事件无提示丢失、无重复事件覆盖原内容。
 
 F0 完成不代表：Cognition 已实现、自动蒸馏可用、用户文件已支持、多类型 Agent 已接入、Windows 可安装、发布认证完成。
+
+## F0-01—F0-12 连片深审（2026-08-05，用户信任 Hook 后执行）
+
+四路独立交叉审核（合同与代数不变量 / 生命周期级联与状态切换 / 安装与环境交叉 / UI 与注册表）针对"单切片正确、组合出错"的缝隙。发现并修复：
+
+- **恢复复活已删内容（major）**：tombstone 合并只保住了屏障，未对 staging 重放物理删除；备份后删除的内容会随恢复回到库中。修复：merge 事务内按生产级联顺序（inbox → runtime → evidence）重放全部 tombstone 的删除效果，seal 前 VACUUM；committed inbox 行的 FK 顺序经变异验证与专项测试覆盖。
+- **回滚后 UI 全线 500（major）**：恢复失败回退栈未执行 syncCatalog。修复：回滚路径受控同步 + BACKUP_RESTORE_FAILED 日志。
+- **bridge kickstart 与 LaunchAgent 抢锁（major）**：core 不可达时 bridge 曾裸 spawn 无监管 core，与 launchd KeepAlive 竞争实例锁并使 repair/uninstall 报外部 core。修复：已安装时经 `launchctl kickstart -k`（未加载则 bootstrap），无 plist 才裸 spawn；plist 路径可注入，测试不触真实启动项。
+- **AGENT_REPROBE_FAILED 无注册表条目且无消解路径（major）**：补齐双语条目、类型化 code 联合、reprobe/恢复/启动三处成功同步后自动消解、完整性单测。
+- minor 批：备份/恢复进程内互斥（409）、preference 在 Keychain await 后重检（防幻影 generation）、日志轮转移到实例锁之后、healthyCorePid 校验 pid 存活、卸载清理本安装的 Keychain 引导凭据（备份密钥保留）、plist 延迟到进程停止后删除（杜绝卸载窗口的裸 spawn）、UI 恢复后刷新失败的提示不再自相矛盾、409 接缝测试、删除零调用的 F0-09 repair 死代码。
+
+复核确认：全部修复经四路复核通过；最终门禁 build/typecheck/307 core + 36 connector + 7 UI 单测/12 E2E 全绿。

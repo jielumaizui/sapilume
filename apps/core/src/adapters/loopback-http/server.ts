@@ -34,6 +34,7 @@ import {
 } from '../../composition/backup-archive.js';
 import {
   BackupPathInvalid,
+  BackupOperationInProgress,
   RestoreMayReintroduceOldData,
   RestoreSwitchFailed,
   type BackupCreateResult,
@@ -160,6 +161,9 @@ function backupErrorResponse(reply: FastifyReply, error: unknown): FastifyReply 
   }
   if (error instanceof RestoreSwitchFailed) {
     return sendError(reply, 500, error.code);
+  }
+  if (error instanceof BackupOperationInProgress) {
+    return sendError(reply, 409, error.code);
   }
   return undefined;
 }
@@ -703,6 +707,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
     }
     await options.agentGateway.syncCatalog({ initialDeploymentSync: false });
+    options.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex');
     options.activityLog.record('AGENT_REPROBED', 'connector', 'codex', 'catalog re-synced');
     return AgentsCommandResponseSchema.parse({ agents: options.agentGateway.listAgents() });
   });

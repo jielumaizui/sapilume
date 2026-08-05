@@ -16,7 +16,6 @@ import {
   resolveInstallLayout,
   SapilumeInstaller,
   RuntimeFileCoreSupervision,
-  rotateCoreLogs,
   type InstallLayout,
 } from './composition/installer.js';
 import {
@@ -151,10 +150,6 @@ export function executeServeCommand(
 }
 
 async function commandServe(flags: CliFlags): Promise<void> {
-  const dataDir =
-    flags.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? new MacosPlatformAdapter().defaultDataDir();
-  // Bound launchd-captured logs even under a KeepAlive crash loop.
-  rotateCoreLogs(dataDir);
   const core = await executeServeCommand(flags, new MacosPlatformAdapter());
   console.log(`Sapilume Control Center: ${core.url}`);
   const shutdown = () => {
@@ -231,6 +226,7 @@ function buildInstaller(
     ),
     supervision: new RuntimeFileCoreSupervision(layout.dataDir),
     probePlugin: () => new MacosCodexPluginProbe(layout.codexHome).probeCodexPlugin(),
+    credentials: platform.credentials,
   });
 }
 

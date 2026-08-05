@@ -6,6 +6,7 @@ import {
   AGENT_BINDING_CREDENTIAL_SERVICE,
   type ExchangePreflightResponse,
 } from '@sapilume/contracts/connector-contract';
+import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
 import { parseCodexHookPayload, type CodexHookEvent } from './codex-codec.js';
 import {
   CoreClient,
@@ -48,6 +49,8 @@ export interface HookBridgeEnvironment {
   readonly dataDir: string;
   readonly codexHome: string;
   readonly coreMainPath: string;
+  /** The installed LaunchAgent plist used for kickstart; absent paths force the bare-spawn fallback. */
+  readonly launchAgentPlistPath?: string | undefined;
   readonly credentialReader?: CredentialReader;
   /** One id per bridge process; internal retries reuse it (stop-cycle dedupe). */
   readonly bridgeRequestId: string;
@@ -58,6 +61,12 @@ export function defaultHookBridgeEnvironment(): HookBridgeEnvironment {
     dataDir: process.env['SAPILUME_DATA_DIR'] ?? defaultConnectorDataDir(),
     codexHome: process.env['CODEX_HOME'] ?? join(homedir(), '.codex'),
     coreMainPath: defaultCoreMainPath(),
+    launchAgentPlistPath: join(
+      homedir(),
+      'Library',
+      'LaunchAgents',
+      `${CORE_LAUNCH_AGENT_LABEL}.plist`,
+    ),
     bridgeRequestId: randomUUID(),
   };
 }
@@ -100,7 +109,11 @@ export async function reportSessionStart(
     );
   }
   await withCoreKickstart(
-    { dataDir: environment.dataDir, coreMainPath: environment.coreMainPath },
+    {
+      dataDir: environment.dataDir,
+      coreMainPath: environment.coreMainPath,
+      launchAgentPlistPath: environment.launchAgentPlistPath,
+    },
     async () => {
       const client = await CoreClient.connect({
         dataDir: environment.dataDir,
@@ -163,7 +176,11 @@ export async function evaluateUserPrompt(
   const payload =
     event.kind === 'USER_PROMPT_SUBMITTED' ? event.prompt : event.lastAssistantMessage;
   return withCoreKickstart(
-    { dataDir: environment.dataDir, coreMainPath: environment.coreMainPath },
+    {
+      dataDir: environment.dataDir,
+      coreMainPath: environment.coreMainPath,
+      launchAgentPlistPath: environment.launchAgentPlistPath,
+    },
     async () => {
       const client = await CoreClient.connect({
         dataDir: environment.dataDir,

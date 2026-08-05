@@ -580,6 +580,23 @@ export class LocalAgentGateway {
       }
     }
 
+      // The preference may have flipped while this handshake awaited the
+      // Keychain: re-check after the last await so a disabled agent never
+      // ends up with a freshly opened generation.
+      const currentPreference = this.dependencies.userControl
+        .listAgentConnections()
+        .find((entry) => entry.agentType === request.agentType)?.preference;
+      if (currentPreference !== 'enabled') {
+        return {
+          ...base,
+          preference: currentPreference ?? 'disabled',
+          outcome: 'AGENT_DISABLED' as const,
+          reasonCode: 'AGENT_DISABLED' as const,
+          bindingKeychainAccount: null,
+          sessionGeneration: null,
+        };
+      }
+
       const session = this.ensureOpenSession(connection.agentRegistrationId);
       this.dependencies.sessions.recordNativeSession(
         session.agentSessionId,

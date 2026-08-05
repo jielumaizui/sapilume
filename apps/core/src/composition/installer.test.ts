@@ -2,8 +2,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { openDatabase } from '../adapters/sqlite/database.js';
+import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
+import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { CodexPluginInstaller, ProcessCodexCliRunner } from '../gateway/local-agent-gateway/codex-plugin-installer.js';
 import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
+import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
 import {
   ExternalChangeInventory,
@@ -20,7 +24,7 @@ import {
   type PluginInstallPort,
 } from './installer.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
-import { codexPluginTemplatesDir, defaultCodexBridgeMainPath } from './paths.js';
+import { codexPluginTemplatesDir, defaultCodexBridgeMainPath, defaultMigrationsDir } from './paths.js';
 
 const tempDirs: string[] = [];
 
@@ -95,6 +99,21 @@ class FakeLauncher implements CoreLauncher {
     return Promise.resolve();
   }
 
+  unload(): Promise<void> {
+    this.calls.push('unload');
+    if (this.failOnUninstall !== null) {
+      return Promise.reject(this.failOnUninstall);
+    }
+    this.loaded = false;
+    this.pid = null;
+    return Promise.resolve();
+  }
+
+  removePlist(): void {
+    this.calls.push('removePlist');
+    this.installed = null;
+  }
+
   uninstall(): Promise<void> {
     this.calls.push('uninstall');
     if (this.failOnUninstall !== null) {
@@ -119,7 +138,8 @@ class FakeLauncher implements CoreLauncher {
     this.installed = '{"drifted":true}';
   }
 
-  unload(): void {
+  /** Test escape hatch: simulate an externally unloaded service (no call record). */
+  forceUnloaded(): void {
     this.loaded = false;
     this.pid = null;
   }
@@ -171,11 +191,13 @@ function makePorts(homeDir: string): InstallerPorts & {
   launcher: FakeLauncher;
   pluginInstaller: FakePluginInstaller;
   supervision: FakeSupervision;
+  credentials: InMemorySecureCredentialStore;
 } {
   return {
     launcher: new FakeLauncher(homeDir),
     pluginInstaller: new FakePluginInstaller(),
     supervision: new FakeSupervision(),
+    credentials: new InMemorySecureCredentialStore(),
     probePlugin: () =>
       Promise.resolve({
         marketplaceRegistered: false,
@@ -302,7 +324,7 @@ describe('SapilumeInstaller (fake ports)', () => {
     expect(ports.launcher.calls).toEqual([]);
 
     // Unloaded externally: re-install.
-    ports.launcher.unload();
+    ports.launcher.forceUnloaded();
     await installer.repair();
     expect(ports.launcher.calls).toEqual(['install']);
 
@@ -388,11 +410,45 @@ describe('SapilumeInstaller (fake ports)', () => {
     writeFileSync(join(layout.dataDir, 'sapilume.db'), 'user-data');
 
     await installer.uninstall();
-    expect(ports.launcher.calls).toContain('uninstall');
+    expect(ports.launcher.calls).toContain('unload');
+    expect(ports.launcher.calls).toContain('removePlist');
     expect(ports.pluginInstaller.calls.some((call) => call.startsWith('uninstall:'))).toBe(true);
     expect(ports.supervision.downWaits).toBe(1);
     expect(existsSync(join(layout.dataDir, 'external-change-inventory.json'))).toBe(false);
     expect(readFileSync(join(layout.dataDir, 'sapilume.db'), 'utf8')).toBe('user-data');
+  });
+
+  it('uninstall removes this installation’s bootstrap credentials from the Keychain', async () => {
+    const homeDir = makeDir();
+    const layout = makeLayout(homeDir);
+    mkdirSync(layout.dataDir, { recursive: true });
+    // A real database carrying this installation's identity.
+    const db = openDatabase(join(layout.dataDir, 'sapilume.db'), 1000);
+    runMigrations(db, defaultMigrationsDir);
+    new SqliteInstallationRepository(db).create(23117, 'installation-to-remove');
+    db.close();
+    const ports = makePorts(homeDir);
+    await ports.credentials.create(
+      'com.sapilume.control-center.bootstrap',
+      'installation-to-remove',
+      'x'.repeat(43),
+    );
+    await ports.credentials.create(
+      'com.sapilume.connector.bootstrap',
+      'installation-to-remove',
+      'y'.repeat(43),
+    );
+
+    await new SapilumeInstaller(layout, ports).uninstall();
+
+    await expect(
+      ports.credentials.read('com.sapilume.control-center.bootstrap', 'installation-to-remove'),
+    ).resolves.toBeNull();
+    await expect(
+      ports.credentials.read('com.sapilume.connector.bootstrap', 'installation-to-remove'),
+    ).resolves.toBeNull();
+    // User data still untouched.
+    expect(existsSync(join(layout.dataDir, 'sapilume.db'))).toBe(true);
   });
 
   it('a failing revert keeps the inventory entry and reports recovery actions', async () => {

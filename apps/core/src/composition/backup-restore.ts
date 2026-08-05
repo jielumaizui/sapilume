@@ -26,6 +26,7 @@ import {
   maxAppliedMigrationVersion,
   mergeCurrentSafetyStateIntoStaging,
   readBackupInventory,
+  replayDeletionEffects,
 } from '../adapters/sqlite/backup-restore-support.js';
 import { config } from '../config.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
@@ -118,6 +119,16 @@ export class RestoreSwitchFailed extends Error {
     super(`restore switch failed: ${cause instanceof Error ? cause.message : String(cause)}`);
     this.name = 'RestoreSwitchFailed';
     this.cause = cause;
+  }
+}
+
+/** A backup or restore is already running; the request was rejected untouched. */
+export class BackupOperationInProgress extends Error {
+  readonly code = 'BACKUP_OPERATION_IN_PROGRESS';
+
+  constructor() {
+    super('another backup or restore operation is already in progress');
+    this.name = 'BackupOperationInProgress';
   }
 }
 
@@ -391,7 +402,12 @@ export function applyCurrentSafetyStateOrDefaultDeny(
 ): 'merged' | 'default-deny' {
   if (current.db !== null) {
     try {
-      mergeCurrentSafetyStateIntoStaging(current.db, stagingDb);
+      // Merge and the deletion replay commit atomically: a backup must not
+      // resurrect content the current database deleted after the backup.
+      stagingDb.transaction(() => {
+        mergeCurrentSafetyStateIntoStaging(current.db as SqliteDatabase, stagingDb);
+        replayDeletionEffects(stagingDb);
+      });
       return 'merged';
     } catch (error) {
       if (databaseReadable(current.db)) {
@@ -404,12 +420,20 @@ export function applyCurrentSafetyStateOrDefaultDeny(
   if (current.exists && options.confirmReintroduceOldData !== true) {
     throw new RestoreMayReintroduceOldData(options.preview);
   }
-  forceDefaultDenyPermissions(stagingDb, Date.now());
+  stagingDb.transaction(() => {
+    forceDefaultDenyPermissions(stagingDb, Date.now());
+    // The backup's own tombstones may carry an unfinished cascade (a crash
+    // between the tombstone commit and propagation); replay is idempotent.
+    replayDeletionEffects(stagingDb);
+  });
   return 'default-deny';
 }
 
 /** Checkpoints and closes the staged database, leaving a single-file image. */
 export function sealStagedDatabase(staged: StagedRestore): void {
+  // Compact after the merge/replay: row deletes only free pages, and the
+  // restored live database should not carry re-deleted content in them.
+  staged.stagingDb.exec('VACUUM');
   checkpointTruncate(staged.stagingDb);
   staged.stagingDb.close();
   const leftoverWal = `${staged.stagingPath}-wal`;

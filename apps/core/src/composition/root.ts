@@ -40,8 +40,10 @@ import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
 import { DurableJobRunner } from '../support/durable-jobs/durable-jobs.js';
 import { NeedsAttention } from '../support/needs-attention.js';
 import { projectGapMarkers } from '../support/gap-projection.js';
+import { rotateCoreLogs } from './installer.js';
 import {
   RestoreSwitchFailed,
+  BackupOperationInProgress,
   adoptStagedDatabase,
   applyCurrentSafetyStateOrDefaultDeny,
   cleanupStagedRestore,
@@ -51,6 +53,7 @@ import {
   stageRestoredDatabase,
   sweepBackupScratchFiles,
   type BackupCreateDeps,
+  type BackupRestorePreview,
 } from './backup-restore.js';
 import { defaultControlCenterUiDir, defaultMigrationsDir } from './paths.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
@@ -131,6 +134,10 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     options.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? platform.defaultDataDir();
   const instanceLock = acquireCoreInstanceLock(requestedDataDir);
   const dataDir = instanceLock.dataDir;
+  // Bound launchd-captured logs even under a KeepAlive crash loop. Only the
+  // process that actually owns the data directory rotates: a second `serve`
+  // must never rename the live core's log out from under it.
+  rotateCoreLogs(dataDir);
   const dbPath = join(dataDir, 'sapilume.db');
   // A crash inside a restore switch leaves only the pre-restore copy; put it
   // back instead of booting into a fresh empty database. Then sweep any
@@ -248,6 +255,8 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     // compatible => default enabled) from every later sync (never auto-enable).
     const initialCatalogSync = live.stack.settings.get(AGENT_CATALOG_SYNC_SETTING_KEY) === null;
     await live.stack.agentGateway.syncCatalog({ initialDeploymentSync: initialCatalogSync });
+    // A successful boot sync also retires any stale post-restore reprobe issue.
+    live.stack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex');
     if (initialCatalogSync) {
       live.stack.settings.set(AGENT_CATALOG_SYNC_SETTING_KEY, String(Date.now()));
     }
@@ -331,18 +340,45 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       target.diagnosticsReadModel = stack.diagnosticsReadModel;
     };
 
+    // Backup create/restore serialize on a process-local flag: a restore
+    // swaps the database file, so a concurrent create would snapshot a
+    // closing handle (and vice versa).
+    let backupOperationInFlight = false;
     const backupRestore: BackupRestoreRoutes = {
       create: async (input) => {
-        const result = await createBackup(backupDeps, live.stack.db, input.destinationPath);
-        live.stack.activityLog.record(
-          'BACKUP_CREATED',
-          'backup',
-          result.path,
-          `${result.sizeBytes} bytes`,
-        );
-        return result;
+        if (backupOperationInFlight) {
+          throw new BackupOperationInProgress();
+        }
+        backupOperationInFlight = true;
+        try {
+          const result = await createBackup(backupDeps, live.stack.db, input.destinationPath);
+          live.stack.activityLog.record(
+            'BACKUP_CREATED',
+            'backup',
+            result.path,
+            `${result.sizeBytes} bytes`,
+          );
+          return result;
+        } finally {
+          backupOperationInFlight = false;
+        }
       },
       restore: async (input) => {
+        if (backupOperationInFlight) {
+          throw new BackupOperationInProgress();
+        }
+        backupOperationInFlight = true;
+        try {
+          return await restoreExclusive(input);
+        } finally {
+          backupOperationInFlight = false;
+        }
+      },
+    };
+    const restoreExclusive = async (input: {
+      path: string;
+      confirmReintroduceOldData?: boolean | undefined;
+    }): Promise<{ restored: true; backup: BackupRestorePreview }> => {
         // Phase 1 (async, current stack still serving): decrypt, validate and
         // migrate the staging database. Nothing about the current database is
         // touched yet, so any failure here leaves the core untouched.
@@ -411,6 +447,23 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
             live.stack = fallbackStack;
             rewireServerStack(fallbackStack);
             fallbackStack.durableJobRunner.start(config.durableJobPollIntervalMs.value);
+            // The rolled-back stack must still know the agent catalog, or
+            // every UI payload 500s with LocalAgentGatewayNotSynced.
+            try {
+              await fallbackStack.agentGateway.syncCatalog({ initialDeploymentSync: false });
+            } catch {
+              // The UI shows the reprobe action; the next boot re-syncs anyway.
+            }
+            try {
+              fallbackStack.activityLog.record(
+                'BACKUP_RESTORE_FAILED',
+                'backup',
+                input.path,
+                `restore switch failed; the previous database is serving again (${error instanceof Error ? error.message : String(error)})`,
+              );
+            } catch {
+              // The failure log is best-effort; the rollback itself already succeeded.
+            }
           } catch (rollbackError) {
             // Catastrophic: even the previous file refused to boot again. The
             // `.pre-restore` database remains on disk for the offline path.
@@ -433,6 +486,8 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         // surfaces as an attention item instead of a fake restore failure.
         try {
           await next.agentGateway.syncCatalog({ initialDeploymentSync: false });
+          // A successful re-probe retires any earlier post-restore failure.
+          next.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex');
         } catch (error) {
           next.needsAttention.open(
             'AGENT_REPROBE_FAILED',
@@ -449,7 +504,6 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
             : `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()} with default-deny permissions (current database unreadable)`,
         );
         return { restored: true as const, backup: staged.preview };
-      },
     };
 
     for (const port of candidatePorts) {

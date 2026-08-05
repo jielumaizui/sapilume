@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,7 @@ import {
   type ExchangePreflightResponse,
 } from '@sapilume/contracts/connector-contract';
 import {
+  CORE_LAUNCH_AGENT_LABEL,
   RUNTIME_DESCRIPTOR_FILENAME,
   RuntimeDescriptorSchema,
   type RuntimeDescriptor,
@@ -277,7 +278,7 @@ function readRuntimeDescriptor(dataDir: string): RuntimeDescriptor {
   return parsed.data;
 }
 
-const KICKSTART_WAIT_TIMEOUT_MS = 4000;
+const KICKSTART_WAIT_TIMEOUT_MS = 6000;
 const KICKSTART_POLL_INTERVAL_MS = 200;
 
 /** Absolute path of the built core entry, resolved from this package layout. */
@@ -290,13 +291,38 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 }
 
+function defaultLaunchAgentPlistPath(): string {
+  return join(homedir(), 'Library', 'LaunchAgents', `${CORE_LAUNCH_AGENT_LABEL}.plist`);
+}
+
 /**
- * One bounded core kickstart: when the core is unreachable, spawn it once,
- * wait for the fresh runtime descriptor and retry the operation exactly once.
+ * Restarts the installed LaunchAgent instead of spawning an unmanaged core:
+ * a detached `serve` process would fight launchd for the instance lock, and
+ * whichever loses crash-loops while repair/uninstall report a foreign core.
+ */
+function kickstartViaLaunchAgent(plistPath: string): boolean {
+  if (!existsSync(plistPath)) {
+    return false;
+  }
+  const uid = process.getuid?.() ?? 501;
+  const domain = `gui/${uid}`;
+  execFile('launchctl', ['kickstart', '-k', `${domain}/${CORE_LAUNCH_AGENT_LABEL}`], (error) => {
+    if (error) {
+      // Plist present but not loaded (e.g. after a bootout): load it instead.
+      execFile('launchctl', ['bootstrap', domain, plistPath], () => undefined);
+    }
+  });
+  return true;
+}
+
+/**
+ * One bounded core kickstart: when the core is unreachable, restart it once
+ * (through the LaunchAgent when installed, a detached spawn otherwise), wait
+ * for the fresh runtime descriptor and retry the operation exactly once.
  * No infinite restart loops.
  */
 export async function withCoreKickstart<T>(
-  options: { dataDir: string; coreMainPath?: string },
+  options: { dataDir: string; coreMainPath?: string; launchAgentPlistPath?: string | undefined },
   operation: () => Promise<T>,
 ): Promise<T> {
   try {
@@ -310,7 +336,6 @@ export async function withCoreKickstart<T>(
     }
   }
 
-  const coreMainPath = options.coreMainPath ?? defaultCoreMainPath();
   const previousRuntimeId = (() => {
     try {
       return RuntimeDescriptorSchema.parse(
@@ -321,11 +346,14 @@ export async function withCoreKickstart<T>(
     }
   })();
 
-  const child = spawn(process.execPath, [coreMainPath, 'serve', '--data-dir', options.dataDir, '--no-open'], {
-    detached: true,
-    stdio: 'ignore',
-  });
-  child.unref();
+  if (!kickstartViaLaunchAgent(options.launchAgentPlistPath ?? defaultLaunchAgentPlistPath())) {
+    const coreMainPath = options.coreMainPath ?? defaultCoreMainPath();
+    const child = spawn(process.execPath, [coreMainPath, 'serve', '--data-dir', options.dataDir, '--no-open'], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+  }
 
   const deadline = Date.now() + KICKSTART_WAIT_TIMEOUT_MS;
   while (Date.now() < deadline) {

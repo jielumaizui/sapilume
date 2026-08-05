@@ -5,6 +5,7 @@ import {
   AGENT_CONNECTION_REASON_REGISTRY,
   AGENT_CONNECTION_STATE_TEXT,
   NEEDS_ATTENTION_REGISTRY,
+  type AgentConnectionReasonEntry,
   type AgentListEntry,
 } from '@sapilume/core/agent-connection-contract';
 import type {
@@ -283,7 +284,9 @@ type BackupFailureKey =
   | 'backupFailedKeyInvalid'
   | 'backupFailedArchiveInvalid'
   | 'backupFailedIncompatible'
-  | 'backupFailedPath';
+  | 'backupFailedPath'
+  | 'backupBusy'
+  | 'backupRestoredReloadFailed';
 
 function backupFailureKeyOf(error: unknown): BackupFailureKey {
   if (error instanceof api.ApiCommandError) {
@@ -292,6 +295,9 @@ function backupFailureKeyOf(error: unknown): BackupFailureKey {
     }
     if (error.code === 'BACKUP_KEY_INVALID') {
       return 'backupFailedKeyInvalid';
+    }
+    if (error.code === 'BACKUP_OPERATION_IN_PROGRESS') {
+      return 'backupBusy';
     }
     if (error.code === 'BACKUP_ARCHIVE_INVALID') {
       return 'backupFailedArchiveInvalid';
@@ -333,19 +339,28 @@ function BackupSection(props: { locale: Locale; onRestored: () => Promise<void> 
   const runRestore = async (confirmOldData: boolean) => {
     setBusy(true);
     setFailure(null);
+    let restoreCommitted = false;
     try {
       await api.restoreBackup(restorePath.trim(), confirmOldData);
+      restoreCommitted = true;
+      await props.onRestored();
       setConfirming(false);
       setOldDataPreview(null);
       setCreatedPath(null);
       setRestored(true);
-      await props.onRestored();
     } catch (error) {
-      const preview = api.backupPreviewOf(error);
-      if (preview !== null && !confirmOldData) {
-        setOldDataPreview(preview);
+      if (restoreCommitted) {
+        // The restore committed server-side; only the state reload failed.
+        setConfirming(false);
+        setOldDataPreview(null);
+        setFailure('backupRestoredReloadFailed');
       } else {
-        setFailure(backupFailureKeyOf(error));
+        const preview = api.backupPreviewOf(error);
+        if (preview !== null && !confirmOldData) {
+          setOldDataPreview(preview);
+        } else {
+          setFailure(backupFailureKeyOf(error));
+        }
       }
     } finally {
       setBusy(false);
@@ -650,7 +665,10 @@ function NeedsAttentionSection(props: {
       ) : (
         <ul className="issue-list">
           {props.issues.map((issue) => {
-            const entry = NEEDS_ATTENTION_REGISTRY[issue.code]?.[locale];
+            const entry =
+              (NEEDS_ATTENTION_REGISTRY as Record<string, AgentConnectionReasonEntry>)[
+                issue.code
+              ]?.[locale];
             return (
               <li key={issue.issueId} className="issue-row">
                 <span>

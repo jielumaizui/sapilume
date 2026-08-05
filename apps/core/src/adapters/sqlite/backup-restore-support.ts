@@ -17,7 +17,9 @@ import type { SqliteDatabase } from './database.js';
  * support tables) comes from the backup. That includes the activity log and
  * needs-attention items: post-backup log entries are superseded and a
  * dismissed attention item may reappear — both are diagnostic views, never
- * business truth.
+ * business truth. Concretely: GapMarkers projected at boot are consumed from
+ * the marker file, so restoring a pre-projection backup loses those markers
+ * for good; diagnostics only.
  */
 
 export interface BackupInventoryCounts {
@@ -124,7 +126,9 @@ interface WebSessionRow {
   last_seen_at_ms: number;
 }
 
-/** Merges current safety/machine state into the staged database atomically. */
+/** Merges current safety/machine state into the staged database. Runs in its
+ * own transaction; when the caller wraps it with the deletion replay, the
+ * inner scope becomes a savepoint of that outer transaction. */
 export function mergeCurrentSafetyStateIntoStaging(
   current: SqliteDatabase,
   staging: SqliteDatabase,
@@ -232,4 +236,96 @@ export function forceDefaultDenyPermissions(staging: SqliteDatabase, nowMs: numb
     "UPDATE dl_data_use_permissions SET state = 'revoked', generation = generation + 1, updated_at_ms = ?",
     nowMs,
   );
+}
+
+/**
+ * Re-applies every tombstone's physical deletion effect to staged content.
+ * The merge carries deletion barriers forward, but a barrier only blocks NEW
+ * writes: content deleted from the current database AFTER the backup was
+ * taken still sits in the staged rows. Without this replay a restore would
+ * physically resurrect it. Runs inside the same staging transaction as the
+ * merge; replaying a tombstone that was already applied is a harmless no-op
+ * because every statement is bounded by the tombstone's pinned generation.
+ */
+export function replayDeletionEffects(staging: SqliteDatabase): void {
+  const tombstones = staging.all<{
+    target_key: string;
+    generation: number;
+    source_generation: number;
+  }>(
+    `SELECT target_key, MAX(generation) AS generation, MAX(source_generation) AS source_generation
+     FROM dl_deletion_tombstones WHERE target_type = 'source' GROUP BY target_key`,
+  );
+  for (const tombstone of tombstones) {
+    const separator = tombstone.target_key.indexOf('\u0000');
+    if (separator < 0) {
+      continue;
+    }
+    const agentRegistrationId = tombstone.target_key.slice(0, separator);
+    const nativeSessionId = tombstone.target_key.slice(separator + 1);
+
+    // Order mirrors the live cascade (inbox → runtime → evidence): the inbox
+    // link scrub must precede the se_* deletes because
+    // lag_connector_inbox.source_revision_id is an immediate foreign key.
+    staging.run(
+      `UPDATE lag_connector_inbox
+       SET status = 'discarded', payload = NULL, processed_at_ms = ?
+       WHERE agent_registration_id = ? AND native_session_id = ?
+         AND status = 'accepted' AND deletion_generation_observed < ?`,
+      Date.now(),
+      agentRegistrationId,
+      nativeSessionId,
+      tombstone.generation,
+    );
+    staging.run(
+      `UPDATE lag_connector_inbox
+       SET payload = NULL, source_revision_id = NULL
+       WHERE agent_registration_id = ? AND native_session_id = ?
+         AND status = 'committed'`,
+      agentRegistrationId,
+      nativeSessionId,
+    );
+
+    // AgentRuntime: drop run coordination records for the deleted session.
+    staging.run(
+      `DELETE FROM ar_context_delivery_results
+       WHERE run_id IN (
+         SELECT run_id FROM ar_run_coordination_records
+         WHERE agent_registration_id = ? AND native_session_id = ?
+       )`,
+      agentRegistrationId,
+      nativeSessionId,
+    );
+    staging.run(
+      'DELETE FROM ar_run_coordination_records WHERE agent_registration_id = ? AND native_session_id = ?',
+      agentRegistrationId,
+      nativeSessionId,
+    );
+
+    // SourceEvidence: hard-delete sources up to the pinned generation.
+    const sources = staging.all<{ source_id: string }>(
+      `SELECT source_id FROM se_sources
+       WHERE agent_registration_id = ? AND native_session_id = ? AND source_generation <= ?`,
+      agentRegistrationId,
+      nativeSessionId,
+      tombstone.source_generation,
+    );
+    for (const source of sources) {
+      const contents = staging.all<{ content_id: string }>(
+        'SELECT DISTINCT content_id FROM se_source_revisions WHERE source_id = ?',
+        source.source_id,
+      );
+      staging.run('DELETE FROM se_source_revisions WHERE source_id = ?', source.source_id);
+      for (const content of contents) {
+        const stillUsed = staging.get<{ n: number }>(
+          'SELECT COUNT(*) AS n FROM se_source_revisions WHERE content_id = ?',
+          content.content_id,
+        );
+        if ((stillUsed?.n ?? 0) === 0) {
+          staging.run('DELETE FROM se_content_objects WHERE content_id = ?', content.content_id);
+        }
+      }
+      staging.run('DELETE FROM se_sources WHERE source_id = ?', source.source_id);
+    }
+  }
 }

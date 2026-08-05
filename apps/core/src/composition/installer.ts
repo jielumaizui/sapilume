@@ -1,7 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
+import { openDatabase } from '../adapters/sqlite/database.js';
+import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { config } from '../config.js';
+import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
 import {
   CODEX_MARKETPLACE_NAME,
@@ -14,6 +18,10 @@ import {
   defaultCodexBridgeMainPath,
 } from './paths.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
+import {
+  CONTROL_CENTER_BOOTSTRAP_SERVICE,
+  CONNECTOR_BOOTSTRAP_SERVICE,
+} from './control-center-credential.js';
 
 /**
  * F0-11 installer / repair / uninstall orchestration. Every external
@@ -40,7 +48,7 @@ export interface InstallLayout {
   readonly launcherPlistPath: string;
 }
 
-export const CORE_LAUNCHER_LABEL = 'com.sapilume.core';
+export const CORE_LAUNCHER_LABEL = CORE_LAUNCH_AGENT_LABEL;
 
 /** Resolves the reference macOS install layout; env overrides keep tests isolated. */
 export function resolveInstallLayout(
@@ -237,6 +245,14 @@ export class RuntimeFileCoreSupervision implements CoreSupervision {
     if (runtime === null) {
       return null;
     }
+    // A descriptor naming a dead pid is stale even before the health probe.
+    try {
+      process.kill(runtime.pid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
+        return null;
+      }
+    }
     const response = await fetch(`http://127.0.0.1:${runtime.port}/health/live`, {
       signal: AbortSignal.timeout(config.coreHealthProbeTimeoutMs.value),
     }).catch(() => null);
@@ -293,6 +309,8 @@ export interface InstallerPorts {
   supervision: CoreSupervision;
   /** Read-only probe used to keep the inventory crash-accurate. */
   probePlugin(): Promise<CodexPluginStatus>;
+  /** Keychain boundary: uninstall removes this installation's credentials. */
+  credentials: SecureCredentialStore;
 }
 
 /** The plugin install/repair/remove seam (CodexPluginInstaller satisfies it). */
@@ -505,7 +523,10 @@ export class SapilumeInstaller {
     const failures: UninstallFailure[] = [];
 
     try {
-      await this.ports.launcher.uninstall();
+      // Unload first and keep the plist until the process is down: while the
+      // plist exists, a firing bridge hook kickstarts the MANAGED agent
+      // instead of spawning an unmanaged core that would fight the lock.
+      await this.ports.launcher.unload();
       inventory.remove('core-launch-agent');
     } catch (error) {
       failures.push({
@@ -525,6 +546,17 @@ export class SapilumeInstaller {
           message: error instanceof Error ? error.message : String(error),
           recoveryAction: `stop the running core process, then re-run \`sapilume uninstall\``,
         });
+      }
+      if (!failures.some((failure) => failure.step === 'core-stop')) {
+        try {
+          this.ports.launcher.removePlist();
+        } catch (error) {
+          failures.push({
+            step: 'core-launch-agent',
+            message: error instanceof Error ? error.message : String(error),
+            recoveryAction: `rm ${this.layout.launcherPlistPath}`,
+          });
+        }
       }
     }
 
@@ -550,6 +582,36 @@ export class SapilumeInstaller {
           step: 'marketplace-render-dir',
           message: error instanceof Error ? error.message : String(error),
           recoveryAction: `rm -rf ${this.marketplaceDir()}`,
+        });
+      }
+    }
+
+    // This installation's bootstrap credentials leave the Keychain as well.
+    // The backup key deliberately stays: archived backups restorability
+    // depends on it.
+    let installationId: string | null = null;
+    const dbPath = join(this.layout.dataDir, 'sapilume.db');
+    if (existsSync(dbPath)) {
+      try {
+        const db = openDatabase(dbPath, config.sqliteBusyTimeoutMs.value);
+        try {
+          installationId = new SqliteInstallationRepository(db).get()?.installationId ?? null;
+        } finally {
+          db.close();
+        }
+      } catch {
+        installationId = null;
+      }
+    }
+    if (installationId !== null) {
+      try {
+        await this.ports.credentials.delete(CONTROL_CENTER_BOOTSTRAP_SERVICE, installationId);
+        await this.ports.credentials.delete(CONNECTOR_BOOTSTRAP_SERVICE, installationId);
+      } catch (error) {
+        failures.push({
+          step: 'keychain-credentials',
+          message: error instanceof Error ? error.message : String(error),
+          recoveryAction: `security delete-generic-password -s ${CONTROL_CENTER_BOOTSTRAP_SERVICE} -a ${installationId} && security delete-generic-password -s ${CONNECTOR_BOOTSTRAP_SERVICE} -a ${installationId}`,
         });
       }
     }

@@ -165,6 +165,8 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
       dataDir,
       codexHome,
       coreMainPath: join(dir, 'unused-core-main.js'),
+      // Keep kickstart tests off the machine's real LaunchAgent.
+      launchAgentPlistPath: join(dir, 'no-such-agent.plist'),
       credentialReader: (service, account) =>
         Promise.resolve(
           service.includes('agent-binding') ? BINDING_SECRET : BINDING_CREDENTIAL,
@@ -285,7 +287,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     expect(result.contextText).toBeNull();
   });
 
-  it('writes a bounded content-free GapMarker when core cannot evaluate', async () => {
+  it('writes a bounded content-free GapMarker when core cannot evaluate', { timeout: 15_000 }, async () => {
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     // A dead port with a stale descriptor makes core unreachable; the
     // kickstart target intentionally does not exist.
