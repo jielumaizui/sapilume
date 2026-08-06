@@ -21,6 +21,7 @@ import {
 } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { SourceIngestion } from '../../application/source-ingestion.js';
 import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import {
@@ -142,6 +143,10 @@ describe('AgentRuntime bounded context seam', () => {
   }
 
   function createGateway(context: ContextPort): LocalAgentGateway {
+    const sourceEvidence = new SourceEvidence(
+      new SqliteSourceEvidenceRepository(db),
+      dataLifecycle,
+    );
     return new LocalAgentGateway({
       userControl,
       probes: {
@@ -156,7 +161,8 @@ describe('AgentRuntime bounded context seam', () => {
       dataUsesProvider: () => dataLifecycle.getPermissions(),
       inbox: new SqliteConnectorInboxRepository(db),
       turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
-      sourceEvidence: new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle),
+      sourceEvidence,
+      sourceIngestion: new SourceIngestion(sourceEvidence),
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
       agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), context, 50),

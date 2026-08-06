@@ -25,6 +25,8 @@ import {
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import type { CaptureConversationCommand } from '../../modules/source-evidence/source-evidence-contract.js';
+import { SourceIngestion } from '../../application/source-ingestion.js';
 import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import {
@@ -182,6 +184,7 @@ describe('cross-slice root regressions', () => {
       inbox,
       turns,
       sourceEvidence,
+      sourceIngestion: new SourceIngestion(sourceEvidence),
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
       agentRuntime,
@@ -228,10 +231,10 @@ describe('cross-slice root regressions', () => {
 
   function directCommit(
     turn: ReturnType<typeof beginDirectTurn>,
-    overrides: Partial<Parameters<SourceEvidence['commitEvent']>[0]> = {},
+    overrides: Partial<CaptureConversationCommand> = {},
   ) {
     const payload = overrides.payload ?? 'direct prompt';
-    return sourceEvidence.commitEvent({
+    return sourceEvidence.captureConversation({
       turnId: turn.turnId,
       agentRegistrationId: turn.agentRegistrationId,
       connectorInstallationId: turn.connectorInstallationId,
@@ -352,8 +355,11 @@ describe('cross-slice root regressions', () => {
         project_id: string;
         connector_installation_id: string;
       }>(
-        `SELECT project_id, connector_installation_id FROM se_sources
-         WHERE native_session_id = 'session-1'`,
+        `SELECT source.project_id, conversation.connector_installation_id
+         FROM se_sources AS source
+         JOIN se_conversation_sources AS conversation
+           ON conversation.source_id = source.source_id
+         WHERE conversation.native_session_id = 'session-1'`,
       ),
     ).toEqual({
       project_id: projectA,
@@ -446,10 +452,10 @@ describe('cross-slice root regressions', () => {
     expect(gateway.drainInboxEvent(stop.inboxId as string)).toBe('committed');
 
     const kinds = db
-      .all<{ event_kind: string }>(
-        'SELECT event_kind FROM se_source_revisions ORDER BY revision_seq',
+      .all<{ revision_kind: string }>(
+        'SELECT revision_kind FROM se_source_revisions ORDER BY revision_seq',
       )
-      .map((row) => row.event_kind);
+      .map((row) => row.revision_kind);
     expect(kinds).toEqual(['USER_PROMPT_SUBMITTED', 'ASSISTANT_STOP_OBSERVED']);
   });
 
@@ -687,10 +693,19 @@ describe('cross-slice root regressions', () => {
     const first = directCommit(turn);
     const replay = directCommit(turn);
 
-    expect(replay).toEqual(first);
+    expect(first.outcome).toBe('COMMITTED');
+    expect(replay).toEqual({
+      outcome: 'REPLAYED',
+      sourceRevisionId: first.sourceRevisionId,
+      evidenceId: first.evidenceId,
+      evidenceSpanId: first.evidenceSpanId,
+      sourceGeneration: first.sourceGeneration,
+    });
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_sources')?.n).toBe(1);
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_content_objects')?.n).toBe(1);
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_source_revisions')?.n).toBe(1);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_evidence')?.n).toBe(1);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_evidence_spans')?.n).toBe(1);
   });
 
   it('rejects a SourceEvidence identity replay whose content changed', () => {

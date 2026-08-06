@@ -180,7 +180,7 @@ export function restorableDatabaseIssue(
         OR turn.last_stop_cycle < COALESCE((
           SELECT MAX(revision.stop_cycle) FROM se_source_revisions AS revision
           WHERE revision.turn_id = turn.turn_id
-            AND revision.event_kind = 'ASSISTANT_STOP_OBSERVED'
+            AND revision.revision_kind = 'ASSISTANT_STOP_OBSERVED'
         ), 0)`,
   );
   if (invalidStopCycleOwners !== 0) {
@@ -239,7 +239,7 @@ export function restorableDatabaseIssue(
                       AND revision.turn_id = inbox.turn_id
                       AND revision.event_identity_key = inbox.identity_key
                       AND revision.acceptance_seq = inbox.acceptance_seq
-                      AND revision.event_kind = inbox.event_kind
+                      AND revision.revision_kind = inbox.event_kind
                       AND revision.native_turn_id = inbox.native_turn_id
                       AND revision.stop_cycle IS inbox.stop_cycle
                       AND revision.stop_hook_active IS inbox.stop_hook_active
@@ -267,24 +267,48 @@ export function restorableDatabaseIssue(
   }
   const invalidSourceRevisions = countOf(
     db,
-    `SELECT COUNT(*) AS n FROM se_source_revisions
+    `SELECT COUNT(*) AS n FROM se_source_revisions AS revision
      WHERE COALESCE((
-       (event_kind = 'USER_PROMPT_SUBMITTED' AND role = 'user'
-         AND stop_cycle IS NULL AND stop_hook_active IS NULL)
+       (revision.revision_kind = 'USER_PROMPT_SUBMITTED'
+         AND revision.stop_cycle IS NULL AND revision.stop_hook_active IS NULL)
        OR
-       (event_kind = 'ASSISTANT_STOP_OBSERVED' AND role = 'assistant'
-         AND stop_cycle >= 1 AND stop_hook_active IN (0, 1))
+       (revision.revision_kind = 'ASSISTANT_STOP_OBSERVED'
+         AND revision.stop_cycle >= 1 AND revision.stop_hook_active IN (0, 1))
      ), 0) = 0
+     OR NOT EXISTS (
+       SELECT 1 FROM se_sources AS source
+       WHERE source.source_id = revision.source_id
+         AND source.project_id IS revision.project_id
+     )
+     OR (SELECT COUNT(*) FROM se_evidence AS evidence
+         WHERE evidence.source_revision_id = revision.source_revision_id) != 1
      OR EXISTS (
        SELECT 1 FROM se_source_revisions AS duplicate
-       WHERE duplicate.source_id = se_source_revisions.source_id
-         AND duplicate.event_kind = 'ASSISTANT_STOP_OBSERVED'
-         AND duplicate.stop_cycle = se_source_revisions.stop_cycle
-         AND duplicate.source_revision_id != se_source_revisions.source_revision_id
+       WHERE duplicate.source_id = revision.source_id
+         AND duplicate.revision_kind = 'ASSISTANT_STOP_OBSERVED'
+         AND duplicate.stop_cycle = revision.stop_cycle
+         AND duplicate.source_revision_id != revision.source_revision_id
      )`,
   );
   if (invalidSourceRevisions !== 0) {
     return 'embedded database has invalid SourceRevision event state';
+  }
+  const invalidEvidence = countOf(
+    db,
+    `SELECT COUNT(*) AS n FROM se_evidence AS evidence
+     WHERE NOT EXISTS (
+       SELECT 1 FROM se_source_revisions AS revision
+       WHERE revision.source_revision_id = evidence.source_revision_id
+         AND revision.project_id IS evidence.project_id
+         AND (
+           (evidence.role = 'USER' AND revision.revision_kind = 'USER_PROMPT_SUBMITTED')
+           OR (evidence.role = 'AGENT_GENERATED'
+               AND revision.revision_kind = 'ASSISTANT_STOP_OBSERVED')
+         )
+     )`,
+  );
+  if (invalidEvidence !== 0) {
+    return 'embedded database has invalid Evidence state';
   }
   const invalidContextDeliveries = countOf(
     db,
@@ -305,6 +329,23 @@ export function restorableDatabaseIssue(
     )
   ) {
     return 'embedded database has a SourceEvidence content digest mismatch';
+  }
+  // F1 spans are canonical full-body ranges: start at zero, end at the exact
+  // UTF-8 byte length, and hash to the content object's digest.
+  const invalidSpans = countOf(
+    db,
+    `SELECT COUNT(*) AS n
+     FROM se_evidence_spans AS span
+     JOIN se_evidence AS evidence ON evidence.evidence_id = span.evidence_id
+     JOIN se_source_revisions AS revision
+       ON revision.source_revision_id = evidence.source_revision_id
+     JOIN se_content_objects AS content ON content.content_id = revision.content_id
+     WHERE span.start_utf8_byte != 0
+        OR span.end_utf8_byte != length(CAST(content.payload AS BLOB))
+        OR span.quote_sha256 != content.sha256`,
+  );
+  if (invalidSpans !== 0) {
+    return 'embedded database has an invalid EvidenceSpan canonical range';
   }
   return null;
 }

@@ -26,8 +26,8 @@
 
 | 切片 | standing | 产品 commit | focused/full/E2E | review range/result |
 |---|---|---|---|---|
-| F1-00 | VERIFIED_PENDING_COMMIT | — | 见下 | 独立复审见下 |
-| F1-01 | NOT_STARTED | — | — | — |
+| F1-00 | VERIFIED | `ced0ec0716e2d889899890059ade23207ccf299a` | 见下 | 独立复审见下 |
+| F1-01 | VERIFIED_PENDING_COMMIT | — | 见下 | 待独立复审 |
 | F1-02 | NOT_STARTED | — | — | — |
 | F1-03 | NOT_STARTED | — | — | — |
 | F1-04 | NOT_STARTED | — | — | — |
@@ -72,3 +72,59 @@
 
 **退出**：起点一致、全量门禁绿、两仓库工作树可解释、执行记录完整。
 **下一切片**：F1-01（Source、Project 与 exact EvidenceSpan；migration `0018`）。
+
+## F1-01：Source、Project 与 exact EvidenceSpan
+
+**base**：`ced0ec0716e2d889899890059ade23207ccf299a`
+**预期切片提交信息**：`feat(source-evidence): generalize project-safe evidence spans`
+**migration delta**：新增 `0018_f1_source_project_evidence_spans.sql`（前向重建 `se_sources`、`se_conversation_sources`、`se_source_revisions`、`se_evidence`、`se_evidence_spans`、`se_content_objects`、`se_source_aliases`；`lag_connector_inbox` 因 SQLite FK 引用重写行为随同 rename/重建/全量回灌，行与身份不变）；`0001`—`0017` 未触碰。Connector contract 保持 v8；无 config registry 新增。
+
+### RED 测试名与最初失败（先于实现可复现）
+
+| RED 测试 | 最初失败 |
+|---|---|
+| `migrates v17 conversation rows without changing source/revision/content ids` | `runMigrations` 返回 `[]` 而非 `[18]`（0018 不存在） |
+| `splits legacy multi-project lineage and records aliases` | 同上 |
+| `keeps unresolved project evidence but denies cognition eligibility` | 同上；`read` 尚不存在 |
+| `round-trips exact UTF-8 half-open spans` | `SourceIngestion`/`read` 不存在，测试文件 collect 失败 |
+| `rejects an EvidenceSpan whose quote hash or byte boundary disagrees` | 同上 |
+| `replay of the same connector event returns the same Evidence identity` | 同上 |
+| `tombstoned turn cannot be recreated through generalized source ingestion` | 同上 |
+
+首次 RED 运行：`vitest run sqlite.test.ts source-evidence-repository.test.ts source-ingestion.test.ts` → 12 failed / 10 passed（另含 3 个版本断言与 5 个新 repository 测试的同步失败）。实现后同一批全绿。
+
+### 门禁命令与计数
+
+| 命令 | 结果 | 计数 |
+|---|---|---|
+| focused：`vitest run`（source-ingestion、source-evidence-repository、sqlite、connector-events、cross-slice-root-regressions、local-agent-gateway 全部、data-lifecycle、server、backup/restore 全部、sqlite adapters 全部） | PASS | 71 + 118 + gateway/restore 套件全绿（见全量） |
+| `pnpm build` | PASS | — |
+| `pnpm typecheck` | PASS（strict，含 `tsconfig.e2e.json`） | — |
+| `pnpm test` | PASS | Core 487 + Connector 63 + Control Center 38 = **588**（F1-00 下限 571，本切片 +17：source-ingestion 8、source-evidence-repository 5、sqlite migration 4） |
+| `pnpm test:e2e` | PASS | Playwright **27/27**（F0 无退化） |
+| `git diff --check` | PASS | 无 whitespace 错误 |
+
+### 删除的旧路径
+
+- Gateway `drainInboxEvent` 对 `SourceEvidence.commitEvent` 的直接调用：改经 `application/source-ingestion` 的 `captureAcceptedConversationEvent`；
+- `SourceEvidence.commitEvent` 公开入口与 `CommitEventInput`/`CommitEventResult` 类型（逻辑内联进 `captureConversation`，无残留 helper）；
+- 旧 conversation-only 公开 contract：`SourceRecord`/`SourceRevisionRecord` 的 F0 形态（`role`、`event_kind`、`provenance_scope` 列）由通用 Source/Evidence/Span 合同取代；
+- repository 的 `findSource/insertSource/deleteSourcesUpToGeneration`（按 6 元组散列查询）由 `source_key` 线性键与 `se_conversation_sources` 取代；
+- 不存在任何通过默认 Project 补洞的 fallback（未新增，也未保留）。
+
+### 已知限制（非本切片目标）
+
+- `MANUAL_FILE` source kind 与 `DOCUMENT`/`VERIFIED_OBSERVATION` role 只在 schema 枚举内（设计 §7.2 词汇），无生产者；文件导入属 F1-02。
+- `read()` 尚无生产 consumer（Cognition/Context 后续切片接入）；`LEGACY_PROJECT_UNRESOLVED` 的用户修复 UI 属 F1-09/F1-10。
+- 迁移生成的历史 span `line_start/line_end` 为 NULL（历史行无行索引事实）；新 capture 的全正文 span 记录 `1 .. 行数`。
+- E2E 无新增页面；27 项既有 E2E 证明 F0 无退化。
+
+### 复审
+
+独立 Standards/Goals 复审已执行（staged diff `ced0ec0716e2d889899890059ade23207ccf299a`..working tree，23 文件 +3288/-292）：两轴均 PASS，无 blocker/major。复审复跑门禁与本记录计数一致（588 + 27/27）。minor 记录与后续 owner：
+
+- v17 既有 tombstone 的迁移级 fixture 未单独建立（运行时 barrier 与 source_key/删除键字节一致性已有测试锁定）；owner：F1-02 或 F1-10。
+- `0018` ride-along 分支（无直接证据的 revision 随唯一已解析 source 归 Project）无直接 fixture；owner：F1-10。
+- SCOPED source 冲突碎片 key（`project\0unresolved` 后缀）不被现代六元组 tombstone 删除路径匹配；仅在 v17 数据已损坏时可达，`LEGACY_PROJECT_UNRESOLVED` 修复/删除闭环属 F1-09/F1-10。
+- `AROUND_REVISION` 窗口按全局 `revision_seq` 取区间，交错 Source 的邻居数可能少于窗口字面量；owner：F1-08 接入时按 seq-range 语义理解。
+- migration 全量回灌为大库一次性 O(n)，大库耗时纳入 F1-11 synthetic corpus 规模验证。

@@ -14,6 +14,7 @@ import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evi
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { SourceIngestion } from '../../application/source-ingestion.js';
 import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
@@ -87,6 +88,7 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
     credentials = new ControllableCredentialStore();
     currentPluginStatus = PLUGIN_INSTALLED;
     const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle);
     gateway = new LocalAgentGateway({
       userControl,
       probes: {
@@ -101,7 +103,8 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
       dataUsesProvider: () => dataLifecycle.getPermissions(),
     inbox: new SqliteConnectorInboxRepository(db),
     turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
-    sourceEvidence: new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle),
+    sourceEvidence,
+    sourceIngestion: new SourceIngestion(sourceEvidence),
     dataLifecycle,
     limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
     agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
@@ -497,6 +500,7 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
       delete: (service, account) => inner.delete(service, account),
     };
     const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle);
     gateway = new LocalAgentGateway({
       userControl,
       probes: {
@@ -511,7 +515,8 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
       dataUsesProvider: () => dataLifecycle.getPermissions(),
       inbox: new SqliteConnectorInboxRepository(db),
       turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
-      sourceEvidence: new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle),
+      sourceEvidence,
+      sourceIngestion: new SourceIngestion(sourceEvidence),
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
       agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),

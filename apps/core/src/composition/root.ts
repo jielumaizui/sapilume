@@ -45,6 +45,7 @@ import {
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import { SourceIngestion } from '../application/source-ingestion.js';
 import { ConnectorTurns } from '../modules/connector-turn/connector-turn.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 import { ActivityLog } from '../support/activity-log.js';
@@ -281,6 +282,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         new SqliteSourceEvidenceRepository(database),
         dataLifecycle,
       );
+      const sourceIngestion = new SourceIngestion(sourceEvidence);
       const connectorInbox = new SqliteConnectorInboxRepository(database);
       const connectorTurns = new ConnectorTurns(new SqliteConnectorTurnRepository(database));
 
@@ -314,6 +316,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         inbox: connectorInbox,
         turns: connectorTurns,
         sourceEvidence,
+        sourceIngestion,
         dataLifecycle,
         limits: {
           inboxMaxPendingEvents: config.inboxMaxPendingEvents.value,

@@ -216,7 +216,7 @@ function commitSeedEvent(
     (seeded.db.get<{ n: number }>(
       'SELECT COALESCE(MAX(acceptance_seq), 0) + 1 AS n FROM se_source_revisions',
     )?.n ?? 1);
-  return seeded.sourceEvidence.commitEvent({
+  return seeded.sourceEvidence.captureConversation({
     ...sourceScope(seeded, input.nativeSessionId),
     turnId: turn.turnId,
     eventIdentityKey: connectorEventIdentity(
@@ -941,7 +941,7 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
       occurredAtMs: null,
       capturedAtMs: 1,
     });
-    const turn1 = seeded.sourceEvidence.commitEvent({
+    const turn1 = seeded.sourceEvidence.captureConversation({
       ...sourceScope(seeded, 'native-post-backup'),
       turnId: turn1Record.turnId,
       eventIdentityKey: committedRow.identityKey,

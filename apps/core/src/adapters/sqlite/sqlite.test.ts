@@ -12,7 +12,29 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
+import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js';
+import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
+import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
+
+/** Copies the frozen predecessor migrations so upgrades run against the
+ * persisted v17 shape instead of current files. */
+function migrationsThrough(targetDir: string, name: string, throughVersion: number): string {
+  const migrations = join(targetDir, name);
+  mkdirSync(migrations);
+  for (const file of readdirSync(defaultMigrationsDir)) {
+    const version = Number(file.slice(0, 4));
+    if (Number.isInteger(version) && version >= 1 && version <= throughVersion) {
+      copyFileSync(join(defaultMigrationsDir, file), join(migrations, file));
+    }
+  }
+  return migrations;
+}
+
+function sha256Hex(payload: string): string {
+  return `sha256:${createHash('sha256').update(payload, 'utf8').digest('hex')}`;
+}
 
 describe('sqlite adapter', () => {
   let dir: string;
@@ -37,7 +59,7 @@ describe('sqlite adapter', () => {
   it('applies migrations transactionally and never re-runs them', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     const first = runMigrations(db, defaultMigrationsDir);
-    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
     const second = runMigrations(db, defaultMigrationsDir);
     expect(second).toEqual([]);
     const tables = db.all<{ name: string }>(
@@ -58,8 +80,12 @@ describe('sqlite adapter', () => {
       'lag_agent_sessions',
       'lag_connector_inbox',
       'se_sources',
+      'se_conversation_sources',
       'se_source_revisions',
+      'se_evidence',
+      'se_evidence_spans',
       'se_content_objects',
+      'se_source_aliases',
       'dl_deletion_generations',
       'dl_deletion_tombstones',
       'dl_lifecycle_operations',
@@ -142,7 +168,7 @@ describe('sqlite adapter', () => {
     );
 
     expect(runMigrations(db, defaultMigrationsDir)).toEqual([
-      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
     ]);
     expect(
       db.get<{ locale: string; onboarding_step: string }>(
@@ -346,7 +372,7 @@ describe('sqlite adapter', () => {
                2, 'RETRYABLE_LEGACY_FAILURE', NULL)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17, 18]);
     expect(
       db.all<{ name: string }>('PRAGMA table_info(dl_lifecycle_operations)'),
     ).toEqual(
@@ -499,7 +525,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17, 18]);
     expect(
       db.get<{ last_stop_cycle: number }>(
         "SELECT last_stop_cycle FROM lag_connector_turns WHERE turn_id = 'turn-1'",
@@ -545,5 +571,548 @@ describe('sqlite adapter', () => {
     const row = copy.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', 'k');
     expect(row?.value).toBe('v');
     copy.close();
+  });
+
+  it('migrates v17 conversation rows without changing source/revision/content ids', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    expect(runMigrations(db, migrationsThrough(dir, 'v17-migrations', 17))).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+    ]);
+    db.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-1', 'Project', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO uc_agent_registrations
+         (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
+       VALUES ('registration-1', 'codex', 1, 1)`,
+    );
+    db.run(
+      `UPDATE dl_data_use_permissions
+       SET state = 'granted', generation = 2, updated_at_ms = 2
+       WHERE use_kind = 'NEW_CONVERSATION_CAPTURE'`,
+    );
+    db.run(
+      `INSERT INTO lag_connector_turns
+         (turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, agent_session_generation,
+          project_id, project_resolution, capture_permission_generation,
+          context_permission_generation, deletion_generation_observed,
+          last_stop_cycle, state, opened_at_ms)
+       VALUES ('turn-1', 'registration-1', 'installation-1', 'session-1',
+               'native-turn-1', 1, 'project-1', 'EXACT', 2, NULL, 0, 1,
+               'OPEN', 1)`,
+    );
+    db.run(
+      `INSERT INTO se_sources
+         (source_id, turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, project_id, source_generation,
+          provenance_scope, created_at_ms)
+       VALUES ('source-1', 'turn-1', 'registration-1', 'installation-1',
+               'session-1', 'native-turn-1', 'project-1', 1, 'SCOPED', 1)`,
+    );
+    const promptPayload = 'remember 你好 🧠\r\nsecond line';
+    const stopPayload = 'answer café ☕ done';
+    const promptSha = sha256Hex(promptPayload);
+    const stopSha = sha256Hex(stopPayload);
+    const promptIdentity = [
+      'codex', 'installation-1', 'session-1', 'native-turn-1', 'USER_PROMPT_SUBMITTED',
+    ].join('\u0000');
+    const stopIdentity = [
+      'codex', 'installation-1', 'session-1', 'native-turn-1',
+      'ASSISTANT_STOP_OBSERVED', 'bridge-stop',
+    ].join('\u0000');
+    db.run(
+      `INSERT INTO se_content_objects (content_id, sha256, payload, created_at_ms)
+       VALUES ('content-user', ?, ?, 1), ('content-stop', ?, ?, 2)`,
+      promptSha,
+      promptPayload,
+      stopSha,
+      stopPayload,
+    );
+    db.run(
+      `INSERT INTO se_source_revisions
+         (source_revision_id, source_id, turn_id, event_identity_key,
+          acceptance_seq, revision_seq, event_kind, role, native_turn_id,
+          stop_cycle, stop_hook_active, content_id, agent_session_generation,
+          permission_generation, deletion_generation_observed, occurred_at_ms,
+          captured_at_ms, received_at_ms, committed_at_ms)
+       VALUES
+         ('revision-user', 'source-1', 'turn-1', ?, 1, 1,
+          'USER_PROMPT_SUBMITTED', 'user', 'native-turn-1', NULL, NULL,
+          'content-user', 1, 2, 0, NULL, 10, 10, 11),
+         ('revision-stop', 'source-1', 'turn-1', ?, 2, 2,
+          'ASSISTANT_STOP_OBSERVED', 'assistant', 'native-turn-1', 1, 1,
+          'content-stop', 1, 2, 0, NULL, 20, 20, 21)`,
+      promptIdentity,
+      stopIdentity,
+    );
+    db.run(
+      `INSERT INTO lag_connector_inbox
+         (acceptance_seq, inbox_id, identity_key, turn_id, agent_registration_id,
+          connector_installation_id, agent_session_generation, project_id,
+          project_resolution, event_kind, native_session_id, native_turn_id,
+          stop_cycle, stop_hook_active, bridge_request_id, payload_sha256,
+          payload, status, source_revision_id, source_generation,
+          permission_generation, deletion_generation_observed, occurred_at_ms,
+          captured_at_ms, received_at_ms, processed_at_ms, retry_count,
+          next_retry_at_ms, last_error_code)
+       VALUES
+         (1, 'inbox-user', ?, 'turn-1', 'registration-1', 'installation-1',
+          1, 'project-1', 'EXACT', 'USER_PROMPT_SUBMITTED', 'session-1',
+          'native-turn-1', NULL, NULL, 'bridge-user', ?, NULL, 'committed',
+          'revision-user', 1, 2, 0, NULL, 10, 10, 11, 0, NULL, NULL),
+         (2, 'inbox-stop', ?, 'turn-1', 'registration-1', 'installation-1',
+          1, 'project-1', 'EXACT', 'ASSISTANT_STOP_OBSERVED', 'session-1',
+          'native-turn-1', 1, 1, 'bridge-stop', ?, NULL, 'committed',
+          'revision-stop', 1, 2, 0, NULL, 20, 20, 21, 0, NULL, NULL)`,
+      promptIdentity,
+      promptSha,
+      stopIdentity,
+      stopSha,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18]);
+
+    expect(
+      db.get<{
+        source_kind: string;
+        source_key: string;
+        project_id: string;
+        project_status: string;
+        source_generation: number;
+      }>(
+        `SELECT source_kind, source_key, project_id, project_status, source_generation
+         FROM se_sources WHERE source_id = 'source-1'`,
+      ),
+    ).toEqual({
+      source_kind: 'AGENT_CONVERSATION',
+      source_key: [
+        'turn-1', 'registration-1', 'installation-1', 'session-1', 'native-turn-1', 'project-1',
+      ].join('\u0000'),
+      project_id: 'project-1',
+      project_status: 'RESOLVED',
+      source_generation: 1,
+    });
+    expect(
+      db.get<{
+        turn_id: string;
+        agent_registration_id: string;
+        connector_installation_id: string;
+        native_session_id: string;
+        native_turn_id: string;
+      }>(
+        `SELECT turn_id, agent_registration_id, connector_installation_id,
+                native_session_id, native_turn_id
+         FROM se_conversation_sources WHERE source_id = 'source-1'`,
+      ),
+    ).toEqual({
+      turn_id: 'turn-1',
+      agent_registration_id: 'registration-1',
+      connector_installation_id: 'installation-1',
+      native_session_id: 'session-1',
+      native_turn_id: 'native-turn-1',
+    });
+    expect(
+      db.all<{
+        source_revision_id: string;
+        project_id: string;
+        revision_kind: string;
+        parent_source_revision_id: string | null;
+        content_id: string;
+      }>(
+        `SELECT source_revision_id, project_id, revision_kind,
+                parent_source_revision_id, content_id
+         FROM se_source_revisions ORDER BY revision_seq`,
+      ),
+    ).toEqual([
+      {
+        source_revision_id: 'revision-user',
+        project_id: 'project-1',
+        revision_kind: 'USER_PROMPT_SUBMITTED',
+        parent_source_revision_id: null,
+        content_id: 'content-user',
+      },
+      {
+        source_revision_id: 'revision-stop',
+        project_id: 'project-1',
+        revision_kind: 'ASSISTANT_STOP_OBSERVED',
+        parent_source_revision_id: 'revision-user',
+        content_id: 'content-stop',
+      },
+    ]);
+    expect(
+      db.all<{ role: string; fragment_ordinal: number; project_id: string; agent_registration_id: string }>(
+        `SELECT role, fragment_ordinal, project_id, agent_registration_id
+         FROM se_evidence ORDER BY fragment_ordinal, role`,
+      ),
+    ).toEqual([
+      {
+        role: 'AGENT_GENERATED',
+        fragment_ordinal: 1,
+        project_id: 'project-1',
+        agent_registration_id: 'registration-1',
+      },
+      {
+        role: 'USER',
+        fragment_ordinal: 1,
+        project_id: 'project-1',
+        agent_registration_id: 'registration-1',
+      },
+    ]);
+    const promptSpan = db.get<{
+      start_utf8_byte: number;
+      end_utf8_byte: number;
+      quote_sha256: string;
+    }>(
+      `SELECT span.start_utf8_byte, span.end_utf8_byte, span.quote_sha256
+       FROM se_evidence_spans AS span
+       JOIN se_evidence AS evidence ON evidence.evidence_id = span.evidence_id
+       WHERE evidence.source_revision_id = 'revision-user'`,
+    );
+    expect(promptSpan).toEqual({
+      start_utf8_byte: 0,
+      end_utf8_byte: Buffer.byteLength(promptPayload, 'utf8'),
+      quote_sha256: promptSha,
+    });
+    // Multibyte content proves the span counts UTF-8 bytes, not UTF-16 units.
+    expect(Buffer.byteLength(promptPayload, 'utf8')).toBeGreaterThan(promptPayload.length);
+    const stopSpan = db.get<{ start_utf8_byte: number; end_utf8_byte: number; quote_sha256: string }>(
+      `SELECT span.start_utf8_byte, span.end_utf8_byte, span.quote_sha256
+       FROM se_evidence_spans AS span
+       JOIN se_evidence AS evidence ON evidence.evidence_id = span.evidence_id
+       WHERE evidence.source_revision_id = 'revision-stop'`,
+    );
+    expect(stopSpan).toEqual({
+      start_utf8_byte: 0,
+      end_utf8_byte: Buffer.byteLength(stopPayload, 'utf8'),
+      quote_sha256: stopSha,
+    });
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('splits legacy multi-project lineage and records aliases', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    expect(runMigrations(db, migrationsThrough(dir, 'v17-migrations', 17))).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+    ]);
+    db.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-a', 'A', 1, 1), ('project-b', 'B', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO uc_agent_registrations
+         (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
+       VALUES ('registration-legacy', 'codex', 1, 1)`,
+    );
+    const payloads = {
+      a1: 'first 项目 note',
+      a2: 'first answer',
+      b1: 'second project note 🧠',
+    };
+    db.run(
+      `INSERT INTO se_content_objects (content_id, sha256, payload, created_at_ms)
+       VALUES ('content-a1', ?, ?, 1), ('content-a2', ?, ?, 2), ('content-b1', ?, ?, 3)`,
+      sha256Hex(payloads.a1),
+      payloads.a1,
+      sha256Hex(payloads.a2),
+      payloads.a2,
+      sha256Hex(payloads.b1),
+      payloads.b1,
+    );
+    db.run(
+      `INSERT INTO se_sources
+         (source_id, turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, project_id, source_generation,
+          provenance_scope, created_at_ms)
+       VALUES ('source-legacy', NULL, 'registration-legacy', 'legacy-unscoped',
+               'session-legacy', NULL, NULL, 2, 'LEGACY_UNSCOPED', 1)`,
+    );
+    db.run(
+      `INSERT INTO se_source_revisions
+         (source_revision_id, source_id, turn_id, event_identity_key,
+          acceptance_seq, revision_seq, event_kind, role, native_turn_id,
+          stop_cycle, stop_hook_active, content_id, agent_session_generation,
+          permission_generation, deletion_generation_observed, occurred_at_ms,
+          captured_at_ms, received_at_ms, committed_at_ms)
+       VALUES
+         ('revision-a1', 'source-legacy', NULL, 'legacy:a1', 1, 1,
+          'USER_PROMPT_SUBMITTED', 'user', 'native-turn-a', NULL, NULL,
+          'content-a1', NULL, NULL, NULL, NULL, NULL, 100, 101),
+         ('revision-a2', 'source-legacy', NULL, 'legacy:a2', 2, 2,
+          'ASSISTANT_STOP_OBSERVED', 'assistant', 'native-turn-a', 1, 1,
+          'content-a2', NULL, NULL, NULL, NULL, NULL, 200, 201),
+         ('revision-b1', 'source-legacy', NULL, 'legacy:b1', 3, 3,
+          'USER_PROMPT_SUBMITTED', 'user', 'native-turn-b', NULL, NULL,
+          'content-b1', NULL, NULL, NULL, NULL, NULL, 300, 301)`,
+    );
+    // Only still-surviving ConnectorInbox receipts carry the capture-time
+    // Project for legacy revisions; they are the migration's cross evidence.
+    db.run(
+      `INSERT INTO lag_connector_inbox
+         (acceptance_seq, inbox_id, identity_key, turn_id, agent_registration_id,
+          connector_installation_id, agent_session_generation, project_id,
+          project_resolution, event_kind, native_session_id, native_turn_id,
+          stop_cycle, stop_hook_active, bridge_request_id, payload_sha256,
+          payload, status, source_revision_id, source_generation,
+          permission_generation, deletion_generation_observed, occurred_at_ms,
+          captured_at_ms, received_at_ms, processed_at_ms, retry_count,
+          next_retry_at_ms, last_error_code)
+       VALUES
+         (1, 'inbox-a1', 'legacy:inbox:a1', NULL, 'registration-legacy',
+          'legacy-unscoped', 1, 'project-a', 'LEGACY_UNSCOPED',
+          'USER_PROMPT_SUBMITTED', 'session-legacy', 'native-turn-a', NULL,
+          NULL, 'bridge-a1', ?, NULL, 'committed', 'revision-a1', 2, 2, 0,
+          NULL, 100, 100, 101, 0, NULL, NULL),
+         (2, 'inbox-a2', 'legacy:inbox:a2', NULL, 'registration-legacy',
+          'legacy-unscoped', 1, 'project-a', 'LEGACY_UNSCOPED',
+          'ASSISTANT_STOP_OBSERVED', 'session-legacy', 'native-turn-a', 1, 1,
+          'bridge-a2', ?, NULL, 'committed', 'revision-a2', 2, 2, 0,
+          NULL, 200, 200, 201, 0, NULL, NULL),
+         (3, 'inbox-b1', 'legacy:inbox:b1', NULL, 'registration-legacy',
+          'legacy-unscoped', 1, 'project-b', 'LEGACY_UNSCOPED',
+          'USER_PROMPT_SUBMITTED', 'session-legacy', 'native-turn-b', NULL,
+          NULL, 'bridge-b1', ?, NULL, 'committed', 'revision-b1', 2, 2, 0,
+          NULL, 300, 300, 301, 0, NULL, NULL)`,
+      sha256Hex(payloads.a1),
+      sha256Hex(payloads.a2),
+      sha256Hex(payloads.b1),
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18]);
+
+    const sources = db.all<{
+      source_id: string;
+      project_id: string;
+      project_status: string;
+      source_generation: number;
+      source_key: string;
+    }>(
+      `SELECT source_id, project_id, project_status, source_generation, source_key
+       FROM se_sources ORDER BY project_id`,
+    );
+    expect(sources).toHaveLength(2);
+    expect(sources[0]).toEqual({
+      source_id: 'source-legacy',
+      project_id: 'project-a',
+      project_status: 'RESOLVED',
+      source_generation: 2,
+      source_key: ['registration-legacy', 'session-legacy'].join('\u0000'),
+    });
+    const splitSource = sources[1];
+    expect(splitSource?.source_id).not.toBe('source-legacy');
+    expect(splitSource).toMatchObject({
+      project_id: 'project-b',
+      project_status: 'RESOLVED',
+      source_generation: 2,
+      source_key: ['registration-legacy', 'session-legacy', 'project', 'project-b'].join('\u0000'),
+    });
+    expect(
+      db.all<{ source_revision_id: string; source_id: string; project_id: string; parent_source_revision_id: string | null }>(
+        `SELECT source_revision_id, source_id, project_id, parent_source_revision_id
+         FROM se_source_revisions ORDER BY revision_seq`,
+      ),
+    ).toEqual([
+      {
+        source_revision_id: 'revision-a1',
+        source_id: 'source-legacy',
+        project_id: 'project-a',
+        parent_source_revision_id: null,
+      },
+      {
+        source_revision_id: 'revision-a2',
+        source_id: 'source-legacy',
+        project_id: 'project-a',
+        parent_source_revision_id: 'revision-a1',
+      },
+      {
+        source_revision_id: 'revision-b1',
+        source_id: splitSource?.source_id,
+        project_id: 'project-b',
+        parent_source_revision_id: null,
+      },
+    ]);
+    expect(
+      db.all<{ source_id: string; alias_key: string; legacy_source_id: string }>(
+        'SELECT source_id, alias_key, legacy_source_id FROM se_source_aliases',
+      ),
+    ).toEqual([
+      {
+        source_id: splitSource?.source_id,
+        alias_key: ['registration-legacy', 'session-legacy'].join('\u0000'),
+        legacy_source_id: 'source-legacy',
+      },
+    ]);
+    expect(
+      db.all<{ source_revision_id: string; role: string; project_id: string }>(
+        `SELECT source_revision_id, role, project_id FROM se_evidence
+         ORDER BY source_revision_id`,
+      ),
+    ).toEqual([
+      { source_revision_id: 'revision-a1', role: 'USER', project_id: 'project-a' },
+      { source_revision_id: 'revision-a2', role: 'AGENT_GENERATED', project_id: 'project-a' },
+      { source_revision_id: 'revision-b1', role: 'USER', project_id: 'project-b' },
+    ]);
+    expect(
+      db.get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM se_conversation_sources
+         WHERE agent_registration_id = 'registration-legacy'
+           AND native_session_id = 'session-legacy' AND turn_id IS NULL`,
+      )?.n,
+    ).toBe(2);
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('keeps unresolved project evidence but denies cognition eligibility', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    expect(runMigrations(db, migrationsThrough(dir, 'v17-migrations', 17))).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+    ]);
+    db.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-a', 'A', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO uc_agent_registrations
+         (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
+       VALUES ('registration-legacy', 'codex', 1, 1)`,
+    );
+    const payload = 'orphan 内容 without receipt';
+    db.run(
+      `INSERT INTO se_content_objects (content_id, sha256, payload, created_at_ms)
+       VALUES ('content-orphan', ?, ?, 1)`,
+      sha256Hex(payload),
+      payload,
+    );
+    db.run(
+      `INSERT INTO se_sources
+         (source_id, turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, project_id, source_generation,
+          provenance_scope, created_at_ms)
+       VALUES ('source-orphan', NULL, 'registration-legacy', 'legacy-unscoped',
+               'session-orphan', NULL, NULL, 1, 'LEGACY_UNSCOPED', 1)`,
+    );
+    // The terminal Inbox receipt was already purged: no capture-time Project
+    // evidence survives, so the migration must not guess one.
+    db.run(
+      `INSERT INTO se_source_revisions
+         (source_revision_id, source_id, turn_id, event_identity_key,
+          acceptance_seq, revision_seq, event_kind, role, native_turn_id,
+          stop_cycle, stop_hook_active, content_id, agent_session_generation,
+          permission_generation, deletion_generation_observed, occurred_at_ms,
+          captured_at_ms, received_at_ms, committed_at_ms)
+       VALUES ('revision-orphan', 'source-orphan', NULL, 'legacy:orphan', 1, 1,
+               'USER_PROMPT_SUBMITTED', 'user', 'native-turn-orphan', NULL,
+               NULL, 'content-orphan', NULL, NULL, NULL, NULL, NULL, 100, 101)`,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18]);
+
+    expect(
+      db.get<{ project_id: string | null; project_status: string }>(
+        `SELECT project_id, project_status FROM se_sources WHERE source_id = 'source-orphan'`,
+      ),
+    ).toEqual({ project_id: null, project_status: 'LEGACY_PROJECT_UNRESOLVED' });
+    expect(
+      db.get<{ project_id: string | null }>(
+        `SELECT project_id FROM se_source_revisions WHERE source_revision_id = 'revision-orphan'`,
+      ),
+    ).toEqual({ project_id: null });
+    const evidence = db.get<{ evidence_id: string; role: string; project_id: string | null }>(
+      `SELECT evidence_id, role, project_id FROM se_evidence
+       WHERE source_revision_id = 'revision-orphan'`,
+    );
+    expect(evidence).toMatchObject({ role: 'USER', project_id: null });
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+
+    // Still readable for user repair, but never eligible for Cognition/Context.
+    const sourceEvidence = new SourceEvidence(
+      new SqliteSourceEvidenceRepository(db),
+      new DataLifecycle(new SqliteDataLifecycleRepository(db)),
+    );
+    const span = db.get<{ evidence_span_id: string }>(
+      `SELECT evidence_span_id FROM se_evidence_spans WHERE evidence_id = ?`,
+      evidence?.evidence_id as string,
+    );
+    const bundle = sourceEvidence.read({
+      mode: 'EXACT_SPANS',
+      projectId: 'project-a',
+      purpose: 'USER_INSPECTION',
+      evidenceSpanIds: [span?.evidence_span_id as string],
+    });
+    expect(bundle.spans).toHaveLength(1);
+    expect(bundle.spans[0]).toMatchObject({
+      projectId: null,
+      eligibleForCognition: false,
+      eligibleForContext: false,
+      quote: payload,
+    });
+  });
+
+  it('marks conflicting modern project evidence as unresolved instead of guessing', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    expect(runMigrations(db, migrationsThrough(dir, 'v17-migrations', 17))).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+    ]);
+    db.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-a', 'A', 1, 1), ('project-b', 'B', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO uc_agent_registrations
+         (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
+       VALUES ('registration-1', 'codex', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO lag_connector_turns
+         (turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, agent_session_generation,
+          project_id, project_resolution, capture_permission_generation,
+          context_permission_generation, deletion_generation_observed,
+          last_stop_cycle, state, opened_at_ms)
+       VALUES ('turn-1', 'registration-1', 'installation-1', 'session-1',
+               'native-turn-1', 1, 'project-b', 'EXACT', 2, NULL, 0, 0,
+               'OPEN', 1)`,
+    );
+    // The Source recorded project-a while its canonical ConnectorTurn says
+    // project-b: two modern facts disagree, so neither may win.
+    db.run(
+      `INSERT INTO se_sources
+         (source_id, turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, project_id, source_generation,
+          provenance_scope, created_at_ms)
+       VALUES ('source-1', 'turn-1', 'registration-1', 'installation-1',
+               'session-1', 'native-turn-1', 'project-a', 1, 'SCOPED', 1)`,
+    );
+    db.run(
+      `INSERT INTO se_content_objects (content_id, sha256, payload, created_at_ms)
+       VALUES ('content-1', ?, 'conflicted', 1)`,
+      sha256Hex('conflicted'),
+    );
+    db.run(
+      `INSERT INTO se_source_revisions
+         (source_revision_id, source_id, turn_id, event_identity_key,
+          acceptance_seq, revision_seq, event_kind, role, native_turn_id,
+          stop_cycle, stop_hook_active, content_id, agent_session_generation,
+          permission_generation, deletion_generation_observed, occurred_at_ms,
+          captured_at_ms, received_at_ms, committed_at_ms)
+       VALUES ('revision-1', 'source-1', 'turn-1', 'identity-1', 1, 1,
+               'USER_PROMPT_SUBMITTED', 'user', 'native-turn-1', NULL, NULL,
+               'content-1', 1, 2, 0, NULL, 10, 10, 11)`,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18]);
+
+    expect(
+      db.get<{ project_id: string | null; project_status: string }>(
+        `SELECT project_id, project_status FROM se_sources WHERE source_id = 'source-1'`,
+      ),
+    ).toEqual({ project_id: null, project_status: 'LEGACY_PROJECT_UNRESOLVED' });
+    expect(
+      db.get<{ project_id: string | null }>(
+        `SELECT project_id FROM se_source_revisions WHERE source_revision_id = 'revision-1'`,
+      ),
+    ).toEqual({ project_id: null });
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 # Sapilume 代码仓库
 
-> 当前状态：P1_F0_REVIEW_REMEDIATED / F0_WEB_A_PLUS_COMPLETE / F0_12_REVALIDATED / P1_F1_IMPLEMENTATION_AUTHORIZED / F1_00_IN_PROGRESS
+> 当前状态：P1_F0_REVIEW_REMEDIATED / F0_WEB_A_PLUS_COMPLETE / F0_12_REVALIDATED / F1_00_VERIFIED / F1_01_IN_PROGRESS
 > 产品阶段：F0-01—F0-12 与 F0 Web A+ 已实现并完成连片根因深审。P1-F1 核心认知闭环已获用户当前任务明确执行授权，按 F1-00—F1-11 串行推进；执行记录见 `docs/f1-execution-record.md`。
 
 ## 普通使用说明
@@ -46,6 +46,8 @@ F0-10 边界：备份为 AES-256-GCM 整体加密归档（密钥只在本机 Key
 F0-11 边界：macOS 参考安装布局全部绝对路径；LaunchAgent 只经 `launchctl bootstrap/bootout` 管理（plist 0700/0600），Plugin/Marketplace 只经官方 Codex CLI 注册与移除；external change inventory 逐项记录精确对象与恢复动作（中途崩溃经 probe 补记）；installer/repair/uninstall 编排均有对偶，卸载不删除用户数据目录；健康等待比对 launchd pid 与 runtime 描述符 pid，外部 core 占用时明确报错；`repair` 即使发现 plist/路径未漂移，也会在确认健康 Core 确属该 LaunchAgent 后 kickstart 一次，使可变 runtime 文件的修复真正进入运行进程；若本次已重装 LaunchAgent 则不重复重启。
 
 F0-12 边界：当前用户真实 profile、`com.sapilume.core` LaunchAgent、确定性 Keychain account 与保留的数据目录已按授权完成复验。真实 `codex exec` 0.146.0 不发 SessionEnd，Core 因此拥有有界、内存态、批量 `ps` 的精确宿主退出观察；真实 SessionEnd 到达时撤销 watch，宿主退出只关闭仍活跃的对应 native session。watcher 故障只在连续故障期内去重，持久投影失败会重试，完整健康轮次或最后一个 watch 被真实 SessionEnd 撤销后结束故障期；后续同类故障会重新进入 Needs Attention。当前参考机已观察同一次普通受信任 ephemeral 执行的 active native ref `0 → 1 → 0`，doctor 无新增 GapMarker，watcher failure 为 0；数据用途保持 revoked generation 1，Project/Source/Revision/Inbox/Tombstone 均为 0。F0 Web 五路由、真实 Chrome 150% 缩放及跨页/重启串联 27/27 通过；最终单元/集成为 571/571。证据与历史性能基线见 `docs/f0-local-acceptance-2026-08-05.md`。
+
+F1-01 边界：通用 Source（`source_kind` + 不透明 lineage key）与 ConnectorTurn 事实分离到 `se_conversation_sources`；每条已提交 revision 形成一个 Evidence（USER/AGENT_GENERATED，Stop 永不成为用户陈述）与覆盖完整正文的 canonical UTF-8 半开字节 span（quote SHA-256 读取时逐字节复核，UTF-16 offset 不能冒充）；Project 是采集时事实：旧行由现代引用共同校验、缺失侧经仍存 Inbox receipt 交叉证据回填，无法唯一回填即 `LEGACY_PROJECT_UNRESOLVED`（可读但 eligibleForCognition/Context=false），跨 Project lineage 拆分并以 `se_source_aliases` 保留旧身份，绝不猜默认 Project；SourceEvidence 公开入口为 `captureConversation` 与 `read(EXACT_SPANS|AROUND_REVISION|AFTER_COVERAGE)`，Gateway 经 `application/source-ingestion` 提交，旧 conversation-only 写入口已删除。文件导入、模型、Cognition 与 Context 尚不可用（后续切片）。
 
 F0-01—F0-12 的现代码与当前参考机验收均已收口；F0 不代表 Cognition/自动蒸馏/用户文件/多类型 Agent/Windows 安装已实现。
 

@@ -27,6 +27,7 @@ import type {
   SupportedAgentType,
 } from '../../modules/user-control/user-control-contract.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import type { SourceIngestion } from '../../application/source-ingestion.js';
 import {
   AgentRuntimeCommitRejected,
   type AgentRuntime,
@@ -435,6 +436,8 @@ export class LocalAgentGateway {
       dataUsesProvider: () => DataUsePermissionView[];
       inbox: ConnectorInboxStore;
       sourceEvidence: SourceEvidence;
+      /** Accepted events drain through the application ingestion path. */
+      sourceIngestion: SourceIngestion;
       turns: ConnectorTurns;
       agentRuntime: AgentRuntime;
       dataLifecycle: GatewayDataLifecyclePort;
@@ -1488,9 +1491,10 @@ export class LocalAgentGateway {
   }
 
   /**
-   * Drains one accepted inbox row into SourceEvidence. The deletion barrier
-   * is re-checked inside the same transaction: content accepted before a
-   * deletion can drain, content from a deleted generation never comes back.
+   * Drains one accepted inbox row through the source-ingestion application
+   * path into SourceEvidence. The deletion barrier is re-checked inside the
+   * same transaction: content accepted before a deletion can drain, content
+   * from a deleted generation never comes back.
    */
   drainInboxEvent(
     inboxId: string,
@@ -1535,7 +1539,7 @@ export class LocalAgentGateway {
         this.dependencies.inbox.markDiscarded(inboxId);
         return 'discarded' as const;
       }
-      const result = this.dependencies.sourceEvidence.commitEvent({
+      const result = this.dependencies.sourceIngestion.captureAcceptedConversationEvent({
         turnId: row.turnId,
         agentRegistrationId: row.agentRegistrationId,
         connectorInstallationId: row.connectorInstallationId,

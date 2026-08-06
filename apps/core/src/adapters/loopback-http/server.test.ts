@@ -34,6 +34,7 @@ import { SqliteSourceEvidenceRepository } from '../sqlite/source-evidence-reposi
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { SourceIngestion } from '../../application/source-ingestion.js';
 import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
@@ -134,6 +135,7 @@ async function makeServerOptions(
     inbox: new SqliteConnectorInboxRepository(db),
     turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
     sourceEvidence,
+    sourceIngestion: new SourceIngestion(sourceEvidence),
     dataLifecycle,
     limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
     agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),

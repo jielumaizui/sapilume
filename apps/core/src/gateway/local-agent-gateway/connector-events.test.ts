@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +19,7 @@ import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { SourceIngestion } from '../../application/source-ingestion.js';
 import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import {
@@ -98,6 +100,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
       inbox,
       turns,
       sourceEvidence,
+      sourceIngestion: new SourceIngestion(sourceEvidence),
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
       agentRuntime: runtime,
@@ -171,6 +174,44 @@ describe('connector events: Inbox to SourceEvidence', () => {
     expect(stored).toMatchObject({ status: 'committed', payload: null });
     expect(stored?.sourceRevisionId).toEqual(expect.any(String));
     expect(payloadOf(stored?.sourceRevisionId as string)).toBe('remember this fact');
+
+    // A drained event forms Project-safe Evidence with an exact canonical
+    // span, not just an F0 event revision.
+    const payload = 'remember this fact';
+    const evidence = db.get<{
+      evidence_id: string;
+      role: string;
+      fragment_ordinal: number;
+      project_id: string;
+    }>(
+      `SELECT evidence_id, role, fragment_ordinal, project_id FROM se_evidence
+       WHERE source_revision_id = ?`,
+      stored?.sourceRevisionId as string,
+    );
+    expect(evidence).toMatchObject({
+      role: 'USER',
+      fragment_ordinal: 1,
+      project_id: projectId,
+    });
+    expect(
+      db.get<{ start: number; end: number; quote: string }>(
+        `SELECT start_utf8_byte AS start, end_utf8_byte AS end, quote_sha256 AS quote
+         FROM se_evidence_spans WHERE evidence_id = ?`,
+        evidence?.evidence_id as string,
+      ),
+    ).toEqual({
+      start: 0,
+      end: Buffer.byteLength(payload, 'utf8'),
+      quote: `sha256:${createHash('sha256').update(payload, 'utf8').digest('hex')}`,
+    });
+    expect(
+      db.get<{ source_kind: string; project_status: string }>(
+        `SELECT source.source_kind, source.project_status FROM se_sources AS source
+         JOIN se_source_revisions AS revision ON revision.source_id = source.source_id
+         WHERE revision.source_revision_id = ?`,
+        stored?.sourceRevisionId as string,
+      ),
+    ).toEqual({ source_kind: 'AGENT_CONVERSATION', project_status: 'RESOLVED' });
   });
 
   it('rejects everything while capture is revoked (default deny)', async () => {
@@ -442,6 +483,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
       inbox: new SqliteConnectorInboxRepository(db),
       turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
       sourceEvidence: reloadedEvidence,
+      sourceIngestion: new SourceIngestion(reloadedEvidence),
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
       agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
@@ -508,6 +550,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
       inbox,
       turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
       sourceEvidence,
+      sourceIngestion: new SourceIngestion(sourceEvidence),
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
       agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
