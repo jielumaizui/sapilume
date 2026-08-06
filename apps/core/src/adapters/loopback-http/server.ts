@@ -2,6 +2,7 @@ import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import fastifyMultipart from '@fastify/multipart';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   BootstrapHandshakeRequestSchema,
@@ -70,6 +71,34 @@ import {
   type LocalAgentGateway,
 } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
 import type { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { DataUseGrantUnknown } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { config } from '../../config.js';
+import {
+  FILE_MAX_SIZE_MIB_MAX,
+  ConfigurationRevisionConflict,
+} from '../../modules/source-evidence/source-evidence-contract.js';
+import {
+  ConfigurationValueInvalid,
+  ModelPipelineNotAvailable,
+  SourceFileImportConflict,
+} from '../../modules/source-evidence/source-evidence.js';
+import {
+  ConfigurationKeyUnknown,
+  type ConfigurationCatalog,
+} from '../../application/configuration-catalog.js';
+import {
+  SourceFileImportInvalid,
+  SourceFileTooLarge,
+  type SourceIngestion,
+} from '../../application/source-ingestion.js';
+import {
+  ModelCredentialUnknown,
+  type ModelProfileService,
+} from '../../application/model-profiles.js';
+import {
+  ModelProfileEndpointInvalid,
+  ModelProfileUnknown,
+} from '../../modules/user-control/user-control.js';
 import {
   AgentRegistrationUnknown,
   ProjectNameConflict,
@@ -94,6 +123,32 @@ import {
   UserControlEmptyCommandSchema,
   UserControlLocaleCommandSchema,
 } from '../../modules/user-control/user-control-contract.js';
+import {
+  ConfigurationCatalogResponseSchema,
+  ConfigurationChangesCommandSchema,
+  ConfigurationHistoryResponseSchema,
+  ConfigurationResetCommandSchema,
+  LlmModelProfilePutCommandSchema,
+  LlmModelProfileResponseSchema,
+  SourceFileImportResponseSchema,
+  DataUseGrantCommandSchema,
+  DataUseRevokeCommandSchema,
+  DataUsesCommandResponseSchema,
+  type DataUseGrantView,
+  type DataUseOverview,
+} from './control-center-contract.js';
+
+/** Browser views never carry the single local user id. */
+function dataUseOverviews(dataLifecycle: DataLifecycle): DataUseOverview[] {
+  return dataLifecycle.listUseOverviews().map((overview) => ({
+    useKind: overview.useKind,
+    generation: overview.generation,
+    grants: overview.grants.map((grant): DataUseGrantView => {
+      const { userId: _userId, ...view } = grant;
+      return view;
+    }),
+  }));
+}
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', '::1', 'localhost']);
 
@@ -121,6 +176,9 @@ export interface ControlCenterServerOptions {
   activityLog: ActivityLog;
   diagnosticsReadModel: DiagnosticsReadModel;
   backupRestore: BackupRestoreRoutes;
+  sourceIngestion: SourceIngestion;
+  configurationCatalog: ConfigurationCatalog;
+  modelProfiles: ModelProfileService;
   sessionEndWatcher: Pick<SessionEndWatcher, 'register' | 'cancel'>;
   transaction<T>(operation: () => T): T;
   requestGate?: RequestQuiescenceGate | undefined;
@@ -247,6 +305,18 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   }
 
   const app = Fastify({ logger: false });
+  // Bounded multipart for the manual file import. The registered byte limit
+  // is the catalog hard boundary; the HOT effective limit is enforced by the
+  // application against the streamed bytes. No parser is written by hand.
+  void app.register(fastifyMultipart, {
+    limits: {
+      fileSize: FILE_MAX_SIZE_MIB_MAX * 1024 * 1024,
+      files: 1,
+      fields: config.importMultipartMaxFields.value,
+      fieldSize: config.importMultipartMaxFieldSizeBytes.value,
+      parts: config.importMultipartMaxParts.value,
+    },
+  });
   const requestGate = options.requestGate ?? new RequestQuiescenceGate();
   const requestAbortControllers = new Map<
     string,
@@ -408,7 +478,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       csrfToken: session.csrfToken,
       userControl: options.userControl.getState(),
       projects: options.userControl.listProjects(),
-      dataUses: options.dataLifecycle.getPermissions(),
+      dataUses: dataUseOverviews(options.dataLifecycle),
       agents: options.agentGateway.listAgents(),
       needsAttention: options.needsAttention.listOpen(),
       diagnostics: options.diagnosticsReadModel.summary(),
@@ -867,6 +937,338 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     }
     options.userControl.removeAgentProjectMapping(parsed.data.mappingId);
     return agentsCommandPayload();
+  });
+
+  // Scoped data use grant/revoke (F1-02). Every change bumps the use-kind
+  // epoch; the response re-reads the authoritative overviews.
+  app.post('/api/v1/data-use-grants', async (request, reply) => {
+    const parsed = DataUseGrantCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'DATA_USE_COMMAND_INVALID');
+    }
+    try {
+      options.transaction(() => {
+        if (
+          parsed.data.projectId !== null &&
+          !options.userControl.listProjects().some((project) => project.projectId === parsed.data.projectId)
+        ) {
+          throw new ProjectUnknown(parsed.data.projectId);
+        }
+        if (
+          parsed.data.agentRegistrationId !== null &&
+          options.userControl.getAgentConnection(parsed.data.agentRegistrationId) === null
+        ) {
+          throw new AgentRegistrationUnknown(parsed.data.agentRegistrationId);
+        }
+        const created = options.dataLifecycle.grantScopedUse({
+          useKind: parsed.data.useKind,
+          userId: options.userControl.getState().userId,
+          projectId: parsed.data.projectId,
+          agentRegistrationId: parsed.data.agentRegistrationId,
+        });
+        options.activityLog.record(
+          'DATA_USE_GRANTED',
+          'data_use_grant',
+          created.permissionId,
+          `${created.useKind} granted (generation ${created.generation})`,
+        );
+      });
+    } catch (error) {
+      if (error instanceof ProjectUnknown || error instanceof AgentRegistrationUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      throw error;
+    }
+    return DataUsesCommandResponseSchema.parse({
+      dataUses: dataUseOverviews(options.dataLifecycle),
+    });
+  });
+
+  app.post('/api/v1/data-use-grants/revoke', async (request, reply) => {
+    const parsed = DataUseRevokeCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'DATA_USE_COMMAND_INVALID');
+    }
+    try {
+      options.transaction(() => {
+        const revoked = options.dataLifecycle.revokeGrant(parsed.data.permissionId);
+        options.activityLog.record(
+          'DATA_USE_REVOKED',
+          'data_use_grant',
+          revoked.permissionId,
+          `${revoked.useKind} revoked (generation ${revoked.generation})`,
+        );
+      });
+    } catch (error) {
+      if (error instanceof DataUseGrantUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      throw error;
+    }
+    return DataUsesCommandResponseSchema.parse({
+      dataUses: dataUseOverviews(options.dataLifecycle),
+    });
+  });
+
+  /**
+   * Manual file import (F1-02): browser session + CSRF (write guard above),
+   * whitelisted fields, one bounded file. The Project and the operation-
+   * scoped authorization are required; the path is never persisted or logged.
+   */
+  app.post('/api/v1/sources/files', async (request, reply) => {
+    const effectiveBytes = options.configurationCatalog.effectiveFileMaxSizeMiB() * 1024 * 1024;
+    let fileBytes: Buffer | null = null;
+    let fileName: string | null = null;
+    let declaredContentType: string | null = null;
+    let fileCount = 0;
+    let fileTooLarge = false;
+    const fields = new Map<string, string>();
+    let fieldsInvalid = false;
+    try {
+      for await (const part of request.parts()) {
+        if (part.type === 'file') {
+          fileCount += 1;
+          fileName = part.filename;
+          declaredContentType = part.mimetype;
+          const chunks: Buffer[] = [];
+          let total = 0;
+          let overflow = false;
+          // The stream is always fully drained so the parser never stalls;
+          // bytes are only accumulated while inside the effective limit.
+          for await (const chunk of part.file as AsyncIterable<Buffer>) {
+            total += chunk.length;
+            if (total > effectiveBytes) {
+              overflow = true;
+            } else if (!overflow) {
+              chunks.push(chunk);
+            }
+          }
+          if (overflow || part.file.truncated) {
+            fileTooLarge = true;
+          } else if (fileCount === 1) {
+            fileBytes = Buffer.concat(chunks);
+          }
+        } else if (part.type === 'field') {
+          if (
+            (part.fieldname !== 'projectId' &&
+              part.fieldname !== 'importRequestId' &&
+              part.fieldname !== 'mode') ||
+            typeof part.value !== 'string' ||
+            fields.has(part.fieldname)
+          ) {
+            fieldsInvalid = true;
+          } else {
+            fields.set(part.fieldname, part.value);
+          }
+        }
+      }
+    } catch (error) {
+      // The plugin's hard-limit throw carries the same "over the limit"
+      // semantics as the application overflow branch: it is never the
+      // generic invalid-command 400.
+      if (error instanceof app.multipartErrors.RequestFileTooLargeError) {
+        return sendError(reply, 413, 'FILE_TOO_LARGE');
+      }
+      return sendError(reply, 400, 'SOURCE_FILE_IMPORT_INVALID');
+    }
+    if (request.raw.aborted) {
+      // An aborted upload can end a file part mid-way without any stream
+      // error; a partial file is never committed.
+      return sendError(reply, 400, 'SOURCE_FILE_IMPORT_INVALID');
+    }
+    if (fileTooLarge) {
+      return sendError(reply, 413, 'FILE_TOO_LARGE');
+    }
+    if (fieldsInvalid || fileCount !== 1 || fileBytes === null) {
+      return sendError(reply, 400, 'SOURCE_FILE_IMPORT_INVALID');
+    }
+    const projectId = fields.get('projectId');
+    const importRequestId = fields.get('importRequestId');
+    const mode = fields.get('mode');
+    if (
+      projectId === undefined ||
+      importRequestId === undefined ||
+      (mode !== 'IMPORT_ONLY' && mode !== 'IMPORT_AND_DISTILL')
+    ) {
+      return sendError(reply, 400, 'SOURCE_FILE_IMPORT_INVALID');
+    }
+    if (!options.userControl.listProjects().some((project) => project.projectId === projectId)) {
+      return sendError(reply, 404, 'PROJECT_UNKNOWN');
+    }
+    try {
+      const result = options.sourceIngestion.importManualFile({
+        importRequestId,
+        projectId,
+        userId: options.userControl.getState().userId,
+        mode,
+        fileName: fileName ?? '',
+        declaredContentType: declaredContentType ?? '',
+        bytes: fileBytes,
+        maxSizeBytes: effectiveBytes,
+      });
+      options.activityLog.record(
+        'SOURCE_FILE_IMPORTED',
+        'source',
+        result.sourceId,
+        `${result.canonicalByteLength} bytes imported (${result.transformCode})`,
+      );
+      return SourceFileImportResponseSchema.parse({
+        ...result,
+        dataUses: dataUseOverviews(options.dataLifecycle),
+      });
+    } catch (error) {
+      if (error instanceof SourceFileTooLarge) {
+        return sendError(reply, 413, error.code);
+      }
+      if (error instanceof SourceFileImportInvalid) {
+        return sendError(reply, 400, error.code);
+      }
+      if (error instanceof ModelPipelineNotAvailable) {
+        return sendError(reply, 409, error.code);
+      }
+      if (error instanceof SourceFileImportConflict) {
+        return sendError(reply, 409, error.code);
+      }
+      throw error;
+    }
+  });
+
+  // Typed ConfigurationCatalog (F1-02). Every key routes to its owner typed
+  // command with an expected-revision CAS; there is no generic setter.
+  // Like every browser read surface, these routes require a valid Web session.
+  const requireWebSession = (request: FastifyRequest, reply: FastifyReply): boolean => {
+    if (options.sessions.verify(webSessionToken(request)) === null) {
+      sendError(reply, 401, 'WEB_SESSION_INVALID');
+      return false;
+    }
+    return true;
+  };
+
+  app.get('/api/v1/configuration/catalog', async (request, reply) => {
+    if (!requireWebSession(request, reply)) {
+      return;
+    }
+    return ConfigurationCatalogResponseSchema.parse({
+      entries: options.configurationCatalog.describe(),
+    });
+  });
+
+  app.get('/api/v1/configuration/effective', async (request, reply) => {
+    if (!requireWebSession(request, reply)) {
+      return;
+    }
+    return ConfigurationCatalogResponseSchema.parse({
+      entries: options.configurationCatalog.describe(),
+    });
+  });
+
+  app.get('/api/v1/configuration/history', async (request, reply) => {
+    if (!requireWebSession(request, reply)) {
+      return;
+    }
+    const parsed = z.object({ key: z.string().min(1) }).strict().safeParse(request.query);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONFIGURATION_KEY_UNKNOWN');
+    }
+    try {
+      return ConfigurationHistoryResponseSchema.parse({
+        revisions: options.configurationCatalog.history(parsed.data.key),
+      });
+    } catch (error) {
+      if (error instanceof ConfigurationKeyUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/configuration/changes', async (request, reply) => {
+    const parsed = ConfigurationChangesCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONFIGURATION_COMMAND_INVALID');
+    }
+    try {
+      const entries = options.configurationCatalog.change({ changes: parsed.data.changes });
+      options.activityLog.record(
+        'CONFIGURATION_CHANGED',
+        'configuration',
+        parsed.data.changes.map((change) => change.key).join(','),
+        `${parsed.data.changes.length} key(s) saved`,
+      );
+      return ConfigurationCatalogResponseSchema.parse({ entries });
+    } catch (error) {
+      if (error instanceof ConfigurationKeyUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (error instanceof ConfigurationValueInvalid) {
+        return sendError(reply, 400, error.code);
+      }
+      if (error instanceof ConfigurationRevisionConflict) {
+        return sendError(reply, 409, error.code, { key: error.key });
+      }
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/configuration/reset', async (request, reply) => {
+    const parsed = ConfigurationResetCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONFIGURATION_COMMAND_INVALID');
+    }
+    try {
+      const entries = options.configurationCatalog.reset(parsed.data);
+      options.activityLog.record(
+        'CONFIGURATION_RESET',
+        'configuration',
+        parsed.data.key,
+        'restored default',
+      );
+      return ConfigurationCatalogResponseSchema.parse({ entries });
+    } catch (error) {
+      if (error instanceof ConfigurationKeyUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (error instanceof ConfigurationRevisionConflict) {
+        return sendError(reply, 409, error.code, { key: error.key });
+      }
+      throw error;
+    }
+  });
+
+  // LLM candidate profile (F1-02). The secret is write-only: it enters the
+  // SecureCredentialStore and never appears in any response.
+  app.get('/api/v1/model-profiles/llm', async (request, reply) => {
+    if (!requireWebSession(request, reply)) {
+      return;
+    }
+    return LlmModelProfileResponseSchema.parse({
+      profile: options.modelProfiles.currentLlmProfile(),
+    });
+  });
+
+  app.put('/api/v1/model-profiles/llm', async (request, reply) => {
+    const parsed = LlmModelProfilePutCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
+    }
+    try {
+      const profile = await options.modelProfiles.saveLlmProfile(parsed.data);
+      options.activityLog.record(
+        'MODEL_PROFILE_SAVED',
+        'model_profile',
+        profile.profileId,
+        `LLM candidate saved (${profile.processingLocation}, generation ${profile.generation})`,
+      );
+      return LlmModelProfileResponseSchema.parse({ profile });
+    } catch (error) {
+      if (error instanceof ModelProfileEndpointInvalid) {
+        return sendError(reply, 400, error.code);
+      }
+      if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      throw error;
+    }
   });
 
   app.post('/api/v1/needs-attention/dismiss', async (request, reply) => {

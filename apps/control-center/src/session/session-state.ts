@@ -1,6 +1,7 @@
 import type {
   AgentsCommandResponse,
   ControlCenterSession,
+  DataUseOverview,
 } from '@sapilume/core/control-center-contract';
 import type {
   ProjectCommandResponse,
@@ -35,4 +36,11 @@ export function replaceAgents(
     needsAttention: result.needsAttention,
     diagnostics: result.diagnostics,
   };
+}
+
+export function replaceDataUses(
+  current: ControlCenterSession,
+  dataUses: readonly DataUseOverview[],
+): ControlCenterSession {
+  return { ...current, dataUses: [...dataUses] };
 }

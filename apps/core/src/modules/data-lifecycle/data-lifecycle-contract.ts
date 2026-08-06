@@ -1,26 +1,95 @@
 import { z } from 'zod';
 
 /**
- * F0 data uses. Each use is granted or revoked independently; HISTORY_READ
- * and other uses join only when their real consumer ships (implementation
- * plan §2.3 / §10 F0-02).
+ * F1 data uses (implementation plan §9.2). Each use kind has its own
+ * permission epoch; a request is eligible only when an active grant covers
+ * the complete request scope, otherwise the use is denied by default.
+ * HISTORY_READ and other uses join only when their real consumer ships.
  */
-export const DataUseKindSchema = z.enum(['NEW_CONVERSATION_CAPTURE', 'CONTEXT_DELIVERY']);
+export const DataUseKindSchema = z.enum([
+  'NEW_CONVERSATION_CAPTURE',
+  'CONTEXT_DELIVERY',
+  'MANUAL_FILE_IMPORT',
+  'COGNITION_MODEL_PROCESSING',
+]);
 export type DataUseKind = z.infer<typeof DataUseKindSchema>;
 
 export const DATA_USE_KINDS = DataUseKindSchema.options;
 
-export const DataUseStateSchema = z.enum(['granted', 'revoked']);
-export type DataUseState = z.infer<typeof DataUseStateSchema>;
+export const ProcessingLocationSchema = z.enum(['LOCAL', 'REMOTE']);
+export type ProcessingLocation = z.infer<typeof ProcessingLocationSchema>;
 
-export const DataUsePermissionViewSchema = z
+/** F1 evidence retention default: kept until the user deletes it. */
+export const DataUseRetentionPolicySchema = z.enum(['KEEP_UNTIL_USER_DELETES']);
+export type DataUseRetentionPolicy = z.infer<typeof DataUseRetentionPolicySchema>;
+
+/**
+ * The complete request scope an eligibility check matches against. A null
+ * dimension means the request does not involve it; a grant with that
+ * dimension set never covers a request that leaves it null.
+ */
+export const DataUseScopeSchema = z
   .object({
-    useKind: DataUseKindSchema,
-    state: DataUseStateSchema,
-    generation: z.number().int().min(1),
+    userId: z.string().min(1),
+    agentRegistrationId: z.string().min(1).nullable(),
+    projectId: z.string().min(1).nullable(),
+    sourceId: z.string().min(1).nullable(),
+    operationId: z.string().min(1).nullable(),
+    processingLocation: ProcessingLocationSchema.nullable(),
+    providerId: z.string().min(1).nullable(),
+    profileGeneration: z.number().int().min(1).nullable(),
   })
   .strict();
-export type DataUsePermissionView = z.infer<typeof DataUsePermissionViewSchema>;
+export type DataUseScope = z.infer<typeof DataUseScopeSchema>;
+
+export const DataUseGrantStateSchema = z.enum(['active', 'revoked']);
+export type DataUseGrantState = z.infer<typeof DataUseGrantStateSchema>;
+
+/**
+ * One scoped authorization. Null scope fields are unrestricted: a user-wide
+ * grant covers every request of its use kind, while a fully scoped grant
+ * covers only the exact Agent/Project/Source/operation/provider/location/
+ * profile generation it names.
+ */
+export const DataUseGrantSchema = z
+  .object({
+    permissionId: z.string().min(1),
+    useKind: DataUseKindSchema,
+    userId: z.string().min(1),
+    agentRegistrationId: z.string().min(1).nullable(),
+    projectId: z.string().min(1).nullable(),
+    sourceId: z.string().min(1).nullable(),
+    operationId: z.string().min(1).nullable(),
+    processingLocation: ProcessingLocationSchema.nullable(),
+    providerId: z.string().min(1).nullable(),
+    profileGeneration: z.number().int().min(1).nullable(),
+    state: DataUseGrantStateSchema,
+    /** The use-kind epoch this grant's state last changed on. */
+    generation: z.number().int().min(1),
+    retentionPolicy: DataUseRetentionPolicySchema,
+    createdAtMs: z.number().int().nonnegative(),
+    updatedAtMs: z.number().int().nonnegative(),
+  })
+  .strict();
+export type DataUseGrant = z.infer<typeof DataUseGrantSchema>;
+
+/** Grant command: every omitted scope dimension stays unrestricted (null). */
+export const GrantDataUseCommandSchema = z
+  .object({
+    useKind: DataUseKindSchema,
+    userId: z.string().min(1),
+    agentRegistrationId: z.string().min(1).nullable().default(null),
+    projectId: z.string().min(1).nullable().default(null),
+    sourceId: z.string().min(1).nullable().default(null),
+    operationId: z.string().min(1).nullable().default(null),
+    processingLocation: ProcessingLocationSchema.nullable().default(null),
+    providerId: z.string().min(1).nullable().default(null),
+    profileGeneration: z.number().int().min(1).nullable().default(null),
+    retentionPolicy: DataUseRetentionPolicySchema.default('KEEP_UNTIL_USER_DELETES'),
+  })
+  .strict();
+export type GrantDataUseCommand = z.input<typeof GrantDataUseCommandSchema>;
+export type ParsedGrantDataUseCommand = z.output<typeof GrantDataUseCommandSchema>;
 
 /** Canonical deletion-target key for a conversation source. NUL-separated so
  * the parts can never be ambiguous. */

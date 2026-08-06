@@ -21,6 +21,7 @@ import {
   runMigrations,
 } from '../adapters/sqlite/migrations.js';
 import {
+  backupInventoryDisagrees,
   checkpointTruncate,
   databaseIntegrityOk,
   databaseReadable,
@@ -531,8 +532,7 @@ export async function stageRestoredDatabase(
         throw new BackupArchiveInvalid('manifest project inventory does not match the database');
       }
       if (applied >= 8) {
-        const actualInventory = readBackupInventory(staging);
-        if (JSON.stringify(actualInventory) !== JSON.stringify(manifest.inventory)) {
+        if (backupInventoryDisagrees(staging, manifest.inventory)) {
           throw new BackupArchiveInvalid('manifest inventory does not match the database');
         }
       }

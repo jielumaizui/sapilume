@@ -1,5 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -24,6 +25,10 @@ import {
   type CodexProbeResult,
 } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
 import { SqliteAgentRuntimeRepository } from '../sqlite/agent-runtime-repository.js';
+import { SqliteConfigurationRepository } from '../sqlite/configuration-repository.js';
+import { SqliteModelProfileRepository } from '../sqlite/model-profile-repository.js';
+import { ConfigurationCatalog } from '../../application/configuration-catalog.js';
+import { ModelProfileService } from '../../application/model-profiles.js';
 import { ActivityLog } from '../../support/activity-log.js';
 import { DiagnosticsReadModel } from '../../support/diagnostics-read-model.js';
 import { NeedsAttention } from '../../support/needs-attention.js';
@@ -46,8 +51,10 @@ import {
   type ControlCenterServerOptions,
 } from './server.js';
 
+
 const TEST_BOOTSTRAP_CREDENTIAL = 'test-installation-bootstrap-credential';
 const TEST_CONNECTOR_CREDENTIAL = 'test-connector-bootstrap-credential';
+const TEST_LLM_CREDENTIAL_SERVICE = 'com.sapilume.test.llm-profile';
 const CONTRACT_VERSION_HEADER = String(CONNECTOR_CONTRACT_VERSION);
 const TEST_CANONICAL_HOSTNAME = 'sapilume-test.localhost';
 
@@ -114,9 +121,17 @@ async function makeServerOptions(
   pluginStatus: CodexPluginStatus = PLUGIN_NOT_INSTALLED,
 ): Promise<Omit<ControlCenterServerOptions, 'port'>> {
   runMigrations(db, defaultMigrationsDir);
-  const userControl = new UserControl(new SqliteUserControlRepository(db));
+  const userControl = new UserControl(
+    new SqliteUserControlRepository(db),
+    new SqliteModelProfileRepository(db),
+  );
   const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
-  const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle);
+  const sourceEvidence = new SourceEvidence(
+    new SqliteSourceEvidenceRepository(db),
+    dataLifecycle,
+    new SqliteConfigurationRepository(db),
+  );
+  const credentialsStore = new InMemorySecureCredentialStore();
   const agentGateway = new LocalAgentGateway({
     userControl,
     probes: {
@@ -127,11 +142,10 @@ async function makeServerOptions(
     },
     sessions: new SqliteAgentSessionRepository(db),
     credentials: (() => {
-      lastCredentialsStore = new InMemorySecureCredentialStore();
+      lastCredentialsStore = credentialsStore;
       return lastCredentialsStore;
     })(),
     bindingCredentialAccount: () => 'binding-test-codex',
-    dataUsesProvider: () => dataLifecycle.getPermissions(),
     inbox: new SqliteConnectorInboxRepository(db),
     turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
     sourceEvidence,
@@ -160,6 +174,17 @@ async function makeServerOptions(
       create: () => Promise.reject(new Error('backupRestore not wired in this test')),
       restore: () => Promise.reject(new Error('backupRestore not wired in this test')),
     },
+    sourceIngestion: new SourceIngestion(sourceEvidence, {
+      dataLifecycle,
+      transact: <T>(operation: () => T): T => db.transaction(operation),
+    }),
+    configurationCatalog: new ConfigurationCatalog(sourceEvidence),
+    modelProfiles: new ModelProfileService({
+      userControl,
+      credentials: credentialsStore,
+      credentialService: TEST_LLM_CREDENTIAL_SERVICE,
+      credentialAccountFor: (profileId) => `llm-test-${profileId}`,
+    }),
     sessionEndWatcher: {
       register: () =>
         Promise.resolve({ contractVersion: CONNECTOR_CONTRACT_VERSION, outcome: 'WATCHING' }),
@@ -665,8 +690,10 @@ describe('loopback http adapter', () => {
 
     expect(body['projects']).toEqual([]);
     expect(body['dataUses']).toEqual([
-      { useKind: 'NEW_CONVERSATION_CAPTURE', state: 'revoked', generation: 1 },
-      { useKind: 'CONTEXT_DELIVERY', state: 'revoked', generation: 1 },
+      { useKind: 'NEW_CONVERSATION_CAPTURE', generation: 1, grants: [] },
+      { useKind: 'CONTEXT_DELIVERY', generation: 1, grants: [] },
+      { useKind: 'MANUAL_FILE_IMPORT', generation: 1, grants: [] },
+      { useKind: 'COGNITION_MODEL_PROCESSING', generation: 1, grants: [] },
     ]);
     expect(body['userControl']).toMatchObject({ defaultProjectId: null });
     await app.close();
@@ -2120,6 +2147,7 @@ describe('loopback http adapter', () => {
         sourceRevisions: 5,
         pendingInboxEvents: 0,
         deletionTombstones: 1,
+        dataUseGrants: 2,
       },
     };
     const app = buildControlCenterServer({
@@ -2161,6 +2189,7 @@ describe('loopback http adapter', () => {
         sourceRevisions: 5,
         pendingInboxEvents: 0,
         deletionTombstones: 1,
+        dataUseGrants: 2,
       },
     };
     const app = buildControlCenterServer({
@@ -2288,5 +2317,729 @@ describe('loopback http adapter', () => {
       gate.leave('restore');
       await app.close();
     }
+  });
+});
+
+
+describe('F1-02 browser routes: file import, grants, configuration, model profile', () => {
+  let dir: string;
+  let db: SqliteDatabase;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'sapilume-f102-server-'));
+    db = openDatabase(join(dir, 'test.db'), 5000);
+  });
+
+  afterEach(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const TEST_PORT = 23199;
+
+  function multipartPayload(
+    fields: Record<string, string>,
+    file: { name: string; type: string; data: Buffer } | null,
+  ): { payload: Buffer; contentType: string } {
+    const boundary = '----sapilume-test-boundary-7f3a';
+    const parts: Buffer[] = [];
+    for (const [name, value] of Object.entries(fields)) {
+      parts.push(
+        Buffer.from(
+          `--${boundary}\r\ncontent-disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`,
+          'utf8',
+        ),
+      );
+    }
+    if (file !== null) {
+      parts.push(
+        Buffer.from(
+          `--${boundary}\r\ncontent-disposition: form-data; name="file"; filename="${file.name}"\r\ncontent-type: ${file.type}\r\n\r\n`,
+          'utf8',
+        ),
+      );
+      parts.push(file.data);
+      parts.push(Buffer.from('\r\n', 'utf8'));
+    }
+    parts.push(Buffer.from(`--${boundary}--\r\n`, 'utf8'));
+    return {
+      payload: Buffer.concat(parts),
+      contentType: `multipart/form-data; boundary=${boundary}`,
+    };
+  }
+
+  async function createProject(
+    app: Awaited<ReturnType<typeof buildControlCenterServer>>,
+    name: string,
+    port: number = TEST_PORT,
+  ) {
+    const { sessionToken, csrf } = await bootstrapSession(app, port);
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/projects',
+      headers: {
+        host: canonicalHost(port),
+        origin: canonicalOrigin(port),
+        'x-sapilume-web-session': sessionToken,
+        'x-sapilume-csrf': csrf,
+        'content-type': 'application/json',
+      },
+      payload: { name },
+    });
+    expect(response.statusCode).toBe(200);
+    const projectId = (response.json() as { projects: Array<{ projectId: string; name: string }> }).projects.find(
+      (project) => project.name === name,
+    )?.projectId as string;
+    return { sessionToken, csrf, projectId };
+  }
+
+  function importHeaders(
+    session: { sessionToken: string; csrf: string },
+    contentType: string,
+    port: number = TEST_PORT,
+  ) {
+    return {
+      host: canonicalHost(port),
+      origin: canonicalOrigin(port),
+      'x-sapilume-web-session': session.sessionToken,
+      'x-sapilume-csrf': session.csrf,
+      'content-type': contentType,
+    };
+  }
+
+  it('imports a real markdown file through the browser session and replays it', async () => {
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT,
+    });
+    const session = await createProject(app, 'Import Alpha');
+    const text = '# 导入测试\n\n第一段 body\n';
+    const fileData = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text, 'utf8')]);
+    const body = multipartPayload(
+      { projectId: session.projectId, importRequestId: 'e2e-import-1', mode: 'IMPORT_ONLY' },
+      { name: 'notes.md', type: 'text/markdown', data: fileData },
+    );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sources/files',
+      headers: importHeaders(session, body.contentType),
+      payload: body.payload,
+    });
+    expect(response.statusCode).toBe(200);
+    const result = response.json() as Record<string, unknown>;
+    expect(result).toMatchObject({
+      outcome: 'COMMITTED',
+      projectId: session.projectId,
+      mode: 'IMPORT_ONLY',
+      transformCode: 'UTF8_BOM_STRIPPED',
+      originalByteLength: fileData.length,
+      canonicalByteLength: fileData.length - 3,
+    });
+    expect(JSON.stringify(result)).not.toContain('notes.md');
+    const dataUses = result['dataUses'] as Array<{ useKind: string; grants: unknown[] }>;
+    expect(
+      dataUses.find((overview) => overview.useKind === 'MANUAL_FILE_IMPORT')?.grants,
+    ).toHaveLength(1);
+
+    const replay = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sources/files',
+      headers: importHeaders(session, body.contentType),
+      payload: body.payload,
+    });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toMatchObject({
+      outcome: 'REPLAYED',
+      sourceId: result['sourceId'],
+      sourceRevisionId: result['sourceRevisionId'],
+    });
+    await app.close();
+  });
+
+  it('rejects the import route without a web session or CSRF token', async () => {
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT,
+    });
+    const session = await createProject(app, 'Guarded');
+    const body = multipartPayload(
+      { projectId: session.projectId, importRequestId: 'guarded-1', mode: 'IMPORT_ONLY' },
+      { name: 'a.txt', type: 'text/plain', data: Buffer.from('hello', 'utf8') },
+    );
+    const noSession = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sources/files',
+      headers: { host: canonicalHost(TEST_PORT), origin: canonicalOrigin(TEST_PORT), 'content-type': body.contentType },
+      payload: body.payload,
+    });
+    expect(noSession.statusCode).toBe(401);
+    const noCsrf = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sources/files',
+      headers: {
+        host: canonicalHost(TEST_PORT),
+        origin: canonicalOrigin(TEST_PORT),
+        'x-sapilume-web-session': session.sessionToken,
+        'content-type': body.contentType,
+      },
+      payload: body.payload,
+    });
+    expect(noCsrf.statusCode).toBe(403);
+    await app.close();
+  });
+
+  it('rejects a wrong extension, a MIME mismatch and unknown fields', async () => {
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT,
+    });
+    const session = await createProject(app, 'Types');
+    const cases: Array<{ fields: Record<string, string>; file: { name: string; type: string; data: Buffer } | null }> = [
+      {
+        fields: { projectId: session.projectId, importRequestId: 'type-1', mode: 'IMPORT_ONLY' },
+        file: { name: 'image.png', type: 'image/png', data: Buffer.from('PNG', 'utf8') },
+      },
+      {
+        fields: { projectId: session.projectId, importRequestId: 'type-2', mode: 'IMPORT_ONLY' },
+        file: { name: 'notes.md', type: 'image/png', data: Buffer.from('# x', 'utf8') },
+      },
+      {
+        fields: { projectId: session.projectId, importRequestId: 'type-3', mode: 'IMPORT_ONLY', path: '/etc/passwd' },
+        file: { name: 'a.txt', type: 'text/plain', data: Buffer.from('x', 'utf8') },
+      },
+      {
+        fields: { projectId: session.projectId, importRequestId: 'type-4' },
+        file: { name: 'a.txt', type: 'text/plain', data: Buffer.from('x', 'utf8') },
+      },
+    ];
+    for (const testCase of cases) {
+      const body = multipartPayload(testCase.fields, testCase.file);
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/sources/files',
+        headers: importHeaders(session, body.contentType),
+        payload: body.payload,
+      });
+      expect(response.statusCode).toBe(400);
+      expect((response.json() as { error: { code: string } }).error.code).toBe(
+        'SOURCE_FILE_IMPORT_INVALID',
+      );
+    }
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_import_operations')?.n).toBe(0);
+    await app.close();
+  });
+
+  it('returns MODEL_PIPELINE_NOT_AVAILABLE for IMPORT_AND_DISTILL and creates nothing', async () => {
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT,
+    });
+    const session = await createProject(app, 'Distill');
+    const body = multipartPayload(
+      { projectId: session.projectId, importRequestId: 'distill-1', mode: 'IMPORT_AND_DISTILL' },
+      { name: 'a.txt', type: 'text/plain', data: Buffer.from('hello', 'utf8') },
+    );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sources/files',
+      headers: importHeaders(session, body.contentType),
+      payload: body.payload,
+    });
+    expect(response.statusCode).toBe(409);
+    expect((response.json() as { error: { code: string } }).error.code).toBe(
+      'MODEL_PIPELINE_NOT_AVAILABLE',
+    );
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_import_operations')?.n).toBe(0);
+    expect(
+      db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM dl_data_use_grants WHERE use_kind = 'MANUAL_FILE_IMPORT'",
+      )?.n,
+    ).toBe(0);
+    await app.close();
+  });
+
+  it('never persists or echoes a path-traversal file name', async () => {
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT,
+    });
+    const session = await createProject(app, 'Traversal');
+    const body = multipartPayload(
+      { projectId: session.projectId, importRequestId: 'traversal-1', mode: 'IMPORT_ONLY' },
+      { name: '../../etc/passwd.md', type: 'text/markdown', data: Buffer.from('# safe', 'utf8') },
+    );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sources/files',
+      headers: importHeaders(session, body.contentType),
+      payload: body.payload,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(JSON.stringify(response.json())).not.toContain('passwd');
+    const fileSource = db.get<Record<string, unknown>>(
+      'SELECT * FROM se_file_sources LIMIT 1',
+    );
+    expect(JSON.stringify(fileSource)).not.toContain('passwd');
+    await app.close();
+  });
+
+  it('enforces the HOT effective size limit from the ConfigurationCatalog', async () => {
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT,
+    });
+    const session = await createProject(app, 'Sized');
+    // Lower the effective limit to 1 MiB through the typed configuration route.
+    const change = await app.inject({
+      method: 'POST',
+      url: '/api/v1/configuration/changes',
+      headers: {
+        host: canonicalHost(TEST_PORT),
+        origin: canonicalOrigin(TEST_PORT),
+        'x-sapilume-web-session': session.sessionToken,
+        'x-sapilume-csrf': session.csrf,
+        'content-type': 'application/json',
+      },
+      payload: { changes: [{ key: 'file.max_size_mib', value: 1, expectedRevision: 0 }] },
+    });
+    expect(change.statusCode).toBe(200);
+
+    const overLimit = Buffer.alloc(1024 * 1024 + 1, 0x61);
+    const body = multipartPayload(
+      { projectId: session.projectId, importRequestId: 'too-big-1', mode: 'IMPORT_ONLY' },
+      { name: 'big.txt', type: 'text/plain', data: overLimit },
+    );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sources/files',
+      headers: importHeaders(session, body.contentType),
+      payload: body.payload,
+    });
+    expect(response.statusCode).toBe(413);
+    expect((response.json() as { error: { code: string } }).error.code).toBe('FILE_TOO_LARGE');
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_import_operations')?.n).toBe(0);
+
+    const atLimit = Buffer.alloc(1024 * 1024, 0x62);
+    const ok = multipartPayload(
+      { projectId: session.projectId, importRequestId: 'at-limit-1', mode: 'IMPORT_ONLY' },
+      { name: 'ok.txt', type: 'text/plain', data: atLimit },
+    );
+    const accepted = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sources/files',
+      headers: importHeaders(session, ok.contentType),
+      payload: ok.payload,
+    });
+    expect(accepted.statusCode).toBe(200);
+    await app.close();
+  });
+
+  it('accepts exactly 10 MiB, rejects 10 MiB + 1 byte with FILE_TOO_LARGE, and never commits an aborted upload', async () => {
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT,
+    });
+    const session = await createProject(app, 'Bounded');
+    const exact = Buffer.alloc(10 * 1024 * 1024, 0x63);
+    const exactBody = multipartPayload(
+      { projectId: session.projectId, importRequestId: 'exact-10mib', mode: 'IMPORT_ONLY' },
+      { name: 'exact.txt', type: 'text/plain', data: exact },
+    );
+    const exactResponse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sources/files',
+      headers: importHeaders(session, exactBody.contentType),
+      payload: exactBody.payload,
+    });
+    expect(exactResponse.statusCode).toBe(200);
+    expect(exactResponse.json()).toMatchObject({
+      outcome: 'COMMITTED',
+      transformCode: 'IDENTITY',
+      canonicalByteLength: 10 * 1024 * 1024,
+    });
+
+    const overHard = Buffer.alloc(10 * 1024 * 1024 + 1, 0x64);
+    const overBody = multipartPayload(
+      { projectId: session.projectId, importRequestId: 'over-10mib', mode: 'IMPORT_ONLY' },
+      { name: 'over.txt', type: 'text/plain', data: overHard },
+    );
+    const overResponse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sources/files',
+      headers: importHeaders(session, overBody.contentType),
+      payload: overBody.payload,
+    });
+    expect(overResponse.statusCode).toBe(413);
+    expect((overResponse.json() as { error: { code: string } }).error.code).toBe('FILE_TOO_LARGE');
+    expect(
+      db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM se_import_operations WHERE import_request_id = 'over-10mib'",
+      )?.n,
+    ).toBe(0);
+    await app.close();
+
+    // 断流: the client destroys the socket mid-upload; a partial file is
+    // never committed.
+    const liveApp = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT + 1,
+    });
+    await liveApp.listen({ host: '127.0.0.1', port: TEST_PORT + 1 });
+    const liveSession = await createProject(liveApp, 'Aborted', TEST_PORT + 1);
+    const abortBody = multipartPayload(
+      { projectId: liveSession.projectId, importRequestId: 'aborted-1', mode: 'IMPORT_ONLY' },
+      { name: 'partial.txt', type: 'text/plain', data: Buffer.alloc(1024 * 1024, 0x65) },
+    );
+    const headerBlock = Buffer.from(
+      `POST /api/v1/sources/files HTTP/1.1\r\n` +
+        `host: ${canonicalHost(TEST_PORT + 1)}\r\n` +
+        `origin: ${canonicalOrigin(TEST_PORT + 1)}\r\n` +
+        `x-sapilume-web-session: ${liveSession.sessionToken}\r\n` +
+        `x-sapilume-csrf: ${liveSession.csrf}\r\n` +
+        `content-type: ${abortBody.contentType}\r\n` +
+        `content-length: ${abortBody.payload.length}\r\n` +
+        `connection: close\r\n\r\n`,
+      'utf8',
+    );
+    await new Promise<void>((resolveAbort) => {
+      const socket = createConnection({ host: '127.0.0.1', port: TEST_PORT + 1 }, () => {
+        socket.write(headerBlock);
+        socket.write(abortBody.payload.subarray(0, 128 * 1024), () => {
+          socket.destroy();
+          resolveAbort();
+        });
+      });
+      socket.on('error', () => undefined);
+    });
+    // The aborted request must not commit anything; prove the server is done
+    // with it by completing a fresh authenticated import afterwards.
+    const proof = multipartPayload(
+      { projectId: liveSession.projectId, importRequestId: 'proof-after-abort', mode: 'IMPORT_ONLY' },
+      { name: 'proof.txt', type: 'text/plain', data: Buffer.from('proof', 'utf8') },
+    );
+    const proofResponse = await liveApp.inject({
+      method: 'POST',
+      url: '/api/v1/sources/files',
+      headers: importHeaders(liveSession, proof.contentType, TEST_PORT + 1),
+      payload: proof.payload,
+    });
+    expect(proofResponse.statusCode).toBe(200);
+    expect(
+      db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM se_import_operations WHERE import_request_id = 'aborted-1'",
+      )?.n,
+    ).toBe(0);
+    await liveApp.close();
+  });
+
+  it('requires a web session for the configuration and model profile reads', async () => {
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT,
+    });
+    for (const url of [
+      '/api/v1/configuration/catalog',
+      '/api/v1/configuration/effective',
+      '/api/v1/configuration/history?key=file.max_size_mib',
+      '/api/v1/model-profiles/llm',
+    ]) {
+      const response = await app.inject({
+        method: 'GET',
+        url,
+        headers: { host: canonicalHost(TEST_PORT) },
+      });
+      expect(response.statusCode, url).toBe(401);
+      expect((response.json() as { error: { code: string } }).error.code, url).toBe(
+        'WEB_SESSION_INVALID',
+      );
+    }
+    await app.close();
+  });
+
+  it('grants and revokes a scoped use through the API with refreshed overviews', async () => {
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT,
+    });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    const headers = {
+      host: canonicalHost(TEST_PORT),
+      origin: canonicalOrigin(TEST_PORT),
+      'x-sapilume-web-session': sessionToken,
+      'x-sapilume-csrf': csrf,
+      'content-type': 'application/json',
+    };
+    const granted = await app.inject({
+      method: 'POST',
+      url: '/api/v1/data-use-grants',
+      headers,
+      payload: { useKind: 'CONTEXT_DELIVERY' },
+    });
+    expect(granted.statusCode).toBe(200);
+    const grantedBody = granted.json() as {
+      dataUses: Array<{
+        useKind: string;
+        generation: number;
+        grants: Array<{ permissionId: string; state: string; generation: number }>;
+      }>;
+    };
+    const context = grantedBody.dataUses.find((overview) => overview.useKind === 'CONTEXT_DELIVERY');
+    expect(context?.generation).toBe(2);
+    expect(context?.grants).toHaveLength(1);
+    expect(context?.grants[0]).toMatchObject({ state: 'active', generation: 2 });
+    // The four uses stay independent.
+    expect(
+      grantedBody.dataUses.find((overview) => overview.useKind === 'NEW_CONVERSATION_CAPTURE')
+        ?.grants,
+    ).toHaveLength(0);
+
+    const revoked = await app.inject({
+      method: 'POST',
+      url: '/api/v1/data-use-grants/revoke',
+      headers,
+      payload: { permissionId: context?.grants[0]?.permissionId },
+    });
+    expect(revoked.statusCode).toBe(200);
+    const revokedBody = revoked.json() as typeof grantedBody;
+    const revokedContext = revokedBody.dataUses.find(
+      (overview) => overview.useKind === 'CONTEXT_DELIVERY',
+    );
+    expect(revokedContext?.generation).toBe(3);
+    expect(revokedContext?.grants[0]).toMatchObject({ state: 'revoked', generation: 3 });
+
+    const unknown = await app.inject({
+      method: 'POST',
+      url: '/api/v1/data-use-grants/revoke',
+      headers,
+      payload: { permissionId: 'missing-grant' },
+    });
+    expect(unknown.statusCode).toBe(404);
+    const unknownProject = await app.inject({
+      method: 'POST',
+      url: '/api/v1/data-use-grants',
+      headers,
+      payload: { useKind: 'NEW_CONVERSATION_CAPTURE', projectId: 'missing-project' },
+    });
+    expect(unknownProject.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('serves the configuration catalog, applies a CAS change and keeps history honest', async () => {
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT,
+    });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    const writeHeaders = {
+      host: canonicalHost(TEST_PORT),
+      origin: canonicalOrigin(TEST_PORT),
+      'x-sapilume-web-session': sessionToken,
+      'x-sapilume-csrf': csrf,
+      'content-type': 'application/json',
+    };
+    const readHeaders = {
+      host: canonicalHost(TEST_PORT),
+      'x-sapilume-web-session': sessionToken,
+    };
+    const catalogResponse = await app.inject({
+      method: 'GET',
+      url: '/api/v1/configuration/catalog',
+      headers: readHeaders,
+    });
+    expect(catalogResponse.statusCode).toBe(200);
+    expect(catalogResponse.json()).toMatchObject({
+      entries: [
+        {
+          key: 'file.max_size_mib',
+          owner: 'source-evidence',
+          unit: 'MiB',
+          applyMode: 'HOT',
+          defaultValue: 10,
+          hardMinimum: 1,
+          hardMaximum: 10,
+          savedValue: null,
+          effectiveValue: 10,
+          revision: 0,
+        },
+      ],
+    });
+
+    const changed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/configuration/changes',
+      headers: writeHeaders,
+      payload: { changes: [{ key: 'file.max_size_mib', value: 7, expectedRevision: 0 }] },
+    });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.json()).toMatchObject({
+      entries: [{ savedValue: 7, effectiveValue: 7, revision: 1 }],
+    });
+
+    const stale = await app.inject({
+      method: 'POST',
+      url: '/api/v1/configuration/changes',
+      headers: writeHeaders,
+      payload: { changes: [{ key: 'file.max_size_mib', value: 9, expectedRevision: 0 }] },
+    });
+    expect(stale.statusCode).toBe(409);
+    expect((stale.json() as { error: { code: string } }).error.code).toBe(
+      'CONFIGURATION_REVISION_CONFLICT',
+    );
+    const effective = await app.inject({
+      method: 'GET',
+      url: '/api/v1/configuration/effective',
+      headers: readHeaders,
+    });
+    expect(effective.json()).toMatchObject({ entries: [{ effectiveValue: 7, revision: 1 }] });
+
+    const history = await app.inject({
+      method: 'GET',
+      url: '/api/v1/configuration/history?key=file.max_size_mib',
+      headers: readHeaders,
+    });
+    expect(history.json()).toMatchObject({
+      revisions: [
+        { value: 7, expectedRevision: 0, appliedRevision: 1, result: 'applied' },
+        { value: null, expectedRevision: 0, appliedRevision: 1, result: 'rejected' },
+      ],
+    });
+
+    const unknownKey = await app.inject({
+      method: 'POST',
+      url: '/api/v1/configuration/changes',
+      headers: writeHeaders,
+      payload: { changes: [{ key: 'dl_data_use_grants', value: 1, expectedRevision: 0 }] },
+    });
+    expect(unknownKey.statusCode).toBe(404);
+
+    const reset = await app.inject({
+      method: 'POST',
+      url: '/api/v1/configuration/reset',
+      headers: writeHeaders,
+      payload: { key: 'file.max_size_mib', expectedRevision: 1 },
+    });
+    expect(reset.statusCode).toBe(200);
+    expect(reset.json()).toMatchObject({
+      entries: [{ savedValue: null, effectiveValue: 10, revision: 2 }],
+    });
+    await app.close();
+  });
+
+  it('creates and reads back an LLM candidate without ever exposing the secret', async () => {
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT,
+    });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    const writeHeaders = {
+      host: canonicalHost(TEST_PORT),
+      origin: canonicalOrigin(TEST_PORT),
+      'x-sapilume-web-session': sessionToken,
+      'x-sapilume-csrf': csrf,
+      'content-type': 'application/json',
+    };
+    const secret = 'sk-test-secret-never-echoed-0123456789';
+    const created = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/model-profiles/llm',
+      headers: writeHeaders,
+      payload: {
+        endpointUrl: 'http://localhost:11434/v1/chat/completions',
+        modelId: 'qwen3-local',
+        credential: { action: 'set', secret },
+        inputBudgetTokens: 4096,
+        outputBudgetTokens: 1024,
+        timeoutMs: 30000,
+      },
+    });
+    expect(created.statusCode).toBe(200);
+    const createdBody = created.json() as { profile: Record<string, unknown> };
+    expect(createdBody.profile).toMatchObject({
+      adapterKind: 'OPENAI_COMPATIBLE',
+      processingLocation: 'LOCAL',
+      credentialSet: true,
+      state: 'candidate',
+      generation: 1,
+    });
+    expect(createdBody.profile['credentialFingerprint']).toMatch(/^sha256:/);
+    expect(JSON.stringify(createdBody)).not.toContain(secret);
+
+    const read = await app.inject({
+      method: 'GET',
+      url: '/api/v1/model-profiles/llm',
+      headers: { host: canonicalHost(TEST_PORT), 'x-sapilume-web-session': sessionToken },
+    });
+    expect(JSON.stringify(read.json())).not.toContain(secret);
+    expect((read.json() as { profile: Record<string, unknown> }).profile).toMatchObject({
+      processingLocation: 'LOCAL',
+      generation: 1,
+    });
+
+    // The secret sits only in the credential store; SQLite carries ref+fingerprint.
+    const row = db.get<{ credential_ref: string | null; credential_fingerprint: string | null }>(
+      'SELECT credential_ref, credential_fingerprint FROM uc_cognition_model_profiles LIMIT 1',
+    );
+    expect(row?.credential_ref).toEqual(expect.any(String));
+    expect(JSON.stringify(row)).not.toContain(secret);
+    expect(lastCredentialsStore).not.toBeNull();
+    const stored = await lastCredentialsStore?.read(
+      TEST_LLM_CREDENTIAL_SERVICE,
+      row?.credential_ref as string,
+    );
+    expect(stored).toBe(secret);
+
+    // Editing bumps the profile generation; a REMOTE endpoint requires HTTPS.
+    const edited = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/model-profiles/llm',
+      headers: writeHeaders,
+      payload: {
+        profileId: createdBody.profile['profileId'],
+        endpointUrl: 'https://api.example.com/v1/chat/completions',
+        modelId: 'remote-model',
+        credential: { action: 'keep' },
+        inputBudgetTokens: 4096,
+        outputBudgetTokens: 1024,
+        timeoutMs: 30000,
+      },
+    });
+    expect(edited.statusCode).toBe(200);
+    expect((edited.json() as { profile: Record<string, unknown> }).profile).toMatchObject({
+      processingLocation: 'REMOTE',
+      generation: 2,
+    });
+
+    const insecureRemote = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/model-profiles/llm',
+      headers: writeHeaders,
+      payload: {
+        profileId: createdBody.profile['profileId'],
+        endpointUrl: 'http://api.example.com/v1/chat/completions',
+        modelId: 'remote-model',
+        credential: { action: 'keep' },
+        inputBudgetTokens: 4096,
+        outputBudgetTokens: 1024,
+        timeoutMs: 30000,
+      },
+    });
+    expect(insecureRemote.statusCode).toBe(400);
+
+    const keepWithoutProfile = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/model-profiles/llm',
+      headers: writeHeaders,
+      payload: {
+        profileId: 'missing-profile',
+        endpointUrl: 'http://localhost:11434/v1/chat/completions',
+        modelId: 'x',
+        credential: { action: 'keep' },
+        inputBudgetTokens: 4096,
+        outputBudgetTokens: 1024,
+        timeoutMs: 30000,
+      },
+    });
+    expect(keepWithoutProfile.statusCode).toBe(404);
+    await app.close();
   });
 });

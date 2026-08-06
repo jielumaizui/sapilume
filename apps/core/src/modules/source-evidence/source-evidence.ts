@@ -5,7 +5,13 @@ import type { LegacySourceDeletion } from '../data-lifecycle/data-lifecycle.js';
 import {
   CaptureConversationCommandSchema,
   EvidenceReadRequestSchema,
+  FILE_MAX_SIZE_MIB_DEFAULT,
+  FILE_MAX_SIZE_MIB_KEY,
+  FILE_MAX_SIZE_MIB_MAX,
+  FILE_MAX_SIZE_MIB_MIN,
+  IngestManualFileCommandSchema,
   type CaptureConversationCommand,
+  type ConfigurationStore,
   type DeletionBarrierPort,
   type EvidenceBundle,
   type EvidenceReadRequest,
@@ -13,7 +19,12 @@ import {
   type EvidenceSpanJoin,
   type EvidenceSpanRecord,
   type EvidenceSpanView,
+  type FileImportTransformCode,
+  type FileSourceRecord,
+  type ImportOperationRecord,
+  type IngestManualFileCommand,
   type SourceCommitResult,
+  type SourceFileImportCommit,
   type SourceRecord,
   type SourceRevisionRecord,
 } from './source-evidence-contract.js';
@@ -63,11 +74,91 @@ export class SourceEvidenceReadInvalid extends Error {
   }
 }
 
+/** The same importRequestId arrived with different facts. */
+export class SourceFileImportConflict extends Error {
+  readonly code = 'IMPORT_REQUEST_CONFLICT';
+
+  constructor() {
+    super('The importRequestId is already owned by a different import');
+    this.name = 'SourceFileImportConflict';
+  }
+}
+
+/** IMPORT_AND_DISTILL has no real pipeline before F1-06; never fake it. */
+export class ModelPipelineNotAvailable extends Error {
+  readonly code = 'MODEL_PIPELINE_NOT_AVAILABLE';
+
+  constructor() {
+    super('The model distillation pipeline is not available yet');
+    this.name = 'ModelPipelineNotAvailable';
+  }
+}
+
+/** A typed configuration value outside its registered range. */
+export class ConfigurationValueInvalid extends Error {
+  readonly code = 'CONFIGURATION_VALUE_INVALID';
+
+  constructor(readonly key: string, detail: string) {
+    super(`Configuration value for ${key} is invalid: ${detail}`);
+    this.name = 'ConfigurationValueInvalid';
+  }
+}
+
+/** Configuration write attempted without its storage seam wired. */
+export class ConfigurationStoreMissing extends Error {
+  readonly code = 'CONFIGURATION_STORE_MISSING';
+
+  constructor() {
+    super('The configuration storage seam is not wired for this SourceEvidence');
+    this.name = 'ConfigurationStoreMissing';
+  }
+}
+
+export type {
+  ConfigurationRevisionRecord,
+  ConfigurationStore,
+  StoredConfigurationValue,
+} from './source-evidence-contract.js';
+
+/** Opaque lineage key of one import operation (never the file path). */
+export function fileSourceKey(importOperationId: string): string {
+  return `file\u0000${importOperationId}`;
+}
+
+/** The committed identity an importRequestId owns after a successful import. */
+export function fileImportIdentityKey(importRequestId: string): string {
+  return `file\u0000${importRequestId}`;
+}
+
+export interface FileMaxSizeMiBView {
+  readonly savedValue: number | null;
+  readonly effectiveValue: number;
+  readonly revision: number;
+  readonly updatedAtMs: number | null;
+}
+
 /** SourceEvidence persistence seam; implementations may only mutate se_* state. */
 export interface SourceEvidenceRepository {
   transact<T>(operation: () => T): T;
   findConversationSource(sourceKey: string): SourceRecord | null;
   findSourceById(sourceId: string): SourceRecord | null;
+  findImportByRequestId(importRequestId: string): ImportOperationRecord | null;
+  findFileSource(sourceId: string): FileSourceRecord | null;
+  /** Inserts the MANUAL_FILE source, its import operation and file facts. */
+  insertManualFileSource(input: {
+    sourceKey: string;
+    projectId: string;
+    importOperationId: string;
+    importRequestId: string;
+    permissionId: string;
+    mode: 'IMPORT_ONLY' | 'IMPORT_AND_DISTILL';
+    userId: string;
+    originalSha256: string;
+    originalByteLength: number;
+    canonicalSha256: string;
+    canonicalByteLength: number;
+    transformCode: FileImportTransformCode;
+  }): SourceRecord;
   insertConversationSource(input: {
     sourceKey: string;
     turnId: string | null;
@@ -102,11 +193,11 @@ export interface SourceEvidenceRepository {
     parentSourceRevisionId: string | null;
     revisionSeq: number;
     projectId: string | null;
-    revisionKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED';
+    revisionKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED' | 'MANUAL_FILE_IMPORTED';
     turnId: string | null;
     eventIdentityKey: string;
     acceptanceSeq: number;
-    nativeTurnId: string;
+    nativeTurnId: string | null;
     stopCycle: number | null;
     stopHookActive: boolean | null;
     contentId: string;
@@ -119,7 +210,7 @@ export interface SourceEvidenceRepository {
   }): SourceRevisionRecord;
   insertEvidence(input: {
     sourceRevisionId: string;
-    role: 'USER' | 'AGENT_GENERATED';
+    role: 'USER' | 'AGENT_GENERATED' | 'DOCUMENT';
     fragmentOrdinal: number;
     projectId: string | null;
     agentRegistrationId: string | null;
@@ -151,6 +242,45 @@ export type CommittedEventReplay =
   | { readonly outcome: 'conflict' }
   | { readonly outcome: 'match'; readonly stopCycle: number | null };
 
+interface ParagraphBoundary {
+  readonly startByte: number;
+  readonly endByte: number;
+  readonly lineStart: number;
+  readonly lineEnd: number;
+}
+
+/**
+ * Paragraph spans on blank-line boundaries (\n\n or \r\n\r\n), computed
+ * on the canonical text without rewriting any byte. Empty paragraphs never
+ * produce a span.
+ */
+function paragraphBoundaries(text: string): ParagraphBoundary[] {
+  const boundaries: ParagraphBoundary[] = [];
+  const separator = /\r\n\r\n|\n\n/g;
+  let charStart = 0;
+  let byteStart = 0;
+  let lineStart = 1;
+  let match: RegExpExecArray | null;
+  const push = (byteEnd: number, lineEnd: number): void => {
+    if (byteEnd > byteStart) {
+      boundaries.push({ startByte: byteStart, endByte: byteEnd, lineStart, lineEnd });
+    }
+  };
+  while ((match = separator.exec(text)) !== null) {
+    const segment = text.slice(charStart, match.index);
+    const byteEnd = byteStart + Buffer.byteLength(segment, 'utf8');
+    const lineEnd = lineStart + segment.split('\n').length - 1;
+    push(byteEnd, lineEnd);
+    charStart = match.index + match[0].length;
+    byteStart = byteEnd + Buffer.byteLength(match[0], 'utf8');
+    lineStart = lineEnd + (match[0].match(/\n/g)?.length ?? 0);
+  }
+  const tail = text.slice(charStart);
+  const byteEnd = byteStart + Buffer.byteLength(tail, 'utf8');
+  push(byteEnd, lineStart + tail.split('\n').length - 1);
+  return boundaries;
+}
+
 /**
  * SourceEvidence: the authoritative store of Project-safe Sources,
  * SourceRevisions, Evidence and exact UTF-8 EvidenceSpans. One canonical
@@ -165,7 +295,100 @@ export class SourceEvidence {
   constructor(
     private readonly repository: SourceEvidenceRepository,
     private readonly deletionBarriers: DeletionBarrierPort,
+    private readonly configurationStore: ConfigurationStore | null = null,
   ) {}
+
+  /** The file.max_size_mib view: saved override, effective value and revision. */
+  fileMaxSizeMiB(): FileMaxSizeMiBView {
+    const store = this.requireConfigurationStore();
+    const saved = store.readValue(FILE_MAX_SIZE_MIB_KEY);
+    if (saved === null) {
+      return {
+        savedValue: null,
+        effectiveValue: FILE_MAX_SIZE_MIB_DEFAULT,
+        revision: 0,
+        updatedAtMs: null,
+      };
+    }
+    const parsed: unknown = JSON.parse(saved.valueJson);
+    if (parsed === null) {
+      return {
+        savedValue: null,
+        effectiveValue: FILE_MAX_SIZE_MIB_DEFAULT,
+        revision: saved.revision,
+        updatedAtMs: saved.updatedAtMs,
+      };
+    }
+    if (!Number.isInteger(parsed)) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    return {
+      savedValue: parsed as number,
+      effectiveValue: parsed as number,
+      revision: saved.revision,
+      updatedAtMs: saved.updatedAtMs,
+    };
+  }
+
+  /** HOT effective value consumed by the import path. */
+  currentFileMaxSizeMiB(): number {
+    return this.fileMaxSizeMiB().effectiveValue;
+  }
+
+  /** Owner typed command: validates and persists the single-file ceiling. */
+  configureFileMaxSizeMiB(valueMiB: number, expectedRevision: number): number {
+    if (
+      !Number.isInteger(valueMiB) ||
+      valueMiB < FILE_MAX_SIZE_MIB_MIN ||
+      valueMiB > FILE_MAX_SIZE_MIB_MAX
+    ) {
+      throw new ConfigurationValueInvalid(
+        FILE_MAX_SIZE_MIB_KEY,
+        `integer ${FILE_MAX_SIZE_MIB_MIN}-${FILE_MAX_SIZE_MIB_MAX} required`,
+      );
+    }
+    return this.requireConfigurationStore().saveValue({
+      key: FILE_MAX_SIZE_MIB_KEY,
+      valueJson: JSON.stringify(valueMiB),
+      expectedRevision,
+      applyMode: 'HOT',
+    });
+  }
+
+  /** One atomic configuration transaction (batch changes commit together). */
+  transactConfiguration<T>(operation: () => T): T {
+    return this.requireConfigurationStore().transact(operation);
+  }
+
+  /** Content-free rejected receipt for a failed file.max_size_mib attempt. */
+  recordRejectedFileMaxSizeRevision(expectedRevision: number): void {
+    this.requireConfigurationStore().recordRejectedRevision({
+      key: FILE_MAX_SIZE_MIB_KEY,
+      expectedRevision,
+      applyMode: 'HOT',
+    });
+  }
+
+  /** Content-free revision history of the file.max_size_mib key. */
+  fileMaxSizeRevisionHistory() {
+    return this.requireConfigurationStore().listRevisions(FILE_MAX_SIZE_MIB_KEY);
+  }
+
+  /** Owner typed command: removes the override so the default applies again. */
+  resetFileMaxSizeMiB(expectedRevision: number): number {
+    return this.requireConfigurationStore().resetValue({
+      key: FILE_MAX_SIZE_MIB_KEY,
+      expectedRevision,
+      applyMode: 'HOT',
+    });
+  }
+
+  private requireConfigurationStore(): ConfigurationStore {
+    if (this.configurationStore === null) {
+      throw new ConfigurationStoreMissing();
+    }
+    return this.configurationStore;
+  }
 
   /**
    * Captures one accepted conversation event as SourceRevision + Evidence +
@@ -310,6 +533,195 @@ export class SourceEvidence {
         sourceGeneration: source.sourceGeneration,
       };
     });
+  }
+
+  /**
+   * Commits one manual file import: the operation-scoped grant already
+   * exists (created by the application in the same transaction); the owner
+   * writes the MANUAL_FILE Source, import operation, file facts, shared
+   * content object, one revision, DOCUMENT evidence and the canonical +
+   * paragraph spans. The path never enters this command.
+   */
+  ingestManualFile(rawCommand: IngestManualFileCommand): SourceFileImportCommit {
+    const parsed = IngestManualFileCommandSchema.safeParse(rawCommand);
+    if (!parsed.success) {
+      throw new SourceEvidenceSequenceInvalid(
+        parsed.error.issues.map((issue) => issue.message).join('; '),
+      );
+    }
+    const input = parsed.data;
+    if (input.mode !== 'IMPORT_ONLY') {
+      // F1-06 delivers the real dedupe and token-safe chunk pipeline.
+      throw new ModelPipelineNotAvailable();
+    }
+    const computedCanonicalSha256 = `sha256:${createHash('sha256')
+      .update(input.canonicalText, 'utf8')
+      .digest('hex')}`;
+    if (
+      computedCanonicalSha256 !== input.canonicalSha256 ||
+      input.canonicalByteLength !== Buffer.byteLength(input.canonicalText, 'utf8')
+    ) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+
+    return this.repository.transact(() => {
+      if (this.repository.findImportByRequestId(input.importRequestId) !== null) {
+        // The application answers replay before reaching this command; a
+        // duplicate here means the operation identity was fabricated.
+        throw new SourceFileImportConflict();
+      }
+      const source = this.repository.insertManualFileSource({
+        sourceKey: fileSourceKey(input.importOperationId),
+        projectId: input.projectId,
+        importOperationId: input.importOperationId,
+        importRequestId: input.importRequestId,
+        permissionId: input.permissionId,
+        mode: input.mode,
+        userId: input.userId,
+        originalSha256: input.originalSha256,
+        originalByteLength: input.originalByteLength,
+        canonicalSha256: input.canonicalSha256,
+        canonicalByteLength: input.canonicalByteLength,
+        transformCode: input.transformCode,
+      });
+
+      const existingContent = this.repository.findContentObjectByHash(input.canonicalSha256);
+      let contentId: string;
+      if (existingContent !== null) {
+        if (this.verifiedContent(existingContent.contentId).payload !== input.canonicalText) {
+          throw new SourceEvidenceStateCorrupt();
+        }
+        contentId = existingContent.contentId;
+      } else {
+        contentId = this.repository.insertContentObject(input.canonicalSha256, input.canonicalText);
+      }
+
+      const revision = this.repository.insertRevision({
+        sourceId: source.sourceId,
+        parentSourceRevisionId: null,
+        revisionSeq: 1,
+        projectId: input.projectId,
+        revisionKind: 'MANUAL_FILE_IMPORTED',
+        turnId: null,
+        eventIdentityKey: fileImportIdentityKey(input.importRequestId),
+        acceptanceSeq: 1,
+        nativeTurnId: null,
+        stopCycle: null,
+        stopHookActive: null,
+        contentId,
+        agentSessionGeneration: null,
+        permissionGeneration: input.permissionGeneration,
+        deletionGenerationObserved: 0,
+        occurredAtMs: null,
+        capturedAtMs: null,
+        receivedAtMs: input.receivedAtMs,
+      });
+      const evidence = this.repository.insertEvidence({
+        sourceRevisionId: revision.sourceRevisionId,
+        role: 'DOCUMENT',
+        fragmentOrdinal: 1,
+        projectId: input.projectId,
+        agentRegistrationId: null,
+      });
+
+      const canonicalText = input.canonicalText;
+      const canonicalByteLength = input.canonicalByteLength;
+      const lineCount = canonicalText.split('\n').length;
+      const insertSpan = (span: {
+        startByte: number;
+        endByte: number;
+        lineStart: number;
+        lineEnd: number;
+      }): EvidenceSpanRecord => {
+        const quote = Buffer.from(canonicalText, 'utf8').subarray(span.startByte, span.endByte);
+        return this.repository.insertEvidenceSpan({
+          evidenceId: evidence.evidenceId,
+          startUtf8Byte: span.startByte,
+          endUtf8Byte: span.endByte,
+          quoteSha256: `sha256:${createHash('sha256').update(quote).digest('hex')}`,
+          lineStart: span.lineStart,
+          lineEnd: span.lineEnd,
+        });
+      };
+      // The canonical full-body span always comes first; paragraph spans
+      // follow on blank-line boundaries.
+      const canonicalSpan = insertSpan({
+        startByte: 0,
+        endByte: canonicalByteLength,
+        lineStart: 1,
+        lineEnd: lineCount,
+      });
+      for (const paragraph of paragraphBoundaries(canonicalText)) {
+        insertSpan(paragraph);
+      }
+      return {
+        outcome: 'COMMITTED',
+        sourceId: source.sourceId,
+        sourceRevisionId: revision.sourceRevisionId,
+        evidenceId: evidence.evidenceId,
+        evidenceSpanId: canonicalSpan.evidenceSpanId,
+      };
+    });
+  }
+
+  /**
+   * Answers a replayed importRequestId: the same facts return the original
+   * Source identity; any disagreement is a conflict, never a second import.
+   */
+  replayManualFileImport(input: {
+    importRequestId: string;
+    projectId: string;
+    userId: string;
+    mode: 'IMPORT_ONLY' | 'IMPORT_AND_DISTILL';
+    originalSha256: string;
+  }): SourceFileImportCommit {
+    const operation = this.repository.findImportByRequestId(input.importRequestId);
+    if (operation === null) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    if (
+      operation.projectId !== input.projectId ||
+      operation.userId !== input.userId ||
+      operation.mode !== input.mode ||
+      operation.originalSha256 !== input.originalSha256
+    ) {
+      throw new SourceFileImportConflict();
+    }
+    const revision = this.repository.findRevisionByIdentity(
+      fileImportIdentityKey(input.importRequestId),
+    );
+    const evidence =
+      revision === null ? null : this.repository.findEvidenceByRevision(revision.sourceRevisionId);
+    const spans =
+      evidence === null ? [] : this.repository.findSpansByEvidence(evidence.evidenceId);
+    const canonicalSpan = spans.find(
+      (span) => span.startUtf8Byte === 0,
+    );
+    if (revision === null || evidence === null || canonicalSpan === undefined) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    return {
+      outcome: 'REPLAYED',
+      sourceId: operation.sourceId,
+      sourceRevisionId: revision.sourceRevisionId,
+      evidenceId: evidence.evidenceId,
+      evidenceSpanId: canonicalSpan.evidenceSpanId,
+    };
+  }
+
+  /** Public single-source read used by import results and later read models. */
+  findSourceById(sourceId: string): SourceRecord | null {
+    return this.repository.findSourceById(sourceId);
+  }
+
+  /** The committed import operation behind one importRequestId, if any. */
+  findImportByRequestId(importRequestId: string): ImportOperationRecord | null {
+    return this.repository.findImportByRequestId(importRequestId);
+  }
+
+  /** File-specific facts of one MANUAL_FILE source. */
+  findFileSource(sourceId: string): FileSourceRecord | null {
+    return this.repository.findFileSource(sourceId);
   }
 
   /**

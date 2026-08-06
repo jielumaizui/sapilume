@@ -6,16 +6,21 @@ import {
 } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 
 /**
- * SQL side of encrypted backup/restore (F0-10). All backup/restore SQL lives
- * here so the composition layer never writes statements.
+ * SQL side of encrypted backup/restore (F0-10, F1-02 scoped grants). All
+ * backup/restore SQL lives here so the composition layer never writes
+ * statements.
  *
  * Merge policy when the current database is still readable:
- * - DataUsePermission rows: the CURRENT database wins. A backup never
- *   silently re-grants or re-revokes a data use.
+ * - DataUse grant set: the CURRENT database wins. A backup never silently
+ *   re-grants or re-revokes a data use; revoked or absent grants are never
+ *   widened by an older backup.
+ * - DataUse generations: per use kind keep the maximum; a backup must not
+ *   lower a known permission epoch.
  * - DeletionGeneration: per target keep the maximum; a backup must not lower
  *   a known deletion barrier.
  * - DeletionTombstones: union by id; known deletes survive a restore.
- * - Installation, settings and web sessions are machine-local truth: the
+ * - Installation, settings, typed configuration values/revisions, model
+ *   profile non-secret state and web sessions are machine-local truth: the
  *   CURRENT database replaces the staged rows (the session that drives the
  *   restore keeps working after the switch).
  * Current support facts also survive: activity is unioned, current
@@ -33,6 +38,7 @@ export interface BackupInventoryCounts {
   sourceRevisions: number;
   pendingInboxEvents: number;
   deletionTombstones: number;
+  dataUseGrants: number;
 }
 
 function countOf(db: SqliteDatabase, sql: string): number {
@@ -50,7 +56,49 @@ export function readBackupInventory(db: SqliteDatabase): BackupInventoryCounts {
       "SELECT COUNT(*) AS n FROM lag_connector_inbox WHERE status = 'accepted'",
     ),
     deletionTombstones: countOf(db, 'SELECT COUNT(*) AS n FROM dl_deletion_tombstones'),
+    dataUseGrants: countOf(db, 'SELECT COUNT(*) AS n FROM dl_data_use_grants'),
   };
+}
+
+/**
+ * Authenticated-inventory validation for a staging database that has NOT been
+ * migrated yet: the five legacy counts always match exactly; the scoped
+ * grant count is enforced whenever the manifest recorded one (F1-02+). A
+ * pre-0019 archive carries no grant count, and its pre-migration staging has
+ * no grants table to count.
+ */
+export function backupInventoryDisagrees(
+  db: SqliteDatabase,
+  expected: {
+    projects: number;
+    sources: number;
+    sourceRevisions: number;
+    pendingInboxEvents: number;
+    deletionTombstones: number;
+    dataUseGrants: number | null;
+  },
+): boolean {
+  if (
+    expected.projects !== countOf(db, 'SELECT COUNT(*) AS n FROM uc_projects') ||
+    expected.sources !== countOf(db, 'SELECT COUNT(*) AS n FROM se_sources') ||
+    expected.sourceRevisions !== countOf(db, 'SELECT COUNT(*) AS n FROM se_source_revisions') ||
+    expected.pendingInboxEvents !==
+      countOf(db, "SELECT COUNT(*) AS n FROM lag_connector_inbox WHERE status = 'accepted'") ||
+    expected.deletionTombstones !== countOf(db, 'SELECT COUNT(*) AS n FROM dl_deletion_tombstones')
+  ) {
+    return true;
+  }
+  if (expected.dataUseGrants === null) {
+    return false;
+  }
+  const grantsTable = db.get<{ name: string }>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'dl_data_use_grants'",
+  );
+  const actualGrants =
+    grantsTable === undefined
+      ? null
+      : countOf(db, 'SELECT COUNT(*) AS n FROM dl_data_use_grants');
+  return expected.dataUseGrants !== actualGrants;
 }
 
 export function maxAppliedMigrationVersion(db: SqliteDatabase): number {
@@ -71,15 +119,30 @@ export function restorableDatabaseIssue(
   if (db.all<Record<string, unknown>>('PRAGMA foreign_key_check').length > 0) {
     return 'embedded database has foreign-key violations';
   }
-  const permissionState = db.get<{ total: number; invalid: number }>(
+  const generationState = db.get<{ total: number; invalid: number }>(
     `SELECT COUNT(*) AS total,
-            SUM(CASE WHEN use_kind IN ('NEW_CONVERSATION_CAPTURE', 'CONTEXT_DELIVERY')
-                      AND state IN ('granted', 'revoked') AND generation >= 1
+            SUM(CASE WHEN use_kind IN ('NEW_CONVERSATION_CAPTURE', 'CONTEXT_DELIVERY',
+                                       'MANUAL_FILE_IMPORT', 'COGNITION_MODEL_PROCESSING')
+                      AND current_generation >= 1
                      THEN 0 ELSE 1 END) AS invalid
-     FROM dl_data_use_permissions`,
+     FROM dl_data_use_generations`,
   );
-  if (permissionState?.total !== 2 || (permissionState.invalid ?? 0) !== 0) {
-    return 'embedded database has invalid DataUsePermission state';
+  if (generationState?.total !== 4 || (generationState.invalid ?? 0) !== 0) {
+    return 'embedded database has invalid DataUse generation state';
+  }
+  const invalidGrants = countOf(
+    db,
+    `SELECT COUNT(*) AS n FROM dl_data_use_grants
+     WHERE use_kind NOT IN ('NEW_CONVERSATION_CAPTURE', 'CONTEXT_DELIVERY',
+                            'MANUAL_FILE_IMPORT', 'COGNITION_MODEL_PROCESSING')
+        OR state NOT IN ('active', 'revoked')
+        OR generation < 1
+        OR retention_policy != 'KEEP_UNTIL_USER_DELETES'
+        OR (processing_location IS NOT NULL AND processing_location NOT IN ('LOCAL', 'REMOTE'))
+        OR (profile_generation IS NOT NULL AND profile_generation < 1)`,
+  );
+  if (invalidGrants !== 0) {
+    return 'embedded database has invalid DataUseGrant state';
   }
   const installations = db.all<{ installation_id: string }>(
     'SELECT installation_id FROM app_installations',
@@ -270,10 +333,17 @@ export function restorableDatabaseIssue(
     `SELECT COUNT(*) AS n FROM se_source_revisions AS revision
      WHERE COALESCE((
        (revision.revision_kind = 'USER_PROMPT_SUBMITTED'
-         AND revision.stop_cycle IS NULL AND revision.stop_hook_active IS NULL)
+         AND revision.stop_cycle IS NULL AND revision.stop_hook_active IS NULL
+         AND revision.native_turn_id IS NOT NULL)
        OR
        (revision.revision_kind = 'ASSISTANT_STOP_OBSERVED'
-         AND revision.stop_cycle >= 1 AND revision.stop_hook_active IN (0, 1))
+         AND revision.stop_cycle >= 1 AND revision.stop_hook_active IN (0, 1)
+         AND revision.native_turn_id IS NOT NULL)
+       OR
+       (revision.revision_kind = 'MANUAL_FILE_IMPORTED'
+         AND revision.turn_id IS NULL AND revision.native_turn_id IS NULL
+         AND revision.stop_cycle IS NULL AND revision.stop_hook_active IS NULL
+         AND revision.agent_session_generation IS NULL)
      ), 0) = 0
      OR NOT EXISTS (
        SELECT 1 FROM se_sources AS source
@@ -304,6 +374,8 @@ export function restorableDatabaseIssue(
            (evidence.role = 'USER' AND revision.revision_kind = 'USER_PROMPT_SUBMITTED')
            OR (evidence.role = 'AGENT_GENERATED'
                AND revision.revision_kind = 'ASSISTANT_STOP_OBSERVED')
+           OR (evidence.role = 'DOCUMENT'
+               AND revision.revision_kind = 'MANUAL_FILE_IMPORTED')
          )
      )`,
   );
@@ -330,19 +402,39 @@ export function restorableDatabaseIssue(
   ) {
     return 'embedded database has a SourceEvidence content digest mismatch';
   }
-  // F1 spans are canonical full-body ranges: start at zero, end at the exact
-  // UTF-8 byte length, and hash to the content object's digest.
+  // F1 spans: every Evidence carries exactly one canonical full-body range
+  // (start zero, end the exact UTF-8 byte length, hashing to the content
+  // object's digest). Extra file paragraph spans must stay proper sub-ranges.
   const invalidSpans = countOf(
     db,
-    `SELECT COUNT(*) AS n
-     FROM se_evidence_spans AS span
-     JOIN se_evidence AS evidence ON evidence.evidence_id = span.evidence_id
-     JOIN se_source_revisions AS revision
-       ON revision.source_revision_id = evidence.source_revision_id
-     JOIN se_content_objects AS content ON content.content_id = revision.content_id
-     WHERE span.start_utf8_byte != 0
-        OR span.end_utf8_byte != length(CAST(content.payload AS BLOB))
-        OR span.quote_sha256 != content.sha256`,
+    `SELECT COUNT(*) AS n FROM se_evidence AS evidence
+     WHERE (
+       SELECT COUNT(*)
+       FROM se_evidence_spans AS span
+       JOIN se_source_revisions AS revision
+         ON revision.source_revision_id = evidence.source_revision_id
+       JOIN se_content_objects AS content ON content.content_id = revision.content_id
+       WHERE span.evidence_id = evidence.evidence_id
+         AND span.start_utf8_byte = 0
+         AND span.end_utf8_byte = length(CAST(content.payload AS BLOB))
+         AND span.quote_sha256 = content.sha256
+     ) != 1
+     OR EXISTS (
+       SELECT 1
+       FROM se_evidence_spans AS span
+       JOIN se_source_revisions AS revision
+         ON revision.source_revision_id = evidence.source_revision_id
+       JOIN se_content_objects AS content ON content.content_id = revision.content_id
+       WHERE span.evidence_id = evidence.evidence_id
+         AND NOT (
+           span.start_utf8_byte = 0
+           AND span.end_utf8_byte = length(CAST(content.payload AS BLOB))
+         )
+         AND (
+           span.end_utf8_byte <= span.start_utf8_byte
+           OR span.end_utf8_byte > length(CAST(content.payload AS BLOB))
+         )
+     )`,
   );
   if (invalidSpans !== 0) {
     return 'embedded database has an invalid EvidenceSpan canonical range';
@@ -362,7 +454,8 @@ export function checkpointTruncate(db: SqliteDatabase): void {
  */
 export function databaseReadable(db: SqliteDatabase): boolean {
   try {
-    db.get('SELECT COUNT(*) AS n FROM dl_data_use_permissions');
+    db.get('SELECT COUNT(*) AS n FROM dl_data_use_generations');
+    db.get('SELECT COUNT(*) AS n FROM dl_data_use_grants');
     db.get('SELECT COUNT(*) AS n FROM dl_deletion_generations');
     db.get('SELECT COUNT(*) AS n FROM dl_deletion_tombstones');
     db.get('SELECT COUNT(*) AS n FROM app_installations');
@@ -371,16 +464,70 @@ export function databaseReadable(db: SqliteDatabase): boolean {
     db.get('SELECT COUNT(*) AS n FROM app_activity_log');
     db.get('SELECT COUNT(*) AS n FROM app_needs_attention');
     db.get('SELECT COUNT(*) AS n FROM app_gap_marker_projection_receipts');
+    db.get('SELECT COUNT(*) AS n FROM app_configuration_values');
+    db.get('SELECT COUNT(*) AS n FROM uc_cognition_model_profiles');
     return true;
   } catch {
     return false;
   }
 }
 
-interface PermissionRow {
+interface UseGenerationRow {
   use_kind: string;
+  current_generation: number;
+  updated_at_ms: number;
+}
+
+interface GrantRow {
+  permission_id: string;
+  use_kind: string;
+  user_id: string;
+  agent_registration_id: string | null;
+  project_id: string | null;
+  source_id: string | null;
+  operation_id: string | null;
+  processing_location: string | null;
+  provider_id: string | null;
+  profile_generation: number | null;
   state: string;
   generation: number;
+  retention_policy: string;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+interface ConfigurationValueRow {
+  key: string;
+  value_json: string;
+  revision: number;
+  updated_at_ms: number;
+}
+
+interface ConfigurationRevisionRow {
+  revision_id: string;
+  key: string;
+  value_json: string | null;
+  expected_revision: number;
+  applied_revision: number;
+  apply_mode: string;
+  result: string;
+  created_at_ms: number;
+}
+
+interface ModelProfileRow {
+  profile_id: string;
+  adapter_kind: string;
+  endpoint_url: string;
+  model_id: string;
+  processing_location: string;
+  credential_ref: string | null;
+  credential_fingerprint: string | null;
+  input_budget_tokens: number;
+  output_budget_tokens: number;
+  timeout_ms: number;
+  state: string;
+  generation: number;
+  created_at_ms: number;
   updated_at_ms: number;
 }
 
@@ -452,8 +599,15 @@ export function mergeCurrentSafetyStateIntoStaging(
   current: SqliteDatabase,
   staging: SqliteDatabase,
 ): void {
-  const permissions = current.all<PermissionRow>(
-    'SELECT use_kind, state, generation, updated_at_ms FROM dl_data_use_permissions',
+  const useGenerations = current.all<UseGenerationRow>(
+    'SELECT use_kind, current_generation, updated_at_ms FROM dl_data_use_generations',
+  );
+  const grants = current.all<GrantRow>(
+    `SELECT permission_id, use_kind, user_id, agent_registration_id, project_id,
+            source_id, operation_id, processing_location, provider_id,
+            profile_generation, state, generation, retention_policy,
+            created_at_ms, updated_at_ms
+     FROM dl_data_use_grants`,
   );
   const generations = current.all<DeletionGenerationRow>(
     'SELECT target_type, target_key, generation, updated_at_ms FROM dl_deletion_generations',
@@ -465,6 +619,21 @@ export function mergeCurrentSafetyStateIntoStaging(
     'SELECT installation_id, control_center_port, created_at_ms FROM app_installations',
   );
   const settings = current.all<SettingRow>('SELECT key, value, updated_at_ms FROM app_settings');
+  const configurationValues = current.all<ConfigurationValueRow>(
+    'SELECT key, value_json, revision, updated_at_ms FROM app_configuration_values',
+  );
+  const configurationRevisions = current.all<ConfigurationRevisionRow>(
+    `SELECT revision_id, key, value_json, expected_revision, applied_revision,
+            apply_mode, result, created_at_ms
+     FROM app_configuration_revisions`,
+  );
+  const modelProfiles = current.all<ModelProfileRow>(
+    `SELECT profile_id, adapter_kind, endpoint_url, model_id, processing_location,
+            credential_ref, credential_fingerprint, input_budget_tokens,
+            output_budget_tokens, timeout_ms, state, generation,
+            created_at_ms, updated_at_ms
+     FROM uc_cognition_model_profiles`,
+  );
   const webSessions = current.all<WebSessionRow>(
     'SELECT session_id, secret_hash, csrf_token_hash, created_at_ms, expires_at_ms, last_seen_at_ms FROM app_web_sessions',
   );
@@ -480,19 +649,89 @@ export function mergeCurrentSafetyStateIntoStaging(
   );
 
   staging.transaction(() => {
-    for (const row of permissions) {
+    // Permission epochs never move backwards: per use kind the stronger
+    // generation survives. The grant set itself comes from the CURRENT
+    // database, so a revoked or absent grant is never widened by the backup.
+    // Grants are insert-only over time, so every grant id the staged import
+    // operations reference exists in this replacement set.
+    for (const row of useGenerations) {
       staging.run(
-        `INSERT INTO dl_data_use_permissions (use_kind, state, generation, updated_at_ms)
-         VALUES (?, ?, ?, ?)
+        `INSERT INTO dl_data_use_generations (use_kind, current_generation, updated_at_ms)
+         VALUES (?, ?, ?)
          ON CONFLICT (use_kind) DO UPDATE SET
-           state = excluded.state,
-           generation = excluded.generation,
-           updated_at_ms = excluded.updated_at_ms`,
+           current_generation = MAX(dl_data_use_generations.current_generation, excluded.current_generation),
+           updated_at_ms = MAX(dl_data_use_generations.updated_at_ms, excluded.updated_at_ms)`,
         row.use_kind,
-        row.state,
-        row.generation,
+        row.current_generation,
         row.updated_at_ms,
       );
+    }
+    staging.run('DELETE FROM dl_data_use_grants');
+    const danglingKinds = new Set<string>();
+    for (const row of grants) {
+      // Scoped references point at content objects (Project/Agent/Source)
+      // that the restored backup may not contain. A grant whose scope
+      // dangles cannot even exist in this database (its FK target is gone);
+      // it is dropped, never resurrected as active or revoked scope.
+      const projectDangling =
+        row.project_id !== null &&
+        staging.get<{ n: number }>(
+          'SELECT COUNT(*) AS n FROM uc_projects WHERE project_id = ?',
+          row.project_id,
+        )?.n === 0;
+      const agentDangling =
+        row.agent_registration_id !== null &&
+        staging.get<{ n: number }>(
+          'SELECT COUNT(*) AS n FROM uc_agent_registrations WHERE agent_registration_id = ?',
+          row.agent_registration_id,
+        )?.n === 0;
+      const sourceDangling =
+        row.source_id !== null &&
+        staging.get<{ n: number }>(
+          'SELECT COUNT(*) AS n FROM se_sources WHERE source_id = ?',
+          row.source_id,
+        )?.n === 0;
+      if (projectDangling || agentDangling || sourceDangling) {
+        danglingKinds.add(row.use_kind);
+        continue;
+      }
+      staging.run(
+        `INSERT INTO dl_data_use_grants (
+           permission_id, use_kind, user_id, agent_registration_id, project_id,
+           source_id, operation_id, processing_location, provider_id,
+           profile_generation, state, generation, retention_policy,
+           created_at_ms, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        row.permission_id,
+        row.use_kind,
+        row.user_id,
+        row.agent_registration_id,
+        row.project_id,
+        row.source_id,
+        row.operation_id,
+        row.processing_location,
+        row.provider_id,
+        row.profile_generation,
+        row.state,
+        row.generation,
+        row.retention_policy,
+        row.created_at_ms,
+        row.updated_at_ms,
+      );
+    }
+    if (danglingKinds.size > 0) {
+      // Dropping dangling grants is a grant-set change on every affected use
+      // kind: its epoch moves once more above both timelines.
+      const now = Date.now();
+      for (const useKind of danglingKinds) {
+        staging.run(
+          `UPDATE dl_data_use_generations
+           SET current_generation = current_generation + 1, updated_at_ms = ?
+           WHERE use_kind = ?`,
+          now,
+          useKind,
+        );
+      }
     }
     for (const row of generations) {
       staging.run(
@@ -578,6 +817,61 @@ export function mergeCurrentSafetyStateIntoStaging(
          ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at_ms = excluded.updated_at_ms`,
         row.key,
         row.value,
+        row.updated_at_ms,
+      );
+    }
+    // Typed configuration and model profile non-secret state are machine-local
+    // truth: the CURRENT database replaces the staged rows, and a profile
+    // generation carried by a scoped grant keeps referring to the same facts.
+    staging.run('DELETE FROM app_configuration_values');
+    for (const row of configurationValues) {
+      staging.run(
+        'INSERT INTO app_configuration_values (key, value_json, revision, updated_at_ms) VALUES (?, ?, ?, ?)',
+        row.key,
+        row.value_json,
+        row.revision,
+        row.updated_at_ms,
+      );
+    }
+    staging.run('DELETE FROM app_configuration_revisions');
+    for (const row of configurationRevisions) {
+      staging.run(
+        `INSERT INTO app_configuration_revisions
+           (revision_id, key, value_json, expected_revision, applied_revision,
+            apply_mode, result, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        row.revision_id,
+        row.key,
+        row.value_json,
+        row.expected_revision,
+        row.applied_revision,
+        row.apply_mode,
+        row.result,
+        row.created_at_ms,
+      );
+    }
+    staging.run('DELETE FROM uc_cognition_model_profiles');
+    for (const row of modelProfiles) {
+      staging.run(
+        `INSERT INTO uc_cognition_model_profiles
+           (profile_id, adapter_kind, endpoint_url, model_id, processing_location,
+            credential_ref, credential_fingerprint, input_budget_tokens,
+            output_budget_tokens, timeout_ms, state, generation,
+            created_at_ms, updated_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        row.profile_id,
+        row.adapter_kind,
+        row.endpoint_url,
+        row.model_id,
+        row.processing_location,
+        row.credential_ref,
+        row.credential_fingerprint,
+        row.input_budget_tokens,
+        row.output_budget_tokens,
+        row.timeout_ms,
+        row.state,
+        row.generation,
+        row.created_at_ms,
         row.updated_at_ms,
       );
     }
@@ -675,15 +969,30 @@ export function mergeCurrentSafetyStateIntoStaging(
 }
 
 /**
- * Unreadable-current-database path: the backup's own permission state must
- * never take effect (default deny). Accepted payloads from an unverified
- * lineage cannot be executed safely and ConnectorInbox is only a short-lived
- * buffer, so they are terminally discarded and content-cleared with an audit
- * record instead of being parked forever in an ownerless state.
+ * Unreadable-current-database path: the backup's own grant set must never
+ * take effect (default deny). Every use kind moves to a fresh generation
+ * above the backup's own epoch and every active grant is revoked, so the
+ * restored state starts with an empty active grant set. Accepted payloads
+ * from an unverified lineage cannot be executed safely and ConnectorInbox is
+ * only a short-lived buffer, so they are terminally discarded and
+ * content-cleared with an audit record instead of being parked forever in an
+ * ownerless state.
  */
 export function forceDefaultDenyPermissions(staging: SqliteDatabase, nowMs: number): number {
   staging.run(
-    "UPDATE dl_data_use_permissions SET state = 'revoked', generation = generation + 1, updated_at_ms = ?",
+    'UPDATE dl_data_use_generations SET current_generation = current_generation + 1, updated_at_ms = ?',
+    nowMs,
+  );
+  staging.run(
+    `UPDATE dl_data_use_grants
+     SET state = 'revoked',
+         generation = (
+           SELECT generation_row.current_generation
+           FROM dl_data_use_generations AS generation_row
+           WHERE generation_row.use_kind = dl_data_use_grants.use_kind
+         ),
+         updated_at_ms = ?
+     WHERE state = 'active'`,
     nowMs,
   );
   const discarded = staging.run(

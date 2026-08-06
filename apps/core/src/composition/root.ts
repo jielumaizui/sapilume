@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import {
   agentBindingCredentialAccount,
   bootstrapCredentialAccount,
+  LLM_PROFILE_CREDENTIAL_SERVICE,
+  llmProfileCredentialAccount,
 } from '@sapilume/contracts/credential-account';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import {
@@ -20,6 +22,8 @@ import {
   SqliteSettingsRepository,
 } from '../adapters/sqlite/installation-repository.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
+import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
+import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
 import {
@@ -46,6 +50,8 @@ import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { SourceIngestion } from '../application/source-ingestion.js';
+import { ConfigurationCatalog } from '../application/configuration-catalog.js';
+import { ModelProfileService } from '../application/model-profiles.js';
 import { ConnectorTurns } from '../modules/connector-turn/connector-turn.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 import { ActivityLog } from '../support/activity-log.js';
@@ -141,6 +147,9 @@ interface CoreStack {
   userControl: UserControl;
   dataLifecycle: DataLifecycle;
   sourceEvidence: SourceEvidence;
+  sourceIngestion: SourceIngestion;
+  configurationCatalog: ConfigurationCatalog;
+  modelProfiles: ModelProfileService;
   agentGateway: LocalAgentGateway;
   durableWorkRunner: DurableWorkRunner;
   activityLog: ActivityLog;
@@ -276,13 +285,27 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       const installations = new SqliteInstallationRepository(database);
       const settings = new SqliteSettingsRepository(database);
       const sessions = new SqliteWebSessionRepository(database, config.webSessionTtlMs.value);
-      const userControl = new UserControl(new SqliteUserControlRepository(database));
+      const userControl = new UserControl(
+        new SqliteUserControlRepository(database),
+        new SqliteModelProfileRepository(database),
+      );
       const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
       const sourceEvidence = new SourceEvidence(
         new SqliteSourceEvidenceRepository(database),
         dataLifecycle,
+        new SqliteConfigurationRepository(database),
       );
-      const sourceIngestion = new SourceIngestion(sourceEvidence);
+      const sourceIngestion = new SourceIngestion(sourceEvidence, {
+        dataLifecycle,
+        transact: <T>(operation: () => T): T => database.transaction(operation),
+      });
+      const configurationCatalog = new ConfigurationCatalog(sourceEvidence);
+      const modelProfiles = new ModelProfileService({
+        userControl,
+        credentials: registeredCredentials,
+        credentialService: LLM_PROFILE_CREDENTIAL_SERVICE,
+        credentialAccountFor: llmProfileCredentialAccount,
+      });
       const connectorInbox = new SqliteConnectorInboxRepository(database);
       const connectorTurns = new ConnectorTurns(new SqliteConnectorTurnRepository(database));
 
@@ -312,7 +335,6 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         credentials: registeredCredentials,
         bindingCredentialAccount: (agentType) =>
           agentBindingCredentialAccount(requestedDataDir, agentType),
-        dataUsesProvider: () => dataLifecycle.getPermissions(),
         inbox: connectorInbox,
         turns: connectorTurns,
         sourceEvidence,
@@ -435,6 +457,9 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         userControl,
         dataLifecycle,
         sourceEvidence,
+        sourceIngestion,
+        configurationCatalog,
+        modelProfiles,
         agentGateway,
         durableWorkRunner,
         activityLog,
@@ -551,6 +576,9 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       target.needsAttention = stack.needsAttention;
       target.activityLog = stack.activityLog;
       target.diagnosticsReadModel = stack.diagnosticsReadModel;
+      target.sourceIngestion = stack.sourceIngestion;
+      target.configurationCatalog = stack.configurationCatalog;
+      target.modelProfiles = stack.modelProfiles;
     };
 
     // Backup create/restore serialize on a process-local flag: a restore
@@ -844,6 +872,9 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         uiDir: options.uiDir ?? process.env['SAPILUME_UI_DIR'] ?? defaultControlCenterUiDir,
         sessionBootstrap,
         backupRestore,
+        sourceIngestion: live.stack.sourceIngestion,
+        configurationCatalog: live.stack.configurationCatalog,
+        modelProfiles: live.stack.modelProfiles,
         sessionEndWatcher,
         transaction: <T>(operation: () => T): T => live.stack.db.transaction(operation),
         requestGate,

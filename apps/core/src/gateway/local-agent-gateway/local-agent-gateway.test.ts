@@ -32,6 +32,7 @@ import {
   type CodexSurfaceProbe,
 } from './local-agent-gateway.js';
 
+
 function probeReturning(result: CodexProbeResult): CodexInstallationProbe {
   return { probeCodex: () => Promise.resolve(result) };
 }
@@ -142,7 +143,6 @@ describe('LocalAgentGateway catalog sync', () => {
       sessions: new SqliteAgentSessionRepository(db),
       credentials: new InMemorySecureCredentialStore(),
       bindingCredentialAccount: () => 'binding-test-codex',
-      dataUsesProvider: () => dataLifecycle.getPermissions(),
     inbox: new SqliteConnectorInboxRepository(db),
     turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
     sourceEvidence,
@@ -326,7 +326,6 @@ describe('LocalAgentGateway catalog sync', () => {
       sessions: new SqliteAgentSessionRepository(db),
       credentials: new InMemorySecureCredentialStore(),
       bindingCredentialAccount: () => 'binding-test-codex',
-      dataUsesProvider: () => secondDataLifecycle.getPermissions(),
       inbox: new SqliteConnectorInboxRepository(db),
       turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
       sourceEvidence: secondEvidence,

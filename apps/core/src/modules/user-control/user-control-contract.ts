@@ -182,3 +182,84 @@ export const AgentProjectMappingCommandSchema = z
 export const AgentProjectMappingRemoveCommandSchema = z
   .object({ mappingId: z.string().min(1) })
   .strict();
+
+/** The first Sapilume ModelRole specialization: the OpenAI-compatible LLM. */
+export const ModelAdapterKindSchema = z.enum(['OPENAI_COMPATIBLE']);
+export type ModelAdapterKind = z.infer<typeof ModelAdapterKindSchema>;
+
+export const ModelProcessingLocationSchema = z.enum(['LOCAL', 'REMOTE']);
+export type ModelProcessingLocation = z.infer<typeof ModelProcessingLocationSchema>;
+
+export const CognitionModelProfileStateSchema = z.enum([
+  'candidate',
+  'verified',
+  'active',
+  'retired',
+]);
+export type CognitionModelProfileState = z.infer<typeof CognitionModelProfileStateSchema>;
+
+/**
+ * Non-secret CognitionModelProfile state (design §8.3). The secret lives only
+ * in the SecureCredentialStore; the database carries its account reference
+ * and irreversible fingerprint. Editing provider/model/location bumps the
+ * generation so older scoped grants stop matching.
+ */
+export const CognitionModelProfileSchema = z
+  .object({
+    profileId: z.string().min(1),
+    adapterKind: ModelAdapterKindSchema,
+    endpointUrl: z.string().min(1),
+    modelId: z.string().min(1),
+    processingLocation: ModelProcessingLocationSchema,
+    credentialRef: z.string().min(1).nullable(),
+    credentialFingerprint: z.string().min(1).nullable(),
+    inputBudgetTokens: z.number().int().min(1),
+    outputBudgetTokens: z.number().int().min(1),
+    timeoutMs: z.number().int().min(1000).max(120000),
+    state: CognitionModelProfileStateSchema,
+    generation: z.number().int().min(1),
+    createdAtMs: z.number().int().nonnegative(),
+    updatedAtMs: z.number().int().nonnegative(),
+  })
+  .strict()
+  .superRefine((profile, context) => {
+    if ((profile.credentialRef === null) !== (profile.credentialFingerprint === null)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['credentialRef'],
+        message: 'credential reference and fingerprint disagree',
+      });
+    }
+  });
+export type CognitionModelProfile = z.infer<typeof CognitionModelProfileSchema>;
+
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+/**
+ * Endpoint classification (implementation plan §9.3): no query, fragment or
+ * userinfo; loopback literals are LOCAL; every other host is REMOTE and must
+ * use HTTPS. Returns null for anything outside that contract.
+ */
+export function classifyModelEndpoint(endpointUrl: string): {
+  processingLocation: ModelProcessingLocation;
+} | null {
+  let url: URL;
+  try {
+    url = new URL(endpointUrl);
+  } catch {
+    return null;
+  }
+  if (url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return null;
+  }
+  if (LOOPBACK_HOSTNAMES.has(url.hostname.toLowerCase())) {
+    return { processingLocation: 'LOCAL' };
+  }
+  if (url.protocol !== 'https:') {
+    return null;
+  }
+  return { processingLocation: 'REMOTE' };
+}

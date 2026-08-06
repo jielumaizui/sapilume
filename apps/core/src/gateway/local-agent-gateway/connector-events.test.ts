@@ -16,6 +16,7 @@ import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evi
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import type { DataUseKind } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
@@ -32,6 +33,17 @@ import {
   type CodexPluginStatus,
 } from './local-agent-gateway.js';
 import { ConnectorCaptureLifecycle } from './connector-capture-lifecycle.js';
+
+function revokeEveryGrantOfKind(lifecycle: DataLifecycle, useKind: DataUseKind): void {
+  for (const grant of lifecycle
+    .listUseOverviews()
+    .find((overview) => overview.useKind === useKind)?.grants ?? []) {
+    if (grant.state === 'active') {
+      lifecycle.revokeGrant(grant.permissionId);
+    }
+  }
+}
+
 
 const DETECTED: CodexProbeResult = {
   cli: { version: '0.142.0', error: null },
@@ -96,7 +108,6 @@ describe('connector events: Inbox to SourceEvidence', () => {
       sessions: new SqliteAgentSessionRepository(db),
       credentials,
       bindingCredentialAccount: () => 'binding-test-codex',
-      dataUsesProvider: () => dataLifecycle.getPermissions(),
       inbox,
       turns,
       sourceEvidence,
@@ -162,7 +173,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
   }
 
   it('accepts an eligible user prompt, drains it to SourceEvidence and clears the payload', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
 
     const acceptance = await gateway.handleExchangeEvent(envelope(), bindingSecret);
     expect(acceptance).toMatchObject({ outcome: 'ACCEPTED', stopCycle: null });
@@ -221,7 +232,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
   });
 
   it('replays the same user event idempotently and flags conflicts', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
 
     const first = await gateway.handleExchangeEvent(envelope(), bindingSecret);
     const replay = await gateway.handleExchangeEvent(envelope(), bindingSecret);
@@ -236,7 +247,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
   });
 
   it('retains content-free replay receipts across a core epoch', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const promptEnvelope = envelope();
     const prompt = await gateway.handleExchangeEvent(promptEnvelope, bindingSecret);
     expect(gateway.drainInboxEvent(prompt.inboxId as string)).toBe('committed');
@@ -249,7 +260,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
     expect(gateway.drainInboxEvent(stop.inboxId as string)).toBe('committed');
 
     gateway.beginCoreEpoch();
-    dataLifecycle.revokeUse('NEW_CONVERSATION_CAPTURE');
+    revokeEveryGrantOfKind(dataLifecycle, 'NEW_CONVERSATION_CAPTURE');
 
     await expect(gateway.handleExchangeEvent(promptEnvelope, bindingSecret)).resolves.toMatchObject({
       outcome: 'NO_CHANGE_IDEMPOTENT',
@@ -284,7 +295,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
   });
 
   it('uses SourceEvidence and ConnectorTurn after bounded Inbox receipts expire', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const promptEnvelope = envelope();
     const prompt = await gateway.handleExchangeEvent(promptEnvelope, bindingSecret);
     gateway.drainInboxEvent(prompt.inboxId as string);
@@ -343,7 +354,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
   });
 
   it('assigns incrementing stop cycles; same bridge request replays idempotently', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const userFragment = await gateway.handleExchangeEvent(envelope(), bindingSecret);
     gateway.drainInboxEvent(userFragment.inboxId as string);
 
@@ -421,11 +432,11 @@ describe('connector events: Inbox to SourceEvidence', () => {
   }
 
   it('drains pre-revocation acceptances and rejects new events after revoke', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const accepted = await gateway.handleExchangeEvent(envelope(), bindingSecret);
     expect(accepted.outcome).toBe('ACCEPTED');
 
-    dataLifecycle.revokeUse('NEW_CONVERSATION_CAPTURE');
+    revokeEveryGrantOfKind(dataLifecycle, 'NEW_CONVERSATION_CAPTURE');
 
     // The in-flight accepted event drains; the revocation is prospective.
     expect(gateway.drainInboxEvent(accepted.inboxId as string)).toBe('committed');
@@ -438,7 +449,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
   });
 
   it('tombstone blocks late content across a restart: nothing resurrects', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const accepted = await gateway.handleExchangeEvent(envelope(), bindingSecret);
     expect(accepted.outcome).toBe('ACCEPTED');
     gateway.drainInboxEvent(accepted.inboxId as string);
@@ -479,7 +490,6 @@ describe('connector events: Inbox to SourceEvidence', () => {
       sessions: new SqliteAgentSessionRepository(db),
       credentials,
       bindingCredentialAccount: () => 'binding-test-codex',
-      dataUsesProvider: () => dataLifecycle.getPermissions(),
       inbox: new SqliteConnectorInboxRepository(db),
       turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
       sourceEvidence: reloadedEvidence,
@@ -514,7 +524,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
   });
 
   it('accepts a genuinely new event after deletion as a new source generation', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const first = await gateway.handleExchangeEvent(envelope(), bindingSecret);
     gateway.drainInboxEvent(first.inboxId as string);
     dataLifecycle.requestDeleteSource(conversationIdentity());
@@ -546,7 +556,6 @@ describe('connector events: Inbox to SourceEvidence', () => {
       sessions: new SqliteAgentSessionRepository(db),
       credentials,
       bindingCredentialAccount: () => 'binding-test-codex',
-      dataUsesProvider: () => dataLifecycle.getPermissions(),
       inbox,
       turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
       sourceEvidence,
@@ -556,7 +565,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
       agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
       database: db,
     });
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
 
     const first = await tightGateway.handleExchangeEvent(envelope(), bindingSecret);
     expect(first.outcome).toBe('ACCEPTED');
@@ -569,7 +578,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
   });
 
   it('clears the payload and marks the job failed when drain keeps failing', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const accepted = await gateway.handleExchangeEvent(envelope(), bindingSecret);
     const inboxId = accepted.inboxId as string;
 
@@ -603,7 +612,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
     });
     // Remove the default so cwd is the only resolution source.
     userControl.setAgentDefaultProject(registrationId, null);
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
 
     const acceptance = await gateway.handleExchangeEvent(
       envelope({ projectHint: { cwd: '/Users/alice/work' } }),
@@ -614,7 +623,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
   });
 
   it('discards a late Stop when the source was deleted before the prompt drained', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const accepted = await gateway.handleExchangeEvent(envelope(), bindingSecret);
     expect(accepted.outcome).toBe('ACCEPTED');
     // NOT drained yet.
@@ -646,7 +655,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
   });
 
   it('rejects invalid owner-state writes and terminally fails out-of-band corruption', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const accepted = await gateway.handleExchangeEvent(envelope(), bindingSecret);
     const inboxId = accepted.inboxId as string;
     expect(() =>
@@ -668,11 +677,11 @@ describe('connector events: Inbox to SourceEvidence', () => {
   });
 
   it('accepts an in-flight Stop after capture is revoked, but rejects new prompts', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const prompt = await gateway.handleExchangeEvent(envelope(), bindingSecret);
     expect(prompt.outcome).toBe('ACCEPTED');
 
-    dataLifecycle.revokeUse('NEW_CONVERSATION_CAPTURE');
+    revokeEveryGrantOfKind(dataLifecycle, 'NEW_CONVERSATION_CAPTURE');
 
     const stop = await gateway.handleExchangeEvent(
       envelope({
@@ -692,7 +701,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
   });
 
   it('flags a same-request Stop replay with different content as a conflict', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     await gateway.handleExchangeEvent(envelope(), bindingSecret);
     const stop = await gateway.handleExchangeEvent(
       envelope({
@@ -727,7 +736,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
   });
 
   it('assigns a fresh cycle after a terminal failure instead of colliding', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     await gateway.handleExchangeEvent(envelope(), bindingSecret);
     const stop1 = await gateway.handleExchangeEvent(
       envelope({

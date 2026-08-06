@@ -32,6 +32,7 @@ import {
   type CodexProbeResult,
 } from './local-agent-gateway.js';
 
+
 const SECRET_SENTINEL = 'sk-live-secret-sentinel-value';
 const PROMPT_SENTINEL = 'please remember my passphrase hunter2';
 
@@ -96,7 +97,6 @@ describe('secret and content hygiene scan', () => {
       sessions: new SqliteAgentSessionRepository(db),
       credentials,
       bindingCredentialAccount: () => 'binding-test-codex',
-      dataUsesProvider: () => dataLifecycle.getPermissions(),
       inbox: new SqliteConnectorInboxRepository(db),
       turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
       sourceEvidence,
@@ -130,7 +130,7 @@ describe('secret and content hygiene scan', () => {
     // Exercise real system paths with sentinel content flowing past them.
     const projectId = userControl.createProject(PROMPT_SENTINEL).projectId;
     userControl.setAgentDefaultProject(registrationId, projectId);
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const acceptance = await gateway.handleExchangeEvent(
       {
         schemaVersion: 1,

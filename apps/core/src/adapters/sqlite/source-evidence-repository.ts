@@ -3,11 +3,16 @@ import {
   EvidenceRecordSchema,
   EvidenceSpanJoinSchema,
   EvidenceSpanRecordSchema,
+  FileSourceRecordSchema,
+  ImportOperationRecordSchema,
   SourceRecordSchema,
   SourceRevisionRecordSchema,
   type EvidenceRecord,
   type EvidenceSpanJoin,
   type EvidenceSpanRecord,
+  type FileImportTransformCode,
+  type FileSourceRecord,
+  type ImportOperationRecord,
   type SourceRecord,
   type SourceRevisionRecord,
 } from '../../modules/source-evidence/source-evidence-contract.js';
@@ -25,10 +30,32 @@ interface SourceRow {
   project_status: string;
   source_generation: number;
   turn_id: string | null;
-  agent_registration_id: string;
-  connector_installation_id: string;
-  native_session_id: string;
+  agent_registration_id: string | null;
+  connector_installation_id: string | null;
+  native_session_id: string | null;
   native_turn_id: string | null;
+}
+
+interface FileSourceRow {
+  source_id: string;
+  import_operation_id: string;
+  original_sha256: string;
+  original_byte_length: number;
+  canonical_sha256: string;
+  canonical_byte_length: number;
+  transform_code: string;
+}
+
+interface ImportOperationRow {
+  import_operation_id: string;
+  import_request_id: string;
+  permission_id: string;
+  mode: string;
+  project_id: string;
+  user_id: string;
+  source_id: string;
+  original_sha256: string;
+  created_at_ms: number;
 }
 
 interface RevisionRow {
@@ -42,7 +69,7 @@ interface RevisionRow {
   turn_id: string | null;
   event_identity_key: string;
   acceptance_seq: number;
-  native_turn_id: string;
+  native_turn_id: string | null;
   stop_cycle: number | null;
   stop_hook_active: number | null;
   content_id: string;
@@ -96,7 +123,7 @@ const SOURCE_SELECT = `SELECT source.source_id, source.source_kind, source.sourc
        conversation.connector_installation_id, conversation.native_session_id,
        conversation.native_turn_id
   FROM se_sources AS source
-  JOIN se_conversation_sources AS conversation
+  LEFT JOIN se_conversation_sources AS conversation
     ON conversation.source_id = source.source_id`;
 
 const REVISION_SELECT = `SELECT source_revision_id, source_id, parent_source_revision_id,
@@ -180,6 +207,128 @@ export class SqliteSourceEvidenceRepository implements SourceEvidenceRepository 
         input.nativeSessionId,
         input.nativeTurnId,
         Date.now(),
+      ),
+    );
+    const created = this.findSourceById(sourceId);
+    if (created === null) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    return created;
+  }
+
+  findImportByRequestId(importRequestId: string): ImportOperationRecord | null {
+    const row = this.db.get<ImportOperationRow>(
+      `SELECT import_operation_id, import_request_id, permission_id, mode,
+              project_id, user_id, source_id, original_sha256, created_at_ms
+       FROM se_import_operations WHERE import_request_id = ?`,
+      importRequestId,
+    );
+    if (row === undefined) {
+      return null;
+    }
+    const parsed = ImportOperationRecordSchema.safeParse({
+      importOperationId: row.import_operation_id,
+      importRequestId: row.import_request_id,
+      permissionId: row.permission_id,
+      mode: row.mode,
+      projectId: row.project_id,
+      userId: row.user_id,
+      sourceId: row.source_id,
+      originalSha256: row.original_sha256,
+      createdAtMs: row.created_at_ms,
+    });
+    if (!parsed.success) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    return parsed.data;
+  }
+
+  findFileSource(sourceId: string): FileSourceRecord | null {
+    const row = this.db.get<FileSourceRow>(
+      `SELECT source_id, import_operation_id, original_sha256,
+              original_byte_length, canonical_sha256, canonical_byte_length,
+              transform_code
+       FROM se_file_sources WHERE source_id = ?`,
+      sourceId,
+    );
+    if (row === undefined) {
+      return null;
+    }
+    const parsed = FileSourceRecordSchema.safeParse({
+      sourceId: row.source_id,
+      importOperationId: row.import_operation_id,
+      originalSha256: row.original_sha256,
+      originalByteLength: row.original_byte_length,
+      canonicalSha256: row.canonical_sha256,
+      canonicalByteLength: row.canonical_byte_length,
+      transformCode: row.transform_code,
+    });
+    if (!parsed.success) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    return parsed.data;
+  }
+
+  insertManualFileSource(input: {
+    sourceKey: string;
+    projectId: string;
+    importOperationId: string;
+    importRequestId: string;
+    permissionId: string;
+    mode: 'IMPORT_ONLY' | 'IMPORT_AND_DISTILL';
+    userId: string;
+    originalSha256: string;
+    originalByteLength: number;
+    canonicalSha256: string;
+    canonicalByteLength: number;
+    transformCode: FileImportTransformCode;
+  }): SourceRecord {
+    const sourceId = randomUUID();
+    const now = Date.now();
+    this.requireOne(
+      this.db.run(
+        `INSERT INTO se_sources (
+           source_id, source_kind, source_key, project_id, project_status,
+           source_generation, created_at_ms
+         ) VALUES (?, 'MANUAL_FILE', ?, ?, 'RESOLVED', 1, ?)`,
+        sourceId,
+        input.sourceKey,
+        input.projectId,
+        now,
+      ),
+    );
+    this.requireOne(
+      this.db.run(
+        `INSERT INTO se_import_operations (
+           import_operation_id, import_request_id, permission_id, mode,
+           project_id, user_id, source_id, original_sha256, created_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        input.importOperationId,
+        input.importRequestId,
+        input.permissionId,
+        input.mode,
+        input.projectId,
+        input.userId,
+        sourceId,
+        input.originalSha256,
+        now,
+      ),
+    );
+    this.requireOne(
+      this.db.run(
+        `INSERT INTO se_file_sources (
+           source_id, import_operation_id, original_sha256,
+           original_byte_length, canonical_sha256, canonical_byte_length,
+           transform_code, created_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        sourceId,
+        input.importOperationId,
+        input.originalSha256,
+        input.originalByteLength,
+        input.canonicalSha256,
+        input.canonicalByteLength,
+        input.transformCode,
+        now,
       ),
     );
     const created = this.findSourceById(sourceId);
@@ -538,6 +687,8 @@ export class SqliteSourceEvidenceRepository implements SourceEvidenceRepository 
         }
       }
       this.db.run('DELETE FROM se_conversation_sources WHERE source_id = ?', source.source_id);
+      this.db.run('DELETE FROM se_file_sources WHERE source_id = ?', source.source_id);
+      this.db.run('DELETE FROM se_import_operations WHERE source_id = ?', source.source_id);
       this.db.run('DELETE FROM se_source_aliases WHERE source_id = ?', source.source_id);
       this.db.run('DELETE FROM se_sources WHERE source_id = ?', source.source_id);
     }

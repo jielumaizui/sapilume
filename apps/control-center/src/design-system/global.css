@@ -91,6 +91,9 @@ code {
 }
 
 input[type='text'],
+input[type='number'],
+input[type='password'],
+input[type='file'],
 select {
   min-height: var(--control-min-height);
   min-width: 0;

@@ -7,6 +7,7 @@ import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import type { DataUseKind } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 import {
   FakePlatformAdapter,
@@ -16,6 +17,17 @@ import { createBackup } from './backup-restore.js';
 import { restoreOfflineBackup } from './offline-restore.js';
 import { defaultMigrationsDir } from './paths.js';
 import { startCore, type RunningCore } from './root.js';
+
+function grantOverviewOf(db: SqliteDatabase, useKind: DataUseKind) {
+  const overview = new DataLifecycle(new SqliteDataLifecycleRepository(db))
+    .listUseOverviews()
+    .find((entry) => entry.useKind === useKind);
+  if (overview === undefined) {
+    throw new Error(`missing use kind ${useKind}`);
+  }
+  return overview;
+}
+
 
 const NOT_DETECTED_PROBE = {
   probeCodex: () =>
@@ -86,7 +98,7 @@ async function seedWithBackup(): Promise<{
   const userControl = new UserControl(new SqliteUserControlRepository(db));
   const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
   userControl.createProject('offline-alpha');
-  dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+  dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
   const backup = await createBackup(
     {
       dataDir: dir,
@@ -158,9 +170,10 @@ describe('offline restore (current database cannot serve)', () => {
     expect(
       new SqliteUserControlRepository(restored).listProjects().map((project) => project.name),
     ).toEqual(['offline-alpha']);
-    expect(
-      new SqliteDataLifecycleRepository(restored).getPermission('NEW_CONVERSATION_CAPTURE'),
-    ).toMatchObject({ state: 'revoked', generation: 3 });
+    const deniedCapture = grantOverviewOf(restored, 'NEW_CONVERSATION_CAPTURE');
+    expect(deniedCapture.generation).toBe(3);
+    expect(deniedCapture.grants.length).toBeGreaterThan(0);
+    expect(deniedCapture.grants.every((grant) => grant.state === 'revoked')).toBe(true);
   });
 
   it('merges safety state when the current database is readable (core merely stopped)', async () => {
@@ -194,10 +207,24 @@ describe('offline restore (current database cannot serve)', () => {
       new SqliteUserControlRepository(restored).listProjects().map((project) => project.name),
     ).toEqual(['offline-alpha']);
     // Current db had capture revoked at gen 1; the backup granted it (gen 2).
-    // The current (revoked) state wins the merge.
+    // The current (no active grant) state wins the merge: capture stays denied.
+    const mergedLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(restored));
+    const mergedUserId = new SqliteUserControlRepository(restored).getOrCreate().userId;
     expect(
-      new SqliteDataLifecycleRepository(restored).getPermission('NEW_CONVERSATION_CAPTURE'),
-    ).toMatchObject({ state: 'revoked' });
+      mergedLifecycle.checkEligibility({
+        useKind: 'NEW_CONVERSATION_CAPTURE',
+        scope: {
+          userId: mergedUserId,
+          agentRegistrationId: null,
+          projectId: null,
+          sourceId: null,
+          operationId: null,
+          processingLocation: null,
+          providerId: null,
+          profileGeneration: null,
+        },
+      }).eligible,
+    ).toBe(false);
   });
 
   it('restores into a fresh data directory without a confirmation flag', async () => {

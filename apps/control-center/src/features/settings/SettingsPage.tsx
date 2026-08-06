@@ -12,6 +12,8 @@ import type {
   ThemePreference,
 } from '../../preferences/ui-preferences';
 import { useSession } from '../../session/SessionProvider';
+import { FileConfigCard } from './FileConfigCard';
+import { ModelProfileCard } from './ModelProfileCard';
 import styles from './settings.module.css';
 
 type CopyState = 'idle' | 'copied' | 'failed';
@@ -133,6 +135,9 @@ export default function SettingsPage({
         </div>
         <p className={styles.scopeHint}>{t('settingsScopeHint', locale)}</p>
       </section>
+
+      <ModelProfileCard locale={locale} />
+      <FileConfigCard locale={locale} />
 
       <div className={styles.secondaryGrid}>
         <section aria-labelledby="stable-address-heading">

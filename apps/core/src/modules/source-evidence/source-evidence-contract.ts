@@ -13,37 +13,66 @@ export type SourceKind = z.infer<typeof SourceKindSchema>;
 export const SourceProjectStatusSchema = z.enum(['RESOLVED', 'LEGACY_PROJECT_UNRESOLVED']);
 export type SourceProjectStatus = z.infer<typeof SourceProjectStatusSchema>;
 
-export const SourceRecordSchema = z
-  .object({
-    sourceId: z.string().min(1),
-    sourceKind: SourceKindSchema,
-    /** Stable, opaque lineage key (conversation identity tuple for conversations). */
-    sourceKey: z.string().min(1),
-    projectId: z.string().min(1).nullable(),
-    projectStatus: SourceProjectStatusSchema,
-    sourceGeneration: z.number().int().min(1),
-    turnId: z.string().min(1).nullable(),
-    agentRegistrationId: z.string().min(1),
-    connectorInstallationId: z.string().min(1),
-    nativeSessionId: z.string().min(1),
-    nativeTurnId: z.string().min(1).nullable(),
-  })
-  .strict()
-  .superRefine((source, context) => {
-    if (
-      (source.projectStatus === 'RESOLVED') !==
-      (source.projectId !== null)
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['projectStatus'],
-        message: 'project status and project id disagree',
-      });
-    }
-  });
+const sourceProjectRefinement = (
+  source: { projectStatus: SourceProjectStatus; projectId: string | null },
+  context: z.RefinementCtx,
+): void => {
+  if ((source.projectStatus === 'RESOLVED') !== (source.projectId !== null)) {
+    context.addIssue({
+      code: 'custom',
+      path: ['projectStatus'],
+      message: 'project status and project id disagree',
+    });
+  }
+};
+
+/**
+ * One Source lineage. Conversation facts live only on AGENT_CONVERSATION
+ * sources; a MANUAL_FILE source never carries a turn or Agent identity.
+ */
+export const SourceRecordSchema = z.discriminatedUnion('sourceKind', [
+  z
+    .object({
+      sourceId: z.string().min(1),
+      sourceKind: z.literal('AGENT_CONVERSATION'),
+      /** Stable, opaque lineage key (conversation identity tuple). */
+      sourceKey: z.string().min(1),
+      projectId: z.string().min(1).nullable(),
+      projectStatus: SourceProjectStatusSchema,
+      sourceGeneration: z.number().int().min(1),
+      turnId: z.string().min(1).nullable(),
+      agentRegistrationId: z.string().min(1),
+      connectorInstallationId: z.string().min(1),
+      nativeSessionId: z.string().min(1),
+      nativeTurnId: z.string().min(1).nullable(),
+    })
+    .strict()
+    .superRefine(sourceProjectRefinement),
+  z
+    .object({
+      sourceId: z.string().min(1),
+      sourceKind: z.literal('MANUAL_FILE'),
+      /** Stable, opaque lineage key (the import operation identity). */
+      sourceKey: z.string().min(1),
+      projectId: z.string().min(1).nullable(),
+      projectStatus: SourceProjectStatusSchema,
+      sourceGeneration: z.number().int().min(1),
+      turnId: z.null(),
+      agentRegistrationId: z.null(),
+      connectorInstallationId: z.null(),
+      nativeSessionId: z.null(),
+      nativeTurnId: z.null(),
+    })
+    .strict()
+    .superRefine(sourceProjectRefinement),
+]);
 export type SourceRecord = z.infer<typeof SourceRecordSchema>;
 
-export const RevisionKindSchema = z.enum(['USER_PROMPT_SUBMITTED', 'ASSISTANT_STOP_OBSERVED']);
+export const RevisionKindSchema = z.enum([
+  'USER_PROMPT_SUBMITTED',
+  'ASSISTANT_STOP_OBSERVED',
+  'MANUAL_FILE_IMPORTED',
+]);
 export type RevisionKind = z.infer<typeof RevisionKindSchema>;
 
 export const CompletenessSchema = z.enum(['COMPLETE']);
@@ -61,7 +90,7 @@ export const SourceRevisionRecordSchema = z
     turnId: z.string().min(1).nullable(),
     eventIdentityKey: z.string().min(1),
     acceptanceSeq: z.number().int().min(1),
-    nativeTurnId: z.string().min(1),
+    nativeTurnId: z.string().min(1).nullable(),
     stopCycle: z.number().int().min(1).nullable(),
     stopHookActive: z.boolean().nullable(),
     contentId: z.string().min(1),
@@ -77,12 +106,18 @@ export const SourceRevisionRecordSchema = z
     const validKindState =
       revision.revisionKind === 'USER_PROMPT_SUBMITTED'
         ? revision.stopCycle === null && revision.stopHookActive === null
-        : revision.stopCycle !== null && revision.stopHookActive !== null;
+        : revision.revisionKind === 'ASSISTANT_STOP_OBSERVED'
+          ? revision.stopCycle !== null && revision.stopHookActive !== null
+          : revision.turnId === null &&
+            revision.nativeTurnId === null &&
+            revision.stopCycle === null &&
+            revision.stopHookActive === null &&
+            revision.agentSessionGeneration === null;
     if (!validKindState) {
       context.addIssue({
         code: 'custom',
         path: ['revisionKind'],
-        message: 'revision kind and Stop fields disagree',
+        message: 'revision kind and its kind-specific fields disagree',
       });
     }
   });
@@ -282,4 +317,130 @@ export interface DeletionBarrier {
 
 export interface DeletionBarrierPort {
   deletionBarrierFor(targetType: 'source', targetKey: string): DeletionBarrier | null;
+}
+
+/**
+ * The one user-adjustable file bound SourceEvidence owns (F1-02
+ * ConfigurationCatalog): the single-file import ceiling. The default, range
+ * and hard boundary have exactly this one declaration site.
+ */
+export const FILE_MAX_SIZE_MIB_KEY = 'file.max_size_mib';
+export const FILE_MAX_SIZE_MIB_DEFAULT = 10;
+export const FILE_MAX_SIZE_MIB_MIN = 1;
+export const FILE_MAX_SIZE_MIB_MAX = 10;
+
+/** Raw bytes are never rewritten except stripping one leading UTF-8 BOM. */
+export const FileImportTransformCodeSchema = z.enum(['IDENTITY', 'UTF8_BOM_STRIPPED']);
+export type FileImportTransformCode = z.infer<typeof FileImportTransformCodeSchema>;
+
+export const ImportFileModeSchema = z.enum(['IMPORT_ONLY', 'IMPORT_AND_DISTILL']);
+export type ImportFileMode = z.infer<typeof ImportFileModeSchema>;
+
+/** File-specific facts of one MANUAL_FILE Source (se_file_sources). */
+export const FileSourceRecordSchema = z
+  .object({
+    sourceId: z.string().min(1),
+    importOperationId: z.string().min(1),
+    originalSha256: z.string().min(1),
+    originalByteLength: z.number().int().nonnegative(),
+    canonicalSha256: z.string().min(1),
+    canonicalByteLength: z.number().int().nonnegative(),
+    transformCode: FileImportTransformCodeSchema,
+  })
+  .strict();
+export type FileSourceRecord = z.infer<typeof FileSourceRecordSchema>;
+
+/** One committed import action (se_import_operations); its id answers replay. */
+export const ImportOperationRecordSchema = z
+  .object({
+    importOperationId: z.string().min(1),
+    importRequestId: z.string().min(1),
+    permissionId: z.string().min(1),
+    mode: ImportFileModeSchema,
+    projectId: z.string().min(1),
+    userId: z.string().min(1),
+    sourceId: z.string().min(1),
+    originalSha256: z.string().min(1),
+    createdAtMs: z.number().int().nonnegative(),
+  })
+  .strict();
+export type ImportOperationRecord = z.infer<typeof ImportOperationRecordSchema>;
+
+/**
+ * The file-import commit command: digests and byte lengths are supplied by
+ * the application layer and re-verified against canonicalText by the owner.
+ */
+export const IngestManualFileCommandSchema = z
+  .object({
+    importOperationId: z.string().min(1),
+    importRequestId: z.string().min(1),
+    permissionId: z.string().min(1),
+    permissionGeneration: z.number().int().min(1),
+    mode: ImportFileModeSchema,
+    projectId: z.string().min(1),
+    userId: z.string().min(1),
+    originalSha256: z.string().min(1),
+    originalByteLength: z.number().int().nonnegative(),
+    canonicalSha256: z.string().min(1),
+    canonicalByteLength: z.number().int().nonnegative(),
+    transformCode: FileImportTransformCodeSchema,
+    canonicalText: z.string(),
+    receivedAtMs: z.number().int().nonnegative(),
+  })
+  .strict();
+export type IngestManualFileCommand = z.infer<typeof IngestManualFileCommandSchema>;
+
+export type SourceFileImportCommit = {
+  readonly outcome: 'COMMITTED' | 'REPLAYED';
+  readonly sourceId: string;
+  readonly sourceRevisionId: string;
+  readonly evidenceId: string;
+  readonly evidenceSpanId: string;
+};
+
+/** Typed configuration storage seam (app_*); owners route through it. */
+export interface StoredConfigurationValue {
+  readonly valueJson: string;
+  readonly revision: number;
+  readonly updatedAtMs: number;
+}
+
+export interface ConfigurationRevisionRecord {
+  readonly revisionId: string;
+  readonly key: string;
+  /** Null on reset and on rejected attempts (no content). */
+  readonly valueJson: string | null;
+  readonly expectedRevision: number;
+  readonly appliedRevision: number;
+  readonly applyMode: string;
+  readonly result: 'applied' | 'rejected';
+  readonly createdAtMs: number;
+}
+
+export interface ConfigurationStore {
+  transact<T>(operation: () => T): T;
+  readValue(key: string): StoredConfigurationValue | null;
+  saveValue(input: {
+    key: string;
+    valueJson: string;
+    expectedRevision: number;
+    applyMode: string;
+  }): number;
+  resetValue(input: { key: string; expectedRevision: number; applyMode: string }): number;
+  recordRejectedRevision(input: {
+    key: string;
+    expectedRevision: number;
+    applyMode: string;
+  }): void;
+  listRevisions(key: string): ConfigurationRevisionRecord[];
+}
+
+/** CAS failure on an owner typed configuration command. */
+export class ConfigurationRevisionConflict extends Error {
+  readonly code = 'CONFIGURATION_REVISION_CONFLICT';
+
+  constructor(readonly key: string) {
+    super(`Configuration key ${key} changed since the expected revision`);
+    this.name = 'ConfigurationRevisionConflict';
+  }
 }

@@ -15,8 +15,33 @@ describe('Control Center runtime contract', () => {
         },
         projects: [{ projectId: 'project-1', name: 'Alpha' }],
         dataUses: [
-          { useKind: 'NEW_CONVERSATION_CAPTURE', state: 'revoked', generation: 1 },
-          { useKind: 'CONTEXT_DELIVERY', state: 'granted', generation: 4 },
+          {
+            useKind: 'NEW_CONVERSATION_CAPTURE',
+            generation: 1,
+            grants: [],
+          },
+          {
+            useKind: 'CONTEXT_DELIVERY',
+            generation: 4,
+            grants: [
+              {
+                permissionId: 'grant-1',
+                useKind: 'CONTEXT_DELIVERY',
+                agentRegistrationId: null,
+                projectId: null,
+                sourceId: null,
+                operationId: null,
+                processingLocation: null,
+                providerId: null,
+                profileGeneration: null,
+                state: 'active',
+                generation: 4,
+                retentionPolicy: 'KEEP_UNTIL_USER_DELETES',
+                createdAtMs: 1,
+                updatedAtMs: 1,
+              },
+            ],
+          },
         ],
         agents: [
           {

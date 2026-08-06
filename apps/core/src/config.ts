@@ -163,6 +163,27 @@ export const config = {
     defaultSource: 'F0-07 bounded owner polling cadence; due work also runs immediately at boot',
     adjustableBy: 'owning slice after measurement',
   }),
+  importMultipartMaxFields: entry({
+    value: 8,
+    unit: 'fields',
+    owner: 'loopback-http',
+    defaultSource: 'F1-02 bound on the whitelisted import form fields (3 used, headroom for replay-safe duplicates)',
+    adjustableBy: 'owning slice after measurement',
+  }),
+  importMultipartMaxFieldSizeBytes: entry({
+    value: 1024,
+    unit: 'bytes',
+    owner: 'loopback-http',
+    defaultSource: 'F1-02 bound on one import field value (ids, mode token)',
+    adjustableBy: 'owning slice after measurement',
+  }),
+  importMultipartMaxParts: entry({
+    value: 12,
+    unit: 'parts',
+    owner: 'loopback-http',
+    defaultSource: 'F1-02 bound on total multipart parts so a hostile stream cannot exhaust parsing',
+    adjustableBy: 'owning slice after measurement',
+  }),
   backupManagedRetentionCount: entry({
     value: 10,
     unit: 'archives',

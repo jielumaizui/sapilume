@@ -371,3 +371,238 @@ describe('source ingestion: accepted conversation events become exact evidence',
     ).toEqual([]);
   });
 });
+
+
+describe('source ingestion: manual file import (F1-02)', () => {
+  let dir: string;
+  let db: SqliteDatabase;
+  let userControl: UserControl;
+  let dataLifecycle: DataLifecycle;
+  let sourceEvidence: SourceEvidence;
+  let ingestion: SourceIngestion;
+  let projectId: string;
+  let userId: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'sapilume-file-import-'));
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    userControl = new UserControl(new SqliteUserControlRepository(db));
+    dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle);
+    ingestion = new SourceIngestion(sourceEvidence, {
+      dataLifecycle,
+      transact: <T>(operation: () => T): T => db.transaction(operation),
+    });
+    projectId = userControl.createProject('Alpha').projectId;
+    userId = userControl.getState().userId;
+  });
+
+  afterEach(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const MIB = 1024 * 1024;
+
+  function importCommand(overrides: Record<string, unknown> = {}) {
+    const { text, ...rest } = overrides;
+    const resolvedText = (text as string | undefined) ?? '# 标题\n\n第一段 first\n\n第二段 second 世界\n';
+    return {
+      importRequestId: 'import-request-1',
+      projectId,
+      userId,
+      mode: 'IMPORT_ONLY',
+      fileName: 'notes.md',
+      declaredContentType: 'text/markdown',
+      bytes: Buffer.from(resolvedText, 'utf8'),
+      maxSizeBytes: 10 * MIB,
+      ...rest,
+    } as const;
+  }
+
+  it('imports a UTF-8 markdown file stripping only the BOM', () => {
+    const text = '# 标题\n\n第一段 first\n\n第二段 second 世界\n';
+    const bytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text, 'utf8')]);
+    const result = ingestion.importManualFile(importCommand({ bytes }));
+
+    expect(result.outcome).toBe('COMMITTED');
+    expect(result.transformCode).toBe('UTF8_BOM_STRIPPED');
+    expect(result.originalByteLength).toBe(bytes.length);
+    expect(result.canonicalByteLength).toBe(bytes.length - 3);
+    const canonicalSha = `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`;
+    expect(result.canonicalSha256).toBe(canonicalSha);
+    expect(result.originalSha256).toBe(
+      `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+    );
+
+    const fileSource = db.get<{
+      import_operation_id: string;
+      original_sha256: string;
+      original_byte_length: number;
+      canonical_sha256: string;
+      canonical_byte_length: number;
+      transform_code: string;
+    }>('SELECT * FROM se_file_sources WHERE source_id = ?', result.sourceId);
+    expect(fileSource).toMatchObject({
+      original_sha256: result.originalSha256,
+      original_byte_length: bytes.length,
+      canonical_sha256: canonicalSha,
+      canonical_byte_length: bytes.length - 3,
+      transform_code: 'UTF8_BOM_STRIPPED',
+    });
+
+    const source = sourceEvidence.findSourceById(result.sourceId);
+    expect(source).toMatchObject({
+      sourceKind: 'MANUAL_FILE',
+      projectId,
+      projectStatus: 'RESOLVED',
+      turnId: null,
+      agentRegistrationId: null,
+    });
+
+    // The content object holds the canonical text byte-for-byte.
+    const revision = sourceEvidence.findCommittedEvent(`file\u0000import-request-1`);
+    expect(revision).toMatchObject({
+      sourceRevisionId: result.sourceRevisionId,
+      revisionKind: 'MANUAL_FILE_IMPORTED',
+      turnId: null,
+      nativeTurnId: null,
+      stopCycle: null,
+      stopHookActive: null,
+      agentSessionGeneration: null,
+      projectId,
+    });
+    const content = db.get<{ payload: string }>(
+      'SELECT content.payload FROM se_content_objects AS content JOIN se_source_revisions AS revision ON revision.content_id = content.content_id WHERE revision.source_revision_id = ?',
+      result.sourceRevisionId,
+    );
+    expect(content?.payload).toBe(text);
+
+    // One canonical full-body span plus one span per paragraph (3 paragraphs).
+    const spans = db.all<{ start_utf8_byte: number; end_utf8_byte: number; quote_sha256: string }>(
+      `SELECT span.start_utf8_byte, span.end_utf8_byte, span.quote_sha256
+       FROM se_evidence_spans AS span
+       JOIN se_evidence AS evidence ON evidence.evidence_id = span.evidence_id
+       WHERE evidence.source_revision_id = ?
+       ORDER BY span.start_utf8_byte`,
+      result.sourceRevisionId,
+    );
+    expect(spans.length).toBe(4);
+    const canonical = spans.find(
+      (span) => span.start_utf8_byte === 0 && span.end_utf8_byte === bytes.length - 3,
+    );
+    expect(canonical?.quote_sha256).toBe(canonicalSha);
+    const paragraphs = spans.filter((span) => span !== canonical);
+    expect(paragraphs).toHaveLength(3);
+
+    // The click authorized exactly this operation, nothing wider.
+    const operation = db.get<{
+      permission_id: string;
+      mode: string;
+      import_request_id: string;
+    }>('SELECT permission_id, mode, import_request_id FROM se_import_operations WHERE source_id = ?', result.sourceId);
+    expect(operation).toMatchObject({ mode: 'IMPORT_ONLY', import_request_id: 'import-request-1' });
+    const importOperationId = fileSource?.import_operation_id as string;
+    const granted = dataLifecycle.checkEligibility({
+      useKind: 'MANUAL_FILE_IMPORT',
+      scope: {
+        userId, projectId, agentRegistrationId: null, sourceId: null,
+        operationId: importOperationId, processingLocation: null, providerId: null,
+        profileGeneration: null,
+      },
+    });
+    expect(granted).toMatchObject({ eligible: true, matchedPermissionIds: [operation?.permission_id] });
+    const other = dataLifecycle.checkEligibility({
+      useKind: 'MANUAL_FILE_IMPORT',
+      scope: {
+        userId, projectId, agentRegistrationId: null, sourceId: null,
+        operationId: 'some-other-operation', processingLocation: null, providerId: null,
+        profileGeneration: null,
+      },
+    });
+    expect(other.eligible).toBe(false);
+  });
+
+  it('keeps CRLF and every other byte untouched when there is no BOM', () => {
+    const text = 'line one\r\n\r\nline two \u00e9\r\n';
+    const result = ingestion.importManualFile(importCommand({ text, fileName: 'a.txt', declaredContentType: 'text/plain' }));
+    expect(result.transformCode).toBe('IDENTITY');
+    expect(result.canonicalByteLength).toBe(Buffer.byteLength(text, 'utf8'));
+    const content = db.get<{ payload: string }>(
+      'SELECT content.payload FROM se_content_objects AS content JOIN se_source_revisions AS revision ON revision.content_id = content.content_id WHERE revision.source_revision_id = ?',
+      result.sourceRevisionId,
+    );
+    expect(content?.payload).toBe(text);
+  });
+
+  it('rejects invalid UTF-8 bytes without creating anything', () => {
+    const bytes = Buffer.from([0xff, 0xfe, 0x41, 0x42]);
+    expect(() => ingestion.importManualFile(importCommand({ bytes, fileName: 'bad.txt', declaredContentType: 'text/plain' }))).toThrowError(
+      expect.objectContaining({ code: 'SOURCE_FILE_IMPORT_INVALID' }),
+    );
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_import_operations')?.n).toBe(0);
+    expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM se_sources WHERE source_kind = 'MANUAL_FILE'")?.n).toBe(0);
+  });
+
+  it('rejects a file over the effective size limit', () => {
+    const bytes = Buffer.alloc(2048, 0x61);
+    expect(() => ingestion.importManualFile(importCommand({ bytes, fileName: 'big.txt', declaredContentType: 'text/plain', maxSizeBytes: 1024 }))).toThrowError(
+      expect.objectContaining({ code: 'FILE_TOO_LARGE' }),
+    );
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_import_operations')?.n).toBe(0);
+  });
+
+  it('rejects an unsupported extension and a MIME/extension mismatch', () => {
+    expect(() => ingestion.importManualFile(importCommand({ fileName: 'image.png', declaredContentType: 'image/png' }))).toThrowError(
+      expect.objectContaining({ code: 'SOURCE_FILE_IMPORT_INVALID' }),
+    );
+    expect(() => ingestion.importManualFile(importCommand({ fileName: 'notes.md', declaredContentType: 'application/octet-stream' }))).toThrowError(
+      expect.objectContaining({ code: 'SOURCE_FILE_IMPORT_INVALID' }),
+    );
+    expect(() => ingestion.importManualFile(importCommand({ fileName: 'notes.md', declaredContentType: 'image/png' }))).toThrowError(
+      expect.objectContaining({ code: 'SOURCE_FILE_IMPORT_INVALID' }),
+    );
+  });
+
+  it('replays the same importRequestId into the same Source and rejects conflicting facts', () => {
+    const first = ingestion.importManualFile(importCommand({}));
+    const replay = ingestion.importManualFile(importCommand({}));
+    expect(replay.outcome).toBe('REPLAYED');
+    expect(replay.sourceId).toBe(first.sourceId);
+    expect(replay.sourceRevisionId).toBe(first.sourceRevisionId);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_import_operations')?.n).toBe(1);
+
+    expect(() => ingestion.importManualFile(importCommand({ text: 'different body' }))).toThrowError(
+      expect.objectContaining({ code: 'IMPORT_REQUEST_CONFLICT' }),
+    );
+    expect(() => ingestion.importManualFile(importCommand({ mode: 'IMPORT_ONLY', projectId: userControl.createProject('Beta').projectId }))).toThrowError(
+      expect.objectContaining({ code: 'IMPORT_REQUEST_CONFLICT' }),
+    );
+  });
+
+  it('shares the content object for identical bytes while keeping two provenance Sources', () => {
+    const text = 'identical bytes for two imports';
+    const first = ingestion.importManualFile(importCommand({ text }));
+    const second = ingestion.importManualFile(importCommand({ text, importRequestId: 'import-request-2' }));
+
+    expect(second.outcome).toBe('COMMITTED');
+    expect(second.sourceId).not.toBe(first.sourceId);
+    const contentIds = db.all<{ content_id: string }>(
+      `SELECT revision.content_id FROM se_source_revisions AS revision
+       WHERE revision.source_revision_id IN (?, ?)`,
+      first.sourceRevisionId,
+      second.sourceRevisionId,
+    );
+    expect(contentIds[0]?.content_id).toBe(contentIds[1]?.content_id);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_import_operations')?.n).toBe(2);
+  });
+
+  it('IMPORT_AND_DISTILL returns MODEL_PIPELINE_NOT_AVAILABLE and creates no fake work', () => {
+    expect(() => ingestion.importManualFile(importCommand({ mode: 'IMPORT_AND_DISTILL', importRequestId: 'import-request-distill' }))).toThrowError(
+      expect.objectContaining({ code: 'MODEL_PIPELINE_NOT_AVAILABLE' }),
+    );
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_import_operations')?.n).toBe(0);
+    expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM dl_data_use_grants WHERE use_kind = 'MANUAL_FILE_IMPORT'")?.n).toBe(0);
+  });
+});

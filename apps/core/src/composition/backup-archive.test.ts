@@ -28,6 +28,7 @@ function makeManifest(overrides: Partial<BackupManifest> = {}): BackupManifest {
       sourceRevisions: 9,
       pendingInboxEvents: 1,
       deletionTombstones: 4,
+      dataUseGrants: 2,
     },
     ...overrides,
   };

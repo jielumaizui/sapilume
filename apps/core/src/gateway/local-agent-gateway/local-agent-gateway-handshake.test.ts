@@ -30,6 +30,7 @@ import {
   type CodexPluginStatus,
 } from './local-agent-gateway.js';
 
+
 const DETECTED: CodexProbeResult = {
   cli: { version: '0.142.0', error: null },
   desktop: { version: null, error: null },
@@ -100,7 +101,6 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
       sessions: new SqliteAgentSessionRepository(db),
       credentials,
       bindingCredentialAccount: () => 'binding-test-codex',
-      dataUsesProvider: () => dataLifecycle.getPermissions(),
     inbox: new SqliteConnectorInboxRepository(db),
     turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
     sourceEvidence,
@@ -128,10 +128,9 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
       preference: 'enabled',
     });
     expect(response.bindingKeychainAccount).toEqual(expect.any(String));
-    expect(response.dataUses).toEqual([
-      { useKind: 'NEW_CONVERSATION_CAPTURE', state: 'revoked', generation: 1 },
-      { useKind: 'CONTEXT_DELIVERY', state: 'revoked', generation: 1 },
-    ]);
+    // v9: the handshake never projects a global dataUses copy; scoped
+    // eligibility is decided per preflight/exchange by the core.
+    expect(response).not.toHaveProperty('dataUses');
 
     const secret = await credentials.read(
       AGENT_BINDING_CREDENTIAL_SERVICE,
@@ -512,7 +511,6 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
       sessions: new SqliteAgentSessionRepository(db),
       credentials: gated,
       bindingCredentialAccount: () => 'binding-test-codex',
-      dataUsesProvider: () => dataLifecycle.getPermissions(),
       inbox: new SqliteConnectorInboxRepository(db),
       turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
       sourceEvidence,

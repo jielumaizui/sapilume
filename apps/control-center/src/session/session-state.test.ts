@@ -18,8 +18,10 @@ function sessionFixture(): ControlCenterSession {
     },
     projects: [{ projectId: 'project-1', name: 'Alpha' }],
     dataUses: [
-      { useKind: 'NEW_CONVERSATION_CAPTURE', state: 'revoked', generation: 1 },
-      { useKind: 'CONTEXT_DELIVERY', state: 'revoked', generation: 1 },
+      { useKind: 'NEW_CONVERSATION_CAPTURE', generation: 1, grants: [] },
+      { useKind: 'CONTEXT_DELIVERY', generation: 1, grants: [] },
+      { useKind: 'MANUAL_FILE_IMPORT', generation: 1, grants: [] },
+      { useKind: 'COGNITION_MODEL_PROCESSING', generation: 1, grants: [] },
     ],
     agents: [],
     needsAttention: [],

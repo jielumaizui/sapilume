@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
-  DataUsePermissionViewSchema,
+  DataUseGrantSchema,
+  type DataUseGrant,
   type DataUseKind,
-  type DataUsePermissionView,
-  type DataUseState,
+  type ParsedGrantDataUseCommand,
 } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import {
   DataLifecycleStateCorrupt,
@@ -16,10 +16,22 @@ import {
 
 import type { SqliteDatabase } from './database.js';
 
-interface PermissionRow {
+interface GrantRow {
+  permission_id: string;
   use_kind: string;
+  user_id: string;
+  agent_registration_id: string | null;
+  project_id: string | null;
+  source_id: string | null;
+  operation_id: string | null;
+  processing_location: string | null;
+  provider_id: string | null;
+  profile_generation: number | null;
   state: string;
   generation: number;
+  retention_policy: string;
+  created_at_ms: number;
+  updated_at_ms: number;
 }
 
 interface DeletionWorkRow {
@@ -46,6 +58,13 @@ interface FailedDeletionRow {
   attempts: number;
 }
 
+const GRANT_SELECT = `SELECT grant.permission_id, grant.use_kind, grant.user_id,
+       grant.agent_registration_id, grant.project_id, grant.source_id,
+       grant.operation_id, grant.processing_location, grant.provider_id,
+       grant.profile_generation, grant.state, grant.generation,
+       grant.retention_policy, grant.created_at_ms, grant.updated_at_ms
+  FROM dl_data_use_grants AS grant`;
+
 /** SQLite adapter for DataLifecycle; it only touches dl_* tables. */
 export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
   constructor(private readonly db: SqliteDatabase) {}
@@ -54,33 +73,121 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     return this.db.transaction(operation);
   }
 
-  getPermission(useKind: DataUseKind): DataUsePermissionView | null {
-    const row = this.db.get<PermissionRow>(
-      'SELECT use_kind, state, generation FROM dl_data_use_permissions WHERE use_kind = ?',
+  getUseGeneration(useKind: DataUseKind): number | null {
+    const row = this.db.get<{ current_generation: number }>(
+      'SELECT current_generation FROM dl_data_use_generations WHERE use_kind = ?',
       useKind,
     );
-    if (row === undefined) {
-      return null;
-    }
-    const parsed = DataUsePermissionViewSchema.safeParse({
-      useKind: row.use_kind,
-      state: row.state,
-      generation: row.generation,
-    });
-    if (!parsed.success) {
-      throw new DataLifecycleStateCorrupt();
-    }
-    return parsed.data;
+    return row?.current_generation ?? null;
   }
 
-  transitionPermission(useKind: DataUseKind, from: DataUseState, to: DataUseState): boolean {
+  bumpUseGeneration(useKind: DataUseKind): number {
+    // Every use-kind row is seeded by the migration; a missing row is
+    // corruption, never a reason to silently start a new epoch.
     const result = this.db.run(
-      `UPDATE dl_data_use_permissions
-       SET state = ?, generation = generation + 1, updated_at_ms = ?
-       WHERE use_kind = ? AND state = ?`,
-      to,
+      `UPDATE dl_data_use_generations
+       SET current_generation = current_generation + 1, updated_at_ms = ?
+       WHERE use_kind = ?`,
       Date.now(),
       useKind,
+    );
+    if (result.changes !== 1) {
+      throw new DataLifecycleStateCorrupt();
+    }
+    const generation = this.getUseGeneration(useKind);
+    if (generation === null || generation < 1) {
+      throw new DataLifecycleStateCorrupt();
+    }
+    return generation;
+  }
+
+  listGrants(): DataUseGrant[] {
+    return this.db
+      .all<GrantRow>(`${GRANT_SELECT} ORDER BY grant.created_at_ms, grant.permission_id`)
+      .map((row) => this.toGrant(row));
+  }
+
+  findGrantById(permissionId: string): DataUseGrant | null {
+    const row = this.db.get<GrantRow>(`${GRANT_SELECT} WHERE grant.permission_id = ?`, permissionId);
+    return row === undefined ? null : this.toGrant(row);
+  }
+
+  findIdenticalActiveGrant(command: ParsedGrantDataUseCommand): DataUseGrant | null {
+    const row = this.db.get<GrantRow>(
+      `${GRANT_SELECT}
+       WHERE grant.use_kind = ? AND grant.user_id = ? AND grant.state = 'active'
+         AND grant.agent_registration_id IS ? AND grant.project_id IS ?
+         AND grant.source_id IS ? AND grant.operation_id IS ?
+         AND grant.processing_location IS ? AND grant.provider_id IS ?
+         AND grant.profile_generation IS ?`,
+      command.useKind,
+      command.userId,
+      command.agentRegistrationId,
+      command.projectId,
+      command.sourceId,
+      command.operationId,
+      command.processingLocation,
+      command.providerId,
+      command.profileGeneration,
+    );
+    return row === undefined ? null : this.toGrant(row);
+  }
+
+  listActiveGrants(useKind: DataUseKind, userId: string): DataUseGrant[] {
+    return this.db
+      .all<GrantRow>(
+        `${GRANT_SELECT}
+         WHERE grant.use_kind = ? AND grant.user_id = ? AND grant.state = 'active'
+         ORDER BY grant.created_at_ms, grant.permission_id`,
+        useKind,
+        userId,
+      )
+      .map((row) => this.toGrant(row));
+  }
+
+  insertGrant(grant: DataUseGrant): void {
+    const result = this.db.run(
+      `INSERT INTO dl_data_use_grants (
+         permission_id, use_kind, user_id, agent_registration_id, project_id,
+         source_id, operation_id, processing_location, provider_id,
+         profile_generation, state, generation, retention_policy,
+         created_at_ms, updated_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      grant.permissionId,
+      grant.useKind,
+      grant.userId,
+      grant.agentRegistrationId,
+      grant.projectId,
+      grant.sourceId,
+      grant.operationId,
+      grant.processingLocation,
+      grant.providerId,
+      grant.profileGeneration,
+      grant.state,
+      grant.generation,
+      grant.retentionPolicy,
+      grant.createdAtMs,
+      grant.updatedAtMs,
+    );
+    if (result.changes !== 1) {
+      throw new DataLifecycleStateCorrupt();
+    }
+  }
+
+  transitionGrantState(
+    permissionId: string,
+    from: 'active' | 'revoked',
+    to: 'active' | 'revoked',
+    generation: number,
+  ): boolean {
+    const result = this.db.run(
+      `UPDATE dl_data_use_grants
+       SET state = ?, generation = ?, updated_at_ms = ?
+       WHERE permission_id = ? AND state = ?`,
+      to,
+      generation,
+      Date.now(),
+      permissionId,
       from,
     );
     return result.changes === 1;
@@ -517,5 +624,29 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
        )`,
       limit,
     ).changes;
+  }
+
+  private toGrant(row: GrantRow): DataUseGrant {
+    const parsed = DataUseGrantSchema.safeParse({
+      permissionId: row.permission_id,
+      useKind: row.use_kind,
+      userId: row.user_id,
+      agentRegistrationId: row.agent_registration_id,
+      projectId: row.project_id,
+      sourceId: row.source_id,
+      operationId: row.operation_id,
+      processingLocation: row.processing_location,
+      providerId: row.provider_id,
+      profileGeneration: row.profile_generation,
+      state: row.state,
+      generation: row.generation,
+      retentionPolicy: row.retention_policy,
+      createdAtMs: row.created_at_ms,
+      updatedAtMs: row.updated_at_ms,
+    });
+    if (!parsed.success) {
+      throw new DataLifecycleStateCorrupt();
+    }
+    return parsed.data;
   }
 }

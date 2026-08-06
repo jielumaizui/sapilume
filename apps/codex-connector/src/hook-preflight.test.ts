@@ -146,7 +146,6 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
             bindingKeychainAccount: 'binding-reg-1',
             sessionGeneration: 1,
             preference: 'enabled',
-            dataUses: [],
           }),
         );
       });

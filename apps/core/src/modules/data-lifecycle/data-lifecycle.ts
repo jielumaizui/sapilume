@@ -1,24 +1,38 @@
 import { randomUUID } from 'node:crypto';
 import {
   DATA_USE_KINDS,
+  DataUseScopeSchema,
+  GrantDataUseCommandSchema,
   parseLegacySourceTargetKey,
   parseSourceTargetKey,
   sourceTargetKey,
+  type DataUseGrant,
   type DataUseKind,
-  type DataUsePermissionView,
-  type DataUseState,
+  type DataUseScope,
+  type GrantDataUseCommand,
   type LegacySourceIdentity,
+  type ParsedGrantDataUseCommand,
 } from './data-lifecycle-contract.js';
 import type { ConversationIdentity } from '../connector-turn/connector-turn-contract.js';
 
-export type { DataUseKind, DataUsePermissionView, DataUseState } from './data-lifecycle-contract.js';
+export type { DataUseGrant, DataUseKind, DataUseScope } from './data-lifecycle-contract.js';
 
 /** DataLifecycle persistence seam; implementations may only mutate dl_* state. */
 export interface DataLifecycleRepository {
   /** Runs the callback inside one database transaction. */
   transact<T>(operation: () => T): T;
-  getPermission(useKind: DataUseKind): DataUsePermissionView | null;
-  transitionPermission(useKind: DataUseKind, from: DataUseState, to: DataUseState): boolean;
+  getUseGeneration(useKind: DataUseKind): number | null;
+  /** Inserts or increments the use-kind epoch; returns the new value. */
+  bumpUseGeneration(useKind: DataUseKind): number;
+  listGrants(): DataUseGrant[];
+  findGrantById(permissionId: string): DataUseGrant | null;
+  /** An active grant with exactly this use kind, user and scope tuple. */
+  findIdenticalActiveGrant(command: ParsedGrantDataUseCommand): DataUseGrant | null;
+  /** Active grants of one use kind owned by one user (match candidates). */
+  listActiveGrants(useKind: DataUseKind, userId: string): DataUseGrant[];
+  insertGrant(grant: DataUseGrant): void;
+  /** CAS on the current state so a concurrent change never goes silent. */
+  transitionGrantState(permissionId: string, from: 'active' | 'revoked', to: 'active' | 'revoked', generation: number): boolean;
   getDeletionGeneration(targetType: string, targetKey: string): number;
   bumpDeletionGeneration(targetType: string, targetKey: string): number;
   insertTombstone(input: {
@@ -126,19 +140,40 @@ export interface SourceGenerationPort {
   currentSourceGeneration(identity: ConversationIdentity): number | null;
 }
 
+/** One eligibility check: the use kind plus the complete request scope. */
+export interface DataEligibilityRequest {
+  readonly useKind: DataUseKind;
+  readonly scope: DataUseScope;
+}
+
 /**
- * The result of a synchronous eligibility check (v2.2 DataEligibilityPort).
- * `generation` identifies the permission epoch: a consumer that snapshot an
- * earlier generation can detect a later grant/revoke by comparing values.
+ * The result of a synchronous scoped eligibility check (v2.2
+ * DataEligibilityPort). `generation` is the use-kind permission epoch: a
+ * consumer that snapshot an earlier generation can detect a later
+ * grant/revoke by comparing values. `profileFingerprint` binds a matched
+ * model-processing grant to the exact stored credential fingerprint of the
+ * request's provider; it is null for every other use kind.
  */
 export interface DataEligibility {
   readonly eligible: boolean;
   readonly generation: number;
+  readonly matchedPermissionIds: readonly string[];
+  readonly profileFingerprint: string | null;
 }
 
 export interface DataEligibilityPort {
-  checkEligibility(useKind: DataUseKind): DataEligibility;
+  checkEligibility(request: DataEligibilityRequest): DataEligibility;
 }
+
+/** Browser/read-model view: one use kind, its epoch and every stored grant. */
+export interface DataUseOverview {
+  readonly useKind: DataUseKind;
+  readonly generation: number;
+  readonly grants: readonly DataUseGrant[];
+}
+
+/** Resolves a provider id to the irreversible fingerprint of its credential. */
+export type ProfileFingerprintPort = (providerId: string) => string | null;
 
 export class DataLifecycleStateCorrupt extends Error {
   readonly code = 'DATA_LIFECYCLE_STATE_CORRUPT';
@@ -149,10 +184,44 @@ export class DataLifecycleStateCorrupt extends Error {
   }
 }
 
+export class DataUseGrantUnknown extends Error {
+  readonly code = 'DATA_USE_GRANT_UNKNOWN';
+
+  constructor(readonly permissionId: string) {
+    super(`No DataUseGrant with id ${permissionId}`);
+    this.name = 'DataUseGrantUnknown';
+  }
+}
+
+export class DataUseCommandInvalid extends Error {
+  readonly code = 'DATA_USE_COMMAND_INVALID';
+
+  constructor(detail: string) {
+    super(`The data use command is invalid: ${detail}`);
+    this.name = 'DataUseCommandInvalid';
+  }
+}
+
+/** A grant covers a request when every dimension the grant names matches. */
+function grantCovers(grant: DataUseGrant, scope: DataUseScope): boolean {
+  return (
+    grant.userId === scope.userId &&
+    (grant.agentRegistrationId === null || grant.agentRegistrationId === scope.agentRegistrationId) &&
+    (grant.projectId === null || grant.projectId === scope.projectId) &&
+    (grant.sourceId === null || grant.sourceId === scope.sourceId) &&
+    (grant.operationId === null || grant.operationId === scope.operationId) &&
+    (grant.processingLocation === null || grant.processingLocation === scope.processingLocation) &&
+    (grant.providerId === null || grant.providerId === scope.providerId) &&
+    (grant.profileGeneration === null || grant.profileGeneration === scope.profileGeneration)
+  );
+}
+
 /**
- * DataLifecycle (F0-02): the two F0 DataUsePermissions with independent
- * generations, default deny, and prospective revocation. RunStop, Deletion
- * and LifecycleParticipant arrive with their own consumers (F0-07+).
+ * DataLifecycle (F1-02): scoped DataUse grants with a per-use-kind
+ * generation epoch. No matching active grant means default deny; grant-set
+ * changes bump only that use kind's epoch; DeletionGeneration stays an
+ * independent counter and its barrier always wins over a frozen permission
+ * snapshot.
  */
 export class DataLifecycle implements DataEligibilityPort {
   private participants: LifecycleParticipant[] = [];
@@ -161,7 +230,10 @@ export class DataLifecycle implements DataEligibilityPort {
   private deletionRetryPolicy: DeletionRetryPolicy | null = null;
   private lifecycleAttached = false;
 
-  constructor(private readonly repository: DataLifecycleRepository) {}
+  constructor(
+    private readonly repository: DataLifecycleRepository,
+    private readonly profileFingerprints: ProfileFingerprintPort | null = null,
+  ) {}
 
   /** Composition-time wiring: participants and the generation read port. */
   attachLifecycle(
@@ -192,43 +264,114 @@ export class DataLifecycle implements DataEligibilityPort {
     this.lifecycleAttached = true;
   }
 
-  getPermissions(): DataUsePermissionView[] {
-    return DATA_USE_KINDS.map((useKind) => this.currentPermission(useKind));
+  /** Every use kind with its current epoch and stored grants. */
+  listUseOverviews(): DataUseOverview[] {
+    const grants = this.repository.listGrants();
+    return DATA_USE_KINDS.map((useKind) => ({
+      useKind,
+      generation: this.currentUseGeneration(useKind),
+      grants: grants.filter((grant) => grant.useKind === useKind),
+    }));
   }
 
-  grantUse(useKind: DataUseKind): DataUsePermissionView {
-    return this.change(useKind, 'granted');
-  }
-
-  revokeUse(useKind: DataUseKind): DataUsePermissionView {
-    return this.change(useKind, 'revoked');
-  }
-
-  checkEligibility(useKind: DataUseKind): DataEligibility {
-    const current = this.currentPermission(useKind);
-    return { eligible: current.state === 'granted', generation: current.generation };
-  }
-
-  private change(useKind: DataUseKind, target: DataUseState): DataUsePermissionView {
-    const current = this.currentPermission(useKind);
-    if (current.state === target) {
-      // Idempotent replay: the epoch only advances on a real state change.
-      return current;
+  /**
+   * Creates a scoped grant. Granting is a grant-set change, so the use
+   * kind's epoch advances; re-granting an identical active grant is an
+   * idempotent read and leaves the epoch untouched.
+   */
+  grantScopedUse(rawCommand: GrantDataUseCommand): DataUseGrant {
+    const parsed = GrantDataUseCommandSchema.safeParse(rawCommand);
+    if (!parsed.success) {
+      throw new DataUseCommandInvalid(
+        parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; '),
+      );
     }
-    if (!this.repository.transitionPermission(useKind, current.state, target)) {
-      throw new DataLifecycleStateCorrupt();
-    }
-    return this.currentPermission(useKind);
+    const command = parsed.data;
+    return this.repository.transact(() => {
+      const identical = this.repository.findIdenticalActiveGrant(command);
+      if (identical !== null) {
+        return identical;
+      }
+      const generation = this.repository.bumpUseGeneration(command.useKind);
+      const now = Date.now();
+      const grant: DataUseGrant = {
+        permissionId: randomUUID(),
+        useKind: command.useKind,
+        userId: command.userId,
+        agentRegistrationId: command.agentRegistrationId,
+        projectId: command.projectId,
+        sourceId: command.sourceId,
+        operationId: command.operationId,
+        processingLocation: command.processingLocation,
+        providerId: command.providerId,
+        profileGeneration: command.profileGeneration,
+        state: 'active',
+        generation,
+        retentionPolicy: command.retentionPolicy,
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+      this.repository.insertGrant(grant);
+      return grant;
+    });
   }
 
-  private currentPermission(useKind: DataUseKind): DataUsePermissionView {
-    const row = this.repository.getPermission(useKind);
-    if (row === null) {
+  /**
+   * Revokes one grant prospectively: already-claimed work keeps its frozen
+   * snapshot, every new check sees the bumped epoch. Revoking an already
+   * revoked grant is idempotent and does not advance the epoch.
+   */
+  revokeGrant(permissionId: string): DataUseGrant {
+    return this.repository.transact(() => {
+      const current = this.repository.findGrantById(permissionId);
+      if (current === null) {
+        throw new DataUseGrantUnknown(permissionId);
+      }
+      if (current.state === 'revoked') {
+        return current;
+      }
+      const generation = this.repository.bumpUseGeneration(current.useKind);
+      if (!this.repository.transitionGrantState(permissionId, 'active', 'revoked', generation)) {
+        throw new DataLifecycleStateCorrupt();
+      }
+      const updated = this.repository.findGrantById(permissionId);
+      if (updated === null || updated.state !== 'revoked' || updated.generation !== generation) {
+        throw new DataLifecycleStateCorrupt();
+      }
+      return updated;
+    });
+  }
+
+  /**
+   * Default-deny scoped check: eligible only when at least one active grant
+   * covers the complete request scope (use kind, user and every named
+   * Agent/Project/Source/operation/location/provider/profile generation).
+   */
+  checkEligibility(rawRequest: DataEligibilityRequest): DataEligibility {
+    const scope = DataUseScopeSchema.parse(rawRequest.scope);
+    const generation = this.currentUseGeneration(rawRequest.useKind);
+    const matched = this.repository
+      .listActiveGrants(rawRequest.useKind, scope.userId)
+      .filter((grant) => grantCovers(grant, scope));
+    return {
+      eligible: matched.length > 0,
+      generation,
+      matchedPermissionIds: matched.map((grant) => grant.permissionId),
+      profileFingerprint:
+        matched.length > 0 && scope.providerId !== null && this.profileFingerprints !== null
+          ? this.profileFingerprints(scope.providerId)
+          : null,
+    };
+  }
+
+  private currentUseGeneration(useKind: DataUseKind): number {
+    const generation = this.repository.getUseGeneration(useKind);
+    if (generation === null) {
       // Default deny is the seeded baseline; a missing row is corruption, not
       // a hidden default.
       throw new DataLifecycleStateCorrupt();
     }
-    return row;
+    return generation;
   }
 
   /** The current deletion barrier for a target, or null if never deleted. */

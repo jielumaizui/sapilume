@@ -34,6 +34,8 @@ export const BackupInventorySchema = z
     sourceRevisions: z.number().int().nonnegative(),
     pendingInboxEvents: z.number().int().nonnegative(),
     deletionTombstones: z.number().int().nonnegative(),
+    /** F1-02+ archives record the scoped grant count; older manifests read as null. */
+    dataUseGrants: z.number().int().nonnegative().nullable().default(null),
   })
   .strict();
 export type BackupInventory = z.infer<typeof BackupInventorySchema>;

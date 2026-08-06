@@ -26,6 +26,7 @@ import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-eviden
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import type { DataUseKind } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { sourceTargetKey } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ConnectorTurns } from '../modules/connector-turn/connector-turn.js';
@@ -56,6 +57,28 @@ import {
   type BackupCreateDeps,
 } from './backup-restore.js';
 import { defaultMigrationsDir } from './paths.js';
+
+function grantOverviewOf(db: SqliteDatabase, useKind: DataUseKind) {
+  const overview = new DataLifecycle(new SqliteDataLifecycleRepository(db))
+    .listUseOverviews()
+    .find((entry) => entry.useKind === useKind);
+  if (overview === undefined) {
+    throw new Error(`missing use kind ${useKind}`);
+  }
+  return overview;
+}
+
+
+function revokeEveryGrantOfKind(lifecycle: DataLifecycle, useKind: DataUseKind): void {
+  for (const grant of lifecycle
+    .listUseOverviews()
+    .find((overview) => overview.useKind === useKind)?.grants ?? []) {
+    if (grant.state === 'active') {
+      lifecycle.revokeGrant(grant.permissionId);
+    }
+  }
+}
+
 
 const tempDirs: string[] = [];
 const openDbs: SqliteDatabase[] = [];
@@ -252,7 +275,7 @@ describe('createBackup', () => {
     const credentials = new InMemorySecureCredentialStore();
     const db = buildDatabase(dir);
     const seeded = seedDomain(db);
-    seeded.dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    seeded.dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: seeded.userControl.getState().userId });
     const destination = join(makeDir(), 'manual-backup.sapbk');
 
     const result = await createBackup(makeDeps(dir, credentials), db, destination);
@@ -474,6 +497,7 @@ describe('stageRestoredDatabase', () => {
           sourceRevisions: 0,
           pendingInboxEvents: 0,
           deletionTombstones: 0,
+          dataUseGrants: null,
         },
       },
       Buffer.alloc(0),
@@ -568,6 +592,7 @@ describe('stageRestoredDatabase', () => {
           sourceRevisions: 0,
           pendingInboxEvents: 0,
           deletionTombstones: 0,
+          dataUseGrants: null,
         },
       },
       readFileSync(join(sourceDir, 'sapilume.db')),
@@ -602,9 +627,9 @@ describe('stageRestoredDatabase', () => {
     expect(
       new SqliteUserControlRepository(restored).listProjects().map((project) => project.name),
     ).toEqual(['legacy-project']);
-    expect(
-      new SqliteDataLifecycleRepository(restored).getPermission('NEW_CONVERSATION_CAPTURE'),
-    ).toMatchObject({ state: 'revoked', generation: 1 });
+    const migratedCapture = grantOverviewOf(restored, 'NEW_CONVERSATION_CAPTURE');
+    expect(migratedCapture.generation).toBe(1);
+    expect(migratedCapture.grants).toEqual([]);
   });
 
   it('migrates and replays a pre-ConnectorTurn Tombstone without resurrecting legacy content', async () => {
@@ -709,6 +734,7 @@ describe('stageRestoredDatabase', () => {
             sourceRevisions: 1,
             pendingInboxEvents: 0,
             deletionTombstones: 1,
+            dataUseGrants: null,
           },
         },
         readFileSync(join(sourceDir, 'sapilume.db')),
@@ -761,7 +787,7 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     const credentials = new InMemorySecureCredentialStore();
     const sourceDb = buildDatabase(sourceDir);
     const source = seedDomain(sourceDb);
-    source.dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    source.dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: source.userControl.getState().userId });
     commitSeedEvent(source, {
       nativeSessionId: 'native-1',
       nativeTurnId: 'turn-1',
@@ -781,8 +807,8 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     const currentDir = makeDir();
     const currentDb = buildDatabase(currentDir);
     const current = seedDomain(currentDb);
-    current.dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
-    current.dataLifecycle.revokeUse('NEW_CONVERSATION_CAPTURE');
+    current.dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: current.userControl.getState().userId });
+    revokeEveryGrantOfKind(current.dataLifecycle, 'NEW_CONVERSATION_CAPTURE');
     beginSeedTurn(current, 'native-current', 'turn-current');
     const currentSourceIdentity = sourceIdentity(current, 'native-current', 'turn-current');
     current.dataLifecycle.requestDeleteSource(currentSourceIdentity);
@@ -844,11 +870,11 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
 
     const restored = reopenRestored(deps);
     const lifecycleRepo = new SqliteDataLifecycleRepository(restored);
+    const mergedCapture = grantOverviewOf(restored, 'NEW_CONVERSATION_CAPTURE');
     // Permission resurrection is impossible: current (revoked, gen 3) wins.
-    expect(lifecycleRepo.getPermission('NEW_CONVERSATION_CAPTURE')).toMatchObject({
-      state: 'revoked',
-      generation: 3,
-    });
+    expect(mergedCapture.generation).toBe(3);
+    expect(mergedCapture.grants).toHaveLength(1);
+    expect(mergedCapture.grants[0]).toMatchObject({ state: 'revoked', generation: 3 });
     // The newer deletion barrier survives: generation 2 from the current db.
     expect(
       lifecycleRepo.latestTombstone(
@@ -904,7 +930,7 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     const credentials = new InMemorySecureCredentialStore();
     const db = buildDatabase(dir);
     const seeded = seedDomain(db);
-    seeded.dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    seeded.dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: seeded.userControl.getState().userId });
     const commit = {
       nativeSessionId: 'native-post-backup',
       nativeTurnId: 'turn-1',
@@ -1118,12 +1144,75 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
 
     const restored = reopenRestored(deps);
     // Default deny with a bumped generation: the backup's grant never applies.
-    expect(
-      new SqliteDataLifecycleRepository(restored).getPermission('NEW_CONVERSATION_CAPTURE'),
-    ).toMatchObject({ state: 'revoked', generation: 3 });
+    const deniedCapture = grantOverviewOf(restored, 'NEW_CONVERSATION_CAPTURE');
+    expect(deniedCapture.generation).toBe(3);
+    expect(deniedCapture.grants.length).toBeGreaterThan(0);
+    expect(deniedCapture.grants.every((grant) => grant.state === 'revoked')).toBe(true);
     expect(
       new SqliteUserControlRepository(restored).listProjects().map((project) => project.name),
     ).toEqual(['Alpha']);
+  });
+
+  it('never widens the current scoped grant set from an older backup', async () => {
+    const { backup, credentials } = await makeSourceBackup();
+
+    // Current: the user-wide grant was revoked and only a Project-scoped
+    // grant remains. The backup's user-wide grant must not come back.
+    const currentDir = makeDir();
+    const currentDb = buildDatabase(currentDir);
+    const current = seedDomain(currentDb);
+    current.dataLifecycle.grantScopedUse({
+      useKind: 'NEW_CONVERSATION_CAPTURE',
+      userId: current.userControl.getState().userId,
+    });
+    revokeEveryGrantOfKind(current.dataLifecycle, 'NEW_CONVERSATION_CAPTURE');
+    const scoped = current.dataLifecycle.grantScopedUse({
+      useKind: 'NEW_CONVERSATION_CAPTURE',
+      userId: current.userControl.getState().userId,
+      projectId: current.projectId,
+    });
+
+    const deps = makeDeps(currentDir, credentials);
+    const staged = await stageRestoredDatabase(deps, backup.path);
+    const outcome = applyCurrentSafetyStateOrDefaultDeny(
+      staged.stagingDb,
+      { db: currentDb, exists: true },
+      { preview: staged.preview },
+    );
+    expect(outcome).toBe('merged');
+    sealStagedDatabase(staged);
+    currentDb.close();
+    adoptStagedDatabase(deps.dbPath, staged.stagingPath, () => undefined);
+
+    const restored = reopenRestored(deps);
+    const capture = grantOverviewOf(restored, 'NEW_CONVERSATION_CAPTURE');
+    // The scoped grant's Project does not exist in the restored backup, so
+    // the grant itself is dropped (never resurrected, never dangling); only
+    // the current revoked user-wide grant survives as a row.
+    expect(capture.grants).toHaveLength(1);
+    expect(capture.grants[0]).toMatchObject({ state: 'revoked', projectId: null });
+    expect(
+      capture.grants.some((grant) => grant.permissionId === scoped.permissionId),
+    ).toBe(false);
+    // The epoch moved above both timelines: merge max plus the dangling drop.
+    expect(capture.generation).toBeGreaterThanOrEqual(4);
+    // Capture stays denied for the restored user.
+    const userId = new SqliteUserControlRepository(restored).getOrCreate().userId;
+    expect(
+      new DataLifecycle(new SqliteDataLifecycleRepository(restored)).checkEligibility({
+        useKind: 'NEW_CONVERSATION_CAPTURE',
+        scope: {
+          userId,
+          agentRegistrationId: null,
+          projectId: null,
+          sourceId: null,
+          operationId: null,
+          processingLocation: null,
+          providerId: null,
+          profileGeneration: null,
+        },
+      }).eligible,
+    ).toBe(false);
   });
 
   it('carries the preview into the confirmation error', async () => {
@@ -1166,9 +1255,9 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     sealStagedDatabase(staged);
     adoptStagedDatabase(deps.dbPath, staged.stagingPath, () => undefined);
     const restored = reopenRestored(deps);
-    expect(
-      new SqliteDataLifecycleRepository(restored).getPermission('NEW_CONVERSATION_CAPTURE'),
-    ).toMatchObject({ state: 'revoked', generation: 3 });
+    const freshDenied = grantOverviewOf(restored, 'NEW_CONVERSATION_CAPTURE');
+    expect(freshDenied.generation).toBe(3);
+    expect(freshDenied.grants.every((grant) => grant.state === 'revoked')).toBe(true);
   });
 });
 

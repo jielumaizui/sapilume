@@ -759,7 +759,7 @@ test('projects can be created, renamed and selected while data uses stay off', a
   await expect(page.getByRole('heading', { name: 'Data & privacy', exact: true })).toBeVisible();
   await expect(page.getByText('New conversation capture', { exact: true })).toBeVisible();
   await expect(page.getByText('Context delivery', { exact: true })).toBeVisible();
-  await expect(page.getByText('Off', { exact: true })).toHaveCount(2);
+  await expect(page.getByText('Off', { exact: true })).toHaveCount(4);
 
   await navigateTo(page, '/settings');
   await page.getByRole('button', { name: '中文', exact: true }).click();
@@ -769,7 +769,7 @@ test('projects can be created, renamed and selected while data uses stay off', a
   await navigateTo(page, '/data-privacy');
   await expect(page.getByText('新对话采集')).toBeVisible();
   await expect(page.getByText('Context 提供')).toBeVisible();
-  await expect(page.getByText('已关闭', { exact: true })).toHaveCount(2);
+  await expect(page.getByText('已关闭', { exact: true })).toHaveCount(4);
 
   await navigateTo(page, '/settings');
   await page.getByRole('button', { name: 'English', exact: true }).click();
@@ -1274,7 +1274,7 @@ test('Project routing and Agent state remain coherent across pages and a Core re
   await expect(page.getByText('Disabled', { exact: true })).toBeVisible();
 
   await navigateTo(page, '/data-privacy');
-  await expect(page.getByText('Off', { exact: true })).toHaveCount(2);
+  await expect(page.getByText('Off', { exact: true })).toHaveCount(4);
   await navigateTo(page, '/system');
   const activityDetails = page.getByRole('button', { name: 'View activity details' }).first();
   await activityDetails.click();

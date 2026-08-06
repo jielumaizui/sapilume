@@ -59,7 +59,7 @@ describe('sqlite adapter', () => {
   it('applies migrations transactionally and never re-runs them', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     const first = runMigrations(db, defaultMigrationsDir);
-    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
     const second = runMigrations(db, defaultMigrationsDir);
     expect(second).toEqual([]);
     const tables = db.all<{ name: string }>(
@@ -90,12 +90,18 @@ describe('sqlite adapter', () => {
       'dl_deletion_tombstones',
       'dl_lifecycle_operations',
       'dl_lifecycle_participant_results',
+      'dl_data_use_generations',
+      'dl_data_use_grants',
+      'se_file_sources',
+      'se_import_operations',
+      'uc_cognition_model_profiles',
+      'app_configuration_values',
+      'app_configuration_revisions',
       'ar_run_coordination_records',
       'ar_context_delivery_results',
       'app_activity_log',
       'app_needs_attention',
       'app_gap_marker_projection_receipts',
-      'dl_data_use_permissions',
     ]) {
       expect(names).toContain(expected);
     }
@@ -168,7 +174,7 @@ describe('sqlite adapter', () => {
     );
 
     expect(runMigrations(db, defaultMigrationsDir)).toEqual([
-      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
     ]);
     expect(
       db.get<{ locale: string; onboarding_step: string }>(
@@ -372,7 +378,7 @@ describe('sqlite adapter', () => {
                2, 'RETRYABLE_LEGACY_FAILURE', NULL)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17, 18]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20]);
     expect(
       db.all<{ name: string }>('PRAGMA table_info(dl_lifecycle_operations)'),
     ).toEqual(
@@ -525,7 +531,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17, 18]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17, 18, 19, 20]);
     expect(
       db.get<{ last_stop_cycle: number }>(
         "SELECT last_stop_cycle FROM lag_connector_turns WHERE turn_id = 'turn-1'",
@@ -672,7 +678,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
 
     expect(
       db.get<{
@@ -879,7 +885,7 @@ describe('sqlite adapter', () => {
       sha256Hex(payloads.b1),
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
 
     const sources = db.all<{
       source_id: string;
@@ -1006,7 +1012,7 @@ describe('sqlite adapter', () => {
                NULL, 'content-orphan', NULL, NULL, NULL, NULL, NULL, 100, 101)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
 
     expect(
       db.get<{ project_id: string | null; project_status: string }>(
@@ -1101,7 +1107,7 @@ describe('sqlite adapter', () => {
                'content-1', 1, 2, 0, NULL, 10, 10, 11)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
 
     expect(
       db.get<{ project_id: string | null; project_status: string }>(
@@ -1113,6 +1119,244 @@ describe('sqlite adapter', () => {
         `SELECT project_id FROM se_source_revisions WHERE source_revision_id = 'revision-1'`,
       ),
     ).toEqual({ project_id: null });
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('migrates v17 granted data uses into user-wide active grants and drops the global table', () => {
+    const v17Migrations = migrationsThrough(dir, 'v17-migrations', 17);
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    expect(runMigrations(db, v17Migrations)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+    ]);
+    db.run(
+      `INSERT INTO uc_users (user_id, locale, onboarding_step, created_at_ms, updated_at_ms)
+       VALUES ('user-1', 'en', 'done', 1, 1)`,
+    );
+    db.run(
+      `UPDATE dl_data_use_permissions
+       SET state = 'granted', generation = 3, updated_at_ms = 2
+       WHERE use_kind = 'NEW_CONVERSATION_CAPTURE'`,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
+
+    expect(
+      db.all<{ use_kind: string; current_generation: number }>(
+        'SELECT use_kind, current_generation FROM dl_data_use_generations ORDER BY use_kind',
+      ),
+    ).toEqual([
+      { use_kind: 'COGNITION_MODEL_PROCESSING', current_generation: 1 },
+      { use_kind: 'CONTEXT_DELIVERY', current_generation: 1 },
+      { use_kind: 'MANUAL_FILE_IMPORT', current_generation: 1 },
+      { use_kind: 'NEW_CONVERSATION_CAPTURE', current_generation: 3 },
+    ]);
+    expect(
+      db.all<{
+        use_kind: string;
+        user_id: string;
+        state: string;
+        generation: number;
+        agent_registration_id: string | null;
+        project_id: string | null;
+        source_id: string | null;
+        operation_id: string | null;
+        processing_location: string | null;
+        provider_id: string | null;
+        profile_generation: number | null;
+      }>(
+        `SELECT use_kind, user_id, state, generation, agent_registration_id,
+                project_id, source_id, operation_id, processing_location,
+                provider_id, profile_generation
+         FROM dl_data_use_grants`,
+      ),
+    ).toEqual([
+      {
+        use_kind: 'NEW_CONVERSATION_CAPTURE',
+        user_id: 'user-1',
+        state: 'active',
+        generation: 3,
+        agent_registration_id: null,
+        project_id: null,
+        source_id: null,
+        operation_id: null,
+        processing_location: null,
+        provider_id: null,
+        profile_generation: null,
+      },
+    ]);
+    // An old global revoked row does not become a grant.
+    expect(
+      db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM dl_data_use_grants WHERE use_kind = 'CONTEXT_DELIVERY'",
+      )?.n,
+    ).toBe(0);
+    expect(
+      db.get<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'dl_data_use_permissions'",
+      ),
+    ).toBeUndefined();
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('materializes the single local user when a granted row predates first UserControl use', () => {
+    const v17Migrations = migrationsThrough(dir, 'v17-migrations', 17);
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    expect(runMigrations(db, v17Migrations)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+    ]);
+    // uc_users is empty: the repository creates the user lazily on first use,
+    // but a granted F0 row must still migrate to an owned user-wide grant.
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM uc_users')?.n).toBe(0);
+    db.run(
+      `UPDATE dl_data_use_permissions
+       SET state = 'granted', generation = 2, updated_at_ms = 2
+       WHERE use_kind = 'CONTEXT_DELIVERY'`,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
+
+    const users = db.all<{ user_id: string; onboarding_step: string }>(
+      'SELECT user_id, onboarding_step FROM uc_users',
+    );
+    expect(users).toHaveLength(1);
+    expect(users[0]?.onboarding_step).toBe('bookmark');
+    expect(
+      db.get<{ user_id: string; state: string; generation: number }>(
+        `SELECT user_id, state, generation FROM dl_data_use_grants
+         WHERE use_kind = 'CONTEXT_DELIVERY'`,
+      ),
+    ).toEqual({ user_id: users[0]?.user_id, state: 'active', generation: 2 });
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('migrates an empty v17 database forward with four default-denied F1 use kinds', () => {
+    const v17Migrations = migrationsThrough(dir, 'v17-migrations', 17);
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    expect(runMigrations(db, v17Migrations)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+    ]);
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
+
+    expect(
+      db.all<{ use_kind: string; current_generation: number }>(
+        'SELECT use_kind, current_generation FROM dl_data_use_generations ORDER BY use_kind',
+      ),
+    ).toEqual([
+      { use_kind: 'COGNITION_MODEL_PROCESSING', current_generation: 1 },
+      { use_kind: 'CONTEXT_DELIVERY', current_generation: 1 },
+      { use_kind: 'MANUAL_FILE_IMPORT', current_generation: 1 },
+      { use_kind: 'NEW_CONVERSATION_CAPTURE', current_generation: 1 },
+    ]);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_data_use_grants')?.n).toBe(0);
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('creates the file import, model profile and configuration tables', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    const tables = db.all<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+    );
+    const names = tables.map((row) => row.name);
+    for (const expected of [
+      'dl_data_use_generations',
+      'dl_data_use_grants',
+      'se_file_sources',
+      'se_import_operations',
+      'uc_cognition_model_profiles',
+      'app_configuration_values',
+      'app_configuration_revisions',
+    ]) {
+      expect(names).toContain(expected);
+    }
+    expect(names).not.toContain('dl_data_use_permissions');
+    expect(
+      db.all<{ name: string }>("SELECT name FROM pragma_table_info('se_import_operations')").map(
+        (column) => column.name,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        'import_operation_id',
+        'import_request_id',
+        'permission_id',
+        'mode',
+        'project_id',
+        'user_id',
+        'source_id',
+        'original_sha256',
+        'created_at_ms',
+      ]),
+    );
+    expect(
+      db.all<{ name: string }>("SELECT name FROM pragma_table_info('se_file_sources')").map(
+        (column) => column.name,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        'source_id',
+        'import_operation_id',
+        'original_sha256',
+        'original_byte_length',
+        'canonical_sha256',
+        'canonical_byte_length',
+        'transform_code',
+      ]),
+    );
+    expect(
+      db.all<{ name: string }>("SELECT name FROM pragma_table_info('uc_cognition_model_profiles')").map(
+        (column) => column.name,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        'profile_id',
+        'adapter_kind',
+        'endpoint_url',
+        'model_id',
+        'processing_location',
+        'credential_ref',
+        'credential_fingerprint',
+        'state',
+        'generation',
+      ]),
+    );
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('keeps v17 tombstones and deletion generations intact through the F1-02 migrations', () => {
+    const v17Migrations = migrationsThrough(dir, 'v17-migrations', 17);
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    expect(runMigrations(db, v17Migrations)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+    ]);
+    const legacyKey = 'registration-1\0session-1';
+    db.run(
+      `INSERT INTO dl_deletion_generations (target_type, target_key, generation, updated_at_ms)
+       VALUES ('source', ?, 2, 5)`,
+      legacyKey,
+    );
+    db.run(
+      `INSERT INTO dl_deletion_tombstones
+         (tombstone_id, target_type, target_key, generation, source_generation, created_at_ms)
+       VALUES ('tombstone-1', 'source', ?, 2, 1, 5)`,
+      legacyKey,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
+
+    expect(
+      db.get<{ generation: number }>(
+        "SELECT generation FROM dl_deletion_generations WHERE target_type = 'source' AND target_key = ?",
+        legacyKey,
+      ),
+    ).toEqual({ generation: 2 });
+    expect(
+      db.get<{ tombstone_id: string; generation: number; source_generation: number }>(
+        `SELECT tombstone_id, generation, source_generation FROM dl_deletion_tombstones
+         WHERE target_type = 'source' AND target_key = ?`,
+        legacyKey,
+      ),
+    ).toEqual({ tombstone_id: 'tombstone-1', generation: 2, source_generation: 1 });
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

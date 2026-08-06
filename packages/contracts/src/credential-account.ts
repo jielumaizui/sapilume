@@ -26,3 +26,16 @@ export function agentBindingCredentialAccount(dataDir: string, agentType: string
   }
   return `${bootstrapCredentialAccount(dataDir)}-agent-${agentType}`;
 }
+
+/**
+ * Keychain service name for CognitionModelProfile secrets, written by the
+ * core only (F1-02). The database stores the account reference and the
+ * secret's SHA-256 fingerprint; the secret itself never leaves the OS
+ * credential store.
+ */
+export const LLM_PROFILE_CREDENTIAL_SERVICE = 'com.sapilume.cognition-model.llm';
+
+/** Deterministic per-profile account inside the LLM credential service. */
+export function llmProfileCredentialAccount(profileId: string): string {
+  return `llm-${profileId}`;
+}

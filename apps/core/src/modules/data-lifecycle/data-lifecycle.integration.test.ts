@@ -19,16 +19,23 @@ function thrownBy(operation: () => unknown): unknown {
   throw new Error('expected operation to throw');
 }
 
-describe('DataLifecycle data use permissions', () => {
+describe('DataLifecycle scoped grants and lifecycle', () => {
   let dir: string;
   let db: SqliteDatabase;
   let dataLifecycle: DataLifecycle;
+  let userId: string;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-data-lifecycle-'));
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, defaultMigrationsDir);
     dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    userId = 'user-1';
+    db.run(
+      `INSERT INTO uc_users (user_id, locale, onboarding_step, created_at_ms, updated_at_ms)
+       VALUES (?, 'en', 'done', 1, 1)`,
+      userId,
+    );
   });
 
   afterEach(() => {
@@ -36,146 +43,114 @@ describe('DataLifecycle data use permissions', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('denies both F0 data uses by default', () => {
-    expect(dataLifecycle.getPermissions()).toEqual([
-      { useKind: 'NEW_CONVERSATION_CAPTURE', state: 'revoked', generation: 1 },
-      { useKind: 'CONTEXT_DELIVERY', state: 'revoked', generation: 1 },
-    ]);
-    expect(dataLifecycle.checkEligibility('NEW_CONVERSATION_CAPTURE')).toEqual({
-      eligible: false,
-      generation: 1,
-    });
-    expect(dataLifecycle.checkEligibility('CONTEXT_DELIVERY')).toEqual({
-      eligible: false,
-      generation: 1,
-    });
-  });
-
-  it('grants and revokes each use independently with its own generation', () => {
-    const granted = dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
-    expect(granted).toEqual({
-      useKind: 'NEW_CONVERSATION_CAPTURE',
-      state: 'granted',
-      generation: 2,
-    });
-    expect(dataLifecycle.checkEligibility('NEW_CONVERSATION_CAPTURE')).toEqual({
-      eligible: true,
-      generation: 2,
-    });
-
-    // The other use is untouched: independent state and generation.
-    expect(dataLifecycle.checkEligibility('CONTEXT_DELIVERY')).toEqual({
-      eligible: false,
-      generation: 1,
-    });
-
-    const revoked = dataLifecycle.revokeUse('NEW_CONVERSATION_CAPTURE');
-    expect(revoked).toEqual({
-      useKind: 'NEW_CONVERSATION_CAPTURE',
-      state: 'revoked',
-      generation: 3,
-    });
-    expect(dataLifecycle.checkEligibility('NEW_CONVERSATION_CAPTURE')).toEqual({
-      eligible: false,
-      generation: 3,
-    });
-  });
-
-  it('covers all four capture/context combinations', () => {
-    const expectCombination = (
-      capture: { eligible: boolean; generation: number },
-      context: { eligible: boolean; generation: number },
-    ) => {
-      expect(dataLifecycle.checkEligibility('NEW_CONVERSATION_CAPTURE')).toEqual(capture);
-      expect(dataLifecycle.checkEligibility('CONTEXT_DELIVERY')).toEqual(context);
-    };
-
-    expectCombination({ eligible: false, generation: 1 }, { eligible: false, generation: 1 });
-
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
-    expectCombination({ eligible: true, generation: 2 }, { eligible: false, generation: 1 });
-
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
-    expectCombination({ eligible: true, generation: 2 }, { eligible: true, generation: 2 });
-
-    dataLifecycle.revokeUse('NEW_CONVERSATION_CAPTURE');
-    expectCombination({ eligible: false, generation: 3 }, { eligible: true, generation: 2 });
-  });
-
-  it('treats repeated grants and revokes as idempotent without bumping the generation', () => {
-    expect(dataLifecycle.grantUse('CONTEXT_DELIVERY').generation).toBe(2);
-    expect(dataLifecycle.grantUse('CONTEXT_DELIVERY')).toEqual({
-      useKind: 'CONTEXT_DELIVERY',
-      state: 'granted',
-      generation: 2,
-    });
-    expect(dataLifecycle.revokeUse('NEW_CONVERSATION_CAPTURE')).toEqual({
-      useKind: 'NEW_CONVERSATION_CAPTURE',
-      state: 'revoked',
-      generation: 1,
-    });
+  const captureScope = () => ({
+    userId,
+    agentRegistrationId: null,
+    projectId: null,
+    sourceId: null,
+    operationId: null,
+    processingLocation: null,
+    providerId: null,
+    profileGeneration: null,
   });
 
   it('applies revocation prospectively: new eligibility checks fail immediately', () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
-    const grantedEpoch = dataLifecycle.checkEligibility('NEW_CONVERSATION_CAPTURE');
-    expect(grantedEpoch).toEqual({ eligible: true, generation: 2 });
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId });
+    const grantedEpoch = dataLifecycle.checkEligibility({
+      useKind: 'NEW_CONVERSATION_CAPTURE',
+      scope: captureScope(),
+    });
+    expect(grantedEpoch).toEqual({
+      eligible: true,
+      generation: 2,
+      matchedPermissionIds: [expect.any(String)],
+      profileFingerprint: null,
+    });
 
-    dataLifecycle.revokeUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.revokeGrant(grantedEpoch.matchedPermissionIds[0] as string);
 
     // A consumer that snapshot the granted epoch can detect the revocation by
     // comparing generations; fresh checks are denied.
-    const now = dataLifecycle.checkEligibility('NEW_CONVERSATION_CAPTURE');
+    const now = dataLifecycle.checkEligibility({
+      useKind: 'NEW_CONVERSATION_CAPTURE',
+      scope: captureScope(),
+    });
     expect(now.eligible).toBe(false);
     expect(now.generation).toBeGreaterThan(grantedEpoch.generation);
   });
 
-  it('persists permission state across repository reloads', () => {
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+  it('persists grant state across repository reloads', () => {
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId });
 
     const reloaded = new DataLifecycle(new SqliteDataLifecycleRepository(db));
-    expect(reloaded.checkEligibility('CONTEXT_DELIVERY')).toEqual({
+    expect(
+      reloaded.checkEligibility({ useKind: 'CONTEXT_DELIVERY', scope: captureScope() }),
+    ).toEqual({
       eligible: true,
       generation: 2,
+      matchedPermissionIds: [expect.any(String)],
+      profileFingerprint: null,
     });
   });
 
-  it('fails closed on a missing permission row instead of inventing a default', () => {
-    db.run("DELETE FROM dl_data_use_permissions WHERE use_kind = 'CONTEXT_DELIVERY'");
+  it('fails closed on a missing generation row instead of inventing a default', () => {
+    db.run("DELETE FROM dl_data_use_generations WHERE use_kind = 'CONTEXT_DELIVERY'");
 
     const reloaded = new DataLifecycle(new SqliteDataLifecycleRepository(db));
-    expect(thrownBy(() => reloaded.checkEligibility('CONTEXT_DELIVERY'))).toMatchObject({
+    expect(
+      thrownBy(() =>
+        reloaded.checkEligibility({ useKind: 'CONTEXT_DELIVERY', scope: captureScope() }),
+      ),
+    ).toMatchObject({ code: 'DATA_LIFECYCLE_STATE_CORRUPT' });
+    expect(thrownBy(() => reloaded.listUseOverviews())).toMatchObject({
       code: 'DATA_LIFECYCLE_STATE_CORRUPT',
     });
-    expect(thrownBy(() => reloaded.getPermissions())).toMatchObject({
-      code: 'DATA_LIFECYCLE_STATE_CORRUPT',
-    });
-    expect(thrownBy(() => reloaded.grantUse('CONTEXT_DELIVERY'))).toMatchObject({
-      code: 'DATA_LIFECYCLE_STATE_CORRUPT',
-    });
+    expect(
+      thrownBy(() => reloaded.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId })),
+    ).toMatchObject({ code: 'DATA_LIFECYCLE_STATE_CORRUPT' });
   });
 
-  it('fails closed on an unknown persisted state', () => {
+  it('fails closed on an unknown persisted grant state', () => {
     db.exec('PRAGMA foreign_keys = OFF');
-    db.run("ALTER TABLE dl_data_use_permissions RENAME TO dl_data_use_permissions_plain");
+    db.run('ALTER TABLE dl_data_use_grants RENAME TO dl_data_use_grants_plain');
     db.exec(`
-      CREATE TABLE dl_data_use_permissions (
-        use_kind TEXT PRIMARY KEY,
+      CREATE TABLE dl_data_use_grants (
+        permission_id TEXT PRIMARY KEY,
+        use_kind TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        agent_registration_id TEXT,
+        project_id TEXT,
+        source_id TEXT,
+        operation_id TEXT,
+        processing_location TEXT,
+        provider_id TEXT,
+        profile_generation INTEGER,
         state TEXT NOT NULL,
         generation INTEGER NOT NULL,
+        retention_policy TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL,
         updated_at_ms INTEGER NOT NULL
       )
     `);
     db.run(
-      `INSERT INTO dl_data_use_permissions (use_kind, state, generation, updated_at_ms)
-       VALUES ('NEW_CONVERSATION_CAPTURE', 'sometimes', 1, 1),
-              ('CONTEXT_DELIVERY', 'revoked', 1, 1)`,
+      `INSERT INTO dl_data_use_grants (
+         permission_id, use_kind, user_id, agent_registration_id, project_id,
+         source_id, operation_id, processing_location, provider_id,
+         profile_generation, state, generation, retention_policy,
+         created_at_ms, updated_at_ms
+       ) VALUES ('grant-1', 'NEW_CONVERSATION_CAPTURE', ?, NULL, NULL, NULL,
+                 NULL, NULL, NULL, NULL, 'sometimes', 1, 'KEEP_UNTIL_USER_DELETES', 1, 1)`,
+      userId,
     );
 
     const reloaded = new DataLifecycle(new SqliteDataLifecycleRepository(db));
-    expect(thrownBy(() => reloaded.checkEligibility('NEW_CONVERSATION_CAPTURE'))).toMatchObject({
+    // The read model parses every persisted grant; unknown state is corruption.
+    expect(thrownBy(() => reloaded.listUseOverviews())).toMatchObject({
       code: 'DATA_LIFECYCLE_STATE_CORRUPT',
     });
+    expect(
+      thrownBy(() => reloaded.revokeGrant('grant-1')),
+    ).toMatchObject({ code: 'DATA_LIFECYCLE_STATE_CORRUPT' });
   });
 
   it('durably resumes only the unfinished deletion participants after a restart', () => {

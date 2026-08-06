@@ -7,7 +7,7 @@ import { z } from 'zod';
  * browser-safe subpath exports.
  */
 
-export const CONNECTOR_CONTRACT_VERSION = 8;
+export const CONNECTOR_CONTRACT_VERSION = 9;
 
 /**
  * Keychain service name of the InstallationBootstrapCredential, shared by the
@@ -109,17 +109,11 @@ export const ConnectorInternalErrorSchema = z
  */
 export const AGENT_BINDING_CREDENTIAL_SERVICE = 'com.sapilume.agent-binding';
 
-const dataUsePermissionViewSchema = z
-  .object({
-    useKind: z.enum(['NEW_CONVERSATION_CAPTURE', 'CONTEXT_DELIVERY']),
-    state: z.enum(['granted', 'revoked']),
-    generation: z.number().int().min(1),
-  })
-  .strict();
-
 /**
  * POST /internal/v1/bootstrap/handshake — content-free: it carries only
  * installation identity and lifecycle facts, never prompts or content.
+ * v9: scoped DataUse eligibility is decided per preflight/exchange by the
+ * core; the handshake no longer projects a global `dataUses` copy.
  */
 export const BootstrapHandshakeRequestSchema = z
   .object({
@@ -149,7 +143,6 @@ export const BootstrapHandshakeResponseSchema = z
     bindingKeychainAccount: z.string().min(1).nullable(),
     sessionGeneration: z.number().int().min(1).nullable(),
     preference: z.enum(['enabled', 'disabled']),
-    dataUses: z.array(dataUsePermissionViewSchema),
   })
   .strict();
 export type BootstrapHandshakeResponse = z.infer<typeof BootstrapHandshakeResponseSchema>;
@@ -169,7 +162,6 @@ export const ExchangeHandshakeResponseSchema = z
     contractVersion: z.literal(CONNECTOR_CONTRACT_VERSION),
     preference: z.enum(['enabled', 'disabled']),
     sessionGeneration: z.number().int().min(1),
-    dataUses: z.array(dataUsePermissionViewSchema),
   })
   .strict();
 export type ExchangeHandshakeResponse = z.infer<typeof ExchangeHandshakeResponseSchema>;

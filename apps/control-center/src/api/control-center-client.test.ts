@@ -30,8 +30,10 @@ function sessionFixture(): ControlCenterSession {
     },
     projects: [],
     dataUses: [
-      { useKind: 'NEW_CONVERSATION_CAPTURE', state: 'revoked', generation: 1 },
-      { useKind: 'CONTEXT_DELIVERY', state: 'revoked', generation: 1 },
+      { useKind: 'NEW_CONVERSATION_CAPTURE', generation: 1, grants: [] },
+      { useKind: 'CONTEXT_DELIVERY', generation: 1, grants: [] },
+      { useKind: 'MANUAL_FILE_IMPORT', generation: 1, grants: [] },
+      { useKind: 'COGNITION_MODEL_PROCESSING', generation: 1, grants: [] },
     ],
     agents: [],
     needsAttention: [],
@@ -348,6 +350,7 @@ describe('ControlCenterClient session authentication', () => {
                 sourceRevisions: 5,
                 pendingInboxEvents: 0,
                 deletionTombstones: 1,
+                dataUseGrants: 2,
               },
             },
           }),
@@ -380,5 +383,221 @@ describe('ControlCenterClient session authentication', () => {
     );
     expect(sessionStorage.getItem('sapilume.restore-receipt.v1')).toBeNull();
     await expect(client.consumePendingRestoreReceipt()).resolves.toBe('none');
+  });
+});
+
+
+describe('ControlCenterClient F1-02 commands', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubWindow() {
+    const localStorage = new MemoryStorage();
+    localStorage.setItem('sapilume.web-session.v1', 'session-token-abc');
+    vi.stubGlobal('window', {
+      location: { hash: '', pathname: '/', search: '' },
+      localStorage,
+      sessionStorage: new MemoryStorage(),
+    });
+    return localStorage;
+  }
+
+  it('grants and revokes a scoped data use through the typed route', async () => {
+    stubWindow();
+    const overviews = {
+      dataUses: [
+        {
+          useKind: 'CONTEXT_DELIVERY',
+          generation: 2,
+          grants: [
+            {
+              permissionId: 'grant-1',
+              useKind: 'CONTEXT_DELIVERY',
+              agentRegistrationId: null,
+              projectId: null,
+              sourceId: null,
+              operationId: null,
+              processingLocation: null,
+              providerId: null,
+              profileGeneration: null,
+              state: 'active',
+              generation: 2,
+              retentionPolicy: 'KEEP_UNTIL_USER_DELETES',
+              createdAtMs: 1,
+              updatedAtMs: 1,
+            },
+          ],
+        },
+      ],
+    };
+    const request = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify(overviews), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', request);
+    const client = new ControlCenterClient();
+
+    const granted = await client.grantDataUse('CONTEXT_DELIVERY');
+    expect(granted[0]?.generation).toBe(2);
+    expect(request).toHaveBeenCalledWith(
+      '/api/v1/data-use-grants',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          useKind: 'CONTEXT_DELIVERY',
+          projectId: null,
+          agentRegistrationId: null,
+        }),
+      }),
+    );
+
+    const revoked = await client.revokeDataUse('grant-1');
+    expect(revoked).toHaveLength(1);
+    expect(request).toHaveBeenLastCalledWith(
+      '/api/v1/data-use-grants/revoke',
+      expect.objectContaining({ body: JSON.stringify({ permissionId: 'grant-1' }) }),
+    );
+  });
+
+  it('sends a real multipart import without hand-building the body', async () => {
+    stubWindow();
+    const request = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          outcome: 'COMMITTED',
+          sourceId: 'source-1',
+          sourceRevisionId: 'revision-1',
+          evidenceId: 'evidence-1',
+          evidenceSpanId: 'span-1',
+          projectId: 'project-1',
+          mode: 'IMPORT_ONLY',
+          originalSha256: 'sha256:a',
+          originalByteLength: 12,
+          canonicalSha256: 'sha256:b',
+          canonicalByteLength: 9,
+          transformCode: 'UTF8_BOM_STRIPPED',
+          dataUses: [],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', request);
+    const client = new ControlCenterClient();
+
+    const file = new File(['hello 世界'], 'notes.md', { type: 'text/markdown' });
+    const result = await client.importSourceFile({
+      projectId: 'project-1',
+      importRequestId: 'req-1',
+      file,
+    });
+    expect(result.outcome).toBe('COMMITTED');
+    const [, init] = request.mock.calls[0] as [string, RequestInit];
+    expect(request.mock.calls[0]?.[0]).toBe('/api/v1/sources/files');
+    expect(init.method).toBe('POST');
+    expect(init.body).toBeInstanceOf(FormData);
+    const form = init.body as FormData;
+    expect(form.get('projectId')).toBe('project-1');
+    expect(form.get('importRequestId')).toBe('req-1');
+    expect(form.get('mode')).toBe('IMPORT_ONLY');
+    expect((form.get('file') as File | null)?.name).toBe('notes.md');
+    // No manual content-type header: the browser owns the multipart boundary.
+    const headers = init.headers as Record<string, string>;
+    expect(headers['content-type']).toBeUndefined();
+    expect(headers['x-sapilume-web-session']).toBe('session-token-abc');
+  });
+
+  it('saves configuration with expected revisions and parses refreshed entries', async () => {
+    stubWindow();
+    const request = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          entries: [
+            {
+              key: 'file.max_size_mib',
+              owner: 'source-evidence',
+              valueType: 'integer',
+              unit: 'MiB',
+              scope: 'USER_GLOBAL',
+              visibility: 'STANDARD',
+              applyMode: 'HOT',
+              sensitivity: 'PUBLIC_CONFIG',
+              defaultMode: 'FIXED',
+              defaultValue: 10,
+              hardMinimum: 1,
+              hardMaximum: 10,
+              savedValue: 5,
+              effectiveValue: 5,
+              revision: 1,
+              updatedAtMs: 10,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', request);
+    const client = new ControlCenterClient();
+
+    const entries = await client.changeConfiguration([
+      { key: 'file.max_size_mib', value: 5, expectedRevision: 0 },
+    ]);
+    expect(entries[0]).toMatchObject({ savedValue: 5, effectiveValue: 5, revision: 1 });
+    expect(request).toHaveBeenCalledWith(
+      '/api/v1/configuration/changes',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          changes: [{ key: 'file.max_size_mib', value: 5, expectedRevision: 0 }],
+        }),
+      }),
+    );
+  });
+
+  it('saves the LLM candidate through PUT without echoing the secret in the request result', async () => {
+    stubWindow();
+    const request = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          profile: {
+            profileId: 'profile-1',
+            adapterKind: 'OPENAI_COMPATIBLE',
+            endpointUrl: 'http://localhost:11434/v1/chat/completions',
+            modelId: 'qwen3',
+            processingLocation: 'LOCAL',
+            credentialSet: true,
+            credentialFingerprint: 'sha256:abc',
+            inputBudgetTokens: 4096,
+            outputBudgetTokens: 1024,
+            timeoutMs: 30000,
+            state: 'candidate',
+            generation: 1,
+            createdAtMs: 1,
+            updatedAtMs: 1,
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', request);
+    const client = new ControlCenterClient();
+
+    const profile = await client.saveLlmModelProfile({
+      endpointUrl: 'http://localhost:11434/v1/chat/completions',
+      modelId: 'qwen3',
+      credential: { action: 'set', secret: 'sk-secret' },
+      inputBudgetTokens: 4096,
+      outputBudgetTokens: 1024,
+      timeoutMs: 30000,
+    });
+    expect(profile.credentialSet).toBe(true);
+    const [, init] = request.mock.calls[0] as [string, RequestInit];
+    expect(init.method).toBe('PUT');
+    expect(JSON.stringify(init.body)).toContain('sk-secret');
+    expect(JSON.stringify(profile)).not.toContain('sk-secret');
   });
 });

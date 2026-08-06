@@ -20,6 +20,7 @@ import {
   type ContextPort,
 } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import type { DataUseKind } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { SourceIngestion } from '../../application/source-ingestion.js';
 import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
@@ -34,6 +35,17 @@ import {
   type CodexProbeResult,
 } from './local-agent-gateway.js';
 import { ConnectorCaptureLifecycle } from './connector-capture-lifecycle.js';
+
+function revokeEveryGrantOfKind(lifecycle: DataLifecycle, useKind: DataUseKind): void {
+  for (const grant of lifecycle
+    .listUseOverviews()
+    .find((overview) => overview.useKind === useKind)?.grants ?? []) {
+    if (grant.state === 'active') {
+      lifecycle.revokeGrant(grant.permissionId);
+    }
+  }
+}
+
 
 const TEST_DELETION_RETRY_POLICY = { maxAttempts: 5, delayMs: () => 1 } as const;
 
@@ -158,7 +170,6 @@ describe('AgentRuntime bounded context seam', () => {
       sessions: new SqliteAgentSessionRepository(db),
       credentials,
       bindingCredentialAccount: () => 'binding-test-codex',
-      dataUsesProvider: () => dataLifecycle.getPermissions(),
       inbox: new SqliteConnectorInboxRepository(db),
       turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
       sourceEvidence,
@@ -171,7 +182,7 @@ describe('AgentRuntime bounded context seam', () => {
   }
 
   it('creates a coordination record with an honest empty delivery when context is granted', async () => {
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
 
     const response = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
 
@@ -188,7 +199,7 @@ describe('AgentRuntime bounded context seam', () => {
   });
 
   it('removes transient Context coordination when SessionEnd closes the canonical turn', async () => {
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     await gateway.handleContextDelivery(contextRequest(), bindingSecret);
     expect(runRecordCount()).toBe(1);
 
@@ -213,7 +224,7 @@ describe('AgentRuntime bounded context seam', () => {
   });
 
   it('purges the previous turn when another turn starts in the same native session', async () => {
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     const first = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
     expect(runRecordCount()).toBe(1);
 
@@ -287,7 +298,7 @@ describe('AgentRuntime bounded context seam', () => {
   });
 
   it('keeps capture-only turns out of AgentRuntime entirely', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const event = await gateway.handleExchangeEvent(
       {
         schemaVersion: 1,
@@ -311,7 +322,7 @@ describe('AgentRuntime bounded context seam', () => {
 
   it('fails open with TIMEOUT when the context build exceeds the budget', async () => {
     const slowGateway = createGateway(new SlowContextPort());
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
 
     const response = await slowGateway.handleContextDelivery(contextRequest(), bindingSecret);
 
@@ -325,7 +336,7 @@ describe('AgentRuntime bounded context seam', () => {
 
   it('rejects an invalid Context owner result before persisting coordination state', async () => {
     const invalidGateway = createGateway(new InvalidContextPort());
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
 
     await expect(
       invalidGateway.handleContextDelivery(contextRequest(), bindingSecret),
@@ -336,7 +347,7 @@ describe('AgentRuntime bounded context seam', () => {
   });
 
   it('rejects a persisted delivery receipt whose outcome and pack identity disagree', async () => {
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     const response = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
     expect(() =>
       db.run(
@@ -361,7 +372,7 @@ describe('AgentRuntime bounded context seam', () => {
   });
 
   it('returns the frozen result on a repeated request for the same turn', async () => {
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     const first = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
     const second = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
 
@@ -370,7 +381,7 @@ describe('AgentRuntime bounded context seam', () => {
   });
 
   it('does not build new context on a compact lifecycle event', async () => {
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     await gateway.handleBootstrapHandshake({
       agentType: 'codex',
       codexInstallationId: 'codex-installation-1',
@@ -383,7 +394,7 @@ describe('AgentRuntime bounded context seam', () => {
   });
 
   it('returns the honest RunStop capability limitation for a Codex turn', async () => {
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     const response = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
     const runId = response.runId as string;
 
@@ -403,8 +414,8 @@ describe('AgentRuntime bounded context seam', () => {
   });
 
   it('accepts the event and creates the coordination record when both uses are granted', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
 
     const event = await gateway.handleExchangeEvent(
       {
@@ -432,8 +443,20 @@ describe('AgentRuntime bounded context seam', () => {
   });
 
   it('snapshots the permission generation at turn start', async () => {
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
-    const granted = dataLifecycle.checkEligibility('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
+    const granted = dataLifecycle.checkEligibility({
+      useKind: 'CONTEXT_DELIVERY',
+      scope: {
+        userId: userControl.getState().userId,
+        agentRegistrationId: null,
+        projectId: null,
+        sourceId: null,
+        operationId: null,
+        processingLocation: null,
+        providerId: null,
+        profileGeneration: null,
+      },
+    });
     const response = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
 
     const run = db.get<{ context_permission_generation: number }>(
@@ -444,17 +467,17 @@ describe('AgentRuntime bounded context seam', () => {
   });
 
   it('returns the frozen result for a replay after revocation', async () => {
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     const first = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
     expect(first.outcome).toBe('EMPTY_NO_CONSUMER');
 
-    dataLifecycle.revokeUse('CONTEXT_DELIVERY');
+    revokeEveryGrantOfKind(dataLifecycle, 'CONTEXT_DELIVERY');
     const replay = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
     expect(replay).toMatchObject({ outcome: 'EMPTY_NO_CONSUMER', runId: first.runId });
   });
 
   it('propagates source deletion to coordination records', async () => {
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     await gateway.handleContextDelivery(contextRequest(), bindingSecret);
     expect(runRecordCount()).toBe(1);
 

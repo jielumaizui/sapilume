@@ -1,10 +1,196 @@
 import { z } from 'zod';
 import { AgentListEntrySchema } from '../../gateway/local-agent-gateway/agent-connection-contract.js';
-import { DataUsePermissionViewSchema } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import {
+  DataUseKindSchema,
+  ProcessingLocationSchema,
+  DataUseRetentionPolicySchema,
+} from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import {
   ProjectStateSchema,
   UserControlStateSchema,
 } from '../../modules/user-control/user-control-contract.js';
+
+/** Browser grant view: identical to the domain grant minus the single local user id. */
+export const DataUseGrantViewSchema = z
+  .object({
+    permissionId: z.string().min(1),
+    useKind: DataUseKindSchema,
+    agentRegistrationId: z.string().min(1).nullable(),
+    projectId: z.string().min(1).nullable(),
+    sourceId: z.string().min(1).nullable(),
+    operationId: z.string().min(1).nullable(),
+    processingLocation: ProcessingLocationSchema.nullable(),
+    providerId: z.string().min(1).nullable(),
+    profileGeneration: z.number().int().min(1).nullable(),
+    state: z.enum(['active', 'revoked']),
+    generation: z.number().int().min(1),
+    retentionPolicy: DataUseRetentionPolicySchema,
+    createdAtMs: z.number().int().nonnegative(),
+    updatedAtMs: z.number().int().nonnegative(),
+  })
+  .strict();
+export type DataUseGrantView = z.infer<typeof DataUseGrantViewSchema>;
+
+export const DataUseOverviewSchema = z
+  .object({
+    useKind: DataUseKindSchema,
+    generation: z.number().int().min(1),
+    grants: z.array(DataUseGrantViewSchema),
+  })
+  .strict();
+export type DataUseOverview = z.infer<typeof DataUseOverviewSchema>;
+
+/** Standing scoped grant command from the browser (system-scoped dimensions stay server-side). */
+export const DataUseGrantCommandSchema = z
+  .object({
+    useKind: DataUseKindSchema,
+    projectId: z.string().min(1).nullable().default(null),
+    agentRegistrationId: z.string().min(1).nullable().default(null),
+  })
+  .strict();
+export type DataUseGrantCommand = z.infer<typeof DataUseGrantCommandSchema>;
+
+export const DataUseRevokeCommandSchema = z
+  .object({ permissionId: z.string().min(1) })
+  .strict();
+export type DataUseRevokeCommand = z.infer<typeof DataUseRevokeCommandSchema>;
+
+export const DataUsesCommandResponseSchema = z
+  .object({ dataUses: z.array(DataUseOverviewSchema) })
+  .strict();
+export type DataUsesCommandResponse = z.infer<typeof DataUsesCommandResponseSchema>;
+
+/** Manual file import result: source facts only, never the path or content. */
+export const SourceFileImportResponseSchema = z
+  .object({
+    outcome: z.enum(['COMMITTED', 'REPLAYED']),
+    sourceId: z.string().min(1),
+    sourceRevisionId: z.string().min(1),
+    evidenceId: z.string().min(1),
+    evidenceSpanId: z.string().min(1),
+    projectId: z.string().min(1),
+    mode: z.literal('IMPORT_ONLY'),
+    originalSha256: z.string().min(1),
+    originalByteLength: z.number().int().nonnegative(),
+    canonicalSha256: z.string().min(1),
+    canonicalByteLength: z.number().int().nonnegative(),
+    transformCode: z.enum(['IDENTITY', 'UTF8_BOM_STRIPPED']),
+    dataUses: z.array(DataUseOverviewSchema),
+  })
+  .strict();
+export type SourceFileImportResponse = z.infer<typeof SourceFileImportResponseSchema>;
+
+/** Typed ConfigurationCatalog entry as the Settings page renders it. */
+export const ConfigurationEntryViewSchema = z
+  .object({
+    key: z.string().min(1),
+    owner: z.string().min(1),
+    valueType: z.literal('integer'),
+    unit: z.string().min(1),
+    scope: z.literal('USER_GLOBAL'),
+    visibility: z.literal('STANDARD'),
+    applyMode: z.enum(['HOT', 'NEXT_OPERATION', 'REBUILD_REQUIRED', 'RESTART_REQUIRED']),
+    sensitivity: z.literal('PUBLIC_CONFIG'),
+    defaultMode: z.literal('FIXED'),
+    defaultValue: z.number().int(),
+    hardMinimum: z.number().int(),
+    hardMaximum: z.number().int(),
+    savedValue: z.number().int().nullable(),
+    effectiveValue: z.number().int(),
+    revision: z.number().int().nonnegative(),
+    updatedAtMs: z.number().int().nonnegative().nullable(),
+  })
+  .strict();
+export type ConfigurationEntryView = z.infer<typeof ConfigurationEntryViewSchema>;
+
+export const ConfigurationCatalogResponseSchema = z
+  .object({ entries: z.array(ConfigurationEntryViewSchema) })
+  .strict();
+export type ConfigurationCatalogResponse = z.infer<typeof ConfigurationCatalogResponseSchema>;
+
+export const ConfigurationChangesCommandSchema = z
+  .object({
+    changes: z
+      .array(
+        z
+          .object({
+            key: z.string().min(1),
+            value: z.number().int(),
+            expectedRevision: z.number().int().nonnegative(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(8),
+  })
+  .strict();
+export type ConfigurationChangesCommand = z.infer<typeof ConfigurationChangesCommandSchema>;
+
+export const ConfigurationResetCommandSchema = z
+  .object({ key: z.string().min(1), expectedRevision: z.number().int().nonnegative() })
+  .strict();
+export type ConfigurationResetCommand = z.infer<typeof ConfigurationResetCommandSchema>;
+
+export const ConfigurationRevisionViewSchema = z
+  .object({
+    revisionId: z.string().min(1),
+    key: z.string().min(1),
+    value: z.number().int().nullable(),
+    expectedRevision: z.number().int().nonnegative(),
+    appliedRevision: z.number().int().nonnegative(),
+    applyMode: z.enum(['HOT', 'NEXT_OPERATION', 'REBUILD_REQUIRED', 'RESTART_REQUIRED']),
+    result: z.enum(['applied', 'rejected']),
+    createdAtMs: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export const ConfigurationHistoryResponseSchema = z
+  .object({ revisions: z.array(ConfigurationRevisionViewSchema) })
+  .strict();
+export type ConfigurationHistoryResponse = z.infer<typeof ConfigurationHistoryResponseSchema>;
+
+/** LLM candidate profile as the Settings model card renders it; the secret never appears. */
+export const LlmModelProfileViewSchema = z
+  .object({
+    profileId: z.string().min(1),
+    adapterKind: z.literal('OPENAI_COMPATIBLE'),
+    endpointUrl: z.string().min(1),
+    modelId: z.string().min(1),
+    processingLocation: ProcessingLocationSchema,
+    credentialSet: z.boolean(),
+    credentialFingerprint: z.string().min(1).nullable(),
+    inputBudgetTokens: z.number().int().min(1),
+    outputBudgetTokens: z.number().int().min(1),
+    timeoutMs: z.number().int().min(1000).max(120000),
+    state: z.literal('candidate'),
+    generation: z.number().int().min(1),
+    createdAtMs: z.number().int().nonnegative(),
+    updatedAtMs: z.number().int().nonnegative(),
+  })
+  .strict();
+export type LlmModelProfileView = z.infer<typeof LlmModelProfileViewSchema>;
+
+export const LlmModelProfileResponseSchema = z
+  .object({ profile: LlmModelProfileViewSchema.nullable() })
+  .strict();
+export type LlmModelProfileResponse = z.infer<typeof LlmModelProfileResponseSchema>;
+
+export const LlmModelProfilePutCommandSchema = z
+  .object({
+    profileId: z.string().min(1).optional(),
+    endpointUrl: z.string().min(1).max(2048),
+    modelId: z.string().min(1).max(256),
+    credential: z.discriminatedUnion('action', [
+      z.object({ action: z.literal('keep') }).strict(),
+      z.object({ action: z.literal('set'), secret: z.string().min(1).max(1024) }).strict(),
+      z.object({ action: z.literal('clear') }).strict(),
+    ]),
+    inputBudgetTokens: z.number().int().min(1).max(1_000_000),
+    outputBudgetTokens: z.number().int().min(1).max(1_000_000),
+    timeoutMs: z.number().int().min(1000).max(120000),
+  })
+  .strict();
+export type LlmModelProfilePutCommand = z.infer<typeof LlmModelProfilePutCommandSchema>;
 
 export const NeedsAttentionIssueSchema = z
   .object({
@@ -42,7 +228,7 @@ export const ControlCenterSessionSchema = z
     csrfToken: z.string().min(1),
     userControl: UserControlStateSchema,
     projects: z.array(ProjectStateSchema),
-    dataUses: z.array(DataUsePermissionViewSchema),
+    dataUses: z.array(DataUseOverviewSchema),
     agents: z.array(AgentListEntrySchema),
     needsAttention: z.array(NeedsAttentionIssueSchema),
     diagnostics: DiagnosticsSummarySchema,
@@ -88,6 +274,8 @@ export const BackupInventoryPreviewSchema = z
     sourceRevisions: z.number().int().nonnegative(),
     pendingInboxEvents: z.number().int().nonnegative(),
     deletionTombstones: z.number().int().nonnegative(),
+    /** Null on archives written before F1-02 scoped grants existed. */
+    dataUseGrants: z.number().int().nonnegative().nullable(),
   })
   .strict();
 

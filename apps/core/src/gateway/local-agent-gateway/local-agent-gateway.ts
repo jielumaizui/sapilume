@@ -20,7 +20,10 @@ import {
   type SessionEndedRequest,
   type SessionEndedResponse,
 } from '@sapilume/contracts/connector-contract';
-import type { DataUsePermissionView } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import type {
+  DataEligibility,
+  DataEligibilityRequest,
+} from '../../modules/data-lifecycle/data-lifecycle.js';
 import { sourceTargetKey } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type {
   LocalAgentBinding,
@@ -145,7 +148,8 @@ export interface ConnectorInboxStore {
 
 /** Narrow DataLifecycle reads for the gateway. */
 export interface GatewayDataLifecyclePort {
-  getPermissions(): DataUsePermissionView[];
+  /** Scoped default-deny check; the gateway never caches or derives eligibility. */
+  checkEligibility(request: DataEligibilityRequest): DataEligibility;
   deletionBarrierFor(
     targetType: 'source',
     targetKey: string,
@@ -432,8 +436,6 @@ export class LocalAgentGateway {
       sessions: AgentSessionStore;
       credentials: SecureCredentialStore;
       bindingCredentialAccount: (agentType: SupportedAgentType) => string;
-      /** Narrow read of current DataUsePermission (DataLifecycle). */
-      dataUsesProvider: () => DataUsePermissionView[];
       inbox: ConnectorInboxStore;
       sourceEvidence: SourceEvidence;
       /** Accepted events drain through the application ingestion path. */
@@ -595,11 +597,11 @@ export class LocalAgentGateway {
     if (connection === undefined) {
       throw new LocalAgentGatewayNotSynced();
     }
-    const dataUses = this.dependencies.dataUsesProvider();
+    // v9: no global dataUses projection crosses this wire. Scoped eligibility
+    // is decided per preflight/exchange by the core, never cached here.
     const base = {
       contractVersion: CONNECTOR_CONTRACT_VERSION,
       preference: connection.preference,
-      dataUses,
     } as const;
 
     if (connection.preference === 'disabled') {
@@ -754,7 +756,6 @@ export class LocalAgentGateway {
       contractVersion: CONNECTOR_CONTRACT_VERSION,
       preference: connection.preference,
       sessionGeneration: session.generation,
-      dataUses: this.dependencies.dataUsesProvider(),
     };
   }
 
@@ -905,11 +906,26 @@ export class LocalAgentGateway {
       };
     }
 
-    const permissions = this.dependencies.dataUsesProvider();
-    const capture = permissions.find((entry) => entry.useKind === 'NEW_CONVERSATION_CAPTURE');
-    const context = permissions.find((entry) => entry.useKind === 'CONTEXT_DELIVERY');
-    let captureGranted = capture?.state === 'granted';
-    const contextGranted = context?.state === 'granted';
+    const eligibilityScope = {
+      userId: this.dependencies.userControl.getState().userId,
+      agentRegistrationId: connection.agentRegistrationId,
+      projectId: resolution.projectId,
+      sourceId: null,
+      operationId: null,
+      processingLocation: null,
+      providerId: null,
+      profileGeneration: null,
+    } as const;
+    const capture = this.dependencies.dataLifecycle.checkEligibility({
+      useKind: 'NEW_CONVERSATION_CAPTURE',
+      scope: eligibilityScope,
+    });
+    const context = this.dependencies.dataLifecycle.checkEligibility({
+      useKind: 'CONTEXT_DELIVERY',
+      scope: eligibilityScope,
+    });
+    let captureGranted = capture.eligible;
+    const contextGranted = context.eligible;
 
     // A Stop observation stays eligible while its turn is in flight, even if
     // capture was revoked after the user fragment was accepted — but never
@@ -940,8 +956,8 @@ export class LocalAgentGateway {
       projectId: resolution.projectId,
       captureEligible: captureGranted,
       contextEligible: contextGranted,
-      captureGeneration: captureGranted ? (capture?.generation ?? null) : null,
-      contextGeneration: contextGranted ? (context?.generation ?? null) : null,
+      captureGeneration: captureGranted ? capture.generation : null,
+      contextGeneration: contextGranted ? context.generation : null,
     };
   }
 
@@ -1030,9 +1046,20 @@ export class LocalAgentGateway {
       return { ...base, outcome: 'PROJECT_UNBOUND' };
     }
 
-    const permissions = this.dependencies.dataUsesProvider();
-    const context = permissions.find((entry) => entry.useKind === 'CONTEXT_DELIVERY');
-    if (context?.state !== 'granted') {
+    const context = this.dependencies.dataLifecycle.checkEligibility({
+      useKind: 'CONTEXT_DELIVERY',
+      scope: {
+        userId: this.dependencies.userControl.getState().userId,
+        agentRegistrationId: connection.agentRegistrationId,
+        projectId: resolution.projectId,
+        sourceId: null,
+        operationId: null,
+        processingLocation: null,
+        providerId: null,
+        profileGeneration: null,
+      },
+    });
+    if (!context.eligible) {
       return { ...base, outcome: 'NOT_ELIGIBLE' };
     }
 
@@ -1374,9 +1401,20 @@ export class LocalAgentGateway {
       return denied('PROJECT_UNBOUND');
     }
 
-    const permissions = this.dependencies.dataLifecycle.getPermissions();
-    const capture = permissions.find((entry) => entry.useKind === 'NEW_CONVERSATION_CAPTURE');
-    const captureGranted = capture?.state === 'granted';
+    const capture = this.dependencies.dataLifecycle.checkEligibility({
+      useKind: 'NEW_CONVERSATION_CAPTURE',
+      scope: {
+        userId: this.dependencies.userControl.getState().userId,
+        agentRegistrationId: connection.agentRegistrationId,
+        projectId: resolution.projectId,
+        sourceId: null,
+        operationId: null,
+        processingLocation: null,
+        providerId: null,
+        profileGeneration: null,
+      },
+    });
+    const captureGranted = capture.eligible;
     const barrier =
       turn === null
         ? null
@@ -1432,7 +1470,7 @@ export class LocalAgentGateway {
           agentSessionGeneration: session.generation,
           projectId: resolution.projectId,
           projectResolution: resolution.outcome,
-          capturePermissionGeneration: capture?.generation ?? null,
+          capturePermissionGeneration: capture.generation,
           contextPermissionGeneration: null,
           deletionGenerationObserved: turn?.deletionGenerationObserved ?? 0,
         });
@@ -1473,7 +1511,7 @@ export class LocalAgentGateway {
         payload: envelope.payload,
         permissionGeneration:
           envelope.eventKind === 'USER_PROMPT_SUBMITTED'
-            ? (capture?.generation ?? 0)
+            ? capture.generation
             : (turn.capturePermissionGeneration ?? 0),
         deletionGenerationObserved: turn.deletionGenerationObserved,
         occurredAtMs: envelope.occurredAtMs,

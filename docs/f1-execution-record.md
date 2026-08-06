@@ -27,8 +27,8 @@
 | 切片 | standing | 产品 commit | focused/full/E2E | review range/result |
 |---|---|---|---|---|
 | F1-00 | VERIFIED | `ced0ec0716e2d889899890059ade23207ccf299a` | 见下 | 独立复审见下 |
-| F1-01 | VERIFIED_PENDING_COMMIT | — | 见下 | 待独立复审 |
-| F1-02 | NOT_STARTED | — | — | — |
+| F1-01 | VERIFIED | `4fbe3bc5af481cb0a9c5f2679820f8de63c07151` | 见下 | 独立复审见下 |
+| F1-02 | IMPLEMENTED_PENDING_REVIEW | — | 见下 | 待独立复审 |
 | F1-03 | NOT_STARTED | — | — | — |
 | F1-04 | NOT_STARTED | — | — | — |
 | F1-05 | NOT_STARTED | — | — | — |
@@ -128,3 +128,73 @@
 - SCOPED source 冲突碎片 key（`project\0unresolved` 后缀）不被现代六元组 tombstone 删除路径匹配；仅在 v17 数据已损坏时可达，`LEGACY_PROJECT_UNRESOLVED` 修复/删除闭环属 F1-09/F1-10。
 - `AROUND_REVISION` 窗口按全局 `revision_seq` 取区间，交错 Source 的邻居数可能少于窗口字面量；owner：F1-08 接入时按 seq-range 语义理解。
 - migration 全量回灌为大库一次性 O(n)，大库耗时纳入 F1-11 synthetic corpus 规模验证。
+
+## F1-02：scoped DataUse、手动文件与 ConfigurationCatalog
+
+**base**：`4fbe3bc5af481cb0a9c5f2679820f8de63c07151`
+**预期切片提交信息**：`feat(control): add scoped data use and typed F1 configuration`
+**migration delta**：新增 `0019_f1_scoped_data_use_file_import.sql`（`dl_data_use_generations`、`dl_data_use_grants`、`se_file_sources`、`se_import_operations`；F0 granted→user-wide active grant、revoked→无 active grant、generation 保留不降低；`dl_data_use_permissions` 旧表迁移输入后 DROP；`se_source_revisions` 级联重建纳入 `MANUAL_FILE_IMPORTED` 且 native_turn_id 仅对话类必填，state-contract trigger 现场重写并全量回验）；新增 `0020_f1_model_profiles_and_configuration.sql`（`uc_cognition_model_profiles`、`app_configuration_values`、`app_configuration_revisions`）。Connector contract v8→v9 原子升级（handshake 删除全局 `dataUses`，bridge/Core 任一侧版本不匹配 fail closed）。ConfigurationCatalog 本切片只登记 `file.max_size_mib`。
+
+### RED 测试名与最初失败（先于实现可复现）
+
+| RED 测试 | 最初失败 |
+|---|---|
+| `migrates v17 granted data uses into user-wide active grants and drops the global table` | `runMigrations` 返回 `[18]` 而非 `[18, 19, 20]`（0019/0020 不存在） |
+| `migrates an empty v17 database forward with four default-denied F1 use kinds` | 同上 |
+| `creates the file import, model profile and configuration tables` | 表不存在 |
+| `keeps v17 tombstones and deletion generations intact through the F1-02 migrations` | 同上（同时闭合 F1-01 遗留 minor：tombstone 迁移 fixture） |
+| `denies every F1 use kind by default with a per-use generation` 等 12 项 scoped grant 测试 | `dataLifecycle.grantScopedUse is not a function` |
+| `imports a UTF-8 markdown file stripping only the BOM` 等 8 项文件导入测试 | `ingestion.importManualFile is not a function` |
+| `serves the registered file.max_size_mib entry with its default effective value` 等 8 项 catalog 测试 | `ConfigurationCatalog` 不存在，collect 失败 |
+| `makes only the granted Project eligible: scoped grants are the eligibility truth`（preflight） | 旧全局 getPermissions 无 scope 概念 |
+| `never widens the current scoped grant set from an older backup`（restore） | 旧 merge 只搬全局行 |
+| `imports a real markdown file through the browser session and replays it` 等 9 项 server 路由测试 | 路由不存在（404/500） |
+
+首次 RED 运行：`vitest run sqlite.test.ts data-lifecycle-grants.test.ts` → 15 failed / 18 passed；`source-ingestion.test.ts` → 8 failed；`configuration-catalog.test.ts` → collect 失败。实现后同一批全绿。
+
+### 门禁命令与计数
+
+| 命令 | 结果 | 计数 |
+|---|---|---|
+| focused：`vitest run`（sqlite、data-lifecycle 全部、source-ingestion、configuration-catalog、exchange-preflight、backup/offline/root restore、server） | PASS | 见全量 |
+| `pnpm build` | PASS | — |
+| `pnpm typecheck` | PASS（strict，含 tsconfig.test/e2e） | — |
+| `pnpm test` | PASS | Core 526 + Connector 63 + Control Center 42 = **631**（F1-01 下限 588，本切片 +43：migration 4、scoped grants 12、文件导入 8、catalog 8、preflight scoped 1、restore scoped 1、server 路由 9；另若干旧测试按 scoped 语义等价或更强重写） |
+| `pnpm test:e2e` | PASS | Playwright **31/31**（F0 27 项无退化 + 新增 4：真实文件导入、grant 分离、Settings CAS/错误位置、LLM candidate secret hygiene） |
+| `git diff --check` | PASS | 无 whitespace 错误 |
+
+### 删除的旧路径
+
+- `dl_data_use_permissions` 表（migration 0019 迁移输入后 DROP）与 `DataLifecycle.grantUse/revokeUse/getPermissions` 全局写 owner、`DataUsePermissionView` 全局视图、Gateway `dataUsesProvider` 与 handshake `dataUses` wire 投影（contract v8→v9）；旧表只在 migration 输入阶段读取，运行/restore 路径无引用；
+- `backup-restore-support` 的全局 permission inventory/readability/safety-merge/default-deny 旧 SQL（改为 scoped grants + per-use generation merge；current grant 集合替换 staging，引用悬挂 grant 直接丢弃并再推进 epoch）；
+- Data & Privacy 页只读 F0 面板（改为真实 scoped grant/revoke + 文件导入 + 四种用途独立展示）。
+
+### 已知限制（非本切片目标）
+
+- `IMPORT_AND_DISTILL` 返回 `MODEL_PIPELINE_NOT_AVAILABLE`，UI 不展示该选项；真实管线属 F1-06。
+- LLM profile 只有 candidate 创建/编辑；smoke/activate/REMOTE grant 授权流属 F1-04。profile state 枚举含 `verified/active/retired`（F1-04 无新增 migration 编号，表契约本切片定稿），domain 只产生 `candidate`。
+- 文件 Source 的删除传播（`se_file_sources`/`se_import_operations` 清理已并入 `deleteSourceRows`）与删除 barrier 目标键属 F1-10。
+- operation-scoped 导入 grant 在导入完成后保留 active（它是该次授权的事实记录，scope 精确到 operation id，不构成更宽资格）；Sources 库页面与导入历史属 F1-09。
+- ConfigurationCatalog 只登记 `file.max_size_mib`；§9.5 其余 key 随各自首个 consumer 切片注册。
+- E2E 新增 4 项；三认知空间、完整 Settings 分区布局与 Diagnostics F1 面板属 F1-09。
+
+### 复审
+
+独立 Standards 复审（staged diff `4fbe3bc5af481cb0a9c5f2679820f8de63c07151`..working tree）：无 blocker、1 major、若干 minor；独立 Goals 复审 PASS。blocker/major 修复与 minor 处置如下。本切片不写尚未产生的产品 commit SHA；最终 SHA 由紧随其后的蓝图提交记录。
+
+**Major S-1（已修）**：硬限错误码与断流测试缺口。`server.ts` 导入路由原先把 `@fastify/multipart` 的 `RequestFileTooLargeError` 吞成 400 `SOURCE_FILE_IMPORT_INVALID`；现按 `app.multipartErrors.RequestFileTooLargeError` 精确映射到与应用层一致的 413 `FILE_TOO_LARGE`，并新增 `request.raw.aborted` 断流守卫（部分上传绝不提交）。新增测试 `accepts exactly 10 MiB, rejects 10 MiB + 1 byte with FILE_TOO_LARGE, and never commits an aborted upload`（精确边界接受、硬边界 +1B 拒绝、真实 socket 断流后零导入行 + 后续正常导入证明服务端已排空）。
+
+**Minor 本切片已修**：
+
+- S-2/m3：`source-evidence.ts`（2 处）与 `source-ingestion.test.ts`（1 处）裸 NUL 字节字面量改 `\u0000` 转义；删除 `ingestManualFile` 不可达的 `void firstSpan;`（连同死变量）。
+- S-3：`GET /api/v1/configuration/catalog|effective|history` 与 `GET /api/v1/model-profiles/llm` 补 Web Session 校验（401 `WEB_SESSION_INVALID`），新增测试 `requires a web session for the configuration and model profile reads`；既有两测试的 GET 调用同步带会话。
+- S-6：新增迁移测试 `materializes the single local user when a granted row predates first UserControl use`（v17 granted + 空 uc_users → 物化 bookmark 用户并承接 user-wide grant，FK=0）。
+
+**Minor 记录后续 owner（不改代码）**：
+
+- S-4：`POST /api/v1/data-use-grants` 接受四种 useKind，UI 只暴露前两种 toggle；provider/location/profileGeneration 全 null 的 model-processing standing grant 会通配 F1-04 精确判定。owner：F1-04。
+- S-5：`ProfileFingerprintPort` 未在 composition 接线（F1-02 无 REMOTE consumer），F1-04 激活判定依赖。owner：F1-04。
+- Goals m1：跨 lineage restore 时 staging `se_import_operations.permission_id` 引用被 current grant 集合替换后可能悬挂导致 restore fail closed，无测试钉住（grants 随时间只增不减时不可达）。owner：F1-10。
+- Goals m2：「pending import/model 不开始」的 claim/frozen-snapshot 矩阵。owner：F1-04/F1-10。
+
+修复后复跑：focused（server、sqlite、source-ingestion、source-evidence、data-lifecycle、se-repository、backup/offline/root restore 共 9 套件含 root）186/186；全量 build/typecheck PASS；`pnpm test` Core 529 + Connector 63 + Control Center 42 = **634**；`pnpm test:e2e` **31/31**；`git diff --cached --check` PASS。Goals 复核时一次全量 core 复跑出现 1 failed | 528 passed（失败日志未能定位、随后 3 次连续 529/529、断流新测试 6 连跑稳定），判定一次性瞬态 flake、与本次修复无关联证据；F1-03 起始复跑时留意是否再现。

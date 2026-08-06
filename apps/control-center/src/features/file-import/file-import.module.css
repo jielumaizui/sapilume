@@ -1,0 +1,70 @@
+.sectionHeading {
+  display: flex;
+  min-width: 0;
+  align-items: start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.sectionHeading h2,
+.sectionHeading p {
+  margin-top: 0;
+}
+
+.form {
+  display: grid;
+  gap: 16px;
+  margin-top: 8px;
+  max-width: 560px;
+}
+
+.form label {
+  display: grid;
+  gap: 6px;
+  color: var(--forest);
+  font-weight: 600;
+}
+
+.form label > span {
+  font-size: 0.9rem;
+}
+
+.fileSummary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.emptyHint {
+  color: var(--muted);
+}
+
+.resultCard {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px 20px;
+  background: var(--surface-soft);
+}
+
+.resultCard h3 {
+  margin: 0 0 10px;
+  color: var(--forest);
+  font-size: 0.98rem;
+}
+
+.resultCard dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 18px;
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.resultCard dt {
+  color: var(--muted);
+}
+
+.resultCard dd {
+  margin: 0;
+  color: var(--forest);
+}

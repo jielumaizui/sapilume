@@ -166,6 +166,7 @@ describe('Control Center API client', () => {
         sourceRevisions: 5,
         pendingInboxEvents: 0,
         deletionTombstones: 1,
+        dataUseGrants: null,
       },
     };
     vi.stubGlobal(

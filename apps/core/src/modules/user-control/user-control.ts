@@ -1,16 +1,22 @@
-import type {
-  AgentConnection,
-  AgentConnectionPreference,
-  AgentProjectMapping,
-  LocalAgentBinding,
-  Locale,
-  OnboardingStep,
-  ProjectMappingKind,
-  ProjectResolution,
-  ProjectState,
-  SupportedAgentType,
-  UserControlState,
+import { randomUUID } from 'node:crypto';
+import {
+  classifyModelEndpoint,
+  type AgentConnection,
+  type AgentConnectionPreference,
+  type AgentProjectMapping,
+  type CognitionModelProfile,
+  type LocalAgentBinding,
+  type Locale,
+  type ModelProcessingLocation,
+  type OnboardingStep,
+  type ProjectMappingKind,
+  type ProjectResolution,
+  type ProjectState,
+  type SupportedAgentType,
+  type UserControlState,
 } from './user-control-contract.js';
+
+export type { CognitionModelProfile } from './user-control-contract.js';
 
 export type { ProjectState, UserControlState } from './user-control-contract.js';
 
@@ -143,6 +149,52 @@ export class AgentRegistrationUnknown extends Error {
   }
 }
 
+/** Non-secret CognitionModelProfile persistence seam (uc_*). */
+export interface ModelProfileRepository {
+  listProfiles(): CognitionModelProfile[];
+  findProfileById(profileId: string): CognitionModelProfile | null;
+  insertProfile(profile: CognitionModelProfile): void;
+  updateCandidateProfile(input: {
+    profileId: string;
+    endpointUrl: string;
+    modelId: string;
+    processingLocation: ModelProcessingLocation;
+    credentialRef: string | null;
+    credentialFingerprint: string | null;
+    inputBudgetTokens: number;
+    outputBudgetTokens: number;
+    timeoutMs: number;
+    expectedGeneration: number;
+  }): number | null;
+}
+
+export class ModelProfileEndpointInvalid extends Error {
+  readonly code = 'MODEL_PROFILE_ENDPOINT_INVALID';
+
+  constructor(detail: string) {
+    super(`The model endpoint is invalid: ${detail}`);
+    this.name = 'ModelProfileEndpointInvalid';
+  }
+}
+
+export class ModelProfileUnknown extends Error {
+  readonly code = 'MODEL_PROFILE_UNKNOWN';
+
+  constructor(readonly profileId: string) {
+    super(`No CognitionModelProfile with id ${profileId}`);
+    this.name = 'ModelProfileUnknown';
+  }
+}
+
+export class ModelProfileStoreMissing extends Error {
+  readonly code = 'MODEL_PROFILE_STORE_MISSING';
+
+  constructor() {
+    super('The model profile persistence seam is not wired for this UserControl');
+    this.name = 'ModelProfileStoreMissing';
+  }
+}
+
 export class AgentBindingActiveExists extends Error {
   readonly code = 'AGENT_BINDING_ACTIVE_EXISTS';
 
@@ -166,7 +218,113 @@ function normalizeProjectName(rawName: string): string {
  * registrations and authorization arrive with their own slices (F0-03+).
  */
 export class UserControl implements UserControlAccessPort {
-  constructor(private readonly repository: UserControlRepository) {}
+  constructor(
+    private readonly repository: UserControlRepository,
+    private readonly modelProfiles: ModelProfileRepository | null = null,
+  ) {}
+
+  /** Every stored CognitionModelProfile (non-secret state). */
+  listCognitionModelProfiles(): CognitionModelProfile[] {
+    return this.requireModelProfiles().listProfiles();
+  }
+
+  /**
+   * Creates or edits an LLM candidate profile. F1-02 never activates: every
+   * stored profile stays a candidate until F1-04's smoke/activation exists.
+   * Editing bumps the profile generation, so grants authorized against the
+   * older provider/model/location stop matching.
+   */
+  saveCognitionModelProfileCandidate(input: {
+    profileId?: string | undefined;
+    /** Explicit identity for a create (the credential account derives from it). */
+    createId?: string | undefined;
+    endpointUrl: string;
+    modelId: string;
+    credentialRef: string | null;
+    credentialFingerprint: string | null;
+    inputBudgetTokens: number;
+    outputBudgetTokens: number;
+    timeoutMs: number;
+  }): CognitionModelProfile {
+    const repository = this.requireModelProfiles();
+    const endpoint = classifyModelEndpoint(input.endpointUrl);
+    if (endpoint === null) {
+      throw new ModelProfileEndpointInvalid(
+        'expected http(s) without query, fragment or userinfo; REMOTE requires HTTPS',
+      );
+    }
+    if (
+      !Number.isInteger(input.inputBudgetTokens) ||
+      input.inputBudgetTokens < 1 ||
+      !Number.isInteger(input.outputBudgetTokens) ||
+      input.outputBudgetTokens < 1 ||
+      !Number.isInteger(input.timeoutMs) ||
+      input.timeoutMs < 1000 ||
+      input.timeoutMs > 120000 ||
+      input.modelId.trim().length === 0
+    ) {
+      throw new ModelProfileEndpointInvalid('budgets and timeout are outside their bounds');
+    }
+    if ((input.credentialRef === null) !== (input.credentialFingerprint === null)) {
+      throw new ModelProfileEndpointInvalid(
+        'credential reference and fingerprint must be set together',
+      );
+    }
+
+    if (input.profileId === undefined) {
+      const now = Date.now();
+      const profile: CognitionModelProfile = {
+        profileId: input.createId ?? randomUUID(),
+        adapterKind: 'OPENAI_COMPATIBLE',
+        endpointUrl: input.endpointUrl,
+        modelId: input.modelId,
+        processingLocation: endpoint.processingLocation,
+        credentialRef: input.credentialRef,
+        credentialFingerprint: input.credentialFingerprint,
+        inputBudgetTokens: input.inputBudgetTokens,
+        outputBudgetTokens: input.outputBudgetTokens,
+        timeoutMs: input.timeoutMs,
+        state: 'candidate',
+        generation: 1,
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+      repository.insertProfile(profile);
+      return profile;
+    }
+
+    const existing = repository.findProfileById(input.profileId);
+    if (existing === null || existing.state !== 'candidate') {
+      throw new ModelProfileUnknown(input.profileId);
+    }
+    const nextGeneration = repository.updateCandidateProfile({
+      profileId: input.profileId,
+      endpointUrl: input.endpointUrl,
+      modelId: input.modelId,
+      processingLocation: endpoint.processingLocation,
+      credentialRef: input.credentialRef,
+      credentialFingerprint: input.credentialFingerprint,
+      inputBudgetTokens: input.inputBudgetTokens,
+      outputBudgetTokens: input.outputBudgetTokens,
+      timeoutMs: input.timeoutMs,
+      expectedGeneration: existing.generation,
+    });
+    if (nextGeneration === null) {
+      throw new UserControlStateCorrupt();
+    }
+    const updated = repository.findProfileById(input.profileId);
+    if (updated === null || updated.generation !== existing.generation + 1) {
+      throw new UserControlStateCorrupt();
+    }
+    return updated;
+  }
+
+  private requireModelProfiles(): ModelProfileRepository {
+    if (this.modelProfiles === null) {
+      throw new ModelProfileStoreMissing();
+    }
+    return this.modelProfiles;
+  }
 
   getState(): UserControlState {
     return this.repository.getOrCreate();

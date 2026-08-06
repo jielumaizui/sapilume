@@ -4,11 +4,19 @@ import {
   BackupPreviewSchema,
   BackupRestoreResponseSchema,
   BackupRestoreReceiptResponseSchema,
+  ConfigurationCatalogResponseSchema,
+  ConfigurationHistoryResponseSchema,
   ControlCenterErrorSchema,
   ControlCenterSessionBootstrapSchema,
   ControlCenterSessionSchema,
+  DataUsesCommandResponseSchema,
+  LlmModelProfileResponseSchema,
+  SourceFileImportResponseSchema,
   WEB_SESSION_HEADER,
   type ControlCenterSession,
+  type DataUseOverview,
+  type LlmModelProfileView,
+  type SourceFileImportResponse,
 } from '@sapilume/core/control-center-contract';
 import type { AgentConnectionPreference } from '@sapilume/core/user-control-contract';
 import {
@@ -25,6 +33,11 @@ type CommandPath =
   | '/api/v1/backup/create'
   | '/api/v1/backup/restore'
   | '/api/v1/backup/restore/receipt'
+  | '/api/v1/configuration/changes'
+  | '/api/v1/configuration/reset'
+  | '/api/v1/data-use-grants'
+  | '/api/v1/data-use-grants/revoke'
+  | '/api/v1/model-profiles/llm'
   | '/api/v1/needs-attention/dismiss'
   | '/api/v1/user-control/agents/default-project'
   | '/api/v1/user-control/agents/preference'
@@ -38,6 +51,12 @@ type CommandPath =
   | '/api/v1/user-control/projects'
   | '/api/v1/user-control/projects/rename'
   | '/api/v1/user-control/projects/select';
+
+type GetPath =
+  | '/api/v1/configuration/catalog'
+  | '/api/v1/configuration/effective'
+  | '/api/v1/configuration/history'
+  | '/api/v1/model-profiles/llm';
 
 /** A failed command whose Core-owned reason code remains available to its caller. */
 export class ApiCommandError extends Error {
@@ -114,15 +133,44 @@ class BrowserSessionTransport {
     return session;
   }
 
-  async command(path: CommandPath, body?: unknown): Promise<unknown> {
+  async command(path: CommandPath, body?: unknown, method: 'POST' | 'PUT' = 'POST'): Promise<unknown> {
     const response = await fetch(path, {
-      method: 'POST',
+      method,
       headers: {
         'content-type': 'application/json',
         [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '',
         'x-sapilume-csrf': this.csrfToken ?? '',
       },
       body: JSON.stringify(body ?? {}),
+    });
+    if (!response.ok) {
+      const failure = await commandFailure(response);
+      throw new ApiCommandError(failure.code, response.status, failure.details);
+    }
+    return responseJson(response);
+  }
+
+  async commandForm(path: '/api/v1/sources/files', body: FormData): Promise<unknown> {
+    // The browser sets the multipart boundary; only credentials are explicit.
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: {
+        [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '',
+        'x-sapilume-csrf': this.csrfToken ?? '',
+      },
+      body,
+    });
+    if (!response.ok) {
+      const failure = await commandFailure(response);
+      throw new ApiCommandError(failure.code, response.status, failure.details);
+    }
+    return responseJson(response);
+  }
+
+  async get(path: GetPath, query?: Record<string, string>): Promise<unknown> {
+    const url = query === undefined ? path : `${path}?${new URLSearchParams(query).toString()}`;
+    const response = await fetch(url, {
+      headers: { [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '' },
     });
     if (!response.ok) {
       const failure = await commandFailure(response);
@@ -374,6 +422,105 @@ export class ControlCenterClient {
       return parsed.success ? parsed.data : null;
     }
     return null;
+  }
+
+  grantDataUse(useKind: DataUseOverview['useKind'], scope?: { projectId?: string }) {
+    return this.enqueueCommand(async () =>
+      DataUsesCommandResponseSchema.parse(
+        await this.transport.command('/api/v1/data-use-grants', {
+          useKind,
+          projectId: scope?.projectId ?? null,
+          agentRegistrationId: null,
+        }),
+      ).dataUses,
+    );
+  }
+
+  revokeDataUse(permissionId: string) {
+    return this.enqueueCommand(async () =>
+      DataUsesCommandResponseSchema.parse(
+        await this.transport.command('/api/v1/data-use-grants/revoke', { permissionId }),
+      ).dataUses,
+    );
+  }
+
+  importSourceFile(input: {
+    projectId: string;
+    importRequestId: string;
+    file: File;
+  }): Promise<SourceFileImportResponse> {
+    return this.enqueueCommand(async () => {
+      const form = new FormData();
+      form.append('projectId', input.projectId);
+      form.append('importRequestId', input.importRequestId);
+      form.append('mode', 'IMPORT_ONLY');
+      form.append('file', input.file, input.file.name);
+      return SourceFileImportResponseSchema.parse(
+        await this.transport.commandForm('/api/v1/sources/files', form),
+      );
+    });
+  }
+
+  configurationCatalog() {
+    return this.enqueueCommand(async () =>
+      ConfigurationCatalogResponseSchema.parse(
+        await this.transport.get('/api/v1/configuration/catalog'),
+      ).entries,
+    );
+  }
+
+  configurationHistory(key: string) {
+    return this.enqueueCommand(async () =>
+      ConfigurationHistoryResponseSchema.parse(
+        await this.transport.get('/api/v1/configuration/history', { key }),
+      ).revisions,
+    );
+  }
+
+  changeConfiguration(changes: Array<{ key: string; value: number; expectedRevision: number }>) {
+    return this.enqueueCommand(async () =>
+      ConfigurationCatalogResponseSchema.parse(
+        await this.transport.command('/api/v1/configuration/changes', { changes }),
+      ).entries,
+    );
+  }
+
+  resetConfiguration(key: string, expectedRevision: number) {
+    return this.enqueueCommand(async () =>
+      ConfigurationCatalogResponseSchema.parse(
+        await this.transport.command('/api/v1/configuration/reset', { key, expectedRevision }),
+      ).entries,
+    );
+  }
+
+  llmModelProfile(): Promise<LlmModelProfileView | null> {
+    return this.enqueueCommand(async () =>
+      LlmModelProfileResponseSchema.parse(await this.transport.get('/api/v1/model-profiles/llm'))
+        .profile,
+    );
+  }
+
+  saveLlmModelProfile(input: {
+    profileId?: string | undefined;
+    endpointUrl: string;
+    modelId: string;
+    credential:
+      | { action: 'keep' }
+      | { action: 'set'; secret: string }
+      | { action: 'clear' };
+    inputBudgetTokens: number;
+    outputBudgetTokens: number;
+    timeoutMs: number;
+  }): Promise<LlmModelProfileView> {
+    return this.enqueueCommand(async () => {
+      const { profile } = LlmModelProfileResponseSchema.parse(
+        await this.transport.command('/api/v1/model-profiles/llm', input, 'PUT'),
+      );
+      if (profile === null) {
+        throw new ApiCommandError('MODEL_PROFILE_SAVE_FAILED', 500, undefined);
+      }
+      return profile;
+    });
   }
 
   async dismissNeedsAttention(issueId: string): Promise<void> {

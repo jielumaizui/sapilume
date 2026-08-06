@@ -15,11 +15,14 @@ const BACKUP_INVENTORY_LABELS = {
   sourceRevisions: 'backupInventorySourceRevisions',
   pendingInboxEvents: 'backupInventoryPendingInboxEvents',
   deletionTombstones: 'backupInventoryDeletionTombstones',
+  dataUseGrants: 'backupInventoryDataUseGrants',
 } as const satisfies Record<keyof BackupPreview['inventory'], StringKey>;
 
-const BACKUP_INVENTORY_KEYS = Object.keys(BACKUP_INVENTORY_LABELS) as Array<
-  keyof BackupPreview['inventory']
->;
+// Archives written before F1-02 carry no grant count; it is shown only when
+// the manifest recorded one.
+const BACKUP_INVENTORY_KEYS = (
+  Object.keys(BACKUP_INVENTORY_LABELS) as Array<keyof BackupPreview['inventory']>
+).filter((key) => key !== 'dataUseGrants');
 
 type BackupFailureKey =
   | 'backupFailedKeyMissing'
@@ -201,6 +204,12 @@ export function BackupRestorePanel({ locale }: { locale: Locale }) {
                   <dd>{oldDataPreview.inventory[key]}</dd>
                 </div>
               ))}
+              {oldDataPreview.inventory.dataUseGrants === null ? null : (
+                <div>
+                  <dt>{t('backupInventoryDataUseGrants', locale)}</dt>
+                  <dd>{oldDataPreview.inventory.dataUseGrants}</dd>
+                </div>
+              )}
             </dl>
           </div>
         )}

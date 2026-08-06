@@ -24,6 +24,7 @@ import {
 } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import type { DataUseKind } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { CaptureConversationCommand } from '../../modules/source-evidence/source-evidence-contract.js';
 import { SourceIngestion } from '../../application/source-ingestion.js';
@@ -39,6 +40,17 @@ import {
   type CodexProbeResult,
 } from './local-agent-gateway.js';
 import { ConnectorCaptureLifecycle } from './connector-capture-lifecycle.js';
+
+function revokeEveryGrantOfKind(lifecycle: DataLifecycle, useKind: DataUseKind): void {
+  for (const grant of lifecycle
+    .listUseOverviews()
+    .find((overview) => overview.useKind === useKind)?.grants ?? []) {
+    if (grant.state === 'active') {
+      lifecycle.revokeGrant(grant.permissionId);
+    }
+  }
+}
+
 
 const DETECTED: CodexProbeResult = {
   cli: { version: '0.142.0', error: null },
@@ -180,7 +192,6 @@ describe('cross-slice root regressions', () => {
       sessions: new SqliteAgentSessionRepository(db),
       credentials,
       bindingCredentialAccount: () => 'binding-test-codex',
-      dataUsesProvider: () => dataLifecycle.getPermissions(),
       inbox,
       turns,
       sourceEvidence,
@@ -259,7 +270,7 @@ describe('cross-slice root regressions', () => {
   }
 
   it('rejects an exchange whose installation identity does not match the authenticated binding', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
 
     await expect(
       gateway.handleExchangeEvent(
@@ -271,7 +282,7 @@ describe('cross-slice root regressions', () => {
   });
 
   it('does not deduplicate Stop observations across native sessions', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const prompt1 = await gateway.handleExchangeEvent(event(), bindingSecret);
     const prompt2 = await gateway.handleExchangeEvent(
       event({ nativeSessionId: 'session-2', bridgeRequestId: 'prompt-2' }),
@@ -306,10 +317,10 @@ describe('cross-slice root regressions', () => {
   });
 
   it('does not let an old turn cross a core epoch and regain Stop eligibility', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const prompt = await gateway.handleExchangeEvent(event(), bindingSecret);
     gateway.drainInboxEvent(prompt.inboxId as string);
-    dataLifecycle.revokeUse('NEW_CONVERSATION_CAPTURE');
+    revokeEveryGrantOfKind(dataLifecycle, 'NEW_CONVERSATION_CAPTURE');
 
     gateway.beginCoreEpoch();
     await gateway.handleBootstrapHandshake({
@@ -332,7 +343,7 @@ describe('cross-slice root regressions', () => {
   });
 
   it('freezes Project at turn start instead of resolving it again for Stop', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const prompt = await gateway.handleExchangeEvent(event(), bindingSecret);
     gateway.drainInboxEvent(prompt.inboxId as string);
 
@@ -370,7 +381,7 @@ describe('cross-slice root regressions', () => {
   it('does not turn Context-only state into capture eligibility and keeps one frozen Project', async () => {
     const context = new FrozenContextPort();
     gateway = buildGateway(new AgentRuntime(new SqliteAgentRuntimeRepository(db), context, 1500));
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     const delivered = await gateway.handleContextDelivery(
       {
         agentType: 'codex',
@@ -398,7 +409,7 @@ describe('cross-slice root regressions', () => {
     );
     expect(prematureStop.outcome).toBe('STALE_AGENT_SESSION');
 
-    const granted = dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    const granted = dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const prompt = await gateway.handleExchangeEvent(
       event({
         nativeTurnId: 'turn-context-first',
@@ -412,7 +423,7 @@ describe('cross-slice root regressions', () => {
       permissionGeneration: granted.generation,
     });
 
-    dataLifecycle.revokeUse('NEW_CONVERSATION_CAPTURE');
+    revokeEveryGrantOfKind(dataLifecycle, 'NEW_CONVERSATION_CAPTURE');
     const inFlightStop = await gateway.handleExchangeEvent(
       event({
         nativeTurnId: 'turn-context-first',
@@ -434,7 +445,7 @@ describe('cross-slice root regressions', () => {
   });
 
   it('refuses to drain a later event before the earlier event in the same turn', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const prompt = await gateway.handleExchangeEvent(event(), bindingSecret);
     const stop = await gateway.handleExchangeEvent(
       event({
@@ -462,7 +473,7 @@ describe('cross-slice root regressions', () => {
   it('replays the exact frozen Context content without rebuilding it', async () => {
     const context = new FrozenContextPort();
     gateway = buildGateway(new AgentRuntime(new SqliteAgentRuntimeRepository(db), context, 1500));
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     const request = {
       agentType: 'codex' as const,
       codexInstallationId: 'codex-installation-1',
@@ -494,7 +505,7 @@ describe('cross-slice root regressions', () => {
   it('blocks duplicate Context exchange after the Agent switch is disabled', async () => {
     const context = new FrozenContextPort();
     gateway = buildGateway(new AgentRuntime(new SqliteAgentRuntimeRepository(db), context, 1500));
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     const request = {
       agentType: 'codex' as const,
       codexInstallationId: 'codex-installation-1',
@@ -519,7 +530,7 @@ describe('cross-slice root regressions', () => {
     const context = new DeferredContextPort();
     runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), context, 1500);
     gateway = buildGateway(runtime);
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     dataLifecycle.attachLifecycle(
       [new ConnectorCaptureLifecycle(inbox, turns), runtime, sourceEvidence],
       sourceEvidence,
@@ -567,7 +578,7 @@ describe('cross-slice root regressions', () => {
     gateway = buildGateway(
       new AgentRuntime(new SqliteAgentRuntimeRepository(db), context, 1500),
     );
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     const request = {
       agentType: 'codex' as const,
       codexInstallationId: 'codex-installation-1',
@@ -596,7 +607,7 @@ describe('cross-slice root regressions', () => {
     gateway = buildGateway(
       new AgentRuntime(new SqliteAgentRuntimeRepository(db), context, 1500),
     );
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     const pending = gateway.handleContextDelivery(
       {
         agentType: 'codex',
@@ -609,7 +620,7 @@ describe('cross-slice root regressions', () => {
       bindingSecret,
     );
     await context.started;
-    dataLifecycle.revokeUse('CONTEXT_DELIVERY');
+    revokeEveryGrantOfKind(dataLifecycle, 'CONTEXT_DELIVERY');
     context.finish();
 
     await expect(pending).resolves.toMatchObject({
@@ -624,7 +635,7 @@ describe('cross-slice root regressions', () => {
     const context = new FrozenContextPort();
     runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), context, 1500);
     gateway = buildGateway(runtime);
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     dataLifecycle.attachLifecycle(
       [new ConnectorCaptureLifecycle(inbox, turns), runtime, sourceEvidence],
       sourceEvidence,
@@ -663,7 +674,7 @@ describe('cross-slice root regressions', () => {
   });
 
   it('has SourceEvidence recompute the payload digest instead of trusting Inbox metadata', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const accepted = await gateway.handleExchangeEvent(event(), bindingSecret);
     db.run(
       "UPDATE lag_connector_inbox SET payload_sha256 = 'sha256:wrong' WHERE inbox_id = ?",
@@ -865,7 +876,7 @@ describe('cross-slice root regressions', () => {
   });
 
   it('closes the native turn on SessionEnd so a later Stop is stale', async () => {
-    dataLifecycle.grantUse('NEW_CONVERSATION_CAPTURE');
+    dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const prompt = await gateway.handleExchangeEvent(event(), bindingSecret);
     gateway.drainInboxEvent(prompt.inboxId as string);
 
@@ -892,7 +903,7 @@ describe('cross-slice root regressions', () => {
   it('replays the current frozen pack for compact without a second build', async () => {
     const context = new FrozenContextPort();
     gateway = buildGateway(new AgentRuntime(new SqliteAgentRuntimeRepository(db), context, 1500));
-    dataLifecycle.grantUse('CONTEXT_DELIVERY');
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     await gateway.handleContextDelivery(
       {
         agentType: 'codex',

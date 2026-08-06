@@ -104,7 +104,6 @@ describe('hook bridge SessionStart handshake', () => {
             bindingKeychainAccount: 'binding-reg-1',
             sessionGeneration: 1,
             preference: 'enabled',
-            dataUses: [],
           }),
         );
       });
@@ -329,7 +328,7 @@ const server = createServer((req, res) => {
     res.end(JSON.stringify({
       contractVersion: ${CONNECTOR_CONTRACT_VERSION}, outcome: 'CONNECTED', reasonCode: null,
       bindingKeychainAccount: 'binding-reg-1', sessionGeneration: 1,
-      preference: 'enabled', dataUses: [],
+      preference: 'enabled',
     }));
     setTimeout(() => process.exit(0), 100);
   });

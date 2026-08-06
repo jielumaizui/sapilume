@@ -11,6 +11,7 @@ import {
 import type {
   AgentsCommandResponse,
   ControlCenterSession,
+  DataUseOverview,
 } from '@sapilume/core/control-center-contract';
 import type {
   ProjectCommandResponse,
@@ -19,6 +20,7 @@ import type {
 import { controlCenterClient } from '../api/control-center-client';
 import {
   replaceAgents as withAgents,
+  replaceDataUses as withDataUses,
   replaceProjectCommand as withProjectCommand,
   replaceUserControl as withUserControl,
 } from './session-state';
@@ -33,6 +35,7 @@ interface SessionContextValue {
   replaceUserControl(next: UserControlState): void;
   replaceProjectCommand(result: ProjectCommandResponse): void;
   replaceAgents(result: AgentsCommandResponse): void;
+  replaceDataUses(next: readonly DataUseOverview[]): void;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -73,6 +76,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const replaceAgents = useCallback((result: AgentsCommandResponse) => {
     setSession((current) => (current === null ? current : withAgents(current, result)));
   }, []);
+  const replaceDataUses = useCallback((next: readonly DataUseOverview[]) => {
+    setSession((current) => (current === null ? current : withDataUses(current, next)));
+  }, []);
 
   const value = useMemo<SessionContextValue>(
     () => ({
@@ -83,6 +89,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       replaceUserControl,
       replaceProjectCommand,
       replaceAgents,
+      replaceDataUses,
     }),
     [
       loadState,
