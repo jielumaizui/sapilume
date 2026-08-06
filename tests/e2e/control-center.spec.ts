@@ -1046,14 +1046,24 @@ test('Needs Attention UI reconciles dismiss through the typed network contract',
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
+  // Node-side route.fetch cannot reach the canonical *.localhost host on
+  // macOS (no wildcard localhost DNS) and Playwright rewrites the Host
+  // header to the target URL, so the Core canonical Host guard rejects it.
+  // Capture the real authenticated session payload from a browser reload
+  // instead — the browser resolves the canonical host natively.
+  const realSessionResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/api/v1/session' && response.status() === 200,
+  );
+  await page.reload();
+  const realSession = (await (await realSessionResponse).json()) as Record<string, unknown>;
   let issueOpen = true;
   await page.route('**/api/v1/session', async (route) => {
-    const response = await route.fetch();
-    const session = (await response.json()) as Record<string, unknown>;
     await route.fulfill({
-      response,
-      json: {
-        ...session,
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...realSession,
         needsAttention: issueOpen
           ? [
               {
@@ -1065,7 +1075,7 @@ test('Needs Attention UI reconciles dismiss through the typed network contract',
               },
             ]
           : [],
-      },
+      }),
     });
   });
   await page.route('**/api/v1/needs-attention/dismiss', async (route) => {

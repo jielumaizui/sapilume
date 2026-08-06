@@ -5,11 +5,21 @@
 - 系统蓝图仓库：`/Users/zhuwei/Desktop/sapilume系统蓝图`
 - 当前架构：`/Users/zhuwei/Desktop/sapilume系统蓝图/00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md`
 - 当前领域语言：`/Users/zhuwei/Desktop/sapilume系统蓝图/CONTEXT.md`
-- 当前实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-04-Sapilume-P1-F0实施计划-v1.md`
+- 当前实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-06-Sapilume-P1-F1实施计划-v1.md`
+- 当前详细设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-05-Sapilume-P1-F1核心认知闭环详细设计-v1.md`
 
 必须先按根 README 的顺序完整阅读这些文件。桌面设计仓库是设计真值，本仓库是产品代码真值；不得在两个仓库复制同一份设计或源码。
 
 ## 当前实施边界
+
+- P1-F1 实施计划为 `EXECUTION_READY`；用户已在当前任务中明确要求执行，接收 Agent 从 F1-00 开始。
+- 严格按 `F1-00 → F1-01 → … → F1-11` 串行；前一切片的测试、双轴独立复审、证据和本地提交未闭合，不进入后一切片。
+- F1 migration 从 `0018` 开始，绝不改写 `0001`—`0017`；Connector contract 由 v8 原子升级至 v9/v10/v11，不并存双版本。
+- 永不恢复 F0 migration `0012` 已删除的 `app_durable_jobs` 通用 job 第二状态机；CAPTURE/MODEL/MAINTENANCE 只是 owner-local work 的调度 lane。
+- 每个切片只实现第一个真实 consumer 所需能力；不先建空 package、空表、空页面或未来模型接口。
+- 授权边界：不读取真实用户内容，不触碰当前用户 Codex profile/LaunchAgent/Keychain，不迁移 Obsidian，不 cutover、release 或 push；触及上述对象前必须报告精确对象并取得单独明确授权。
+
+## F0 历史边界（已闭合，保留作回归参照）
 
 - P1-F0 计划已经用户确认；从 F0-01 开始，按依赖关系推进到 F0-12。
 - 当前仓库初始化不等于业务实现已经开始。

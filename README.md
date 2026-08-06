@@ -1,7 +1,7 @@
 # Sapilume 代码仓库
 
-> 当前状态：P1_F0_REVIEW_REMEDIATED / F0_WEB_A_PLUS_COMPLETE / F0_12_REVALIDATED
-> 产品阶段：F0-01—F0-12 与 F0 Web A+ 已实现并完成连片根因深审。2026-08-06 当前真实环境除旧数据库迁移链与确定性 Keychain 所有权外，又暴露 `codex exec` 缺少 SessionEnd、Stop continuation、Hook shell `exec` 进程拓扑、repair 未激活已运行代码，以及 watcher 故障被永久去重五个跨切片根因；均修在原 owner，并以普通受信任执行、真实 LaunchAgent 与全量门禁重新验证。
+> 当前状态：P1_F0_REVIEW_REMEDIATED / F0_WEB_A_PLUS_COMPLETE / F0_12_REVALIDATED / P1_F1_IMPLEMENTATION_AUTHORIZED / F1_00_IN_PROGRESS
+> 产品阶段：F0-01—F0-12 与 F0 Web A+ 已实现并完成连片根因深审。P1-F1 核心认知闭环已获用户当前任务明确执行授权，按 F1-00—F1-11 串行推进；执行记录见 `docs/f1-execution-record.md`。
 
 ## 普通使用说明
 
@@ -57,8 +57,10 @@ F0-01—F0-12 的现代码与当前参考机验收均已收口；F0 不代表 Co
 4. `/Users/zhuwei/Desktop/sapilume系统蓝图/CONTEXT.md`
 5. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-04-Sapilume完整系统设计-v1.md`
 6. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-04-Sapilume完整能力与阶段路线图-v1.md`
-7. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-04-Sapilume-P1-F0-Codex-Connector详细设计-v1.md`
-8. `/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-04-Sapilume-P1-F0实施计划-v1.md`
-9. 用户交给执行 Agent 的桌面交接文档。
+7. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-05-Sapilume-Web统一设计系统与三认知空间详细设计-v1.md`
+8. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-04-Sapilume-P1-F0-Codex-Connector详细设计-v1.md`
+9. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-05-Sapilume-P1-F1核心认知闭环详细设计-v1.md`
+10. `/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-06-Sapilume-P1-F1实施计划-v1.md`
+11. 本仓库 `AGENTS.md`、`docs/f0-local-acceptance-2026-08-05.md`、`docs/f1-execution-record.md`、实际源码、migration 和测试。
 
 每个切片完成后更新本文件的状态行与内容清单。
