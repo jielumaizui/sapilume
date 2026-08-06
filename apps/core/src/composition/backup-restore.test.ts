@@ -27,6 +27,7 @@ import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-rep
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import type { DataUseKind } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import type { ConversationIdentity } from '../modules/connector-turn/connector-turn-contract.js';
 import { sourceTargetKey } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ConnectorTurns } from '../modules/connector-turn/connector-turn.js';
@@ -143,15 +144,16 @@ function seedDomain(db: SqliteDatabase): Seeded {
   // Mirror the production participant order (inbox → runtime → turn → evidence).
   const inbox = new SqliteConnectorInboxRepository(db);
   const arRepository = new SqliteAgentRuntimeRepository(db);
-  dataLifecycle.attachLifecycle(
-    [
+  dataLifecycle.attachLifecycle({
+    participants: [
       new ConnectorCaptureLifecycle(inbox, turns),
       new AgentRuntime(arRepository, new EmptyContextPort(), 1500),
       sourceEvidence,
     ],
-    sourceEvidence,
-    TEST_DELETION_RETRY_POLICY,
-  );
+    sourceResolution: sourceEvidence,
+    retryPolicy: TEST_DELETION_RETRY_POLICY,
+    claimLeaseMs: 30_000,
+  });
   const projectId = userControl.createProject('Alpha').projectId;
   const registrationId = userControl.registerAgent('codex', 'enabled').agentRegistrationId;
   return {
@@ -212,6 +214,33 @@ function sourceIdentity(seeded: Seeded, nativeSessionId: string, nativeTurnId = 
     turnId: turn.turnId,
     nativeTurnId,
   };
+}
+
+/** Resolves a conversation identity to its canonical source_id. */
+function seedSourceId(seeded: Seeded, identity: ConversationIdentity): string {
+  const source = new SqliteSourceEvidenceRepository(seeded.db).findConversationSource(
+    sourceTargetKey(identity),
+  );
+  if (source === null) {
+    throw new Error('seed source is missing');
+  }
+  return source.sourceId;
+}
+
+/** Deletes by canonical source_id, resolving the conversation identity first. */
+function deleteSeedSource(seeded: Seeded, identity: ConversationIdentity): void {
+  seeded.dataLifecycle.requestDeleteSource(seedSourceId(seeded, identity));
+}
+
+function reconcileDepsFor(
+  dataDir: string,
+  credentials: InMemorySecureCredentialStore,
+): {
+  requestedDataDir: string;
+  installationId: string | null;
+  credentials: InMemorySecureCredentialStore;
+} {
+  return { requestedDataDir: dataDir, installationId: null, credentials };
 }
 
 function beginSeedTurn(seeded: Seeded, nativeSessionId: string, nativeTurnId: string) {
@@ -610,6 +639,7 @@ describe('stageRestoredDatabase', () => {
       staged.stagingDb,
       { db: targetDb, exists: true },
       { preview: staged.preview },
+      reconcileDepsFor(targetDir, credentials),
     );
     expect(outcome).toBe('merged');
     sealStagedDatabase(staged);
@@ -754,6 +784,7 @@ describe('stageRestoredDatabase', () => {
         staged.stagingDb,
         { db: targetDb, exists: true },
         { preview: staged.preview },
+        reconcileDepsFor(targetDir, credentials),
       ),
     ).toBe('merged');
 
@@ -794,7 +825,7 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
       payload: 'deleted-content-marker',
     });
     const deletedIdentity = sourceIdentity(source, 'native-1');
-    source.dataLifecycle.requestDeleteSource(deletedIdentity);
+    deleteSeedSource(source, deletedIdentity);
     const backup = await createBackup(makeDeps(sourceDir, credentials), sourceDb, undefined);
     return { backup, credentials, sourceIdentity: deletedIdentity };
   }
@@ -809,10 +840,16 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     const current = seedDomain(currentDb);
     current.dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: current.userControl.getState().userId });
     revokeEveryGrantOfKind(current.dataLifecycle, 'NEW_CONVERSATION_CAPTURE');
-    beginSeedTurn(current, 'native-current', 'turn-current');
+    commitSeedEvent(current, {
+      nativeSessionId: 'native-current',
+      nativeTurnId: 'turn-current',
+      payload: 'current-deleted-marker',
+    });
     const currentSourceIdentity = sourceIdentity(current, 'native-current', 'turn-current');
-    current.dataLifecycle.requestDeleteSource(currentSourceIdentity);
-    current.dataLifecycle.requestDeleteSource(currentSourceIdentity);
+    const currentSourceId = seedSourceId(current, currentSourceIdentity);
+    deleteSeedSource(current, currentSourceIdentity);
+    // The second delete resolves through the erased source's operation history.
+    current.dataLifecycle.requestDeleteSource(currentSourceId);
     new SqliteInstallationRepository(currentDb).create(23456, 'current-installation');
     new SqliteSettingsRepository(currentDb).set('marker-key', 'current-value');
     new SqliteWebSessionRepository(currentDb, 60_000).issue();
@@ -862,6 +899,7 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
       staged.stagingDb,
       { db: currentDb, exists: true },
       { preview: staged.preview },
+      reconcileDepsFor(currentDir, credentials),
     );
     expect(outcome).toBe('merged');
     sealStagedDatabase(staged);
@@ -985,8 +1023,13 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
       capturedAtMs: committedRow.capturedAtMs,
       receivedAtMs: committedRow.receivedAtMs,
     });
-    inboxRepo.markCommitted(
+    const committedClaim = inboxRepo.claimSpecific(committedRow.inboxId, 30_000);
+    if (committedClaim === null) {
+      throw new Error('seed inbox row is not claimable');
+    }
+    inboxRepo.completeClaimCommitted(
       committedRow.inboxId,
+      committedClaim.claimToken,
       turn1.sourceRevisionId,
       turn1.sourceGeneration,
     );
@@ -1047,7 +1090,7 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     // The user deletes the source AFTER the backup: content physically gone
     // from the current db, tombstone committed.
     const deletedIdentity = sourceIdentity(seeded, 'native-post-backup');
-    seeded.dataLifecycle.requestDeleteSource(deletedIdentity);
+    deleteSeedSource(seeded, deletedIdentity);
     expect(
       db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_content_objects')?.n,
     ).toBe(1);
@@ -1063,6 +1106,7 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
       staged.stagingDb,
       { db, exists: true },
       { preview: staged.preview },
+      reconcileDepsFor(dir, credentials),
     );
     expect(outcome).toBe('merged');
     sealStagedDatabase(staged);
@@ -1127,6 +1171,7 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
         stagedFirst.stagingDb,
         { db: null, exists: true },
         { preview: stagedFirst.preview },
+        reconcileDepsFor(currentDir, credentials),
       ),
     ).toThrow(RestoreMayReintroduceOldData);
     stagedFirst.stagingDb.close();
@@ -1137,6 +1182,7 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
       staged.stagingDb,
       { db: null, exists: true },
       { confirmReintroduceOldData: true, preview: staged.preview },
+      reconcileDepsFor(currentDir, credentials),
     );
     expect(outcome).toBe('default-deny');
     sealStagedDatabase(staged);
@@ -1178,6 +1224,7 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
       staged.stagingDb,
       { db: currentDb, exists: true },
       { preview: staged.preview },
+      reconcileDepsFor(currentDir, credentials),
     );
     expect(outcome).toBe('merged');
     sealStagedDatabase(staged);
@@ -1226,6 +1273,7 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
           staged.stagingDb,
           { db: null, exists: true },
           { preview: staged.preview },
+          reconcileDepsFor(currentDir, credentials),
         );
         return null;
       } catch (failure) {
@@ -1250,6 +1298,7 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
       staged.stagingDb,
       { db: null, exists: false },
       { preview: staged.preview },
+      reconcileDepsFor(currentDir, credentials),
     );
     expect(outcome).toBe('default-deny');
     sealStagedDatabase(staged);

@@ -33,9 +33,13 @@ import {
 } from '../adapters/sqlite/backup-restore-support.js';
 import { config } from '../config.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import type {
+  CodexInstallationProbe,
+  CodexPluginProbe,
+} from '../gateway/local-agent-gateway/local-agent-gateway.js';
+import { ActivityLog } from '../support/activity-log.js';
 import { cleanupAndRethrow } from '../support/resource-cleanup.js';
-import { replayDeletionBarriersThroughOwners } from './deletion-projection.js';
-import { BoundedRetryPolicy } from '../support/durable-work/bounded-retry-policy.js';
+import { buildCoreStack } from './core-stack.js';
 import {
   BACKUP_ARCHIVE_EXTENSION,
   BackupArchiveIncompatible,
@@ -562,6 +566,20 @@ export async function stageRestoredDatabase(
 }
 
 /**
+ * The staging owner-graph dependencies: staging reconciliation builds the
+ * same CoreStack (and therefore the same lifecycle/owner-work registries)
+ * as first boot and the atomic restore switch. The runner it builds is
+ * never started on staging.
+ */
+export interface StagingOwnerReconcileDeps {
+  requestedDataDir: string;
+  installationId: string | null;
+  credentials: SecureCredentialStore;
+  codexProbe?: CodexInstallationProbe | undefined;
+  codexPluginProbe?: CodexPluginProbe | undefined;
+}
+
+/**
  * The safety merge, designed for the caller's synchronous critical section
  * (consumer paused, current database still open). Returns 'merged' when the
  * current safety state was carried over, 'default-deny' when the current
@@ -578,23 +596,23 @@ export function applyCurrentSafetyStateOrDefaultDeny(
     confirmReintroduceOldData?: boolean | undefined;
     preview: BackupRestorePreview;
   },
+  reconcile: StagingOwnerReconcileDeps,
 ): 'merged' | 'default-deny' {
-  const deletionRetryPolicy = new BoundedRetryPolicy({
-    maxAttempts: config.durableWorkMaxAttempts.value,
-    baseDelayMs: config.durableWorkBaseDelayMs.value,
-    jitterRatio: config.durableWorkJitterRatio.value,
-  });
   if (current.db !== null) {
     try {
       // Merge and the deletion replay commit atomically: a backup must not
       // resurrect content the current database deleted after the backup.
+      // The replay runs through the same owner registry as a live boot.
       stagingDb.transaction(() => {
         mergeCurrentSafetyStateIntoStaging(current.db as SqliteDatabase, stagingDb);
-        replayDeletionBarriersThroughOwners(
-          stagingDb,
-          config.contextBuildTimeoutMs.value,
-          deletionRetryPolicy,
-        );
+        buildCoreStack({
+          database: stagingDb,
+          installationId: reconcile.installationId,
+          requestedDataDir: reconcile.requestedDataDir,
+          credentials: reconcile.credentials,
+          codexProbe: reconcile.codexProbe,
+          codexPluginProbe: reconcile.codexPluginProbe,
+        }).dataLifecycle.replayDeletionBarriers();
       });
       return 'merged';
     } catch (error) {
@@ -610,13 +628,29 @@ export function applyCurrentSafetyStateOrDefaultDeny(
   }
   stagingDb.transaction(() => {
     forceDefaultDenyPermissions(stagingDb, Date.now());
-    // The backup's own tombstones may carry an unfinished cascade. Rebuild
-    // the real owners and replay through the same path as live deletion.
-    replayDeletionBarriersThroughOwners(
-      stagingDb,
-      config.contextBuildTimeoutMs.value,
-      deletionRetryPolicy,
-    );
+    // The backup's own tombstones may carry an unfinished cascade, and
+    // accepted payloads from an unverified lineage cannot be executed
+    // safely. Both are resolved through the same owner registry as a live
+    // boot: the capture owner discards its own buffer with an audit record,
+    // then the lifecycle owners replay their barriers.
+    const stagingStack = buildCoreStack({
+      database: stagingDb,
+      installationId: reconcile.installationId,
+      requestedDataDir: reconcile.requestedDataDir,
+      credentials: reconcile.credentials,
+      codexProbe: reconcile.codexProbe,
+      codexPluginProbe: reconcile.codexPluginProbe,
+    });
+    const discarded = stagingStack.connectorInbox.discardUnverifiedAccepted(Date.now());
+    if (discarded > 0) {
+      new ActivityLog(stagingDb).record(
+        'RESTORE_UNVERIFIED_INBOX_DISCARDED',
+        'connector-inbox',
+        'restore',
+        `${discarded} unverified accepted event(s) discarded`,
+      );
+    }
+    stagingStack.dataLifecycle.replayDeletionBarriers();
   });
   return 'default-deny';
 }

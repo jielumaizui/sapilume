@@ -7,19 +7,39 @@ import {
   type ConnectorInboxRecord,
 } from '../../adapters/sqlite/connector-inbox-repository.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
-import { forceDefaultDenyPermissions } from '../../adapters/sqlite/backup-restore-support.js';
+import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import {
+  ConnectorCaptureWork,
+  OwnerWorkInvariantViolation,
+} from '../../gateway/local-agent-gateway/connector-capture-work.js';
 import { BoundedRetryPolicy } from './bounded-retry-policy.js';
+import {
+  OWNER_WORK_LANES,
+  type OwnerWorkClaim,
+  type OwnerWorkLane,
+  type OwnerWorkParticipant,
+} from './owner-work-contract.js';
+import { OwnerWorkRegistry } from './owner-work-registry.js';
 import { DurableWorkRunner } from './durable-work-runner.js';
 
-describe('DurableWorkRunner', () => {
+const RETRY = new BoundedRetryPolicy({ maxAttempts: 2, baseDelayMs: 10, jitterRatio: 0 });
+const LANE_CONFIG = {
+  CAPTURE: { claimLimit: 100, concurrency: 1 },
+  MODEL: { claimLimit: 1, concurrency: 1 },
+  MAINTENANCE: { claimLimit: 100, concurrency: 1 },
+} as const;
+
+describe('DurableWorkRunner owner-work lanes', () => {
   let dir: string;
   let db: SqliteDatabase;
   let inbox: SqliteConnectorInboxRepository;
   let dataLifecycle: DataLifecycle;
+  let sourceEvidence: SourceEvidence;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-work-'));
@@ -40,22 +60,27 @@ describe('DurableWorkRunner', () => {
           native_session_id, native_turn_id, agent_session_generation,
           project_id, project_resolution, capture_permission_generation,
           deletion_generation_observed, state, opened_at_ms)
-       VALUES ('turn-owner-1', 'registration-1', 'installation-1',
-               'session-1', 'turn-1', 1, 'project-1', 'EXACT', 2, 0, 'OPEN', 1)`,
+       VALUES ('turn-1', 'registration-1', 'installation-1',
+               'session-1', 'native-turn-1', 1, 'project-1', 'EXACT', 2, 0, 'OPEN', 1)`,
     );
     inbox = new SqliteConnectorInboxRepository(db);
     dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
-    dataLifecycle.attachLifecycle(
-      [
+    sourceEvidence = new SourceEvidence(
+      new SqliteSourceEvidenceRepository(db),
+      dataLifecycle,
+    );
+    dataLifecycle.attachLifecycle({
+      participants: [
         {
-          participantName: 'no-op-owner',
-          propagateSourceDeletion: () => undefined,
-          propagateLegacySourceDeletion: () => undefined,
+          participantId: 'no-op-owner',
+          supports: () => true,
+          apply: () => Promise.resolve({ outcome: 'APPLIED' as const }),
         },
       ],
-      { currentSourceGeneration: () => null },
-      new BoundedRetryPolicy({ maxAttempts: 2, baseDelayMs: 10, jitterRatio: 0 }),
-    );
+      sourceResolution: sourceEvidence,
+      retryPolicy: RETRY,
+      claimLeaseMs: 30_000,
+    });
   });
 
   afterEach(() => {
@@ -64,46 +89,23 @@ describe('DurableWorkRunner', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  function accept(
-    label: string,
-    nativeTurnId = 'turn-1',
-    turnId = 'turn-owner-1',
-    eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED' =
-      'USER_PROMPT_SUBMITTED',
-    stopCycle: number | null = null,
-  ): ConnectorInboxRecord {
-    const bridgeRequestId = `bridge-${label}`;
-    if (eventKind === 'ASSISTANT_STOP_OBSERVED') {
-      db.run(
-        `UPDATE lag_connector_turns
-         SET last_stop_cycle = MAX(last_stop_cycle, ?)
-         WHERE turn_id = ?`,
-        stopCycle,
-        turnId,
-      );
-    }
-    const identityKey = [
-      'codex',
-      'installation-1',
-      'session-1',
-      nativeTurnId,
-      eventKind,
-      ...(eventKind === 'ASSISTANT_STOP_OBSERVED' ? [bridgeRequestId] : []),
-    ].join('\u0000');
+  function accept(label: string): ConnectorInboxRecord {
     return inbox.insertAccepted({
-      identityKey,
-      turnId,
+      identityKey: [
+        'codex', 'installation-1', 'session-1', 'native-turn-1', 'USER_PROMPT_SUBMITTED',
+      ].join('\u0000'),
+      turnId: 'turn-1',
       agentRegistrationId: 'registration-1',
       connectorInstallationId: 'installation-1',
       agentSessionGeneration: 1,
       projectId: 'project-1',
       projectResolution: 'EXACT',
-      eventKind,
+      eventKind: 'USER_PROMPT_SUBMITTED',
       nativeSessionId: 'session-1',
-      nativeTurnId,
-      stopCycle,
-      stopHookActive: eventKind === 'ASSISTANT_STOP_OBSERVED' ? false : null,
-      bridgeRequestId,
+      nativeTurnId: 'native-turn-1',
+      stopCycle: null,
+      stopHookActive: null,
+      bridgeRequestId: `bridge-${label}`,
       payloadSha256: `sha256:${label}`,
       payload: `payload-${label}`,
       permissionGeneration: 2,
@@ -113,41 +115,57 @@ describe('DurableWorkRunner', () => {
     });
   }
 
-  function runner(
-    drainInbox: (inboxId: string) => void,
-    onUnexpectedFailure: (errorCode: string) => void = () => undefined,
-    onInboxTerminalFailure: (failure: { inboxId: string; attempts: number }) => void = () =>
-      undefined,
-  ): DurableWorkRunner {
-    const retryPolicy = new BoundedRetryPolicy({
-      maxAttempts: 2,
-      baseDelayMs: 10,
-      jitterRatio: 0,
-    });
-    return new DurableWorkRunner({
+  function captureWork(
+    drain: (input: { inboxId: string; claimToken: string }) => 'committed' | 'discarded' | 'failed-corrupt',
+  ): ConnectorCaptureWork {
+    return new ConnectorCaptureWork({
       inbox,
-      dataLifecycle,
-      drainInbox,
-      retryPolicy,
+      drain,
+      retryPolicy: RETRY,
+      claimLeaseMs: 30_000,
       terminalReceiptRetentionMs: 24 * 60 * 60 * 1000,
-      onInboxTerminalFailure,
-      onDeletionTerminalFailure: () => undefined,
-      onFailureSnapshot: () => undefined,
+      onTerminalFailure: () => undefined,
+    });
+  }
+
+  function committingDrain(input: { inboxId: string; claimToken: string }): 'discarded' {
+    inbox.completeClaimDiscarded(input.inboxId, input.claimToken, 'DELETED_GENERATION');
+    return 'discarded';
+  }
+
+  function runner(
+    registry: OwnerWorkRegistry,
+    onUnexpectedFailure: (lane: OwnerWorkLane, errorCode: string) => void = () => undefined,
+  ): DurableWorkRunner {
+    return new DurableWorkRunner({
+      registry,
+      lanes: LANE_CONFIG,
       onUnexpectedFailure,
     });
   }
 
-  it('uses the accepted inbox row itself as the one durable queue state', () => {
-    const row = accept('event-1');
-    const drained: string[] = [];
-    const work = runner((inboxId) => {
-      drained.push(inboxId);
-      inbox.markDiscarded(inboxId);
-    });
+  function registryWith(...participants: OwnerWorkParticipant[]): OwnerWorkRegistry {
+    const registry = new OwnerWorkRegistry();
+    for (const participant of participants) {
+      registry.register(participant);
+    }
+    return registry;
+  }
 
-    expect(work.runDueNow()).toBe(1);
-    expect(drained).toEqual([row.inboxId]);
-    expect(inbox.dueAccepted(Date.now(), 100)).toEqual([]);
+  it('runs capture and maintenance claims through the owners own durable state without a generic job table', async () => {
+    const row = accept('event-1');
+    seedConversationSource('source-a');
+    // The request drive leaves maintenance work for the lane: the only
+    // participant fails its inline attempt so the operation stays pending.
+    dataLifecycle.requestDeleteSource('source-a');
+    const work = runner(registryWith(captureWork(committingDrain), dataLifecycle));
+
+    expect(await work.runDueNow()).toBe(1);
+    expect(inbox.get(row.inboxId)).toMatchObject({ status: 'discarded' });
+    // The completed lifecycle receipt was purged by owner housekeeping while
+    // the tombstone barrier stays authoritative.
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(0);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')?.n).toBe(1);
     expect(
       db.get<{ n: number }>(
         "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'app_durable_jobs'",
@@ -155,195 +173,177 @@ describe('DurableWorkRunner', () => {
     ).toBe(0);
   });
 
-  it('persists retry and terminal failure on the inbox row without a second state machine', () => {
+  function seedConversationSource(sourceId: string): void {
+    db.run(
+      `INSERT INTO se_sources
+         (source_id, source_kind, source_key, project_id, project_status,
+          source_generation, created_at_ms)
+       VALUES (?, 'AGENT_CONVERSATION', ?, 'project-1', 'RESOLVED', 1, 1)`,
+      sourceId,
+      [
+        'turn-1', 'registration-1', 'installation-1', 'session-1', 'native-turn-1', 'project-1',
+      ].join('\u0000'),
+    );
+    db.run(
+      `INSERT INTO se_conversation_sources
+         (source_id, turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, created_at_ms)
+       VALUES (?, 'turn-1', 'registration-1', 'installation-1', 'session-1',
+               'native-turn-1', 1)`,
+      sourceId,
+    );
+  }
+
+  it('drains a claimed capture row and completes the owner receipt in one pass', async () => {
     const row = accept('event-2');
-    const terminal: Array<{ inboxId: string; attempts: number }> = [];
-    const work = runner(() => {
-      throw new Error('always fails');
-    }, undefined, (failure) => terminal.push(failure));
+    const work = runner(registryWith(captureWork(committingDrain), dataLifecycle));
 
-    work.runDueNow();
-    expect(inbox.get(row.inboxId)).toMatchObject({ status: 'accepted', retryCount: 1 });
-    expect(inbox.dueAccepted(Date.now(), 100)).toEqual([]);
-
-    db.run(
-      'UPDATE lag_connector_inbox SET next_retry_at_ms = ? WHERE inbox_id = ?',
-      Date.now() - 1,
-      row.inboxId,
-    );
-    work.runDueNow();
-    expect(inbox.get(row.inboxId)).toMatchObject({
-      status: 'failed',
-      payload: null,
-      retryCount: 2,
-      lastErrorCode: 'Error',
-    });
-    expect(terminal).toEqual([
-      {
-        inboxId: row.inboxId,
-        eventKind: 'USER_PROMPT_SUBMITTED',
-        errorCode: 'Error',
-        attempts: 2,
-      },
-    ]);
+    expect(await work.runDueNow()).toBe(1);
+    expect(inbox.get(row.inboxId)).toMatchObject({ status: 'discarded', payload: null });
   });
 
-  it('treats a drain that returns with an accepted owner row as a bounded failure', () => {
-    const row = accept('incomplete-drain');
-    const work = runner(() => undefined);
+  it('keeps CAPTURE latency bounded while a MAINTENANCE claim hangs forever', async () => {
+    const row = accept('event-3');
+    const hung: OwnerWorkParticipant = {
+      participantId: 'hung-maintenance',
+      lane: 'MAINTENANCE',
+      claimDue: () => [
+        {
+          ownerId: 'hung-maintenance',
+          workId: 'hung-work',
+          claimToken: 'hung-token',
+          leaseUntilMs: Date.now() + 60_000,
+          deadlineMs: Date.now() + 60_000,
+        },
+      ],
+      renewClaim: () => false,
+      executeClaim: () => new Promise<void>(() => undefined),
+      failClaim: () => undefined,
+    };
+    const work = runner(registryWith(captureWork(committingDrain), hung));
 
-    work.runDueNow();
-    expect(inbox.get(row.inboxId)).toMatchObject({
-      status: 'accepted',
-      retryCount: 1,
-      lastErrorCode: 'CONNECTOR_INBOX_DRAIN_INCOMPLETE',
+    work.start(5);
+    await vi.waitFor(() => {
+      expect(inbox.get(row.inboxId)?.status).toBe('discarded');
     });
-    db.run(
-      'UPDATE lag_connector_inbox SET next_retry_at_ms = ? WHERE inbox_id = ?',
-      Date.now() - 1,
-      row.inboxId,
-    );
-    work.runDueNow();
-    expect(inbox.get(row.inboxId)).toMatchObject({
-      status: 'failed',
-      retryCount: 2,
-      lastErrorCode: 'CONNECTOR_INBOX_DRAIN_INCOMPLETE',
-    });
+    work.stop();
   });
 
-  it('requires exactly one owner-state transition and purges only expired receipts', () => {
-    const expired = accept('expired-receipt');
-    inbox.markDiscarded(expired.inboxId);
-    expect(() => inbox.markDiscarded(expired.inboxId)).toThrowError(
-      expect.objectContaining({ code: 'CONNECTOR_INBOX_STATE_CORRUPT' }),
-    );
-    db.run(
-      'UPDATE lag_connector_inbox SET processed_at_ms = 1 WHERE inbox_id = ?',
-      expired.inboxId,
-    );
-
-    const retained = accept(
-      'retained-receipt',
-      'turn-1',
-      'turn-owner-1',
-      'ASSISTANT_STOP_OBSERVED',
-      1,
-    );
-    inbox.markFailedTerminal(retained.inboxId, 'TEST_TERMINAL');
-    expect(inbox.purgeTerminalReceipts(1, 100)).toBe(1);
-    expect(inbox.get(expired.inboxId)).toBeNull();
-    expect(inbox.get(retained.inboxId)).toMatchObject({ status: 'failed' });
-  });
-
-  it('terminally discards and clears accepted payloads from an unverified restore lineage', () => {
-    const unverified = accept('legacy-unverified');
-    forceDefaultDenyPermissions(db, Date.now());
-    const drained: string[] = [];
-    const work = runner((inboxId) => drained.push(inboxId));
-
-    expect(work.runDueNow()).toBe(0);
-    expect(drained).toEqual([]);
-    expect(inbox.get(unverified.inboxId)).toMatchObject({
-      status: 'discarded',
-      payload: null,
-      lastErrorCode: 'RESTORE_LINEAGE_UNCONFIRMED',
-    });
-    expect(
-      db.get<{ kind: string }>(
-        "SELECT kind FROM app_activity_log WHERE kind = 'RESTORE_UNVERIFIED_INBOX_DISCARDED'",
-      ),
-    ).toEqual({ kind: 'RESTORE_UNVERIFIED_INBOX_DISCARDED' });
-  });
-
-  it('does not overtake a retrying earlier event in the same conversation', () => {
-    const first = accept('ordered-1');
-    const second = accept(
-      'ordered-2',
-      'turn-1',
-      'turn-owner-1',
-      'ASSISTANT_STOP_OBSERVED',
-      1,
-    );
-    db.run(
-      'UPDATE lag_connector_inbox SET next_retry_at_ms = ? WHERE inbox_id = ?',
-      Date.now() + 60_000,
-      first.inboxId,
-    );
-    const drained: string[] = [];
-    const work = runner((inboxId) => {
-      drained.push(inboxId);
-      inbox.markDiscarded(inboxId);
-    });
-
-    expect(work.runDueNow()).toBe(0);
-    expect(drained).toEqual([]);
-
-    db.run(
-      'UPDATE lag_connector_inbox SET next_retry_at_ms = ? WHERE inbox_id = ?',
-      Date.now() - 1,
-      first.inboxId,
-    );
-    work.runDueNow();
-    work.runDueNow();
-    expect(drained).toEqual([first.inboxId, second.inboxId]);
-  });
-
-  it('does not let a retrying turn block an independent later turn in the same session', () => {
-    const retrying = accept('retrying-turn-1');
-    db.run(
-      `UPDATE lag_connector_turns SET state = 'ENDED', ended_at_ms = 2
-       WHERE turn_id = 'turn-owner-1'`,
-    );
-    db.run(
-      `INSERT INTO lag_connector_turns
-         (turn_id, agent_registration_id, connector_installation_id,
-          native_session_id, native_turn_id, agent_session_generation,
-          project_id, project_resolution, capture_permission_generation,
-          deletion_generation_observed, state, opened_at_ms)
-       VALUES ('turn-owner-2', 'registration-1', 'installation-1',
-               'session-1', 'turn-2', 1, 'project-1', 'EXACT', 2, 0, 'OPEN', 2)`,
-    );
-    const independent = accept('independent-turn-2', 'turn-2', 'turn-owner-2');
-    db.run(
-      'UPDATE lag_connector_inbox SET next_retry_at_ms = ? WHERE inbox_id = ?',
-      Date.now() + 60_000,
-      retrying.inboxId,
-    );
-    const drained: string[] = [];
-    const work = runner((inboxId) => {
-      drained.push(inboxId);
-      inbox.markDiscarded(inboxId);
-    });
-
-    expect(work.runDueNow()).toBe(1);
-    expect(drained).toEqual([independent.inboxId]);
-    expect(inbox.get(retrying.inboxId)?.status).toBe('accepted');
-  });
-
-  it('surfaces one persistent diagnostic per unexpected failure streak and keeps retrying', () => {
-    vi.useFakeTimers();
-    const failures: string[] = [];
-    let fail = true;
-    const dueAccepted = inbox.dueAccepted.bind(inbox);
-    vi.spyOn(inbox, 'dueAccepted').mockImplementation((nowMs, limit) => {
-      if (fail) {
+  it('reports one lane failure without stopping the other lanes', async () => {
+    const row = accept('event-4');
+    const broken: OwnerWorkParticipant = {
+      participantId: 'broken-capture',
+      lane: 'CAPTURE',
+      claimDue: () => {
         const error = new Error('simulated structural failure') as Error & { code: string };
         error.code = 'SQLITE_CORRUPT';
         throw error;
-      }
-      return dueAccepted(nowMs, limit);
+      },
+      renewClaim: () => false,
+      executeClaim: () => Promise.resolve(),
+      failClaim: () => undefined,
+    };
+    const failures: Array<{ lane: OwnerWorkLane; errorCode: string }> = [];
+    const work = runner(registryWith(broken, captureWork(committingDrain)), (lane, errorCode) =>
+      failures.push({ lane, errorCode }),
+    );
+
+    work.start(5);
+    await vi.waitFor(() => {
+      expect(failures).toEqual([{ lane: 'CAPTURE', errorCode: 'SQLITE_CORRUPT' }]);
     });
-    const work = runner(() => undefined, (errorCode) => failures.push(errorCode));
+    // The healthy participant on the same lane and the other lanes keep working.
+    await vi.waitFor(() => {
+      expect(inbox.get(row.inboxId)?.status).toBe('discarded');
+    });
+    work.stop();
+  });
+
+  it('surfaces one persistent diagnostic per lane failure streak and keeps retrying', async () => {
+    vi.useFakeTimers();
+    const failures: string[] = [];
+    let failing = true;
+    const flaky: OwnerWorkParticipant = {
+      participantId: 'flaky-maintenance',
+      lane: 'MAINTENANCE',
+      claimDue: () => {
+        if (failing) {
+          const error = new Error('simulated structural failure') as Error & { code: string };
+          error.code = 'SQLITE_CORRUPT';
+          throw error;
+        }
+        return [];
+      },
+      renewClaim: () => false,
+      executeClaim: () => Promise.resolve(),
+      failClaim: () => undefined,
+    };
+    const work = runner(registryWith(flaky), (_lane, errorCode) => failures.push(errorCode));
 
     work.start(10);
-    vi.advanceTimersByTime(30);
+    await vi.advanceTimersByTimeAsync(30);
     expect(failures).toEqual(['SQLITE_CORRUPT']);
 
-    fail = false;
-    vi.advanceTimersByTime(10);
-    fail = true;
-    vi.advanceTimersByTime(10);
+    failing = false;
+    await vi.advanceTimersByTimeAsync(10);
+    failing = true;
+    await vi.advanceTimersByTimeAsync(10);
     expect(failures).toEqual(['SQLITE_CORRUPT', 'SQLITE_CORRUPT']);
+    work.stop();
+  });
+
+  it('fails a claim whose execute returns while the owner row is still running', async () => {
+    const row = accept('invariant');
+    const work = runner(registryWith(captureWork(() => 'committed'), dataLifecycle));
+
+    expect(await work.runDueNow()).toBe(1);
+    expect(inbox.get(row.inboxId)).toMatchObject({
+      status: 'retry_wait',
+      retryCount: 1,
+      lastErrorCode: 'OWNER_WORK_INVARIANT_VIOLATION',
+    });
+  });
+
+  it('does not commit a duplicate when one claim is executed twice', async () => {
+    const row = accept('duplicate');
+    const drainCalls: string[] = [];
+    const participant = captureWork((input) => {
+      drainCalls.push(input.inboxId);
+      return committingDrain(input);
+    });
+    const work = runner(registryWith(participant, dataLifecycle));
+
+    const [claim] = participant.claimDue(Date.now(), 10);
+    expect(participant.claimDue(Date.now(), 10)).toEqual([]);
+    await participant.executeClaim(claim as OwnerWorkClaim, new AbortController().signal);
+    await expect(
+      participant.executeClaim(claim as OwnerWorkClaim, new AbortController().signal),
+    ).rejects.toBeInstanceOf(OwnerWorkInvariantViolation);
+    expect(drainCalls).toEqual([row.inboxId]);
+    expect(inbox.get(row.inboxId)).toMatchObject({ status: 'discarded' });
+    expect(await work.runDueNow()).toBe(0);
+  });
+
+  it('expires terminal receipts and completed lifecycle receipts through owner housekeeping', async () => {
+    const row = accept('receipt');
+    const participant = captureWork(committingDrain);
+    const work = runner(registryWith(participant, dataLifecycle));
+    expect(await work.runDueNow()).toBe(1);
+    db.run(
+      'UPDATE lag_connector_inbox SET processed_at_ms = 1 WHERE inbox_id = ?',
+      row.inboxId,
+    );
+
+    await work.runDueNow();
+    expect(inbox.get(row.inboxId)).toBeNull();
+  });
+
+  it('keeps every lane timer independent', () => {
+    const work = runner(registryWith(dataLifecycle));
+    work.start(10);
+    work.start(10);
+    // Three lanes, three timers, all unref'd; stopping is global.
+    expect(OWNER_WORK_LANES).toEqual(['CAPTURE', 'MODEL', 'MAINTENANCE']);
     work.stop();
   });
 });

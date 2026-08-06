@@ -5,10 +5,19 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
+import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
-import { DataLifecycle } from './data-lifecycle.js';
+import { SourceEvidence } from '../source-evidence/source-evidence.js';
+import type { ConversationIdentity } from '../connector-turn/connector-turn-contract.js';
+import {
+  DataLifecycle,
+  type DeletionTerminalFailure,
+  type LifecycleOperation,
+  type LifecycleParticipant,
+} from './data-lifecycle.js';
 
 const TEST_DELETION_RETRY_POLICY = { maxAttempts: 5, delayMs: () => 1 } as const;
+const TEST_CLAIM_LEASE_MS = 30_000;
 
 function thrownBy(operation: () => unknown): unknown {
   try {
@@ -19,10 +28,26 @@ function thrownBy(operation: () => unknown): unknown {
   throw new Error('expected operation to throw');
 }
 
+function fakeParticipant(
+  participantId: string,
+  apply: (operation: LifecycleOperation) => void,
+  supports: (operation: LifecycleOperation) => boolean = () => true,
+): LifecycleParticipant {
+  return {
+    participantId,
+    supports,
+    apply: (operation) => {
+      apply(operation);
+      return Promise.resolve({ outcome: 'APPLIED' as const });
+    },
+  };
+}
+
 describe('DataLifecycle scoped grants and lifecycle', () => {
   let dir: string;
   let db: SqliteDatabase;
   let dataLifecycle: DataLifecycle;
+  let sourceEvidence: SourceEvidence;
   let userId: string;
 
   beforeEach(() => {
@@ -30,6 +55,10 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, defaultMigrationsDir);
     dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    sourceEvidence = new SourceEvidence(
+      new SqliteSourceEvidenceRepository(db),
+      dataLifecycle,
+    );
     userId = 'user-1';
     db.run(
       `INSERT INTO uc_users (user_id, locale, onboarding_step, created_at_ms, updated_at_ms)
@@ -52,6 +81,97 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
     processingLocation: null,
     providerId: null,
     profileGeneration: null,
+  });
+
+  function attach(
+    participants: LifecycleParticipant[],
+    options: {
+      claimLeaseMs?: number;
+      onTerminalFailure?: (failure: DeletionTerminalFailure) => void;
+    } = {},
+  ): void {
+    dataLifecycle.attachLifecycle({
+      participants,
+      sourceResolution: sourceEvidence,
+      retryPolicy: TEST_DELETION_RETRY_POLICY,
+      claimLeaseMs: options.claimLeaseMs ?? TEST_CLAIM_LEASE_MS,
+      ...(options.onTerminalFailure !== undefined
+        ? { onTerminalFailure: options.onTerminalFailure }
+        : {}),
+    });
+  }
+
+  /** Seeds a RESOLVED conversation source exactly as a committed capture leaves it. */
+  function seedConversationSource(
+    sourceId: string,
+    identity: ConversationIdentity,
+    sourceGeneration = 1,
+  ): void {
+    db.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES (?, 'Project', 1, 1)
+       ON CONFLICT (project_id) DO NOTHING`,
+      identity.projectId,
+    );
+    db.run(
+      `INSERT INTO uc_agent_registrations
+         (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
+       VALUES (?, 'codex', 1, 1)
+       ON CONFLICT (agent_registration_id) DO NOTHING`,
+      identity.agentRegistrationId,
+    );
+    db.run(
+      `INSERT INTO lag_connector_turns
+         (turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, agent_session_generation,
+          project_id, project_resolution, capture_permission_generation,
+          deletion_generation_observed, state, opened_at_ms)
+       VALUES (?, ?, ?, ?, ?, 1, ?, 'EXACT', 2, 0, 'OPEN', 1)`,
+      identity.turnId,
+      identity.agentRegistrationId,
+      identity.connectorInstallationId,
+      identity.nativeSessionId,
+      identity.nativeTurnId,
+      identity.projectId,
+    );
+    db.run(
+      `INSERT INTO se_sources
+         (source_id, source_kind, source_key, project_id, project_status,
+          source_generation, created_at_ms)
+       VALUES (?, 'AGENT_CONVERSATION', ?, ?, 'RESOLVED', ?, 1)`,
+      sourceId,
+      [
+        identity.turnId,
+        identity.agentRegistrationId,
+        identity.connectorInstallationId,
+        identity.nativeSessionId,
+        identity.nativeTurnId,
+        identity.projectId,
+      ].join('\u0000'),
+      identity.projectId,
+      sourceGeneration,
+    );
+    db.run(
+      `INSERT INTO se_conversation_sources
+         (source_id, turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, created_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?, 1)`,
+      sourceId,
+      identity.turnId,
+      identity.agentRegistrationId,
+      identity.connectorInstallationId,
+      identity.nativeSessionId,
+      identity.nativeTurnId,
+    );
+  }
+
+  const identityA = (): ConversationIdentity => ({
+    turnId: 'turn-a',
+    agentRegistrationId: 'registration-1',
+    connectorInstallationId: 'installation-1',
+    nativeSessionId: 'session-1',
+    nativeTurnId: 'native-turn-a',
+    projectId: 'project-1',
   });
 
   it('applies revocation prospectively: new eligibility checks fail immediately', () => {
@@ -153,165 +273,255 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
     ).toMatchObject({ code: 'DATA_LIFECYCLE_STATE_CORRUPT' });
   });
 
-  it('durably resumes only the unfinished deletion participants after a restart', () => {
-    const completed: string[] = [];
-    dataLifecycle.attachLifecycle(
-      [
-        {
-          participantName: 'inbox',
-          propagateSourceDeletion: () => completed.push('inbox'),
-          propagateLegacySourceDeletion: () => undefined,
-        },
-        {
-          participantName: 'source-evidence',
-          propagateSourceDeletion: () => {
-            throw new Error('simulated crash between participants');
-          },
-          propagateLegacySourceDeletion: () => undefined,
-        },
-      ],
-      { currentSourceGeneration: () => 4 },
-      TEST_DELETION_RETRY_POLICY,
+  it('commits the barrier and drives a SOURCE_ID delete through its participants in order', () => {
+    const applied: string[] = [];
+    attach([
+      fakeParticipant('first-owner', () => applied.push('first')),
+      fakeParticipant('second-owner', (operation) => {
+        expect(operation).toMatchObject({
+          operationKind: 'DELETE_SOURCE',
+          targetIdentityKind: 'SOURCE_ID',
+          sourceId: 'source-a',
+          targetKey: 'source-a',
+          deletionGeneration: 1,
+          sourceGeneration: 4,
+        });
+        applied.push('second');
+      }),
+    ]);
+    seedConversationSource('source-a', identityA(), 4);
+
+    const result = dataLifecycle.requestDeleteSource('source-a');
+
+    expect(result).toMatchObject({ generation: 1, sourceGeneration: 4, completed: true });
+    expect(applied).toEqual(['first', 'second']);
+    const compositeKey = [
+      'turn-a', 'registration-1', 'installation-1', 'session-1', 'native-turn-a', 'project-1',
+    ].join('\u0000');
+    expect(
+      db.get<{ target_key: string; generation: number }>(
+        "SELECT target_key, generation FROM dl_deletion_tombstones WHERE target_type = 'source'",
+      ),
+    ).toEqual({ target_key: compositeKey, generation: 1 });
+    expect(
+      db.get<{
+        operation_kind: string;
+        target_identity_kind: string;
+        target_key: string;
+        source_id: string | null;
+        status: string;
+      }>(
+        `SELECT operation_kind, target_identity_kind, target_key, source_id, status
+         FROM dl_lifecycle_operations`,
+      ),
+    ).toEqual({
+      operation_kind: 'DELETE_SOURCE',
+      target_identity_kind: 'SOURCE_ID',
+      target_key: 'source-a',
+      source_id: 'source-a',
+      status: 'completed',
+    });
+    expect(
+      db.all<{ participant_name: string; status: string; claim_token: string | null }>(
+        `SELECT participant_name, status, claim_token
+         FROM dl_lifecycle_participant_results ORDER BY participant_order`,
+      ),
+    ).toEqual([
+      { participant_name: 'first-owner', status: 'completed', claim_token: null },
+      { participant_name: 'second-owner', status: 'completed', claim_token: null },
+    ]);
+    // The read side fails closed from the barrier commit on.
+    expect(dataLifecycle.deletionBarrierFor('source', compositeKey)).toEqual({
+      generation: 1,
+      sourceGeneration: 4,
+    });
+  });
+
+  it('rejects delete requests for unknown sources and non-conversation sources without a barrier', () => {
+    attach([fakeParticipant('owner', () => undefined)]);
+    seedConversationSource('source-a', identityA());
+    db.run(
+      `INSERT INTO se_sources
+         (source_id, source_kind, source_key, project_id, project_status,
+          source_generation, created_at_ms)
+       VALUES ('source-file', 'MANUAL_FILE', 'file-digest', 'project-1', 'RESOLVED', 1, 1)`,
     );
 
-    const identity = {
-      turnId: 'canonical-turn-1',
-      agentRegistrationId: 'registration-1',
-      connectorInstallationId: 'installation-1',
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'native-turn-1',
-      projectId: 'project-1',
-    };
-    expect(() => dataLifecycle.requestDeleteSource(identity)).not.toThrow();
+    expect(thrownBy(() => dataLifecycle.requestDeleteSource('source-missing'))).toMatchObject({
+      code: 'SOURCE_DELETION_TARGET_UNKNOWN',
+    });
+    expect(thrownBy(() => dataLifecycle.requestDeleteSource('source-file'))).toMatchObject({
+      code: 'SOURCE_DELETION_TARGET_UNSUPPORTED',
+    });
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')?.n).toBe(0);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(0);
+  });
+
+  it('durably resumes only the unfinished deletion participants after a restart', async () => {
+    const completed: string[] = [];
+    attach([
+      fakeParticipant('inbox', () => completed.push('inbox')),
+      fakeParticipant('source-evidence', () => {
+        throw new Error('simulated crash between participants');
+      }),
+    ]);
+    seedConversationSource('source-a', identityA(), 4);
+
+    expect(dataLifecycle.requestDeleteSource('source-a').completed).toBe(false);
     expect(completed).toEqual(['inbox']);
 
     const resumed = new DataLifecycle(new SqliteDataLifecycleRepository(db));
-    resumed.attachLifecycle(
-      [
-        {
-          participantName: 'inbox',
-          propagateSourceDeletion: () => completed.push('inbox-again'),
-          propagateLegacySourceDeletion: () => undefined,
-        },
-        {
-          participantName: 'source-evidence',
-          propagateSourceDeletion: (deletion) =>
-            completed.push(`source:${deletion.sourceGeneration}`),
-          propagateLegacySourceDeletion: () => undefined,
-        },
+    resumed.attachLifecycle({
+      participants: [
+        fakeParticipant('inbox', () => completed.push('inbox-again')),
+        fakeParticipant('source-evidence', (operation) => {
+          if (operation.targetIdentityKind === 'SOURCE_ID') {
+            completed.push(`source:${operation.sourceGeneration}`);
+          }
+        }),
       ],
-      { currentSourceGeneration: () => 99 },
-      TEST_DELETION_RETRY_POLICY,
-    );
-    resumed.resumePendingDeletions(Date.now() + 1_000);
-
-    expect(completed).toEqual(['inbox', 'source:4']);
-  });
-
-  it('resumes migrated pre-ConnectorTurn deletion work through the legacy owner contract', () => {
-    const targetKey = 'registration-legacy\u0000session-legacy';
-    db.run(
-      `INSERT INTO dl_lifecycle_operations
-         (operation_id, target_type, target_key, identity_scope, turn_id,
-          agent_registration_id, connector_installation_id, native_session_id,
-          native_turn_id, project_id, deletion_generation, source_generation,
-          status, created_at_ms)
-       VALUES ('operation-legacy', 'source', ?, 'LEGACY_UNSCOPED', NULL,
-               'registration-legacy', 'installation-legacy', 'session-legacy',
-               NULL, 'project-legacy', 2, 4, 'pending', 1)`,
-      targetKey,
-    );
-    db.run(
-      `INSERT INTO dl_lifecycle_participant_results
-         (operation_id, participant_name, participant_order, status, attempts,
-          next_retry_at_ms, last_error_code, completed_at_ms, failed_at_ms)
-       VALUES ('operation-legacy', 'legacy-owner', 0, 'pending', 1,
-               2, 'RETRYABLE_LEGACY_FAILURE', NULL, NULL)`,
-    );
-    const applied: string[] = [];
-    dataLifecycle.attachLifecycle(
-      [
-        {
-          participantName: 'legacy-owner',
-          propagateSourceDeletion: () => {
-            throw new Error('legacy work must not be assigned an invented ConnectorTurn');
-          },
-          propagateLegacySourceDeletion: (deletion) =>
-            applied.push(
-              `${deletion.agentRegistrationId}:${deletion.nativeSessionId}:${deletion.sourceGeneration}`,
-            ),
-        },
-      ],
-      { currentSourceGeneration: () => null },
-      TEST_DELETION_RETRY_POLICY,
-    );
-
-    expect(dataLifecycle.resumePendingDeletions(2)).toEqual({
-      attemptedOperations: 1,
-      terminalFailures: [],
+      sourceResolution: sourceEvidence,
+      retryPolicy: TEST_DELETION_RETRY_POLICY,
+      claimLeaseMs: TEST_CLAIM_LEASE_MS,
     });
-    expect(applied).toEqual(['registration-legacy:session-legacy:4']);
+    const claims = resumed.claimDue(Date.now() + 1_000, 10);
+    expect(claims).toHaveLength(1);
+    await resumed.executeClaim(claims[0]!, new AbortController().signal);
+
+    // Only the unfinished participant ran; the completed receipt was not re-driven.
+    expect(completed).toEqual(['inbox', 'source:4']);
     expect(
       db.get<{ status: string }>(
-        "SELECT status FROM dl_lifecycle_operations WHERE operation_id = 'operation-legacy'",
+        'SELECT status FROM dl_lifecycle_operations LIMIT 1',
       ),
     ).toEqual({ status: 'completed' });
   });
 
-  it('ends a repeatedly failing deletion honestly and blocks later owners without retrying forever', () => {
+  it('recovers an expired maintenance lease on restart and rejects the stale token', async () => {
+    const applied: string[] = [];
+    let crashing = true;
+    attach(
+      [
+        fakeParticipant('owner', () => {
+          if (crashing) {
+            throw new Error('simulated crash while the claim was held');
+          }
+          applied.push('applied');
+        }),
+      ],
+      { claimLeaseMs: 1 },
+    );
+    seedConversationSource('source-a', identityA());
+
+    // The inline request drive crashes mid-operation: one attempt is
+    // recorded and the operation stays pending.
+    expect(dataLifecycle.requestDeleteSource('source-a').completed).toBe(false);
+    crashing = false;
+    db.run(
+      `UPDATE dl_lifecycle_participant_results SET next_retry_at_ms = 1
+       WHERE status = 'pending'`,
+    );
+
+    const [claim] = dataLifecycle.claimDue(Date.now(), 10);
+    expect(claim).toBeDefined();
+    expect(
+      db.get<{ claim_token: string | null }>(
+        'SELECT claim_token FROM dl_lifecycle_participant_results LIMIT 1',
+      )?.claim_token,
+    ).toBe(claim?.claimToken);
+
+    // Restart recovery recycles only the expired lease; the stale token can
+    // no longer complete or fail the work, and the fresh claim executes once.
+    expect(dataLifecycle.recoverExpiredClaims(Date.now() + 1_000)).toBe(1);
+    expect(() =>
+      dataLifecycle.failClaim(claim!, { errorCode: 'STALE_TOKEN' }),
+    ).not.toThrow();
+    expect(applied).toEqual([]);
+
+    const [fresh] = dataLifecycle.claimDue(Date.now() + 1_000, 10);
+    await dataLifecycle.executeClaim(fresh!, new AbortController().signal);
+    expect(applied).toEqual(['applied']);
+    expect(
+      db.get<{ status: string }>('SELECT status FROM dl_lifecycle_operations LIMIT 1'),
+    ).toEqual({ status: 'completed' });
+  });
+
+  it('does not commit a duplicate when the same claim executes twice', async () => {
+    let applications = 0;
+    let crashing = true;
+    attach([
+      fakeParticipant('owner', () => {
+        if (crashing) {
+          throw new Error('leave pending for the lane');
+        }
+        applications += 1;
+      }),
+    ]);
+    seedConversationSource('source-a', identityA());
+    expect(dataLifecycle.requestDeleteSource('source-a').completed).toBe(false);
+    crashing = false;
+
+    const [claim] = dataLifecycle.claimDue(Date.now() + 1_000, 10);
+    await dataLifecycle.executeClaim(claim!, new AbortController().signal);
+    expect(applications).toBe(1);
+
+    await expect(
+      dataLifecycle.executeClaim(claim!, new AbortController().signal),
+    ).rejects.toMatchObject({ code: 'DATA_LIFECYCLE_STATE_CORRUPT' });
+    expect(applications).toBe(1);
+    expect(
+      db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM dl_lifecycle_participant_results WHERE status = 'completed'",
+      )?.n,
+    ).toBe(1);
+  });
+
+  it('ends a repeatedly failing deletion honestly and blocks later owners without retrying forever', async () => {
     let failing = true;
     const completed: string[] = [];
+    const terminalFailures: DeletionTerminalFailure[] = [];
     const boundedPolicy = { maxAttempts: 2, delayMs: () => 10 } as const;
-    dataLifecycle.attachLifecycle(
-      [
-        {
-          participantName: 'first-owner',
-          propagateSourceDeletion: () => completed.push('first'),
-          propagateLegacySourceDeletion: () => undefined,
-        },
-        {
-          participantName: 'failing-owner',
-          propagateSourceDeletion: () => {
-            if (failing) {
-              throw new Error('persistent owner failure');
-            }
-            completed.push('recovered');
-          },
-          propagateLegacySourceDeletion: () => undefined,
-        },
-        {
-          participantName: 'later-owner',
-          propagateSourceDeletion: () => completed.push('later'),
-          propagateLegacySourceDeletion: () => undefined,
-        },
+    dataLifecycle.attachLifecycle({
+      participants: [
+        fakeParticipant('first-owner', () => completed.push('first')),
+        fakeParticipant('failing-owner', () => {
+          if (failing) {
+            throw new Error('persistent owner failure');
+          }
+          completed.push('recovered');
+        }),
+        fakeParticipant('later-owner', () => completed.push('later')),
       ],
-      { currentSourceGeneration: () => 4 },
-      boundedPolicy,
-    );
-    const identity = {
-      turnId: 'canonical-turn-terminal-failure',
-      agentRegistrationId: 'registration-1',
-      connectorInstallationId: 'installation-1',
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'native-turn-terminal-failure',
-      projectId: 'project-1',
-    };
+      sourceResolution: sourceEvidence,
+      retryPolicy: boundedPolicy,
+      claimLeaseMs: TEST_CLAIM_LEASE_MS,
+      onTerminalFailure: (failure) => terminalFailures.push(failure),
+    });
+    seedConversationSource('source-a', identityA(), 4);
 
-    expect(dataLifecycle.requestDeleteSource(identity)).toMatchObject({
+    expect(dataLifecycle.requestDeleteSource('source-a')).toMatchObject({
       status: 'pending',
       completed: false,
     });
-    const terminal = dataLifecycle.resumePendingDeletions(Date.now() + 1_000);
 
-    expect(terminal.attemptedOperations).toBe(1);
-    expect(terminal.terminalFailures).toEqual([
+    // The inline drive already recorded attempt one. The lane drives the
+    // claimed work once more: the second failure exhausts the bound and
+    // blocks the later owner without undoing the barrier.
+    const [claim] = dataLifecycle.claimDue(Date.now() + 1_000_000, 10);
+    expect(claim).toBeDefined();
+    await expect(
+      dataLifecycle.executeClaim(claim!, new AbortController().signal),
+    ).rejects.toThrow('persistent owner failure');
+    dataLifecycle.failClaim(claim!, { errorCode: 'Error' });
+
+    expect(completed).toEqual(['first']);
+    expect(terminalFailures).toEqual([
       expect.objectContaining({
         participantName: 'failing-owner',
         errorCode: 'Error',
         attempts: 2,
       }),
     ]);
-    expect(completed).toEqual(['first']);
     expect(
       db.all<{
         participant_name: string;
@@ -323,37 +533,19 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
          FROM dl_lifecycle_participant_results ORDER BY participant_order`,
       ),
     ).toEqual([
-      {
-        participant_name: 'first-owner',
-        status: 'completed',
-        attempts: 0,
-        next_retry_at_ms: null,
-      },
-      {
-        participant_name: 'failing-owner',
-        status: 'failed',
-        attempts: 2,
-        next_retry_at_ms: null,
-      },
-      {
-        participant_name: 'later-owner',
-        status: 'blocked',
-        attempts: 0,
-        next_retry_at_ms: null,
-      },
+      { participant_name: 'first-owner', status: 'completed', attempts: 0, next_retry_at_ms: null },
+      { participant_name: 'failing-owner', status: 'failed', attempts: 2, next_retry_at_ms: null },
+      { participant_name: 'later-owner', status: 'blocked', attempts: 0, next_retry_at_ms: null },
     ]);
-    expect(dataLifecycle.resumePendingDeletions(Date.now() + 1_000_000)).toEqual({
-      attemptedOperations: 0,
-      terminalFailures: [],
-    });
-    expect(dataLifecycle.failedDeletionOperations()).toEqual(terminal.terminalFailures);
+    expect(dataLifecycle.claimDue(Date.now() + 1_000_000, 10)).toEqual([]);
+    expect(dataLifecycle.failedDeletionOperations()).toEqual(terminalFailures);
     expect(dataLifecycle.purgeCompletedDeletionOperations()).toBe(0);
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')?.n).toBe(1);
 
     // A deliberate new delete request is the repair path. It creates a new
     // generation; it does not silently revive the exhausted operation.
     failing = false;
-    expect(dataLifecycle.requestDeleteSource(identity)).toMatchObject({
+    expect(dataLifecycle.requestDeleteSource('source-a')).toMatchObject({
       generation: 2,
       status: 'completed',
       completed: true,
@@ -367,27 +559,63 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(1);
   });
 
+  it('resumes migrated pre-ConnectorTurn deletion work through the legacy owner contract', async () => {
+    const targetKey = ['registration-legacy', 'session-legacy'].join('\u0000');
+    db.run(
+      `INSERT INTO dl_lifecycle_operations
+         (operation_id, operation_kind, target_identity_kind, target_type, target_key,
+          source_id, data_use_kind, turn_id, agent_registration_id,
+          connector_installation_id, native_session_id, native_turn_id, project_id,
+          deletion_generation, source_generation, status, created_at_ms)
+       VALUES ('operation-legacy', 'DELETE_SOURCE', 'LEGACY_UNSCOPED', 'source', ?,
+               NULL, NULL, NULL, 'registration-legacy', 'installation-legacy',
+               'session-legacy', NULL, 'project-legacy', 2, 4, 'pending', 1)`,
+      targetKey,
+    );
+    db.run(
+      `INSERT INTO dl_lifecycle_participant_results
+         (operation_id, participant_name, participant_order, status, attempts,
+          next_retry_at_ms, last_error_code)
+       VALUES ('operation-legacy', 'legacy-owner', 0, 'pending', 1, 2, 'RETRYABLE_LEGACY_FAILURE')`,
+    );
+    const applied: string[] = [];
+    attach([
+      fakeParticipant(
+        'legacy-owner',
+        (operation) => {
+          if (operation.targetIdentityKind !== 'LEGACY_UNSCOPED') {
+            throw new Error('legacy work must keep its legacy identity');
+          }
+          applied.push(
+            `${operation.legacy.agentRegistrationId}:${operation.legacy.nativeSessionId}:${operation.sourceGeneration}`,
+          );
+        },
+      ),
+    ]);
+
+    const claims = dataLifecycle.claimDue(2, 10);
+    expect(claims).toHaveLength(1);
+    await dataLifecycle.executeClaim(claims[0]!, new AbortController().signal);
+
+    expect(applied).toEqual(['registration-legacy:session-legacy:4']);
+    expect(
+      db.get<{ status: string }>(
+        "SELECT status FROM dl_lifecycle_operations WHERE operation_id = 'operation-legacy'",
+      ),
+    ).toEqual({ status: 'completed' });
+  });
+
   it('replays completed tombstones through owners after restore reintroduces older rows', () => {
     const applied: number[] = [];
-    dataLifecycle.attachLifecycle(
-      [
-        {
-          participantName: 'source-evidence',
-          propagateSourceDeletion: (deletion) => applied.push(deletion.sourceGeneration),
-          propagateLegacySourceDeletion: () => undefined,
-        },
-      ],
-      { currentSourceGeneration: () => 7 },
-      TEST_DELETION_RETRY_POLICY,
-    );
-    dataLifecycle.requestDeleteSource({
-      turnId: 'canonical-turn-1',
-      agentRegistrationId: 'registration-1',
-      connectorInstallationId: 'installation-1',
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'native-turn-1',
-      projectId: 'project-1',
-    });
+    attach([
+      fakeParticipant('source-evidence', (operation) => {
+        if (operation.operationKind === 'DELETE_SOURCE') {
+          applied.push(operation.sourceGeneration);
+        }
+      }),
+    ]);
+    seedConversationSource('source-a', identityA(), 7);
+    dataLifecycle.requestDeleteSource('source-a');
     expect(applied).toEqual([7]);
 
     // A staged restore can contain older rows even though the archived
@@ -396,26 +624,53 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
     expect(applied).toEqual([7, 7]);
   });
 
-  it('purges completed operational receipts while retaining the tombstone barrier', () => {
-    dataLifecycle.attachLifecycle(
-      [
-        {
-          participantName: 'owner',
-          propagateSourceDeletion: () => undefined,
-          propagateLegacySourceDeletion: () => undefined,
-        },
+  it('resets a pending SOURCE_ID operation in place during restore replay instead of duplicating it', () => {
+    const applied: string[] = [];
+    attach([
+      fakeParticipant('inbox', (operation) => applied.push(`inbox:${operation.operationId}`)),
+      fakeParticipant('source-evidence', (operation) => {
+        if (applied.length === 1) {
+          throw new Error('leave the operation pending');
+        }
+        applied.push(`evidence:${operation.operationId}`);
+      }),
+    ]);
+    seedConversationSource('source-a', identityA(), 5);
+    expect(dataLifecycle.requestDeleteSource('source-a').completed).toBe(false);
+    const pendingOperationId = db.get<{ operation_id: string }>(
+      'SELECT operation_id FROM dl_lifecycle_operations',
+    )?.operation_id;
+    expect(pendingOperationId).toBeDefined();
+
+    const restored = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    restored.attachLifecycle({
+      participants: [
+        fakeParticipant('inbox', (operation) => applied.push(`inbox-again:${operation.operationId}`)),
+        fakeParticipant('source-evidence', (operation) => applied.push(`evidence:${operation.operationId}`)),
       ],
-      { currentSourceGeneration: () => 3 },
-      TEST_DELETION_RETRY_POLICY,
-    );
-    dataLifecycle.requestDeleteSource({
-      turnId: 'canonical-turn-purge',
-      agentRegistrationId: 'registration-1',
-      connectorInstallationId: 'installation-1',
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'native-turn-purge',
-      projectId: 'project-1',
+      sourceResolution: sourceEvidence,
+      retryPolicy: TEST_DELETION_RETRY_POLICY,
+      claimLeaseMs: TEST_CLAIM_LEASE_MS,
     });
+    restored.replayDeletionBarriers();
+
+    // The same operation row was reset and re-driven — never duplicated —
+    // and every receipt completed and purged.
+    expect(applied).toEqual([
+      `inbox:${pendingOperationId as string}`,
+      `inbox-again:${pendingOperationId as string}`,
+      `evidence:${pendingOperationId as string}`,
+    ]);
+    expect(
+      db.all<{ operation_id: string }>('SELECT operation_id FROM dl_lifecycle_operations'),
+    ).toEqual([]);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')?.n).toBe(1);
+  });
+
+  it('purges completed operational receipts while retaining the tombstone barrier', () => {
+    attach([fakeParticipant('owner', () => undefined)]);
+    seedConversationSource('source-a', identityA());
+    dataLifecycle.requestDeleteSource('source-a');
 
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(1);
     expect(dataLifecycle.purgeCompletedDeletionOperations()).toBe(1);
@@ -452,19 +707,7 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
       }
     });
     let applied = 0;
-    dataLifecycle.attachLifecycle(
-      [
-        {
-          participantName: 'owner',
-          propagateSourceDeletion: () => {
-            applied += 1;
-          },
-          propagateLegacySourceDeletion: () => undefined,
-        },
-      ],
-      { currentSourceGeneration: () => null },
-      TEST_DELETION_RETRY_POLICY,
-    );
+    attach([fakeParticipant('owner', () => { applied += 1; })]);
 
     dataLifecycle.replayDeletionBarriers();
 
@@ -474,7 +717,7 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
   });
 
   it('projects a legacy two-part Tombstone through owners instead of dropping it', () => {
-    const targetKey = 'registration-legacy\u0000session-legacy';
+    const targetKey = ['registration-legacy', 'session-legacy'].join('\u0000');
     db.run(
       `INSERT INTO dl_deletion_generations
          (target_type, target_key, generation, updated_at_ms)
@@ -488,20 +731,15 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
       targetKey,
     );
     const applied: string[] = [];
-    dataLifecycle.attachLifecycle(
-      [
-        {
-          participantName: 'legacy-owner',
-          propagateSourceDeletion: () => undefined,
-          propagateLegacySourceDeletion: (deletion) =>
-            applied.push(
-              `${deletion.agentRegistrationId}:${deletion.nativeSessionId}:${deletion.sourceGeneration}`,
-            ),
-        },
-      ],
-      { currentSourceGeneration: () => null },
-      TEST_DELETION_RETRY_POLICY,
-    );
+    attach([
+      fakeParticipant('legacy-owner', (operation) => {
+        if (operation.targetIdentityKind === 'LEGACY_UNSCOPED') {
+          applied.push(
+            `${operation.legacy.agentRegistrationId}:${operation.legacy.nativeSessionId}:${operation.sourceGeneration}`,
+          );
+        }
+      }),
+    ]);
 
     dataLifecycle.replayDeletionBarriers();
 

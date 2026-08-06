@@ -60,7 +60,8 @@ export class DiagnosticsReadModel {
       pendingJobs:
         this.db.get<{ n: number }>(
           `SELECT
-             (SELECT COUNT(*) FROM lag_connector_inbox WHERE status = 'accepted') +
+             (SELECT COUNT(*) FROM lag_connector_inbox
+              WHERE status IN ('accepted', 'running', 'retry_wait')) +
              (SELECT COUNT(*) FROM dl_lifecycle_operations WHERE status = 'pending') AS n`,
         )?.n ?? 0,
       failedJobs:

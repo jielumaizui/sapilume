@@ -1,0 +1,42 @@
+/**
+ * Owner-local durable work (F1-03): the Support runner discovers, claims and
+ * advances owner state through this narrow port. CAPTURE/MODEL/MAINTENANCE
+ * are scheduling lanes, not a business truth — each owner's own table holds
+ * its state; there is no generic job table and no second receipt.
+ */
+export const OWNER_WORK_LANES = ['CAPTURE', 'MODEL', 'MAINTENANCE'] as const;
+export type OwnerWorkLane = (typeof OWNER_WORK_LANES)[number];
+
+/**
+ * Everything the runner may know about claimed work: the owner, an opaque
+ * work id, the claim token, the lease and the abort deadline. Never content,
+ * business state, a permission snapshot or a second receipt.
+ */
+export interface OwnerWorkClaim {
+  readonly ownerId: string;
+  readonly workId: string;
+  readonly claimToken: string;
+  readonly leaseUntilMs: number;
+  readonly deadlineMs: number;
+}
+
+export interface OwnerWorkFailure {
+  readonly errorCode: string;
+}
+
+/**
+ * One owner's claimable work. `executeClaim` must commit the business result
+ * and the complete/retry/terminal owner state in one transaction; returning
+ * successfully while the claim is still running is an invariant failure.
+ * The runner only ever calls these four methods and reports errors through
+ * `failClaim` with the original claim token; it never writes owner tables.
+ * A foreign or expired token must not renew, complete or fail another claim.
+ */
+export interface OwnerWorkParticipant {
+  readonly participantId: string;
+  readonly lane: OwnerWorkLane;
+  claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[];
+  renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean;
+  executeClaim(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void>;
+  failClaim(claim: OwnerWorkClaim, failure: OwnerWorkFailure): void;
+}

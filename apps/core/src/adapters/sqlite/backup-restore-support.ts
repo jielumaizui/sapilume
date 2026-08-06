@@ -254,14 +254,32 @@ export function restorableDatabaseIssue(
     `SELECT COUNT(*) AS n FROM lag_connector_inbox AS inbox
      WHERE (inbox.status = 'accepted' AND (inbox.payload IS NULL OR inbox.turn_id IS NULL
               OR inbox.processed_at_ms IS NOT NULL OR inbox.next_retry_at_ms IS NULL
-              OR inbox.source_revision_id IS NOT NULL OR inbox.source_generation IS NOT NULL))
+              OR inbox.source_revision_id IS NOT NULL OR inbox.source_generation IS NOT NULL
+              OR inbox.retry_count != 0 OR inbox.last_error_code IS NOT NULL
+              OR inbox.claim_token IS NOT NULL OR inbox.claimed_at_ms IS NOT NULL
+              OR inbox.lease_until_ms IS NOT NULL))
+        OR (inbox.status = 'running' AND (inbox.payload IS NULL OR inbox.turn_id IS NULL
+              OR inbox.processed_at_ms IS NOT NULL OR inbox.next_retry_at_ms IS NOT NULL
+              OR inbox.source_revision_id IS NOT NULL OR inbox.source_generation IS NOT NULL
+              OR inbox.claim_token IS NULL OR inbox.claimed_at_ms IS NULL
+              OR inbox.lease_until_ms IS NULL))
+        OR (inbox.status = 'retry_wait' AND (inbox.payload IS NULL OR inbox.turn_id IS NULL
+              OR inbox.processed_at_ms IS NOT NULL OR inbox.next_retry_at_ms IS NULL
+              OR inbox.last_error_code IS NULL
+              OR inbox.source_revision_id IS NOT NULL OR inbox.source_generation IS NOT NULL
+              OR inbox.claim_token IS NOT NULL OR inbox.claimed_at_ms IS NOT NULL
+              OR inbox.lease_until_ms IS NOT NULL))
         OR (inbox.status = 'committed' AND (inbox.payload IS NOT NULL
               OR inbox.processed_at_ms IS NULL OR inbox.next_retry_at_ms IS NOT NULL
-              OR inbox.last_error_code IS NOT NULL))
+              OR inbox.last_error_code IS NOT NULL
+              OR inbox.claim_token IS NOT NULL OR inbox.claimed_at_ms IS NOT NULL
+              OR inbox.lease_until_ms IS NOT NULL))
         OR (inbox.status IN ('discarded', 'failed') AND (inbox.payload IS NOT NULL
               OR inbox.processed_at_ms IS NULL OR inbox.next_retry_at_ms IS NOT NULL
               OR inbox.last_error_code IS NULL OR inbox.source_revision_id IS NOT NULL
-              OR inbox.source_generation IS NOT NULL))
+              OR inbox.source_generation IS NOT NULL
+              OR inbox.claim_token IS NOT NULL OR inbox.claimed_at_ms IS NOT NULL
+              OR inbox.lease_until_ms IS NOT NULL))
         OR (inbox.project_resolution != 'LEGACY_UNSCOPED' AND inbox.identity_key != (
               'codex' || char(0) || inbox.connector_installation_id || char(0)
               || inbox.native_session_id || char(0) || inbox.native_turn_id || char(0)
@@ -972,13 +990,12 @@ export function mergeCurrentSafetyStateIntoStaging(
  * Unreadable-current-database path: the backup's own grant set must never
  * take effect (default deny). Every use kind moves to a fresh generation
  * above the backup's own epoch and every active grant is revoked, so the
- * restored state starts with an empty active grant set. Accepted payloads
- * from an unverified lineage cannot be executed safely and ConnectorInbox is
- * only a short-lived buffer, so they are terminally discarded and
- * content-cleared with an audit record instead of being parked forever in an
- * ownerless state.
+ * restored state starts with an empty active grant set. Owner tables with
+ * the lag_/ar_/se_/cg_/ct_ prefixes are never touched here: the caller
+ * drives the capture owner's discard of unverified accepted events through
+ * the same registry used at boot.
  */
-export function forceDefaultDenyPermissions(staging: SqliteDatabase, nowMs: number): number {
+export function forceDefaultDenyPermissions(staging: SqliteDatabase, nowMs: number): void {
   staging.run(
     'UPDATE dl_data_use_generations SET current_generation = current_generation + 1, updated_at_ms = ?',
     nowMs,
@@ -995,22 +1012,4 @@ export function forceDefaultDenyPermissions(staging: SqliteDatabase, nowMs: numb
      WHERE state = 'active'`,
     nowMs,
   );
-  const discarded = staging.run(
-    `UPDATE lag_connector_inbox
-     SET status = 'discarded', payload = NULL, processed_at_ms = ?, next_retry_at_ms = NULL,
-         last_error_code = 'RESTORE_LINEAGE_UNCONFIRMED'
-     WHERE status = 'accepted'`,
-    nowMs,
-  );
-  if (discarded.changes > 0) {
-    staging.run(
-      `INSERT INTO app_activity_log
-         (entry_id, kind, object_type, object_id, summary, created_at_ms)
-       VALUES (lower(hex(randomblob(16))), 'RESTORE_UNVERIFIED_INBOX_DISCARDED',
-               'connector-inbox', 'restore', ?, ?)`,
-      `${discarded.changes} unverified accepted event(s) discarded`,
-      nowMs,
-    );
-  }
-  return discarded.changes;
 }

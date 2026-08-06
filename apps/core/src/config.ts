@@ -163,6 +163,14 @@ export const config = {
     defaultSource: 'F0-07 bounded owner polling cadence; due work also runs immediately at boot',
     adjustableBy: 'owning slice after measurement',
   }),
+  ownerWorkClaimLeaseMs: entry({
+    value: 30_000,
+    unit: 'ms',
+    owner: 'support',
+    defaultSource:
+      'F1-03 bound on one claimed owner transaction; restart recovery recycles only expired leases',
+    adjustableBy: 'owning slice after measurement',
+  }),
   importMultipartMaxFields: entry({
     value: 8,
     unit: 'fields',

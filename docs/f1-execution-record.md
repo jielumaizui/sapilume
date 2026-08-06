@@ -28,8 +28,8 @@
 |---|---|---|---|---|
 | F1-00 | VERIFIED | `ced0ec0716e2d889899890059ade23207ccf299a` | 见下 | 独立复审见下 |
 | F1-01 | VERIFIED | `4fbe3bc5af481cb0a9c5f2679820f8de63c07151` | 见下 | 独立复审见下 |
-| F1-02 | IMPLEMENTED_PENDING_REVIEW | — | 见下 | 待独立复审 |
-| F1-03 | NOT_STARTED | — | — | — |
+| F1-02 | VERIFIED | `a7014f92cffd83e78ddab823b2f850cd90bd19cf` | 见下 | 独立复审见下 |
+| F1-03 | IMPLEMENTED_PENDING_REVIEW | — | 见下 | 待独立复审 |
 | F1-04 | NOT_STARTED | — | — | — |
 | F1-05 | NOT_STARTED | — | — | — |
 | F1-06 | NOT_STARTED | — | — | — |
@@ -198,3 +198,56 @@
 - Goals m2：「pending import/model 不开始」的 claim/frozen-snapshot 矩阵。owner：F1-04/F1-10。
 
 修复后复跑：focused（server、sqlite、source-ingestion、source-evidence、data-lifecycle、se-repository、backup/offline/root restore 共 9 套件含 root）186/186；全量 build/typecheck PASS；`pnpm test` Core 529 + Connector 63 + Control Center 42 = **634**；`pnpm test:e2e` **31/31**；`git diff --cached --check` PASS。Goals 复核时一次全量 core 复跑出现 1 failed | 528 passed（失败日志未能定位、随后 3 次连续 529/529、断流新测试 6 连跑稳定），判定一次性瞬态 flake、与本次修复无关联证据；F1-03 起始复跑时留意是否再现。
+
+**闭合**：F1-02 产品本地 commit `a7014f92cffd83e78ddab823b2f850cd90bd19cf`（双轴复审已闭合，蓝图侧记录见蓝图仓库对应提交）。F1-03 起始复跑 core 全量 4 次（555/555 × 3 + 门禁内 1 次），上述一次性瞬态未再现。
+
+## F1-03：owner-local work lanes 与 lifecycle recovery
+
+**base**：`a7014f92cffd83e78ddab823b2f850cd90bd19cf`
+**预期切片提交信息**：`refactor(lifecycle): run owner-local work through isolated lanes`
+**migration delta**：新增 `0021_f1_owner_work_and_lifecycle.sql`（前向重建 `lag_connector_inbox`：`claim_token`/`claimed_at_ms`/`lease_until_ms`，状态机 `accepted → running → committed|discarded|retry_wait|failed`，旧 accepted 重试行映射 retry_wait，state-contract trigger 与 due 索引重写并现场回验全部行；前向重建 `dl_lifecycle_operations` 为通用 LifecycleOperation（`operation_kind` + `target_identity_kind`，operation/result ID、状态、attempt 全保留），`dl_lifecycle_participant_results` 增加 claim/lease；可一一映射的旧 turn-scoped tombstone 只另写 `se_source_aliases` reference，旧 barrier 不改写；FK=0 与 predecessor shape guard）。`0001`—`0020` 未触碰；Connector contract 保持 v9；config.ts 新增 `ownerWorkClaimLeaseMs`（30s，support 所有，非用户 catalog key）。
+
+### RED 测试名与最初失败（先于实现可复现）
+
+| RED 测试 | 最初失败 |
+|---|---|
+| `rebuilds the connector inbox with claim lease columns and maps retrying rows to retry_wait`、`carries pre-0021 deletion operations into the generalized lifecycle shape unchanged`、`writes source alias references only for legacy tombstones that map to exactly one Source`（sqlite.test.ts）+ 12 项既有版本数组断言 | `runMigrations` 返回 `[]`/`[18,19,20]` 而非 `[21]`/`[..,21]`（0021 不存在），首跑 15 failed |
+| `claims due rows atomically and never hands the same row out twice` 等 4 项（connector-inbox-repository.test.ts 新文件） | `inbox.claimDue is not a function` 等 TypeError，首跑 4 failed |
+| `commits the barrier and drives a SOURCE_ID delete through its participants in order`、`rejects delete requests for unknown sources and non-conversation sources without a barrier`、`recovers an expired maintenance lease on restart and rejects the stale token`、`resets a pending SOURCE_ID operation in place during restore replay instead of duplicating it` 等 12 项（data-lifecycle.integration.test.ts 重写） | 旧 `attachLifecycle` 三参签名/`requestDeleteSource(identity)`/`claimDue` 不存在，首跑 12 failed |
+| durable-work-runner.test.ts（重写 9 项）、connector-capture-work.test.ts（5 项）、owner-work-registry.test.ts（2 项）、core-stack.test.ts（3 项）、lifecycle-participant-registry.test.ts（1 项） | 新实现文件暂移后复跑：5 个套件 collect 全部失败（模块不存在），0 测试可收集 |
+
+实现后同一批全绿；runner/core-stack 套件首跑内各有 3 项失败（lane 内错误遏制、重复 claim 预检、payload digest fixture），逐项修复后连续绿。
+
+### 门禁命令与计数
+
+| 命令 | 结果 | 计数 |
+|---|---|---|
+| focused：`vitest run`（sqlite、connector-inbox-repository、data-lifecycle 全部、durable-work 全部、connector-capture-work、core-stack、lifecycle-participant-registry、diagnostics-read-model、composition 全部、gateway 全部、application 全部） | PASS | 见全量 |
+| `pnpm build` | PASS | — |
+| `pnpm typecheck` | PASS（strict，含 tsconfig.test/e2e） | — |
+| `pnpm test` | PASS | Core 555 + Connector 63 + Control Center 42 = **660**（F1-02 下限 634，本切片 Core +26：migration 4、inbox repository 4、capture-work 5、runner 重写净 +1、两个 registry 3、core-stack 3、diagnostics 1、data-lifecycle 重写净 +5） |
+| `pnpm test:e2e` | PASS | Playwright **31/31**（F0 无退化，无新增页面） |
+| `git diff --check` | PASS | 无 whitespace 错误 |
+
+### 删除的旧路径
+
+- `composition/deletion-projection.ts` 与 `attachDeletionOwners`/`replayDeletionBarriersThroughOwners` 固定 participant array：由 `composition/lifecycle-participant-registry.ts` + `composition/core-stack.ts`（所有 DB-bound owner 的唯一重建函数，初次启动/atomic restore switch/staging reconciliation 共用）取代；
+- `DurableWorkRunner` 对 `SqliteConnectorInboxRepository`/`DataLifecycle` 的直接依赖与单 timer 循环：由 CAPTURE/MODEL/MAINTENANCE 三 lane（独立 timer/AbortController/concurrency，MODEL concurrency 固定 1，lane 内单 participant 结构错误不拖死同 lane 其他 participant）+ `OwnerWorkParticipant` port 取代；
+- Inbox repository 的 `dueAccepted`/`reschedule`/`markCommitted`/`markDiscarded`/`markFailedTerminal`（无 token 版本）：由 claim token CAS（`claimDue`/`claimSpecific`/`renewClaim`/`completeClaim*`/`failClaim*`/`releaseClaim`/`recoverExpiredClaims`/`discardUnverifiedAccepted`）取代；gateway drain 改经 `drainClaimedInboxEvent`（业务结果与 complete 同一 owner 事务），公共 `drainInboxEvent` 自 claim、错误时 release 回原状态；
+- F0 `LifecycleParticipant`（`participantName`/`propagateSourceDeletion`/`propagateLegacySourceDeletion`）：由计划固定接口（`participantId`/`supports`/`apply`）取代，ConnectorCaptureLifecycle/AgentRuntime/SourceEvidence 全部迁移；
+- `DataLifecycle.resumePendingDeletions`/`requestDeleteSource(ConversationIdentity)`：由 MAINTENANCE lane 的 claim/execute/failClaim 与 `requestDeleteSource(sourceId)`（SOURCE_ID 代数：canonical source_id + 复合 barrier key 保持 capture 兼容；未提交 turn 不可再作为删除请求目标，其 Source 提交后即可用 source_id 删除）取代；
+- `backup-restore-support.forceDefaultDenyPermissions` 的 `lag_connector_inbox` 跨域 UPDATE 与活动日志 SQL：default-deny 的未验证 inbox 丢弃改经 staging CoreStack 的 capture owner（`discardUnverifiedAccepted`）+ ActivityLog facade；backup/restore 只剩 stage/migrate/seal/switch 与 owner registry 调用；
+- 里程碑扫描实证：源码无 `app_durable_jobs`（sqlite/runner/core-stack 三处 sqlite_master 断言）、无通用 job repository、无 deletion-projection 固定 array、backup 文件无 lag_/ar_/se_/cg_/ct_ 写 SQL。
+
+### 已知限制（非本切片目标）
+
+- `requestDeleteSource` 只接受有可解析 conversation identity 的 Source；文件 Source 的删除 barrier 目标键与 UI 属 F1-10（`SOURCE_DELETION_TARGET_UNSUPPORTED` 如实拒绝）。未提交任何 capture 的 turn 不再有删除请求入口（F0 时代也无生产调用方）；其 Source 提交后即可按 source_id 删除。
+- REVOKE_USE LifecycleOperation 的代数由 schema CHECK 与 module 映射固定，本切片无生产 request 路径（F1-10 首个 consumer）；FORGET/CORRECT/CHANGE_SCOPE 不产生 LifecycleOperation。
+- MODEL lane registry 为空（无 participant、无空表、无假 handler），F1-05 注册 `cg_operations`；runner 三 lane 同构空转。
+- owner-work lease 过期只在 stack 重建（boot/restore switch/staging reconciliation）回收；进程内过期 lease 不回收（防并发重复执行），挂起的 lane 以 lease 为界由重启恢复。
+- 生命周期 participant 的 `apply` 合同为 F1-03 同步 SQLite owner（effects 在返回已 settle promise 前完成，DataLifecycle 据此把 effect 与 receipt 提交进同一事务）；真正异步的 participant 须随其首个 consumer 自带事务模型设计落地。
+- 关闭进程瞬间已 claim 未执行的行最长等待一个 lease 周期（30s）由下次启动回收；无独立 job 真值可丢失。
+
+### 复审
+
+待独立 Standards/Goals 复审（staged diff `a7014f92cffd83e78ddab823b2f850cd90bd19cf`..working tree）。本切片不写尚未产生的产品 commit SHA；最终 SHA 由紧随其后的蓝图提交记录。

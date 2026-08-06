@@ -3,62 +3,27 @@ import { join } from 'node:path';
 import {
   agentBindingCredentialAccount,
   bootstrapCredentialAccount,
-  LLM_PROFILE_CREDENTIAL_SERVICE,
-  llmProfileCredentialAccount,
 } from '@sapilume/contracts/credential-account';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import {
   checkpointTruncate,
   restorableDatabaseIssue,
 } from '../adapters/sqlite/backup-restore-support.js';
-import { SqliteAgentRuntimeRepository } from '../adapters/sqlite/agent-runtime-repository.js';
-import { SqliteAgentSessionRepository } from '../adapters/sqlite/agent-session-repository.js';
-import { SqliteConnectorInboxRepository } from '../adapters/sqlite/connector-inbox-repository.js';
-import { SqliteConnectorTurnRepository } from '../adapters/sqlite/connector-turn-repository.js';
-import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
-import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
-import {
-  SqliteInstallationRepository,
-  SqliteSettingsRepository,
-} from '../adapters/sqlite/installation-repository.js';
+import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
-import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
-import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
-import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
-import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
 import {
   buildControlCenterServer,
   type BackupRestoreRoutes,
   type ControlCenterServerOptions,
 } from '../adapters/loopback-http/server.js';
 import { config } from '../config.js';
-import {
-  LocalAgentGateway,
-  type CodexInstallationProbe,
-  type CodexPluginProbe,
+import type {
+  CodexInstallationProbe,
+  CodexPluginProbe,
 } from '../gateway/local-agent-gateway/local-agent-gateway.js';
-import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
-import { MacosCodexProbe } from '../platform/macos-codex-probe.js';
 import { MacosProcessStartMarkerProbe } from '../platform/macos-process-identity.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
-import {
-  DataLifecycle,
-  type DeletionTerminalFailure,
-} from '../modules/data-lifecycle/data-lifecycle.js';
-import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
-import { EmptyContextPort } from '../modules/agent-runtime/agent-runtime-contract.js';
-import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
-import { SourceIngestion } from '../application/source-ingestion.js';
-import { ConfigurationCatalog } from '../application/configuration-catalog.js';
-import { ModelProfileService } from '../application/model-profiles.js';
-import { ConnectorTurns } from '../modules/connector-turn/connector-turn.js';
-import { UserControl } from '../modules/user-control/user-control.js';
-import { ActivityLog } from '../support/activity-log.js';
-import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
-import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
-import { BoundedRetryPolicy } from '../support/durable-work/bounded-retry-policy.js';
-import { NeedsAttention } from '../support/needs-attention.js';
 import { projectGapMarkers } from '../support/gap-projection.js';
 import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { rotateCoreLogs } from './installer.js';
@@ -77,12 +42,15 @@ import {
   type BackupRestorePreview,
 } from './backup-restore.js';
 import {
-  defaultCodexBridgeMainPath,
   defaultControlCenterUiDir,
   defaultMigrationsDir,
 } from './paths.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
-import { attachDeletionOwners } from './deletion-projection.js';
+import {
+  buildCoreStack,
+  recordActivityWithAttention,
+  type CoreStack,
+} from './core-stack.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { RequestQuiescenceGate } from '../support/request-quiescence.js';
 import { SessionEndWatcher } from '../support/session-end-watcher.js';
@@ -138,80 +106,9 @@ export interface RunningCore {
   close(): Promise<void>;
 }
 
-/** Every database-bound object, rebuilt atomically when a restore swaps the file. */
-interface CoreStack {
-  db: SqliteDatabase;
-  installations: SqliteInstallationRepository;
-  settings: SqliteSettingsRepository;
-  sessions: SqliteWebSessionRepository;
-  userControl: UserControl;
-  dataLifecycle: DataLifecycle;
-  sourceEvidence: SourceEvidence;
-  sourceIngestion: SourceIngestion;
-  configurationCatalog: ConfigurationCatalog;
-  modelProfiles: ModelProfileService;
-  agentGateway: LocalAgentGateway;
-  durableWorkRunner: DurableWorkRunner;
-  activityLog: ActivityLog;
-  needsAttention: NeedsAttention;
-  diagnosticsReadModel: DiagnosticsReadModel;
-}
-
-type ActivitySupportWarning = 'ACTIVITY_LOG_WRITE_FAILED';
-
-interface ActivitySupportResult {
-  warning: ActivitySupportWarning | null;
-  /** Present only when neither the activity log nor Needs Attention could persist diagnostics. */
-  reportingFailure: AggregateError | null;
-}
-
-interface ActivitySupportProjection {
-  db: SqliteDatabase;
-  activityLog: ActivityLog;
-  needsAttention: NeedsAttention;
-}
-
 function supportErrorCode(error: unknown): string {
   const candidate = error instanceof Error ? error.name : 'UnknownError';
   return /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(candidate) ? candidate : 'UnknownError';
-}
-
-/**
- * Activity Log is a support projection, not the authority for the operation.
- * Filesystem side effects such as a completed backup cannot share a SQLite
- * transaction with it, so a failed projection is surfaced explicitly and
- * persisted in Needs Attention whenever that support table remains writable.
- */
-function recordActivityWithAttention(
-  stack: ActivitySupportProjection,
-  kind: string,
-  objectType: string,
-  objectId: string,
-  summary: string,
-): ActivitySupportResult {
-  try {
-    stack.db.transaction(() => {
-      stack.activityLog.record(kind, objectType, objectId, summary);
-      stack.needsAttention.resolveFor('ACTIVITY_LOG_WRITE_FAILED', kind);
-    });
-    return { warning: null, reportingFailure: null };
-  } catch (activityError) {
-    try {
-      stack.needsAttention.open(
-        'ACTIVITY_LOG_WRITE_FAILED',
-        kind,
-        `${kind} support record failed with ${supportErrorCode(activityError)}`,
-      );
-      return { warning: 'ACTIVITY_LOG_WRITE_FAILED', reportingFailure: null };
-    } catch (attentionError) {
-      const reportingFailure = new AggregateError(
-        [activityError, attentionError],
-        `${kind} activity log and Needs Attention writes both failed`,
-      );
-      process.stderr.write(`[sapilume] ${reportingFailure.message}\n`);
-      return { warning: 'ACTIVITY_LOG_WRITE_FAILED', reportingFailure };
-    }
-  }
 }
 
 /**
@@ -272,204 +169,33 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     // same account must remain computable after the directory is deleted.
     const scopedBootstrapAccount = bootstrapCredentialAccount(requestedDataDir);
     runtimeFiles.ensureInstallationIdentity(installationId);
-    const durableRetryPolicy = new BoundedRetryPolicy({
-      maxAttempts: config.durableWorkMaxAttempts.value,
-      baseDelayMs: config.durableWorkBaseDelayMs.value,
-      jitterRatio: config.durableWorkJitterRatio.value,
-    });
-
     // Every database-bound object is rebuilt as one stack: backup restore
     // swaps the SQLite file underneath a running server and then rebinds the
-    // live HTTP handlers to a fresh stack (see restoreBackup below).
-    const buildStack = (database: SqliteDatabase): CoreStack => {
-      const installations = new SqliteInstallationRepository(database);
-      const settings = new SqliteSettingsRepository(database);
-      const sessions = new SqliteWebSessionRepository(database, config.webSessionTtlMs.value);
-      const userControl = new UserControl(
-        new SqliteUserControlRepository(database),
-        new SqliteModelProfileRepository(database),
-      );
-      const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
-      const sourceEvidence = new SourceEvidence(
-        new SqliteSourceEvidenceRepository(database),
-        dataLifecycle,
-        new SqliteConfigurationRepository(database),
-      );
-      const sourceIngestion = new SourceIngestion(sourceEvidence, {
-        dataLifecycle,
-        transact: <T>(operation: () => T): T => database.transaction(operation),
-      });
-      const configurationCatalog = new ConfigurationCatalog(sourceEvidence);
-      const modelProfiles = new ModelProfileService({
-        userControl,
-        credentials: registeredCredentials,
-        credentialService: LLM_PROFILE_CREDENTIAL_SERVICE,
-        credentialAccountFor: llmProfileCredentialAccount,
-      });
-      const connectorInbox = new SqliteConnectorInboxRepository(database);
-      const connectorTurns = new ConnectorTurns(new SqliteConnectorTurnRepository(database));
-
-      // SupportedAgentCatalog sync runs before serving: registrations and
-      // default preferences must exist when the first session payload is built.
-      // beginCoreEpoch closes every open AgentSession generation left by a
-      // previous core instance; the next handshake opens a fresh generation.
-      const agentRuntime = new AgentRuntime(
-        new SqliteAgentRuntimeRepository(database),
-        new EmptyContextPort(),
-        config.contextBuildTimeoutMs.value,
-      );
-      const agentGateway = new LocalAgentGateway({
-        userControl,
-        probes: {
-          codex: {
-            installation: options.codexProbe ?? new MacosCodexProbe(config.codexProbeTimeoutMs.value),
-            plugin:
-              options.codexPluginProbe ??
-              new MacosCodexPluginProbe(undefined, {
-                nodePath: process.execPath,
-                bridgeMainPath: defaultCodexBridgeMainPath,
-              }),
-          },
-        },
-        sessions: new SqliteAgentSessionRepository(database),
-        credentials: registeredCredentials,
-        bindingCredentialAccount: (agentType) =>
-          agentBindingCredentialAccount(requestedDataDir, agentType),
-        inbox: connectorInbox,
-        turns: connectorTurns,
-        sourceEvidence,
-        sourceIngestion,
-        dataLifecycle,
-        limits: {
-          inboxMaxPendingEvents: config.inboxMaxPendingEvents.value,
-          inboxMaxPendingPayloadBytes: config.inboxMaxPendingPayloadBytes.value,
-        },
-        agentRuntime,
+    // live HTTP handlers to a fresh stack (see restoreBackup below). The one
+    // rebuild function lives in core-stack.ts and is shared with staging
+    // reconciliation; activation stays here.
+    const buildStack = (database: SqliteDatabase): CoreStack =>
+      buildCoreStack({
         database,
+        installationId,
+        requestedDataDir,
+        credentials: registeredCredentials,
+        codexProbe: options.codexProbe,
+        codexPluginProbe: options.codexPluginProbe,
       });
-      agentGateway.beginCoreEpoch();
-      // The real owner path is shared with staged restore projection.
-      attachDeletionOwners({
-        dataLifecycle,
-        connectorInbox,
-        connectorTurns,
-        agentRuntime,
-        sourceEvidence,
-        retryPolicy: durableRetryPolicy,
-      });
-
-      const activityLog = new ActivityLog(database);
-      const needsAttention = new NeedsAttention(database);
-      const supportProjection = { db: database, activityLog, needsAttention };
-      const synchronizeDurableFailures = (snapshot: {
-        inbox: ReturnType<SqliteConnectorInboxRepository['terminalFailureSummary']>;
-        deletions: readonly DeletionTerminalFailure[];
-      }): void => {
-        const latestDeletion = snapshot.deletions.at(-1);
-        needsAttention.synchronize(
-          'SOURCE_DELETION_FAILED',
-          'source-deletion',
-          latestDeletion === undefined
-            ? null
-            : `${snapshot.deletions.length} source deletion(s) failed; latest owner ${latestDeletion.participantName} exhausted ${latestDeletion.attempts} attempts (${latestDeletion.errorCode})`,
-        );
-        needsAttention.synchronize(
-          'CONNECTOR_EVENT_FAILED',
-          'codex',
-          snapshot.inbox === null
-            ? null
-            : `${snapshot.inbox.count} accepted event(s) failed; latest ${snapshot.inbox.latestEventKind} exhausted ${snapshot.inbox.latestAttempts} attempts (${snapshot.inbox.latestErrorCode})`,
-        );
-      };
-      try {
-        synchronizeDurableFailures({
-          inbox: connectorInbox.terminalFailureSummary(),
-          deletions: dataLifecycle.failedDeletionOperations(),
-        });
-      } catch (error) {
-        process.stderr.write(
-          `[sapilume] durable failure projection failed (${supportErrorCode(error)})\n`,
-        );
-      }
-      const durableWorkRunner = new DurableWorkRunner({
-        inbox: connectorInbox,
-        dataLifecycle,
-        drainInbox: (inboxId) => {
-          agentGateway.drainInboxEvent(inboxId);
-        },
-        retryPolicy: durableRetryPolicy,
-        terminalReceiptRetentionMs: config.inboxTerminalReceiptRetentionMs.value,
-        onInboxTerminalFailure: (failure) => {
-          recordActivityWithAttention(
-            supportProjection,
-            'CONNECTOR_EVENT_FAILED',
-            'connector-inbox',
-            failure.inboxId,
-            `${failure.eventKind} exhausted ${failure.attempts} attempts (${failure.errorCode})`,
-          );
-        },
-        onDeletionTerminalFailure: (failure) => {
-          recordActivityWithAttention(
-            supportProjection,
-            'SOURCE_DELETION_FAILED',
-            'deletion-operation',
-            failure.operationId,
-            `${failure.participantName} exhausted bounded retries (${failure.errorCode})`,
-          );
-        },
-        onFailureSnapshot: (snapshot) => {
-          try {
-            synchronizeDurableFailures(snapshot);
-          } catch (error) {
-            process.stderr.write(
-              `[sapilume] durable failure projection failed (${supportErrorCode(error)})\n`,
-            );
-          }
-        },
-        onUnexpectedFailure: (errorCode) => {
-          try {
-            needsAttention.open(
-              'BACKGROUND_WORK_FAILED',
-              'core',
-              `durable owner loop failed with ${errorCode}`,
-            );
-          } catch (error) {
-            process.stderr.write(
-              `[sapilume] background failure attention write failed (${supportErrorCode(error)})\n`,
-            );
-          }
-          recordActivityWithAttention(
-            supportProjection,
-            'BACKGROUND_WORK_FAILED',
-            'core',
-            installationId,
-            `durable owner loop failed with ${errorCode}`,
-          );
-        },
-      });
-
-      const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog);
-      return {
-        db: database,
-        installations,
-        settings,
-        sessions,
-        userControl,
-        dataLifecycle,
-        sourceEvidence,
-        sourceIngestion,
-        configurationCatalog,
-        modelProfiles,
-        agentGateway,
-        durableWorkRunner,
-        activityLog,
-        needsAttention,
-        diagnosticsReadModel,
-      };
-    };
 
     const live: { stack: CoreStack } = { stack: buildStack(db) };
-    live.stack.durableWorkRunner.runDueNow();
+    // beginCoreEpoch closes every open AgentSession generation left by a
+    // previous core instance; the next handshake opens a fresh generation.
+    live.stack.agentGateway.beginCoreEpoch();
+    try {
+      live.stack.synchronizeFailureProjection();
+    } catch (error) {
+      process.stderr.write(
+        `[sapilume] durable failure projection failed (${supportErrorCode(error)})\n`,
+      );
+    }
+    await live.stack.durableWorkRunner.runDueNow();
     live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
     startedJobRunner = live.stack.durableWorkRunner;
     // Project any bridge GapMarkers recorded while the core was down.
@@ -649,6 +375,13 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
             staged.stagingDb,
             { db: previousDb, exists: true },
             { confirmReintroduceOldData: input.confirmReintroduceOldData, preview: staged.preview },
+            {
+              requestedDataDir,
+              installationId,
+              credentials: registeredCredentials,
+              codexProbe: options.codexProbe,
+              codexPluginProbe: options.codexPluginProbe,
+            },
           );
           const stagedIssue = restorableDatabaseIssue(staged.stagingDb, installationId);
           if (stagedIssue !== null) {
@@ -669,11 +402,12 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
             try {
               runMigrations(opened, migrationsDir);
               const candidate = buildStack(opened);
+              candidate.agentGateway.beginCoreEpoch();
               await candidate.agentGateway.syncCatalog({
                 initialDeploymentSync: false,
                 onCommit: () => candidate.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex'),
               });
-              candidate.durableWorkRunner.runDueNow();
+              await candidate.durableWorkRunner.runDueNow();
               const issue = restorableDatabaseIssue(opened, installationId);
               if (issue !== null) {
                 throw new Error(`RESTORED_DATABASE_STATE_CORRUPT: ${issue}`);
@@ -739,8 +473,9 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
             try {
               runMigrations(fallback, migrationsDir);
               const fallbackStack = buildStack(fallback);
+              fallbackStack.agentGateway.beginCoreEpoch();
               await fallbackStack.agentGateway.syncCatalog({ initialDeploymentSync: false });
-              fallbackStack.durableWorkRunner.runDueNow();
+              await fallbackStack.durableWorkRunner.runDueNow();
               supportReportingFailure = recordActivityWithAttention(
                 fallbackStack,
                 'BACKUP_RESTORE_FAILED',

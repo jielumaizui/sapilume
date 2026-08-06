@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { sourceTargetKey } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { ConversationIdentity } from '../connector-turn/connector-turn-contract.js';
-import type { LegacySourceDeletion } from '../data-lifecycle/data-lifecycle.js';
+import type {
+  LifecycleOperation,
+  ParticipantResult,
+  SourceDeletionTarget,
+} from '../data-lifecycle/data-lifecycle.js';
 import {
   CaptureConversationCommandSchema,
   EvidenceReadRequestSchema,
@@ -290,7 +294,7 @@ function paragraphBoundaries(text: string): ParagraphBoundary[] {
  * identity — never the tombstoned turn generation.
  */
 export class SourceEvidence {
-  readonly participantName = 'source-evidence';
+  readonly participantId = 'source-evidence';
 
   constructor(
     private readonly repository: SourceEvidenceRepository,
@@ -786,11 +790,31 @@ export class SourceEvidence {
     }
   }
 
-  /** Narrow read for DataLifecycle tombstone pinning. */
-  currentSourceGeneration(identity: ConversationIdentity): number | null {
-    return (
-      this.repository.findConversationSource(sourceTargetKey(identity))?.sourceGeneration ?? null
-    );
+  /** DataLifecycle resolution port: what a SOURCE_ID delete request needs. */
+  findSourceDeletionTarget(sourceId: string): SourceDeletionTarget | null {
+    const source = this.repository.findSourceById(sourceId);
+    if (source === null) {
+      return null;
+    }
+    const conversation: ConversationIdentity | null =
+      source.sourceKind === 'AGENT_CONVERSATION' &&
+      source.turnId !== null &&
+      source.nativeTurnId !== null &&
+      source.projectId !== null
+        ? {
+            turnId: source.turnId,
+            agentRegistrationId: source.agentRegistrationId,
+            connectorInstallationId: source.connectorInstallationId,
+            nativeSessionId: source.nativeSessionId,
+            nativeTurnId: source.nativeTurnId,
+            projectId: source.projectId,
+          }
+        : null;
+    return {
+      sourceId: source.sourceId,
+      sourceGeneration: source.sourceGeneration,
+      conversation,
+    };
   }
 
   findCommittedEvent(eventIdentityKey: string): SourceRevisionRecord | null {
@@ -819,19 +843,34 @@ export class SourceEvidence {
   }
 
   /** LifecycleParticipant: hard-delete everything up to the tombstoned generation. */
-  propagateSourceDeletion(input: ConversationIdentity & { sourceGeneration: number }): void {
-    this.repository.deleteSourcesByKeyUpToGeneration(
-      sourceTargetKey(input),
-      input.sourceGeneration,
+  supports(operation: LifecycleOperation): boolean {
+    return (
+      operation.operationKind === 'DELETE_SOURCE' &&
+      (operation.targetIdentityKind !== 'SOURCE_ID' || operation.conversation !== null)
     );
   }
 
-  propagateLegacySourceDeletion(input: LegacySourceDeletion): void {
-    this.repository.deleteLegacySourcesUpToGeneration(
-      input.agentRegistrationId,
-      input.nativeSessionId,
-      input.sourceGeneration,
+  apply(operation: LifecycleOperation): Promise<ParticipantResult> {
+    if (operation.operationKind !== 'DELETE_SOURCE' || !this.supports(operation)) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    if (operation.targetIdentityKind === 'LEGACY_UNSCOPED') {
+      this.repository.deleteLegacySourcesUpToGeneration(
+        operation.legacy.agentRegistrationId,
+        operation.legacy.nativeSessionId,
+        operation.sourceGeneration,
+      );
+      return Promise.resolve({ outcome: 'APPLIED' });
+    }
+    const conversation = operation.conversation;
+    if (conversation === null) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    this.repository.deleteSourcesByKeyUpToGeneration(
+      sourceTargetKey(conversation),
+      operation.sourceGeneration,
     );
+    return Promise.resolve({ outcome: 'APPLIED' });
   }
 
   private bundleForRevisions(revisions: readonly SourceRevisionRecord[]): EvidenceBundle {

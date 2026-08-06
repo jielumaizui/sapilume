@@ -107,6 +107,7 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
     sourceIngestion: new SourceIngestion(sourceEvidence),
     dataLifecycle,
     limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+    claimLeaseMs: 30_000,
     agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
     database: db,
     });
@@ -517,6 +518,7 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
       sourceIngestion: new SourceIngestion(sourceEvidence),
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      claimLeaseMs: 30_000,
       agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
       database: db,
     });

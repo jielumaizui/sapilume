@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +21,7 @@ import {
   type ContextPort,
 } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { sourceTargetKey } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { DataUseKind } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { SourceIngestion } from '../../application/source-ingestion.js';
@@ -48,6 +50,10 @@ function revokeEveryGrantOfKind(lifecycle: DataLifecycle, useKind: DataUseKind):
 
 
 const TEST_DELETION_RETRY_POLICY = { maxAttempts: 5, delayMs: () => 1 } as const;
+
+function sha256(payload: string): string {
+  return `sha256:${createHash('sha256').update(payload, 'utf8').digest('hex')}`;
+}
 
 const DETECTED: CodexProbeResult = {
   cli: { version: '0.142.0', error: null },
@@ -176,6 +182,7 @@ describe('AgentRuntime bounded context seam', () => {
       sourceIngestion: new SourceIngestion(sourceEvidence),
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      claimLeaseMs: 30_000,
       agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), context, 50),
       database: db,
     });
@@ -483,8 +490,8 @@ describe('AgentRuntime bounded context seam', () => {
 
     const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 50);
     const evidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle);
-    dataLifecycle.attachLifecycle(
-      [
+    dataLifecycle.attachLifecycle({
+      participants: [
         new ConnectorCaptureLifecycle(
           new SqliteConnectorInboxRepository(db),
           new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
@@ -492,21 +499,51 @@ describe('AgentRuntime bounded context seam', () => {
         runtime,
         evidence,
       ],
-      evidence,
-      TEST_DELETION_RETRY_POLICY,
-    );
+      sourceResolution: evidence,
+      retryPolicy: TEST_DELETION_RETRY_POLICY,
+      claimLeaseMs: 30_000,
+    });
     const turnId = db.get<{ turn_id: string }>(
       "SELECT turn_id FROM lag_connector_turns WHERE native_session_id = 'native-session-1' AND native_turn_id = 'turn-1'",
     )?.turn_id;
     expect(turnId).toBeDefined();
-    dataLifecycle.requestDeleteSource({
+    // The canonical source exists once the turn's capture commits; the
+    // SOURCE_ID delete then names it.
+    evidence.captureConversation({
       turnId: turnId as string,
       agentRegistrationId: registrationId,
       connectorInstallationId: 'codex-installation-1',
       nativeSessionId: 'native-session-1',
       nativeTurnId: 'turn-1',
       projectId,
+      eventIdentityKey: `seam:${turnId as string}:user`,
+      acceptanceSeq: 1,
+      agentSessionGeneration: 1,
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      payload: 'seam prompt',
+      payloadSha256: sha256('seam prompt'),
+      stopCycle: null,
+      stopHookActive: null,
+      permissionGeneration: 1,
+      deletionGenerationObserved: 0,
+      occurredAtMs: null,
+      capturedAtMs: 10,
+      receivedAtMs: 20,
     });
+    const source = new SqliteSourceEvidenceRepository(db).findConversationSource(
+      sourceTargetKey({
+        turnId: turnId as string,
+        agentRegistrationId: registrationId,
+        connectorInstallationId: 'codex-installation-1',
+        nativeSessionId: 'native-session-1',
+        nativeTurnId: 'turn-1',
+        projectId,
+      }),
+    );
+    if (source === null) {
+      throw new Error('committed conversation source is missing');
+    }
+    dataLifecycle.requestDeleteSource(source.sourceId);
     expect(runRecordCount()).toBe(0);
     expect(
       db.get<{ n: number }>('SELECT COUNT(*) AS n FROM ar_context_delivery_results')?.n,

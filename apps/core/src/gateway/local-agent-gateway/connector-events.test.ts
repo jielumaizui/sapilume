@@ -16,6 +16,7 @@ import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evi
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { sourceTargetKey } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { DataUseKind } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
@@ -114,15 +115,17 @@ describe('connector events: Inbox to SourceEvidence', () => {
       sourceIngestion: new SourceIngestion(sourceEvidence),
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      claimLeaseMs: 30_000,
       agentRuntime: runtime,
       database: db,
     });
     await gateway.syncCatalog({ initialDeploymentSync: true });
-    dataLifecycle.attachLifecycle(
-      [new ConnectorCaptureLifecycle(inbox, turns), runtime, sourceEvidence],
-      sourceEvidence,
-      TEST_DELETION_RETRY_POLICY,
-    );
+    dataLifecycle.attachLifecycle({
+      participants: [new ConnectorCaptureLifecycle(inbox, turns), runtime, sourceEvidence],
+      sourceResolution: sourceEvidence,
+      retryPolicy: TEST_DELETION_RETRY_POLICY,
+      claimLeaseMs: 30_000,
+    });
     const handshake = await gateway.handleBootstrapHandshake({
       agentType: 'codex',
       codexInstallationId: 'codex-installation-1',
@@ -431,6 +434,17 @@ describe('connector events: Inbox to SourceEvidence', () => {
     };
   }
 
+  /** Deletes the turn's committed source through the fixed SOURCE_ID algebra. */
+  function deleteConversationSource(): void {
+    const source = new SqliteSourceEvidenceRepository(db).findConversationSource(
+      sourceTargetKey(conversationIdentity()),
+    );
+    if (source === null) {
+      throw new Error('committed conversation source is missing');
+    }
+    dataLifecycle.requestDeleteSource(source.sourceId);
+  }
+
   it('drains pre-revocation acceptances and rejects new events after revoke', async () => {
     dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const accepted = await gateway.handleExchangeEvent(envelope(), bindingSecret);
@@ -455,7 +469,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
     gateway.drainInboxEvent(accepted.inboxId as string);
 
     // Delete the source: generation + tombstone + participant propagation.
-    dataLifecycle.requestDeleteSource(conversationIdentity());
+    deleteConversationSource();
     expect(payloadOf(stop1DrainRevision(accepted.inboxId as string))).toBeNull();
 
     // A late Stop for the deleted turn is discarded at acceptance.
@@ -496,6 +510,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
       sourceIngestion: new SourceIngestion(reloadedEvidence),
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      claimLeaseMs: 30_000,
       agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
       database: db,
     });
@@ -527,7 +542,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
     dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
     const first = await gateway.handleExchangeEvent(envelope(), bindingSecret);
     gateway.drainInboxEvent(first.inboxId as string);
-    dataLifecycle.requestDeleteSource(conversationIdentity());
+    deleteConversationSource();
 
     const fresh = await gateway.handleExchangeEvent(
       envelope({ nativeTurnId: 'turn-2', bridgeRequestId: 'bridge-request-2' }),
@@ -562,6 +577,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
       sourceIngestion: new SourceIngestion(sourceEvidence),
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      claimLeaseMs: 30_000,
       agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
       database: db,
     });
@@ -592,12 +608,19 @@ describe('connector events: Inbox to SourceEvidence', () => {
     expect(() => gateway.drainInboxEvent(inboxId)).toThrow();
     expect(() => gateway.drainInboxEvent(inboxId)).toThrow();
 
+    // The public drain seam released each failed claim back to its pre-claim
+    // state: the row stays claimable with the payload intact, and the lane's
+    // bounded retry counter lives in connector-capture-work.
     const stored = inbox.get(inboxId);
     expect(stored?.status).toBe('accepted');
     expect(stored?.payload).not.toBeNull();
 
-    // Terminal failure handling (what the runner does after max attempts).
-    inbox.markFailedTerminal(inboxId);
+    // Terminal failure handling (what the lane does after max attempts).
+    const claim = inbox.claimSpecific(inboxId, 30_000);
+    if (claim === null) {
+      throw new Error('failed inbox row is not claimable');
+    }
+    inbox.failClaimTerminal(inboxId, claim.claimToken, 'CONNECTOR_INBOX_DRAIN_FAILED');
     expect(inbox.get(inboxId)?.payload).toBeNull();
     expect(inbox.get(inboxId)?.status).toBe('failed');
   });
@@ -622,30 +645,30 @@ describe('connector events: Inbox to SourceEvidence', () => {
     expect(gateway.drainInboxEvent(acceptance.inboxId as string)).toBe('committed');
   });
 
-  it('discards a late Stop when the source was deleted before the prompt drained', async () => {
+  it('discards a pending accepted event when its source is deleted', async () => {
     dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
-    const accepted = await gateway.handleExchangeEvent(envelope(), bindingSecret);
-    expect(accepted.outcome).toBe('ACCEPTED');
-    // NOT drained yet.
-
-    dataLifecycle.requestDeleteSource(conversationIdentity());
-
-    const lateStop = await gateway.handleExchangeEvent(
+    const prompt = await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    expect(prompt.outcome).toBe('ACCEPTED');
+    expect(gateway.drainInboxEvent(prompt.inboxId as string)).toBe('committed');
+    const pendingStop = await gateway.handleExchangeEvent(
       envelope({
         eventKind: 'ASSISTANT_STOP_OBSERVED',
         payload: 'late answer body',
-        bridgeRequestId: 'bridge-stop-late',
+        bridgeRequestId: 'bridge-stop-pending',
       }),
       bindingSecret,
     );
-    expect(lateStop.outcome).toBe('DISCARDED_DELETED_GENERATION');
+    expect(pendingStop.outcome).toBe('ACCEPTED');
+    // NOT drained yet.
+
+    deleteConversationSource();
 
     // The pre-delete acceptance is discarded by the tombstone propagation
     // itself (and the drain double-check would catch it in a crash window).
-    const stored = inbox.get(accepted.inboxId as string);
+    const stored = inbox.get(pendingStop.inboxId as string);
     expect(stored?.status).toBe('discarded');
     expect(stored?.payload).toBeNull();
-    expect(gateway.drainInboxEvent(accepted.inboxId as string)).toBe('already-terminal');
+    expect(gateway.drainInboxEvent(pendingStop.inboxId as string)).toBe('already-terminal');
     expect(
       db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_source_revisions')?.n,
     ).toBe(0);
@@ -737,7 +760,7 @@ describe('connector events: Inbox to SourceEvidence', () => {
 
   it('assigns a fresh cycle after a terminal failure instead of colliding', async () => {
     dataLifecycle.grantScopedUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: userControl.getState().userId });
-    await gateway.handleExchangeEvent(envelope(), bindingSecret);
+    const prompt = await gateway.handleExchangeEvent(envelope(), bindingSecret);
     const stop1 = await gateway.handleExchangeEvent(
       envelope({
         eventKind: 'ASSISTANT_STOP_OBSERVED',
@@ -748,8 +771,18 @@ describe('connector events: Inbox to SourceEvidence', () => {
     );
     expect(stop1.stopCycle).toBe(1);
 
-    // Terminal failure of the first observation (never committed).
-    inbox.markFailedTerminal(stop1.inboxId as string);
+    // Terminal failure of the first observation (never committed). The
+    // earlier prompt drains first so the stop is the turn's due head.
+    expect(gateway.drainInboxEvent(prompt.inboxId as string)).toBe('committed');
+    const failedClaim = inbox.claimSpecific(stop1.inboxId as string, 30_000);
+    if (failedClaim === null) {
+      throw new Error('first stop observation is not claimable');
+    }
+    inbox.failClaimTerminal(
+      stop1.inboxId as string,
+      failedClaim.claimToken,
+      'CONNECTOR_INBOX_DRAIN_FAILED',
+    );
     db.run(
       'UPDATE lag_connector_inbox SET processed_at_ms = 1 WHERE inbox_id = ?',
       stop1.inboxId as string,

@@ -24,6 +24,7 @@ import {
 } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { sourceTargetKey } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { DataUseKind } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { CaptureConversationCommand } from '../../modules/source-evidence/source-evidence-contract.js';
@@ -198,6 +199,7 @@ describe('cross-slice root regressions', () => {
       sourceIngestion: new SourceIngestion(sourceEvidence),
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
+      claimLeaseMs: 30_000,
       agentRuntime,
       database: db,
     });
@@ -267,6 +269,24 @@ describe('cross-slice root regressions', () => {
       receivedAtMs: 20,
       ...overrides,
     });
+  }
+
+  /** Deletes the turn's committed source through the fixed SOURCE_ID algebra. */
+  function deleteDirectSource(identity: {
+    turnId: string;
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    nativeSessionId: string;
+    nativeTurnId: string;
+    projectId: string;
+  }): void {
+    const source = new SqliteSourceEvidenceRepository(db).findConversationSource(
+      sourceTargetKey(identity),
+    );
+    if (source === null) {
+      throw new Error('committed conversation source is missing');
+    }
+    dataLifecycle.requestDeleteSource(source.sourceId);
   }
 
   it('rejects an exchange whose installation identity does not match the authenticated binding', async () => {
@@ -531,11 +551,12 @@ describe('cross-slice root regressions', () => {
     runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), context, 1500);
     gateway = buildGateway(runtime);
     dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
-    dataLifecycle.attachLifecycle(
-      [new ConnectorCaptureLifecycle(inbox, turns), runtime, sourceEvidence],
-      sourceEvidence,
-      TEST_DELETION_RETRY_POLICY,
-    );
+    dataLifecycle.attachLifecycle({
+      participants: [new ConnectorCaptureLifecycle(inbox, turns), runtime, sourceEvidence],
+      sourceResolution: sourceEvidence,
+      retryPolicy: TEST_DELETION_RETRY_POLICY,
+      claimLeaseMs: 30_000,
+    });
     const request = {
       agentType: 'codex' as const,
       codexInstallationId: 'codex-installation-1',
@@ -554,7 +575,8 @@ describe('cross-slice root regressions', () => {
       nativeTurnId: request.nativeTurnId,
     });
     expect(turn).not.toBeNull();
-    dataLifecycle.requestDeleteSource({
+    directCommit(turn as ReturnType<typeof beginDirectTurn>);
+    deleteDirectSource({
       turnId: turn?.turnId as string,
       agentRegistrationId: registrationId,
       connectorInstallationId: 'codex-installation-1',
@@ -636,11 +658,12 @@ describe('cross-slice root regressions', () => {
     runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), context, 1500);
     gateway = buildGateway(runtime);
     dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
-    dataLifecycle.attachLifecycle(
-      [new ConnectorCaptureLifecycle(inbox, turns), runtime, sourceEvidence],
-      sourceEvidence,
-      TEST_DELETION_RETRY_POLICY,
-    );
+    dataLifecycle.attachLifecycle({
+      participants: [new ConnectorCaptureLifecycle(inbox, turns), runtime, sourceEvidence],
+      sourceResolution: sourceEvidence,
+      retryPolicy: TEST_DELETION_RETRY_POLICY,
+      claimLeaseMs: 30_000,
+    });
     const request = {
       agentType: 'codex' as const,
       codexInstallationId: 'codex-installation-1',
@@ -658,7 +681,8 @@ describe('cross-slice root regressions', () => {
       nativeTurnId: 'turn-1',
     });
     expect(turn).not.toBeNull();
-    dataLifecycle.requestDeleteSource({
+    directCommit(turn as ReturnType<typeof beginDirectTurn>);
+    deleteDirectSource({
       turnId: turn?.turnId as string,
       agentRegistrationId: registrationId,
       connectorInstallationId: 'codex-installation-1',
@@ -811,12 +835,23 @@ describe('cross-slice root regressions', () => {
   it('never resurrects the exact canonical turn after its tombstone', () => {
     const turn = beginDirectTurn('direct-deleted-turn');
     directCommit(turn);
-    dataLifecycle.attachLifecycle(
-      [new ConnectorCaptureLifecycle(inbox, turns), runtime, sourceEvidence],
-      sourceEvidence,
-      TEST_DELETION_RETRY_POLICY,
-    );
-    expect(dataLifecycle.requestDeleteSource(turn).completed).toBe(true);
+    dataLifecycle.attachLifecycle({
+      participants: [new ConnectorCaptureLifecycle(inbox, turns), runtime, sourceEvidence],
+      sourceResolution: sourceEvidence,
+      retryPolicy: TEST_DELETION_RETRY_POLICY,
+      claimLeaseMs: 30_000,
+    });
+    expect(
+      (() => {
+        const source = new SqliteSourceEvidenceRepository(db).findConversationSource(
+          sourceTargetKey(turn),
+        );
+        if (source === null) {
+          throw new Error('committed conversation source is missing');
+        }
+        return dataLifecycle.requestDeleteSource(source.sourceId).completed;
+      })(),
+    ).toBe(true);
 
     expect(() =>
       directCommit(turn, {

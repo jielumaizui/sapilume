@@ -59,7 +59,7 @@ describe('sqlite adapter', () => {
   it('applies migrations transactionally and never re-runs them', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     const first = runMigrations(db, defaultMigrationsDir);
-    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
     const second = runMigrations(db, defaultMigrationsDir);
     expect(second).toEqual([]);
     const tables = db.all<{ name: string }>(
@@ -174,7 +174,7 @@ describe('sqlite adapter', () => {
     );
 
     expect(runMigrations(db, defaultMigrationsDir)).toEqual([
-      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
     ]);
     expect(
       db.get<{ locale: string; onboarding_step: string }>(
@@ -378,7 +378,7 @@ describe('sqlite adapter', () => {
                2, 'RETRYABLE_LEGACY_FAILURE', NULL)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20, 21]);
     expect(
       db.all<{ name: string }>('PRAGMA table_info(dl_lifecycle_operations)'),
     ).toEqual(
@@ -390,16 +390,18 @@ describe('sqlite adapter', () => {
     );
     expect(
       db.get<{
-        identity_scope: string;
+        operation_kind: string;
+        target_identity_kind: string;
         turn_id: string | null;
         native_turn_id: string | null;
         status: string;
       }>(
-        `SELECT identity_scope, turn_id, native_turn_id, status
+        `SELECT operation_kind, target_identity_kind, turn_id, native_turn_id, status
          FROM dl_lifecycle_operations WHERE operation_id = 'operation-legacy'`,
       ),
     ).toEqual({
-      identity_scope: 'LEGACY_UNSCOPED',
+      operation_kind: 'DELETE_SOURCE',
+      target_identity_kind: 'LEGACY_UNSCOPED',
       turn_id: null,
       native_turn_id: null,
       status: 'pending',
@@ -531,7 +533,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17, 18, 19, 20]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17, 18, 19, 20, 21]);
     expect(
       db.get<{ last_stop_cycle: number }>(
         "SELECT last_stop_cycle FROM lag_connector_turns WHERE turn_id = 'turn-1'",
@@ -678,7 +680,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
 
     expect(
       db.get<{
@@ -885,7 +887,7 @@ describe('sqlite adapter', () => {
       sha256Hex(payloads.b1),
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
 
     const sources = db.all<{
       source_id: string;
@@ -1012,7 +1014,7 @@ describe('sqlite adapter', () => {
                NULL, 'content-orphan', NULL, NULL, NULL, NULL, NULL, 100, 101)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
 
     expect(
       db.get<{ project_id: string | null; project_status: string }>(
@@ -1107,7 +1109,7 @@ describe('sqlite adapter', () => {
                'content-1', 1, 2, 0, NULL, 10, 10, 11)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
 
     expect(
       db.get<{ project_id: string | null; project_status: string }>(
@@ -1138,7 +1140,7 @@ describe('sqlite adapter', () => {
        WHERE use_kind = 'NEW_CONVERSATION_CAPTURE'`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
 
     expect(
       db.all<{ use_kind: string; current_generation: number }>(
@@ -1213,7 +1215,7 @@ describe('sqlite adapter', () => {
        WHERE use_kind = 'CONTEXT_DELIVERY'`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
 
     const users = db.all<{ user_id: string; onboarding_step: string }>(
       'SELECT user_id, onboarding_step FROM uc_users',
@@ -1236,7 +1238,7 @@ describe('sqlite adapter', () => {
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
     ]);
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
 
     expect(
       db.all<{ use_kind: string; current_generation: number }>(
@@ -1342,7 +1344,7 @@ describe('sqlite adapter', () => {
       legacyKey,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
 
     expect(
       db.get<{ generation: number }>(
@@ -1358,5 +1360,294 @@ describe('sqlite adapter', () => {
       ),
     ).toEqual({ tombstone_id: 'tombstone-1', generation: 2, source_generation: 1 });
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  /** Seeds the v20 prerequisite rows one valid inbox row needs. */
+  function seedV20InboxPrerequisites(database: SqliteDatabase): void {
+    database.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-1', 'Project', 1, 1)`,
+    );
+    database.run(
+      `INSERT INTO uc_agent_registrations
+         (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
+       VALUES ('registration-1', 'codex', 1, 1)`,
+    );
+  }
+
+  function seedV20Turn(ordinal: number, state: 'OPEN' | 'ENDED' = 'OPEN'): void {
+    db.run(
+      `INSERT INTO lag_connector_turns
+         (turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, agent_session_generation,
+          project_id, project_resolution, capture_permission_generation,
+          deletion_generation_observed, state, opened_at_ms, ended_at_ms)
+       VALUES (?, 'registration-1', 'installation-1',
+               'session-1', ?, 1, 'project-1', 'EXACT', 2, 0, ?, 1,
+               CASE WHEN ? = 'ENDED' THEN 2 ELSE NULL END)`,
+      `turn-${ordinal}`,
+      `native-turn-${ordinal}`,
+      state,
+      state,
+    );
+  }
+
+  function v20InboxRow(
+    ordinal: number,
+    status: string,
+    retryCount: number,
+    lastErrorCode: string | null,
+  ): void {
+    const identityKey = [
+      'codex', 'installation-1', 'session-1', `native-turn-${ordinal}`, 'USER_PROMPT_SUBMITTED',
+    ].join('\u0000');
+    db.run(
+      `INSERT INTO lag_connector_inbox
+         (inbox_id, identity_key, turn_id, agent_registration_id,
+          connector_installation_id, agent_session_generation, project_id,
+          project_resolution, event_kind, native_session_id, native_turn_id,
+          stop_cycle, stop_hook_active, bridge_request_id, payload_sha256,
+          payload, status, source_revision_id, source_generation,
+          permission_generation, deletion_generation_observed, occurred_at_ms,
+          captured_at_ms, received_at_ms, processed_at_ms, retry_count,
+          next_retry_at_ms, last_error_code)
+       VALUES (?, ?, ?, 'registration-1', 'installation-1',
+               1, 'project-1', 'EXACT', 'USER_PROMPT_SUBMITTED', 'session-1',
+               ?, NULL, NULL, ?, 'sha256:test',
+               CASE WHEN ? = 'accepted' THEN 'payload' ELSE NULL END,
+               ?, NULL, NULL, 2, 0, NULL, 1, 1,
+               CASE WHEN ? = 'failed' THEN 2 ELSE NULL END,
+               ?,
+               CASE WHEN ? = 'accepted' THEN 1 ELSE NULL END,
+               ?)`,
+      `inbox-${ordinal}`,
+      identityKey,
+      `turn-${ordinal}`,
+      `native-turn-${ordinal}`,
+      `bridge-${ordinal}`,
+      status,
+      status,
+      status,
+      retryCount,
+      status,
+      lastErrorCode,
+    );
+  }
+
+  it('rebuilds the connector inbox with claim lease columns and maps retrying rows to retry_wait', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'v20-migrations', 20));
+    seedV20InboxPrerequisites(db);
+    seedV20Turn(1);
+    seedV20Turn(2, 'ENDED');
+    seedV20Turn(3, 'ENDED');
+    v20InboxRow(1, 'accepted', 0, null);
+    v20InboxRow(2, 'accepted', 2, 'SIMULATED_DRAIN_FAILURE');
+    v20InboxRow(3, 'failed', 5, 'SIMULATED_TERMINAL_FAILURE');
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21]);
+
+    expect(
+      db.all<{ name: string }>("SELECT name FROM pragma_table_info('lag_connector_inbox')").map(
+        (column) => column.name,
+      ),
+    ).toEqual(
+      expect.arrayContaining(['claim_token', 'claimed_at_ms', 'lease_until_ms', 'last_error_code']),
+    );
+    expect(
+      db.all<{ inbox_id: string; status: string; retry_count: number; claim_token: string | null }>(
+        'SELECT inbox_id, status, retry_count, claim_token FROM lag_connector_inbox ORDER BY inbox_id',
+      ),
+    ).toEqual([
+      { inbox_id: 'inbox-1', status: 'accepted', retry_count: 0, claim_token: null },
+      { inbox_id: 'inbox-2', status: 'retry_wait', retry_count: 2, claim_token: null },
+      { inbox_id: 'inbox-3', status: 'failed', retry_count: 5, claim_token: null },
+    ]);
+    expect(
+      db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'app_durable_jobs'",
+      )?.n,
+    ).toBe(0);
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('carries pre-0021 deletion operations into the generalized lifecycle shape unchanged', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'v20-migrations', 20));
+    const turnKey = [
+      'turn-1', 'registration-1', 'installation-1', 'session-1', 'native-turn-1', 'project-1',
+    ].join('\u0000');
+    db.run(
+      `INSERT INTO dl_lifecycle_operations
+         (operation_id, target_type, target_key, identity_scope, turn_id,
+          agent_registration_id, connector_installation_id, native_session_id,
+          native_turn_id, project_id, deletion_generation, source_generation,
+          status, created_at_ms, completed_at_ms, failed_at_ms)
+       VALUES
+         ('operation-turn', 'source', ?, 'TURN_SCOPED', 'turn-1',
+          'registration-1', 'installation-1', 'session-1',
+          'native-turn-1', 'project-1', 3, 4, 'pending', 10, NULL, NULL),
+         ('operation-legacy', 'source', ?, 'LEGACY_UNSCOPED', NULL,
+          'registration-legacy', 'installation-legacy', 'session-legacy',
+          NULL, 'project-legacy', 2, 1, 'failed', 8, NULL, 9)`,
+      turnKey,
+      ['registration-legacy', 'session-legacy'].join('\u0000'),
+    );
+    db.run(
+      `INSERT INTO dl_lifecycle_participant_results
+         (operation_id, participant_name, participant_order, status, attempts,
+          next_retry_at_ms, last_error_code, completed_at_ms, failed_at_ms)
+       VALUES
+         ('operation-turn', 'connector-capture', 0, 'completed', 1, NULL, NULL, 11, NULL),
+         ('operation-turn', 'source-evidence', 1, 'pending', 2, 50, 'RETRYABLE', NULL, NULL),
+         ('operation-legacy', 'connector-capture', 0, 'failed', 5, NULL, 'TERMINAL', NULL, 9)`,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21]);
+
+    expect(
+      db.all<{
+        operation_id: string;
+        operation_kind: string;
+        target_identity_kind: string;
+        target_key: string;
+        status: string;
+        deletion_generation: number;
+      }>(
+        `SELECT operation_id, operation_kind, target_identity_kind, target_key, status,
+                deletion_generation
+         FROM dl_lifecycle_operations ORDER BY operation_id`,
+      ),
+    ).toEqual([
+      {
+        operation_id: 'operation-legacy',
+        operation_kind: 'DELETE_SOURCE',
+        target_identity_kind: 'LEGACY_UNSCOPED',
+        target_key: ['registration-legacy', 'session-legacy'].join('\u0000'),
+        status: 'failed',
+        deletion_generation: 2,
+      },
+      {
+        operation_id: 'operation-turn',
+        operation_kind: 'DELETE_SOURCE',
+        target_identity_kind: 'TURN_SCOPED',
+        target_key: turnKey,
+        status: 'pending',
+        deletion_generation: 3,
+      },
+    ]);
+    expect(
+      db.all<{
+        operation_id: string;
+        participant_name: string;
+        status: string;
+        attempts: number;
+        claim_token: string | null;
+      }>(
+        `SELECT operation_id, participant_name, status, attempts, claim_token
+         FROM dl_lifecycle_participant_results ORDER BY operation_id, participant_order`,
+      ),
+    ).toEqual([
+      { operation_id: 'operation-legacy', participant_name: 'connector-capture', status: 'failed', attempts: 5, claim_token: null },
+      { operation_id: 'operation-turn', participant_name: 'connector-capture', status: 'completed', attempts: 1, claim_token: null },
+      { operation_id: 'operation-turn', participant_name: 'source-evidence', status: 'pending', attempts: 2, claim_token: null },
+    ]);
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('writes source alias references only for legacy tombstones that map to exactly one Source', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'v20-migrations', 20));
+    seedV20InboxPrerequisites(db);
+    seedV20Turn(1);
+    const mappedKey = [
+      'turn-1', 'registration-1', 'installation-1', 'session-1', 'native-turn-1', 'project-1',
+    ].join('\u0000');
+    db.run(
+      `INSERT INTO se_sources
+         (source_id, source_kind, source_key, project_id, project_status,
+          source_generation, created_at_ms)
+       VALUES ('source-1', 'AGENT_CONVERSATION', ?, 'project-1', 'RESOLVED', 1, 1)`,
+      mappedKey,
+    );
+    db.run(
+      `INSERT INTO se_conversation_sources
+         (source_id, turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, created_at_ms)
+       VALUES ('source-1', 'turn-1', 'registration-1', 'installation-1',
+               'session-1', 'native-turn-1', 1)`,
+    );
+    const unmappedKey = [
+      'turn-gone', 'registration-1', 'installation-1', 'session-1', 'native-turn-gone', 'project-1',
+    ].join('\u0000');
+    db.run(
+      `INSERT INTO dl_deletion_generations (target_type, target_key, generation, updated_at_ms)
+       VALUES ('source', ?, 1, 1), ('source', ?, 2, 1), ('source', ?, 1, 1)`,
+      mappedKey,
+      unmappedKey,
+      ['registration-legacy', 'session-legacy'].join('\u0000'),
+    );
+    db.run(
+      `INSERT INTO dl_deletion_tombstones
+         (tombstone_id, target_type, target_key, generation, source_generation, created_at_ms)
+       VALUES
+         ('tombstone-mapped', 'source', ?, 1, 1, 7),
+         ('tombstone-unmapped', 'source', ?, 2, 3, 8),
+         ('tombstone-legacy', 'source', ?, 1, 0, 9)`,
+      mappedKey,
+      unmappedKey,
+      ['registration-legacy', 'session-legacy'].join('\u0000'),
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21]);
+
+    expect(
+      db.all<{ source_id: string; alias_key: string; legacy_source_id: string; created_at_ms: number }>(
+        'SELECT source_id, alias_key, legacy_source_id, created_at_ms FROM se_source_aliases',
+      ),
+    ).toEqual([
+      {
+        source_id: 'source-1',
+        alias_key: mappedKey,
+        legacy_source_id: 'source-1',
+        created_at_ms: 7,
+      },
+    ]);
+    // Unmappable historical targets keep their minimal barrier untouched;
+    // nothing guesses a source_id for them.
+    expect(
+      db.all<{ target_key: string }>(
+        "SELECT target_key FROM dl_deletion_tombstones WHERE target_type = 'source' ORDER BY target_key",
+      ).map((row) => row.target_key),
+    ).toEqual([mappedKey, ['registration-legacy', 'session-legacy'].join('\u0000'), unmappedKey].sort());
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('enforces the claim/lease shape of the inbox running state at the trigger boundary', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    seedV20InboxPrerequisites(db);
+    seedV20Turn(1);
+    const insertRunningWithoutToken = (): void => {
+      db.run(
+        `INSERT INTO lag_connector_inbox
+           (inbox_id, identity_key, turn_id, agent_registration_id,
+            connector_installation_id, agent_session_generation, project_id,
+            project_resolution, event_kind, native_session_id, native_turn_id,
+            stop_cycle, stop_hook_active, bridge_request_id, payload_sha256,
+            payload, status, source_revision_id, source_generation,
+            permission_generation, deletion_generation_observed, occurred_at_ms,
+            captured_at_ms, received_at_ms, processed_at_ms, retry_count,
+            next_retry_at_ms, last_error_code)
+         VALUES ('inbox-bad', ?, 'turn-1', 'registration-1', 'installation-1',
+                 1, 'project-1', 'EXACT', 'USER_PROMPT_SUBMITTED', 'session-1',
+                 'native-turn-1', NULL, NULL, 'bridge-bad', 'sha256:test',
+                 'payload', 'running', NULL, NULL, 2, 0, NULL, 1, 1, NULL, 0, NULL, NULL)`,
+        [
+          'codex', 'installation-1', 'session-1', 'native-turn-1', 'USER_PROMPT_SUBMITTED',
+        ].join('\u0000'),
+      );
+    };
+    expect(insertRunningWithoutToken).toThrow(/invalid ConnectorInbox event state/);
   });
 });

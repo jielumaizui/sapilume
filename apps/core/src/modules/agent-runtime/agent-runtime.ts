@@ -7,7 +7,11 @@ import type {
   ContextPort,
   RunCoordinationRecord,
 } from './agent-runtime-contract.js';
-import type { LegacySourceDeletion } from '../data-lifecycle/data-lifecycle.js';
+import type {
+  LegacySourceDeletion,
+  LifecycleOperation,
+  ParticipantResult,
+} from '../data-lifecycle/data-lifecycle.js';
 
 export class AgentRuntimeStateCorrupt extends Error {
   readonly code = 'AGENT_RUNTIME_STATE_CORRUPT';
@@ -103,7 +107,7 @@ export interface RunStopResult {
  * content and never pretends to control the Codex internal loop.
  */
 export class AgentRuntime {
-  readonly participantName = 'agent-runtime';
+  readonly participantId = 'agent-runtime';
 
   constructor(
     private readonly repository: AgentRuntimeRepository,
@@ -256,20 +260,34 @@ export class AgentRuntime {
   }
 
   /** LifecycleParticipant: deletion of a source removes its coordination records. */
-  propagateSourceDeletion(input: {
-    turnId: string;
-    agentRegistrationId: string;
-    connectorInstallationId: string;
-    nativeSessionId: string;
-    nativeTurnId: string;
-    projectId: string;
-    deletionGeneration: number;
-  }): void {
-    this.repository.deleteRunsForConversation(input);
+  supports(operation: LifecycleOperation): boolean {
+    return (
+      operation.operationKind === 'DELETE_SOURCE' &&
+      (operation.targetIdentityKind !== 'SOURCE_ID' || operation.conversation !== null)
+    );
   }
 
-  propagateLegacySourceDeletion(input: LegacySourceDeletion): void {
-    this.repository.deleteLegacyRunsForConversation(input);
+  apply(operation: LifecycleOperation): Promise<ParticipantResult> {
+    if (operation.operationKind !== 'DELETE_SOURCE' || !this.supports(operation)) {
+      throw new AgentRuntimeStateCorrupt();
+    }
+    if (operation.targetIdentityKind === 'LEGACY_UNSCOPED') {
+      this.repository.deleteLegacyRunsForConversation({
+        ...operation.legacy,
+        deletionGeneration: operation.deletionGeneration,
+        sourceGeneration: operation.sourceGeneration,
+      });
+      return Promise.resolve({ outcome: 'APPLIED' });
+    }
+    const conversation = operation.conversation;
+    if (conversation === null) {
+      throw new AgentRuntimeStateCorrupt();
+    }
+    this.repository.deleteRunsForConversation({
+      ...conversation,
+      deletionGeneration: operation.deletionGeneration,
+    });
+    return Promise.resolve({ outcome: 'APPLIED' });
   }
 
   /**

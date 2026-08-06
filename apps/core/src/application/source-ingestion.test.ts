@@ -12,6 +12,7 @@ import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-rep
 import { defaultMigrationsDir } from '../composition/paths.js';
 import { ConnectorTurns } from '../modules/connector-turn/connector-turn.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { sourceTargetKey } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { CaptureConversationCommand } from '../modules/source-evidence/source-evidence-contract.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { UserControl } from '../modules/user-control/user-control.js';
@@ -39,7 +40,12 @@ describe('source ingestion: accepted conversation events become exact evidence',
     sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle);
     ingestion = new SourceIngestion(sourceEvidence);
     turns = new ConnectorTurns(new SqliteConnectorTurnRepository(db));
-    dataLifecycle.attachLifecycle([sourceEvidence], sourceEvidence, TEST_DELETION_RETRY_POLICY);
+    dataLifecycle.attachLifecycle({
+      participants: [sourceEvidence],
+      sourceResolution: sourceEvidence,
+      retryPolicy: TEST_DELETION_RETRY_POLICY,
+      claimLeaseMs: 30_000,
+    });
     registrationId = userControl.registerAgent('codex', 'enabled').agentRegistrationId;
     projectId = userControl.createProject('Alpha').projectId;
   });
@@ -283,14 +289,20 @@ describe('source ingestion: accepted conversation events become exact evidence',
   it('tombstoned turn cannot be recreated through generalized source ingestion', () => {
     const turn = beginTurn();
     ingestion.captureAcceptedConversationEvent(command(turn));
-    dataLifecycle.requestDeleteSource({
-      turnId: turn.turnId,
-      agentRegistrationId: registrationId,
-      connectorInstallationId: 'installation-1',
-      nativeSessionId: 'session-1',
-      nativeTurnId: turn.nativeTurnId,
-      projectId,
-    });
+    const source = new SqliteSourceEvidenceRepository(db).findConversationSource(
+      sourceTargetKey({
+        turnId: turn.turnId,
+        agentRegistrationId: registrationId,
+        connectorInstallationId: 'installation-1',
+        nativeSessionId: 'session-1',
+        nativeTurnId: turn.nativeTurnId,
+        projectId,
+      }),
+    );
+    if (source === null) {
+      throw new Error('committed conversation source is missing');
+    }
+    dataLifecycle.requestDeleteSource(source.sourceId);
 
     expect(() => ingestion.captureAcceptedConversationEvent(command(turn))).toThrowError(
       expect.objectContaining({ code: 'SOURCE_EVIDENCE_TURN_DELETED' }),

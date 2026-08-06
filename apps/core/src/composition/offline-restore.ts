@@ -108,6 +108,13 @@ export async function restoreOfflineBackup(input: {
           confirmReintroduceOldData: input.confirmReintroduceOldData,
           preview: staged.preview,
         },
+        {
+          requestedDataDir,
+          // The offline path cannot trust the current database's identity;
+          // staging reconciliation never runs the failure projection anyway.
+          installationId: null,
+          credentials: input.platform.credentials,
+        },
       );
       sealStagedDatabase(staged);
       if (currentDb !== null) {

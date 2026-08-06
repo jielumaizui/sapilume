@@ -468,7 +468,7 @@ describe('core lifecycle', () => {
     running.push(core);
     expect(issue).toMatchObject({
       code: 'BACKGROUND_WORK_FAILED',
-      object_key: 'core',
+      object_key: 'owner-work-capture',
     });
     expect(issue?.detail).not.toContain('initialization');
   });
@@ -503,10 +503,12 @@ describe('core lifecycle', () => {
       );
       seed.run(
         `INSERT INTO dl_lifecycle_operations
-           (operation_id, target_type, target_key, identity_scope, turn_id, agent_registration_id,
+           (operation_id, operation_kind, target_identity_kind, target_type, target_key,
+            source_id, turn_id, agent_registration_id,
             connector_installation_id, native_session_id, native_turn_id, project_id,
             deletion_generation, source_generation, status, created_at_ms)
-         VALUES ('operation-terminal-owner', 'source', ?, 'TURN_SCOPED', 'turn-terminal-owner',
+         VALUES ('operation-terminal-owner', 'DELETE_SOURCE', 'TURN_SCOPED', 'source', ?,
+                 NULL, 'turn-terminal-owner',
                  'registration-terminal-owner', 'installation-terminal-owner',
                  'session-terminal-owner', 'native-turn-terminal-owner',
                  'project-terminal-owner', 1, 0, 'pending', 1)`,

@@ -1,0 +1,356 @@
+import {
+  agentBindingCredentialAccount,
+  LLM_PROFILE_CREDENTIAL_SERVICE,
+  llmProfileCredentialAccount,
+} from '@sapilume/contracts/credential-account';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { SqliteAgentRuntimeRepository } from '../adapters/sqlite/agent-runtime-repository.js';
+import { SqliteAgentSessionRepository } from '../adapters/sqlite/agent-session-repository.js';
+import { SqliteConnectorInboxRepository } from '../adapters/sqlite/connector-inbox-repository.js';
+import { SqliteConnectorTurnRepository } from '../adapters/sqlite/connector-turn-repository.js';
+import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
+import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
+import {
+  SqliteInstallationRepository,
+  SqliteSettingsRepository,
+} from '../adapters/sqlite/installation-repository.js';
+import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
+import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
+import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
+import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
+import { config } from '../config.js';
+import {
+  LocalAgentGateway,
+  type CodexInstallationProbe,
+  type CodexPluginProbe,
+} from '../gateway/local-agent-gateway/local-agent-gateway.js';
+import { ConnectorCaptureLifecycle } from '../gateway/local-agent-gateway/connector-capture-lifecycle.js';
+import { ConnectorCaptureWork } from '../gateway/local-agent-gateway/connector-capture-work.js';
+import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
+import { MacosCodexProbe } from '../platform/macos-codex-probe.js';
+import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
+import { EmptyContextPort } from '../modules/agent-runtime/agent-runtime-contract.js';
+import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import { SourceIngestion } from '../application/source-ingestion.js';
+import { ConfigurationCatalog } from '../application/configuration-catalog.js';
+import { ModelProfileService } from '../application/model-profiles.js';
+import { ConnectorTurns } from '../modules/connector-turn/connector-turn.js';
+import { UserControl } from '../modules/user-control/user-control.js';
+import { ActivityLog } from '../support/activity-log.js';
+import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
+import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
+import { BoundedRetryPolicy } from '../support/durable-work/bounded-retry-policy.js';
+import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
+import { NeedsAttention } from '../support/needs-attention.js';
+import { LifecycleParticipantRegistry } from './lifecycle-participant-registry.js';
+import { defaultCodexBridgeMainPath } from './paths.js';
+
+/** Every database-bound object, rebuilt atomically when a restore swaps the file. */
+export interface CoreStack {
+  db: SqliteDatabase;
+  installations: SqliteInstallationRepository;
+  settings: SqliteSettingsRepository;
+  sessions: SqliteWebSessionRepository;
+  userControl: UserControl;
+  dataLifecycle: DataLifecycle;
+  sourceEvidence: SourceEvidence;
+  sourceIngestion: SourceIngestion;
+  configurationCatalog: ConfigurationCatalog;
+  modelProfiles: ModelProfileService;
+  connectorInbox: SqliteConnectorInboxRepository;
+  connectorTurns: ConnectorTurns;
+  agentGateway: LocalAgentGateway;
+  lifecycleRegistry: LifecycleParticipantRegistry;
+  ownerWorkRegistry: OwnerWorkRegistry;
+  durableWorkRunner: DurableWorkRunner;
+  activityLog: ActivityLog;
+  needsAttention: NeedsAttention;
+  diagnosticsReadModel: DiagnosticsReadModel;
+  /** Needs-Attention projection of owner terminal failures (boot and per pass). */
+  synchronizeFailureProjection(): void;
+}
+
+export interface CoreStackDeps {
+  database: SqliteDatabase;
+  /** Null only for staging reconciliation, where failure projection never runs. */
+  installationId: string | null;
+  requestedDataDir: string;
+  credentials: SecureCredentialStore;
+  codexProbe?: CodexInstallationProbe | undefined;
+  codexPluginProbe?: CodexPluginProbe | undefined;
+}
+
+type ActivitySupportWarning = 'ACTIVITY_LOG_WRITE_FAILED';
+
+interface ActivitySupportResult {
+  warning: ActivitySupportWarning | null;
+  /** Present only when neither the activity log nor Needs Attention could persist diagnostics. */
+  reportingFailure: AggregateError | null;
+}
+
+interface ActivitySupportProjection {
+  db: SqliteDatabase;
+  activityLog: ActivityLog;
+  needsAttention: NeedsAttention;
+}
+
+function supportErrorCode(error: unknown): string {
+  const candidate = error instanceof Error ? error.name : 'UnknownError';
+  return /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(candidate) ? candidate : 'UnknownError';
+}
+
+/**
+ * Activity Log is a support projection, not the authority for the operation.
+ * Filesystem side effects such as a completed backup cannot share a SQLite
+ * transaction with it, so a failed projection is surfaced explicitly and
+ * persisted in Needs Attention whenever that support table remains writable.
+ */
+export function recordActivityWithAttention(
+  stack: ActivitySupportProjection,
+  kind: string,
+  objectType: string,
+  objectId: string,
+  summary: string,
+): ActivitySupportResult {
+  try {
+    stack.db.transaction(() => {
+      stack.activityLog.record(kind, objectType, objectId, summary);
+      stack.needsAttention.resolveFor('ACTIVITY_LOG_WRITE_FAILED', kind);
+    });
+    return { warning: null, reportingFailure: null };
+  } catch (activityError) {
+    try {
+      stack.needsAttention.open(
+        'ACTIVITY_LOG_WRITE_FAILED',
+        kind,
+        `${kind} support record failed with ${supportErrorCode(activityError)}`,
+      );
+      return { warning: 'ACTIVITY_LOG_WRITE_FAILED', reportingFailure: null };
+    } catch (attentionError) {
+      const reportingFailure = new AggregateError(
+        [activityError, attentionError],
+        `${kind} activity log and Needs Attention writes both failed`,
+      );
+      process.stderr.write(`[sapilume] ${reportingFailure.message}\n`);
+      return { warning: 'ACTIVITY_LOG_WRITE_FAILED', reportingFailure };
+    }
+  }
+}
+
+/**
+ * The one rebuild function for every DB-bound owner (F1-03). First boot,
+ * the atomic restore switch and staging reconciliation all build their
+ * owner graph here through the same lifecycle and owner-work registries;
+ * there is no second, hardcoded owner path. Building never activates the
+ * stack: beginCoreEpoch, catalog sync and runner start stay with the live
+ * caller. Construction only repairs expired owner-work leases (restart
+ * recovery recycles expired leases, nothing else).
+ */
+export function buildCoreStack(deps: CoreStackDeps): CoreStack {
+  const database = deps.database;
+  const installations = new SqliteInstallationRepository(database);
+  const settings = new SqliteSettingsRepository(database);
+  const sessions = new SqliteWebSessionRepository(database, config.webSessionTtlMs.value);
+  const userControl = new UserControl(
+    new SqliteUserControlRepository(database),
+    new SqliteModelProfileRepository(database),
+  );
+  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
+  const sourceEvidence = new SourceEvidence(
+    new SqliteSourceEvidenceRepository(database),
+    dataLifecycle,
+    new SqliteConfigurationRepository(database),
+  );
+  const sourceIngestion = new SourceIngestion(sourceEvidence, {
+    dataLifecycle,
+    transact: <T>(operation: () => T): T => database.transaction(operation),
+  });
+  const configurationCatalog = new ConfigurationCatalog(sourceEvidence);
+  const modelProfiles = new ModelProfileService({
+    userControl,
+    credentials: deps.credentials,
+    credentialService: LLM_PROFILE_CREDENTIAL_SERVICE,
+    credentialAccountFor: llmProfileCredentialAccount,
+  });
+  const connectorInbox = new SqliteConnectorInboxRepository(database);
+  const connectorTurns = new ConnectorTurns(new SqliteConnectorTurnRepository(database));
+  const agentRuntime = new AgentRuntime(
+    new SqliteAgentRuntimeRepository(database),
+    new EmptyContextPort(),
+    config.contextBuildTimeoutMs.value,
+  );
+  const agentGateway = new LocalAgentGateway({
+    userControl,
+    probes: {
+      codex: {
+        installation:
+          deps.codexProbe ?? new MacosCodexProbe(config.codexProbeTimeoutMs.value),
+        plugin:
+          deps.codexPluginProbe ??
+          new MacosCodexPluginProbe(undefined, {
+            nodePath: process.execPath,
+            bridgeMainPath: defaultCodexBridgeMainPath,
+          }),
+      },
+    },
+    sessions: new SqliteAgentSessionRepository(database),
+    credentials: deps.credentials,
+    bindingCredentialAccount: (agentType) =>
+      agentBindingCredentialAccount(deps.requestedDataDir, agentType),
+    inbox: connectorInbox,
+    turns: connectorTurns,
+    sourceEvidence,
+    sourceIngestion,
+    dataLifecycle,
+    limits: {
+      inboxMaxPendingEvents: config.inboxMaxPendingEvents.value,
+      inboxMaxPendingPayloadBytes: config.inboxMaxPendingPayloadBytes.value,
+    },
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    agentRuntime,
+    database,
+  });
+
+  const durableRetryPolicy = new BoundedRetryPolicy({
+    maxAttempts: config.durableWorkMaxAttempts.value,
+    baseDelayMs: config.durableWorkBaseDelayMs.value,
+    jitterRatio: config.durableWorkJitterRatio.value,
+  });
+  const activityLog = new ActivityLog(database);
+  const needsAttention = new NeedsAttention(database);
+  const supportProjection = { db: database, activityLog, needsAttention };
+
+  // The same lifecycle registry for boot, restore switch and staging
+  // reconciliation. Propagation order is durable work contract.
+  const lifecycleRegistry = new LifecycleParticipantRegistry();
+  lifecycleRegistry.register(new ConnectorCaptureLifecycle(connectorInbox, connectorTurns));
+  lifecycleRegistry.register(agentRuntime);
+  lifecycleRegistry.register(sourceEvidence);
+  dataLifecycle.attachLifecycle({
+    participants: lifecycleRegistry.ordered(),
+    sourceResolution: sourceEvidence,
+    retryPolicy: durableRetryPolicy,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    onTerminalFailure: (failure) => {
+      recordActivityWithAttention(
+        supportProjection,
+        'SOURCE_DELETION_FAILED',
+        'deletion-operation',
+        failure.operationId,
+        `${failure.participantName} exhausted bounded retries (${failure.errorCode})`,
+      );
+    },
+  });
+
+  // Restart recovery recycles only expired owner-work leases; nothing else
+  // reconstructs scheduling state at boot or after a restore switch.
+  connectorInbox.recoverExpiredClaims(Date.now());
+  dataLifecycle.recoverExpiredClaims(Date.now());
+
+  const synchronizeFailureProjection = (): void => {
+    const inboxSummary = connectorInbox.terminalFailureSummary();
+    const deletionFailures = dataLifecycle.failedDeletionOperations();
+    const latestDeletion = deletionFailures.at(-1);
+    needsAttention.synchronize(
+      'SOURCE_DELETION_FAILED',
+      'source-deletion',
+      latestDeletion === undefined
+        ? null
+        : `${deletionFailures.length} source deletion(s) failed; latest owner ${latestDeletion.participantName} exhausted ${latestDeletion.attempts} attempts (${latestDeletion.errorCode})`,
+    );
+    needsAttention.synchronize(
+      'CONNECTOR_EVENT_FAILED',
+      'codex',
+      inboxSummary === null
+        ? null
+        : `${inboxSummary.count} accepted event(s) failed; latest ${inboxSummary.latestEventKind} exhausted ${inboxSummary.latestAttempts} attempts (${inboxSummary.latestErrorCode})`,
+    );
+  };
+
+  const captureWork = new ConnectorCaptureWork({
+    inbox: connectorInbox,
+    drain: (input) => agentGateway.drainClaimedInboxEvent(input),
+    retryPolicy: durableRetryPolicy,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    terminalReceiptRetentionMs: config.inboxTerminalReceiptRetentionMs.value,
+    onTerminalFailure: (failure) => {
+      recordActivityWithAttention(
+        supportProjection,
+        'CONNECTOR_EVENT_FAILED',
+        'connector-inbox',
+        failure.inboxId,
+        `${failure.eventKind} exhausted ${failure.attempts} attempts (${failure.errorCode})`,
+      );
+    },
+  });
+  const ownerWorkRegistry = new OwnerWorkRegistry();
+  ownerWorkRegistry.register(captureWork);
+  ownerWorkRegistry.register(dataLifecycle);
+  const durableWorkRunner = new DurableWorkRunner({
+    registry: ownerWorkRegistry,
+    lanes: {
+      CAPTURE: { claimLimit: 100, concurrency: 1 },
+      MODEL: { claimLimit: 1, concurrency: 1 },
+      MAINTENANCE: { claimLimit: 100, concurrency: 1 },
+    },
+    afterLanePass: (lane) => {
+      if (lane === 'MODEL') {
+        return;
+      }
+      try {
+        synchronizeFailureProjection();
+      } catch (error) {
+        process.stderr.write(
+          `[sapilume] durable failure projection failed (${supportErrorCode(error)})\n`,
+        );
+      }
+    },
+    onUnexpectedFailure: (lane, errorCode) => {
+      const objectKey = `owner-work-${lane.toLowerCase()}`;
+      try {
+        needsAttention.open(
+          'BACKGROUND_WORK_FAILED',
+          objectKey,
+          `${lane} owner-work lane failed with ${errorCode}`,
+        );
+      } catch (error) {
+        process.stderr.write(
+          `[sapilume] background failure attention write failed (${supportErrorCode(error)})\n`,
+        );
+      }
+      recordActivityWithAttention(
+        supportProjection,
+        'BACKGROUND_WORK_FAILED',
+        objectKey,
+        deps.installationId ?? objectKey,
+        `${lane} owner-work lane failed with ${errorCode}`,
+      );
+    },
+  });
+
+  const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog);
+  return {
+    db: database,
+    installations,
+    settings,
+    sessions,
+    userControl,
+    dataLifecycle,
+    sourceEvidence,
+    sourceIngestion,
+    configurationCatalog,
+    modelProfiles,
+    connectorInbox,
+    connectorTurns,
+    agentGateway,
+    lifecycleRegistry,
+    ownerWorkRegistry,
+    durableWorkRunner,
+    activityLog,
+    needsAttention,
+    diagnosticsReadModel,
+    synchronizeFailureProjection,
+  };
+}
