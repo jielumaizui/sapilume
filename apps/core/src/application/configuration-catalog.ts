@@ -9,6 +9,13 @@ import {
   type SourceEvidence,
 } from '../modules/source-evidence/source-evidence.js';
 import { ConfigurationRevisionConflict } from '../modules/source-evidence/source-evidence-contract.js';
+import {
+  COGNITION_MODEL_TIMEOUT_MS_DEFAULT,
+  COGNITION_MODEL_TIMEOUT_MS_KEY,
+  COGNITION_MODEL_TIMEOUT_MS_MAX,
+  COGNITION_MODEL_TIMEOUT_MS_MIN,
+  type CognitionModelConfiguration,
+} from '../modules/cognition/cognition-model-port.js';
 
 /** The catalog entry as the browser Settings page renders it (design §22.2). */
 export interface ConfigurationCatalogEntryView {
@@ -58,16 +65,16 @@ export class ConfigurationKeyUnknown extends Error {
 
 interface RegisteredKey {
   readonly key: string;
-  readonly owner: 'source-evidence';
+  readonly owner: 'source-evidence' | 'cognition-model';
   readonly unit: string;
-  readonly applyMode: 'HOT';
+  readonly applyMode: 'HOT' | 'NEXT_OPERATION';
   readonly defaultValue: number;
   readonly hardMinimum: number;
   readonly hardMaximum: number;
 }
 
 /**
- * The F1-02 registry. Every later key joins only with its first real owner
+ * The F1 registry. Every later key joins only with its first real owner
  * consumer (implementation plan §9.5); there is deliberately no generic
  * key/value, JSON or SQL setter here.
  */
@@ -81,6 +88,15 @@ const REGISTERED_KEYS: readonly RegisteredKey[] = [
     hardMinimum: FILE_MAX_SIZE_MIB_MIN,
     hardMaximum: FILE_MAX_SIZE_MIB_MAX,
   },
+  {
+    key: COGNITION_MODEL_TIMEOUT_MS_KEY,
+    owner: 'cognition-model',
+    unit: 'ms',
+    applyMode: 'NEXT_OPERATION',
+    defaultValue: COGNITION_MODEL_TIMEOUT_MS_DEFAULT,
+    hardMinimum: COGNITION_MODEL_TIMEOUT_MS_MIN,
+    hardMaximum: COGNITION_MODEL_TIMEOUT_MS_MAX,
+  },
 ];
 
 /**
@@ -90,7 +106,10 @@ const REGISTERED_KEYS: readonly RegisteredKey[] = [
  * rejected revision row.
  */
 export class ConfigurationCatalog {
-  constructor(private readonly sourceEvidence: SourceEvidence) {}
+  constructor(
+    private readonly sourceEvidence: SourceEvidence,
+    private readonly cognitionModelConfiguration: CognitionModelConfiguration,
+  ) {}
 
   /** Every registered key with saved/effective/default values and revision. */
   describe(): ConfigurationCatalogEntryView[] {
@@ -100,6 +119,11 @@ export class ConfigurationCatalog {
   /** The effective value consumed by the file import path (HOT). */
   effectiveFileMaxSizeMiB(): number {
     return this.sourceEvidence.currentFileMaxSizeMiB();
+  }
+
+  /** The effective per-call model timeout consumed by the adapter (NEXT_OPERATION). */
+  effectiveModelTimeoutMs(): number {
+    return this.cognitionModelConfiguration.currentModelTimeoutMs();
   }
 
   /**
@@ -136,12 +160,13 @@ export class ConfigurationCatalog {
       });
     } catch (error) {
       if (
-        (error instanceof ConfigurationRevisionConflict ||
-          error instanceof ConfigurationValueInvalid) &&
-        error.key === FILE_MAX_SIZE_MIB_KEY
+        error instanceof ConfigurationRevisionConflict ||
+        error instanceof ConfigurationValueInvalid
       ) {
         const failed = input.changes.find((change) => change.key === error.key);
-        this.sourceEvidence.recordRejectedFileMaxSizeRevision(failed?.expectedRevision ?? 0);
+        if (failed !== undefined) {
+          this.recordRejected(failed.key, failed.expectedRevision);
+        }
       }
       throw error;
     }
@@ -154,10 +179,12 @@ export class ConfigurationCatalog {
     try {
       if (registered.key === FILE_MAX_SIZE_MIB_KEY) {
         this.sourceEvidence.resetFileMaxSizeMiB(input.expectedRevision);
+      } else {
+        this.cognitionModelConfiguration.resetModelTimeoutMs(input.expectedRevision);
       }
     } catch (error) {
       if (error instanceof ConfigurationRevisionConflict) {
-        this.sourceEvidence.recordRejectedFileMaxSizeRevision(input.expectedRevision);
+        this.recordRejected(registered.key, input.expectedRevision);
       }
       throw error;
     }
@@ -167,25 +194,27 @@ export class ConfigurationCatalog {
   /** Content-free change history for one registered key. */
   history(key: string): ConfigurationRevisionView[] {
     this.registered(key);
-    return this.sourceEvidence
-      .fileMaxSizeRevisionHistory()
-      .map((revision) => ({
-        revisionId: revision.revisionId,
-        key: revision.key,
-        value: revision.valueJson === null ? null : (JSON.parse(revision.valueJson) as number),
-        expectedRevision: revision.expectedRevision,
-        appliedRevision: revision.appliedRevision,
-        applyMode: revision.applyMode,
-        result: revision.result,
-        createdAtMs: revision.createdAtMs,
-      }));
+    const revisions =
+      key === FILE_MAX_SIZE_MIB_KEY
+        ? this.sourceEvidence.fileMaxSizeRevisionHistory()
+        : this.cognitionModelConfiguration.modelTimeoutRevisionHistory();
+    return revisions.map((revision) => ({
+      revisionId: revision.revisionId,
+      key: revision.key,
+      value: revision.valueJson === null ? null : (JSON.parse(revision.valueJson) as number),
+      expectedRevision: revision.expectedRevision,
+      appliedRevision: revision.appliedRevision,
+      applyMode: revision.applyMode,
+      result: revision.result,
+      createdAtMs: revision.createdAtMs,
+    }));
   }
 
   private describeEntry(registered: RegisteredKey): ConfigurationCatalogEntryView {
-    if (registered.key !== FILE_MAX_SIZE_MIB_KEY) {
-      throw new ConfigurationKeyUnknown(registered.key);
-    }
-    const view = this.sourceEvidence.fileMaxSizeMiB();
+    const view =
+      registered.key === FILE_MAX_SIZE_MIB_KEY
+        ? this.sourceEvidence.fileMaxSizeMiB()
+        : this.cognitionModelConfiguration.modelTimeoutMs();
     return {
       key: registered.key,
       owner: registered.owner,
@@ -211,7 +240,19 @@ export class ConfigurationCatalog {
       this.sourceEvidence.configureFileMaxSizeMiB(value, expectedRevision);
       return;
     }
+    if (key === COGNITION_MODEL_TIMEOUT_MS_KEY) {
+      this.cognitionModelConfiguration.configureModelTimeoutMs(value, expectedRevision);
+      return;
+    }
     throw new ConfigurationKeyUnknown(key);
+  }
+
+  private recordRejected(key: string, expectedRevision: number): void {
+    if (key === FILE_MAX_SIZE_MIB_KEY) {
+      this.sourceEvidence.recordRejectedFileMaxSizeRevision(expectedRevision);
+      return;
+    }
+    this.cognitionModelConfiguration.recordRejectedModelTimeoutRevision(expectedRevision);
   }
 
   private rejectInvalid(
@@ -219,7 +260,7 @@ export class ConfigurationCatalog {
     expectedRevision: number,
     detail: string,
   ): ConfigurationValueInvalid {
-    this.sourceEvidence.recordRejectedFileMaxSizeRevision(expectedRevision);
+    this.recordRejected(registered.key, expectedRevision);
     return new ConfigurationValueInvalid(registered.key, detail);
   }
 

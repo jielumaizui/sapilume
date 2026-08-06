@@ -92,9 +92,19 @@ import {
   type SourceIngestion,
 } from '../../application/source-ingestion.js';
 import {
+  ModelCredentialMissing,
   ModelCredentialUnknown,
+  ModelContextCapabilityInsufficient,
+  ModelProfileGenerationConflict,
+  ModelProfileStateInvalid,
+  ModelProfileVerificationStale,
   type ModelProfileService,
 } from '../../application/model-profiles.js';
+import {
+  CognitionModelCallAborted,
+  CognitionModelPermanentFailure,
+  CognitionModelTransientFailure,
+} from '../../modules/cognition/cognition-model-port.js';
 import {
   ModelProfileEndpointInvalid,
   ModelProfileUnknown,
@@ -128,8 +138,10 @@ import {
   ConfigurationChangesCommandSchema,
   ConfigurationHistoryResponseSchema,
   ConfigurationResetCommandSchema,
+  LlmModelProfileActivateCommandSchema,
   LlmModelProfilePutCommandSchema,
   LlmModelProfileResponseSchema,
+  LlmModelProfileSmokeCommandSchema,
   SourceFileImportResponseSchema,
   DataUseGrantCommandSchema,
   DataUseRevokeCommandSchema,
@@ -940,7 +952,9 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   });
 
   // Scoped data use grant/revoke (F1-02). Every change bumps the use-kind
-  // epoch; the response re-reads the authoritative overviews.
+  // epoch; the response re-reads the authoritative overviews. F1-04 (S-4):
+  // a model-processing grant only exists with its exact provider/location/
+  // profile generation, validated against the current profile truth.
   app.post('/api/v1/data-use-grants', async (request, reply) => {
     const parsed = DataUseGrantCommandSchema.safeParse(request.body);
     if (!parsed.success) {
@@ -960,11 +974,28 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
         ) {
           throw new AgentRegistrationUnknown(parsed.data.agentRegistrationId);
         }
+        if (parsed.data.useKind === 'COGNITION_MODEL_PROCESSING') {
+          const provider = options.userControl
+            .listCognitionModelProfiles()
+            .find((profile) => profile.profileId === parsed.data.providerId);
+          if (provider === undefined) {
+            throw new ModelProfileUnknown(parsed.data.providerId ?? '');
+          }
+          if (
+            provider.processingLocation !== parsed.data.processingLocation ||
+            provider.generation !== parsed.data.profileGeneration
+          ) {
+            throw new ModelProfileGenerationConflict(provider.profileId);
+          }
+        }
         const created = options.dataLifecycle.grantScopedUse({
           useKind: parsed.data.useKind,
           userId: options.userControl.getState().userId,
           projectId: parsed.data.projectId,
           agentRegistrationId: parsed.data.agentRegistrationId,
+          processingLocation: parsed.data.processingLocation,
+          providerId: parsed.data.providerId,
+          profileGeneration: parsed.data.profileGeneration,
         });
         options.activityLog.record(
           'DATA_USE_GRANTED',
@@ -976,6 +1007,12 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     } catch (error) {
       if (error instanceof ProjectUnknown || error instanceof AgentRegistrationUnknown) {
         return sendError(reply, 404, error.code);
+      }
+      if (error instanceof ModelProfileUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (error instanceof ModelProfileGenerationConflict) {
+        return sendError(reply, 409, error.code);
       }
       throw error;
     }
@@ -1266,6 +1303,85 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       }
       if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
         return sendError(reply, 404, error.code);
+      }
+      throw error;
+    }
+  });
+
+  // Synthetic structured-output smoke (F1-04): only built-in synthetic text
+  // ever leaves the process. Success writes the verification receipt; the
+  // profile state and error code are answered honestly in place. Smoke never
+  // activates and never grants.
+  app.post('/api/v1/model-profiles/llm/smoke', async (request, reply) => {
+    const parsed = LlmModelProfileSmokeCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
+    }
+    try {
+      const profile = await options.modelProfiles.smokeLlmProfile(parsed.data);
+      options.activityLog.record(
+        'MODEL_PROFILE_VERIFIED',
+        'model_profile',
+        profile.profileId,
+        `LLM smoke passed (${profile.processingLocation}, generation ${profile.generation})`,
+      );
+      return LlmModelProfileResponseSchema.parse({ profile });
+    } catch (error) {
+      if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (error instanceof ModelProfileGenerationConflict) {
+        return sendError(reply, 409, error.code);
+      }
+      if (error instanceof ModelProfileStateInvalid || error instanceof ModelCredentialMissing) {
+        return sendError(reply, 409, error.code);
+      }
+      if (
+        error instanceof CognitionModelTransientFailure ||
+        error instanceof CognitionModelPermanentFailure
+      ) {
+        options.activityLog.record(
+          'MODEL_PROFILE_SMOKE_FAILED',
+          'model_profile',
+          parsed.data.profileId,
+          `LLM smoke failed (${error.code})`,
+        );
+        return sendError(reply, 502, error.code);
+      }
+      if (error instanceof CognitionModelCallAborted) {
+        return sendError(reply, 409, error.code);
+      }
+      throw error;
+    }
+  });
+
+  // Activation (F1-04): generation CAS + same-generation receipt + AUTO
+  // capability floor. A failed activation keeps the old active; activation
+  // never creates a DataUse grant.
+  app.post('/api/v1/model-profiles/llm/activate', async (request, reply) => {
+    const parsed = LlmModelProfileActivateCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
+    }
+    try {
+      const profile = await options.modelProfiles.activateLlmProfile(parsed.data);
+      options.activityLog.record(
+        'MODEL_PROFILE_ACTIVATED',
+        'model_profile',
+        profile.profileId,
+        `LLM profile activated (${profile.processingLocation}, generation ${profile.generation})`,
+      );
+      return LlmModelProfileResponseSchema.parse({ profile });
+    } catch (error) {
+      if (error instanceof ModelProfileUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (
+        error instanceof ModelProfileGenerationConflict ||
+        error instanceof ModelProfileVerificationStale ||
+        error instanceof ModelContextCapabilityInsufficient
+      ) {
+        return sendError(reply, 409, error.code);
       }
       throw error;
     }

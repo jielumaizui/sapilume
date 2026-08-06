@@ -452,6 +452,9 @@ describe('ControlCenterClient F1-02 commands', () => {
           useKind: 'CONTEXT_DELIVERY',
           projectId: null,
           agentRegistrationId: null,
+          processingLocation: null,
+          providerId: null,
+          profileGeneration: null,
         }),
       }),
     );
@@ -576,6 +579,8 @@ describe('ControlCenterClient F1-02 commands', () => {
             timeoutMs: 30000,
             state: 'candidate',
             generation: 1,
+            verifiedAtMs: null,
+            remoteProcessingGranted: null,
             createdAtMs: 1,
             updatedAtMs: 1,
           },

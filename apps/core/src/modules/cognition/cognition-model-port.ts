@@ -1,0 +1,308 @@
+import { z } from 'zod';
+import {
+  ConfigurationRevisionConflict,
+  type ConfigurationStore,
+} from '../source-evidence/source-evidence-contract.js';
+import { ConfigurationValueInvalid } from '../source-evidence/source-evidence.js';
+
+export { ConfigurationRevisionConflict };
+
+/**
+ * CognitionModelPort (detailed design §9.3, implementation plan §9.3): the
+ * narrow seam through which Cognition calls Sapilume's own LLM. The port
+ * carries no vendor SDK types; the first production implementation is the
+ * bounded OpenAI-compatible HTTP adapter. F1-04's first real consumer is the
+ * Settings synthetic structured-output smoke; MODEL operations join with
+ * F1-05.
+ */
+
+/** The seven F1 cognition types (detailed design §12.1). */
+export const CognitionTypeSchema = z.enum([
+  'UserPreference',
+  'UserDirective',
+  'ProjectDecision',
+  'UserBelief',
+  'WorldClaim',
+  'OperationalLearning',
+  'ProcedureHypothesis',
+]);
+export type CognitionType = z.infer<typeof CognitionTypeSchema>;
+export const COGNITION_TYPES = CognitionTypeSchema.options;
+
+export const CognitionModelSpanRoleSchema = z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT']);
+export type CognitionModelSpanRole = z.infer<typeof CognitionModelSpanRoleSchema>;
+
+export const CognitionModelTriggerKindSchema = z.enum([
+  'EXPLICIT_COMMAND',
+  'AUTOMATIC_WINDOW',
+  'USER_REVISION',
+  'PROFILE_SMOKE',
+]);
+export type CognitionModelTriggerKind = z.infer<typeof CognitionModelTriggerKindSchema>;
+
+/** One explicitly listed EvidenceSpan the model may reference. */
+export interface CognitionModelSpanInput {
+  readonly spanId: string;
+  readonly sourceRevisionId: string;
+  readonly role: CognitionModelSpanRole;
+  readonly bodyText: string;
+}
+
+/** A bounded existing-revision candidate the model may reinforce or cite. */
+export interface CognitionModelCandidateRevision {
+  readonly revisionId: string;
+  readonly statement: string;
+}
+
+/**
+ * Everything one logical model call may see. The model can only reference
+ * the span/revision IDs listed here; anything outside this window is
+ * rejected by the adapter's boundary check before any write exists.
+ */
+export interface CognitionModelRequest {
+  readonly requestId: string;
+  readonly triggerKind: CognitionModelTriggerKind;
+  readonly spans: readonly CognitionModelSpanInput[];
+  readonly candidateRevisions: readonly CognitionModelCandidateRevision[];
+  readonly allowedTypes: readonly CognitionType[];
+}
+
+export interface CognitionModelCallOptions {
+  /** Absolute wall-clock deadline shared by every outbound attempt. */
+  readonly deadlineMs: number;
+  readonly signal: AbortSignal;
+}
+
+export const CognitionModelUncertaintySchema = z.enum(['LOW', 'MEDIUM', 'HIGH']);
+export type CognitionModelUncertainty = z.infer<typeof CognitionModelUncertaintySchema>;
+
+/**
+ * One structured candidate the model returned. Scope and AllowedInfluence
+ * fields join with their F1-05 consumer; F1-04 pins statement, type,
+ * reference window and uncertainty.
+ */
+export interface CognitionInterpretation {
+  readonly statement: string;
+  readonly type: CognitionType;
+  readonly targetSpanIds: readonly string[];
+  readonly sourceRevisionIds: readonly string[];
+  readonly uncertainty: CognitionModelUncertainty;
+}
+
+export interface CognitionInterpretationBatch {
+  readonly interpretations: readonly CognitionInterpretation[];
+}
+
+export interface CognitionModelPort {
+  interpret(
+    request: CognitionModelRequest,
+    options: CognitionModelCallOptions,
+  ): Promise<CognitionInterpretationBatch>;
+}
+
+/**
+ * The fixed bounded-attempt algebra of one logical call (plan §9.3): every
+ * outbound request — initial, transient retry or structured repair — shares
+ * this total budget; at most one repair and it counts inside the budget.
+ */
+export const COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET = 3;
+export const COGNITION_MODEL_MAX_STRUCTURED_REPAIRS = 1;
+
+export type CognitionModelTransientCode =
+  | 'MODEL_REQUEST_TIMEOUT'
+  | 'MODEL_NETWORK_TRANSIENT'
+  | 'MODEL_HTTP_TRANSIENT';
+
+/** Bounded transient failure (429/408/5xx/network/timeout): the operation owner may retry later. */
+export class CognitionModelTransientFailure extends Error {
+  constructor(
+    readonly code: CognitionModelTransientCode,
+    detail: string,
+    readonly httpStatus: number | null = null,
+  ) {
+    super(detail);
+    this.name = 'CognitionModelTransientFailure';
+  }
+}
+
+export type CognitionModelPermanentCode =
+  | 'MODEL_ENDPOINT_INVALID'
+  | 'MODEL_ENDPOINT_REDIRECT'
+  | 'MODEL_HTTP_PERMANENT'
+  | 'MODEL_OUTPUT_INVALID';
+
+/** Definite failure: no retry inside this call, no fallback to another provider. */
+export class CognitionModelPermanentFailure extends Error {
+  constructor(
+    readonly code: CognitionModelPermanentCode,
+    detail: string,
+    readonly httpStatus: number | null = null,
+  ) {
+    super(detail);
+    this.name = 'CognitionModelPermanentFailure';
+  }
+}
+
+/** The caller's own AbortSignal fired; distinct from a deadline timeout and never retried here. */
+export class CognitionModelCallAborted extends Error {
+  readonly code = 'MODEL_CALL_ABORTED';
+
+  constructor() {
+    super('The model call was aborted by its caller');
+    this.name = 'CognitionModelCallAborted';
+  }
+}
+
+/**
+ * The built-in synthetic smoke request (plan §9.3): fixed marker text with
+ * synthetic span/revision IDs only. It never reads user content from the
+ * database, and the smoke never activates or grants anything by itself.
+ */
+export const PROFILE_SMOKE_SPAN_IDS = ['smoke-span-1', 'smoke-span-2'] as const;
+export const PROFILE_SMOKE_REVISION_ID = 'smoke-revision-1';
+
+export function buildProfileSmokeRequest(requestId: string): CognitionModelRequest {
+  return {
+    requestId,
+    triggerKind: 'PROFILE_SMOKE',
+    spans: [
+      {
+        spanId: PROFILE_SMOKE_SPAN_IDS[0],
+        sourceRevisionId: PROFILE_SMOKE_REVISION_ID,
+        role: 'USER',
+        bodyText:
+          'Sapilume synthetic smoke marker alpha: remember that the test orchard has three trees.',
+      },
+      {
+        spanId: PROFILE_SMOKE_SPAN_IDS[1],
+        sourceRevisionId: PROFILE_SMOKE_REVISION_ID,
+        role: 'AGENT_GENERATED',
+        bodyText:
+          'Sapilume synthetic smoke marker beta: noted, the orchard count will be treated as a candidate fact.',
+      },
+    ],
+    candidateRevisions: [],
+    allowedTypes: [...COGNITION_TYPES],
+  };
+}
+
+/** `cognition.model.timeout_ms` (plan §9.5): owner Model Adapter, NEXT_OPERATION. */
+export const COGNITION_MODEL_TIMEOUT_MS_KEY = 'cognition.model.timeout_ms';
+export const COGNITION_MODEL_TIMEOUT_MS_DEFAULT = 30_000;
+export const COGNITION_MODEL_TIMEOUT_MS_MIN = 1000;
+export const COGNITION_MODEL_TIMEOUT_MS_MAX = 120_000;
+
+export interface ModelTimeoutMsView {
+  readonly savedValue: number | null;
+  readonly effectiveValue: number;
+  readonly revision: number;
+  readonly updatedAtMs: number | null;
+}
+
+export class CognitionModelConfigurationStoreMissing extends Error {
+  readonly code = 'COGNITION_MODEL_CONFIGURATION_STORE_MISSING';
+
+  constructor() {
+    super('The typed configuration store is not wired for the cognition model owner');
+    this.name = 'CognitionModelConfigurationStoreMissing';
+  }
+}
+
+/**
+ * The owning typed command for `cognition.model.timeout_ms` (plan §9.5:
+ * Model Adapter, NEXT_OPERATION). Storage rides the shared typed
+ * configuration seam; there is no generic setter. F1-04's real consumer is
+ * the adapter, which reads the effective value for every new call.
+ */
+export class CognitionModelConfiguration {
+  constructor(private readonly configurationStore: ConfigurationStore | null = null) {}
+
+  modelTimeoutMs(): ModelTimeoutMsView {
+    const store = this.requireStore();
+    const saved = store.readValue(COGNITION_MODEL_TIMEOUT_MS_KEY);
+    if (saved === null) {
+      return {
+        savedValue: null,
+        effectiveValue: COGNITION_MODEL_TIMEOUT_MS_DEFAULT,
+        revision: 0,
+        updatedAtMs: null,
+      };
+    }
+    const parsed: unknown = JSON.parse(saved.valueJson);
+    if (parsed === null) {
+      return {
+        savedValue: null,
+        effectiveValue: COGNITION_MODEL_TIMEOUT_MS_DEFAULT,
+        revision: saved.revision,
+        updatedAtMs: saved.updatedAtMs,
+      };
+    }
+    if (!Number.isInteger(parsed)) {
+      throw new ConfigurationValueInvalid(
+        COGNITION_MODEL_TIMEOUT_MS_KEY,
+        'stored value is not an integer',
+      );
+    }
+    return {
+      savedValue: parsed as number,
+      effectiveValue: parsed as number,
+      revision: saved.revision,
+      updatedAtMs: saved.updatedAtMs,
+    };
+  }
+
+  /** The effective per-call timeout consumed by the adapter (NEXT_OPERATION). */
+  currentModelTimeoutMs(): number {
+    return this.modelTimeoutMs().effectiveValue;
+  }
+
+  /** Owner typed command: validates the range and persists with a revision CAS. */
+  configureModelTimeoutMs(valueMs: number, expectedRevision: number): number {
+    if (
+      !Number.isInteger(valueMs) ||
+      valueMs < COGNITION_MODEL_TIMEOUT_MS_MIN ||
+      valueMs > COGNITION_MODEL_TIMEOUT_MS_MAX
+    ) {
+      throw new ConfigurationValueInvalid(
+        COGNITION_MODEL_TIMEOUT_MS_KEY,
+        `integer ${COGNITION_MODEL_TIMEOUT_MS_MIN}-${COGNITION_MODEL_TIMEOUT_MS_MAX} required`,
+      );
+    }
+    return this.requireStore().saveValue({
+      key: COGNITION_MODEL_TIMEOUT_MS_KEY,
+      valueJson: JSON.stringify(valueMs),
+      expectedRevision,
+      applyMode: 'NEXT_OPERATION',
+    });
+  }
+
+  /** Owner typed command: removes the override so the default applies again. */
+  resetModelTimeoutMs(expectedRevision: number): number {
+    return this.requireStore().resetValue({
+      key: COGNITION_MODEL_TIMEOUT_MS_KEY,
+      expectedRevision,
+      applyMode: 'NEXT_OPERATION',
+    });
+  }
+
+  /** Content-free rejected receipt for a failed attempt. */
+  recordRejectedModelTimeoutRevision(expectedRevision: number): void {
+    this.requireStore().recordRejectedRevision({
+      key: COGNITION_MODEL_TIMEOUT_MS_KEY,
+      expectedRevision,
+      applyMode: 'NEXT_OPERATION',
+    });
+  }
+
+  /** Content-free revision history of the key. */
+  modelTimeoutRevisionHistory() {
+    return this.requireStore().listRevisions(COGNITION_MODEL_TIMEOUT_MS_KEY);
+  }
+
+  private requireStore(): ConfigurationStore {
+    if (this.configurationStore === null) {
+      throw new CognitionModelConfigurationStoreMissing();
+    }
+    return this.configurationStore;
+  }
+}

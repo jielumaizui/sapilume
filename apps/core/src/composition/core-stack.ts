@@ -33,6 +33,8 @@ import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
+import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
 import { SourceIngestion } from '../application/source-ingestion.js';
 import { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import { ModelProfileService } from '../application/model-profiles.js';
@@ -157,22 +159,36 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     new SqliteUserControlRepository(database),
     new SqliteModelProfileRepository(database),
   );
-  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
+  // S-5 (F1-04): the model-processing eligibility check now has its real
+  // consumer; a grant's providerId is the exact profile identity and resolves
+  // to the stored credential fingerprint.
+  const dataLifecycle = new DataLifecycle(
+    new SqliteDataLifecycleRepository(database),
+    (providerId) =>
+      userControl
+        .listCognitionModelProfiles()
+        .find((profile) => profile.profileId === providerId)?.credentialFingerprint ?? null,
+  );
+  const configurationStore = new SqliteConfigurationRepository(database);
   const sourceEvidence = new SourceEvidence(
     new SqliteSourceEvidenceRepository(database),
     dataLifecycle,
-    new SqliteConfigurationRepository(database),
+    configurationStore,
   );
   const sourceIngestion = new SourceIngestion(sourceEvidence, {
     dataLifecycle,
     transact: <T>(operation: () => T): T => database.transaction(operation),
   });
-  const configurationCatalog = new ConfigurationCatalog(sourceEvidence);
+  const cognitionModelConfiguration = new CognitionModelConfiguration(configurationStore);
+  const configurationCatalog = new ConfigurationCatalog(sourceEvidence, cognitionModelConfiguration);
   const modelProfiles = new ModelProfileService({
     userControl,
+    dataLifecycle,
     credentials: deps.credentials,
     credentialService: LLM_PROFILE_CREDENTIAL_SERVICE,
     credentialAccountFor: llmProfileCredentialAccount,
+    modelTimeoutMs: () => configurationCatalog.effectiveModelTimeoutMs(),
+    adapterFactory: (input) => new OpenAiCompatibleCognitionModelAdapter(input),
   });
   const connectorInbox = new SqliteConnectorInboxRepository(database);
   const connectorTurns = new ConnectorTurns(new SqliteConnectorTurnRepository(database));

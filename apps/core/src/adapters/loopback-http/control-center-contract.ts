@@ -40,14 +40,50 @@ export const DataUseOverviewSchema = z
   .strict();
 export type DataUseOverview = z.infer<typeof DataUseOverviewSchema>;
 
-/** Standing scoped grant command from the browser (system-scoped dimensions stay server-side). */
+/**
+ * Standing scoped grant command from the browser. F1-04 (S-4): a
+ * model-processing grant must name its exact provider/location/profile
+ * generation — a wildcard grant for COGNITION_MODEL_PROCESSING is rejected
+ * at the boundary; the other use kinds never carry model scope dimensions.
+ */
 export const DataUseGrantCommandSchema = z
   .object({
     useKind: DataUseKindSchema,
     projectId: z.string().min(1).nullable().default(null),
     agentRegistrationId: z.string().min(1).nullable().default(null),
+    processingLocation: ProcessingLocationSchema.nullable().default(null),
+    providerId: z.string().min(1).nullable().default(null),
+    profileGeneration: z.number().int().min(1).nullable().default(null),
   })
-  .strict();
+  .strict()
+  .superRefine((command, context) => {
+    if (command.useKind === 'COGNITION_MODEL_PROCESSING') {
+      if (
+        command.processingLocation === null ||
+        command.providerId === null ||
+        command.profileGeneration === null
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['providerId'],
+          message:
+            'a model-processing grant must name the exact processing location, provider and profile generation',
+        });
+      }
+      return;
+    }
+    if (
+      command.processingLocation !== null ||
+      command.providerId !== null ||
+      command.profileGeneration !== null
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['useKind'],
+        message: 'only model-processing grants carry provider, location or profile generation',
+      });
+    }
+  });
 export type DataUseGrantCommand = z.infer<typeof DataUseGrantCommandSchema>;
 
 export const DataUseRevokeCommandSchema = z
@@ -149,7 +185,7 @@ export const ConfigurationHistoryResponseSchema = z
   .strict();
 export type ConfigurationHistoryResponse = z.infer<typeof ConfigurationHistoryResponseSchema>;
 
-/** LLM candidate profile as the Settings model card renders it; the secret never appears. */
+/** LLM profile as the Settings model card renders it; the secret never appears. */
 export const LlmModelProfileViewSchema = z
   .object({
     profileId: z.string().min(1),
@@ -162,8 +198,10 @@ export const LlmModelProfileViewSchema = z
     inputBudgetTokens: z.number().int().min(1),
     outputBudgetTokens: z.number().int().min(1),
     timeoutMs: z.number().int().min(1000).max(120000),
-    state: z.literal('candidate'),
+    state: z.enum(['candidate', 'verified', 'active']),
     generation: z.number().int().min(1),
+    verifiedAtMs: z.number().int().nonnegative().nullable(),
+    remoteProcessingGranted: z.boolean().nullable(),
     createdAtMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),
   })
@@ -191,6 +229,24 @@ export const LlmModelProfilePutCommandSchema = z
   })
   .strict();
 export type LlmModelProfilePutCommand = z.infer<typeof LlmModelProfilePutCommandSchema>;
+
+/** Synthetic smoke: only built-in synthetic text ever leaves the process. */
+export const LlmModelProfileSmokeCommandSchema = z
+  .object({
+    profileId: z.string().min(1),
+    expectedGeneration: z.number().int().min(1).optional(),
+  })
+  .strict();
+export type LlmModelProfileSmokeCommand = z.infer<typeof LlmModelProfileSmokeCommandSchema>;
+
+/** Activation CAS: checks generation, same-generation receipt and capability; never grants. */
+export const LlmModelProfileActivateCommandSchema = z
+  .object({
+    profileId: z.string().min(1),
+    expectedGeneration: z.number().int().min(1),
+  })
+  .strict();
+export type LlmModelProfileActivateCommand = z.infer<typeof LlmModelProfileActivateCommandSchema>;
 
 export const NeedsAttentionIssueSchema = z
   .object({

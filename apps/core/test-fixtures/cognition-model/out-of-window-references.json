@@ -1,0 +1,11 @@
+{
+  "interpretations": [
+    {
+      "statement": "A batch referencing spans the request never listed.",
+      "type": "OperationalLearning",
+      "targetSpanIds": ["user-span-999"],
+      "sourceRevisionIds": ["user-revision-999"],
+      "uncertainty": "MEDIUM"
+    }
+  ]
+}

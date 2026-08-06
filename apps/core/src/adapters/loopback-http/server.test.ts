@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { request as httpRequest } from 'node:http';
+import { request as httpRequest, createServer as createHttpServer } from 'node:http';
 import { createConnection } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -29,6 +30,8 @@ import { SqliteConfigurationRepository } from '../sqlite/configuration-repositor
 import { SqliteModelProfileRepository } from '../sqlite/model-profile-repository.js';
 import { ConfigurationCatalog } from '../../application/configuration-catalog.js';
 import { ModelProfileService } from '../../application/model-profiles.js';
+import { CognitionModelConfiguration } from '../../modules/cognition/cognition-model-port.js';
+import { OpenAiCompatibleCognitionModelAdapter } from '../cognition-model/openai-compatible-adapter.js';
 import { ActivityLog } from '../../support/activity-log.js';
 import { DiagnosticsReadModel } from '../../support/diagnostics-read-model.js';
 import { NeedsAttention } from '../../support/needs-attention.js';
@@ -179,12 +182,21 @@ async function makeServerOptions(
       dataLifecycle,
       transact: <T>(operation: () => T): T => db.transaction(operation),
     }),
-    configurationCatalog: new ConfigurationCatalog(sourceEvidence),
+    configurationCatalog: (() => {
+      const catalog = new ConfigurationCatalog(
+        sourceEvidence,
+        new CognitionModelConfiguration(new SqliteConfigurationRepository(db)),
+      );
+      return catalog;
+    })(),
     modelProfiles: new ModelProfileService({
       userControl,
+      dataLifecycle,
       credentials: credentialsStore,
       credentialService: TEST_LLM_CREDENTIAL_SERVICE,
       credentialAccountFor: (profileId) => `llm-test-${profileId}`,
+      modelTimeoutMs: () => 30_000,
+      adapterFactory: (input) => new OpenAiCompatibleCognitionModelAdapter(input),
     }),
     sessionEndWatcher: {
       register: () =>
@@ -2862,6 +2874,18 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
           effectiveValue: 10,
           revision: 0,
         },
+        {
+          key: 'cognition.model.timeout_ms',
+          owner: 'cognition-model',
+          unit: 'ms',
+          applyMode: 'NEXT_OPERATION',
+          defaultValue: 30000,
+          hardMinimum: 1000,
+          hardMaximum: 120000,
+          savedValue: null,
+          effectiveValue: 30000,
+          revision: 0,
+        },
       ],
     });
 
@@ -2872,8 +2896,11 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
       payload: { changes: [{ key: 'file.max_size_mib', value: 7, expectedRevision: 0 }] },
     });
     expect(changed.statusCode).toBe(200);
-    expect(changed.json()).toMatchObject({
-      entries: [{ savedValue: 7, effectiveValue: 7, revision: 1 }],
+    const changedEntries = (changed.json() as { entries: Array<Record<string, unknown>> }).entries;
+    expect(changedEntries.find((entry) => entry['key'] === 'file.max_size_mib')).toMatchObject({
+      savedValue: 7,
+      effectiveValue: 7,
+      revision: 1,
     });
 
     const stale = await app.inject({
@@ -2891,7 +2918,13 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
       url: '/api/v1/configuration/effective',
       headers: readHeaders,
     });
-    expect(effective.json()).toMatchObject({ entries: [{ effectiveValue: 7, revision: 1 }] });
+    const effectiveEntries = (
+      effective.json() as { entries: Array<Record<string, unknown>> }
+    ).entries;
+    expect(effectiveEntries.find((entry) => entry['key'] === 'file.max_size_mib')).toMatchObject({
+      effectiveValue: 7,
+      revision: 1,
+    });
 
     const history = await app.inject({
       method: 'GET',
@@ -2920,8 +2953,11 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
       payload: { key: 'file.max_size_mib', expectedRevision: 1 },
     });
     expect(reset.statusCode).toBe(200);
-    expect(reset.json()).toMatchObject({
-      entries: [{ savedValue: null, effectiveValue: 10, revision: 2 }],
+    const resetEntries = (reset.json() as { entries: Array<Record<string, unknown>> }).entries;
+    expect(resetEntries.find((entry) => entry['key'] === 'file.max_size_mib')).toMatchObject({
+      savedValue: null,
+      effectiveValue: 10,
+      revision: 2,
     });
     await app.close();
   });
@@ -3043,4 +3079,334 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
     expect(keepWithoutProfile.statusCode).toBe(404);
     await app.close();
   });
+
+  it('walks candidate → smoke → activate through the real routes against a contract server', async () => {
+    const contract = await startModelContractServer('valid');
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT,
+    });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    const writeHeaders = {
+      host: canonicalHost(TEST_PORT),
+      origin: canonicalOrigin(TEST_PORT),
+      'x-sapilume-web-session': sessionToken,
+      'x-sapilume-csrf': csrf,
+      'content-type': 'application/json',
+    };
+    const created = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/model-profiles/llm',
+      headers: writeHeaders,
+      payload: {
+        endpointUrl: `${contract.baseUrl}/v1/chat/completions`,
+        modelId: 'qwen3-synthetic',
+        credential: { action: 'clear' },
+        inputBudgetTokens: 4096,
+        outputBudgetTokens: 1024,
+        timeoutMs: 30000,
+      },
+    });
+    expect(created.statusCode).toBe(200);
+    const profileId = (created.json() as { profile: { profileId: string } }).profile.profileId;
+
+    const smoked = await app.inject({
+      method: 'POST',
+      url: '/api/v1/model-profiles/llm/smoke',
+      headers: writeHeaders,
+      payload: { profileId, expectedGeneration: 1 },
+    });
+    expect(smoked.statusCode).toBe(200);
+    expect((smoked.json() as { profile: Record<string, unknown> }).profile).toMatchObject({
+      state: 'verified',
+      generation: 1,
+      verifiedAtMs: expect.any(Number),
+    });
+    expect(contract.requestCount).toBe(1);
+
+    const activated = await app.inject({
+      method: 'POST',
+      url: '/api/v1/model-profiles/llm/activate',
+      headers: writeHeaders,
+      payload: { profileId, expectedGeneration: 1 },
+    });
+    expect(activated.statusCode).toBe(200);
+    expect((activated.json() as { profile: Record<string, unknown> }).profile).toMatchObject({
+      state: 'active',
+      generation: 1,
+      remoteProcessingGranted: null,
+    });
+
+    const read = await app.inject({
+      method: 'GET',
+      url: '/api/v1/model-profiles/llm',
+      headers: { host: canonicalHost(TEST_PORT), 'x-sapilume-web-session': sessionToken },
+    });
+    expect((read.json() as { profile: Record<string, unknown> }).profile).toMatchObject({
+      state: 'active',
+    });
+    await app.close();
+    await contract.stop();
+  });
+
+  it('maps smoke/activate failures to honest in-place codes and never swaps the old active', async () => {
+    const contract = await startModelContractServer('error');
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT,
+    });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    const writeHeaders = {
+      host: canonicalHost(TEST_PORT),
+      origin: canonicalOrigin(TEST_PORT),
+      'x-sapilume-web-session': sessionToken,
+      'x-sapilume-csrf': csrf,
+      'content-type': 'application/json',
+    };
+    const missing = await app.inject({
+      method: 'POST',
+      url: '/api/v1/model-profiles/llm/smoke',
+      headers: writeHeaders,
+      payload: { profileId: 'missing-profile' },
+    });
+    expect(missing.statusCode).toBe(404);
+
+    const created = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/model-profiles/llm',
+      headers: writeHeaders,
+      payload: {
+        endpointUrl: `${contract.baseUrl}/v1/chat/completions`,
+        modelId: 'qwen3-synthetic',
+        credential: { action: 'clear' },
+        inputBudgetTokens: 4096,
+        outputBudgetTokens: 1024,
+        timeoutMs: 30000,
+      },
+    });
+    const profileId = (created.json() as { profile: { profileId: string } }).profile.profileId;
+
+    // The endpoint fails every attempt: 502 transient, three bounded requests, still a candidate.
+    const smoked = await app.inject({
+      method: 'POST',
+      url: '/api/v1/model-profiles/llm/smoke',
+      headers: writeHeaders,
+      payload: { profileId },
+    });
+    expect(smoked.statusCode).toBe(502);
+    expect((smoked.json() as { error: { code: string } }).error.code).toBe('MODEL_HTTP_TRANSIENT');
+    expect(contract.requestCount).toBe(3);
+
+    const premature = await app.inject({
+      method: 'POST',
+      url: '/api/v1/model-profiles/llm/activate',
+      headers: writeHeaders,
+      payload: { profileId, expectedGeneration: 1 },
+    });
+    expect(premature.statusCode).toBe(409);
+    expect((premature.json() as { error: { code: string } }).error.code).toBe(
+      'MODEL_PROFILE_VERIFICATION_STALE',
+    );
+
+    contract.mode = 'valid';
+    const verified = await app.inject({
+      method: 'POST',
+      url: '/api/v1/model-profiles/llm/smoke',
+      headers: writeHeaders,
+      payload: { profileId },
+    });
+    expect(verified.statusCode).toBe(200);
+    const staleGeneration = await app.inject({
+      method: 'POST',
+      url: '/api/v1/model-profiles/llm/activate',
+      headers: writeHeaders,
+      payload: { profileId, expectedGeneration: 7 },
+    });
+    expect(staleGeneration.statusCode).toBe(409);
+    expect((staleGeneration.json() as { error: { code: string } }).error.code).toBe(
+      'MODEL_PROFILE_GENERATION_CONFLICT',
+    );
+    await app.close();
+    await contract.stop();
+  });
+
+  it('enforces the exact model-processing grant boundary (S-4)', async () => {
+    const app = buildControlCenterServer({
+      ...(await makeServerOptions(db)),
+      port: TEST_PORT,
+    });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    const writeHeaders = {
+      host: canonicalHost(TEST_PORT),
+      origin: canonicalOrigin(TEST_PORT),
+      'x-sapilume-web-session': sessionToken,
+      'x-sapilume-csrf': csrf,
+      'content-type': 'application/json',
+    };
+    // A wildcard model-processing grant (no provider/location/generation) is rejected.
+    const wildcard = await app.inject({
+      method: 'POST',
+      url: '/api/v1/data-use-grants',
+      headers: writeHeaders,
+      payload: { useKind: 'COGNITION_MODEL_PROCESSING' },
+    });
+    expect(wildcard.statusCode).toBe(400);
+    // Model dimensions on a non-model use kind are rejected too.
+    const misplaced = await app.inject({
+      method: 'POST',
+      url: '/api/v1/data-use-grants',
+      headers: writeHeaders,
+      payload: {
+        useKind: 'NEW_CONVERSATION_CAPTURE',
+        processingLocation: 'REMOTE',
+        providerId: 'some-profile',
+        profileGeneration: 1,
+      },
+    });
+    expect(misplaced.statusCode).toBe(400);
+
+    const unknownProvider = await app.inject({
+      method: 'POST',
+      url: '/api/v1/data-use-grants',
+      headers: writeHeaders,
+      payload: {
+        useKind: 'COGNITION_MODEL_PROCESSING',
+        processingLocation: 'REMOTE',
+        providerId: 'missing-profile',
+        profileGeneration: 1,
+      },
+    });
+    expect(unknownProvider.statusCode).toBe(404);
+
+    const created = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/model-profiles/llm',
+      headers: writeHeaders,
+      payload: {
+        endpointUrl: 'https://models.example.com/v1/chat/completions',
+        modelId: 'remote-model',
+        credential: { action: 'clear' },
+        inputBudgetTokens: 4096,
+        outputBudgetTokens: 1024,
+        timeoutMs: 30000,
+      },
+    });
+    const profile = (created.json() as { profile: { profileId: string } }).profile;
+
+    const staleGeneration = await app.inject({
+      method: 'POST',
+      url: '/api/v1/data-use-grants',
+      headers: writeHeaders,
+      payload: {
+        useKind: 'COGNITION_MODEL_PROCESSING',
+        processingLocation: 'REMOTE',
+        providerId: profile.profileId,
+        profileGeneration: 9,
+      },
+    });
+    expect(staleGeneration.statusCode).toBe(409);
+
+    const exact = await app.inject({
+      method: 'POST',
+      url: '/api/v1/data-use-grants',
+      headers: writeHeaders,
+      payload: {
+        useKind: 'COGNITION_MODEL_PROCESSING',
+        processingLocation: 'REMOTE',
+        providerId: profile.profileId,
+        profileGeneration: 1,
+      },
+    });
+    expect(exact.statusCode).toBe(200);
+    const modelUse = (
+      exact.json() as {
+        dataUses: Array<{
+          useKind: string;
+          grants: Array<Record<string, unknown>>;
+        }>;
+      }
+    ).dataUses.find((overview) => overview.useKind === 'COGNITION_MODEL_PROCESSING');
+    expect(modelUse?.grants).toHaveLength(1);
+    expect(modelUse?.grants[0]).toMatchObject({
+      state: 'active',
+      processingLocation: 'REMOTE',
+      providerId: profile.profileId,
+      profileGeneration: 1,
+    });
+    await app.close();
+  });
 });
+
+interface ModelContractServer {
+  baseUrl: string;
+  mode: 'valid' | 'error';
+  requestCount: number;
+  stop(): Promise<void>;
+}
+
+/** Local contract server for the profile smoke routes: synthetic input only. */
+async function startModelContractServer(
+  mode: 'valid' | 'error',
+): Promise<ModelContractServer> {
+  const state: ModelContractServer = {
+    baseUrl: '',
+    mode,
+    requestCount: 0,
+    stop: async () => {},
+  };
+  const server = createHttpServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      state.requestCount += 1;
+      response.on('error', () => undefined);
+      if (state.mode === 'error') {
+        response.writeHead(500, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: 'contract failure' } }));
+        return;
+      }
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      const payload = JSON.parse(
+        body.messages.find((message) => message.role === 'user')?.content ?? '{}',
+      ) as { spans: Array<{ spanId: string; sourceRevisionId: string }> };
+      const firstSpan = payload.spans[0];
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          id: 'chatcmpl-contract',
+          object: 'chat.completion',
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: 'assistant',
+                content: JSON.stringify({
+                  interpretations: [
+                    {
+                      statement: 'Synthetic smoke statement from the route contract server.',
+                      type: 'OperationalLearning',
+                      targetSpanIds: [firstSpan?.spanId ?? 'missing'],
+                      sourceRevisionIds: [firstSpan?.sourceRevisionId ?? 'missing'],
+                      uncertainty: 'LOW',
+                    },
+                  ],
+                }),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+        }),
+      );
+    });
+  });
+  await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+  const address = server.address() as AddressInfo;
+  state.baseUrl = `http://127.0.0.1:${address.port}`;
+  state.stop = () =>
+    new Promise<void>((resolveClose) => {
+      server.close(() => resolveClose());
+    });
+  return state;
+}

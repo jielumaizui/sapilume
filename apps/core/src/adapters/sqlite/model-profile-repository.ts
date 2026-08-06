@@ -75,7 +75,9 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
   /**
    * Candidate edit with a generation CAS: provider/model/location/credential
    * changes advance the profile generation so older scoped grants stop
-   * matching. State transitions are F1-04's smoke/activate consumer.
+   * matching. Editing any live profile — candidate, verified or active —
+   * returns it to the unverified candidate state (F1-04): a changed profile
+   * must be smoked and activated again.
    */
   updateCandidateProfile(input: {
     profileId: string;
@@ -94,8 +96,8 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
        SET endpoint_url = ?, model_id = ?, processing_location = ?,
            credential_ref = ?, credential_fingerprint = ?,
            input_budget_tokens = ?, output_budget_tokens = ?, timeout_ms = ?,
-           generation = generation + 1, updated_at_ms = ?
-       WHERE profile_id = ? AND state = 'candidate' AND generation = ?`,
+           state = 'candidate', generation = generation + 1, updated_at_ms = ?
+       WHERE profile_id = ? AND state IN ('candidate', 'verified', 'active') AND generation = ?`,
       input.endpointUrl,
       input.modelId,
       input.processingLocation,
@@ -112,6 +114,53 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
       return null;
     }
     return this.findProfileById(input.profileId)?.generation ?? null;
+  }
+
+  /**
+   * The F1-04 verification receipt: a successful smoke moves candidate (or
+   * re-smoked verified) to verified with the SAME generation (CAS) and the
+   * smoke timestamp; writing the receipt never bumps the generation and
+   * never invalidates itself. Capability stays bound to the generation:
+   * structured-output support is proven by the smoke and the context/output
+   * limits are the generation-bound declared budgets.
+   */
+  transitionProfileToVerified(input: {
+    profileId: string;
+    expectedGeneration: number;
+    smokedAtMs: number;
+  }): boolean {
+    const result = this.db.run(
+      `UPDATE uc_cognition_model_profiles
+       SET state = 'verified', updated_at_ms = ?
+       WHERE profile_id = ? AND state IN ('candidate', 'verified') AND generation = ?`,
+      input.smokedAtMs,
+      input.profileId,
+      input.expectedGeneration,
+    );
+    return result.changes === 1;
+  }
+
+  /**
+   * Activation CAS (exactly one active): retires the current active profile
+   * and moves the verified candidate to active in one transaction. The
+   * smoke timestamp (updated_at_ms) is preserved so the receipt stays
+   * auditable; the partial unique index enforces the single-active invariant.
+   */
+  activateProfile(input: { profileId: string; expectedGeneration: number }): boolean {
+    return this.db.transaction(() => {
+      this.db.run(
+        `UPDATE uc_cognition_model_profiles SET state = 'retired'
+         WHERE state = 'active' AND profile_id != ?`,
+        input.profileId,
+      );
+      const result = this.db.run(
+        `UPDATE uc_cognition_model_profiles SET state = 'active'
+         WHERE profile_id = ? AND state = 'verified' AND generation = ?`,
+        input.profileId,
+        input.expectedGeneration,
+      );
+      return result.changes === 1;
+    });
   }
 
   private toProfile(row: ProfileRow): CognitionModelProfile {

@@ -38,6 +38,8 @@ type CommandPath =
   | '/api/v1/data-use-grants'
   | '/api/v1/data-use-grants/revoke'
   | '/api/v1/model-profiles/llm'
+  | '/api/v1/model-profiles/llm/activate'
+  | '/api/v1/model-profiles/llm/smoke'
   | '/api/v1/needs-attention/dismiss'
   | '/api/v1/user-control/agents/default-project'
   | '/api/v1/user-control/agents/preference'
@@ -424,13 +426,24 @@ export class ControlCenterClient {
     return null;
   }
 
-  grantDataUse(useKind: DataUseOverview['useKind'], scope?: { projectId?: string }) {
+  grantDataUse(
+    useKind: DataUseOverview['useKind'],
+    scope?: {
+      projectId?: string | undefined;
+      processingLocation?: 'LOCAL' | 'REMOTE' | undefined;
+      providerId?: string | undefined;
+      profileGeneration?: number | undefined;
+    },
+  ) {
     return this.enqueueCommand(async () =>
       DataUsesCommandResponseSchema.parse(
         await this.transport.command('/api/v1/data-use-grants', {
           useKind,
           projectId: scope?.projectId ?? null,
           agentRegistrationId: null,
+          processingLocation: scope?.processingLocation ?? null,
+          providerId: scope?.providerId ?? null,
+          profileGeneration: scope?.profileGeneration ?? null,
         }),
       ).dataUses,
     );
@@ -518,6 +531,30 @@ export class ControlCenterClient {
       );
       if (profile === null) {
         throw new ApiCommandError('MODEL_PROFILE_SAVE_FAILED', 500, undefined);
+      }
+      return profile;
+    });
+  }
+
+  smokeLlmModelProfile(input: { profileId: string; expectedGeneration: number }) {
+    return this.enqueueCommand(async () => {
+      const { profile } = LlmModelProfileResponseSchema.parse(
+        await this.transport.command('/api/v1/model-profiles/llm/smoke', input),
+      );
+      if (profile === null) {
+        throw new ApiCommandError('MODEL_PROFILE_SMOKE_FAILED', 500, undefined);
+      }
+      return profile;
+    });
+  }
+
+  activateLlmModelProfile(input: { profileId: string; expectedGeneration: number }) {
+    return this.enqueueCommand(async () => {
+      const { profile } = LlmModelProfileResponseSchema.parse(
+        await this.transport.command('/api/v1/model-profiles/llm/activate', input),
+      );
+      if (profile === null) {
+        throw new ApiCommandError('MODEL_PROFILE_ACTIVATE_FAILED', 500, undefined);
       }
       return profile;
     });

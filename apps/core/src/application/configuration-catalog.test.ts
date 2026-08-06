@@ -8,6 +8,7 @@ import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
 import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
 import { defaultMigrationsDir } from '../composition/paths.js';
+import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ConfigurationCatalog } from './configuration-catalog.js';
@@ -23,12 +24,16 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, defaultMigrationsDir);
     const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    const configurationStore = new SqliteConfigurationRepository(db);
     sourceEvidence = new SourceEvidence(
       new SqliteSourceEvidenceRepository(db),
       dataLifecycle,
-      new SqliteConfigurationRepository(db),
+      configurationStore,
     );
-    catalog = new ConfigurationCatalog(sourceEvidence);
+    catalog = new ConfigurationCatalog(
+      sourceEvidence,
+      new CognitionModelConfiguration(configurationStore),
+    );
   });
 
   afterEach(() => {
@@ -38,7 +43,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
 
   it('serves the registered file.max_size_mib entry with its default effective value', () => {
     const entries = catalog.describe();
-    expect(entries).toHaveLength(1);
+    expect(entries).toHaveLength(2);
     expect(entries[0]).toMatchObject({
       key: 'file.max_size_mib',
       owner: 'source-evidence',
@@ -156,16 +161,91 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
   it('persists saved values across reloads', () => {
     catalog.change({ changes: [{ key: 'file.max_size_mib', value: 3, expectedRevision: 0 }] });
     const reloadedLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    const reloadedStore = new SqliteConfigurationRepository(db);
     const reloadedEvidence = new SourceEvidence(
       new SqliteSourceEvidenceRepository(db),
       reloadedLifecycle,
-      new SqliteConfigurationRepository(db),
+      reloadedStore,
     );
-    const reloaded = new ConfigurationCatalog(reloadedEvidence);
+    const reloaded = new ConfigurationCatalog(
+      reloadedEvidence,
+      new CognitionModelConfiguration(reloadedStore),
+    );
     expect(reloaded.describe()[0]).toMatchObject({
       savedValue: 3,
       effectiveValue: 3,
       revision: 1,
     });
+  });
+
+  it('serves the F1-04 cognition.model.timeout_ms entry with its Model Adapter owner and NEXT_OPERATION apply mode', () => {
+    const entry = catalog.describe().find((candidate) => candidate.key === 'cognition.model.timeout_ms');
+    expect(entry).toMatchObject({
+      key: 'cognition.model.timeout_ms',
+      owner: 'cognition-model',
+      unit: 'ms',
+      applyMode: 'NEXT_OPERATION',
+      defaultValue: 30000,
+      hardMinimum: 1000,
+      hardMaximum: 120000,
+      savedValue: null,
+      effectiveValue: 30000,
+      revision: 0,
+    });
+    expect(catalog.effectiveModelTimeoutMs()).toBe(30000);
+  });
+
+  it('saves, rejects and resets cognition.model.timeout_ms through the same CAS discipline', () => {
+    const changed = catalog.change({
+      changes: [{ key: 'cognition.model.timeout_ms', value: 45000, expectedRevision: 0 }],
+    });
+    const entry = changed.find((candidate) => candidate.key === 'cognition.model.timeout_ms');
+    expect(entry).toMatchObject({ savedValue: 45000, effectiveValue: 45000, revision: 1 });
+    expect(catalog.effectiveModelTimeoutMs()).toBe(45000);
+
+    expect(() =>
+      catalog.change({
+        changes: [{ key: 'cognition.model.timeout_ms', value: 60000, expectedRevision: 0 }],
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_REVISION_CONFLICT' }));
+    for (const value of [0, 999, 120001]) {
+      expect(() =>
+        catalog.change({
+          changes: [{ key: 'cognition.model.timeout_ms', value, expectedRevision: 1 }],
+        }),
+      ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));
+    }
+    expect(catalog.effectiveModelTimeoutMs()).toBe(45000);
+
+    const history = catalog.history('cognition.model.timeout_ms');
+    expect(history.map((revision) => revision.result)).toEqual([
+      'applied',
+      'rejected',
+      'rejected',
+      'rejected',
+      'rejected',
+    ]);
+
+    const reset = catalog.reset({ key: 'cognition.model.timeout_ms', expectedRevision: 1 });
+    expect(reset.find((candidate) => candidate.key === 'cognition.model.timeout_ms')).toMatchObject(
+      { savedValue: null, effectiveValue: 30000, revision: 2 },
+    );
+    expect(catalog.effectiveModelTimeoutMs()).toBe(30000);
+  });
+
+  it('keeps both keys atomic in one batch: an invalid second key saves nothing', () => {
+    expect(() =>
+      catalog.change({
+        changes: [
+          { key: 'file.max_size_mib', value: 6, expectedRevision: 0 },
+          { key: 'cognition.model.timeout_ms', value: 5, expectedRevision: 0 },
+        ],
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));
+    expect(catalog.describe().find((entry) => entry.key === 'file.max_size_mib')).toMatchObject({
+      savedValue: null,
+      revision: 0,
+    });
+    expect(catalog.history('file.max_size_mib')).toHaveLength(0);
   });
 });

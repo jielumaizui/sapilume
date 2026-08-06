@@ -1,0 +1,11 @@
+{
+  "interpretations": [
+    {
+      "statement": "The synthetic orchard has exactly three trees.",
+      "type": "OperationalLearning",
+      "targetSpanIds": ["smoke-span-1"],
+      "sourceRevisionIds": ["smoke-revision-1"],
+      "uncertainty": "LOW"
+    }
+  ]
+}

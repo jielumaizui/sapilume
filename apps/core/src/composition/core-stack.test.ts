@@ -200,4 +200,59 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
     stack.durableWorkRunner.stop();
     rebuilt.durableWorkRunner.stop();
   });
+
+  it('wires the ProfileFingerprintPort (S-5): a model-processing check resolves the stored credential fingerprint', async () => {
+    const stack = buildStack();
+    const saved = await stack.modelProfiles.saveLlmProfile({
+      endpointUrl: 'http://localhost:11434/v1/chat/completions',
+      modelId: 'qwen3-synthetic',
+      credential: { action: 'set', secret: 'sk-s5-wiring-proof-secret' },
+      inputBudgetTokens: 4096,
+      outputBudgetTokens: 1024,
+      timeoutMs: 30000,
+    });
+    const expectedFingerprint = saved.credentialFingerprint;
+    expect(expectedFingerprint).toMatch(/^sha256:/);
+
+    const userId = stack.userControl.getState().userId;
+    stack.dataLifecycle.grantScopedUse({
+      useKind: 'COGNITION_MODEL_PROCESSING',
+      userId,
+      processingLocation: 'LOCAL',
+      providerId: saved.profileId,
+      profileGeneration: 1,
+    });
+    const eligibility = stack.dataLifecycle.checkEligibility({
+      useKind: 'COGNITION_MODEL_PROCESSING',
+      scope: {
+        userId,
+        agentRegistrationId: null,
+        projectId: null,
+        sourceId: null,
+        operationId: null,
+        processingLocation: 'LOCAL',
+        providerId: saved.profileId,
+        profileGeneration: 1,
+      },
+    });
+    expect(eligibility.eligible).toBe(true);
+    expect(eligibility.profileFingerprint).toBe(expectedFingerprint);
+    // An unknown provider resolves to no fingerprint, never a guess.
+    const unknown = stack.dataLifecycle.checkEligibility({
+      useKind: 'COGNITION_MODEL_PROCESSING',
+      scope: {
+        userId,
+        agentRegistrationId: null,
+        projectId: null,
+        sourceId: null,
+        operationId: null,
+        processingLocation: 'LOCAL',
+        providerId: 'missing-profile',
+        profileGeneration: 1,
+      },
+    });
+    expect(unknown.eligible).toBe(false);
+    expect(unknown.profileFingerprint).toBeNull();
+    stack.durableWorkRunner.stop();
+  });
 });

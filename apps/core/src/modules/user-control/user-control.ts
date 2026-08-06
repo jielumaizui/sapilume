@@ -166,6 +166,12 @@ export interface ModelProfileRepository {
     timeoutMs: number;
     expectedGeneration: number;
   }): number | null;
+  transitionProfileToVerified(input: {
+    profileId: string;
+    expectedGeneration: number;
+    smokedAtMs: number;
+  }): boolean;
+  activateProfile(input: { profileId: string; expectedGeneration: number }): boolean;
 }
 
 export class ModelProfileEndpointInvalid extends Error {
@@ -229,10 +235,11 @@ export class UserControl implements UserControlAccessPort {
   }
 
   /**
-   * Creates or edits an LLM candidate profile. F1-02 never activates: every
-   * stored profile stays a candidate until F1-04's smoke/activation exists.
-   * Editing bumps the profile generation, so grants authorized against the
-   * older provider/model/location stop matching.
+   * Creates or edits an LLM candidate profile. Editing any live profile
+   * (candidate, verified or active) returns it to the unverified candidate
+   * state and bumps the generation, so older scoped grants and smoke
+   * receipts stop matching; the changed profile must be verified and
+   * activated again (F1-04).
    */
   saveCognitionModelProfileCandidate(input: {
     profileId?: string | undefined;
@@ -294,7 +301,12 @@ export class UserControl implements UserControlAccessPort {
     }
 
     const existing = repository.findProfileById(input.profileId);
-    if (existing === null || existing.state !== 'candidate') {
+    if (
+      existing === null ||
+      (existing.state !== 'candidate' &&
+        existing.state !== 'verified' &&
+        existing.state !== 'active')
+    ) {
       throw new ModelProfileUnknown(input.profileId);
     }
     const nextGeneration = repository.updateCandidateProfile({
@@ -317,6 +329,57 @@ export class UserControl implements UserControlAccessPort {
       throw new UserControlStateCorrupt();
     }
     return updated;
+  }
+
+  /**
+   * Writes the F1-04 verification receipt after a successful synthetic
+   * smoke: candidate (or re-smoked verified) → verified with a generation
+   * CAS and the smoke timestamp. Writing the receipt never bumps the
+   * generation, so it cannot invalidate itself.
+   */
+  markCognitionModelProfileVerified(input: {
+    profileId: string;
+    expectedGeneration: number;
+    smokedAtMs: number;
+  }): CognitionModelProfile {
+    const repository = this.requireModelProfiles();
+    if (!repository.transitionProfileToVerified(input)) {
+      throw new UserControlStateCorrupt();
+    }
+    const verified = repository.findProfileById(input.profileId);
+    if (
+      verified === null ||
+      verified.state !== 'verified' ||
+      verified.generation !== input.expectedGeneration
+    ) {
+      throw new UserControlStateCorrupt();
+    }
+    return verified;
+  }
+
+  /**
+   * Activates a verified profile with a generation CAS: the current active
+   * profile retires and exactly one active remains. Activation only checks
+   * the candidate generation, the same-generation receipt and capability
+   * (the caller's part); it never creates a DataUse grant.
+   */
+  activateCognitionModelProfile(input: {
+    profileId: string;
+    expectedGeneration: number;
+  }): CognitionModelProfile {
+    const repository = this.requireModelProfiles();
+    if (!repository.activateProfile(input)) {
+      throw new UserControlStateCorrupt();
+    }
+    const activated = repository.findProfileById(input.profileId);
+    if (
+      activated === null ||
+      activated.state !== 'active' ||
+      activated.generation !== input.expectedGeneration
+    ) {
+      throw new UserControlStateCorrupt();
+    }
+    return activated;
   }
 
   private requireModelProfiles(): ModelProfileRepository {

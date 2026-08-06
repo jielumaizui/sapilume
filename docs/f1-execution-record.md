@@ -29,8 +29,8 @@
 | F1-00 | VERIFIED | `ced0ec0716e2d889899890059ade23207ccf299a` | 见下 | 独立复审见下 |
 | F1-01 | VERIFIED | `4fbe3bc5af481cb0a9c5f2679820f8de63c07151` | 见下 | 独立复审见下 |
 | F1-02 | VERIFIED | `a7014f92cffd83e78ddab823b2f850cd90bd19cf` | 见下 | 独立复审见下 |
-| F1-03 | IMPLEMENTED_PENDING_REVIEW | — | 见下 | 待独立复审 |
-| F1-04 | NOT_STARTED | — | — | — |
+| F1-03 | VERIFIED | `2dd611d1d191f324733c98776142ad487a45a58b` | 见下 | 独立复审见下 |
+| F1-04 | IMPLEMENTED_PENDING_REVIEW | — | 见下 | 待独立复审 |
 | F1-05 | NOT_STARTED | — | — | — |
 | F1-06 | NOT_STARTED | — | — | — |
 | F1-07 | NOT_STARTED | — | — | — |
@@ -250,4 +250,57 @@
 
 ### 复审
 
-待独立 Standards/Goals 复审（staged diff `a7014f92cffd83e78ddab823b2f850cd90bd19cf`..working tree）。本切片不写尚未产生的产品 commit SHA；最终 SHA 由紧随其后的蓝图提交记录。
+独立 Standards/Goals 复审已执行（staged diff `a7014f92cffd83e78ddab823b2f850cd90bd19cf`..working tree）：两轴均 PASS（与蓝图 §19 执行记录一致，F1-03 standing 已于蓝图侧 VERIFIED，产品 commit `2dd611d1d191f324733c98776142ad487a45a58b`）。本切片不写尚未产生的产品 commit SHA；最终 SHA 由紧随其后的蓝图提交记录。
+
+## F1-04：真实 CognitionModel Adapter 与 profile 激活
+
+**base**：`2dd611d1d191f324733c98776142ad487a45a58b`
+**预期切片提交信息**：`feat(cognition): add bounded OpenAI-compatible model adapter`
+**migration delta**：无（计划固定 F1-04 不新增 schema；profile 状态机落在 0020 已定稿的 `uc_cognition_model_profiles` 表契约：state 枚举 + 单 active 部分唯一索引 + generation + updated_at_ms）。Connector contract 保持 v9。ConfigurationCatalog 同切片注册并真实消费 `cognition.model.timeout_ms`（默认 30000，1000—120000，hard 120000，owner cognition-model / NEXT_OPERATION），adapter 每次调用读取有效值（服务测试用 1000ms 上限 + 慢 contract server 证明真实消费）。
+
+### RED 测试名与最初失败（先于实现可复现）
+
+| RED 测试 | 最初失败 |
+|---|---|
+| `sends the exact non-streaming Chat Completions shape with named budgets and the JSON Schema` 等 18 项 adapter 测试 + 5 项 output schema 测试 | `modules/cognition/cognition-model-port.js`、`adapters/cognition-model/openai-compatible-adapter.js`、`model-output-schema.js` 不存在，3 个测试文件 collect 全部失败（0 测试可收集） |
+| `walks candidate → verified → active …` 等 8 项 ModelProfileService 状态机测试 | 同上（`model-profiles.test.ts` collect 失败） |
+
+首次 RED 运行：`vitest run openai-compatible-adapter.test.ts model-output-schema.test.ts model-profiles.test.ts` → 3 failed（collect），实现后同一批全绿。计划 §11 F1-04 本地 contract server 负测清单逐项映射：exact wire shape/`stream=false`/JSON Schema/temperature=0/`max_tokens`；URL 分类/HTTPS/redirect/userinfo/query 拒绝；Authorization 仅在有 credential 时发送且不进入错误对象；valid batch、malformed JSON、schema mismatch、unknown type、out-of-window span/revision ID；timeout（deadline）、AbortSignal（0 请求）、429/408/5xx 有界 transient、其他 4xx 明确失败、repair 最多 1 次且计入 3 次总预算；candidate CAS、stale smoke（编辑使 receipt 失效）、failed activation 保留旧 active（capability floor 与 stale 两类）；无 provider/external Agent fallback（adapter 只打配置的 endpoint，错误无 prompt/model body）。
+
+### 门禁命令与计数
+
+| 命令 | 结果 | 计数 |
+|---|---|---|
+| focused：`vitest run`（cognition-model adapter/schema、model-profiles、configuration-catalog、server、core-stack、composition/application/adapters 全部、user-control） | PASS | adapter+schema 23；model-profiles 8；catalog 11；server 53；core-stack 4；composition/application/adapters 合计 290 |
+| `pnpm build` | PASS | — |
+| `pnpm typecheck` | PASS（strict，含 tsconfig.test/e2e） | — |
+| `pnpm test` | PASS | Core 593 + Connector 63 + Control Center 42 = **698**（F1-03 下限 660，本切片 Core +38：adapter 18、output schema 5、model-profiles 服务 8、catalog +3、server 路由 +3、core-stack S-5 接线 1） |
+| `pnpm test:e2e` | PASS | Playwright **34/34**（F1-03 的 31 项无退化 + 新增 3：candidate→smoke→activate 全链并重载保持、smoke 失败就地显示且不激活、REMOTE candidate grant 提示） |
+| `git diff --check` | PASS | 无 whitespace 错误 |
+
+### 删除的旧路径
+
+- `LlmModelProfileView` 的 candidate-only 约束（`toView` 对非 candidate 抛错 "F1-02 exposes candidate profiles only"）与 GET profile 只读 candidate：由 candidate→verified→active 状态机视图取代（state 枚举 + `verifiedAtMs` + `remoteProcessingGranted`）；`currentLlmProfile` 改为 最新 candidate ?? active ?? null；
+- `updateCandidateProfile` 的 `state='candidate'` 单态编辑：任一 live profile（candidate/verified/active）编辑即回到 unverified candidate 且 generation+1（retired 为历史，不可编辑/复活）；
+- S-4（F1-02 归档）：`POST /api/v1/data-use-grants` 接受 provider/location/profileGeneration 全空的 model-processing 通配 grant——route/schema 双层收紧：model-processing grant 必须命名精确 processingLocation + providerId（=profile identity）+ profileGeneration 且与当前 profile 真值一致（unknown provider 404、generation/location 失配 409）；其余用途携带 model 维度同样 400；
+- S-5（F1-02 归档）：`ProfileFingerprintPort` 在 composition 接线（providerId→profile credential fingerprint，core-stack 测试钉住 eligible + fingerprint 与 unknown provider 两路径）；
+- Settings 模型卡 "验证与激活尚未开放" 占位文案与 `settingsModelSmokeHint` 预告文案：由真实 smoke/activate/grant UI 取代（无 Embedding/Reranker 控件；3px sky 语义条 + 文字/图标双通道状态）。
+
+### 已知限制（非本切片目标）
+
+- 本切片用本地 contract server 证明 wire（合成输入、loopback TCP）；**不冒充最终真实模型验收**——真实 active endpoint 与真实 smoke 属 F1-11。
+- verification receipt 的实现形状：0020 表契约内（verified 状态 = receipt，generation CAS、smoke timestamp 存 `updated_at_ms`、capability 由同 generation 声明预算 + smoke 证明的结构化输出能力派生），符合 "不新增 migration"；无独立 receipt 表。
+- `profile.timeout_ms` 保留 F1-02 声明字段（表契约已定稿）；adapter 每次调用消费的是 ConfigurationCatalog 的 `cognition.model.timeout_ms` 有效值（命名配置是 operative bound，模型卡同时展示两者）。
+- REMOTE 激活后的 grant 提示逻辑（checkEligibility 真实判定）在无 HTTPS 网络下证明；真实 REMOTE endpoint 的 HTTPS smoke/activate 属 F1-11。REMOTE active 无精确 grant 时真实 MODEL work 显示 `MODEL_PERMISSION_REQUIRED`——MODEL work 本体属 F1-05（本切片无 `cg_operations`、无 MODEL participant、无假 handler）。
+- Goals m2（F1-02 归档）的 model 半侧「pending claim 不开始」矩阵需要真实 MODEL claim 才可达，随 F1-05 `cg_operations` 与 F1-10 闭合；本切片已钉住其前提：profile generation 变化使旧 processing grant 不再匹配（服务测试）。
+- 模型卡不含「停用」按钮（设计 §22.4 列表项，计划 F1-04 合同未列）；retired profile 无复活路径。
+- E2E 新增 3 项；Data & Privacy 的 model-processing grant 详情视图（scoped grant 计数可见）与 Diagnostics F1 模型面板属 F1-09；smoke/activate 事实经 Activity Log 进入 Diagnostics recent activity。
+
+### 复审
+
+独立 Standards/Goals 复审已执行（staged diff `2dd611d1d191f324733c98776142ad487a45a58b`..working tree，30 文件 +3491/-134）：两轴均 PASS，无 blocker/major；复审复跑门禁与本记录一致（698 + 34/34）。minor 记录与后续 owner：
+
+- `classifyModelEndpoint` 未校验 URL pathname 恰为 `/v1/chat/completions`（错误路径会得到诚实 4xx；错误消息与 i18n 措辞已按完整 URL 表述）；owner：F1-11 真实 endpoint 验收前补校验并注意已存 profile 兼容。
+- repository CAS 失败在 user-control.ts 映射为 `UserControlStateCorrupt`（语义应为 conflict；经序列化 loopback 命令队列实际不可达）；owner：后续触碰 profile 状态机的切片。
+- 模型卡 profile 级 `timeoutMs` 声明字段与 catalog `cognition.model.timeout_ms` 并存（表契约保留字段；operative bound 为 catalog 有效值）；同卡两个「超时」输入有轻微误导风险，F1-09 Settings 整合时合并或标注；owner：F1-09。
+- §9.5 完整展示矩阵（saved/revision/owner/scope 逐项）在超时配置 UI 沿用 F1-02 FileConfigCard 先例未全量呈现，API 层字段齐全；owner：F1-09。

@@ -1,16 +1,22 @@
 import { useEffect, useState } from 'react';
-import type { LlmModelProfileView } from '@sapilume/core/control-center-contract';
+import type {
+  ConfigurationEntryView,
+  LlmModelProfileView,
+} from '@sapilume/core/control-center-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
 import { controlCenterClient } from '../../api/control-center-client';
 import { translate as t } from '../../i18n';
 import styles from './settings.module.css';
 
+const MODEL_TIMEOUT_KEY = 'cognition.model.timeout_ms';
+
 /**
- * The F1-02 LLM candidate card (design §22.3/22.4 subset): create and edit
- * the candidate profile. There is deliberately no smoke or activate action
- * yet (F1-04), and the secret is write-only — the card only ever shows
- * "set / not set" plus the irreversible fingerprint.
+ * The F1-04 LLM model card (design §22.3/22.4): the same card surface with a
+ * 3px sky semantic bar and a text+icon state badge. The user walks candidate
+ * → synthetic smoke → activate; failures render in place; the secret is
+ * write-only; a REMOTE profile explains its exact grant requirement. There
+ * are deliberately no Embedding/Reranker controls (no real consumer in F1).
  */
 export function ModelProfileCard({ locale }: { locale: Locale }) {
   const [profile, setProfile] = useState<LlmModelProfileView | null | undefined>(undefined);
@@ -21,33 +27,52 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
   const [timeoutMs, setTimeoutMs] = useState('30000');
   const [credentialAction, setCredentialAction] = useState<'keep' | 'set' | 'clear'>('keep');
   const [secret, setSecret] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [timeoutEntry, setTimeoutEntry] = useState<ConfigurationEntryView | null>(null);
+  const [timeoutDraft, setTimeoutDraft] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const applyProfile = (next: LlmModelProfileView | null) => {
+    setProfile(next);
+    if (next !== null) {
+      setEndpointUrl(next.endpointUrl);
+      setModelId(next.modelId);
+      setInputBudgetTokens(String(next.inputBudgetTokens));
+      setOutputBudgetTokens(String(next.outputBudgetTokens));
+      setTimeoutMs(String(next.timeoutMs));
+    }
+  };
 
   useEffect(() => {
     void (async () => {
       try {
-        const current = await controlCenterClient.llmModelProfile();
-        setProfile(current);
-        if (current !== null) {
-          setEndpointUrl(current.endpointUrl);
-          setModelId(current.modelId);
-          setInputBudgetTokens(String(current.inputBudgetTokens));
-          setOutputBudgetTokens(String(current.outputBudgetTokens));
-          setTimeoutMs(String(current.timeoutMs));
-        }
+        applyProfile(await controlCenterClient.llmModelProfile());
+        const entries = await controlCenterClient.configurationCatalog();
+        const entry = entries.find((candidate) => candidate.key === MODEL_TIMEOUT_KEY) ?? null;
+        setTimeoutEntry(entry);
+        setTimeoutDraft(entry === null ? '' : String(entry.savedValue ?? entry.effectiveValue));
       } catch (failure) {
         setError(() => failure);
       }
     })();
   }, []);
 
-  const save = async () => {
-    setBusy(true);
+  const run = async (action: string, operation: () => Promise<void>) => {
+    setBusy(action);
     setError(null);
-    setSaved(false);
+    setNotice(null);
     try {
+      await operation();
+    } catch (failure) {
+      setError(() => failure);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const save = () =>
+    run('save', async () => {
       const next = await controlCenterClient.saveLlmModelProfile({
         profileId: profile?.profileId,
         endpointUrl,
@@ -62,22 +87,82 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
         outputBudgetTokens: Number(outputBudgetTokens),
         timeoutMs: Number(timeoutMs),
       });
-      setProfile(next);
+      applyProfile(next);
       setSecret('');
       setCredentialAction('keep');
-      setSaved(true);
-    } catch (failure) {
-      setError(() => failure);
-    } finally {
-      setBusy(false);
-    }
+      setNotice(t('settingsModelSaved', locale));
+    });
+
+  const smoke = () =>
+    run('smoke', async () => {
+      if (profile === null || profile === undefined) return;
+      applyProfile(
+        await controlCenterClient.smokeLlmModelProfile({
+          profileId: profile.profileId,
+          expectedGeneration: profile.generation,
+        }),
+      );
+      setNotice(t('settingsModelSmokePassed', locale));
+    });
+
+  const activate = () =>
+    run('activate', async () => {
+      if (profile === null || profile === undefined) return;
+      applyProfile(
+        await controlCenterClient.activateLlmModelProfile({
+          profileId: profile.profileId,
+          expectedGeneration: profile.generation,
+        }),
+      );
+      setNotice(t('settingsModelActivated', locale));
+    });
+
+  const grantRemote = () =>
+    run('grant', async () => {
+      if (profile === null || profile === undefined) return;
+      await controlCenterClient.grantDataUse('COGNITION_MODEL_PROCESSING', {
+        processingLocation: 'REMOTE',
+        providerId: profile.profileId,
+        profileGeneration: profile.generation,
+      });
+      applyProfile(await controlCenterClient.llmModelProfile());
+      setNotice(t('settingsModelGrantSaved', locale));
+    });
+
+  const saveTimeout = () =>
+    run('timeout', async () => {
+      if (timeoutEntry === null) return;
+      const entries = await controlCenterClient.changeConfiguration([
+        { key: MODEL_TIMEOUT_KEY, value: Number(timeoutDraft), expectedRevision: timeoutEntry.revision },
+      ]);
+      const entry = entries.find((candidate) => candidate.key === MODEL_TIMEOUT_KEY) ?? null;
+      setTimeoutEntry(entry);
+      setNotice(t('settingsModelTimeoutSaved', locale));
+    });
+
+  const stateText = (state: LlmModelProfileView['state']): string => {
+    if (state === 'verified') return t('settingsModelStateVerified', locale);
+    if (state === 'active') return t('settingsModelStateActive', locale);
+    return t('settingsModelStateCandidate', locale);
+  };
+  const stateIcon = (state: LlmModelProfileView['state']): string => {
+    if (state === 'verified') return '◐';
+    if (state === 'active') return '●';
+    return '○';
   };
 
   return (
-    <section className={styles.languageCard} aria-labelledby="model-profile-heading">
+    <section
+      className={`${styles.languageCard} ${styles.modelRoleCard}`}
+      aria-labelledby="model-profile-heading"
+    >
+      <div className={styles.modelRoleBar} aria-hidden="true" />
       <div>
         <p>{t('settingsModelEyebrow', locale)}</p>
-        <h2 id="model-profile-heading">{t('settingsModelTitle', locale)}</h2>
+        <h2 id="model-profile-heading">
+          <span className={styles.modelRoleName}>LLM</span>{' '}
+          <span className={styles.modelRoleTitle}>{t('settingsModelTitle', locale)}</span>
+        </h2>
         <p>{t('settingsModelDescription', locale)}</p>
       </div>
       {profile === undefined ? (
@@ -175,21 +260,96 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
           <div>
             <button
               type="button"
-              disabled={busy || endpointUrl.trim() === '' || modelId.trim() === ''}
+              disabled={busy !== null || endpointUrl.trim() === '' || modelId.trim() === ''}
               onClick={() => void save()}
             >
               {t('settingsModelSave', locale)}
+            </button>{' '}
+            <button
+              type="button"
+              disabled={
+                busy !== null ||
+                profile === null ||
+                (profile.state !== 'candidate' && profile.state !== 'verified')
+              }
+              onClick={() => void smoke()}
+            >
+              {t('settingsModelSmoke', locale)}
+            </button>{' '}
+            <button
+              type="button"
+              disabled={busy !== null || profile === null || profile.state !== 'verified'}
+              onClick={() => void activate()}
+            >
+              {t('settingsModelActivate', locale)}
             </button>
             {profile !== null ? (
-              <p className={styles.scopeHint}>
+              <p className={styles.scopeHint} data-testid="model-profile-state">
+                <span aria-hidden="true">{stateIcon(profile.state)} </span>
                 {t('settingsModelFacts', locale)
+                  .replace('{state}', stateText(profile.state))
                   .replace('{location}', profile.processingLocation)
                   .replace('{generation}', String(profile.generation))}
+                {profile.verifiedAtMs !== null
+                  ? ` · ${t('settingsModelVerifiedAt', locale).replace('{time}', new Date(profile.verifiedAtMs).toLocaleString())}`
+                  : ''}
               </p>
             ) : null}
-            {saved ? <p className={styles.success}>{t('settingsModelSaved', locale)}</p> : null}
-            {error !== null ? <p role="alert">{commandErrorText(error, locale)}</p> : null}
+            {profile !== null && profile.processingLocation === 'REMOTE' && profile.state !== 'active' ? (
+              <p className={styles.scopeHint} data-testid="model-remote-grant-notice">
+                {t('settingsModelRemoteGrantNotice', locale)}
+              </p>
+            ) : null}
+            {profile !== null &&
+            profile.processingLocation === 'REMOTE' &&
+            profile.state === 'active' &&
+            profile.remoteProcessingGranted === false ? (
+              <p className={styles.scopeHint} data-testid="model-remote-grant-required">
+                {t('settingsModelRemoteGrantRequired', locale)}{' '}
+                <button type="button" disabled={busy !== null} onClick={() => void grantRemote()}>
+                  {t('settingsModelGrantAction', locale)}
+                </button>
+              </p>
+            ) : null}
+            {profile !== null &&
+            profile.processingLocation === 'REMOTE' &&
+            profile.state === 'active' &&
+            profile.remoteProcessingGranted === true ? (
+              <p className={styles.scopeHint} data-testid="model-remote-granted">
+                {t('settingsModelRemoteGranted', locale)}
+              </p>
+            ) : null}
+            {notice !== null ? <p className={styles.success}>{notice}</p> : null}
+            {error !== null ? (
+              <p role="alert" data-testid="model-profile-error">
+                {commandErrorText(error, locale)}
+              </p>
+            ) : null}
           </div>
+          {timeoutEntry !== null ? (
+            <label>
+              <span>{t('settingsModelTimeoutConfigLabel', locale)}</span>
+              <small>
+                {t('settingsModelTimeoutConfigMeta', locale)
+                  .replace('{min}', String(timeoutEntry.hardMinimum))
+                  .replace('{max}', String(timeoutEntry.hardMaximum))
+                  .replace('{default}', String(timeoutEntry.defaultValue))
+                  .replace('{effective}', String(timeoutEntry.effectiveValue))}
+              </small>
+              <input
+                aria-label={t('settingsModelTimeoutConfigLabel', locale)}
+                type="number"
+                min={timeoutEntry.hardMinimum}
+                max={timeoutEntry.hardMaximum}
+                step={1000}
+                value={timeoutDraft}
+                onChange={(event) => setTimeoutDraft(event.target.value)}
+              />
+              <button type="button" disabled={busy !== null} onClick={() => void saveTimeout()}>
+                {t('settingsModelTimeoutConfigSave', locale)}
+              </button>
+            </label>
+          ) : null}
         </div>
       )}
       <p className={styles.scopeHint}>{t('settingsModelSmokeHint', locale)}</p>

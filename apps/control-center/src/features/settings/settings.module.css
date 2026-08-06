@@ -97,6 +97,34 @@
   font-weight: 700;
 }
 
+/* Design §22.3: the three ModelRole cards share one surface; the LLM card is
+   distinguished only by the 3px sky semantic bar, never by color alone. */
+.modelRoleCard {
+  position: relative;
+  overflow: hidden;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.modelRoleBar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--sky);
+}
+
+.modelRoleName {
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.modelRoleTitle {
+  font-size: 15px;
+  color: var(--muted);
+}
+
 @media (max-width: 1199px) {
   .languageCard {
     align-items: start;
