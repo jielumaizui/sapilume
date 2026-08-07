@@ -605,4 +605,80 @@ describe('ControlCenterClient F1-02 commands', () => {
     expect(JSON.stringify(init.body)).toContain('sk-secret');
     expect(JSON.stringify(profile)).not.toContain('sk-secret');
   });
+
+  it('submits a cognition command through the typed route and parses the honest receipt', async () => {
+    const localStorage = new MemoryStorage();
+    localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
+    vi.stubGlobal('window', {
+      location: { hash: '', pathname: '/', search: '' },
+      history: { replaceState: vi.fn() },
+      localStorage,
+      sessionStorage: new MemoryStorage(),
+    });
+    const request = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          outcome: 'FINAL',
+          operationId: 'operation-1',
+          commandId: 'command-1',
+          finalResult: 'SAVED',
+          cognitionId: 'cognition-1',
+          detailCode: null,
+          userAction: null,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', request);
+    const client = new ControlCenterClient();
+
+    const receipt = await client.submitCognitionCommand({
+      operation: 'REMEMBER',
+      commandText: '记住这个',
+      projectId: 'project-1',
+      exactQuote: 'marker',
+      idempotencyKey: 'key-1',
+    });
+
+    expect(receipt).toMatchObject({ outcome: 'FINAL', finalResult: 'SAVED', cognitionId: 'cognition-1' });
+    const [path, init] = request.mock.calls[0] as [string, RequestInit];
+    expect(path).toBe('/api/v1/cognition-commands');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({
+      operation: 'REMEMBER',
+      commandText: '记住这个',
+      projectId: 'project-1',
+      evidenceRefs: null,
+      exactQuote: 'marker',
+      idempotencyKey: 'key-1',
+    });
+  });
+
+  it('surfaces OPERATION_NOT_AVAILABLE as a typed command error', async () => {
+    const localStorage = new MemoryStorage();
+    localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
+    vi.stubGlobal('window', {
+      location: { hash: '', pathname: '/', search: '' },
+      history: { replaceState: vi.fn() },
+      localStorage,
+      sessionStorage: new MemoryStorage(),
+    });
+    const request = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { code: 'OPERATION_NOT_AVAILABLE' } }), {
+        status: 409,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', request);
+    const client = new ControlCenterClient();
+
+    await expect(
+      client.submitCognitionCommand({
+        operation: 'REMEMBER',
+        commandText: 'x',
+        projectId: 'project-1',
+        idempotencyKey: 'key-2',
+      }),
+    ).rejects.toMatchObject({ code: 'OPERATION_NOT_AVAILABLE', status: 409 });
+  });
 });

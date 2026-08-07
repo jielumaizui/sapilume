@@ -9,6 +9,7 @@ import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle
 import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
 import { defaultMigrationsDir } from '../composition/paths.js';
 import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
+import { CognitionConfiguration } from '../modules/cognition/cognition.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ConfigurationCatalog } from './configuration-catalog.js';
@@ -33,6 +34,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     catalog = new ConfigurationCatalog(
       sourceEvidence,
       new CognitionModelConfiguration(configurationStore),
+      new CognitionConfiguration(configurationStore),
     );
   });
 
@@ -43,7 +45,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
 
   it('serves the registered file.max_size_mib entry with its default effective value', () => {
     const entries = catalog.describe();
-    expect(entries).toHaveLength(2);
+    expect(entries).toHaveLength(6);
     expect(entries[0]).toMatchObject({
       key: 'file.max_size_mib',
       owner: 'source-evidence',
@@ -170,6 +172,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     const reloaded = new ConfigurationCatalog(
       reloadedEvidence,
       new CognitionModelConfiguration(reloadedStore),
+      new CognitionConfiguration(reloadedStore),
     );
     expect(reloaded.describe()[0]).toMatchObject({
       savedValue: 3,
@@ -247,5 +250,94 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       revision: 0,
     });
     expect(catalog.history('file.max_size_mib')).toHaveLength(0);
+  });
+
+  it('serves the four F1-05 cognition.* entries with their fixed defaults and bounds', () => {
+    const entries = catalog.describe();
+    const byKey = new Map(entries.map((entry) => [entry.key, entry]));
+    expect(byKey.get('cognition.interpretation.max_rounds')).toMatchObject({
+      owner: 'cognition',
+      applyMode: 'NEXT_OPERATION',
+      defaultValue: 3,
+      hardMinimum: 1,
+      hardMaximum: 3,
+      savedValue: null,
+      effectiveValue: 3,
+    });
+    expect(byKey.get('cognition.model.total_attempts')).toMatchObject({
+      owner: 'cognition',
+      applyMode: 'NEXT_OPERATION',
+      defaultValue: 3,
+      hardMinimum: 1,
+      hardMaximum: 3,
+      effectiveValue: 3,
+    });
+    expect(byKey.get('cognition.model.structured_repair')).toMatchObject({
+      owner: 'cognition',
+      applyMode: 'NEXT_OPERATION',
+      defaultValue: 1,
+      hardMinimum: 0,
+      hardMaximum: 1,
+      effectiveValue: 1,
+    });
+    expect(byKey.get('cognition.model.concurrency')).toMatchObject({
+      owner: 'cognition-model-runner',
+      applyMode: 'NEXT_OPERATION',
+      defaultValue: 1,
+      hardMinimum: 1,
+      hardMaximum: 1,
+      effectiveValue: 1,
+    });
+  });
+
+  it('changes a cognition.* key through the owning typed command and consumes the effective value', () => {
+    const entries = catalog.change({
+      changes: [{ key: 'cognition.interpretation.max_rounds', value: 1, expectedRevision: 0 }],
+    });
+    const changed = entries.find((entry) => entry.key === 'cognition.interpretation.max_rounds');
+    expect(changed).toMatchObject({ savedValue: 1, effectiveValue: 1, revision: 1 });
+    expect(catalog.history('cognition.interpretation.max_rounds')).toHaveLength(1);
+
+    expect(() =>
+      catalog.change({
+        changes: [{ key: 'cognition.interpretation.max_rounds', value: 2, expectedRevision: 0 }],
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_REVISION_CONFLICT' }));
+    expect(() =>
+      catalog.change({
+        changes: [{ key: 'cognition.interpretation.max_rounds', value: 4, expectedRevision: 1 }],
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));
+    // The failed attempts kept the old effective value and left rejected receipts.
+    expect(
+      entries.find((entry) => entry.key === 'cognition.interpretation.max_rounds')?.effectiveValue,
+    ).toBe(1);
+    expect(catalog.history('cognition.interpretation.max_rounds')).toHaveLength(3);
+
+    const reset = catalog.reset({ key: 'cognition.interpretation.max_rounds', expectedRevision: 1 });
+    expect(
+      reset.find((entry) => entry.key === 'cognition.interpretation.max_rounds'),
+    ).toMatchObject({ savedValue: null, effectiveValue: 3 });
+  });
+
+  it('exposes the adapter attempt budget and MODEL concurrency as consumed effective values', () => {
+    expect(catalog.effectiveModelTotalAttempts()).toBe(3);
+    expect(catalog.effectiveModelStructuredRepairs()).toBe(1);
+    expect(catalog.effectiveModelConcurrency()).toBe(1);
+    catalog.change({
+      changes: [
+        { key: 'cognition.model.total_attempts', value: 1, expectedRevision: 0 },
+        { key: 'cognition.model.structured_repair', value: 0, expectedRevision: 0 },
+      ],
+    });
+    expect(catalog.effectiveModelTotalAttempts()).toBe(1);
+    expect(catalog.effectiveModelStructuredRepairs()).toBe(0);
+    // F1 fixes the MODEL concurrency at 1; any other value is out of range.
+    expect(() =>
+      catalog.change({
+        changes: [{ key: 'cognition.model.concurrency', value: 2, expectedRevision: 0 }],
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));
+    expect(catalog.effectiveModelConcurrency()).toBe(1);
   });
 });

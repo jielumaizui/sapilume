@@ -78,6 +78,9 @@ function echoingValidBatch(requestBody: Record<string, unknown>): Record<string,
           targetSpanIds: [firstSpan?.spanId ?? 'missing'],
           sourceRevisionIds: [firstSpan?.sourceRevisionId ?? 'missing'],
           uncertainty: 'LOW',
+          scope: 'PROJECT',
+          allowedInfluence: ['RETRIEVAL', 'REASONING'],
+          persistence: 'DURABLE',
         },
       ],
     }),
@@ -188,9 +191,11 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
   it('sends the exact non-streaming Chat Completions shape with named budgets and the JSON Schema', async () => {
     server.onRequest = (body) => ({ status: 200, body: echoingValidBatch(body) });
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
-    const batch = await adapter.interpret(smokeRequest(), callOptions());
+    const result = await adapter.interpret(smokeRequest(), callOptions());
 
-    expect(batch.interpretations).toHaveLength(1);
+    expect(result.batch.interpretations).toHaveLength(1);
+    expect(result.httpAttempts).toBe(1);
+    expect(result.repairsUsed).toBe(0);
     expect(server.recorded).toHaveLength(1);
     const sent = server.recorded[0];
     expect(sent?.method).toBe('POST');
@@ -277,8 +282,8 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
   it('accepts a valid batch and validates the shared fixtures through the same path', async () => {
     server.respondWith([{ status: 200, body: chatCompletion(fixtureText('valid-batch.json')) }]);
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
-    const batch = await adapter.interpret(smokeRequest(), callOptions());
-    expect(batch.interpretations[0]).toMatchObject({
+    const result = await adapter.interpret(smokeRequest(), callOptions());
+    expect(result.batch.interpretations[0]).toMatchObject({
       type: 'OperationalLearning',
       targetSpanIds: ['smoke-span-1'],
       sourceRevisionIds: ['smoke-revision-1'],
@@ -315,8 +320,9 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
         : { status: 200, body: echoingValidBatch(body) };
     };
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
-    const batch = await adapter.interpret(smokeRequest(), callOptions());
-    expect(batch.interpretations).toHaveLength(1);
+    const result = await adapter.interpret(smokeRequest(), callOptions());
+    expect(result.batch.interpretations).toHaveLength(1);
+    expect(result.repairsUsed).toBe(1);
     expect(server.recorded).toHaveLength(2);
   });
 
@@ -329,8 +335,9 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
       return { status: 200, body: echoingValidBatch(body) };
     };
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
-    const batch = await adapter.interpret(smokeRequest(), callOptions());
-    expect(batch.interpretations).toHaveLength(1);
+    const result = await adapter.interpret(smokeRequest(), callOptions());
+    expect(result.batch.interpretations).toHaveLength(1);
+    expect(result.httpAttempts).toBe(COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET);
     expect(server.recorded).toHaveLength(COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET);
   });
 
@@ -409,5 +416,56 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     const telemetry = JSON.stringify(failure);
     expect(telemetry).not.toContain('Sapilume synthetic smoke marker');
     expect(telemetry).not.toContain('user-span-999');
+  });
+
+  it('consumes the configured total attempt budget: totalAttempts=1 issues no transient retry', async () => {
+    server.respondWith([{ status: 500, body: { error: { message: 'broken' } } }]);
+    const adapter = new OpenAiCompatibleCognitionModelAdapter({
+      endpointUrl: `${server.baseUrl}/v1/chat/completions`,
+      modelId: 'qwen3-synthetic',
+      credentialSecret: null,
+      inputBudgetTokens: 4096,
+      outputBudgetTokens: 1024,
+      totalAttempts: 1,
+      maxStructuredRepairs: 0,
+    });
+    const failure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(CognitionModelTransientFailure);
+    expect((failure as CognitionModelTransientFailure).attemptsUsed).toBe(1);
+    expect(server.recorded).toHaveLength(1);
+  });
+
+  it('consumes the configured repair bound: maxStructuredRepairs=0 fails invalid output without a repair call', async () => {
+    server.respondWith([{ status: 200, body: chatCompletion(fixtureText('malformed-json.json')) }]);
+    const adapter = new OpenAiCompatibleCognitionModelAdapter({
+      endpointUrl: `${server.baseUrl}/v1/chat/completions`,
+      modelId: 'qwen3-synthetic',
+      credentialSecret: null,
+      inputBudgetTokens: 4096,
+      outputBudgetTokens: 1024,
+      maxStructuredRepairs: 0,
+    });
+    const failure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(CognitionModelPermanentFailure);
+    expect((failure as CognitionModelPermanentFailure).code).toBe('MODEL_OUTPUT_INVALID');
+    expect((failure as CognitionModelPermanentFailure).attemptsUsed).toBe(1);
+    expect(server.recorded).toHaveLength(1);
+  });
+
+  it('rejects out-of-range attempt budgets at construction instead of silently widening them', () => {
+    const build = (totalAttempts: number, maxStructuredRepairs: number) => () =>
+      new OpenAiCompatibleCognitionModelAdapter({
+        endpointUrl: `${server.baseUrl}/v1/chat/completions`,
+        modelId: 'qwen3-synthetic',
+        credentialSecret: null,
+        inputBudgetTokens: 4096,
+        outputBudgetTokens: 1024,
+        totalAttempts,
+        maxStructuredRepairs,
+      });
+    expect(build(0, 1)).toThrow(CognitionModelPermanentFailure);
+    expect(build(4, 1)).toThrow(CognitionModelPermanentFailure);
+    expect(build(3, 2)).toThrow(CognitionModelPermanentFailure);
+    expect(build(3, 1)).not.toThrow();
   });
 });

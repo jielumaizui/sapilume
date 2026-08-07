@@ -171,6 +171,14 @@ export const config = {
       'F1-03 bound on one claimed owner transaction; restart recovery recycles only expired leases',
     adjustableBy: 'owning slice after measurement',
   }),
+  cognitionCommandInteractiveBudgetMs: entry({
+    value: 8000,
+    unit: 'ms',
+    owner: 'cognition',
+    defaultSource:
+      'F1-05 bounded interactive wait of one explicit command submit before the honest PROCESSING receipt',
+    adjustableBy: 'owning slice after measurement',
+  }),
   importMultipartMaxFields: entry({
     value: 8,
     unit: 'fields',

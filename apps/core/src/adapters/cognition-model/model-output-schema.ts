@@ -1,16 +1,21 @@
 import { z } from 'zod';
 import {
+  ALLOWED_INFLUENCES,
+  AllowedInfluenceSchema,
   COGNITION_TYPES,
   CognitionModelUncertaintySchema,
+  CognitionPersistenceSchema,
+  CognitionScopeSchema,
   CognitionTypeSchema,
   type CognitionInterpretationBatch,
 } from '../../modules/cognition/cognition-model-port.js';
 
 /**
- * The structured-output contract of the OpenAI-compatible adapter (F1-04).
- * The Zod schema is the validation truth after `choices[0].message.content`
- * is JSON-parsed; the JSON Schema below is sent as
- * `response_format.json_schema.schema` so OpenAI-compatible providers
+ * The structured-output contract of the OpenAI-compatible adapter (F1-04,
+ * extended by F1-05 with the scope/AllowedInfluence/persistence proposals
+ * their admission consumes). The Zod schema is the validation truth after
+ * `choices[0].message.content` is JSON-parsed; the JSON Schema below is sent
+ * as `response_format.json_schema.schema` so OpenAI-compatible providers
  * enforce the same shape server-side. The two are pinned together by tests.
  */
 
@@ -34,6 +39,9 @@ export const CognitionInterpretationBatchSchema = z
               .array(z.string().min(1))
               .max(COGNITION_MODEL_OUTPUT_MAX_REFERENCES),
             uncertainty: CognitionModelUncertaintySchema,
+            scope: CognitionScopeSchema,
+            allowedInfluence: z.array(AllowedInfluenceSchema).min(1).max(ALLOWED_INFLUENCES.length),
+            persistence: CognitionPersistenceSchema,
           })
           .strict(),
       )
@@ -66,7 +74,16 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['statement', 'type', 'targetSpanIds', 'sourceRevisionIds', 'uncertainty'],
+        required: [
+          'statement',
+          'type',
+          'targetSpanIds',
+          'sourceRevisionIds',
+          'uncertainty',
+          'scope',
+          'allowedInfluence',
+          'persistence',
+        ],
         properties: {
           statement: {
             type: 'string',
@@ -86,6 +103,14 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
             items: { type: 'string', minLength: 1 },
           },
           uncertainty: { enum: ['LOW', 'MEDIUM', 'HIGH'] },
+          scope: { enum: ['TASK_LOCAL', 'PROJECT', 'PROJECT_AGENT', 'USER_GLOBAL'] },
+          allowedInfluence: {
+            type: 'array',
+            minItems: 1,
+            maxItems: ALLOWED_INFLUENCES.length,
+            items: { enum: [...ALLOWED_INFLUENCES] },
+          },
+          persistence: { enum: ['DURABLE', 'TASK_LOCAL'] },
         },
       },
     },

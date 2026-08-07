@@ -188,6 +188,25 @@ export const EvidenceSpanJoinSchema = z
 export type EvidenceSpanJoin = z.infer<typeof EvidenceSpanJoinSchema>;
 
 /**
+ * Evidence-level join of one content-containing row (F1-05 exact-quote
+ * prefilter): no span fields — byte verification and sub-span resolution
+ * happen in the owner.
+ */
+export const EvidenceContentJoinSchema = z
+  .object({
+    evidenceId: z.string().min(1),
+    sourceRevisionId: z.string().min(1),
+    sourceId: z.string().min(1),
+    revisionSeq: z.number().int().min(1),
+    fragmentOrdinal: z.number().int().min(1),
+    role: EvidenceRoleSchema,
+    revisionProjectId: z.string().min(1).nullable(),
+    contentId: z.string().min(1),
+  })
+  .strict();
+export type EvidenceContentJoin = z.infer<typeof EvidenceContentJoinSchema>;
+
+/**
  * The public capture command: one accepted connector event. Project is a
  * capture-time fact supplied by the ConnectorTurn, never inferred later.
  */

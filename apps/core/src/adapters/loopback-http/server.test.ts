@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request as httpRequest, createServer as createHttpServer } from 'node:http';
 import { createConnection } from 'node:net';
@@ -26,9 +27,12 @@ import {
   type CodexProbeResult,
 } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
 import { SqliteAgentRuntimeRepository } from '../sqlite/agent-runtime-repository.js';
+import { SqliteCognitionRepository } from '../sqlite/cognition-repository.js';
 import { SqliteConfigurationRepository } from '../sqlite/configuration-repository.js';
 import { SqliteModelProfileRepository } from '../sqlite/model-profile-repository.js';
 import { ConfigurationCatalog } from '../../application/configuration-catalog.js';
+import { Cognition, CognitionConfiguration } from '../../modules/cognition/cognition.js';
+import { ApplicationCommandRouter } from '../../application/application-command-router.js';
 import { ModelProfileService } from '../../application/model-profiles.js';
 import { CognitionModelConfiguration } from '../../modules/cognition/cognition-model-port.js';
 import { OpenAiCompatibleCognitionModelAdapter } from '../cognition-model/openai-compatible-adapter.js';
@@ -110,6 +114,9 @@ function buildTestUi(root: string): string {
 
 let lastCredentialsStore: InMemorySecureCredentialStore | null = null;
 
+/** The endpoint the cognition route's model resolver answers with (null = no model). */
+let cognitionModelEndpoint: string | null = null;
+
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve: () => void = () => {};
   const promise = new Promise<void>((resolvePromise) => {
@@ -124,6 +131,7 @@ async function makeServerOptions(
   pluginStatus: CodexPluginStatus = PLUGIN_NOT_INSTALLED,
 ): Promise<Omit<ControlCenterServerOptions, 'port'>> {
   runMigrations(db, defaultMigrationsDir);
+  cognitionModelEndpoint = null;
   const userControl = new UserControl(
     new SqliteUserControlRepository(db),
     new SqliteModelProfileRepository(db),
@@ -182,12 +190,45 @@ async function makeServerOptions(
       dataLifecycle,
       transact: <T>(operation: () => T): T => db.transaction(operation),
     }),
-    configurationCatalog: (() => {
-      const catalog = new ConfigurationCatalog(
+    configurationCatalog: new ConfigurationCatalog(
+      sourceEvidence,
+      new CognitionModelConfiguration(new SqliteConfigurationRepository(db)),
+      new CognitionConfiguration(new SqliteConfigurationRepository(db)),
+    ),
+    commandRouter: (() => {
+      const cognition = new Cognition({
+        repository: new SqliteCognitionRepository(db),
         sourceEvidence,
-        new CognitionModelConfiguration(new SqliteConfigurationRepository(db)),
-      );
-      return catalog;
+        dataLifecycle,
+        modelResolver: () =>
+          Promise.resolve(
+            cognitionModelEndpoint === null
+              ? null
+              : {
+                  adapter: new OpenAiCompatibleCognitionModelAdapter({
+                    endpointUrl: cognitionModelEndpoint as string,
+                    modelId: 'qwen3-synthetic',
+                    credentialSecret: null,
+                    inputBudgetTokens: 4096,
+                    outputBudgetTokens: 1024,
+                  }),
+                  profileId: 'profile-route-1',
+                  profileGeneration: 1,
+                  processingLocation: 'LOCAL' as const,
+                },
+          ),
+        configuration: new CognitionConfiguration(new SqliteConfigurationRepository(db)),
+        userId: () => userControl.getState().userId,
+        modelTimeoutMs: () => 5_000,
+        evidenceWaitMaxMs: () => 30_000,
+        retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+        claimLeaseMs: 30_000,
+      });
+      return new ApplicationCommandRouter({
+        cognition,
+        userControl,
+        interactiveBudgetMs: 8_000,
+      });
     })(),
     modelProfiles: new ModelProfileService({
       userControl,
@@ -2886,6 +2927,41 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
           effectiveValue: 30000,
           revision: 0,
         },
+        {
+          key: 'cognition.interpretation.max_rounds',
+          owner: 'cognition',
+          applyMode: 'NEXT_OPERATION',
+          defaultValue: 3,
+          hardMinimum: 1,
+          hardMaximum: 3,
+          savedValue: null,
+          effectiveValue: 3,
+          revision: 0,
+        },
+        {
+          key: 'cognition.model.total_attempts',
+          owner: 'cognition',
+          applyMode: 'NEXT_OPERATION',
+          defaultValue: 3,
+          savedValue: null,
+          effectiveValue: 3,
+        },
+        {
+          key: 'cognition.model.structured_repair',
+          owner: 'cognition',
+          applyMode: 'NEXT_OPERATION',
+          defaultValue: 1,
+          savedValue: null,
+          effectiveValue: 1,
+        },
+        {
+          key: 'cognition.model.concurrency',
+          owner: 'cognition-model-runner',
+          applyMode: 'NEXT_OPERATION',
+          defaultValue: 1,
+          savedValue: null,
+          effectiveValue: 1,
+        },
       ],
     });
 
@@ -3386,10 +3462,13 @@ async function startModelContractServer(
                   interpretations: [
                     {
                       statement: 'Synthetic smoke statement from the route contract server.',
-                      type: 'OperationalLearning',
+                      type: 'UserPreference',
                       targetSpanIds: [firstSpan?.spanId ?? 'missing'],
                       sourceRevisionIds: [firstSpan?.sourceRevisionId ?? 'missing'],
                       uncertainty: 'LOW',
+                      scope: 'PROJECT',
+                      allowedInfluence: ['RETRIEVAL'],
+                      persistence: 'DURABLE',
                     },
                   ],
                 }),
@@ -3410,3 +3489,512 @@ async function startModelContractServer(
     });
   return state;
 }
+
+describe('F1-05 cognition routes: browser command and Binding-authenticated internal surface', () => {
+  let dir: string;
+  let db: SqliteDatabase;
+  let contract: ModelContractServer;
+
+  const TEST_PORT = 23217;
+  const DETECTED: CodexProbeResult = {
+    cli: { version: '0.142.0', error: null },
+    desktop: { version: null, error: null },
+    ideExtensionDetected: false,
+    ideExtensionError: null,
+    codexInstallationId: 'codex-installation-1',
+    codexInstallationIdError: null,
+  };
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'sapilume-f105-server-'));
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    contract = await startModelContractServer('valid');
+  });
+
+  afterEach(async () => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+    await contract.stop();
+  });
+
+  function seedEvidence(
+    options: Awaited<ReturnType<typeof makeServerOptions>>,
+    projectId: string,
+    payload: string,
+  ): { evidenceSpanId: string; sourceId: string } {
+    db.run(
+      `INSERT INTO lag_connector_turns
+         (turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, agent_session_generation,
+          project_id, project_resolution, capture_permission_generation,
+          deletion_generation_observed, state, opened_at_ms)
+       SELECT 'turn-cognition-1', agent_registration_id, 'codex-installation-1',
+              'session-1', 'native-turn-1', 1, ?, 'EXACT', 1, 0, 'OPEN', 1
+       FROM uc_agent_registrations`,
+      projectId,
+    );
+    const registration = options.userControl.listAgentConnections()[0];
+    const committed = options.sourceIngestion.captureAcceptedConversationEvent({
+      turnId: 'turn-cognition-1',
+      agentRegistrationId: registration?.agentRegistrationId ?? '',
+      connectorInstallationId: 'codex-installation-1',
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'native-turn-1',
+      projectId,
+      eventIdentityKey: 'event-cognition-1',
+      acceptanceSeq: 1,
+      agentSessionGeneration: 1,
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      payload,
+      payloadSha256: `sha256:${createHash('sha256').update(payload, 'utf8').digest('hex')}`,
+      stopCycle: null,
+      stopHookActive: null,
+      permissionGeneration: 1,
+      deletionGenerationObserved: 0,
+      occurredAtMs: null,
+      capturedAtMs: 1,
+      receivedAtMs: 1,
+    });
+    const source = db.get<{ source_id: string }>(
+      'SELECT source_id FROM se_source_revisions WHERE source_revision_id = ?',
+      committed.sourceRevisionId,
+    );
+    return {
+      evidenceSpanId: committed.evidenceSpanId,
+      sourceId: source?.source_id ?? '',
+    };
+  }
+
+  function grantRouteModel(
+    options: Awaited<ReturnType<typeof makeServerOptions>>,
+    projectId: string,
+  ): void {
+    options.dataLifecycle.grantScopedUse({
+      useKind: 'COGNITION_MODEL_PROCESSING',
+      userId: options.userControl.getState().userId,
+      projectId,
+      processingLocation: 'LOCAL',
+      providerId: 'profile-route-1',
+      profileGeneration: 1,
+    });
+    cognitionModelEndpoint = `${contract.baseUrl}/v1/chat/completions`;
+  }
+
+  async function establishBinding(
+    app: Awaited<ReturnType<typeof buildControlCenterServer>>,
+    options: Awaited<ReturnType<typeof makeServerOptions>>,
+  ): Promise<{ secret: string; agentRegistrationId: string }> {
+    const handshake = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/bootstrap/handshake',
+      headers: {
+        host: `127.0.0.1:${TEST_PORT}`,
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        nativeSessionId: 'n1',
+        sessionStartSource: 'startup',
+      },
+    });
+    expect(handshake.json().outcome).toBe('CONNECTED');
+    const registration = options.userControl.listAgentConnections()[0];
+    const binding = options.userControl.getActiveLocalAgentBinding(
+      registration?.agentRegistrationId ?? '',
+    );
+    const credentials = lastCredentialsStore;
+    if (binding === null || credentials === null) {
+      throw new Error('binding was not established');
+    }
+    const secret = await credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount);
+    if (secret === null) {
+      throw new Error('binding secret missing from the store');
+    }
+    return { secret, agentRegistrationId: binding.agentRegistrationId };
+  }
+
+  it('serves an honest FINAL receipt for a browser command over an exact EvidenceRef, and replays it', async () => {
+    const options = await makeServerOptions(db, DETECTED);
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    const projectId = options.userControl.createProject('Alpha').projectId;
+    grantRouteModel(options, projectId);
+    const target = seedEvidence(options, projectId, '请记住：browser-route-marker。');
+
+    const submit = await app.inject({
+      method: 'POST',
+      url: '/api/v1/cognition-commands',
+      headers: {
+        host: canonicalHost(TEST_PORT),
+        origin: canonicalOrigin(TEST_PORT),
+        'x-sapilume-web-session': sessionToken,
+        'x-sapilume-csrf': csrf,
+        'content-type': 'application/json',
+      },
+      payload: {
+        operation: 'REMEMBER',
+        commandText: '记住这个',
+        projectId,
+        evidenceRefs: [target.evidenceSpanId],
+        exactQuote: null,
+        idempotencyKey: 'browser-key-1',
+      },
+    });
+    expect(submit.statusCode).toBe(200);
+    expect(submit.json()).toMatchObject({
+      outcome: 'FINAL',
+      finalResult: 'SAVED',
+      detailCode: null,
+      userAction: null,
+    });
+    const operationId = submit.json().operationId as string;
+    expect(submit.json().cognitionId).toBeTruthy();
+
+    const replay = await app.inject({
+      method: 'POST',
+      url: '/api/v1/cognition-commands',
+      headers: {
+        host: canonicalHost(TEST_PORT),
+        origin: canonicalOrigin(TEST_PORT),
+        'x-sapilume-web-session': sessionToken,
+        'x-sapilume-csrf': csrf,
+        'content-type': 'application/json',
+      },
+      payload: {
+        operation: 'REMEMBER',
+        commandText: '记住这个',
+        projectId,
+        evidenceRefs: [target.evidenceSpanId],
+        exactQuote: null,
+        idempotencyKey: 'browser-key-1',
+      },
+    });
+    expect(replay.json()).toMatchObject({ outcome: 'FINAL', operationId, finalResult: 'SAVED' });
+    expect(
+      db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_cognitions')?.n,
+    ).toBe(1);
+    expect(contract.requestCount).toBe(1);
+    await app.close();
+  });
+
+  it('guards the browser cognition command with the web session and CSRF token', async () => {
+    const options = await makeServerOptions(db, DETECTED);
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
+    const { sessionToken } = await bootstrapSession(app, TEST_PORT);
+
+    const noSession = await app.inject({
+      method: 'POST',
+      url: '/api/v1/cognition-commands',
+      headers: {
+        host: canonicalHost(TEST_PORT),
+        origin: canonicalOrigin(TEST_PORT),
+        'content-type': 'application/json',
+      },
+      payload: { operation: 'REMEMBER', commandText: 'x', projectId: 'p', idempotencyKey: 'k' },
+    });
+    expect(noSession.statusCode).toBe(401);
+
+    const forgedCsrf = await app.inject({
+      method: 'POST',
+      url: '/api/v1/cognition-commands',
+      headers: {
+        host: canonicalHost(TEST_PORT),
+        origin: canonicalOrigin(TEST_PORT),
+        'x-sapilume-web-session': sessionToken,
+        'x-sapilume-csrf': 'forged',
+        'content-type': 'application/json',
+      },
+      payload: { operation: 'REMEMBER', commandText: 'x', projectId: 'p', idempotencyKey: 'k' },
+    });
+    expect(forgedCsrf.statusCode).toBe(403);
+    await app.close();
+  });
+
+  it('returns OPERATION_NOT_AVAILABLE with zero writes for CORRECT/FORGET/CHANGE_SCOPE', async () => {
+    const options = await makeServerOptions(db, DETECTED);
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    const projectId = options.userControl.createProject('Alpha').projectId;
+
+    for (const operation of ['CORRECT', 'FORGET', 'CHANGE_SCOPE']) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/cognition-commands',
+        headers: {
+          host: canonicalHost(TEST_PORT),
+          origin: canonicalOrigin(TEST_PORT),
+          'x-sapilume-web-session': sessionToken,
+          'x-sapilume-csrf': csrf,
+          'content-type': 'application/json',
+        },
+        payload: {
+          operation,
+          commandText: 'change this',
+          projectId,
+          exactQuote: 'x',
+          idempotencyKey: `browser-key-${operation}`,
+        },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.code).toBe('OPERATION_NOT_AVAILABLE');
+    }
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_explicit_commands')?.n).toBe(0);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_operations')?.n).toBe(0);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(0);
+    await app.close();
+  });
+
+  it('rejects a browser command for an unknown project', async () => {
+    const options = await makeServerOptions(db, DETECTED);
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/cognition-commands',
+      headers: {
+        host: canonicalHost(TEST_PORT),
+        origin: canonicalOrigin(TEST_PORT),
+        'x-sapilume-web-session': sessionToken,
+        'x-sapilume-csrf': csrf,
+        'content-type': 'application/json',
+      },
+      payload: {
+        operation: 'REMEMBER',
+        commandText: '记住这个',
+        projectId: 'project-invented',
+        idempotencyKey: 'browser-key-unknown-project',
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe('COGNITION_COMMAND_INVALID');
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_explicit_commands')?.n).toBe(0);
+    await app.close();
+  });
+
+  it('accepts a Binding-authenticated cognition command and reports its status', async () => {
+    const options = await makeServerOptions(db, DETECTED);
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
+    const { secret, agentRegistrationId } = await establishBinding(app, options);
+    const projectId = options.userControl.createProject('Alpha').projectId;
+    options.userControl.setAgentDefaultProject(agentRegistrationId, projectId);
+    grantRouteModel(options, projectId);
+    const target = seedEvidence(options, projectId, '请记住：internal-route-marker。');
+
+    const command = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/cognition/command',
+      headers: {
+        host: `127.0.0.1:${TEST_PORT}`,
+        'x-sapilume-agent-binding': secret,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        operation: 'DISTILL',
+        commandText: '提炼这段',
+        evidenceRefs: [target.evidenceSpanId],
+        exactQuote: null,
+        projectHint: { cwd: '/Users/test/work/alpha' },
+        idempotencyKey: 'mcp-key-1',
+        bridgeRequestId: 'bridge-1',
+      },
+    });
+    expect(command.statusCode).toBe(200);
+    expect(command.json()).toMatchObject({ outcome: 'FINAL', finalResult: 'SAVED' });
+    const operationId = command.json().operationId as string;
+
+    const status = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/cognition/status',
+      headers: {
+        host: `127.0.0.1:${TEST_PORT}`,
+        'x-sapilume-agent-binding': secret,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        operationId,
+      },
+    });
+    expect(status.statusCode).toBe(200);
+    expect(status.json()).toMatchObject({
+      outcome: 'FINAL',
+      finalResult: 'SAVED',
+      operationId,
+    });
+    await app.close();
+  });
+
+  it('rejects the bootstrap credential and browser session headers on the cognition content route', async () => {
+    const options = await makeServerOptions(db, DETECTED);
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
+    await establishBinding(app, options);
+    const { sessionToken } = await bootstrapSession(app, TEST_PORT);
+    const payload = {
+      agentType: 'codex',
+      codexInstallationId: 'codex-installation-1',
+      operation: 'REMEMBER',
+      commandText: '记住这段',
+      evidenceRefs: null,
+      exactQuote: 'x',
+      projectHint: null,
+      idempotencyKey: 'mcp-key-auth',
+      bridgeRequestId: 'bridge-auth',
+    };
+
+    // The bootstrap credential is not a Binding credential: fail closed.
+    const bootstrapAuth = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/cognition/command',
+      headers: {
+        host: `127.0.0.1:${TEST_PORT}`,
+        'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-agent-binding': TEST_CONNECTOR_CREDENTIAL,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload,
+    });
+    expect(bootstrapAuth.statusCode).toBe(401);
+    expect(bootstrapAuth.json().error.code).toBe('AGENT_BINDING_INVALID');
+
+    // A browser session header is equally not a Binding credential.
+    const browserAuth = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/cognition/command',
+      headers: {
+        host: `127.0.0.1:${TEST_PORT}`,
+        'x-sapilume-web-session': sessionToken,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload,
+    });
+    expect(browserAuth.statusCode).toBe(401);
+
+    const forged = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/cognition/status',
+      headers: {
+        host: `127.0.0.1:${TEST_PORT}`,
+        'x-sapilume-agent-binding': 'forged',
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        operationId: 'operation-1',
+      },
+    });
+    expect(forged.statusCode).toBe(401);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_explicit_commands')?.n).toBe(0);
+    await app.close();
+  });
+
+  it('answers OPERATION_NOT_AVAILABLE for a manually constructed CORRECT on the wire', async () => {
+    const options = await makeServerOptions(db, DETECTED);
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
+    const { secret } = await establishBinding(app, options);
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/cognition/command',
+      headers: {
+        host: `127.0.0.1:${TEST_PORT}`,
+        'x-sapilume-agent-binding': secret,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        operation: 'CORRECT',
+        commandText: '改掉这个',
+        evidenceRefs: null,
+        exactQuote: 'x',
+        projectHint: null,
+        idempotencyKey: 'mcp-key-correct',
+        bridgeRequestId: 'bridge-correct',
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      outcome: 'OPERATION_NOT_AVAILABLE',
+      operationId: null,
+      finalResult: null,
+    });
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_explicit_commands')?.n).toBe(0);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(0);
+    await app.close();
+  });
+
+  it('answers AGENT_DISABLED and OPERATION_UNKNOWN on the cognition surface', async () => {
+    const options = await makeServerOptions(db, DETECTED);
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
+    const { secret, agentRegistrationId } = await establishBinding(app, options);
+
+    const unknown = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/cognition/status',
+      headers: {
+        host: `127.0.0.1:${TEST_PORT}`,
+        'x-sapilume-agent-binding': secret,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        operationId: 'operation-invented',
+      },
+    });
+    expect(unknown.json()).toMatchObject({ outcome: 'OPERATION_UNKNOWN' });
+
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/agents/preference',
+      headers: {
+        host: canonicalHost(TEST_PORT),
+        origin: canonicalOrigin(TEST_PORT),
+        'x-sapilume-web-session': sessionToken,
+        'x-sapilume-csrf': csrf,
+        'content-type': 'application/json',
+      },
+      payload: { agentRegistrationId, preference: 'disabled' },
+    });
+
+    const disabled = await app.inject({
+      method: 'POST',
+      url: '/internal/v1/cognition/command',
+      headers: {
+        host: `127.0.0.1:${TEST_PORT}`,
+        'x-sapilume-agent-binding': secret,
+        'x-sapilume-contract-version': CONTRACT_VERSION_HEADER,
+        'content-type': 'application/json',
+      },
+      payload: {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        operation: 'REMEMBER',
+        commandText: '记住这段',
+        evidenceRefs: null,
+        exactQuote: 'x',
+        projectHint: null,
+        idempotencyKey: 'mcp-key-disabled',
+        bridgeRequestId: 'bridge-disabled',
+      },
+    });
+    expect(disabled.json()).toMatchObject({ outcome: 'AGENT_DISABLED' });
+    await app.close();
+  });
+});

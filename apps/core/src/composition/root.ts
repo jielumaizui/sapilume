@@ -305,6 +305,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       target.sourceIngestion = stack.sourceIngestion;
       target.configurationCatalog = stack.configurationCatalog;
       target.modelProfiles = stack.modelProfiles;
+      target.commandRouter = stack.commandRouter;
     };
 
     // Backup create/restore serialize on a process-local flag: a restore
@@ -610,6 +611,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         sourceIngestion: live.stack.sourceIngestion,
         configurationCatalog: live.stack.configurationCatalog,
         modelProfiles: live.stack.modelProfiles,
+        commandRouter: live.stack.commandRouter,
         sessionEndWatcher,
         transaction: <T>(operation: () => T): T => live.stack.db.transaction(operation),
         requestGate,

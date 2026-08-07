@@ -14,6 +14,7 @@ import {
   SqliteInstallationRepository,
   SqliteSettingsRepository,
 } from '../adapters/sqlite/installation-repository.js';
+import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
 import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
@@ -34,7 +35,14 @@ import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import { EmptyContextPort } from '../modules/agent-runtime/agent-runtime-contract.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
+import {
+  Cognition,
+  CognitionConfiguration,
+  type CognitionModelResolution,
+} from '../modules/cognition/cognition.js';
+import { COGNITION_EVIDENCE_WAIT_MAX_MS } from '../modules/cognition/cognition-contract.js';
 import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
+import { ApplicationCommandRouter } from '../application/application-command-router.js';
 import { SourceIngestion } from '../application/source-ingestion.js';
 import { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import { ModelProfileService } from '../application/model-profiles.js';
@@ -61,6 +69,9 @@ export interface CoreStack {
   sourceIngestion: SourceIngestion;
   configurationCatalog: ConfigurationCatalog;
   modelProfiles: ModelProfileService;
+  cognition: Cognition;
+  cognitionConfiguration: CognitionConfiguration;
+  commandRouter: ApplicationCommandRouter;
   connectorInbox: SqliteConnectorInboxRepository;
   connectorTurns: ConnectorTurns;
   agentGateway: LocalAgentGateway;
@@ -179,8 +190,36 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     dataLifecycle,
     transact: <T>(operation: () => T): T => database.transaction(operation),
   });
+  const durableRetryPolicy = new BoundedRetryPolicy({
+    maxAttempts: config.durableWorkMaxAttempts.value,
+    baseDelayMs: config.durableWorkBaseDelayMs.value,
+    jitterRatio: config.durableWorkJitterRatio.value,
+  });
+  const activityLog = new ActivityLog(database);
+  const needsAttention = new NeedsAttention(database);
+  const supportProjection = { db: database, activityLog, needsAttention };
+
   const cognitionModelConfiguration = new CognitionModelConfiguration(configurationStore);
-  const configurationCatalog = new ConfigurationCatalog(sourceEvidence, cognitionModelConfiguration);
+  const cognitionConfiguration = new CognitionConfiguration(configurationStore);
+  const configurationCatalog = new ConfigurationCatalog(
+    sourceEvidence,
+    cognitionModelConfiguration,
+    cognitionConfiguration,
+  );
+  // F1-05 (plan §9.5): the shared attempt budget and the structured repair
+  // bound are real configuration values consumed per adapter construction.
+  const adapterFactory = (input: {
+    endpointUrl: string;
+    modelId: string;
+    credentialSecret: string | null;
+    inputBudgetTokens: number;
+    outputBudgetTokens: number;
+  }): OpenAiCompatibleCognitionModelAdapter =>
+    new OpenAiCompatibleCognitionModelAdapter({
+      ...input,
+      totalAttempts: configurationCatalog.effectiveModelTotalAttempts(),
+      maxStructuredRepairs: configurationCatalog.effectiveModelStructuredRepairs(),
+    });
   const modelProfiles = new ModelProfileService({
     userControl,
     dataLifecycle,
@@ -188,7 +227,62 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     credentialService: LLM_PROFILE_CREDENTIAL_SERVICE,
     credentialAccountFor: llmProfileCredentialAccount,
     modelTimeoutMs: () => configurationCatalog.effectiveModelTimeoutMs(),
-    adapterFactory: (input) => new OpenAiCompatibleCognitionModelAdapter(input),
+    adapterFactory,
+  });
+  // The MODEL lane owner: cg_operations is its only durable truth. The model
+  // resolver reads the active profile and its Keychain-held secret per
+  // interpretation round; no profile means MODEL_SETUP_REQUIRED downstream.
+  const cognition = new Cognition({
+    repository: new SqliteCognitionRepository(database),
+    sourceEvidence,
+    dataLifecycle,
+    modelResolver: async (): Promise<CognitionModelResolution | null> => {
+      const active = userControl
+        .listCognitionModelProfiles()
+        .find((profile) => profile.state === 'active');
+      if (active === undefined) {
+        return null;
+      }
+      const credentialSecret =
+        active.credentialRef === null
+          ? null
+          : await deps.credentials.read(LLM_PROFILE_CREDENTIAL_SERVICE, active.credentialRef);
+      if (active.credentialRef !== null && credentialSecret === null) {
+        return null;
+      }
+      return {
+        adapter: adapterFactory({
+          endpointUrl: active.endpointUrl,
+          modelId: active.modelId,
+          credentialSecret,
+          inputBudgetTokens: active.inputBudgetTokens,
+          outputBudgetTokens: active.outputBudgetTokens,
+        }),
+        profileId: active.profileId,
+        profileGeneration: active.generation,
+        processingLocation: active.processingLocation,
+      };
+    },
+    configuration: cognitionConfiguration,
+    userId: () => userControl.getState().userId,
+    modelTimeoutMs: () => configurationCatalog.effectiveModelTimeoutMs(),
+    evidenceWaitMaxMs: () => COGNITION_EVIDENCE_WAIT_MAX_MS,
+    retryPolicy: durableRetryPolicy,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    onTerminalFailure: (failure) => {
+      recordActivityWithAttention(
+        supportProjection,
+        'COGNITION_MODEL_WORK_FAILED',
+        'cognition-operation',
+        failure.operationId,
+        `cognition operation exhausted bounded retries (${failure.errorCode})`,
+      );
+    },
+  });
+  const commandRouter = new ApplicationCommandRouter({
+    cognition,
+    userControl,
+    interactiveBudgetMs: config.cognitionCommandInteractiveBudgetMs.value,
   });
   const connectorInbox = new SqliteConnectorInboxRepository(database);
   const connectorTurns = new ConnectorTurns(new SqliteConnectorTurnRepository(database));
@@ -229,21 +323,15 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     database,
   });
 
-  const durableRetryPolicy = new BoundedRetryPolicy({
-    maxAttempts: config.durableWorkMaxAttempts.value,
-    baseDelayMs: config.durableWorkBaseDelayMs.value,
-    jitterRatio: config.durableWorkJitterRatio.value,
-  });
-  const activityLog = new ActivityLog(database);
-  const needsAttention = new NeedsAttention(database);
-  const supportProjection = { db: database, activityLog, needsAttention };
-
   // The same lifecycle registry for boot, restore switch and staging
   // reconciliation. Propagation order is durable work contract.
   const lifecycleRegistry = new LifecycleParticipantRegistry();
   lifecycleRegistry.register(new ConnectorCaptureLifecycle(connectorInbox, connectorTurns));
   lifecycleRegistry.register(agentRuntime);
   lifecycleRegistry.register(sourceEvidence);
+  // F1-05: the Cognition delete sweep discards in-flight MODEL work of a
+  // deleted source before SourceEvidence physically erases it.
+  lifecycleRegistry.register(cognition);
   dataLifecycle.attachLifecycle({
     participants: lifecycleRegistry.ordered(),
     sourceResolution: sourceEvidence,
@@ -264,6 +352,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   // reconstructs scheduling state at boot or after a restore switch.
   connectorInbox.recoverExpiredClaims(Date.now());
   dataLifecycle.recoverExpiredClaims(Date.now());
+  cognition.recoverExpiredClaims(Date.now());
 
   const synchronizeFailureProjection = (): void => {
     const inboxSummary = connectorInbox.terminalFailureSummary();
@@ -303,12 +392,15 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const ownerWorkRegistry = new OwnerWorkRegistry();
   ownerWorkRegistry.register(captureWork);
+  ownerWorkRegistry.register(cognition);
   ownerWorkRegistry.register(dataLifecycle);
   const durableWorkRunner = new DurableWorkRunner({
     registry: ownerWorkRegistry,
     lanes: {
       CAPTURE: { claimLimit: 100, concurrency: 1 },
-      MODEL: { claimLimit: 1, concurrency: 1 },
+      // F1-05 (plan §9.5): cognition.model.concurrency is a real value (F1
+      // allows exactly 1); the runner independently refuses anything else.
+      MODEL: { claimLimit: 1, concurrency: configurationCatalog.effectiveModelConcurrency() },
       MAINTENANCE: { claimLimit: 100, concurrency: 1 },
     },
     afterLanePass: (lane) => {
@@ -361,6 +453,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     connectorInbox,
     connectorTurns,
     agentGateway,
+    cognition,
+    cognitionConfiguration,
+    commandRouter,
     lifecycleRegistry,
     ownerWorkRegistry,
     durableWorkRunner,

@@ -30,8 +30,8 @@
 | F1-01 | VERIFIED | `4fbe3bc5af481cb0a9c5f2679820f8de63c07151` | 见下 | 独立复审见下 |
 | F1-02 | VERIFIED | `a7014f92cffd83e78ddab823b2f850cd90bd19cf` | 见下 | 独立复审见下 |
 | F1-03 | VERIFIED | `2dd611d1d191f324733c98776142ad487a45a58b` | 见下 | 独立复审见下 |
-| F1-04 | IMPLEMENTED_PENDING_REVIEW | — | 见下 | 待独立复审 |
-| F1-05 | NOT_STARTED | — | — | — |
+| F1-04 | VERIFIED | `e3feb3ef9f4d1ebee0435a572e2f5aecdd16eb5b` | 见下 | 独立复审见下 |
+| F1-05 | IMPLEMENTED_PENDING_REVIEW | — | 见下 | 待独立复审 |
 | F1-06 | NOT_STARTED | — | — | — |
 | F1-07 | NOT_STARTED | — | — | — |
 | F1-08 | NOT_STARTED | — | — | — |
@@ -304,3 +304,70 @@
 - repository CAS 失败在 user-control.ts 映射为 `UserControlStateCorrupt`（语义应为 conflict；经序列化 loopback 命令队列实际不可达）；owner：后续触碰 profile 状态机的切片。
 - 模型卡 profile 级 `timeoutMs` 声明字段与 catalog `cognition.model.timeout_ms` 并存（表契约保留字段；operative bound 为 catalog 有效值）；同卡两个「超时」输入有轻微误导风险，F1-09 Settings 整合时合并或标注；owner：F1-09。
 - §9.5 完整展示矩阵（saved/revision/owner/scope 逐项）在超时配置 UI 沿用 F1-02 FileConfigCard 先例未全量呈现，API 层字段齐全；owner：F1-09。
+
+## F1-05：显式 Cognition 命令纵向闭环
+
+**base**：`e3feb3ef9f4d1ebee0435a572e2f5aecdd16eb5b`
+**预期切片提交信息**：`feat(cognition): deliver the explicit command pipeline`
+**migration delta**：新增 `0022_f1_explicit_cognition.sql`（`cg_triggers`、`cg_operations`（MODEL work 唯一耐久状态/claim/lease/retry，14 态固定状态机 + claim 三元组/终态/retry 形状 CHECK）、`cg_explicit_commands`（channel+idempotency key 唯一、最终结果投影、HOOK channel 预留）、`cg_interpretations`、`cg_proposals`（proposal identity UNIQUE）、`cg_cognitions`、`cg_revisions`（UNIQUE(cognition_id, revision_no) + 删除擦除列预留）、`cg_revision_evidence`、`cg_model_calls`（只 ID/预算/时延/状态/错误码，列清单测试钉死无正文）；predecessor shape guard 要求 0021 inbox/lifecycle 形状，FK=0）。Connector contract v9→v10 原子升级（`cognition_command`/`cognition_command_status` + Binding-authenticated internal route schema；Core/bridge/fixtures/测试同切片更新，无版本并存）。ConfigurationCatalog 同切片注册 4 个 `cognition.*` key（§9.5 F1-05 行）并全部真实消费。
+
+### RED 测试名与最初失败（先于实现可复现）
+
+| RED 测试 | 最初失败 |
+|---|---|
+| `migrates an empty v21 database forward into the explicit cognition schema` 等 5 项 0022 测试 + 14 处版本数组断言 | `runMigrations` 返回 `[.., 21]` 而非 `[.., 22]`（0022 不存在），首跑 19 failed |
+| `round-trips the trigger/operation/command join and the idempotency lookup` 等 9 项 cognition-repository 测试 | `adapters/sqlite/cognition-repository.js` 不存在，collect 失败（0 测试可收集） |
+| `saves the first cognition revision for an explicit REMEMBER over an exact EvidenceRef` 等 29 项 cognition 模块测试 | 同上（cognition.ts / cognition-repository.js 不存在，collect 失败） |
+| `drives a browser command to its honest FINAL within the interactive budget` 等 8 项 router 测试 | `application/application-command-router.js` 不存在，collect 失败 |
+| `resolves a unique quote to a byte-verified sub-span and reuses it on replay` 等 6 项 exact-quote 测试 | `sourceEvidence.resolveExactQuote is not a function` |
+| `consumes the configured total attempt budget: totalAttempts=1 issues no transient retry` 等 3 项 adapter 预算测试 | adapter 不接受 totalAttempts/maxStructuredRepairs（构造参数未知被忽略，行为不变） |
+| `serves the four F1-05 cognition.* entries with their fixed defaults and bounds` 等 3 项 catalog 测试 | describe() 只有 2 个条目（4 个 key 未注册） |
+| `lists exactly the three F1-05 tools and advertises only REMEMBER/DISTILL` 等 5 项 MCP 测试 + 3 项 core-client 测试 | `buildConnectorMcpServer` 单参签名、core-client 无 cognitionCommand 方法 |
+| `serves an honest FINAL receipt for a browser command over an exact EvidenceRef, and replays it` 等 8 项 server 路由测试 | 路由不存在（404） |
+
+实现后同一批全绿；过程中如实修复的红→绿迭代：adapter 内部 transient 重试使「round 级 retry」测试需全部 3 次预算失败才进 retry_pending；claimDue next_run 1ms 级早退（driveAll 提前返回）改 deadline 语义；resolveTo 曾错误地把 barrier 观察点移到 resolution（delete-before-resolution 会漏 REFUSED），修为 submit 冻结观察 + resolution 即查 barrier。
+
+### 门禁命令与计数
+
+| 命令 | 结果 | 计数 |
+|---|---|---|
+| focused：`vitest run`（sqlite、cognition-repository、cognition 模块、exact-quote、router、catalog、adapter/schema、model-profiles、core-stack、durable-work、composition 全部、gateway 全部、server、source-evidence、cross-slice、control-center client、mcp-main、core-client） | PASS | 见全量 |
+| `pnpm build` | PASS | — |
+| `pnpm typecheck` | PASS（strict，含 tsconfig.test/e2e） | — |
+| `pnpm test` | PASS | Core 667 + Connector 70 + Control Center 44 = **781**（F1-04 下限 698，本切片 +83：Core +74（cognition 模块 31、cognition-repository 9、router 8、exact-quote 6、sqlite migration +5、server +8、catalog +3、adapter +3、core-stack +1）、Connector +7（core-client +3、mcp-main 重写 2→6）、Control Center +2（cognition client 命令）） |
+| `pnpm test:e2e` | PASS（首跑 f1-model-profile smoke 因 E2E contract server 未随扩展 schema 更新而失败，同切片修复后复跑通过） | Playwright **34/34** |
+| `git diff --check` | PASS | 无 whitespace 错误 |
+
+### 删除的旧路径
+
+- `buildConnectorMcpServer(statusProvider)` 单诊断工具签名：由三工具 handlers 签名（connector_status + cognition_command + cognition_command_status）取代，MCP 不再有「只有 content-free 工具」的形态；
+- adapter 内硬编码的 3 次总预算 / 1 次 repair 常量：成为 `cognition.model.total_attempts`/`cognition.model.structured_repair` 的默认值（常量保留为默认声明），adapter 每次构造消费 catalog 有效值（越界构造即拒）；
+- model output batch 的 F1-04 四字段形状：由八字段（+scope/allowedInfluence/persistence）取代，wire JSON Schema、Zod、fixtures、E2E contract server 同切片原子更新，无新旧并存；
+- MODEL lane 空 registry 状态（F1-03 预留）：由真实 `cognition` participant（`cg_operations` 真值）取代，core-stack 测试同步钉住；
+- 未新增任何：第二结果表、Outbox、channel 分叉 pipeline、MCP 采集路径、假 handler、Embedding/Reranker 控件。
+
+### 已知限制（非本切片目标）
+
+- 「主动交付一次」的 Hook systemMessage / Control Center notification 通道随 F1-06/F1-09 的真实 consumer 落地；本切片的交付是同步 API 响应（final 即在响应同事务标记 `notification_delivered_at_ms`，投影列与 at-most-once 语义已钉住）与 MCP/browser 拉取式 status。
+- Target 优先级第 3 级（同 Project 有界最近 Agent reply/topic）与「完整对话」整段目标随 F1-06 Hook 上下文落地；本切片为明确 EvidenceRef 与唯一 exact quote，缺 hint 即 NEEDS_TARGET。
+- USER_GLOBAL 一律窄化为 PROJECT + SAVED_WITH_LIMITS；「原话明确跨项目意图」与 AuthorizedScopeChange 的显式扩大属 F1-07/F1-10。CONFLICT→CONFLICT_RETRY_REQUIRED 已在状态机/映射中就位，F1-05 的 new-cognition-only 提交路径不可达（head CAS 后继 revision 属 F1-07）。
+- 文件 Source 的 delete barrier 目标键属 F1-10（本切片 delete sweep 覆盖 SOURCE_ID 对话源）；TURN_SCOPED/LEGACY restore 重放路径的 cg 扫描同属 F1-10。
+- 重复/语义 reinforcement 关闭（F1-06）；exact duplicate 经 proposal identity 收敛 NO_CHANGE 已可用。DEFERRED proposal 行（多余 admissible interpretation）只记录不消费，F1-07 relations 接手。
+- Diagnostics 尚无 MODEL lane/cognition 面板（F1-09）；MODEL 终态失败经 Activity Log + Needs Attention 投影可见。
+- E2E 无新增页面（浏览器命令入口的完整体验属 F1-09 认知工坊）；34 项既有 E2E 证明 F0/F1-02/F1-04 无退化。
+
+### 复审
+
+独立 Standards/Goals 复审已执行（staged diff `e3feb3ef9f4d1ebee0435a572e2f5aecdd16eb5b`..staged）：Standards 1 major + 若干 minor；Goals PASS。本切片不写尚未产生的产品 commit SHA；最终 SHA 由紧随其后的蓝图提交记录。
+
+**Major M1（已修）**：AllowedInfluence 交集缺生产路径断言（计划 RED 清单「scope/role/influence cap」项）。新增 2 个模块级测试：`intersects the proposed AllowedInfluence with the type ceiling before persisting`（UserPreference 提出 PLANNING/EVOLUTION_INPUT 越上限，交集截断后断言 `cg_revisions.allowed_influence_json` 与 `cg_proposals.effective_allowed_influence_json` 均为 `["RETRIEVAL","EXPRESSION"]`）与 `drops a candidate whose AllowedInfluence intersection is empty instead of saving it`（空交集候选丢弃 → FAILED `COGNITION_NO_ADMISSIBLE_INTERPRETATION`，零 cognition/revision/proposal 落库）。
+
+**Minor 顺手已修**：`source-evidence.ts` `findSourceDeletionTarget` 签名行被并行的格式瑕疵已还原。
+
+**Minor 记录后续 owner（不改代码）**：
+
+- `SAVED_WITH_LIMITS` 缺双语 userAction/扩大入口指引（detailCode `SCOPE_NARROWED_TO_PROJECT` 已在）；owner：F1-09，届时未补升级 major。
+- `FAILED` 终态无 userAction 引导；owner：F1-09。
+- `CONFLICT`/head CAS 在 F1-05 的 new-cognition-only 提交路径不可达且无测试；owner：F1-07 引入 successor revision 时必须补 head-CAS 冲突测试。
+
+**修复后复跑**：cognition 模块 31/31（初跑全量时 `waits bounded…` 一次瞬态失败：5ms 等待上限在满负载下于首次 drive 前即过期——修为确定性 deadline 控制（backdate receipt 后由状态机自身转换），`resolves and saves…late-arriving` 的 driveAll 早退竞态修为 deadline 驱动 driveUntilFinal；cognition 套件随后 8 连跑稳定）；全量 build/typecheck PASS；`pnpm test` Core 667 + Connector 70 + CC 44 = **781**；`pnpm test:e2e` **34/34**；`git diff --cached --check` PASS。

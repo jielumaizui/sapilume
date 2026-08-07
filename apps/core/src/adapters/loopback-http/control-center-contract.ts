@@ -403,3 +403,58 @@ export const ControlCenterErrorSchema = z
       .strict(),
   })
   .strict();
+
+/**
+ * The browser explicit cognition command (F1-05): session + CSRF guarded,
+ * project from the validated body. CORRECT/FORGET/CHANGE_SCOPE are
+ * enumerated for wire stability but return OPERATION_NOT_AVAILABLE with zero
+ * writes until F1-10; the Control Center does not advertise them.
+ */
+export const BrowserCognitionCommandRequestSchema = z
+  .object({
+    operation: z.enum(['REMEMBER', 'DISTILL', 'CORRECT', 'FORGET', 'CHANGE_SCOPE']),
+    commandText: z.string().min(1).max(2000),
+    projectId: z.string().min(1),
+    evidenceRefs: z.array(z.string().min(1)).min(1).max(16).nullable().default(null),
+    exactQuote: z.string().min(1).max(2000).nullable().default(null),
+    idempotencyKey: z.string().min(1).max(200),
+  })
+  .strict()
+  .superRefine((command, context) => {
+    if (command.evidenceRefs !== null && command.exactQuote !== null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['exactQuote'],
+        message: 'a command carries at most one target hint',
+      });
+    }
+  });
+export type BrowserCognitionCommandRequest = z.infer<typeof BrowserCognitionCommandRequestSchema>;
+
+export const BrowserCognitionFinalResultSchema = z.enum([
+  'SAVED',
+  'SAVED_WITH_LIMITS',
+  'NO_CHANGE',
+  'NEEDS_TARGET',
+  'NEEDS_SCOPE',
+  'MODEL_SETUP_REQUIRED',
+  'MODEL_PERMISSION_REQUIRED',
+  'CONFLICT_RETRY_REQUIRED',
+  'REFUSED',
+  'FAILED',
+]);
+export type BrowserCognitionFinalResult = z.infer<typeof BrowserCognitionFinalResultSchema>;
+
+/** The honest receipt: either the final result or PROCESSING (never "saved" early). */
+export const BrowserCognitionCommandResponseSchema = z
+  .object({
+    outcome: z.enum(['FINAL', 'PROCESSING']),
+    operationId: z.string().min(1),
+    commandId: z.string().min(1),
+    finalResult: BrowserCognitionFinalResultSchema.nullable(),
+    cognitionId: z.string().min(1).nullable(),
+    detailCode: z.string().min(1).nullable(),
+    userAction: z.object({ zh: z.string().min(1), en: z.string().min(1) }).strict().nullable(),
+  })
+  .strict();
+export type BrowserCognitionCommandResponse = z.infer<typeof BrowserCognitionCommandResponseSchema>;

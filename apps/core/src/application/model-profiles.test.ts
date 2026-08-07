@@ -18,6 +18,7 @@ import { UserControl } from '../modules/user-control/user-control.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
 import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
+import { CognitionConfiguration } from '../modules/cognition/cognition.js';
 import { ConfigurationCatalog } from './configuration-catalog.js';
 import {
   ModelContextCapabilityInsufficient,
@@ -98,6 +99,9 @@ class SmokeContractServer {
                   targetSpanIds: [firstSpan?.spanId ?? 'missing'],
                   sourceRevisionIds: [firstSpan?.sourceRevisionId ?? 'missing'],
                   uncertainty: 'LOW',
+                  scope: 'PROJECT',
+                  allowedInfluence: ['RETRIEVAL', 'REASONING'],
+                  persistence: 'DURABLE',
                 },
               ],
             }),
@@ -147,7 +151,11 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       configurationStore,
     );
     const cognitionModelConfiguration = new CognitionModelConfiguration(configurationStore);
-    catalog = new ConfigurationCatalog(sourceEvidence, cognitionModelConfiguration);
+    catalog = new ConfigurationCatalog(
+      sourceEvidence,
+      cognitionModelConfiguration,
+      new CognitionConfiguration(configurationStore),
+    );
     credentials = new InMemorySecureCredentialStore();
     service = new ModelProfileService({
       userControl,

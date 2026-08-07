@@ -10,6 +10,7 @@ import {
   type CognitionModelCallOptions,
   type CognitionModelPort,
   type CognitionModelRequest,
+  type CognitionModelResult,
 } from '../../modules/cognition/cognition-model-port.js';
 import {
   COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA,
@@ -34,6 +35,16 @@ export interface OpenAiCompatibleAdapterConfig {
   readonly credentialSecret: string | null;
   readonly inputBudgetTokens: number;
   readonly outputBudgetTokens: number;
+  /**
+   * Shared outbound budget of one logical call (cognition.model.total_attempts
+   * effective value; defaults to the plan fixed 3).
+   */
+  readonly totalAttempts?: number | undefined;
+  /**
+   * Structured repairs allowed inside the shared budget
+   * (cognition.model.structured_repair effective value; defaults to 1).
+   */
+  readonly maxStructuredRepairs?: number | undefined;
 }
 
 interface ChatMessage {
@@ -61,6 +72,9 @@ type OutputValidation =
 const DEADLINE_ABORT_REASON = 'sapilume-model-deadline';
 
 export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort {
+  private readonly totalAttempts: number;
+  private readonly maxStructuredRepairs: number;
+
   constructor(private readonly adapterConfig: OpenAiCompatibleAdapterConfig) {
     if (classifyModelEndpoint(adapterConfig.endpointUrl) === null) {
       throw new CognitionModelPermanentFailure(
@@ -80,14 +94,31 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
         'model id and budgets are outside their bounds',
       );
     }
+    this.totalAttempts = adapterConfig.totalAttempts ?? COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET;
+    this.maxStructuredRepairs =
+      adapterConfig.maxStructuredRepairs ?? COGNITION_MODEL_MAX_STRUCTURED_REPAIRS;
+    if (
+      !Number.isInteger(this.totalAttempts) ||
+      this.totalAttempts < 1 ||
+      this.totalAttempts > COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET ||
+      !Number.isInteger(this.maxStructuredRepairs) ||
+      this.maxStructuredRepairs < 0 ||
+      this.maxStructuredRepairs > COGNITION_MODEL_MAX_STRUCTURED_REPAIRS
+    ) {
+      throw new CognitionModelPermanentFailure(
+        'MODEL_ENDPOINT_INVALID',
+        'the shared attempt budget and structured repair bound are outside their ranges',
+      );
+    }
   }
 
   async interpret(
     request: CognitionModelRequest,
     options: CognitionModelCallOptions,
-  ): Promise<CognitionInterpretationBatch> {
-    let budget = COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET;
-    let repairsLeft = COGNITION_MODEL_MAX_STRUCTURED_REPAIRS;
+  ): Promise<CognitionModelResult> {
+    let budget = this.totalAttempts;
+    let repairsLeft = this.maxStructuredRepairs;
+    const totalBudget = this.totalAttempts;
     let messages = this.buildMessages(request);
     while (budget > 0) {
       budget -= 1;
@@ -98,11 +129,31 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
         if (error instanceof CognitionModelTransientFailure && budget > 0) {
           continue;
         }
+        if (error instanceof CognitionModelTransientFailure) {
+          throw new CognitionModelTransientFailure(
+            error.code,
+            error.message,
+            error.httpStatus,
+            totalBudget - budget,
+          );
+        }
+        if (error instanceof CognitionModelPermanentFailure) {
+          throw new CognitionModelPermanentFailure(
+            error.code,
+            error.message,
+            error.httpStatus,
+            totalBudget - budget,
+          );
+        }
         throw error;
       }
       const validation = this.validateOutput(content, request);
       if (validation.ok) {
-        return validation.batch;
+        return {
+          batch: validation.batch,
+          httpAttempts: totalBudget - budget,
+          repairsUsed: this.maxStructuredRepairs - repairsLeft,
+        };
       }
       if (repairsLeft > 0 && budget > 0) {
         repairsLeft -= 1;
@@ -112,10 +163,17 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
       throw new CognitionModelPermanentFailure(
         'MODEL_OUTPUT_INVALID',
         `the model returned unusable structured output (${validation.issues[0] ?? 'invalid'})`,
+        null,
+        totalBudget - budget,
       );
     }
     // Unreachable: the loop either returns or throws, but keep the bound explicit.
-    throw new CognitionModelTransientFailure('MODEL_HTTP_TRANSIENT', 'attempt budget exhausted');
+    throw new CognitionModelTransientFailure(
+      'MODEL_HTTP_TRANSIENT',
+      'attempt budget exhausted',
+      null,
+      totalBudget,
+    );
   }
 
   private buildMessages(request: CognitionModelRequest): ChatMessage[] {
@@ -134,6 +192,14 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
         requestId: request.requestId,
         triggerKind: request.triggerKind,
         allowedTypes: request.allowedTypes,
+        ...(request.explicitCommand === undefined
+          ? {}
+          : {
+              explicitCommand: {
+                operation: request.explicitCommand.operation,
+                commandText: request.explicitCommand.commandText,
+              },
+            }),
         spans: request.spans.map((span) => ({
           spanId: span.spanId,
           sourceRevisionId: span.sourceRevisionId,

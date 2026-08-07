@@ -1231,6 +1231,33 @@ export class LocalAgentGateway {
   }
 
   /**
+   * The Binding-credential gate of the v10 cognition content routes (F1-05).
+   * Only the Binding secret is accepted: the bootstrap credential and
+   * browser session headers both fail closed here.
+   */
+  authenticateCognitionBinding(
+    agentType: SupportedAgentType,
+    codexInstallationId: string,
+    presentedSecret: string | undefined,
+  ): { agentRegistrationId: string; preference: 'enabled' | 'disabled' } {
+    const connection = this.dependencies.userControl
+      .listAgentConnections()
+      .find((entry) => entry.agentType === agentType);
+    if (connection === undefined) {
+      throw new LocalAgentGatewayNotSynced();
+    }
+    this.authenticateBinding(
+      connection.agentRegistrationId,
+      codexInstallationId,
+      presentedSecret,
+    );
+    return {
+      agentRegistrationId: connection.agentRegistrationId,
+      preference: connection.preference,
+    };
+  }
+
+  /**
    * Re-reads the canonical owners after an asynchronous Context operation.
    * Context permission is intentionally absent: revocation is prospective,
    * while Delete and Agent/session closure invalidate an in-flight commit.

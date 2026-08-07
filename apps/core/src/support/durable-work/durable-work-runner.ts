@@ -50,6 +50,11 @@ export class DurableWorkRunner {
     }
   }
 
+  /** Diagnostics seam: the configured concurrency of one lane (read-only). */
+  laneConcurrency(lane: OwnerWorkLane): number {
+    return this.dependencies.lanes[lane].concurrency;
+  }
+
   /** Runs one pass of every lane. Returns the number of claims attempted. */
   async runDueNow(): Promise<number> {
     let attempted = 0;

@@ -5,7 +5,10 @@
       "type": "OperationalLearning",
       "targetSpanIds": ["smoke-span-1"],
       "sourceRevisionIds": ["smoke-revision-1"],
-      "uncertainty": "LOW"
+      "uncertainty": "LOW",
+      "scope": "PROJECT",
+      "allowedInfluence": ["RETRIEVAL", "REASONING"],
+      "persistence": "DURABLE"
     }
   ]
 }

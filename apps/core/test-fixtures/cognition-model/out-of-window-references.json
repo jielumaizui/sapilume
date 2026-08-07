@@ -5,7 +5,10 @@
       "type": "OperationalLearning",
       "targetSpanIds": ["user-span-999"],
       "sourceRevisionIds": ["user-revision-999"],
-      "uncertainty": "MEDIUM"
+      "uncertainty": "MEDIUM",
+      "scope": "PROJECT",
+      "allowedInfluence": ["RETRIEVAL"],
+      "persistence": "DURABLE"
     }
   ]
 }

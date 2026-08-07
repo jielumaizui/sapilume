@@ -59,7 +59,7 @@ describe('sqlite adapter', () => {
   it('applies migrations transactionally and never re-runs them', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     const first = runMigrations(db, defaultMigrationsDir);
-    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
     const second = runMigrations(db, defaultMigrationsDir);
     expect(second).toEqual([]);
     const tables = db.all<{ name: string }>(
@@ -102,6 +102,15 @@ describe('sqlite adapter', () => {
       'app_activity_log',
       'app_needs_attention',
       'app_gap_marker_projection_receipts',
+      'cg_triggers',
+      'cg_operations',
+      'cg_explicit_commands',
+      'cg_interpretations',
+      'cg_proposals',
+      'cg_cognitions',
+      'cg_revisions',
+      'cg_revision_evidence',
+      'cg_model_calls',
     ]) {
       expect(names).toContain(expected);
     }
@@ -174,7 +183,7 @@ describe('sqlite adapter', () => {
     );
 
     expect(runMigrations(db, defaultMigrationsDir)).toEqual([
-      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
     ]);
     expect(
       db.get<{ locale: string; onboarding_step: string }>(
@@ -378,7 +387,7 @@ describe('sqlite adapter', () => {
                2, 'RETRYABLE_LEGACY_FAILURE', NULL)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20, 21]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20, 21, 22]);
     expect(
       db.all<{ name: string }>('PRAGMA table_info(dl_lifecycle_operations)'),
     ).toEqual(
@@ -533,7 +542,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17, 18, 19, 20, 21]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17, 18, 19, 20, 21, 22]);
     expect(
       db.get<{ last_stop_cycle: number }>(
         "SELECT last_stop_cycle FROM lag_connector_turns WHERE turn_id = 'turn-1'",
@@ -680,7 +689,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
 
     expect(
       db.get<{
@@ -887,7 +896,7 @@ describe('sqlite adapter', () => {
       sha256Hex(payloads.b1),
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
 
     const sources = db.all<{
       source_id: string;
@@ -1014,7 +1023,7 @@ describe('sqlite adapter', () => {
                NULL, 'content-orphan', NULL, NULL, NULL, NULL, NULL, 100, 101)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
 
     expect(
       db.get<{ project_id: string | null; project_status: string }>(
@@ -1109,7 +1118,7 @@ describe('sqlite adapter', () => {
                'content-1', 1, 2, 0, NULL, 10, 10, 11)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
 
     expect(
       db.get<{ project_id: string | null; project_status: string }>(
@@ -1140,7 +1149,7 @@ describe('sqlite adapter', () => {
        WHERE use_kind = 'NEW_CONVERSATION_CAPTURE'`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
 
     expect(
       db.all<{ use_kind: string; current_generation: number }>(
@@ -1215,7 +1224,7 @@ describe('sqlite adapter', () => {
        WHERE use_kind = 'CONTEXT_DELIVERY'`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
 
     const users = db.all<{ user_id: string; onboarding_step: string }>(
       'SELECT user_id, onboarding_step FROM uc_users',
@@ -1238,7 +1247,7 @@ describe('sqlite adapter', () => {
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
     ]);
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
 
     expect(
       db.all<{ use_kind: string; current_generation: number }>(
@@ -1344,7 +1353,7 @@ describe('sqlite adapter', () => {
       legacyKey,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
 
     expect(
       db.get<{ generation: number }>(
@@ -1445,7 +1454,7 @@ describe('sqlite adapter', () => {
     v20InboxRow(2, 'accepted', 2, 'SIMULATED_DRAIN_FAILURE');
     v20InboxRow(3, 'failed', 5, 'SIMULATED_TERMINAL_FAILURE');
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22]);
 
     expect(
       db.all<{ name: string }>("SELECT name FROM pragma_table_info('lag_connector_inbox')").map(
@@ -1503,7 +1512,7 @@ describe('sqlite adapter', () => {
          ('operation-legacy', 'connector-capture', 0, 'failed', 5, NULL, 'TERMINAL', NULL, 9)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22]);
 
     expect(
       db.all<{
@@ -1599,7 +1608,7 @@ describe('sqlite adapter', () => {
       ['registration-legacy', 'session-legacy'].join('\u0000'),
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22]);
 
     expect(
       db.all<{ source_id: string; alias_key: string; legacy_source_id: string; created_at_ms: number }>(
@@ -1649,5 +1658,179 @@ describe('sqlite adapter', () => {
       );
     };
     expect(insertRunningWithoutToken).toThrow(/invalid ConnectorInbox event state/);
+  });
+
+  it('migrates an empty v21 database forward into the explicit cognition schema', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'v21-migrations', 21));
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([22]);
+
+    const names = db
+      .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      .map((row) => row.name);
+    for (const expected of [
+      'cg_triggers',
+      'cg_operations',
+      'cg_explicit_commands',
+      'cg_interpretations',
+      'cg_proposals',
+      'cg_cognitions',
+      'cg_revisions',
+      'cg_revision_evidence',
+      'cg_model_calls',
+    ]) {
+      expect(names).toContain(expected);
+    }
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('refuses the explicit cognition migration on a pre-0021 predecessor shape', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'v20-migrations', 20));
+    // Apply 0022 alone: without the 0021 inbox/lifecycle shape its guard must
+    // abort before any cg_* table exists.
+    const onlyTwentyTwo = join(dir, 'only-0022');
+    mkdirSync(onlyTwentyTwo);
+    copyFileSync(
+      join(defaultMigrationsDir, '0022_f1_explicit_cognition.sql'),
+      join(onlyTwentyTwo, '0022_f1_explicit_cognition.sql'),
+    );
+
+    expect(() => runMigrations(db, onlyTwentyTwo)).toThrow();
+    expect(
+      db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'cg_operations'",
+      )?.n,
+    ).toBe(0);
+  });
+
+  it('enforces the MODEL work state machine and terminal/claim shape on cg_operations', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    db.run(
+      `INSERT INTO cg_triggers
+         (trigger_id, kind, source_revision_id, observed_deletion_generation,
+          processor_version, priority, created_at_ms)
+       VALUES ('trigger-1', 'EXPLICIT_COMMAND', NULL, 0, 'f1-explicit-v1', 100, 1)`,
+    );
+    const insertOperation = (state: string, terminalAtMs: number | null): void => {
+      db.run(
+        `INSERT INTO cg_operations
+           (operation_id, trigger_id, state, input_digest, interpretation_rounds,
+            retry_count, created_at_ms, updated_at_ms, terminal_at_ms)
+         VALUES (?, 'trigger-1', ?, 'sha256:test', 0, 0, 1, 1, ?)`,
+        `operation-${state}`,
+        state,
+        terminalAtMs,
+      );
+    };
+    // A non-terminal state with a terminal timestamp violates the shape contract.
+    expect(() => insertOperation('received', 5)).toThrow();
+    // A terminal state without its timestamp violates the shape contract.
+    expect(() => insertOperation('completed', null)).toThrow();
+    // An unknown state is outside the fixed machine.
+    expect(() => insertOperation('processing', null)).toThrow();
+    // retry_pending must carry its next run; a bare retry row is rejected.
+    expect(() =>
+      db.run(
+        `INSERT INTO cg_operations
+           (operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms)
+         VALUES ('operation-retry', 'trigger-1', 'retry_pending', 'sha256:test', 1, 1)`,
+      ),
+    ).toThrow();
+    expect(() => insertOperation('received', null)).not.toThrow();
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('pins proposal identity and command idempotency as unique durable keys', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    db.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-1', 'Project', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_triggers
+         (trigger_id, kind, source_revision_id, observed_deletion_generation,
+          processor_version, priority, created_at_ms)
+       VALUES ('trigger-1', 'EXPLICIT_COMMAND', NULL, 0, 'f1-explicit-v1', 100, 1),
+              ('trigger-2', 'EXPLICIT_COMMAND', NULL, 0, 'f1-explicit-v1', 100, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_operations
+         (operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms)
+       VALUES ('operation-1', 'trigger-1', 'received', 'sha256:test', 1, 1),
+              ('operation-2', 'trigger-2', 'received', 'sha256:test', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_explicit_commands
+         (command_id, operation_id, channel, command_kind, command_text, project_id,
+          caller_idempotency_key, agent_registration_id, created_at_ms)
+       VALUES ('command-1', 'operation-1', 'MCP', 'REMEMBER', 'remember this', 'project-1',
+               'caller-key-1', 'registration-1', 1)`,
+    );
+    // The same caller key on the same channel never creates a second command.
+    expect(() =>
+      db.run(
+        `INSERT INTO cg_explicit_commands
+           (command_id, operation_id, channel, command_kind, command_text, project_id,
+            caller_idempotency_key, agent_registration_id, created_at_ms)
+         VALUES ('command-2', 'operation-2', 'MCP', 'REMEMBER', 'remember this', 'project-1',
+                 'caller-key-1', 'registration-1', 1)`,
+      ),
+    ).toThrow();
+    // A browser command never carries an agent identity.
+    expect(() =>
+      db.run(
+        `INSERT INTO cg_explicit_commands
+           (command_id, operation_id, channel, command_kind, command_text, project_id,
+            caller_idempotency_key, agent_registration_id, created_at_ms)
+         VALUES ('command-3', 'operation-2', 'BROWSER', 'REMEMBER', 'remember this', 'project-1',
+                 'caller-key-2', 'registration-1', 1)`,
+      ),
+    ).toThrow();
+    db.run(
+      `INSERT INTO cg_proposals
+         (proposal_id, proposal_identity, operation_id, canonical_statement,
+          statement_digest, type, effective_scope, scope_project_id,
+          effective_allowed_influence_json, temporal_validity, disposition, created_at_ms)
+       VALUES ('proposal-1', 'identity-1', 'operation-1', 'statement', 'sha256:s',
+               'UserPreference', 'PROJECT', 'project-1', '["RETRIEVAL"]', 'STANDING',
+               'DEFERRED', 1)`,
+    );
+    // Proposal identity is the single dedupe truth: a second row cannot reuse it.
+    expect(() =>
+      db.run(
+        `INSERT INTO cg_proposals
+           (proposal_id, proposal_identity, operation_id, canonical_statement,
+            statement_digest, type, effective_scope, scope_project_id,
+            effective_allowed_influence_json, temporal_validity, disposition, created_at_ms)
+         VALUES ('proposal-2', 'identity-1', 'operation-2', 'statement', 'sha256:s',
+                 'UserPreference', 'PROJECT', 'project-1', '["RETRIEVAL"]', 'STANDING',
+                 'DEFERRED', 1)`,
+      ),
+    ).toThrow();
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('keeps cg_model_calls content-free: only ids, budget, latency, status and error code', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    expect(
+      db
+        .all<{ name: string }>("SELECT name FROM pragma_table_info('cg_model_calls') ORDER BY name")
+        .map((column) => column.name),
+    ).toEqual([
+      'created_at_ms',
+      'error_code',
+      'http_attempts',
+      'latency_ms',
+      'model_call_id',
+      'operation_id',
+      'repair_used',
+      'round_no',
+      'status',
+    ]);
   });
 });

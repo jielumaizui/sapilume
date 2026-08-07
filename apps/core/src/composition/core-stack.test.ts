@@ -86,6 +86,7 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
       'connector-capture',
       'agent-runtime',
       'source-evidence',
+      'cognition',
     ]);
     expect(
       stack.ownerWorkRegistry.participantsForLane('CAPTURE').map((entry) => entry.participantId),
@@ -93,8 +94,10 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
     expect(
       stack.ownerWorkRegistry.participantsForLane('MAINTENANCE').map((entry) => entry.participantId),
     ).toEqual(['data-lifecycle']);
-    // MODEL has no owner work yet: no placeholder handlers, no empty table.
-    expect(stack.ownerWorkRegistry.participantsForLane('MODEL')).toEqual([]);
+    // F1-05: cg_operations is the MODEL lane's real owner truth.
+    expect(
+      stack.ownerWorkRegistry.participantsForLane('MODEL').map((entry) => entry.participantId),
+    ).toEqual(['cognition']);
     expect(
       db.get<{ n: number }>(
         "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'app_durable_jobs'",
@@ -199,6 +202,17 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
     expect(rebuilt.connectorInbox.get(inboxId)?.retryCount).toBe(0);
     stack.durableWorkRunner.stop();
     rebuilt.durableWorkRunner.stop();
+  });
+
+  it('consumes the catalog MODEL concurrency for the lane config (F1: exactly 1)', () => {
+    const stack = buildStack();
+    // cognition.model.concurrency is a real configuration value; the runner's
+    // MODEL lane consumes its effective value (fixed at 1 in F1).
+    expect(stack.configurationCatalog.effectiveModelConcurrency()).toBe(1);
+    expect(stack.durableWorkRunner.laneConcurrency('MODEL')).toBe(
+      stack.configurationCatalog.effectiveModelConcurrency(),
+    );
+    stack.durableWorkRunner.stop();
   });
 
   it('wires the ProfileFingerprintPort (S-5): a model-processing check resolves the stored credential fingerprint', async () => {

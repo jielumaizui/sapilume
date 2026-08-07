@@ -12,7 +12,7 @@
 
 ## 当前实施边界
 
-- P1-F1 实施计划为 `EXECUTION_READY`；用户已在当前任务中明确要求执行。F1-00—F1-03 已闭合（本地提交 `ced0ec0`、`4fbe3bc`、`a7014f9`、`2dd611d`）；F1-04 实现完成后，接收 Agent 从 F1-05 开始。
+- P1-F1 实施计划为 `EXECUTION_READY`；用户已在当前任务中明确要求执行。F1-00—F1-04 已闭合（本地提交 `ced0ec0`、`4fbe3bc`、`a7014f9`、`2dd611d`、`e3feb3e`）；F1-05 实现完成后，接收 Agent 从 F1-06 开始。
 - 严格按 `F1-00 → F1-01 → … → F1-11` 串行；前一切片的测试、双轴独立复审、证据和本地提交未闭合，不进入后一切片。
 - F1 migration 从 `0018` 开始，绝不改写 `0001`—`0017`；Connector contract 由 v8 原子升级至 v9/v10/v11，不并存双版本。
 - 永不恢复 F0 migration `0012` 已删除的 `app_durable_jobs` 通用 job 第二状态机；CAPTURE/MODEL/MAINTENANCE 只是 owner-local work 的调度 lane。

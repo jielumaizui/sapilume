@@ -170,6 +170,145 @@ describe('CoreClient', () => {
     expect(lastRequestUrl).not.toContain(TEST_CREDENTIAL);
   });
 
+  it('submits a cognition command over the Binding-authenticated route and parses the honest receipt', async () => {
+    const bindingSecret = 'test-binding-secret-that-is-long-enough';
+    const seen: Array<{ url: string; binding: string | undefined; body: unknown }> = [];
+    server.removeAllListeners('request');
+    server.on('request', (request, response) => {
+      if (request.url === '/health/live') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ status: 'ok', runtimeId: healthRuntimeId }));
+        return;
+      }
+      if (request.url === '/internal/v1/bootstrap/status') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify(statusPayload()));
+        return;
+      }
+      if (request.url === '/internal/v1/cognition/command') {
+        const chunks: Buffer[] = [];
+        request.on('data', (chunk: Buffer) => chunks.push(chunk));
+        request.on('end', () => {
+          seen.push({
+            url: request.url ?? '',
+            binding: request.headers['x-sapilume-agent-binding'] as string | undefined,
+            body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+          });
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(
+            JSON.stringify({
+              contractVersion: CONNECTOR_CONTRACT_VERSION,
+              outcome: 'PROCESSING',
+              operationId: 'operation-1',
+              commandId: 'command-1',
+              finalResult: null,
+              cognitionId: null,
+              detailCode: null,
+              userAction: null,
+            }),
+          );
+        });
+        return;
+      }
+      response.writeHead(404).end(JSON.stringify({ error: { code: 'NOT_FOUND' } }));
+    });
+    const client = await clientWith(TEST_CREDENTIAL);
+
+    const outcome = await client.cognitionCommand(
+      {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        operation: 'REMEMBER',
+        commandText: '记住这段',
+        evidenceRefs: ['span-1'],
+        exactQuote: null,
+        projectHint: { cwd: '/Users/test/work' },
+        idempotencyKey: 'caller-key-1',
+        bridgeRequestId: 'bridge-1',
+      },
+      bindingSecret,
+    );
+
+    expect(outcome).toMatchObject({ outcome: 'PROCESSING', operationId: 'operation-1' });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.binding).toBe(bindingSecret);
+    expect(seen[0]?.body).toMatchObject({
+      operation: 'REMEMBER',
+      evidenceRefs: ['span-1'],
+      idempotencyKey: 'caller-key-1',
+    });
+  });
+
+  it('queries the cognition operation status through the same Binding channel', async () => {
+    const bindingSecret = 'test-binding-secret-that-is-long-enough';
+    server.removeAllListeners('request');
+    server.on('request', (request, response) => {
+      if (request.url === '/health/live') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ status: 'ok', runtimeId: healthRuntimeId }));
+        return;
+      }
+      if (request.url === '/internal/v1/bootstrap/status') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify(statusPayload()));
+        return;
+      }
+      if (request.url === '/internal/v1/cognition/status') {
+        expect(request.headers['x-sapilume-agent-binding']).toBe(bindingSecret);
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            contractVersion: CONNECTOR_CONTRACT_VERSION,
+            outcome: 'FINAL',
+            operationId: 'operation-1',
+            commandId: 'command-1',
+            finalResult: 'SAVED',
+            cognitionId: 'cognition-1',
+            detailCode: null,
+            userAction: null,
+          }),
+        );
+        return;
+      }
+      response.writeHead(404).end(JSON.stringify({ error: { code: 'NOT_FOUND' } }));
+    });
+    const client = await clientWith(TEST_CREDENTIAL);
+
+    const status = await client.cognitionCommandStatus(
+      {
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        operationId: 'operation-1',
+      },
+      bindingSecret,
+    );
+
+    expect(status).toMatchObject({ outcome: 'FINAL', finalResult: 'SAVED' });
+  });
+
+  it('maps a Binding rejection on the cognition route to a typed error', async () => {
+    server.removeAllListeners('request');
+    server.on('request', (request, response) => {
+      if (request.url === '/health/live') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ status: 'ok', runtimeId: healthRuntimeId }));
+        return;
+      }
+      response.writeHead(401).end(JSON.stringify({ error: { code: 'AGENT_BINDING_INVALID' } }));
+    });
+    const client = await clientWith(TEST_CREDENTIAL);
+    await expect(
+      client.cognitionCommandStatus(
+        {
+          agentType: 'codex',
+          codexInstallationId: 'codex-installation-1',
+          operationId: 'operation-1',
+        },
+        'wrong-binding-secret-that-is-long-enough',
+      ),
+    ).rejects.toMatchObject({ code: 'AGENT_BINDING_INVALID' });
+  });
+
   it(
     'surfaces a malformed descriptor after kickstart instead of hiding it as a timeout',
     async () => {

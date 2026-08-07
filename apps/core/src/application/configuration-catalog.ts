@@ -16,6 +16,16 @@ import {
   COGNITION_MODEL_TIMEOUT_MS_MIN,
   type CognitionModelConfiguration,
 } from '../modules/cognition/cognition-model-port.js';
+import {
+  COGNITION_CONFIGURATION_KEY_LIST,
+  COGNITION_MODEL_CONCURRENCY_KEY,
+  COGNITION_MODEL_STRUCTURED_REPAIR_KEY,
+  COGNITION_MODEL_TOTAL_ATTEMPTS_KEY,
+  COGNITION_INTERPRETATION_MAX_ROUNDS_KEY,
+  cognitionConfigurationKeyBounds,
+  type CognitionConfiguration,
+  type CognitionConfigurationKey,
+} from '../modules/cognition/cognition.js';
 
 /** The catalog entry as the browser Settings page renders it (design §22.2). */
 export interface ConfigurationCatalogEntryView {
@@ -65,12 +75,29 @@ export class ConfigurationKeyUnknown extends Error {
 
 interface RegisteredKey {
   readonly key: string;
-  readonly owner: 'source-evidence' | 'cognition-model';
+  readonly owner: 'source-evidence' | 'cognition-model' | 'cognition' | 'cognition-model-runner';
   readonly unit: string;
   readonly applyMode: 'HOT' | 'NEXT_OPERATION';
   readonly defaultValue: number;
   readonly hardMinimum: number;
   readonly hardMaximum: number;
+}
+
+function cognitionKeyEntry(
+  key: CognitionConfigurationKey,
+  unit: string,
+  owner: RegisteredKey['owner'] = 'cognition',
+): RegisteredKey {
+  const bounds = cognitionConfigurationKeyBounds(key);
+  return {
+    key,
+    owner,
+    unit,
+    applyMode: 'NEXT_OPERATION',
+    defaultValue: bounds.defaultValue,
+    hardMinimum: bounds.hardMinimum,
+    hardMaximum: bounds.hardMaximum,
+  };
 }
 
 /**
@@ -97,6 +124,13 @@ const REGISTERED_KEYS: readonly RegisteredKey[] = [
     hardMinimum: COGNITION_MODEL_TIMEOUT_MS_MIN,
     hardMaximum: COGNITION_MODEL_TIMEOUT_MS_MAX,
   },
+  // F1-05 (plan §9.5): the four cognition.* keys join with their real
+  // consumers — the interpretation driver, the adapter attempt budget and
+  // the MODEL runner lane.
+  cognitionKeyEntry(COGNITION_INTERPRETATION_MAX_ROUNDS_KEY, 'rounds'),
+  cognitionKeyEntry(COGNITION_MODEL_TOTAL_ATTEMPTS_KEY, 'attempts'),
+  cognitionKeyEntry(COGNITION_MODEL_STRUCTURED_REPAIR_KEY, 'repairs'),
+  cognitionKeyEntry(COGNITION_MODEL_CONCURRENCY_KEY, 'workers', 'cognition-model-runner'),
 ];
 
 /**
@@ -109,7 +143,12 @@ export class ConfigurationCatalog {
   constructor(
     private readonly sourceEvidence: SourceEvidence,
     private readonly cognitionModelConfiguration: CognitionModelConfiguration,
+    private readonly cognitionConfiguration: CognitionConfiguration,
   ) {}
+
+  private isCognitionKey(key: string): key is CognitionConfigurationKey {
+    return (COGNITION_CONFIGURATION_KEY_LIST as readonly string[]).includes(key);
+  }
 
   /** Every registered key with saved/effective/default values and revision. */
   describe(): ConfigurationCatalogEntryView[] {
@@ -124,6 +163,21 @@ export class ConfigurationCatalog {
   /** The effective per-call model timeout consumed by the adapter (NEXT_OPERATION). */
   effectiveModelTimeoutMs(): number {
     return this.cognitionModelConfiguration.currentModelTimeoutMs();
+  }
+
+  /** The shared outbound budget consumed by the adapter (NEXT_OPERATION). */
+  effectiveModelTotalAttempts(): number {
+    return this.cognitionConfiguration.effective(COGNITION_MODEL_TOTAL_ATTEMPTS_KEY);
+  }
+
+  /** The structured repair bound consumed by the adapter (NEXT_OPERATION). */
+  effectiveModelStructuredRepairs(): number {
+    return this.cognitionConfiguration.effective(COGNITION_MODEL_STRUCTURED_REPAIR_KEY);
+  }
+
+  /** The MODEL lane concurrency consumed by the runner (F1: fixed at 1). */
+  effectiveModelConcurrency(): number {
+    return this.cognitionConfiguration.effective(COGNITION_MODEL_CONCURRENCY_KEY);
   }
 
   /**
@@ -179,6 +233,8 @@ export class ConfigurationCatalog {
     try {
       if (registered.key === FILE_MAX_SIZE_MIB_KEY) {
         this.sourceEvidence.resetFileMaxSizeMiB(input.expectedRevision);
+      } else if (this.isCognitionKey(registered.key)) {
+        this.cognitionConfiguration.reset(registered.key, input.expectedRevision);
       } else {
         this.cognitionModelConfiguration.resetModelTimeoutMs(input.expectedRevision);
       }
@@ -194,8 +250,9 @@ export class ConfigurationCatalog {
   /** Content-free change history for one registered key. */
   history(key: string): ConfigurationRevisionView[] {
     this.registered(key);
-    const revisions =
-      key === FILE_MAX_SIZE_MIB_KEY
+    const revisions = this.isCognitionKey(key)
+      ? this.cognitionConfiguration.history(key)
+      : key === FILE_MAX_SIZE_MIB_KEY
         ? this.sourceEvidence.fileMaxSizeRevisionHistory()
         : this.cognitionModelConfiguration.modelTimeoutRevisionHistory();
     return revisions.map((revision) => ({
@@ -211,8 +268,9 @@ export class ConfigurationCatalog {
   }
 
   private describeEntry(registered: RegisteredKey): ConfigurationCatalogEntryView {
-    const view =
-      registered.key === FILE_MAX_SIZE_MIB_KEY
+    const view = this.isCognitionKey(registered.key)
+      ? this.cognitionConfiguration.view(registered.key)
+      : registered.key === FILE_MAX_SIZE_MIB_KEY
         ? this.sourceEvidence.fileMaxSizeMiB()
         : this.cognitionModelConfiguration.modelTimeoutMs();
     return {
@@ -244,12 +302,20 @@ export class ConfigurationCatalog {
       this.cognitionModelConfiguration.configureModelTimeoutMs(value, expectedRevision);
       return;
     }
+    if (this.isCognitionKey(key)) {
+      this.cognitionConfiguration.configure(key, value, expectedRevision);
+      return;
+    }
     throw new ConfigurationKeyUnknown(key);
   }
 
   private recordRejected(key: string, expectedRevision: number): void {
     if (key === FILE_MAX_SIZE_MIB_KEY) {
       this.sourceEvidence.recordRejectedFileMaxSizeRevision(expectedRevision);
+      return;
+    }
+    if (this.isCognitionKey(key)) {
+      this.cognitionConfiguration.recordRejected(key, expectedRevision);
       return;
     }
     this.cognitionModelConfiguration.recordRejectedModelTimeoutRevision(expectedRevision);

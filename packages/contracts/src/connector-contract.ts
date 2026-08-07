@@ -7,7 +7,7 @@ import { z } from 'zod';
  * browser-safe subpath exports.
  */
 
-export const CONNECTOR_CONTRACT_VERSION = 9;
+export const CONNECTOR_CONTRACT_VERSION = 10;
 
 /**
  * Keychain service name of the InstallationBootstrapCredential, shared by the
@@ -406,6 +406,111 @@ export const ContextDeliveryResponseSchema = z
   })
   .strict();
 export type ContextDeliveryResponse = z.infer<typeof ContextDeliveryResponseSchema>;
+
+/**
+ * The explicit cognition command surface (v10, F1-05). This is a content
+ * route: only the Binding credential is accepted — the bootstrap credential
+ * and browser session headers are both rejected. The MCP never guesses a
+ * native session: targeting uses an explicit EvidenceRef, a unique exact
+ * quote and the Core-resolved cwd Project hint. v10 enumerates
+ * CORRECT/FORGET/CHANGE_SCOPE so F1-10 does not break the wire; submitting
+ * them now returns OPERATION_NOT_AVAILABLE with zero writes.
+ */
+export const ConnectorCognitionOperationSchema = z.enum([
+  'REMEMBER',
+  'DISTILL',
+  'CORRECT',
+  'FORGET',
+  'CHANGE_SCOPE',
+]);
+export type ConnectorCognitionOperation = z.infer<typeof ConnectorCognitionOperationSchema>;
+
+export const ConnectorCognitionCommandRequestSchema = z
+  .object({
+    agentType: z.literal('codex'),
+    codexInstallationId: z.string().min(1),
+    operation: ConnectorCognitionOperationSchema,
+    commandText: z.string().min(1).max(2000),
+    /** Explicit EvidenceSpan references (highest target priority). */
+    evidenceRefs: z.array(z.string().min(1)).min(1).max(16).nullable(),
+    /** A unique exact quote of the target content. */
+    exactQuote: z.string().min(1).max(2000).nullable(),
+    projectHint: z.object({ cwd: z.string().min(1) }).strict().nullable(),
+    /** The caller's idempotency key: a replay returns the same operation. */
+    idempotencyKey: z.string().min(1).max(200),
+    /** Transport trace only; never part of the proposal identity. */
+    bridgeRequestId: z.string().min(1),
+  })
+  .strict()
+  .superRefine((request, context) => {
+    if (request.evidenceRefs !== null && request.exactQuote !== null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['exactQuote'],
+        message: 'a command carries at most one target hint',
+      });
+    }
+  });
+export type ConnectorCognitionCommandRequest = z.infer<
+  typeof ConnectorCognitionCommandRequestSchema
+>;
+
+/** The fixed final ExplicitCommandResult set (none of these is a success). */
+export const ConnectorCognitionFinalResultSchema = z.enum([
+  'SAVED',
+  'SAVED_WITH_LIMITS',
+  'NO_CHANGE',
+  'NEEDS_TARGET',
+  'NEEDS_SCOPE',
+  'MODEL_SETUP_REQUIRED',
+  'MODEL_PERMISSION_REQUIRED',
+  'CONFLICT_RETRY_REQUIRED',
+  'REFUSED',
+  'FAILED',
+]);
+export type ConnectorCognitionFinalResult = z.infer<
+  typeof ConnectorCognitionFinalResultSchema
+>;
+
+const CognitionResultFieldsSchema = z
+  .object({
+    operationId: z.string().min(1).nullable(),
+    commandId: z.string().min(1).nullable(),
+    finalResult: ConnectorCognitionFinalResultSchema.nullable(),
+    cognitionId: z.string().min(1).nullable(),
+    detailCode: z.string().min(1).nullable(),
+    /** Bilingual next action for the non-success finals. */
+    userAction: z.object({ zh: z.string().min(1), en: z.string().min(1) }).strict().nullable(),
+  })
+  .strict();
+
+export const ConnectorCognitionCommandResponseSchema = CognitionResultFieldsSchema.extend({
+  contractVersion: z.literal(CONNECTOR_CONTRACT_VERSION),
+  outcome: z.enum(['FINAL', 'PROCESSING', 'OPERATION_NOT_AVAILABLE', 'AGENT_DISABLED']),
+}).strict();
+export type ConnectorCognitionCommandResponse = z.infer<
+  typeof ConnectorCognitionCommandResponseSchema
+>;
+
+/** POST /internal/v1/cognition/status — the bounded status of one operation. */
+export const ConnectorCognitionCommandStatusRequestSchema = z
+  .object({
+    agentType: z.literal('codex'),
+    codexInstallationId: z.string().min(1),
+    operationId: z.string().min(1),
+  })
+  .strict();
+export type ConnectorCognitionCommandStatusRequest = z.infer<
+  typeof ConnectorCognitionCommandStatusRequestSchema
+>;
+
+export const ConnectorCognitionCommandStatusResponseSchema = CognitionResultFieldsSchema.extend({
+  contractVersion: z.literal(CONNECTOR_CONTRACT_VERSION),
+  outcome: z.enum(['FINAL', 'PROCESSING', 'OPERATION_UNKNOWN', 'AGENT_DISABLED']),
+}).strict();
+export type ConnectorCognitionCommandStatusResponse = z.infer<
+  typeof ConnectorCognitionCommandStatusResponseSchema
+>;
 
 /** Compact may only replay the one frozen pack of the current open turn. */
 export const ContextReplayRequestSchema = z

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  EvidenceContentJoinSchema,
   EvidenceRecordSchema,
   EvidenceSpanJoinSchema,
   EvidenceSpanRecordSchema,
@@ -7,6 +8,7 @@ import {
   ImportOperationRecordSchema,
   SourceRecordSchema,
   SourceRevisionRecordSchema,
+  type EvidenceContentJoin,
   type EvidenceRecord,
   type EvidenceSpanJoin,
   type EvidenceSpanRecord,
@@ -115,6 +117,17 @@ interface SpanJoinRow {
   quote_sha256: string;
   line_start: number | null;
   line_end: number | null;
+}
+
+interface ContentJoinRow {
+  evidence_id: string;
+  source_revision_id: string;
+  source_id: string;
+  revision_seq: number;
+  fragment_ordinal: number;
+  role: string;
+  revision_project_id: string | null;
+  content_id: string;
 }
 
 const SOURCE_SELECT = `SELECT source.source_id, source.source_kind, source.source_key,
@@ -631,6 +644,42 @@ export class SqliteSourceEvidenceRepository implements SourceEvidenceRepository 
         ...sourceRevisionIds,
       )
       .map((row) => this.toSpanJoin(row));
+  }
+
+  findEvidenceJoinsContainingText(projectId: string, quote: string): EvidenceContentJoin[] {
+    // Two rows are enough to distinguish zero / exactly one / ambiguous; the
+    // owner re-verifies every candidate byte-for-byte before resolving.
+    return this.db
+      .all<ContentJoinRow>(
+        `SELECT evidence.evidence_id, evidence.source_revision_id, revision.source_id,
+                revision.revision_seq, evidence.fragment_ordinal, evidence.role,
+                revision.project_id AS revision_project_id, revision.content_id
+         FROM se_evidence AS evidence
+         JOIN se_source_revisions AS revision
+           ON revision.source_revision_id = evidence.source_revision_id
+         JOIN se_content_objects AS content ON content.content_id = revision.content_id
+         WHERE revision.project_id = ? AND instr(content.payload, ?) > 0
+         ORDER BY evidence.evidence_id
+         LIMIT 2`,
+        projectId,
+        quote,
+      )
+      .map((row) => {
+        const parsed = EvidenceContentJoinSchema.safeParse({
+          evidenceId: row.evidence_id,
+          sourceRevisionId: row.source_revision_id,
+          sourceId: row.source_id,
+          revisionSeq: row.revision_seq,
+          fragmentOrdinal: row.fragment_ordinal,
+          role: row.role,
+          revisionProjectId: row.revision_project_id,
+          contentId: row.content_id,
+        });
+        if (!parsed.success) {
+          throw new SourceEvidenceStateCorrupt();
+        }
+        return parsed.data;
+      });
   }
 
   deleteSourcesByKeyUpToGeneration(sourceKey: string, maxSourceGeneration: number): void {

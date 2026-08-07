@@ -2,11 +2,13 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import {
   CONNECTOR_CONTRACT_VERSION,
+  type ConnectorCognitionCommandResponse,
+  type ConnectorCognitionCommandStatusResponse,
   type ConnectorStatusResponse,
 } from '@sapilume/contracts/connector-contract';
 import { describe, expect, it } from 'vitest';
 import { CoreClientError } from './core-client.js';
-import { buildConnectorMcpServer } from './mcp-main.js';
+import { buildConnectorMcpServer, type ConnectorMcpHandlers } from './mcp-main.js';
 
 function statusPayload(): ConnectorStatusResponse {
   return {
@@ -35,6 +37,17 @@ function statusPayload(): ConnectorStatusResponse {
   };
 }
 
+function handlers(overrides: Partial<ConnectorMcpHandlers> = {}): ConnectorMcpHandlers {
+  return {
+    connectorStatus: () => Promise.resolve(statusPayload()),
+    cognitionCommand: () =>
+      Promise.reject(new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'no binding in this test')),
+    cognitionCommandStatus: () =>
+      Promise.reject(new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'no binding in this test')),
+    ...overrides,
+  };
+}
+
 async function connectClient(server: ReturnType<typeof buildConnectorMcpServer>) {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'test-client', version: '0.0.0' });
@@ -44,12 +57,9 @@ async function connectClient(server: ReturnType<typeof buildConnectorMcpServer>)
 }
 
 describe('connector MCP bridge', () => {
-  it('exposes connector_status as the only tool and returns the parsed status', async () => {
-    const server = buildConnectorMcpServer(() => Promise.resolve(statusPayload()));
+  it('exposes connector_status and returns the parsed status', async () => {
+    const server = buildConnectorMcpServer(handlers());
     const client = await connectClient(server);
-
-    const tools = await client.listTools();
-    expect(tools.tools.map((tool) => tool.name)).toEqual(['connector_status']);
 
     const result = await client.callTool({ name: 'connector_status', arguments: {} });
     expect(result.structuredContent).toMatchObject({
@@ -60,8 +70,10 @@ describe('connector MCP bridge', () => {
   });
 
   it('returns a typed error payload when the core is unreachable', async () => {
-    const server = buildConnectorMcpServer(() =>
-      Promise.reject(new CoreClientError('CORE_UNREACHABLE', 'core is down')),
+    const server = buildConnectorMcpServer(
+      handlers({
+        connectorStatus: () => Promise.reject(new CoreClientError('CORE_UNREACHABLE', 'core is down')),
+      }),
     );
     const client = await connectClient(server);
 
@@ -69,5 +81,108 @@ describe('connector MCP bridge', () => {
     expect(result.isError).toBe(true);
     const text = (result.content as Array<{ type: string; text: string }>)[0]?.text ?? '';
     expect(JSON.parse(text)).toMatchObject({ error: { code: 'CORE_UNREACHABLE' } });
+  });
+
+  it('lists exactly the three F1-05 tools and advertises only REMEMBER/DISTILL', async () => {
+    const server = buildConnectorMcpServer(handlers());
+    const client = await connectClient(server);
+
+    const tools = await client.listTools();
+    expect(tools.tools.map((tool) => tool.name)).toEqual([
+      'connector_status',
+      'cognition_command',
+      'cognition_command_status',
+    ]);
+    const command = tools.tools.find((tool) => tool.name === 'cognition_command');
+    expect(command?.description).not.toMatch(/CORRECT|FORGET|CHANGE_SCOPE/);
+    const schema = JSON.stringify(command?.inputSchema ?? {});
+    expect(schema).toContain('REMEMBER');
+    expect(schema).toContain('DISTILL');
+    expect(schema).not.toContain('CORRECT');
+    expect(schema).not.toContain('FORGET');
+    expect(schema).not.toContain('CHANGE_SCOPE');
+  });
+
+  it('runs a cognition_command call through the wired handler and returns its honest receipt', async () => {
+    const seen: unknown[] = [];
+    const response: ConnectorCognitionCommandResponse = {
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      outcome: 'PROCESSING',
+      operationId: 'operation-1',
+      commandId: 'command-1',
+      finalResult: null,
+      cognitionId: null,
+      detailCode: null,
+      userAction: null,
+    };
+    const server = buildConnectorMcpServer(
+      handlers({
+        cognitionCommand: (input) => {
+          seen.push(input);
+          return Promise.resolve(response);
+        },
+      }),
+    );
+    const client = await connectClient(server);
+
+    const result = await client.callTool({
+      name: 'cognition_command',
+      arguments: {
+        operation: 'REMEMBER',
+        commandText: '记住这段',
+        exactQuote: 'unique-marker',
+        cwd: '/Users/test/work',
+        idempotencyKey: 'caller-key-1',
+      },
+    });
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({ outcome: 'PROCESSING' });
+    expect(seen).toEqual([
+      {
+        operation: 'REMEMBER',
+        commandText: '记住这段',
+        evidenceRefs: undefined,
+        exactQuote: 'unique-marker',
+        cwd: '/Users/test/work',
+        idempotencyKey: 'caller-key-1',
+      },
+    ]);
+  });
+
+  it('fails closed with a typed error when the Binding secret is unavailable', async () => {
+    const server = buildConnectorMcpServer(handlers());
+    const client = await connectClient(server);
+
+    const result = await client.callTool({
+      name: 'cognition_command',
+      arguments: { operation: 'DISTILL', commandText: '提炼这段', exactQuote: 'x' },
+    });
+    expect(result.isError).toBe(true);
+    const text = (result.content as Array<{ type: string; text: string }>)[0]?.text ?? '';
+    expect(JSON.parse(text)).toMatchObject({ error: { code: 'AGENT_BINDING_SECRET_MISSING' } });
+  });
+
+  it('returns the cognition operation status through the status tool', async () => {
+    const status: ConnectorCognitionCommandStatusResponse = {
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      outcome: 'FINAL',
+      operationId: 'operation-1',
+      commandId: 'command-1',
+      finalResult: 'SAVED',
+      cognitionId: 'cognition-1',
+      detailCode: null,
+      userAction: null,
+    };
+    const server = buildConnectorMcpServer(
+      handlers({ cognitionCommandStatus: () => Promise.resolve(status) }),
+    );
+    const client = await connectClient(server);
+
+    const result = await client.callTool({
+      name: 'cognition_command_status',
+      arguments: { operationId: 'operation-1' },
+    });
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({ outcome: 'FINAL', finalResult: 'SAVED' });
   });
 });

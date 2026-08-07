@@ -29,6 +29,25 @@ export const CognitionTypeSchema = z.enum([
 export type CognitionType = z.infer<typeof CognitionTypeSchema>;
 export const COGNITION_TYPES = CognitionTypeSchema.options;
 
+/** Proposed scope of one interpretation (detailed design §12.2). */
+export const CognitionScopeSchema = z.enum(['TASK_LOCAL', 'PROJECT', 'PROJECT_AGENT', 'USER_GLOBAL']);
+export type CognitionScope = z.infer<typeof CognitionScopeSchema>;
+
+/** AllowedInfluence ladder (detailed design §12.3); never a permission. */
+export const AllowedInfluenceSchema = z.enum([
+  'RETRIEVAL',
+  'EXPRESSION',
+  'REASONING',
+  'PLANNING',
+  'EVOLUTION_INPUT',
+]);
+export type AllowedInfluence = z.infer<typeof AllowedInfluenceSchema>;
+export const ALLOWED_INFLUENCES = AllowedInfluenceSchema.options;
+
+/** One-off, current-task content never becomes a durable Cognition. */
+export const CognitionPersistenceSchema = z.enum(['DURABLE', 'TASK_LOCAL']);
+export type CognitionPersistence = z.infer<typeof CognitionPersistenceSchema>;
+
 export const CognitionModelSpanRoleSchema = z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT']);
 export type CognitionModelSpanRole = z.infer<typeof CognitionModelSpanRoleSchema>;
 
@@ -55,6 +74,16 @@ export interface CognitionModelCandidateRevision {
 }
 
 /**
+ * The explicit command one logical call interprets (F1-05). The command text
+ * is user-authored input carried to the model; it is never logged, and it
+ * never becomes a span the model may cite as confirmed content.
+ */
+export interface CognitionModelExplicitCommand {
+  readonly operation: 'REMEMBER' | 'DISTILL';
+  readonly commandText: string;
+}
+
+/**
  * Everything one logical model call may see. The model can only reference
  * the span/revision IDs listed here; anything outside this window is
  * rejected by the adapter's boundary check before any write exists.
@@ -65,6 +94,7 @@ export interface CognitionModelRequest {
   readonly spans: readonly CognitionModelSpanInput[];
   readonly candidateRevisions: readonly CognitionModelCandidateRevision[];
   readonly allowedTypes: readonly CognitionType[];
+  readonly explicitCommand?: CognitionModelExplicitCommand | undefined;
 }
 
 export interface CognitionModelCallOptions {
@@ -77,9 +107,9 @@ export const CognitionModelUncertaintySchema = z.enum(['LOW', 'MEDIUM', 'HIGH'])
 export type CognitionModelUncertainty = z.infer<typeof CognitionModelUncertaintySchema>;
 
 /**
- * One structured candidate the model returned. Scope and AllowedInfluence
- * fields join with their F1-05 consumer; F1-04 pins statement, type,
- * reference window and uncertainty.
+ * One structured candidate the model returned. Scope, AllowedInfluence and
+ * persistence proposals join with their F1-05 admission: code intersects
+ * them with type/role caps and the scope ceiling before anything is saved.
  */
 export interface CognitionInterpretation {
   readonly statement: string;
@@ -87,23 +117,39 @@ export interface CognitionInterpretation {
   readonly targetSpanIds: readonly string[];
   readonly sourceRevisionIds: readonly string[];
   readonly uncertainty: CognitionModelUncertainty;
+  readonly scope: CognitionScope;
+  readonly allowedInfluence: readonly AllowedInfluence[];
+  readonly persistence: CognitionPersistence;
 }
 
 export interface CognitionInterpretationBatch {
   readonly interpretations: readonly CognitionInterpretation[];
 }
 
+/**
+ * Content-free accounting of one logical call: how much of the shared
+ * outbound budget was consumed and whether the single structured repair was
+ * used. The operation owner persists this in cg_model_calls.
+ */
+export interface CognitionModelResult {
+  readonly batch: CognitionInterpretationBatch;
+  readonly httpAttempts: number;
+  readonly repairsUsed: number;
+}
+
 export interface CognitionModelPort {
   interpret(
     request: CognitionModelRequest,
     options: CognitionModelCallOptions,
-  ): Promise<CognitionInterpretationBatch>;
+  ): Promise<CognitionModelResult>;
 }
 
 /**
  * The fixed bounded-attempt algebra of one logical call (plan §9.3): every
  * outbound request — initial, transient retry or structured repair — shares
  * this total budget; at most one repair and it counts inside the budget.
+ * These constants are the defaults of `cognition.model.total_attempts` and
+ * `cognition.model.structured_repair` (plan §9.5, F1-05).
  */
 export const COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET = 3;
 export const COGNITION_MODEL_MAX_STRUCTURED_REPAIRS = 1;
@@ -119,6 +165,7 @@ export class CognitionModelTransientFailure extends Error {
     readonly code: CognitionModelTransientCode,
     detail: string,
     readonly httpStatus: number | null = null,
+    readonly attemptsUsed: number = 0,
   ) {
     super(detail);
     this.name = 'CognitionModelTransientFailure';
@@ -137,6 +184,7 @@ export class CognitionModelPermanentFailure extends Error {
     readonly code: CognitionModelPermanentCode,
     detail: string,
     readonly httpStatus: number | null = null,
+    readonly attemptsUsed: number = 0,
   ) {
     super(detail);
     this.name = 'CognitionModelPermanentFailure';

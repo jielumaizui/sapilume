@@ -8,6 +8,10 @@ import {
   BootstrapHandshakeRequestSchema,
   BootstrapHandshakeResponseSchema,
   CONNECTOR_CONTRACT_VERSION,
+  ConnectorCognitionCommandRequestSchema,
+  ConnectorCognitionCommandResponseSchema,
+  ConnectorCognitionCommandStatusRequestSchema,
+  ConnectorCognitionCommandStatusResponseSchema,
   ConnectorStatusResponseSchema,
   ExchangeHandshakeRequestSchema,
   ExchangeHandshakeResponseSchema,
@@ -87,6 +91,11 @@ import {
   type ConfigurationCatalog,
 } from '../../application/configuration-catalog.js';
 import {
+  CognitionCommandInvalid,
+  CognitionOperationNotAvailable,
+} from '../../modules/cognition/cognition-contract.js';
+import type { ApplicationCommandRouter } from '../../application/application-command-router.js';
+import {
   SourceFileImportInvalid,
   SourceFileTooLarge,
   type SourceIngestion,
@@ -138,6 +147,8 @@ import {
   ConfigurationChangesCommandSchema,
   ConfigurationHistoryResponseSchema,
   ConfigurationResetCommandSchema,
+  BrowserCognitionCommandRequestSchema,
+  BrowserCognitionCommandResponseSchema,
   LlmModelProfileActivateCommandSchema,
   LlmModelProfilePutCommandSchema,
   LlmModelProfileResponseSchema,
@@ -191,6 +202,8 @@ export interface ControlCenterServerOptions {
   sourceIngestion: SourceIngestion;
   configurationCatalog: ConfigurationCatalog;
   modelProfiles: ModelProfileService;
+  /** The unified explicit cognition command entry (F1-05). */
+  commandRouter: ApplicationCommandRouter;
   sessionEndWatcher: Pick<SessionEndWatcher, 'register' | 'cancel'>;
   transaction<T>(operation: () => T): T;
   requestGate?: RequestQuiescenceGate | undefined;
@@ -757,6 +770,169 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       }
       if (error instanceof LocalAgentGatewayNotSynced) {
         return sendError(reply, 503, error.code);
+      }
+      throw error;
+    }
+  });
+
+  // The v10 explicit cognition content routes: Binding credential only.
+  // The bootstrap credential and browser session headers both fail closed at
+  // the gateway's Binding check.
+  app.post('/internal/v1/cognition/command', async (request, reply) => {
+    if (!checkContractVersion(request, reply)) {
+      return;
+    }
+    const parsed = ConnectorCognitionCommandRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    }
+    const tokenHeader = request.headers['x-sapilume-agent-binding'];
+    const token = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
+    try {
+      const binding = options.agentGateway.authenticateCognitionBinding(
+        parsed.data.agentType,
+        parsed.data.codexInstallationId,
+        token,
+      );
+      if (binding.preference === 'disabled') {
+        return ConnectorCognitionCommandResponseSchema.parse({
+          contractVersion: CONNECTOR_CONTRACT_VERSION,
+          outcome: 'AGENT_DISABLED',
+          operationId: null,
+          commandId: null,
+          finalResult: null,
+          cognitionId: null,
+          detailCode: null,
+          userAction: null,
+        });
+      }
+      const outcome = await options.commandRouter.submitConnectorCommand({
+        kind: parsed.data.operation,
+        commandText: parsed.data.commandText,
+        agentRegistrationId: binding.agentRegistrationId,
+        connectorInstallationId: parsed.data.codexInstallationId,
+        projectCwdHint: parsed.data.projectHint?.cwd ?? null,
+        callerIdempotencyKey: parsed.data.idempotencyKey,
+        targetHint:
+          parsed.data.evidenceRefs !== null
+            ? { kind: 'EVIDENCE_REFS', evidenceSpanIds: parsed.data.evidenceRefs }
+            : parsed.data.exactQuote !== null
+              ? { kind: 'EXACT_QUOTE', quote: parsed.data.exactQuote }
+              : null,
+      });
+      return ConnectorCognitionCommandResponseSchema.parse({
+        contractVersion: CONNECTOR_CONTRACT_VERSION,
+        outcome: outcome.outcome,
+        operationId: outcome.operationId,
+        commandId: outcome.commandId,
+        finalResult: outcome.finalResult,
+        cognitionId: outcome.cognitionId,
+        detailCode: outcome.detailCode,
+        userAction: outcome.userAction,
+      });
+    } catch (error) {
+      if (error instanceof AgentBindingInvalid) {
+        return sendError(reply, 401, error.code);
+      }
+      if (error instanceof CognitionOperationNotAvailable) {
+        return ConnectorCognitionCommandResponseSchema.parse({
+          contractVersion: CONNECTOR_CONTRACT_VERSION,
+          outcome: 'OPERATION_NOT_AVAILABLE',
+          operationId: null,
+          commandId: null,
+          finalResult: null,
+          cognitionId: null,
+          detailCode: null,
+          userAction: null,
+        });
+      }
+      if (error instanceof LocalAgentGatewayNotSynced) {
+        return sendError(reply, 503, error.code);
+      }
+      throw error;
+    }
+  });
+
+  app.post('/internal/v1/cognition/status', async (request, reply) => {
+    if (!checkContractVersion(request, reply)) {
+      return;
+    }
+    const parsed = ConnectorCognitionCommandStatusRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    }
+    const tokenHeader = request.headers['x-sapilume-agent-binding'];
+    const token = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
+    try {
+      const binding = options.agentGateway.authenticateCognitionBinding(
+        parsed.data.agentType,
+        parsed.data.codexInstallationId,
+        token,
+      );
+      if (binding.preference === 'disabled') {
+        return ConnectorCognitionCommandStatusResponseSchema.parse({
+          contractVersion: CONNECTOR_CONTRACT_VERSION,
+          outcome: 'AGENT_DISABLED',
+          operationId: null,
+          commandId: null,
+          finalResult: null,
+          cognitionId: null,
+          detailCode: null,
+          userAction: null,
+        });
+      }
+      const status = options.commandRouter.connectorCommandStatus(
+        parsed.data.operationId,
+        binding.agentRegistrationId,
+      );
+      return ConnectorCognitionCommandStatusResponseSchema.parse({
+        contractVersion: CONNECTOR_CONTRACT_VERSION,
+        outcome: status === null ? 'OPERATION_UNKNOWN' : status.outcome,
+        operationId: status?.operationId ?? null,
+        commandId: status?.commandId ?? null,
+        finalResult: status?.finalResult ?? null,
+        cognitionId: status?.cognitionId ?? null,
+        detailCode: status?.detailCode ?? null,
+        userAction: status?.userAction ?? null,
+      });
+    } catch (error) {
+      if (error instanceof AgentBindingInvalid) {
+        return sendError(reply, 401, error.code);
+      }
+      if (error instanceof LocalAgentGatewayNotSynced) {
+        return sendError(reply, 503, error.code);
+      }
+      throw error;
+    }
+  });
+
+  // The browser explicit command entry (F1-05): the same unified submit as
+  // the MCP tools; session + CSRF + Origin are enforced by the write guard.
+  app.post('/api/v1/cognition-commands', async (request, reply) => {
+    const parsed = BrowserCognitionCommandRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    }
+    try {
+      const outcome = await options.commandRouter.submitBrowserCommand({
+        kind: parsed.data.operation,
+        commandText: parsed.data.commandText,
+        projectId: parsed.data.projectId,
+        callerIdempotencyKey: parsed.data.idempotencyKey,
+        targetHint:
+          parsed.data.evidenceRefs !== null
+            ? { kind: 'EVIDENCE_REFS', evidenceSpanIds: parsed.data.evidenceRefs }
+            : parsed.data.exactQuote !== null
+              ? { kind: 'EXACT_QUOTE', quote: parsed.data.exactQuote }
+              : null,
+      });
+      return BrowserCognitionCommandResponseSchema.parse(outcome);
+    } catch (error) {
+      if (error instanceof CognitionOperationNotAvailable) {
+        return sendError(reply, 409, error.code);
+      }
+      if (error instanceof CognitionCommandInvalid) {
+        return sendError(reply, 400, error.code);
       }
       throw error;
     }

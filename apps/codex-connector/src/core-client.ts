@@ -10,9 +10,15 @@ import {
   BootstrapHandshakeResponseSchema,
   ExchangePreflightResponseSchema,
   ConnectorAcceptanceSchema,
+  ConnectorCognitionCommandResponseSchema,
+  ConnectorCognitionCommandStatusResponseSchema,
   ContextDeliveryResponseSchema,
   SessionEndedResponseSchema,
   SessionEndWatchResponseSchema,
+  type ConnectorCognitionCommandRequest,
+  type ConnectorCognitionCommandResponse,
+  type ConnectorCognitionCommandStatusRequest,
+  type ConnectorCognitionCommandStatusResponse,
   type ContextDeliveryRequest,
   type ContextDeliveryResponse,
   type ContextReplayRequest,
@@ -290,6 +296,47 @@ export class CoreClient {
       throw new CoreClientError(
         'CORE_RESPONSE_INVALID',
         'core context replay response failed schema parse',
+      );
+    }
+    return parsed.data;
+  }
+
+  /**
+   * The explicit cognition command surface (v10): a content route that only
+   * the Binding credential may call.
+   */
+  async cognitionCommand(
+    request: ConnectorCognitionCommandRequest,
+    bindingSecret: string,
+  ): Promise<ConnectorCognitionCommandResponse> {
+    const response = await this.post('/internal/v1/cognition/command', request, {
+      kind: 'binding',
+      bindingSecret,
+    });
+    const parsed = ConnectorCognitionCommandResponseSchema.safeParse(response);
+    if (!parsed.success) {
+      throw new CoreClientError(
+        'CORE_RESPONSE_INVALID',
+        'core cognition command response failed schema parse',
+      );
+    }
+    return parsed.data;
+  }
+
+  /** The bounded status of one cognition operation (Binding credential only). */
+  async cognitionCommandStatus(
+    request: ConnectorCognitionCommandStatusRequest,
+    bindingSecret: string,
+  ): Promise<ConnectorCognitionCommandStatusResponse> {
+    const response = await this.post('/internal/v1/cognition/status', request, {
+      kind: 'binding',
+      bindingSecret,
+    });
+    const parsed = ConnectorCognitionCommandStatusResponseSchema.safeParse(response);
+    if (!parsed.success) {
+      throw new CoreClientError(
+        'CORE_RESPONSE_INVALID',
+        'core cognition status response failed schema parse',
       );
     }
     return parsed.data;

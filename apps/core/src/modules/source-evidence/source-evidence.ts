@@ -18,6 +18,7 @@ import {
   type ConfigurationStore,
   type DeletionBarrierPort,
   type EvidenceBundle,
+  type EvidenceContentJoin,
   type EvidenceReadRequest,
   type EvidenceRecord,
   type EvidenceSpanJoin,
@@ -231,6 +232,13 @@ export interface SourceEvidenceRepository {
   findSpansByEvidence(evidenceId: string): EvidenceSpanRecord[];
   findSpanJoinsByIds(evidenceSpanIds: readonly string[]): EvidenceSpanJoin[];
   findSpanJoinsByRevisionIds(sourceRevisionIds: readonly string[]): EvidenceSpanJoin[];
+  /**
+   * Exact-quote resolution prefilter (F1-05): at most two Evidence rows in
+   * the Project whose content contains the quote text — zero, one or "more
+   * than one" is all the caller needs to decide NOT_FOUND/UNIQUE/AMBIGUOUS.
+   * Byte-level verification happens in the owner, never in SQL.
+   */
+  findEvidenceJoinsContainingText(projectId: string, quote: string): EvidenceContentJoin[];
   /** Hard-deletes sources of one lineage key and their revisions/content up to a generation. */
   deleteSourcesByKeyUpToGeneration(sourceKey: string, maxSourceGeneration: number): void;
   /** Restore-only deletion of turn-less rows migrated from the pre-ConnectorTurn schema. */
@@ -245,6 +253,12 @@ export type CommittedEventReplay =
   | { readonly outcome: 'absent' }
   | { readonly outcome: 'conflict' }
   | { readonly outcome: 'match'; readonly stopCycle: number | null };
+
+/** The three honest outcomes of an exact-quote target resolution. */
+export type ExactQuoteResolution =
+  | { readonly outcome: 'UNIQUE'; readonly span: EvidenceSpanView }
+  | { readonly outcome: 'AMBIGUOUS' }
+  | { readonly outcome: 'NOT_FOUND' };
 
 interface ParagraphBoundary {
   readonly startByte: number;
@@ -788,6 +802,80 @@ export class SourceEvidence {
         return this.bundleForRevisions(revisions);
       }
     }
+  }
+
+  /**
+   * Exact-quote target resolution for explicit cognition commands (F1-05).
+   * A quote that matches exactly one Evidence in the Project yields a
+   * byte/hash-verified sub-span of exactly the quoted bytes — created once
+   * and then reused (the canonical full-body span is reused when the quote
+   * covers it). Zero byte-level matches stay NOT_FOUND, two or more stay
+   * AMBIGUOUS; a quote is never resolved across Projects or guessed.
+   */
+  resolveExactQuote(input: { projectId: string; quote: string }): ExactQuoteResolution {
+    if (input.projectId.length === 0 || input.quote.length === 0) {
+      throw new SourceEvidenceReadInvalid('exact-quote resolution requires a Project and a quote');
+    }
+    const quoteBytes = Buffer.from(input.quote, 'utf8');
+    const matches = this.repository
+      .findEvidenceJoinsContainingText(input.projectId, input.quote)
+      .map((join) => {
+        const content = this.verifiedContent(join.contentId);
+        const startByte = Buffer.from(content.payload, 'utf8').indexOf(quoteBytes);
+        return { join, payload: content.payload, startByte };
+      })
+      .filter((match) => match.startByte >= 0);
+    const [only, second] = matches;
+    if (only === undefined) {
+      return { outcome: 'NOT_FOUND' };
+    }
+    if (second !== undefined) {
+      return { outcome: 'AMBIGUOUS' };
+    }
+    return this.repository.transact(() => {
+      const endByte = only.startByte + quoteBytes.length;
+      const quoteSha256 = `sha256:${createHash('sha256').update(quoteBytes).digest('hex')}`;
+      const spans = this.repository.findSpansByEvidence(only.join.evidenceId);
+      const existing = spans.find(
+        (span) => span.startUtf8Byte === only.startByte && span.endUtf8Byte === endByte,
+      );
+      const payloadBytes = Buffer.from(only.payload, 'utf8');
+      const prefixText = payloadBytes.subarray(0, only.startByte).toString('utf8');
+      const lineStart = prefixText.split('\n').length;
+      const lineEnd = lineStart + input.quote.split('\n').length - 1;
+      const record =
+        existing ??
+        this.repository.insertEvidenceSpan({
+          evidenceId: only.join.evidenceId,
+          startUtf8Byte: only.startByte,
+          endUtf8Byte: endByte,
+          quoteSha256,
+          lineStart,
+          lineEnd,
+        });
+      if (record.quoteSha256 !== quoteSha256) {
+        throw new SourceEvidenceStateCorrupt();
+      }
+      return {
+        outcome: 'UNIQUE' as const,
+        span: this.verifiedSpanView({
+          evidenceSpanId: record.evidenceSpanId,
+          evidenceId: only.join.evidenceId,
+          sourceRevisionId: only.join.sourceRevisionId,
+          sourceId: only.join.sourceId,
+          revisionSeq: only.join.revisionSeq,
+          fragmentOrdinal: only.join.fragmentOrdinal,
+          role: only.join.role,
+          revisionProjectId: only.join.revisionProjectId,
+          contentId: only.join.contentId,
+          startUtf8Byte: record.startUtf8Byte,
+          endUtf8Byte: record.endUtf8Byte,
+          quoteSha256: record.quoteSha256,
+          lineStart: record.lineStart,
+          lineEnd: record.lineEnd,
+        }),
+      };
+    });
   }
 
   /** DataLifecycle resolution port: what a SOURCE_ID delete request needs. */

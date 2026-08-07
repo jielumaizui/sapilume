@@ -4,6 +4,7 @@ import {
   BackupPreviewSchema,
   BackupRestoreResponseSchema,
   BackupRestoreReceiptResponseSchema,
+  BrowserCognitionCommandResponseSchema,
   ConfigurationCatalogResponseSchema,
   ConfigurationHistoryResponseSchema,
   ControlCenterErrorSchema,
@@ -13,6 +14,7 @@ import {
   LlmModelProfileResponseSchema,
   SourceFileImportResponseSchema,
   WEB_SESSION_HEADER,
+  type BrowserCognitionCommandResponse,
   type ControlCenterSession,
   type DataUseOverview,
   type LlmModelProfileView,
@@ -33,6 +35,7 @@ type CommandPath =
   | '/api/v1/backup/create'
   | '/api/v1/backup/restore'
   | '/api/v1/backup/restore/receipt'
+  | '/api/v1/cognition-commands'
   | '/api/v1/configuration/changes'
   | '/api/v1/configuration/reset'
   | '/api/v1/data-use-grants'
@@ -472,6 +475,32 @@ export class ControlCenterClient {
         await this.transport.commandForm('/api/v1/sources/files', form),
       );
     });
+  }
+
+  /**
+   * The F1-05 explicit cognition command: the honest receipt is either the
+   * final result or PROCESSING — never an early "saved".
+   */
+  submitCognitionCommand(input: {
+    operation: 'REMEMBER' | 'DISTILL';
+    commandText: string;
+    projectId: string;
+    evidenceRefs?: string[] | undefined;
+    exactQuote?: string | undefined;
+    idempotencyKey: string;
+  }): Promise<BrowserCognitionCommandResponse> {
+    return this.enqueueCommand(async () =>
+      BrowserCognitionCommandResponseSchema.parse(
+        await this.transport.command('/api/v1/cognition-commands', {
+          operation: input.operation,
+          commandText: input.commandText,
+          projectId: input.projectId,
+          evidenceRefs: input.evidenceRefs ?? null,
+          exactQuote: input.exactQuote ?? null,
+          idempotencyKey: input.idempotencyKey,
+        }),
+      ),
+    );
   }
 
   configurationCatalog() {
