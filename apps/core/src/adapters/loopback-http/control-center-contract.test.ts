@@ -64,7 +64,26 @@ describe('Control Center runtime contract', () => {
           },
         ],
         needsAttention: [],
-        diagnostics: { coreVersion: '0.0.0', pendingJobs: 0, failedJobs: 0, recentActivity: [] },
+        diagnostics: {
+          coreVersion: '0.0.0',
+          pendingJobs: 0,
+          failedJobs: 0,
+          cognition: {
+            pendingOperations: 0,
+            processingOperations: 0,
+            failedOperations: 0,
+            openTails: 0,
+            technical: {
+              processorVersion: 'f1-automatic-coverage-v1',
+              coveredSegments: 0,
+              holeSegments: 0,
+              lexicalPendingReceipts: 0,
+              lexicalFailedReceipts: 0,
+              lexicalWatermarkSeq: 0,
+            },
+          },
+          recentActivity: [],
+        },
         controlCenterAddress: 'http://sapilume-test.localhost:23117/',
       }).success,
     ).toBe(true);

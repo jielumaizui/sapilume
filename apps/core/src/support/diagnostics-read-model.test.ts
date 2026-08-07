@@ -121,4 +121,77 @@ describe('diagnostics summary owner-work counts', () => {
       db.close();
     }
   });
+
+  it('reports the cognition lane in plain counts plus technical details (F1-06)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sapilume-diagnostics-cognition-'));
+    tempDirs.push(dir);
+    const db = openDatabase(join(dir, 'test.db'), 5000);
+    try {
+      runMigrations(db, defaultMigrationsDir);
+      db.run(
+        `INSERT INTO cg_distillation_states
+           (subject_key, subject_kind, agent_registration_id, connector_installation_id,
+            native_session_id, project_id, open_tail_revision_id, processor_version,
+            created_at_ms, updated_at_ms)
+         VALUES ('stream-1', 'CONVERSATION_STREAM', 'registration-1', 'installation-1',
+                 'session-1', 'project-1', 'tail-revision-1', 'f1-automatic-coverage-v1', 1, 1),
+                ('stream-2', 'CONVERSATION_STREAM', 'registration-1', 'installation-1',
+                 'session-2', 'project-1', NULL, 'f1-automatic-coverage-v1', 1, 1)`,
+      );
+      db.run(
+        `INSERT INTO cg_triggers
+           (trigger_id, kind, observed_deletion_generation, processor_version, priority, created_at_ms)
+         VALUES ('trigger-1', 'AUTOMATIC_WINDOW', 0, 'f1-automatic-coverage-v1', 10, 1),
+                ('trigger-2', 'AUTOMATIC_WINDOW', 0, 'f1-automatic-coverage-v1', 10, 1),
+                ('trigger-3', 'AUTOMATIC_WINDOW', 0, 'f1-automatic-coverage-v1', 10, 1)`,
+      );
+      db.run(
+        `INSERT INTO cg_operations
+           (operation_id, trigger_id, state, input_digest, failure_code, created_at_ms, updated_at_ms, terminal_at_ms)
+         VALUES ('operation-pending', 'trigger-1', 'received', 'sha256:a', NULL, 1, 1, NULL),
+                ('operation-failed', 'trigger-2', 'failed', 'sha256:b', 'MODEL_HTTP_PERMANENT', 1, 1, 2),
+                ('operation-processing', 'trigger-3', 'interpreting', 'sha256:c', NULL, 1, 1, NULL)`,
+      );
+      db.run(
+        `UPDATE cg_operations SET claim_token = 'token-1', claimed_at_ms = 1, lease_until_ms = 2
+         WHERE operation_id = 'operation-processing'`,
+      );
+      db.run(
+        `INSERT INTO cg_coverage_segments
+           (segment_id, subject_key, channel, kind, start_seq, end_seq,
+            source_revision_refs_json, evidence_span_refs_json, window_status, created_at_ms)
+         VALUES ('seg-1', 'stream-1', 'AUTOMATIC', 'COVERED', 1, 2, '["r1"]', '["s1"]', 'COVERED', 1),
+                ('seg-2', 'stream-1', 'AUTOMATIC', 'HOLE', 3, 3, '["r2"]', '["s2"]', 'MODEL_FAILED', 1),
+                ('seg-3', 'stream-1', 'AUTOMATIC', 'OPEN_TAIL', 4, 4, '["r3"]', '["s3"]', 'OPEN_TAIL', 1)`,
+      );
+      db.run(
+        `INSERT INTO app_cognition_fts_work_receipts
+           (revision_id, cognition_id, status, created_at_ms, applied_at_ms)
+         VALUES ('revision-1', 'cognition-1', 'done', 1, 2),
+                ('revision-2', 'cognition-2', 'pending', 2, NULL)`,
+      );
+      db.run(
+        `UPDATE app_cognition_fts_watermark SET applied_receipt_seq = 1, updated_at_ms = 2
+         WHERE watermark_id = 1`,
+      );
+
+      const summary = new DiagnosticsReadModel(db, new ActivityLog(db)).summary();
+      expect(summary.cognition).toEqual({
+        pendingOperations: 1,
+        processingOperations: 1,
+        failedOperations: 1,
+        openTails: 1,
+        technical: {
+          processorVersion: 'f1-automatic-coverage-v1',
+          coveredSegments: 1,
+          holeSegments: 1,
+          lexicalPendingReceipts: 1,
+          lexicalFailedReceipts: 0,
+          lexicalWatermarkSeq: 1,
+        },
+      });
+    } finally {
+      db.close();
+    }
+  });
 });

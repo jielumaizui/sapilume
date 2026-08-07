@@ -29,6 +29,8 @@ export interface LlmModelProfileView {
   readonly verifiedAtMs: number | null;
   /** REMOTE active only: whether an exact model-processing grant matches (null otherwise). */
   readonly remoteProcessingGranted: boolean | null;
+  /** LOCAL active only: whether an exact model-processing grant matches (null otherwise). */
+  readonly localProcessingGranted: boolean | null;
   readonly createdAtMs: number;
   readonly updatedAtMs: number;
 }
@@ -101,16 +103,34 @@ export type CognitionModelAdapterFactory = (input: {
   outputBudgetTokens: number;
 }) => CognitionModelPort;
 
-/** AUTO token formula (plan §9.5): defaults until the F1-06 keys register. */
-export const AUTO_TARGET_INPUT_CAP_TOKENS = 16_384;
-export const AUTO_SYSTEM_RESERVE_TOKENS = 1024;
-export const AUTO_OUTPUT_RESERVE_TOKENS = 2048;
-export const MIN_EFFECTIVE_INPUT_TOKENS = 512;
+/** AUTO token formula (plan §9.5): the F1-06 distillation.* keys own the constants. */
+export {
+  AUTO_OUTPUT_RESERVE_TOKENS,
+  AUTO_SYSTEM_RESERVE_TOKENS,
+  AUTO_TARGET_INPUT_CAP_TOKENS,
+  MIN_EFFECTIVE_INPUT_TOKENS,
+  distillationAutoTargetTokens,
+} from '../modules/cognition/distillation-configuration.js';
+import {
+  AUTO_OUTPUT_RESERVE_TOKENS,
+  AUTO_SYSTEM_RESERVE_TOKENS,
+  MIN_EFFECTIVE_INPUT_TOKENS,
+  distillationAutoTargetTokens,
+} from '../modules/cognition/distillation-configuration.js';
 
-export function effectiveAutoInputTokens(contextWindowTokens: number): number {
-  return Math.min(
-    AUTO_TARGET_INPUT_CAP_TOKENS,
-    contextWindowTokens - AUTO_SYSTEM_RESERVE_TOKENS - AUTO_OUTPUT_RESERVE_TOKENS,
+/**
+ * The AUTO effective input of a context window under the given reserves
+ * (defaults until a distillation.* override exists).
+ */
+export function effectiveAutoInputTokens(
+  contextWindowTokens: number,
+  systemReserveTokens: number = AUTO_SYSTEM_RESERVE_TOKENS,
+  outputReserveTokens: number = AUTO_OUTPUT_RESERVE_TOKENS,
+): number {
+  return distillationAutoTargetTokens(
+    contextWindowTokens,
+    systemReserveTokens,
+    outputReserveTokens,
   );
 }
 
@@ -134,6 +154,11 @@ export class ModelProfileService {
       credentialService: string;
       credentialAccountFor: (profileId: string) => string;
       modelTimeoutMs: () => number;
+      /** F1-06: activation re-checks the AUTO floor with the effective reserves. */
+      distillationReserves: () => {
+        readonly systemReserveTokens: number;
+        readonly outputReserveTokens: number;
+      };
       adapterFactory: CognitionModelAdapterFactory;
     },
   ) {}
@@ -289,7 +314,14 @@ export class ModelProfileService {
     if (profile.state !== 'verified') {
       throw new ModelProfileVerificationStale(input.profileId);
     }
-    if (effectiveAutoInputTokens(profile.inputBudgetTokens) < MIN_EFFECTIVE_INPUT_TOKENS) {
+    const reserves = this.dependencies.distillationReserves();
+    if (
+      effectiveAutoInputTokens(
+        profile.inputBudgetTokens,
+        reserves.systemReserveTokens,
+        reserves.outputReserveTokens,
+      ) < MIN_EFFECTIVE_INPUT_TOKENS
+    ) {
       throw new ModelContextCapabilityInsufficient(input.profileId);
     }
     const activated = this.dependencies.userControl.activateCognitionModelProfile({
@@ -315,6 +347,21 @@ export class ModelProfileService {
     if (profile.state !== 'active' || profile.processingLocation !== 'REMOTE') {
       return null;
     }
+    return this.processingGranted(profile, 'REMOTE');
+  }
+
+  /** The LOCAL grant fact (F1-06): real LOCAL work runs only with an exact grant. */
+  private localProcessingGranted(profile: CognitionModelProfile): boolean | null {
+    if (profile.state !== 'active' || profile.processingLocation !== 'LOCAL') {
+      return null;
+    }
+    return this.processingGranted(profile, 'LOCAL');
+  }
+
+  private processingGranted(
+    profile: CognitionModelProfile,
+    processingLocation: 'LOCAL' | 'REMOTE',
+  ): boolean {
     return this.dependencies.dataLifecycle.checkEligibility({
       useKind: 'COGNITION_MODEL_PROCESSING',
       scope: {
@@ -323,7 +370,7 @@ export class ModelProfileService {
         projectId: null,
         sourceId: null,
         operationId: null,
-        processingLocation: 'REMOTE',
+        processingLocation,
         providerId: profile.profileId,
         profileGeneration: profile.generation,
       },
@@ -351,6 +398,7 @@ export class ModelProfileService {
       verifiedAtMs:
         profile.state === 'verified' || profile.state === 'active' ? profile.updatedAtMs : null,
       remoteProcessingGranted: this.remoteProcessingGranted(profile),
+      localProcessingGranted: this.localProcessingGranted(profile),
       createdAtMs: profile.createdAtMs,
       updatedAtMs: profile.updatedAtMs,
     };

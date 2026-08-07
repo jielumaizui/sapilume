@@ -83,7 +83,6 @@ import {
 } from '../../modules/source-evidence/source-evidence-contract.js';
 import {
   ConfigurationValueInvalid,
-  ModelPipelineNotAvailable,
   SourceFileImportConflict,
 } from '../../modules/source-evidence/source-evidence.js';
 import {
@@ -1335,9 +1334,6 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       }
       if (error instanceof SourceFileImportInvalid) {
         return sendError(reply, 400, error.code);
-      }
-      if (error instanceof ModelPipelineNotAvailable) {
-        return sendError(reply, 409, error.code);
       }
       if (error instanceof SourceFileImportConflict) {
         return sendError(reply, 409, error.code);

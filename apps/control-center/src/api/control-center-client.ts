@@ -464,12 +464,13 @@ export class ControlCenterClient {
     projectId: string;
     importRequestId: string;
     file: File;
+    mode?: 'IMPORT_ONLY' | 'IMPORT_AND_DISTILL' | undefined;
   }): Promise<SourceFileImportResponse> {
     return this.enqueueCommand(async () => {
       const form = new FormData();
       form.append('projectId', input.projectId);
       form.append('importRequestId', input.importRequestId);
-      form.append('mode', 'IMPORT_ONLY');
+      form.append('mode', input.mode ?? 'IMPORT_ONLY');
       form.append('file', input.file, input.file.name);
       return SourceFileImportResponseSchema.parse(
         await this.transport.commandForm('/api/v1/sources/files', form),

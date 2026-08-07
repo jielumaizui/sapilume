@@ -21,6 +21,9 @@ import { UserControl } from '../modules/user-control/user-control.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { Cognition, CognitionConfiguration } from '../modules/cognition/cognition.js';
 import { CognitionOperationNotAvailable } from '../modules/cognition/cognition-contract.js';
+import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
+import { SqliteCognitionLexicalStore } from '../support/lexical-index/cognition-lexical-store.js';
+import { CognitionLexicalIndex } from '../support/lexical-index/cognition-lexical-index.js';
 import { ApplicationCommandRouter } from './application-command-router.js';
 
 /**
@@ -39,6 +42,7 @@ describe('ApplicationCommandRouter (F1-05 unified explicit entry)', () => {
   let sourceEvidence: SourceEvidence;
   let turns: ConnectorTurns;
   let cognition: Cognition;
+  let lexicalIndex: CognitionLexicalIndex;
   let router: ApplicationCommandRouter;
   let userId: string;
   let projectId: string;
@@ -107,6 +111,13 @@ describe('ApplicationCommandRouter (F1-05 unified explicit entry)', () => {
     registrationId = userControl.registerAgent('codex', 'enabled').agentRegistrationId;
     projectId = userControl.createProject('Alpha').projectId;
     modelAvailable = true;
+    const lexicalStore = new SqliteCognitionLexicalStore(db);
+    lexicalIndex = new CognitionLexicalIndex({
+      store: lexicalStore,
+      projectionSource: () => cognition,
+      retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+      claimLeaseMs: 30_000,
+    });
     cognition = new Cognition({
       repository: new SqliteCognitionRepository(db),
       sourceEvidence,
@@ -129,6 +140,13 @@ describe('ApplicationCommandRouter (F1-05 unified explicit entry)', () => {
             : null,
         ),
       configuration: new CognitionConfiguration(new SqliteConfigurationRepository(db)),
+      distillation: new DistillationConfiguration({
+        configurationStore: new SqliteConfigurationRepository(db),
+        activeModelBudgets: () =>
+          modelAvailable ? { inputBudgetTokens: 4096, outputBudgetTokens: 1024 } : null,
+      }),
+      relationCandidates: lexicalIndex,
+      lexicalReceipts: lexicalStore,
       userId: () => userId,
       modelTimeoutMs: () => 5_000,
       evidenceWaitMaxMs: () => 30_000,
@@ -151,6 +169,13 @@ describe('ApplicationCommandRouter (F1-05 unified explicit entry)', () => {
     rmSync(dir, { recursive: true, force: true });
     await new Promise<void>((resolveClose) => server?.close(() => resolveClose()));
   });
+
+  /** The lexical projection lane drive, exactly what the runner does in production. */
+  async function drainLexical(): Promise<void> {
+    for (const claim of lexicalIndex.claimDue(Date.now(), 8)) {
+      await lexicalIndex.executeClaim(claim, new AbortController().signal);
+    }
+  }
 
   function captureText(payload: string, nativeTurnId: string): string {
     const turn = turns.begin({
@@ -316,6 +341,9 @@ describe('ApplicationCommandRouter (F1-05 unified explicit entry)', () => {
       callerIdempotencyKey: 'browser-key-race',
       targetHint: hint,
     });
+    // The MAINTENANCE lane applies the commit's lexical receipt; in this
+    // test the drive is explicit, exactly like the lane timer in production.
+    await drainLexical();
     userControl.setAgentDefaultProject(registrationId, projectId);
     const mcp = await router.submitConnectorCommand({
       kind: 'REMEMBER',

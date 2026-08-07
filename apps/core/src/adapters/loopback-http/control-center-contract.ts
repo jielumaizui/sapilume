@@ -105,7 +105,9 @@ export const SourceFileImportResponseSchema = z
     evidenceId: z.string().min(1),
     evidenceSpanId: z.string().min(1),
     projectId: z.string().min(1),
-    mode: z.literal('IMPORT_ONLY'),
+    mode: z.enum(['IMPORT_ONLY', 'IMPORT_AND_DISTILL']),
+    /** IMPORT_AND_DISTILL: the enqueued MODEL operation; acceptance is async from it. */
+    distillationOperationId: z.string().min(1).nullable(),
     originalSha256: z.string().min(1),
     originalByteLength: z.number().int().nonnegative(),
     canonicalSha256: z.string().min(1),
@@ -127,12 +129,15 @@ export const ConfigurationEntryViewSchema = z
     visibility: z.literal('STANDARD'),
     applyMode: z.enum(['HOT', 'NEXT_OPERATION', 'REBUILD_REQUIRED', 'RESTART_REQUIRED']),
     sensitivity: z.literal('PUBLIC_CONFIG'),
-    defaultMode: z.literal('FIXED'),
-    defaultValue: z.number().int(),
+    /** AUTO keys resolve their effective number from the live formula. */
+    defaultMode: z.enum(['FIXED', 'AUTO']),
+    /** The fixed default or AUTO constant; null while AUTO is model-computed. */
+    defaultValue: z.number().int().nullable(),
     hardMinimum: z.number().int(),
     hardMaximum: z.number().int(),
     savedValue: z.number().int().nullable(),
-    effectiveValue: z.number().int(),
+    /** Null only while an AUTO value needs a model that is not active yet. */
+    effectiveValue: z.number().int().nullable(),
     revision: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative().nullable(),
   })
@@ -201,7 +206,10 @@ export const LlmModelProfileViewSchema = z
     state: z.enum(['candidate', 'verified', 'active']),
     generation: z.number().int().min(1),
     verifiedAtMs: z.number().int().nonnegative().nullable(),
+    /** REMOTE active only: whether an exact model-processing grant matches (null otherwise). */
     remoteProcessingGranted: z.boolean().nullable(),
+    /** LOCAL active only: whether an exact model-processing grant matches (null otherwise). */
+    localProcessingGranted: z.boolean().nullable(),
     createdAtMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),
   })
@@ -264,6 +272,25 @@ export const DiagnosticsSummarySchema = z
     coreVersion: z.string().min(1),
     pendingJobs: z.number().int().nonnegative(),
     failedJobs: z.number().int().nonnegative(),
+    /** F1-06 cognition/coverage facts; plain counts here, internals in technical. */
+    cognition: z
+      .object({
+        pendingOperations: z.number().int().nonnegative(),
+        processingOperations: z.number().int().nonnegative(),
+        failedOperations: z.number().int().nonnegative(),
+        openTails: z.number().int().nonnegative(),
+        technical: z
+          .object({
+            processorVersion: z.string().min(1),
+            coveredSegments: z.number().int().nonnegative(),
+            holeSegments: z.number().int().nonnegative(),
+            lexicalPendingReceipts: z.number().int().nonnegative(),
+            lexicalFailedReceipts: z.number().int().nonnegative(),
+            lexicalWatermarkSeq: z.number().int().nonnegative(),
+          })
+          .strict(),
+      })
+      .strict(),
     recentActivity: z.array(
       z
         .object({

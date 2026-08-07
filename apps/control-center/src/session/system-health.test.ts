@@ -14,6 +14,20 @@ function sessionWith(input: {
       coreVersion: '0.0.0',
       failedJobs: input.failedJobs ?? 0,
       pendingJobs: input.pendingJobs ?? 0,
+      cognition: {
+        pendingOperations: 0,
+        processingOperations: 0,
+        failedOperations: 0,
+        openTails: 0,
+        technical: {
+          processorVersion: 'f1-automatic-coverage-v1',
+          coveredSegments: 0,
+          holeSegments: 0,
+          lexicalPendingReceipts: 0,
+          lexicalFailedReceipts: 0,
+          lexicalWatermarkSeq: 0,
+        },
+      },
       recentActivity: [],
     },
     needsAttention: Array.from({ length: input.openIssues ?? 0 }, (_, index) => ({

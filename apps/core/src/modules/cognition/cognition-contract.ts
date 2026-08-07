@@ -91,8 +91,17 @@ export const TERMINAL_STATE_TO_FINAL_RESULT = {
 /** The version stamped on every trigger this processor produces. */
 export const COGNITION_PROCESSOR_VERSION = 'f1-explicit-cognition-v1';
 
+/** The version stamped on automatic coverage work (F1-06). */
+export const COGNITION_AUTOMATIC_PROCESSOR_VERSION = 'f1-automatic-coverage-v1';
+
 /** Explicit commands outrank every later lane user (F1-06 file/automatic). */
 export const COGNITION_EXPLICIT_COMMAND_PRIORITY = 100;
+
+/** The fixed MODEL priority ladder (detailed design §16.2): explicit command
+ * > manual file > automatic conversation. Higher priority never preempts a
+ * started request; it only decides the next claim. */
+export const COGNITION_MANUAL_FILE_PRIORITY = 50;
+export const COGNITION_AUTOMATIC_WINDOW_PRIORITY = 10;
 
 /** `WAITING_FOR_EVIDENCE` is bounded at 30 seconds (implementation plan §11 F1-05). */
 export const COGNITION_EVIDENCE_WAIT_MAX_MS = 30_000;
@@ -277,6 +286,126 @@ export function cognitionProposalIdentity(input: {
     temporalValidity: input.temporalValidity,
   };
   return `sha256:${createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex')}`;
+}
+
+// ---------------------------------------------------------------------------
+// F1-06: durable distillation subjects, the relation candidate port and the
+// lexical projection seam (implementation plan §11 F1-06, design §11/§13.3).
+// ---------------------------------------------------------------------------
+
+/**
+ * The durable subject identity of automatic coverage. A conversation stream
+ * is exactly agent + installation + native session + Project — any member
+ * change opens a new stream; a file subject is exactly one source revision.
+ */
+export interface ConversationStreamRef {
+  readonly kind: 'CONVERSATION_STREAM';
+  readonly agentRegistrationId: string;
+  readonly connectorInstallationId: string;
+  readonly nativeSessionId: string;
+  readonly projectId: string;
+}
+
+export interface FileDistillationRef {
+  readonly kind: 'FILE_DISTILLATION';
+  readonly sourceRevisionId: string;
+  readonly projectId: string;
+}
+
+export type DistillationSubjectRef = ConversationStreamRef | FileDistillationRef;
+
+/** The opaque durable key cg_distillation_states binds (never content). */
+export function distillationSubjectKey(ref: DistillationSubjectRef): string {
+  return ref.kind === 'CONVERSATION_STREAM'
+    ? [
+        'stream',
+        ref.agentRegistrationId,
+        ref.connectorInstallationId,
+        ref.nativeSessionId,
+        ref.projectId,
+      ].join('\u0000')
+    : ['file', ref.sourceRevisionId].join('\u0000');
+}
+
+/** Semantic dedupe candidates: at most this many, after the owner prefilter. */
+export const COGNITION_RELATION_CANDIDATE_LIMIT = 8;
+
+/** One candidate query: the owner prefilter facts plus the match text. */
+export interface CognitionRelationCandidateQuery {
+  readonly statement: string;
+  readonly type: CognitionType;
+  readonly scopeProjectId: string;
+  readonly scopeAgentRegistrationId: string | null;
+  readonly limit: number;
+}
+
+/** A bounded lexical candidate ref; eligibility is re-judged by the owner. */
+export interface CognitionRelationCandidate {
+  readonly revisionId: string;
+  readonly cognitionId: string;
+}
+
+/**
+ * The Cognition-owned relation candidate port (plan §5.9): implemented by the
+ * Support lexical adapter, shared by the explicit and automatic paths. It
+ * throws CognitionLexicalIndexStale while the projection watermark lags —
+ * candidates never read a stale index, and a statement digest is never used
+ * to fake semantic dedupe.
+ */
+export interface CognitionRelationCandidatePort {
+  relationCandidates(
+    query: CognitionRelationCandidateQuery,
+  ): readonly CognitionRelationCandidate[];
+}
+
+/** The lexical projection lags or is broken: retry or fail closed. */
+export class CognitionLexicalIndexStale extends Error {
+  readonly code = 'COGNITION_LEXICAL_INDEX_STALE';
+
+  constructor() {
+    super('The cognition lexical projection is behind its watermark');
+    this.name = 'CognitionLexicalIndexStale';
+  }
+}
+
+/** What the Support lexical worker may index for one current revision. */
+export interface CognitionLexicalProjection {
+  readonly revisionId: string;
+  readonly cognitionId: string;
+  readonly statement: string;
+  readonly type: CognitionType;
+  readonly scopeProjectId: string;
+  readonly scopeAgentRegistrationId: string | null;
+}
+
+/**
+ * The narrow owner read the Support lexical projection consumes. A revision
+ * whose basis is tombstoned, withdrawn or deleted reads as null, so a rebuild
+ * never resurrects excluded content.
+ */
+export interface CognitionLexicalProjectionPort {
+  readLexicalProjection(revisionId: string): CognitionLexicalProjection | null;
+  /** Every current-head revision ref (the rebuild source). */
+  listCurrentRevisionRefs(): readonly {
+    readonly revisionId: string;
+    readonly cognitionId: string;
+  }[];
+  /** Revisions whose BASIS evidence belongs to one Source (delete sweep). */
+  revisionIdsWithBasisInSource(sourceId: string): readonly string[];
+}
+
+/**
+ * The projection receipt sink written inside the canonical Cognition commit
+ * transaction (the transactional handoff of design §16.4): content-free ids
+ * only, implemented by the Support lexical store.
+ */
+export interface CognitionLexicalReceiptSink {
+  recordProjectionWork(input: {
+    readonly revisionId: string;
+    readonly cognitionId: string;
+    readonly supersedesRevisionId: string | null;
+    readonly createdAtMs: number;
+  }): void;
 }
 
 /** Manually constructed CORRECT/FORGET/CHANGE_SCOPE: fixed zero-write refusal. */

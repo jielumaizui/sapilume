@@ -10,6 +10,10 @@ import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-eviden
 import { defaultMigrationsDir } from '../composition/paths.js';
 import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition.js';
+import {
+  DistillationConfiguration,
+  type ActiveModelBudgets,
+} from '../modules/cognition/distillation-configuration.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ConfigurationCatalog } from './configuration-catalog.js';
@@ -19,6 +23,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
   let db: SqliteDatabase;
   let sourceEvidence: SourceEvidence;
   let catalog: ConfigurationCatalog;
+  let activeBudgets: ActiveModelBudgets | null;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-configuration-'));
@@ -31,10 +36,15 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       dataLifecycle,
       configurationStore,
     );
+    activeBudgets = null;
     catalog = new ConfigurationCatalog(
       sourceEvidence,
       new CognitionModelConfiguration(configurationStore),
       new CognitionConfiguration(configurationStore),
+      new DistillationConfiguration({
+        configurationStore,
+        activeModelBudgets: () => activeBudgets,
+      }),
     );
   });
 
@@ -45,7 +55,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
 
   it('serves the registered file.max_size_mib entry with its default effective value', () => {
     const entries = catalog.describe();
-    expect(entries).toHaveLength(6);
+    expect(entries).toHaveLength(11);
     expect(entries[0]).toMatchObject({
       key: 'file.max_size_mib',
       owner: 'source-evidence',
@@ -120,7 +130,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
 
   it('rejects unknown keys: no generic key/value, JSON or SQL setter exists', () => {
     for (const key of [
-      'distillation.overlap_tokens',
+      'cognition.semantic_rebase.max',
       'app_settings',
       'dl_data_use_grants',
       'file.max_size_mib; DROP TABLE se_sources',
@@ -152,7 +162,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       catalog.change({
         changes: [
           { key: 'file.max_size_mib', value: 6, expectedRevision: 0 },
-          { key: 'distillation.overlap_tokens', value: 256, expectedRevision: 0 },
+          { key: 'cognition.semantic_rebase.max', value: 2, expectedRevision: 0 },
         ],
       }),
     ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_KEY_UNKNOWN' }));
@@ -173,6 +183,10 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       reloadedEvidence,
       new CognitionModelConfiguration(reloadedStore),
       new CognitionConfiguration(reloadedStore),
+      new DistillationConfiguration({
+        configurationStore: reloadedStore,
+        activeModelBudgets: () => activeBudgets,
+      }),
     );
     expect(reloaded.describe()[0]).toMatchObject({
       savedValue: 3,
@@ -339,5 +353,112 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       }),
     ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));
     expect(catalog.effectiveModelConcurrency()).toBe(1);
+  });
+
+  it('serves the five F1-06 distillation.* entries as AUTO with effective numbers', () => {
+    const byKey = new Map(catalog.describe().map((entry) => [entry.key, entry]));
+    // Without an active model the computed AUTO target/overlap honestly show
+    // no number; the fixed AUTO reserves always display theirs.
+    expect(byKey.get('distillation.target_input_tokens')).toMatchObject({
+      owner: 'cognition',
+      applyMode: 'NEXT_OPERATION',
+      defaultMode: 'AUTO',
+      defaultValue: null,
+      hardMinimum: 512,
+      hardMaximum: 16384,
+      savedValue: null,
+      effectiveValue: null,
+    });
+    expect(byKey.get('distillation.system_reserve_tokens')).toMatchObject({
+      defaultMode: 'AUTO',
+      defaultValue: 1024,
+      hardMinimum: 256,
+      hardMaximum: 4096,
+      savedValue: null,
+      effectiveValue: 1024,
+    });
+    expect(byKey.get('distillation.output_reserve_tokens')).toMatchObject({
+      defaultMode: 'AUTO',
+      defaultValue: 2048,
+      hardMinimum: 256,
+      hardMaximum: 8192,
+      savedValue: null,
+      effectiveValue: 2048,
+    });
+    expect(byKey.get('distillation.overlap_tokens')).toMatchObject({
+      defaultMode: 'AUTO',
+      defaultValue: null,
+      hardMinimum: 0,
+      hardMaximum: 512,
+      savedValue: null,
+      effectiveValue: null,
+    });
+    expect(byKey.get('distillation.max_parallel_chunks')).toMatchObject({
+      defaultMode: 'AUTO',
+      defaultValue: 1,
+      hardMinimum: 1,
+      hardMaximum: 1,
+      savedValue: null,
+      effectiveValue: 1,
+    });
+  });
+
+  it('resolves the AUTO target and overlap from the active model window', () => {
+    activeBudgets = { inputBudgetTokens: 8192, outputBudgetTokens: 4096 };
+    // AUTO target = min(16384, 8192 - 1024 - 2048) = 5120; overlap = min(256, 640).
+    expect(catalog.effectiveDistillationTargetInputTokens()).toBe(5120);
+    const byKey = new Map(catalog.describe().map((entry) => [entry.key, entry]));
+    expect(byKey.get('distillation.target_input_tokens')?.effectiveValue).toBe(5120);
+    expect(byKey.get('distillation.overlap_tokens')?.effectiveValue).toBe(256);
+  });
+
+  it('validates manual distillation overrides against range and cross-field rules', () => {
+    activeBudgets = { inputBudgetTokens: 8192, outputBudgetTokens: 4096 };
+    // Hard range: target below the 512 floor is rejected.
+    expect(() =>
+      catalog.change({
+        changes: [{ key: 'distillation.target_input_tokens', value: 256, expectedRevision: 0 }],
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));
+    // Capability formula: the manual target may not exceed window - reserves.
+    expect(() =>
+      catalog.change({
+        changes: [{ key: 'distillation.target_input_tokens', value: 6000, expectedRevision: 0 }],
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));
+    // The output reserve must stay below the active model output cap.
+    expect(() =>
+      catalog.change({
+        changes: [{ key: 'distillation.output_reserve_tokens', value: 4096, expectedRevision: 0 }],
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));
+    // Overlap above one quarter of the effective target is rejected: with a
+    // manual 512 target the overlap cap is min(512, 128) = 128.
+    catalog.change({
+      changes: [{ key: 'distillation.target_input_tokens', value: 512, expectedRevision: 0 }],
+    });
+    expect(() =>
+      catalog.change({
+        changes: [{ key: 'distillation.overlap_tokens', value: 256, expectedRevision: 0 }],
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));
+    // F1 fixes parallel chunks at 1.
+    expect(() =>
+      catalog.change({
+        changes: [{ key: 'distillation.max_parallel_chunks', value: 2, expectedRevision: 0 }],
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));
+    // A valid manual target within the capability formula applies with a CAS.
+    const changed = catalog.change({
+      changes: [{ key: 'distillation.target_input_tokens', value: 2048, expectedRevision: 1 }],
+    });
+    const target = changed.find((entry) => entry.key === 'distillation.target_input_tokens');
+    expect(target).toMatchObject({ savedValue: 2048, effectiveValue: 2048, revision: 2 });
+    // The overlap AUTO now resolves against the manual target: min(256, 256).
+    expect(catalog.describe().find((entry) => entry.key === 'distillation.overlap_tokens'))
+      .toMatchObject({ effectiveValue: 256 });
+    const reset = catalog.reset({ key: 'distillation.target_input_tokens', expectedRevision: 2 });
+    expect(reset.find((entry) => entry.key === 'distillation.target_input_tokens'))
+      .toMatchObject({ savedValue: null, effectiveValue: 5120 });
   });
 });

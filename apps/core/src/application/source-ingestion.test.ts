@@ -16,6 +16,13 @@ import { sourceTargetKey } from '../modules/data-lifecycle/data-lifecycle-contra
 import type { CaptureConversationCommand } from '../modules/source-evidence/source-evidence-contract.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { UserControl } from '../modules/user-control/user-control.js';
+import { Cognition, CognitionConfiguration } from '../modules/cognition/cognition.js';
+import type { CognitionLexicalProjectionPort } from '../modules/cognition/cognition-contract.js';
+import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
+import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
+import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
+import { SqliteCognitionLexicalStore } from '../support/lexical-index/cognition-lexical-store.js';
+import { CognitionLexicalIndex } from '../support/lexical-index/cognition-lexical-index.js';
 import { SourceIngestion } from './source-ingestion.js';
 
 const TEST_DELETION_RETRY_POLICY = { maxAttempts: 5, delayMs: () => 1 } as const;
@@ -392,6 +399,7 @@ describe('source ingestion: manual file import (F1-02)', () => {
   let dataLifecycle: DataLifecycle;
   let sourceEvidence: SourceEvidence;
   let ingestion: SourceIngestion;
+  let cognition: Cognition;
   let projectId: string;
   let userId: string;
 
@@ -402,9 +410,35 @@ describe('source ingestion: manual file import (F1-02)', () => {
     userControl = new UserControl(new SqliteUserControlRepository(db));
     dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
     sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle);
+    const lexicalStore = new SqliteCognitionLexicalStore(db);
+    const lexicalIndex: CognitionLexicalIndex = new CognitionLexicalIndex({
+      store: lexicalStore,
+      projectionSource: (): CognitionLexicalProjectionPort => cognition,
+      retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+      claimLeaseMs: 30_000,
+    });
+    cognition = new Cognition({
+      repository: new SqliteCognitionRepository(db),
+      sourceEvidence,
+      dataLifecycle,
+      modelResolver: () => Promise.resolve(null),
+      configuration: new CognitionConfiguration(new SqliteConfigurationRepository(db)),
+      distillation: new DistillationConfiguration({
+        configurationStore: new SqliteConfigurationRepository(db),
+        activeModelBudgets: () => null,
+      }),
+      relationCandidates: lexicalIndex,
+      lexicalReceipts: lexicalStore,
+      userId: () => userControl.getState().userId,
+      modelTimeoutMs: () => 5_000,
+      evidenceWaitMaxMs: () => 30_000,
+      retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+      claimLeaseMs: 30_000,
+    });
     ingestion = new SourceIngestion(sourceEvidence, {
       dataLifecycle,
       transact: <T>(operation: () => T): T => db.transaction(operation),
+      enqueueDistillation: (input) => cognition.enqueueFileDistillation(input),
     });
     projectId = userControl.createProject('Alpha').projectId;
     userId = userControl.getState().userId;
@@ -610,11 +644,39 @@ describe('source ingestion: manual file import (F1-02)', () => {
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_import_operations')?.n).toBe(2);
   });
 
-  it('IMPORT_AND_DISTILL returns MODEL_PIPELINE_NOT_AVAILABLE and creates no fake work', () => {
-    expect(() => ingestion.importManualFile(importCommand({ mode: 'IMPORT_AND_DISTILL', importRequestId: 'import-request-distill' }))).toThrowError(
-      expect.objectContaining({ code: 'MODEL_PIPELINE_NOT_AVAILABLE' }),
+  it('IMPORT_AND_DISTILL commits the import and enqueues the real chunked DISTILL operation', () => {
+    const result = ingestion.importManualFile(
+      importCommand({ mode: 'IMPORT_AND_DISTILL', importRequestId: 'import-request-distill' }),
     );
-    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_import_operations')?.n).toBe(0);
-    expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM dl_data_use_grants WHERE use_kind = 'MANUAL_FILE_IMPORT'")?.n).toBe(0);
+    expect(result.mode).toBe('IMPORT_AND_DISTILL');
+    const operationId = result.distillationOperationId;
+    expect(operationId).not.toBeNull();
+    // The operation is real durable MODEL work bound to the file subject, at
+    // the manual-file priority below explicit commands.
+    const operation = db.get<{ state: string; trigger_id: string }>(
+      "SELECT state, trigger_id FROM cg_operations WHERE operation_id = ?",
+      operationId as string,
+    );
+    expect(operation?.state).toBe('received');
+    const trigger = db.get<{ kind: string; priority: number; subject_key: string }>(
+      'SELECT kind, priority, subject_key FROM cg_triggers WHERE trigger_id = ?',
+      operation?.trigger_id as string,
+    );
+    expect(trigger).toMatchObject({ kind: 'AUTOMATIC_WINDOW', priority: 50 });
+    const state = db.get<{ subject_kind: string; source_revision_id: string }>(
+      'SELECT subject_kind, source_revision_id FROM cg_distillation_states WHERE subject_key = ?',
+      trigger?.subject_key as string,
+    );
+    expect(state).toMatchObject({
+      subject_kind: 'FILE_DISTILLATION',
+      source_revision_id: result.sourceRevisionId,
+    });
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_import_operations')?.n).toBe(1);
+    // A replayed request returns the same import and never enqueues a second live operation.
+    const replay = ingestion.importManualFile(
+      importCommand({ mode: 'IMPORT_AND_DISTILL', importRequestId: 'import-request-distill' }),
+    );
+    expect(replay.outcome).toBe('REPLAYED');
+    expect(replay.distillationOperationId).toBe(result.distillationOperationId);
   });
 });

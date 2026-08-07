@@ -33,7 +33,12 @@ import type {
   CognitionProposalInsert,
   CognitionProposalRecord,
   CognitionRepository,
+  CognitionRevisionHeadRecord,
+  CognitionSuccessorInsert,
   CognitionTriggerInsert,
+  CoverageSegmentInsert,
+  DistillationStateRecord,
+  WindowPlanFacts,
 } from '../../modules/cognition/cognition.js';
 import type { SqliteDatabase } from './database.js';
 
@@ -64,6 +69,52 @@ const PermissionSnapshotSchema = z
   })
   .strict();
 
+const WindowPlanSchema = z
+  .object({
+    coveredThroughSeq: z.number().int().nonnegative(),
+    partialThroughOrdinal: z.number().int().nonnegative(),
+    lastTurnSourceId: z.string().min(1).nullable(),
+    startSeq: z.number().int().nonnegative(),
+    endSeq: z.number().int().nonnegative(),
+  })
+  .strict();
+
+const DistillationStateSchema = z
+  .object({
+    subjectKey: z.string().min(1),
+    subjectKind: z.enum(['CONVERSATION_STREAM', 'FILE_DISTILLATION']),
+    agentRegistrationId: z.string().min(1).nullable(),
+    connectorInstallationId: z.string().min(1).nullable(),
+    nativeSessionId: z.string().min(1).nullable(),
+    projectId: z.string().min(1),
+    sourceRevisionId: z.string().min(1).nullable(),
+    contiguousCoveredThroughSeq: z.number().int().nonnegative(),
+    partialCoveredThroughOrdinal: z.number().int().nonnegative(),
+    openTailRevisionId: z.string().min(1).nullable(),
+    lastCoveredTurnSourceId: z.string().min(1).nullable(),
+    processorVersion: z.string().min(1),
+  })
+  .strict();
+
+const RevisionHeadSchema = z
+  .object({
+    revisionId: z.string().min(1),
+    cognitionId: z.string().min(1),
+    revisionNo: z.number().int().min(1),
+    statement: z.string().min(1),
+    type: CognitionTypeSchema,
+    effectiveScope: EffectiveCognitionScopeSchema,
+    scopeProjectId: z.string().min(1),
+    scopeAgentRegistrationId: z.string().min(1).nullable(),
+    allowedInfluence: z.array(AllowedInfluenceSchema).min(1),
+    uncertainty: CognitionModelUncertaintySchema,
+    assertion: z.enum(['USER_CONFIRMED', 'AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']),
+    lifecycle: z.enum(['ACTIVE', 'WITHDRAWN']),
+    isCurrentHead: z.boolean(),
+    deleted: z.boolean(),
+  })
+  .strict();
+
 const OperationRecordSchema = z
   .object({
     operationId: z.string().min(1),
@@ -91,6 +142,8 @@ const OperationRecordSchema = z
     observedDeletionGeneration: z.number().int().nonnegative(),
     processorVersion: z.string().min(1),
     priority: z.number().int().nonnegative(),
+    subjectKey: z.string().min(1).nullable(),
+    windowPlan: WindowPlanSchema.nullable(),
   })
   .strict();
 
@@ -178,6 +231,8 @@ interface OperationJoinRow {
   observed_deletion_generation: number;
   processor_version: string;
   priority: number;
+  subject_key: string | null;
+  window_plan_json: string | null;
 }
 
 interface CommandRow {
@@ -206,7 +261,8 @@ const OPERATION_SELECT = `SELECT operation.operation_id, operation.trigger_id, o
        operation.failure_code, operation.created_at_ms, operation.updated_at_ms,
        operation.terminal_at_ms, trigger.kind, trigger.source_revision_id,
        trigger.target_span_refs_json, trigger.context_span_refs_json,
-       trigger.observed_deletion_generation, trigger.processor_version, trigger.priority
+       trigger.observed_deletion_generation, trigger.processor_version, trigger.priority,
+       trigger.subject_key, trigger.window_plan_json
   FROM cg_operations AS operation
   JOIN cg_triggers AS trigger ON trigger.trigger_id = operation.trigger_id`;
 
@@ -223,8 +279,8 @@ export class SqliteCognitionRepository implements CognitionRepository {
       this.db.run(
         `INSERT INTO cg_triggers
            (trigger_id, kind, source_revision_id, target_span_refs_json, context_span_refs_json,
-            observed_deletion_generation, processor_version, priority, created_at_ms)
-         VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?)`,
+            observed_deletion_generation, processor_version, priority, created_at_ms, subject_key)
+         VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)`,
         record.triggerId,
         record.kind,
         record.sourceRevisionId,
@@ -232,6 +288,7 @@ export class SqliteCognitionRepository implements CognitionRepository {
         record.processorVersion,
         record.priority,
         record.createdAtMs,
+        record.subjectKey ?? null,
       ),
     );
   }
@@ -364,10 +421,12 @@ export class SqliteCognitionRepository implements CognitionRepository {
          AND (
            (operation.state IN ('received', 'waiting_for_evidence', 'retry_pending')
              AND COALESCE(operation.next_run_at_ms, operation.created_at_ms) <= ?)
-           OR operation.state = 'applying'
+           OR (operation.state = 'applying'
+             AND COALESCE(operation.next_run_at_ms, operation.created_at_ms) <= ?)
          )
        ORDER BY trigger.priority DESC, operation.created_at_ms ASC
        LIMIT ?`,
+      nowMs,
       nowMs,
       limit,
     );
@@ -783,6 +842,371 @@ export class SqliteCognitionRepository implements CognitionRepository {
     }
   }
 
+  // ---- F1-06: distillation state, coverage, succession and head CAS ----
+
+  ensureDistillationState(input: {
+    readonly subjectKey: string;
+    readonly subjectKind: 'CONVERSATION_STREAM' | 'FILE_DISTILLATION';
+    readonly agentRegistrationId: string | null;
+    readonly connectorInstallationId: string | null;
+    readonly nativeSessionId: string | null;
+    readonly projectId: string;
+    readonly sourceRevisionId: string | null;
+    readonly processorVersion: string;
+    readonly nowMs: number;
+  }): DistillationStateRecord {
+    this.db.run(
+      `INSERT OR IGNORE INTO cg_distillation_states
+         (subject_key, subject_kind, agent_registration_id, connector_installation_id,
+          native_session_id, project_id, source_revision_id, processor_version,
+          created_at_ms, updated_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      input.subjectKey,
+      input.subjectKind,
+      input.agentRegistrationId,
+      input.connectorInstallationId,
+      input.nativeSessionId,
+      input.projectId,
+      input.sourceRevisionId,
+      input.processorVersion,
+      input.nowMs,
+      input.nowMs,
+    );
+    const state = this.getDistillationState(input.subjectKey);
+    if (state === null) {
+      throw new CognitionStateCorrupt();
+    }
+    return state;
+  }
+
+  getDistillationState(subjectKey: string): DistillationStateRecord | null {
+    const row = this.db.get<{
+      subject_key: string;
+      subject_kind: string;
+      agent_registration_id: string | null;
+      connector_installation_id: string | null;
+      native_session_id: string | null;
+      project_id: string;
+      source_revision_id: string | null;
+      contiguous_covered_through_seq: number;
+      partial_covered_through_ordinal: number;
+      open_tail_revision_id: string | null;
+      last_covered_turn_source_id: string | null;
+      processor_version: string;
+    }>('SELECT * FROM cg_distillation_states WHERE subject_key = ?', subjectKey);
+    if (row === undefined) {
+      return null;
+    }
+    const parsed = DistillationStateSchema.safeParse({
+      subjectKey: row.subject_key,
+      subjectKind: row.subject_kind,
+      agentRegistrationId: row.agent_registration_id,
+      connectorInstallationId: row.connector_installation_id,
+      nativeSessionId: row.native_session_id,
+      projectId: row.project_id,
+      sourceRevisionId: row.source_revision_id,
+      contiguousCoveredThroughSeq: row.contiguous_covered_through_seq,
+      partialCoveredThroughOrdinal: row.partial_covered_through_ordinal,
+      openTailRevisionId: row.open_tail_revision_id,
+      lastCoveredTurnSourceId: row.last_covered_turn_source_id,
+      processorVersion: row.processor_version,
+    });
+    if (!parsed.success) {
+      throw new CognitionStateCorrupt();
+    }
+    return parsed.data;
+  }
+
+  updateDistillationState(
+    subjectKey: string,
+    patch: {
+      readonly contiguousCoveredThroughSeq?: number | undefined;
+      readonly partialCoveredThroughOrdinal?: number | undefined;
+      readonly openTailRevisionId?: string | null | undefined;
+      readonly lastCoveredTurnSourceId?: string | null | undefined;
+    },
+    updatedAtMs: number,
+  ): void {
+    const assignments: string[] = ['updated_at_ms = ?'];
+    const parameters: Array<string | number | null> = [updatedAtMs];
+    const push = (column: string, value: string | number | null | undefined): void => {
+      if (value !== undefined) {
+        assignments.push(`${column} = ?`);
+        parameters.push(value);
+      }
+    };
+    push('contiguous_covered_through_seq', patch.contiguousCoveredThroughSeq);
+    push('partial_covered_through_ordinal', patch.partialCoveredThroughOrdinal);
+    if (patch.openTailRevisionId !== undefined) {
+      assignments.push('open_tail_revision_id = ?');
+      parameters.push(patch.openTailRevisionId);
+    }
+    if (patch.lastCoveredTurnSourceId !== undefined) {
+      assignments.push('last_covered_turn_source_id = ?');
+      parameters.push(patch.lastCoveredTurnSourceId);
+    }
+    this.requireOne(
+      this.db.run(
+        `UPDATE cg_distillation_states SET ${assignments.join(', ')} WHERE subject_key = ?`,
+        ...parameters,
+        subjectKey,
+      ),
+    );
+  }
+
+  insertCoverageSegment(record: CoverageSegmentInsert): void {
+    this.requireOne(
+      this.db.run(
+        `INSERT INTO cg_coverage_segments
+           (segment_id, subject_key, channel, kind, start_seq, end_seq,
+            source_revision_refs_json, evidence_span_refs_json, overlap_revision_refs_json,
+            window_status, window_result_json, operation_id, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        record.segmentId,
+        record.subjectKey,
+        record.channel,
+        record.kind,
+        record.startSeq,
+        record.endSeq,
+        JSON.stringify(record.sourceRevisionRefs),
+        JSON.stringify(record.evidenceSpanRefs),
+        record.overlapRevisionRefs === null ? null : JSON.stringify(record.overlapRevisionRefs),
+        record.windowStatus,
+        record.windowResult === null ? null : JSON.stringify(record.windowResult),
+        record.operationId,
+        record.createdAtMs,
+      ),
+    );
+  }
+
+  hasCoverageSegment(
+    subjectKey: string,
+    kind: string,
+    windowStatus: string,
+    startSeq: number,
+  ): boolean {
+    return (
+      this.db.get<{ present: number }>(
+        `SELECT 1 AS present FROM cg_coverage_segments
+         WHERE subject_key = ? AND kind = ? AND window_status = ? AND start_seq = ? LIMIT 1`,
+        subjectKey,
+        kind,
+        windowStatus,
+        startSeq,
+      ) !== undefined
+    );
+  }
+
+  findNonTerminalSubjectOperationId(subjectKey: string): string | null {
+    const nonTerminal = NON_TERMINAL_STATES.map(() => '?').join(', ');
+    const row = this.db.get<{ operation_id: string }>(
+      `SELECT operation.operation_id
+       FROM cg_operations AS operation
+       JOIN cg_triggers AS trigger ON trigger.trigger_id = operation.trigger_id
+       WHERE trigger.subject_key = ? AND operation.state IN (${nonTerminal})
+       ORDER BY operation.created_at_ms ASC LIMIT 1`,
+      subjectKey,
+      ...NON_TERMINAL_STATES,
+    );
+    return row?.operation_id ?? null;
+  }
+
+  updateTriggerWindowPlan(
+    triggerId: string,
+    targetSpanRefs: readonly CognitionTargetSpanRef[],
+    contextSpanRefs: readonly CognitionTargetSpanRef[],
+    observedDeletionGeneration: number,
+    plan: WindowPlanFacts,
+  ): void {
+    this.requireOne(
+      this.db.run(
+        `UPDATE cg_triggers
+         SET target_span_refs_json = ?, context_span_refs_json = ?,
+             observed_deletion_generation = ?, window_plan_json = ?
+         WHERE trigger_id = ?`,
+        JSON.stringify(targetSpanRefs),
+        JSON.stringify(contextSpanRefs),
+        observedDeletionGeneration,
+        JSON.stringify(plan),
+        triggerId,
+      ),
+    );
+  }
+
+  getRevisionHead(revisionId: string): CognitionRevisionHeadRecord | null {
+    const row = this.db.get<{
+      cognitive_revision_id: string;
+      cognition_id: string;
+      revision_no: number;
+      statement: string;
+      type: string;
+      effective_scope: string;
+      scope_project_id: string;
+      scope_agent_registration_id: string | null;
+      allowed_influence_json: string;
+      uncertainty: string;
+      assertion: string;
+      lifecycle: string;
+      current_revision_id: string;
+      deleted_at_ms: number | null;
+    }>(
+      `SELECT revision.cognitive_revision_id, revision.cognition_id, revision.revision_no,
+              revision.statement, revision.type, revision.effective_scope,
+              revision.scope_project_id, revision.scope_agent_registration_id,
+              revision.allowed_influence_json, revision.uncertainty, revision.assertion,
+              cognition.lifecycle, cognition.current_revision_id, revision.deleted_at_ms
+       FROM cg_revisions AS revision
+       JOIN cg_cognitions AS cognition ON cognition.cognition_id = revision.cognition_id
+       WHERE revision.cognitive_revision_id = ?`,
+      revisionId,
+    );
+    if (row === undefined) {
+      return null;
+    }
+    const parsed = RevisionHeadSchema.safeParse({
+      revisionId: row.cognitive_revision_id,
+      cognitionId: row.cognition_id,
+      revisionNo: row.revision_no,
+      statement: row.statement,
+      type: row.type,
+      effectiveScope: row.effective_scope,
+      scopeProjectId: row.scope_project_id,
+      scopeAgentRegistrationId: row.scope_agent_registration_id,
+      allowedInfluence: JSON.parse(row.allowed_influence_json),
+      uncertainty: row.uncertainty,
+      assertion: row.assertion,
+      lifecycle: row.lifecycle,
+      isCurrentHead: row.current_revision_id === row.cognitive_revision_id,
+      deleted: row.deleted_at_ms !== null,
+    });
+    if (!parsed.success) {
+      throw new CognitionStateCorrupt();
+    }
+    return parsed.data;
+  }
+
+  listRevisionBasisRefs(
+    revisionId: string,
+  ): readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[] {
+    return this.db
+      .all<{ evidence_span_id: string; source_revision_id: string }>(
+        `SELECT evidence_span_id, source_revision_id FROM cg_revision_evidence
+         WHERE cognitive_revision_id = ? AND link_role = 'BASIS' ORDER BY ordinal`,
+        revisionId,
+      )
+      .map((row) => ({
+        evidenceSpanId: row.evidence_span_id,
+        sourceRevisionId: row.source_revision_id,
+      }));
+  }
+
+  insertRevisionSuccessor(record: CognitionSuccessorInsert): void {
+    this.requireOne(
+      this.db.run(
+        `INSERT INTO cg_revisions
+           (cognitive_revision_id, cognition_id, revision_no, statement, type,
+            effective_scope, scope_project_id, scope_agent_registration_id,
+            allowed_influence_json, temporal_validity, uncertainty, assertion,
+            created_by_operation_id, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'STANDING', ?, ?, ?, ?)`,
+        record.revisionId,
+        record.cognitionId,
+        record.revisionNo,
+        record.statement,
+        record.type,
+        record.effectiveScope,
+        record.scopeProjectId,
+        record.scopeAgentRegistrationId,
+        JSON.stringify(record.allowedInfluence),
+        record.uncertainty,
+        record.assertion,
+        record.createdByOperationId,
+        record.createdAtMs,
+      ),
+    );
+    this.requireOne(
+      this.db.run(
+        `INSERT INTO cg_revision_parents
+           (cognitive_revision_id, parent_revision_id, relation, created_at_ms)
+         VALUES (?, ?, 'REINFORCEMENT', ?)`,
+        record.revisionId,
+        record.parentRevisionId,
+        record.createdAtMs,
+      ),
+    );
+    for (const ref of record.basisSpanRefs) {
+      this.requireOne(
+        this.db.run(
+          `INSERT INTO cg_revision_evidence
+             (cognitive_revision_id, evidence_span_id, source_revision_id, link_role, ordinal)
+           VALUES (?, ?, ?, 'BASIS', ?)`,
+          record.revisionId,
+          ref.evidenceSpanId,
+          ref.sourceRevisionId,
+          ref.ordinal,
+        ),
+      );
+    }
+  }
+
+  compareAndSwapHead(
+    cognitionId: string,
+    expectedCurrentRevisionId: string,
+    nextCurrentRevisionId: string,
+  ): boolean {
+    return (
+      this.db.run(
+        `UPDATE cg_cognitions SET current_revision_id = ?
+         WHERE cognition_id = ? AND current_revision_id = ?`,
+        nextCurrentRevisionId,
+        cognitionId,
+        expectedCurrentRevisionId,
+      ).changes === 1
+    );
+  }
+
+  /** A DEFERRED-held identity converges to the commit that produced it. */
+  commitExistingProposal(proposalId: string, cognitionId: string): boolean {
+    return (
+      this.db.run(
+        `UPDATE cg_proposals SET disposition = 'COMMITTED', cognition_id = ?
+         WHERE proposal_id = ? AND disposition = 'DEFERRED'`,
+        cognitionId,
+        proposalId,
+      ).changes === 1
+    );
+  }
+
+  listCurrentRevisionRefs(): readonly {
+    readonly revisionId: string;
+    readonly cognitionId: string;
+  }[] {
+    return this.db
+      .all<{ revision_id: string; cognition_id: string }>(
+        `SELECT cognition.current_revision_id AS revision_id, cognition.cognition_id
+         FROM cg_cognitions AS cognition
+         JOIN cg_revisions AS revision
+           ON revision.cognitive_revision_id = cognition.current_revision_id
+         WHERE cognition.lifecycle = 'ACTIVE' AND revision.deleted_at_ms IS NULL
+         ORDER BY revision.created_at_ms, revision_id`,
+      )
+      .map((row) => ({ revisionId: row.revision_id, cognitionId: row.cognition_id }));
+  }
+
+  revisionIdsWithBasisIn(sourceRevisionIds: readonly string[]): readonly string[] {
+    if (sourceRevisionIds.length === 0) {
+      return [];
+    }
+    const placeholders = sourceRevisionIds.map(() => '?').join(', ');
+    return this.db
+      .all<{ cognitive_revision_id: string }>(
+        `SELECT DISTINCT cognitive_revision_id FROM cg_revision_evidence
+         WHERE source_revision_id IN (${placeholders})`,
+        ...sourceRevisionIds,
+      )
+      .map((row) => row.cognitive_revision_id);
+  }
+
   private toOperation(row: OperationJoinRow): CognitionOperationRecord {
     const parsed = OperationRecordSchema.safeParse({
       operationId: row.operation_id,
@@ -811,6 +1235,8 @@ export class SqliteCognitionRepository implements CognitionRepository {
       observedDeletionGeneration: row.observed_deletion_generation,
       processorVersion: row.processor_version,
       priority: row.priority,
+      subjectKey: row.subject_key,
+      windowPlan: row.window_plan_json === null ? null : JSON.parse(row.window_plan_json),
     });
     if (!parsed.success) {
       throw new CognitionStateCorrupt();

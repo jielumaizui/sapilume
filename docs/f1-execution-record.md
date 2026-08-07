@@ -31,8 +31,8 @@
 | F1-02 | VERIFIED | `a7014f92cffd83e78ddab823b2f850cd90bd19cf` | 见下 | 独立复审见下 |
 | F1-03 | VERIFIED | `2dd611d1d191f324733c98776142ad487a45a58b` | 见下 | 独立复审见下 |
 | F1-04 | VERIFIED | `e3feb3ef9f4d1ebee0435a572e2f5aecdd16eb5b` | 见下 | 独立复审见下 |
-| F1-05 | IMPLEMENTED_PENDING_REVIEW | — | 见下 | 待独立复审 |
-| F1-06 | NOT_STARTED | — | — | — |
+| F1-05 | VERIFIED | `05ebc7b7dd968dcece653ca47de02134d2a758ba` | 见下 | 独立复审见下 |
+| F1-06 | IMPLEMENTED_PENDING_REVIEW | — | 见下 | 待独立复审 |
 | F1-07 | NOT_STARTED | — | — | — |
 | F1-08 | NOT_STARTED | — | — | — |
 | F1-09 | NOT_STARTED | — | — | — |
@@ -371,3 +371,84 @@
 - `CONFLICT`/head CAS 在 F1-05 的 new-cognition-only 提交路径不可达且无测试；owner：F1-07 引入 successor revision 时必须补 head-CAS 冲突测试。
 
 **修复后复跑**：cognition 模块 31/31（初跑全量时 `waits bounded…` 一次瞬态失败：5ms 等待上限在满负载下于首次 drive 前即过期——修为确定性 deadline 控制（backdate receipt 后由状态机自身转换），`resolves and saves…late-arriving` 的 driveAll 早退竞态修为 deadline 驱动 driveUntilFinal；cognition 套件随后 8 连跑稳定）；全量 build/typecheck PASS；`pnpm test` Core 667 + Connector 70 + CC 44 = **781**；`pnpm test:e2e` **34/34**；`git diff --cached --check` PASS。
+
+**闭合**：F1-05 产品本地 commit `05ebc7b7dd968dcece653ca47de02134d2a758ba`（双轴复审已闭合，蓝图侧记录见蓝图仓库对应提交）。
+
+## F1-06：lexical dedupe 基础、自动增量 coverage 与长对话
+
+**base**：`05ebc7b7dd968dcece653ca47de02134d2a758ba`
+**预期切片提交信息**：`feat(cognition): add restart-safe automatic coverage`
+**migration delta**：新增 `0023_f1_coverage_and_lexical_dedupe.sql`（`cg_distillation_states`：耐久 subject tagged union——ConversationStreamRef=agentRegistrationId+connectorInstallationId+nativeSessionId+projectId、FileDistillationRef=sourceRevisionId，schema CHECK 恰好一支；`cg_coverage_segments`：实际 SourceRevision/EvidenceSpan refs、sequence range、context-only overlap、COVERED/HOLE/OPEN_TAIL 与 window status/result 形状 CHECK；`cg_revision_parents`：REINFORCEMENT 本切片写入，SUPERSEDES 只枚举不写入（F1-10 CORRECT）；Support-owned 可重建 `app_cognition_fts`（FTS5，只有 statement 进索引，其余 UNINDEXED 元数据）+ 单行 `app_cognition_fts_watermark` + `app_cognition_fts_work_receipts`（claim/lease/retry 形状 CHECK、每 revision 唯一 receipt、content-free）；`cg_triggers` 前向 ADD `subject_key`/`window_plan_json`；predecessor shape guard 要求 0022 形状，FK=0 现场回验）。Connector contract 保持 v10；ConfigurationCatalog 同切片注册 5 个 `distillation.*` key（§9.5 F1-06 行）：target/system/output/overlap 四个被窗口 planner 与 chunk 真实消费；`distillation.max_parallel_chunks` 已注册、范围校验（hard 1—1）并在 Settings 展示，生产侧无 consumer——F1 固定并行度为 1，管线结构性串行（lane concurrency=1 + 链式单窗口），无需读取该值的执行路径。AUTO 永远显示有效数字（无 active profile 时 target/overlap 诚实显示「需先激活模型」）。
+
+### RED 测试名与最初失败（先于实现可复现）
+
+| RED 测试 | 最初失败 |
+|---|---|
+| `migrates an empty v22 database forward into the coverage and lexical dedupe schema` 等 5 项 0023 测试 + 16 处版本数组断言 | `runMigrations` 返回 `[.., 22]` 而非 `[.., 23]`（0023 不存在）；暂移 0023 后首跑 21 failed / 16 passed |
+| `applies a receipt and advances the watermark; candidates then answer`、`a terminally failed receipt fails candidates closed until the rebuild heals them`、`excludes a deleted source’s revisions immediately and never resurrects them on rebuild` 等 6 项（cognition-lexical-index.test.ts 新文件） | 新实现文件暂移后复跑：模块不存在，collect 失败（0 测试可收集） |
+| `a paraphrase through the explicit path reinforces instead of duplicating`、`an automatic window reinforces the existing cognition instead of copying it`、`a stale lexical watermark defers the commit and it lands after the projection heals`、`a broken projection fails the operation closed with a terminal honest error` 等 6 项（cognition-dedupe.test.ts 新文件） | 同上（test-support harness 与 lexical-index 模块不存在，collect 失败） |
+| Stop cycle 合并、stream 隔离、open tail、HOLE、重启/lease、跨窗口 overlap、超大 turn chunk、结构 HOLE、文件 paragraph chunk、显式 segment 不推进 cursor、append revision、provider timeout、revoke pending、delete 不复活 等 15 项（cognition-coverage.test.ts 新文件）+ 6 项纯 planner（coverage-planning.test.ts，含 10 MiB 规模 chunk 代数） | 同上（collect 失败） |
+| `a committed Stop wakes the stream’s automatic coverage work`、`a captured explicit intent enters the one submit with the bounded recent-reply target` 等 3 项（conversation-commit-hook.test.ts 新文件） | 同上（explicit-intent 模块不存在，collect 失败） |
+| `serves the five F1-06 distillation.* entries as AUTO with effective numbers`、`resolves the AUTO target and overlap from the active model window`、`validates manual distillation overrides against range and cross-field rules`（catalog）| 注册前 describe() 只有 6 条目、无 distillation 配置类 |
+| `IMPORT_AND_DISTILL commits the import and enqueues the real chunked DISTILL operation`（source-ingestion + server 两处，改写 F1-02 的 409 拒绝测试） | 改写前行为是 409 `MODEL_PIPELINE_NOT_AVAILABLE` |
+| `activation consumes the configured distillation reserves, not fixed defaults`、`reports the LOCAL grant fact for an active local profile`（model-profiles） | `distillationReserves`/`localProcessingGranted` 不存在（typecheck 失败） |
+| `reports the cognition lane in plain counts plus technical details`（diagnostics-read-model） | summary() 无 cognition 段（typecheck/断言失败） |
+
+实现后同一批全绿。过程中如实修复的红→绿迭代：tagged-union CHECK 初版允许 FILE 行携带部分 conversation 成员（收紧为两支完全互斥）；`moreCoverageRemain` 误用截断丢弃后的 turns 判空导致链式窗口不续跑（改 latestRevision 探针）；自动窗口多 interpretation 时首条 commit 的 receipt 使后续 candidate 检查误判 stale（commit 拆成 decide 只读 + apply 写两阶段，窗口内批次 digest 合并）；模型永久失败不走 failClaim 导致 HOLE 缺失（terminate 统一在 'failed' 时记 HOLE）。
+
+### 门禁命令与计数
+
+| 命令 | 结果 | 计数 |
+|---|---|---|
+| focused：`vitest run`（sqlite、cognition-dedupe、cognition-coverage、coverage-planning、cognition-lexical-index、conversation-commit-hook、configuration-catalog、model-profiles、diagnostics-read-model、source-ingestion、server、core-stack、cognition 模块、control-center client） | PASS | 5 套件 67 + catalog/model-profiles/diagnostics/server 等全绿（见全量） |
+| `pnpm build` | PASS | — |
+| `pnpm typecheck` | PASS（strict，含 tsconfig.test/e2e） | — |
+| `pnpm test` | PASS | Core 715 + Connector 70 + Control Center 44 = **829**（F1-05 下限 781，本切片 +48：migration 5+1、cognition-dedupe 6、cognition-coverage 15、coverage-planning 6、lexical-index 6、commit-hook 3、catalog +3、model-profiles +2、diagnostics +1、source-ingestion 改写 distill 项、server 改写 distill 项等） |
+| `pnpm test:e2e` | PASS | Playwright **35/35**（F1-05 的 34 项无退化 + 新增 1：IMPORT_AND_DISTILL 全链——LOCAL profile 激活、精确 grant、真实分块、Diagnostics 覆盖计数；既有 file-limit/导入两项选择器因新卡片文案收敛，同切片收紧为精确作用域，不断言减少） |
+| `git diff --check` | PASS | 无 whitespace 错误 |
+
+**关于首跑 1 failed 的更正**：初版记录曾将全量 core 首跑的 1 failed（714 passed）判为「一次性瞬态 flake」——该判定被独立复审证伪：失败是 `conversation-commit-hook.test.ts` 的 cg_revision_evidence 断言用无 ORDER BY 的 `LIMIT 1` 取行，随机 UUID 键下间歇取错行（复审复现单文件 ~2/13、全量两次复跑均失败）。根因修复见下方复审段；修复后该文件连跑 12 次全绿、全量 core 连跑 3 次全绿。
+
+### 删除的旧路径
+
+- `ModelPipelineNotAvailable` 错误类与 source-ingestion/server 的 IMPORT_AND_DISTILL 409 拒绝分支：由真实分块 DISTILL operation 取代（F1-02 占位如期退役）；
+- 文件 ingest 的整段重复 paragraph span（单段落文件 canonical 与 paragraph 同字节区间重复落库）：canonical 全正文 span 唯一，chunk 单元不再有歧义副本；
+- 模型卡 grant 按钮的 REMOTE 硬编码：由按 profile 实际 processingLocation 的精确授权取代（新增 LOCAL 入口）；
+- 未新增任何：第二 FTS 真值、第二 job 表、Outbox、固定 turn 计数、整文件模型请求、Embedding/Reranker 控件、semantic episode/consolidation/P2 merge。
+
+### 已知限制（非本切片目标）
+
+- 语义 reinforcement 的判定：模型把复述归一为同一 canonical statement，owner 以「live FTS 候选 + 规范化 digest 相等」收敛；FTS 只给 bounded refs，资格全部回 owner 复核。候选不进模型 request（`candidateRevisions` 仍空）——模型级候选判断与 relations（NARROWS/CONTRADICTS/scope variant）属 F1-07；head CAS 冲突在本切片如实进入 `conflict` 终态（rebase 属 F1-07）。
+- HOOK channel 命令的最终结果只有 status 投影（notification 列在），Hook systemMessage 主动交付通道随 F1-09 真实 consumer 落地。
+- 文件 Source 的删除 barrier 目标键与 file-subject lexical 排除属 F1-10（`revisionIdsWithBasisInSource` 对非对话 Source 返回空，与 F1-05 sweep 同边界）；TURN_SCOPED/LEGACY 的 lexical participant supports  likewise F1-10。
+- 显式 segment 在 NO_CHANGE（identity 已存在）时不再重复记录（首个 commit 已记录）；EXPLICIT segment 的 seq 界为目标 revision 的 acceptanceSeq（文件恒 1），非连续语义由 channel 区分。
+- 自动窗口的多 admitted interpretation 全部提交（同一 admission+dedupe 路径）；显式命令保持 F1-05 winner+DEFERRED 语义不动。
+- `claimDue` 对 `applying` 行新增 next_run 尊重（stale 原地有界重试），crash 恢复路径（next_run NULL→created_at）行为不变；`claimSpecific`（交互驱动）语义不变。
+- 10 MiB 文件的 paragraph chunk 以纯 planner 测试覆盖 5120 段规模的窗口代数（无 I/O），真实管线集成用 ~128 KiB 合成文件证明无整文件请求；10 MiB 端到端规模验证属 F1-11 synthetic corpus。
+- Settings 的 distillation 卡片为每 key 独立保存（沿用 FileConfigCard 先例）；§9.5 完整展示矩阵（saved/revision/owner/scope 逐项）部分呈现，F1-09 整合。
+
+### 复审
+
+独立 Standards/Goals 复审（staged diff `05ebc7b`..staged）：Standards 1 major、Goals 1 major，均已修复并复验；minor 部分顺手修复、部分归档后续 owner。
+
+**Standards Major M-1（已修）**：`apps/core/tsconfig.json` 的 exclude `"src/**/*.test-support.ts"` 不匹配 `src/test-support/cognition-harness.ts`（glob 只匹配文件名结尾），测试 harness 被实际打进生产 `dist/test-support/`。修为 `"src/test-support/**"`，删除 dist 干净重建验证 `dist/test-support/` 不复存在；harness 的「excluded from dist」注释现为事实。
+
+**Goals Major M1（已修）**：上述间歇失败断言改为确定性查询——按 `finalCognitionId → cg_cognitions.current_revision_id → cg_revision_evidence` 的 BASIS 集合精确取行，断言集合包含目标 stop span（不再 `LIMIT 1` 无 ORDER BY）。生产语义经复审验证正确，仅断言写法非确定性。
+
+**Minor 顺手已修**：
+
+- 三处换行塌陷（`cognition.ts` 两处、`source-evidence-repository.ts` 一处）恢复常规多行；
+- `cognition-contract.ts` `distillationSubjectKey` 的两处裸 NUL 字面量改 `\u0000` 转义（字节语义不变）；
+- `cognition-coverage.test.ts`「Exactly one cognition」断言由 `toBeGreaterThanOrEqual(1)` 收紧为 `toBe(1)`；
+- 本记录 catalog 措辞改为如实（`max_parallel_chunks` 无生产 consumer，见 migration delta 段）；
+- README 的 F1-02 段 IMPORT_AND_DISTILL 过时表述更新为「F1-06 已开放真实分块管线」。
+
+**Minor 记录后续 owner（不改代码）**：
+
+- `ConversationStreamWindow.truncated` 死字段（SourceEvidence 产出、Cognition 不读）：F1-07 消费或删除。
+- 删除清扫的即时 FTS 排除读取上限 100 spans（候选回 owner 复核、rebuild 逐条重查不复活，影响有界）：F1-10，与 file-source barrier 同边界。
+- 模型级候选判断（`candidateRevisions` 仍空）：F1-07（已在已知限制声明）。
+
+**修复后复跑**：focused 连跑 `conversation-commit-hook.test.ts` **12/12 次全绿**；全量 `pnpm test` **连跑 3 次全绿**（Core 715 + Connector 70 + CC 44 = 829 每次）；`pnpm build`（干净重建）/ `pnpm typecheck` PASS；`pnpm test:e2e` **35/35**；`git diff --cached --check` PASS。
+
+本切片不写尚未产生的产品 commit SHA；最终 SHA 由紧随其后的蓝图提交记录。

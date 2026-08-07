@@ -40,7 +40,15 @@ import {
   CognitionConfiguration,
   type CognitionModelResolution,
 } from '../modules/cognition/cognition.js';
-import { COGNITION_EVIDENCE_WAIT_MAX_MS } from '../modules/cognition/cognition-contract.js';
+import {
+  COGNITION_COMMAND_TEXT_MAX_CHARS,
+  COGNITION_EVIDENCE_WAIT_MAX_MS,
+  type CognitionLexicalProjectionPort,
+} from '../modules/cognition/cognition-contract.js';
+import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
+import { SqliteCognitionLexicalStore } from '../support/lexical-index/cognition-lexical-store.js';
+import { CognitionLexicalIndex } from '../support/lexical-index/cognition-lexical-index.js';
+import { detectExplicitCognitionIntent } from '../application/explicit-intent.js';
 import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
 import { ApplicationCommandRouter } from '../application/application-command-router.js';
 import { SourceIngestion } from '../application/source-ingestion.js';
@@ -71,6 +79,8 @@ export interface CoreStack {
   modelProfiles: ModelProfileService;
   cognition: Cognition;
   cognitionConfiguration: CognitionConfiguration;
+  /** F1-06: the Support lexical projection adapter (rebuildable FTS). */
+  cognitionLexicalIndex: CognitionLexicalIndex;
   commandRouter: ApplicationCommandRouter;
   connectorInbox: SqliteConnectorInboxRepository;
   connectorTurns: ConnectorTurns;
@@ -189,6 +199,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const sourceIngestion = new SourceIngestion(sourceEvidence, {
     dataLifecycle,
     transact: <T>(operation: () => T): T => database.transaction(operation),
+    // Late-bound: Cognition is constructed below; the enqueue only ever runs
+    // after the whole stack is built.
+    enqueueDistillation: (input) => cognition.enqueueFileDistillation(input),
   });
   const durableRetryPolicy = new BoundedRetryPolicy({
     maxAttempts: config.durableWorkMaxAttempts.value,
@@ -201,10 +214,27 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
 
   const cognitionModelConfiguration = new CognitionModelConfiguration(configurationStore);
   const cognitionConfiguration = new CognitionConfiguration(configurationStore);
+  // F1-06: the distillation budgets resolve against the active profile's
+  // declared context window; without an active profile AUTO has no number.
+  const distillationConfiguration = new DistillationConfiguration({
+    configurationStore,
+    activeModelBudgets: () => {
+      const active = userControl
+        .listCognitionModelProfiles()
+        .find((profile) => profile.state === 'active');
+      return active === undefined
+        ? null
+        : {
+            inputBudgetTokens: active.inputBudgetTokens,
+            outputBudgetTokens: active.outputBudgetTokens,
+          };
+    },
+  });
   const configurationCatalog = new ConfigurationCatalog(
     sourceEvidence,
     cognitionModelConfiguration,
     cognitionConfiguration,
+    distillationConfiguration,
   );
   // F1-05 (plan §9.5): the shared attempt budget and the structured repair
   // bound are real configuration values consumed per adapter construction.
@@ -227,12 +257,37 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     credentialService: LLM_PROFILE_CREDENTIAL_SERVICE,
     credentialAccountFor: llmProfileCredentialAccount,
     modelTimeoutMs: () => configurationCatalog.effectiveModelTimeoutMs(),
+    distillationReserves: () => configurationCatalog.effectiveDistillationReserves(),
     adapterFactory,
+  });
+  // F1-06: the Support lexical projection (rebuildable FTS, never a second
+  // Cognition truth). The Cognition owner is its projection source; the
+  // closure is only evaluated after both exist.
+  const lexicalStore = new SqliteCognitionLexicalStore(database);
+  const lexicalIndex: CognitionLexicalIndex = new CognitionLexicalIndex({
+    store: lexicalStore,
+    projectionSource: (): CognitionLexicalProjectionPort => cognition,
+    retryPolicy: durableRetryPolicy,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    onTerminalFailure: (failure) => {
+      needsAttention.open(
+        'LEXICAL_PROJECTION_STALE',
+        'cognition-lexical-index',
+        `lexical projection work exhausted bounded retries (${failure.errorCode}); the index rebuilds in the background`,
+      );
+      recordActivityWithAttention(
+        supportProjection,
+        'LEXICAL_PROJECTION_FAILED',
+        'cognition-lexical-index',
+        String(failure.receiptSeq),
+        `lexical projection receipt exhausted bounded retries (${failure.errorCode})`,
+      );
+    },
   });
   // The MODEL lane owner: cg_operations is its only durable truth. The model
   // resolver reads the active profile and its Keychain-held secret per
   // interpretation round; no profile means MODEL_SETUP_REQUIRED downstream.
-  const cognition = new Cognition({
+  const cognition: Cognition = new Cognition({
     repository: new SqliteCognitionRepository(database),
     sourceEvidence,
     dataLifecycle,
@@ -264,6 +319,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       };
     },
     configuration: cognitionConfiguration,
+    distillation: distillationConfiguration,
+    relationCandidates: lexicalIndex,
+    lexicalReceipts: lexicalStore,
     userId: () => userControl.getState().userId,
     modelTimeoutMs: () => configurationCatalog.effectiveModelTimeoutMs(),
     evidenceWaitMaxMs: () => COGNITION_EVIDENCE_WAIT_MAX_MS,
@@ -321,6 +379,26 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
     agentRuntime,
     database,
+    // F1-06: Stop/prompt commits wake the automatic coverage work, and an
+    // explicit cognition imperative in a captured user prompt enters the one
+    // Cognition.submit (HOOK channel) — idempotent per captured event.
+    conversationCommitHook: (input) => {
+      cognition.noteStreamEventCommitted(input);
+      if (input.promptText !== null) {
+        const intent = detectExplicitCognitionIntent(input.promptText);
+        if (intent !== null) {
+          cognition.submit({
+            kind: intent.kind,
+            channel: 'HOOK',
+            commandText: input.promptText.slice(0, COGNITION_COMMAND_TEXT_MAX_CHARS),
+            projectId: input.projectId,
+            callerIdempotencyKey: `hook-intent ${input.eventIdentityKey}`,
+            agentRegistrationId: input.agentRegistrationId,
+            targetHint: null,
+          });
+        }
+      }
+    },
   });
 
   // The same lifecycle registry for boot, restore switch and staging
@@ -332,6 +410,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   // F1-05: the Cognition delete sweep discards in-flight MODEL work of a
   // deleted source before SourceEvidence physically erases it.
   lifecycleRegistry.register(cognition);
+  // F1-06: the lexical projection excludes a deleted source's revisions
+  // immediately; a rebuild never resurrects them.
+  lifecycleRegistry.register(lexicalIndex);
   dataLifecycle.attachLifecycle({
     participants: lifecycleRegistry.ordered(),
     sourceResolution: sourceEvidence,
@@ -353,6 +434,10 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   connectorInbox.recoverExpiredClaims(Date.now());
   dataLifecycle.recoverExpiredClaims(Date.now());
   cognition.recoverExpiredClaims(Date.now());
+  lexicalIndex.recoverExpiredClaims(Date.now());
+  // A terminally failed projection receipt fails every candidate read closed;
+  // boot self-heals by rebuilding the index from the owner truth.
+  lexicalIndex.rebuildIfFailed(Date.now());
 
   const synchronizeFailureProjection = (): void => {
     const inboxSummary = connectorInbox.terminalFailureSummary();
@@ -394,6 +479,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   ownerWorkRegistry.register(captureWork);
   ownerWorkRegistry.register(cognition);
   ownerWorkRegistry.register(dataLifecycle);
+  ownerWorkRegistry.register(lexicalIndex);
   const durableWorkRunner = new DurableWorkRunner({
     registry: ownerWorkRegistry,
     lanes: {
@@ -455,6 +541,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     agentGateway,
     cognition,
     cognitionConfiguration,
+    cognitionLexicalIndex: lexicalIndex,
     commandRouter,
     lifecycleRegistry,
     ownerWorkRegistry,

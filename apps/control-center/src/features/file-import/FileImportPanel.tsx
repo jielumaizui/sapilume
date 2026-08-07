@@ -16,9 +16,9 @@ function formatBytes(bytes: number, locale: Locale): string {
 }
 
 /**
- * Manual file import (F1-02): the click on "import" is the operation-scoped
- * authorization. Only "import only" is offered; IMPORT_AND_DISTILL arrives
- * with its real pipeline (F1-06).
+ * Manual file import (F1-02, opened by F1-06): the click on "import" is the
+ * operation-scoped authorization. "Import & distill" enqueues the real
+ * chunked DISTILL operation — the file never goes to the model whole.
  */
 export function FileImportPanel({
   locale,
@@ -32,6 +32,7 @@ export function FileImportPanel({
   const { replaceDataUses } = useSession();
   const [projectId, setProjectId] = useState<string>(currentProjectId ?? projects[0]?.projectId ?? '');
   const [file, setFile] = useState<File | null>(null);
+  const [mode, setMode] = useState<'IMPORT_ONLY' | 'IMPORT_AND_DISTILL'>('IMPORT_ONLY');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
   const [result, setResult] = useState<SourceFileImportResponse | null>(null);
@@ -48,6 +49,7 @@ export function FileImportPanel({
         projectId,
         importRequestId: `web-import-${Date.now().toString(36)}-${requestCounter.current}`,
         file,
+        mode,
       });
       setResult(imported);
       replaceDataUses(imported.dataUses);
@@ -99,9 +101,34 @@ export function FileImportPanel({
               }}
             />
           </label>
+          <fieldset>
+            <legend>{t('fileImportModeLabel', locale)}</legend>
+            <label>
+              <input
+                type="radio"
+                name="file-import-mode"
+                checked={mode === 'IMPORT_ONLY'}
+                onChange={() => setMode('IMPORT_ONLY')}
+              />
+              {t('fileImportOnlyLabel', locale)}
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="file-import-mode"
+                data-testid="file-import-mode-distill"
+                checked={mode === 'IMPORT_AND_DISTILL'}
+                onChange={() => setMode('IMPORT_AND_DISTILL')}
+              />
+              {t('fileImportDistillLabel', locale)}
+            </label>
+          </fieldset>
           {file !== null ? (
             <p className={styles.fileSummary}>
-              {file.name} · {formatBytes(file.size, locale)} · {t('fileImportOnlyLabel', locale)}
+              {file.name} · {formatBytes(file.size, locale)} ·{' '}
+              {mode === 'IMPORT_AND_DISTILL'
+                ? t('fileImportDistillLabel', locale)
+                : t('fileImportOnlyLabel', locale)}
             </p>
           ) : null}
           <div>
@@ -133,6 +160,9 @@ export function FileImportPanel({
                     : t('fileImportTransformIdentity', locale)}
                 </dd>
               </dl>
+              {result.distillationOperationId !== null ? (
+                <p data-testid="file-import-distill-queued">{t('fileImportDistillQueued', locale)}</p>
+              ) : null}
             </div>
           ) : null}
         </div>

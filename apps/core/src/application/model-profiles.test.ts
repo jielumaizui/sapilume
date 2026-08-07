@@ -19,6 +19,7 @@ import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
 import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition.js';
+import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
 import { ConfigurationCatalog } from './configuration-catalog.js';
 import {
   ModelContextCapabilityInsufficient,
@@ -126,6 +127,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
   let dataLifecycle: DataLifecycle;
   let credentials: InMemorySecureCredentialStore;
   let catalog: ConfigurationCatalog;
+  let distillation: DistillationConfiguration;
   let service: ModelProfileService;
   let server: SmokeContractServer;
 
@@ -151,10 +153,25 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       configurationStore,
     );
     const cognitionModelConfiguration = new CognitionModelConfiguration(configurationStore);
+    distillation = new DistillationConfiguration({
+      configurationStore,
+      activeModelBudgets: () => {
+        const active = userControl
+          .listCognitionModelProfiles()
+          .find((profile) => profile.state === 'active');
+        return active === undefined
+          ? null
+          : {
+              inputBudgetTokens: active.inputBudgetTokens,
+              outputBudgetTokens: active.outputBudgetTokens,
+            };
+      },
+    });
     catalog = new ConfigurationCatalog(
       sourceEvidence,
       cognitionModelConfiguration,
       new CognitionConfiguration(configurationStore),
+      distillation,
     );
     credentials = new InMemorySecureCredentialStore();
     service = new ModelProfileService({
@@ -164,6 +181,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       credentialService: TEST_CREDENTIAL_SERVICE,
       credentialAccountFor: (profileId) => `llm-test-${profileId}`,
       modelTimeoutMs: () => catalog.effectiveModelTimeoutMs(),
+      distillationReserves: () => distillation.effectiveReserves(),
       adapterFactory: (input) => new OpenAiCompatibleCognitionModelAdapter(input),
     });
     server = new SmokeContractServer();
@@ -291,6 +309,26 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     ).toBe(first.profileId);
   });
 
+  it('activation consumes the configured distillation reserves, not fixed defaults (F1-06)', async () => {
+    // 4096 declared input passes under the AUTO reserves (4096−1024−2048=1024).
+    const candidate = await createCandidate(`${server.baseUrl}/v1/chat/completions`, {
+      inputBudgetTokens: 4096,
+    });
+    await service.smokeLlmProfile({ profileId: candidate.profileId });
+    // A manual system reserve of 3072 leaves 4096−3072−2048 < 512.
+    distillation.configure('distillation.system_reserve_tokens', 3072, 0);
+    await expect(
+      service.activateLlmProfile({ profileId: candidate.profileId, expectedGeneration: 1 }),
+    ).rejects.toBeInstanceOf(ModelContextCapabilityInsufficient);
+    // Back under AUTO the same profile activates.
+    distillation.reset('distillation.system_reserve_tokens', 1);
+    await service.activateLlmProfile({ profileId: candidate.profileId, expectedGeneration: 1 });
+    expect(
+      userControl.listCognitionModelProfiles().find((profile) => profile.state === 'active')
+        ?.profileId,
+    ).toBe(candidate.profileId);
+  });
+
   it('keeps the profile a candidate after a failed smoke and reports the transient failure honestly', async () => {
     server.script = { mode: 'error' };
     const candidate = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
@@ -360,7 +398,6 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     const hinted = service.currentLlmProfile();
     expect(hinted?.state).toBe('active');
     expect(hinted?.remoteProcessingGranted).toBe(true);
-
     // Editing the profile bumps the generation; the old grant stops matching.
     await service.saveLlmProfile({
       profileId: remote.profileId,
@@ -386,5 +423,27 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       },
     });
     expect(eligibility.eligible).toBe(false);
+  });
+
+  it('reports the LOCAL grant fact for an active local profile (F1-06)', async () => {
+    const local = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
+    await service.smokeLlmProfile({ profileId: local.profileId });
+    const activated = await service.activateLlmProfile({
+      profileId: local.profileId,
+      expectedGeneration: 1,
+    });
+    expect(activated.state).toBe('active');
+    expect(activated.processingLocation).toBe('LOCAL');
+    expect(activated.localProcessingGranted).toBe(false);
+    expect(activated.remoteProcessingGranted).toBeNull();
+
+    dataLifecycle.grantScopedUse({
+      useKind: 'COGNITION_MODEL_PROCESSING',
+      userId: userControl.getState().userId,
+      processingLocation: 'LOCAL',
+      providerId: local.profileId,
+      profileGeneration: 1,
+    });
+    expect(service.currentLlmProfile()?.localProcessingGranted).toBe(true);
   });
 });

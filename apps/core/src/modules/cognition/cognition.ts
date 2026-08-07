@@ -14,8 +14,12 @@ import type {
 import { sourceTargetKey } from '../data-lifecycle/data-lifecycle-contract.js';
 import type {
   ConfigurationStore,
+  ConversationStreamWindow,
   EvidenceBundle,
   EvidenceReadRequest,
+  EvidenceSpanView,
+  FileDistillationWindow,
+  SourceDistillationContext,
 } from '../source-evidence/source-evidence-contract.js';
 import { ConfigurationValueInvalid } from '../source-evidence/source-evidence.js';
 import type { ExactQuoteResolution } from '../source-evidence/source-evidence.js';
@@ -29,10 +33,15 @@ import {
   type CognitionModelSpanRole,
 } from './cognition-model-port.js';
 import {
+  COGNITION_AUTOMATIC_PROCESSOR_VERSION,
+  COGNITION_AUTOMATIC_WINDOW_PRIORITY,
   COGNITION_EXPLICIT_COMMAND_PRIORITY,
+  COGNITION_MANUAL_FILE_PRIORITY,
   COGNITION_PROCESSOR_VERSION,
+  COGNITION_RELATION_CANDIDATE_LIMIT,
   COGNITION_TERMINAL_STATES,
   CognitionCommandInvalid,
+  CognitionLexicalIndexStale,
   CognitionOperationNotAvailable,
   CognitionStateCorrupt,
   CognitionSubmitRequestSchema,
@@ -42,19 +51,35 @@ import {
   TERMINAL_STATE_TO_FINAL_RESULT,
   TYPE_ALLOWED_INFLUENCE,
   cognitionProposalIdentity,
+  distillationSubjectKey,
   normalizeStatementText,
   type CognitionChannel,
   type CognitionCommandKind,
   type CognitionCommandView,
+  type CognitionLexicalProjection,
+  type CognitionLexicalReceiptSink,
   type CognitionOperationState,
   type CognitionPermissionSnapshot,
+  type CognitionRelationCandidatePort,
   type CognitionSubmitReceipt,
   type CognitionTargetSpanRef,
+  type DistillationSubjectRef,
   type ExplicitCommandResult,
 } from './cognition-contract.js';
 import type { AllowedInfluence, CognitionType } from './cognition-model-port.js';
 import type { ProcessingLocation } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { EffectiveCognitionScope, CognitionTargetHint, CognitionTriggerKind } from './cognition-contract.js';
+import {
+  DISTILLATION_WINDOW_MAX_SPANS,
+  STREAM_WINDOW_REVISION_READ_LIMIT,
+  estimateSpanTokens,
+  packOverlapUnits,
+  planFileWindow,
+  planStreamWindow,
+  type CoverageTurnFacts,
+  type CoverageUnitFacts,
+} from './coverage-planning.js';
+import type { DistillationConfiguration } from './distillation-configuration.js';
 
 // ---------------------------------------------------------------------------
 // Cognition persistence seam: record shapes and the repository interface.
@@ -69,6 +94,8 @@ export interface CognitionTriggerInsert {
   readonly processorVersion: string;
   readonly priority: number;
   readonly createdAtMs: number;
+  /** F1-06: the durable subject of an automatic/file trigger (null for explicit). */
+  readonly subjectKey?: string | null;
 }
 
 export interface CognitionOperationInsert {
@@ -137,6 +164,10 @@ export interface CognitionOperationRecord {
   readonly observedDeletionGeneration: number;
   readonly processorVersion: string;
   readonly priority: number;
+  /** F1-06: the durable subject of an automatic/file trigger (null for explicit). */
+  readonly subjectKey: string | null;
+  /** F1-06: the planned window's durable cursor facts (null until planned). */
+  readonly windowPlan: WindowPlanFacts | null;
 }
 
 export interface CognitionCommandRecord {
@@ -254,6 +285,106 @@ export interface CognitionCommitInsert {
   readonly createdAtMs: number;
 }
 
+// ---------------------------------------------------------------------------
+// F1-06: distillation state, coverage segments and revision succession.
+// ---------------------------------------------------------------------------
+
+/** The durable distillation subject row (cg_distillation_states). */
+export interface DistillationStateRecord {
+  readonly subjectKey: string;
+  readonly subjectKind: 'CONVERSATION_STREAM' | 'FILE_DISTILLATION';
+  readonly agentRegistrationId: string | null;
+  readonly connectorInstallationId: string | null;
+  readonly nativeSessionId: string | null;
+  readonly projectId: string;
+  readonly sourceRevisionId: string | null;
+  readonly contiguousCoveredThroughSeq: number;
+  readonly partialCoveredThroughOrdinal: number;
+  readonly openTailRevisionId: string | null;
+  readonly lastCoveredTurnSourceId: string | null;
+  readonly processorVersion: string;
+}
+
+export type CoverageSegmentChannel = 'EXPLICIT' | 'AUTOMATIC';
+export type CoverageSegmentKind = 'COVERED' | 'HOLE' | 'OPEN_TAIL';
+export type CoverageWindowStatus =
+  | 'COVERED'
+  | 'COVERED_NO_ADMISSIBLE'
+  | 'EXPLICIT_TARGET'
+  | 'MODEL_FAILED'
+  | 'CHUNK_EXCEEDS_BUDGET'
+  | 'OPEN_TAIL';
+
+/** The content-free window outcome (ids and counts only). */
+export interface WindowContentResult {
+  readonly committedCognitionIds: readonly string[];
+  readonly reinforcedCognitionIds: readonly string[];
+  readonly noChangeCount: number;
+  readonly deferredCount: number;
+}
+
+export interface CoverageSegmentInsert {
+  readonly segmentId: string;
+  readonly subjectKey: string;
+  readonly channel: CoverageSegmentChannel;
+  readonly kind: CoverageSegmentKind;
+  readonly startSeq: number;
+  readonly endSeq: number;
+  readonly sourceRevisionRefs: readonly string[];
+  readonly evidenceSpanRefs: readonly string[];
+  readonly overlapRevisionRefs: readonly string[] | null;
+  readonly windowStatus: CoverageWindowStatus;
+  readonly windowResult: WindowContentResult | null;
+  readonly operationId: string | null;
+  readonly createdAtMs: number;
+}
+
+/** The durable window plan carried from the planning phase to the commit. */
+export interface WindowPlanFacts {
+  readonly coveredThroughSeq: number;
+  readonly partialThroughOrdinal: number;
+  readonly lastTurnSourceId: string | null;
+  readonly startSeq: number;
+  readonly endSeq: number;
+}
+
+/** One immutable successor revision of a reinforced cognition (F1-06). */
+export interface CognitionSuccessorInsert {
+  readonly revisionId: string;
+  readonly cognitionId: string;
+  readonly revisionNo: number;
+  readonly statement: string;
+  readonly type: CognitionType;
+  readonly effectiveScope: EffectiveCognitionScope;
+  readonly scopeProjectId: string;
+  readonly scopeAgentRegistrationId: string | null;
+  readonly allowedInfluence: readonly AllowedInfluence[];
+  readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
+  readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+  readonly createdByOperationId: string;
+  readonly parentRevisionId: string;
+  readonly basisSpanRefs: readonly (CognitionTargetSpanRef & { readonly ordinal: number })[];
+  readonly createdAtMs: number;
+}
+
+/** A revision joined with its cognition head facts (candidate re-check). */
+export interface CognitionRevisionHeadRecord {
+  readonly revisionId: string;
+  readonly cognitionId: string;
+  readonly revisionNo: number;
+  readonly statement: string;
+  readonly type: CognitionType;
+  readonly effectiveScope: EffectiveCognitionScope;
+  readonly scopeProjectId: string;
+  readonly scopeAgentRegistrationId: string | null;
+  readonly allowedInfluence: readonly AllowedInfluence[];
+  readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
+  readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+  readonly lifecycle: 'ACTIVE' | 'WITHDRAWN';
+  readonly isCurrentHead: boolean;
+  readonly deleted: boolean;
+}
+
 export interface CognitionRepository {
   /** Runs the callback inside one database transaction. */
   transact<T>(operation: () => T): T;
@@ -307,6 +438,70 @@ export interface CognitionRepository {
   insertProposal(record: CognitionProposalInsert): void;
   /** Cognition head + first revision + BASIS evidence links in one call. */
   insertCognitionWithFirstRevision(record: CognitionCommitInsert): void;
+  // ---- F1-06: distillation state, coverage, succession and head CAS ----
+  ensureDistillationState(input: {
+    readonly subjectKey: string;
+    readonly subjectKind: 'CONVERSATION_STREAM' | 'FILE_DISTILLATION';
+    readonly agentRegistrationId: string | null;
+    readonly connectorInstallationId: string | null;
+    readonly nativeSessionId: string | null;
+    readonly projectId: string;
+    readonly sourceRevisionId: string | null;
+    readonly processorVersion: string;
+    readonly nowMs: number;
+  }): DistillationStateRecord;
+  getDistillationState(subjectKey: string): DistillationStateRecord | null;
+  updateDistillationState(
+    subjectKey: string,
+    patch: {
+      readonly contiguousCoveredThroughSeq?: number | undefined;
+      readonly partialCoveredThroughOrdinal?: number | undefined;
+      readonly openTailRevisionId?: string | null | undefined;
+      readonly lastCoveredTurnSourceId?: string | null | undefined;
+    },
+    updatedAtMs: number,
+  ): void;
+  insertCoverageSegment(record: CoverageSegmentInsert): void;
+  /** Idempotence probe for open-tail and structural-hole segments. */
+  hasCoverageSegment(
+    subjectKey: string,
+    kind: CoverageSegmentKind,
+    windowStatus: CoverageWindowStatus,
+    startSeq: number,
+  ): boolean;
+  /** A live automatic/file operation of this subject, if one exists. */
+  findNonTerminalSubjectOperationId(subjectKey: string): string | null;
+  /** Persists the planned window refs and its durable cursor facts. */
+  updateTriggerWindowPlan(
+    triggerId: string,
+    targetSpanRefs: readonly CognitionTargetSpanRef[],
+    contextSpanRefs: readonly CognitionTargetSpanRef[],
+    observedDeletionGeneration: number,
+    plan: WindowPlanFacts,
+  ): void;
+  /** Revision + cognition head facts (candidate re-verification). */
+  getRevisionHead(revisionId: string): CognitionRevisionHeadRecord | null;
+  /** The raw BASIS links of one revision (span + source revision ids). */
+  listRevisionBasisRefs(
+    revisionId: string,
+  ): readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[];
+  /** Immutable successor + parent link + merged BASIS links, in one call. */
+  insertRevisionSuccessor(record: CognitionSuccessorInsert): void;
+  /** The current-head CAS: false means the head moved underneath us. */
+  compareAndSwapHead(
+    cognitionId: string,
+    expectedCurrentRevisionId: string,
+    nextCurrentRevisionId: string,
+  ): boolean;
+  /** Every current-head revision of an ACTIVE, non-deleted cognition. */
+  listCurrentRevisionRefs(): readonly {
+    readonly revisionId: string;
+    readonly cognitionId: string;
+  }[];
+  /** Cognition revision ids whose BASIS cites any of these Source revisions. */
+  revisionIdsWithBasisIn(sourceRevisionIds: readonly string[]): readonly string[];
+  /** A DEFERRED-held proposal identity converges to the commit that produced it. */
+  commitExistingProposal(proposalId: string, cognitionId: string): boolean;
 }
 
 /** The narrow Evidence read the Cognition owner may use. */
@@ -314,6 +509,25 @@ export interface CognitionEvidencePort {
   read(request: EvidenceReadRequest): EvidenceBundle;
   resolveExactQuote(input: { projectId: string; quote: string }): ExactQuoteResolution;
   findSourceDeletionTarget(sourceId: string): SourceDeletionTarget | null;
+  /** F1-06 read-only coverage windows (SourceEvidence never learns why). */
+  readConversationStreamWindow(input: {
+    projectId: string;
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    nativeSessionId: string;
+    afterAcceptanceSeq: number;
+    limit: number;
+  }): ConversationStreamWindow;
+  readFileDistillationWindow(input: {
+    projectId: string;
+    sourceRevisionId: string;
+  }): FileDistillationWindow | null;
+  /** Byte-verified paragraph sub-spans for token-safe chunking (idempotent). */
+  ensureParagraphSpans(sourceRevisionId: string): EvidenceSpanView[];
+  /** The durable-subject facts of one revision (null when ineligible). */
+  distillationSubjectForRevision(sourceRevisionId: string): SourceDistillationContext | null;
+  /** The bounded most recent span of one role in the Project (Hook target level 3). */
+  findLatestRoleSpan(projectId: string, role: 'AGENT_GENERATED'): EvidenceSpanView | null;
 }
 
 /** The narrow eligibility/barrier read the Cognition owner may use. */
@@ -487,6 +701,12 @@ export interface CognitionDependencies {
   dataLifecycle: CognitionEligibilityPort;
   modelResolver: () => Promise<CognitionModelResolution | null>;
   configuration: CognitionConfiguration;
+  /** F1-06: the five distillation.* keys (budgets the window planner consumes). */
+  distillation: DistillationConfiguration;
+  /** F1-06: the shared lexical candidate port (fails closed while stale). */
+  relationCandidates: CognitionRelationCandidatePort;
+  /** F1-06: the projection receipt sink written inside the commit transaction. */
+  lexicalReceipts: CognitionLexicalReceiptSink;
   userId: () => string;
   modelTimeoutMs: () => number;
   evidenceWaitMaxMs: () => number;
@@ -497,6 +717,99 @@ export interface CognitionDependencies {
 
 /** Hard guard against an impossible state loop inside one drive pass. */
 const DRIVE_PASS_STATE_GUARD = 8;
+
+/**
+ * Automatic-admission rule (design §13.1): these user types need an explicit
+ * user confirmation; an automatic window is none, so at least one cited USER
+ * span is required.
+ */
+const USER_CONFIRMATION_REQUIRED_TYPES = [
+  'UserPreference',
+  'UserDirective',
+  'ProjectDecision',
+  'UserBelief',
+] as const;
+
+/** One admitted interpretation on its way to the dedupe-close commit. */
+interface AdmittedInterpretation {
+  readonly interpretation: CognitionInterpretationRecord;
+  readonly citedSpanIds: readonly string[];
+  readonly citedRevisionIds: readonly string[];
+  readonly influence: readonly AllowedInfluence[];
+  readonly effectiveScope: 'PROJECT' | 'PROJECT_AGENT';
+  readonly scopeAgentRegistrationId: string | null;
+  readonly narrowed: boolean;
+}
+
+type ProposalCommitOutcome =
+  | { readonly outcome: 'NO_CHANGE'; readonly cognitionId: string }
+  | {
+      readonly outcome: 'COMMITTED_NEW' | 'REINFORCED';
+      readonly cognitionId: string;
+      readonly revisionId: string;
+    };
+
+/** The current head moved underneath the commit; rolled back by the caller. */
+class CognitionHeadConflict extends Error {}
+
+/** One proposal identity of an admitted interpretation (design §13.2). */
+function proposalIdentityOf(
+  admitted: AdmittedInterpretation,
+  scopeProjectId: string,
+): string {
+  return cognitionProposalIdentity({
+    sourceRevisionIds: admitted.citedRevisionIds,
+    evidenceSpanIds: admitted.citedSpanIds,
+    statement: admitted.interpretation.statement,
+    type: admitted.interpretation.proposedType,
+    effectiveScope: admitted.effectiveScope,
+    scopeProjectId,
+    scopeAgentRegistrationId: admitted.scopeAgentRegistrationId,
+    temporalValidity: 'STANDING',
+  });
+}
+
+/** The normalized statement digest used only as an equality test on live candidates. */
+function digestOfStatement(statement: string): string {
+  return `sha256:${createHash('sha256')
+    .update(normalizeStatementText(statement), 'utf8')
+    .digest('hex')}`;
+}
+
+interface ProposalDecisionNew {
+  outcome: 'COMMITTED_NEW';
+  readonly cognitionId: string;
+  readonly revisionId: string;
+  readonly existingProposal: CognitionProposalRecord | null;
+  readonly admitted: AdmittedInterpretation;
+  readonly scopeProjectId: string;
+  readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+  readonly basisRefs: Map<string, CognitionTargetSpanRef>;
+  readonly citedRevisionIds: Set<string>;
+}
+
+interface ProposalDecisionReinforced {
+  outcome: 'REINFORCED';
+  readonly cognitionId: string;
+  readonly successorRevisionId: string;
+  readonly identity: string;
+  readonly existingProposal: CognitionProposalRecord | null;
+  readonly admitted: AdmittedInterpretation;
+  readonly scopeProjectId: string;
+  readonly head: CognitionRevisionHeadRecord;
+  readonly mergedBasisRefs: readonly CognitionTargetSpanRef[];
+}
+
+type ProposalDecision =
+  | { readonly outcome: 'NO_CHANGE'; readonly cognitionId: string }
+  | ProposalDecisionNew
+  | ProposalDecisionReinforced;
+
+/** One window's not-yet-written commits, so a window never duplicates itself. */
+interface ProposalDecisionBatch {
+  readonly byIdentity: Map<string, string>;
+  readonly byDigest: Map<string, ProposalDecisionNew>;
+}
 
 type TerminalFinalization = {
   readonly state: CognitionOperationState & (typeof COGNITION_TERMINAL_STATES)[number];
@@ -655,6 +968,199 @@ export class Cognition implements OwnerWorkParticipant {
     );
   }
 
+  // ---- F1-06: automatic coverage wake and file distillation entries ----
+
+  /**
+   * The capture-completion wake (design §11): a committed conversation event
+   * upserts the durable stream subject and ensures one live automatic
+   * operation for it. Called inside the capture transaction — the wake is the
+   * owner-work handoff, there is no outbox. Only user prompts without a Stop
+   * become an OPEN_TAIL; a committed Stop wakes the next window.
+   */
+  noteStreamEventCommitted(input: {
+    readonly agentRegistrationId: string;
+    readonly connectorInstallationId: string;
+    readonly nativeSessionId: string;
+    readonly projectId: string;
+  }): void {
+    const ref: DistillationSubjectRef = {
+      kind: 'CONVERSATION_STREAM',
+      agentRegistrationId: input.agentRegistrationId,
+      connectorInstallationId: input.connectorInstallationId,
+      nativeSessionId: input.nativeSessionId,
+      projectId: input.projectId,
+    };
+    this.repository.transact(() => {
+      this.ensureSubject(ref);
+      const subjectKey = distillationSubjectKey(ref);
+      if (this.repository.findNonTerminalSubjectOperationId(subjectKey) !== null) {
+        return;
+      }
+      this.insertAutomaticOperation(subjectKey, COGNITION_AUTOMATIC_WINDOW_PRIORITY, null);
+    });
+  }
+
+  /**
+   * IMPORT_AND_DISTILL (F1-06): the file's Source/Evidence is already
+   * committed; this binds the FileDistillationRef subject and enqueues the
+   * first chunk operation at the manual-file priority. Large files reuse the
+   * same DISTILL operation path — never a whole-file model request.
+   */
+  enqueueFileDistillation(input: {
+    readonly sourceRevisionId: string;
+    readonly projectId: string;
+  }): string {
+    const ref: DistillationSubjectRef = {
+      kind: 'FILE_DISTILLATION',
+      sourceRevisionId: input.sourceRevisionId,
+      projectId: input.projectId,
+    };
+    return this.repository.transact(() => {
+      this.ensureSubject(ref);
+      const subjectKey = distillationSubjectKey(ref);
+      const existing = this.repository.findNonTerminalSubjectOperationId(subjectKey);
+      if (existing !== null) {
+        return existing;
+      }
+      return this.insertAutomaticOperation(subjectKey, COGNITION_MANUAL_FILE_PRIORITY, input.sourceRevisionId);
+    });
+  }
+
+  private get repository(): CognitionRepository {
+    return this.dependencies.repository;
+  }
+
+  /** Insert or read the durable subject row (idempotent per subject key). */
+  private ensureSubject(ref: DistillationSubjectRef): DistillationStateRecord {
+    const now = Date.now();
+    return this.repository.ensureDistillationState({
+      subjectKey: distillationSubjectKey(ref),
+      subjectKind: ref.kind,
+      agentRegistrationId: ref.kind === 'CONVERSATION_STREAM' ? ref.agentRegistrationId : null,
+      connectorInstallationId: ref.kind === 'CONVERSATION_STREAM' ? ref.connectorInstallationId : null,
+      nativeSessionId: ref.kind === 'CONVERSATION_STREAM' ? ref.nativeSessionId : null,
+      projectId: ref.projectId,
+      sourceRevisionId: ref.kind === 'FILE_DISTILLATION' ? ref.sourceRevisionId : null,
+      processorVersion: COGNITION_AUTOMATIC_PROCESSOR_VERSION,
+      nowMs: now,
+    });
+  }
+
+  /** Trigger + operation for the next automatic window, in the caller's transaction. */
+  private insertAutomaticOperation(
+    subjectKey: string,
+    priority: number,
+    sourceRevisionId: string | null,
+  ): string {
+    const now = Date.now();
+    const triggerId = randomUUID();
+    const operationId = randomUUID();
+    this.repository.insertTrigger({
+      triggerId,
+      kind: 'AUTOMATIC_WINDOW',
+      sourceRevisionId,
+      observedDeletionGeneration: 0,
+      processorVersion: COGNITION_AUTOMATIC_PROCESSOR_VERSION,
+      priority,
+      createdAtMs: now,
+      subjectKey,
+    });
+    this.repository.insertOperation({
+      operationId,
+      triggerId,
+      state: 'received',
+      inputDigest: `sha256:${createHash('sha256').update(subjectKey, 'utf8').digest('hex')}`,
+      permissionSnapshot: null,
+      interpretationRounds: 0,
+      retryCount: 0,
+      nextRunAtMs: now,
+      waitingDeadlineMs: null,
+      lastErrorCode: null,
+      claimToken: null,
+      claimedAtMs: null,
+      leaseUntilMs: null,
+      resultRevisionId: null,
+      failureCode: null,
+      createdAtMs: now,
+      updatedAtMs: now,
+      terminalAtMs: null,
+    });
+    return operationId;
+  }
+
+  // ---- F1-06: the lexical projection port (owner truth for the Support FTS) ----
+
+  /**
+   * What the Support lexical worker may index for one revision. Null when the
+   * revision is not the current head of an ACTIVE cognition, is deleted, or
+   * its basis is behind a deletion barrier — a rebuild never resurrects it.
+   */
+  readLexicalProjection(revisionId: string): CognitionLexicalProjection | null {
+    const head = this.repository.getRevisionHead(revisionId);
+    if (head === null || !head.isCurrentHead || head.lifecycle !== 'ACTIVE' || head.deleted) {
+      return null;
+    }
+    const basis = this.repository.listRevisionBasisRefs(revisionId);
+    const refs = this.resolveRefSources(head.scopeProjectId, basis);
+    if (refs.length !== basis.length || this.deletionBarrierTripped(refs, 0)) {
+      return null;
+    }
+    return {
+      revisionId: head.revisionId,
+      cognitionId: head.cognitionId,
+      statement: head.statement,
+      type: head.type,
+      scopeProjectId: head.scopeProjectId,
+      scopeAgentRegistrationId: head.scopeAgentRegistrationId,
+    };
+  }
+
+  /** The rebuild source: every current head of an ACTIVE, non-deleted cognition. */
+  listCurrentRevisionRefs(): readonly { readonly revisionId: string; readonly cognitionId: string }[] {
+    return this.repository.listCurrentRevisionRefs();
+  }
+
+  /** Delete sweep facts: cognition revisions whose BASIS cites the Source. */
+  revisionIdsWithBasisInSource(sourceId: string): readonly string[] {
+    const target = this.dependencies.sourceEvidence.findSourceDeletionTarget(sourceId);
+    const projectId = target?.conversation?.projectId ?? null;
+    if (projectId === null) {
+      // File-source barrier keys land with F1-10; nothing resolves here yet.
+      return [];
+    }
+    const bundle = this.dependencies.sourceEvidence.read({
+      mode: 'AFTER_COVERAGE',
+      projectId,
+      purpose: 'AUTOMATIC_COVERAGE',
+      sourceId,
+      afterRevisionSeq: 0,
+      limit: 100,
+    });
+    const sourceRevisionIds = [...new Set(bundle.spans.map((span) => span.sourceRevisionId))];
+    return this.repository.revisionIdsWithBasisIn(sourceRevisionIds);
+  }
+
+  /** Resolves owner-unknown source ids of raw BASIS links through the evidence port. */
+  private resolveRefSources(
+    projectId: string,
+    links: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[],
+  ): readonly CognitionTargetSpanRef[] {
+    if (links.length === 0) {
+      return [];
+    }
+    const bundle = this.dependencies.sourceEvidence.read({
+      mode: 'EXACT_SPANS',
+      projectId,
+      purpose: 'AUTOMATIC_COVERAGE',
+      evidenceSpanIds: links.map((link) => link.evidenceSpanId),
+    });
+    return bundle.spans.map((span) => ({
+      evidenceSpanId: span.evidenceSpanId,
+      sourceRevisionId: span.sourceRevisionId,
+      sourceId: span.sourceId,
+    }));
+  }
+
   // ---- OwnerWorkParticipant (MODEL lane) ----
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
@@ -745,10 +1251,16 @@ export class Cognition implements OwnerWorkParticipant {
     }
     const attempts = row.retryCount + 1;
     if (attempts >= this.dependencies.retryPolicy.maxAttempts) {
-      this.terminate(row, claim.claimToken, {
-        state: 'failed',
-        finalResult: 'FAILED',
-        detailCode: failure.errorCode,
+      this.dependencies.repository.transact(() => {
+        // A model/structural failure of a planned window becomes a HOLE; the
+        // contiguous cursor never advances past it.
+        this.recordModelFailureHole(row);
+        const command = this.dependencies.repository.findCommandByOperationId(row.operationId);
+        this.transitionTerminalLocked(row, claim.claimToken, command?.commandId ?? null, {
+          state: 'failed',
+          finalResult: 'FAILED',
+          detailCode: failure.errorCode,
+        });
       });
       this.dependencies.onTerminalFailure?.({
         operationId: row.operationId,
@@ -818,17 +1330,26 @@ export class Cognition implements OwnerWorkParticipant {
       if (current === null || current.claimToken !== claim.claimToken) {
         return;
       }
+      const automatic = current.triggerKind === 'AUTOMATIC_WINDOW';
       switch (current.state) {
         case 'received':
         case 'waiting_for_evidence':
-          this.resolveTargetPhase(claim.claimToken, current);
+          if (automatic) {
+            this.planWindowPhase(claim.claimToken, current);
+          } else {
+            this.resolveTargetPhase(claim.claimToken, current);
+          }
           continue;
         case 'target_resolved':
         case 'retry_pending':
           await this.interpretPhase(claim, current, signal);
           continue;
         case 'applying':
-          this.applyPhase(claim.claimToken, current);
+          if (automatic) {
+            this.applyAutomaticPhase(claim.claimToken, current);
+          } else {
+            this.applyPhase(claim.claimToken, current);
+          }
           continue;
         default:
           return;
@@ -899,6 +1420,25 @@ export class Cognition implements OwnerWorkParticipant {
     };
     const hint = command.targetHint;
     if (hint === null) {
+      if (command.channel === 'HOOK') {
+        // Target priority level 3 (F1-06): the Hook-detected intent targets
+        // the bounded most recent Agent reply in the same Project — never a
+        // guessed native session and never the whole conversation.
+        const recent = this.dependencies.sourceEvidence.findLatestRoleSpan(
+          command.projectId,
+          'AGENT_GENERATED',
+        );
+        if (recent !== null && recent.eligibleForCognition) {
+          resolveTo([
+            {
+              evidenceSpanId: recent.evidenceSpanId,
+              sourceRevisionId: recent.sourceRevisionId,
+              sourceId: recent.sourceId,
+            },
+          ]);
+          return;
+        }
+      }
       terminateAs('needs_target', 'TARGET_HINT_MISSING');
       return;
     }
@@ -957,8 +1497,9 @@ export class Cognition implements OwnerWorkParticipant {
     operation: CognitionOperationRecord,
     signal: AbortSignal,
   ): Promise<void> {
-    const command = this.requireCommand(operation.operationId);
-    if (command.projectId === null) {
+    const command = this.dependencies.repository.findCommandByOperationId(operation.operationId);
+    const projectId = command?.projectId ?? this.subjectOf(operation).projectId;
+    if (command !== null && command.projectId === null) {
       throw new CognitionStateCorrupt();
     }
     const refs = operation.targetSpanRefs;
@@ -1008,7 +1549,7 @@ export class Cognition implements OwnerWorkParticipant {
         scope: {
           userId: this.dependencies.userId(),
           agentRegistrationId: null,
-          projectId: command.projectId,
+          projectId,
           sourceId: null,
           operationId: null,
           processingLocation: model.processingLocation,
@@ -1035,11 +1576,14 @@ export class Cognition implements OwnerWorkParticipant {
     const round = operation.interpretationRounds + 1;
     const spansBundle = this.dependencies.sourceEvidence.read({
       mode: 'EXACT_SPANS',
-      projectId: command.projectId,
-      purpose: 'EXPLICIT_COMMAND',
-      evidenceSpanIds: refs.map((ref) => ref.evidenceSpanId),
+      projectId,
+      purpose:
+        operation.triggerKind === 'AUTOMATIC_WINDOW' ? 'AUTOMATIC_COVERAGE' : 'EXPLICIT_COMMAND',
+      evidenceSpanIds: [...operation.targetSpanRefs, ...operation.contextSpanRefs].map(
+        (ref) => ref.evidenceSpanId,
+      ),
     });
-    if (spansBundle.spans.length !== refs.length) {
+    if (spansBundle.spans.length !== operation.targetSpanRefs.length + operation.contextSpanRefs.length) {
       throw new CognitionStateCorrupt();
     }
     const request = this.buildModelRequest(command, operation, spansBundle, round);
@@ -1181,16 +1725,7 @@ export class Cognition implements OwnerWorkParticipant {
         .spans.map((span) => [span.evidenceSpanId, span.role] as const),
     );
 
-    interface Admitted {
-      readonly interpretation: CognitionInterpretationRecord;
-      readonly citedSpanIds: readonly string[];
-      readonly citedRevisionIds: readonly string[];
-      readonly influence: readonly AllowedInfluence[];
-      readonly effectiveScope: 'PROJECT' | 'PROJECT_AGENT';
-      readonly scopeAgentRegistrationId: string | null;
-      readonly narrowed: boolean;
-    }
-    const admitted: Admitted[] = [];
+    const admitted: AdmittedInterpretation[] = [];
     let skippedTaskLocal = 0;
     let skippedUncertain = 0;
     let skippedCapped = 0;
@@ -1293,7 +1828,9 @@ export class Cognition implements OwnerWorkParticipant {
     }
     const rest = admitted.slice(1);
     const now = Date.now();
-    const finalized = this.dependencies.repository.transact((): 'LOST' | 'DONE' => {
+    let finalized: 'LOST' | 'DONE';
+    try {
+      finalized = this.dependencies.repository.transact((): 'LOST' | 'DONE' => {
       const current = this.dependencies.repository.getOperation(operation.operationId);
       if (
         current === null ||
@@ -1330,70 +1867,57 @@ export class Cognition implements OwnerWorkParticipant {
         });
         return 'DONE';
       }
-      const identity = cognitionProposalIdentity({
-        sourceRevisionIds: winner.citedRevisionIds,
-        evidenceSpanIds: winner.citedSpanIds,
-        statement: winner.interpretation.statement,
-        type: winner.interpretation.proposedType,
-        effectiveScope: winner.effectiveScope,
-        scopeProjectId: command.projectId as string,
-        scopeAgentRegistrationId: winner.scopeAgentRegistrationId,
-        temporalValidity: 'STANDING',
-      });
-      const existing = this.dependencies.repository.findProposalByIdentity(identity);
-      if (existing !== null && existing.disposition === 'COMMITTED') {
+      const decision = this.decideProposalCommit(
+        {
+          operation,
+          admitted: winner,
+          scopeProjectId: command.projectId as string,
+          assertion:
+            winner.interpretation.proposedType === 'WorldClaim'
+              ? 'SOURCE_ASSERTED_UNVERIFIED'
+              : 'USER_CONFIRMED',
+          refsById,
+        },
+        { byIdentity: new Map(), byDigest: new Map() },
+      );
+      this.applyProposalDecision(operation, decision, now);
+      const outcome: ProposalCommitOutcome =
+        decision.outcome === 'NO_CHANGE'
+          ? { outcome: 'NO_CHANGE', cognitionId: decision.cognitionId }
+          : decision.outcome === 'REINFORCED'
+            ? {
+                outcome: 'REINFORCED',
+                cognitionId: decision.cognitionId,
+                revisionId: decision.successorRevisionId,
+              }
+            : {
+                outcome: 'COMMITTED_NEW',
+                cognitionId: decision.cognitionId,
+                revisionId: decision.revisionId,
+              };
+      if (outcome.outcome === 'NO_CHANGE') {
         // Exact idempotent convergence (command replay or a Hook/MCP race).
         this.transitionTerminalLocked(current, claimToken, command.commandId, {
           state: 'completed',
           finalResult: 'NO_CHANGE',
           detailCode: 'NO_CHANGE_IDEMPOTENT',
-          cognitionId: existing.cognitionId,
+          cognitionId: outcome.cognitionId,
         });
         return 'DONE';
       }
-      const cognitionId = randomUUID();
-      const revisionId = randomUUID();
-      this.dependencies.repository.insertCognitionWithFirstRevision({
-        cognitionId,
-        revisionId,
-        statement: winner.interpretation.statement,
-        type: winner.interpretation.proposedType,
-        effectiveScope: winner.effectiveScope,
-        scopeProjectId: command.projectId as string,
-        scopeAgentRegistrationId: winner.scopeAgentRegistrationId,
-        allowedInfluence: [...winner.influence],
-        temporalValidity: 'STANDING',
-        uncertainty: winner.interpretation.uncertainty,
-        assertion:
-          winner.interpretation.proposedType === 'WorldClaim'
-            ? 'SOURCE_ASSERTED_UNVERIFIED'
-            : 'USER_CONFIRMED',
-        createdByOperationId: operation.operationId,
-        basisSpanRefs: winner.citedSpanIds.map((spanId, ordinal) => {
+      // A handled explicit target is recorded as a non-contiguous EXPLICIT
+      // segment; it never advances the AUTOMATIC cursor.
+      this.recordExplicitSegments(
+        winner.citedSpanIds.map((spanId) => {
           const ref = refsById.get(spanId);
           if (ref === undefined) {
             throw new CognitionStateCorrupt();
           }
-          return { ...ref, ordinal };
+          return ref;
         }),
-        createdAtMs: now,
-      });
-      this.dependencies.repository.insertProposal({
-        proposalId: randomUUID(),
-        proposalIdentity: identity,
-        operationId: operation.operationId,
-        canonicalStatement: winner.interpretation.statement,
-        statementDigest: identity,
-        type: winner.interpretation.proposedType,
-        effectiveScope: winner.effectiveScope,
-        scopeProjectId: command.projectId as string,
-        scopeAgentRegistrationId: winner.scopeAgentRegistrationId,
-        effectiveAllowedInfluence: [...winner.influence],
-        temporalValidity: 'STANDING',
-        disposition: 'COMMITTED',
-        cognitionId,
-        createdAtMs: now,
-      });
+        operation.operationId,
+        now,
+      );
       // Further admissible interpretations are recorded, never silently
       // merged or dropped without a trace.
       for (const deferred of rest) {
@@ -1428,23 +1952,1090 @@ export class Cognition implements OwnerWorkParticipant {
       }
       this.transitionTerminalLocked(current, claimToken, command.commandId, {
         state: 'completed',
-        finalResult: winner.narrowed ? 'SAVED_WITH_LIMITS' : 'SAVED',
-        detailCode: winner.narrowed ? 'SCOPE_NARROWED_TO_PROJECT' : null,
-        cognitionId,
-        resultRevisionId: revisionId,
+        finalResult:
+          outcome.outcome === 'REINFORCED'
+            ? 'SAVED'
+            : winner.narrowed
+              ? 'SAVED_WITH_LIMITS'
+              : 'SAVED',
+        detailCode:
+          outcome.outcome === 'REINFORCED'
+            ? 'REINFORCED_EXISTING_COGNITION'
+            : winner.narrowed
+              ? 'SCOPE_NARROWED_TO_PROJECT'
+              : null,
+        cognitionId: outcome.cognitionId,
+        resultRevisionId: outcome.revisionId,
       });
       return 'DONE';
-    });
+      });
+    } catch (error) {
+      if (error instanceof CognitionLexicalIndexStale) {
+        // The lexical watermark lags: retry with a bound, never dedupe
+        // against a stale index or a bare statement digest.
+        this.deferForStaleLexicalIndex(operation, claimToken);
+        return;
+      }
+      if (error instanceof CognitionHeadConflict) {
+        this.terminate(operation, claimToken, {
+          state: 'conflict',
+          finalResult: 'CONFLICT_RETRY_REQUIRED',
+          detailCode: null,
+        });
+        return;
+      }
+      throw error;
+    }
     if (finalized === 'DONE') {
       return;
     }
     // 'LOST': the sweep owns the terminal transition now.
   }
 
+  // ---- F1-06: automatic coverage phases ----
+
+  /** received → target_resolved | completed (window planning; no model call). */
+  private planWindowPhase(claimToken: string, operation: CognitionOperationRecord): void {
+    const state = this.subjectOf(operation);
+    const targetTokens = this.dependencies.distillation.effectiveTargetInputTokens();
+    if (targetTokens === null) {
+      // No active model: no input budget exists to plan against.
+      this.terminate(operation, claimToken, {
+        state: 'blocked_model_setup',
+        finalResult: 'MODEL_SETUP_REQUIRED',
+        detailCode: null,
+      });
+      return;
+    }
+    if (state.subjectKind === 'FILE_DISTILLATION') {
+      this.planFileWindow(claimToken, operation, state, targetTokens);
+      return;
+    }
+    this.planStreamWindow(claimToken, operation, state, targetTokens);
+  }
+
+  private planStreamWindow(
+    claimToken: string,
+    operation: CognitionOperationRecord,
+    state: DistillationStateRecord,
+    targetTokens: number,
+  ): void {
+    if (
+      state.agentRegistrationId === null ||
+      state.connectorInstallationId === null ||
+      state.nativeSessionId === null
+    ) {
+      throw new CognitionStateCorrupt();
+    }
+    const window = this.dependencies.sourceEvidence.readConversationStreamWindow({
+      projectId: state.projectId,
+      agentRegistrationId: state.agentRegistrationId,
+      connectorInstallationId: state.connectorInstallationId,
+      nativeSessionId: state.nativeSessionId,
+      afterAcceptanceSeq: state.contiguousCoveredThroughSeq,
+      limit: STREAM_WINDOW_REVISION_READ_LIMIT,
+    });
+    const turns: CoverageTurnFacts[] = window.turns
+      .filter((turn) => turn.complete)
+      .map((turn) => ({
+        sourceId: turn.sourceId,
+        revisions: turn.revisions.map((revision) => this.canonicalUnitOf(revision)),
+      }));
+    const plan = planStreamWindow({
+      turns,
+      currentCursor: state.contiguousCoveredThroughSeq,
+      partialThroughOrdinal: state.partialCoveredThroughOrdinal,
+      targetTokens,
+      maxSpans: DISTILLATION_WINDOW_MAX_SPANS,
+      splitRevision: (unit) => this.paragraphUnitsOf(unit),
+    });
+    if (plan.kind === 'NO_WORK') {
+      this.repository.transact(() => {
+        this.recordOpenTailIfPresent(state, window, operation.operationId);
+        this.transitionTerminalLocked(operation, claimToken, null, {
+          state: 'completed',
+          finalResult: 'NO_CHANGE',
+          detailCode: null,
+        });
+      });
+      return;
+    }
+    if (plan.kind === 'STRUCTURAL_HOLE') {
+      this.repository.transact(() => {
+        this.recordStructuralHole(state, plan.unit, operation.operationId);
+        this.transitionTerminalLocked(operation, claimToken, null, {
+          state: 'completed',
+          finalResult: 'NO_CHANGE',
+          detailCode: null,
+        });
+      });
+      return;
+    }
+    const overlapRefs = this.overlapRefsFor(state);
+    this.repository.transact(() => {
+      this.repository.updateTriggerWindowPlan(
+        operation.triggerId,
+        plan.units.map((unit) => this.refOfUnit(unit)),
+        overlapRefs,
+        operation.observedDeletionGeneration,
+        {
+          coveredThroughSeq: plan.coveredThroughSeq,
+          partialThroughOrdinal: plan.partialThroughOrdinal,
+          lastTurnSourceId: plan.lastTurnSourceId,
+          startSeq: plan.units[0]?.sequence ?? state.contiguousCoveredThroughSeq,
+          endSeq: plan.units[plan.units.length - 1]?.sequence ?? state.contiguousCoveredThroughSeq,
+        },
+      );
+      this.repository.transitionOperation(operation.operationId, claimToken, {
+        state: 'target_resolved',
+        nextRunAtMs: null,
+        waitingDeadlineMs: null,
+        lastErrorCode: null,
+      });
+    });
+  }
+
+  private planFileWindow(
+    claimToken: string,
+    operation: CognitionOperationRecord,
+    state: DistillationStateRecord,
+    targetTokens: number,
+  ): void {
+    if (state.sourceRevisionId === null) {
+      throw new CognitionStateCorrupt();
+    }
+    const file = this.dependencies.sourceEvidence.readFileDistillationWindow({
+      projectId: state.projectId,
+      sourceRevisionId: state.sourceRevisionId,
+    });
+    if (file === null) {
+      this.terminate(operation, claimToken, {
+        state: 'failed',
+        finalResult: 'FAILED',
+        detailCode: 'DISTILLATION_SUBJECT_MISSING',
+      });
+      this.dependencies.onTerminalFailure?.({
+        operationId: operation.operationId,
+        errorCode: 'DISTILLATION_SUBJECT_MISSING',
+        attempts: operation.retryCount,
+      });
+      return;
+    }
+    const units = this.fileUnitsOf(file);
+    const plan = planFileWindow({
+      units: units.slice(state.contiguousCoveredThroughSeq),
+      targetTokens,
+      maxSpans: DISTILLATION_WINDOW_MAX_SPANS,
+    });
+    if (plan.kind === 'NO_WORK') {
+      this.terminate(operation, claimToken, {
+        state: 'completed',
+        finalResult: 'NO_CHANGE',
+        detailCode: null,
+      });
+      return;
+    }
+    if (plan.kind === 'STRUCTURAL_HOLE') {
+      this.repository.transact(() => {
+        this.recordStructuralHole(state, plan.unit, operation.operationId);
+        this.transitionTerminalLocked(operation, claimToken, null, {
+          state: 'completed',
+          finalResult: 'NO_CHANGE',
+          detailCode: null,
+        });
+      });
+      return;
+    }
+    this.repository.transact(() => {
+      this.repository.updateTriggerWindowPlan(
+        operation.triggerId,
+        plan.units.map((unit) => this.refOfUnit(unit)),
+        [],
+        operation.observedDeletionGeneration,
+        {
+          coveredThroughSeq: state.contiguousCoveredThroughSeq + plan.coveredCount,
+          partialThroughOrdinal: 0,
+          lastTurnSourceId: null,
+          startSeq: state.contiguousCoveredThroughSeq + 1,
+          endSeq: state.contiguousCoveredThroughSeq + plan.coveredCount,
+        },
+      );
+      this.repository.transitionOperation(operation.operationId, claimToken, {
+        state: 'target_resolved',
+        nextRunAtMs: null,
+        waitingDeadlineMs: null,
+        lastErrorCode: null,
+      });
+    });
+  }
+
+  /** applying → completed | conflict | discarded | failed (window + coverage commit). */
+  private applyAutomaticPhase(claimToken: string, operation: CognitionOperationRecord): void {
+    const state = this.subjectOf(operation);
+    const plan = operation.windowPlan;
+    if (plan === null) {
+      throw new CognitionStateCorrupt();
+    }
+    const refs = operation.targetSpanRefs;
+    const refsById = new Map(
+      [...refs, ...operation.contextSpanRefs].map((ref) => [ref.evidenceSpanId, ref] as const),
+    );
+    const rounds = this.dependencies.repository.listInterpretations(operation.operationId);
+    const latestRound = Math.max(...rounds.map((entry) => entry.roundNo));
+    const interpretations = rounds.filter((entry) => entry.roundNo === latestRound);
+    if (interpretations.length === 0) {
+      throw new CognitionStateCorrupt();
+    }
+    const spanRoles = new Map(
+      this.dependencies.sourceEvidence
+        .read({
+          mode: 'EXACT_SPANS',
+          projectId: state.projectId,
+          purpose: 'AUTOMATIC_COVERAGE',
+          evidenceSpanIds: [...refsById.keys()],
+        })
+        .spans.map((span) => [span.evidenceSpanId, span.role] as const),
+    );
+    const { admitted, skipped } = this.admitAutomaticInterpretations(
+      interpretations,
+      refsById,
+      spanRoles,
+      state,
+    );
+    const now = Date.now();
+    let finalized: 'LOST' | 'DONE';
+    try {
+      finalized = this.dependencies.repository.transact((): 'LOST' | 'DONE' => {
+        const current = this.dependencies.repository.getOperation(operation.operationId);
+        if (
+          current === null ||
+          current.claimToken !== claimToken ||
+          current.state !== 'applying'
+        ) {
+          return 'LOST';
+        }
+        if (this.deletionBarrierTripped(refs, current.observedDeletionGeneration)) {
+          this.transitionTerminalLocked(current, claimToken, null, {
+            state: 'discarded_deleted_generation',
+            finalResult: 'REFUSED',
+            detailCode: 'DISCARDED_DELETED_GENERATION',
+          });
+          return 'DONE';
+        }
+        const committedIds: string[] = [];
+        const reinforcedIds: string[] = [];
+        let noChangeCount = 0;
+        // Decide every candidate read first, then write: one window's own
+        // lexical receipts never make a later candidate read look stale.
+        const batch: ProposalDecisionBatch = { byIdentity: new Map(), byDigest: new Map() };
+        const decisions = admitted.map((candidate) =>
+          this.decideProposalCommit(
+            {
+              operation,
+              admitted: candidate,
+              scopeProjectId: state.projectId,
+              assertion:
+                candidate.interpretation.proposedType === 'WorldClaim'
+                  ? 'SOURCE_ASSERTED_UNVERIFIED'
+                  : 'AUTO_DERIVED',
+              refsById,
+            },
+            batch,
+          ),
+        );
+        for (const decision of decisions) {
+          this.applyProposalDecision(operation, decision, now);
+          if (decision.outcome === 'NO_CHANGE') {
+            noChangeCount += 1;
+          } else if (decision.outcome === 'REINFORCED') {
+            reinforcedIds.push(decision.cognitionId);
+          } else {
+            committedIds.push(decision.cognitionId);
+          }
+        }
+        // The window result, the WindowContentResult and the coverage cursor
+        // commit in this one Cognition transaction.
+        this.repository.insertCoverageSegment({
+          segmentId: randomUUID(),
+          subjectKey: state.subjectKey,
+          channel: 'AUTOMATIC',
+          kind: 'COVERED',
+          startSeq: plan.startSeq,
+          endSeq: plan.endSeq,
+          sourceRevisionRefs: [...new Set(refs.map((ref) => ref.sourceRevisionId))],
+          evidenceSpanRefs: refs.map((ref) => ref.evidenceSpanId),
+          overlapRevisionRefs:
+            operation.contextSpanRefs.length === 0
+              ? null
+              : [...new Set(operation.contextSpanRefs.map((ref) => ref.sourceRevisionId))],
+          windowStatus:
+            committedIds.length + reinforcedIds.length + noChangeCount > 0
+              ? 'COVERED'
+              : 'COVERED_NO_ADMISSIBLE',
+          windowResult: {
+            committedCognitionIds: committedIds,
+            reinforcedCognitionIds: reinforcedIds,
+            noChangeCount,
+            deferredCount: skipped,
+          },
+          operationId: operation.operationId,
+          createdAtMs: now,
+        });
+        this.repository.updateDistillationState(
+          state.subjectKey,
+          {
+            contiguousCoveredThroughSeq: plan.coveredThroughSeq,
+            partialCoveredThroughOrdinal: plan.partialThroughOrdinal,
+            lastCoveredTurnSourceId: plan.lastTurnSourceId,
+            openTailRevisionId: this.clearedOpenTail(state, plan.coveredThroughSeq),
+          },
+          now,
+        );
+        if (this.moreCoverageRemain(state, plan)) {
+          this.insertAutomaticOperation(
+            state.subjectKey,
+            state.subjectKind === 'FILE_DISTILLATION'
+              ? COGNITION_MANUAL_FILE_PRIORITY
+              : COGNITION_AUTOMATIC_WINDOW_PRIORITY,
+            state.sourceRevisionId,
+          );
+        }
+        this.transitionTerminalLocked(current, claimToken, null, {
+          state: 'completed',
+          finalResult: 'NO_CHANGE',
+          detailCode: null,
+        });
+        return 'DONE';
+      });
+    } catch (error) {
+      if (error instanceof CognitionLexicalIndexStale) {
+        this.deferForStaleLexicalIndex(operation, claimToken);
+        return;
+      }
+      if (error instanceof CognitionHeadConflict) {
+        // Head moved underneath: semantic rebase lands with F1-07; the window
+        // did not commit and the cursor did not advance.
+        this.terminate(operation, claimToken, {
+          state: 'conflict',
+          finalResult: 'CONFLICT_RETRY_REQUIRED',
+          detailCode: null,
+        });
+        return;
+      }
+      throw error;
+    }
+    if (finalized === 'DONE') {
+      return;
+    }
+    // 'LOST': the sweep owns the terminal transition now.
+  }
+
+  // ---- F1-06: shared admission and the dedupe-close commit ----
+
+  /**
+   * Automatic-window admission (design §13.1): the explicit command's user
+   * confirmation does not exist here, so user-typed cognition requires at
+   * least one cited USER span; WorldClaim stays SOURCE_ASSERTED_UNVERIFIED
+   * and the automatic path never creates USER_GLOBAL.
+   */
+  private admitAutomaticInterpretations(
+    interpretations: readonly CognitionInterpretationRecord[],
+    refsById: ReadonlyMap<string, CognitionTargetSpanRef>,
+    spanRoles: ReadonlyMap<string, keyof typeof SOURCE_ROLE_ALLOWED_TYPES>,
+    state: DistillationStateRecord,
+  ): { admitted: AdmittedInterpretation[]; skipped: number } {
+    const admitted: AdmittedInterpretation[] = [];
+    let skipped = 0;
+    for (const interpretation of interpretations) {
+      if (interpretation.persistence !== 'DURABLE' || interpretation.proposedScope === 'TASK_LOCAL') {
+        skipped += 1;
+        continue;
+      }
+      if (interpretation.uncertainty !== 'LOW') {
+        skipped += 1;
+        continue;
+      }
+      const cited = interpretation.targetSpanIds.filter((spanId) => refsById.has(spanId));
+      if (cited.length !== interpretation.targetSpanIds.length) {
+        throw new CognitionStateCorrupt();
+      }
+      const citedRoles = new Set(
+        cited.map((spanId) => {
+          const role = spanRoles.get(spanId);
+          if (role === undefined) {
+            throw new CognitionStateCorrupt();
+          }
+          return role;
+        }),
+      );
+      if (
+        ![...citedRoles].every((role) =>
+          SOURCE_ROLE_ALLOWED_TYPES[role].includes(interpretation.proposedType),
+        )
+      ) {
+        skipped += 1;
+        continue;
+      }
+      const influence = interpretation.proposedAllowedInfluence.filter((entry) =>
+        TYPE_ALLOWED_INFLUENCE[interpretation.proposedType].includes(entry),
+      );
+      if (influence.length === 0) {
+        skipped += 1;
+        continue;
+      }
+      if (
+        USER_CONFIRMATION_REQUIRED_TYPES.includes(interpretation.proposedType as never) &&
+        ![...citedRoles].includes('USER')
+      ) {
+        // Agent-generated content becomes a user type only with an explicit
+        // user confirmation; an automatic window is not one.
+        skipped += 1;
+        continue;
+      }
+      const scopeAgent =
+        interpretation.proposedScope === 'PROJECT_AGENT' ? state.agentRegistrationId : null;
+      admitted.push({
+        interpretation,
+        citedSpanIds: cited,
+        citedRevisionIds: [
+          ...new Set(cited.map((spanId) => refsById.get(spanId)?.sourceRevisionId ?? '')),
+        ],
+        influence,
+        effectiveScope: scopeAgent === null ? 'PROJECT' : 'PROJECT_AGENT',
+        scopeAgentRegistrationId: scopeAgent,
+        narrowed: interpretation.proposedScope !== 'PROJECT' && scopeAgent === null,
+      });
+    }
+    return { admitted, skipped };
+  }
+
+  /**
+   * The dedupe-close decision (reads only): exact duplicate → NO_CHANGE;
+   * semantic reinforcement → an immutable successor plan; otherwise a new
+   * cognition plan. The candidate port throws CognitionLexicalIndexStale
+   * while the watermark lags, and every candidate is re-judged against the
+   * owner truth — the FTS row is only ever a bounded ref. Batching keeps one
+   * window's own commits visible to each other before any write exists.
+   */
+  private decideProposalCommit(
+    input: {
+      readonly operation: CognitionOperationRecord;
+      readonly admitted: AdmittedInterpretation;
+      readonly scopeProjectId: string;
+      readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+      readonly refsById: ReadonlyMap<string, CognitionTargetSpanRef>;
+    },
+    batch: ProposalDecisionBatch,
+  ): ProposalDecision {
+    const { admitted, scopeProjectId } = input;
+    const identity = proposalIdentityOf(admitted, scopeProjectId);
+    const batched = batch.byIdentity.get(identity);
+    if (batched !== undefined) {
+      return { outcome: 'NO_CHANGE', cognitionId: batched };
+    }
+    const existing = this.dependencies.repository.findProposalByIdentity(identity);
+    if (existing !== null && existing.disposition === 'COMMITTED' && existing.cognitionId !== null) {
+      return { outcome: 'NO_CHANGE', cognitionId: existing.cognitionId };
+    }
+    const statementDigest = digestOfStatement(admitted.interpretation.statement);
+    const digestKey = [
+      admitted.interpretation.proposedType,
+      scopeProjectId,
+      admitted.scopeAgentRegistrationId ?? '',
+      statementDigest,
+    ].join(' ');
+    const batchedNew = batch.byDigest.get(digestKey);
+    if (batchedNew !== undefined) {
+      // The same statement already lands in this window: merge the extra
+      // evidence into the pending commit instead of duplicating the cognition.
+      for (const spanId of admitted.citedSpanIds) {
+        const ref = input.refsById.get(spanId);
+        if (ref === undefined) {
+          throw new CognitionStateCorrupt();
+        }
+        batchedNew.basisRefs.set(ref.evidenceSpanId, ref);
+      }
+      for (const revisionId of admitted.citedRevisionIds) {
+        batchedNew.citedRevisionIds.add(revisionId);
+      }
+      return { outcome: 'NO_CHANGE', cognitionId: batchedNew.cognitionId };
+    }
+    const candidates = this.dependencies.relationCandidates.relationCandidates({
+      statement: admitted.interpretation.statement,
+      type: admitted.interpretation.proposedType,
+      scopeProjectId,
+      scopeAgentRegistrationId: admitted.scopeAgentRegistrationId,
+      limit: COGNITION_RELATION_CANDIDATE_LIMIT,
+    });
+    for (const candidate of candidates) {
+      const head = this.dependencies.repository.getRevisionHead(candidate.revisionId);
+      if (
+        head === null ||
+        !head.isCurrentHead ||
+        head.lifecycle !== 'ACTIVE' ||
+        head.deleted ||
+        head.type !== admitted.interpretation.proposedType ||
+        head.scopeProjectId !== scopeProjectId ||
+        head.scopeAgentRegistrationId !== admitted.scopeAgentRegistrationId
+      ) {
+        continue;
+      }
+      if (digestOfStatement(head.statement) !== statementDigest) {
+        continue;
+      }
+      const parentBasis = this.dependencies.repository.listRevisionBasisRefs(head.revisionId);
+      const parentRefs = this.resolveRefSources(scopeProjectId, parentBasis);
+      if (parentRefs.length !== parentBasis.length) {
+        // A basis span no longer resolves: not a sound reinforcement target.
+        continue;
+      }
+      const merged = new Map<string, CognitionTargetSpanRef>();
+      for (const ref of parentRefs) {
+        merged.set(ref.evidenceSpanId, ref);
+      }
+      for (const spanId of admitted.citedSpanIds) {
+        const ref = input.refsById.get(spanId);
+        if (ref === undefined) {
+          throw new CognitionStateCorrupt();
+        }
+        merged.set(ref.evidenceSpanId, ref);
+      }
+      const decision: ProposalDecisionReinforced = {
+        outcome: 'REINFORCED',
+        cognitionId: head.cognitionId,
+        successorRevisionId: randomUUID(),
+        identity,
+        existingProposal: existing,
+        admitted,
+        scopeProjectId,
+        head,
+        mergedBasisRefs: [...merged.values()],
+      };
+      batch.byIdentity.set(identity, head.cognitionId);
+      return decision;
+    }
+    const basisRefs = new Map<string, CognitionTargetSpanRef>();
+    for (const spanId of admitted.citedSpanIds) {
+      const ref = input.refsById.get(spanId);
+      if (ref === undefined) {
+        throw new CognitionStateCorrupt();
+      }
+      basisRefs.set(ref.evidenceSpanId, ref);
+    }
+    const decision: ProposalDecisionNew = {
+      outcome: 'COMMITTED_NEW',
+      cognitionId: randomUUID(),
+      revisionId: randomUUID(),
+      existingProposal: existing,
+      admitted,
+      scopeProjectId,
+      assertion: input.assertion,
+      basisRefs,
+      citedRevisionIds: new Set(admitted.citedRevisionIds),
+    };
+    batch.byIdentity.set(identity, decision.cognitionId);
+    batch.byDigest.set(digestKey, decision);
+    return decision;
+  }
+
+  /**
+   * Applies one decision inside the caller's transaction: the canonical
+   * revision truth, the COMMITTED proposal and the content-free lexical
+   * receipt commit together; the head moves by CAS only.
+   */
+  private applyProposalDecision(
+    operation: CognitionOperationRecord,
+    decision: ProposalDecision,
+    nowMs: number,
+  ): void {
+    if (decision.outcome === 'NO_CHANGE') {
+      return;
+    }
+    if (decision.outcome === 'REINFORCED') {
+      this.dependencies.repository.insertRevisionSuccessor({
+        revisionId: decision.successorRevisionId,
+        cognitionId: decision.head.cognitionId,
+        revisionNo: decision.head.revisionNo + 1,
+        statement: decision.head.statement,
+        type: decision.head.type,
+        effectiveScope: decision.head.effectiveScope,
+        scopeProjectId: decision.head.scopeProjectId,
+        scopeAgentRegistrationId: decision.head.scopeAgentRegistrationId,
+        allowedInfluence: decision.head.allowedInfluence,
+        uncertainty: decision.head.uncertainty,
+        assertion: decision.head.assertion,
+        createdByOperationId: operation.operationId,
+        parentRevisionId: decision.head.revisionId,
+        basisSpanRefs: decision.mergedBasisRefs.map((ref, ordinal) => ({ ...ref, ordinal })),
+        createdAtMs: nowMs,
+      });
+      if (
+        !this.dependencies.repository.compareAndSwapHead(
+          decision.head.cognitionId,
+          decision.head.revisionId,
+          decision.successorRevisionId,
+        )
+      ) {
+        throw new CognitionHeadConflict();
+      }
+      this.insertCommittedProposalRow(decision.identity, decision.existingProposal, decision.admitted, decision.scopeProjectId, operation.operationId, decision.cognitionId, nowMs);
+      this.dependencies.lexicalReceipts.recordProjectionWork({
+        revisionId: decision.successorRevisionId,
+        cognitionId: decision.cognitionId,
+        supersedesRevisionId: decision.head.revisionId,
+        createdAtMs: nowMs,
+      });
+      return;
+    }
+    const basisRefs = [...decision.basisRefs.values()];
+    const identity = cognitionProposalIdentity({
+      sourceRevisionIds: [...decision.citedRevisionIds],
+      evidenceSpanIds: basisRefs.map((ref) => ref.evidenceSpanId),
+      statement: decision.admitted.interpretation.statement,
+      type: decision.admitted.interpretation.proposedType,
+      effectiveScope: decision.admitted.effectiveScope,
+      scopeProjectId: decision.scopeProjectId,
+      scopeAgentRegistrationId: decision.admitted.scopeAgentRegistrationId,
+      temporalValidity: 'STANDING',
+    });
+    this.dependencies.repository.insertCognitionWithFirstRevision({
+      cognitionId: decision.cognitionId,
+      revisionId: decision.revisionId,
+      statement: decision.admitted.interpretation.statement,
+      type: decision.admitted.interpretation.proposedType,
+      effectiveScope: decision.admitted.effectiveScope,
+      scopeProjectId: decision.scopeProjectId,
+      scopeAgentRegistrationId: decision.admitted.scopeAgentRegistrationId,
+      allowedInfluence: [...decision.admitted.influence],
+      temporalValidity: 'STANDING',
+      uncertainty: decision.admitted.interpretation.uncertainty,
+      assertion: decision.assertion,
+      createdByOperationId: operation.operationId,
+      basisSpanRefs: basisRefs.map((ref, ordinal) => ({ ...ref, ordinal })),
+      createdAtMs: nowMs,
+    });
+    this.insertCommittedProposalRow(identity, decision.existingProposal, decision.admitted, decision.scopeProjectId, operation.operationId, decision.cognitionId, nowMs);
+    this.dependencies.lexicalReceipts.recordProjectionWork({
+      revisionId: decision.revisionId,
+      cognitionId: decision.cognitionId,
+      supersedesRevisionId: null,
+      createdAtMs: nowMs,
+    });
+  }
+
+  /** The COMMITTED proposal row: a fresh identity inserts; a DEFERRED-held identity converges. */
+  private insertCommittedProposalRow(
+    identity: string,
+    existing: CognitionProposalRecord | null,
+    admitted: AdmittedInterpretation,
+    scopeProjectId: string,
+    operationId: string,
+    cognitionId: string,
+    nowMs: number,
+  ): void {
+    if (existing !== null) {
+      // The identity is durably owned already; converge it to the commit.
+      this.dependencies.repository.commitExistingProposal(existing.proposalId, cognitionId);
+      return;
+    }
+    this.dependencies.repository.insertProposal({
+      proposalId: randomUUID(),
+      proposalIdentity: identity,
+      operationId,
+      canonicalStatement: admitted.interpretation.statement,
+      statementDigest: identity,
+      type: admitted.interpretation.proposedType,
+      effectiveScope: admitted.effectiveScope,
+      scopeProjectId,
+      scopeAgentRegistrationId: admitted.scopeAgentRegistrationId,
+      effectiveAllowedInfluence: [...admitted.influence],
+      temporalValidity: 'STANDING',
+      disposition: 'COMMITTED',
+      cognitionId,
+      createdAtMs: nowMs,
+    });
+  }
+
+
+  /**
+   * EXPLICIT segments: the handled target is recorded per durable subject as
+   * a non-contiguous segment. The AUTOMATIC cursor never moves here, and the
+   * later automatic window converges through the same proposal identity.
+   */
+  private recordExplicitSegments(
+    refs: readonly CognitionTargetSpanRef[],
+    operationId: string,
+    nowMs: number,
+  ): void {
+    interface Group {
+      readonly ref: DistillationSubjectRef;
+      readonly spans: string[];
+      readonly revisions: Set<string>;
+      readonly seqs: number[];
+    }
+    const groups = new Map<string, Group>();
+    for (const ref of refs) {
+      const context = this.dependencies.sourceEvidence.distillationSubjectForRevision(
+        ref.sourceRevisionId,
+      );
+      if (context === null) {
+        continue;
+      }
+      const subjectRef: DistillationSubjectRef =
+        context.sourceKind === 'AGENT_CONVERSATION'
+          ? {
+              kind: 'CONVERSATION_STREAM',
+              agentRegistrationId: context.agentRegistrationId,
+              connectorInstallationId: context.connectorInstallationId,
+              nativeSessionId: context.nativeSessionId,
+              projectId: context.projectId,
+            }
+          : {
+              kind: 'FILE_DISTILLATION',
+              sourceRevisionId: ref.sourceRevisionId,
+              projectId: context.projectId,
+            };
+      const key = distillationSubjectKey(subjectRef);
+      const group = groups.get(key) ?? {
+        ref: subjectRef,
+        spans: [],
+        revisions: new Set<string>(),
+        seqs: [],
+      };
+      group.spans.push(ref.evidenceSpanId);
+      group.revisions.add(ref.sourceRevisionId);
+      group.seqs.push(context.acceptanceSeq);
+      groups.set(key, group);
+    }
+    for (const [subjectKey, group] of groups) {
+      this.ensureSubject(group.ref);
+      this.repository.insertCoverageSegment({
+        segmentId: randomUUID(),
+        subjectKey,
+        channel: 'EXPLICIT',
+        kind: 'COVERED',
+        startSeq: Math.min(...group.seqs),
+        endSeq: Math.max(...group.seqs),
+        sourceRevisionRefs: [...group.revisions],
+        evidenceSpanRefs: group.spans,
+        overlapRevisionRefs: null,
+        windowStatus: 'EXPLICIT_TARGET',
+        windowResult: null,
+        operationId,
+        createdAtMs: nowMs,
+      });
+    }
+  }
+
+  // ---- F1-06: window planning helpers ----
+
+  /** The canonical full-body unit of one stream revision. */
+  private canonicalUnitOf(revision: {
+    readonly sourceRevisionId: string;
+    readonly sourceId: string;
+    readonly acceptanceSeq: number;
+    readonly revisionKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED' | 'MANUAL_FILE_IMPORTED';
+    readonly spans: readonly EvidenceSpanView[];
+  }): CoverageUnitFacts {
+    const canonical = revision.spans
+      .filter((span) => span.startUtf8Byte === 0)
+      .sort((left, right) => right.endUtf8Byte - left.endUtf8Byte)[0];
+    if (canonical === undefined) {
+      throw new CognitionStateCorrupt();
+    }
+    return {
+      spanId: canonical.evidenceSpanId,
+      sourceRevisionId: revision.sourceRevisionId,
+      sourceId: revision.sourceId,
+      sequence: revision.acceptanceSeq,
+      role: revision.revisionKind === 'USER_PROMPT_SUBMITTED' ? 'USER' : 'AGENT_GENERATED',
+      estimatedTokens: estimateSpanTokens(Buffer.byteLength(canonical.quote, 'utf8')),
+    };
+  }
+
+  /** Paragraph units of one oversized revision (existing span boundaries only). */
+  private paragraphUnitsOf(unit: CoverageUnitFacts): readonly CoverageUnitFacts[] {
+    return this.dependencies.sourceEvidence
+      .ensureParagraphSpans(unit.sourceRevisionId)
+      .map((span) => ({
+        spanId: span.evidenceSpanId,
+        sourceRevisionId: unit.sourceRevisionId,
+        sourceId: unit.sourceId,
+        sequence: unit.sequence,
+        role: unit.role,
+        estimatedTokens: estimateSpanTokens(Buffer.byteLength(span.quote, 'utf8')),
+      }));
+  }
+
+  /** A file's chunk units: paragraph spans in order, or the whole small file. */
+  private fileUnitsOf(file: FileDistillationWindow): readonly CoverageUnitFacts[] {
+    const paragraphs = file.spans.filter(
+      (span) => !(span.startUtf8Byte === 0 && span.endUtf8Byte === file.canonicalByteLength),
+    );
+    const units = paragraphs.length > 0 ? paragraphs : file.spans.slice(0, 1);
+    return units.map((span, index) => ({
+      spanId: span.evidenceSpanId,
+      sourceRevisionId: file.sourceRevisionId,
+      sourceId: file.sourceId,
+      sequence: index + 1,
+      role: 'DOCUMENT' as const,
+      estimatedTokens: estimateSpanTokens(Buffer.byteLength(span.quote, 'utf8')),
+    }));
+  }
+
+  /** The context-only overlap: the previous window's last complete turn. */
+  private overlapRefsFor(state: DistillationStateRecord): readonly CognitionTargetSpanRef[] {
+    if (state.lastCoveredTurnSourceId === null) {
+      return [];
+    }
+    const overlapTokens = this.dependencies.distillation.effectiveOverlapTokens() ?? 0;
+    if (overlapTokens === 0) {
+      return [];
+    }
+    const bundle = this.dependencies.sourceEvidence.read({
+      mode: 'AFTER_COVERAGE',
+      projectId: state.projectId,
+      purpose: 'AUTOMATIC_COVERAGE',
+      sourceId: state.lastCoveredTurnSourceId,
+      afterRevisionSeq: 0,
+      limit: DISTILLATION_WINDOW_MAX_SPANS,
+    });
+    const byRevision = new Map<string, EvidenceSpanView[]>();
+    for (const span of bundle.spans) {
+      const list = byRevision.get(span.sourceRevisionId) ?? [];
+      list.push(span);
+      byRevision.set(span.sourceRevisionId, list);
+    }
+    const units = [...byRevision.entries()]
+      .sort((left, right) => (left[1][0]?.revisionSeq ?? 0) - (right[1][0]?.revisionSeq ?? 0))
+      .map(([sourceRevisionId, spans]) => {
+        const canonical = spans
+          .filter((span) => span.startUtf8Byte === 0)
+          .sort((left, right) => right.endUtf8Byte - left.endUtf8Byte)[0];
+        if (canonical === undefined) {
+          throw new CognitionStateCorrupt();
+        }
+        return {
+          spanId: canonical.evidenceSpanId,
+          sourceRevisionId,
+          sourceId: canonical.sourceId,
+          sequence: canonical.revisionSeq,
+          role: canonical.role === 'USER' ? ('USER' as const) : ('AGENT_GENERATED' as const),
+          estimatedTokens: estimateSpanTokens(Buffer.byteLength(canonical.quote, 'utf8')),
+        };
+      });
+    return packOverlapUnits(units, overlapTokens).map((unit) => this.refOfUnit(unit));
+  }
+
+  private refOfUnit(unit: CoverageUnitFacts): CognitionTargetSpanRef {
+    return {
+      evidenceSpanId: unit.spanId,
+      sourceRevisionId: unit.sourceRevisionId,
+      sourceId: unit.sourceId,
+    };
+  }
+
+  /** Records the stream's open tail once (a prompt without its Stop). */
+  private recordOpenTailIfPresent(
+    state: DistillationStateRecord,
+    window: ConversationStreamWindow,
+    operationId: string,
+  ): void {
+    const latest = window.latestRevision;
+    if (
+      latest === null ||
+      latest.kind !== 'USER_PROMPT_SUBMITTED' ||
+      state.openTailRevisionId === latest.sourceRevisionId
+    ) {
+      return;
+    }
+    const tailTurn = window.turns.find(
+      (turn) =>
+        !turn.complete &&
+        turn.revisions.some((revision) => revision.sourceRevisionId === latest.sourceRevisionId),
+    );
+    this.repository.insertCoverageSegment({
+      segmentId: randomUUID(),
+      subjectKey: state.subjectKey,
+      channel: 'AUTOMATIC',
+      kind: 'OPEN_TAIL',
+      startSeq: latest.acceptanceSeq,
+      endSeq: latest.acceptanceSeq,
+      sourceRevisionRefs: [latest.sourceRevisionId],
+      evidenceSpanRefs:
+        tailTurn?.revisions
+          .find((revision) => revision.sourceRevisionId === latest.sourceRevisionId)
+          ?.spans.map((span) => span.evidenceSpanId) ?? [],
+      overlapRevisionRefs: null,
+      windowStatus: 'OPEN_TAIL',
+      windowResult: null,
+      operationId,
+      createdAtMs: Date.now(),
+    });
+    this.repository.updateDistillationState(
+      state.subjectKey,
+      { openTailRevisionId: latest.sourceRevisionId },
+      Date.now(),
+    );
+  }
+
+  /**
+   * A bounded-retry-exhausted automatic window becomes a HOLE (design §11:
+   * model/structural failure forms a HOLE or WAITING and never advances the
+   * contiguous cursor). Unplanned work has no window, so nothing is recorded.
+   */
+  private recordModelFailureHole(operation: CognitionOperationRecord): void {
+    if (
+      operation.triggerKind !== 'AUTOMATIC_WINDOW' ||
+      operation.subjectKey === null ||
+      operation.windowPlan === null ||
+      operation.targetSpanRefs.length === 0
+    ) {
+      return;
+    }
+    if (
+      this.repository.hasCoverageSegment(
+        operation.subjectKey,
+        'HOLE',
+        'MODEL_FAILED',
+        operation.windowPlan.startSeq,
+      )
+    ) {
+      return;
+    }
+    this.repository.insertCoverageSegment({
+      segmentId: randomUUID(),
+      subjectKey: operation.subjectKey,
+      channel: 'AUTOMATIC',
+      kind: 'HOLE',
+      startSeq: operation.windowPlan.startSeq,
+      endSeq: operation.windowPlan.endSeq,
+      sourceRevisionRefs: [...new Set(operation.targetSpanRefs.map((ref) => ref.sourceRevisionId))],
+      evidenceSpanRefs: operation.targetSpanRefs.map((ref) => ref.evidenceSpanId),
+      overlapRevisionRefs: null,
+      windowStatus: 'MODEL_FAILED',
+      windowResult: null,
+      operationId: operation.operationId,
+      createdAtMs: Date.now(),
+    });
+  }
+
+  /** A permanent structural hole (an unsplittable oversized unit), recorded once. */
+  private recordStructuralHole(
+    state: DistillationStateRecord,
+    unit: CoverageUnitFacts,
+    operationId: string,
+  ): void {
+    if (
+      this.repository.hasCoverageSegment(
+        state.subjectKey,
+        'HOLE',
+        'CHUNK_EXCEEDS_BUDGET',
+        unit.sequence,
+      )
+    ) {
+      return;
+    }
+    this.repository.insertCoverageSegment({
+      segmentId: randomUUID(),
+      subjectKey: state.subjectKey,
+      channel: 'AUTOMATIC',
+      kind: 'HOLE',
+      startSeq: unit.sequence,
+      endSeq: unit.sequence,
+      sourceRevisionRefs: [unit.sourceRevisionId],
+      evidenceSpanRefs: [unit.spanId],
+      overlapRevisionRefs: null,
+      windowStatus: 'CHUNK_EXCEEDS_BUDGET',
+      windowResult: null,
+      operationId,
+      createdAtMs: Date.now(),
+    });
+  }
+
+  /** The tail is cleared once the contiguous cursor covers its prompt revision. */
+  private clearedOpenTail(
+    state: DistillationStateRecord,
+    coveredThroughSeq: number,
+  ): string | null | undefined {
+    if (state.openTailRevisionId === null) {
+      return undefined;
+    }
+    const context = this.dependencies.sourceEvidence.distillationSubjectForRevision(
+      state.openTailRevisionId,
+    );
+    if (context !== null && context.acceptanceSeq <= coveredThroughSeq) {
+      return null;
+    }
+    return undefined;
+  }
+
+  /** Whether uncovered content remains after this window (the chained wake). */
+  private moreCoverageRemain(state: DistillationStateRecord, plan: WindowPlanFacts): boolean {
+    if (state.subjectKind === 'FILE_DISTILLATION') {
+      if (state.sourceRevisionId === null) {
+        throw new CognitionStateCorrupt();
+      }
+      const file = this.dependencies.sourceEvidence.readFileDistillationWindow({
+        projectId: state.projectId,
+        sourceRevisionId: state.sourceRevisionId,
+      });
+      return file !== null && plan.coveredThroughSeq < this.fileUnitsOf(file).length;
+    }
+    if (
+      state.agentRegistrationId === null ||
+      state.connectorInstallationId === null ||
+      state.nativeSessionId === null
+    ) {
+      throw new CognitionStateCorrupt();
+    }
+    const window = this.dependencies.sourceEvidence.readConversationStreamWindow({
+      projectId: state.projectId,
+      agentRegistrationId: state.agentRegistrationId,
+      connectorInstallationId: state.connectorInstallationId,
+      nativeSessionId: state.nativeSessionId,
+      afterAcceptanceSeq: plan.coveredThroughSeq,
+      limit: 1,
+    });
+    return (
+      window.latestRevision !== null &&
+      window.latestRevision.acceptanceSeq > plan.coveredThroughSeq
+    );
+  }
+
+  /** Stale lexical index: bounded retry in place; never a model re-call. */
+  private deferForStaleLexicalIndex(
+    operation: CognitionOperationRecord,
+    claimToken: string,
+  ): void {
+    const attempts = operation.retryCount + 1;
+    if (attempts >= this.dependencies.retryPolicy.maxAttempts) {
+      this.terminate(operation, claimToken, {
+        state: 'failed',
+        finalResult: 'FAILED',
+        detailCode: 'COGNITION_LEXICAL_INDEX_STALE',
+      });
+      this.dependencies.onTerminalFailure?.({
+        operationId: operation.operationId,
+        errorCode: 'COGNITION_LEXICAL_INDEX_STALE',
+        attempts,
+      });
+      return;
+    }
+    this.dependencies.repository.transitionOperation(operation.operationId, claimToken, {
+      state: 'applying',
+      nextRunAtMs:
+        Date.now() + this.dependencies.retryPolicy.delayMs(attempts, operation.operationId),
+      retryCount: attempts,
+      lastErrorCode: 'COGNITION_LEXICAL_INDEX_STALE',
+      releaseClaim: true,
+    });
+  }
+
   // ---- shared helpers ----
 
   private buildModelRequest(
-    command: CognitionCommandRecord,
+    command: CognitionCommandRecord | null,
     operation: CognitionOperationRecord,
     bundle: EvidenceBundle,
     round: number,
@@ -1456,7 +3047,7 @@ export class Cognition implements OwnerWorkParticipant {
     ];
     return {
       requestId: `${operation.operationId}:${round}`,
-      triggerKind: 'EXPLICIT_COMMAND',
+      triggerKind: operation.triggerKind === 'AUTOMATIC_WINDOW' ? 'AUTOMATIC_WINDOW' : 'EXPLICIT_COMMAND',
       spans: bundle.spans.map((span) => {
         const role = this.modelRoleFor(span.role);
         if (role === null) {
@@ -1472,11 +3063,26 @@ export class Cognition implements OwnerWorkParticipant {
       }),
       candidateRevisions: [],
       allowedTypes,
-      explicitCommand: {
-        operation: command.kind as 'REMEMBER' | 'DISTILL',
-        commandText: command.commandText,
-      },
+      explicitCommand:
+        command === null
+          ? undefined
+          : {
+              operation: command.kind as 'REMEMBER' | 'DISTILL',
+              commandText: command.commandText,
+            },
     };
+  }
+
+  /** The durable subject of an automatic trigger (corrupt for explicit work). */
+  private subjectOf(operation: CognitionOperationRecord): DistillationStateRecord {
+    if (operation.subjectKey === null) {
+      throw new CognitionStateCorrupt();
+    }
+    const state = this.dependencies.repository.getDistillationState(operation.subjectKey);
+    if (state === null) {
+      throw new CognitionStateCorrupt();
+    }
+    return state;
   }
 
   private modelRoleFor(role: keyof typeof SOURCE_ROLE_ALLOWED_TYPES): CognitionModelSpanRole | null {
@@ -1521,7 +3127,7 @@ export class Cognition implements OwnerWorkParticipant {
   private transitionTerminalLocked(
     operation: CognitionOperationRecord,
     claimToken: string,
-    commandId: string,
+    commandId: string | null,
     finalization: TerminalFinalization,
   ): void {
     const now = Date.now();
@@ -1534,12 +3140,15 @@ export class Cognition implements OwnerWorkParticipant {
       waitingDeadlineMs: null,
       releaseClaim: true,
     });
-    this.dependencies.repository.finalizeCommand(commandId, {
-      finalResult: finalization.finalResult,
-      finalCognitionId: finalization.cognitionId ?? null,
-      finalDetailCode: finalization.detailCode,
-      finalizedAtMs: now,
-    });
+    // Automatic coverage work has no explicit command to finalize.
+    if (commandId !== null) {
+      this.dependencies.repository.finalizeCommand(commandId, {
+        finalResult: finalization.finalResult,
+        finalCognitionId: finalization.cognitionId ?? null,
+        finalDetailCode: finalization.detailCode,
+        finalizedAtMs: now,
+      });
+    }
   }
 
   private terminate(
@@ -1548,8 +3157,20 @@ export class Cognition implements OwnerWorkParticipant {
     finalization: TerminalFinalization,
   ): void {
     this.dependencies.repository.transact(() => {
-      const command = this.requireCommand(operation.operationId);
-      this.transitionTerminalLocked(operation, claimToken, command.commandId, finalization);
+      if (finalization.state === 'failed') {
+        // A model/structural failure of a planned window becomes a HOLE; the
+        // contiguous cursor never advances past it.
+        this.recordModelFailureHole(operation);
+      }
+      const command = this.dependencies.repository.findCommandByOperationId(
+        operation.operationId,
+      );
+      this.transitionTerminalLocked(
+        operation,
+        claimToken,
+        command?.commandId ?? null,
+        finalization,
+      );
     });
   }
 }

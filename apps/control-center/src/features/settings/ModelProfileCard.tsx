@@ -117,11 +117,11 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
       setNotice(t('settingsModelActivated', locale));
     });
 
-  const grantRemote = () =>
+  const grantProcessing = () =>
     run('grant', async () => {
       if (profile === null || profile === undefined) return;
       await controlCenterClient.grantDataUse('COGNITION_MODEL_PROCESSING', {
-        processingLocation: 'REMOTE',
+        processingLocation: profile.processingLocation,
         providerId: profile.profileId,
         profileGeneration: profile.generation,
       });
@@ -306,7 +306,7 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
             profile.remoteProcessingGranted === false ? (
               <p className={styles.scopeHint} data-testid="model-remote-grant-required">
                 {t('settingsModelRemoteGrantRequired', locale)}{' '}
-                <button type="button" disabled={busy !== null} onClick={() => void grantRemote()}>
+                <button type="button" disabled={busy !== null} onClick={() => void grantProcessing()}>
                   {t('settingsModelGrantAction', locale)}
                 </button>
               </p>
@@ -317,6 +317,25 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
             profile.remoteProcessingGranted === true ? (
               <p className={styles.scopeHint} data-testid="model-remote-granted">
                 {t('settingsModelRemoteGranted', locale)}
+              </p>
+            ) : null}
+            {profile !== null &&
+            profile.processingLocation === 'LOCAL' &&
+            profile.state === 'active' &&
+            profile.localProcessingGranted === false ? (
+              <p className={styles.scopeHint} data-testid="model-local-grant-required">
+                {t('settingsModelLocalGrantRequired', locale)}{' '}
+                <button type="button" disabled={busy !== null} onClick={() => void grantProcessing()}>
+                  {t('settingsModelGrantAction', locale)}
+                </button>
+              </p>
+            ) : null}
+            {profile !== null &&
+            profile.processingLocation === 'LOCAL' &&
+            profile.state === 'active' &&
+            profile.localProcessingGranted === true ? (
+              <p className={styles.scopeHint} data-testid="model-local-granted">
+                {t('settingsModelLocalGranted', locale)}
               </p>
             ) : null}
             {notice !== null ? <p className={styles.success}>{notice}</p> : null}

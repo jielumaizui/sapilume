@@ -263,7 +263,7 @@ test('a real markdown file imports through Data & privacy with honest facts', as
   const filePath = join(dataDir, 'synthetic-import.md');
   writeFileSync(filePath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text, 'utf8')]));
   await page.getByLabel('File (.txt / .md)', { exact: true }).setInputFiles(filePath);
-  await expect(page.getByText(/Import only/)).toBeVisible();
+  await expect(page.getByText('Import only', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Import this file', exact: true }).click();
 
   const result = page.getByTestId('file-import-result');
@@ -335,7 +335,10 @@ test('Settings saves the file limit and surfaces a CAS conflict at the field', a
 
   const input = pageA.getByRole('spinbutton', { name: 'Single-file limit', exact: true });
   await expect(input).toHaveValue('10');
-  await expect(pageA.getByText(/Revision: 0/)).toBeVisible();
+  const fileCardA = pageA.locator('section', {
+    has: pageA.getByRole('heading', { name: 'File import limit', exact: true }),
+  });
+  await expect(fileCardA.getByText(/Revision: 0/)).toBeVisible();
 
   // A second browser page holds a stale revision of the same entry.
   const contextB = await browser.newContext({ locale: 'en-US' });
@@ -346,8 +349,8 @@ test('Settings saves the file limit and surfaces a CAS conflict at the field', a
 
   await input.fill('5');
   await pageA.getByRole('button', { name: 'Check & save', exact: true }).click();
-  await expect(pageA.getByText(/Revision: 1/)).toBeVisible();
-  await expect(pageA.getByText(/Effective: 5/)).toBeVisible();
+  await expect(fileCardA.getByText(/Revision: 1/)).toBeVisible();
+  await expect(fileCardA.getByText(/Effective: 5/)).toBeVisible();
 
   await inputB.fill('7');
   await pageB.getByRole('button', { name: 'Check & save', exact: true }).click();
@@ -355,16 +358,19 @@ test('Settings saves the file limit and surfaces a CAS conflict at the field', a
   await expect(conflict).toBeVisible();
   await expect(conflict).toContainText('CONFIGURATION_REVISION_CONFLICT');
   // The losing page keeps the old confirmed value until it reloads.
-  await expect(pageA.getByText(/Effective: 5/)).toBeVisible();
+  await expect(fileCardA.getByText(/Effective: 5/)).toBeVisible();
 
   await conflict.getByRole('button', { name: 'Reload', exact: true }).click();
-  await expect(pageB.getByText(/Effective: 5/)).toBeVisible();
+  const fileCardB = pageB.locator('section', {
+    has: pageB.getByRole('heading', { name: 'File import limit', exact: true }),
+  });
+  await expect(fileCardB.getByText(/Effective: 5/)).toBeVisible();
 
   // Out-of-range values are rejected with the error at the field.
   await pageA.getByRole('spinbutton', { name: 'Single-file limit', exact: true }).fill('0');
   await pageA.getByRole('button', { name: 'Check & save', exact: true }).click();
   await expect(pageA.getByTestId('file-config-error')).toContainText('CONFIGURATION_VALUE_INVALID');
-  await expect(pageA.getByText(/Effective: 5/)).toBeVisible();
+  await expect(fileCardA.getByText(/Effective: 5/)).toBeVisible();
   await contextA.close();
   await contextB.close();
 });

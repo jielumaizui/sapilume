@@ -51,6 +51,46 @@ export function DiagnosticsSummary({
           <article><span>{t('diagnosticsFailedJobs', locale)}</span><strong>{session.diagnostics.failedJobs}</strong></article>
         </div>
       </section>
+
+      <section className={styles.metricGrid} aria-labelledby="cognition-diagnostics-heading">
+        <h2 id="cognition-diagnostics-heading">{t('diagnosticsCognitionTitle', locale)}</h2>
+        <div>
+          <article>
+            <span>{t('diagnosticsCognitionPending', locale)}</span>
+            <strong>{session.diagnostics.cognition.pendingOperations}</strong>
+          </article>
+          <article>
+            <span>{t('diagnosticsCognitionProcessing', locale)}</span>
+            <strong>{session.diagnostics.cognition.processingOperations}</strong>
+          </article>
+          <article>
+            <span>{t('diagnosticsCognitionFailed', locale)}</span>
+            <strong>{session.diagnostics.cognition.failedOperations}</strong>
+          </article>
+          <article>
+            <span>{t('diagnosticsCognitionOpenTails', locale)}</span>
+            <strong>{session.diagnostics.cognition.openTails}</strong>
+          </article>
+        </div>
+        <details>
+          <summary>{t('diagnosticsCognitionTechnical', locale)}</summary>
+          <dl>
+            <dt>processor</dt>
+            <dd>{session.diagnostics.cognition.technical.processorVersion}</dd>
+            <dt>coverage / holes</dt>
+            <dd>
+              {session.diagnostics.cognition.technical.coveredSegments} /{' '}
+              {session.diagnostics.cognition.technical.holeSegments}
+            </dd>
+            <dt>lexical watermark</dt>
+            <dd>
+              {session.diagnostics.cognition.technical.lexicalWatermarkSeq} (+
+              {session.diagnostics.cognition.technical.lexicalPendingReceipts} pending,{' '}
+              {session.diagnostics.cognition.technical.lexicalFailedReceipts} failed)
+            </dd>
+          </dl>
+        </details>
+      </section>
     </>
   );
 }

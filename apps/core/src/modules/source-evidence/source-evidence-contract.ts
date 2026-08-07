@@ -278,7 +278,7 @@ export const EvidenceReadRequestSchema = z.discriminatedUnion('mode', [
     .object({
       mode: z.literal('EXACT_SPANS'),
       projectId: z.string().min(1),
-      purpose: z.enum(['EXPLICIT_COMMAND', 'USER_INSPECTION']),
+      purpose: z.enum(['EXPLICIT_COMMAND', 'USER_INSPECTION', 'AUTOMATIC_COVERAGE']),
       evidenceSpanIds: z.array(z.string().min(1)).min(1).max(EVIDENCE_READ_MAX_SPANS),
     })
     .strict(),
@@ -337,6 +337,75 @@ export interface DeletionBarrier {
 export interface DeletionBarrierPort {
   deletionBarrierFor(targetType: 'source', targetKey: string): DeletionBarrier | null;
 }
+
+// ---------------------------------------------------------------------------
+// F1-06: the read-only windows Cognition's automatic coverage consumes
+// (implementation plan §11 F1-06: SourceEvidence provides the Project/session/
+// sequence windows; it never learns what Cognition does with them).
+// ---------------------------------------------------------------------------
+
+/** One revision inside a stream window, with every byte-verified span. */
+export interface StreamWindowRevision {
+  readonly sourceRevisionId: string;
+  readonly sourceId: string;
+  readonly revisionKind: RevisionKind;
+  readonly acceptanceSeq: number;
+  readonly spans: readonly EvidenceSpanView[];
+}
+
+/**
+ * One ConnectorTurn of a conversation stream (the primary coverage unit). A
+ * turn is complete once any Stop revision exists for it; a turn cut off by
+ * the read bound before its Stop is reported separately, never as an open
+ * tail.
+ */
+export interface ConversationStreamWindowTurn {
+  readonly sourceId: string;
+  readonly complete: boolean;
+  readonly firstAcceptanceSeq: number;
+  readonly lastAcceptanceSeq: number;
+  readonly revisions: readonly StreamWindowRevision[];
+}
+
+export interface ConversationStreamWindow {
+  readonly turns: readonly ConversationStreamWindowTurn[];
+  /** True when the read bound cut the stream before its latest revision. */
+  readonly truncated: boolean;
+  /** The stream's latest revision fact, regardless of the cursor (tail detection). */
+  readonly latestRevision: {
+    readonly sourceRevisionId: string;
+    readonly acceptanceSeq: number;
+    readonly kind: RevisionKind;
+  } | null;
+}
+
+/** Every byte-verified span of one file revision, in canonical byte order. */
+export interface FileDistillationWindow {
+  readonly sourceRevisionId: string;
+  readonly sourceId: string;
+  readonly canonicalByteLength: number;
+  readonly spans: readonly EvidenceSpanView[];
+}
+
+/**
+ * The durable-subject facts of one revision (Cognition maps them onto its
+ * tagged union; this module never names Cognition types). Null when the
+ * revision is unknown or its Project is unresolved.
+ */
+export type SourceDistillationContext =
+  | {
+      readonly sourceKind: 'AGENT_CONVERSATION';
+      readonly agentRegistrationId: string;
+      readonly connectorInstallationId: string;
+      readonly nativeSessionId: string;
+      readonly projectId: string;
+      readonly acceptanceSeq: number;
+    }
+  | {
+      readonly sourceKind: 'MANUAL_FILE';
+      readonly projectId: string;
+      readonly acceptanceSeq: number;
+    };
 
 /**
  * The one user-adjustable file bound SourceEvidence owns (F1-02

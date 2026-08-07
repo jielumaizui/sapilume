@@ -59,7 +59,7 @@ describe('sqlite adapter', () => {
   it('applies migrations transactionally and never re-runs them', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     const first = runMigrations(db, defaultMigrationsDir);
-    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
+    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     const second = runMigrations(db, defaultMigrationsDir);
     expect(second).toEqual([]);
     const tables = db.all<{ name: string }>(
@@ -111,6 +111,12 @@ describe('sqlite adapter', () => {
       'cg_revisions',
       'cg_revision_evidence',
       'cg_model_calls',
+      'cg_distillation_states',
+      'cg_coverage_segments',
+      'cg_revision_parents',
+      'app_cognition_fts',
+      'app_cognition_fts_watermark',
+      'app_cognition_fts_work_receipts',
     ]) {
       expect(names).toContain(expected);
     }
@@ -183,7 +189,7 @@ describe('sqlite adapter', () => {
     );
 
     expect(runMigrations(db, defaultMigrationsDir)).toEqual([
-      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
     ]);
     expect(
       db.get<{ locale: string; onboarding_step: string }>(
@@ -387,7 +393,7 @@ describe('sqlite adapter', () => {
                2, 'RETRYABLE_LEGACY_FAILURE', NULL)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20, 21, 22]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20, 21, 22, 23]);
     expect(
       db.all<{ name: string }>('PRAGMA table_info(dl_lifecycle_operations)'),
     ).toEqual(
@@ -542,7 +548,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17, 18, 19, 20, 21, 22]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17, 18, 19, 20, 21, 22, 23]);
     expect(
       db.get<{ last_stop_cycle: number }>(
         "SELECT last_stop_cycle FROM lag_connector_turns WHERE turn_id = 'turn-1'",
@@ -689,7 +695,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
 
     expect(
       db.get<{
@@ -896,7 +902,7 @@ describe('sqlite adapter', () => {
       sha256Hex(payloads.b1),
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
 
     const sources = db.all<{
       source_id: string;
@@ -1023,7 +1029,7 @@ describe('sqlite adapter', () => {
                NULL, 'content-orphan', NULL, NULL, NULL, NULL, NULL, 100, 101)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
 
     expect(
       db.get<{ project_id: string | null; project_status: string }>(
@@ -1118,7 +1124,7 @@ describe('sqlite adapter', () => {
                'content-1', 1, 2, 0, NULL, 10, 10, 11)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
 
     expect(
       db.get<{ project_id: string | null; project_status: string }>(
@@ -1149,7 +1155,7 @@ describe('sqlite adapter', () => {
        WHERE use_kind = 'NEW_CONVERSATION_CAPTURE'`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
 
     expect(
       db.all<{ use_kind: string; current_generation: number }>(
@@ -1224,7 +1230,7 @@ describe('sqlite adapter', () => {
        WHERE use_kind = 'CONTEXT_DELIVERY'`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
 
     const users = db.all<{ user_id: string; onboarding_step: string }>(
       'SELECT user_id, onboarding_step FROM uc_users',
@@ -1247,7 +1253,7 @@ describe('sqlite adapter', () => {
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
     ]);
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
 
     expect(
       db.all<{ use_kind: string; current_generation: number }>(
@@ -1353,7 +1359,7 @@ describe('sqlite adapter', () => {
       legacyKey,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
 
     expect(
       db.get<{ generation: number }>(
@@ -1454,7 +1460,7 @@ describe('sqlite adapter', () => {
     v20InboxRow(2, 'accepted', 2, 'SIMULATED_DRAIN_FAILURE');
     v20InboxRow(3, 'failed', 5, 'SIMULATED_TERMINAL_FAILURE');
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23]);
 
     expect(
       db.all<{ name: string }>("SELECT name FROM pragma_table_info('lag_connector_inbox')").map(
@@ -1512,7 +1518,7 @@ describe('sqlite adapter', () => {
          ('operation-legacy', 'connector-capture', 0, 'failed', 5, NULL, 'TERMINAL', NULL, 9)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23]);
 
     expect(
       db.all<{
@@ -1608,7 +1614,7 @@ describe('sqlite adapter', () => {
       ['registration-legacy', 'session-legacy'].join('\u0000'),
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23]);
 
     expect(
       db.all<{ source_id: string; alias_key: string; legacy_source_id: string; created_at_ms: number }>(
@@ -1664,7 +1670,7 @@ describe('sqlite adapter', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, migrationsThrough(dir, 'v21-migrations', 21));
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([22]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([22, 23]);
 
     const names = db
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -1832,5 +1838,257 @@ describe('sqlite adapter', () => {
       'round_no',
       'status',
     ]);
+  });
+
+  it('migrates an empty v22 database forward into the coverage and lexical dedupe schema', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'v22-migrations', 22));
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([23]);
+
+    const names = db
+      .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      .map((row) => row.name);
+    for (const expected of [
+      'cg_distillation_states',
+      'cg_coverage_segments',
+      'cg_revision_parents',
+      'app_cognition_fts',
+      'app_cognition_fts_watermark',
+      'app_cognition_fts_work_receipts',
+    ]) {
+      expect(names).toContain(expected);
+    }
+    // The single-row watermark starts at receipt sequence zero.
+    expect(
+      db.get<{ applied_receipt_seq: number }>(
+        'SELECT applied_receipt_seq FROM app_cognition_fts_watermark WHERE watermark_id = 1',
+      )?.applied_receipt_seq,
+    ).toBe(0);
+    // Automatic triggers bind to their durable subject; explicit ones keep NULL.
+    expect(
+      db
+        .all<{ name: string }>("SELECT name FROM pragma_table_info('cg_triggers') ORDER BY name")
+        .map((column) => column.name),
+    ).toContain('subject_key');
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('refuses the coverage migration on a pre-0022 predecessor shape', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'v21-migrations', 21));
+    // Apply 0023 alone: without the 0022 explicit cognition shape its guard
+    // must abort before any 0023 table exists.
+    const onlyTwentyThree = join(dir, 'only-0023');
+    mkdirSync(onlyTwentyThree);
+    copyFileSync(
+      join(defaultMigrationsDir, '0023_f1_coverage_and_lexical_dedupe.sql'),
+      join(onlyTwentyThree, '0023_f1_coverage_and_lexical_dedupe.sql'),
+    );
+
+    expect(() => runMigrations(db, onlyTwentyThree)).toThrow();
+    expect(
+      db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'cg_distillation_states'",
+      )?.n,
+    ).toBe(0);
+  });
+
+  it('binds distillation states to exactly one branch of the subject tagged union', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    // A conversation stream requires the full four-member identity.
+    expect(() =>
+      db.run(
+        `INSERT INTO cg_distillation_states
+           (subject_key, subject_kind, agent_registration_id, connector_installation_id,
+            native_session_id, project_id, processor_version, created_at_ms, updated_at_ms)
+         VALUES ('stream½', 'CONVERSATION_STREAM', 'registration-1', NULL,
+                 'session-1', 'project-1', 'f1-automatic-coverage-v1', 1, 1)`,
+      ),
+    ).toThrow();
+    // A file subject never carries conversation members.
+    expect(() =>
+      db.run(
+        `INSERT INTO cg_distillation_states
+           (subject_key, subject_kind, agent_registration_id, source_revision_id, project_id,
+            processor_version, created_at_ms, updated_at_ms)
+         VALUES ('file½', 'FILE_DISTILLATION', 'registration-1', 'revision-1', 'project-1',
+                 'f1-automatic-coverage-v1', 1, 1)`,
+      ),
+    ).toThrow();
+    db.run(
+      `INSERT INTO cg_distillation_states
+         (subject_key, subject_kind, agent_registration_id, connector_installation_id,
+          native_session_id, project_id, processor_version, created_at_ms, updated_at_ms)
+       VALUES ('stream-full', 'CONVERSATION_STREAM', 'registration-1', 'installation-1',
+               'session-1', 'project-1', 'f1-automatic-coverage-v1', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_distillation_states
+         (subject_key, subject_kind, source_revision_id, project_id, processor_version,
+          created_at_ms, updated_at_ms)
+       VALUES ('file-full', 'FILE_DISTILLATION', 'revision-1', 'project-1',
+               'f1-automatic-coverage-v1', 1, 1)`,
+    );
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('pins the coverage segment channel/kind, sequence range and open-tail shape', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    db.run(
+      `INSERT INTO cg_distillation_states
+         (subject_key, subject_kind, agent_registration_id, connector_installation_id,
+          native_session_id, project_id, processor_version, created_at_ms, updated_at_ms)
+       VALUES ('stream-1', 'CONVERSATION_STREAM', 'registration-1', 'installation-1',
+               'session-1', 'project-1', 'f1-automatic-coverage-v1', 1, 1)`,
+    );
+    const insertSegment = (
+      channel: string,
+      kind: string,
+      status: string,
+      startSeq: number,
+      endSeq: number,
+    ): void => {
+      db.run(
+        `INSERT INTO cg_coverage_segments
+           (segment_id, subject_key, channel, kind, start_seq, end_seq,
+            source_revision_refs_json, evidence_span_refs_json, window_status, created_at_ms)
+         VALUES (?, 'stream-1', ?, ?, ?, ?, '["revision-1"]', '["span-1"]', ?, 1)`,
+        `segment-${channel}-${kind}-${status}-${startSeq}`,
+        channel,
+        kind,
+        startSeq,
+        endSeq,
+        status,
+      );
+    };
+    // An inverted range is rejected.
+    expect(() => insertSegment('AUTOMATIC', 'COVERED', 'COVERED', 5, 4)).toThrow();
+    // An open tail is always the OPEN_TAIL status; a covered window never is.
+    expect(() => insertSegment('AUTOMATIC', 'OPEN_TAIL', 'COVERED', 5, 5)).toThrow();
+    expect(() => insertSegment('AUTOMATIC', 'COVERED', 'OPEN_TAIL', 5, 5)).toThrow();
+    // A hole is a model/structural failure, never a success status.
+    expect(() => insertSegment('AUTOMATIC', 'HOLE', 'COVERED', 5, 5)).toThrow();
+    expect(() => insertSegment('AUTOMATIC', 'HOLE', 'MODEL_FAILED', 5, 5)).not.toThrow();
+    expect(() => insertSegment('EXPLICIT', 'COVERED', 'EXPLICIT_TARGET', 5, 5)).not.toThrow();
+    expect(() => insertSegment('AUTOMATIC', 'COVERED', 'COVERED', 5, 6)).not.toThrow();
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('pins the lexical receipt claim/terminal shape and one receipt per revision', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    db.run(
+      `INSERT INTO app_cognition_fts_work_receipts
+         (revision_id, cognition_id, status, created_at_ms)
+       VALUES ('revision-1', 'cognition-1', 'pending', 1)`,
+    );
+    // One durable projection receipt per revision, ever.
+    expect(() =>
+      db.run(
+        `INSERT INTO app_cognition_fts_work_receipts
+           (revision_id, cognition_id, status, created_at_ms)
+         VALUES ('revision-1', 'cognition-1', 'pending', 2)`,
+      ),
+    ).toThrow();
+    // A processing receipt must carry the full claim triple.
+    expect(() =>
+      db.run(
+        `INSERT INTO app_cognition_fts_work_receipts
+           (revision_id, cognition_id, status, claim_token, created_at_ms)
+         VALUES ('revision-2', 'cognition-1', 'processing', 'token-1', 1)`,
+      ),
+    ).toThrow();
+    // A done receipt carries its applied timestamp; a failed one its error code.
+    expect(() =>
+      db.run(
+        `INSERT INTO app_cognition_fts_work_receipts
+           (revision_id, cognition_id, status, created_at_ms)
+         VALUES ('revision-3', 'cognition-1', 'done', 1)`,
+      ),
+    ).toThrow();
+    expect(() =>
+      db.run(
+        `INSERT INTO app_cognition_fts_work_receipts
+           (revision_id, cognition_id, status, created_at_ms)
+         VALUES ('revision-4', 'cognition-1', 'failed', 1)`,
+      ),
+    ).toThrow();
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('links revision parents to immutable revisions with the fixed relation enum', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    db.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-1', 'Project', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_triggers
+         (trigger_id, kind, source_revision_id, observed_deletion_generation,
+          processor_version, priority, created_at_ms)
+       VALUES ('trigger-1', 'EXPLICIT_COMMAND', NULL, 0, 'f1-explicit-v1', 100, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_operations
+         (operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms)
+       VALUES ('operation-1', 'trigger-1', 'received', 'sha256:test', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
+       VALUES ('cognition-1', 'revision-1', 'ACTIVE', 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_revisions
+         (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope,
+          scope_project_id, allowed_influence_json, temporal_validity, uncertainty, assertion,
+          created_by_operation_id, created_at_ms)
+       VALUES ('revision-1', 'cognition-1', 1, 'statement', 'UserPreference', 'PROJECT',
+               'project-1', '["RETRIEVAL"]', 'STANDING', 'LOW', 'USER_CONFIRMED',
+               'operation-1', 1),
+              ('revision-2', 'cognition-1', 2, 'statement', 'UserPreference', 'PROJECT',
+               'project-1', '["RETRIEVAL"]', 'STANDING', 'LOW', 'USER_CONFIRMED',
+               'operation-1', 2)`,
+    );
+    db.run(
+      `INSERT INTO cg_revision_parents (cognitive_revision_id, parent_revision_id, relation, created_at_ms)
+       VALUES ('revision-2', 'revision-1', 'REINFORCEMENT', 2)`,
+    );
+    // One parent link per successor revision.
+    expect(() =>
+      db.run(
+        `INSERT INTO cg_revision_parents (cognitive_revision_id, parent_revision_id, relation, created_at_ms)
+         VALUES ('revision-2', 'revision-1', 'REINFORCEMENT', 3)`,
+      ),
+    ).toThrow();
+    // A dangling parent reference is rejected.
+    expect(() =>
+      db.run(
+        `INSERT INTO cg_revision_parents (cognitive_revision_id, parent_revision_id, relation, created_at_ms)
+         VALUES ('revision-1', 'revision-missing', 'REINFORCEMENT', 3)`,
+      ),
+    ).toThrow();
+    // Relations outside the fixed enum are rejected (no automatic merge kinds).
+    expect(() =>
+      db.run(
+        `INSERT INTO cg_revisions
+           (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope,
+            scope_project_id, allowed_influence_json, temporal_validity, uncertainty, assertion,
+            created_by_operation_id, created_at_ms)
+         VALUES ('revision-3', 'cognition-1', 3, 'statement', 'UserPreference', 'PROJECT',
+                 'project-1', '["RETRIEVAL"]', 'STANDING', 'LOW', 'USER_CONFIRMED',
+                 'operation-1', 3)`,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      db.run(
+        `INSERT INTO cg_revision_parents (cognitive_revision_id, parent_revision_id, relation, created_at_ms)
+         VALUES ('revision-3', 'revision-1', 'MERGES', 3)`,
+      ),
+    ).toThrow();
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

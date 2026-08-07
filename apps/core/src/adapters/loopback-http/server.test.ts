@@ -32,6 +32,10 @@ import { SqliteConfigurationRepository } from '../sqlite/configuration-repositor
 import { SqliteModelProfileRepository } from '../sqlite/model-profile-repository.js';
 import { ConfigurationCatalog } from '../../application/configuration-catalog.js';
 import { Cognition, CognitionConfiguration } from '../../modules/cognition/cognition.js';
+import type { CognitionLexicalProjectionPort } from '../../modules/cognition/cognition-contract.js';
+import { DistillationConfiguration } from '../../modules/cognition/distillation-configuration.js';
+import { SqliteCognitionLexicalStore } from '../../support/lexical-index/cognition-lexical-store.js';
+import { CognitionLexicalIndex } from '../../support/lexical-index/cognition-lexical-index.js';
 import { ApplicationCommandRouter } from '../../application/application-command-router.js';
 import { ModelProfileService } from '../../application/model-profiles.js';
 import { CognitionModelConfiguration } from '../../modules/cognition/cognition-model-port.js';
@@ -143,6 +147,49 @@ async function makeServerOptions(
     new SqliteConfigurationRepository(db),
   );
   const credentialsStore = new InMemorySecureCredentialStore();
+  const sharedDistillation = new DistillationConfiguration({
+    configurationStore: new SqliteConfigurationRepository(db),
+    activeModelBudgets: () =>
+      cognitionModelEndpoint === null ? null : { inputBudgetTokens: 4096, outputBudgetTokens: 1024 },
+  });
+  const sharedLexicalStore = new SqliteCognitionLexicalStore(db);
+  const sharedLexicalIndex: CognitionLexicalIndex = new CognitionLexicalIndex({
+    store: sharedLexicalStore,
+    projectionSource: (): CognitionLexicalProjectionPort => sharedCognition,
+    retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+    claimLeaseMs: 30_000,
+  });
+  const sharedCognition: Cognition = new Cognition({
+    repository: new SqliteCognitionRepository(db),
+    sourceEvidence,
+    dataLifecycle,
+    modelResolver: () =>
+      Promise.resolve(
+        cognitionModelEndpoint === null
+          ? null
+          : {
+              adapter: new OpenAiCompatibleCognitionModelAdapter({
+                endpointUrl: cognitionModelEndpoint as string,
+                modelId: 'qwen3-synthetic',
+                credentialSecret: null,
+                inputBudgetTokens: 4096,
+                outputBudgetTokens: 1024,
+              }),
+              profileId: 'profile-route-1',
+              profileGeneration: 1,
+              processingLocation: 'LOCAL' as const,
+            },
+      ),
+    configuration: new CognitionConfiguration(new SqliteConfigurationRepository(db)),
+    distillation: sharedDistillation,
+    relationCandidates: sharedLexicalIndex,
+    lexicalReceipts: sharedLexicalStore,
+    userId: () => userControl.getState().userId,
+    modelTimeoutMs: () => 5_000,
+    evidenceWaitMaxMs: () => 30_000,
+    retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+    claimLeaseMs: 30_000,
+  });
   const agentGateway = new LocalAgentGateway({
     userControl,
     probes: {
@@ -186,46 +233,23 @@ async function makeServerOptions(
       create: () => Promise.reject(new Error('backupRestore not wired in this test')),
       restore: () => Promise.reject(new Error('backupRestore not wired in this test')),
     },
-    sourceIngestion: new SourceIngestion(sourceEvidence, {
-      dataLifecycle,
-      transact: <T>(operation: () => T): T => db.transaction(operation),
-    }),
+    sourceIngestion: (() => {
+      const ingestion = new SourceIngestion(sourceEvidence, {
+        dataLifecycle,
+        transact: <T>(operation: () => T): T => db.transaction(operation),
+        enqueueDistillation: (input) => sharedCognition.enqueueFileDistillation(input),
+      });
+      return ingestion;
+    })(),
     configurationCatalog: new ConfigurationCatalog(
       sourceEvidence,
       new CognitionModelConfiguration(new SqliteConfigurationRepository(db)),
       new CognitionConfiguration(new SqliteConfigurationRepository(db)),
+      sharedDistillation,
     ),
     commandRouter: (() => {
-      const cognition = new Cognition({
-        repository: new SqliteCognitionRepository(db),
-        sourceEvidence,
-        dataLifecycle,
-        modelResolver: () =>
-          Promise.resolve(
-            cognitionModelEndpoint === null
-              ? null
-              : {
-                  adapter: new OpenAiCompatibleCognitionModelAdapter({
-                    endpointUrl: cognitionModelEndpoint as string,
-                    modelId: 'qwen3-synthetic',
-                    credentialSecret: null,
-                    inputBudgetTokens: 4096,
-                    outputBudgetTokens: 1024,
-                  }),
-                  profileId: 'profile-route-1',
-                  profileGeneration: 1,
-                  processingLocation: 'LOCAL' as const,
-                },
-          ),
-        configuration: new CognitionConfiguration(new SqliteConfigurationRepository(db)),
-        userId: () => userControl.getState().userId,
-        modelTimeoutMs: () => 5_000,
-        evidenceWaitMaxMs: () => 30_000,
-        retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
-        claimLeaseMs: 30_000,
-      });
       return new ApplicationCommandRouter({
-        cognition,
+        cognition: sharedCognition,
         userControl,
         interactiveBudgetMs: 8_000,
       });
@@ -237,6 +261,7 @@ async function makeServerOptions(
       credentialService: TEST_LLM_CREDENTIAL_SERVICE,
       credentialAccountFor: (profileId) => `llm-test-${profileId}`,
       modelTimeoutMs: () => 30_000,
+      distillationReserves: () => sharedDistillation.effectiveReserves(),
       adapterFactory: (input) => new OpenAiCompatibleCognitionModelAdapter(input),
     }),
     sessionEndWatcher: {
@@ -2583,7 +2608,7 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
     await app.close();
   });
 
-  it('returns MODEL_PIPELINE_NOT_AVAILABLE for IMPORT_AND_DISTILL and creates nothing', async () => {
+  it('IMPORT_AND_DISTILL commits the import and enqueues the real chunked DISTILL operation', async () => {
     const app = buildControlCenterServer({
       ...(await makeServerOptions(db)),
       port: TEST_PORT,
@@ -2599,16 +2624,20 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
       headers: importHeaders(session, body.contentType),
       payload: body.payload,
     });
-    expect(response.statusCode).toBe(409);
-    expect((response.json() as { error: { code: string } }).error.code).toBe(
-      'MODEL_PIPELINE_NOT_AVAILABLE',
+    expect(response.statusCode).toBe(200);
+    const payload = response.json() as {
+      mode: string;
+      distillationOperationId: string | null;
+      sourceRevisionId: string;
+    };
+    expect(payload.mode).toBe('IMPORT_AND_DISTILL');
+    expect(payload.distillationOperationId).not.toBeNull();
+    const operation = db.get<{ state: string }>(
+      'SELECT state FROM cg_operations WHERE operation_id = ?',
+      payload.distillationOperationId as string,
     );
-    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_import_operations')?.n).toBe(0);
-    expect(
-      db.get<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM dl_data_use_grants WHERE use_kind = 'MANUAL_FILE_IMPORT'",
-      )?.n,
-    ).toBe(0);
+    expect(operation?.state).toBe('received');
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_import_operations')?.n).toBe(1);
     await app.close();
   });
 
@@ -2958,6 +2987,49 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
           key: 'cognition.model.concurrency',
           owner: 'cognition-model-runner',
           applyMode: 'NEXT_OPERATION',
+          defaultValue: 1,
+          savedValue: null,
+          effectiveValue: 1,
+        },
+        {
+          key: 'distillation.target_input_tokens',
+          owner: 'cognition',
+          applyMode: 'NEXT_OPERATION',
+          defaultMode: 'AUTO',
+          defaultValue: null,
+          hardMinimum: 512,
+          hardMaximum: 16384,
+          savedValue: null,
+          effectiveValue: null,
+        },
+        {
+          key: 'distillation.system_reserve_tokens',
+          owner: 'cognition',
+          defaultMode: 'AUTO',
+          defaultValue: 1024,
+          savedValue: null,
+          effectiveValue: 1024,
+        },
+        {
+          key: 'distillation.output_reserve_tokens',
+          owner: 'cognition',
+          defaultMode: 'AUTO',
+          defaultValue: 2048,
+          savedValue: null,
+          effectiveValue: 2048,
+        },
+        {
+          key: 'distillation.overlap_tokens',
+          owner: 'cognition',
+          defaultMode: 'AUTO',
+          defaultValue: null,
+          savedValue: null,
+          effectiveValue: null,
+        },
+        {
+          key: 'distillation.max_parallel_chunks',
+          owner: 'cognition',
+          defaultMode: 'AUTO',
           defaultValue: 1,
           savedValue: null,
           effectiveValue: 1,

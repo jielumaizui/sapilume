@@ -217,6 +217,7 @@ export const NEEDS_ATTENTION_CODES = [
   'SOURCE_DELETION_FAILED',
   'BACKGROUND_WORK_FAILED',
   'ACTIVITY_LOG_WRITE_FAILED',
+  'LEXICAL_PROJECTION_STALE',
 ] as const;
 export type NeedsAttentionCode = (typeof NEEDS_ATTENTION_CODES)[number];
 
@@ -292,6 +293,18 @@ export const NEEDS_ATTENTION_REGISTRY: Record<NeedsAttentionCode, AgentConnectio
       title: 'Activity log write failed',
       impact: 'The primary operation completed as reported in the UI, but its supporting diagnostic record could not be saved.',
       action: 'Run sapilume doctor; if the issue returns after restart, retain the logs for diagnosis.',
+    },
+  },
+  LEXICAL_PROJECTION_STALE: {
+    zh: {
+      title: '认知检索索引暂时落后',
+      impact: '已保存的认知内容安全无恙，但去重候选暂时不可用；相关工作会有界重试，索引将在后台自动重建。',
+      action: '通常无需操作，稍候即可恢复；若持续出现，请运行 sapilume doctor 查看诊断。',
+    },
+    en: {
+      title: 'The cognition retrieval index is temporarily behind',
+      impact: 'Saved cognition is intact, but dedupe candidates are temporarily unavailable; affected work retries with a bound and the index rebuilds in the background.',
+      action: 'Usually no action is needed; if it persists, run sapilume doctor for diagnostics.',
     },
   },
 };

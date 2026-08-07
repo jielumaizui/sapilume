@@ -1,0 +1,341 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
+import { runMigrations } from '../../adapters/sqlite/migrations.js';
+import { defaultMigrationsDir } from '../../composition/paths.js';
+import type {
+  CognitionLexicalProjection,
+  CognitionLexicalProjectionPort,
+} from '../../modules/cognition/cognition-contract.js';
+import { CognitionLexicalIndex, type LexicalTerminalFailure } from './cognition-lexical-index.js';
+import { SqliteCognitionLexicalStore } from './cognition-lexical-store.js';
+
+/**
+ * F1-06 RED: the Support lexical projection (implementation plan §11 F1-06
+ * RED list: watermark stale / fail closed / rebuild, delete exclusion, no
+ * resurrection). The Cognition side of the projection port is a narrow test
+ * double here; the end-to-end integration with the real Cognition owner is
+ * covered by the cognition dedupe/coverage suites.
+ */
+class FakeProjectionSource implements CognitionLexicalProjectionPort {
+  readonly projections = new Map<string, CognitionLexicalProjection>();
+  readonly basisBySource = new Map<string, string[]>();
+
+  readLexicalProjection(revisionId: string): CognitionLexicalProjection | null {
+    return this.projections.get(revisionId) ?? null;
+  }
+
+  listCurrentRevisionRefs(): readonly { readonly revisionId: string; readonly cognitionId: string }[] {
+    return [...this.projections.values()].map((projection) => ({
+      revisionId: projection.revisionId,
+      cognitionId: projection.cognitionId,
+    }));
+  }
+
+  revisionIdsWithBasisInSource(sourceId: string): readonly string[] {
+    return this.basisBySource.get(sourceId) ?? [];
+  }
+}
+
+describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
+  let dir: string;
+  let db: SqliteDatabase;
+  let store: SqliteCognitionLexicalStore;
+  let source: FakeProjectionSource;
+  let index: CognitionLexicalIndex;
+  let terminalFailures: LexicalTerminalFailure[];
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'sapilume-lexical-'));
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    store = new SqliteCognitionLexicalStore(db);
+    source = new FakeProjectionSource();
+    terminalFailures = [];
+    index = new CognitionLexicalIndex({
+      store,
+      projectionSource: () => source,
+      retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+      claimLeaseMs: 30_000,
+      onTerminalFailure: (failure) => {
+        terminalFailures.push(failure);
+      },
+    });
+  });
+
+  afterEach(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function addProjection(
+    revisionId: string,
+    statement: string,
+    overrides: Partial<CognitionLexicalProjection> = {},
+  ): CognitionLexicalProjection {
+    const projection: CognitionLexicalProjection = {
+      revisionId,
+      cognitionId: `cognition-${revisionId}`,
+      statement,
+      type: 'UserPreference',
+      scopeProjectId: 'project-1',
+      scopeAgentRegistrationId: null,
+      ...overrides,
+    };
+    source.projections.set(revisionId, projection);
+    return projection;
+  }
+
+  function recordWork(revisionId: string, supersedes: string | null = null): void {
+    const projection = source.projections.get(revisionId);
+    store.recordProjectionWork({
+      revisionId,
+      cognitionId: projection?.cognitionId ?? `cognition-${revisionId}`,
+      supersedesRevisionId: supersedes,
+      createdAtMs: Date.now(),
+    });
+  }
+
+  async function driveOnce(): Promise<number> {
+    const claims = index.claimDue(Date.now(), 8);
+    for (const claim of claims) {
+      await index.executeClaim(claim, new AbortController().signal);
+    }
+    return claims.length;
+  }
+
+  it('applies a receipt and advances the watermark; candidates then answer', async () => {
+    addProjection('revision-1', 'the release freezes on Friday');
+    recordWork('revision-1');
+    // While the receipt pends the watermark lags: candidates fail closed.
+    expect(() =>
+      index.relationCandidates({
+        statement: 'the release freezes on Friday',
+        type: 'UserPreference',
+        scopeProjectId: 'project-1',
+        scopeAgentRegistrationId: null,
+        limit: 8,
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'COGNITION_LEXICAL_INDEX_STALE' }));
+
+    expect(await driveOnce()).toBe(1);
+    expect(index.projectionStatus()).toMatchObject({
+      pendingReceipts: 0,
+      failedReceipts: 0,
+      appliedReceiptSeq: 1,
+    });
+    const candidates = index.relationCandidates({
+      statement: 'the release freezes on Friday',
+      type: 'UserPreference',
+      scopeProjectId: 'project-1',
+      scopeAgentRegistrationId: null,
+      limit: 8,
+    });
+    expect(candidates).toEqual([{ revisionId: 'revision-1', cognitionId: 'cognition-revision-1' }]);
+  });
+
+  it('scopes candidates by type/scope and caps them at the query limit', async () => {
+    for (let index_ = 1; index_ <= 10; index_ += 1) {
+      addProjection(`revision-${index_}`, 'shared statement marker alpha');
+      recordWork(`revision-${index_}`);
+    }
+    addProjection('revision-other-type', 'shared statement marker alpha', { type: 'WorldClaim' });
+    recordWork('revision-other-type');
+    addProjection('revision-other-project', 'shared statement marker alpha', {
+      scopeProjectId: 'project-2',
+    });
+    recordWork('revision-other-project');
+    addProjection('revision-agent', 'shared statement marker alpha', {
+      scopeAgentRegistrationId: 'registration-1',
+    });
+    recordWork('revision-agent');
+    let applied = 0;
+    // The claim bound is 8 per pass; drain every recorded receipt.
+    for (let pass = 0; pass < 4; pass += 1) {
+      applied += await driveOnce();
+    }
+    expect(applied).toBe(13);
+    const candidates = index.relationCandidates({
+      statement: 'shared statement marker alpha',
+      type: 'UserPreference',
+      scopeProjectId: 'project-1',
+      scopeAgentRegistrationId: null,
+      limit: 8,
+    });
+    // At most 8, and never the other type, Project or agent-scoped rows.
+    expect(candidates.length).toBe(8);
+    const ids = candidates.map((candidate) => candidate.revisionId);
+    expect(ids).not.toContain('revision-other-type');
+    expect(ids).not.toContain('revision-other-project');
+    expect(ids).not.toContain('revision-agent');
+  });
+
+  it('replaces the superseded current head when a reinforcement receipt lands', async () => {
+    addProjection('revision-1', 'the orchard has three trees');
+    addProjection('revision-2', 'the orchard has three trees');
+    recordWork('revision-1');
+    expect(await driveOnce()).toBe(1);
+    recordWork('revision-2', 'revision-1');
+    expect(await driveOnce()).toBe(1);
+    const candidates = index.relationCandidates({
+      statement: 'the orchard has three trees',
+      type: 'UserPreference',
+      scopeProjectId: 'project-1',
+      scopeAgentRegistrationId: null,
+      limit: 8,
+    });
+    expect(candidates).toEqual([{ revisionId: 'revision-2', cognitionId: 'cognition-revision-2' }]);
+  });
+
+  it('a terminally failed receipt fails candidates closed until the rebuild heals them', async () => {
+    addProjection('revision-1', 'marker text');
+    recordWork('revision-1');
+    // The projection source fails mid-claim (injected at the port seam):
+    // bounded retries, then a terminal receipt.
+    source.readLexicalProjection = () => {
+      throw new Error('synthetic projection read failure');
+    };
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      // The small read-ahead defeats the bounded retry's 1ms test delay.
+      const claim = index.claimDue(Date.now() + 10, 1)[0];
+      expect(claim).toBeDefined();
+      try {
+        await index.executeClaim(claim as NonNullable<typeof claim>, new AbortController().signal);
+        throw new Error('expected the projection claim to fail');
+      } catch {
+        index.failClaim(claim as NonNullable<typeof claim>, {
+          errorCode: 'PROJECTION_READ_FAILED',
+        });
+      }
+    }
+    expect(index.projectionStatus().failedReceipts).toBe(1);
+    expect(terminalFailures).toHaveLength(1);
+    expect(() =>
+      index.relationCandidates({
+        statement: 'marker text',
+        type: 'UserPreference',
+        scopeProjectId: 'project-1',
+        scopeAgentRegistrationId: null,
+        limit: 8,
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'COGNITION_LEXICAL_INDEX_STALE' }));
+
+    // Boot-time rebuild from the owner truth heals the projection.
+    source.readLexicalProjection = (revisionId) =>
+      source.projections.get(revisionId) ?? null;
+    expect(index.rebuildIfFailed(Date.now())).toBe(1);
+    expect(await driveOnce()).toBe(1);
+    expect(index.projectionStatus()).toMatchObject({ pendingReceipts: 0, failedReceipts: 0 });
+    expect(
+      index.relationCandidates({
+        statement: 'marker text',
+        type: 'UserPreference',
+        scopeProjectId: 'project-1',
+        scopeAgentRegistrationId: null,
+        limit: 8,
+      }),
+    ).toHaveLength(1);
+  });
+
+  it('excludes a deleted source’s revisions immediately and never resurrects them on rebuild', async () => {
+    addProjection('revision-1', 'deleted source statement');
+    addProjection('revision-2', 'surviving statement');
+    recordWork('revision-1');
+    recordWork('revision-2');
+    source.basisBySource.set('source-1', ['revision-1']);
+    expect(await driveOnce()).toBe(2);
+    expect(
+      index.relationCandidates({
+        statement: 'deleted source statement',
+        type: 'UserPreference',
+        scopeProjectId: 'project-1',
+        scopeAgentRegistrationId: null,
+        limit: 8,
+      }),
+    ).toHaveLength(1);
+
+    // The delete barrier participant applies inside the lifecycle transaction.
+    await index.apply({
+      operationKind: 'DELETE_SOURCE',
+      targetIdentityKind: 'SOURCE_ID',
+      operationId: 'operation-1',
+      targetKey: 'source-1',
+      sourceId: 'source-1',
+      conversation: {
+        turnId: 'turn-1',
+        agentRegistrationId: 'registration-1',
+        connectorInstallationId: 'installation-1',
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'native-turn-1',
+        projectId: 'project-1',
+      },
+      deletionGeneration: 1,
+      sourceGeneration: 1,
+    });
+    expect(
+      index.relationCandidates({
+        statement: 'deleted source statement',
+        type: 'UserPreference',
+        scopeProjectId: 'project-1',
+        scopeAgentRegistrationId: null,
+        limit: 8,
+      }),
+    ).toHaveLength(0);
+
+    // A rebuild re-asks the owner: the excluded projection reads as null and
+    // is never resurrected.
+    source.projections.delete('revision-1');
+    index.rebuildIfFailed(Date.now());
+    store.rebuild(source.listCurrentRevisionRefs(), Date.now());
+    expect(await driveOnce()).toBe(1);
+    expect(
+      index.relationCandidates({
+        statement: 'deleted source statement',
+        type: 'UserPreference',
+        scopeProjectId: 'project-1',
+        scopeAgentRegistrationId: null,
+        limit: 8,
+      }),
+    ).toHaveLength(0);
+    expect(
+      index.relationCandidates({
+        statement: 'surviving statement',
+        type: 'UserPreference',
+        scopeProjectId: 'project-1',
+        scopeAgentRegistrationId: null,
+        limit: 8,
+      }),
+    ).toHaveLength(1);
+  });
+
+  it('recovers an expired claim lease on restart and still applies it exactly once', async () => {
+    addProjection('revision-1', 'lease recovery marker');
+    recordWork('revision-1');
+    const claim = index.claimDue(Date.now(), 1)[0];
+    expect(claim).toBeDefined();
+    // Crash before execute: nothing is applied and the row keeps its lease.
+    expect(index.claimDue(Date.now(), 1)).toHaveLength(0);
+    // Restart recovery recycles only the expired lease (the clock reads ahead
+    // to the recovery moment).
+    const recoveryNow = Date.now() + 60_000;
+    expect(index.recoverExpiredClaims(recoveryNow)).toBe(1);
+    const recovered = index.claimDue(recoveryNow, 1)[0];
+    expect(recovered).toBeDefined();
+    await index.executeClaim(recovered as NonNullable<typeof recovered>, new AbortController().signal);
+    expect(index.projectionStatus()).toMatchObject({
+      pendingReceipts: 0,
+      appliedReceiptSeq: 1,
+    });
+    expect(
+      index.relationCandidates({
+        statement: 'lease recovery marker',
+        type: 'UserPreference',
+        scopeProjectId: 'project-1',
+        scopeAgentRegistrationId: null,
+        limit: 8,
+      }),
+    ).toHaveLength(1);
+  });
+});

@@ -458,6 +458,22 @@ export class LocalAgentGateway {
       /** Durable claim lease for inbox drains; restart recovery recycles only expired leases. */
       claimLeaseMs: number;
       database: SqliteDatabase;
+      /**
+       * F1-06: runs inside the capture transaction after a COMMITTED event —
+       * the automatic-coverage wake and the Hook explicit-intent submit are
+       * part of the same owner-work handoff; replay never re-fires it.
+       */
+      conversationCommitHook?:
+        | ((input: {
+            readonly eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED';
+            readonly agentRegistrationId: string;
+            readonly connectorInstallationId: string;
+            readonly nativeSessionId: string;
+            readonly projectId: string;
+            readonly eventIdentityKey: string;
+            readonly promptText: string | null;
+          }) => void)
+        | undefined;
     },
   ) {}
 
@@ -1686,6 +1702,19 @@ export class LocalAgentGateway {
         capturedAtMs: row.capturedAtMs,
         receivedAtMs: row.receivedAtMs,
       });
+      if (result.outcome === 'COMMITTED') {
+        // F1-06: the automatic-coverage wake and the Hook explicit-intent
+        // submit share this capture transaction (the owner-work handoff).
+        this.dependencies.conversationCommitHook?.({
+          eventKind: row.eventKind,
+          agentRegistrationId: row.agentRegistrationId,
+          connectorInstallationId: row.connectorInstallationId,
+          nativeSessionId: row.nativeSessionId,
+          projectId: row.projectId,
+          eventIdentityKey: row.identityKey,
+          promptText: row.eventKind === 'USER_PROMPT_SUBMITTED' ? row.payload : null,
+        });
+      }
       this.dependencies.inbox.completeClaimCommitted(
         inboxId,
         claimToken,

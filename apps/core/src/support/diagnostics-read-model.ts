@@ -1,11 +1,30 @@
 import { readFileSync } from 'node:fs';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { COGNITION_AUTOMATIC_PROCESSOR_VERSION } from '../modules/cognition/cognition-contract.js';
 import type { ActivityLog } from './activity-log.js';
 
 export interface DiagnosticsSummary {
   readonly coreVersion: string;
   readonly pendingJobs: number;
   readonly failedJobs: number;
+  /**
+   * F1-06: the cognition/coverage lane in plain counts (pending / processing
+   * / failed / open tails); processor internals live only in `technical`.
+   */
+  readonly cognition: {
+    readonly pendingOperations: number;
+    readonly processingOperations: number;
+    readonly failedOperations: number;
+    readonly openTails: number;
+    readonly technical: {
+      readonly processorVersion: string;
+      readonly coveredSegments: number;
+      readonly holeSegments: number;
+      readonly lexicalPendingReceipts: number;
+      readonly lexicalFailedReceipts: number;
+      readonly lexicalWatermarkSeq: number;
+    };
+  };
   readonly recentActivity: Array<{
     entryId: string;
     kind: string;
@@ -70,6 +89,52 @@ export class DiagnosticsReadModel {
              (SELECT COUNT(*) FROM lag_connector_inbox WHERE status = 'failed') +
              (SELECT COUNT(*) FROM dl_lifecycle_operations WHERE status = 'failed') AS n`,
         )?.n ?? 0,
+      cognition: {
+        pendingOperations:
+          this.db.get<{ n: number }>(
+            `SELECT COUNT(*) AS n FROM cg_operations
+             WHERE state IN ('received', 'waiting_for_evidence', 'retry_pending', 'applying')
+               AND claim_token IS NULL`,
+          )?.n ?? 0,
+        processingOperations:
+          this.db.get<{ n: number }>(
+            `SELECT COUNT(*) AS n FROM cg_operations
+             WHERE state IN ('received', 'waiting_for_evidence', 'target_resolved',
+                             'interpreting', 'retry_pending', 'applying')
+               AND claim_token IS NOT NULL`,
+          )?.n ?? 0,
+        failedOperations:
+          this.db.get<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM cg_operations WHERE state = 'failed'",
+          )?.n ?? 0,
+        openTails:
+          this.db.get<{ n: number }>(
+            'SELECT COUNT(*) AS n FROM cg_distillation_states WHERE open_tail_revision_id IS NOT NULL',
+          )?.n ?? 0,
+        technical: {
+          processorVersion: COGNITION_AUTOMATIC_PROCESSOR_VERSION,
+          coveredSegments:
+            this.db.get<{ n: number }>(
+              "SELECT COUNT(*) AS n FROM cg_coverage_segments WHERE kind = 'COVERED'",
+            )?.n ?? 0,
+          holeSegments:
+            this.db.get<{ n: number }>(
+              "SELECT COUNT(*) AS n FROM cg_coverage_segments WHERE kind = 'HOLE'",
+            )?.n ?? 0,
+          lexicalPendingReceipts:
+            this.db.get<{ n: number }>(
+              "SELECT COUNT(*) AS n FROM app_cognition_fts_work_receipts WHERE status = 'pending'",
+            )?.n ?? 0,
+          lexicalFailedReceipts:
+            this.db.get<{ n: number }>(
+              "SELECT COUNT(*) AS n FROM app_cognition_fts_work_receipts WHERE status = 'failed'",
+            )?.n ?? 0,
+          lexicalWatermarkSeq:
+            this.db.get<{ n: number }>(
+              'SELECT applied_receipt_seq AS n FROM app_cognition_fts_watermark WHERE watermark_id = 1',
+            )?.n ?? 0,
+        },
+      },
       recentActivity: this.activityLog.recent(5).map((entry) => ({
         entryId: entry.entryId,
         kind: entry.kind,

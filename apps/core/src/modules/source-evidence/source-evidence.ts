@@ -16,6 +16,8 @@ import {
   IngestManualFileCommandSchema,
   type CaptureConversationCommand,
   type ConfigurationStore,
+  type ConversationStreamWindow,
+  type ConversationStreamWindowTurn,
   type DeletionBarrierPort,
   type EvidenceBundle,
   type EvidenceContentJoin,
@@ -24,14 +26,17 @@ import {
   type EvidenceSpanJoin,
   type EvidenceSpanRecord,
   type EvidenceSpanView,
+  type FileDistillationWindow,
   type FileImportTransformCode,
   type FileSourceRecord,
   type ImportOperationRecord,
   type IngestManualFileCommand,
   type SourceCommitResult,
+  type SourceDistillationContext,
   type SourceFileImportCommit,
   type SourceRecord,
   type SourceRevisionRecord,
+  type StreamWindowRevision,
 } from './source-evidence-contract.js';
 
 export class SourceEvidenceStateCorrupt extends Error {
@@ -86,16 +91,6 @@ export class SourceFileImportConflict extends Error {
   constructor() {
     super('The importRequestId is already owned by a different import');
     this.name = 'SourceFileImportConflict';
-  }
-}
-
-/** IMPORT_AND_DISTILL has no real pipeline before F1-06; never fake it. */
-export class ModelPipelineNotAvailable extends Error {
-  readonly code = 'MODEL_PIPELINE_NOT_AVAILABLE';
-
-  constructor() {
-    super('The model distillation pipeline is not available yet');
-    this.name = 'ModelPipelineNotAvailable';
   }
 }
 
@@ -176,6 +171,24 @@ export interface SourceEvidenceRepository {
     sourceGeneration: number;
   }): SourceRecord;
   hasUserFragment(sourceId: string): boolean;
+  /** Any Stop revision exists for the turn (completeness is a durable fact). */
+  sourceHasStopRevision(sourceId: string): boolean;
+  /** Stream-window read (F1-06): one stream's revisions after the cursor. */
+  findStreamRevisionsAfter(input: {
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    nativeSessionId: string;
+    projectId: string;
+    afterAcceptanceSeq: number;
+    limit: number;
+  }): SourceRevisionRecord[];
+  /** The stream's latest revision, regardless of any coverage cursor. */
+  findLatestStreamRevision(input: {
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    nativeSessionId: string;
+    projectId: string;
+  }): SourceRevisionRecord | null;
   findRevisionByIdentity(eventIdentityKey: string): SourceRevisionRecord | null;
   findRevisionById(sourceRevisionId: string): SourceRevisionRecord | null;
   findStopRevisionByCycle(sourceId: string, stopCycle: number): SourceRevisionRecord | null;
@@ -232,6 +245,8 @@ export interface SourceEvidenceRepository {
   findSpansByEvidence(evidenceId: string): EvidenceSpanRecord[];
   findSpanJoinsByIds(evidenceSpanIds: readonly string[]): EvidenceSpanJoin[];
   findSpanJoinsByRevisionIds(sourceRevisionIds: readonly string[]): EvidenceSpanJoin[];
+  /** The acceptance-latest span join of one role inside one Project (F1-06). */
+  findLatestSpanJoinByRole(projectId: string, role: 'AGENT_GENERATED'): EvidenceSpanJoin | null;
   /**
    * Exact-quote resolution prefilter (F1-05): at most two Evidence rows in
    * the Project whose content contains the quote text — zero, one or "more
@@ -568,10 +583,6 @@ export class SourceEvidence {
       );
     }
     const input = parsed.data;
-    if (input.mode !== 'IMPORT_ONLY') {
-      // F1-06 delivers the real dedupe and token-safe chunk pipeline.
-      throw new ModelPipelineNotAvailable();
-    }
     const computedCanonicalSha256 = `sha256:${createHash('sha256')
       .update(input.canonicalText, 'utf8')
       .digest('hex')}`;
@@ -662,7 +673,8 @@ export class SourceEvidence {
         });
       };
       // The canonical full-body span always comes first; paragraph spans
-      // follow on blank-line boundaries.
+      // follow on blank-line boundaries. A paragraph covering the whole text
+      // is the canonical span itself and is never duplicated.
       const canonicalSpan = insertSpan({
         startByte: 0,
         endByte: canonicalByteLength,
@@ -670,6 +682,9 @@ export class SourceEvidence {
         lineEnd: lineCount,
       });
       for (const paragraph of paragraphBoundaries(canonicalText)) {
+        if (paragraph.startByte === 0 && paragraph.endByte === canonicalByteLength) {
+          continue;
+        }
         insertSpan(paragraph);
       }
       return {
@@ -805,8 +820,248 @@ export class SourceEvidence {
   }
 
   /**
+   * The read-only stream window automatic coverage plans against (F1-06): the
+   * stream's turns after the coverage cursor, each revision with every
+   * byte-verified span. A trailing turn whose Stop exists but falls beyond
+   * the read bound is reported as truncated, never as an open tail; the
+   * stream's latest revision is always reported for tail detection.
+   */
+  readConversationStreamWindow(input: {
+    projectId: string;
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    nativeSessionId: string;
+    afterAcceptanceSeq: number;
+    limit: number;
+  }): ConversationStreamWindow {
+    if (input.limit < 1) {
+      throw new SourceEvidenceReadInvalid('a stream window read requires a positive limit');
+    }
+    const revisions = this.repository.findStreamRevisionsAfter({
+      agentRegistrationId: input.agentRegistrationId,
+      connectorInstallationId: input.connectorInstallationId,
+      nativeSessionId: input.nativeSessionId,
+      projectId: input.projectId,
+      afterAcceptanceSeq: input.afterAcceptanceSeq,
+      limit: input.limit,
+    });
+    const latest = this.repository.findLatestStreamRevision({
+      agentRegistrationId: input.agentRegistrationId,
+      connectorInstallationId: input.connectorInstallationId,
+      nativeSessionId: input.nativeSessionId,
+      projectId: input.projectId,
+    });
+    const spanJoins = this.repository.findSpanJoinsByRevisionIds(
+      revisions.map((revision) => revision.sourceRevisionId),
+    );
+    const spansByRevision = new Map<string, EvidenceSpanView[]>();
+    for (const join of spanJoins) {
+      const list = spansByRevision.get(join.sourceRevisionId) ?? [];
+      list.push(this.verifiedSpanView(join));
+      spansByRevision.set(join.sourceRevisionId, list);
+    }
+    for (const list of spansByRevision.values()) {
+      list.sort((left, right) => left.startUtf8Byte - right.startUtf8Byte || right.endUtf8Byte - left.endUtf8Byte);
+    }
+    interface TurnBuilder {
+      sourceId: string;
+      complete: boolean;
+      firstAcceptanceSeq: number;
+      lastAcceptanceSeq: number;
+      hasStopRow: boolean;
+      revisions: StreamWindowRevision[];
+    }
+    const builders: TurnBuilder[] = [];
+    for (const revision of revisions) {
+      const spans = spansByRevision.get(revision.sourceRevisionId) ?? [];
+      const entry: StreamWindowRevision = {
+        sourceRevisionId: revision.sourceRevisionId,
+        sourceId: revision.sourceId,
+        revisionKind: revision.revisionKind,
+        acceptanceSeq: revision.acceptanceSeq,
+        spans,
+      };
+      const last = builders.at(-1);
+      if (last !== undefined && last.sourceId === revision.sourceId) {
+        last.revisions.push(entry);
+        last.lastAcceptanceSeq = revision.acceptanceSeq;
+        last.hasStopRow =
+          last.hasStopRow || revision.revisionKind === 'ASSISTANT_STOP_OBSERVED';
+        continue;
+      }
+      builders.push({
+        sourceId: revision.sourceId,
+        complete: false,
+        firstAcceptanceSeq: revision.acceptanceSeq,
+        lastAcceptanceSeq: revision.acceptanceSeq,
+        hasStopRow: revision.revisionKind === 'ASSISTANT_STOP_OBSERVED',
+        revisions: [entry],
+      });
+    }
+    const tailBuilder = builders.at(-1);
+    let truncated = false;
+    if (tailBuilder !== undefined && !tailBuilder.hasStopRow) {
+      if (this.repository.sourceHasStopRevision(tailBuilder.sourceId)) {
+        // The turn's Stop exists but falls beyond the read bound: the turn is
+        // dropped from this pass entirely — never split by a read bound, and
+        // never mistaken for the open tail.
+        builders.pop();
+        truncated = true;
+      }
+    }
+    const lastKept = builders.at(-1);
+    if (
+      !truncated &&
+      lastKept !== undefined &&
+      latest !== null &&
+      lastKept.lastAcceptanceSeq < latest.acceptanceSeq
+    ) {
+      truncated = true;
+    }
+    const turns: ConversationStreamWindowTurn[] = builders.map((builder) => ({
+      sourceId: builder.sourceId,
+      complete: builder.hasStopRow,
+      firstAcceptanceSeq: builder.firstAcceptanceSeq,
+      lastAcceptanceSeq: builder.lastAcceptanceSeq,
+      revisions: builder.revisions,
+    }));
+    return {
+      turns,
+      truncated,
+      latestRevision:
+        latest === null
+          ? null
+          : {
+              sourceRevisionId: latest.sourceRevisionId,
+              acceptanceSeq: latest.acceptanceSeq,
+              kind: latest.revisionKind,
+            },
+    };
+  }
+
+  /**
+   * Every byte-verified span of one file revision in canonical byte order
+   * (F1-06 file distillation windows). Unresolved or foreign-Project files
+   * read as nothing, exactly like the other modes.
+   */
+  readFileDistillationWindow(input: {
+    projectId: string;
+    sourceRevisionId: string;
+  }): FileDistillationWindow | null {
+    const revision = this.repository.findRevisionById(input.sourceRevisionId);
+    if (
+      revision === null ||
+      revision.revisionKind !== 'MANUAL_FILE_IMPORTED' ||
+      revision.projectId !== input.projectId
+    ) {
+      return null;
+    }
+    const joins = this.repository.findSpanJoinsByRevisionIds([revision.sourceRevisionId]);
+    const spans = joins
+      .map((join) => this.verifiedSpanView(join))
+      .sort(
+        (left, right) =>
+          left.startUtf8Byte - right.startUtf8Byte || left.endUtf8Byte - right.endUtf8Byte,
+      );
+    const first = joins[0];
+    if (first === undefined) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    const content = this.verifiedContent(first.contentId);
+    return {
+      sourceRevisionId: revision.sourceRevisionId,
+      sourceId: revision.sourceId,
+      canonicalByteLength: Buffer.byteLength(content.payload, 'utf8'),
+      spans,
+    };
+  }
+
+  /**
+   * Byte-verified paragraph sub-spans of one revision, created idempotently
+   * on first need (the same owner pattern as exact-quote sub-spans). The
+   * whole-text boundary is the canonical span and never duplicates. Chunking
+   * only ever follows these existing span/paragraph boundaries — never an
+   * arbitrary character cut.
+   */
+  ensureParagraphSpans(sourceRevisionId: string): EvidenceSpanView[] {
+    const revision = this.repository.findRevisionById(sourceRevisionId);
+    if (revision === null) {
+      throw new SourceEvidenceReadInvalid('paragraph spans require a known source revision');
+    }
+    const evidence = this.repository.findEvidenceByRevision(sourceRevisionId);
+    if (evidence === null) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    const content = this.verifiedContent(revision.contentId);
+    const totalBytes = Buffer.byteLength(content.payload, 'utf8');
+    return this.repository.transact(() => {
+      const existing = this.repository.findSpansByEvidence(evidence.evidenceId);
+      const byBounds = new Map<string, EvidenceSpanRecord>(
+        existing.map((span) => [`${span.startUtf8Byte}:${span.endUtf8Byte}`, span] as const),
+      );
+      const records: EvidenceSpanRecord[] = [];
+      for (const boundary of paragraphBoundaries(content.payload)) {
+        if (boundary.startByte === 0 && boundary.endByte === totalBytes) {
+          continue;
+        }
+        const key = `${boundary.startByte}:${boundary.endByte}`;
+        const found = byBounds.get(key);
+        records.push(
+          found ??
+            this.repository.insertEvidenceSpan({
+              evidenceId: evidence.evidenceId,
+              startUtf8Byte: boundary.startByte,
+              endUtf8Byte: boundary.endByte,
+              quoteSha256: `sha256:${createHash('sha256')
+                .update(Buffer.from(content.payload, 'utf8').subarray(boundary.startByte, boundary.endByte))
+                .digest('hex')}`,
+              lineStart: boundary.lineStart,
+              lineEnd: boundary.lineEnd,
+            }),
+        );
+      }
+      const joins = this.repository.findSpanJoinsByRevisionIds([sourceRevisionId]);
+      const wanted = new Set(records.map((record) => record.evidenceSpanId));
+      return joins
+        .filter((join) => wanted.has(join.evidenceSpanId))
+        .map((join) => this.verifiedSpanView(join))
+        .sort((left, right) => left.startUtf8Byte - right.startUtf8Byte);
+    });
+  }
+
+  /**
+   * The durable-subject facts of one revision (F1-06): the conversation
+   * stream tuple or the file marker. Null when the revision is unknown or
+   * its Project is unresolved — such content never forms a subject.
+   */
+  distillationSubjectForRevision(sourceRevisionId: string): SourceDistillationContext | null {
+    const revision = this.repository.findRevisionById(sourceRevisionId);
+    if (revision === null || revision.projectId === null) {
+      return null;
+    }
+    const source = this.repository.findSourceById(revision.sourceId);
+    if (source === null || source.projectId === null) {
+      return null;
+    }
+    if (source.sourceKind === 'MANUAL_FILE') {
+      return {
+        sourceKind: 'MANUAL_FILE',
+        projectId: revision.projectId,
+        acceptanceSeq: revision.acceptanceSeq,
+      };
+    }
+    return {
+      sourceKind: 'AGENT_CONVERSATION',
+      agentRegistrationId: source.agentRegistrationId,
+      connectorInstallationId: source.connectorInstallationId,
+      nativeSessionId: source.nativeSessionId,
+      projectId: revision.projectId,
+      acceptanceSeq: revision.acceptanceSeq,
+    };
+  }
+
+  /**
    * Exact-quote target resolution for explicit cognition commands (F1-05).
-   * A quote that matches exactly one Evidence in the Project yields a
    * byte/hash-verified sub-span of exactly the quoted bytes — created once
    * and then reused (the canonical full-body span is reused when the quote
    * covers it). Zero byte-level matches stay NOT_FOUND, two or more stay
@@ -876,6 +1131,15 @@ export class SourceEvidence {
         }),
       };
     });
+  }
+
+  /**
+   * The bounded most recent span of one role in the Project (F1-06 Hook
+   * explicit-intent target level 3): acceptance-ordered, byte-verified.
+   */
+  findLatestRoleSpan(projectId: string, role: 'AGENT_GENERATED'): EvidenceSpanView | null {
+    const join = this.repository.findLatestSpanJoinByRole(projectId, role);
+    return join === null ? null : this.verifiedSpanView(join);
   }
 
   /** DataLifecycle resolution port: what a SOURCE_ID delete request needs. */

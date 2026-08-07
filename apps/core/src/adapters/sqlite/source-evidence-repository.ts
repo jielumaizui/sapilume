@@ -361,6 +361,70 @@ export class SqliteSourceEvidenceRepository implements SourceEvidenceRepository 
     );
   }
 
+  sourceHasStopRevision(sourceId: string): boolean {
+    return (
+      this.db.get<{ present: number }>(
+        `SELECT 1 AS present FROM se_source_revisions
+         WHERE source_id = ? AND revision_kind = 'ASSISTANT_STOP_OBSERVED' LIMIT 1`,
+        sourceId,
+      ) !== undefined
+    );
+  }
+
+  findStreamRevisionsAfter(input: {
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    nativeSessionId: string;
+    projectId: string;
+    afterAcceptanceSeq: number;
+    limit: number;
+  }): SourceRevisionRecord[] {
+    return this.db
+      .all<RevisionRow>(
+        `SELECT revision.* FROM se_source_revisions AS revision
+         JOIN se_conversation_sources AS conversation
+           ON conversation.source_id = revision.source_id
+         WHERE conversation.agent_registration_id = ?
+           AND conversation.connector_installation_id = ?
+           AND conversation.native_session_id = ?
+           AND revision.project_id = ?
+           AND revision.acceptance_seq > ?
+         ORDER BY revision.acceptance_seq, revision.source_revision_id
+         LIMIT ?`,
+        input.agentRegistrationId,
+        input.connectorInstallationId,
+        input.nativeSessionId,
+        input.projectId,
+        input.afterAcceptanceSeq,
+        input.limit,
+      )
+      .map((row) => this.toRevision(row));
+  }
+
+  findLatestStreamRevision(input: {
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    nativeSessionId: string;
+    projectId: string;
+  }): SourceRevisionRecord | null {
+    const row = this.db.get<RevisionRow>(
+      `SELECT revision.* FROM se_source_revisions AS revision
+       JOIN se_conversation_sources AS conversation
+         ON conversation.source_id = revision.source_id
+       WHERE conversation.agent_registration_id = ?
+         AND conversation.connector_installation_id = ?
+         AND conversation.native_session_id = ?
+         AND revision.project_id = ?
+       ORDER BY revision.acceptance_seq DESC, revision.source_revision_id DESC
+       LIMIT 1`,
+      input.agentRegistrationId,
+      input.connectorInstallationId,
+      input.nativeSessionId,
+      input.projectId,
+    );
+    return row === undefined ? null : this.toRevision(row);
+  }
+
   findRevisionByIdentity(eventIdentityKey: string): SourceRevisionRecord | null {
     const row = this.db.get<RevisionRow>(
       `${REVISION_SELECT} WHERE event_identity_key = ?`,
@@ -629,6 +693,18 @@ export class SqliteSourceEvidenceRepository implements SourceEvidenceRepository 
         ...evidenceSpanIds,
       )
       .map((row) => this.toSpanJoin(row));
+  }
+
+  findLatestSpanJoinByRole(projectId: string, role: 'AGENT_GENERATED'): EvidenceSpanJoin | null {
+    const row = this.db.get<SpanJoinRow>(
+      `${SPAN_JOIN_SELECT}
+       WHERE revision.project_id = ? AND evidence.role = ?
+       ORDER BY revision.acceptance_seq DESC, span.evidence_span_id DESC
+       LIMIT 1`,
+      projectId,
+      role,
+    );
+    return row === undefined ? null : this.toSpanJoin(row);
   }
 
   findSpanJoinsByRevisionIds(sourceRevisionIds: readonly string[]): EvidenceSpanJoin[] {

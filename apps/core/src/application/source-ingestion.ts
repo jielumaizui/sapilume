@@ -6,7 +6,6 @@ import type {
   SourceCommitResult,
 } from '../modules/source-evidence/source-evidence-contract.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
-import { ModelPipelineNotAvailable } from '../modules/source-evidence/source-evidence.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 
 /** The extension/MIME contract: UTF-8 .txt/.md only (detailed design §7.4). */
@@ -36,7 +35,9 @@ export interface SourceFileImportResult {
   readonly evidenceId: string;
   readonly evidenceSpanId: string;
   readonly projectId: string;
-  readonly mode: 'IMPORT_ONLY';
+  readonly mode: 'IMPORT_ONLY' | 'IMPORT_AND_DISTILL';
+  /** IMPORT_AND_DISTILL: the real MODEL operation; acceptance never waits for it. */
+  readonly distillationOperationId: string | null;
   readonly originalSha256: string;
   readonly originalByteLength: number;
   readonly canonicalSha256: string;
@@ -72,6 +73,15 @@ function sha256Hex(bytes: Buffer): string {
 export interface FileImportDependencies {
   dataLifecycle: DataLifecycle;
   transact<T>(operation: () => T): T;
+  /**
+   * F1-06: IMPORT_AND_DISTILL enqueues the real chunked DISTILL operation on
+   * the Cognition owner (same transaction as the Source commit); the file
+   * never goes to the model whole.
+   */
+  enqueueDistillation: (input: {
+    readonly sourceRevisionId: string;
+    readonly projectId: string;
+  }) => string;
 }
 
 /**
@@ -135,10 +145,6 @@ export class SourceIngestion {
     if (!isUtf8(input.bytes)) {
       throw new SourceFileImportInvalid('the file is not valid UTF-8');
     }
-    if (input.mode !== 'IMPORT_ONLY') {
-      // No fake MODEL work before F1-06; this rejection creates nothing.
-      throw new ModelPipelineNotAvailable();
-    }
 
     const hasBom =
       input.bytes.length >= UTF8_BOM.length &&
@@ -174,7 +180,15 @@ export class SourceIngestion {
           evidenceId: replay.evidenceId,
           evidenceSpanId: replay.evidenceSpanId,
           projectId: input.projectId,
-          mode: 'IMPORT_ONLY' as const,
+          mode: input.mode,
+          // A replayed request owns the original operation; it never enqueues another.
+          distillationOperationId:
+            input.mode === 'IMPORT_AND_DISTILL'
+              ? fileImport.enqueueDistillation({
+                  sourceRevisionId: replay.sourceRevisionId,
+                  projectId: input.projectId,
+                })
+              : null,
           ...facts,
         };
       }
@@ -208,7 +222,14 @@ export class SourceIngestion {
         evidenceId: committed.evidenceId,
         evidenceSpanId: committed.evidenceSpanId,
         projectId: input.projectId,
-        mode: 'IMPORT_ONLY' as const,
+        mode: input.mode,
+        distillationOperationId:
+          input.mode === 'IMPORT_AND_DISTILL'
+            ? fileImport.enqueueDistillation({
+                sourceRevisionId: committed.sourceRevisionId,
+                projectId: input.projectId,
+              })
+            : null,
         ...facts,
       };
     });

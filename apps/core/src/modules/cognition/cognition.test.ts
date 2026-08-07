@@ -15,6 +15,8 @@ import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evi
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { OpenAiCompatibleCognitionModelAdapter } from '../../adapters/cognition-model/openai-compatible-adapter.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
+import { SqliteCognitionLexicalStore } from '../../support/lexical-index/cognition-lexical-store.js';
+import { CognitionLexicalIndex } from '../../support/lexical-index/cognition-lexical-index.js';
 import { ConnectorTurns } from '../connector-turn/connector-turn.js';
 import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { UserControl } from '../user-control/user-control.js';
@@ -24,6 +26,7 @@ import {
   CognitionConfiguration,
   type CognitionTerminalFailure,
 } from './cognition.js';
+import { DistillationConfiguration } from './distillation-configuration.js';
 import {
   CognitionOperationNotAvailable,
   type CognitionChannel,
@@ -126,6 +129,8 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
   let modelAvailable: boolean;
   let terminalFailures: CognitionTerminalFailure[];
   let evidenceWaitMaxMs: number;
+  let lexicalIndex: CognitionLexicalIndex;
+  let distillation: DistillationConfiguration;
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-cognition-'));
@@ -145,12 +150,24 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
     registrationId = userControl.registerAgent('codex', 'enabled').agentRegistrationId;
     projectId = userControl.createProject('Alpha').projectId;
     configuration = new CognitionConfiguration(new SqliteConfigurationRepository(db));
+    distillation = new DistillationConfiguration({
+      configurationStore: new SqliteConfigurationRepository(db),
+      activeModelBudgets: () =>
+        modelAvailable ? { inputBudgetTokens: 4096, outputBudgetTokens: 1024 } : null,
+    });
     modelAvailable = true;
     evidenceWaitMaxMs = 30_000;
     terminalFailures = [];
-    cognition = buildCognition();
+    const lexicalStore = new SqliteCognitionLexicalStore(db);
+    lexicalIndex = new CognitionLexicalIndex({
+      store: lexicalStore,
+      projectionSource: () => cognition,
+      retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+      claimLeaseMs: 30_000,
+    });
+    cognition = buildCognition(lexicalIndex, lexicalStore);
     dataLifecycle.attachLifecycle({
-      participants: [cognition],
+      participants: [cognition, lexicalIndex],
       sourceResolution: sourceEvidence,
       retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
       claimLeaseMs: 30_000,
@@ -164,7 +181,10 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
     await server.stop();
   });
 
-  function buildCognition(): Cognition {
+  function buildCognition(
+    candidates: CognitionLexicalIndex,
+    receipts: SqliteCognitionLexicalStore,
+  ): Cognition {
     return new Cognition({
       repository: new SqliteCognitionRepository(db),
       sourceEvidence,
@@ -187,6 +207,9 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
             : null,
         ),
       configuration,
+      distillation,
+      relationCandidates: candidates,
+      lexicalReceipts: receipts,
       userId: () => userId,
       modelTimeoutMs: () => 5_000,
       evidenceWaitMaxMs: () => evidenceWaitMaxMs,
@@ -347,7 +370,13 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
     for (const claim of claims) {
       await cognition.executeClaim(claim, new AbortController().signal);
     }
-    return claims.length;
+    // The lexical projection worker shares every test drive: a commit's FTS
+    // receipt is applied before the next claim judges candidates.
+    const lexicalClaims = lexicalIndex.claimDue(Date.now(), 4);
+    for (const claim of lexicalClaims) {
+      await lexicalIndex.executeClaim(claim, new AbortController().signal);
+    }
+    return claims.length + lexicalClaims.length;
   }
 
   async function driveAll(maxPasses = 200): Promise<void> {

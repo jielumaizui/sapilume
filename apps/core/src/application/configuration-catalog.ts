@@ -26,6 +26,17 @@ import {
   type CognitionConfiguration,
   type CognitionConfigurationKey,
 } from '../modules/cognition/cognition.js';
+import {
+  DISTILLATION_CONFIGURATION_KEY_LIST,
+  DISTILLATION_KEY_BOUNDS,
+  DISTILLATION_MAX_PARALLEL_CHUNKS_KEY,
+  DISTILLATION_OUTPUT_RESERVE_TOKENS_KEY,
+  DISTILLATION_OVERLAP_TOKENS_KEY,
+  DISTILLATION_SYSTEM_RESERVE_TOKENS_KEY,
+  DISTILLATION_TARGET_INPUT_TOKENS_KEY,
+  type DistillationConfiguration,
+  type DistillationConfigurationKey,
+} from '../modules/cognition/distillation-configuration.js';
 
 /** The catalog entry as the browser Settings page renders it (design §22.2). */
 export interface ConfigurationCatalogEntryView {
@@ -37,12 +48,15 @@ export interface ConfigurationCatalogEntryView {
   readonly visibility: 'STANDARD';
   readonly applyMode: 'HOT' | 'NEXT_OPERATION' | 'REBUILD_REQUIRED' | 'RESTART_REQUIRED';
   readonly sensitivity: 'PUBLIC_CONFIG';
-  readonly defaultMode: 'FIXED';
-  readonly defaultValue: number;
+  /** AUTO keys resolve their effective number from the live formula (§9.5). */
+  readonly defaultMode: 'FIXED' | 'AUTO';
+  /** The fixed default, or the AUTO constant; null when AUTO is computed. */
+  readonly defaultValue: number | null;
   readonly hardMinimum: number;
   readonly hardMaximum: number;
   readonly savedValue: number | null;
-  readonly effectiveValue: number;
+  /** Null only while an AUTO value needs a model that is not active yet. */
+  readonly effectiveValue: number | null;
   readonly revision: number;
   readonly updatedAtMs: number | null;
 }
@@ -78,7 +92,8 @@ interface RegisteredKey {
   readonly owner: 'source-evidence' | 'cognition-model' | 'cognition' | 'cognition-model-runner';
   readonly unit: string;
   readonly applyMode: 'HOT' | 'NEXT_OPERATION';
-  readonly defaultValue: number;
+  readonly defaultMode: 'FIXED' | 'AUTO';
+  readonly defaultValue: number | null;
   readonly hardMinimum: number;
   readonly hardMaximum: number;
 }
@@ -94,7 +109,22 @@ function cognitionKeyEntry(
     owner,
     unit,
     applyMode: 'NEXT_OPERATION',
+    defaultMode: 'FIXED',
     defaultValue: bounds.defaultValue,
+    hardMinimum: bounds.hardMinimum,
+    hardMaximum: bounds.hardMaximum,
+  };
+}
+
+function distillationKeyEntry(key: DistillationConfigurationKey, unit: string): RegisteredKey {
+  const bounds = DISTILLATION_KEY_BOUNDS[key];
+  return {
+    key,
+    owner: 'cognition',
+    unit,
+    applyMode: 'NEXT_OPERATION',
+    defaultMode: 'AUTO',
+    defaultValue: bounds.autoValue,
     hardMinimum: bounds.hardMinimum,
     hardMaximum: bounds.hardMaximum,
   };
@@ -111,6 +141,7 @@ const REGISTERED_KEYS: readonly RegisteredKey[] = [
     owner: 'source-evidence',
     unit: 'MiB',
     applyMode: 'HOT',
+    defaultMode: 'FIXED',
     defaultValue: FILE_MAX_SIZE_MIB_DEFAULT,
     hardMinimum: FILE_MAX_SIZE_MIB_MIN,
     hardMaximum: FILE_MAX_SIZE_MIB_MAX,
@@ -120,6 +151,7 @@ const REGISTERED_KEYS: readonly RegisteredKey[] = [
     owner: 'cognition-model',
     unit: 'ms',
     applyMode: 'NEXT_OPERATION',
+    defaultMode: 'FIXED',
     defaultValue: COGNITION_MODEL_TIMEOUT_MS_DEFAULT,
     hardMinimum: COGNITION_MODEL_TIMEOUT_MS_MIN,
     hardMaximum: COGNITION_MODEL_TIMEOUT_MS_MAX,
@@ -131,6 +163,13 @@ const REGISTERED_KEYS: readonly RegisteredKey[] = [
   cognitionKeyEntry(COGNITION_MODEL_TOTAL_ATTEMPTS_KEY, 'attempts'),
   cognitionKeyEntry(COGNITION_MODEL_STRUCTURED_REPAIR_KEY, 'repairs'),
   cognitionKeyEntry(COGNITION_MODEL_CONCURRENCY_KEY, 'workers', 'cognition-model-runner'),
+  // F1-06 (plan §9.5): the five distillation.* keys join with the window
+  // planner / chunker consumers; AUTO always displays its effective number.
+  distillationKeyEntry(DISTILLATION_TARGET_INPUT_TOKENS_KEY, 'tokens'),
+  distillationKeyEntry(DISTILLATION_SYSTEM_RESERVE_TOKENS_KEY, 'tokens'),
+  distillationKeyEntry(DISTILLATION_OUTPUT_RESERVE_TOKENS_KEY, 'tokens'),
+  distillationKeyEntry(DISTILLATION_OVERLAP_TOKENS_KEY, 'tokens'),
+  distillationKeyEntry(DISTILLATION_MAX_PARALLEL_CHUNKS_KEY, 'chunks'),
 ];
 
 /**
@@ -144,10 +183,15 @@ export class ConfigurationCatalog {
     private readonly sourceEvidence: SourceEvidence,
     private readonly cognitionModelConfiguration: CognitionModelConfiguration,
     private readonly cognitionConfiguration: CognitionConfiguration,
+    private readonly distillationConfiguration: DistillationConfiguration,
   ) {}
 
   private isCognitionKey(key: string): key is CognitionConfigurationKey {
     return (COGNITION_CONFIGURATION_KEY_LIST as readonly string[]).includes(key);
+  }
+
+  private isDistillationKey(key: string): key is DistillationConfigurationKey {
+    return (DISTILLATION_CONFIGURATION_KEY_LIST as readonly string[]).includes(key);
   }
 
   /** Every registered key with saved/effective/default values and revision. */
@@ -178,6 +222,18 @@ export class ConfigurationCatalog {
   /** The MODEL lane concurrency consumed by the runner (F1: fixed at 1). */
   effectiveModelConcurrency(): number {
     return this.cognitionConfiguration.effective(COGNITION_MODEL_CONCURRENCY_KEY);
+  }
+
+  /** The effective distillation budgets consumed per operation (NEXT_OPERATION). */
+  effectiveDistillationTargetInputTokens(): number | null {
+    return this.distillationConfiguration.effectiveTargetInputTokens();
+  }
+
+  effectiveDistillationReserves(): {
+    readonly systemReserveTokens: number;
+    readonly outputReserveTokens: number;
+  } {
+    return this.distillationConfiguration.effectiveReserves();
   }
 
   /**
@@ -235,6 +291,8 @@ export class ConfigurationCatalog {
         this.sourceEvidence.resetFileMaxSizeMiB(input.expectedRevision);
       } else if (this.isCognitionKey(registered.key)) {
         this.cognitionConfiguration.reset(registered.key, input.expectedRevision);
+      } else if (this.isDistillationKey(registered.key)) {
+        this.distillationConfiguration.reset(registered.key, input.expectedRevision);
       } else {
         this.cognitionModelConfiguration.resetModelTimeoutMs(input.expectedRevision);
       }
@@ -252,9 +310,11 @@ export class ConfigurationCatalog {
     this.registered(key);
     const revisions = this.isCognitionKey(key)
       ? this.cognitionConfiguration.history(key)
-      : key === FILE_MAX_SIZE_MIB_KEY
-        ? this.sourceEvidence.fileMaxSizeRevisionHistory()
-        : this.cognitionModelConfiguration.modelTimeoutRevisionHistory();
+      : this.isDistillationKey(key)
+        ? this.distillationConfiguration.history(key)
+        : key === FILE_MAX_SIZE_MIB_KEY
+          ? this.sourceEvidence.fileMaxSizeRevisionHistory()
+          : this.cognitionModelConfiguration.modelTimeoutRevisionHistory();
     return revisions.map((revision) => ({
       revisionId: revision.revisionId,
       key: revision.key,
@@ -270,9 +330,11 @@ export class ConfigurationCatalog {
   private describeEntry(registered: RegisteredKey): ConfigurationCatalogEntryView {
     const view = this.isCognitionKey(registered.key)
       ? this.cognitionConfiguration.view(registered.key)
-      : registered.key === FILE_MAX_SIZE_MIB_KEY
-        ? this.sourceEvidence.fileMaxSizeMiB()
-        : this.cognitionModelConfiguration.modelTimeoutMs();
+      : this.isDistillationKey(registered.key)
+        ? this.distillationConfiguration.view(registered.key)
+        : registered.key === FILE_MAX_SIZE_MIB_KEY
+          ? this.sourceEvidence.fileMaxSizeMiB()
+          : this.cognitionModelConfiguration.modelTimeoutMs();
     return {
       key: registered.key,
       owner: registered.owner,
@@ -282,7 +344,7 @@ export class ConfigurationCatalog {
       visibility: 'STANDARD',
       applyMode: registered.applyMode,
       sensitivity: 'PUBLIC_CONFIG',
-      defaultMode: 'FIXED',
+      defaultMode: registered.defaultMode,
       defaultValue: registered.defaultValue,
       hardMinimum: registered.hardMinimum,
       hardMaximum: registered.hardMaximum,
@@ -306,6 +368,10 @@ export class ConfigurationCatalog {
       this.cognitionConfiguration.configure(key, value, expectedRevision);
       return;
     }
+    if (this.isDistillationKey(key)) {
+      this.distillationConfiguration.configure(key, value, expectedRevision);
+      return;
+    }
     throw new ConfigurationKeyUnknown(key);
   }
 
@@ -316,6 +382,10 @@ export class ConfigurationCatalog {
     }
     if (this.isCognitionKey(key)) {
       this.cognitionConfiguration.recordRejected(key, expectedRevision);
+      return;
+    }
+    if (this.isDistillationKey(key)) {
+      this.distillationConfiguration.recordRejected(key, expectedRevision);
       return;
     }
     this.cognitionModelConfiguration.recordRejectedModelTimeoutRevision(expectedRevision);

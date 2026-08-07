@@ -87,13 +87,14 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
       'agent-runtime',
       'source-evidence',
       'cognition',
+      'cognition-lexical-index',
     ]);
     expect(
       stack.ownerWorkRegistry.participantsForLane('CAPTURE').map((entry) => entry.participantId),
     ).toEqual(['connector-capture-work']);
     expect(
       stack.ownerWorkRegistry.participantsForLane('MAINTENANCE').map((entry) => entry.participantId),
-    ).toEqual(['data-lifecycle']);
+    ).toEqual(['data-lifecycle', 'cognition-lexical-index']);
     // F1-05: cg_operations is the MODEL lane's real owner truth.
     expect(
       stack.ownerWorkRegistry.participantsForLane('MODEL').map((entry) => entry.participantId),
