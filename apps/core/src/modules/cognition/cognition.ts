@@ -64,6 +64,7 @@ import {
   type CognitionRelationCandidatePort,
   type CognitionSubmitReceipt,
   type CognitionTargetSpanRef,
+  type ContextCandidateInspection,
   type CurrentCognitionRevision,
   type DistillationSubjectRef,
   type ExplicitCommandResult,
@@ -82,6 +83,7 @@ import {
   type CoverageUnitFacts,
 } from './coverage-planning.js';
 import type { DistillationConfiguration } from './distillation-configuration.js';
+import { CognitionContextReadFacade } from './cognition-context-read-facade.js';
 
 // ---------------------------------------------------------------------------
 // Cognition persistence seam: record shapes and the repository interface.
@@ -272,6 +274,12 @@ export interface CognitionProposalInsert {
 
 export type CognitionProposalRecord = CognitionProposalInsert;
 
+/** Opaque UserControl authorization provenance for a USER_GLOBAL revision. */
+export interface ScopeAuthorizationProvenance {
+  readonly kind: 'COMMAND_TEXT' | 'BROWSER_SCOPE_DIALOG';
+  readonly commandId: string;
+}
+
 /** The one canonical commit: cognition + first revision + evidence links. */
 export interface CognitionCommitInsert {
   readonly cognitionId: string;
@@ -286,6 +294,7 @@ export interface CognitionCommitInsert {
   readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
   readonly createdByOperationId: string;
+  readonly scopeAuthorization?: ScopeAuthorizationProvenance | null;
   readonly basisSpanRefs: readonly (CognitionTargetSpanRef & { readonly ordinal: number })[];
   readonly createdAtMs: number;
 }
@@ -367,6 +376,7 @@ export interface CognitionSuccessorInsert {
   readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
   readonly createdByOperationId: string;
+  readonly scopeAuthorization?: ScopeAuthorizationProvenance | null;
   readonly parentRevisionId: string;
   /** Reinforcement is F1-06; direct correction/scope/withdraw use SUPERSEDES. */
   readonly parentRelation?: 'REINFORCEMENT' | 'SUPERSEDES';
@@ -403,6 +413,7 @@ export interface CognitionRevisionHeadRecord {
   readonly effectiveScope: EffectiveCognitionScope;
   readonly scopeProjectId: string;
   readonly scopeAgentRegistrationId: string | null;
+  readonly scopeAuthorization: ScopeAuthorizationProvenance | null;
   readonly allowedInfluence: readonly AllowedInfluence[];
   readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
@@ -604,9 +615,16 @@ export interface CognitionScopeAuthorizationPort {
     readonly requestedScope: EffectiveCognitionScope;
     readonly scopeAgentRegistrationId: string | null;
     readonly commandChannel: CognitionChannel;
+    /** The original user command is the only textual authorization evidence. */
+    readonly commandText: string;
+    /** Opaque existing command identity; its text is not copied into a new owner. */
+    readonly commandId: string;
+    readonly authorizationBasis: 'COMMAND_TEXT' | 'BROWSER_SCOPE_DIALOG';
   }): {
     readonly effectiveScope: EffectiveCognitionScope;
     readonly scopeAgentRegistrationId: string | null;
+    readonly authorizationBasis: 'COMMAND_TEXT' | 'BROWSER_SCOPE_DIALOG' | null;
+    readonly authorizationCommandId: string | null;
   };
 }
 
@@ -824,8 +842,9 @@ interface AdmittedInterpretation {
   readonly citedSpanIds: readonly string[];
   readonly citedRevisionIds: readonly string[];
   readonly influence: readonly AllowedInfluence[];
-  readonly effectiveScope: 'PROJECT' | 'PROJECT_AGENT';
+  readonly effectiveScope: EffectiveCognitionScope;
   readonly scopeAgentRegistrationId: string | null;
+  readonly scopeAuthorization?: ScopeAuthorizationProvenance | null;
   readonly narrowed: boolean;
 }
 
@@ -936,8 +955,15 @@ type TerminalFinalization = {
 export class Cognition implements OwnerWorkParticipant, CognitionReadPort, LifecycleParticipant {
   readonly participantId = 'cognition';
   readonly lane = 'MODEL' as const;
+  private readonly contextReads: CognitionContextReadFacade;
 
-  constructor(private readonly dependencies: CognitionDependencies) {}
+  constructor(private readonly dependencies: CognitionDependencies) {
+    this.contextReads = new CognitionContextReadFacade({
+      repository: dependencies.repository,
+      sourceEvidence: dependencies.sourceEvidence,
+      dataLifecycle: dependencies.dataLifecycle,
+    });
+  }
 
   // ---- submit / status (the unified entry) ----
 
@@ -1175,6 +1201,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
         let statement = head.statement;
         let effectiveScope = head.effectiveScope;
         let scopeAgentRegistrationId = head.scopeAgentRegistrationId;
+        let scopeAuthorization = head.scopeAuthorization;
         let nextLifecycle: 'ACTIVE' | 'WITHDRAWN' = 'ACTIVE';
         if (command.kind === 'CORRECT') {
           statement = normalizeStatementText(command.commandText);
@@ -1206,9 +1233,18 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
               requestedScope: target.requestedScope,
               scopeAgentRegistrationId: target.scopeAgentRegistrationId ?? null,
               commandChannel: command.channel,
+              commandText: command.commandText,
+              commandId: command.commandId,
+              authorizationBasis:
+                target.scopeAuthorizationBasis === 'BROWSER_SCOPE_DIALOG'
+                  ? 'BROWSER_SCOPE_DIALOG'
+                  : 'COMMAND_TEXT',
             });
             effectiveScope = authorized.effectiveScope;
             scopeAgentRegistrationId = authorized.scopeAgentRegistrationId;
+            scopeAuthorization = authorized.authorizationBasis === null || authorized.authorizationCommandId === null
+              ? null
+              : { kind: authorized.authorizationBasis, commandId: authorized.authorizationCommandId };
           } catch {
             this.transitionTerminalLocked(current, claimToken, command.commandId, {
               state: 'needs_scope',
@@ -1244,6 +1280,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
           effectiveScope,
           scopeProjectId: head.scopeProjectId,
           scopeAgentRegistrationId,
+          scopeAuthorization: effectiveScope === 'USER_GLOBAL' ? scopeAuthorization : null,
           allowedInfluence: head.allowedInfluence,
           uncertainty: head.uncertainty,
           assertion: head.assertion,
@@ -1618,39 +1655,15 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
    * whose provenance sits behind a deletion barrier does not come back.
    */
   readCurrent(revisionIds: readonly string[]): readonly CurrentCognitionRevision[] {
-    const confirmed: CurrentCognitionRevision[] = [];
-    for (const revisionId of new Set(revisionIds)) {
-      const head = this.repository.getRevisionHead(revisionId);
-      if (
-        head === null ||
-        !head.isCurrentHead ||
-        head.lifecycle !== 'ACTIVE' ||
-        head.deleted ||
-        this.dependencies.repository.isSourceChangeSuspended(head.cognitionId)
-      ) {
-        continue;
-      }
-      const evidence = this.repository.listRevisionEvidenceRefs(revisionId);
-      const refs = this.resolveRefSources(head.scopeProjectId, evidence);
-      if (refs.length !== evidence.length || this.deletionBarrierTripped(refs, 0)) {
-        continue;
-      }
-      confirmed.push({
-        revisionId: head.revisionId,
-        cognitionId: head.cognitionId,
-        statement: head.statement,
-        type: head.type,
-        effectiveScope: head.effectiveScope,
-        scopeProjectId: head.scopeProjectId,
-        scopeAgentRegistrationId: head.scopeAgentRegistrationId,
-        allowedInfluence: head.allowedInfluence,
-        uncertainty: head.uncertainty,
-        assertion: head.assertion,
-        revisionCreatedAtMs: head.revisionCreatedAtMs,
-        sourceIds: [...new Set(refs.map((ref) => ref.sourceId))],
-      });
-    }
-    return confirmed;
+    return this.contextReads.readCurrent(revisionIds);
+  }
+
+  inspectContextCandidate(revisionId: string): ContextCandidateInspection | null {
+    return this.contextReads.inspectCandidate(revisionId);
+  }
+
+  inspectContextCognition(cognitionId: string): ContextCandidateInspection | null {
+    return this.contextReads.inspectCognition(cognitionId);
   }
 
   /** The owner commit watermark (receipt sequence the commits have written). */
@@ -1976,6 +1989,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
         effectiveScope: head.effectiveScope,
         scopeProjectId: head.scopeProjectId,
         scopeAgentRegistrationId: head.scopeAgentRegistrationId,
+        scopeAuthorization: head.scopeAuthorization,
         allowedInfluence: head.allowedInfluence,
         uncertainty: head.uncertainty,
         assertion: head.assertion,
@@ -2473,9 +2487,41 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
         skippedCapped += 1;
         continue;
       }
-      // Model-derived scope remains bounded by its normal command context;
-      // explicit scope expansion is the separate F1-10 direct CAS path.
+      // The model proposes scope but never authorizes an expansion.  The same
+      // UserControl authorizer used by CHANGE_SCOPE consumes the original
+      // user command here; without a positive authorization it is narrowed.
       if (interpretation.proposedScope === 'USER_GLOBAL') {
+        const authorizer = this.dependencies.scopeAuthorization;
+        if (authorizer !== undefined) {
+          try {
+            const authorized = authorizer.authorizeCognitionScopeChange({
+              projectId: command.projectId,
+              requestedScope: 'USER_GLOBAL',
+              scopeAgentRegistrationId: null,
+              commandChannel: command.channel,
+              commandText: command.commandText,
+              commandId: command.commandId,
+              authorizationBasis: 'COMMAND_TEXT',
+            });
+            admitted.push({
+              interpretation,
+              citedSpanIds: cited,
+              citedRevisionIds: [...new Set(cited.map((spanId) => refsById.get(spanId)?.sourceRevisionId ?? ''))],
+              influence,
+              effectiveScope: authorized.effectiveScope,
+              scopeAgentRegistrationId: authorized.scopeAgentRegistrationId,
+              scopeAuthorization:
+                authorized.authorizationBasis === null || authorized.authorizationCommandId === null
+                  ? null
+                  : { kind: authorized.authorizationBasis, commandId: authorized.authorizationCommandId },
+              narrowed: false,
+            });
+            continue;
+          } catch {
+            // The user did not give an admissible explicit expansion; retain
+            // the safe Project-local result and surface SAVED_WITH_LIMITS.
+          }
+        }
         admitted.push({
           interpretation,
           citedSpanIds: cited,
@@ -2483,6 +2529,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
           influence,
           effectiveScope: 'PROJECT',
           scopeAgentRegistrationId: null,
+          scopeAuthorization: null,
           narrowed: true,
         });
         continue;
@@ -3417,6 +3464,9 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
       uncertainty: decision.admitted.interpretation.uncertainty,
       assertion: decision.assertion,
       createdByOperationId: operation.operationId,
+      scopeAuthorization: decision.admitted.effectiveScope === 'USER_GLOBAL'
+        ? (decision.admitted.scopeAuthorization ?? null)
+        : null,
       basisSpanRefs: basisRefs.map((ref, ordinal) => ({ ...ref, ordinal })),
       createdAtMs: nowMs,
     });
@@ -3474,6 +3524,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
           effectiveScope: head.effectiveScope,
           scopeProjectId: head.scopeProjectId,
           scopeAgentRegistrationId: head.scopeAgentRegistrationId,
+          scopeAuthorization: head.scopeAuthorization,
           allowedInfluence: head.allowedInfluence,
           uncertainty: head.uncertainty,
           // An explicit confirmation upgrades an auto-derived head to a

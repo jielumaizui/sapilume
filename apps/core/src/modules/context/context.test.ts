@@ -69,6 +69,14 @@ describe('Context frozen pack owner (F1-08)', () => {
       cognition: {
         readCurrent: (revisionIds) =>
           revisions.filter((candidate) => revisionIds.includes(candidate.revisionId)),
+        inspectContextCandidate: (revisionId) => {
+          const candidate = revisions.find((entry) => entry.revisionId === revisionId);
+          return candidate === undefined ? null : { kind: 'CURRENT', revision: candidate };
+        },
+        inspectContextCognition: (cognitionId) => {
+          const candidate = revisions.find((entry) => entry.cognitionId === cognitionId);
+          return candidate === undefined ? null : { kind: 'CURRENT', revision: candidate };
+        },
         currentWatermark: () => '7',
       },
       outputBudgetChars: () => 2200,
@@ -114,6 +122,25 @@ describe('Context frozen pack owner (F1-08)', () => {
     context.commit(prepared, () => undefined);
     expect(JSON.stringify(db.all('SELECT * FROM ct_context_packs'))).not.toContain('Use the blue deployment policy');
     expect(JSON.stringify(db.all('SELECT * FROM ct_context_packs'))).not.toContain('/synthetic/project');
+    expect(context.explain({ packId: prepared.packId, projectId: 'project-1' })).toMatchObject({
+      packId: prepared.packId,
+      decisions: expect.arrayContaining([
+        expect.objectContaining({
+          cognitionId: 'cognition-r-project',
+          revisionId: 'r-project',
+          outcome: 'INCLUDED',
+          reasonCodes: ['INCLUDED_SCOPE_MATCH', 'INCLUDED_TASK_RELEVANT'],
+          onDemand: false,
+          item: expect.objectContaining({ statement: 'blue deployment policy' }),
+        }),
+        expect.objectContaining({
+          cognitionId: 'cognition-r-no-influence',
+          outcome: 'EXCLUDED',
+          reasonCodes: ['EXCLUDED_INFLUENCE_NOT_APPLICABLE'],
+          item: null,
+        }),
+      ]),
+    });
   });
 
   it('keeps an authorized USER_GLOBAL head from another Project while rejecting foreign Project scope', () => {
@@ -164,7 +191,18 @@ describe('Context frozen pack owner (F1-08)', () => {
     context = new Context({
       repository: new SqliteContextRepository(db),
       lexicalCandidates: { contextCandidates: () => candidateRefs, appliedWatermark: () => '7' },
-      cognition: { readCurrent: () => revisions, currentWatermark: () => '7' },
+      cognition: {
+        readCurrent: () => revisions,
+        inspectContextCandidate: (revisionId) => {
+          const candidate = revisions.find((entry) => entry.revisionId === revisionId);
+          return candidate === undefined ? null : { kind: 'CURRENT', revision: candidate };
+        },
+        inspectContextCognition: (cognitionId) => {
+          const candidate = revisions.find((entry) => entry.cognitionId === cognitionId);
+          return candidate === undefined ? null : { kind: 'CURRENT', revision: candidate };
+        },
+        currentWatermark: () => '7',
+      },
       outputBudgetChars: () => 80,
       maxItems: () => 1,
       retentionDays: () => 30,
@@ -185,6 +223,56 @@ describe('Context frozen pack owner (F1-08)', () => {
     expect(db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')?.count).toBe(0);
   });
 
+  it('records deletion/retraction reason producers and evaluates a non-candidate only on demand', () => {
+    revisions = [revision('r-on-demand', { type: 'ProjectDecision' })];
+    candidateRefs = [{ revisionId: 'r-deleted', cognitionId: 'cognition-r-deleted' }];
+    context = new Context({
+      repository: new SqliteContextRepository(db),
+      lexicalCandidates: { contextCandidates: () => candidateRefs, appliedWatermark: () => '7' },
+      cognition: {
+        readCurrent: () => [],
+        inspectContextCandidate: (revisionId) =>
+          revisionId === 'r-deleted'
+            ? {
+                kind: 'EXCLUDED',
+                cognitionId: 'cognition-r-deleted',
+                revisionId,
+                reasonCode: 'EXCLUDED_SOURCE_DELETED',
+              }
+            : null,
+        inspectContextCognition: (cognitionId) =>
+          cognitionId === 'cognition-r-on-demand'
+            ? { kind: 'CURRENT', revision: revisions[0]! }
+            : null,
+        currentWatermark: () => '7',
+      },
+      outputBudgetChars: () => 2200,
+      maxItems: () => 20,
+      retentionDays: () => 30,
+    });
+    const prepared = context.prepare(request());
+    context.commit(prepared, () => undefined);
+
+    expect(context.explain({
+      packId: prepared.packId,
+      projectId: 'project-1',
+      cognitionId: 'cognition-r-deleted',
+    })?.decisions).toEqual([expect.objectContaining({
+      outcome: 'EXCLUDED', reasonCodes: ['EXCLUDED_SOURCE_DELETED'], onDemand: false,
+    })]);
+    expect(context.explain({
+      packId: prepared.packId,
+      projectId: 'project-1',
+      cognitionId: 'cognition-r-on-demand',
+    })?.decisions).toEqual([expect.objectContaining({
+      cognitionId: 'cognition-r-on-demand',
+      outcome: 'EXCLUDED',
+      reasonCodes: ['EXCLUDED_LOW_RELEVANCE'],
+      onDemand: true,
+    })]);
+    expect(context.explain({ packId: prepared.packId, projectId: 'other-project' })).toBeNull();
+  });
+
   it('normalizes the Support lexical stale signal into Context fail-open handling', () => {
     context = new Context({
       repository: new SqliteContextRepository(db),
@@ -192,7 +280,12 @@ describe('Context frozen pack owner (F1-08)', () => {
         contextCandidates: () => { throw new ContextLexicalCandidateStale(); },
         appliedWatermark: () => '7',
       },
-      cognition: { readCurrent: () => [], currentWatermark: () => '7' },
+      cognition: {
+        readCurrent: () => [],
+        inspectContextCandidate: () => null,
+        inspectContextCognition: () => null,
+        currentWatermark: () => '7',
+      },
       outputBudgetChars: () => 2200,
       maxItems: () => 20,
       retentionDays: () => 30,

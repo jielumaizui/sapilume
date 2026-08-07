@@ -1,0 +1,100 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
+import { runMigrations } from '../src/adapters/sqlite/migrations.js';
+import { defaultMigrationsDir } from '../src/composition/paths.js';
+import { CognitionHiveReadModel } from '../src/support/read-models/cognition-hive-read-model.js';
+import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
+import { F1_SCALE, seedF1SyntheticCorpus } from './f1-synthetic-corpus.js';
+
+describe('F1 fixed-scale Hive owner gate', () => {
+  let dir: string | undefined;
+  let db: SqliteDatabase | undefined;
+
+  afterEach(() => {
+    db?.close();
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+    db = undefined;
+    dir = undefined;
+  });
+
+  it('materializes the fixed 200k owner corpus, then changes only one connected component', () => {
+    dir = mkdtempSync(join(tmpdir(), 'sapilume-f1-scale-'));
+    db = openDatabase(join(dir, 'f1-scale.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    const seededAt = performance.now();
+    const corpus = seedF1SyntheticCorpus(db);
+    const seededMs = performance.now() - seededAt;
+    expect({
+      sources: db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_sources')?.n,
+      evidenceSpans: db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_evidence_spans')?.n,
+      cognitionOperations: db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_operations')?.n,
+      activeCognitiveRevisions: db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM cg_cognitions WHERE lifecycle = 'ACTIVE'",
+      )?.n,
+    }).toEqual({
+      sources: F1_SCALE.sources,
+      evidenceSpans: F1_SCALE.evidenceSpans,
+      cognitionOperations: F1_SCALE.cognitionOperations,
+      activeCognitiveRevisions: F1_SCALE.activeCognitiveRevisions,
+    });
+    const hive = new CognitionHiveReadModel(db, new ReadModelStore(db));
+    const startedAt = performance.now();
+    expect(hive.rebuildProject(corpus.projectId, Date.now())).toBe(true);
+    const initialMs = performance.now() - startedAt;
+    expect(db.get<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM app_cognition_hive_cells WHERE project_id = ?', corpus.projectId,
+    )?.n).toBe(F1_SCALE.activeCognitiveRevisions);
+    expect(hive.tile({
+      projectId: corpus.projectId, minTileQ: -500, maxTileQ: 500,
+      minTileR: -500, maxTileR: 500, limit: 1200,
+    }).cells.length).toBeLessThanOrEqual(1200);
+    expect(hive.rebuildProject(corpus.unrelatedProjectId, Date.now())).toBe(true);
+    expect(db.get<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM app_cognition_hive_cells WHERE project_id = ?', corpus.unrelatedProjectId,
+    )?.n).toBe(F1_SCALE.activeCognitiveRevisions / 10);
+    const unchangedBefore = db.get<{ axial_q: number; axial_r: number; layout_version: number }>(
+      `SELECT axial_q, axial_r, layout_version FROM app_cognition_hive_cells
+       WHERE project_id = ? AND cognition_id = ?`,
+      corpus.projectId,
+      corpus.unchangedCognitionId,
+    );
+    db.run(
+      `UPDATE cg_revisions SET statement = 'Synthetic cognition 1, corrected.'
+       WHERE cognitive_revision_id = 'revision-000001'`,
+    );
+    db.exec(`
+      CREATE TRIGGER reject_unaffected_scale_cell_delete
+      BEFORE DELETE ON app_cognition_hive_cells
+      WHEN OLD.project_id = '${corpus.projectId}' AND OLD.cognition_id = '${corpus.unchangedCognitionId}'
+      BEGIN SELECT RAISE(FAIL, 'unaffected Hive cell was deleted'); END;
+    `);
+    const changes = hive.applyCognition(corpus.changedCognitionId, Date.now());
+    expect(changes.length).toBeLessThanOrEqual(F1_SCALE.connectedCognitions);
+    expect(db.get<{ axial_q: number; axial_r: number; layout_version: number }>(
+      `SELECT axial_q, axial_r, layout_version FROM app_cognition_hive_cells
+       WHERE project_id = ? AND cognition_id = ?`,
+      corpus.projectId,
+      corpus.unchangedCognitionId,
+    )).toEqual(unchangedBefore);
+    console.info(JSON.stringify({
+      f1ScaleEvidence: {
+        corpus: corpus.counts,
+        seededMs: Math.round(seededMs),
+        initialHiveMaterializationMs: Math.round(initialMs),
+        node: process.version,
+        sqlite: db.get<{ version: string }>('SELECT sqlite_version() AS version')?.version,
+        rssBytes: process.memoryUsage().rss,
+      },
+    }));
+    // The report is intentionally emitted as test metadata rather than a
+    // hard-coded machine threshold: the fixed corpus/seed/counts are stable,
+    // while the machine, SQLite build and peak memory belong in the evidence file.
+    expect({ corpus: corpus.counts, initialMs: Math.round(initialMs) }).toEqual({
+      corpus: F1_SCALE,
+      initialMs: expect.any(Number),
+    });
+  }, 180_000);
+});

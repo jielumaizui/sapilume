@@ -55,6 +55,7 @@ import { detectExplicitCognitionIntent } from '../application/explicit-intent.js
 import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
 import { ApplicationCommandRouter } from '../application/application-command-router.js';
 import { SourceIngestion } from '../application/source-ingestion.js';
+import { SourceDeletionCommandCoordinator } from '../application/source-deletion-command.js';
 import { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import { ModelProfileService } from '../application/model-profiles.js';
 import { ConnectorTurns } from '../modules/connector-turn/connector-turn.js';
@@ -65,6 +66,11 @@ import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.j
 import { BoundedRetryPolicy } from '../support/durable-work/bounded-retry-policy.js';
 import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
 import { NeedsAttention } from '../support/needs-attention.js';
+import {
+  recordActivityWithAttention,
+  supportErrorCode,
+  type ActivitySupportProjection,
+} from '../support/activity-log-support.js';
 import { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
 import { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
 import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
@@ -83,6 +89,7 @@ export interface CoreStack {
   dataLifecycle: DataLifecycle;
   sourceEvidence: SourceEvidence;
   sourceIngestion: SourceIngestion;
+  sourceDeletionCommands: SourceDeletionCommandCoordinator;
   configurationCatalog: ConfigurationCatalog;
   modelProfiles: ModelProfileService;
   cognition: Cognition;
@@ -121,62 +128,7 @@ export interface CoreStackDeps {
   codexPluginProbe?: CodexPluginProbe | undefined;
 }
 
-type ActivitySupportWarning = 'ACTIVITY_LOG_WRITE_FAILED';
-
-interface ActivitySupportResult {
-  warning: ActivitySupportWarning | null;
-  /** Present only when neither the activity log nor Needs Attention could persist diagnostics. */
-  reportingFailure: AggregateError | null;
-}
-
-interface ActivitySupportProjection {
-  db: SqliteDatabase;
-  activityLog: ActivityLog;
-  needsAttention: NeedsAttention;
-}
-
-function supportErrorCode(error: unknown): string {
-  const candidate = error instanceof Error ? error.name : 'UnknownError';
-  return /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(candidate) ? candidate : 'UnknownError';
-}
-
-/**
- * Activity Log is a support projection, not the authority for the operation.
- * Filesystem side effects such as a completed backup cannot share a SQLite
- * transaction with it, so a failed projection is surfaced explicitly and
- * persisted in Needs Attention whenever that support table remains writable.
- */
-export function recordActivityWithAttention(
-  stack: ActivitySupportProjection,
-  kind: string,
-  objectType: string,
-  objectId: string,
-  summary: string,
-): ActivitySupportResult {
-  try {
-    stack.db.transaction(() => {
-      stack.activityLog.record(kind, objectType, objectId, summary);
-      stack.needsAttention.resolveFor('ACTIVITY_LOG_WRITE_FAILED', kind);
-    });
-    return { warning: null, reportingFailure: null };
-  } catch (activityError) {
-    try {
-      stack.needsAttention.open(
-        'ACTIVITY_LOG_WRITE_FAILED',
-        kind,
-        `${kind} support record failed with ${supportErrorCode(activityError)}`,
-      );
-      return { warning: 'ACTIVITY_LOG_WRITE_FAILED', reportingFailure: null };
-    } catch (attentionError) {
-      const reportingFailure = new AggregateError(
-        [activityError, attentionError],
-        `${kind} activity log and Needs Attention writes both failed`,
-      );
-      process.stderr.write(`[sapilume] ${reportingFailure.message}\n`);
-      return { warning: 'ACTIVITY_LOG_WRITE_FAILED', reportingFailure };
-    }
-  }
-}
+export { recordActivityWithAttention } from '../support/activity-log-support.js';
 
 /**
  * The one rebuild function for every DB-bound owner (F1-03). First boot,
@@ -226,7 +178,15 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const activityLog = new ActivityLog(database);
   const needsAttention = new NeedsAttention(database);
-  const supportProjection = { db: database, activityLog, needsAttention };
+  const supportProjection: ActivitySupportProjection = {
+    transact: <T>(operation: () => T): T => database.transaction(operation),
+    activityLog,
+    needsAttention,
+  };
+  const sourceDeletionCommands = new SourceDeletionCommandCoordinator({
+    dataLifecycle,
+    activitySupport: supportProjection,
+  });
 
   const cognitionModelConfiguration = new CognitionModelConfiguration(configurationStore);
   const cognitionConfiguration = new CognitionConfiguration(configurationStore);
@@ -592,6 +552,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     dataLifecycle,
     sourceEvidence,
     sourceIngestion,
+    sourceDeletionCommands,
     configurationCatalog,
     modelProfiles,
     connectorInbox,

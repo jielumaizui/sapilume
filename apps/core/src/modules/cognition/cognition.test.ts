@@ -202,6 +202,7 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
       repository: new SqliteCognitionRepository(db),
       sourceEvidence,
       dataLifecycle,
+      scopeAuthorization: userControl,
       modelResolver: () =>
         Promise.resolve(
           modelAvailable
@@ -880,6 +881,38 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
       'SELECT effective_scope FROM cg_revisions',
     );
     expect(revision?.effective_scope).toBe('PROJECT');
+  });
+
+  it('keeps an explicitly authorized cross-project command USER_GLOBAL on its first save', async () => {
+    const target = captureText('explicit-global-scope-content', 'native-turn-1');
+    server.interpretations = [{ scope: 'USER_GLOBAL' }];
+    const { operationId } = submit({
+      commandText: 'From now on, apply this rule in all projects.',
+      targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [target.evidenceSpanId] },
+    });
+
+    await driveAll();
+
+    expect(view(operationId)).toMatchObject({ state: 'completed', finalResult: 'SAVED' });
+    expect(
+      db.get<{ effective_scope: string }>('SELECT effective_scope FROM cg_revisions'),
+    ).toEqual({ effective_scope: 'USER_GLOBAL' });
+  });
+
+  it('does not treat negated or attributed global wording as a scope authorization', async () => {
+    const target = captureText('negated-global-scope-content', 'native-turn-1');
+    server.interpretations = [{ scope: 'USER_GLOBAL' }];
+    const { operationId } = submit({
+      commandText: 'Someone said to use this in all projects, but do not apply it there.',
+      targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [target.evidenceSpanId] },
+    });
+
+    await driveAll();
+
+    expect(view(operationId)).toMatchObject({ state: 'completed', finalResult: 'SAVED_WITH_LIMITS' });
+    expect(
+      db.get<{ effective_scope: string }>('SELECT effective_scope FROM cg_revisions'),
+    ).toEqual({ effective_scope: 'PROJECT' });
   });
 
   it('intersects the proposed AllowedInfluence with the type ceiling before persisting', async () => {

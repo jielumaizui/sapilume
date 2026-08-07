@@ -193,6 +193,8 @@ export const CognitionTargetHintSchema = z.discriminatedUnion('kind', [
       cognitionId: z.string().min(1),
       requestedScope: EffectiveCognitionScopeSchema.optional(),
       scopeAgentRegistrationId: z.string().min(1).nullable().optional(),
+      /** Minted only by the browser's confirmed scope dialog. */
+      scopeAuthorizationBasis: z.enum(['BROWSER_SCOPE_DIALOG']).optional(),
       expectedRevisionId: z.string().min(1).optional(),
     })
     .strict(),
@@ -248,7 +250,8 @@ export const CognitionSubmitRequestSchema = z
       request.kind !== 'CHANGE_SCOPE' &&
       request.targetHint?.kind === 'COGNITION_ID' &&
       (request.targetHint.requestedScope !== undefined ||
-        request.targetHint.scopeAgentRegistrationId !== undefined)
+        request.targetHint.scopeAgentRegistrationId !== undefined ||
+        request.targetHint.scopeAuthorizationBasis !== undefined)
     ) {
       context.addIssue({
         code: 'custom',
@@ -286,6 +289,17 @@ export const CognitionSubmitRequestSchema = z
         code: 'custom',
         path: ['targetHint'],
         message: 'evidence commands cannot target a cognition id',
+      });
+    }
+    if (
+      request.targetHint?.kind === 'COGNITION_ID' &&
+      request.targetHint.scopeAuthorizationBasis !== undefined &&
+      (request.channel !== 'BROWSER' || request.targetHint.requestedScope !== 'USER_GLOBAL')
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['targetHint', 'scopeAuthorizationBasis'],
+        message: 'only a browser-confirmed user-global scope may carry a scope authorization basis',
       });
     }
   });
@@ -530,6 +544,17 @@ export interface CurrentCognitionRevision {
   readonly sourceIds: readonly string[];
 }
 
+/** Context's narrow explanation read. It receives the same current-head and
+ * tombstone judgment as Context build, never direct cg_* or se_* SQL. */
+export type ContextCandidateInspection =
+  | { readonly kind: 'CURRENT'; readonly revision: CurrentCognitionRevision }
+  | {
+      readonly kind: 'EXCLUDED';
+      readonly cognitionId: string;
+      readonly revisionId: string | null;
+      readonly reasonCode: 'EXCLUDED_RETRACTED' | 'EXCLUDED_SOURCE_DELETED';
+    };
+
 /**
  * The narrow bulk read Context (F1-08) uses to confirm current heads after
  * the lexical candidate query. `cg_cognitions.current_revision_id` is the
@@ -540,6 +565,8 @@ export interface CurrentCognitionRevision {
  */
 export interface CognitionReadPort {
   readCurrent(revisionIds: readonly string[]): readonly CurrentCognitionRevision[];
+  inspectContextCandidate(revisionId: string): ContextCandidateInspection | null;
+  inspectContextCognition(cognitionId: string): ContextCandidateInspection | null;
   /** The owner's commit watermark (opaque; compared with the FTS watermark). */
   currentWatermark(): string;
 }

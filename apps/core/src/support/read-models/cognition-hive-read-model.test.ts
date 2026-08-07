@@ -97,4 +97,84 @@ describe('CognitionHiveReadModel', () => {
       }),
     ).toEqual([]);
   });
+
+  it('reflows only the changed connected component and preserves unrelated cells', () => {
+    db.exec(`
+      INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
+      VALUES ('cognition-3', 'revision-3', 'ACTIVE', 1);
+      INSERT INTO cg_revisions (
+        cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope,
+        scope_project_id, scope_agent_registration_id, allowed_influence_json, temporal_validity,
+        uncertainty, assertion, created_by_operation_id, created_at_ms, deleted_at_ms, delete_reason_code
+      ) VALUES
+        ('revision-3', 'cognition-3', 1, 'Unaffected cognition.', 'ProjectDecision', 'PROJECT', 'project-1', NULL, '[]', 'STANDING', 'LOW', 'USER_CONFIRMED', 'operation-3', 1, NULL, NULL);
+    `);
+    const hive = new CognitionHiveReadModel(db, new ReadModelStore(db));
+    hive.rebuildProject('project-1', 10);
+    const unaffectedBefore = db.get<{ axial_q: number; axial_r: number; layout_version: number }>(
+      `SELECT axial_q, axial_r, layout_version FROM app_cognition_hive_cells
+       WHERE project_id = 'project-1' AND cognition_id = 'cognition-3'`,
+    );
+
+    db.exec(`
+      INSERT INTO cg_revisions (
+        cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope,
+        scope_project_id, scope_agent_registration_id, allowed_influence_json, temporal_validity,
+        uncertainty, assertion, created_by_operation_id, created_at_ms, deleted_at_ms, delete_reason_code
+      ) VALUES
+        ('revision-1b', 'cognition-1', 2, 'Keep this architecture deliberately simple.', 'ProjectDecision', 'PROJECT', 'project-1', NULL, '["CONTEXT"]', 'STANDING', 'LOW', 'USER_CONFIRMED', 'operation-1b', 2, NULL, NULL);
+      UPDATE cg_cognitions SET current_revision_id = 'revision-1b' WHERE cognition_id = 'cognition-1';
+      CREATE TRIGGER reject_unrelated_hive_delete
+      BEFORE DELETE ON app_cognition_hive_cells
+      WHEN OLD.project_id = 'project-1' AND OLD.cognition_id = 'cognition-3'
+      BEGIN
+        SELECT RAISE(FAIL, 'unrelated Hive component was rebuilt');
+      END;
+    `);
+
+    expect(hive.applyCognition('cognition-1', 20)).toEqual(
+      expect.arrayContaining([{ projectId: 'project-1', entityId: 'cognition-1', kind: 'upsert' }]),
+    );
+    expect(
+      db.get<{ axial_q: number; axial_r: number; layout_version: number }>(
+        `SELECT axial_q, axial_r, layout_version FROM app_cognition_hive_cells
+         WHERE project_id = 'project-1' AND cognition_id = 'cognition-3'`,
+      ),
+    ).toEqual(unaffectedBefore);
+  });
+
+  it('materializes 16,384 isolated cognitions without expanding them into SQL variables', () => {
+    const rows = 16_384;
+    db.transaction(() => {
+      for (let index = 3; index < rows + 3; index += 1) {
+        const cognitionId = `bulk-cognition-${String(index).padStart(5, '0')}`;
+        const revisionId = `bulk-revision-${String(index).padStart(5, '0')}`;
+        db.run(
+          `INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
+           VALUES (?, ?, 'ACTIVE', 1)`,
+          cognitionId,
+          revisionId,
+        );
+        db.run(
+          `INSERT INTO cg_revisions (
+             cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope,
+             scope_project_id, scope_agent_registration_id, allowed_influence_json, temporal_validity,
+             uncertainty, assertion, created_by_operation_id, created_at_ms, deleted_at_ms, delete_reason_code
+           ) VALUES (?, ?, 1, ?, 'ProjectDecision', 'PROJECT', 'project-1', NULL, '[]', 'STANDING', 'LOW', 'USER_CONFIRMED', ?, 1, NULL, NULL)`,
+          revisionId,
+          cognitionId,
+          `Bulk cognition ${index}`,
+          `bulk-operation-${index}`,
+        );
+      }
+    });
+    const hive = new CognitionHiveReadModel(db, new ReadModelStore(db));
+
+    expect(hive.rebuildProject('project-1', 10)).toBe(true);
+    expect(
+      db.get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM app_cognition_hive_cells WHERE project_id = 'project-1'`,
+      ),
+    ).toEqual({ n: rows + 2 });
+  });
 });

@@ -29,6 +29,13 @@ interface SourceRow {
   row_updated_at_ms: number;
 }
 
+function sourceIsNotDeleted(sourceIdExpression: string): string {
+  return `NOT EXISTS (
+    SELECT 1 FROM dl_deletion_tombstones AS tombstone
+    WHERE tombstone.target_type = 'source' AND tombstone.source_id = ${sourceIdExpression}
+  )`;
+}
+
 export class SourceLibraryReadModel implements LifecycleParticipant {
   readonly participantId = 'source-library-read-model';
 
@@ -139,7 +146,7 @@ export class SourceLibraryReadModel implements LifecycleParticipant {
     sourceKind: 'AGENT_CONVERSATION' | 'MANUAL_FILE' | null;
     coverageState: 'WAITING' | 'PROCESSED' | 'FAILED' | null;
   }): SourceLibraryRow[] {
-    const predicates = ['project_id = ?'];
+    const predicates = ['row.project_id = ?', sourceIsNotDeleted('row.source_id')];
     const parameters: Array<string | number> = [input.projectId];
     if (input.sourceKind !== null) {
       predicates.push('source_kind = ?');
@@ -158,7 +165,7 @@ export class SourceLibraryReadModel implements LifecycleParticipant {
       `SELECT source_id, project_id, source_kind, latest_revision_id, latest_revision_seq,
               latest_revision_kind, received_at_ms, evidence_span_count,
               referenced_operation_count, coverage_state, row_updated_at_ms
-       FROM app_source_library_rows WHERE ${predicates.join(' AND ')}
+       FROM app_source_library_rows AS row WHERE ${predicates.join(' AND ')}
        ORDER BY received_at_ms DESC, source_id DESC LIMIT ?`,
       ...parameters,
     ).map((row) => ({
@@ -180,7 +187,8 @@ export class SourceLibraryReadModel implements LifecycleParticipant {
       `SELECT source_id, project_id, source_kind, latest_revision_id, latest_revision_seq,
               latest_revision_kind, received_at_ms, evidence_span_count,
               referenced_operation_count, coverage_state, row_updated_at_ms
-       FROM app_source_library_rows WHERE source_id = ? AND project_id = ?`,
+       FROM app_source_library_rows AS row
+       WHERE row.source_id = ? AND row.project_id = ? AND ${sourceIsNotDeleted('row.source_id')}`,
       sourceId,
       projectId,
     );

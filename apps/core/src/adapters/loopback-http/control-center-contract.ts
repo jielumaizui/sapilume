@@ -264,6 +264,8 @@ export const SourceDeleteResponseSchema = z
     sourceGeneration: z.number().int().min(1),
     status: z.enum(['pending', 'completed', 'failed']),
     completed: z.boolean(),
+    /** Support projection failure never changes the committed deletion outcome. */
+    warningCode: z.literal('ACTIVITY_LOG_WRITE_FAILED').nullable(),
   })
   .strict();
 export type SourceDeleteResponse = z.infer<typeof SourceDeleteResponseSchema>;
@@ -428,9 +430,53 @@ export const CognitionDetailResponseSchema = z
     effectiveScope: z.string().min(1),
     allowedInfluence: z.array(z.string().min(1)),
     sourceIds: z.array(z.string().min(1)),
+    /** The newest non-invalidated local Context pack containing this cognition. */
+    contextPackId: z.string().min(1).nullable(),
   })
   .strict();
 export type CognitionDetailResponse = z.infer<typeof CognitionDetailResponseSchema>;
+
+const ContextReasonCodeViewSchema = z.enum([
+  'INCLUDED_SCOPE_MATCH',
+  'INCLUDED_TASK_RELEVANT',
+  'INCLUDED_USER_DIRECTIVE_PRIORITY',
+  'EXCLUDED_SCOPE_MISMATCH',
+  'EXCLUDED_RETRACTED',
+  'EXCLUDED_DATA_INELIGIBLE',
+  'EXCLUDED_SOURCE_DELETED',
+  'EXCLUDED_INFLUENCE_NOT_APPLICABLE',
+  'EXCLUDED_LOW_RELEVANCE',
+  'EXCLUDED_TRUNCATED_BY_BUDGET',
+  'TYPE_CAP_APPLIED',
+  'SCOPE_CEILING_APPLIED',
+  'DUPLICATE_REINFORCED',
+  'SOURCE_ROLE_LIMIT_APPLIED',
+  'QUERY_TRUNCATED',
+]);
+
+export const ContextPackExplanationResponseSchema = z
+  .object({
+    packId: z.string().min(1),
+    projectId: z.string().min(1),
+    truncated: z.boolean(),
+    decisions: z.array(z.object({
+      cognitionId: z.string().min(1).nullable(),
+      cognitiveRevisionId: z.string().min(1).nullable(),
+      outcome: z.enum(['INCLUDED', 'EXCLUDED']),
+      reasonCodes: z.array(ContextReasonCodeViewSchema).min(1).max(16),
+      onDemand: z.boolean(),
+      item: z.object({
+        cognitionId: z.string().min(1),
+        cognitiveRevisionId: z.string().min(1),
+        statement: z.string().min(1),
+        type: z.string().min(1),
+        effectiveScope: z.string().min(1),
+        allowedInfluence: z.array(z.string().min(1)),
+      }).strict().nullable(),
+    }).strict()).max(100),
+  })
+  .strict();
+export type ContextPackExplanationResponse = z.infer<typeof ContextPackExplanationResponseSchema>;
 
 /** Typed ConfigurationCatalog entry as the Settings page renders it. */
 export const ConfigurationEntryViewSchema = z
@@ -773,6 +819,8 @@ export const BrowserCognitionCommandRequestSchema = z
     cognitionId: z.string().min(1).nullable().default(null),
     requestedScope: EffectiveCognitionScopeSchema.nullable().default(null),
     scopeAgentRegistrationId: z.string().min(1).nullable().default(null),
+    /** The browser scope dialog's explicit confirmation, never an MCP flag. */
+    scopeConfirmation: z.literal(true).nullable().default(null),
     idempotencyKey: z.string().min(1).max(200),
   })
   .strict()
@@ -828,6 +876,27 @@ export const BrowserCognitionCommandRequestSchema = z
         code: 'custom',
         path: ['scopeAgentRegistrationId'],
         message: 'only a scope change carries an agent registration',
+      });
+    }
+    if (
+      command.scopeConfirmation !== null &&
+      (command.operation !== 'CHANGE_SCOPE' || command.requestedScope !== 'USER_GLOBAL')
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['scopeConfirmation'],
+        message: 'only a user-global scope change may carry a browser scope confirmation',
+      });
+    }
+    if (
+      command.operation === 'CHANGE_SCOPE' &&
+      command.requestedScope === 'USER_GLOBAL' &&
+      command.scopeConfirmation === null
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['scopeConfirmation'],
+        message: 'a browser user-global scope change requires explicit confirmation',
       });
     }
     if (

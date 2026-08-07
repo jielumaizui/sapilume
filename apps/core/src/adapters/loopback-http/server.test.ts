@@ -56,6 +56,7 @@ import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { SourceIngestion } from '../../application/source-ingestion.js';
+import { SourceDeletionCommandCoordinator } from '../../application/source-deletion-command.js';
 import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
@@ -201,9 +202,10 @@ async function makeServerOptions(
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 30_000,
   });
+  const context = new DeterministicContextPort();
   const agentRuntime = new AgentRuntime(
     new SqliteAgentRuntimeRepository(db),
-    new DeterministicContextPort(),
+    context,
     1500,
   );
   const agentGateway = new LocalAgentGateway({
@@ -260,6 +262,8 @@ async function makeServerOptions(
     claimLeaseMs: 30_000,
   });
   await agentGateway.syncCatalog({ initialDeploymentSync: true });
+  const needsAttention = new NeedsAttention(db);
+  const activityLog = new ActivityLog(db);
   return {
     host: '127.0.0.1',
     runtimeId: 'runtime-test-1',
@@ -272,8 +276,8 @@ async function makeServerOptions(
     canonicalHostname: TEST_CANONICAL_HOSTNAME,
     sessionBootstrap: new WebSessionBootstrap(TEST_BOOTSTRAP_CREDENTIAL, 30_000),
     connectorBootstrapCredential: TEST_CONNECTOR_CREDENTIAL,
-    needsAttention: new NeedsAttention(db),
-    activityLog: new ActivityLog(db),
+    needsAttention,
+    activityLog,
     diagnosticsReadModel: new DiagnosticsReadModel(db, new ActivityLog(db), readModelStore),
     backupRestore: {
       create: () => Promise.reject(new Error('backupRestore not wired in this test')),
@@ -287,8 +291,17 @@ async function makeServerOptions(
       });
       return ingestion;
     })(),
+    sourceDeletionCommands: new SourceDeletionCommandCoordinator({
+      dataLifecycle,
+      activitySupport: {
+        transact: <T>(operation: () => T): T => db.transaction(operation),
+        activityLog,
+        needsAttention,
+      },
+    }),
     sourceEvidence,
     cognition: sharedCognition,
+    context,
     sourceLibraryReadModel,
     cognitionWorkshopReadModel,
     cognitionHiveReadModel,
@@ -3991,6 +4004,58 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
     await app.close();
   });
 
+  it('exposes a browser cognition receipt only to its session channel and Project', async () => {
+    const options = await makeServerOptions(db, DETECTED);
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    const projectId = options.userControl.createProject('Alpha').projectId;
+    const otherProjectId = options.userControl.createProject('Beta').projectId;
+    grantRouteModel(options, projectId);
+    const target = seedEvidence(options, projectId, '请记住：browser-status-marker。');
+    const headers = {
+      host: canonicalHost(TEST_PORT),
+      origin: canonicalOrigin(TEST_PORT),
+      'x-sapilume-web-session': sessionToken,
+      'x-sapilume-csrf': csrf,
+      'content-type': 'application/json',
+    };
+    const submitted = await app.inject({
+      method: 'POST',
+      url: '/api/v1/cognition-commands',
+      headers,
+      payload: {
+        operation: 'REMEMBER',
+        commandText: '记住这个',
+        projectId,
+        evidenceRefs: [target.evidenceSpanId],
+        idempotencyKey: 'browser-status-key',
+      },
+    });
+    const operationId = submitted.json().operationId as string;
+
+    const status = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cognition-commands/${operationId}?projectId=${projectId}`,
+      headers: { host: canonicalHost(TEST_PORT), 'x-sapilume-web-session': sessionToken },
+    });
+    expect(status.statusCode).toBe(200);
+    expect(status.json()).toMatchObject({ outcome: 'FINAL', operationId, finalResult: 'SAVED' });
+
+    const otherProject = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cognition-commands/${operationId}?projectId=${otherProjectId}`,
+      headers: { host: canonicalHost(TEST_PORT), 'x-sapilume-web-session': sessionToken },
+    });
+    expect(otherProject.statusCode).toBe(404);
+    const noSession = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cognition-commands/${operationId}?projectId=${projectId}`,
+      headers: { host: canonicalHost(TEST_PORT) },
+    });
+    expect(noSession.statusCode).toBe(401);
+    await app.close();
+  });
+
   it('guards the browser cognition command with the web session and CSRF token', async () => {
     const options = await makeServerOptions(db, DETECTED);
     const app = buildControlCenterServer({ ...options, port: TEST_PORT });
@@ -4085,6 +4150,7 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
         cognitionId,
         requestedScope: 'USER_GLOBAL',
         scopeAgentRegistrationId: null,
+        scopeConfirmation: true,
         idempotencyKey: 'browser-direct-scope',
       },
     });
@@ -4187,6 +4253,102 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
     await app.close();
   });
 
+  it('returns the committed deletion receipt when Activity Log support writes fail', async () => {
+    const options = await makeServerOptions(db, DETECTED);
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    const projectId = options.userControl.createProject('Deletion support failure').projectId;
+    const target = seedEvidence(options, projectId, 'activity-log-delete-marker');
+    const headers = {
+      host: canonicalHost(TEST_PORT),
+      origin: canonicalOrigin(TEST_PORT),
+      'x-sapilume-web-session': sessionToken,
+      'x-sapilume-csrf': csrf,
+      'content-type': 'application/json',
+    };
+    db.exec(`
+      CREATE TRIGGER test_reject_source_delete_activity
+      BEFORE INSERT ON app_activity_log
+      WHEN NEW.kind = 'SOURCE_DELETE_REQUESTED'
+      BEGIN
+        SELECT RAISE(ABORT, 'test activity log failure');
+      END;
+    `);
+
+    const deleted = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/sources/${encodeURIComponent(target.sourceId)}`,
+      headers,
+      payload: { projectId, expectedSourceGeneration: 1, confirm: true },
+    });
+    expect(deleted.statusCode).toBe(200);
+    expect(deleted.json()).toMatchObject({
+      sourceId: target.sourceId,
+      operationId: expect.any(String),
+      deletionGeneration: 1,
+      warningCode: 'ACTIVITY_LOG_WRITE_FAILED',
+    });
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')).toEqual({ n: 1 });
+    expect(
+      db.get<{ state: string }>(
+        "SELECT state FROM app_needs_attention WHERE code = 'ACTIVITY_LOG_WRITE_FAILED' AND object_key = 'SOURCE_DELETE_REQUESTED'",
+      ),
+    ).toEqual({ state: 'open' });
+
+    db.exec('DROP TRIGGER test_reject_source_delete_activity;');
+    await app.close();
+  });
+
+  it('keeps the deletion receipt truthful when both support projections fail', async () => {
+    const options = await makeServerOptions(db, DETECTED);
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    const projectId = options.userControl.createProject('Deletion dual support failure').projectId;
+    const target = seedEvidence(options, projectId, 'dual-support-delete-marker');
+    const headers = {
+      host: canonicalHost(TEST_PORT),
+      origin: canonicalOrigin(TEST_PORT),
+      'x-sapilume-web-session': sessionToken,
+      'x-sapilume-csrf': csrf,
+      'content-type': 'application/json',
+    };
+    db.exec(`
+      CREATE TRIGGER test_reject_source_delete_activity_again
+      BEFORE INSERT ON app_activity_log
+      WHEN NEW.kind = 'SOURCE_DELETE_REQUESTED'
+      BEGIN
+        SELECT RAISE(ABORT, 'test activity log failure');
+      END;
+      CREATE TRIGGER test_reject_source_delete_attention
+      BEFORE INSERT ON app_needs_attention
+      WHEN NEW.code = 'ACTIVITY_LOG_WRITE_FAILED'
+      BEGIN
+        SELECT RAISE(ABORT, 'test attention failure');
+      END;
+    `);
+
+    const deleted = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/sources/${encodeURIComponent(target.sourceId)}`,
+      headers,
+      payload: { projectId, expectedSourceGeneration: 1, confirm: true },
+    });
+    expect(deleted.statusCode).toBe(200);
+    expect(deleted.json()).toMatchObject({
+      sourceId: target.sourceId,
+      operationId: expect.any(String),
+      deletionGeneration: 1,
+      warningCode: 'ACTIVITY_LOG_WRITE_FAILED',
+    });
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')).toEqual({ n: 1 });
+
+    db.exec(`
+      DROP TRIGGER test_reject_source_delete_attention;
+      DROP TRIGGER test_reject_source_delete_activity_again;
+    `);
+    await app.close();
+  });
+
   it('keeps a failed delete visible and retries the original operation without minting another tombstone', async () => {
     const options = await makeServerOptions(db, DETECTED);
     const app = buildControlCenterServer({ ...options, port: TEST_PORT });
@@ -4282,6 +4444,150 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
       failure: null,
     });
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')).toEqual({ n: 1 });
+    await app.close();
+  });
+
+  it('fails all cognition-space reads closed when an earlier deletion participant is blocked', async () => {
+    const options = await makeServerOptions(db, DETECTED);
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    const projectId = options.userControl.createProject('Deletion read barrier').projectId;
+    grantRouteModel(options, projectId);
+    const target = seedEvidence(options, projectId, '请记住：deletion-read-barrier-marker。');
+    const headers = {
+      host: canonicalHost(TEST_PORT),
+      origin: canonicalOrigin(TEST_PORT),
+      'x-sapilume-web-session': sessionToken,
+      'x-sapilume-csrf': csrf,
+      'content-type': 'application/json',
+    };
+    const remembered = await app.inject({
+      method: 'POST',
+      url: '/api/v1/cognition-commands',
+      headers,
+      payload: {
+        operation: 'REMEMBER',
+        commandText: '记住删除屏障来源。',
+        projectId,
+        evidenceRefs: [target.evidenceSpanId],
+        exactQuote: null,
+        idempotencyKey: 'deletion-read-barrier-seed',
+      },
+    });
+    const cognitionId = remembered.json().cognitionId as string;
+
+    const readHeaders = { host: canonicalHost(TEST_PORT), 'x-sapilume-web-session': sessionToken };
+    expect((await app.inject({ method: 'GET', url: `/api/v1/sources?projectId=${projectId}`, headers: readHeaders })).json())
+      .toMatchObject({ rows: [{ sourceId: target.sourceId }] });
+    expect((await app.inject({ method: 'GET', url: `/api/v1/cognition-operations?projectId=${projectId}`, headers: readHeaders })).json())
+      .toMatchObject({ rows: [{ resultRevisionId: expect.any(String) }] });
+    expect((await app.inject({ method: 'GET', url: `/api/v1/cognitions?projectId=${projectId}`, headers: readHeaders })).json())
+      .toMatchObject({ rows: [{ cognitionId }] });
+    expect((await app.inject({
+      method: 'GET',
+      url: `/api/v1/cognition-hive/tiles?projectId=${projectId}&minTileQ=-10&maxTileQ=10&minTileR=-10&maxTileR=10`,
+      headers: readHeaders,
+    })).json()).toMatchObject({ cells: [{ cognitionId }] });
+
+    // The lexical participant is first. Its failure leaves all three ReadModel
+    // participants un-applied, which used to expose their stale projections.
+    db.exec(`
+      CREATE TRIGGER test_reject_lexical_delete
+      BEFORE UPDATE OF claim_token ON dl_lifecycle_participant_results
+      WHEN NEW.participant_name = 'cognition-lexical-index'
+        AND OLD.claim_token IS NULL AND NEW.claim_token IS NOT NULL
+      BEGIN
+        SELECT RAISE(FAIL, 'test lexical lifecycle failure');
+      END;
+    `);
+    await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/sources/${encodeURIComponent(target.sourceId)}`,
+      headers,
+      payload: { projectId, expectedSourceGeneration: 1, confirm: true },
+    });
+    // The command's HTTP warning semantics are tested separately. This test
+    // deliberately makes the first participant fail after the barrier commit.
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')?.n).toBe(1);
+
+    expect((await app.inject({ method: 'GET', url: `/api/v1/sources?projectId=${projectId}`, headers: readHeaders })).json())
+      .toMatchObject({ rows: [] });
+    expect((await app.inject({ method: 'GET', url: `/api/v1/cognition-operations?projectId=${projectId}`, headers: readHeaders })).json())
+      .toMatchObject({ rows: [] });
+    expect((await app.inject({ method: 'GET', url: `/api/v1/cognitions?projectId=${projectId}`, headers: readHeaders })).json())
+      .toMatchObject({ rows: [] });
+    expect((await app.inject({
+      method: 'GET',
+      url: `/api/v1/cognition-hive/tiles?projectId=${projectId}&minTileQ=-10&maxTileQ=10&minTileR=-10&maxTileR=10`,
+      headers: readHeaders,
+    })).json()).toMatchObject({ cells: [] });
+
+    db.exec('DROP TRIGGER test_reject_lexical_delete;');
+    await app.close();
+  });
+
+  it('exposes full Context explanations only through the local session and matching Project', async () => {
+    const options = await makeServerOptions(db, DETECTED);
+    const projectId = options.userControl.createProject('Context explanation').projectId;
+    const otherProjectId = options.userControl.createProject('Other Context project').projectId;
+    options.context = {
+      latestPackForCognition: () => 'pack-context-1',
+      explain: ({ packId, projectId: requestedProjectId, cognitionId }) =>
+        packId === 'pack-context-1' && requestedProjectId === projectId
+          ? {
+              packId,
+              projectId,
+              agentRegistrationId: 'agent-1',
+              truncated: false,
+              decisions: [{
+                cognitionId: cognitionId ?? 'cognition-1',
+                revisionId: 'revision-1',
+                outcome: 'INCLUDED' as const,
+                reasonCodes: ['INCLUDED_SCOPE_MATCH' as const, 'INCLUDED_TASK_RELEVANT' as const],
+                onDemand: false,
+                item: {
+                  cognitionId: cognitionId ?? 'cognition-1',
+                  revisionId: 'revision-1',
+                  statement: 'Use the blue deployment policy.',
+                  type: 'ProjectDecision' as const,
+                  effectiveScope: 'PROJECT',
+                  allowedInfluence: ['RETRIEVAL' as const],
+                  sourceIds: ['source-1'],
+                  inclusionCodes: ['INCLUDED_SCOPE_MATCH' as const],
+                },
+              }],
+            }
+          : null,
+    };
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
+    const unauthenticated = await app.inject({
+      method: 'GET',
+      url: `/api/v1/context-packs/pack-context-1/explanation?projectId=${projectId}`,
+      headers: { host: canonicalHost(TEST_PORT) },
+    });
+    expect(unauthenticated.statusCode).toBe(401);
+    const { sessionToken } = await bootstrapSession(app, TEST_PORT);
+    const headers = { host: canonicalHost(TEST_PORT), 'x-sapilume-web-session': sessionToken };
+    const delivered = await app.inject({
+      method: 'GET',
+      url: `/api/v1/context-packs/pack-context-1/explanation?projectId=${projectId}&cognitionId=cognition-1`,
+      headers,
+    });
+    expect(delivered.statusCode).toBe(200);
+    expect(delivered.json()).toMatchObject({
+      packId: 'pack-context-1',
+      decisions: [{
+        cognitionId: 'cognition-1',
+        cognitiveRevisionId: 'revision-1',
+        reasonCodes: ['INCLUDED_SCOPE_MATCH', 'INCLUDED_TASK_RELEVANT'],
+      }],
+    });
+    const foreign = await app.inject({
+      method: 'GET',
+      url: `/api/v1/context-packs/pack-context-1/explanation?projectId=${otherProjectId}`,
+      headers,
+    });
+    expect(foreign.statusCode).toBe(404);
     await app.close();
   });
 
@@ -4468,7 +4774,10 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
       },
     });
     expect(scopeChange.statusCode).toBe(200);
-    expect(scopeChange.json()).toMatchObject({ outcome: 'FINAL', finalResult: 'SAVED' });
+    // Binding authenticates the caller, but does not attest a person's explicit
+    // consent to broaden a cognition to every project. The internal protocol has
+    // no browser-dialog authorization basis, so this is terminal and non-mutating.
+    expect(scopeChange.json()).toMatchObject({ outcome: 'FINAL', finalResult: 'NEEDS_SCOPE' });
     await app.close();
   });
 

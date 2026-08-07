@@ -11,6 +11,7 @@
     "build": "pnpm -r build",
     "test": "pnpm -r build && pnpm -r --if-present test",
     "test:e2e": "pnpm build && playwright test",
+    "test:performance": "pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.e2e.json"
   },
   "devDependencies": {

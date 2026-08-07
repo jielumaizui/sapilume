@@ -132,7 +132,7 @@ function frozenPack(base: PreparedContextPack, packIdentity: string, content: st
     ...base,
     packIdentity,
     items: [item],
-    decisions: [{ revisionId: item.revisionId, outcome: 'INCLUDED', reasonCodes: item.inclusionCodes }],
+    decisions: [{ cognitionId: item.cognitionId, revisionId: item.revisionId, outcome: 'INCLUDED', reasonCodes: item.inclusionCodes }],
     renderedContent: content,
   };
 }

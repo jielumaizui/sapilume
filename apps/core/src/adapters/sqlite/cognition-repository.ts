@@ -109,6 +109,10 @@ const RevisionHeadSchema = z
     effectiveScope: EffectiveCognitionScopeSchema,
     scopeProjectId: z.string().min(1),
     scopeAgentRegistrationId: z.string().min(1).nullable(),
+    scopeAuthorization: z.object({
+      kind: z.enum(['COMMAND_TEXT', 'BROWSER_SCOPE_DIALOG']),
+      commandId: z.string().min(1),
+    }).strict().nullable(),
     allowedInfluence: z.array(AllowedInfluenceSchema).min(1),
     uncertainty: CognitionModelUncertaintySchema,
     assertion: z.enum(['USER_CONFIRMED', 'AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']),
@@ -817,6 +821,7 @@ export class SqliteCognitionRepository implements CognitionRepository {
   }
 
   insertCognitionWithFirstRevision(record: CognitionCommitInsert): void {
+    this.requireScopeAuthorization(record.effectiveScope, record.scopeAuthorization);
     this.requireOne(
       this.db.run(
         `INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
@@ -832,8 +837,8 @@ export class SqliteCognitionRepository implements CognitionRepository {
            (cognitive_revision_id, cognition_id, revision_no, statement, type,
             effective_scope, scope_project_id, scope_agent_registration_id,
             allowed_influence_json, temporal_validity, uncertainty, assertion,
-            created_by_operation_id, created_at_ms)
-         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            created_by_operation_id, scope_authorization_kind, scope_authorization_command_id, created_at_ms)
+         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.revisionId,
         record.cognitionId,
         record.statement,
@@ -846,6 +851,8 @@ export class SqliteCognitionRepository implements CognitionRepository {
         record.uncertainty,
         record.assertion,
         record.createdByOperationId,
+        record.scopeAuthorization?.kind ?? null,
+        record.scopeAuthorization?.commandId ?? null,
         record.createdAtMs,
       ),
     );
@@ -1065,6 +1072,8 @@ export class SqliteCognitionRepository implements CognitionRepository {
       effective_scope: string;
       scope_project_id: string;
       scope_agent_registration_id: string | null;
+      scope_authorization_kind: 'COMMAND_TEXT' | 'BROWSER_SCOPE_DIALOG' | null;
+      scope_authorization_command_id: string | null;
       allowed_influence_json: string;
       uncertainty: string;
       assertion: string;
@@ -1076,6 +1085,7 @@ export class SqliteCognitionRepository implements CognitionRepository {
       `SELECT revision.cognitive_revision_id, revision.cognition_id, revision.revision_no,
               revision.statement, revision.type, revision.effective_scope,
               revision.scope_project_id, revision.scope_agent_registration_id,
+              revision.scope_authorization_kind, revision.scope_authorization_command_id,
               revision.allowed_influence_json, revision.uncertainty, revision.assertion, revision.created_at_ms,
               cognition.lifecycle, cognition.current_revision_id, revision.deleted_at_ms
        FROM cg_revisions AS revision
@@ -1086,6 +1096,15 @@ export class SqliteCognitionRepository implements CognitionRepository {
     if (row === undefined) {
       return null;
     }
+    const hasScopeAuthorization =
+      row.scope_authorization_kind !== null || row.scope_authorization_command_id !== null;
+    if (
+      (row.scope_authorization_kind === null) !== (row.scope_authorization_command_id === null) ||
+      (row.effective_scope === 'USER_GLOBAL' && !hasScopeAuthorization) ||
+      (row.effective_scope !== 'USER_GLOBAL' && hasScopeAuthorization)
+    ) {
+      throw new CognitionStateCorrupt();
+    }
     const parsed = RevisionHeadSchema.safeParse({
       revisionId: row.cognitive_revision_id,
       cognitionId: row.cognition_id,
@@ -1095,6 +1114,10 @@ export class SqliteCognitionRepository implements CognitionRepository {
       effectiveScope: row.effective_scope,
       scopeProjectId: row.scope_project_id,
       scopeAgentRegistrationId: row.scope_agent_registration_id,
+      scopeAuthorization:
+        row.scope_authorization_kind === null || row.scope_authorization_command_id === null
+          ? null
+          : { kind: row.scope_authorization_kind, commandId: row.scope_authorization_command_id },
       allowedInfluence: JSON.parse(row.allowed_influence_json),
       uncertainty: row.uncertainty,
       assertion: row.assertion,
@@ -1222,14 +1245,15 @@ export class SqliteCognitionRepository implements CognitionRepository {
   }
 
   insertRevisionSuccessor(record: CognitionSuccessorInsert): void {
+    this.requireScopeAuthorization(record.effectiveScope, record.scopeAuthorization);
     this.requireOne(
       this.db.run(
         `INSERT INTO cg_revisions
            (cognitive_revision_id, cognition_id, revision_no, statement, type,
             effective_scope, scope_project_id, scope_agent_registration_id,
             allowed_influence_json, temporal_validity, uncertainty, assertion,
-            created_by_operation_id, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'STANDING', ?, ?, ?, ?)`,
+            created_by_operation_id, scope_authorization_kind, scope_authorization_command_id, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'STANDING', ?, ?, ?, ?, ?, ?)`,
         record.revisionId,
         record.cognitionId,
         record.revisionNo,
@@ -1242,6 +1266,8 @@ export class SqliteCognitionRepository implements CognitionRepository {
         record.uncertainty,
         record.assertion,
         record.createdByOperationId,
+        record.scopeAuthorization?.kind ?? null,
+        record.scopeAuthorization?.commandId ?? null,
         record.createdAtMs,
       ),
     );
@@ -1301,6 +1327,16 @@ export class SqliteCognitionRepository implements CognitionRepository {
         expectedCurrentRevisionId,
       ).changes === 1
     );
+  }
+
+  private requireScopeAuthorization(
+    effectiveScope: CognitionCommitInsert['effectiveScope'],
+    scopeAuthorization: CognitionCommitInsert['scopeAuthorization'],
+  ): void {
+    const hasAuthorization = scopeAuthorization !== null && scopeAuthorization !== undefined;
+    if ((effectiveScope === 'USER_GLOBAL') !== hasAuthorization) {
+      throw new CognitionStateCorrupt();
+    }
   }
 
   getCurrentHead(cognitionId: string): CognitionRevisionHeadRecord | null {

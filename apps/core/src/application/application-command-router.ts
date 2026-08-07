@@ -163,10 +163,16 @@ export class ApplicationCommandRouter {
     return this.toOutcome(view);
   }
 
-  /** Browser status-by-replay: the command id belongs to the replayed key. */
-  browserCommandStatus(operationId: string): CognitionCommandOutcome | null {
+  /**
+   * Browser status is a Project-scoped receipt, not a general operation
+   * lookup.  A browser session may only observe its own channel's command in
+   * the currently selected Project; MCP and cross-Project ids are therefore
+   * indistinguishable from unknown.
+   */
+  browserCommandStatus(operationId: string, projectId: string): CognitionCommandOutcome | null {
     const view = this.dependencies.cognition.commandView(operationId);
-    return view === null ? null : this.toOutcome(view);
+    if (view === null || view.channel !== 'BROWSER' || view.projectId !== projectId) return null;
+    return this.toOutcome(view);
   }
 
   private commandAgentRegistrationId(commandId: string): string | null {

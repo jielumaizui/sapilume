@@ -10,6 +10,7 @@ import {
   ConfigurationCatalogResponseSchema,
   ConfigurationHistoryResponseSchema,
   CognitionDetailResponseSchema,
+  ContextPackExplanationResponseSchema,
   CognitionListResponseSchema,
   ControlCenterErrorSchema,
   ControlCenterSessionBootstrapSchema,
@@ -38,6 +39,7 @@ import {
   type DataUseOverview,
   type LlmModelProfileView,
   type CognitionDetailResponse,
+  type ContextPackExplanationResponse,
   type CognitionListResponse,
   type HiveChangesResponse,
   type HiveTileResponse,
@@ -106,6 +108,8 @@ type GetPath =
   | '/api/v1/cognitions'
   | '/api/v1/cognition-hive/tiles'
   | '/api/v1/cognition-hive/changes'
+  | `/api/v1/cognition-commands/${string}`
+  | `/api/v1/context-packs/${string}/explanation`
   | '/api/v1/diagnostics/f1';
 
 /** A failed command whose Core-owned reason code remains available to its caller. */
@@ -558,6 +562,7 @@ export class ControlCenterClient {
     cognitionId?: string | undefined;
     requestedScope?: 'PROJECT' | 'PROJECT_AGENT' | 'USER_GLOBAL' | undefined;
     scopeAgentRegistrationId?: string | undefined;
+    scopeConfirmation?: true | undefined;
     idempotencyKey: string;
   }): Promise<BrowserCognitionCommandResponse> {
     return this.enqueueCommand(async () =>
@@ -571,9 +576,23 @@ export class ControlCenterClient {
           cognitionId: input.cognitionId ?? null,
           requestedScope: input.requestedScope ?? null,
           scopeAgentRegistrationId: input.scopeAgentRegistrationId ?? null,
+          scopeConfirmation: input.scopeConfirmation ?? null,
           idempotencyKey: input.idempotencyKey,
         }),
       ),
+    );
+  }
+
+  cognitionCommandStatus(
+    operationId: string,
+    projectId: string,
+    signal?: AbortSignal,
+  ): Promise<BrowserCognitionCommandResponse> {
+    return this.read(
+      BrowserCognitionCommandResponseSchema,
+      `/api/v1/cognition-commands/${encodeURIComponent(operationId)}` as GetPath,
+      { projectId },
+      signal,
     );
   }
 
@@ -772,6 +791,20 @@ export class ControlCenterClient {
 
   cognitionDetail(cognitionId: string, projectId: string, signal?: AbortSignal): Promise<CognitionDetailResponse> {
     return this.read(CognitionDetailResponseSchema, `/api/v1/cognitions/${encodeURIComponent(cognitionId)}` as GetPath, { projectId }, signal);
+  }
+
+  contextPackExplanation(
+    packId: string,
+    projectId: string,
+    cognitionId?: string,
+    signal?: AbortSignal,
+  ): Promise<ContextPackExplanationResponse> {
+    return this.read(
+      ContextPackExplanationResponseSchema,
+      `/api/v1/context-packs/${encodeURIComponent(packId)}/explanation` as GetPath,
+      { projectId, ...(cognitionId === undefined ? {} : { cognitionId }) },
+      signal,
+    );
   }
 
   hiveTiles(input: {

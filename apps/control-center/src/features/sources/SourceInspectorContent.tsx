@@ -16,6 +16,7 @@ export function SourceInspectorContent({ sourceId }: { sourceId: string }) {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<unknown | null>(null);
+  const [deleteWarning, setDeleteWarning] = useState<'ACTIVITY_LOG_WRITE_FAILED' | null>(null);
   const [deleteOperation, setDeleteOperation] = useState<Awaited<ReturnType<typeof controlCenterClient.sourceDeleteStatus>>>(null);
 
   useEffect(() => {
@@ -90,6 +91,7 @@ export function SourceInspectorContent({ sourceId }: { sourceId: string }) {
         projectId,
         expectedSourceGeneration: deletePreview.sourceGeneration,
       });
+      setDeleteWarning(result.warningCode);
       const status = await controlCenterClient.sourceDeleteStatus(result.sourceId, projectId);
       if (status === null) throw new Error('the committed delete operation has no status receipt');
       setDeleteOperation(status);
@@ -131,6 +133,7 @@ export function SourceInspectorContent({ sourceId }: { sourceId: string }) {
               : t('sourceDeleteProcessing', locale)}
         </p>
         <p>{t('sourceDeleteContextStopped', locale)}</p>
+        {deleteWarning === null ? null : <p role="status">{t('sourceDeleteActivityLogWarning', locale)}</p>}
         {failure === null ? null : (
           <p role="alert">{failure.participantName}: {failure.errorCode} ({failure.attempts})</p>
         )}

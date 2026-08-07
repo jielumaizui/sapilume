@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { CognitionScopeAuthorizationPort } from '../cognition/cognition.js';
+import { userTextAuthorizesUserGlobalScope } from './cognition-scope-authorization.js';
 import {
   classifyModelEndpoint,
   type AgentConnection,
@@ -455,8 +456,9 @@ export class UserControl implements UserControlAccessPort, CognitionScopeAuthori
 
   /**
    * The explicit user action (browser confirmation or MCP command) is the
-   * authority for an expansion; UserControl validates that the requested
-   * target is structurally meaningful and belongs to known local owners.
+   * authority for an expansion. UserControl validates both the requested
+   * target and the auditable authorization basis instead of trusting one
+   * transport's requestedScope field.
    * This does not touch DataUsePermission: cognition scope and permission are
    * deliberately separate state transitions.
    */
@@ -476,14 +478,37 @@ export class UserControl implements UserControlAccessPort, CognitionScopeAuthori
       return {
         effectiveScope: 'PROJECT_AGENT',
         scopeAgentRegistrationId: input.scopeAgentRegistrationId,
+        authorizationBasis: null,
+        authorizationCommandId: null,
       };
     }
     if (input.scopeAgentRegistrationId !== null) {
       throw new UserControlStateCorrupt();
     }
+    if (input.requestedScope !== 'USER_GLOBAL') {
+      return {
+        effectiveScope: input.requestedScope,
+        scopeAgentRegistrationId: null,
+        authorizationBasis: null,
+        authorizationCommandId: null,
+      };
+    }
+    if (input.commandChannel === 'HOOK') {
+      throw new UserControlStateCorrupt();
+    }
+    const browserConfirmation =
+      input.commandChannel === 'BROWSER' && input.authorizationBasis === 'BROWSER_SCOPE_DIALOG';
+    const commandAuthorization =
+      input.authorizationBasis === 'COMMAND_TEXT' &&
+      userTextAuthorizesUserGlobalScope(input.commandText);
+    if (!browserConfirmation && !commandAuthorization) {
+      throw new UserControlStateCorrupt();
+    }
     return {
-      effectiveScope: input.requestedScope,
+      effectiveScope: 'USER_GLOBAL',
       scopeAgentRegistrationId: null,
+      authorizationBasis: browserConfirmation ? 'BROWSER_SCOPE_DIALOG' : 'COMMAND_TEXT',
+      authorizationCommandId: input.commandId,
     };
   }
 

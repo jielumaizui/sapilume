@@ -321,7 +321,11 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         try {
           const result = await createBackup(backupDeps, live.stack.db, input.destinationPath);
           const activity = recordActivityWithAttention(
-            live.stack,
+            {
+              transact: <T>(operation: () => T): T => live.stack.db.transaction(operation),
+              activityLog: live.stack.activityLog,
+              needsAttention: live.stack.needsAttention,
+            },
             'BACKUP_CREATED',
             'backup',
             result.path,
@@ -478,7 +482,11 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
               await fallbackStack.agentGateway.syncCatalog({ initialDeploymentSync: false });
               await fallbackStack.durableWorkRunner.runDueNow();
               supportReportingFailure = recordActivityWithAttention(
-                fallbackStack,
+                {
+                  transact: <T>(operation: () => T): T => fallbackStack.db.transaction(operation),
+                  activityLog: fallbackStack.activityLog,
+                  needsAttention: fallbackStack.needsAttention,
+                },
                 'BACKUP_RESTORE_FAILED',
                 'backup',
                 input.path,
@@ -610,8 +618,10 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         sessionBootstrap,
         backupRestore,
         sourceIngestion: live.stack.sourceIngestion,
+        sourceDeletionCommands: live.stack.sourceDeletionCommands,
         sourceEvidence: live.stack.sourceEvidence,
         cognition: live.stack.cognition,
+        context: live.stack.context,
         sourceLibraryReadModel: live.stack.sourceLibraryReadModel,
         cognitionWorkshopReadModel: live.stack.cognitionWorkshopReadModel,
         cognitionHiveReadModel: live.stack.cognitionHiveReadModel,

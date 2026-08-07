@@ -36,7 +36,7 @@ function sha256Hex(payload: string): string {
   return `sha256:${createHash('sha256').update(payload, 'utf8').digest('hex')}`;
 }
 
-function migrationVersions(first: number, last = 29): number[] {
+function migrationVersions(first: number, last = 32): number[] {
   return Array.from({ length: last - first + 1 }, (_, index) => first + index);
 }
 
@@ -1466,7 +1466,7 @@ describe('sqlite adapter', () => {
        VALUES ('project-restore', 7, 1)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([27, 28, 29]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([27, 28, 29, 30, 31, 32]);
     expect(
       db.all<{ name: string }>("SELECT name FROM pragma_table_info('app_cognition_fts')"),
     ).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'effective_scope' })]));
@@ -1501,6 +1501,11 @@ describe('sqlite adapter', () => {
         expect.objectContaining({ name: 'origin_project_id' }),
       ]),
     );
+    expect(
+      db.all<{ name: string }>("SELECT name FROM pragma_index_list('app_cognition_hive_cells')"),
+    ).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'app_cognition_hive_cells_project_coordinate' }),
+    ]));
     expect(
       db.all<{ version_kind: string; version: number }>(
         'SELECT version_kind, version FROM dl_display_cache_versions ORDER BY version_kind',

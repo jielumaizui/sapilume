@@ -49,4 +49,12 @@ export class DeterministicContextPort implements ContextPort {
     const pack = this.packs.get(input.packIdentity);
     return pack?.runId === input.runId && pack.nativeTurnId === input.nativeTurnId ? pack.summary : null;
   }
+
+  explain(): null {
+    return null;
+  }
+
+  latestPackForCognition(): null {
+    return null;
+  }
 }

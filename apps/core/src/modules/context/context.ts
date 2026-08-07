@@ -4,6 +4,7 @@ import { CONTEXT_RENDERER_VERSION, ContextLexicalCandidateStale } from './contex
 import type {
   ContextDependencies,
   ContextExplanationSummary,
+  ContextPackExplanation,
   ContextPackItem,
   ContextPackSnapshot,
   ContextReasonCode,
@@ -45,21 +46,37 @@ export class Context implements ContextPort {
     const order = new Map(candidateRefs.map((candidate, index) => [candidate.revisionId, index]));
     const items: ContextPackItem[] = [];
     const decisions: Array<{
+      cognitionId: string | null;
       revisionId: string | null;
       outcome: 'INCLUDED' | 'EXCLUDED';
       reasonCodes: readonly ContextReasonCode[];
     }> = [];
-    const candidates = confirmed.filter((candidate) => {
+    const currentByRevision = new Map(confirmed.map((candidate) => [candidate.revisionId, candidate]));
+    const candidates = candidateRefs.flatMap((candidateRef) => {
+      const candidate = currentByRevision.get(candidateRef.revisionId);
+      if (candidate === undefined) {
+        const inspection = this.dependencies.cognition.inspectContextCandidate(candidateRef.revisionId);
+        if (inspection?.kind === 'EXCLUDED') {
+          decisions.push({
+            cognitionId: inspection.cognitionId,
+            revisionId: inspection.revisionId,
+            outcome: 'EXCLUDED',
+            reasonCodes: [inspection.reasonCode],
+          });
+        }
+        return [];
+      }
       const exclusion = exclusionReason(candidate, request, terms);
       if (exclusion === null) {
-        return true;
+        return [candidate];
       }
       decisions.push({
+        cognitionId: candidate.cognitionId,
         revisionId: candidate.revisionId,
         outcome: 'EXCLUDED',
         reasonCodes: [exclusion],
       });
-      return false;
+      return [];
     }).sort((left, right) => rankCandidate(left, right, order, terms));
     let rendered = 'Sapilume cognition:\n';
     let truncated = false;
@@ -71,7 +88,12 @@ export class Context implements ContextPort {
       ];
       const line = renderLine(candidate);
       if (items.length >= this.dependencies.maxItems() || rendered.length + line.length > this.dependencies.outputBudgetChars()) {
-        decisions.push({ revisionId: candidate.revisionId, outcome: 'EXCLUDED', reasonCodes: ['EXCLUDED_TRUNCATED_BY_BUDGET'] });
+        decisions.push({
+          cognitionId: candidate.cognitionId,
+          revisionId: candidate.revisionId,
+          outcome: 'EXCLUDED',
+          reasonCodes: ['EXCLUDED_TRUNCATED_BY_BUDGET'],
+        });
         truncated = true;
         continue;
       }
@@ -86,11 +108,16 @@ export class Context implements ContextPort {
         sourceIds,
         inclusionCodes,
       });
-      decisions.push({ revisionId: candidate.revisionId, outcome: 'INCLUDED', reasonCodes: inclusionCodes });
+      decisions.push({
+        cognitionId: candidate.cognitionId,
+        revisionId: candidate.revisionId,
+        outcome: 'INCLUDED',
+        reasonCodes: inclusionCodes,
+      });
       rendered += line;
     }
     if (query.length < request.taskText.length) {
-      decisions.push({ revisionId: null, outcome: 'EXCLUDED', reasonCodes: ['QUERY_TRUNCATED'] });
+      decisions.push({ cognitionId: null, revisionId: null, outcome: 'EXCLUDED', reasonCodes: ['QUERY_TRUNCATED'] });
     }
     if (items.length === 0) {
       rendered = '';
@@ -124,6 +151,60 @@ export class Context implements ContextPort {
 
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null {
     return this.dependencies.repository.explanationSummary(input);
+  }
+
+  explain(input: { packId: string; projectId: string; cognitionId?: string | undefined }): ContextPackExplanation | null {
+    const frozen = this.dependencies.repository.readExplanation(input);
+    if (frozen === null || input.cognitionId === undefined) return frozen;
+    const decided = frozen.decisions.find((decision) => decision.cognitionId === input.cognitionId);
+    if (decided !== undefined) {
+      return { ...frozen, decisions: [decided] };
+    }
+    const inspected = this.dependencies.cognition.inspectContextCognition(input.cognitionId);
+    if (inspected === null) return { ...frozen, decisions: [] };
+    if (inspected.kind === 'EXCLUDED') {
+      return {
+        ...frozen,
+        decisions: [{
+          cognitionId: inspected.cognitionId,
+          revisionId: inspected.revisionId,
+          outcome: 'EXCLUDED',
+          reasonCodes: [inspected.reasonCode],
+          item: null,
+          onDemand: true,
+        }],
+      };
+    }
+    // taskText is intentionally absent from the frozen record. A current
+    // cognition that was not among the bounded lexical candidates is assessed
+    // with the same static eligibility evaluator, then honestly reported as
+    // not task-relevant for that frozen selection rather than inventing a
+    // post-hoc LLM explanation.
+    const reason = exclusionReason(
+      inspected.revision,
+      {
+        runId: '', userId: '', projectId: frozen.projectId,
+        agentRegistrationId: frozen.agentRegistrationId, connectorInstallationId: '',
+        agentSessionGeneration: 0, nativeSessionId: '', nativeTurnId: '', currentCwd: null,
+        taskText: '', contextPermissionGeneration: 0, deletionGenerationObserved: 0,
+      },
+      [],
+    ) ?? 'EXCLUDED_LOW_RELEVANCE';
+    return {
+      ...frozen,
+      decisions: [{
+        cognitionId: inspected.revision.cognitionId,
+        revisionId: inspected.revision.revisionId,
+        outcome: 'EXCLUDED',
+        reasonCodes: [reason],
+        item: null,
+        onDemand: true,
+      }],
+    };
+  }
+
+  latestPackForCognition(input: { projectId: string; cognitionId: string }): string | null {
+    return this.dependencies.repository.findLatestPackForCognition(input);
   }
 
   /** Startup/maintenance entry: never runs from prepare, so a failed Context

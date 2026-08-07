@@ -88,6 +88,7 @@ export interface PreparedContextPack {
   readonly rendererVersion: string;
   readonly items: readonly ContextPackItem[];
   readonly decisions: readonly {
+    readonly cognitionId: string | null;
     readonly revisionId: string | null;
     readonly outcome: 'INCLUDED' | 'EXCLUDED';
     readonly reasonCodes: readonly ContextReasonCode[];
@@ -109,11 +110,34 @@ export interface ContextExplanationSummary {
   readonly reasonCodes: string[];
 }
 
+/** Full, local-browser explanation of a frozen Context decision. This stays
+ * inside Context; the v11 connector surface remains a bounded summary. */
+export interface ContextExplanationDecision {
+  readonly cognitionId: string | null;
+  readonly revisionId: string | null;
+  readonly outcome: 'INCLUDED' | 'EXCLUDED';
+  readonly reasonCodes: readonly ContextReasonCode[];
+  readonly item: ContextPackItem | null;
+  /** True only for an on-demand re-evaluation; never persisted. */
+  readonly onDemand: boolean;
+}
+
+export interface ContextPackExplanation {
+  readonly packId: string;
+  readonly projectId: string;
+  readonly truncated: boolean;
+  readonly decisions: readonly ContextExplanationDecision[];
+  /** Internal evaluator input; never crosses the Browser boundary. */
+  readonly agentRegistrationId: string;
+}
+
 export interface ContextRepository {
   transact<T>(operation: () => T): T;
   persist(prepared: PreparedContextPack): void;
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null;
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
+  readExplanation(input: { packId: string; projectId: string }): ContextPackExplanation | null;
+  findLatestPackForCognition(input: { projectId: string; cognitionId: string }): string | null;
   invalidateSource(sourceId: string, nowMs: number): number;
   purgeExpired(cutoffMs: number): number;
 }
@@ -125,6 +149,8 @@ export interface ContextPort {
   commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T): T;
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null;
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
+  explain(input: { packId: string; projectId: string; cognitionId?: string | undefined }): ContextPackExplanation | null;
+  latestPackForCognition(input: { projectId: string; cognitionId: string }): string | null;
 }
 
 export interface ContextDependencies {

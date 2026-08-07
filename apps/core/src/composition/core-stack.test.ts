@@ -6,8 +6,32 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
+import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
+import type { CodexPluginStatus, CodexProbeResult } from '../gateway/local-agent-gateway/local-agent-gateway.js';
 import { buildCoreStack, type CoreStack } from './core-stack.js';
 import { defaultMigrationsDir } from './paths.js';
+
+const DETECTED: CodexProbeResult = {
+  cli: { version: '0.142.0', error: null },
+  desktop: { version: null, error: null },
+  ideExtensionDetected: false,
+  ideExtensionError: null,
+  codexInstallationId: 'codex-installation-1',
+  codexInstallationIdError: null,
+};
+
+const PLUGIN_INSTALLED: CodexPluginStatus = {
+  marketplaceRegistered: true,
+  marketplaceSource: '/marketplace',
+  pluginRegistered: true,
+  cachePresent: true,
+  pluginInstalled: true,
+  pluginEnabled: true,
+  installedVersion: '0.1.0',
+  mcpServerConfigured: true,
+  definitionDigest: 'sha256:test-plugin-definition',
+  error: null,
+};
 
 describe('buildCoreStack: one rebuild function for every DB-bound owner', () => {
   let dir: string;
@@ -109,6 +133,70 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
         "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'app_durable_jobs'",
       )?.n,
     ).toBe(0);
+  });
+
+  it('delivers an actual Context pack through the CoreStack Runtime and Gateway composition', async () => {
+    const credentials = new InMemorySecureCredentialStore();
+    const stack = buildCoreStack({
+      database: db,
+      installationId: 'installation-test',
+      requestedDataDir: dir,
+      credentials,
+      codexProbe: { probeCodex: () => Promise.resolve(DETECTED) },
+      codexPluginProbe: { probeCodexPlugin: () => Promise.resolve(PLUGIN_INSTALLED) },
+    });
+    try {
+      await stack.agentGateway.syncCatalog({ initialDeploymentSync: true });
+      const handshake = await stack.agentGateway.handleBootstrapHandshake({
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        nativeSessionId: 'context-session-1',
+        sessionStartSource: 'startup',
+      });
+      const registration = stack.agentGateway.listAgents()[0];
+      if (registration === undefined || handshake.bindingKeychainAccount === null) {
+        throw new Error('CoreStack must provision the real Codex binding before Context delivery');
+      }
+      const bindingSecret = await credentials.read(
+        AGENT_BINDING_CREDENTIAL_SERVICE,
+        handshake.bindingKeychainAccount,
+      );
+      if (bindingSecret === null) throw new Error('binding secret missing');
+      const project = stack.userControl.createProject('Context composition project');
+      stack.userControl.setAgentDefaultProject(registration.agentRegistrationId, project.projectId);
+      stack.dataLifecycle.grantScopedUse({
+        useKind: 'CONTEXT_DELIVERY',
+        userId: stack.userControl.getState().userId,
+        agentRegistrationId: registration.agentRegistrationId,
+        projectId: project.projectId,
+      });
+
+      const response = await stack.agentGateway.handleContextDelivery({
+        agentType: 'codex',
+        codexInstallationId: 'codex-installation-1',
+        nativeSessionId: 'context-session-1',
+        nativeTurnId: 'context-turn-1',
+        taskText: 'Do not persist this Context query.',
+        projectHint: { cwd: '/synthetic/context-project' },
+      }, bindingSecret);
+
+      expect(response).toMatchObject({
+        outcome: 'DELIVERED_EMPTY',
+        contextText: '',
+        contextPackIdentity: expect.any(String),
+        runId: expect.any(String),
+        explanationSummary: {
+          includedCount: 0,
+          excludedCount: 0,
+          truncated: false,
+        },
+      });
+      expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM ct_context_packs')?.n).toBe(1);
+      expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM ar_run_coordination_records')?.n).toBe(1);
+      expect(JSON.stringify(db.all('SELECT * FROM ct_context_packs'))).not.toContain('Do not persist this Context query.');
+    } finally {
+      stack.durableWorkRunner.stop();
+    }
   });
 
   it('persists the F1-10 deletion graph in read-before-cognition order', async () => {

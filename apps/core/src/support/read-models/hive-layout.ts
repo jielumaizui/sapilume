@@ -14,6 +14,11 @@ interface AxialCoordinate {
   readonly r: number;
 }
 
+export interface HiveLayoutOptions {
+  /** Coordinates already held by unaffected persisted components. */
+  readonly isExternallyOccupied?: (coordinate: AxialCoordinate) => boolean;
+}
+
 const DIRECTIONS: readonly AxialCoordinate[] = [
   { q: 1, r: 0 },
   { q: 1, r: -1 },
@@ -74,12 +79,8 @@ export function shortestHivePath(from: AxialCoordinate, to: AxialCoordinate): re
 /** Stable clockwise axial spiral, with the seed at the origin. */
 function spiral(index: number): AxialCoordinate {
   if (index === 0) return { q: 0, r: 0 };
-  let ring = 1;
-  let before = 1;
-  while (before + ring * 6 <= index) {
-    before += ring * 6;
-    ring += 1;
-  }
+  const ring = Math.ceil((Math.sqrt(1 + (4 * index) / 3) - 1) / 2);
+  const before = 1 + 3 * (ring - 1) * ring;
   let offset = index - before;
   let point = at({ q: 0, r: 0 }, DIRECTIONS[4]!, ring);
   for (const direction of DIRECTIONS) {
@@ -111,8 +112,18 @@ export function layoutHive(
   inputs: readonly HiveLayoutInput[],
   edges: readonly HiveEdge[],
   layoutVersion: number,
+  options: HiveLayoutOptions = {},
 ): { readonly cells: readonly HiveCell[]; readonly edges: readonly HiveEdge[] } {
-  const inputById = new Map(inputs.map((input) => [input.cognitionId, input]));
+  // Only graph participants need adjacency/component state. A Project may
+  // contain hundreds of thousands of isolated cells; retaining every one in
+  // five Maps/Sets merely to assign its deterministic spiral coordinate is a
+  // memory amplification bug, not a layout requirement.
+  const connectedIds = new Set(edges.flatMap((edge) => [edge.cognitionId, edge.relatedCognitionId]));
+  const inputById = new Map(
+    inputs
+      .filter((input) => connectedIds.has(input.cognitionId))
+      .map((input) => [input.cognitionId, input]),
+  );
   const adjacency = new Map<string, HiveEdge[]>();
   for (const edge of canonicalEdges(edges)) {
     if (!inputById.has(edge.cognitionId) || !inputById.has(edge.relatedCognitionId)) continue;
@@ -130,49 +141,56 @@ export function layoutHive(
   }
 
   const remaining = new Set(inputById.keys());
-  const components: string[][] = [];
-  while (remaining.size > 0) {
-    const seed = [...remaining].sort()[0]!;
+  const components: Array<{ ids: string[]; minId: string; maxDegree: number }> = [];
+  const orderedIds = [...inputById.keys()].sort();
+  for (const seed of orderedIds) {
+    if (!remaining.delete(seed)) continue;
     const component: string[] = [];
     const pending = [seed];
-    remaining.delete(seed);
-    while (pending.length > 0) {
-      const current = pending.shift()!;
+    let maxDegree = 0;
+    for (let index = 0; index < pending.length; index += 1) {
+      const current = pending[index]!;
       component.push(current);
-      for (const edge of adjacency.get(current) ?? []) {
+      const neighbours = adjacency.get(current) ?? [];
+      maxDegree = Math.max(maxDegree, neighbours.length);
+      for (const edge of neighbours) {
         if (remaining.delete(edge.relatedCognitionId)) pending.push(edge.relatedCognitionId);
       }
     }
-    components.push(component);
+    components.push({ ids: component, minId: seed, maxDegree });
   }
-  components.sort((left, right) => {
-    const degree = (ids: readonly string[]) => Math.max(...ids.map((id) => adjacency.get(id)?.length ?? 0));
-    return degree(right) - degree(left) || left.slice().sort()[0]!.localeCompare(right.slice().sort()[0]!);
-  });
+  components.sort((left, right) => right.maxDegree - left.maxDegree || left.minId.localeCompare(right.minId));
 
   const positioned = new Map<string, AxialCoordinate>();
   const occupied = new Set<string>();
-  components.forEach((component, componentIndex) => {
-    const sorted = [...component].sort((left, right) => {
+  const shiftedIsolated = new Set<string>();
+  const isVacant = (coordinate: AxialCoordinate): boolean => {
+    const key = coordinateKey(coordinate);
+    return !occupied.has(key) && !shiftedIsolated.has(key) && !(options.isExternallyOccupied?.(coordinate) ?? false);
+  };
+  let componentIndex = 0;
+  const placeComponent = (component: readonly string[]): void => {
+    const sorted = component.slice().sort((left, right) => {
       const degreeDifference = (adjacency.get(right)?.length ?? 0) - (adjacency.get(left)?.length ?? 0);
       return degreeDifference || left.localeCompare(right);
     });
     const componentSeed = sorted[0]!;
     let anchorIndex = componentIndex * 9;
+    componentIndex += 1;
     let anchor = spiral(anchorIndex);
-    while (occupied.has(coordinateKey(anchor))) anchor = spiral(++anchorIndex);
+    while (!isVacant(anchor)) anchor = spiral(++anchorIndex);
     positioned.set(componentSeed, anchor);
     occupied.add(coordinateKey(anchor));
     const queue = [componentSeed];
-    while (queue.length > 0) {
-      const current = queue.shift()!;
+    for (let queueIndex = 0; queueIndex < queue.length; queueIndex += 1) {
+      const current = queue[queueIndex]!;
       const origin = positioned.get(current)!;
       for (const edge of adjacency.get(current) ?? []) {
         const neighbour = edge.relatedCognitionId;
         if (positioned.has(neighbour)) continue;
         const coordinate = DIRECTIONS
           .map((direction) => at(origin, direction))
-          .find((candidate) => !occupied.has(coordinateKey(candidate)));
+          .find(isVacant);
         if (coordinate === undefined) continue;
         positioned.set(neighbour, coordinate);
         occupied.add(coordinateKey(coordinate));
@@ -185,15 +203,29 @@ export function layoutHive(
       if (positioned.has(id)) continue;
       let offset = 1;
       let coordinate = at(anchor, spiral(offset), 1);
-      while (occupied.has(coordinateKey(coordinate))) coordinate = at(anchor, spiral(++offset), 1);
+      while (!isVacant(coordinate)) coordinate = at(anchor, spiral(++offset), 1);
       positioned.set(id, coordinate);
       occupied.add(coordinateKey(coordinate));
     }
-  });
-
+  };
+  for (const { ids } of components) placeComponent(ids);
+  let isolatedComponentIndex = componentIndex;
   const cells = inputs
+    .slice()
+    .sort((left, right) => left.cognitionId.localeCompare(right.cognitionId))
     .map((input): HiveCell => {
-      const coordinate = positioned.get(input.cognitionId)!;
+      let coordinate = positioned.get(input.cognitionId);
+      if (coordinate === undefined) {
+        const initialAnchorIndex = isolatedComponentIndex * 9;
+        let anchorIndex = initialAnchorIndex;
+        coordinate = spiral(anchorIndex);
+        while (!isVacant(coordinate)) coordinate = spiral(++anchorIndex);
+        // Fixed spiral anchors are unique. Store only exceptional shifts so
+        // a dense connected component or external retained cell cannot cause
+        // a later isolated anchor to collide, without a 200k occupancy set.
+        if (anchorIndex !== initialAnchorIndex) shiftedIsolated.add(coordinateKey(coordinate));
+        isolatedComponentIndex += 1;
+      }
       return {
         ...input,
         axialQ: coordinate.q,
@@ -202,7 +234,6 @@ export function layoutHive(
         tileR: Math.floor(coordinate.r / TILE_SIZE),
         layoutVersion,
       };
-    })
-    .sort((left, right) => left.cognitionId.localeCompare(right.cognitionId));
+    });
   return { cells, edges: canonicalEdges(edges) };
 }

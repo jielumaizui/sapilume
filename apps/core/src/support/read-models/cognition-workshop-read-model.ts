@@ -14,6 +14,34 @@ interface WorkshopProjectionRow {
   updated_at_ms: number;
 }
 
+/**
+ * A workshop row is a projection, never a deletion authority.  Read paths
+ * must therefore re-check the barrier even when its lifecycle participant has
+ * not yet run (or has permanently failed).
+ */
+function operationHasNoDeletedSource(operationIdExpression: string): string {
+  return `NOT EXISTS (
+    SELECT 1
+    FROM cg_operations AS operation
+    JOIN cg_triggers AS trigger ON trigger.trigger_id = operation.trigger_id
+    JOIN se_source_revisions AS source_revision
+      ON source_revision.source_revision_id = trigger.source_revision_id
+    JOIN dl_deletion_tombstones AS tombstone
+      ON tombstone.target_type = 'source' AND tombstone.source_id = source_revision.source_id
+    WHERE operation.operation_id = ${operationIdExpression}
+  ) AND NOT EXISTS (
+    SELECT 1
+    FROM cg_operations AS operation
+    JOIN cg_revision_evidence AS evidence
+      ON evidence.cognitive_revision_id = operation.result_revision_id
+    JOIN se_source_revisions AS source_revision
+      ON source_revision.source_revision_id = evidence.source_revision_id
+    JOIN dl_deletion_tombstones AS tombstone
+      ON tombstone.target_type = 'source' AND tombstone.source_id = source_revision.source_id
+    WHERE operation.operation_id = ${operationIdExpression}
+  )`;
+}
+
 export class CognitionWorkshopReadModel implements LifecycleParticipant {
   readonly participantId = 'cognition-workshop-read-model';
   constructor(
@@ -90,7 +118,7 @@ export class CognitionWorkshopReadModel implements LifecycleParticipant {
     cursor: { createdAtMs: number; operationId: string } | null;
     states: readonly string[];
   }): WorkshopRow[] {
-    const predicates = ['project_id = ?'];
+    const predicates = ['row.project_id = ?', operationHasNoDeletedSource('row.operation_id')];
     const parameters: Array<string | number> = [input.projectId];
     if (input.states.length > 0) {
       predicates.push(`state IN (${input.states.map(() => '?').join(', ')})`);
@@ -104,7 +132,7 @@ export class CognitionWorkshopReadModel implements LifecycleParticipant {
     return this.db.all<WorkshopProjectionRow>(
       `SELECT operation_id, project_id, state, final_result, detail_code, result_revision_id,
               created_at_ms, updated_at_ms
-       FROM app_cognition_workshop_rows WHERE ${predicates.join(' AND ')}
+       FROM app_cognition_workshop_rows AS row WHERE ${predicates.join(' AND ')}
        ORDER BY created_at_ms DESC, operation_id DESC LIMIT ?`,
       ...parameters,
     ).map((row) => ({
@@ -123,7 +151,9 @@ export class CognitionWorkshopReadModel implements LifecycleParticipant {
     const row = this.db.get<WorkshopProjectionRow>(
       `SELECT operation_id, project_id, state, final_result, detail_code, result_revision_id,
               created_at_ms, updated_at_ms
-       FROM app_cognition_workshop_rows WHERE operation_id = ? AND project_id = ?`,
+       FROM app_cognition_workshop_rows AS row
+       WHERE row.operation_id = ? AND row.project_id = ?
+         AND ${operationHasNoDeletedSource('row.operation_id')}`,
       operationId,
       projectId,
     );

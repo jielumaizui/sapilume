@@ -701,8 +701,46 @@ describe('ControlCenterClient F1-02 commands', () => {
       cognitionId: null,
       requestedScope: null,
       scopeAgentRegistrationId: null,
+      scopeConfirmation: null,
       idempotencyKey: 'key-1',
     });
+  });
+
+  it('reads a pending cognition command through the Project-scoped status route', async () => {
+    const localStorage = new MemoryStorage();
+    localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
+    vi.stubGlobal('window', {
+      location: { hash: '', pathname: '/', search: '' },
+      history: { replaceState: vi.fn() },
+      localStorage,
+      sessionStorage: new MemoryStorage(),
+    });
+    const request = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          outcome: 'PROCESSING',
+          operationId: 'operation-1',
+          commandId: 'command-1',
+          finalResult: null,
+          cognitionId: null,
+          detailCode: null,
+          userAction: null,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', request);
+    const status = await new ControlCenterClient().cognitionCommandStatus('operation-1', 'project-1');
+
+    expect(status).toMatchObject({ outcome: 'PROCESSING', operationId: 'operation-1' });
+    expect(request).toHaveBeenCalledWith(
+      '/api/v1/cognition-commands/operation-1?projectId=project-1',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          'x-sapilume-web-session': 'session-token-more-than-thirty-two-chars',
+        }),
+      }),
+    );
   });
 
   it('surfaces a failed cognition command as a typed command error', async () => {

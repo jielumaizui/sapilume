@@ -67,6 +67,7 @@ import type { CognitionWorkshopReadModel } from '../../support/read-models/cogni
 import type { CognitionHiveReadModel } from '../../support/read-models/cognition-hive-read-model.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { ReadModelMaintenance } from '../../support/read-models/read-model-maintenance.js';
+import type { ContextPort } from '../../modules/context/context-contract.js';
 import { RequestQuiescenceGate } from '../../support/request-quiescence.js';
 import {
   SessionEndWatchCapacityExceeded,
@@ -111,6 +112,7 @@ import {
 } from '../../modules/cognition/cognition-contract.js';
 import type { Cognition } from '../../modules/cognition/cognition.js';
 import type { ApplicationCommandRouter } from '../../application/application-command-router.js';
+import type { SourceDeletionCommandCoordinator } from '../../application/source-deletion-command.js';
 import {
   SourceFileImportInvalid,
   SourceFileTooLarge,
@@ -186,6 +188,7 @@ import {
   WorkshopResponseSchema,
   WorkshopChangesResponseSchema,
   CognitionDetailResponseSchema,
+  ContextPackExplanationResponseSchema,
   CognitionListResponseSchema,
   HiveChangesResponseSchema,
   HiveTileResponseSchema,
@@ -237,8 +240,10 @@ export interface ControlCenterServerOptions {
   diagnosticsReadModel: DiagnosticsReadModel;
   backupRestore: BackupRestoreRoutes;
   sourceIngestion: SourceIngestion;
+  sourceDeletionCommands: SourceDeletionCommandCoordinator;
   sourceEvidence: SourceEvidence;
   cognition: Cognition;
+  context: Pick<ContextPort, 'explain' | 'latestPackForCognition'>;
   sourceLibraryReadModel: SourceLibraryReadModel;
   cognitionWorkshopReadModel: CognitionWorkshopReadModel;
   cognitionHiveReadModel: CognitionHiveReadModel;
@@ -968,6 +973,8 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
                 cognitionId: parsed.data.cognitionId,
                 requestedScope: parsed.data.requestedScope ?? undefined,
                 scopeAgentRegistrationId: parsed.data.scopeAgentRegistrationId ?? undefined,
+                scopeAuthorizationBasis:
+                  parsed.data.scopeConfirmation === true ? 'BROWSER_SCOPE_DIALOG' : undefined,
               }
             : parsed.data.evidenceRefs !== null
               ? { kind: 'EVIDENCE_REFS', evidenceSpanIds: parsed.data.evidenceRefs }
@@ -982,6 +989,23 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       }
       throw error;
     }
+  });
+
+  // A PROCESSING browser receipt remains observable through the same local
+  // session and Project boundary.  It deliberately cannot inspect MCP work
+  // or an operation from another Project just by knowing an opaque id.
+  app.get('/api/v1/cognition-commands/:operationId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z.object({ operationId: z.string().min(1) }).strict().safeParse(request.params);
+    const query = z.object({ projectId: z.string().min(1) }).strict().safeParse(request.query);
+    if (!params.success || !query.success) return sendError(reply, 400, 'COGNITION_STATUS_INVALID');
+    if (!requireProject(query.data.projectId, reply)) return;
+    const status = options.commandRouter.browserCommandStatus(
+      params.data.operationId,
+      query.data.projectId,
+    );
+    if (status === null) return sendError(reply, 404, 'COGNITION_STATUS_NOT_FOUND');
+    return BrowserCognitionCommandResponseSchema.parse(status);
   });
 
   app.post('/api/v1/session/open-ticket', async (request, reply) => {
@@ -1630,23 +1654,18 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     );
     if (target === null) return sendError(reply, 404, 'SOURCE_NOT_FOUND');
     try {
-      const deletion = options.dataLifecycle.requestDeleteSource(
-        target.sourceId,
-        parsed.data.expectedSourceGeneration,
-      );
-      options.activityLog.record(
-        'SOURCE_DELETE_REQUESTED',
-        'source',
-        target.sourceId,
-        `deletion generation ${deletion.generation}; ${deletion.status}`,
-      );
+      const deletion = options.sourceDeletionCommands.request({
+        sourceId: target.sourceId,
+        expectedSourceGeneration: parsed.data.expectedSourceGeneration,
+      });
       return SourceDeleteResponseSchema.parse({
         sourceId: target.sourceId,
         operationId: deletion.operationId,
-        deletionGeneration: deletion.generation,
+        deletionGeneration: deletion.deletionGeneration,
         sourceGeneration: deletion.sourceGeneration,
         status: deletion.status,
         completed: deletion.completed,
+        warningCode: deletion.warningCode,
       });
     } catch (error) {
       if (error instanceof SourceDeletionTargetUnknown) {
@@ -1814,6 +1833,47 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       effectiveScope: detail.revision.effectiveScope,
       allowedInfluence: [...detail.revision.allowedInfluence],
       sourceIds: [...detail.revision.sourceIds],
+      contextPackId: options.context.latestPackForCognition({
+        projectId: query.data.projectId,
+        cognitionId: detail.revision.cognitionId,
+      }),
+    });
+  });
+
+  app.get('/api/v1/context-packs/:packId/explanation', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z.object({ packId: z.string().min(1) }).strict().safeParse(request.params);
+    const query = z.object({
+      projectId: z.string().min(1),
+      cognitionId: z.string().min(1).optional(),
+    }).strict().safeParse(request.query);
+    if (!params.success || !query.success) return sendError(reply, 400, 'CONTEXT_EXPLANATION_QUERY_INVALID');
+    if (!requireProject(query.data.projectId, reply)) return;
+    const explanation = options.context.explain({
+      packId: params.data.packId,
+      projectId: query.data.projectId,
+      cognitionId: query.data.cognitionId,
+    });
+    if (explanation === null) return sendError(reply, 404, 'CONTEXT_EXPLANATION_NOT_FOUND');
+    return ContextPackExplanationResponseSchema.parse({
+      packId: explanation.packId,
+      projectId: explanation.projectId,
+      truncated: explanation.truncated,
+      decisions: explanation.decisions.map((decision) => ({
+        cognitionId: decision.cognitionId,
+        cognitiveRevisionId: decision.revisionId,
+        outcome: decision.outcome,
+        reasonCodes: decision.reasonCodes,
+        onDemand: decision.onDemand,
+        item: decision.item === null ? null : {
+          cognitionId: decision.item.cognitionId,
+          cognitiveRevisionId: decision.item.revisionId,
+          statement: decision.item.statement,
+          type: decision.item.type,
+          effectiveScope: decision.item.effectiveScope,
+          allowedInfluence: [...decision.item.allowedInfluence],
+        },
+      })),
     });
   });
 

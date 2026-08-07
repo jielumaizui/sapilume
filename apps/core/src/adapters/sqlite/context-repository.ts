@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { SqliteDatabase } from './database.js';
 import type {
   ContextExplanationSummary,
+  ContextPackExplanation,
+  ContextPackItem,
   ContextPackSnapshot,
   ContextRepository,
   PreparedContextPack,
@@ -62,10 +64,11 @@ export class SqliteContextRepository implements ContextRepository {
     for (const decision of prepared.decisions) {
       this.db.run(
         `INSERT INTO ct_context_decisions
-           (decision_id, pack_id, cognitive_revision_id, outcome, reason_codes_json, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+           (decision_id, pack_id, cognition_id, cognitive_revision_id, outcome, reason_codes_json, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
         randomUUID(),
         prepared.packId,
+        decision.cognitionId,
         decision.revisionId,
         decision.outcome,
         JSON.stringify(decision.reasonCodes),
@@ -131,6 +134,86 @@ export class SqliteContextRepository implements ContextRepository {
       truncated: pack.truncated === 1,
       reasonCodes: [...new Set(reasons)].slice(0, 16),
     };
+  }
+
+  readExplanation(input: { packId: string; projectId: string }): ContextPackExplanation | null {
+    const pack = this.db.get<{
+      pack_id: string;
+      project_id: string;
+      agent_registration_id: string;
+      truncated: number;
+    }>(
+      `SELECT pack_id, project_id, agent_registration_id, truncated
+       FROM ct_context_packs
+       WHERE pack_id = ? AND project_id = ? AND invalidated_at_ms IS NULL`,
+      input.packId,
+      input.projectId,
+    );
+    if (pack === undefined) return null;
+    const itemRows = this.db.all<{
+      cognition_id: string;
+      cognitive_revision_id: string;
+      type: string;
+      effective_scope: string;
+      statement: string;
+      allowed_influence_json: string;
+      source_ids_json: string;
+      inclusion_codes_json: string;
+    }>(
+      `SELECT cognition_id, cognitive_revision_id, type, effective_scope, statement,
+              allowed_influence_json, source_ids_json, inclusion_codes_json
+       FROM ct_context_pack_items WHERE pack_id = ? ORDER BY ordinal ASC`,
+      pack.pack_id,
+    );
+    const items = new Map<string, ContextPackItem>(itemRows.map((row) => [
+      row.cognitive_revision_id,
+      {
+        cognitionId: row.cognition_id,
+        revisionId: row.cognitive_revision_id,
+        type: row.type as ContextPackItem['type'],
+        effectiveScope: row.effective_scope,
+        statement: row.statement,
+        allowedInfluence: JSON.parse(row.allowed_influence_json) as ContextPackItem['allowedInfluence'],
+        sourceIds: JSON.parse(row.source_ids_json) as string[],
+        inclusionCodes: JSON.parse(row.inclusion_codes_json) as ContextPackItem['inclusionCodes'],
+      },
+    ]));
+    const decisions = this.db.all<{
+      cognition_id: string | null;
+      cognitive_revision_id: string | null;
+      outcome: 'INCLUDED' | 'EXCLUDED';
+      reason_codes_json: string;
+    }>(
+      `SELECT cognition_id, cognitive_revision_id, outcome, reason_codes_json
+       FROM ct_context_decisions WHERE pack_id = ? ORDER BY created_at_ms, decision_id`,
+      pack.pack_id,
+    ).map((row) => ({
+      cognitionId: row.cognition_id,
+      revisionId: row.cognitive_revision_id,
+      outcome: row.outcome,
+      reasonCodes: JSON.parse(row.reason_codes_json) as ContextPackExplanation['decisions'][number]['reasonCodes'],
+      item: row.cognitive_revision_id === null ? null : (items.get(row.cognitive_revision_id) ?? null),
+      onDemand: false,
+    }));
+    return {
+      packId: pack.pack_id,
+      projectId: pack.project_id,
+      agentRegistrationId: pack.agent_registration_id,
+      truncated: pack.truncated === 1,
+      decisions,
+    };
+  }
+
+  findLatestPackForCognition(input: { projectId: string; cognitionId: string }): string | null {
+    return this.db.get<{ pack_id: string }>(
+      `SELECT pack.pack_id
+       FROM ct_context_packs AS pack
+       JOIN ct_context_pack_items AS item ON item.pack_id = pack.pack_id
+       WHERE pack.project_id = ? AND item.cognition_id = ? AND pack.invalidated_at_ms IS NULL
+       ORDER BY pack.created_at_ms DESC, pack.pack_id DESC LIMIT 1`,
+      input.projectId,
+      input.cognitionId,
+    )?.pack_id ?? null;
   }
 
   invalidateSource(sourceId: string, nowMs: number): number {

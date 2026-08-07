@@ -230,7 +230,7 @@ describe('ApplicationCommandRouter (F1-05 unified explicit entry)', () => {
     });
     expect(outcome.cognitionId).not.toBeNull();
     // The synchronous response was the one proactive delivery of this final.
-    const status = router.browserCommandStatus(outcome.operationId);
+    const status = router.browserCommandStatus(outcome.operationId, projectId);
     expect(status).toMatchObject({ outcome: 'FINAL', finalResult: 'SAVED' });
     expect(
       db.get<{ n: number }>(
