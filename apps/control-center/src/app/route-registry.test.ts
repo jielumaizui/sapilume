@@ -3,10 +3,13 @@ import { STRINGS } from '../i18n';
 import { CONTROL_CENTER_ROUTES, pathForRoute, routeForPath } from './route-registry';
 
 describe('Control Center route registry', () => {
-  it('owns the exact ordered F0 navigation surface', () => {
+  it('owns the exact F1 navigation surface, including the three real cognition spaces', () => {
     expect(
       CONTROL_CENTER_ROUTES.map(({ id, path, group }) => ({ id, path, group })),
     ).toEqual([
+      { id: 'sources', path: '/sources', group: 'cognition' },
+      { id: 'workshop', path: '/workshop', group: 'cognition' },
+      { id: 'hive', path: '/hive', group: 'cognition' },
       { id: 'garden', path: '/', group: 'today' },
       { id: 'agents', path: '/agents', group: 'run' },
       { id: 'dataPrivacy', path: '/data-privacy', group: 'system' },
@@ -28,9 +31,9 @@ describe('Control Center route registry', () => {
     }
   });
 
-  it('does not register future cognition or operation pages before their owners exist', () => {
+  it('does not register future, unowned spaces', () => {
     expect(CONTROL_CENTER_ROUTES.map((route) => route.path)).not.toEqual(
-      expect.arrayContaining(['/sources', '/workshop', '/hive', '/operations', '/improvements']),
+      expect.arrayContaining(['/operations', '/improvements']),
     );
   });
 

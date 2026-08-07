@@ -62,6 +62,11 @@ import type { WebSessions } from '../../composition/web-sessions.js';
 import type { ActivityLog } from '../../support/activity-log.js';
 import type { DiagnosticsReadModel } from '../../support/diagnostics-read-model.js';
 import type { NeedsAttention } from '../../support/needs-attention.js';
+import type { SourceLibraryReadModel } from '../../support/read-models/source-library-read-model.js';
+import type { CognitionWorkshopReadModel } from '../../support/read-models/cognition-workshop-read-model.js';
+import type { CognitionHiveReadModel } from '../../support/read-models/cognition-hive-read-model.js';
+import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import type { ReadModelMaintenance } from '../../support/read-models/read-model-maintenance.js';
 import { RequestQuiescenceGate } from '../../support/request-quiescence.js';
 import {
   SessionEndWatchCapacityExceeded,
@@ -84,6 +89,7 @@ import {
 import {
   ConfigurationValueInvalid,
   SourceFileImportConflict,
+  type SourceEvidence,
 } from '../../modules/source-evidence/source-evidence.js';
 import {
   ConfigurationKeyUnknown,
@@ -93,6 +99,7 @@ import {
   CognitionCommandInvalid,
   CognitionOperationNotAvailable,
 } from '../../modules/cognition/cognition-contract.js';
+import type { Cognition } from '../../modules/cognition/cognition.js';
 import type { ApplicationCommandRouter } from '../../application/application-command-router.js';
 import {
   SourceFileImportInvalid,
@@ -153,6 +160,15 @@ import {
   LlmModelProfileResponseSchema,
   LlmModelProfileSmokeCommandSchema,
   SourceFileImportResponseSchema,
+  SourceDetailResponseSchema,
+  SourceLibraryResponseSchema,
+  WorkshopDetailResponseSchema,
+  WorkshopResponseSchema,
+  CognitionDetailResponseSchema,
+  CognitionListResponseSchema,
+  HiveChangesResponseSchema,
+  HiveTileResponseSchema,
+  F1DiagnosticsResponseSchema,
   DataUseGrantCommandSchema,
   DataUseRevokeCommandSchema,
   DataUsesCommandResponseSchema,
@@ -199,6 +215,13 @@ export interface ControlCenterServerOptions {
   diagnosticsReadModel: DiagnosticsReadModel;
   backupRestore: BackupRestoreRoutes;
   sourceIngestion: SourceIngestion;
+  sourceEvidence: SourceEvidence;
+  cognition: Cognition;
+  sourceLibraryReadModel: SourceLibraryReadModel;
+  cognitionWorkshopReadModel: CognitionWorkshopReadModel;
+  cognitionHiveReadModel: CognitionHiveReadModel;
+  readModelStore: ReadModelStore;
+  readModelMaintenance: ReadModelMaintenance;
   configurationCatalog: ConfigurationCatalog;
   modelProfiles: ModelProfileService;
   /** The unified explicit cognition command entry (F1-05). */
@@ -1352,6 +1375,255 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     }
     return true;
   };
+
+  const requireProject = (projectId: string, reply: FastifyReply): boolean => {
+    if (!options.userControl.listProjects().some((project) => project.projectId === projectId)) {
+      sendError(reply, 404, 'PROJECT_UNKNOWN');
+      return false;
+    }
+    return true;
+  };
+
+  const encodeCursor = (value: Record<string, string | number>): string =>
+    Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+  const decodeCursor = <T extends z.ZodType>(
+    cursor: string | undefined,
+    schema: T,
+  ): z.output<T> | null => {
+    if (cursor === undefined) return null;
+    try {
+      const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
+      const parsed = schema.safeParse(value);
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  };
+  const sourceCursorSchema = z.object({ receivedAtMs: z.number().int().nonnegative(), sourceId: z.string().min(1) }).strict();
+  const workshopCursorSchema = z.object({ createdAtMs: z.number().int().nonnegative(), operationId: z.string().min(1) }).strict();
+
+  // F1-09 Source Library: a bounded catch-up advances only rebuildable
+  // projection receipts; actual source bodies are read again through owner.
+  app.get('/api/v1/sources', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = z.object({
+      projectId: z.string().min(1),
+      cursor: z.string().min(1).optional(),
+      limit: z.coerce.number().int().min(1).max(120).default(80),
+      sourceKind: z.enum(['AGENT_CONVERSATION', 'MANUAL_FILE']).optional(),
+      coverageState: z.enum(['WAITING', 'PROCESSED', 'FAILED']).optional(),
+    }).strict().safeParse(request.query);
+    if (!parsed.success) return sendError(reply, 400, 'SOURCE_QUERY_INVALID');
+    if (!requireProject(parsed.data.projectId, reply)) return;
+    const cursor = decodeCursor(parsed.data.cursor, sourceCursorSchema);
+    if (parsed.data.cursor !== undefined && cursor === null) return sendError(reply, 400, 'SOURCE_CURSOR_INVALID');
+    options.readModelMaintenance.synchronizeForRead(200);
+    const projectedRows = options.sourceLibraryReadModel.list({
+      projectId: parsed.data.projectId,
+      limit: parsed.data.limit + 1,
+      cursor,
+      sourceKind: parsed.data.sourceKind ?? null,
+      coverageState: parsed.data.coverageState ?? null,
+    });
+    const rows = projectedRows.slice(0, parsed.data.limit);
+    const last = rows.at(-1);
+    return SourceLibraryResponseSchema.parse({
+      projectId: parsed.data.projectId,
+      rows,
+      nextCursor: projectedRows.length > parsed.data.limit && last !== undefined
+        ? encodeCursor({ receivedAtMs: last.receivedAtMs, sourceId: last.sourceId })
+        : null,
+      readModel: options.readModelStore.status('sources'),
+    });
+  });
+
+  app.get('/api/v1/sources/:sourceId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z.object({ sourceId: z.string().min(1) }).strict().safeParse(request.params);
+    const query = z.object({ projectId: z.string().min(1) }).strict().safeParse(request.query);
+    if (!params.success || !query.success) return sendError(reply, 400, 'SOURCE_QUERY_INVALID');
+    if (!requireProject(query.data.projectId, reply)) return;
+    const detail = options.sourceEvidence.inspectSource(params.data.sourceId, query.data.projectId);
+    if (detail === null) return sendError(reply, 404, 'SOURCE_NOT_FOUND');
+    return SourceDetailResponseSchema.parse({
+      sourceId: detail.source.sourceId,
+      sourceKind: detail.source.sourceKind,
+      projectId: query.data.projectId,
+      latestRevision: {
+        sourceRevisionId: detail.latestRevision.sourceRevisionId,
+        revisionSeq: detail.latestRevision.revisionSeq,
+        revisionKind: detail.latestRevision.revisionKind,
+        receivedAtMs: detail.latestRevision.receivedAtMs,
+      },
+      spans: detail.spans.map((span) => ({
+        evidenceSpanId: span.evidenceSpanId,
+        role: span.role,
+        lineStart: span.lineStart,
+        lineEnd: span.lineEnd,
+        quote: span.quote,
+      })),
+    });
+  });
+
+  // DELETE stays explicitly unavailable until F1-10 wires the complete
+  // participant graph, impact preview and restore-race closure. No owner call
+  // occurs on this route, so it is a guaranteed zero-write response.
+  app.delete('/api/v1/sources/:sourceId', async (_request, reply) =>
+    sendError(reply, 409, 'OPERATION_NOT_AVAILABLE'),
+  );
+
+  app.get('/api/v1/cognition-operations', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = z.object({
+      projectId: z.string().min(1),
+      cursor: z.string().min(1).optional(),
+      limit: z.coerce.number().int().min(1).max(100).default(80),
+      states: z.string().optional(),
+    }).strict().safeParse(request.query);
+    if (!parsed.success) return sendError(reply, 400, 'WORKSHOP_QUERY_INVALID');
+    if (!requireProject(parsed.data.projectId, reply)) return;
+    const cursor = decodeCursor(parsed.data.cursor, workshopCursorSchema);
+    if (parsed.data.cursor !== undefined && cursor === null) return sendError(reply, 400, 'WORKSHOP_CURSOR_INVALID');
+    const states = parsed.data.states?.split(',').filter((state) => state.length > 0) ?? [];
+    if (states.length > 8) return sendError(reply, 400, 'WORKSHOP_QUERY_INVALID');
+    options.readModelMaintenance.synchronizeForRead(200);
+    const projectedRows = options.cognitionWorkshopReadModel.list({
+      projectId: parsed.data.projectId,
+      limit: parsed.data.limit + 1,
+      cursor,
+      states,
+    });
+    const rows = projectedRows.slice(0, parsed.data.limit);
+    const last = rows.at(-1);
+    return WorkshopResponseSchema.parse({
+      projectId: parsed.data.projectId,
+      rows,
+      nextCursor: projectedRows.length > parsed.data.limit && last !== undefined
+        ? encodeCursor({ createdAtMs: last.createdAtMs, operationId: last.operationId })
+        : null,
+      readModel: options.readModelStore.status('workshop'),
+    });
+  });
+
+  app.get('/api/v1/cognition-operations/:operationId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z.object({ operationId: z.string().min(1) }).strict().safeParse(request.params);
+    const query = z.object({ projectId: z.string().min(1) }).strict().safeParse(request.query);
+    if (!params.success || !query.success) return sendError(reply, 400, 'WORKSHOP_QUERY_INVALID');
+    if (!requireProject(query.data.projectId, reply)) return;
+    const detail = options.cognition.inspectOperation(params.data.operationId, query.data.projectId);
+    if (detail === null) return sendError(reply, 404, 'COGNITION_OPERATION_NOT_FOUND');
+    return WorkshopDetailResponseSchema.parse({
+      operationId: detail.operation.operationId,
+      state: detail.operation.state,
+      finalResult: detail.command?.finalResult ?? null,
+      detailCode: detail.command?.finalDetailCode ?? detail.operation.failureCode ?? detail.operation.lastErrorCode,
+      targetSpanIds: detail.operation.targetSpanRefs.map((reference) => reference.evidenceSpanId),
+      interpretationCount: detail.interpretations.length,
+      interpretations: detail.interpretations.map((interpretation) => ({
+        proposedType: interpretation.proposedType,
+        proposedScope: interpretation.proposedScope,
+        allowedInfluence: [...interpretation.proposedAllowedInfluence],
+        uncertainty: interpretation.uncertainty,
+        persistence: interpretation.persistence,
+      })),
+    });
+  });
+
+  app.get('/api/v1/cognitions', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = z.object({
+      projectId: z.string().min(1),
+      cursor: z.string().min(1).optional(),
+      limit: z.coerce.number().int().min(1).max(100).default(50),
+      type: z.string().min(1).optional(),
+      scope: z.string().min(1).optional(),
+      status: z.literal('active').optional(),
+    }).strict().safeParse(request.query);
+    if (!parsed.success) return sendError(reply, 400, 'COGNITION_QUERY_INVALID');
+    if (!requireProject(parsed.data.projectId, reply)) return;
+    options.readModelMaintenance.synchronizeForRead(200);
+    const projectedRows = options.cognitionHiveReadModel.list({
+      projectId: parsed.data.projectId,
+      limit: parsed.data.limit + 1,
+      cursor: parsed.data.cursor ?? null,
+      cognitionType: parsed.data.type ?? null,
+      effectiveScope: parsed.data.scope ?? null,
+    });
+    const rows = projectedRows.slice(0, parsed.data.limit);
+    return CognitionListResponseSchema.parse({
+      projectId: parsed.data.projectId,
+      rows,
+      nextCursor: projectedRows.length > parsed.data.limit ? rows.at(-1)?.cognitionId ?? null : null,
+      readModel: options.readModelStore.status('hive'),
+    });
+  });
+
+  app.get('/api/v1/cognitions/:cognitionId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z.object({ cognitionId: z.string().min(1) }).strict().safeParse(request.params);
+    const query = z.object({ projectId: z.string().min(1) }).strict().safeParse(request.query);
+    if (!params.success || !query.success) return sendError(reply, 400, 'COGNITION_QUERY_INVALID');
+    if (!requireProject(query.data.projectId, reply)) return;
+    const detail = options.cognition.inspectCurrentCognition(params.data.cognitionId, query.data.projectId);
+    if (detail === null) return sendError(reply, 404, 'COGNITION_NOT_FOUND');
+    return CognitionDetailResponseSchema.parse({
+      cognitionId: detail.revision.cognitionId,
+      cognitiveRevisionId: detail.revision.revisionId,
+      statement: detail.revision.statement,
+      type: detail.revision.type,
+      effectiveScope: detail.revision.effectiveScope,
+      allowedInfluence: [...detail.revision.allowedInfluence],
+      sourceIds: [...detail.revision.sourceIds],
+    });
+  });
+
+  app.get('/api/v1/cognition-hive/tiles', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = z.object({
+      projectId: z.string().min(1),
+      minTileQ: z.coerce.number().int().default(-1),
+      maxTileQ: z.coerce.number().int().default(1),
+      minTileR: z.coerce.number().int().default(-1),
+      maxTileR: z.coerce.number().int().default(1),
+      limit: z.coerce.number().int().min(1).max(1200).default(600),
+    }).strict().superRefine((query, context) => {
+      if (query.minTileQ > query.maxTileQ || query.minTileR > query.maxTileR) {
+        context.addIssue({ code: 'custom', message: 'tile bounds are inverted' });
+      }
+    }).safeParse(request.query);
+    if (!parsed.success) return sendError(reply, 400, 'HIVE_TILE_INVALID');
+    if (!requireProject(parsed.data.projectId, reply)) return;
+    options.readModelMaintenance.synchronizeForRead(200);
+    const tile = options.cognitionHiveReadModel.tile(parsed.data);
+    return HiveTileResponseSchema.parse({
+      projectId: parsed.data.projectId,
+      ...tile,
+      readModel: options.readModelStore.status('hive'),
+    });
+  });
+
+  app.get('/api/v1/cognition-hive/changes', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = z.object({
+      projectId: z.string().min(1),
+      watermark: z.coerce.number().int().min(0).default(0),
+    }).strict().safeParse(request.query);
+    if (!parsed.success) return sendError(reply, 400, 'HIVE_CHANGE_INVALID');
+    if (!requireProject(parsed.data.projectId, reply)) return;
+    options.readModelMaintenance.synchronizeForRead(200);
+    const changes = options.cognitionHiveReadModel.changes(parsed.data.projectId, parsed.data.watermark);
+    return HiveChangesResponseSchema.parse({
+      projectId: parsed.data.projectId,
+      ...changes,
+      readModel: options.readModelStore.status('hive'),
+    });
+  });
+
+  app.get('/api/v1/diagnostics/f1', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    return F1DiagnosticsResponseSchema.parse(options.diagnosticsReadModel.f1Summary());
+  });
 
   app.get('/api/v1/configuration/catalog', async (request, reply) => {
     if (!requireWebSession(request, reply)) {

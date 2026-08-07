@@ -57,6 +57,11 @@ import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.j
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import { RequestQuiescenceGate } from '../../support/request-quiescence.js';
+import { SourceLibraryReadModel } from '../../support/read-models/source-library-read-model.js';
+import { CognitionWorkshopReadModel } from '../../support/read-models/cognition-workshop-read-model.js';
+import { CognitionHiveReadModel } from '../../support/read-models/cognition-hive-read-model.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { ReadModelMaintenance } from '../../support/read-models/read-model-maintenance.js';
 import {
   buildControlCenterServer,
   NonLoopbackBindRejected,
@@ -215,6 +220,18 @@ async function makeServerOptions(
     agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new DeterministicContextPort(), 1500),
     database: db,
   });
+  const readModelStore = new ReadModelStore(db);
+  const sourceLibraryReadModel = new SourceLibraryReadModel(db);
+  const cognitionWorkshopReadModel = new CognitionWorkshopReadModel(db);
+  const cognitionHiveReadModel = new CognitionHiveReadModel(db, readModelStore);
+  const readModelMaintenance = new ReadModelMaintenance({
+    store: readModelStore,
+    sources: sourceLibraryReadModel,
+    workshop: cognitionWorkshopReadModel,
+    hive: cognitionHiveReadModel,
+    retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+    claimLeaseMs: 30_000,
+  });
   await agentGateway.syncCatalog({ initialDeploymentSync: true });
   return {
     host: '127.0.0.1',
@@ -229,7 +246,7 @@ async function makeServerOptions(
     connectorBootstrapCredential: TEST_CONNECTOR_CREDENTIAL,
     needsAttention: new NeedsAttention(db),
     activityLog: new ActivityLog(db),
-    diagnosticsReadModel: new DiagnosticsReadModel(db, new ActivityLog(db)),
+    diagnosticsReadModel: new DiagnosticsReadModel(db, new ActivityLog(db), readModelStore),
     backupRestore: {
       create: () => Promise.reject(new Error('backupRestore not wired in this test')),
       restore: () => Promise.reject(new Error('backupRestore not wired in this test')),
@@ -242,6 +259,13 @@ async function makeServerOptions(
       });
       return ingestion;
     })(),
+    sourceEvidence,
+    cognition: sharedCognition,
+    sourceLibraryReadModel,
+    cognitionWorkshopReadModel,
+    cognitionHiveReadModel,
+    readModelStore,
+    readModelMaintenance,
     configurationCatalog: new ConfigurationCatalog(
       sourceEvidence,
       new CognitionModelConfiguration(new SqliteConfigurationRepository(db)),
@@ -3541,6 +3565,85 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
       providerId: profile.profileId,
       profileGeneration: 1,
     });
+    await app.close();
+  });
+});
+
+describe('F1-09 cognition-space read routes', () => {
+  let dir: string;
+  let db: SqliteDatabase;
+  const TEST_PORT = 23209;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'sapilume-f109-server-'));
+    db = openDatabase(join(dir, 'test.db'), 5000);
+  });
+
+  afterEach(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('serves project-scoped projection metadata and keeps source deletion a zero-write 409', async () => {
+    const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: TEST_PORT });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    const project = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-control/projects',
+      headers: {
+        host: canonicalHost(TEST_PORT),
+        origin: canonicalOrigin(TEST_PORT),
+        'x-sapilume-web-session': sessionToken,
+        'x-sapilume-csrf': csrf,
+        'content-type': 'application/json',
+      },
+      payload: { name: 'Projection' },
+    });
+    const projectId = (project.json() as { projects: Array<{ projectId: string; name: string }> }).projects
+      .find((item) => item.name === 'Projection')!.projectId;
+    const headers = { host: canonicalHost(TEST_PORT), 'x-sapilume-web-session': sessionToken };
+
+    const sources = await app.inject({ method: 'GET', url: `/api/v1/sources?projectId=${projectId}`, headers });
+    const workshop = await app.inject({ method: 'GET', url: `/api/v1/cognition-operations?projectId=${projectId}`, headers });
+    const hive = await app.inject({ method: 'GET', url: `/api/v1/cognition-hive/tiles?projectId=${projectId}`, headers });
+    const diagnostics = await app.inject({ method: 'GET', url: '/api/v1/diagnostics/f1', headers });
+
+    expect(sources.json()).toMatchObject({ projectId, rows: [], readModel: { schemaVersion: 1 } });
+    expect(workshop.json()).toMatchObject({ projectId, rows: [], readModel: { schemaVersion: 1 } });
+    expect(hive.json()).toMatchObject({ projectId, cells: [], edges: [], layoutVersion: 1 });
+    expect(diagnostics.json()).toMatchObject({ readModels: { sources: { schemaVersion: 1 }, workshop: { schemaVersion: 1 }, hive: { schemaVersion: 1 } } });
+
+    db.exec(`
+      INSERT INTO app_source_library_rows (
+        source_id, project_id, source_kind, latest_revision_id, latest_revision_seq, latest_revision_kind,
+        received_at_ms, source_generation, evidence_span_count, referenced_operation_count, coverage_state, row_updated_at_ms
+      ) VALUES
+        ('source-newer', '${projectId}', 'AGENT_CONVERSATION', 'revision-newer', 1, 'USER_PROMPT_SUBMITTED', 20, 1, 1, 0, 'WAITING', 20),
+        ('source-older', '${projectId}', 'AGENT_CONVERSATION', 'revision-older', 1, 'USER_PROMPT_SUBMITTED', 10, 1, 1, 0, 'WAITING', 10),
+        ('source-failed', '${projectId}', 'MANUAL_FILE', 'revision-failed', 1, 'FILE_IMPORTED', 5, 1, 1, 0, 'FAILED', 5);
+    `);
+    const firstPage = await app.inject({ method: 'GET', url: `/api/v1/sources?projectId=${projectId}&limit=1`, headers });
+    const firstPageBody = firstPage.json() as { rows: Array<{ sourceId: string }>; nextCursor: string | null };
+    const secondPage = await app.inject({
+      method: 'GET',
+      url: `/api/v1/sources?projectId=${projectId}&limit=1&cursor=${encodeURIComponent(firstPageBody.nextCursor!)}`,
+      headers,
+    });
+    expect(firstPageBody).toMatchObject({ rows: [{ sourceId: 'source-newer' }] });
+    expect(firstPageBody.nextCursor).not.toBeNull();
+    expect(secondPage.json()).toMatchObject({ rows: [{ sourceId: 'source-older' }] });
+    const failedSources = await app.inject({ method: 'GET', url: `/api/v1/sources?projectId=${projectId}&coverageState=FAILED`, headers });
+    expect(failedSources.json()).toMatchObject({ rows: [{ sourceId: 'source-failed', coverageState: 'FAILED' }] });
+
+    const before = db.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_read_model_work_receipts')!.n;
+    const unavailable = await app.inject({
+      method: 'DELETE',
+      url: '/api/v1/sources/source-not-yet-deletable',
+      headers: { ...headers, origin: canonicalOrigin(TEST_PORT), 'x-sapilume-csrf': csrf },
+    });
+    expect(unavailable.statusCode).toBe(409);
+    expect(unavailable.json()).toMatchObject({ error: { code: 'OPERATION_NOT_AVAILABLE' } });
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_read_model_work_receipts')!.n).toBe(before);
     await app.close();
   });
 });

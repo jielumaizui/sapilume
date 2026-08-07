@@ -680,6 +680,17 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     if (persistedNames.some((name) => !input.participantNames.includes(name))) {
       throw new DataLifecycleStateCorrupt();
     }
+    // A newly registered participant can be inserted before an existing
+    // participant (F1-09 Support projections precede the physical Source
+    // owner). Move every persisted order out of the target range first: the
+    // unique `(operation_id, participant_order)` constraint otherwise makes
+    // a correct forward reconciliation fail halfway through a restore.
+    this.db.run(
+      `UPDATE dl_lifecycle_participant_results
+       SET participant_order = participant_order + ? WHERE operation_id = ?`,
+      persistedNames.length + input.participantNames.length,
+      existing.operation_id,
+    );
     const now = Date.now();
     if (existing.target_identity_kind === 'TURN_SCOPED') {
       this.db.run(

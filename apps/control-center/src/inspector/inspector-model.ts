@@ -8,7 +8,10 @@ import type { AgentListEntry } from '@sapilume/core/agent-connection-contract';
 export type InspectorDescriptor =
   | { readonly kind: 'agent'; readonly id: string }
   | { readonly kind: 'needs-attention'; readonly id: string }
-  | { readonly kind: 'diagnostic-activity'; readonly id: string };
+  | { readonly kind: 'diagnostic-activity'; readonly id: string }
+  | { readonly kind: 'source'; readonly id: string }
+  | { readonly kind: 'cognition-operation'; readonly id: string }
+  | { readonly kind: 'cognition'; readonly id: string };
 
 type DiagnosticActivity = ControlCenterSession['diagnostics']['recentActivity'][number];
 
@@ -21,13 +24,23 @@ const ID_PARAMETER = {
   agent: 'agentId',
   'needs-attention': 'issueId',
   'diagnostic-activity': 'activityId',
+  source: 'sourceId',
+  'cognition-operation': 'operationId',
+  cognition: 'cognitionId',
 } as const;
 
 const INSPECTOR_PARAMETERS = ['inspect', ...Object.values(ID_PARAMETER)] as const;
 
 export function parseInspectorDescriptor(search: URLSearchParams): InspectorDescriptor | null {
   const kind = search.get('inspect');
-  if (kind !== 'agent' && kind !== 'needs-attention' && kind !== 'diagnostic-activity') {
+  if (
+    kind !== 'agent' &&
+    kind !== 'needs-attention' &&
+    kind !== 'diagnostic-activity' &&
+    kind !== 'source' &&
+    kind !== 'cognition-operation' &&
+    kind !== 'cognition'
+  ) {
     return null;
   }
   const id = search.get(ID_PARAMETER[kind]);
@@ -63,6 +76,9 @@ export function resolveInspectorEntity(
   if (descriptor.kind === 'needs-attention') {
     const value = session.needsAttention.find((issue) => issue.issueId === descriptor.id);
     return value === undefined ? null : { kind: descriptor.kind, value };
+  }
+  if (descriptor.kind !== 'diagnostic-activity') {
+    return null;
   }
   const value = session.diagnostics.recentActivity.find(
     (activity) => activity.entryId === descriptor.id,

@@ -14,7 +14,7 @@ import {
 } from './route-registry';
 import styles from './app-shell.module.css';
 
-const GROUP_ORDER: readonly NavigationGroup[] = ['today', 'run', 'system'];
+const GROUP_ORDER: readonly NavigationGroup[] = ['today', 'cognition', 'run', 'system'];
 
 export function AppShell() {
   const location = useLocation();

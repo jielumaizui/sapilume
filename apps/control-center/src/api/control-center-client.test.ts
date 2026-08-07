@@ -402,6 +402,36 @@ describe('ControlCenterClient session authentication', () => {
   });
 });
 
+describe('ControlCenterClient F1-09 reads', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('passes an AbortSignal to a projection read so a replaced page request is cancellable', async () => {
+    const localStorage = new MemoryStorage();
+    localStorage.setItem('sapilume.web-session.v1', 'session-token-abc');
+    vi.stubGlobal('window', {
+      location: { hash: '', pathname: '/sources', search: '' },
+      localStorage,
+      sessionStorage: new MemoryStorage(),
+    });
+    const controller = new AbortController();
+    const request = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    }));
+    vi.stubGlobal('fetch', request);
+
+    const pending = new ControlCenterClient().sources({ projectId: 'project-1' }, controller.signal);
+    await Promise.resolve();
+    expect(request).toHaveBeenCalledWith('/api/v1/sources?projectId=project-1', {
+      headers: { 'x-sapilume-web-session': 'session-token-abc' },
+      signal: controller.signal,
+    });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
 
 describe('ControlCenterClient F1-02 commands', () => {
   afterEach(() => {

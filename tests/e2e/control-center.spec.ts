@@ -125,7 +125,7 @@ async function stopCoreInstance(): Promise<void> {
 
 async function openControlCenter(
   page: Page,
-  initialPath: '/' | '/agents' | '/data-privacy' | '/settings' | '/system' = '/',
+  initialPath: '/' | '/sources' | '/workshop' | '/hive' | '/agents' | '/data-privacy' | '/settings' | '/system' = '/',
 ): Promise<void> {
   const child = spawn(
     process.execPath,
@@ -208,7 +208,7 @@ async function expectNoSeriousAccessibilityViolations(page: Page, label: string)
   expect(violations, label).toEqual([]);
 }
 
-async function navigateTo(page: Page, path: '/' | '/agents' | '/data-privacy' | '/settings' | '/system') {
+async function navigateTo(page: Page, path: '/' | '/sources' | '/workshop' | '/hive' | '/agents' | '/data-privacy' | '/settings' | '/system') {
   await page.locator(`nav a[href="${path}"]`).click();
   await expect(page).toHaveURL(new URL(path, canonicalUrl).href);
 }
@@ -450,13 +450,18 @@ test('formal routes support deep links, refresh and browser history', async ({
 
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Sources', exact: true }).click();
+  await expect(page).toHaveURL(`${canonicalUrl}sources`);
+  await expect(page.getByRole('heading', { name: 'Sources', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Sources', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page).toHaveURL(`${canonicalUrl}settings`);
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
 
   await page.goBack();
-  await expect(page).toHaveURL(`${canonicalUrl}agents`);
-  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(`${canonicalUrl}sources`);
+  await expect(page.getByRole('heading', { name: 'Sources', exact: true })).toBeVisible();
   await page.goForward();
   await expect(page).toHaveURL(`${canonicalUrl}settings`);
 
@@ -477,6 +482,56 @@ test('formal routes support deep links, refresh and browser history', async ({
   await context.close();
 });
 
+test('the three F1 cognition spaces use their real routes and native IndexedDB display cache', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await createProjectThroughUi(page, 'F1 projection space');
+  await page.getByRole('button', { name: 'Set as current', exact: true }).click();
+  await expect(page.getByText('Current', { exact: true })).toBeVisible();
+
+  for (const [path, heading, empty] of [
+    ['/sources', 'Sources', 'This project has no sources yet.'],
+    ['/workshop', 'Cognition Workshop', 'This project has no cognition operations yet.'],
+    ['/hive', 'Cognition Hive', 'This project has no usable cognition yet.'],
+  ] as const) {
+    await navigateTo(page, path);
+    await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible();
+    await expect(page.getByText(empty, { exact: true })).toBeVisible();
+  }
+
+  await expect.poll(() => page.evaluate(async () => new Promise<boolean>((resolve, reject) => {
+    const request = indexedDB.open('sapilume-display-cache');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const exists = request.result.objectStoreNames.contains('records');
+      request.result.close();
+      resolve(exists);
+    };
+  }))).toBe(true);
+  await context.close();
+});
+
+test('Garden does not prefetch the three F1 read spaces', async ({ browser }: { browser: Browser }) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  const reads: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (['/api/v1/sources', '/api/v1/cognition-operations', '/api/v1/cognitions', '/api/v1/cognition-hive/tiles'].includes(path)) {
+      reads.push(path);
+    }
+  });
+  await openReadyControlCenter(page);
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+  expect(reads).toEqual([]);
+  await context.close();
+});
+
 test('representative pages, Inspector and restore Dialog have no serious accessibility violations', async ({
   browser,
 }: {
@@ -490,6 +545,9 @@ test('representative pages, Inspector and restore Dialog have no serious accessi
   await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
   await expectNoSeriousAccessibilityViolations(page, 'Garden');
   const managementPages = [
+    ['/sources', 'Sources'],
+    ['/workshop', 'Cognition Workshop'],
+    ['/hive', 'Cognition Hive'],
     ['/agents', 'Agents'],
     ['/data-privacy', 'Data & privacy'],
     ['/settings', 'Settings'],
@@ -532,9 +590,9 @@ test('Garden stays honest while browser-only appearance preferences persist', as
     page.getByText('Not started · Waiting for cognition capabilities', { exact: true }),
   ).toBeVisible();
   await expect(page.locator('svg[data-garden-illustration]')).toBeVisible();
-  await expect(page.locator('nav a[href="/sources"]')).toHaveCount(0);
-  await expect(page.locator('nav a[href="/workshop"]')).toHaveCount(0);
-  await expect(page.locator('nav a[href="/hive"]')).toHaveCount(0);
+  await expect(page.locator('nav a[href="/sources"]')).toHaveCount(1);
+  await expect(page.locator('nav a[href="/workshop"]')).toHaveCount(1);
+  await expect(page.locator('nav a[href="/hive"]')).toHaveCount(1);
 
   const unsubmittedProject = page.getByRole('textbox', { name: 'New project name' });
   await unsubmittedProject.fill('Unsubmitted draft');

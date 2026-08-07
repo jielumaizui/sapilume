@@ -1,0 +1,101 @@
+.layout {
+  display: grid;
+  grid-template-columns: minmax(218px, 0.34fr) minmax(0, 1fr);
+  min-height: 520px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.rail,
+.stage {
+  min-width: 0;
+  padding: 20px;
+}
+
+.rail {
+  border-right: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+
+.rowButton,
+.listButton {
+  width: 100%;
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  color: inherit;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+
+.rowButton:hover,
+.rowButton:focus-visible,
+.listButton:hover,
+.listButton:focus-visible,
+.selected {
+  background: color-mix(in srgb, var(--honey) 14%, transparent);
+  outline: none;
+}
+
+.rowMeta,
+.muted {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.actions,
+.filters,
+.hiveTools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.loadMore {
+  margin-top: 14px;
+}
+
+.stageGrid {
+  display: grid;
+  gap: 14px;
+}
+
+.stageGrid article {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface-soft);
+}
+
+.hiveCanvas {
+  display: block;
+  width: 100%;
+  min-height: 520px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface-soft);
+  touch-action: none;
+}
+
+.accessibleList {
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.hivePage {
+  display: grid;
+  gap: 16px;
+}
+
+@media (max-width: 920px) {
+  .layout { grid-template-columns: 1fr; }
+  .rail { border-right: 0; border-bottom: 1px solid var(--line); }
+}

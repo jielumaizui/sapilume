@@ -118,6 +118,186 @@ export const SourceFileImportResponseSchema = z
   .strict();
 export type SourceFileImportResponse = z.infer<typeof SourceFileImportResponseSchema>;
 
+const ReadModelMetaSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    watermark: z.number().int().nonnegative(),
+    pendingReceipts: z.number().int().nonnegative(),
+    failedReceipts: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export const SourceLibraryRowSchema = z
+  .object({
+    sourceId: z.string().min(1),
+    projectId: z.string().min(1),
+    sourceKind: z.enum(['AGENT_CONVERSATION', 'MANUAL_FILE']),
+    latestRevisionId: z.string().min(1),
+    latestRevisionSeq: z.number().int().min(1),
+    latestRevisionKind: z.string().min(1),
+    receivedAtMs: z.number().int().nonnegative(),
+    evidenceSpanCount: z.number().int().nonnegative(),
+    referencedOperationCount: z.number().int().nonnegative(),
+    coverageState: z.enum(['WAITING', 'PROCESSED', 'FAILED']),
+  })
+  .strict();
+export type SourceLibraryRow = z.infer<typeof SourceLibraryRowSchema>;
+
+export const SourceLibraryResponseSchema = z
+  .object({
+    projectId: z.string().min(1),
+    rows: z.array(SourceLibraryRowSchema),
+    nextCursor: z.string().min(1).nullable(),
+    readModel: ReadModelMetaSchema,
+  })
+  .strict();
+export type SourceLibraryResponse = z.infer<typeof SourceLibraryResponseSchema>;
+
+export const SourceDetailResponseSchema = z
+  .object({
+    sourceId: z.string().min(1),
+    sourceKind: z.enum(['AGENT_CONVERSATION', 'MANUAL_FILE']),
+    projectId: z.string().min(1),
+    latestRevision: z.object({
+      sourceRevisionId: z.string().min(1),
+      revisionSeq: z.number().int().min(1),
+      revisionKind: z.string().min(1),
+      receivedAtMs: z.number().int().nonnegative(),
+    }).strict(),
+    spans: z.array(z.object({
+      evidenceSpanId: z.string().min(1),
+      role: z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT', 'VERIFIED_OBSERVATION']),
+      lineStart: z.number().int().min(1).nullable(),
+      lineEnd: z.number().int().min(1).nullable(),
+      quote: z.string(),
+    }).strict()),
+  })
+  .strict();
+export type SourceDetailResponse = z.infer<typeof SourceDetailResponseSchema>;
+
+export const WorkshopRowSchema = z
+  .object({
+    operationId: z.string().min(1),
+    projectId: z.string().min(1),
+    state: z.string().min(1),
+    finalResult: z.string().min(1).nullable(),
+    detailCode: z.string().min(1).nullable(),
+    resultRevisionId: z.string().min(1).nullable(),
+    createdAtMs: z.number().int().nonnegative(),
+    updatedAtMs: z.number().int().nonnegative(),
+  })
+  .strict();
+export type WorkshopRow = z.infer<typeof WorkshopRowSchema>;
+
+export const WorkshopResponseSchema = z
+  .object({
+    projectId: z.string().min(1),
+    rows: z.array(WorkshopRowSchema),
+    nextCursor: z.string().min(1).nullable(),
+    readModel: ReadModelMetaSchema,
+  })
+  .strict();
+export type WorkshopResponse = z.infer<typeof WorkshopResponseSchema>;
+
+export const WorkshopDetailResponseSchema = z
+  .object({
+    operationId: z.string().min(1),
+    state: z.string().min(1),
+    finalResult: z.string().min(1).nullable(),
+    detailCode: z.string().min(1).nullable(),
+    targetSpanIds: z.array(z.string().min(1)),
+    interpretationCount: z.number().int().nonnegative(),
+    interpretations: z.array(z.object({
+      proposedType: z.string().min(1),
+      proposedScope: z.string().min(1),
+      allowedInfluence: z.array(z.string().min(1)),
+      uncertainty: z.enum(['LOW', 'MEDIUM', 'HIGH']),
+      persistence: z.enum(['DURABLE', 'TASK_LOCAL']),
+    }).strict()),
+  })
+  .strict();
+export type WorkshopDetailResponse = z.infer<typeof WorkshopDetailResponseSchema>;
+
+export const HiveCellSchema = z
+  .object({
+    cognitionId: z.string().min(1),
+    cognitiveRevisionId: z.string().min(1),
+    projectId: z.string().min(1),
+    title: z.string().min(1),
+    cognitionType: z.string().min(1),
+    effectiveScope: z.string().min(1),
+    axialQ: z.number().int(),
+    axialR: z.number().int(),
+    tileQ: z.number().int(),
+    tileR: z.number().int(),
+    layoutVersion: z.number().int().min(1),
+  })
+  .strict();
+export type HiveCell = z.infer<typeof HiveCellSchema>;
+
+export const HiveEdgeSchema = z
+  .object({
+    cognitionId: z.string().min(1),
+    relatedCognitionId: z.string().min(1),
+    relation: z.enum(['NARROWS', 'CONTRADICTS']),
+    relatedAxialQ: z.number().int().optional(),
+    relatedAxialR: z.number().int().optional(),
+    path: z.array(z.object({
+      axialQ: z.number().int(),
+      axialR: z.number().int(),
+    }).strict()).min(2).optional(),
+  })
+  .strict();
+export type HiveEdge = z.infer<typeof HiveEdgeSchema>;
+
+export const HiveTileResponseSchema = z
+  .object({
+    projectId: z.string().min(1),
+    layoutVersion: z.number().int().min(1),
+    cells: z.array(HiveCellSchema).max(1200),
+    edges: z.array(HiveEdgeSchema),
+    readModel: ReadModelMetaSchema,
+  })
+  .strict();
+export type HiveTileResponse = z.infer<typeof HiveTileResponseSchema>;
+
+export const HiveChangesResponseSchema = z
+  .object({
+    projectId: z.string().min(1),
+    watermark: z.number().int().nonnegative(),
+    changes: z.array(z.object({
+      kind: z.enum(['upsert', 'delete']),
+      cognitionId: z.string().min(1),
+      cell: HiveCellSchema.nullable(),
+    }).strict()),
+    readModel: ReadModelMetaSchema,
+  })
+  .strict();
+export type HiveChangesResponse = z.infer<typeof HiveChangesResponseSchema>;
+
+export const CognitionListResponseSchema = z
+  .object({
+    projectId: z.string().min(1),
+    rows: z.array(HiveCellSchema),
+    nextCursor: z.string().min(1).nullable(),
+    readModel: ReadModelMetaSchema,
+  })
+  .strict();
+export type CognitionListResponse = z.infer<typeof CognitionListResponseSchema>;
+
+export const CognitionDetailResponseSchema = z
+  .object({
+    cognitionId: z.string().min(1),
+    cognitiveRevisionId: z.string().min(1),
+    statement: z.string().min(1),
+    type: z.string().min(1),
+    effectiveScope: z.string().min(1),
+    allowedInfluence: z.array(z.string().min(1)),
+    sourceIds: z.array(z.string().min(1)),
+  })
+  .strict();
+export type CognitionDetailResponse = z.infer<typeof CognitionDetailResponseSchema>;
+
 /** Typed ConfigurationCatalog entry as the Settings page renders it. */
 export const ConfigurationEntryViewSchema = z
   .object({
@@ -306,6 +486,21 @@ export const DiagnosticsSummarySchema = z
   })
   .strict();
 export type DiagnosticsSummary = z.infer<typeof DiagnosticsSummarySchema>;
+
+/** F1-09's page-scoped Diagnostics response; bootstrap stays a tiny summary. */
+// Do not use `.extend()` here: this repository's Zod build shares the shape
+// object for an extension, which would accidentally enlarge session bootstrap.
+export const F1DiagnosticsResponseSchema = z.object({
+  ...DiagnosticsSummarySchema.shape,
+  readModels: z
+    .object({
+      sources: ReadModelMetaSchema,
+      workshop: ReadModelMetaSchema,
+      hive: ReadModelMetaSchema,
+    })
+    .strict(),
+}).strict();
+export type F1DiagnosticsResponse = z.infer<typeof F1DiagnosticsResponseSchema>;
 
 export const ControlCenterSessionSchema = z
   .object({

@@ -1004,6 +1004,68 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     );
   }
 
+  /**
+   * Owner-checked Workshop detail. It exposes only structured candidates,
+   * boundary facts and final state; neither prompts nor private model traces
+   * are part of this read surface.
+   */
+  inspectOperation(operationId: string, projectId: string): {
+    readonly operation: CognitionOperationRecord;
+    readonly command: CognitionCommandView | null;
+    readonly interpretations: readonly CognitionInterpretationRecord[];
+  } | null {
+    const operation = this.dependencies.repository.getOperation(operationId);
+    if (operation === null) return null;
+    const command = this.dependencies.repository.findCommandByOperationId(operationId);
+    if (command !== null && command.projectId !== projectId) return null;
+    if (command === null) {
+      if (operation.targetSpanRefs.length === 0) return null;
+      const spans = this.dependencies.sourceEvidence.read({
+        mode: 'EXACT_SPANS',
+        projectId,
+        purpose: 'USER_INSPECTION',
+        evidenceSpanIds: operation.targetSpanRefs.map((reference) => reference.evidenceSpanId),
+      }).spans;
+      if (spans.length !== operation.targetSpanRefs.length) return null;
+    }
+    return {
+      operation,
+      command: command === null ? null : this.commandView(operationId),
+      interpretations: this.dependencies.repository.listInterpretations(operationId),
+    };
+  }
+
+  /** Current Hive detail rechecks the authoritative head and its provenance. */
+  inspectCurrentCognition(cognitionId: string, projectId: string): {
+    readonly revision: CurrentCognitionRevision;
+    readonly basis: readonly CognitionTargetSpanRef[];
+  } | null {
+    const head = this.dependencies.repository.getCurrentHead(cognitionId);
+    if (head === null || head.scopeProjectId !== projectId) return null;
+    const revisions = this.readCurrent([head.revisionId]);
+    const revision = revisions[0];
+    if (revision === undefined) return null;
+    const basisLinks = this.dependencies.repository.listRevisionBasisRefs(head.revisionId);
+    const spans = this.dependencies.sourceEvidence.read({
+      mode: 'EXACT_SPANS',
+      projectId,
+      purpose: 'USER_INSPECTION',
+      evidenceSpanIds: basisLinks.map((reference) => reference.evidenceSpanId),
+    }).spans;
+    if (spans.length !== basisLinks.length) return null;
+    const bySpanId = new Map(spans.map((span) => [span.evidenceSpanId, span]));
+    const basis = basisLinks.map((reference) => {
+      const span = bySpanId.get(reference.evidenceSpanId);
+      if (span === undefined) throw new CognitionStateCorrupt();
+      return {
+        evidenceSpanId: reference.evidenceSpanId,
+        sourceRevisionId: reference.sourceRevisionId,
+        sourceId: span.sourceId,
+      };
+    });
+    return { revision, basis };
+  }
+
   // ---- F1-06: automatic coverage wake and file distillation entries ----
 
   /**

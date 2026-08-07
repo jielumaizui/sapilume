@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { COGNITION_AUTOMATIC_PROCESSOR_VERSION } from '../modules/cognition/cognition-contract.js';
 import type { ActivityLog } from './activity-log.js';
+import type { ReadModelStore } from './read-models/read-model-store.js';
 
 export interface DiagnosticsSummary {
   readonly coreVersion: string;
@@ -35,6 +36,13 @@ export interface DiagnosticsSummary {
     summary: string;
     createdAtMs: number;
   }>;
+}
+
+export interface F1DiagnosticsSummary extends DiagnosticsSummary {
+  readonly readModels: Record<
+    'sources' | 'workshop' | 'hive',
+    { readonly schemaVersion: number; readonly watermark: number; readonly pendingReceipts: number; readonly failedReceipts: number }
+  >;
 }
 
 export class CoreVersionUnavailable extends Error {
@@ -73,6 +81,7 @@ export class DiagnosticsReadModel {
   constructor(
     private readonly db: SqliteDatabase,
     private readonly activityLog: ActivityLog,
+    private readonly readModelStore?: ReadModelStore,
   ) {
     this.coreVersion = readInstalledCoreVersion();
   }
@@ -153,6 +162,24 @@ export class DiagnosticsReadModel {
         summary: entry.summary,
         createdAtMs: entry.createdAtMs,
       })),
+    };
+  }
+
+  /** F1-09's opt-in diagnostics detail; bootstrap keeps its original bounded shape. */
+  f1Summary(): F1DiagnosticsSummary {
+    return {
+      ...this.summary(),
+      readModels: this.readModelStore === undefined
+        ? {
+            sources: { schemaVersion: 1, watermark: 0, pendingReceipts: 0, failedReceipts: 0 },
+            workshop: { schemaVersion: 1, watermark: 0, pendingReceipts: 0, failedReceipts: 0 },
+            hive: { schemaVersion: 1, watermark: 0, pendingReceipts: 0, failedReceipts: 0 },
+          }
+        : {
+            sources: this.readModelStore.status('sources'),
+            workshop: this.readModelStore.status('workshop'),
+            hive: this.readModelStore.status('hive'),
+          },
     };
   }
 }

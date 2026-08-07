@@ -7,18 +7,35 @@ import {
   BrowserCognitionCommandResponseSchema,
   ConfigurationCatalogResponseSchema,
   ConfigurationHistoryResponseSchema,
+  CognitionDetailResponseSchema,
+  CognitionListResponseSchema,
   ControlCenterErrorSchema,
   ControlCenterSessionBootstrapSchema,
   ControlCenterSessionSchema,
   DataUsesCommandResponseSchema,
   LlmModelProfileResponseSchema,
+  F1DiagnosticsResponseSchema,
+  HiveChangesResponseSchema,
+  HiveTileResponseSchema,
+  SourceDetailResponseSchema,
   SourceFileImportResponseSchema,
+  SourceLibraryResponseSchema,
+  WorkshopDetailResponseSchema,
+  WorkshopResponseSchema,
   WEB_SESSION_HEADER,
   type BrowserCognitionCommandResponse,
   type ControlCenterSession,
   type DataUseOverview,
   type LlmModelProfileView,
+  type CognitionDetailResponse,
+  type CognitionListResponse,
+  type HiveChangesResponse,
+  type HiveTileResponse,
+  type SourceDetailResponse,
   type SourceFileImportResponse,
+  type SourceLibraryResponse,
+  type WorkshopDetailResponse,
+  type WorkshopResponse,
 } from '@sapilume/core/control-center-contract';
 import type { AgentConnectionPreference } from '@sapilume/core/user-control-contract';
 import {
@@ -61,7 +78,13 @@ type GetPath =
   | '/api/v1/configuration/catalog'
   | '/api/v1/configuration/effective'
   | '/api/v1/configuration/history'
-  | '/api/v1/model-profiles/llm';
+  | '/api/v1/model-profiles/llm'
+  | '/api/v1/sources'
+  | '/api/v1/cognition-operations'
+  | '/api/v1/cognitions'
+  | '/api/v1/cognition-hive/tiles'
+  | '/api/v1/cognition-hive/changes'
+  | '/api/v1/diagnostics/f1';
 
 /** A failed command whose Core-owned reason code remains available to its caller. */
 export class ApiCommandError extends Error {
@@ -93,6 +116,14 @@ async function commandFailure(
   return parsed.success
     ? { code: parsed.data.error.code, details: parsed.data.error.details }
     : { code: 'COMMAND_FAILED', details: undefined };
+}
+
+function queryOf(input: Record<string, string | number | undefined>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(input)
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) => [key, String(value)]),
+  );
 }
 
 /** Owns browser credentials and never exposes a raw request interface. */
@@ -172,10 +203,11 @@ class BrowserSessionTransport {
     return responseJson(response);
   }
 
-  async get(path: GetPath, query?: Record<string, string>): Promise<unknown> {
+  async get(path: GetPath, query?: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
     const url = query === undefined ? path : `${path}?${new URLSearchParams(query).toString()}`;
     const response = await fetch(url, {
       headers: { [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '' },
+      ...(signal === undefined ? {} : { signal }),
     });
     if (!response.ok) {
       const failure = await commandFailure(response);
@@ -298,6 +330,15 @@ export class ControlCenterClient {
       () => this.clearSessionLoad(inFlight),
     );
     return request;
+  }
+
+  private read<T>(
+    schema: { parse(input: unknown): T },
+    path: GetPath,
+    query?: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    return this.transport.get(path, query, signal).then((body) => schema.parse(body));
   }
 
   chooseLocale(locale: Locale) {
@@ -541,6 +582,66 @@ export class ControlCenterClient {
       LlmModelProfileResponseSchema.parse(await this.transport.get('/api/v1/model-profiles/llm'))
         .profile,
     );
+  }
+
+  sources(input: {
+    projectId: string;
+    cursor?: string | undefined;
+    limit?: number | undefined;
+    sourceKind?: 'AGENT_CONVERSATION' | 'MANUAL_FILE' | undefined;
+    coverageState?: 'WAITING' | 'PROCESSED' | 'FAILED' | undefined;
+  }, signal?: AbortSignal): Promise<SourceLibraryResponse> {
+    return this.read(SourceLibraryResponseSchema, '/api/v1/sources', queryOf(input), signal);
+  }
+
+  sourceDetail(sourceId: string, projectId: string, signal?: AbortSignal): Promise<SourceDetailResponse> {
+    return this.read(SourceDetailResponseSchema, `/api/v1/sources/${encodeURIComponent(sourceId)}` as GetPath, { projectId }, signal);
+  }
+
+  cognitionOperations(input: {
+    projectId: string;
+    cursor?: string | undefined;
+    limit?: number | undefined;
+    states?: string | undefined;
+  }, signal?: AbortSignal): Promise<WorkshopResponse> {
+    return this.read(WorkshopResponseSchema, '/api/v1/cognition-operations', queryOf(input), signal);
+  }
+
+  cognitionOperationDetail(operationId: string, projectId: string, signal?: AbortSignal): Promise<WorkshopDetailResponse> {
+    return this.read(WorkshopDetailResponseSchema, `/api/v1/cognition-operations/${encodeURIComponent(operationId)}` as GetPath, { projectId }, signal);
+  }
+
+  cognitions(input: {
+    projectId: string;
+    cursor?: string | undefined;
+    limit?: number | undefined;
+    type?: string | undefined;
+    scope?: string | undefined;
+  }, signal?: AbortSignal): Promise<CognitionListResponse> {
+    return this.read(CognitionListResponseSchema, '/api/v1/cognitions', queryOf(input), signal);
+  }
+
+  cognitionDetail(cognitionId: string, projectId: string, signal?: AbortSignal): Promise<CognitionDetailResponse> {
+    return this.read(CognitionDetailResponseSchema, `/api/v1/cognitions/${encodeURIComponent(cognitionId)}` as GetPath, { projectId }, signal);
+  }
+
+  hiveTiles(input: {
+    projectId: string;
+    minTileQ: number;
+    maxTileQ: number;
+    minTileR: number;
+    maxTileR: number;
+    limit?: number | undefined;
+  }, signal?: AbortSignal): Promise<HiveTileResponse> {
+    return this.read(HiveTileResponseSchema, '/api/v1/cognition-hive/tiles', queryOf(input), signal);
+  }
+
+  hiveChanges(projectId: string, watermark: number, signal?: AbortSignal): Promise<HiveChangesResponse> {
+    return this.read(HiveChangesResponseSchema, '/api/v1/cognition-hive/changes', { projectId, watermark: String(watermark) }, signal);
+  }
+
+  f1Diagnostics(signal?: AbortSignal) {
+    return this.read(F1DiagnosticsResponseSchema, '/api/v1/diagnostics/f1', undefined, signal);
   }
 
   saveLlmModelProfile(input: {

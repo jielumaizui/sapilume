@@ -1,0 +1,54 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
+import { runMigrations } from '../../adapters/sqlite/migrations.js';
+import { defaultMigrationsDir } from '../../composition/paths.js';
+import { CognitionHiveReadModel } from './cognition-hive-read-model.js';
+import { ReadModelStore } from './read-model-store.js';
+
+describe('CognitionHiveReadModel', () => {
+  let dir: string;
+  let db: SqliteDatabase;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'sapilume-hive-read-model-'));
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    db.exec(`
+      INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
+      VALUES ('cognition-1', 'revision-1', 'ACTIVE', 1), ('cognition-2', 'revision-2', 'ACTIVE', 1);
+      INSERT INTO cg_revisions (
+        cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope,
+        scope_project_id, scope_agent_registration_id, allowed_influence_json, temporal_validity,
+        uncertainty, assertion, created_by_operation_id, created_at_ms, deleted_at_ms, delete_reason_code
+      ) VALUES
+        ('revision-1', 'cognition-1', 1, 'Keep this architecture simple.', 'ProjectDecision', 'PROJECT', 'project-1', NULL, '["CONTEXT"]', 'STANDING', 'LOW', 'USER_CONFIRMED', 'operation-1', 1, NULL, NULL),
+        ('revision-2', 'cognition-2', 1, 'Prefer direct ownership.', 'OperationalLearning', 'PROJECT', 'project-1', NULL, '["CONTEXT"]', 'STANDING', 'LOW', 'USER_CONFIRMED', 'operation-2', 1, NULL, NULL);
+      INSERT INTO cg_semantic_relations (relation_id, revision_id, related_revision_id, relation, created_by_operation_id, created_at_ms)
+      VALUES ('relation-1', 'revision-1', 'revision-2', 'NARROWS', 'operation-1', 1);
+    `);
+  });
+
+  afterEach(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('rebuilds a bounded tile and does not churn the layout version for a duplicate receipt', () => {
+    const hive = new CognitionHiveReadModel(db, new ReadModelStore(db));
+    hive.rebuildProject('project-1', 10);
+    const first = hive.tile({ projectId: 'project-1', minTileQ: -10, maxTileQ: 10, minTileR: -10, maxTileR: 10, limit: 1200 });
+    hive.rebuildProject('project-1', 11);
+    const second = hive.tile({ projectId: 'project-1', minTileQ: -10, maxTileQ: 10, minTileR: -10, maxTileR: 10, limit: 1200 });
+
+    expect(first).toMatchObject({ layoutVersion: 1, cells: [{ cognitionId: 'cognition-1' }, { cognitionId: 'cognition-2' }] });
+    expect(first.edges).toEqual([expect.objectContaining({ cognitionId: 'cognition-1', relatedCognitionId: 'cognition-2', relation: 'NARROWS' })]);
+    expect(first.edges[0]?.path).toEqual([
+      { axialQ: first.cells[0]!.axialQ, axialR: first.cells[0]!.axialR },
+      { axialQ: first.cells[1]!.axialQ, axialR: first.cells[1]!.axialR },
+    ]);
+    expect(second.layoutVersion).toBe(1);
+  });
+});

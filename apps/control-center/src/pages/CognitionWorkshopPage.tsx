@@ -1,0 +1,169 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { WorkshopResponse } from '@sapilume/core/control-center-contract';
+import { controlCenterClient } from '../api/control-center-client';
+import { commandErrorText } from '../api/command-error';
+import { PageHeader } from '../components/PageHeader';
+import { VirtualWindow } from '../components/VirtualWindow';
+import { displayCache } from '../display-cache/indexed-display-cache';
+import space from '../features/cognition-space/cognition-space.module.css';
+import { translate as t } from '../i18n';
+import { useInspector } from '../inspector/InspectorProvider';
+import { useSession } from '../session/SessionProvider';
+import primitives from '../components/primitives.module.css';
+import type { PageEntryProps } from './page-entry';
+
+function permissionGeneration(dataUses: readonly { generation: number }[]): number {
+  return Math.max(0, ...dataUses.map((item) => item.generation));
+}
+
+const WORKSHOP_STATE_KEYS = {
+  received: 'workshopStateReceived',
+  waiting_for_evidence: 'workshopStateWaiting',
+  target_resolved: 'workshopStateTargetResolved',
+  interpreting: 'workshopStateInterpreting',
+  retry_pending: 'workshopStateRetry',
+  applying: 'workshopStateApplying',
+  completed: 'workshopStateCompleted',
+  needs_target: 'workshopStateNeedsTarget',
+  needs_scope: 'workshopStateNeedsScope',
+  blocked_model_setup: 'workshopStateModelSetup',
+  blocked_permission: 'workshopStatePermission',
+  conflict: 'workshopStateConflict',
+  failed: 'workshopStateFailed',
+  discarded_deleted_generation: 'workshopStateDiscarded',
+} as const;
+
+function stateLabel(state: string, locale: 'zh' | 'en'): string {
+  const key = WORKSHOP_STATE_KEYS[state as keyof typeof WORKSHOP_STATE_KEYS];
+  return key === undefined ? state : t(key, locale);
+}
+
+export default function CognitionWorkshopPage({ eyebrow, title }: PageEntryProps) {
+  const { session } = useSession();
+  const { openInspector } = useInspector();
+  const locale = session?.userControl.locale ?? 'en';
+  const projectId = session?.userControl.defaultProjectId ?? null;
+  const [state, setState] = useState('');
+  const [data, setData] = useState<WorkshopResponse | null>(null);
+  const [error, setError] = useState<unknown | null>(null);
+  const [busy, setBusy] = useState(false);
+  const requestEpoch = useRef(0);
+  const currentPermissionGeneration = permissionGeneration(session?.dataUses ?? []);
+
+  const load = async (cursor?: string, signal?: AbortSignal) => {
+    if (projectId === null) return;
+    const epoch = requestEpoch.current;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await controlCenterClient.cognitionOperations({
+        projectId,
+        cursor,
+        states: state || undefined,
+      }, signal);
+      if (epoch !== requestEpoch.current) return;
+      setData((current) => cursor === undefined ? next : { ...next, rows: [...(current?.rows ?? []), ...next.rows] });
+      await displayCache.write({
+        installation: window.location.host,
+        projectId,
+        space: 'workshop',
+        schemaVersion: next.readModel.schemaVersion,
+        watermark: next.readModel.watermark,
+        permissionGeneration: currentPermissionGeneration,
+        deletionGeneration: 0,
+        layoutVersion: null,
+      }, next);
+    } catch (failure) {
+      if (signal?.aborted || epoch !== requestEpoch.current) return;
+      setError(() => failure);
+    } finally {
+      if (epoch === requestEpoch.current) setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    requestEpoch.current += 1;
+    setData(null);
+    if (projectId === null) return;
+    const controller = new AbortController();
+    let active = true;
+    if (state === '') {
+      void displayCache.readLatest<WorkshopResponse>({
+        installation: window.location.host,
+        projectId,
+        space: 'workshop',
+      }).then((cached) => {
+        if (
+          active && cached !== null && cached.key.schemaVersion === 1 &&
+          cached.key.permissionGeneration === currentPermissionGeneration && cached.key.deletionGeneration === 0
+        ) {
+          setData((current) => current ?? cached.value);
+        }
+      });
+    }
+    void load(undefined, controller.signal);
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [projectId, state, currentPermissionGeneration]);
+  const rows = useMemo(() => data?.rows ?? [], [data]);
+  if (session === null) return null;
+  return (
+    <div className={primitives.pageStack} data-page-stack>
+      <PageHeader eyebrow={eyebrow} title={title} description={t('workshopDescription', locale)} />
+      {projectId === null ? <p>{t('cognitionProjectRequired', locale)}</p> : (
+        <section className={space.layout} aria-label={title}>
+          <aside className={space.rail}>
+            <label className={space.filters}>
+              <span className={space.muted}>{t('workshopSelected', locale)}</span>
+              <select value={state} onChange={(event) => setState(event.target.value)}>
+                <option value="">{t('workshopAllStates', locale)}</option>
+                <option value="received">{t('workshopStateReceived', locale)}</option>
+                <option value="waiting_for_evidence">{t('workshopStateWaiting', locale)}</option>
+                <option value="target_resolved">{t('workshopStateTargetResolved', locale)}</option>
+                <option value="interpreting">{t('workshopStateInterpreting', locale)}</option>
+                <option value="retry_pending">{t('workshopStateRetry', locale)}</option>
+                <option value="applying">{t('workshopStateApplying', locale)}</option>
+                <option value="completed">{t('workshopStateCompleted', locale)}</option>
+                <option value="needs_target">{t('workshopStateNeedsTarget', locale)}</option>
+                <option value="needs_scope">{t('workshopStateNeedsScope', locale)}</option>
+                <option value="blocked_model_setup">{t('workshopStateModelSetup', locale)}</option>
+                <option value="blocked_permission">{t('workshopStatePermission', locale)}</option>
+                <option value="conflict">{t('workshopStateConflict', locale)}</option>
+                <option value="failed">{t('workshopStateFailed', locale)}</option>
+                <option value="discarded_deleted_generation">{t('workshopStateDiscarded', locale)}</option>
+              </select>
+            </label>
+            {data !== null && data.readModel.pendingReceipts > 0 ? <p className={space.muted}>{t('readModelUpdating', locale)}</p> : null}
+          </aside>
+          <div className={space.stage}>
+            {error !== null ? <p role="alert">{commandErrorText(error, locale)}</p> : null}
+            {rows.length === 0 && !busy ? <p>{t('cognitionEmptyWorkshop', locale)}</p> : null}
+            <VirtualWindow
+              items={rows}
+              rowHeight={84}
+              viewportHeight={520}
+              itemKey={(row) => row.operationId}
+              renderRow={(row) => (
+                <button
+                  type="button"
+                  className={space.rowButton}
+                  onClick={(event) => openInspector({ kind: 'cognition-operation', id: row.operationId }, event.currentTarget)}
+                >
+                  <strong>{stateLabel(row.state, locale)}</strong>
+                  <span className={space.rowMeta}>{row.finalResult ?? row.detailCode ?? '—'}</span>
+                  <span className={space.rowMeta}>{new Date(row.updatedAtMs).toLocaleString(locale)}</span>
+                </button>
+              )}
+            />
+            {data?.nextCursor !== null && data?.nextCursor !== undefined ? (
+              <button className={space.loadMore} type="button" disabled={busy} onClick={() => void load(data.nextCursor ?? undefined)}>{t('cognitionLoadMore', locale)}</button>
+            ) : null}
+            {busy ? <p className={space.muted}>{t('cognitionLoading', locale)}</p> : null}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

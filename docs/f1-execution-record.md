@@ -35,7 +35,7 @@
 | F1-06 | VERIFIED | `7d24ec46d3f5e39a05de248610eb82a97fe43d7d` | 见下 | 独立复审见下 |
 | F1-07 | VERIFIED | `0fb8afe14e0f12015a01c6fb701abfd165af66d0` | 854 单元/集成；35/35 E2E | Standards PASS / Goals PASS |
 | F1-08 | VERIFIED | 本次产品提交（SHA 由紧随的蓝图同步记录） | 864 单元/集成；35/35 E2E | source-boundary review PASS |
-| F1-09 | NOT_STARTED | — | — | — |
+| F1-09 | VERIFIED | 本次产品提交（SHA 由紧随的蓝图同步记录） | Core 758 + Connector 70 + Control Center 50 = 878；37/37 E2E | Standards PASS / Goals PASS（3 个发现均已原路径修复） |
 | F1-10 | NOT_STARTED | — | — | — |
 | F1-11 | NOT_STARTED | — | — | — |
 
@@ -537,3 +537,34 @@
 - 数据删除会在 Context lifecycle participant 中立即令关联 frozen pack 失效；撤权的在途行为仍按已冻结 snapshot 排空。恢复、完整 browser explanation/read model、真实 Codex effect 及性能门按计划分别留给 F1-10、F1-09、F1-11。
 
 本切片不写尚未产生的产品 commit SHA；最终 SHA 由紧随其后的蓝图提交记录。
+
+## F1-09：Control Center 三认知空间与可重建展示投影
+
+**base**：`58e6d52087899242a4bea28239e5f6e61435159c`
+**预期切片提交信息**：`feat(control-center): ship the three cognition spaces`
+
+**实现摘要**：新增前向 migration `0026_f1_read_models.sql`。Sources、Workshop、Hive 均由 Support-owned、可重建的 `app_read_model_*` 投影驱动；canonical Source/Cognition body、grant、Tombstone 与 secret 不复制。三条 owner-local 读模型 receipt 进入 MAINTENANCE lane，列表/tile 只返回有界摘要，详情按 ID 回 SourceEvidence/Cognition owner 重读并重新校验。Control Center 正式提供 `/sources`、`/workshop`、`/hive`：前两者为 cursor + 固定高度虚拟窗口，后者为视口 tile + Canvas2D + 键盘/读屏等价列表；原生 IndexedDB 仅作版本化、可丢弃 display cache。`DELETE /api/v1/sources/:sourceId` 保持零写入 `OPERATION_NOT_AVAILABLE`，UI 没有删除入口，等待 F1-10 原子启用。
+
+### 关键回归与根因修复
+
+- 新 read-model lifecycle participants 插入 Source owner 前会让旧 restore receipt 的 `participant_order` 直接冲突。DataLifecycle repository 先把旧 order 移出目标范围再按新图重排，restore 不再因唯一键失败。
+- Hive 不能用曲线穿过认知单元，也不能用宽 tile 查询后依赖 API 截断。远关系现在使用稳定 axial BFS 的六边形共享边界高亮；请求严格覆盖当前视口并保持 API 的 1200 cell 上限，Fit/return-to-selection 使用实际 canvas 尺寸。
+- Source coverage 原先把“已产出 Cognition revision”误当作“已处理”，会漏掉成功但无新 revision 的 operation；现在以触发该 Source 的真实 operation 状态和数量投影。筛选切换不会恢复不同筛选条件的旧 cache。
+
+### 门禁命令与计数
+
+| 命令 | 结果 | 计数 |
+|---|---|---|
+| focused：read-model rebuild/watermark/layout、HTTP cursor/zero-write DELETE、restore participant 重排、virtual window/cache/client abort | PASS | 关键 owner/API/UI 回归全绿 |
+| `pnpm typecheck` | PASS | strict，含 `tsconfig.e2e.json` |
+| `pnpm test` | PASS | Core 758 + Connector 70 + Control Center 50 = **878** |
+| `pnpm test:e2e` | PASS | Playwright **37/37**（临时 data dir；真实 Chromium/IndexedDB） |
+| `git diff --check` | PASS | 无 whitespace 错误 |
+
+### 双轴复审与退出
+
+- **Standards PASS**：0026 forward-only guard/FK 完整；无 `app_durable_jobs`、无 Raw/Mnemos/Wiki 双库、无正文进入 receipt/cache/Diagnostics；详情走 owner re-read，显示 cache 不决定 permission/deletion；浏览器 read 和预留 DELETE 都保留既有 session/CSRF 边界。
+- **Goals PASS**：三个真实页面、双语错误/空态、Inspector Back/Esc/焦点、真实 IndexedDB、首页零大空间预取、稳定 cursor、请求取消、虚拟挂载和 Canvas 有界均由生产路径验证。F1-10 的 correction/revoke/delete/restore race 未提前实现。
+- 仅由同一实现者执行了无实现上下文的末轮双轴复审；F1-11 仍须按计划由不同 reviewer 完成独立复审。
+
+本切片不写尚未产生的产品 commit SHA；最终 SHA 由紧随其后的蓝图同步记录。

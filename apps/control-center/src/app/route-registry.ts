@@ -3,12 +3,12 @@ import { matchPath } from 'react-router';
 import type { StringKey } from '../i18n';
 import type { PageEntryProps } from '../pages/page-entry';
 
-export type RouteId = 'garden' | 'agents' | 'dataPrivacy' | 'settings' | 'system';
-export type NavigationGroup = 'today' | 'run' | 'system';
+export type RouteId = 'garden' | 'sources' | 'workshop' | 'hive' | 'agents' | 'dataPrivacy' | 'settings' | 'system';
+export type NavigationGroup = 'today' | 'cognition' | 'run' | 'system';
 
 export interface ControlCenterRoute {
   readonly id: RouteId;
-  readonly path: '/' | '/agents' | '/data-privacy' | '/settings' | '/system';
+  readonly path: '/' | '/sources' | '/workshop' | '/hive' | '/agents' | '/data-privacy' | '/settings' | '/system';
   readonly group: NavigationGroup;
   readonly labelKey: StringKey;
   readonly titleKey: StringKey;
@@ -17,11 +17,36 @@ export interface ControlCenterRoute {
 
 export const NAVIGATION_GROUP_LABEL_KEYS: Readonly<Record<NavigationGroup, StringKey>> = {
   today: 'navigationToday',
+  cognition: 'navigationCognition',
   run: 'navigationRun',
   system: 'navigationSystem',
 };
 
 export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
+  {
+    id: 'sources',
+    path: '/sources',
+    group: 'cognition',
+    labelKey: 'navigationSources',
+    titleKey: 'sourcesTitle',
+    load: () => import('../pages/SourcesPage'),
+  },
+  {
+    id: 'workshop',
+    path: '/workshop',
+    group: 'cognition',
+    labelKey: 'navigationWorkshop',
+    titleKey: 'workshopTitle',
+    load: () => import('../pages/CognitionWorkshopPage'),
+  },
+  {
+    id: 'hive',
+    path: '/hive',
+    group: 'cognition',
+    labelKey: 'navigationHive',
+    titleKey: 'hiveTitle',
+    load: () => import('../pages/CognitionHivePage'),
+  },
   {
     id: 'garden',
     path: '/',

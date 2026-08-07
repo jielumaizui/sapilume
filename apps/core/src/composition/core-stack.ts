@@ -64,6 +64,11 @@ import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.j
 import { BoundedRetryPolicy } from '../support/durable-work/bounded-retry-policy.js';
 import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
 import { NeedsAttention } from '../support/needs-attention.js';
+import { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
+import { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
+import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
+import { ReadModelStore } from '../support/read-models/read-model-store.js';
+import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
 import { LifecycleParticipantRegistry } from './lifecycle-participant-registry.js';
 import { defaultCodexBridgeMainPath } from './paths.js';
 
@@ -85,6 +90,11 @@ export interface CoreStack {
   cognitionConfiguration: CognitionConfiguration;
   /** F1-06: the Support lexical projection adapter (rebuildable FTS). */
   cognitionLexicalIndex: CognitionLexicalIndex;
+  sourceLibraryReadModel: SourceLibraryReadModel;
+  cognitionWorkshopReadModel: CognitionWorkshopReadModel;
+  cognitionHiveReadModel: CognitionHiveReadModel;
+  readModelStore: ReadModelStore;
+  readModelMaintenance: ReadModelMaintenance;
   commandRouter: ApplicationCommandRouter;
   connectorInbox: SqliteConnectorInboxRepository;
   connectorTurns: ConnectorTurns;
@@ -418,19 +428,42 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     },
   });
 
+  // F1-09: the three Control Center spaces read only these rebuildable Support
+  // projections. Detail routes still ask SourceEvidence/Cognition owners again.
+  const readModelStore = new ReadModelStore(database);
+  const sourceLibraryReadModel = new SourceLibraryReadModel(database);
+  const cognitionWorkshopReadModel = new CognitionWorkshopReadModel(database);
+  const cognitionHiveReadModel = new CognitionHiveReadModel(database, readModelStore);
+  const readModelMaintenance = new ReadModelMaintenance({
+    store: readModelStore,
+    sources: sourceLibraryReadModel,
+    workshop: cognitionWorkshopReadModel,
+    hive: cognitionHiveReadModel,
+    retryPolicy: durableRetryPolicy,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+  });
+
   // The same lifecycle registry for boot, restore switch and staging
   // reconciliation. Propagation order is durable work contract.
   const lifecycleRegistry = new LifecycleParticipantRegistry();
   lifecycleRegistry.register(new ConnectorCaptureLifecycle(connectorInbox, connectorTurns));
   lifecycleRegistry.register(context);
   lifecycleRegistry.register(agentRuntime);
-  lifecycleRegistry.register(sourceEvidence);
   // F1-05: the Cognition delete sweep discards in-flight MODEL work of a
-  // deleted source before SourceEvidence physically erases it.
+  // deleted source while its evidence identity is still owner-readable.
   lifecycleRegistry.register(cognition);
   // F1-06: the lexical projection excludes a deleted source's revisions
-  // immediately; a rebuild never resurrects them.
+  // before SourceEvidence physically erases their owner rows.
   lifecycleRegistry.register(lexicalIndex);
+  // F1-09: deletion propagation evicts all three visible projection spaces
+  // while source/revision identity is still available. The MAINTENANCE
+  // coordinator only claims Support receipts.
+  lifecycleRegistry.register(sourceLibraryReadModel);
+  lifecycleRegistry.register(cognitionWorkshopReadModel);
+  lifecycleRegistry.register(cognitionHiveReadModel);
+  // The Source owner is deliberately last: downstream owners must detach
+  // from a stable Source identity before physical source rows disappear.
+  lifecycleRegistry.register(sourceEvidence);
   dataLifecycle.attachLifecycle({
     participants: lifecycleRegistry.ordered(),
     sourceResolution: sourceEvidence,
@@ -453,6 +486,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   dataLifecycle.recoverExpiredClaims(Date.now());
   cognition.recoverExpiredClaims(Date.now());
   lexicalIndex.recoverExpiredClaims(Date.now());
+  readModelMaintenance.recoverExpiredClaims(Date.now());
   // A terminally failed projection receipt fails every candidate read closed;
   // boot self-heals by rebuilding the index from the owner truth.
   lexicalIndex.rebuildIfFailed(Date.now());
@@ -498,6 +532,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   ownerWorkRegistry.register(cognition);
   ownerWorkRegistry.register(dataLifecycle);
   ownerWorkRegistry.register(lexicalIndex);
+  ownerWorkRegistry.register(readModelMaintenance);
   const durableWorkRunner = new DurableWorkRunner({
     registry: ownerWorkRegistry,
     lanes: {
@@ -542,7 +577,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     },
   });
 
-  const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog);
+  const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModelStore);
   return {
     db: database,
     installations,
@@ -562,6 +597,11 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     contextConfiguration,
     cognitionConfiguration,
     cognitionLexicalIndex: lexicalIndex,
+    sourceLibraryReadModel,
+    cognitionWorkshopReadModel,
+    cognitionHiveReadModel,
+    readModelStore,
+    readModelMaintenance,
     commandRouter,
     lifecycleRegistry,
     ownerWorkRegistry,

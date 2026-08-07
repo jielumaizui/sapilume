@@ -1,0 +1,84 @@
+import type { HiveCell } from '@sapilume/core/control-center-contract';
+
+export const HIVE_HEX_RADIUS = 30;
+const TILE_SIZE = 8;
+
+export interface HiveViewport {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface HivePan {
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface HiveTileWindow {
+  readonly minTileQ: number;
+  readonly maxTileQ: number;
+  readonly minTileR: number;
+  readonly maxTileR: number;
+}
+
+export function hivePosition(
+  cell: Pick<HiveCell, 'axialQ' | 'axialR'>,
+  scale: number,
+  pan: HivePan,
+): HivePan {
+  return {
+    x: pan.x + scale * HIVE_HEX_RADIUS * Math.sqrt(3) * (cell.axialQ + cell.axialR / 2),
+    y: pan.y + scale * HIVE_HEX_RADIUS * 1.5 * cell.axialR,
+  };
+}
+
+function axialAt(x: number, y: number, scale: number, pan: HivePan) {
+  const r = (y - pan.y) / (HIVE_HEX_RADIUS * 1.5 * scale);
+  return {
+    q: (x - pan.x) / (HIVE_HEX_RADIUS * Math.sqrt(3) * scale) - r / 2,
+    r,
+  };
+}
+
+/** The exact visible axial tile bounds; the request stays below the API cell cap. */
+export function visibleHiveTileWindow(
+  viewport: HiveViewport,
+  scale: number,
+  pan: HivePan,
+): HiveTileWindow {
+  const corners = [
+    axialAt(0, 0, scale, pan),
+    axialAt(viewport.width, 0, scale, pan),
+    axialAt(0, viewport.height, scale, pan),
+    axialAt(viewport.width, viewport.height, scale, pan),
+  ];
+  const q = corners.map((corner) => corner.q);
+  const r = corners.map((corner) => corner.r);
+  return {
+    minTileQ: Math.floor(Math.min(...q) / TILE_SIZE),
+    maxTileQ: Math.floor(Math.max(...q) / TILE_SIZE),
+    minTileR: Math.floor(Math.min(...r) / TILE_SIZE),
+    maxTileR: Math.floor(Math.max(...r) / TILE_SIZE),
+  };
+}
+
+export function fitHiveView(cells: readonly HiveCell[], viewport: HiveViewport): { scale: number; pan: HivePan } {
+  if (cells.length === 0) return { scale: 1, pan: { x: viewport.width / 2, y: viewport.height / 2 } };
+  const world = cells.map((cell) => hivePosition(cell, 1, { x: 0, y: 0 }));
+  const minX = Math.min(...world.map((point) => point.x)) - HIVE_HEX_RADIUS;
+  const maxX = Math.max(...world.map((point) => point.x)) + HIVE_HEX_RADIUS;
+  const minY = Math.min(...world.map((point) => point.y)) - HIVE_HEX_RADIUS;
+  const maxY = Math.max(...world.map((point) => point.y)) + HIVE_HEX_RADIUS;
+  const scale = Math.max(0.8, Math.min(2.4, Math.min(viewport.width * 0.82 / (maxX - minX), viewport.height * 0.82 / (maxY - minY))));
+  return {
+    scale,
+    pan: {
+      x: viewport.width / 2 - scale * (minX + maxX) / 2,
+      y: viewport.height / 2 - scale * (minY + maxY) / 2,
+    },
+  };
+}
+
+export function centerHiveCell(cell: HiveCell, viewport: HiveViewport, scale: number): HivePan {
+  const position = hivePosition(cell, scale, { x: 0, y: 0 });
+  return { x: viewport.width / 2 - position.x, y: viewport.height / 2 - position.y };
+}

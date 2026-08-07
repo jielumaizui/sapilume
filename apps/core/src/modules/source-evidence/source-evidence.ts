@@ -758,6 +758,42 @@ export class SourceEvidence {
   }
 
   /**
+   * Owner-checked source detail for the Control Center. The display model is
+   * deliberately not trusted for the body: Project and every returned span
+   * are re-read and byte-verified here at the SourceEvidence boundary.
+   */
+  inspectSource(sourceId: string, projectId: string): {
+    readonly source: SourceRecord;
+    readonly latestRevision: SourceRevisionRecord;
+    readonly spans: readonly EvidenceSpanView[];
+  } | null {
+    const source = this.repository.findSourceById(sourceId);
+    if (source === null || source.projectId !== projectId) return null;
+    const latestRevision = this.repository.findLatestRevision(sourceId);
+    if (latestRevision === null || latestRevision.projectId !== projectId) return null;
+    const evidence = this.repository.findEvidenceByRevision(latestRevision.sourceRevisionId);
+    if (evidence === null) return null;
+    // A manual file has one canonical whole-document span plus paragraph
+    // spans. The inspector reads the canonical span only, otherwise it would
+    // render the same body twice. This remains an exact owner re-read.
+    const fullest = this.repository.findSpansByEvidence(evidence.evidenceId)
+      .sort((left, right) =>
+        (right.endUtf8Byte - right.startUtf8Byte) - (left.endUtf8Byte - left.startUtf8Byte) ||
+        left.evidenceSpanId.localeCompare(right.evidenceSpanId),
+      )[0];
+    if (fullest === undefined) return null;
+    const spanIds = [fullest.evidenceSpanId];
+    const spans = this.read({
+      mode: 'EXACT_SPANS',
+      projectId,
+      purpose: 'USER_INSPECTION',
+      evidenceSpanIds: spanIds,
+    }).spans;
+    if (spans.length !== spanIds.length) return null;
+    return { source, latestRevision, spans };
+  }
+
+  /**
    * Reads evidence through one of the three real modes. Every returned span
    * is re-verified byte-for-byte against its stored quote hash; evidence
    * from another Project is never returned, and unresolved legacy evidence

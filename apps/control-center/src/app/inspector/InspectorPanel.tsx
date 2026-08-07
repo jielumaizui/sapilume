@@ -9,6 +9,9 @@ import { LanguageSwitch } from '../../components/LanguageSwitch';
 import { AgentInspectorContent } from '../../features/agents/AgentInspectorContent';
 import { DiagnosticActivityInspectorContent } from '../../features/diagnostics/DiagnosticActivityInspectorContent';
 import { NeedsAttentionInspectorContent } from '../../features/needs-attention/NeedsAttentionInspectorContent';
+import { SourceInspectorContent } from '../../features/sources/SourceInspectorContent';
+import { WorkshopInspectorContent } from '../../features/cognition-workshop/WorkshopInspectorContent';
+import { CognitionInspectorContent } from '../../features/cognition-hive/CognitionInspectorContent';
 import { translate as t } from '../../i18n';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
 import { useSession } from '../../session/SessionProvider';
@@ -64,6 +67,9 @@ export function InspectorPanel() {
   }
 
   const title = (() => {
+    if (descriptor?.kind === 'source') return t('sourcesTitle', locale);
+    if (descriptor?.kind === 'cognition-operation') return t('workshopTitle', locale);
+    if (descriptor?.kind === 'cognition') return t('hiveTitle', locale);
     if (entity?.kind === 'agent') {
       return `${entity.value.displayName} ${t('inspectorDetailsSuffix', locale)}`;
     }
@@ -173,6 +179,12 @@ export function InspectorPanel() {
             />
           ) : entity?.kind === 'diagnostic-activity' ? (
             <DiagnosticActivityInspectorContent activity={entity.value} locale={locale} />
+          ) : descriptor.kind === 'source' ? (
+            <SourceInspectorContent sourceId={descriptor.id} />
+          ) : descriptor.kind === 'cognition-operation' ? (
+            <WorkshopInspectorContent operationId={descriptor.id} />
+          ) : descriptor.kind === 'cognition' ? (
+            <CognitionInspectorContent cognitionId={descriptor.id} />
           ) : (
             <div className={styles.unavailable}>
               <p>{t('inspectorUnavailableBody', locale)}</p>
