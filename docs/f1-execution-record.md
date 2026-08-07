@@ -35,8 +35,8 @@
 | F1-06 | VERIFIED | `7d24ec46d3f5e39a05de248610eb82a97fe43d7d` | 见下 | 独立复审见下 |
 | F1-07 | VERIFIED | `0fb8afe14e0f12015a01c6fb701abfd165af66d0` | 854 单元/集成；35/35 E2E | Standards PASS / Goals PASS |
 | F1-08 | VERIFIED | 本次产品提交（SHA 由紧随的蓝图同步记录） | 864 单元/集成；35/35 E2E | source-boundary review PASS |
-| F1-09 | VERIFIED | 本次产品提交（SHA 由紧随的蓝图同步记录） | Core 758 + Connector 70 + Control Center 50 = 878；37/37 E2E | Standards PASS / Goals PASS（3 个发现均已原路径修复） |
-| F1-10 | NOT_STARTED | — | — | — |
+| F1-09 | AUDIT_REMEDIATED | `1a4eb0bc8e846311ad8da66a5586722a48c7a477` | 见 2026-08-08 审核修复记录 | SAPI-F1-001/002/003/005/006 已原路径修复 |
+| F1-10 | AUDIT_REMEDIATED | `1a4eb0bc8e846311ad8da66a5586722a48c7a477` | 见 2026-08-08 审核修复记录 | SAPI-F1-004/007/008/009/010 已原路径修复 |
 | F1-11 | NOT_STARTED | — | — | — |
 
 ## F1-00：冻结真实起点与执行证据
@@ -568,3 +568,11 @@
 - 仅由同一实现者执行了无实现上下文的末轮双轴复审；F1-11 仍须按计划由不同 reviewer 完成独立复审。
 
 本切片不写尚未产生的产品 commit SHA；最终 SHA 由紧随其后的蓝图同步记录。
+
+## F1-09 / F1-10：2026-08-08 深度审核后的根因修复
+
+**审计基线**：`e7ab2ba0ec1894ac307a4c48558799c96521ac27`
+**根因修复提交**：`1a4eb0bc8e846311ad8da66a5586722a48c7a477`
+**standing**：`F1_00_TO_F1_10_AUDIT_REMEDIATED / F1_11_NEXT`
+
+该审计在修复前明确给出 `F1_09/F1_10_REVIEW_FAILED / REMEDIATION_REQUIRED`，因此本记录不把旧 `VERIFIED` 叙述当作当前证据。十项 finding 的 root-cause、migration `0030`—`0032`、完整命令、两次 200k 固定规模原始时延、双轴复审和授权边界见 [f1-audit-remediation-2026-08-08.md](f1-audit-remediation-2026-08-08.md)。本轮 `pnpm build`、`pnpm typecheck`、`pnpm test`（791 Core + 71 Connector + 52 Control Center）、`pnpm test:e2e`（39/39）和连续两次 `pnpm test:performance` 均通过。
