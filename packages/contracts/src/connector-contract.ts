@@ -436,13 +436,11 @@ export const ContextDeliveryResponseSchema = z
 export type ContextDeliveryResponse = z.infer<typeof ContextDeliveryResponseSchema>;
 
 /**
- * The explicit cognition command surface (v10, F1-05). This is a content
- * route: only the Binding credential is accepted — the bootstrap credential
- * and browser session headers are both rejected. The MCP never guesses a
- * native session: targeting uses an explicit EvidenceRef, a unique exact
- * quote and the Core-resolved cwd Project hint. v10 enumerates
- * CORRECT/FORGET/CHANGE_SCOPE so F1-10 does not break the wire; submitting
- * them now returns OPERATION_NOT_AVAILABLE with zero writes.
+ * The explicit cognition command surface (v11): a content route guarded only
+ * by the Binding credential. Evidence commands use an explicit EvidenceRef or
+ * unique quote; direct commands address a current cognition id. The Core,
+ * never the connector, resolves the cwd Project hint and captures the head
+ * used for the direct command's CAS.
  */
 export const ConnectorCognitionOperationSchema = z.enum([
   'REMEMBER',
@@ -452,6 +450,9 @@ export const ConnectorCognitionOperationSchema = z.enum([
   'CHANGE_SCOPE',
 ]);
 export type ConnectorCognitionOperation = z.infer<typeof ConnectorCognitionOperationSchema>;
+
+export const ConnectorCognitionScopeSchema = z.enum(['PROJECT', 'PROJECT_AGENT', 'USER_GLOBAL']);
+export type ConnectorCognitionScope = z.infer<typeof ConnectorCognitionScopeSchema>;
 
 export const ConnectorCognitionCommandRequestSchema = z
   .object({
@@ -463,6 +464,12 @@ export const ConnectorCognitionCommandRequestSchema = z
     evidenceRefs: z.array(z.string().min(1)).min(1).max(16).nullable(),
     /** A unique exact quote of the target content. */
     exactQuote: z.string().min(1).max(2000).nullable(),
+    /** Direct command target; evidence commands leave this null. */
+    cognitionId: z.string().min(1).nullable().default(null),
+    /** CHANGE_SCOPE's requested durable scope; otherwise null. */
+    requestedScope: ConnectorCognitionScopeSchema.nullable().default(null),
+    /** Only PROJECT_AGENT carries this named Agent registration. */
+    scopeAgentRegistrationId: z.string().min(1).nullable().default(null),
     projectHint: z.object({ cwd: z.string().min(1) }).strict().nullable(),
     /** The caller's idempotency key: a replay returns the same operation. */
     idempotencyKey: z.string().min(1).max(200),
@@ -476,6 +483,70 @@ export const ConnectorCognitionCommandRequestSchema = z
         code: 'custom',
         path: ['exactQuote'],
         message: 'a command carries at most one target hint',
+      });
+    }
+    const direct =
+      request.operation === 'CORRECT' ||
+      request.operation === 'FORGET' ||
+      request.operation === 'CHANGE_SCOPE';
+    if (direct && request.cognitionId === null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['cognitionId'],
+        message: 'a direct cognition command requires a cognition id',
+      });
+    }
+    if (direct && (request.evidenceRefs !== null || request.exactQuote !== null)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['evidenceRefs'],
+        message: 'a direct cognition command cannot carry an evidence target',
+      });
+    }
+    if (!direct && request.cognitionId !== null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['cognitionId'],
+        message: 'an evidence command cannot target a cognition id',
+      });
+    }
+    if (request.operation === 'CHANGE_SCOPE' && request.requestedScope === null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['requestedScope'],
+        message: 'a scope change requires the requested effective scope',
+      });
+    }
+    if (request.operation !== 'CHANGE_SCOPE' && request.requestedScope !== null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['requestedScope'],
+        message: 'only a scope change carries an effective scope',
+      });
+    }
+    if (request.operation !== 'CHANGE_SCOPE' && request.scopeAgentRegistrationId !== null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['scopeAgentRegistrationId'],
+        message: 'only a scope change carries an agent registration',
+      });
+    }
+    if (request.requestedScope === 'PROJECT_AGENT' && request.scopeAgentRegistrationId === null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['scopeAgentRegistrationId'],
+        message: 'a project-agent scope requires an agent registration',
+      });
+    }
+    if (
+      request.requestedScope !== null &&
+      request.requestedScope !== 'PROJECT_AGENT' &&
+      request.scopeAgentRegistrationId !== null
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['scopeAgentRegistrationId'],
+        message: 'only a project-agent scope carries an agent registration',
       });
     }
   });
@@ -514,7 +585,7 @@ const CognitionResultFieldsSchema = z
 
 export const ConnectorCognitionCommandResponseSchema = CognitionResultFieldsSchema.extend({
   contractVersion: z.literal(CONNECTOR_CONTRACT_VERSION),
-  outcome: z.enum(['FINAL', 'PROCESSING', 'OPERATION_NOT_AVAILABLE', 'AGENT_DISABLED']),
+  outcome: z.enum(['FINAL', 'PROCESSING', 'AGENT_DISABLED']),
 }).strict();
 export type ConnectorCognitionCommandResponse = z.infer<
   typeof ConnectorCognitionCommandResponseSchema

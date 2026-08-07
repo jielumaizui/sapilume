@@ -60,6 +60,13 @@ interface ImportOperationRow {
   created_at_ms: number;
 }
 
+interface DeletedFileImportRequestRow {
+  import_request_id: string;
+  project_id: string;
+  user_id: string;
+  original_sha256: string;
+}
+
 interface RevisionRow {
   source_revision_id: string;
   source_id: string;
@@ -254,6 +261,34 @@ export class SqliteSourceEvidenceRepository implements SourceEvidenceRepository 
       throw new SourceEvidenceStateCorrupt();
     }
     return parsed.data;
+  }
+
+  findDeletedFileImportRequest(importRequestId: string): {
+    importRequestId: string;
+    projectId: string;
+    userId: string;
+    originalSha256: string;
+  } | null {
+    const row = this.db.get<DeletedFileImportRequestRow>(
+      `SELECT import_request_id, project_id, user_id, original_sha256
+       FROM se_deleted_file_import_requests WHERE import_request_id = ?`,
+      importRequestId,
+    );
+    if (row === undefined) return null;
+    if (
+      row.import_request_id.length === 0 ||
+      row.project_id.length === 0 ||
+      row.user_id.length === 0 ||
+      row.original_sha256.length === 0
+    ) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    return {
+      importRequestId: row.import_request_id,
+      projectId: row.project_id,
+      userId: row.user_id,
+      originalSha256: row.original_sha256,
+    };
   }
 
   findFileSource(sourceId: string): FileSourceRecord | null {
@@ -722,6 +757,16 @@ export class SqliteSourceEvidenceRepository implements SourceEvidenceRepository 
       .map((row) => this.toSpanJoin(row));
   }
 
+  listSourceRevisionIds(sourceId: string): readonly string[] {
+    return this.db
+      .all<{ source_revision_id: string }>(
+        `SELECT source_revision_id FROM se_source_revisions
+         WHERE source_id = ? ORDER BY revision_seq, source_revision_id`,
+        sourceId,
+      )
+      .map((row) => row.source_revision_id);
+  }
+
   findEvidenceJoinsContainingText(projectId: string, quote: string): EvidenceContentJoin[] {
     // Two rows are enough to distinguish zero / exactly one / ambiguous; the
     // owner re-verifies every candidate byte-for-byte before resolving.
@@ -763,6 +808,33 @@ export class SqliteSourceEvidenceRepository implements SourceEvidenceRepository 
       `SELECT source_id FROM se_sources
        WHERE source_key = ? AND source_generation <= ?`,
       [sourceKey, maxSourceGeneration],
+    );
+  }
+
+  recordDeletedFileImportRequestsForSource(input: {
+    sourceId: string;
+    deletionGeneration: number;
+    deletedAtMs: number;
+  }): void {
+    this.db.run(
+      `INSERT OR IGNORE INTO se_deleted_file_import_requests
+         (import_request_id, source_id, project_id, user_id, original_sha256,
+          deletion_generation, deleted_at_ms)
+       SELECT operation.import_request_id, operation.source_id, operation.project_id,
+              operation.user_id, operation.original_sha256, ?, ?
+       FROM se_import_operations AS operation
+       WHERE operation.source_id = ?`,
+      input.deletionGeneration,
+      input.deletedAtMs,
+      input.sourceId,
+    );
+  }
+
+  deleteSourceByIdUpToGeneration(sourceId: string, maxSourceGeneration: number): void {
+    this.deleteSourceRows(
+      `SELECT source_id FROM se_sources
+       WHERE source_id = ? AND source_generation <= ?`,
+      [sourceId, maxSourceGeneration],
     );
   }
 

@@ -164,6 +164,12 @@ export class SourceIngestion {
 
     const fileImport = this.fileImport;
     return fileImport.transact(() => {
+      this.sourceEvidence.assertManualFileImportRequestAvailable({
+        importRequestId: input.importRequestId,
+        projectId: input.projectId,
+        userId: input.userId,
+        originalSha256: facts.originalSha256,
+      });
       const existing = this.sourceEvidence.findImportByRequestId(input.importRequestId);
       if (existing !== null) {
         const replay = this.sourceEvidence.replayManualFileImport({

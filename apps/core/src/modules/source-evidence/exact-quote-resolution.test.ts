@@ -141,6 +141,46 @@ describe('SourceEvidence.resolveExactQuote (F1-05 explicit command target)', () 
     ).toBe('NOT_FOUND');
   });
 
+  it('resolves only same-Project deletion dependencies without loading evidence bodies', () => {
+    captureUserPrompt('local dependency marker', 'native-turn-local');
+    const other = userControl.createProject('Beta').projectId;
+    captureUserPrompt('foreign dependency marker', 'native-turn-foreign', other);
+    const local = db.get<{ evidence_span_id: string; source_revision_id: string; source_id: string }>(
+      `SELECT span.evidence_span_id, revision.source_revision_id, revision.source_id
+       FROM se_evidence_spans AS span
+       JOIN se_evidence AS evidence ON evidence.evidence_id = span.evidence_id
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = evidence.source_revision_id
+       WHERE revision.project_id = ?`,
+      projectId,
+    );
+    const foreign = db.get<{ evidence_span_id: string }>(
+      `SELECT span.evidence_span_id
+       FROM se_evidence_spans AS span
+       JOIN se_evidence AS evidence ON evidence.evidence_id = span.evidence_id
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = evidence.source_revision_id
+       WHERE revision.project_id = ?`,
+      other,
+    );
+    expect(local).toBeDefined();
+    expect(foreign).toBeDefined();
+    if (local === undefined || foreign === undefined) {
+      return;
+    }
+
+    expect(
+      sourceEvidence.findEvidenceTargetRefs({
+        projectId,
+        evidenceSpanIds: [local.evidence_span_id, foreign.evidence_span_id],
+      }),
+    ).toEqual([
+      {
+        evidenceSpanId: local.evidence_span_id,
+        sourceRevisionId: local.source_revision_id,
+        sourceId: local.source_id,
+      },
+    ]);
+  });
+
   it('keeps astral Unicode byte offsets exact when the quote sits behind them', () => {
     const prefix = '🧠🧠 组合 é ';
     const body = `${prefix}astro-target-marker 后续`;

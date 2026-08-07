@@ -833,7 +833,7 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
   it('merges current safety state: newer tombstones, permissions, sessions and settings win', async () => {
     const { backup, credentials, sourceIdentity: backupSourceIdentity } = await makeSourceBackup();
 
-    // Current database: capture revoked again (gen 3), two deletion bumps,
+    // Current database: capture revoked again (gen 3), one source deletion,
     // its own installation/settings/web session.
     const currentDir = makeDir();
     const currentDb = buildDatabase(currentDir);
@@ -846,10 +846,7 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
       payload: 'current-deleted-marker',
     });
     const currentSourceIdentity = sourceIdentity(current, 'native-current', 'turn-current');
-    const currentSourceId = seedSourceId(current, currentSourceIdentity);
     deleteSeedSource(current, currentSourceIdentity);
-    // The second delete resolves through the erased source's operation history.
-    current.dataLifecycle.requestDeleteSource(currentSourceId);
     new SqliteInstallationRepository(currentDb).create(23456, 'current-installation');
     new SqliteSettingsRepository(currentDb).set('marker-key', 'current-value');
     new SqliteWebSessionRepository(currentDb, 60_000).issue();
@@ -913,13 +910,19 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     expect(mergedCapture.generation).toBe(3);
     expect(mergedCapture.grants).toHaveLength(1);
     expect(mergedCapture.grants[0]).toMatchObject({ state: 'revoked', generation: 3 });
+    // The cache cannot retain either timeline's browser projection across a
+    // restore: max(current, backup) then one conservative restore bump.
+    expect(lifecycleRepo.displayCacheVersion()).toEqual({
+      permissionGeneration: 4,
+      deletionGeneration: 3,
+    });
     // The newer deletion barrier survives: generation 2 from the current db.
     expect(
       lifecycleRepo.latestTombstone(
         'source',
         sourceTargetKey(currentSourceIdentity),
       ),
-    ).toMatchObject({ generation: 2 });
+    ).toMatchObject({ generation: 1 });
     expect(
       lifecycleRepo.latestTombstone(
         'source',
@@ -1023,6 +1026,138 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
       capturedAtMs: committedRow.capturedAtMs,
       receivedAtMs: committedRow.receivedAtMs,
     });
+    const deletedSourceId = seedSourceId(
+      seeded,
+      sourceIdentity(seeded, 'native-post-backup'),
+    );
+    // Seed one canonical Cognition and every visible Support owner from the
+    // backup timeline. The safety merge must drive the same SOURCE_ID graph
+    // that a live deletion uses: Context invalidates its frozen pack, FTS and
+    // all three display projections disappear, then Cognition retracts the
+    // canonical head before SourceEvidence erases the physical source.
+    const backedUpCognitionId = 'cognition-post-backup';
+    const backedUpRevisionId = 'revision-post-backup';
+    const backedUpOperationId = 'operation-post-backup';
+    const backedUpContextCreatedAt = Date.now();
+    db.run(
+      `INSERT INTO cg_triggers
+         (trigger_id, kind, source_revision_id, target_span_refs_json,
+          context_span_refs_json, observed_deletion_generation, processor_version,
+          priority, created_at_ms)
+       VALUES ('trigger-post-backup', 'EXPLICIT_COMMAND', ?, '[]', '[]', 0, 'test', 0, 1)`,
+      turn1.sourceRevisionId,
+    );
+    db.run(
+      `INSERT INTO cg_operations
+         (operation_id, trigger_id, state, input_digest, permission_snapshot_json,
+          interpretation_rounds, retry_count, next_run_at_ms, waiting_deadline_ms,
+          last_error_code, claim_token, claimed_at_ms, lease_until_ms,
+          result_revision_id, failure_code, created_at_ms, updated_at_ms, terminal_at_ms)
+       VALUES (?, 'trigger-post-backup', 'completed', 'sha256:post-backup', NULL,
+               0, 0, NULL, NULL, NULL, NULL, NULL, NULL, ?, NULL, 1, 1, 1)`,
+      backedUpOperationId,
+      backedUpRevisionId,
+    );
+    db.run(
+      `INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
+       VALUES (?, ?, 'ACTIVE', 1)`,
+      backedUpCognitionId,
+      backedUpRevisionId,
+    );
+    db.run(
+      `INSERT INTO cg_revisions
+         (cognitive_revision_id, cognition_id, revision_no, statement, type,
+          effective_scope, scope_project_id, scope_agent_registration_id,
+          allowed_influence_json, temporal_validity, uncertainty, assertion,
+          created_by_operation_id, created_at_ms)
+       VALUES (?, ?, 1, 'Backup cognition backed only by deleted source.', 'UserPreference',
+               'PROJECT', ?, NULL, '["RETRIEVAL"]', 'STANDING', 'LOW',
+               'AUTO_DERIVED', ?, 1)`,
+      backedUpRevisionId,
+      backedUpCognitionId,
+      seeded.projectId,
+      backedUpOperationId,
+    );
+    db.run(
+      `INSERT INTO cg_revision_evidence
+         (cognitive_revision_id, evidence_span_id, source_revision_id, link_role, ordinal)
+       VALUES (?, ?, ?, 'BASIS', 0)`,
+      backedUpRevisionId,
+      turn1.evidenceSpanId,
+      turn1.sourceRevisionId,
+    );
+    db.run(
+      `INSERT INTO app_source_library_rows
+         (source_id, project_id, source_kind, latest_revision_id, latest_revision_seq,
+          latest_revision_kind, received_at_ms, source_generation, evidence_span_count,
+          referenced_operation_count, coverage_state, row_updated_at_ms)
+       VALUES (?, ?, 'AGENT_CONVERSATION', ?, 1, 'USER_PROMPT_SUBMITTED', 1, 1, 1, 1,
+               'PROCESSED', 1)`,
+      deletedSourceId,
+      seeded.projectId,
+      turn1.sourceRevisionId,
+    );
+    db.run(
+      `INSERT INTO app_cognition_workshop_rows
+         (operation_id, project_id, state, final_result, detail_code, result_revision_id,
+          created_at_ms, updated_at_ms, row_updated_at_ms)
+       VALUES (?, ?, 'completed', 'SAVED', NULL, ?, 1, 1, 1)`,
+      backedUpOperationId,
+      seeded.projectId,
+      backedUpRevisionId,
+    );
+    db.run(
+      `INSERT INTO app_cognition_fts
+         (statement, revision_id, cognition_id, type, effective_scope,
+          scope_project_id, scope_agent_registration_id)
+       VALUES ('Backup cognition backed only by deleted source.', ?, ?, 'UserPreference',
+               'PROJECT', ?, NULL)`,
+      backedUpRevisionId,
+      backedUpCognitionId,
+      seeded.projectId,
+    );
+    db.run(
+      `INSERT INTO app_cognition_hive_layout_meta (project_id, layout_version, updated_at_ms)
+       VALUES (?, 1, 1)`,
+      seeded.projectId,
+    );
+    db.run(
+      `INSERT INTO app_cognition_hive_cells
+         (project_id, cognition_id, cognitive_revision_id, origin_project_id,
+          title, cognition_type, effective_scope, axial_q, axial_r, tile_q, tile_r,
+          layout_version, row_updated_at_ms)
+       VALUES (?, ?, ?, ?, 'Backup cognition backed only by deleted source.',
+               'UserPreference', 'PROJECT', 0, 0, 0, 0, 1, 1)`,
+      seeded.projectId,
+      backedUpCognitionId,
+      backedUpRevisionId,
+      seeded.projectId,
+    );
+    db.run(
+      `INSERT INTO ct_context_packs
+         (pack_id, pack_identity, request_identity, run_id, project_id,
+          agent_registration_id, connector_installation_id, agent_session_generation,
+          native_session_id, native_turn_id, context_permission_generation,
+          deletion_generation_observed, cognition_watermark, renderer_version,
+          rendered_content, truncated, created_at_ms, invalidated_at_ms, invalidation_reason)
+       VALUES ('pack-post-backup', 'pack-identity-post-backup', 'request-post-backup',
+               'context-run-post-backup', ?, ?, ?, 1, 'native-post-backup',
+               'turn-1', 1, 0, '1', 'test', 'frozen source-derived context', 0, ?, NULL, NULL)`,
+      seeded.projectId,
+      seeded.registrationId,
+      seeded.connectorInstallationId,
+      backedUpContextCreatedAt,
+    );
+    db.run(
+      `INSERT INTO ct_context_pack_items
+         (pack_id, ordinal, cognition_id, cognitive_revision_id, type, effective_scope,
+          statement, allowed_influence_json, source_ids_json, inclusion_codes_json)
+       VALUES ('pack-post-backup', 0, ?, ?, 'UserPreference', 'PROJECT',
+               'Backup cognition backed only by deleted source.', '["RETRIEVAL"]', ?, '["SYNTHETIC"]')`,
+      backedUpCognitionId,
+      backedUpRevisionId,
+      JSON.stringify([deletedSourceId]),
+    );
     const committedClaim = inboxRepo.claimSpecific(committedRow.inboxId, 30_000);
     if (committedClaim === null) {
       throw new Error('seed inbox row is not claimable');
@@ -1122,6 +1257,13 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
         sourceTargetKey(deletedIdentity),
       ),
     ).not.toBeNull();
+    expect(
+      restored.get<{ source_id: string | null }>(
+        `SELECT source_id FROM dl_deletion_tombstones
+         WHERE target_type = 'source' AND target_key = ?`,
+        sourceTargetKey(deletedIdentity),
+      ),
+    ).toEqual({ source_id: deletedSourceId });
     // ...AND the effect is turn-scoped: turn 1 and its run disappear, while
     // the neighbouring source and pending work in turns 2/3 survive.
     expect(restored.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_sources')?.n).toBe(1);
@@ -1134,6 +1276,43 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     expect(
       restored.get<{ n: number }>('SELECT COUNT(*) AS n FROM ar_run_coordination_records')?.n,
     ).toBe(0);
+    // The restore merge runs the complete delete graph before it removes the
+    // Source owner rows. No stale support projection or frozen Context pack
+    // can become visible again from the older backup.
+    expect(
+      restored.get<{ lifecycle: string }>(
+        'SELECT lifecycle FROM cg_cognitions WHERE cognition_id = ?',
+        backedUpCognitionId,
+      ),
+    ).toEqual({ lifecycle: 'WITHDRAWN' });
+    expect(restored.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_cognition_fts')?.n).toBe(0);
+    expect(
+      restored.get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM app_source_library_rows WHERE source_id = ?',
+        deletedSourceId,
+      )?.n,
+    ).toBe(0);
+    expect(
+      restored.get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM app_cognition_workshop_rows WHERE operation_id = ?',
+        backedUpOperationId,
+      )?.n,
+    ).toBe(0);
+    expect(
+      restored.get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM app_cognition_hive_cells WHERE cognition_id = ?',
+        backedUpCognitionId,
+      )?.n,
+    ).toBe(0);
+    expect(
+      restored.get<{ invalidated_at_ms: number | null; invalidation_reason: string | null }>(
+        "SELECT invalidated_at_ms, invalidation_reason FROM ct_context_packs WHERE pack_id = 'pack-post-backup'",
+      ),
+    ).toMatchObject({ invalidated_at_ms: expect.any(Number), invalidation_reason: 'SOURCE_DELETED' });
+    expect(new SqliteDataLifecycleRepository(restored).displayCacheVersion()).toEqual({
+      permissionGeneration: 3,
+      deletionGeneration: 3,
+    });
     const inboxRow = restored.get<{ status: string; payload: string | null }>(
       'SELECT status, payload FROM lag_connector_inbox WHERE identity_key = ?',
       connectorEventIdentity(seeded, 'native-post-backup', 'turn-3'),
@@ -1194,6 +1373,10 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     expect(deniedCapture.generation).toBe(3);
     expect(deniedCapture.grants.length).toBeGreaterThan(0);
     expect(deniedCapture.grants.every((grant) => grant.state === 'revoked')).toBe(true);
+    expect(new SqliteDataLifecycleRepository(restored).displayCacheVersion()).toEqual({
+      permissionGeneration: 3,
+      deletionGeneration: 3,
+    });
     expect(
       new SqliteUserControlRepository(restored).listProjects().map((project) => project.name),
     ).toEqual(['Alpha']);
@@ -1307,6 +1490,10 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     const freshDenied = grantOverviewOf(restored, 'NEW_CONVERSATION_CAPTURE');
     expect(freshDenied.generation).toBe(3);
     expect(freshDenied.grants.every((grant) => grant.state === 'revoked')).toBe(true);
+    expect(new SqliteDataLifecycleRepository(restored).displayCacheVersion()).toEqual({
+      permissionGeneration: 3,
+      deletionGeneration: 3,
+    });
   });
 });
 

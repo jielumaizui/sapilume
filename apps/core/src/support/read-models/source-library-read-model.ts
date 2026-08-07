@@ -1,6 +1,7 @@
 import type { LifecycleOperation, LifecycleParticipant, ParticipantResult } from '../../modules/data-lifecycle/data-lifecycle.js';
 import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
 import type { SourceLibraryRow } from './read-model-contract.js';
+import type { ReadModelProjectionChange, ReadModelStore } from './read-model-store.js';
 
 interface SourceProjectionRow {
   source_id: string;
@@ -31,9 +32,16 @@ interface SourceRow {
 export class SourceLibraryReadModel implements LifecycleParticipant {
   readonly participantId = 'source-library-read-model';
 
-  constructor(private readonly db: SqliteDatabase) {}
+  constructor(
+    private readonly db: SqliteDatabase,
+    private readonly store: ReadModelStore | null = null,
+  ) {}
 
-  applySource(sourceId: string, nowMs = Date.now()): void {
+  applySource(sourceId: string, nowMs = Date.now()): readonly ReadModelProjectionChange[] {
+    const previous = this.db.get<{ project_id: string }>(
+      'SELECT project_id FROM app_source_library_rows WHERE source_id = ?',
+      sourceId,
+    );
     const source = this.db.get<SourceProjectionRow>(
       `SELECT source.source_id, source.project_id, source.source_kind, source.source_generation,
               source.created_at_ms AS source_created_at_ms,
@@ -45,7 +53,11 @@ export class SourceLibraryReadModel implements LifecycleParticipant {
            SELECT source_revision_id FROM se_source_revisions
            WHERE source_id = source.source_id ORDER BY revision_seq DESC LIMIT 1
          )
-       WHERE source.source_id = ?`,
+       WHERE source.source_id = ?
+         AND NOT EXISTS (
+           SELECT 1 FROM dl_deletion_tombstones AS tombstone
+           WHERE tombstone.target_type = 'source' AND tombstone.source_id = source.source_id
+         )`,
       sourceId,
     );
     if (
@@ -57,7 +69,9 @@ export class SourceLibraryReadModel implements LifecycleParticipant {
       source.received_at_ms === null
     ) {
       this.db.run('DELETE FROM app_source_library_rows WHERE source_id = ?', sourceId);
-      return;
+      return previous === undefined
+        ? []
+        : [{ projectId: previous.project_id, entityId: sourceId, kind: 'delete' }];
     }
     const evidenceSpanCount = this.db.get<{ n: number }>(
       `SELECT COUNT(*) AS n FROM se_evidence_spans AS span
@@ -115,6 +129,7 @@ export class SourceLibraryReadModel implements LifecycleParticipant {
       coverageState,
       nowMs,
     );
+    return [{ projectId: source.project_id, entityId: source.source_id, kind: 'upsert' }];
   }
 
   list(input: {
@@ -160,12 +175,58 @@ export class SourceLibraryReadModel implements LifecycleParticipant {
     }));
   }
 
+  row(sourceId: string, projectId: string): SourceLibraryRow | null {
+    const row = this.db.get<SourceRow>(
+      `SELECT source_id, project_id, source_kind, latest_revision_id, latest_revision_seq,
+              latest_revision_kind, received_at_ms, evidence_span_count,
+              referenced_operation_count, coverage_state, row_updated_at_ms
+       FROM app_source_library_rows WHERE source_id = ? AND project_id = ?`,
+      sourceId,
+      projectId,
+    );
+    return row === undefined
+      ? null
+      : {
+          sourceId: row.source_id,
+          projectId: row.project_id,
+          sourceKind: row.source_kind,
+          latestRevisionId: row.latest_revision_id,
+          latestRevisionSeq: row.latest_revision_seq,
+          latestRevisionKind: row.latest_revision_kind,
+          receivedAtMs: row.received_at_ms,
+          evidenceSpanCount: row.evidence_span_count,
+          referencedOperationCount: row.referenced_operation_count,
+          coverageState: row.coverage_state,
+        };
+  }
+
   supports(operation: LifecycleOperation): boolean {
     return operation.operationKind === 'DELETE_SOURCE';
   }
 
-  apply(operation: LifecycleOperation): Promise<ParticipantResult> {
+  apply(operation: LifecycleOperation): ParticipantResult {
     if (!this.supports(operation)) throw new Error('unsupported read-model lifecycle operation');
+    const removed = operation.targetIdentityKind === 'SOURCE_ID'
+      ? this.db.all<{ source_id: string; project_id: string }>(
+          'SELECT source_id, project_id FROM app_source_library_rows WHERE source_id = ?',
+          operation.sourceId,
+        )
+      : operation.targetIdentityKind === 'TURN_SCOPED'
+        ? this.db.all<{ source_id: string; project_id: string }>(
+            `SELECT row.source_id, row.project_id FROM app_source_library_rows AS row
+             JOIN se_sources AS source ON source.source_id = row.source_id
+             JOIN se_conversation_sources AS conversation ON conversation.source_id = source.source_id
+             WHERE conversation.turn_id = ? AND conversation.agent_registration_id = ?
+               AND conversation.connector_installation_id = ? AND conversation.native_session_id = ?
+               AND conversation.native_turn_id = ? AND source.project_id = ?`,
+            operation.conversation.turnId,
+            operation.conversation.agentRegistrationId,
+            operation.conversation.connectorInstallationId,
+            operation.conversation.nativeSessionId,
+            operation.conversation.nativeTurnId,
+            operation.conversation.projectId,
+          )
+        : [];
     if (operation.targetIdentityKind === 'SOURCE_ID') {
       this.db.run('DELETE FROM app_source_library_rows WHERE source_id = ?', operation.sourceId);
     } else if (operation.targetIdentityKind === 'TURN_SCOPED') {
@@ -186,6 +247,13 @@ export class SourceLibraryReadModel implements LifecycleParticipant {
         operation.conversation.projectId,
       );
     }
-    return Promise.resolve({ outcome: 'APPLIED' });
+    this.store?.recordAppliedProjectionChanges({
+      space: 'sources',
+      entityKind: 'SOURCE',
+      entityId: operation.operationId,
+      appliedAtMs: Date.now(),
+      changes: removed.map((row) => ({ projectId: row.project_id, entityId: row.source_id, kind: 'delete' })),
+    });
+    return { outcome: 'APPLIED' };
   }
 }

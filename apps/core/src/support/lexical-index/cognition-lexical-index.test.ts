@@ -21,7 +21,7 @@ import { SqliteCognitionLexicalStore } from './cognition-lexical-store.js';
  */
 class FakeProjectionSource implements CognitionLexicalProjectionPort {
   readonly projections = new Map<string, CognitionLexicalProjection>();
-  readonly basisBySource = new Map<string, string[]>();
+  readonly evidenceBySource = new Map<string, string[]>();
 
   readLexicalProjection(revisionId: string): CognitionLexicalProjection | null {
     return this.projections.get(revisionId) ?? null;
@@ -34,8 +34,8 @@ class FakeProjectionSource implements CognitionLexicalProjectionPort {
     }));
   }
 
-  revisionIdsWithBasisInSource(sourceId: string): readonly string[] {
-    return this.basisBySource.get(sourceId) ?? [];
+  revisionIdsWithEvidenceInSource(sourceId: string): readonly string[] {
+    return this.evidenceBySource.get(sourceId) ?? [];
   }
 }
 
@@ -80,6 +80,7 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
       cognitionId: `cognition-${revisionId}`,
       statement,
       type: 'UserPreference',
+      effectiveScope: 'PROJECT',
       scopeProjectId: 'project-1',
       scopeAgentRegistrationId: null,
       ...overrides,
@@ -288,6 +289,40 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
     );
   });
 
+  it('keeps USER_GLOBAL projections visible across Projects without widening Project scope', async () => {
+    addProjection('revision-user-global', 'global scope repair marker', {
+      effectiveScope: 'USER_GLOBAL',
+      scopeProjectId: 'project-2',
+    });
+    addProjection('revision-foreign-project', 'global scope repair marker', {
+      scopeProjectId: 'project-2',
+    });
+    recordWork('revision-user-global');
+    recordWork('revision-foreign-project');
+    while ((await driveOnce()) > 0) {
+      // Drain the bounded projection owner work before querying it.
+    }
+
+    expect(
+      index.relationCandidates({
+        statement: 'global scope repair marker',
+        type: 'UserPreference',
+        scopeProjectId: 'project-1',
+        scopeAgentRegistrationId: null,
+        scopeMatch: 'EXACT',
+        limit: 8,
+      }),
+    ).toEqual([{ revisionId: 'revision-user-global', cognitionId: 'cognition-revision-user-global' }]);
+    expect(
+      index.contextCandidates({
+        terms: ['global', 'scope'],
+        projectId: 'project-1',
+        agentRegistrationId: 'registration-1',
+        limit: 8,
+      }),
+    ).toEqual([{ revisionId: 'revision-user-global', cognitionId: 'cognition-revision-user-global' }]);
+  });
+
   it('replaces the superseded current head when a reinforcement receipt lands', async () => {
     addProjection('revision-1', 'the orchard has three trees');
     addProjection('revision-2', 'the orchard has three trees');
@@ -363,7 +398,7 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
     addProjection('revision-2', 'surviving statement');
     recordWork('revision-1');
     recordWork('revision-2');
-    source.basisBySource.set('source-1', ['revision-1']);
+    source.evidenceBySource.set('source-1', ['revision-1']);
     expect(await driveOnce()).toBe(2);
     expect(
       index.relationCandidates({

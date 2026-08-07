@@ -24,11 +24,12 @@ import { SourceEvidence } from '../source-evidence/source-evidence.js';
 import {
   Cognition,
   CognitionConfiguration,
+  CognitionSourceChangeSuspender,
   type CognitionTerminalFailure,
 } from './cognition.js';
 import { DistillationConfiguration } from './distillation-configuration.js';
 import {
-  CognitionOperationNotAvailable,
+  CognitionCommandInvalid,
   type CognitionChannel,
 } from './cognition-contract.js';
 
@@ -170,7 +171,16 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
     });
     cognition = buildCognition(lexicalIndex, lexicalStore);
     dataLifecycle.attachLifecycle({
-      participants: [cognition, lexicalIndex],
+      // Keep the fixture on the composed F1-10 delete path: projections
+      // detach first, Cognition records the suspension/re-evaluation, and
+      // SourceEvidence is physically erased last. A reduced old fixture
+      // would test an impossible production topology.
+      participants: [
+        lexicalIndex,
+        new CognitionSourceChangeSuspender(cognition),
+        cognition,
+        sourceEvidence,
+      ],
       sourceResolution: sourceEvidence,
       retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
       claimLeaseMs: 30_000,
@@ -581,6 +591,14 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
        VALUES ('source-legacy', 'AGENT_CONVERSATION', 'legacy-key', NULL, 'LEGACY_PROJECT_UNRESOLVED', 1, 1)`,
     );
     db.run(
+      `INSERT INTO se_conversation_sources
+         (source_id, turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, created_at_ms)
+       VALUES ('source-legacy', NULL, ?, 'legacy-installation',
+               'legacy-session', NULL, 1)`,
+      registrationId,
+    );
+    db.run(
       `INSERT INTO se_content_objects (content_id, sha256, payload, created_at_ms)
        VALUES ('content-legacy', ?, 'legacy body', 1)`,
       `sha256:${createHash('sha256').update('legacy body', 'utf8').digest('hex')}`,
@@ -618,7 +636,7 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
   });
 
   it.each(['CORRECT', 'FORGET', 'CHANGE_SCOPE'] as const)(
-    'refuses %s with OPERATION_NOT_AVAILABLE and zero writes',
+    'rejects %s without its required COGNITION_ID target and makes zero writes',
     (kind) => {
       expect(() =>
         cognition.submit({
@@ -630,8 +648,10 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
           agentRegistrationId: null,
           targetHint: { kind: 'EXACT_QUOTE', quote: 'x' },
         }),
-      ).toThrow(CognitionOperationNotAvailable);
-      // Zero writes: no command, operation, trigger — and no LifecycleOperation.
+      ).toThrow(CognitionCommandInvalid);
+      // Invalid direct actions never create a command, operation, trigger or
+      // LifecycleOperation. Valid owner-local semantics are covered by the
+      // F1-10 cognition lifecycle suite.
       expect(countRows('cg_explicit_commands')).toBe(0);
       expect(countRows('cg_operations')).toBe(0);
       expect(countRows('cg_triggers')).toBe(0);

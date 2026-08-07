@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ControlCenterSession, DataUseOverview } from '@sapilume/core/control-center-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
@@ -54,7 +54,42 @@ function userWideGrant(overview: DataUseOverview) {
 }
 
 function isActive(overview: DataUseOverview): boolean {
-  return userWideGrant(overview)?.state === 'active';
+  return overview.grants.some((grant) => grant.state === 'active');
+}
+
+function grantScope(
+  overview: DataUseOverview,
+  grant: DataUseOverview['grants'][number],
+  locale: Locale,
+  projects: readonly ControlCenterSession['projects'][number][],
+  agents: readonly ControlCenterSession['agents'][number][],
+): string {
+  const projectName = grant.projectId === null
+    ? null
+    : projects.find((project) => project.projectId === grant.projectId)?.name ?? grant.projectId;
+  const agentName = grant.agentRegistrationId === null
+    ? null
+    : agents.find((agent) => agent.agentRegistrationId === grant.agentRegistrationId)?.displayName
+      ?? grant.agentRegistrationId;
+  const parts = [
+    projectName === null ? null : `${t('dataUseGrantProject', locale)} ${projectName}`,
+    agentName === null ? null : `${t('dataUseGrantAgent', locale)} ${agentName}`,
+    grant.sourceId === null ? null : `${t('dataUseGrantSource', locale)} ${grant.sourceId}`,
+    grant.operationId === null ? null : `${t('dataUseGrantOperation', locale)} ${grant.operationId}`,
+    grant.processingLocation === null ? null : grant.processingLocation,
+    grant.providerId === null ? null : `${t('dataUseGrantProvider', locale)} ${grant.providerId}`,
+    grant.profileGeneration === null ? null : `${t('dataUseGrantProfile', locale)} ${grant.profileGeneration}`,
+  ].filter((part): part is string => part !== null);
+  return parts.length === 0
+    ? `${t('dataUseGrantAllScope', locale)} · ${overview.useKind}`
+    : parts.join(' · ');
+}
+
+function formattedGrantUpdate(updatedAtMs: number, locale: Locale): string {
+  return new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en-US', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(updatedAtMs));
 }
 
 export function DataUsePanel({
@@ -64,9 +99,32 @@ export function DataUsePanel({
   dataUses: ControlCenterSession['dataUses'];
   locale: Locale;
 }) {
-  const { replaceDataUses } = useSession();
+  const { replaceDataUses, session } = useSession();
   const [busyKind, setBusyKind] = useState<string | null>(null);
   const [error, setError] = useState<unknown | null>(null);
+  const [runs, setRuns] = useState<Awaited<ReturnType<typeof controlCenterClient.agentRuns>>['runs']>([]);
+  const [runError, setRunError] = useState<unknown | null>(null);
+  const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
+  const projectId = session?.userControl.defaultProjectId ?? null;
+  const projects = session?.projects ?? [];
+  const agents = session?.agents ?? [];
+
+  useEffect(() => {
+    if (projectId === null) {
+      setRuns([]);
+      setRunError(null);
+      return;
+    }
+    let active = true;
+    setRunError(null);
+    void controlCenterClient.agentRuns(projectId).then(
+      (response) => active && setRuns(response.runs),
+      (failure) => active && setRunError(failure),
+    );
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
 
   const run = async (operation: () => Promise<readonly DataUseOverview[]>, useKind: string) => {
     setBusyKind(useKind);
@@ -98,6 +156,12 @@ export function DataUsePanel({
             const presentation = DATA_USE_PRESENTATION[overview.useKind];
             const wide = userWideGrant(overview);
             const active = isActive(overview);
+            const wideActive = wide?.state === 'active';
+            const toggleLabel = wideActive
+              ? t('dataUseTurnOff', locale)
+              : active
+                ? t('dataUseEnableEverywhere', locale)
+                : t('dataUseTurnOn', locale);
             const scopedCount = overview.grants.filter(
               (grant) =>
                 grant.state === 'active' &&
@@ -105,7 +169,9 @@ export function DataUsePanel({
                   grant.agentRegistrationId !== null ||
                   grant.sourceId !== null ||
                   grant.operationId !== null ||
-                  grant.providerId !== null),
+                  grant.providerId !== null ||
+                  grant.processingLocation !== null ||
+                  grant.profileGeneration !== null),
             ).length;
             return (
               <li key={overview.useKind}>
@@ -116,6 +182,32 @@ export function DataUsePanel({
                   </StatusBadge>
                 </div>
                 <p>{t(presentation.description, locale)}</p>
+                <div className={styles.grantSummary}>
+                  <h4>{t('dataUseGrantList', locale)}</h4>
+                  {overview.grants.length === 0 ? <p>{t('dataUseNoGrants', locale)}</p> : (
+                    <ul>
+                      {overview.grants.map((grant) => (
+                        <li key={grant.permissionId}>
+                          <div>
+                            <strong>{t(
+                              grant.state === 'active' ? 'dataUseGrantActive' : 'dataUseGrantRevoked',
+                              locale,
+                            )}</strong>
+                            <span>{grantScope(overview, grant, locale, projects, agents)}</span>
+                            <small>{t('dataUseGrantUpdated', locale)} {formattedGrantUpdate(grant.updatedAtMs, locale)}</small>
+                          </div>
+                          {grant.state !== 'active' ? null : (
+                            <button
+                              type="button"
+                              disabled={busyKind !== null}
+                              onClick={() => void run(() => controlCenterClient.revokeDataUse(grant.permissionId), grant.permissionId)}
+                            >{t('dataUseRevokeGrant', locale)}</button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
                 {presentation.canToggle ? (
                   <div>
                     <button
@@ -124,14 +216,14 @@ export function DataUsePanel({
                       onClick={() =>
                         void run(
                           () =>
-                            active && wide !== undefined
+                            wideActive && wide !== undefined
                               ? controlCenterClient.revokeDataUse(wide.permissionId)
                               : controlCenterClient.grantDataUse(overview.useKind),
                           overview.useKind,
                         )
                       }
                     >
-                      {active ? t('dataUseTurnOff', locale) : t('dataUseTurnOn', locale)}
+                      {toggleLabel}
                     </button>
                     {error !== null && busyKind === null ? (
                       <p role="alert">{commandErrorText(error, locale)}</p>
@@ -158,6 +250,49 @@ export function DataUsePanel({
           })}
         </ul>
         <p className={styles.permissionHint}>{t('dataUseHint', locale)}</p>
+      </section>
+
+      <section
+        className={`${management.card} ${styles.permissionSection}`}
+        aria-labelledby="run-stop-heading"
+      >
+        <div className={styles.sectionHeading}>
+          <div>
+            <p className={primitives.eyebrow}>F1</p>
+            <h2 id="run-stop-heading">{t('runStopTitle', locale)}</h2>
+          </div>
+          <StatusBadge tone="neutral">{t('runStopBoundary', locale)}</StatusBadge>
+        </div>
+        {projectId === null ? <p>{t('cognitionProjectRequired', locale)}</p> : runs.length === 0 ? (
+          <p className={styles.permissionHint}>{t('runStopEmpty', locale)}</p>
+        ) : (
+          <ul className={styles.technicalDetails}>
+            {runs.map((run) => (
+              <li key={run.runId}>
+                <p>{run.agentRegistrationId} · {run.runId}</p>
+                <button
+                  type="button"
+                  disabled={stoppingRunId !== null}
+                  onClick={() => {
+                    if (projectId === null) return;
+                    setStoppingRunId(run.runId);
+                    setRunError(null);
+                    void controlCenterClient.stopAgentRun(run.runId, projectId).then(
+                      (result) => setRuns((current) => current.map((entry) =>
+                        entry.runId === run.runId
+                          ? { ...entry, runStopResult: result.outcome }
+                          : entry,
+                      )),
+                      (failure) => setRunError(failure),
+                    ).finally(() => setStoppingRunId(null));
+                  }}
+                >{stoppingRunId === run.runId ? t('runStopRequesting', locale) : t('runStopRequest', locale)}</button>
+                {run.runStopResult === null ? null : <p className={styles.permissionHint}>{t('runStopUnsupported', locale)}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {runError === null ? null : <p role="alert">{commandErrorText(runError, locale)}</p>}
       </section>
 
       <section

@@ -20,7 +20,6 @@ import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { Cognition, CognitionConfiguration } from '../modules/cognition/cognition.js';
-import { CognitionOperationNotAvailable } from '../modules/cognition/cognition-contract.js';
 import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
 import { SqliteCognitionLexicalStore } from '../support/lexical-index/cognition-lexical-store.js';
 import { CognitionLexicalIndex } from '../support/lexical-index/cognition-lexical-index.js';
@@ -292,18 +291,42 @@ describe('ApplicationCommandRouter (F1-05 unified explicit entry)', () => {
     ).toBe(1);
   });
 
-  it('returns OPERATION_NOT_AVAILABLE for CORRECT/FORGET/CHANGE_SCOPE with zero writes', async () => {
-    await expect(
-      router.submitBrowserCommand({
-        kind: 'FORGET',
-        commandText: '忘掉这个',
-        projectId,
-        callerIdempotencyKey: 'browser-key-forget',
-        targetHint: null,
-      }),
-    ).rejects.toBeInstanceOf(CognitionOperationNotAvailable);
-    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_explicit_commands')?.n).toBe(0);
-    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_operations')?.n).toBe(0);
+  it('routes a direct FORGET to Cognition without a model call or LifecycleOperation', async () => {
+    const spanId = captureText('router-direct-forget-marker', 'native-turn-forget');
+    const seeded = await router.submitBrowserCommand({
+      kind: 'REMEMBER',
+      commandText: '记住这个可撤回的偏好',
+      projectId,
+      callerIdempotencyKey: 'browser-key-direct-seed',
+      targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [spanId] },
+    });
+    if (seeded.cognitionId === null) {
+      throw new Error('seed command did not create a cognition');
+    }
+    const modelCallsBeforeForget = recordedRequests.length;
+
+    const forgotten = await router.submitBrowserCommand({
+      kind: 'FORGET',
+      commandText: '忘掉这个',
+      projectId,
+      callerIdempotencyKey: 'browser-key-forget',
+      targetHint: { kind: 'COGNITION_ID', cognitionId: seeded.cognitionId },
+    });
+
+    expect(forgotten).toMatchObject({
+      outcome: 'FINAL',
+      finalResult: 'SAVED',
+      cognitionId: seeded.cognitionId,
+    });
+    expect(
+      db.get<{ lifecycle: string }>(
+        'SELECT lifecycle FROM cg_cognitions WHERE cognition_id = ?',
+        seeded.cognitionId,
+      ),
+    ).toEqual({ lifecycle: 'WITHDRAWN' });
+    expect(recordedRequests).toHaveLength(modelCallsBeforeForget);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_explicit_commands')?.n).toBe(2);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_operations')?.n).toBe(2);
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(0);
   });
 

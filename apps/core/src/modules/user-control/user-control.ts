@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { CognitionScopeAuthorizationPort } from '../cognition/cognition.js';
 import {
   classifyModelEndpoint,
   type AgentConnection,
@@ -223,7 +224,7 @@ function normalizeProjectName(rawName: string): string {
  * Projects with the authorized default selection (F0-02). Agent
  * registrations and authorization arrive with their own slices (F0-03+).
  */
-export class UserControl implements UserControlAccessPort {
+export class UserControl implements UserControlAccessPort, CognitionScopeAuthorizationPort {
   constructor(
     private readonly repository: UserControlRepository,
     private readonly modelProfiles: ModelProfileRepository | null = null,
@@ -450,6 +451,40 @@ export class UserControl implements UserControlAccessPort {
 
   listProjects(): ProjectState[] {
     return this.repository.listProjects();
+  }
+
+  /**
+   * The explicit user action (browser confirmation or MCP command) is the
+   * authority for an expansion; UserControl validates that the requested
+   * target is structurally meaningful and belongs to known local owners.
+   * This does not touch DataUsePermission: cognition scope and permission are
+   * deliberately separate state transitions.
+   */
+  authorizeCognitionScopeChange(
+    input: Parameters<CognitionScopeAuthorizationPort['authorizeCognitionScopeChange']>[0],
+  ): ReturnType<CognitionScopeAuthorizationPort['authorizeCognitionScopeChange']> {
+    if (this.repository.getProject(input.projectId) === null) {
+      throw new ProjectUnknown(input.projectId);
+    }
+    if (input.requestedScope === 'PROJECT_AGENT') {
+      if (input.scopeAgentRegistrationId === null) {
+        throw new UserControlStateCorrupt();
+      }
+      if (this.repository.getAgentConnection(input.scopeAgentRegistrationId) === null) {
+        throw new AgentRegistrationUnknown(input.scopeAgentRegistrationId);
+      }
+      return {
+        effectiveScope: 'PROJECT_AGENT',
+        scopeAgentRegistrationId: input.scopeAgentRegistrationId,
+      };
+    }
+    if (input.scopeAgentRegistrationId !== null) {
+      throw new UserControlStateCorrupt();
+    }
+    return {
+      effectiveScope: input.requestedScope,
+      scopeAgentRegistrationId: null,
+    };
   }
 
   createProject(rawName: string): ProjectState {

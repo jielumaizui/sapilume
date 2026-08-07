@@ -111,6 +111,56 @@ export function sourceTargetKey(input: {
   ].join('\u0000');
 }
 
+/**
+ * The durable delete-barrier key. Conversation sources retain their capture
+ * identity so late events and replay are rejected before a new Source row can
+ * exist; a manual file has no such identity, so its canonical source id is
+ * the only non-ambiguous barrier key.
+ */
+export function sourceDeletionBarrierKey(input: {
+  sourceId: string;
+  conversation: {
+    turnId: string;
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    nativeSessionId: string;
+    nativeTurnId: string;
+    projectId: string;
+  } | null;
+}): string {
+  return input.conversation === null ? input.sourceId : sourceTargetKey(input.conversation);
+}
+
+/**
+ * An opaque, collision-free identity for the one authorization scope a
+ * REVOKE_USE operation covers. It contains identifiers only; permission
+ * generation remains a separate operation fact so a later re-grant cannot be
+ * mistaken for the earlier revoke.
+ */
+export function dataUseScopeTargetKey(input: {
+  useKind: DataUseKind;
+  userId: string;
+  agentRegistrationId: string | null;
+  projectId: string | null;
+  sourceId: string | null;
+  operationId: string | null;
+  processingLocation: ProcessingLocation | null;
+  providerId: string | null;
+  profileGeneration: number | null;
+}): string {
+  return JSON.stringify([
+    input.useKind,
+    input.userId,
+    input.agentRegistrationId,
+    input.projectId,
+    input.sourceId,
+    input.operationId,
+    input.processingLocation,
+    input.providerId,
+    input.profileGeneration,
+  ]);
+}
+
 export function parseSourceTargetKey(targetKey: string): {
   turnId: string;
   agentRegistrationId: string;

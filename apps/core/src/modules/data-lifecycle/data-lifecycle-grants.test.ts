@@ -248,6 +248,47 @@ describe('DataLifecycle scoped data use grants', () => {
     expect(eligibility('NEW_CONVERSATION_CAPTURE')).toMatchObject({ eligible: true, generation: 4 });
   });
 
+  it('records REVOKE_USE as a lifecycle operation with an owner receipt', () => {
+    const project = userControl.createProject('Alpha');
+    const grant = dataLifecycle.grantScopedUse({
+      useKind: 'CONTEXT_DELIVERY',
+      userId,
+      projectId: project.projectId,
+    });
+
+    dataLifecycle.revokeGrant(grant.permissionId);
+
+    expect(
+      db.get<{
+        operation_kind: string;
+        target_identity_kind: string;
+        target_type: string;
+        data_use_kind: string;
+        permission_generation: number;
+        status: string;
+      }>(
+        `SELECT operation_kind, target_identity_kind, target_type, data_use_kind,
+                permission_generation, status
+         FROM dl_lifecycle_operations WHERE operation_kind = 'REVOKE_USE'`,
+      ),
+    ).toEqual({
+      operation_kind: 'REVOKE_USE',
+      target_identity_kind: 'DATA_USE_SCOPE',
+      target_type: 'data_use_scope',
+      data_use_kind: 'CONTEXT_DELIVERY',
+      permission_generation: 3,
+      status: 'pending',
+    });
+    expect(
+      db.get<{ participant_name: string; status: string }>(
+        `SELECT participant_name, status FROM dl_lifecycle_participant_results
+         WHERE operation_id = (
+           SELECT operation_id FROM dl_lifecycle_operations WHERE operation_kind = 'REVOKE_USE'
+         )`,
+      ),
+    ).toEqual({ participant_name: 'data-lifecycle', status: 'pending' });
+  });
+
   it('rejects revoking an unknown grant', () => {
     expect(() => dataLifecycle.revokeGrant('missing-grant')).toThrow(DataUseGrantUnknown);
   });

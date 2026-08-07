@@ -3,9 +3,10 @@ import {
   DATA_USE_KINDS,
   DataUseScopeSchema,
   GrantDataUseCommandSchema,
+  dataUseScopeTargetKey,
   parseLegacySourceTargetKey,
   parseSourceTargetKey,
-  sourceTargetKey,
+  sourceDeletionBarrierKey,
   type DataUseGrant,
   type DataUseKind,
   type DataUseScope,
@@ -87,27 +88,54 @@ export interface ParticipantResult {
 
 /**
  * LifecycleParticipant (F1-03 fixed interface): the composition-only
- * propagation seam. F1-03 registers only synchronous SQLite owners: their
- * `apply` performs every owner write before returning an already-settled
- * promise, so DataLifecycle can commit the propagation effect and the
- * participant receipt in one transaction. A participant that truly suspends
- * violates that composition contract and lands with its own later design.
+ * propagation seam. It is deliberately synchronous: an owner must perform
+ * every write before returning so DataLifecycle can commit that effect and
+ * the participant receipt in one SQLite transaction. A Promise here would
+ * let an eventual rejection escape after its receipt had been marked done.
  */
 export interface LifecycleParticipant {
   readonly participantId: string;
   supports(operation: LifecycleOperation): boolean;
-  apply(operation: LifecycleOperation): Promise<ParticipantResult>;
+  apply(operation: LifecycleOperation): ParticipantResult;
 }
 
 /** The resolution a DELETE_SOURCE request needs from the SourceEvidence owner. */
 export interface SourceDeletionTarget {
   readonly sourceId: string;
   readonly sourceGeneration: number;
+  /** Present for every F1 source; nullable only for retained legacy repair facts. */
+  readonly projectId?: string | null;
   readonly conversation: ConversationIdentity | null;
+}
+
+/** Authoritative eligibility versions for disposable browser display caches. */
+export interface DisplayCacheVersion {
+  readonly permissionGeneration: number;
+  readonly deletionGeneration: number;
+}
+
+/** Content-free browser/Diagnostics view of one DELETE_SOURCE operation. */
+export interface SourceDeletionOperationView {
+  readonly operationId: string;
+  readonly sourceId: string;
+  readonly projectId: string | null;
+  readonly deletionGeneration: number;
+  readonly sourceGeneration: number;
+  readonly status: DeletionOperationStatus;
+  readonly completed: boolean;
+  readonly failure: {
+    readonly participantName: string;
+    readonly errorCode: string;
+    readonly attempts: number;
+  } | null;
 }
 
 export interface SourceDeletionResolutionPort {
   findSourceDeletionTarget(sourceId: string): SourceDeletionTarget | null;
+  /** Resolves an extant conversation source without reading its content. */
+  findSourceDeletionTargetForConversation(
+    conversation: ConversationIdentity,
+  ): SourceDeletionTarget | null;
 }
 
 /** Propagation facts for one conversation-source deletion barrier. */
@@ -137,6 +165,9 @@ export interface DataLifecycleRepository {
   insertGrant(grant: DataUseGrant): void;
   /** CAS on the current state so a concurrent change never goes silent. */
   transitionGrantState(permissionId: string, from: 'active' | 'revoked', to: 'active' | 'revoked', generation: number): boolean;
+  displayCacheVersion(): DisplayCacheVersion;
+  /** Bumps a conservative, authoritative browser-cache eligibility epoch. */
+  bumpDisplayCacheVersion(kind: 'permission' | 'deletion'): number;
   getDeletionGeneration(targetType: string, targetKey: string): number;
   bumpDeletionGeneration(targetType: string, targetKey: string): number;
   insertTombstone(input: {
@@ -144,6 +175,8 @@ export interface DataLifecycleRepository {
     targetKey: string;
     generation: number;
     sourceGeneration: number;
+    /** Durable SOURCE_ID mapping for post-erase restore projection. */
+    sourceId: string | null;
   }): void;
   latestTombstone(
     targetType: string,
@@ -157,9 +190,19 @@ export interface DataLifecycleRepository {
     conversation: ConversationIdentity | null;
     deletionGeneration: number;
     sourceGeneration: number;
+    projectId?: string | null;
+    participantNames: readonly string[];
+  }): void;
+  createRevokeUseOperation(input: {
+    operationId: string;
+    targetKey: string;
+    useKind: DataUseKind;
+    permissionGeneration: number;
     participantNames: readonly string[];
   }): void;
   claimDueMaintenance(nowMs: number, limit: number, leaseMs: number): MaintenanceClaim[];
+  /** Restore projection may claim only Tombstone-backed deletion work. */
+  claimDueDeleteSourceMaintenance(nowMs: number, limit: number, leaseMs: number): MaintenanceClaim[];
   /** Claims the next due participant of one operation (the inline request drive). */
   claimOneForOperation(
     operationId: string,
@@ -182,11 +225,23 @@ export interface DataLifecycleRepository {
   renewClaimedParticipant(claimToken: string, leaseUntilMs: number): boolean;
   recoverExpiredClaims(nowMs: number): number;
   deletionOperationStatus(operationId: string): DeletionOperationStatus;
+  sourceDeletionOperationView(operationId: string): SourceDeletionOperationView | null;
+  latestSourceDeletionOperationView(
+    sourceId: string,
+    projectId: string,
+  ): SourceDeletionOperationView | null;
+  /** Reopens only the failed participant suffix of one still-tombstoned operation. */
+  retryFailedSourceDeletionOperation(
+    operationId: string,
+    expectedDeletionGeneration: number,
+    nowMs: number,
+  ): boolean;
   failedDeletionOperations(): DeletionTerminalFailure[];
   latestSourceTombstones(): Array<{
     targetKey: string;
     deletionGeneration: number;
     sourceGeneration: number;
+    sourceId: string | null;
   }>;
   requeueDeletionOperation(input: {
     operationId: string;
@@ -196,10 +251,26 @@ export interface DataLifecycleRepository {
     sourceGeneration: number;
     participantNames: readonly string[];
   }): void;
-  pendingDeletionOperationCount(): number;
-  purgeCompletedDeletionOperations(limit: number): number;
+  /** Restore projection for a SOURCE_ID barrier with or without a conversation identity. */
+  requeueSourceIdDeletionOperation(input: {
+    operationId: string;
+    sourceId: string;
+    conversation: ConversationIdentity | null;
+    deletionGeneration: number;
+    sourceGeneration: number;
+    projectId?: string | null;
+    participantNames: readonly string[];
+  }): void;
+  /** Pending operations that carry a Tombstone and must be projected before restore switches. */
+  pendingDeleteSourceOperationCount(): number;
+  /** Completed receipts are operational history; their authoritative state lives with the owner. */
+  purgeCompletedLifecycleOperations(limit: number, completedBeforeMs?: number): number;
   /** Repair-path resolution for a source whose rows were already erased. */
   findLatestSourceIdOperationTarget(sourceId: string): SourceDeletionTarget | null;
+  /** Same repair-path mapping for a preserved conversation barrier. */
+  findLatestSourceIdOperationTargetForConversation(
+    conversation: ConversationIdentity,
+  ): SourceDeletionTarget | null;
 }
 
 export interface MaintenanceClaim {
@@ -211,6 +282,8 @@ export interface MaintenanceClaim {
 }
 
 export type DeletionOperationStatus = 'pending' | 'completed' | 'failed';
+
+const LIFECYCLE_TERMINAL_RECEIPT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface DeletionRetryPolicy {
   readonly maxAttempts: number;
@@ -297,13 +370,35 @@ export class SourceDeletionTargetUnknown extends Error {
   }
 }
 
-/** F1-03 deletes conversation sources; file-source barrier keys land in F1-10. */
-export class SourceDeletionTargetUnsupported extends Error {
-  readonly code = 'SOURCE_DELETION_TARGET_UNSUPPORTED';
+/** The browser preview was made against an older Source generation. */
+export class SourceDeletionTargetStale extends Error {
+  readonly code = 'SOURCE_DELETION_TARGET_STALE';
 
-  constructor(readonly sourceId: string) {
-    super(`Source ${sourceId} has no conversation identity for a deletion barrier`);
-    this.name = 'SourceDeletionTargetUnsupported';
+  constructor(
+    readonly sourceId: string,
+    readonly expectedSourceGeneration: number,
+    readonly actualSourceGeneration: number,
+  ) {
+    super(`Source ${sourceId} changed from generation ${expectedSourceGeneration} to ${actualSourceGeneration}`);
+    this.name = 'SourceDeletionTargetStale';
+  }
+}
+
+export class SourceDeletionOperationUnknown extends Error {
+  readonly code = 'SOURCE_DELETE_OPERATION_UNKNOWN';
+
+  constructor(readonly operationId: string) {
+    super(`No source deletion operation with id ${operationId}`);
+    this.name = 'SourceDeletionOperationUnknown';
+  }
+}
+
+export class SourceDeletionRetryUnavailable extends Error {
+  readonly code = 'SOURCE_DELETE_RETRY_UNAVAILABLE';
+
+  constructor(readonly operationId: string) {
+    super(`Source deletion operation ${operationId} is not retryable`);
+    this.name = 'SourceDeletionRetryUnavailable';
   }
 }
 
@@ -328,12 +423,14 @@ function grantCovers(grant: DataUseGrant, scope: DataUseScope): boolean {
  * owner-work participant: the runner claims due participant work through it,
  * and every propagation effect and receipt commits in one owner transaction.
  */
-export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant {
+export class DataLifecycle
+  implements DataEligibilityPort, OwnerWorkParticipant, LifecycleParticipant
+{
   readonly participantId = 'data-lifecycle';
   readonly lane = 'MAINTENANCE' as const;
 
-  private participants: LifecycleParticipant[] = [];
-  private participantsById = new Map<string, LifecycleParticipant>();
+  private participants: LifecycleParticipant[];
+  private participantsById: Map<string, LifecycleParticipant>;
   private sourceResolution: SourceDeletionResolutionPort | null = null;
   private deletionRetryPolicy: DeletionRetryPolicy | null = null;
   private claimLeaseMs = 0;
@@ -343,7 +440,13 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
   constructor(
     private readonly repository: DataLifecycleRepository,
     private readonly profileFingerprints: ProfileFingerprintPort | null = null,
-  ) {}
+  ) {
+    // REVOKE_USE is this owner's own lifecycle effect. Keep it available even
+    // before composition attaches the delete participant graph so a grant
+    // state change can never become an unreceipted side effect.
+    this.participants = [this];
+    this.participantsById = new Map([[this.participantId, this]]);
+  }
 
   /** Composition-time wiring: participants, the resolution port and bounds. */
   attachLifecycle(input: {
@@ -358,6 +461,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     }
     if (
       input.participants.length === 0 ||
+      input.participants.some((participant) => participant.participantId === this.participantId) ||
       input.participants.some((participant) => participant.participantId.length === 0) ||
       new Set(input.participants.map((participant) => participant.participantId)).size !==
         input.participants.length
@@ -370,9 +474,9 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     if (!Number.isSafeInteger(input.claimLeaseMs) || input.claimLeaseMs < 1) {
       throw new Error('maintenance claim lease must be a positive safe integer');
     }
-    this.participants = [...input.participants];
+    this.participants = [this, ...input.participants];
     this.participantsById = new Map(
-      input.participants.map((participant) => [participant.participantId, participant]),
+      this.participants.map((participant) => [participant.participantId, participant]),
     );
     this.sourceResolution = input.sourceResolution;
     this.deletionRetryPolicy = input.retryPolicy;
@@ -403,6 +507,15 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
       generation: this.currentUseGeneration(useKind),
       grants: grants.filter((grant) => grant.useKind === useKind),
     }));
+  }
+
+  /**
+   * Browser caches are disposable only. This version is not an authorization
+   * decision; it is the authoritative fail-closed eligibility stamp callers
+   * must verify before rendering a persisted projection.
+   */
+  displayCacheVersion(): DisplayCacheVersion {
+    return this.repository.displayCacheVersion();
   }
 
   /**
@@ -443,6 +556,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
         updatedAtMs: now,
       };
       this.repository.insertGrant(grant);
+      this.repository.bumpDisplayCacheVersion('permission');
       return grant;
     });
   }
@@ -453,7 +567,8 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
    * revoked grant is idempotent and does not advance the epoch.
    */
   revokeGrant(permissionId: string): DataUseGrant {
-    return this.repository.transact(() => {
+    const operationId = randomUUID();
+    const revoked = this.repository.transact(() => {
       const current = this.repository.findGrantById(permissionId);
       if (current === null) {
         throw new DataUseGrantUnknown(permissionId);
@@ -465,12 +580,36 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
       if (!this.repository.transitionGrantState(permissionId, 'active', 'revoked', generation)) {
         throw new DataLifecycleStateCorrupt();
       }
+      this.repository.bumpDisplayCacheVersion('permission');
       const updated = this.repository.findGrantById(permissionId);
       if (updated === null || updated.state !== 'revoked' || updated.generation !== generation) {
         throw new DataLifecycleStateCorrupt();
       }
+      const operation: RevokeUseOperation = {
+        operationKind: 'REVOKE_USE',
+        targetIdentityKind: 'DATA_USE_SCOPE',
+        operationId,
+        targetKey: dataUseScopeTargetKey(updated),
+        useKind: updated.useKind,
+        permissionGeneration: generation,
+      };
+      const supporters = this.supportersFor(operation);
+      if (supporters.length === 0) {
+        throw new DataLifecycleStateCorrupt();
+      }
+      this.repository.createRevokeUseOperation({
+        operationId,
+        targetKey: operation.targetKey,
+        useKind: updated.useKind,
+        permissionGeneration: generation,
+        participantNames: supporters.map((participant) => participant.participantId),
+      });
       return updated;
     });
+    if (this.lifecycleAttached) {
+      this.driveOperationInline(operationId, Date.now());
+    }
+    return revoked;
   }
 
   /**
@@ -522,30 +661,60 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
    * late event fails closed from this commit on; a participant failure never
    * revokes the barrier.
    */
-  requestDeleteSource(sourceId: string): {
+  requestDeleteSource(sourceId: string, expectedSourceGeneration?: number): {
+    operationId: string;
     generation: number;
     sourceGeneration: number;
     status: DeletionOperationStatus;
     completed: boolean;
   } {
     const { sourceResolution } = this.requireAttached();
-    const target =
-      sourceResolution.findSourceDeletionTarget(sourceId) ??
-      this.repository.findLatestSourceIdOperationTarget(sourceId);
+    const liveTarget = sourceResolution.findSourceDeletionTarget(sourceId);
+    const target = liveTarget ?? this.repository.findLatestSourceIdOperationTarget(sourceId);
     if (target === null) {
       throw new SourceDeletionTargetUnknown(sourceId);
     }
-    if (target.conversation === null) {
-      throw new SourceDeletionTargetUnsupported(sourceId);
+    const barrierKey = sourceDeletionBarrierKey(target);
+    const priorBarrier = this.repository.latestTombstone('source', barrierKey);
+    // A Tombstone is the one durable delete identity for this Source. A
+    // normal DELETE can never mint a second generation over an unfinished or
+    // terminal failed operation; the explicit retry command below reopens
+    // that exact operation and only its failed suffix.
+    if (priorBarrier !== null) {
+      throw new SourceDeletionTargetStale(
+        sourceId,
+        expectedSourceGeneration ?? target.sourceGeneration,
+        target.sourceGeneration,
+      );
+    }
+    if (
+      expectedSourceGeneration !== undefined &&
+      (liveTarget === null ||
+        target.sourceGeneration !== expectedSourceGeneration)
+    ) {
+      throw new SourceDeletionTargetStale(
+        sourceId,
+        expectedSourceGeneration,
+        target.sourceGeneration,
+      );
     }
     const conversation = target.conversation;
-    const barrierKey = sourceTargetKey(conversation);
-    const priorBarrier = this.repository.latestTombstone('source', barrierKey);
-    const sourceGeneration = Math.max(
-      target.sourceGeneration,
-      priorBarrier?.sourceGeneration ?? 0,
-    );
+    const sourceGeneration = target.sourceGeneration;
     const operationId = randomUUID();
+    const operation: DeleteSourceBySourceIdOperation = {
+      operationKind: 'DELETE_SOURCE',
+      targetIdentityKind: 'SOURCE_ID',
+      operationId,
+      targetKey: sourceId,
+      sourceId,
+      conversation,
+      deletionGeneration: 0,
+      sourceGeneration,
+    };
+    const supporters = this.supportersFor(operation);
+    if (supporters.length === 0) {
+      throw new DataLifecycleStateCorrupt();
+    }
     const generation = this.repository.transact(() => {
       const nextGeneration = this.repository.bumpDeletionGeneration('source', barrierKey);
       this.repository.insertTombstone({
@@ -553,17 +722,8 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
         targetKey: barrierKey,
         generation: nextGeneration,
         sourceGeneration,
+        sourceId: target.sourceId,
       });
-      const operation: DeleteSourceBySourceIdOperation = {
-        operationKind: 'DELETE_SOURCE',
-        targetIdentityKind: 'SOURCE_ID',
-        operationId,
-        targetKey: sourceId,
-        sourceId,
-        conversation,
-        deletionGeneration: nextGeneration,
-        sourceGeneration,
-      };
       this.repository.createDeletionOperation({
         operationId,
         targetIdentityKind: 'SOURCE_ID',
@@ -572,15 +732,16 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
         conversation,
         deletionGeneration: nextGeneration,
         sourceGeneration,
-        participantNames: this.supportersFor(operation).map(
-          (participant) => participant.participantId,
-        ),
+        projectId: target.projectId ?? conversation?.projectId ?? null,
+        participantNames: supporters.map((participant) => participant.participantId),
       });
+      this.repository.bumpDisplayCacheVersion('deletion');
       return nextGeneration;
     });
     this.driveOperationInline(operationId, Date.now());
     const status = this.repository.deletionOperationStatus(operationId);
     return {
+      operationId,
       generation,
       sourceGeneration,
       status,
@@ -594,7 +755,10 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     this.requireAttached();
     // The runner poll is the only always-scheduled entry this owner has, so
     // bounded completed-receipt housekeeping rides it; tombstones stay.
-    this.repository.purgeCompletedDeletionOperations(100);
+    this.repository.purgeCompletedLifecycleOperations(
+      100,
+      nowMs - LIFECYCLE_TERMINAL_RECEIPT_RETENTION_MS,
+    );
     return this.repository
       .claimDueMaintenance(nowMs, limit, this.claimLeaseMs)
       .map((claimed) => ({
@@ -611,12 +775,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
   }
 
   async executeClaim(claim: OwnerWorkClaim, _signal: AbortSignal): Promise<void> {
-    const applied = this.executeClaimedSync(claim.claimToken);
-    // F1-03 participants settle synchronously; awaiting surfaces a contract
-    // violation as a claim error instead of a silent success.
-    if (applied !== null) {
-      await applied;
-    }
+    this.executeClaimedSync(claim.claimToken);
   }
 
   failClaim(claim: OwnerWorkClaim, failure: OwnerWorkFailure): void {
@@ -636,9 +795,56 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     return this.repository.failedDeletionOperations();
   }
 
-  /** Tombstones remain authoritative; completed propagation receipts do not. */
-  purgeCompletedDeletionOperations(limit = 100): number {
-    return this.repository.purgeCompletedDeletionOperations(limit);
+  /** Content-free status read; the HTTP facade still enforces Project ownership. */
+  sourceDeletionOperationView(operationId: string): SourceDeletionOperationView | null {
+    return this.repository.sourceDeletionOperationView(operationId);
+  }
+
+  /** Content-free status lookup used after the Source owner has erased its body. */
+  latestSourceDeletionOperationView(
+    sourceId: string,
+    projectId: string,
+  ): SourceDeletionOperationView | null {
+    return this.repository.latestSourceDeletionOperationView(sourceId, projectId);
+  }
+
+  /**
+   * Explicit retry preserves the original Tombstone and operation identity.
+   * It reopens only the failed participant suffix, so already-completed
+   * owner effects remain immutable and no second delete generation is minted.
+   */
+  retryFailedSourceDeletion(input: {
+    operationId: string;
+    projectId: string;
+    expectedDeletionGeneration: number;
+  }): SourceDeletionOperationView {
+    this.requireAttached();
+    const current = this.repository.sourceDeletionOperationView(input.operationId);
+    if (current === null || current.projectId !== input.projectId) {
+      throw new SourceDeletionOperationUnknown(input.operationId);
+    }
+    if (
+      current.status !== 'failed' ||
+      current.deletionGeneration !== input.expectedDeletionGeneration ||
+      !this.repository.retryFailedSourceDeletionOperation(
+        input.operationId,
+        input.expectedDeletionGeneration,
+        Date.now(),
+      )
+    ) {
+      throw new SourceDeletionRetryUnavailable(input.operationId);
+    }
+    this.driveOperationInline(input.operationId, Date.now());
+    const retried = this.repository.sourceDeletionOperationView(input.operationId);
+    if (retried === null) {
+      throw new DataLifecycleStateCorrupt();
+    }
+    return retried;
+  }
+
+  /** Explicit maintenance/testing entry; callers may choose immediate pruning. */
+  purgeCompletedLifecycleOperations(limit = 100): number {
+    return this.repository.purgeCompletedLifecycleOperations(limit);
   }
 
   /**
@@ -648,10 +854,40 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
    * place (older rows may have been reintroduced), never duplicated.
    */
   replayDeletionBarriers(): void {
-    this.requireAttached();
+    const { sourceResolution } = this.requireAttached();
     for (const barrier of this.repository.latestSourceTombstones()) {
       const identity = parseSourceTargetKey(barrier.targetKey);
       if (identity !== null) {
+        const liveTarget = sourceResolution.findSourceDeletionTargetForConversation(identity);
+        const operationTarget =
+          barrier.sourceId === null
+            ? this.repository.findLatestSourceIdOperationTargetForConversation(identity)
+            : this.repository.findLatestSourceIdOperationTarget(barrier.sourceId);
+        const sourceId = barrier.sourceId ?? liveTarget?.sourceId ?? operationTarget?.sourceId;
+        if (sourceId !== undefined) {
+          if (
+            (liveTarget !== null && liveTarget.sourceId !== sourceId) ||
+            (operationTarget !== null && operationTarget.sourceId !== sourceId)
+          ) {
+            throw new DataLifecycleStateCorrupt();
+          }
+          this.requeueSourceIdDeletionBarrier({
+            sourceId,
+            conversation: liveTarget?.conversation ?? operationTarget?.conversation ?? identity,
+            deletionGeneration: barrier.deletionGeneration,
+            sourceGeneration: Math.max(
+              barrier.sourceGeneration,
+              liveTarget?.sourceGeneration ?? 0,
+              operationTarget?.sourceGeneration ?? 0,
+            ),
+            projectId:
+              liveTarget?.projectId ?? operationTarget?.projectId ?? identity.projectId,
+          });
+          continue;
+        }
+        // Historical composite tombstones predate the durable SOURCE_ID
+        // mapping. They still exclude capture by their exact identity and
+        // can only be projected through the legacy-compatible owners.
         const operationId = randomUUID();
         const operation: DeleteSourceTurnScopedOperation = {
           operationKind: 'DELETE_SOURCE',
@@ -675,31 +911,53 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
         continue;
       }
       const legacyIdentity = parseLegacySourceTargetKey(barrier.targetKey);
-      if (legacyIdentity === null) {
+      if (legacyIdentity !== null) {
+        // Legacy deletes arrive only as already-durable Tombstones while the
+        // staging database is offline. Project all owners in one transaction;
+        // any owner failure aborts the restore rather than inventing a second
+        // compatibility job state machine.
+        const operation: DeleteSourceLegacyOperation = {
+          operationKind: 'DELETE_SOURCE',
+          targetIdentityKind: 'LEGACY_UNSCOPED',
+          operationId: randomUUID(),
+          targetKey: barrier.targetKey,
+          legacy: legacyIdentity,
+          deletionGeneration: barrier.deletionGeneration,
+          sourceGeneration: barrier.sourceGeneration,
+        };
+        this.repository.transact(() => {
+          for (const participant of this.supportersFor(operation)) {
+            participant.apply(operation);
+          }
+        });
+        continue;
+      }
+      // A non-composite, non-legacy tombstone is the F1-10 manual-file
+      // SOURCE_ID barrier. Its source id is intentionally the barrier key;
+      // if the staged backup already erased the source, the participants still
+      // receive the same durable delete operation and complete idempotently.
+      if (barrier.sourceId !== null && barrier.sourceId !== barrier.targetKey) {
         throw new DataLifecycleStateCorrupt();
       }
-      // Legacy deletes arrive only as already-durable Tombstones while the
-      // staging database is offline. Project all owners in one transaction;
-      // any owner failure aborts the restore rather than inventing a second
-      // compatibility job state machine.
-      const operation: DeleteSourceLegacyOperation = {
-        operationKind: 'DELETE_SOURCE',
-        targetIdentityKind: 'LEGACY_UNSCOPED',
-        operationId: randomUUID(),
-        targetKey: barrier.targetKey,
-        legacy: legacyIdentity,
+      const target = sourceResolution.findSourceDeletionTarget(barrier.targetKey) ??
+        this.repository.findLatestSourceIdOperationTarget(barrier.targetKey);
+      this.requeueSourceIdDeletionBarrier({
+        sourceId: barrier.targetKey,
+        conversation: target?.conversation ?? null,
         deletionGeneration: barrier.deletionGeneration,
-        sourceGeneration: barrier.sourceGeneration,
-      };
-      this.repository.transact(() => {
-        for (const participant of this.supportersFor(operation)) {
-          const applied = participant.apply(operation);
-          applied.then(undefined, () => undefined);
-        }
+        sourceGeneration: Math.max(barrier.sourceGeneration, target?.sourceGeneration ?? 0),
+        projectId: target?.projectId ?? null,
       });
     }
-    while (this.repository.pendingDeletionOperationCount() !== 0) {
-      const claims = this.repository.claimDueMaintenance(Date.now(), 100, this.claimLeaseMs);
+    // Revoke receipts are prospective operational work, not Tombstones. Their
+    // grant generation is already authoritative, so they resume through the
+    // active stack's normal MAINTENANCE pass after the database switch.
+    while (this.repository.pendingDeleteSourceOperationCount() !== 0) {
+      const claims = this.repository.claimDueDeleteSourceMaintenance(
+        Date.now(),
+        100,
+        this.claimLeaseMs,
+      );
       if (claims.length === 0) {
         // Pending work but nothing claimable means a missing participant or a
         // failed owner scheduled a retry: the staged database is not safe.
@@ -720,13 +978,61 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
         throw new DataLifecycleStateCorrupt();
       }
     }
-    while (this.repository.purgeCompletedDeletionOperations(100) > 0) {
-      // Drain every completed operational receipt; Tombstones are retained.
-    }
   }
 
   private supportersFor(operation: LifecycleOperation): LifecycleParticipant[] {
     return this.participants.filter((participant) => participant.supports(operation));
+  }
+
+  /** Rebuilds a F1-10 SOURCE_ID operation with the complete current registry. */
+  private requeueSourceIdDeletionBarrier(input: {
+    sourceId: string;
+    conversation: ConversationIdentity | null;
+    deletionGeneration: number;
+    sourceGeneration: number;
+    projectId: string | null;
+  }): void {
+    const operation: DeleteSourceBySourceIdOperation = {
+      operationKind: 'DELETE_SOURCE',
+      targetIdentityKind: 'SOURCE_ID',
+      operationId: randomUUID(),
+      targetKey: input.sourceId,
+      sourceId: input.sourceId,
+      conversation: input.conversation,
+      deletionGeneration: input.deletionGeneration,
+      sourceGeneration: input.sourceGeneration,
+    };
+    const supporters = this.supportersFor(operation);
+    if (supporters.length === 0) {
+      throw new DataLifecycleStateCorrupt();
+    }
+    this.repository.requeueSourceIdDeletionOperation({
+      operationId: operation.operationId,
+      sourceId: operation.sourceId,
+      conversation: operation.conversation,
+      deletionGeneration: operation.deletionGeneration,
+      sourceGeneration: operation.sourceGeneration,
+      projectId: input.projectId,
+      participantNames: supporters.map((participant) => participant.participantId),
+    });
+  }
+
+  /** The owner-local receipt that closes a REVOKE_USE operation. */
+  supports(operation: LifecycleOperation): boolean {
+    return operation.operationKind === 'REVOKE_USE';
+  }
+
+  apply(operation: LifecycleOperation): ParticipantResult {
+    if (!this.supports(operation) || operation.operationKind !== 'REVOKE_USE') {
+      throw new DataLifecycleStateCorrupt();
+    }
+    // A later grant/revoke may already have advanced the epoch; that is still
+    // a completed observation of this older prospective revoke, never a
+    // reason to roll the grant state backward.
+    if (this.currentUseGeneration(operation.useKind) < operation.permissionGeneration) {
+      throw new DataLifecycleStateCorrupt();
+    }
+    return { outcome: 'APPLIED' };
   }
 
   /** Synchronously drives one operation's due participants (request path). */
@@ -750,12 +1056,11 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
   }
 
   /**
-   * Runs one claimed participant and commits its receipt. Returns the
-   * participant's apply promise so async callers can surface a contract
-   * violation; F1-03 participants settle synchronously inside the
-   * transaction, which is what keeps effect and receipt atomic.
+   * Runs one claimed participant and commits its receipt in the same owner
+   * transaction. The LifecycleParticipant type forbids async effects here;
+   * a thrown error rolls the effect and leaves the receipt claimable/failable.
    */
-  private executeClaimedSync(claimToken: string): Promise<ParticipantResult> | null {
+  private executeClaimedSync(claimToken: string): void {
     const work = this.repository.claimedWorkByToken(claimToken);
     if (work === null) {
       throw new DataLifecycleStateCorrupt();
@@ -763,15 +1068,12 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     const participant = this.participantsById.get(work.participantName);
     if (participant === undefined) {
       this.failClaimedSync(claimToken, 'LIFECYCLE_PARTICIPANT_MISSING');
-      return null;
+      return;
     }
-    let applied: Promise<ParticipantResult> | null = null;
     this.repository.transact(() => {
-      applied = participant.apply(work.operation);
-      applied.then(undefined, () => undefined);
+      participant.apply(work.operation);
       this.repository.completeClaimedParticipant(claimToken);
     });
-    return applied;
   }
 
   private failClaimedSync(

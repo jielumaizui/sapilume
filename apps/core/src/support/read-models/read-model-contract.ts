@@ -1,6 +1,8 @@
 /** Support-owned contracts for the three rebuildable Control Center projections. */
 
-export const READ_MODEL_SCHEMA_VERSION = 1;
+// v2 adds authoritative display-cache eligibility and a visible-Project Hive
+// identity. A schema bump makes every v1 IndexedDB record fail closed.
+export const READ_MODEL_SCHEMA_VERSION = 2;
 export const READ_MODEL_SPACES = ['sources', 'workshop', 'hive'] as const;
 export type ReadModelSpace = (typeof READ_MODEL_SPACES)[number];
 

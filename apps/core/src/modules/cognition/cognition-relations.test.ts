@@ -10,6 +10,7 @@ import {
   type CognitionTestStack,
 } from '../../test-support/cognition-harness.js';
 import { COGNITION_SEMANTIC_REBASE_MAX_KEY } from './cognition.js';
+import { CognitionLexicalIndexStale } from './cognition-contract.js';
 
 /**
  * F1-07 RED: revision relations, scope variants and semantic conflict closure
@@ -21,8 +22,8 @@ import { COGNITION_SEMANTIC_REBASE_MAX_KEY } from './cognition.js';
  * and an explicit command confirming an auto-derived cognition writes a
  * confirmation revision on the same cognition. Head updates stay CAS; a lost
  * race rebases semantically at most `cognition.semantic_rebase.max` times and
- * then lands in the explicit conflict state. CORRECT/SUPERSEDES stay
- * unavailable with zero writes.
+ * then lands in the explicit conflict state. F1-10 direct successors use
+ * SUPERSEDES but must never masquerade as semantic relations.
  */
 
 interface RecordedCandidate {
@@ -473,9 +474,20 @@ describe('Cognition revision relations and semantic conflict (F1-07)', () => {
     const deletion = stack.dataLifecycle.requestDeleteSource(firstTurn.sourceId);
     expect(deletion.completed).toBe(true);
 
-    // Immediately after the barrier: the read port, the candidate port and
-    // the FTS projection all exclude the head.
+    // Immediately after the barrier the read port excludes the old head and
+    // FTS fails closed while the retraction successor awaits projection.
     expect(stack.cognition.readCurrent([firstHeadId])).toEqual([]);
+    expect(() =>
+      stack.lexicalIndex.relationCandidates({
+        statement: 'the orchard gate is blue',
+        type: 'UserPreference',
+        scopeProjectId: stack.projectId,
+        scopeAgentRegistrationId: null,
+        scopeMatch: 'EXACT',
+        limit: 8,
+      }),
+    ).toThrow(CognitionLexicalIndexStale);
+    await driveAll(stack);
     expect(
       stack.lexicalIndex.relationCandidates({
         statement: 'the orchard gate is blue',
@@ -486,10 +498,16 @@ describe('Cognition revision relations and semantic conflict (F1-07)', () => {
         limit: 8,
       }),
     ).toEqual([]);
+    expect(
+      stack.db.get<{ lifecycle: string }>(
+        'SELECT lifecycle FROM cg_cognitions WHERE cognition_id = ?',
+        cognitionId,
+      ),
+    ).toEqual({ lifecycle: 'WITHDRAWN' });
 
     // A new command over the same words must not reinforce the barriered head:
     // it is not even recalled into the request, so it commits as its own
-    // cognition (the deleted one stays untouched until F1-10 retraction).
+    // cognition (the deleted one is already retracted by F1-10).
     const secondTurn = captureTurn(stack, {
       prompt: 'the orchard gate is blue',
       stop: 'right',
@@ -502,7 +520,12 @@ describe('Cognition revision relations and semantic conflict (F1-07)', () => {
     expect(secondView?.finalResult).toBe('SAVED');
     expect(secondView?.finalCognitionId).not.toBe(cognitionId);
     expect(candidatesOfLastRequest(stack)).toEqual([]);
-    expect(countRows('cg_revision_parents')).toBe(0);
+    expect(countRows('cg_semantic_relations')).toBe(0);
+    expect(
+      stack.db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM cg_revision_parents WHERE relation = 'SUPERSEDES'",
+      )?.n,
+    ).toBe(1);
   });
 
   it('a head CAS race inside one window rebases semantically instead of conflicting out', async () => {
@@ -813,7 +836,7 @@ describe('Cognition revision relations and semantic conflict (F1-07)', () => {
     ).toBe('MEDIUM');
   });
 
-  it('CORRECT, FORGET and CHANGE_SCOPE stay unavailable with zero relation or SUPERSEDES writes', async () => {
+  it('a direct CORRECT writes SUPERSEDES without creating a semantic relation', async () => {
     const firstTurn = captureTurn(stack, {
       prompt: 'the orchard has three trees',
       stop: 'noted',
@@ -824,28 +847,37 @@ describe('Cognition revision relations and semantic conflict (F1-07)', () => {
     await driveAll(stack);
     expect(stack.cognition.commandView(first)?.finalResult).toBe('SAVED');
 
-    for (const kind of ['CORRECT', 'FORGET', 'CHANGE_SCOPE'] as const) {
-      expect(() =>
-        stack.cognition.submit({
-          kind,
-          channel: 'BROWSER',
-          commandText: '改变它',
-          projectId: stack.projectId,
-          callerIdempotencyKey: `key-unavailable-${kind}`,
-          agentRegistrationId: null,
-          targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [firstTurn.promptSpanId] },
-        }),
-      ).toThrowError(expect.objectContaining({ code: 'OPERATION_NOT_AVAILABLE' }));
+    const cognitionId = stack.cognition.commandView(first)?.finalCognitionId;
+    if (cognitionId === null || cognitionId === undefined) {
+      throw new Error('seed cognition is missing');
     }
+    const headBefore = headRevisionId(cognitionId);
+    const modelCallsBeforeCorrection = stack.server.recorded.length;
+    const corrected = stack.cognition.submit({
+      kind: 'CORRECT',
+      channel: 'BROWSER',
+      commandText: 'The orchard has exactly three mature trees.',
+      projectId: stack.projectId,
+      callerIdempotencyKey: 'key-direct-correct',
+      agentRegistrationId: null,
+      targetHint: { kind: 'COGNITION_ID', cognitionId },
+    });
+    await driveAll(stack);
+
+    expect(stack.cognition.commandView(corrected.operationId)).toMatchObject({
+      finalResult: 'SAVED',
+      finalCognitionId: cognitionId,
+    });
     expect(countRows('cg_semantic_relations')).toBe(0);
     expect(
       stack.db.get<{ n: number }>(
         "SELECT COUNT(*) AS n FROM cg_revision_parents WHERE relation = 'SUPERSEDES'",
       )?.n,
-    ).toBe(0);
-    // Only the first REMEMBER operation exists; the refused kinds wrote nothing.
-    expect(countRows('cg_operations')).toBe(1);
-    expect(countRows('cg_revisions')).toBe(1);
+    ).toBe(1);
+    expect(headRevisionId(cognitionId)).not.toBe(headBefore);
+    expect(countRows('cg_operations')).toBe(2);
+    expect(countRows('cg_revisions')).toBe(2);
+    expect(stack.server.recorded).toHaveLength(modelCallsBeforeCorrection);
   });
 
   it('no AgentLocalMemory dedupe surface exists in the schema', () => {

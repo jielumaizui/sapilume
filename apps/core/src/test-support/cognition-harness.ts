@@ -17,7 +17,11 @@ import { ConnectorTurns } from '../modules/connector-turn/connector-turn.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
-import { Cognition, CognitionConfiguration } from '../modules/cognition/cognition.js';
+import {
+  Cognition,
+  CognitionConfiguration,
+  CognitionSourceChangeSuspender,
+} from '../modules/cognition/cognition.js';
 import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
 
 /**
@@ -187,6 +191,7 @@ export async function buildCognitionTestStack(dbPath: string): Promise<Cognition
     repository: new SqliteCognitionRepository(db),
     sourceEvidence,
     dataLifecycle,
+    scopeAuthorization: userControl,
     modelResolver: () =>
       Promise.resolve(
         holder.modelAvailable
@@ -246,7 +251,12 @@ export async function buildCognitionTestStack(dbPath: string): Promise<Cognition
     },
   };
   dataLifecycle.attachLifecycle({
-    participants: [cognition, lexicalIndex],
+    participants: [
+      lexicalIndex,
+      new CognitionSourceChangeSuspender(cognition),
+      cognition,
+      sourceEvidence,
+    ],
     sourceResolution: sourceEvidence,
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 30_000,

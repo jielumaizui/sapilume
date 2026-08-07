@@ -40,6 +40,7 @@ import { CognitionModelConfiguration } from '../modules/cognition/cognition-mode
 import {
   Cognition,
   CognitionConfiguration,
+  CognitionSourceChangeSuspender,
   type CognitionModelResolution,
 } from '../modules/cognition/cognition.js';
 import {
@@ -99,6 +100,7 @@ export interface CoreStack {
   connectorInbox: SqliteConnectorInboxRepository;
   connectorTurns: ConnectorTurns;
   agentGateway: LocalAgentGateway;
+  agentRuntime: AgentRuntime;
   lifecycleRegistry: LifecycleParticipantRegistry;
   ownerWorkRegistry: OwnerWorkRegistry;
   durableWorkRunner: DurableWorkRunner;
@@ -307,6 +309,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     repository: new SqliteCognitionRepository(database),
     sourceEvidence,
     dataLifecycle,
+    scopeAuthorization: userControl,
     modelResolver: async (): Promise<CognitionModelResolution | null> => {
       const active = userControl
         .listCognitionModelProfiles()
@@ -431,8 +434,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   // F1-09: the three Control Center spaces read only these rebuildable Support
   // projections. Detail routes still ask SourceEvidence/Cognition owners again.
   const readModelStore = new ReadModelStore(database);
-  const sourceLibraryReadModel = new SourceLibraryReadModel(database);
-  const cognitionWorkshopReadModel = new CognitionWorkshopReadModel(database);
+  const sourceLibraryReadModel = new SourceLibraryReadModel(database, readModelStore);
+  const cognitionWorkshopReadModel = new CognitionWorkshopReadModel(database, readModelStore);
   const cognitionHiveReadModel = new CognitionHiveReadModel(database, readModelStore);
   const readModelMaintenance = new ReadModelMaintenance({
     store: readModelStore,
@@ -446,21 +449,23 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   // The same lifecycle registry for boot, restore switch and staging
   // reconciliation. Propagation order is durable work contract.
   const lifecycleRegistry = new LifecycleParticipantRegistry();
-  lifecycleRegistry.register(new ConnectorCaptureLifecycle(connectorInbox, connectorTurns));
   lifecycleRegistry.register(context);
-  lifecycleRegistry.register(agentRuntime);
-  // F1-05: the Cognition delete sweep discards in-flight MODEL work of a
-  // deleted source while its evidence identity is still owner-readable.
-  lifecycleRegistry.register(cognition);
-  // F1-06: the lexical projection excludes a deleted source's revisions
-  // before SourceEvidence physically erases their owner rows.
+  // Every external read path fails closed while the source identity is still
+  // available: FTS first, then the three visible rebuildable projections.
   lifecycleRegistry.register(lexicalIndex);
-  // F1-09: deletion propagation evicts all three visible projection spaces
-  // while source/revision identity is still available. The MAINTENANCE
-  // coordinator only claims Support receipts.
   lifecycleRegistry.register(sourceLibraryReadModel);
   lifecycleRegistry.register(cognitionWorkshopReadModel);
   lifecycleRegistry.register(cognitionHiveReadModel);
+  // Only after all read paths exclude the deleted source can Cognition first
+  // persist the effective SUSPENDED_SOURCE_CHANGE state. A distinct later
+  // receipt then writes successor/retraction, so a failed re-evaluation never
+  // rolls the suspension back.
+  lifecycleRegistry.register(new CognitionSourceChangeSuspender(cognition));
+  lifecycleRegistry.register(cognition);
+  // Gateway-owned refs are removed only after Cognition has committed the
+  // successor or retraction that makes the source's semantic effect absent.
+  lifecycleRegistry.register(new ConnectorCaptureLifecycle(connectorInbox, connectorTurns));
+  lifecycleRegistry.register(agentRuntime);
   // The Source owner is deliberately last: downstream owners must detach
   // from a stable Source identity before physical source rows disappear.
   lifecycleRegistry.register(sourceEvidence);
@@ -592,6 +597,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     connectorInbox,
     connectorTurns,
     agentGateway,
+    agentRuntime,
     cognition,
     context,
     contextConfiguration,

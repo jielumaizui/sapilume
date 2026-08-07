@@ -20,12 +20,15 @@ import {
 } from './core-client.js';
 import { readCodexInstallationId } from './hook-main.js';
 
-/** The F1-05 MCP tool inputs (only the enabled operations are advertised). */
+/** The F1-10 MCP tool inputs; the Core remains the command-state owner. */
 export interface CognitionCommandToolInput {
-  readonly operation: 'REMEMBER' | 'DISTILL';
+  readonly operation: 'REMEMBER' | 'DISTILL' | 'CORRECT' | 'FORGET' | 'CHANGE_SCOPE';
   readonly commandText: string;
   readonly evidenceRefs?: readonly string[] | undefined;
   readonly exactQuote?: string | undefined;
+  readonly cognitionId?: string | undefined;
+  readonly requestedScope?: 'PROJECT' | 'PROJECT_AGENT' | 'USER_GLOBAL' | undefined;
+  readonly scopeAgentRegistrationId?: string | undefined;
   readonly cwd?: string | undefined;
   readonly idempotencyKey?: string | undefined;
 }
@@ -55,10 +58,11 @@ function toolErrorPayload(error: unknown): {
 }
 
 /**
- * The F1-05 MCP surface: `connector_status` (content-free) plus the explicit
+ * The F1-10 MCP surface: `connector_status` (content-free) plus the explicit
  * cognition command tools. The cognition tools are a content surface: they
  * only ever use the Binding credential, never the bootstrap credential.
- * CORRECT/FORGET/CHANGE_SCOPE are deliberately not advertised here.
+ * Direct actions target a supplied cognition id; they never guess a Source
+ * or native session.
  */
 export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServer {
   const server = new McpServer({ name: 'sapilume', version: '0.1.0' });
@@ -85,12 +89,15 @@ export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServ
     'cognition_command',
     {
       description:
-        'Ask Sapilume to remember (REMEMBER) or distill (DISTILL) a specific piece of content. Target it with explicit evidenceRefs or a unique exactQuote from the conversation; never with a session guess. The result is an honest final receipt (saved, needs-target, model setup/permission required, refused) or a processing operation id to poll with cognition_command_status.',
+        'Ask Sapilume to remember or distill specific content with evidenceRefs or one unique exactQuote. Correct, forget, or change the scope of an existing cognition with cognitionId; CHANGE_SCOPE also requires requestedScope (and scopeAgentRegistrationId for PROJECT_AGENT). Never guess a session or source. The result is an honest final receipt or a processing operation id to poll.',
       inputSchema: {
-        operation: z.enum(['REMEMBER', 'DISTILL']),
+        operation: z.enum(['REMEMBER', 'DISTILL', 'CORRECT', 'FORGET', 'CHANGE_SCOPE']),
         commandText: z.string().min(1).max(2000),
         evidenceRefs: z.array(z.string().min(1)).min(1).max(16).optional(),
         exactQuote: z.string().min(1).max(2000).optional(),
+        cognitionId: z.string().min(1).optional(),
+        requestedScope: z.enum(['PROJECT', 'PROJECT_AGENT', 'USER_GLOBAL']).optional(),
+        scopeAgentRegistrationId: z.string().min(1).optional(),
         cwd: z.string().min(1).optional(),
         idempotencyKey: z.string().min(1).max(200).optional(),
       },
@@ -102,6 +109,9 @@ export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServ
           commandText: input.commandText,
           evidenceRefs: input.evidenceRefs,
           exactQuote: input.exactQuote,
+          cognitionId: input.cognitionId,
+          requestedScope: input.requestedScope,
+          scopeAgentRegistrationId: input.scopeAgentRegistrationId,
           cwd: input.cwd,
           idempotencyKey: input.idempotencyKey,
         });
@@ -200,6 +210,9 @@ export async function runMcpMain(environment?: McpBridgeEnvironment): Promise<vo
           commandText: input.commandText,
           evidenceRefs: input.evidenceRefs === undefined ? null : [...input.evidenceRefs],
           exactQuote: input.exactQuote ?? null,
+          cognitionId: input.cognitionId ?? null,
+          requestedScope: input.requestedScope ?? null,
+          scopeAgentRegistrationId: input.scopeAgentRegistrationId ?? null,
           projectHint: { cwd: input.cwd ?? environment?.cwd ?? process.cwd() },
           idempotencyKey: input.idempotencyKey ?? randomUUID(),
           bridgeRequestId: randomUUID(),

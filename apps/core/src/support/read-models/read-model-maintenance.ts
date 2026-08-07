@@ -51,14 +51,15 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
   private applyClaim(claim: OwnerWorkClaim): void {
     const receipt = this.heldReceipt(claim);
     const nowMs = Date.now();
-    if (receipt.space === 'sources') {
-      this.dependencies.sources.applySource(receipt.entityId, nowMs);
-    } else if (receipt.space === 'workshop') {
-      this.dependencies.workshop.applyOperation(receipt.entityId, nowMs);
-    } else {
-      this.dependencies.hive.applyCognition(receipt.entityId, nowMs);
-    }
-    this.dependencies.store.completeClaim(receipt, nowMs);
+    this.dependencies.store.completeClaimWithProjection(receipt, nowMs, () => {
+      if (receipt.space === 'sources') {
+        return this.dependencies.sources.applySource(receipt.entityId, nowMs);
+      }
+      if (receipt.space === 'workshop') {
+        return this.dependencies.workshop.applyOperation(receipt.entityId, nowMs);
+      }
+      return this.dependencies.hive.applyCognition(receipt.entityId, nowMs);
+    });
   }
 
   failClaim(claim: OwnerWorkClaim, failure: OwnerWorkFailure): void {

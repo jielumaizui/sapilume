@@ -138,12 +138,12 @@ export class Context implements ContextPort {
     return operation.operationKind === 'DELETE_SOURCE' && operation.targetIdentityKind === 'SOURCE_ID';
   }
 
-  apply(operation: LifecycleOperation): Promise<ParticipantResult> {
+  apply(operation: LifecycleOperation): ParticipantResult {
     if (!this.supports(operation) || operation.targetIdentityKind !== 'SOURCE_ID') {
       throw new ContextStateCorrupt();
     }
     this.dependencies.repository.invalidateSource(operation.sourceId, Date.now());
-    return Promise.resolve({ outcome: 'APPLIED' });
+    return { outcome: 'APPLIED' };
   }
 }
 
@@ -204,6 +204,7 @@ function isContinuousContextType(type: string): boolean {
 
 function exclusionReason(
   candidate: {
+    readonly effectiveScope: string;
     readonly scopeProjectId: string;
     readonly scopeAgentRegistrationId: string | null;
     readonly allowedInfluence: readonly string[];
@@ -213,7 +214,7 @@ function exclusionReason(
   terms: readonly string[],
 ): ContextReasonCode | null {
   if (
-    candidate.scopeProjectId !== request.projectId ||
+    (candidate.effectiveScope !== 'USER_GLOBAL' && candidate.scopeProjectId !== request.projectId) ||
     (candidate.scopeAgentRegistrationId !== null && candidate.scopeAgentRegistrationId !== request.agentRegistrationId)
   ) {
     return 'EXCLUDED_SCOPE_MISMATCH';

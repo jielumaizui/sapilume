@@ -39,6 +39,16 @@ export class AgentRuntimeCommitRejected extends Error {
   }
 }
 
+/** The opaque run id is unknown to this Project (including another Project's run). */
+export class AgentRuntimeRunUnknown extends Error {
+  readonly code = 'AGENT_RUNTIME_RUN_UNKNOWN';
+
+  constructor(readonly runId: string) {
+    super(`No controllable run ${runId}`);
+    this.name = 'AgentRuntimeRunUnknown';
+  }
+}
+
 /** AgentRuntime persistence seam; implementations may only mutate ar_* state. */
 export interface AgentRuntimeRepository {
   /** Inserts a no-pack result and its run in one repository-owned transaction. */
@@ -62,6 +72,8 @@ export interface AgentRuntimeRepository {
     },
   ): TurnDelivery;
   findRunByTurnId(turnId: string): RunCoordinationRecord | null;
+  findRunById(runId: string): RunCoordinationRecord | null;
+  listRunsForProject(projectId: string, limit: number): readonly RunCoordinationRecord[];
   insertDeliveryResult(input: {
     runId: string;
     outcome: ContextDeliveryOutcome;
@@ -161,6 +173,14 @@ export class AgentRuntime {
    */
   purgeClosedTurns(): number {
     return this.repository.purgeRunsForClosedTurns();
+  }
+
+  /** Bounded, content-free Control Center view of current Project runs. */
+  listRunsForProject(projectId: string, limit: number): readonly RunCoordinationRecord[] {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new AgentRuntimeStateCorrupt();
+    }
+    return this.repository.listRunsForProject(projectId, limit);
   }
 
   explanationSummary(record: RunCoordinationRecord, delivery: ContextDeliveryResult): ContextExplanationSummary | null {
@@ -327,7 +347,7 @@ export class AgentRuntime {
     );
   }
 
-  apply(operation: LifecycleOperation): Promise<ParticipantResult> {
+  apply(operation: LifecycleOperation): ParticipantResult {
     if (operation.operationKind !== 'DELETE_SOURCE' || !this.supports(operation)) {
       throw new AgentRuntimeStateCorrupt();
     }
@@ -337,7 +357,7 @@ export class AgentRuntime {
         deletionGeneration: operation.deletionGeneration,
         sourceGeneration: operation.sourceGeneration,
       });
-      return Promise.resolve({ outcome: 'APPLIED' });
+      return { outcome: 'APPLIED' };
     }
     const conversation = operation.conversation;
     if (conversation === null) {
@@ -347,7 +367,7 @@ export class AgentRuntime {
       ...conversation,
       deletionGeneration: operation.deletionGeneration,
     });
-    return Promise.resolve({ outcome: 'APPLIED' });
+    return { outcome: 'APPLIED' };
   }
 
   /**
@@ -365,6 +385,15 @@ export class AgentRuntime {
       throw new AgentRuntimeStateCorrupt();
     }
     return result;
+  }
+
+  /** Project boundary check stays in the AgentRuntime owner, not the HTTP facade. */
+  requestRunStopForProject(runId: string, projectId: string): RunStopResult {
+    const run = this.repository.findRunById(runId);
+    if (run === null || run.projectId !== projectId) {
+      throw new AgentRuntimeRunUnknown(runId);
+    }
+    return this.requestRunStop(runId);
   }
 }
 

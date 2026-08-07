@@ -150,6 +150,7 @@ export class CognitionLexicalIndex
         : {
             statement: projection.statement,
             type: projection.type,
+            effectiveScope: projection.effectiveScope,
             scopeProjectId: projection.scopeProjectId,
             scopeAgentRegistrationId: projection.scopeAgentRegistrationId,
           },
@@ -190,15 +191,15 @@ export class CognitionLexicalIndex
     );
   }
 
-  apply(operation: LifecycleOperation): Promise<ParticipantResult> {
+  apply(operation: LifecycleOperation): ParticipantResult {
     if (!this.supports(operation) || operation.targetIdentityKind !== 'SOURCE_ID') {
       throw new CognitionLexicalWorkInvariantViolation(operation.operationId);
     }
     const affected = this.dependencies
       .projectionSource()
-      .revisionIdsWithBasisInSource(operation.sourceId);
+      .revisionIdsWithEvidenceInSource(operation.sourceId);
     this.dependencies.store.deleteEntriesForRevisions(affected);
-    return Promise.resolve({ outcome: 'APPLIED' });
+    return { outcome: 'APPLIED' };
   }
 
   private receiptSeqOf(claim: OwnerWorkClaim): number {

@@ -28,7 +28,7 @@ export class ConnectorCaptureLifecycle {
     );
   }
 
-  apply(operation: LifecycleOperation): Promise<ParticipantResult> {
+  apply(operation: LifecycleOperation): ParticipantResult {
     if (operation.operationKind !== 'DELETE_SOURCE' || !this.supports(operation)) {
       throw new DataLifecycleStateCorrupt();
     }
@@ -38,7 +38,7 @@ export class ConnectorCaptureLifecycle {
         deletionGeneration: operation.deletionGeneration,
         sourceGeneration: operation.sourceGeneration,
       });
-      return Promise.resolve({ outcome: 'APPLIED' });
+      return { outcome: 'APPLIED' };
     }
     const conversation = operation.conversation;
     if (conversation === null) {
@@ -51,6 +51,6 @@ export class ConnectorCaptureLifecycle {
     };
     this.turns.markDeleted(deletion);
     this.inbox.applyTombstone(deletion);
-    return Promise.resolve({ outcome: 'APPLIED' });
+    return { outcome: 'APPLIED' };
   }
 }

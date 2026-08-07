@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
-import { sourceTargetKey } from '../data-lifecycle/data-lifecycle-contract.js';
+import {
+  sourceDeletionBarrierKey,
+  sourceTargetKey,
+} from '../data-lifecycle/data-lifecycle-contract.js';
 import type { ConversationIdentity } from '../connector-turn/connector-turn-contract.js';
 import type {
   LifecycleOperation,
@@ -94,6 +97,16 @@ export class SourceFileImportConflict extends Error {
   }
 }
 
+/** A retained import request refers to a Source the user has since deleted. */
+export class SourceFileImportDeleted extends Error {
+  readonly code = 'SOURCE_FILE_IMPORT_DELETED';
+
+  constructor() {
+    super('The source created by this importRequestId was deleted');
+    this.name = 'SourceFileImportDeleted';
+  }
+}
+
 /** A typed configuration value outside its registered range. */
 export class ConfigurationValueInvalid extends Error {
   readonly code = 'CONFIGURATION_VALUE_INVALID';
@@ -137,12 +150,21 @@ export interface FileMaxSizeMiBView {
   readonly updatedAtMs: number | null;
 }
 
+/** Minimal deletion barrier for a manual import replay; never contains file bytes. */
+interface DeletedFileImportRequestRecord {
+  readonly importRequestId: string;
+  readonly projectId: string;
+  readonly userId: string;
+  readonly originalSha256: string;
+}
+
 /** SourceEvidence persistence seam; implementations may only mutate se_* state. */
 export interface SourceEvidenceRepository {
   transact<T>(operation: () => T): T;
   findConversationSource(sourceKey: string): SourceRecord | null;
   findSourceById(sourceId: string): SourceRecord | null;
   findImportByRequestId(importRequestId: string): ImportOperationRecord | null;
+  findDeletedFileImportRequest(importRequestId: string): DeletedFileImportRequestRecord | null;
   findFileSource(sourceId: string): FileSourceRecord | null;
   /** Inserts the MANUAL_FILE source, its import operation and file facts. */
   insertManualFileSource(input: {
@@ -254,8 +276,18 @@ export interface SourceEvidenceRepository {
    * Byte-level verification happens in the owner, never in SQL.
    */
   findEvidenceJoinsContainingText(projectId: string, quote: string): EvidenceContentJoin[];
+  /** Retains only a deleted manual import's idempotency barrier before its Source is erased. */
+  recordDeletedFileImportRequestsForSource(input: {
+    sourceId: string;
+    deletionGeneration: number;
+    deletedAtMs: number;
+  }): void;
   /** Hard-deletes sources of one lineage key and their revisions/content up to a generation. */
   deleteSourcesByKeyUpToGeneration(sourceKey: string, maxSourceGeneration: number): void;
+  /** Hard-deletes one canonical SOURCE_ID (manual files have no conversation key). */
+  deleteSourceByIdUpToGeneration(sourceId: string, maxSourceGeneration: number): void;
+  /** Id-only dependency read for Cognition's delete re-evaluation. */
+  listSourceRevisionIds(sourceId: string): readonly string[];
   /** Restore-only deletion of turn-less rows migrated from the pre-ConnectorTurn schema. */
   deleteLegacySourcesUpToGeneration(
     agentRegistrationId: string,
@@ -720,6 +752,12 @@ export class SourceEvidence {
     ) {
       throw new SourceFileImportConflict();
     }
+    // The operation receipt remains as idempotency/audit metadata after the
+    // Source body is physically erased. It must not turn a deleted replay
+    // into an internal-corruption error or enqueue fresh distillation work.
+    if (!this.sourceIdReadable(operation.sourceId)) {
+      throw new SourceFileImportDeleted();
+    }
     const revision = this.repository.findRevisionByIdentity(
       fileImportIdentityKey(input.importRequestId),
     );
@@ -744,7 +782,8 @@ export class SourceEvidence {
 
   /** Public single-source read used by import results and later read models. */
   findSourceById(sourceId: string): SourceRecord | null {
-    return this.repository.findSourceById(sourceId);
+    const source = this.repository.findSourceById(sourceId);
+    return source !== null && this.sourceReadable(source) ? source : null;
   }
 
   /** The committed import operation behind one importRequestId, if any. */
@@ -752,9 +791,28 @@ export class SourceEvidence {
     return this.repository.findImportByRequestId(importRequestId);
   }
 
+  /** Rejects a late retry of the exact manual import the user has deleted. */
+  assertManualFileImportRequestAvailable(input: {
+    importRequestId: string;
+    projectId: string;
+    userId: string;
+    originalSha256: string;
+  }): void {
+    const deleted = this.repository.findDeletedFileImportRequest(input.importRequestId);
+    if (deleted === null) return;
+    if (
+      deleted.projectId !== input.projectId ||
+      deleted.userId !== input.userId ||
+      deleted.originalSha256 !== input.originalSha256
+    ) {
+      throw new SourceFileImportConflict();
+    }
+    throw new SourceFileImportDeleted();
+  }
+
   /** File-specific facts of one MANUAL_FILE source. */
   findFileSource(sourceId: string): FileSourceRecord | null {
-    return this.repository.findFileSource(sourceId);
+    return this.sourceIdReadable(sourceId) ? this.repository.findFileSource(sourceId) : null;
   }
 
   /**
@@ -768,7 +826,7 @@ export class SourceEvidence {
     readonly spans: readonly EvidenceSpanView[];
   } | null {
     const source = this.repository.findSourceById(sourceId);
-    if (source === null || source.projectId !== projectId) return null;
+    if (source === null || source.projectId !== projectId || !this.sourceReadable(source)) return null;
     const latestRevision = this.repository.findLatestRevision(sourceId);
     if (latestRevision === null || latestRevision.projectId !== projectId) return null;
     const evidence = this.repository.findEvidenceByRevision(latestRevision.sourceRevisionId);
@@ -814,7 +872,8 @@ export class SourceEvidence {
           joins
             .filter(
               (join) =>
-                join.revisionProjectId === null || join.revisionProjectId === request.projectId,
+                (join.revisionProjectId === null || join.revisionProjectId === request.projectId) &&
+                this.sourceIdReadable(join.sourceId),
             )
             .map((join) => [join.evidenceSpanId, this.verifiedSpanView(join)]),
         );
@@ -829,7 +888,8 @@ export class SourceEvidence {
         const target = this.repository.findRevisionById(request.sourceRevisionId);
         if (
           target === null ||
-          (target.projectId !== null && target.projectId !== request.projectId)
+          (target.projectId !== null && target.projectId !== request.projectId) ||
+          !this.sourceIdReadable(target.sourceId)
         ) {
           return { spans: [] };
         }
@@ -842,7 +902,11 @@ export class SourceEvidence {
       }
       case 'AFTER_COVERAGE': {
         const source = this.repository.findSourceById(request.sourceId);
-        if (source === null || source.projectId !== request.projectId) {
+        if (
+          source === null ||
+          source.projectId !== request.projectId ||
+          !this.sourceReadable(source)
+        ) {
           return { spans: [] };
         }
         const revisions = this.repository.findRevisionsAfter(
@@ -888,8 +952,10 @@ export class SourceEvidence {
       nativeSessionId: input.nativeSessionId,
       projectId: input.projectId,
     });
+    const readableRevisions = revisions.filter((revision) => this.sourceIdReadable(revision.sourceId));
+    const readableLatest = latest !== null && this.sourceIdReadable(latest.sourceId) ? latest : null;
     const spanJoins = this.repository.findSpanJoinsByRevisionIds(
-      revisions.map((revision) => revision.sourceRevisionId),
+      readableRevisions.map((revision) => revision.sourceRevisionId),
     );
     const spansByRevision = new Map<string, EvidenceSpanView[]>();
     for (const join of spanJoins) {
@@ -909,7 +975,7 @@ export class SourceEvidence {
       revisions: StreamWindowRevision[];
     }
     const builders: TurnBuilder[] = [];
-    for (const revision of revisions) {
+    for (const revision of readableRevisions) {
       const spans = spansByRevision.get(revision.sourceRevisionId) ?? [];
       const entry: StreamWindowRevision = {
         sourceRevisionId: revision.sourceRevisionId,
@@ -954,12 +1020,12 @@ export class SourceEvidence {
     return {
       turns,
       latestRevision:
-        latest === null
+        readableLatest === null
           ? null
           : {
-              sourceRevisionId: latest.sourceRevisionId,
-              acceptanceSeq: latest.acceptanceSeq,
-              kind: latest.revisionKind,
+              sourceRevisionId: readableLatest.sourceRevisionId,
+              acceptanceSeq: readableLatest.acceptanceSeq,
+              kind: readableLatest.revisionKind,
             },
     };
   }
@@ -977,7 +1043,8 @@ export class SourceEvidence {
     if (
       revision === null ||
       revision.revisionKind !== 'MANUAL_FILE_IMPORTED' ||
-      revision.projectId !== input.projectId
+      revision.projectId !== input.projectId ||
+      !this.sourceIdReadable(revision.sourceId)
     ) {
       return null;
     }
@@ -1012,6 +1079,9 @@ export class SourceEvidence {
     const revision = this.repository.findRevisionById(sourceRevisionId);
     if (revision === null) {
       throw new SourceEvidenceReadInvalid('paragraph spans require a known source revision');
+    }
+    if (!this.sourceIdReadable(revision.sourceId)) {
+      return [];
     }
     const evidence = this.repository.findEvidenceByRevision(sourceRevisionId);
     if (evidence === null) {
@@ -1065,7 +1135,7 @@ export class SourceEvidence {
       return null;
     }
     const source = this.repository.findSourceById(revision.sourceId);
-    if (source === null || source.projectId === null) {
+    if (source === null || source.projectId === null || !this.sourceReadable(source)) {
       return null;
     }
     if (source.sourceKind === 'MANUAL_FILE') {
@@ -1099,6 +1169,7 @@ export class SourceEvidence {
     const quoteBytes = Buffer.from(input.quote, 'utf8');
     const matches = this.repository
       .findEvidenceJoinsContainingText(input.projectId, input.quote)
+      .filter((join) => this.sourceIdReadable(join.sourceId))
       .map((join) => {
         const content = this.verifiedContent(join.contentId);
         const startByte = Buffer.from(content.payload, 'utf8').indexOf(quoteBytes);
@@ -1164,15 +1235,82 @@ export class SourceEvidence {
    */
   findLatestRoleSpan(projectId: string, role: 'AGENT_GENERATED'): EvidenceSpanView | null {
     const join = this.repository.findLatestSpanJoinByRole(projectId, role);
-    return join === null ? null : this.verifiedSpanView(join);
+    return join === null || !this.sourceIdReadable(join.sourceId)
+      ? null
+      : this.verifiedSpanView(join);
   }
 
   /** DataLifecycle resolution port: what a SOURCE_ID delete request needs. */
   findSourceDeletionTarget(sourceId: string): SourceDeletionTarget | null {
     const source = this.repository.findSourceById(sourceId);
-    if (source === null) {
-      return null;
-    }
+    return source === null ? null : this.toSourceDeletionTarget(source);
+  }
+
+  /** Resolves a live conversation source for lifecycle restore without loading content. */
+  findSourceDeletionTargetForConversation(
+    conversation: ConversationIdentity,
+  ): SourceDeletionTarget | null {
+    const source = this.repository.findConversationSource(sourceTargetKey(conversation));
+    return source === null ? null : this.toSourceDeletionTarget(source);
+  }
+
+  /**
+   * Browser delete preview/confirmation resolution. This is deliberately a
+   * metadata-only owner read: it verifies the Project without loading a
+   * Source body or an Evidence quote.
+   */
+  findSourceDeletionTargetInProject(
+    sourceId: string,
+    projectId: string,
+  ): SourceDeletionTarget | null {
+    const source = this.repository.findSourceById(sourceId);
+    return source === null || source.projectId !== projectId
+      ? null
+      : this.toSourceDeletionTarget(source);
+  }
+
+  /**
+   * Resolves already-known exact EvidenceRef ids to their deletion-relevant
+   * identity without loading a body or quote. Cognition uses this only while
+   * a DELETE_SOURCE operation still owns the live Source rows, so an explicit
+   * command received before target resolution cannot wait past deletion and
+   * later revive the deleted source through a model call.
+   *
+   * A foreign Project is deliberately omitted. Legacy unresolved evidence is
+   * retained as a dependency so its owning source can still invalidate work;
+   * ordinary `read` performs the later eligibility decision and never admits
+   * it into Cognition.
+   */
+  findEvidenceTargetRefs(input: {
+    projectId: string;
+    evidenceSpanIds: readonly string[];
+  }): readonly {
+    evidenceSpanId: string;
+    sourceRevisionId: string;
+    sourceId: string;
+  }[] {
+    const bySpanId = new Map(
+      this.repository
+        .findSpanJoinsByIds(input.evidenceSpanIds)
+        .filter(
+          (join) =>
+            join.revisionProjectId === null || join.revisionProjectId === input.projectId,
+        )
+        .map((join) => [join.evidenceSpanId, join] as const),
+    );
+    return input.evidenceSpanIds.flatMap((evidenceSpanId) => {
+      const join = bySpanId.get(evidenceSpanId);
+      return join === undefined
+        ? []
+        : [{
+            evidenceSpanId: join.evidenceSpanId,
+            sourceRevisionId: join.sourceRevisionId,
+            sourceId: join.sourceId,
+          }];
+    });
+  }
+
+  private toSourceDeletionTarget(source: SourceRecord): SourceDeletionTarget {
     const conversation: ConversationIdentity | null =
       source.sourceKind === 'AGENT_CONVERSATION' &&
       source.turnId !== null &&
@@ -1190,8 +1328,14 @@ export class SourceEvidence {
     return {
       sourceId: source.sourceId,
       sourceGeneration: source.sourceGeneration,
+      projectId: source.projectId,
       conversation,
     };
+  }
+
+  /** Cognition's narrow deletion dependency read; never exposes source bodies. */
+  listSourceRevisionIds(sourceId: string): readonly string[] {
+    return this.repository.listSourceRevisionIds(sourceId);
   }
 
   findCommittedEvent(eventIdentityKey: string): SourceRevisionRecord | null {
@@ -1212,6 +1356,9 @@ export class SourceEvidence {
     if (revision.revisionKind !== eventKind || revision.stopHookActive !== stopHookActive) {
       return { outcome: 'conflict' };
     }
+    if (!this.sourceIdReadable(revision.sourceId)) {
+      return { outcome: 'absent' };
+    }
     const committed = this.verifiedContent(revision.contentId);
     const replaySha256 = `sha256:${createHash('sha256').update(payload, 'utf8').digest('hex')}`;
     return committed.sha256 === replaySha256
@@ -1221,13 +1368,10 @@ export class SourceEvidence {
 
   /** LifecycleParticipant: hard-delete everything up to the tombstoned generation. */
   supports(operation: LifecycleOperation): boolean {
-    return (
-      operation.operationKind === 'DELETE_SOURCE' &&
-      (operation.targetIdentityKind !== 'SOURCE_ID' || operation.conversation !== null)
-    );
+    return operation.operationKind === 'DELETE_SOURCE';
   }
 
-  apply(operation: LifecycleOperation): Promise<ParticipantResult> {
+  apply(operation: LifecycleOperation): ParticipantResult {
     if (operation.operationKind !== 'DELETE_SOURCE' || !this.supports(operation)) {
       throw new SourceEvidenceStateCorrupt();
     }
@@ -1237,7 +1381,19 @@ export class SourceEvidence {
         operation.legacy.nativeSessionId,
         operation.sourceGeneration,
       );
-      return Promise.resolve({ outcome: 'APPLIED' });
+      return { outcome: 'APPLIED' };
+    }
+    if (operation.targetIdentityKind === 'SOURCE_ID') {
+      this.repository.recordDeletedFileImportRequestsForSource({
+        sourceId: operation.sourceId,
+        deletionGeneration: operation.deletionGeneration,
+        deletedAtMs: Date.now(),
+      });
+      this.repository.deleteSourceByIdUpToGeneration(
+        operation.sourceId,
+        operation.sourceGeneration,
+      );
+      return { outcome: 'APPLIED' };
     }
     const conversation = operation.conversation;
     if (conversation === null) {
@@ -1247,12 +1403,32 @@ export class SourceEvidence {
       sourceTargetKey(conversation),
       operation.sourceGeneration,
     );
-    return Promise.resolve({ outcome: 'APPLIED' });
+    return { outcome: 'APPLIED' };
+  }
+
+  /**
+   * Tombstones are the authoritative deletion boundary. Every public content
+   * read goes through this one predicate, using the same canonical barrier
+   * key as DataLifecycle instead of the manual-file/source-key shortcut.
+   */
+  private sourceReadable(source: SourceRecord): boolean {
+    return (
+      this.deletionBarriers.deletionBarrierFor(
+        'source',
+        sourceDeletionBarrierKey(this.toSourceDeletionTarget(source)),
+      ) === null
+    );
+  }
+
+  private sourceIdReadable(sourceId: string): boolean {
+    const source = this.repository.findSourceById(sourceId);
+    return source !== null && this.sourceReadable(source);
   }
 
   private bundleForRevisions(revisions: readonly SourceRevisionRecord[]): EvidenceBundle {
+    const readable = revisions.filter((revision) => this.sourceIdReadable(revision.sourceId));
     const joins = this.repository.findSpanJoinsByRevisionIds(
-      revisions.map((revision) => revision.sourceRevisionId),
+      readable.map((revision) => revision.sourceRevisionId),
     );
     return { spans: joins.map((join) => this.verifiedSpanView(join)) };
   }

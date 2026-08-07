@@ -38,7 +38,7 @@ function fakeParticipant(
     supports,
     apply: (operation) => {
       apply(operation);
-      return Promise.resolve({ outcome: 'APPLIED' as const });
+      return { outcome: 'APPLIED' as const };
     },
   };
 }
@@ -335,10 +335,20 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
       generation: 1,
       sourceGeneration: 4,
     });
+    // A browser confirmation is tied to the previewed generation. While the
+    // first deletion's physical participant still owns this source, a stale
+    // second confirmation cannot create a competing tombstone operation.
+    expect(thrownBy(() => dataLifecycle.requestDeleteSource('source-a', 4))).toMatchObject({
+      code: 'SOURCE_DELETION_TARGET_STALE',
+    });
+    expect(
+      db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n,
+    ).toBe(1);
   });
 
-  it('rejects delete requests for unknown sources and non-conversation sources without a barrier', () => {
-    attach([fakeParticipant('owner', () => undefined)]);
+  it('rejects unknown sources but gives a manual file its own SOURCE_ID barrier', () => {
+    const applied: LifecycleOperation[] = [];
+    attach([fakeParticipant('owner', (operation) => applied.push(operation))]);
     seedConversationSource('source-a', identityA());
     db.run(
       `INSERT INTO se_sources
@@ -350,11 +360,23 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
     expect(thrownBy(() => dataLifecycle.requestDeleteSource('source-missing'))).toMatchObject({
       code: 'SOURCE_DELETION_TARGET_UNKNOWN',
     });
-    expect(thrownBy(() => dataLifecycle.requestDeleteSource('source-file'))).toMatchObject({
-      code: 'SOURCE_DELETION_TARGET_UNSUPPORTED',
+    expect(dataLifecycle.requestDeleteSource('source-file')).toMatchObject({
+      generation: 1,
+      sourceGeneration: 1,
+      completed: true,
     });
-    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')?.n).toBe(0);
-    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(0);
+    expect(applied).toEqual([
+      expect.objectContaining({
+        operationKind: 'DELETE_SOURCE',
+        targetIdentityKind: 'SOURCE_ID',
+        sourceId: 'source-file',
+        conversation: null,
+      }),
+    ]);
+    expect(dataLifecycle.deletionBarrierFor('source', 'source-file')).toEqual({
+      generation: 1,
+      sourceGeneration: 1,
+    });
   });
 
   it('durably resumes only the unfinished deletion participants after a restart', async () => {
@@ -499,7 +521,8 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
     });
     seedConversationSource('source-a', identityA(), 4);
 
-    expect(dataLifecycle.requestDeleteSource('source-a')).toMatchObject({
+    const requested = dataLifecycle.requestDeleteSource('source-a');
+    expect(requested).toMatchObject({
       status: 'pending',
       completed: false,
     });
@@ -539,23 +562,34 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
     ]);
     expect(dataLifecycle.claimDue(Date.now() + 1_000_000, 10)).toEqual([]);
     expect(dataLifecycle.failedDeletionOperations()).toEqual(terminalFailures);
-    expect(dataLifecycle.purgeCompletedDeletionOperations()).toBe(0);
+    expect(dataLifecycle.purgeCompletedLifecycleOperations()).toBe(0);
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')?.n).toBe(1);
 
-    // A deliberate new delete request is the repair path. It creates a new
-    // generation; it does not silently revive the exhausted operation.
+    // Normal DELETE stays strict after a Tombstone exists: retry has to name
+    // the failed operation, so it cannot mint a second generation or rerun
+    // already-completed owner effects.
     failing = false;
-    expect(dataLifecycle.requestDeleteSource('source-a')).toMatchObject({
-      generation: 2,
+    expect(thrownBy(() => dataLifecycle.requestDeleteSource('source-a'))).toMatchObject({
+      code: 'SOURCE_DELETION_TARGET_STALE',
+    });
+    expect(
+      dataLifecycle.retryFailedSourceDeletion({
+        operationId: requested.operationId,
+        projectId: identityA().projectId,
+        expectedDeletionGeneration: requested.generation,
+      }),
+    ).toMatchObject({
+      operationId: requested.operationId,
+      deletionGeneration: requested.generation,
       status: 'completed',
       completed: true,
     });
-    expect(completed).toEqual(['first', 'first', 'recovered', 'later']);
+    expect(completed).toEqual(['first', 'recovered', 'later']);
     expect(dataLifecycle.failedDeletionOperations()).toEqual([]);
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')?.n).toBe(1);
     expect(
       db.get<{ generation: number }>('SELECT generation FROM dl_deletion_tombstones'),
-    ).toEqual({ generation: 2 });
+    ).toEqual({ generation: requested.generation });
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(1);
   });
 
@@ -624,6 +658,116 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
     expect(applied).toEqual([7, 7]);
   });
 
+  it('replays only deletion receipts when a due revoke receipt shares the staged database', async () => {
+    const grant = dataLifecycle.grantScopedUse({
+      useKind: 'NEW_CONVERSATION_CAPTURE',
+      userId,
+    });
+    dataLifecycle.revokeGrant(grant.permissionId);
+    const revokeOperation = db.get<{ operation_id: string; status: string }>(
+      `SELECT operation_id, status
+       FROM dl_lifecycle_operations
+       WHERE operation_kind = 'REVOKE_USE'`,
+    );
+    expect(revokeOperation).toMatchObject({ status: 'pending' });
+    if (revokeOperation === undefined) {
+      throw new Error('revoking a grant must create its owner-local receipt');
+    }
+
+    let deletionApplications = 0;
+    attach([
+      fakeParticipant(
+        'delete-owner',
+        () => {
+          deletionApplications += 1;
+          if (deletionApplications === 1) {
+            throw new Error('leave the deletion receipt pending for restore');
+          }
+        },
+        (operation) => operation.operationKind === 'DELETE_SOURCE',
+      ),
+    ]);
+    seedConversationSource('source-a', identityA());
+    expect(dataLifecycle.requestDeleteSource('source-a').completed).toBe(false);
+    // Both receipts are due. The restore projection must not claim the
+    // prospective REVOKE_USE receipt just because it predates the delete.
+    db.run(
+      `UPDATE dl_lifecycle_participant_results
+       SET next_retry_at_ms = 1
+       WHERE status = 'pending'`,
+    );
+    dataLifecycle.replayDeletionBarriers();
+
+    expect(
+      db.get<{ status: string }>(
+        'SELECT status FROM dl_lifecycle_operations WHERE operation_id = ?',
+        revokeOperation.operation_id,
+      ),
+    ).toEqual({ status: 'pending' });
+    expect(
+      db.get<{ attempts: number }>(
+        'SELECT attempts FROM dl_lifecycle_participant_results WHERE operation_id = ?',
+        revokeOperation.operation_id,
+      ),
+    ).toEqual({ attempts: 0 });
+    expect(deletionApplications).toBe(2);
+    expect(
+      dataLifecycle.checkEligibility({
+        useKind: 'NEW_CONVERSATION_CAPTURE',
+        scope: captureScope(),
+      }).eligible,
+    ).toBe(false);
+
+    const [claim] = dataLifecycle.claimDue(Date.now(), 1);
+    expect(claim).toBeDefined();
+    await dataLifecycle.executeClaim(claim as NonNullable<typeof claim>, new AbortController().signal);
+    // The delete receipt stays queryable until explicit/retention cleanup;
+    // this direct cleanup intentionally removes both completed operations.
+    expect(dataLifecycle.purgeCompletedLifecycleOperations()).toBe(2);
+  });
+
+  it('replays a purged conversation delete through SOURCE_ID owners using the Tombstone mapping', () => {
+    const applied: string[] = [];
+    const sourceIdOnlyOwner = fakeParticipant(
+      'source-id-only-owner',
+      (operation) => {
+        if (operation.operationKind !== 'DELETE_SOURCE' || operation.targetIdentityKind !== 'SOURCE_ID') {
+          throw new Error('restore must use the SOURCE_ID participant graph');
+        }
+        expect(operation.sourceId).toBe('source-a');
+        applied.push(operation.sourceId);
+      },
+      (operation) =>
+        operation.operationKind === 'DELETE_SOURCE' &&
+        operation.targetIdentityKind === 'SOURCE_ID',
+    );
+    attach([sourceIdOnlyOwner, sourceEvidence]);
+    seedConversationSource('source-a', identityA(), 7);
+
+    dataLifecycle.requestDeleteSource('source-a');
+    expect(sourceEvidence.findSourceDeletionTarget('source-a')).toBeNull();
+    expect(dataLifecycle.purgeCompletedLifecycleOperations()).toBe(1);
+
+    const restored = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    restored.attachLifecycle({
+      participants: [sourceIdOnlyOwner, sourceEvidence],
+      sourceResolution: sourceEvidence,
+      retryPolicy: TEST_DELETION_RETRY_POLICY,
+      claimLeaseMs: TEST_CLAIM_LEASE_MS,
+    });
+    restored.replayDeletionBarriers();
+
+    // The original SOURCE_ID operation was intentionally purged. The
+    // Tombstone's durable source_id is the only mapping the restore needs to
+    // re-enter the full F1-10 participant graph without guessing.
+    expect(applied).toEqual(['source-a', 'source-a']);
+    expect(
+      db.get<{ source_id: string | null }>(
+        "SELECT source_id FROM dl_deletion_tombstones WHERE target_type = 'source'",
+      ),
+    ).toEqual({ source_id: 'source-a' });
+  });
+
   it('resets a pending SOURCE_ID operation in place during restore replay instead of duplicating it', () => {
     const applied: string[] = [];
     attach([
@@ -655,7 +799,7 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
     restored.replayDeletionBarriers();
 
     // The same operation row was reset and re-driven — never duplicated —
-    // and every receipt completed and purged.
+    // and its completed receipt remains available for bounded status reads.
     expect(applied).toEqual([
       `inbox:${pendingOperationId as string}`,
       `inbox-again:${pendingOperationId as string}`,
@@ -663,7 +807,7 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
     ]);
     expect(
       db.all<{ operation_id: string }>('SELECT operation_id FROM dl_lifecycle_operations'),
-    ).toEqual([]);
+    ).toEqual([{ operation_id: pendingOperationId }]);
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')?.n).toBe(1);
   });
 
@@ -673,7 +817,7 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
     dataLifecycle.requestDeleteSource('source-a');
 
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(1);
-    expect(dataLifecycle.purgeCompletedDeletionOperations()).toBe(1);
+    expect(dataLifecycle.purgeCompletedLifecycleOperations()).toBe(1);
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(0);
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_participant_results')?.n).toBe(0);
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')?.n).toBe(1);
@@ -712,7 +856,9 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
     dataLifecycle.replayDeletionBarriers();
 
     expect(applied).toBe(count);
-    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(0);
+    // Every replayed source delete keeps a bounded completion receipt; this
+    // proves the loop did not stop at its old one-batch boundary.
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(count);
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')?.n).toBe(count);
   });
 

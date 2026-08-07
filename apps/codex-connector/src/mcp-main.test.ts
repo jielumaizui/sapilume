@@ -83,7 +83,7 @@ describe('connector MCP bridge', () => {
     expect(JSON.parse(text)).toMatchObject({ error: { code: 'CORE_UNREACHABLE' } });
   });
 
-  it('lists exactly the three F1-05 tools and advertises only REMEMBER/DISTILL', async () => {
+  it('lists exactly the three F1 tools and advertises every implemented cognition action', async () => {
     const server = buildConnectorMcpServer(handlers());
     const client = await connectClient(server);
 
@@ -94,13 +94,13 @@ describe('connector MCP bridge', () => {
       'cognition_command_status',
     ]);
     const command = tools.tools.find((tool) => tool.name === 'cognition_command');
-    expect(command?.description).not.toMatch(/CORRECT|FORGET|CHANGE_SCOPE/);
+    expect(command?.description).toMatch(/CORRECT|FORGET|CHANGE_SCOPE/);
     const schema = JSON.stringify(command?.inputSchema ?? {});
     expect(schema).toContain('REMEMBER');
     expect(schema).toContain('DISTILL');
-    expect(schema).not.toContain('CORRECT');
-    expect(schema).not.toContain('FORGET');
-    expect(schema).not.toContain('CHANGE_SCOPE');
+    expect(schema).toContain('CORRECT');
+    expect(schema).toContain('FORGET');
+    expect(schema).toContain('CHANGE_SCOPE');
   });
 
   it('runs a cognition_command call through the wired handler and returns its honest receipt', async () => {
@@ -143,8 +143,58 @@ describe('connector MCP bridge', () => {
         commandText: '记住这段',
         evidenceRefs: undefined,
         exactQuote: 'unique-marker',
+        cognitionId: undefined,
+        requestedScope: undefined,
+        scopeAgentRegistrationId: undefined,
         cwd: '/Users/test/work',
         idempotencyKey: 'caller-key-1',
+      },
+    ]);
+  });
+
+  it('forwards a direct scope change with its cognition target intact', async () => {
+    const seen: unknown[] = [];
+    const server = buildConnectorMcpServer(
+      handlers({
+        cognitionCommand: (input) => {
+          seen.push(input);
+          return Promise.resolve({
+            contractVersion: CONNECTOR_CONTRACT_VERSION,
+            outcome: 'FINAL',
+            operationId: 'operation-scope',
+            commandId: 'command-scope',
+            finalResult: 'SAVED',
+            cognitionId: 'cognition-1',
+            detailCode: 'COGNITION_SCOPE_CHANGED',
+            userAction: null,
+          });
+        },
+      }),
+    );
+    const client = await connectClient(server);
+
+    const result = await client.callTool({
+      name: 'cognition_command',
+      arguments: {
+        operation: 'CHANGE_SCOPE',
+        commandText: 'Use this across projects.',
+        cognitionId: 'cognition-1',
+        requestedScope: 'USER_GLOBAL',
+      },
+    });
+
+    expect(result.structuredContent).toMatchObject({ finalResult: 'SAVED' });
+    expect(seen).toEqual([
+      {
+        operation: 'CHANGE_SCOPE',
+        commandText: 'Use this across projects.',
+        evidenceRefs: undefined,
+        exactQuote: undefined,
+        cognitionId: 'cognition-1',
+        requestedScope: 'USER_GLOBAL',
+        scopeAgentRegistrationId: undefined,
+        cwd: undefined,
+        idempotencyKey: undefined,
       },
     ]);
   });

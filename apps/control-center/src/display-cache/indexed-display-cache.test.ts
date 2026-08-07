@@ -10,11 +10,12 @@ const baseKey: DisplayCacheKey = {
   installation: 'sapilume.localhost:23117',
   projectId: 'project-1',
   space: 'sources',
-  schemaVersion: 1,
+  schemaVersion: 2,
   watermark: 4,
   permissionGeneration: 2,
-  deletionGeneration: 0,
+  deletionGeneration: 1,
   layoutVersion: null,
+  queryKey: null,
 };
 
 describe('versioned display cache', () => {
@@ -42,5 +43,20 @@ describe('versioned display cache', () => {
       projectId: baseKey.projectId,
       space: baseKey.space,
     })).resolves.toBeNull();
+  });
+
+  it('keeps bounded Hive tiles behind their own latest pointers', async () => {
+    const cache = new IndexedDisplayCache(new InMemoryDisplayCacheBackend());
+    const first = { ...baseKey, space: 'hive' as const, layoutVersion: 2, queryKey: '-1:1:-1:1' };
+    const second = { ...first, queryKey: '2:4:2:4', watermark: 5 };
+    await cache.write(first, { cells: ['first'] });
+    await cache.write(second, { cells: ['second'] });
+
+    await expect(cache.readLatest<{ cells: string[] }>({
+      installation: first.installation,
+      projectId: first.projectId,
+      space: 'hive',
+      queryKey: first.queryKey,
+    })).resolves.toMatchObject({ key: first, value: { cells: ['first'] } });
   });
 });

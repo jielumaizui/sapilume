@@ -364,3 +364,215 @@ test('import & distill enqueues the real chunked operation and Diagnostics shows
   await context.close();
   await contract.stop();
 });
+
+test('direct cognition actions keep Source evidence, avoid a model call and show the withdrawn result honestly', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const contract = new ModelContractServer();
+  await contract.start();
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+
+  // Seed one real Cognition through the normal model path. The later actions
+  // are deliberately browser commands on that immutable current head.
+  await navigateTo(page, '/settings');
+  await page.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(`${contract.baseUrl}/v1/chat/completions`);
+  await page.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
+  await page.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('clear');
+  await page.getByRole('button', { name: 'Save candidate', exact: true }).click();
+  await page.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
+  await expect(page.getByText('Synthetic smoke passed; ready to activate.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Activate', exact: true }).click();
+  await page.getByTestId('model-local-grant-required').getByRole('button').click();
+
+  await navigateTo(page, '/');
+  await page.getByRole('textbox', { name: 'New project name', exact: true }).fill('Direct actions Project');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.getByRole('button', { name: 'Set as current', exact: true }).click();
+  await navigateTo(page, '/data-privacy');
+  await page
+    .getByRole('combobox', { name: 'Target project', exact: true })
+    .selectOption({ label: 'Direct actions Project' });
+  const filePath = join(dataDir, 'direct-actions.md');
+  writeFileSync(filePath, '# Direct actions\n\nsource evidence stays after Forget.');
+  await page.getByLabel('File (.txt / .md)', { exact: true }).setInputFiles(filePath);
+  await page.getByTestId('file-import-mode-distill').check();
+  await page.getByRole('button', { name: 'Import this file', exact: true }).click();
+  await expect(page.getByTestId('file-import-distill-queued')).toBeVisible();
+
+  await navigateTo(page, '/hive');
+  const cognitionButton = page.getByRole('button', {
+    name: /Synthetic E2E distill statement\./,
+  });
+  await expect
+    .poll(
+      async () => {
+        await page.reload();
+        // Do not reload again while the lazy route is still resolving: that
+        // would continually cancel the page import rather than observe the
+        // background model worker.
+        await expect(page.getByText('Opening page…', { exact: true })).toHaveCount(0);
+        return cognitionButton.count();
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(1);
+  await cognitionButton.click();
+  const inspector = page.getByRole('dialog', { name: 'Cognition Hive' });
+  await expect(inspector.getByText('Synthetic E2E distill statement.', { exact: true })).toBeVisible();
+  const modelRequestsBeforeDirectActions = contract.recordedSpanCounts.length;
+
+  await inspector.getByRole('button', { name: 'Change scope', exact: true }).click();
+  const scopeDialog = page.getByRole('dialog', { name: 'Change cognition scope' });
+  await scopeDialog.getByRole('radio', { name: 'All projects', exact: true }).check();
+  await scopeDialog.getByRole('button', { name: 'Confirm action', exact: true }).click();
+  await expect(inspector.getByText('USER_GLOBAL', { exact: true })).toBeVisible();
+
+  await inspector.getByRole('button', { name: 'Correct', exact: true }).click();
+  const correctionDialog = page.getByRole('dialog', { name: 'Correct cognition' });
+  await correctionDialog.getByRole('textbox', { name: 'Corrected statement', exact: true }).fill(
+    'Corrected direct-action cognition.',
+  );
+  await correctionDialog.getByRole('button', { name: 'Confirm action', exact: true }).click();
+  await expect(inspector.getByText('Corrected direct-action cognition.', { exact: true })).toBeVisible();
+
+  await inspector.getByRole('button', { name: 'Forget', exact: true }).click();
+  const forgetDialog = page.getByRole('dialog', { name: 'Forget this cognition' });
+  await forgetDialog.getByRole('button', { name: 'Confirm forget', exact: true }).click();
+  await expect(
+    inspector.getByText('This cognition was withdrawn; its original source and evidence remain.', { exact: true }),
+  ).toBeVisible();
+  expect(contract.recordedSpanCounts).toHaveLength(modelRequestsBeforeDirectActions);
+
+  await page.getByRole('button', { name: 'Close details', exact: true }).click();
+  await navigateTo(page, '/sources');
+  await page.getByRole('button', { name: /Manual file/ }).first().click();
+  const sourceInspector = page.getByRole('dialog', { name: 'Sources' });
+  await expect(sourceInspector.getByText(/source evidence stays after Forget\./)).toBeVisible();
+
+  // The source-delete path uses a generation-bound preview and reports its
+  // real participant receipt. This source's only cognition was already
+  // withdrawn, so the preview must not invent a second retraction.
+  await sourceInspector.getByRole('button', { name: 'Delete source', exact: true }).click();
+  const deleteDialog = page.getByRole('dialog', { name: 'Confirm source deletion' });
+  await expect(deleteDialog.getByText('Affected cognition', { exact: true })).toBeVisible();
+  await expect(deleteDialog.locator('dd')).toHaveText(['0', '0', '0']);
+  await deleteDialog.getByRole('button', { name: 'Confirm deletion', exact: true }).click();
+  await expect(
+    sourceInspector.getByText('The source was deleted and every participant completed.', { exact: true }),
+  ).toBeVisible();
+
+  await context.close();
+  await contract.stop();
+});
+
+test('deleting live cognition stays fail-closed through real IndexedDB cache recovery', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const contract = new ModelContractServer();
+  await contract.start();
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+
+  await navigateTo(page, '/settings');
+  await page.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(`${contract.baseUrl}/v1/chat/completions`);
+  await page.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
+  await page.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('clear');
+  await page.getByRole('button', { name: 'Save candidate', exact: true }).click();
+  await page.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
+  await expect(page.getByText('Synthetic smoke passed; ready to activate.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Activate', exact: true }).click();
+  await page.getByTestId('model-local-grant-required').getByRole('button').click();
+
+  await navigateTo(page, '/');
+  await page.getByRole('textbox', { name: 'New project name', exact: true }).fill('Live delete cache Project');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.getByRole('button', { name: 'Set as current', exact: true }).click();
+  await navigateTo(page, '/data-privacy');
+  await page
+    .getByRole('combobox', { name: 'Target project', exact: true })
+    .selectOption({ label: 'Live delete cache Project' });
+  const filePath = join(dataDir, 'live-delete-cache.md');
+  writeFileSync(filePath, '# Live delete cache\n\nthis source must not reappear from IndexedDB.');
+  await page.getByLabel('File (.txt / .md)', { exact: true }).setInputFiles(filePath);
+  await page.getByTestId('file-import-mode-distill').check();
+  await page.getByRole('button', { name: 'Import this file', exact: true }).click();
+  await expect(page.getByTestId('file-import-distill-queued')).toBeVisible();
+
+  await navigateTo(page, '/hive');
+  const cognitionButton = page.getByRole('button', { name: /Synthetic E2E distill statement\./ });
+  await expect
+    .poll(
+      async () => {
+        await page.reload();
+        await expect(page.getByText('Opening page…', { exact: true })).toHaveCount(0);
+        return cognitionButton.count();
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(1);
+
+  await navigateTo(page, '/sources');
+  const sourceButton = page.getByRole('button', { name: /Manual file/ }).first();
+  await expect(sourceButton).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => new Promise<number>((resolve, reject) => {
+    const request = indexedDB.open('sapilume-display-cache');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const database = request.result;
+      const count = database.transaction('records', 'readonly').objectStore('records').count();
+      count.onerror = () => reject(count.error);
+      count.onsuccess = () => {
+        database.close();
+        resolve(count.result);
+      };
+    };
+  }))).toBeGreaterThan(0);
+
+  await sourceButton.click();
+  const inspector = page.getByRole('dialog', { name: 'Sources' });
+  await inspector.getByRole('button', { name: 'Delete source', exact: true }).click();
+  const deleteDialog = page.getByRole('dialog', { name: 'Confirm source deletion' });
+  await expect(deleteDialog.locator('dd')).toHaveText(['1', '0', '1']);
+  await deleteDialog.getByRole('button', { name: 'Confirm deletion', exact: true }).click();
+  await expect(
+    inspector.getByText('The source was deleted and every participant completed.', { exact: true }),
+  ).toBeVisible();
+  // Deletion status remains observable in the inspector until the user
+  // closes it; leave through the same visible control before navigating to
+  // the cache-recovery read path.
+  await inspector.getByRole('button', { name: 'Close details', exact: true }).click();
+
+  let releaseCacheVersion: () => void = () => {};
+  const cacheVersionGate = new Promise<void>((resolve) => {
+    releaseCacheVersion = resolve;
+  });
+  let markCacheVersionRequested: () => void = () => {};
+  const cacheVersionRequested = new Promise<void>((resolve) => {
+    markCacheVersionRequested = resolve;
+  });
+  await page.route('**/api/v1/display-cache-version*', async (route) => {
+    markCacheVersionRequested();
+    await cacheVersionGate;
+    await route.continue();
+  });
+  await page.reload();
+  await cacheVersionRequested;
+  // The old record still exists in the real browser database, but cannot be
+  // painted while the authoritative eligibility version is unresolved.
+  await expect(page.getByRole('button', { name: /Manual file/ })).toHaveCount(0);
+  releaseCacheVersion();
+  await expect(page.getByText('This project has no sources yet.', { exact: true })).toBeVisible();
+  await page.unroute('**/api/v1/display-cache-version*');
+
+  await navigateTo(page, '/hive');
+  await expect(page.getByText('This project has no usable cognition yet.', { exact: true })).toBeVisible();
+  await context.close();
+  await contract.stop();
+});

@@ -74,7 +74,7 @@ describe('DurableWorkRunner owner-work lanes', () => {
         {
           participantId: 'no-op-owner',
           supports: () => true,
-          apply: () => Promise.resolve({ outcome: 'APPLIED' as const }),
+          apply: () => ({ outcome: 'APPLIED' as const }),
         },
       ],
       sourceResolution: sourceEvidence,
@@ -162,9 +162,10 @@ describe('DurableWorkRunner owner-work lanes', () => {
 
     expect(await work.runDueNow()).toBe(1);
     expect(inbox.get(row.inboxId)).toMatchObject({ status: 'discarded' });
-    // The completed lifecycle receipt was purged by owner housekeeping while
-    // the tombstone barrier stays authoritative.
-    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(0);
+    // F1-10 keeps completed delete receipts observable for the configured
+    // retention window so the Control Center can distinguish completion from
+    // a vanished source. The tombstone remains authoritative indefinitely.
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_lifecycle_operations')?.n).toBe(1);
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM dl_deletion_tombstones')?.n).toBe(1);
     expect(
       db.get<{ n: number }>(

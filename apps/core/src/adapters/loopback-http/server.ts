@@ -80,7 +80,17 @@ import {
   type LocalAgentGateway,
 } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
 import type { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
-import { DataUseGrantUnknown } from '../../modules/data-lifecycle/data-lifecycle.js';
+import {
+  DataUseGrantUnknown,
+  SourceDeletionOperationUnknown,
+  SourceDeletionRetryUnavailable,
+  SourceDeletionTargetStale,
+  SourceDeletionTargetUnknown,
+} from '../../modules/data-lifecycle/data-lifecycle.js';
+import {
+  AgentRuntimeRunUnknown,
+  type AgentRuntime,
+} from '../../modules/agent-runtime/agent-runtime.js';
 import { config } from '../../config.js';
 import {
   FILE_MAX_SIZE_MIB_MAX,
@@ -89,6 +99,7 @@ import {
 import {
   ConfigurationValueInvalid,
   SourceFileImportConflict,
+  SourceFileImportDeleted,
   type SourceEvidence,
 } from '../../modules/source-evidence/source-evidence.js';
 import {
@@ -97,7 +108,6 @@ import {
 } from '../../application/configuration-catalog.js';
 import {
   CognitionCommandInvalid,
-  CognitionOperationNotAvailable,
 } from '../../modules/cognition/cognition-contract.js';
 import type { Cognition } from '../../modules/cognition/cognition.js';
 import type { ApplicationCommandRouter } from '../../application/application-command-router.js';
@@ -155,15 +165,26 @@ import {
   ConfigurationResetCommandSchema,
   BrowserCognitionCommandRequestSchema,
   BrowserCognitionCommandResponseSchema,
+  AgentRunsResponseSchema,
+  AgentRunStopCommandSchema,
+  AgentRunStopResponseSchema,
   LlmModelProfileActivateCommandSchema,
   LlmModelProfilePutCommandSchema,
   LlmModelProfileResponseSchema,
   LlmModelProfileSmokeCommandSchema,
+  DisplayCacheVersionResponseSchema,
+  SourceDeleteCommandSchema,
+  SourceDeleteOperationResponseSchema,
+  SourceDeletePreviewResponseSchema,
+  SourceDeleteRetryCommandSchema,
+  SourceDeleteResponseSchema,
   SourceFileImportResponseSchema,
   SourceDetailResponseSchema,
   SourceLibraryResponseSchema,
+  SourceLibraryChangesResponseSchema,
   WorkshopDetailResponseSchema,
   WorkshopResponseSchema,
+  WorkshopChangesResponseSchema,
   CognitionDetailResponseSchema,
   CognitionListResponseSchema,
   HiveChangesResponseSchema,
@@ -205,6 +226,7 @@ export interface ControlCenterServerOptions {
   sessions: WebSessions;
   userControl: UserControl;
   dataLifecycle: DataLifecycle;
+  agentRuntime: AgentRuntime;
   agentGateway: LocalAgentGateway;
   uiDir: string;
   canonicalHostname: string;
@@ -797,7 +819,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     }
   });
 
-  // The v10 explicit cognition content routes: Binding credential only.
+  // The v11 explicit cognition content routes: Binding credential only.
   // The bootstrap credential and browser session headers both fail closed at
   // the gateway's Binding check.
   app.post('/internal/v1/cognition/command', async (request, reply) => {
@@ -836,11 +858,18 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
         projectCwdHint: parsed.data.projectHint?.cwd ?? null,
         callerIdempotencyKey: parsed.data.idempotencyKey,
         targetHint:
-          parsed.data.evidenceRefs !== null
-            ? { kind: 'EVIDENCE_REFS', evidenceSpanIds: parsed.data.evidenceRefs }
-            : parsed.data.exactQuote !== null
-              ? { kind: 'EXACT_QUOTE', quote: parsed.data.exactQuote }
-              : null,
+          parsed.data.cognitionId !== null && parsed.data.cognitionId !== undefined
+            ? {
+                kind: 'COGNITION_ID',
+                cognitionId: parsed.data.cognitionId,
+                requestedScope: parsed.data.requestedScope ?? undefined,
+                scopeAgentRegistrationId: parsed.data.scopeAgentRegistrationId ?? undefined,
+              }
+            : parsed.data.evidenceRefs !== null
+              ? { kind: 'EVIDENCE_REFS', evidenceSpanIds: parsed.data.evidenceRefs }
+              : parsed.data.exactQuote !== null
+                ? { kind: 'EXACT_QUOTE', quote: parsed.data.exactQuote }
+                : null,
       });
       return ConnectorCognitionCommandResponseSchema.parse({
         contractVersion: CONNECTOR_CONTRACT_VERSION,
@@ -856,17 +885,8 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       if (error instanceof AgentBindingInvalid) {
         return sendError(reply, 401, error.code);
       }
-      if (error instanceof CognitionOperationNotAvailable) {
-        return ConnectorCognitionCommandResponseSchema.parse({
-          contractVersion: CONNECTOR_CONTRACT_VERSION,
-          outcome: 'OPERATION_NOT_AVAILABLE',
-          operationId: null,
-          commandId: null,
-          finalResult: null,
-          cognitionId: null,
-          detailCode: null,
-          userAction: null,
-        });
+      if (error instanceof CognitionCommandInvalid) {
+        return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
       }
       if (error instanceof LocalAgentGatewayNotSynced) {
         return sendError(reply, 503, error.code);
@@ -942,17 +962,21 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
         projectId: parsed.data.projectId,
         callerIdempotencyKey: parsed.data.idempotencyKey,
         targetHint:
-          parsed.data.evidenceRefs !== null
-            ? { kind: 'EVIDENCE_REFS', evidenceSpanIds: parsed.data.evidenceRefs }
-            : parsed.data.exactQuote !== null
-              ? { kind: 'EXACT_QUOTE', quote: parsed.data.exactQuote }
-              : null,
+          parsed.data.cognitionId !== null && parsed.data.cognitionId !== undefined
+            ? {
+                kind: 'COGNITION_ID',
+                cognitionId: parsed.data.cognitionId,
+                requestedScope: parsed.data.requestedScope ?? undefined,
+                scopeAgentRegistrationId: parsed.data.scopeAgentRegistrationId ?? undefined,
+              }
+            : parsed.data.evidenceRefs !== null
+              ? { kind: 'EVIDENCE_REFS', evidenceSpanIds: parsed.data.evidenceRefs }
+              : parsed.data.exactQuote !== null
+                ? { kind: 'EXACT_QUOTE', quote: parsed.data.exactQuote }
+                : null,
       });
       return BrowserCognitionCommandResponseSchema.parse(outcome);
     } catch (error) {
-      if (error instanceof CognitionOperationNotAvailable) {
-        return sendError(reply, 409, error.code);
-      }
       if (error instanceof CognitionCommandInvalid) {
         return sendError(reply, 400, error.code);
       }
@@ -1245,6 +1269,51 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     });
   });
 
+  // RunStop is separate from permission/revocation. Codex currently exposes
+  // only an honest RUN_BOUNDARY capability, but this route always calls the
+  // AgentRuntime owner and records that real result on the run.
+  app.get('/api/v1/agent-runs', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = z.object({ projectId: z.string().min(1) }).strict().safeParse(request.query);
+    if (!parsed.success) return sendError(reply, 400, 'AGENT_RUN_QUERY_INVALID');
+    if (!requireProject(parsed.data.projectId, reply)) return;
+    return AgentRunsResponseSchema.parse({
+      projectId: parsed.data.projectId,
+      runs: options.agentRuntime.listRunsForProject(parsed.data.projectId, 50).map((run) => ({
+        runId: run.runId,
+        agentRegistrationId: run.agentRegistrationId,
+        state: run.state,
+        runStopResult:
+          run.runStopResult === 'UNSUPPORTED_BY_CONNECTOR'
+            ? 'UNSUPPORTED_BY_CONNECTOR'
+            : null,
+      })),
+    });
+  });
+
+  app.post('/api/v1/agent-runs/:runId/stop', async (request, reply) => {
+    const params = z.object({ runId: z.string().min(1) }).strict().safeParse(request.params);
+    const parsed = AgentRunStopCommandSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) return sendError(reply, 400, 'AGENT_RUN_STOP_INVALID');
+    if (!requireProject(parsed.data.projectId, reply)) return;
+    try {
+      const result = options.agentRuntime.requestRunStopForProject(
+        params.data.runId,
+        parsed.data.projectId,
+      );
+      options.activityLog.record(
+        'RUN_STOP_REQUESTED',
+        'agent_run',
+        params.data.runId,
+        result.outcome,
+      );
+      return AgentRunStopResponseSchema.parse({ runId: params.data.runId, ...result });
+    } catch (error) {
+      if (error instanceof AgentRuntimeRunUnknown) return sendError(reply, 404, error.code);
+      throw error;
+    }
+  });
+
   /**
    * Manual file import (F1-02): browser session + CSRF (write guard above),
    * whitelisted fields, one bounded file. The Project and the operation-
@@ -1361,6 +1430,9 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       if (error instanceof SourceFileImportConflict) {
         return sendError(reply, 409, error.code);
       }
+      if (error instanceof SourceFileImportDeleted) {
+        return sendError(reply, 409, error.code);
+      }
       throw error;
     }
   });
@@ -1402,6 +1474,19 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   const sourceCursorSchema = z.object({ receivedAtMs: z.number().int().nonnegative(), sourceId: z.string().min(1) }).strict();
   const workshopCursorSchema = z.object({ createdAtMs: z.number().int().nonnegative(), operationId: z.string().min(1) }).strict();
 
+  // Cache payloads are never authorization truth. The browser must obtain
+  // this conservative DataLifecycle-owned stamp before it renders IndexedDB.
+  app.get('/api/v1/display-cache-version', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = z.object({ projectId: z.string().min(1) }).strict().safeParse(request.query);
+    if (!parsed.success) return sendError(reply, 400, 'DISPLAY_CACHE_VERSION_INVALID');
+    if (!requireProject(parsed.data.projectId, reply)) return;
+    return DisplayCacheVersionResponseSchema.parse({
+      projectId: parsed.data.projectId,
+      ...options.dataLifecycle.displayCacheVersion(),
+    });
+  });
+
   // F1-09 Source Library: a bounded catch-up advances only rebuildable
   // projection receipts; actual source bodies are read again through owner.
   app.get('/api/v1/sources', async (request, reply) => {
@@ -1437,6 +1522,50 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     });
   });
 
+  app.get('/api/v1/sources/changes', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = z.object({
+      projectId: z.string().min(1),
+      watermark: z.coerce.number().int().min(0).default(0),
+    }).strict().safeParse(request.query);
+    if (!parsed.success) return sendError(reply, 400, 'SOURCE_CHANGE_INVALID');
+    if (!requireProject(parsed.data.projectId, reply)) return;
+    options.readModelMaintenance.synchronizeForRead(200);
+    const changes = options.readModelStore.receiptChanges(
+      'sources',
+      parsed.data.projectId,
+      parsed.data.watermark,
+    );
+    return SourceLibraryChangesResponseSchema.parse({
+      projectId: parsed.data.projectId,
+      watermark: changes.watermark,
+      changes: changes.changes.map((change) => {
+        const row = options.sourceLibraryReadModel.row(change.entityId, parsed.data.projectId);
+        return { kind: row === null ? 'delete' : 'upsert', sourceId: change.entityId, row };
+      }),
+      readModel: options.readModelStore.status('sources'),
+    });
+  });
+
+  // A delete barrier can make the owner detail 404 immediately. This status
+  // route intentionally does not re-open SourceEvidence; it is a content-free
+  // Project-owned lifecycle receipt that remains usable through physical erase.
+  app.get('/api/v1/sources/:sourceId/delete-status', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z.object({ sourceId: z.string().min(1) }).strict().safeParse(request.params);
+    const query = z.object({ projectId: z.string().min(1) }).strict().safeParse(request.query);
+    if (!params.success || !query.success) return sendError(reply, 400, 'SOURCE_DELETE_STATUS_INVALID');
+    if (!requireProject(query.data.projectId, reply)) return;
+    const view = options.dataLifecycle.latestSourceDeletionOperationView(
+      params.data.sourceId,
+      query.data.projectId,
+    );
+    if (view === null || view.projectId === null) {
+      return sendError(reply, 404, 'SOURCE_DELETE_STATUS_NOT_FOUND');
+    }
+    return SourceDeleteOperationResponseSchema.parse(view);
+  });
+
   app.get('/api/v1/sources/:sourceId', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     const params = z.object({ sourceId: z.string().min(1) }).strict().safeParse(request.params);
@@ -1465,12 +1594,97 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     });
   });
 
-  // DELETE stays explicitly unavailable until F1-10 wires the complete
-  // participant graph, impact preview and restore-race closure. No owner call
-  // occurs on this route, so it is a guaranteed zero-write response.
-  app.delete('/api/v1/sources/:sourceId', async (_request, reply) =>
-    sendError(reply, 409, 'OPERATION_NOT_AVAILABLE'),
-  );
+  // F1-10 delete preview is a narrow metadata query. It does not read a
+  // Source body, and it uses the same BASIS/SUPPORT rule as Cognition's
+  // propagation participant so confirmation cannot promise a different fate.
+  app.get('/api/v1/sources/:sourceId/delete-preview', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z.object({ sourceId: z.string().min(1) }).strict().safeParse(request.params);
+    const query = z.object({ projectId: z.string().min(1) }).strict().safeParse(request.query);
+    if (!params.success || !query.success) return sendError(reply, 400, 'SOURCE_QUERY_INVALID');
+    if (!requireProject(query.data.projectId, reply)) return;
+    const target = options.sourceEvidence.findSourceDeletionTargetInProject(
+      params.data.sourceId,
+      query.data.projectId,
+    );
+    if (target === null) return sendError(reply, 404, 'SOURCE_NOT_FOUND');
+    const impact = options.cognition.sourceDeletionImpact(target.sourceId);
+    return SourceDeletePreviewResponseSchema.parse({
+      sourceId: target.sourceId,
+      projectId: query.data.projectId,
+      sourceGeneration: target.sourceGeneration,
+      ...impact,
+      contextStopsImmediately: true,
+      physicalCleanup: 'BACKGROUND',
+    });
+  });
+
+  app.delete('/api/v1/sources/:sourceId', async (request, reply) => {
+    const params = z.object({ sourceId: z.string().min(1) }).strict().safeParse(request.params);
+    const parsed = SourceDeleteCommandSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) return sendError(reply, 400, 'SOURCE_DELETE_COMMAND_INVALID');
+    if (!requireProject(parsed.data.projectId, reply)) return;
+    const target = options.sourceEvidence.findSourceDeletionTargetInProject(
+      params.data.sourceId,
+      parsed.data.projectId,
+    );
+    if (target === null) return sendError(reply, 404, 'SOURCE_NOT_FOUND');
+    try {
+      const deletion = options.dataLifecycle.requestDeleteSource(
+        target.sourceId,
+        parsed.data.expectedSourceGeneration,
+      );
+      options.activityLog.record(
+        'SOURCE_DELETE_REQUESTED',
+        'source',
+        target.sourceId,
+        `deletion generation ${deletion.generation}; ${deletion.status}`,
+      );
+      return SourceDeleteResponseSchema.parse({
+        sourceId: target.sourceId,
+        operationId: deletion.operationId,
+        deletionGeneration: deletion.generation,
+        sourceGeneration: deletion.sourceGeneration,
+        status: deletion.status,
+        completed: deletion.completed,
+      });
+    } catch (error) {
+      if (error instanceof SourceDeletionTargetUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (error instanceof SourceDeletionTargetStale) {
+        return sendError(reply, 409, error.code, {
+          expectedSourceGeneration: error.expectedSourceGeneration,
+          actualSourceGeneration: error.actualSourceGeneration,
+        });
+      }
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/source-deletions/:operationId/retry', async (request, reply) => {
+    const params = z.object({ operationId: z.string().min(1) }).strict().safeParse(request.params);
+    const parsed = SourceDeleteRetryCommandSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) return sendError(reply, 400, 'SOURCE_DELETE_RETRY_INVALID');
+    if (!requireProject(parsed.data.projectId, reply)) return;
+    try {
+      const view = options.dataLifecycle.retryFailedSourceDeletion({
+        operationId: params.data.operationId,
+        projectId: parsed.data.projectId,
+        expectedDeletionGeneration: parsed.data.expectedDeletionGeneration,
+      });
+      if (view.projectId === null) throw new SourceDeletionOperationUnknown(params.data.operationId);
+      return SourceDeleteOperationResponseSchema.parse(view);
+    } catch (error) {
+      if (error instanceof SourceDeletionOperationUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (error instanceof SourceDeletionRetryUnavailable) {
+        return sendError(reply, 409, error.code);
+      }
+      throw error;
+    }
+  });
 
   app.get('/api/v1/cognition-operations', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
@@ -1501,6 +1715,31 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       nextCursor: projectedRows.length > parsed.data.limit && last !== undefined
         ? encodeCursor({ createdAtMs: last.createdAtMs, operationId: last.operationId })
         : null,
+      readModel: options.readModelStore.status('workshop'),
+    });
+  });
+
+  app.get('/api/v1/cognition-operations/changes', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = z.object({
+      projectId: z.string().min(1),
+      watermark: z.coerce.number().int().min(0).default(0),
+    }).strict().safeParse(request.query);
+    if (!parsed.success) return sendError(reply, 400, 'WORKSHOP_CHANGE_INVALID');
+    if (!requireProject(parsed.data.projectId, reply)) return;
+    options.readModelMaintenance.synchronizeForRead(200);
+    const changes = options.readModelStore.receiptChanges(
+      'workshop',
+      parsed.data.projectId,
+      parsed.data.watermark,
+    );
+    return WorkshopChangesResponseSchema.parse({
+      projectId: parsed.data.projectId,
+      watermark: changes.watermark,
+      changes: changes.changes.map((change) => {
+        const row = options.cognitionWorkshopReadModel.row(change.entityId, parsed.data.projectId);
+        return { kind: row === null ? 'delete' : 'upsert', operationId: change.entityId, row };
+      }),
       readModel: options.readModelStore.status('workshop'),
     });
   });

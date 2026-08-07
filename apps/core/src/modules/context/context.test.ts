@@ -116,6 +116,34 @@ describe('Context frozen pack owner (F1-08)', () => {
     expect(JSON.stringify(db.all('SELECT * FROM ct_context_packs'))).not.toContain('/synthetic/project');
   });
 
+  it('keeps an authorized USER_GLOBAL head from another Project while rejecting foreign Project scope', () => {
+    revisions = [
+      revision('r-user-global', {
+        statement: 'global blue deployment policy',
+        effectiveScope: 'USER_GLOBAL',
+        scopeProjectId: 'other-project',
+      }),
+      revision('r-foreign-project', {
+        statement: 'foreign blue deployment policy',
+        scopeProjectId: 'other-project',
+      }),
+    ];
+    candidateRefs = revisions.map((candidate) => ({
+      revisionId: candidate.revisionId,
+      cognitionId: candidate.cognitionId,
+    }));
+
+    const prepared = context.prepare(request());
+
+    expect(prepared.items.map((item) => item.revisionId)).toEqual(['r-user-global']);
+    expect(prepared.decisions).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        revisionId: 'r-foreign-project',
+        reasonCodes: ['EXCLUDED_SCOPE_MISMATCH'],
+      }),
+    ]));
+  });
+
   it('uses only continuously applicable types without query terms and enforces a deterministic output budget', () => {
     revisions = [
       revision('r-directive', { type: 'UserDirective', statement: 'Always use blue.' }),
@@ -190,11 +218,11 @@ describe('Context frozen pack owner (F1-08)', () => {
     expect(context.readFrozen({
       runId: 'run-1', nativeTurnId: 'other-turn', packIdentity: prepared.packIdentity,
     })).toBeNull();
-    await expect(context.apply({
+    expect(context.apply({
       operationKind: 'DELETE_SOURCE', targetIdentityKind: 'SOURCE_ID', sourceId: 'source-r-1',
       operationId: 'delete-1', targetKey: 'source-r-1',
       deletionGeneration: 1, sourceGeneration: 1, conversation: null,
-    })).resolves.toEqual({ outcome: 'APPLIED' });
+    })).toEqual({ outcome: 'APPLIED' });
     expect(context.readFrozen({
       runId: 'run-1', nativeTurnId: 'turn-1', packIdentity: prepared.packIdentity,
     })).toBeNull();

@@ -627,6 +627,22 @@ describe('source ingestion: manual file import (F1-02)', () => {
     );
   });
 
+  it('rejects a retained importRequestId after its Source was deleted without treating it as corruption', () => {
+    const first = ingestion.importManualFile(importCommand({}));
+    dataLifecycle.attachLifecycle({
+      participants: [sourceEvidence],
+      sourceResolution: sourceEvidence,
+      retryPolicy: TEST_DELETION_RETRY_POLICY,
+      claimLeaseMs: 30_000,
+    });
+    expect(dataLifecycle.requestDeleteSource(first.sourceId)).toMatchObject({ completed: true });
+
+    expect(() => ingestion.importManualFile(importCommand({}))).toThrowError(
+      expect.objectContaining({ code: 'SOURCE_FILE_IMPORT_DELETED' }),
+    );
+    expect(db.get('SELECT source_id FROM se_sources WHERE source_id = ?', first.sourceId)).toBeUndefined();
+  });
+
   it('shares the content object for identical bytes while keeping two provenance Sources', () => {
     const text = 'identical bytes for two imports';
     const first = ingestion.importManualFile(importCommand({ text }));

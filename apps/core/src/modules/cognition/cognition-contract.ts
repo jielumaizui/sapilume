@@ -2,6 +2,15 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { AllowedInfluence, CognitionType } from './cognition-model-port.js';
 import type { EvidenceRole } from '../source-evidence/source-evidence-contract.js';
+import {
+  EffectiveCognitionScopeSchema,
+  type EffectiveCognitionScope,
+} from './cognition-scope-contract.js';
+
+export {
+  EffectiveCognitionScopeSchema,
+  type EffectiveCognitionScope,
+} from './cognition-scope-contract.js';
 
 /**
  * Cognition domain contract (F1-05, detailed design §9/§10/§12/§13). The
@@ -22,14 +31,6 @@ export const CognitionCommandKindSchema = z.enum([
   'CHANGE_SCOPE',
 ]);
 export type CognitionCommandKind = z.infer<typeof CognitionCommandKindSchema>;
-
-/**
- * F1-05 enables exactly these two operations. The wire schema may enumerate
- * the rest so F1-10 does not break the contract; submitting them now returns
- * OPERATION_NOT_AVAILABLE with zero writes.
- */
-export const ENABLED_EXPLICIT_COMMAND_KINDS = ['REMEMBER', 'DISTILL'] as const;
-export type EnabledExplicitCommandKind = (typeof ENABLED_EXPLICIT_COMMAND_KINDS)[number];
 
 /** The fixed operation state machine (implementation plan §11 F1-05). */
 export const CognitionOperationStateSchema = z.enum([
@@ -120,10 +121,6 @@ export const CognitionTriggerKindSchema = z.enum([
 ]);
 export type CognitionTriggerKind = z.infer<typeof CognitionTriggerKindSchema>;
 
-/** Effective (durable) scopes; TASK_LOCAL never persists. */
-export const EffectiveCognitionScopeSchema = z.enum(['PROJECT', 'PROJECT_AGENT', 'USER_GLOBAL']);
-export type EffectiveCognitionScope = z.infer<typeof EffectiveCognitionScopeSchema>;
-
 export const CognitionAssertionSchema = z.enum([
   'USER_CONFIRMED',
   'AUTO_DERIVED',
@@ -184,6 +181,21 @@ export const CognitionTargetHintSchema = z.discriminatedUnion('kind', [
       quote: z.string().min(1).max(COGNITION_EXACT_QUOTE_MAX_CHARS),
     })
     .strict(),
+  z
+    .object({
+      /**
+       * F1-10 direct cognition actions target one immutable current head,
+       * never a statement search or a guessed evidence span. The owner fills
+       * expectedRevisionId at submit time so a concurrent head move becomes
+       * an explicit CAS conflict rather than a silent rebase.
+       */
+      kind: z.literal('COGNITION_ID'),
+      cognitionId: z.string().min(1),
+      requestedScope: EffectiveCognitionScopeSchema.optional(),
+      scopeAgentRegistrationId: z.string().min(1).nullable().optional(),
+      expectedRevisionId: z.string().min(1).optional(),
+    })
+    .strict(),
 ]);
 export type CognitionTargetHint = z.infer<typeof CognitionTargetHintSchema>;
 
@@ -209,6 +221,71 @@ export const CognitionSubmitRequestSchema = z
         code: 'custom',
         path: ['agentRegistrationId'],
         message: 'browser commands carry no agent identity; connector commands require one',
+      });
+    }
+    const direct =
+      request.kind === 'CORRECT' ||
+      request.kind === 'FORGET' ||
+      request.kind === 'CHANGE_SCOPE';
+    if (direct && request.targetHint?.kind !== 'COGNITION_ID') {
+      context.addIssue({
+        code: 'custom',
+        path: ['targetHint'],
+        message: 'direct cognition commands require a cognition id target',
+      });
+    }
+    if (
+      request.kind === 'CHANGE_SCOPE' &&
+      (request.targetHint?.kind !== 'COGNITION_ID' || request.targetHint.requestedScope === undefined)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['targetHint', 'requestedScope'],
+        message: 'a scope change requires the requested effective scope',
+      });
+    }
+    if (
+      request.kind !== 'CHANGE_SCOPE' &&
+      request.targetHint?.kind === 'COGNITION_ID' &&
+      (request.targetHint.requestedScope !== undefined ||
+        request.targetHint.scopeAgentRegistrationId !== undefined)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['targetHint', 'requestedScope'],
+        message: 'only a scope change carries an effective scope',
+      });
+    }
+    if (
+      request.targetHint?.kind === 'COGNITION_ID' &&
+      request.targetHint.requestedScope === 'PROJECT_AGENT' &&
+      (request.targetHint.scopeAgentRegistrationId === undefined ||
+        request.targetHint.scopeAgentRegistrationId === null)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['targetHint', 'scopeAgentRegistrationId'],
+        message: 'a project-agent scope requires an agent registration',
+      });
+    }
+    if (
+      request.targetHint?.kind === 'COGNITION_ID' &&
+      request.targetHint.requestedScope !== undefined &&
+      request.targetHint.requestedScope !== 'PROJECT_AGENT' &&
+      request.targetHint.scopeAgentRegistrationId !== undefined &&
+      request.targetHint.scopeAgentRegistrationId !== null
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['targetHint', 'scopeAgentRegistrationId'],
+        message: 'only a project-agent scope carries an agent registration',
+      });
+    }
+    if (!direct && request.targetHint?.kind === 'COGNITION_ID') {
+      context.addIssue({
+        code: 'custom',
+        path: ['targetHint'],
+        message: 'evidence commands cannot target a cognition id',
       });
     }
   });
@@ -389,6 +466,7 @@ export interface CognitionLexicalProjection {
   readonly cognitionId: string;
   readonly statement: string;
   readonly type: CognitionType;
+  readonly effectiveScope: EffectiveCognitionScope;
   readonly scopeProjectId: string;
   readonly scopeAgentRegistrationId: string | null;
 }
@@ -405,8 +483,8 @@ export interface CognitionLexicalProjectionPort {
     readonly revisionId: string;
     readonly cognitionId: string;
   }[];
-  /** Revisions whose BASIS evidence belongs to one Source (delete sweep). */
-  revisionIdsWithBasisInSource(sourceId: string): readonly string[];
+  /** Revisions whose BASIS or SUPPORT evidence belongs to one Source. */
+  revisionIdsWithEvidenceInSource(sourceId: string): readonly string[];
 }
 
 /**
@@ -464,16 +542,6 @@ export interface CognitionReadPort {
   readCurrent(revisionIds: readonly string[]): readonly CurrentCognitionRevision[];
   /** The owner's commit watermark (opaque; compared with the FTS watermark). */
   currentWatermark(): string;
-}
-
-/** Manually constructed CORRECT/FORGET/CHANGE_SCOPE: fixed zero-write refusal. */
-export class CognitionOperationNotAvailable extends Error {
-  readonly code = 'OPERATION_NOT_AVAILABLE';
-
-  constructor(readonly operation: CognitionCommandKind) {
-    super(`${operation} is not available yet; it enables with its F1-10 semantics`);
-    this.name = 'CognitionOperationNotAvailable';
-  }
 }
 
 export class CognitionCommandInvalid extends Error {

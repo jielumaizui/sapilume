@@ -1251,7 +1251,7 @@ export class LocalAgentGateway {
   }
 
   /**
-   * The Binding-credential gate of the v10 cognition content routes (F1-05).
+   * The Binding-credential gate of the v11 cognition content routes (F1-10).
    * Only the Binding secret is accepted: the bootstrap credential and
    * browser session headers both fail closed here.
    */
@@ -1382,6 +1382,18 @@ export class LocalAgentGateway {
         : this.dependencies.turns.findOpen(turnIdentity, session.generation);
     if (knownTurn?.state === 'DELETED') {
       return denied('DISCARDED_DELETED_GENERATION');
+    }
+    // A retained Source revision is an idempotency receipt, not a deletion
+    // bypass. Gate before `committedEventReplay()` reads its content digest so
+    // a partial delete never turns late replay into a content-equality oracle.
+    if (knownTurn !== null) {
+      const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
+        'source',
+        sourceTargetKey(conversationIdentityForTurn(knownTurn)),
+      );
+      if (barrier !== null && knownTurn.deletionGenerationObserved < barrier.generation) {
+        return denied('DISCARDED_DELETED_GENERATION');
+      }
     }
     const fragmentKey = userFragmentIdentityKey(envelope);
     if (envelope.eventKind === 'USER_PROMPT_SUBMITTED') {

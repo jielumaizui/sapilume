@@ -698,11 +698,14 @@ describe('ControlCenterClient F1-02 commands', () => {
       projectId: 'project-1',
       evidenceRefs: null,
       exactQuote: 'marker',
+      cognitionId: null,
+      requestedScope: null,
+      scopeAgentRegistrationId: null,
       idempotencyKey: 'key-1',
     });
   });
 
-  it('surfaces OPERATION_NOT_AVAILABLE as a typed command error', async () => {
+  it('surfaces a failed cognition command as a typed command error', async () => {
     const localStorage = new MemoryStorage();
     localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
     vi.stubGlobal('window', {
@@ -712,8 +715,8 @@ describe('ControlCenterClient F1-02 commands', () => {
       sessionStorage: new MemoryStorage(),
     });
     const request = vi.fn().mockResolvedValueOnce(
-      new Response(JSON.stringify({ error: { code: 'OPERATION_NOT_AVAILABLE' } }), {
-        status: 409,
+      new Response(JSON.stringify({ error: { code: 'COGNITION_COMMAND_INVALID' } }), {
+        status: 400,
         headers: { 'content-type': 'application/json' },
       }),
     );
@@ -727,6 +730,6 @@ describe('ControlCenterClient F1-02 commands', () => {
         projectId: 'project-1',
         idempotencyKey: 'key-2',
       }),
-    ).rejects.toMatchObject({ code: 'OPERATION_NOT_AVAILABLE', status: 409 });
+    ).rejects.toMatchObject({ code: 'COGNITION_COMMAND_INVALID', status: 400 });
   });
 });

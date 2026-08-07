@@ -6,7 +6,7 @@ function participant(participantId: string): LifecycleParticipant {
   return {
     participantId,
     supports: () => true,
-    apply: () => Promise.resolve({ outcome: 'APPLIED' as const }),
+    apply: () => ({ outcome: 'APPLIED' as const }),
   };
 }
 

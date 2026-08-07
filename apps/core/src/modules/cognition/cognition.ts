@@ -8,10 +8,11 @@ import type {
   DataEligibility,
   DataEligibilityRequest,
   DeletionRetryPolicy,
+  LifecycleParticipant,
   LifecycleOperation,
   ParticipantResult,
 } from '../data-lifecycle/data-lifecycle.js';
-import { sourceTargetKey } from '../data-lifecycle/data-lifecycle-contract.js';
+import { sourceDeletionBarrierKey } from '../data-lifecycle/data-lifecycle-contract.js';
 import type {
   ConfigurationStore,
   ConversationStreamWindow,
@@ -43,11 +44,9 @@ import {
   COGNITION_TERMINAL_STATES,
   CognitionCommandInvalid,
   CognitionLexicalIndexStale,
-  CognitionOperationNotAvailable,
   CognitionStateCorrupt,
   CognitionSubmitRequestSchema,
   CognitionWorkInvariantViolation,
-  ENABLED_EXPLICIT_COMMAND_KINDS,
   SOURCE_ROLE_ALLOWED_TYPES,
   TERMINAL_STATE_TO_FINAL_RESULT,
   TYPE_ALLOWED_INFLUENCE,
@@ -369,8 +368,29 @@ export interface CognitionSuccessorInsert {
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
   readonly createdByOperationId: string;
   readonly parentRevisionId: string;
+  /** Reinforcement is F1-06; direct correction/scope/withdraw use SUPERSEDES. */
+  readonly parentRelation?: 'REINFORCEMENT' | 'SUPERSEDES';
   readonly basisSpanRefs: readonly (CognitionTargetSpanRef & { readonly ordinal: number })[];
+  readonly supportSpanRefs?: readonly (CognitionTargetSpanRef & { readonly ordinal: number })[];
   readonly createdAtMs: number;
+}
+
+/** One persisted provenance link, including its semantic role. */
+export interface CognitionRevisionEvidenceRef {
+  readonly evidenceSpanId: string;
+  readonly sourceRevisionId: string;
+  readonly linkRole: 'BASIS' | 'SUPPORT';
+  readonly ordinal: number;
+}
+
+/** Cognition-owned causal fact while a deleted-source head is re-evaluated. */
+export interface SourceChangeSuspension {
+  readonly operationId: string;
+  readonly cognitionId: string;
+  readonly suspendedRevisionId: string;
+  readonly sourceId: string;
+  readonly sourceRevisionId: string;
+  readonly deletionGeneration: number;
 }
 
 /** A revision joined with its cognition head facts (candidate re-check). */
@@ -504,6 +524,13 @@ export interface CognitionRepository {
   listRevisionBasisRefs(
     revisionId: string,
   ): readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[];
+  /** All provenance links, preserving BASIS/SUPPORT for F1-10 re-evaluation. */
+  listRevisionEvidenceRefs(revisionId: string): readonly CognitionRevisionEvidenceRef[];
+  upsertSourceChangeSuspension(input: SourceChangeSuspension & { readonly createdAtMs: number }): void;
+  listSourceChangeSuspensions(cognitionId: string): readonly SourceChangeSuspension[];
+  cognitionIdsSuspendedBySourceChangeOperation(operationId: string): readonly string[];
+  isSourceChangeSuspended(cognitionId: string): boolean;
+  clearSourceChangeSuspensions(cognitionId: string): void;
   /** Immutable successor + parent link + merged BASIS links, in one call. */
   insertRevisionSuccessor(record: CognitionSuccessorInsert): void;
   /** The current-head CAS: false means the head moved underneath us. */
@@ -511,6 +538,7 @@ export interface CognitionRepository {
     cognitionId: string,
     expectedCurrentRevisionId: string,
     nextCurrentRevisionId: string,
+    nextLifecycle?: 'ACTIVE' | 'WITHDRAWN',
   ): boolean;
   /** F1-07: one verified semantic relation row (NARROWS / CONTRADICTS). */
   insertSemanticRelation(record: CognitionSemanticRelationInsert): void;
@@ -521,6 +549,8 @@ export interface CognitionRepository {
   }[];
   /** Cognition revision ids whose BASIS cites any of these Source revisions. */
   revisionIdsWithBasisIn(sourceRevisionIds: readonly string[]): readonly string[];
+  /** Cognition revision ids whose BASIS or SUPPORT cites any Source revision. */
+  revisionIdsWithEvidenceIn(sourceRevisionIds: readonly string[]): readonly string[];
   /** A DEFERRED-held proposal identity converges to the commit that produced it. */
   commitExistingProposal(proposalId: string, cognitionId: string): boolean;
 }
@@ -529,7 +559,14 @@ export interface CognitionRepository {
 export interface CognitionEvidencePort {
   read(request: EvidenceReadRequest): EvidenceBundle;
   resolveExactQuote(input: { projectId: string; quote: string }): ExactQuoteResolution;
+  /** Metadata-only exact-ref lookup used by the pre-delete sweep. */
+  findEvidenceTargetRefs(input: {
+    projectId: string;
+    evidenceSpanIds: readonly string[];
+  }): readonly CognitionTargetSpanRef[];
   findSourceDeletionTarget(sourceId: string): SourceDeletionTarget | null;
+  /** Id-only source dependency read for deletion re-evaluation. */
+  listSourceRevisionIds(sourceId: string): readonly string[];
   /** F1-06 read-only coverage windows (SourceEvidence never learns why). */
   readConversationStreamWindow(input: {
     projectId: string;
@@ -560,6 +597,19 @@ export interface CognitionEligibilityPort {
   ): { generation: number; sourceGeneration: number } | null;
 }
 
+/** UserControl owns the explicit authorization and shape of a scope change. */
+export interface CognitionScopeAuthorizationPort {
+  authorizeCognitionScopeChange(input: {
+    readonly projectId: string;
+    readonly requestedScope: EffectiveCognitionScope;
+    readonly scopeAgentRegistrationId: string | null;
+    readonly commandChannel: CognitionChannel;
+  }): {
+    readonly effectiveScope: EffectiveCognitionScope;
+    readonly scopeAgentRegistrationId: string | null;
+  };
+}
+
 /** The resolved active model for one interpretation round. */
 export interface CognitionModelResolution {
   readonly adapter: CognitionModelPort;
@@ -572,6 +622,13 @@ export interface CognitionTerminalFailure {
   readonly operationId: string;
   readonly errorCode: string;
   readonly attempts: number;
+}
+
+/** Metadata-only impact of deleting one Source from current Cognition heads. */
+export interface SourceDeletionCognitionImpact {
+  readonly affectedCognitionCount: number;
+  readonly successorCount: number;
+  readonly retractionCount: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -724,6 +781,8 @@ export interface CognitionDependencies {
   repository: CognitionRepository;
   sourceEvidence: CognitionEvidencePort;
   dataLifecycle: CognitionEligibilityPort;
+  /** Present in the composed Core; direct scope change fails closed without it. */
+  scopeAuthorization?: CognitionScopeAuthorizationPort | undefined;
   modelResolver: () => Promise<CognitionModelResolution | null>;
   configuration: CognitionConfiguration;
   /** F1-06: the five distillation.* keys (budgets the window planner consumes). */
@@ -742,6 +801,10 @@ export interface CognitionDependencies {
 
 /** Hard guard against an impossible state loop inside one drive pass. */
 const DRIVE_PASS_STATE_GUARD = 8;
+
+/** The current-safe successor when no independent BASIS remains after deletion. */
+const SOURCE_DELETION_RETRACTION_STATEMENT =
+  'Cognition retracted because its supporting source was deleted.';
 
 /**
  * Automatic-admission rule (design §13.1): these user types need an explicit
@@ -776,6 +839,12 @@ type ProposalCommitOutcome =
 
 /** The current head moved underneath the commit; rolled back by the caller. */
 class CognitionHeadConflict extends Error {}
+
+function isDirectCognitionCommand(
+  kind: CognitionCommandKind,
+): kind is 'CORRECT' | 'FORGET' | 'CHANGE_SCOPE' {
+  return kind === 'CORRECT' || kind === 'FORGET' || kind === 'CHANGE_SCOPE';
+}
 
 /** One proposal identity of an admitted interpretation (design §13.2). */
 function proposalIdentityOf(
@@ -864,7 +933,7 @@ type TerminalFinalization = {
  * commit transaction re-checks evidence, the deletion barrier, the frozen
  * permission snapshot, the proposal identity and the expected head.
  */
-export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
+export class Cognition implements OwnerWorkParticipant, CognitionReadPort, LifecycleParticipant {
   readonly participantId = 'cognition';
   readonly lane = 'MODEL' as const;
 
@@ -876,8 +945,9 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
    * The one explicit-command entry. Idempotent per (channel, caller key);
    * the command, trigger and MODEL operation commit in one transaction —
    * that commit is the owner-work handoff, there is no outbox second table.
-   * Manually constructed CORRECT/FORGET/CHANGE_SCOPE are rejected before any
-   * write with OPERATION_NOT_AVAILABLE.
+   * Direct commands capture one immutable expected head at submission, so
+   * concurrent edits resolve as a visible CAS conflict rather than a silent
+   * last-write-wins replacement.
    */
   submit(rawRequest: unknown): CognitionSubmitReceipt {
     const parsed = CognitionSubmitRequestSchema.safeParse(rawRequest);
@@ -887,9 +957,6 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       );
     }
     const input = parsed.data;
-    if (!ENABLED_EXPLICIT_COMMAND_KINDS.includes(input.kind as never)) {
-      throw new CognitionOperationNotAvailable(input.kind);
-    }
     return this.dependencies.repository.transact(() => {
       const existing = this.dependencies.repository.findCommandByIdempotency(
         input.channel,
@@ -902,6 +969,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
           replayed: true,
         };
       }
+      const targetHint = this.captureDirectTargetHead(input);
       const now = Date.now();
       const triggerId = randomUUID();
       const operationId = randomUUID();
@@ -925,7 +993,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
               kind: input.kind,
               commandText: normalizeStatementText(input.commandText),
               projectId: input.projectId,
-              targetHint: input.targetHint,
+              targetHint,
             }),
             'utf8',
           )
@@ -954,7 +1022,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         projectId: input.projectId,
         callerIdempotencyKey: input.callerIdempotencyKey,
         agentRegistrationId: input.agentRegistrationId,
-        targetHint: input.targetHint,
+        targetHint,
         finalResult: null,
         finalCognitionId: null,
         finalDetailCode: null,
@@ -964,6 +1032,268 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       });
       return { commandId, operationId, replayed: false };
     });
+  }
+
+  /**
+   * A direct command owns the head it was shown at submission. Persisting the
+   * expected revision turns a later head move into a visible CAS conflict;
+   * callers cannot inject or retain an arbitrary expected revision.
+   */
+  private captureDirectTargetHead(
+    input: ReturnType<typeof CognitionSubmitRequestSchema.parse>,
+  ): CognitionTargetHint | null {
+    if (
+      !isDirectCognitionCommand(input.kind) ||
+      input.projectId === null ||
+      input.targetHint?.kind !== 'COGNITION_ID'
+    ) {
+      return input.targetHint;
+    }
+    const head = this.dependencies.repository.getCurrentHead(input.targetHint.cognitionId);
+    if (head === null || !this.headVisibleInProject(head, input.projectId)) {
+      return { ...input.targetHint, expectedRevisionId: undefined };
+    }
+    return { ...input.targetHint, expectedRevisionId: head.revisionId };
+  }
+
+  /**
+   * CORRECT, CHANGE_SCOPE and FORGET are Cognition-local state transitions:
+   * they never call a model, never alter Source/Evidence and always create an
+   * immutable successor. The expected head captured at submit is checked by
+   * CAS at commit, deliberately without the semantic rebase used for model
+   * reinforcement.
+   */
+  private applyDirectCommandPhase(
+    claimToken: string,
+    operation: CognitionOperationRecord,
+  ): void {
+    const command = this.requireCommand(operation.operationId);
+    if (!isDirectCognitionCommand(command.kind)) {
+      throw new CognitionStateCorrupt();
+    }
+    if (command.projectId === null) {
+      this.terminate(operation, claimToken, {
+        state: 'needs_scope',
+        finalResult: 'NEEDS_SCOPE',
+        detailCode: 'PROJECT_UNRESOLVED',
+      });
+      return;
+    }
+    const projectId = command.projectId;
+    const target = command.targetHint;
+    if (target?.kind !== 'COGNITION_ID' || target.expectedRevisionId === undefined) {
+      this.terminate(operation, claimToken, {
+        state: 'needs_target',
+        finalResult: 'NEEDS_TARGET',
+        detailCode: 'COGNITION_HEAD_UNRESOLVED',
+      });
+      return;
+    }
+    try {
+      this.repository.transact(() => {
+        const current = this.repository.getOperation(operation.operationId);
+        if (
+          current === null ||
+          current.claimToken !== claimToken ||
+          (current.state !== 'received' && current.state !== 'waiting_for_evidence')
+        ) {
+          return;
+        }
+        const head = this.repository.getCurrentHead(target.cognitionId);
+        if (head !== null && this.dependencies.repository.isSourceChangeSuspended(head.cognitionId)) {
+          this.transitionTerminalLocked(current, claimToken, command.commandId, {
+            state: 'needs_target',
+            finalResult: 'NEEDS_TARGET',
+            detailCode: 'COGNITION_TARGET_SUSPENDED_SOURCE_CHANGE',
+          });
+          return;
+        }
+        if (
+          head === null ||
+          !head.isCurrentHead ||
+          head.deleted ||
+          !this.headVisibleInProject(head, projectId)
+        ) {
+          this.transitionTerminalLocked(current, claimToken, command.commandId, {
+            state: 'needs_target',
+            finalResult: 'NEEDS_TARGET',
+            detailCode: 'COGNITION_TARGET_UNAVAILABLE',
+          });
+          return;
+        }
+        if (head.revisionId !== target.expectedRevisionId) {
+          this.transitionTerminalLocked(current, claimToken, command.commandId, {
+            state: 'conflict',
+            finalResult: 'CONFLICT_RETRY_REQUIRED',
+            detailCode: 'COGNITION_HEAD_MOVED',
+          });
+          return;
+        }
+        if (head.lifecycle === 'WITHDRAWN') {
+          this.transitionTerminalLocked(current, claimToken, command.commandId, {
+            state: command.kind === 'FORGET' ? 'completed' : 'needs_target',
+            finalResult: command.kind === 'FORGET' ? 'NO_CHANGE' : 'NEEDS_TARGET',
+            detailCode:
+              command.kind === 'FORGET'
+                ? 'COGNITION_ALREADY_WITHDRAWN'
+                : 'COGNITION_TARGET_WITHDRAWN',
+            cognitionId: command.kind === 'FORGET' ? head.cognitionId : null,
+          });
+          return;
+        }
+        const evidence = this.repository.listRevisionEvidenceRefs(head.revisionId);
+        const resolvedRefs = this.resolveRefSources(head.scopeProjectId, evidence);
+        if (
+          resolvedRefs.length !== evidence.length ||
+          this.deletionBarrierTripped(resolvedRefs, current.observedDeletionGeneration)
+        ) {
+          this.transitionTerminalLocked(current, claimToken, command.commandId, {
+            state: 'discarded_deleted_generation',
+            finalResult: 'REFUSED',
+            detailCode: 'DISCARDED_DELETED_GENERATION',
+          });
+          return;
+        }
+        const resolvedBySpan = new Map(
+          resolvedRefs.map((ref) => [ref.evidenceSpanId, ref] as const),
+        );
+        const basisSpanRefs: Array<CognitionTargetSpanRef & { ordinal: number }> = [];
+        const supportSpanRefs: Array<CognitionTargetSpanRef & { ordinal: number }> = [];
+        for (const evidenceRef of evidence) {
+          const resolved = resolvedBySpan.get(evidenceRef.evidenceSpanId);
+          if (resolved === undefined) {
+            throw new CognitionStateCorrupt();
+          }
+          const destination =
+            evidenceRef.linkRole === 'BASIS' ? basisSpanRefs : supportSpanRefs;
+          destination.push({ ...resolved, ordinal: evidenceRef.ordinal });
+        }
+        if (basisSpanRefs.length === 0) {
+          throw new CognitionStateCorrupt();
+        }
+
+        let statement = head.statement;
+        let effectiveScope = head.effectiveScope;
+        let scopeAgentRegistrationId = head.scopeAgentRegistrationId;
+        let nextLifecycle: 'ACTIVE' | 'WITHDRAWN' = 'ACTIVE';
+        if (command.kind === 'CORRECT') {
+          statement = normalizeStatementText(command.commandText);
+          if (statement === normalizeStatementText(head.statement)) {
+            this.transitionTerminalLocked(current, claimToken, command.commandId, {
+              state: 'completed',
+              finalResult: 'NO_CHANGE',
+              detailCode: 'CORRECTION_MATCHES_CURRENT_HEAD',
+              cognitionId: head.cognitionId,
+            });
+            return;
+          }
+        } else if (command.kind === 'CHANGE_SCOPE') {
+          if (target.requestedScope === undefined) {
+            throw new CognitionStateCorrupt();
+          }
+          const authorizer = this.dependencies.scopeAuthorization;
+          if (authorizer === undefined) {
+            this.transitionTerminalLocked(current, claimToken, command.commandId, {
+              state: 'needs_scope',
+              finalResult: 'NEEDS_SCOPE',
+              detailCode: 'SCOPE_AUTHORIZATION_UNAVAILABLE',
+            });
+            return;
+          }
+          try {
+            const authorized = authorizer.authorizeCognitionScopeChange({
+              projectId,
+              requestedScope: target.requestedScope,
+              scopeAgentRegistrationId: target.scopeAgentRegistrationId ?? null,
+              commandChannel: command.channel,
+            });
+            effectiveScope = authorized.effectiveScope;
+            scopeAgentRegistrationId = authorized.scopeAgentRegistrationId;
+          } catch {
+            this.transitionTerminalLocked(current, claimToken, command.commandId, {
+              state: 'needs_scope',
+              finalResult: 'NEEDS_SCOPE',
+              detailCode: 'SCOPE_TARGET_UNAUTHORIZED',
+            });
+            return;
+          }
+          if (
+            effectiveScope === head.effectiveScope &&
+            scopeAgentRegistrationId === head.scopeAgentRegistrationId
+          ) {
+            this.transitionTerminalLocked(current, claimToken, command.commandId, {
+              state: 'completed',
+              finalResult: 'NO_CHANGE',
+              detailCode: 'SCOPE_MATCHES_CURRENT_HEAD',
+              cognitionId: head.cognitionId,
+            });
+            return;
+          }
+        } else {
+          nextLifecycle = 'WITHDRAWN';
+        }
+
+        const successorRevisionId = randomUUID();
+        const now = Date.now();
+        this.repository.insertRevisionSuccessor({
+          revisionId: successorRevisionId,
+          cognitionId: head.cognitionId,
+          revisionNo: head.revisionNo + 1,
+          statement,
+          type: head.type,
+          effectiveScope,
+          scopeProjectId: head.scopeProjectId,
+          scopeAgentRegistrationId,
+          allowedInfluence: head.allowedInfluence,
+          uncertainty: head.uncertainty,
+          assertion: head.assertion,
+          createdByOperationId: current.operationId,
+          parentRevisionId: head.revisionId,
+          parentRelation: 'SUPERSEDES',
+          basisSpanRefs,
+          supportSpanRefs,
+          createdAtMs: now,
+        });
+        if (
+          !this.repository.compareAndSwapHead(
+            head.cognitionId,
+            target.expectedRevisionId,
+            successorRevisionId,
+            nextLifecycle,
+          )
+        ) {
+          throw new CognitionHeadConflict();
+        }
+        this.dependencies.lexicalReceipts.recordProjectionWork({
+          revisionId: successorRevisionId,
+          cognitionId: head.cognitionId,
+          supersedesRevisionId: head.revisionId,
+          createdAtMs: now,
+        });
+        this.transitionTerminalLocked(current, claimToken, command.commandId, {
+          state: 'completed',
+          finalResult: 'SAVED',
+          detailCode:
+            command.kind === 'CORRECT'
+              ? 'COGNITION_CORRECTED'
+              : command.kind === 'CHANGE_SCOPE'
+                ? 'COGNITION_SCOPE_CHANGED'
+                : 'COGNITION_WITHDRAWN',
+          cognitionId: head.cognitionId,
+          resultRevisionId: successorRevisionId,
+        });
+      });
+    } catch (error) {
+      if (error instanceof CognitionHeadConflict) {
+        this.terminate(operation, claimToken, {
+          state: 'conflict',
+          finalResult: 'CONFLICT_RETRY_REQUIRED',
+          detailCode: 'COGNITION_HEAD_MOVED',
+        });
+        return;
+      }
+      throw error;
+    }
   }
 
   /** The content-free status projection of one command + its operation. */
@@ -1041,14 +1371,20 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     readonly basis: readonly CognitionTargetSpanRef[];
   } | null {
     const head = this.dependencies.repository.getCurrentHead(cognitionId);
-    if (head === null || head.scopeProjectId !== projectId) return null;
+    if (head === null || !this.headVisibleInProject(head, projectId)) return null;
     const revisions = this.readCurrent([head.revisionId]);
     const revision = revisions[0];
     if (revision === undefined) return null;
     const basisLinks = this.dependencies.repository.listRevisionBasisRefs(head.revisionId);
+    // USER_GLOBAL widens the Cognition's usable scope after an explicit
+    // authorization; it does not re-home its Project-safe Source. Recheck
+    // provenance at the origin Project and return only opaque basis refs, so
+    // a cross-Project inspector cannot surface raw Source content by accident.
+    const provenanceProjectId =
+      head.effectiveScope === 'USER_GLOBAL' ? head.scopeProjectId : projectId;
     const spans = this.dependencies.sourceEvidence.read({
       mode: 'EXACT_SPANS',
-      projectId,
+      projectId: provenanceProjectId,
       purpose: 'USER_INSPECTION',
       evidenceSpanIds: basisLinks.map((reference) => reference.evidenceSpanId),
     }).spans;
@@ -1191,16 +1527,22 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   /**
    * What the Support lexical worker may index for one revision. Null when the
    * revision is not the current head of an ACTIVE cognition, is deleted, or
-   * its basis is behind a deletion barrier — a rebuild never resurrects it.
+   * any provenance is behind a deletion barrier — a rebuild never resurrects it.
    */
   readLexicalProjection(revisionId: string): CognitionLexicalProjection | null {
     const head = this.repository.getRevisionHead(revisionId);
-    if (head === null || !head.isCurrentHead || head.lifecycle !== 'ACTIVE' || head.deleted) {
+    if (
+      head === null ||
+      !head.isCurrentHead ||
+      head.lifecycle !== 'ACTIVE' ||
+      head.deleted ||
+      this.dependencies.repository.isSourceChangeSuspended(head.cognitionId)
+    ) {
       return null;
     }
-    const basis = this.repository.listRevisionBasisRefs(revisionId);
-    const refs = this.resolveRefSources(head.scopeProjectId, basis);
-    if (refs.length !== basis.length || this.deletionBarrierTripped(refs, 0)) {
+    const evidence = this.repository.listRevisionEvidenceRefs(revisionId);
+    const refs = this.resolveRefSources(head.scopeProjectId, evidence);
+    if (refs.length !== evidence.length || this.deletionBarrierTripped(refs, 0)) {
       return null;
     }
     return {
@@ -1208,6 +1550,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       cognitionId: head.cognitionId,
       statement: head.statement,
       type: head.type,
+      effectiveScope: head.effectiveScope,
       scopeProjectId: head.scopeProjectId,
       scopeAgentRegistrationId: head.scopeAgentRegistrationId,
     };
@@ -1218,24 +1561,52 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     return this.repository.listCurrentRevisionRefs();
   }
 
-  /** Delete sweep facts: cognition revisions whose BASIS cites the Source. */
-  revisionIdsWithBasisInSource(sourceId: string): readonly string[] {
-    const target = this.dependencies.sourceEvidence.findSourceDeletionTarget(sourceId);
-    const projectId = target?.conversation?.projectId ?? null;
-    if (projectId === null) {
-      // File-source barrier keys land with F1-10; nothing resolves here yet.
-      return [];
+  /** Delete sweep facts: revisions whose BASIS or SUPPORT cites the Source. */
+  revisionIdsWithEvidenceInSource(sourceId: string): readonly string[] {
+    return this.repository.revisionIdsWithEvidenceIn(
+      this.dependencies.sourceEvidence.listSourceRevisionIds(sourceId),
+    );
+  }
+
+  /**
+   * The delete-confirmation preview uses exactly the same BASIS/SUPPORT rule
+   * as propagation below. It examines only ids and link roles, never a Source
+   * body or Evidence quote, and it counts current ACTIVE heads once.
+   */
+  sourceDeletionImpact(sourceId: string): SourceDeletionCognitionImpact {
+    const deletedSourceRevisionIds = this.dependencies.sourceEvidence.listSourceRevisionIds(sourceId);
+    if (deletedSourceRevisionIds.length === 0) {
+      return { affectedCognitionCount: 0, successorCount: 0, retractionCount: 0 };
     }
-    const bundle = this.dependencies.sourceEvidence.read({
-      mode: 'AFTER_COVERAGE',
-      projectId,
-      purpose: 'AUTOMATIC_COVERAGE',
-      sourceId,
-      afterRevisionSeq: 0,
-      limit: 100,
-    });
-    const sourceRevisionIds = [...new Set(bundle.spans.map((span) => span.sourceRevisionId))];
-    return this.repository.revisionIdsWithBasisIn(sourceRevisionIds);
+    const cognitionIds = new Set(
+      this.repository
+        .revisionIdsWithEvidenceIn(deletedSourceRevisionIds)
+        .map((revisionId) => this.repository.getRevisionHead(revisionId)?.cognitionId)
+        .filter((cognitionId): cognitionId is string => cognitionId !== undefined),
+    );
+    let successorCount = 0;
+    let retractionCount = 0;
+    const deleted = new Set(deletedSourceRevisionIds);
+    for (const cognitionId of cognitionIds) {
+      const head = this.repository.getCurrentHead(cognitionId);
+      if (head === null || !head.isCurrentHead || head.deleted || head.lifecycle !== 'ACTIVE') {
+        continue;
+      }
+      const evidence = this.repository.listRevisionEvidenceRefs(head.revisionId);
+      if (!evidence.some((ref) => deleted.has(ref.sourceRevisionId))) {
+        continue;
+      }
+      if (evidence.some((ref) => ref.linkRole === 'BASIS' && !deleted.has(ref.sourceRevisionId))) {
+        successorCount += 1;
+      } else {
+        retractionCount += 1;
+      }
+    }
+    return {
+      affectedCognitionCount: successorCount + retractionCount,
+      successorCount,
+      retractionCount,
+    };
   }
 
   // ---- CognitionReadPort (F1-07; the F1-08 Context seam) ----
@@ -1244,18 +1615,24 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
    * Confirms current heads for the lexical candidates a caller collected.
    * `cg_cognitions.current_revision_id` is the only head truth; a revision
    * that is not the current head of an ACTIVE cognition, is deleted, or
-   * whose basis sits behind a deletion barrier does not come back.
+   * whose provenance sits behind a deletion barrier does not come back.
    */
   readCurrent(revisionIds: readonly string[]): readonly CurrentCognitionRevision[] {
     const confirmed: CurrentCognitionRevision[] = [];
     for (const revisionId of new Set(revisionIds)) {
       const head = this.repository.getRevisionHead(revisionId);
-      if (head === null || !head.isCurrentHead || head.lifecycle !== 'ACTIVE' || head.deleted) {
+      if (
+        head === null ||
+        !head.isCurrentHead ||
+        head.lifecycle !== 'ACTIVE' ||
+        head.deleted ||
+        this.dependencies.repository.isSourceChangeSuspended(head.cognitionId)
+      ) {
         continue;
       }
-      const basis = this.repository.listRevisionBasisRefs(revisionId);
-      const refs = this.resolveRefSources(head.scopeProjectId, basis);
-      if (refs.length !== basis.length || this.deletionBarrierTripped(refs, 0)) {
+      const evidence = this.repository.listRevisionEvidenceRefs(revisionId);
+      const refs = this.resolveRefSources(head.scopeProjectId, evidence);
+      if (refs.length !== evidence.length || this.deletionBarrierTripped(refs, 0)) {
         continue;
       }
       confirmed.push({
@@ -1281,7 +1658,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     return String(this.dependencies.lexicalReceipts.writtenWatermark());
   }
 
-  /** Resolves owner-unknown source ids of raw BASIS links through the evidence port. */
+  /** Resolves owner-unknown source ids of raw provenance links through the evidence port. */
   private resolveRefSources(
     projectId: string,
     links: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[],
@@ -1429,19 +1806,28 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
 
   // ---- LifecycleParticipant (delete barrier sweep) ----
 
-  /**
-   * F1-05 sweeps SOURCE_ID deletes: every non-terminal operation whose
-   * target evidence belongs to the deleted source is discarded and its
-   * command finalized REFUSED. The barrier also rechecks at commit time, so
-   * a delete landing mid-model-call can never be committed.
-   */
+  /** Re-evaluates already-suspended heads after the preparation receipt commits. */
   supports(operation: LifecycleOperation): boolean {
     return (
       operation.operationKind === 'DELETE_SOURCE' && operation.targetIdentityKind === 'SOURCE_ID'
     );
   }
 
-  apply(operation: LifecycleOperation): Promise<ParticipantResult> {
+  apply(operation: LifecycleOperation): ParticipantResult {
+    if (!this.supports(operation) || operation.targetIdentityKind !== 'SOURCE_ID') {
+      throw new CognitionStateCorrupt();
+    }
+    this.reevaluateSuspendedCognitions(operation);
+    return { outcome: 'APPLIED' };
+  }
+
+  /**
+   * The preparation half of deleted-source propagation. It persists a
+   * Cognition-owned causal fact before a later re-evaluation can fail, so
+   * current heads become effectively SUSPENDED_SOURCE_CHANGE immediately and
+   * remain so throughout bounded retry.
+   */
+  suspendSourceChange(operation: LifecycleOperation): ParticipantResult {
     if (!this.supports(operation) || operation.targetIdentityKind !== 'SOURCE_ID') {
       throw new CognitionStateCorrupt();
     }
@@ -1449,7 +1835,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     const now = Date.now();
     const affected = this.dependencies.repository
       .listNonTerminalOperationTargets()
-      .filter((entry) => entry.targetSpanRefs.some((ref) => ref.sourceId === sourceId))
+      .filter((entry) => this.operationTargetsSource(entry, sourceId))
       .map((entry) => entry.operationId);
     for (const operationId of affected) {
       this.dependencies.repository.discardOperationForDeletedSource(operationId, now);
@@ -1460,7 +1846,164 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         finalizedAtMs: now,
       });
     }
-    return Promise.resolve({ outcome: 'APPLIED' });
+    const deletedSourceRevisionIds = new Set(
+      this.dependencies.sourceEvidence.listSourceRevisionIds(sourceId),
+    );
+    const cognitionIds = new Set(
+      this.dependencies.repository
+        .revisionIdsWithEvidenceIn([...deletedSourceRevisionIds])
+        .map((revisionId) => this.dependencies.repository.getRevisionHead(revisionId)?.cognitionId)
+        .filter((cognitionId): cognitionId is string => cognitionId !== undefined),
+    );
+    for (const cognitionId of cognitionIds) {
+      const head = this.dependencies.repository.getCurrentHead(cognitionId);
+      if (head === null || !head.isCurrentHead || head.deleted || head.lifecycle !== 'ACTIVE') {
+        continue;
+      }
+      for (const evidence of this.dependencies.repository.listRevisionEvidenceRefs(head.revisionId)) {
+        if (!deletedSourceRevisionIds.has(evidence.sourceRevisionId)) {
+          continue;
+        }
+        this.dependencies.repository.upsertSourceChangeSuspension({
+          operationId: operation.operationId,
+          cognitionId: head.cognitionId,
+          suspendedRevisionId: head.revisionId,
+          sourceId,
+          sourceRevisionId: evidence.sourceRevisionId,
+          deletionGeneration: operation.deletionGeneration,
+          createdAtMs: now,
+        });
+      }
+    }
+    return { outcome: 'APPLIED' };
+  }
+
+  /**
+   * A received explicit command has not necessarily reached target resolution
+   * yet. Its immutable exact EvidenceRef hint is still enough to resolve a
+   * source id while DELETE_SOURCE is being propagated (before SourceEvidence
+   * is physically erased). This keeps the deletion barrier authoritative for
+   * both a pre-model race and an already-interpreting claim, without treating
+   * an absent future capture as if it had been deleted.
+   */
+  private operationTargetsSource(
+    entry: { readonly operationId: string; readonly targetSpanRefs: readonly CognitionTargetSpanRef[] },
+    sourceId: string,
+  ): boolean {
+    if (entry.targetSpanRefs.some((ref) => ref.sourceId === sourceId)) {
+      return true;
+    }
+    const command = this.dependencies.repository.findCommandByOperationId(entry.operationId);
+    if (
+      command?.projectId === null ||
+      command?.projectId === undefined ||
+      command.targetHint?.kind !== 'EVIDENCE_REFS'
+    ) {
+      return false;
+    }
+    return this.dependencies.sourceEvidence
+      .findEvidenceTargetRefs({
+        projectId: command.projectId,
+        evidenceSpanIds: command.targetHint.evidenceSpanIds,
+      })
+      .some((ref) => ref.sourceId === sourceId);
+  }
+
+  private reevaluateSuspendedCognitions(
+    operation: Extract<LifecycleOperation, { readonly targetIdentityKind: 'SOURCE_ID' }>,
+  ): void {
+    for (const cognitionId of this.dependencies.repository.cognitionIdsSuspendedBySourceChangeOperation(
+      operation.operationId,
+    )) {
+      const head = this.repository.getCurrentHead(cognitionId);
+      if (head === null || !head.isCurrentHead || head.deleted || head.lifecycle !== 'ACTIVE') {
+        this.dependencies.repository.clearSourceChangeSuspensions(cognitionId);
+        continue;
+      }
+      // Overlapping deletes are re-evaluated together. Otherwise re-evaluating
+      // A would attempt to verify B through SourceEvidence after B's barrier
+      // already made it unreadable, leaving two correct barriers in a retry
+      // loop. The causal facts, not a mutable enum, make this composable.
+      const suspendedSourceRevisionIds = new Set(
+        this.dependencies.repository
+          .listSourceChangeSuspensions(cognitionId)
+          .map((suspension) => suspension.sourceRevisionId),
+      );
+      const evidence = this.repository.listRevisionEvidenceRefs(head.revisionId);
+      const removed = evidence.filter((ref) => suspendedSourceRevisionIds.has(ref.sourceRevisionId));
+      if (removed.length === 0) {
+        // A concurrent re-evaluation already wrote a clean successor.
+        this.dependencies.repository.clearSourceChangeSuspensions(cognitionId);
+        continue;
+      }
+      const retained = evidence.filter(
+        (ref) => !suspendedSourceRevisionIds.has(ref.sourceRevisionId),
+      );
+      const retainedRefs = this.resolveRefSources(head.scopeProjectId, retained);
+      if (
+        retainedRefs.length !== retained.length ||
+        this.deletionBarrierTripped(retainedRefs, 0)
+      ) {
+        // A different barrier has overtaken this re-evaluation. Failing the
+        // participant preserves the original barrier and retries visibly;
+        // it never writes a successor with unverified provenance.
+        throw new CognitionStateCorrupt();
+      }
+      const retainedBySpan = new Map(
+        retainedRefs.map((ref) => [ref.evidenceSpanId, ref] as const),
+      );
+      const basisSpanRefs: Array<CognitionTargetSpanRef & { ordinal: number }> = [];
+      const supportSpanRefs: Array<CognitionTargetSpanRef & { ordinal: number }> = [];
+      for (const evidenceRef of retained) {
+        const resolved = retainedBySpan.get(evidenceRef.evidenceSpanId);
+        if (resolved === undefined) {
+          throw new CognitionStateCorrupt();
+        }
+        (evidenceRef.linkRole === 'BASIS' ? basisSpanRefs : supportSpanRefs).push({
+          ...resolved,
+          ordinal: evidenceRef.ordinal,
+        });
+      }
+      const isRetraction = basisSpanRefs.length === 0;
+      const successorRevisionId = randomUUID();
+      const now = Date.now();
+      this.repository.insertRevisionSuccessor({
+        revisionId: successorRevisionId,
+        cognitionId: head.cognitionId,
+        revisionNo: head.revisionNo + 1,
+        statement: isRetraction ? SOURCE_DELETION_RETRACTION_STATEMENT : head.statement,
+        type: head.type,
+        effectiveScope: head.effectiveScope,
+        scopeProjectId: head.scopeProjectId,
+        scopeAgentRegistrationId: head.scopeAgentRegistrationId,
+        allowedInfluence: head.allowedInfluence,
+        uncertainty: head.uncertainty,
+        assertion: head.assertion,
+        createdByOperationId: operation.operationId,
+        parentRevisionId: head.revisionId,
+        parentRelation: 'SUPERSEDES',
+        basisSpanRefs,
+        supportSpanRefs,
+        createdAtMs: now,
+      });
+      if (
+        !this.repository.compareAndSwapHead(
+          head.cognitionId,
+          head.revisionId,
+          successorRevisionId,
+          isRetraction ? 'WITHDRAWN' : 'ACTIVE',
+        )
+      ) {
+        throw new CognitionHeadConflict();
+      }
+      this.dependencies.lexicalReceipts.recordProjectionWork({
+        revisionId: successorRevisionId,
+        cognitionId: head.cognitionId,
+        supersedesRevisionId: head.revisionId,
+        createdAtMs: now,
+      });
+      this.dependencies.repository.clearSourceChangeSuspensions(cognitionId);
+    }
   }
 
   // ---- The state machine drive ----
@@ -1472,11 +2015,16 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         return;
       }
       const automatic = current.triggerKind === 'AUTOMATIC_WINDOW';
+      const command = automatic
+        ? null
+        : this.dependencies.repository.findCommandByOperationId(current.operationId);
       switch (current.state) {
         case 'received':
         case 'waiting_for_evidence':
           if (automatic) {
             this.planWindowPhase(claim.claimToken, current);
+          } else if (command !== null && isDirectCognitionCommand(command.kind)) {
+            this.applyDirectCommandPhase(claim.claimToken, current);
           } else {
             this.resolveTargetPhase(claim.claimToken, current);
           }
@@ -1606,6 +2154,11 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         })),
       );
       return;
+    }
+    if (hint.kind === 'COGNITION_ID') {
+      // Direct commands are dispatched before target resolution. Reaching
+      // this branch means a non-direct command carried an invalid target.
+      throw new CognitionStateCorrupt();
     }
     const resolution = this.dependencies.sourceEvidence.resolveExactQuote({
       projectId: command.projectId,
@@ -1920,9 +2473,8 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         skippedCapped += 1;
         continue;
       }
-      // The F1-05 scope ceiling: USER_GLOBAL narrows to PROJECT (explicit
-      // expansion lands with AuthorizedScopeChange in a later slice), and a
-      // browser command has no Agent for PROJECT_AGENT.
+      // Model-derived scope remains bounded by its normal command context;
+      // explicit scope expansion is the separate F1-10 direct CAS path.
       if (interpretation.proposedScope === 'USER_GLOBAL') {
         admitted.push({
           interpretation,
@@ -3412,6 +3964,17 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
 
   // ---- shared helpers ----
 
+  /** A USER_GLOBAL head keeps its provenance Project but is visible to every Project. */
+  private headVisibleInProject(
+    head: CognitionRevisionHeadRecord,
+    projectId: string,
+  ): boolean {
+    return (
+      !this.dependencies.repository.isSourceChangeSuspended(head.cognitionId) &&
+      (head.effectiveScope === 'USER_GLOBAL' || head.scopeProjectId === projectId)
+    );
+  }
+
   /**
    * The F1-07 request-time recall (design §9.3, plan §11 F1-07): the bounded,
    * scope-compatible current heads the model may judge relations against. The
@@ -3457,7 +4020,10 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         }
         // The owner re-judge: an FTS row is only ever a bounded ref.
         const projection = this.readLexicalProjection(candidate.revisionId);
-        if (projection === null || projection.scopeProjectId !== projectId) {
+        if (
+          projection === null ||
+          (projection.effectiveScope !== 'USER_GLOBAL' && projection.scopeProjectId !== projectId)
+        ) {
           continue;
         }
         if (
@@ -3573,13 +4139,9 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         // The source no longer resolves at all: fail closed.
         return true;
       }
-      if (target.conversation === null) {
-        // File-source barrier keys land with F1-10.
-        continue;
-      }
       const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
         'source',
-        sourceTargetKey(target.conversation),
+        sourceDeletionBarrierKey(target),
       );
       if (barrier !== null && barrier.generation > observedDeletionGeneration) {
         return true;
@@ -3645,6 +4207,26 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         finalization,
       );
     });
+  }
+}
+
+/**
+ * Separate lifecycle receipt for the durable suspended state. It is a thin
+ * Cognition-owned adapter, not a second state owner: all facts stay in the
+ * Cognition repository and the following `Cognition` participant performs
+ * the successor/retraction transaction.
+ */
+export class CognitionSourceChangeSuspender implements LifecycleParticipant {
+  readonly participantId = 'cognition-source-change-suspender';
+
+  constructor(private readonly cognition: Cognition) {}
+
+  supports(operation: LifecycleOperation): boolean {
+    return this.cognition.supports(operation);
+  }
+
+  apply(operation: LifecycleOperation): ParticipantResult {
+    return this.cognition.suspendSourceChange(operation);
   }
 }
 

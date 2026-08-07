@@ -83,14 +83,15 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
     const stack = buildStack();
 
     expect(stack.lifecycleRegistry.participantIds()).toEqual([
-      'connector-capture',
       'context',
-      'agent-runtime',
-      'cognition',
       'cognition-lexical-index',
       'source-library-read-model',
       'cognition-workshop-read-model',
       'cognition-hive-read-model',
+      'cognition-source-change-suspender',
+      'cognition',
+      'connector-capture',
+      'agent-runtime',
       'source-evidence',
     ]);
     expect(
@@ -108,6 +109,45 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
         "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'app_durable_jobs'",
       )?.n,
     ).toBe(0);
+  });
+
+  it('persists the F1-10 deletion graph in read-before-cognition order', async () => {
+    seedTurnAndAccept();
+    const stack = buildStack();
+    try {
+      await stack.durableWorkRunner.runDueNow();
+      const source = db.get<{ source_id: string }>(
+        'SELECT source_id FROM se_sources WHERE source_kind = \'AGENT_CONVERSATION\'',
+      );
+      expect(source).toBeDefined();
+      if (source === undefined) {
+        throw new Error('captured conversation must have a Source before its deletion is tested');
+      }
+
+      expect(stack.dataLifecycle.requestDeleteSource(source.source_id)).toMatchObject({
+        completed: true,
+      });
+      expect(
+        db.all<{ participant_name: string; participant_order: number }>(
+          `SELECT participant_name, participant_order
+           FROM dl_lifecycle_participant_results
+           ORDER BY participant_order`,
+        ),
+      ).toEqual([
+        { participant_name: 'context', participant_order: 0 },
+        { participant_name: 'cognition-lexical-index', participant_order: 1 },
+        { participant_name: 'source-library-read-model', participant_order: 2 },
+        { participant_name: 'cognition-workshop-read-model', participant_order: 3 },
+        { participant_name: 'cognition-hive-read-model', participant_order: 4 },
+        { participant_name: 'cognition-source-change-suspender', participant_order: 5 },
+        { participant_name: 'cognition', participant_order: 6 },
+        { participant_name: 'connector-capture', participant_order: 7 },
+        { participant_name: 'agent-runtime', participant_order: 8 },
+        { participant_name: 'source-evidence', participant_order: 9 },
+      ]);
+    } finally {
+      stack.durableWorkRunner.stop();
+    }
   });
 
   it('drains a pending capture row end-to-end and completes maintenance through the same registry', async () => {
@@ -148,18 +188,34 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
     // Staging reconciliation and first boot build through the same function.
     const reconciled = buildStack();
     reconciled.dataLifecycle.replayDeletionBarriers();
-    // The seeded pending operation was re-driven to completion and its
-    // receipts purged; the tombstone barrier stays authoritative.
+    // The seeded pending operation was re-driven to completion. The terminal
+    // receipt remains observable for the bounded retention window; the
+    // tombstone barrier remains the deletion authority indefinitely.
     expect(
       db.get<{ n: number }>(
         "SELECT COUNT(*) AS n FROM dl_lifecycle_operations WHERE operation_id = 'operation-pending'",
       )?.n,
-    ).toBe(0);
+    ).toBe(1);
     expect(
       db.get<{ n: number }>(
         "SELECT COUNT(*) AS n FROM dl_lifecycle_participant_results WHERE operation_id = 'operation-pending'",
       )?.n,
-    ).toBe(0);
+    ).toBe(6);
+    expect(
+      db.all<{ participant_name: string; status: string }>(
+        `SELECT participant_name, status
+         FROM dl_lifecycle_participant_results
+         WHERE operation_id = 'operation-pending'
+         ORDER BY participant_order`,
+      ),
+    ).toEqual([
+      { participant_name: 'source-library-read-model', status: 'completed' },
+      { participant_name: 'cognition-workshop-read-model', status: 'completed' },
+      { participant_name: 'cognition-hive-read-model', status: 'completed' },
+      { participant_name: 'connector-capture', status: 'completed' },
+      { participant_name: 'agent-runtime', status: 'completed' },
+      { participant_name: 'source-evidence', status: 'completed' },
+    ]);
     expect(
       db.get<{ n: number }>(
         'SELECT COUNT(*) AS n FROM dl_deletion_tombstones WHERE target_key = ?',

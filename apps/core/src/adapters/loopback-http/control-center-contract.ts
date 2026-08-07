@@ -9,6 +9,7 @@ import {
   ProjectStateSchema,
   UserControlStateSchema,
 } from '../../modules/user-control/user-control-contract.js';
+import { EffectiveCognitionScopeSchema } from '../../modules/cognition/cognition-scope-contract.js';
 
 /** Browser grant view: identical to the domain grant minus the single local user id. */
 export const DataUseGrantViewSchema = z
@@ -96,6 +97,36 @@ export const DataUsesCommandResponseSchema = z
   .strict();
 export type DataUsesCommandResponse = z.infer<typeof DataUsesCommandResponseSchema>;
 
+/** Content-free open run projection; it does not expose turn text or Context. */
+export const AgentRunViewSchema = z
+  .object({
+    runId: z.string().min(1),
+    agentRegistrationId: z.string().min(1),
+    state: z.literal('OPEN'),
+    runStopResult: z.literal('UNSUPPORTED_BY_CONNECTOR').nullable(),
+  })
+  .strict();
+export type AgentRunView = z.infer<typeof AgentRunViewSchema>;
+
+export const AgentRunsResponseSchema = z
+  .object({ projectId: z.string().min(1), runs: z.array(AgentRunViewSchema).max(100) })
+  .strict();
+export type AgentRunsResponse = z.infer<typeof AgentRunsResponseSchema>;
+
+export const AgentRunStopCommandSchema = z
+  .object({ projectId: z.string().min(1) })
+  .strict();
+export type AgentRunStopCommand = z.infer<typeof AgentRunStopCommandSchema>;
+
+export const AgentRunStopResponseSchema = z
+  .object({
+    runId: z.string().min(1),
+    outcome: z.literal('UNSUPPORTED_BY_CONNECTOR'),
+    detail: z.string().min(1),
+  })
+  .strict();
+export type AgentRunStopResponse = z.infer<typeof AgentRunStopResponseSchema>;
+
 /** Manual file import result: source facts only, never the path or content. */
 export const SourceFileImportResponseSchema = z
   .object({
@@ -120,12 +151,22 @@ export type SourceFileImportResponse = z.infer<typeof SourceFileImportResponseSc
 
 const ReadModelMetaSchema = z
   .object({
-    schemaVersion: z.literal(1),
+    schemaVersion: z.literal(2),
     watermark: z.number().int().nonnegative(),
     pendingReceipts: z.number().int().nonnegative(),
     failedReceipts: z.number().int().nonnegative(),
   })
   .strict();
+
+/** Server-owned eligibility stamp for an otherwise disposable browser cache. */
+export const DisplayCacheVersionResponseSchema = z
+  .object({
+    projectId: z.string().min(1),
+    permissionGeneration: z.number().int().min(1),
+    deletionGeneration: z.number().int().min(1),
+  })
+  .strict();
+export type DisplayCacheVersionResponse = z.infer<typeof DisplayCacheVersionResponseSchema>;
 
 export const SourceLibraryRowSchema = z
   .object({
@@ -153,6 +194,20 @@ export const SourceLibraryResponseSchema = z
   .strict();
 export type SourceLibraryResponse = z.infer<typeof SourceLibraryResponseSchema>;
 
+export const SourceLibraryChangesResponseSchema = z
+  .object({
+    projectId: z.string().min(1),
+    watermark: z.number().int().nonnegative(),
+    changes: z.array(z.object({
+      kind: z.enum(['upsert', 'delete']),
+      sourceId: z.string().min(1),
+      row: SourceLibraryRowSchema.nullable(),
+    }).strict()),
+    readModel: ReadModelMetaSchema,
+  })
+  .strict();
+export type SourceLibraryChangesResponse = z.infer<typeof SourceLibraryChangesResponseSchema>;
+
 export const SourceDetailResponseSchema = z
   .object({
     sourceId: z.string().min(1),
@@ -174,6 +229,71 @@ export const SourceDetailResponseSchema = z
   })
   .strict();
 export type SourceDetailResponse = z.infer<typeof SourceDetailResponseSchema>;
+
+/** Metadata-only delete impact preview; no Source body or Evidence quote crosses this wire. */
+export const SourceDeletePreviewResponseSchema = z
+  .object({
+    sourceId: z.string().min(1),
+    projectId: z.string().min(1),
+    sourceGeneration: z.number().int().min(1),
+    affectedCognitionCount: z.number().int().nonnegative(),
+    successorCount: z.number().int().nonnegative(),
+    retractionCount: z.number().int().nonnegative(),
+    contextStopsImmediately: z.literal(true),
+    physicalCleanup: z.literal('BACKGROUND'),
+  })
+  .strict();
+export type SourceDeletePreviewResponse = z.infer<typeof SourceDeletePreviewResponseSchema>;
+
+/** Confirmation binds the destructive action to the previewed Source generation. */
+export const SourceDeleteCommandSchema = z
+  .object({
+    projectId: z.string().min(1),
+    expectedSourceGeneration: z.number().int().min(1),
+    confirm: z.literal(true),
+  })
+  .strict();
+export type SourceDeleteCommand = z.infer<typeof SourceDeleteCommandSchema>;
+
+/** Honest deletion receipt: the barrier is committed; physical cleanup may still be running. */
+export const SourceDeleteResponseSchema = z
+  .object({
+    sourceId: z.string().min(1),
+    operationId: z.string().min(1),
+    deletionGeneration: z.number().int().min(1),
+    sourceGeneration: z.number().int().min(1),
+    status: z.enum(['pending', 'completed', 'failed']),
+    completed: z.boolean(),
+  })
+  .strict();
+export type SourceDeleteResponse = z.infer<typeof SourceDeleteResponseSchema>;
+
+/** Content-free status survives physical Source erasure and is Project-scoped. */
+export const SourceDeleteOperationResponseSchema = z
+  .object({
+    sourceId: z.string().min(1),
+    operationId: z.string().min(1),
+    projectId: z.string().min(1),
+    deletionGeneration: z.number().int().min(1),
+    sourceGeneration: z.number().int().min(1),
+    status: z.enum(['pending', 'completed', 'failed']),
+    completed: z.boolean(),
+    failure: z.object({
+      participantName: z.string().min(1),
+      errorCode: z.string().min(1),
+      attempts: z.number().int().min(1),
+    }).strict().nullable(),
+  })
+  .strict();
+export type SourceDeleteOperationResponse = z.infer<typeof SourceDeleteOperationResponseSchema>;
+
+export const SourceDeleteRetryCommandSchema = z
+  .object({
+    projectId: z.string().min(1),
+    expectedDeletionGeneration: z.number().int().min(1),
+  })
+  .strict();
+export type SourceDeleteRetryCommand = z.infer<typeof SourceDeleteRetryCommandSchema>;
 
 export const WorkshopRowSchema = z
   .object({
@@ -198,6 +318,20 @@ export const WorkshopResponseSchema = z
   })
   .strict();
 export type WorkshopResponse = z.infer<typeof WorkshopResponseSchema>;
+
+export const WorkshopChangesResponseSchema = z
+  .object({
+    projectId: z.string().min(1),
+    watermark: z.number().int().nonnegative(),
+    changes: z.array(z.object({
+      kind: z.enum(['upsert', 'delete']),
+      operationId: z.string().min(1),
+      row: WorkshopRowSchema.nullable(),
+    }).strict()),
+    readModel: ReadModelMetaSchema,
+  })
+  .strict();
+export type WorkshopChangesResponse = z.infer<typeof WorkshopChangesResponseSchema>;
 
 export const WorkshopDetailResponseSchema = z
   .object({
@@ -628,12 +762,7 @@ export const ControlCenterErrorSchema = z
   })
   .strict();
 
-/**
- * The browser explicit cognition command (F1-05): session + CSRF guarded,
- * project from the validated body. CORRECT/FORGET/CHANGE_SCOPE are
- * enumerated for wire stability but return OPERATION_NOT_AVAILABLE with zero
- * writes until F1-10; the Control Center does not advertise them.
- */
+/** The browser explicit cognition command (F1-10): session + CSRF guarded. */
 export const BrowserCognitionCommandRequestSchema = z
   .object({
     operation: z.enum(['REMEMBER', 'DISTILL', 'CORRECT', 'FORGET', 'CHANGE_SCOPE']),
@@ -641,6 +770,9 @@ export const BrowserCognitionCommandRequestSchema = z
     projectId: z.string().min(1),
     evidenceRefs: z.array(z.string().min(1)).min(1).max(16).nullable().default(null),
     exactQuote: z.string().min(1).max(2000).nullable().default(null),
+    cognitionId: z.string().min(1).nullable().default(null),
+    requestedScope: EffectiveCognitionScopeSchema.nullable().default(null),
+    scopeAgentRegistrationId: z.string().min(1).nullable().default(null),
     idempotencyKey: z.string().min(1).max(200),
   })
   .strict()
@@ -650,6 +782,73 @@ export const BrowserCognitionCommandRequestSchema = z
         code: 'custom',
         path: ['exactQuote'],
         message: 'a command carries at most one target hint',
+      });
+    }
+    const direct =
+      command.operation === 'CORRECT' ||
+      command.operation === 'FORGET' ||
+      command.operation === 'CHANGE_SCOPE';
+    if (direct && command.cognitionId === null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['cognitionId'],
+        message: 'a direct cognition command requires a cognition id',
+      });
+    }
+    if (direct && (command.evidenceRefs !== null || command.exactQuote !== null)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['evidenceRefs'],
+        message: 'a direct cognition command cannot carry an evidence target',
+      });
+    }
+    if (!direct && command.cognitionId !== null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['cognitionId'],
+        message: 'an evidence command cannot target a cognition id',
+      });
+    }
+    if (command.operation === 'CHANGE_SCOPE' && command.requestedScope === null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['requestedScope'],
+        message: 'a scope change requires the requested effective scope',
+      });
+    }
+    if (command.operation !== 'CHANGE_SCOPE' && command.requestedScope !== null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['requestedScope'],
+        message: 'only a scope change carries an effective scope',
+      });
+    }
+    if (command.operation !== 'CHANGE_SCOPE' && command.scopeAgentRegistrationId !== null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['scopeAgentRegistrationId'],
+        message: 'only a scope change carries an agent registration',
+      });
+    }
+    if (
+      command.requestedScope === 'PROJECT_AGENT' &&
+      command.scopeAgentRegistrationId === null
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['scopeAgentRegistrationId'],
+        message: 'a project-agent scope requires an agent registration',
+      });
+    }
+    if (
+      command.requestedScope !== null &&
+      command.requestedScope !== 'PROJECT_AGENT' &&
+      command.scopeAgentRegistrationId !== null
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['scopeAgentRegistrationId'],
+        message: 'only a project-agent scope carries an agent registration',
       });
     }
   });

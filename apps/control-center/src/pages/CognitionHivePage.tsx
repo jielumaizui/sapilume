@@ -13,11 +13,16 @@ import { useSession } from '../session/SessionProvider';
 import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
 
-function permissionGeneration(dataUses: readonly { generation: number }[]): number {
-  return Math.max(0, ...dataUses.map((item) => item.generation));
-}
-
 const INITIAL_VIEWPORT: HiveViewport = { width: 760, height: 520 };
+
+function hiveQueryKey(input: {
+  minTileQ: number;
+  maxTileQ: number;
+  minTileR: number;
+  maxTileR: number;
+}): string {
+  return [input.minTileQ, input.maxTileQ, input.minTileR, input.maxTileR].join(':');
+}
 
 export default function CognitionHivePage({ eyebrow, title }: PageEntryProps) {
   const { session } = useSession();
@@ -33,11 +38,11 @@ export default function CognitionHivePage({ eyebrow, title }: PageEntryProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [listBusy, setListBusy] = useState(false);
   const listEpoch = useRef(0);
-  const currentPermissionGeneration = permissionGeneration(session?.dataUses ?? []);
   const tileWindow = useMemo(
     () => visibleHiveTileWindow(viewport, scale, pan),
     [viewport, scale, pan],
   );
+  const tileKey = useMemo(() => hiveQueryKey(tileWindow), [tileWindow]);
 
   useEffect(() => {
     setTile(null);
@@ -45,46 +50,84 @@ export default function CognitionHivePage({ eyebrow, title }: PageEntryProps) {
     setSelectedId(null);
     setError(null);
     listEpoch.current += 1;
-    if (projectId === null) return undefined;
-    let active = true;
-    void displayCache.readLatest<HiveTileResponse>({
-      installation: window.location.host,
-      projectId,
-      space: 'hive',
-    }).then((cached) => {
-      if (
-        active && cached !== null && cached.key.schemaVersion === 1 &&
-        cached.key.permissionGeneration === currentPermissionGeneration && cached.key.deletionGeneration === 0
-      ) {
-        setTile((current) => current ?? cached.value);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [projectId, currentPermissionGeneration]);
+  }, [projectId]);
 
   useEffect(() => {
     if (projectId === null) return undefined;
     const controller = new AbortController();
-    setError(null);
-    void controlCenterClient.hiveTiles({ projectId, ...tileWindow, limit: 1200 }, controller.signal).then(async (nextTile) => {
-      setTile(nextTile);
-      await displayCache.write({
-        installation: window.location.host,
-        projectId,
-        space: 'hive',
-        schemaVersion: nextTile.readModel.schemaVersion,
-        watermark: nextTile.readModel.watermark,
-        permissionGeneration: currentPermissionGeneration,
-        deletionGeneration: 0,
-        layoutVersion: nextTile.layoutVersion,
-      }, nextTile);
-    }, (failure) => !controller.signal.aborted && setError(failure));
-    return () => controller.abort();
+    let active = true;
+    void (async () => {
+      setError(null);
+      try {
+        const version = await controlCenterClient.displayCacheVersion(projectId, controller.signal);
+        if (!active) return;
+        const cached = await displayCache.readLatest<HiveTileResponse>({
+          installation: window.location.host,
+          projectId,
+          space: 'hive',
+          queryKey: tileKey,
+        });
+        const eligible =
+          cached !== null &&
+          cached.key.schemaVersion === 2 &&
+          cached.key.queryKey === tileKey &&
+          cached.key.permissionGeneration === version.permissionGeneration &&
+          cached.key.deletionGeneration === version.deletionGeneration;
+        if (eligible && cached !== null) {
+          setTile(cached.value);
+          const delta = await controlCenterClient.hiveChanges(
+            projectId,
+            cached.key.watermark,
+            controller.signal,
+          );
+          if (!active) return;
+          if (delta.changes.length === 0) {
+            const unchanged = { ...cached.value, readModel: delta.readModel };
+            setTile(unchanged);
+            await displayCache.write({
+              installation: window.location.host,
+              projectId,
+              space: 'hive',
+              schemaVersion: delta.readModel.schemaVersion,
+              watermark: delta.watermark,
+              permissionGeneration: version.permissionGeneration,
+              deletionGeneration: version.deletionGeneration,
+              layoutVersion: unchanged.layoutVersion,
+              queryKey: tileKey,
+            }, unchanged);
+            return;
+          }
+          // A delta anywhere in the Project can move deterministic layout
+          // coordinates, so reconcile only this visible bounded tile.
+        }
+        const nextTile = await controlCenterClient.hiveTiles(
+          { projectId, ...tileWindow, limit: 1200 },
+          controller.signal,
+        );
+        if (!active) return;
+        setTile(nextTile);
+        await displayCache.write({
+          installation: window.location.host,
+          projectId,
+          space: 'hive',
+          schemaVersion: nextTile.readModel.schemaVersion,
+          watermark: nextTile.readModel.watermark,
+          permissionGeneration: version.permissionGeneration,
+          deletionGeneration: version.deletionGeneration,
+          layoutVersion: nextTile.layoutVersion,
+          queryKey: tileKey,
+        }, nextTile);
+      } catch (failure) {
+        if (!controller.signal.aborted && active) setError(failure);
+      }
+    })();
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [
     projectId,
-    currentPermissionGeneration,
+    tileKey,
     tileWindow.minTileQ,
     tileWindow.maxTileQ,
     tileWindow.minTileR,
@@ -111,7 +154,7 @@ export default function CognitionHivePage({ eyebrow, title }: PageEntryProps) {
     const controller = new AbortController();
     void loadList(undefined, controller.signal);
     return () => controller.abort();
-  }, [projectId, currentPermissionGeneration]);
+  }, [projectId]);
 
   const cells = useMemo(() => tile?.cells ?? [], [tile]);
   const select = (cognitionId: string, target: HTMLElement) => {

@@ -38,4 +38,29 @@ describe('ReadModelStore', () => {
     expect(store.status('hive')).toMatchObject({ watermark: 0, pendingReceipts: 1 });
     expect(store.claimDue(Date.now(), 10, 1_000)).toHaveLength(1);
   });
+
+  it('pages a large Project delta without skipping mutations at a numeric watermark boundary', () => {
+    const store = new ReadModelStore(db);
+    store.recordAppliedProjectionChanges({
+      space: 'sources',
+      entityKind: 'SOURCE',
+      entityId: 'delete-operation-1',
+      appliedAtMs: 20,
+      changes: Array.from({ length: 201 }, (_, index) => ({
+        projectId: 'project-1',
+        entityId: `source-${index + 1}`,
+        kind: 'delete' as const,
+      })),
+    });
+
+    const first = store.receiptChanges('sources', 'project-1', 0, 200);
+    const second = store.receiptChanges('sources', 'project-1', first.watermark, 200);
+
+    expect(first.changes).toHaveLength(200);
+    expect(second.changes).toHaveLength(1);
+    expect(second.watermark).toBe(store.status('sources').watermark);
+    expect(
+      new Set([...first.changes, ...second.changes].map((change) => change.entityId)).size,
+    ).toBe(201);
+  });
 });

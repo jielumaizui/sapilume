@@ -1,13 +1,17 @@
 import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
-import type { LifecycleOperation, LifecycleParticipant, ParticipantResult } from '../../modules/data-lifecycle/data-lifecycle.js';
+import type {
+  LifecycleOperation,
+  LifecycleParticipant,
+  ParticipantResult,
+} from '../../modules/data-lifecycle/data-lifecycle.js';
 import { layoutHive, shortestHivePath, type HiveLayoutInput } from './hive-layout.js';
 import type { HiveCell, HiveChange, HiveEdge, HiveTile } from './read-model-contract.js';
-import type { ReadModelStore } from './read-model-store.js';
+import type { ReadModelProjectionChange, ReadModelStore } from './read-model-store.js';
 
 interface CurrentCognitionRow {
   cognition_id: string;
   cognitive_revision_id: string;
-  project_id: string;
+  origin_project_id: string;
   statement: string;
   cognition_type: string;
   effective_scope: string;
@@ -30,6 +34,7 @@ interface CellRow {
   cognition_id: string;
   cognitive_revision_id: string;
   project_id: string;
+  origin_project_id: string;
   title: string;
   cognition_type: string;
   effective_scope: string;
@@ -40,10 +45,13 @@ interface CellRow {
   layout_version: number;
 }
 
-function sameCell(row: CellRow, expected: HiveCell): boolean {
+function sameCell(row: CellRow, expected: HiveCell, originProjectId: string): boolean {
   return row.cognitive_revision_id === expected.cognitiveRevisionId &&
-    row.project_id === expected.projectId && row.title === expected.title &&
-    row.cognition_type === expected.cognitionType && row.effective_scope === expected.effectiveScope &&
+    row.project_id === expected.projectId &&
+    row.origin_project_id === originProjectId &&
+    row.title === expected.title &&
+    row.cognition_type === expected.cognitionType &&
+    row.effective_scope === expected.effectiveScope &&
     row.axial_q === expected.axialQ && row.axial_r === expected.axialR &&
     row.tile_q === expected.tileQ && row.tile_r === expected.tileR;
 }
@@ -76,31 +84,83 @@ function toCell(row: CellRow): HiveCell {
 /** Rebuildable, deterministic Hive display model. It never writes cg_* truth. */
 export class CognitionHiveReadModel implements LifecycleParticipant {
   readonly participantId = 'cognition-hive-read-model';
+
   constructor(private readonly db: SqliteDatabase, private readonly store: ReadModelStore) {}
 
-  applyCognition(cognitionId: string, nowMs = Date.now()): void {
-    const current = this.db.get<{ project_id: string }>(
-      `SELECT revision.scope_project_id AS project_id
+  /**
+   * One canonical head can be visible in several Projects when USER_GLOBAL.
+   * Existing materializations are included so a later scope narrowing removes
+   * the formerly global cells rather than leaving them orphaned.
+   */
+  applyCognition(cognitionId: string, nowMs = Date.now()): readonly ReadModelProjectionChange[] {
+    const previousProjects = this.db.all<{ project_id: string }>(
+      'SELECT project_id FROM app_cognition_hive_cells WHERE cognition_id = ?',
+      cognitionId,
+    );
+    const current = this.db.get<{ origin_project_id: string; effective_scope: string }>(
+      `SELECT revision.scope_project_id AS origin_project_id, revision.effective_scope
        FROM cg_cognitions AS cognition
        JOIN cg_revisions AS revision ON revision.cognitive_revision_id = cognition.current_revision_id
        WHERE cognition.cognition_id = ?`,
       cognitionId,
     );
-    if (current === undefined) {
-      this.db.run('DELETE FROM app_cognition_hive_cells WHERE cognition_id = ?', cognitionId);
-      return;
+    const projects = new Set(previousProjects.map((row) => row.project_id));
+    if (current !== undefined) {
+      projects.add(current.origin_project_id);
+      if (current.effective_scope === 'USER_GLOBAL') {
+        for (const project of this.db.all<{ project_id: string }>('SELECT project_id FROM uc_projects')) {
+          projects.add(project.project_id);
+        }
+      }
     }
-    this.rebuildProject(current.project_id, nowMs);
+    const changes: ReadModelProjectionChange[] = [];
+    for (const projectId of projects) {
+      if (!this.rebuildProject(projectId, nowMs)) continue;
+      const visible = this.db.get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM app_cognition_hive_cells
+         WHERE project_id = ? AND cognition_id = ?`,
+        projectId,
+        cognitionId,
+      )?.n === 1;
+      changes.push({ projectId, entityId: cognitionId, kind: visible ? 'upsert' : 'delete' });
+    }
+    return changes;
   }
 
-  rebuildProject(projectId: string, nowMs = Date.now()): void {
+  /** First read of a Project materializes existing USER_GLOBAL heads. */
+  ensureProject(projectId: string, nowMs = Date.now()): void {
+    if (
+      this.db.get<{ project_id: string }>(
+        'SELECT project_id FROM app_cognition_hive_layout_meta WHERE project_id = ?',
+        projectId,
+      ) === undefined
+    ) {
+      this.rebuildProject(projectId, nowMs);
+    }
+  }
+
+  /** Rebuilds one visible Project graph and reports whether its support state changed. */
+  rebuildProject(projectId: string, nowMs = Date.now()): boolean {
     const current = this.db.all<CurrentCognitionRow>(
-      `SELECT cognition.cognition_id, revision.cognitive_revision_id, revision.scope_project_id AS project_id,
+      `SELECT cognition.cognition_id, revision.cognitive_revision_id,
+              revision.scope_project_id AS origin_project_id,
               revision.statement, revision.type AS cognition_type, revision.effective_scope
        FROM cg_cognitions AS cognition
        JOIN cg_revisions AS revision ON revision.cognitive_revision_id = cognition.current_revision_id
        WHERE cognition.lifecycle = 'ACTIVE' AND revision.deleted_at_ms IS NULL
-         AND revision.scope_project_id = ?
+         AND (revision.scope_project_id = ? OR revision.effective_scope = 'USER_GLOBAL')
+         AND NOT EXISTS (
+           SELECT 1 FROM cg_source_change_suspensions AS suspension
+           WHERE suspension.cognition_id = cognition.cognition_id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM cg_revision_evidence AS evidence
+           JOIN se_source_revisions AS source_revision
+             ON source_revision.source_revision_id = evidence.source_revision_id
+           JOIN dl_deletion_tombstones AS tombstone
+             ON tombstone.target_type = 'source' AND tombstone.source_id = source_revision.source_id
+           WHERE evidence.cognitive_revision_id = revision.cognitive_revision_id
+         )
        ORDER BY cognition.cognition_id`,
       projectId,
     );
@@ -126,64 +186,68 @@ export class CognitionHiveReadModel implements LifecycleParticipant {
       (row): HiveLayoutInput => ({
         cognitionId: row.cognition_id,
         cognitiveRevisionId: row.cognitive_revision_id,
-        projectId: row.project_id,
+        projectId,
         title: shortTitle(row.statement),
         cognitionType: row.cognition_type,
         effectiveScope: row.effective_scope,
       }),
     );
+    const origins = new Map(current.map((row) => [row.cognition_id, row.origin_project_id] as const));
     const relationEdges = relations.map((row) => ({
       cognitionId: row.cognition_id,
       relatedCognitionId: row.related_cognition_id,
       relation: row.relation,
     }));
-    // A receipt can be duplicated or arrive after a newer receipt. Rebuilding
-    // an identical graph must not churn layout/cache versions.
     const currentVersion = previous?.layout_version ?? 1;
     const proposed = layoutHive(inputs, relationEdges, currentVersion);
     const persistedCells = this.db.all<CellRow>(
-      `SELECT cognition_id, cognitive_revision_id, project_id, title, cognition_type, effective_scope,
-              axial_q, axial_r, tile_q, tile_r, layout_version
+      `SELECT cognition_id, cognitive_revision_id, project_id, origin_project_id,
+              title, cognition_type, effective_scope, axial_q, axial_r, tile_q, tile_r, layout_version
        FROM app_cognition_hive_cells WHERE project_id = ? ORDER BY cognition_id`,
       projectId,
     );
     const persistedEdges = this.db.all<RelationRow>(
-      `SELECT edge.cognition_id, edge.related_cognition_id, edge.relation
-       FROM app_cognition_hive_edges AS edge
-       JOIN app_cognition_hive_cells AS cell ON cell.cognition_id = edge.cognition_id
-       WHERE cell.project_id = ? ORDER BY edge.cognition_id, edge.related_cognition_id, edge.relation`,
+      `SELECT cognition_id, related_cognition_id, relation
+       FROM app_cognition_hive_edges
+       WHERE project_id = ? ORDER BY cognition_id, related_cognition_id, relation`,
       projectId,
     );
     if (
       previous !== undefined &&
       persistedCells.length === proposed.cells.length &&
-      persistedCells.every((row, index) => sameCell(row, proposed.cells[index]!)) &&
+      persistedCells.every((row, index) => {
+        const expected = proposed.cells[index]!;
+        const origin = origins.get(expected.cognitionId);
+        return origin !== undefined && sameCell(row, expected, origin);
+      }) &&
       persistedEdges.map((edge) => edgeKey({
         cognitionId: edge.cognition_id,
         relatedCognitionId: edge.related_cognition_id,
         relation: edge.relation,
       })).join('\n') === proposed.edges.map(edgeKey).join('\n')
     ) {
-      return;
+      return false;
     }
     const layoutVersion = (previous?.layout_version ?? 0) + 1;
-    const layout = layoutHive(
-      inputs,
-      relationEdges,
-      layoutVersion,
-    );
+    const layout = layoutHive(inputs, relationEdges, layoutVersion);
     this.db.transaction(() => {
-      this.db.run('DELETE FROM app_cognition_hive_edges WHERE cognition_id IN (SELECT cognition_id FROM app_cognition_hive_cells WHERE project_id = ?)', projectId);
+      this.db.run('DELETE FROM app_cognition_hive_edges WHERE project_id = ?', projectId);
       this.db.run('DELETE FROM app_cognition_hive_cells WHERE project_id = ?', projectId);
       for (const cell of layout.cells) {
+        const originProjectId = origins.get(cell.cognitionId);
+        if (originProjectId === undefined) {
+          throw new Error('Hive origin is missing from current cognition facts');
+        }
         this.db.run(
           `INSERT INTO app_cognition_hive_cells (
-             cognition_id, cognitive_revision_id, project_id, title, cognition_type, effective_scope,
+             project_id, cognition_id, cognitive_revision_id, origin_project_id,
+             title, cognition_type, effective_scope,
              axial_q, axial_r, tile_q, tile_r, layout_version, row_updated_at_ms
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          projectId,
           cell.cognitionId,
           cell.cognitiveRevisionId,
-          cell.projectId,
+          originProjectId,
           cell.title,
           cell.cognitionType,
           cell.effectiveScope,
@@ -197,8 +261,10 @@ export class CognitionHiveReadModel implements LifecycleParticipant {
       }
       for (const edge of layout.edges) {
         this.db.run(
-          `INSERT OR IGNORE INTO app_cognition_hive_edges (cognition_id, related_cognition_id, relation)
-           VALUES (?, ?, ?)`,
+          `INSERT OR IGNORE INTO app_cognition_hive_edges
+             (project_id, cognition_id, related_cognition_id, relation)
+           VALUES (?, ?, ?, ?)`,
+          projectId,
           edge.cognitionId,
           edge.relatedCognitionId,
           edge.relation,
@@ -214,6 +280,7 @@ export class CognitionHiveReadModel implements LifecycleParticipant {
         nowMs,
       );
     });
+    return true;
   }
 
   tile(input: {
@@ -224,14 +291,15 @@ export class CognitionHiveReadModel implements LifecycleParticipant {
     maxTileR: number;
     limit: number;
   }): HiveTile {
+    this.ensureProject(input.projectId);
     const meta = this.db.get<{ layout_version: number }>(
       'SELECT layout_version FROM app_cognition_hive_layout_meta WHERE project_id = ?',
       input.projectId,
     );
     const layoutVersion = meta?.layout_version ?? 1;
     const cells = this.db.all<CellRow>(
-      `SELECT cognition_id, cognitive_revision_id, project_id, title, cognition_type, effective_scope,
-              axial_q, axial_r, tile_q, tile_r, layout_version
+      `SELECT cognition_id, cognitive_revision_id, project_id, origin_project_id,
+              title, cognition_type, effective_scope, axial_q, axial_r, tile_q, tile_r, layout_version
        FROM app_cognition_hive_cells
        WHERE project_id = ? AND tile_q BETWEEN ? AND ? AND tile_r BETWEEN ? AND ?
        ORDER BY cognition_id LIMIT ?`,
@@ -251,30 +319,34 @@ export class CognitionHiveReadModel implements LifecycleParticipant {
                   cognition.axial_q AS cognition_axial_q, cognition.axial_r AS cognition_axial_r,
                   related.axial_q AS related_axial_q, related.axial_r AS related_axial_r
            FROM app_cognition_hive_edges AS edge
-           JOIN app_cognition_hive_cells AS cognition ON cognition.cognition_id = edge.cognition_id
-           JOIN app_cognition_hive_cells AS related ON related.cognition_id = edge.related_cognition_id
-           WHERE edge.cognition_id IN (${ids.map(() => '?').join(', ')})
-              OR edge.related_cognition_id IN (${ids.map(() => '?').join(', ')})
+           JOIN app_cognition_hive_cells AS cognition
+             ON cognition.project_id = edge.project_id AND cognition.cognition_id = edge.cognition_id
+           JOIN app_cognition_hive_cells AS related
+             ON related.project_id = edge.project_id AND related.cognition_id = edge.related_cognition_id
+           WHERE edge.project_id = ?
+             AND (edge.cognition_id IN (${ids.map(() => '?').join(', ')})
+                  OR edge.related_cognition_id IN (${ids.map(() => '?').join(', ')}))
            ORDER BY edge.cognition_id, edge.related_cognition_id, edge.relation`,
+          input.projectId,
           ...ids,
           ...ids,
-    ).map((edge): HiveEdge => {
-      const sourceIsVisible = visibleIds.has(edge.cognition_id);
-      const from = sourceIsVisible
-        ? { q: edge.cognition_axial_q, r: edge.cognition_axial_r }
-        : { q: edge.related_axial_q, r: edge.related_axial_r };
-      const related = sourceIsVisible
-        ? { q: edge.related_axial_q, r: edge.related_axial_r }
-        : { q: edge.cognition_axial_q, r: edge.cognition_axial_r };
-      return {
-        cognitionId: sourceIsVisible ? edge.cognition_id : edge.related_cognition_id,
-        relatedCognitionId: sourceIsVisible ? edge.related_cognition_id : edge.cognition_id,
-        relation: edge.relation,
-        relatedAxialQ: related.q,
-        relatedAxialR: related.r,
-        path: shortestHivePath(from, related).map(({ q, r }) => ({ axialQ: q, axialR: r })),
-      };
-    });
+        ).map((edge): HiveEdge => {
+          const sourceIsVisible = visibleIds.has(edge.cognition_id);
+          const from = sourceIsVisible
+            ? { q: edge.cognition_axial_q, r: edge.cognition_axial_r }
+            : { q: edge.related_axial_q, r: edge.related_axial_r };
+          const related = sourceIsVisible
+            ? { q: edge.related_axial_q, r: edge.related_axial_r }
+            : { q: edge.cognition_axial_q, r: edge.cognition_axial_r };
+          return {
+            cognitionId: sourceIsVisible ? edge.cognition_id : edge.related_cognition_id,
+            relatedCognitionId: sourceIsVisible ? edge.related_cognition_id : edge.cognition_id,
+            relation: edge.relation,
+            relatedAxialQ: related.q,
+            relatedAxialR: related.r,
+            path: shortestHivePath(from, related).map(({ q, r }) => ({ axialQ: q, axialR: r })),
+          };
+        });
     return { layoutVersion, cells, edges };
   }
 
@@ -285,6 +357,7 @@ export class CognitionHiveReadModel implements LifecycleParticipant {
     cognitionType: string | null;
     effectiveScope: string | null;
   }): HiveCell[] {
+    this.ensureProject(input.projectId);
     const predicates = ['project_id = ?'];
     const parameters: Array<string | number> = [input.projectId];
     if (input.cognitionType !== null) {
@@ -301,8 +374,8 @@ export class CognitionHiveReadModel implements LifecycleParticipant {
     }
     parameters.push(input.limit);
     return this.db.all<CellRow>(
-      `SELECT cognition_id, cognitive_revision_id, project_id, title, cognition_type, effective_scope,
-              axial_q, axial_r, tile_q, tile_r, layout_version
+      `SELECT cognition_id, cognitive_revision_id, project_id, origin_project_id,
+              title, cognition_type, effective_scope, axial_q, axial_r, tile_q, tile_r, layout_version
        FROM app_cognition_hive_cells WHERE ${predicates.join(' AND ')}
        ORDER BY cognition_id LIMIT ?`,
       ...parameters,
@@ -313,14 +386,15 @@ export class CognitionHiveReadModel implements LifecycleParticipant {
     readonly watermark: number;
     readonly changes: readonly HiveChange[];
   } {
-    const receiptChanges = this.store.hiveReceiptChanges(afterWatermark);
-    const ids = [...new Set(receiptChanges.map((change) => change.cognitionId))];
+    this.ensureProject(projectId);
+    const receiptChanges = this.store.receiptChanges('hive', projectId, afterWatermark);
+    const ids = [...new Set(receiptChanges.changes.map((change) => change.entityId))];
     const current = new Map(
       (ids.length === 0
         ? []
         : this.db.all<CellRow>(
-            `SELECT cognition_id, cognitive_revision_id, project_id, title, cognition_type, effective_scope,
-                    axial_q, axial_r, tile_q, tile_r, layout_version
+            `SELECT cognition_id, cognitive_revision_id, project_id, origin_project_id,
+                    title, cognition_type, effective_scope, axial_q, axial_r, tile_q, tile_r, layout_version
              FROM app_cognition_hive_cells
              WHERE project_id = ? AND cognition_id IN (${ids.map(() => '?').join(', ')})`,
             projectId,
@@ -328,21 +402,9 @@ export class CognitionHiveReadModel implements LifecycleParticipant {
           )
       ).map((row) => [row.cognition_id, toCell(row)] as const),
     );
-    const status = this.store.status('hive');
-    const knownInProject = new Set(
-      ids.length === 0
-        ? []
-        : this.db.all<{ cognition_id: string }>(
-            `SELECT cognition.cognition_id FROM cg_cognitions AS cognition
-             JOIN cg_revisions AS revision ON revision.cognitive_revision_id = cognition.current_revision_id
-             WHERE revision.scope_project_id = ? AND cognition.cognition_id IN (${ids.map(() => '?').join(', ')})`,
-            projectId,
-            ...ids,
-          ).map((row) => row.cognition_id),
-    );
     return {
-      watermark: status.watermark,
-      changes: ids.filter((cognitionId) => knownInProject.has(cognitionId)).map((cognitionId) => {
+      watermark: receiptChanges.watermark,
+      changes: ids.map((cognitionId) => {
         const cell = current.get(cognitionId) ?? null;
         return { kind: cell === null ? 'delete' : 'upsert', cognitionId, cell };
       }),
@@ -353,7 +415,7 @@ export class CognitionHiveReadModel implements LifecycleParticipant {
     return operation.operationKind === 'DELETE_SOURCE';
   }
 
-  apply(operation: LifecycleOperation): Promise<ParticipantResult> {
+  apply(operation: LifecycleOperation): ParticipantResult {
     if (!this.supports(operation)) throw new Error('unsupported read-model lifecycle operation');
     const sourceIds = operation.targetIdentityKind === 'SOURCE_ID'
       ? [operation.sourceId]
@@ -372,19 +434,47 @@ export class CognitionHiveReadModel implements LifecycleParticipant {
             operation.conversation.projectId,
           ).map((row) => row.source_id)
         : [];
+    const removed: ReadModelProjectionChange[] = [];
     for (const sourceId of sourceIds) {
-      this.db.run(
-        `DELETE FROM app_cognition_hive_cells
+      const cells = this.db.all<{ project_id: string; cognition_id: string }>(
+        `SELECT project_id, cognition_id FROM app_cognition_hive_cells
          WHERE cognition_id IN (
-           SELECT DISTINCT cognition.cognition_id FROM cg_cognitions AS cognition
-           JOIN cg_revisions AS revision ON revision.cognitive_revision_id = cognition.current_revision_id
+           SELECT DISTINCT revision.cognition_id FROM cg_revisions AS revision
            JOIN cg_revision_evidence AS evidence ON evidence.cognitive_revision_id = revision.cognitive_revision_id
            JOIN se_source_revisions AS source_revision ON source_revision.source_revision_id = evidence.source_revision_id
            WHERE source_revision.source_id = ?
          )`,
         sourceId,
       );
+      this.db.run(
+        `DELETE FROM app_cognition_hive_cells
+         WHERE cognition_id IN (
+           -- The Cognition participant may later replace this head without the
+           -- deleted provenance. Historical links still identify the visible
+           -- cell that must disappear immediately.
+           SELECT DISTINCT revision.cognition_id FROM cg_revisions AS revision
+           JOIN cg_revision_evidence AS evidence ON evidence.cognitive_revision_id = revision.cognitive_revision_id
+           JOIN se_source_revisions AS source_revision ON source_revision.source_revision_id = evidence.source_revision_id
+           WHERE source_revision.source_id = ?
+         )`,
+        sourceId,
+      );
+      removed.push(...cells.map((cell) => ({
+        projectId: cell.project_id,
+        entityId: cell.cognition_id,
+        kind: 'delete' as const,
+      })));
     }
-    return Promise.resolve({ outcome: 'APPLIED' });
+    const latestByEntity = new Map(
+      removed.map((change) => [change.projectId + '\u0000' + change.entityId, change] as const),
+    );
+    this.store.recordAppliedProjectionChanges({
+      space: 'hive',
+      entityKind: 'SOURCE',
+      entityId: operation.operationId,
+      appliedAtMs: Date.now(),
+      changes: [...latestByEntity.values()],
+    });
+    return { outcome: 'APPLIED' };
   }
 }

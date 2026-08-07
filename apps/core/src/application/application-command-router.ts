@@ -1,8 +1,6 @@
 import type { Cognition } from '../modules/cognition/cognition.js';
 import {
   CognitionCommandInvalid,
-  ENABLED_EXPLICIT_COMMAND_KINDS,
-  CognitionOperationNotAvailable,
   type CognitionCommandKind,
   type CognitionCommandView,
   type CognitionTargetHint,
@@ -98,7 +96,6 @@ export class ApplicationCommandRouter {
 
   /** Browser entry: the project comes from the validated request body. */
   async submitBrowserCommand(input: BrowserCognitionCommandInput): Promise<CognitionCommandOutcome> {
-    this.requireEnabled(input.kind);
     const projectKnown = this.dependencies.userControl
       .listProjects()
       .some((project) => project.projectId === input.projectId);
@@ -126,7 +123,6 @@ export class ApplicationCommandRouter {
   async submitConnectorCommand(
     input: ConnectorCognitionCommandInput,
   ): Promise<CognitionCommandOutcome> {
-    this.requireEnabled(input.kind);
     const resolution = this.dependencies.userControl.resolveAgentProject({
       agentRegistrationId: input.agentRegistrationId,
       connectorInstallationId: input.connectorInstallationId,
@@ -175,12 +171,6 @@ export class ApplicationCommandRouter {
 
   private commandAgentRegistrationId(commandId: string): string | null {
     return this.dependencies.cognition.commandAgentRegistrationId(commandId);
-  }
-
-  private requireEnabled(kind: CognitionCommandKind): void {
-    if (!ENABLED_EXPLICIT_COMMAND_KINDS.includes(kind as never)) {
-      throw new CognitionOperationNotAvailable(kind);
-    }
   }
 
   private async driveAndProject(operationId: string): Promise<CognitionCommandOutcome> {

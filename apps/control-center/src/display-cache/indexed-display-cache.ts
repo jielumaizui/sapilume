@@ -12,6 +12,8 @@ export interface DisplayCacheKey {
   readonly permissionGeneration: number;
   readonly deletionGeneration: number;
   readonly layoutVersion: number | null;
+  /** Bounded view/filter identity; a cached Hive tile is not a universal map. */
+  readonly queryKey: string | null;
 }
 
 export interface DisplayCacheRecord<T> {
@@ -24,6 +26,8 @@ export interface DisplayCacheScope {
   readonly installation: string;
   readonly projectId: string;
   readonly space: DisplayCacheKey['space'];
+  /** Required for a bounded view such as a Hive tile. */
+  readonly queryKey?: string | null;
 }
 
 export interface DisplayCacheBackend {
@@ -42,11 +46,18 @@ export function displayCacheKey(key: DisplayCacheKey): string {
     key.permissionGeneration,
     key.deletionGeneration,
     key.layoutVersion ?? 'none',
+    key.queryKey ?? 'none',
   ].join('\u0000');
 }
 
 function latestDisplayCacheKey(scope: DisplayCacheScope): string {
-  return ['latest', scope.installation, scope.projectId, scope.space].join('\u0000');
+  return [
+    'latest',
+    scope.installation,
+    scope.projectId,
+    scope.space,
+    scope.queryKey ?? 'none',
+  ].join('\u0000');
 }
 
 /** Node-test backend. Browser integration tests use IndexedDB itself. */
@@ -128,7 +139,12 @@ export class IndexedDisplayCache {
     const pointer = await this.backend.get<DisplayCacheKey>(latestDisplayCacheKey(scope));
     if (pointer === null) return null;
     const key = pointer.value;
-    if (key.installation !== scope.installation || key.projectId !== scope.projectId || key.space !== scope.space) {
+    if (
+      key.installation !== scope.installation ||
+      key.projectId !== scope.projectId ||
+      key.space !== scope.space ||
+      key.queryKey !== (scope.queryKey ?? null)
+    ) {
       return null;
     }
     return this.read<T>(key);
@@ -137,12 +153,25 @@ export class IndexedDisplayCache {
   async write<T>(key: DisplayCacheKey, value: T): Promise<void> {
     const storedAtMs = Date.now();
     await this.backend.put(displayCacheKey(key), { key, value, storedAtMs });
-    await this.backend.put(latestDisplayCacheKey(key), { key, value: key, storedAtMs });
+    await this.backend.put(
+      latestDisplayCacheKey({
+        installation: key.installation,
+        projectId: key.projectId,
+        space: key.space,
+        queryKey: key.queryKey,
+      }),
+      { key, value: key, storedAtMs },
+    );
   }
 
   async invalidate(key: DisplayCacheKey): Promise<void> {
     await this.backend.delete(displayCacheKey(key));
-    const latestKey = latestDisplayCacheKey(key);
+    const latestKey = latestDisplayCacheKey({
+      installation: key.installation,
+      projectId: key.projectId,
+      space: key.space,
+      queryKey: key.queryKey,
+    });
     const pointer = await this.backend.get<DisplayCacheKey>(latestKey);
     if (pointer !== null && displayCacheKey(pointer.value) === displayCacheKey(key)) {
       await this.backend.delete(latestKey);

@@ -40,3 +40,33 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.actionRow,
+.dialogActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.dialogForm {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 22px;
+}
+
+.dialogForm textarea {
+  min-height: 120px;
+  resize: vertical;
+}
+
+.dialogForm fieldset,
+fieldset.dialogForm {
+  border: 0;
+  padding: 0;
+}
+
+fieldset.dialogForm label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}

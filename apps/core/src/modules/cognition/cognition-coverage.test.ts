@@ -559,7 +559,7 @@ describe('Cognition automatic coverage (F1-06)', () => {
     expect(streamState()?.contiguous_covered_through_seq).toBe(0);
   });
 
-  it('a deleted source discards pending work and the FTS entry never resurrects', async () => {
+  it('a deleted source never resurrects its cognition in FTS while later independent stream work remains usable', async () => {
     const turn = captureTurn(stack, {
       prompt: 'doomed turn content',
       stop: 'reply',
@@ -570,19 +570,61 @@ describe('Cognition automatic coverage (F1-06)', () => {
     await driveAll(stack);
     expect(stack.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_cognitions')?.n).toBe(1);
     expect(stack.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_cognition_fts')?.n).toBe(1);
+    const deletedCognitionId = stack.db.get<{ cognition_id: string }>(
+      'SELECT cognition_id FROM cg_cognitions',
+    )?.cognition_id;
+    if (deletedCognitionId === undefined) {
+      throw new Error('the deleted-source fixture did not create a cognition');
+    }
 
-    // New pending work for the same stream, then the delete barrier lands.
-    captureTurn(stack, { prompt: 'follow-up', stop: 'reply two', nativeTurnId: 'turn-2' });
+    // A later turn is a distinct Source even though it belongs to the same
+    // stream. Deleting the first Source must not silently suppress it.
+    const followUp = captureTurn(stack, {
+      prompt: 'follow-up',
+      stop: 'reply two',
+      nativeTurnId: 'turn-2',
+    });
     wakeStream(stack);
     const deletion = stack.dataLifecycle.requestDeleteSource(turn.sourceId);
     expect(deletion.completed).toBe(true);
     await driveAll(stack);
 
-    // The FTS entry of the deleted source's cognition is gone for good.
-    expect(stack.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_cognition_fts')?.n).toBe(0);
-    // A rebuild never resurrects it (barrier-checked projection read).
-    stack.lexicalIndex.rebuildIfFailed(Date.now());
+    // The old head is retracted and never remains in FTS. The second Source
+    // is allowed to produce its own current cognition.
+    expect(
+      stack.db.get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM app_cognition_fts WHERE cognition_id = ?',
+        deletedCognitionId,
+      )?.n,
+    ).toBe(0);
+    const survivingProjection = stack.db.get<{ revision_id: string; cognition_id: string }>(
+      'SELECT revision_id, cognition_id FROM app_cognition_fts',
+    );
+    expect(survivingProjection?.revision_id).toEqual(expect.any(String));
+    expect(survivingProjection?.cognition_id).not.toBe(deletedCognitionId);
+    expect(
+      stack.db.get<{ source_id: string }>('SELECT source_id FROM se_sources WHERE source_id = ?', followUp.sourceId),
+    ).toEqual({ source_id: followUp.sourceId });
+
+    // Trigger the actual terminal-failure rebuild path rather than merely
+    // calling rebuildIfFailed when nothing is failed. Rebuild reads current
+    // owner truth, so the withdrawn Source must still stay out of FTS.
+    if (survivingProjection === undefined) {
+      throw new Error('the independent follow-up source was not projected');
+    }
+    stack.db.run(
+      `UPDATE app_cognition_fts_work_receipts
+       SET status = 'failed', applied_at_ms = NULL, last_error_code = 'TEST_REBUILD'
+       WHERE revision_id = ?`,
+      survivingProjection.revision_id,
+    );
+    expect(stack.lexicalIndex.rebuildIfFailed(Date.now())).toBe(1);
     await driveAll(stack);
-    expect(stack.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_cognition_fts')?.n).toBe(0);
+    expect(
+      stack.db.get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM app_cognition_fts WHERE cognition_id = ?',
+        deletedCognitionId,
+      )?.n,
+    ).toBe(0);
   });
 });

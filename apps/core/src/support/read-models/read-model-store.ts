@@ -9,6 +9,18 @@ import {
   type ReadModelStatus,
 } from './read-model-contract.js';
 
+/** One content-free visible-space mutation for a browser delta. */
+export interface ReadModelProjectionChange {
+  readonly projectId: string;
+  readonly entityId: string;
+  readonly kind: 'upsert' | 'delete';
+}
+
+export interface ReadModelReceiptChanges {
+  readonly watermark: number;
+  readonly changes: readonly ReadModelProjectionChange[];
+}
+
 export class ReadModelStoreCorrupt extends Error {
   readonly code = 'READ_MODEL_STORE_CORRUPT';
 
@@ -24,6 +36,11 @@ const ENTITY_KINDS = new Set<ReadModelEntityKind>(['SOURCE', 'OPERATION', 'COGNI
 /** SQLite adapter for app_read_model_* only; it never owns canonical facts. */
 export class ReadModelStore {
   constructor(private readonly db: SqliteDatabase) {}
+
+  /** Lets a projection write and its receipt/state transition share one commit. */
+  transact<T>(operation: () => T): T {
+    return this.db.transaction(operation);
+  }
 
   claimDue(nowMs: number, limit: number, leaseMs: number): ReadModelReceiptClaim[] {
     const due = this.db.all<{ receipt_seq: number }>(
@@ -126,34 +143,58 @@ export class ReadModelStore {
   }
 
   completeClaim(claim: ReadModelReceiptClaim, appliedAtMs: number): void {
+    this.db.transaction(() => this.completeClaimLocked(claim, appliedAtMs, []));
+  }
+
+  /**
+   * Applies a rebuildable projection and advances its receipt atomically. A
+   * projection crash therefore cannot leave a completed watermark without the
+   * row (or delta) it promises.
+   */
+  completeClaimWithProjection(
+    claim: ReadModelReceiptClaim,
+    appliedAtMs: number,
+    apply: () => readonly ReadModelProjectionChange[],
+  ): void {
     this.db.transaction(() => {
-      if (
-        this.db.run(
-          `UPDATE app_read_model_work_receipts
-           SET status = 'done', applied_at_ms = ?, claim_token = NULL, claimed_at_ms = NULL,
-               lease_until_ms = NULL, next_run_at_ms = NULL
-           WHERE receipt_seq = ? AND claim_token = ? AND status = 'processing'`,
-          appliedAtMs,
-          claim.receiptSeq,
-          claim.claimToken,
-        ).changes !== 1
-      ) {
-        throw new ReadModelStoreCorrupt();
-      }
-      if (
-        this.db.run(
-          `UPDATE app_read_model_watermarks
-           SET watermark = MAX(watermark, ?), updated_at_ms = ?
-           WHERE space = ? AND schema_version = ?`,
-          claim.receiptSeq,
-          appliedAtMs,
-          claim.space,
-          READ_MODEL_SCHEMA_VERSION,
-        ).changes !== 1
-      ) {
-        throw new ReadModelStoreCorrupt();
-      }
+      const changes = apply();
+      this.completeClaimLocked(claim, appliedAtMs, changes);
     });
+  }
+
+  /** Records a synchronous lifecycle projection mutation in the same DB transaction. */
+  recordAppliedProjectionChanges(input: {
+    space: ReadModelSpace;
+    entityKind: ReadModelEntityKind;
+    entityId: string;
+    appliedAtMs: number;
+    changes: readonly ReadModelProjectionChange[];
+  }): void {
+    // A numeric watermark can safely page only at a receipt boundary. Give
+    // every visible entity mutation its own already-complete receipt rather
+    // than allowing a 200-row response to split one multi-entity receipt and
+    // silently skip the tail on the next watermark request.
+    const latestByEntity = new Map<string, ReadModelProjectionChange>();
+    for (const change of input.changes) {
+      latestByEntity.set(`${change.projectId}\u0000${change.entityId}`, change);
+    }
+    for (const change of latestByEntity.values()) {
+      const inserted = this.db.run(
+        `INSERT INTO app_read_model_work_receipts
+           (space, entity_kind, entity_id, status, created_at_ms, applied_at_ms)
+         VALUES (?, ?, ?, 'done', ?, ?)`,
+        input.space,
+        input.entityKind,
+        input.entityId,
+        input.appliedAtMs,
+        input.appliedAtMs,
+      );
+      const receiptSeq = Number(inserted.lastInsertRowid);
+      if (!Number.isSafeInteger(receiptSeq) || receiptSeq < 1) {
+        throw new ReadModelStoreCorrupt();
+      }
+      this.advanceWatermarkAndRecordChanges(input.space, receiptSeq, input.appliedAtMs, [change]);
+    }
   }
 
   failClaimRetry(
@@ -227,12 +268,118 @@ export class ReadModelStore {
     };
   }
 
-  hiveReceiptChanges(afterWatermark: number): Array<{ receiptSeq: number; cognitionId: string }> {
-    return this.db.all<{ receipt_seq: number; entity_id: string }>(
-      `SELECT receipt_seq, entity_id FROM app_read_model_work_receipts
-       WHERE space = 'hive' AND status = 'done' AND receipt_seq > ?
-       ORDER BY receipt_seq`,
+  /**
+   * Returns at most `limit` Project-visible deltas. If the selected window is
+   * complete, the current space watermark is safe even when other Projects'
+   * receipts advanced it; otherwise the caller continues from the last
+   * selected receipt.
+   */
+  receiptChanges(
+    space: ReadModelSpace,
+    projectId: string,
+    afterWatermark: number,
+    limit = 200,
+  ): ReadModelReceiptChanges {
+    if (!Number.isSafeInteger(afterWatermark) || afterWatermark < 0 || limit < 1) {
+      throw new ReadModelStoreCorrupt();
+    }
+    const rows = this.db.all<{
+      receipt_seq: number;
+      entity_id: string;
+      change_kind: 'upsert' | 'delete';
+    }>(
+      `SELECT receipt_seq, entity_id, change_kind
+       FROM app_read_model_projection_changes
+       WHERE space = ? AND project_id = ? AND receipt_seq > ?
+       ORDER BY receipt_seq, entity_id LIMIT ?`,
+      space,
+      projectId,
       afterWatermark,
-    ).map((row) => ({ receiptSeq: row.receipt_seq, cognitionId: row.entity_id }));
+      limit + 1,
+    );
+    const selected = rows.slice(0, limit);
+    const latestByEntity = new Map<string, ReadModelProjectionChange>();
+    for (const row of selected) {
+      latestByEntity.set(row.entity_id, {
+        projectId,
+        entityId: row.entity_id,
+        kind: row.change_kind,
+      });
+    }
+    const status = this.status(space);
+    return {
+      watermark:
+        rows.length > limit
+          ? selected.at(-1)?.receipt_seq ?? afterWatermark
+          : status.watermark,
+      changes: [...latestByEntity.values()],
+    };
+  }
+
+  private completeClaimLocked(
+    claim: ReadModelReceiptClaim,
+    appliedAtMs: number,
+    changes: readonly ReadModelProjectionChange[],
+  ): void {
+    if (
+      this.db.run(
+        `UPDATE app_read_model_work_receipts
+         SET status = 'done', applied_at_ms = ?, claim_token = NULL, claimed_at_ms = NULL,
+             lease_until_ms = NULL, next_run_at_ms = NULL
+         WHERE receipt_seq = ? AND claim_token = ? AND status = 'processing'`,
+        appliedAtMs,
+        claim.receiptSeq,
+        claim.claimToken,
+      ).changes !== 1
+    ) {
+      throw new ReadModelStoreCorrupt();
+    }
+    if (changes.length === 0) {
+      this.advanceWatermarkAndRecordChanges(claim.space, claim.receiptSeq, appliedAtMs, []);
+      return;
+    }
+    this.recordAppliedProjectionChanges({
+      space: claim.space,
+      entityKind: claim.entityKind,
+      entityId: claim.entityId,
+      appliedAtMs,
+      changes,
+    });
+  }
+
+  private advanceWatermarkAndRecordChanges(
+    space: ReadModelSpace,
+    receiptSeq: number,
+    appliedAtMs: number,
+    changes: readonly ReadModelProjectionChange[],
+  ): void {
+    if (
+      this.db.run(
+        `UPDATE app_read_model_watermarks
+         SET watermark = MAX(watermark, ?), updated_at_ms = ?
+         WHERE space = ? AND schema_version = ?`,
+        receiptSeq,
+        appliedAtMs,
+        space,
+        READ_MODEL_SCHEMA_VERSION,
+      ).changes !== 1
+    ) {
+      throw new ReadModelStoreCorrupt();
+    }
+    for (const change of changes) {
+      if (change.projectId.length === 0 || change.entityId.length === 0) {
+        throw new ReadModelStoreCorrupt();
+      }
+      this.db.run(
+        `INSERT INTO app_read_model_projection_changes
+           (receipt_seq, space, project_id, entity_id, change_kind)
+         VALUES (?, ?, ?, ?, ?)`,
+        receiptSeq,
+        space,
+        change.projectId,
+        change.entityId,
+        change.kind,
+      );
+    }
   }
 }

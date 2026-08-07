@@ -600,6 +600,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         sessions: live.stack.sessions,
         userControl: live.stack.userControl,
         dataLifecycle: live.stack.dataLifecycle,
+        agentRuntime: live.stack.agentRuntime,
         agentGateway: live.stack.agentGateway,
         connectorBootstrapCredential: ensuredConnectorCredential.secret,
         needsAttention: live.stack.needsAttention,

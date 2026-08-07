@@ -9,9 +9,11 @@ import {
 import {
   DataLifecycleStateCorrupt,
   type DataLifecycleRepository,
+  type DisplayCacheVersion,
   type DeletionTerminalFailure,
   type LifecycleOperation,
   type MaintenanceClaim,
+  type SourceDeletionOperationView,
   type SourceDeletionTarget,
 } from '../../modules/data-lifecycle/data-lifecycle.js';
 import type { ConversationIdentity } from '../../modules/connector-turn/connector-turn-contract.js';
@@ -117,6 +119,49 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
       throw new DataLifecycleStateCorrupt();
     }
     return generation;
+  }
+
+  displayCacheVersion(): DisplayCacheVersion {
+    const rows = this.db.all<{ version_kind: string; version: number }>(
+      'SELECT version_kind, version FROM dl_display_cache_versions',
+    );
+    const versions = new Map(rows.map((row) => [row.version_kind, row.version] as const));
+    const permissionGeneration = versions.get('permission');
+    const deletionGeneration = versions.get('deletion');
+    if (
+      rows.length !== 2 ||
+      typeof permissionGeneration !== 'number' ||
+      typeof deletionGeneration !== 'number' ||
+      !Number.isSafeInteger(permissionGeneration) ||
+      !Number.isSafeInteger(deletionGeneration) ||
+      permissionGeneration < 1 ||
+      deletionGeneration < 1
+    ) {
+      throw new DataLifecycleStateCorrupt();
+    }
+    return { permissionGeneration, deletionGeneration };
+  }
+
+  bumpDisplayCacheVersion(kind: 'permission' | 'deletion'): number {
+    if (
+      this.db.run(
+        `UPDATE dl_display_cache_versions
+         SET version = version + 1, updated_at_ms = ?
+         WHERE version_kind = ?`,
+        Date.now(),
+        kind,
+      ).changes !== 1
+    ) {
+      throw new DataLifecycleStateCorrupt();
+    }
+    const version = this.db.get<{ version: number }>(
+      'SELECT version FROM dl_display_cache_versions WHERE version_kind = ?',
+      kind,
+    )?.version;
+    if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) {
+      throw new DataLifecycleStateCorrupt();
+    }
+    return version;
   }
 
   listGrants(): DataUseGrant[] {
@@ -242,6 +287,7 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     targetKey: string;
     generation: number;
     sourceGeneration: number;
+    sourceId: string | null;
   }): void {
     this.db.run(
       'DELETE FROM dl_deletion_tombstones WHERE target_type = ? AND target_key = ?',
@@ -250,13 +296,14 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     );
     this.db.run(
       `INSERT INTO dl_deletion_tombstones
-         (tombstone_id, target_type, target_key, generation, source_generation, created_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+         (tombstone_id, target_type, target_key, generation, source_generation, source_id, created_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
       randomUUID(),
       input.targetType,
       input.targetKey,
       input.generation,
       input.sourceGeneration,
+      input.sourceId,
       Date.now(),
     );
   }
@@ -286,6 +333,7 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     conversation: ConversationIdentity | null;
     deletionGeneration: number;
     sourceGeneration: number;
+    projectId?: string | null;
     participantNames: readonly string[];
   }): void {
     const now = Date.now();
@@ -312,7 +360,7 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
       input.conversation?.connectorInstallationId ?? null,
       input.conversation?.nativeSessionId ?? null,
       input.conversation?.nativeTurnId ?? null,
-      input.conversation?.projectId ?? null,
+      input.projectId ?? input.conversation?.projectId ?? null,
       input.deletionGeneration,
       input.sourceGeneration,
       now,
@@ -331,13 +379,76 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     });
   }
 
+  createRevokeUseOperation(input: {
+    operationId: string;
+    targetKey: string;
+    useKind: DataUseKind;
+    permissionGeneration: number;
+    participantNames: readonly string[];
+  }): void {
+    const now = Date.now();
+    // A later re-grant/revoke for the identical normalized scope supersedes
+    // only the old operational receipt. Grant state and its generation remain
+    // the authority, so there is no second permission state machine here.
+    this.db.run(
+      `DELETE FROM dl_lifecycle_operations
+       WHERE target_type = 'data_use_scope' AND target_key = ?`,
+      input.targetKey,
+    );
+    this.db.run(
+      `INSERT INTO dl_lifecycle_operations
+         (operation_id, operation_kind, target_identity_kind, target_type,
+          target_key, data_use_kind, permission_generation, status, created_at_ms)
+       VALUES (?, 'REVOKE_USE', 'DATA_USE_SCOPE', 'data_use_scope', ?, ?, ?, 'pending', ?)`,
+      input.operationId,
+      input.targetKey,
+      input.useKind,
+      input.permissionGeneration,
+      now,
+    );
+    input.participantNames.forEach((participantName, participantOrder) => {
+      this.db.run(
+        `INSERT INTO dl_lifecycle_participant_results
+           (operation_id, participant_name, participant_order, status,
+            attempts, next_retry_at_ms)
+         VALUES (?, ?, ?, 'pending', 0, ?)`,
+        input.operationId,
+        participantName,
+        participantOrder,
+        now,
+      );
+    });
+  }
+
   claimDueMaintenance(nowMs: number, limit: number, leaseMs: number): MaintenanceClaim[] {
+    return this.claimDueMaintenanceByOperationKind(nowMs, limit, leaseMs, null);
+  }
+
+  claimDueDeleteSourceMaintenance(
+    nowMs: number,
+    limit: number,
+    leaseMs: number,
+  ): MaintenanceClaim[] {
+    return this.claimDueMaintenanceByOperationKind(nowMs, limit, leaseMs, 'DELETE_SOURCE');
+  }
+
+  private claimDueMaintenanceByOperationKind(
+    nowMs: number,
+    limit: number,
+    leaseMs: number,
+    operationKind: 'DELETE_SOURCE' | null,
+  ): MaintenanceClaim[] {
+    const operationKindPredicate = operationKind === null ? '' : ' AND operation.operation_kind = ?';
+    const parameters = operationKind === null
+      ? [nowMs, limit]
+      : [operationKind, nowMs, limit];
     const due = this.db.all<{ operation_id: string; participant_name: string }>(
       `SELECT participant.operation_id, participant.participant_name
        FROM dl_lifecycle_operations AS operation
        JOIN dl_lifecycle_participant_results AS participant
          ON participant.operation_id = operation.operation_id
        WHERE operation.status = 'pending' AND participant.status = 'pending'
+         ${operationKindPredicate}
          AND participant.next_retry_at_ms <= ?
          AND participant.claim_token IS NULL
          AND NOT EXISTS (
@@ -349,8 +460,7 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
          )
        ORDER BY operation.created_at_ms, operation.operation_id, participant.participant_order
        LIMIT ?`,
-      nowMs,
-      limit,
+      ...parameters,
     );
     const claims: MaintenanceClaim[] = [];
     for (const row of due) {
@@ -580,6 +690,161 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     return status;
   }
 
+  sourceDeletionOperationView(operationId: string): SourceDeletionOperationView | null {
+    const row = this.db.get<{
+      operation_id: string;
+      source_id: string | null;
+      project_id: string | null;
+      deletion_generation: number | null;
+      source_generation: number | null;
+      status: string;
+      participant_name: string | null;
+      last_error_code: string | null;
+      attempts: number | null;
+    }>(
+      `SELECT operation.operation_id, operation.source_id, operation.project_id,
+              operation.deletion_generation, operation.source_generation, operation.status,
+              participant.participant_name, participant.last_error_code, participant.attempts
+       FROM dl_lifecycle_operations AS operation
+       LEFT JOIN dl_lifecycle_participant_results AS participant
+         ON participant.operation_id = operation.operation_id AND participant.status = 'failed'
+       WHERE operation.operation_id = ?
+         AND operation.operation_kind = 'DELETE_SOURCE'
+         AND operation.target_identity_kind = 'SOURCE_ID'
+       ORDER BY participant.participant_order
+       LIMIT 1`,
+      operationId,
+    );
+    if (row === undefined) return null;
+    if (
+      row.source_id === null ||
+      row.deletion_generation === null ||
+      row.source_generation === null ||
+      (row.status !== 'pending' && row.status !== 'completed' && row.status !== 'failed')
+    ) {
+      throw new DataLifecycleStateCorrupt();
+    }
+    const failure = row.participant_name === null
+      ? null
+      : row.last_error_code === null || row.attempts === null
+        ? (() => { throw new DataLifecycleStateCorrupt(); })()
+        : {
+            participantName: row.participant_name,
+            errorCode: row.last_error_code,
+            attempts: row.attempts,
+          };
+    return {
+      operationId: row.operation_id,
+      sourceId: row.source_id,
+      projectId: row.project_id,
+      deletionGeneration: this.requireGeneration(row.deletion_generation),
+      sourceGeneration: this.requireSourceGeneration(row.source_generation),
+      status: row.status,
+      completed: row.status === 'completed',
+      failure,
+    };
+  }
+
+  latestSourceDeletionOperationView(
+    sourceId: string,
+    projectId: string,
+  ): SourceDeletionOperationView | null {
+    const row = this.db.get<{ operation_id: string }>(
+      `SELECT operation_id FROM dl_lifecycle_operations
+       WHERE operation_kind = 'DELETE_SOURCE' AND target_identity_kind = 'SOURCE_ID'
+         AND source_id = ? AND project_id = ?
+       ORDER BY deletion_generation DESC, created_at_ms DESC, operation_id DESC LIMIT 1`,
+      sourceId,
+      projectId,
+    );
+    return row === undefined ? null : this.sourceDeletionOperationView(row.operation_id);
+  }
+
+  retryFailedSourceDeletionOperation(
+    operationId: string,
+    expectedDeletionGeneration: number,
+    nowMs: number,
+  ): boolean {
+    return this.db.transaction(() => {
+      const operation = this.db.get<{
+        operation_id: string;
+        target_key: string;
+        turn_id: string | null;
+        agent_registration_id: string | null;
+        connector_installation_id: string | null;
+        native_session_id: string | null;
+        native_turn_id: string | null;
+        project_id: string | null;
+        deletion_generation: number | null;
+      }>(
+        `SELECT operation_id, target_key, turn_id, agent_registration_id,
+                connector_installation_id, native_session_id, native_turn_id,
+                project_id, deletion_generation
+         FROM dl_lifecycle_operations
+         WHERE operation_id = ? AND operation_kind = 'DELETE_SOURCE'
+           AND target_identity_kind = 'SOURCE_ID' AND status = 'failed'
+           AND deletion_generation = ?`,
+        operationId,
+        expectedDeletionGeneration,
+      );
+      if (operation === undefined || operation.deletion_generation === null) return false;
+      const barrierKey = operation.turn_id === null
+        ? operation.target_key
+        : operation.agent_registration_id === null ||
+            operation.connector_installation_id === null ||
+            operation.native_session_id === null ||
+            operation.native_turn_id === null ||
+            operation.project_id === null
+          ? (() => { throw new DataLifecycleStateCorrupt(); })()
+          : [
+              operation.turn_id,
+              operation.agent_registration_id,
+              operation.connector_installation_id,
+              operation.native_session_id,
+              operation.native_turn_id,
+              operation.project_id,
+            ].join('\u0000');
+      const tombstone = this.db.get<{ generation: number }>(
+        `SELECT generation FROM dl_deletion_tombstones
+         WHERE target_type = 'source' AND target_key = ? AND generation = ?`,
+        barrierKey,
+        expectedDeletionGeneration,
+      );
+      if (tombstone === undefined) return false;
+      const firstRetryable = this.db.get<{ participant_order: number }>(
+        `SELECT participant_order FROM dl_lifecycle_participant_results
+         WHERE operation_id = ? AND status IN ('failed', 'blocked')
+         ORDER BY participant_order LIMIT 1`,
+        operationId,
+      );
+      if (firstRetryable === undefined) {
+        throw new DataLifecycleStateCorrupt();
+      }
+      if (
+        this.db.run(
+          `UPDATE dl_lifecycle_operations
+           SET status = 'pending', completed_at_ms = NULL, failed_at_ms = NULL
+           WHERE operation_id = ? AND status = 'failed'`,
+          operationId,
+        ).changes !== 1
+      ) {
+        throw new DataLifecycleStateCorrupt();
+      }
+      this.db.run(
+        `UPDATE dl_lifecycle_participant_results
+         SET status = 'pending', attempts = 0, next_retry_at_ms = ?,
+             last_error_code = NULL, completed_at_ms = NULL, failed_at_ms = NULL,
+             claim_token = NULL, claimed_at_ms = NULL, lease_until_ms = NULL
+         WHERE operation_id = ? AND participant_order >= ?
+           AND status IN ('failed', 'blocked')`,
+        nowMs,
+        operationId,
+        firstRetryable.participant_order,
+      );
+      return true;
+    });
+  }
+
   failedDeletionOperations(): DeletionTerminalFailure[] {
     const rows = this.db.all<FailedDeletionRow>(
       `SELECT operation.operation_id, operation.target_key,
@@ -604,15 +869,17 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     targetKey: string;
     deletionGeneration: number;
     sourceGeneration: number;
+    sourceId: string | null;
   }> {
     return this.db
       .all<{
         target_key: string;
         deletion_generation: number;
         source_generation: number;
+        source_id: string | null;
       }>(
         `SELECT target_key, generation AS deletion_generation,
-                source_generation
+                source_generation, source_id
          FROM dl_deletion_tombstones
          WHERE target_type = 'source'
          ORDER BY target_key`,
@@ -621,6 +888,7 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
         targetKey: row.target_key,
         deletionGeneration: row.deletion_generation,
         sourceGeneration: row.source_generation,
+        sourceId: row.source_id,
       }));
   }
 
@@ -739,27 +1007,115 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     });
   }
 
-  pendingDeletionOperationCount(): number {
+  requeueSourceIdDeletionOperation(input: {
+    operationId: string;
+    sourceId: string;
+    conversation: ConversationIdentity | null;
+    deletionGeneration: number;
+    sourceGeneration: number;
+    projectId?: string | null;
+    participantNames: readonly string[];
+  }): void {
+    const existing = this.db.get<{ operation_id: string }>(
+      `SELECT operation_id FROM dl_lifecycle_operations
+       WHERE target_type = 'source' AND target_key = ?
+         AND deletion_generation = ?`,
+      input.sourceId,
+      input.deletionGeneration,
+    );
+    if (existing === undefined) {
+      this.createDeletionOperation({
+        operationId: input.operationId,
+        targetIdentityKind: 'SOURCE_ID',
+        targetKey: input.sourceId,
+        sourceId: input.sourceId,
+        conversation: input.conversation,
+        deletionGeneration: input.deletionGeneration,
+        sourceGeneration: input.sourceGeneration,
+        participantNames: input.participantNames,
+      });
+      return;
+    }
+    const persistedNames = this.db
+      .all<{ participant_name: string }>(
+        `SELECT participant_name FROM dl_lifecycle_participant_results
+         WHERE operation_id = ?`,
+        existing.operation_id,
+      )
+      .map((row) => row.participant_name);
+    if (persistedNames.some((name) => !input.participantNames.includes(name))) {
+      throw new DataLifecycleStateCorrupt();
+    }
+    this.db.run(
+      `UPDATE dl_lifecycle_participant_results
+       SET participant_order = participant_order + ? WHERE operation_id = ?`,
+      persistedNames.length + input.participantNames.length,
+      existing.operation_id,
+    );
+    const now = Date.now();
+    this.db.run(
+      `UPDATE dl_lifecycle_operations
+       SET source_id = ?, turn_id = ?, agent_registration_id = ?,
+           connector_installation_id = ?, native_session_id = ?, native_turn_id = ?,
+           project_id = ?, source_generation = MAX(source_generation, ?),
+           status = 'pending', completed_at_ms = NULL, failed_at_ms = NULL
+       WHERE operation_id = ? AND target_identity_kind = 'SOURCE_ID'`,
+      input.sourceId,
+      input.conversation?.turnId ?? null,
+      input.conversation?.agentRegistrationId ?? null,
+      input.conversation?.connectorInstallationId ?? null,
+      input.conversation?.nativeSessionId ?? null,
+      input.conversation?.nativeTurnId ?? null,
+      input.projectId ?? input.conversation?.projectId ?? null,
+      input.sourceGeneration,
+      existing.operation_id,
+    );
+    input.participantNames.forEach((participantName, participantOrder) => {
+      this.db.run(
+        `INSERT INTO dl_lifecycle_participant_results
+           (operation_id, participant_name, participant_order, status,
+            attempts, next_retry_at_ms, last_error_code, completed_at_ms)
+         VALUES (?, ?, ?, 'pending', 0, ?, NULL, NULL)
+         ON CONFLICT (operation_id, participant_name) DO UPDATE SET
+           participant_order = excluded.participant_order,
+           status = 'pending', attempts = 0,
+           next_retry_at_ms = excluded.next_retry_at_ms,
+           last_error_code = NULL, completed_at_ms = NULL, failed_at_ms = NULL,
+           claim_token = NULL, claimed_at_ms = NULL, lease_until_ms = NULL`,
+        existing.operation_id,
+        participantName,
+        participantOrder,
+        now,
+      );
+    });
+  }
+
+  pendingDeleteSourceOperationCount(): number {
     return (
       this.db.get<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM dl_lifecycle_operations WHERE status = 'pending'",
+        `SELECT COUNT(*) AS n
+         FROM dl_lifecycle_operations
+         WHERE status = 'pending' AND operation_kind = 'DELETE_SOURCE'`,
       )?.n ?? 0
     );
   }
 
-  purgeCompletedDeletionOperations(limit: number): number {
+  purgeCompletedLifecycleOperations(limit: number, completedBeforeMs?: number): number {
     if (!Number.isInteger(limit) || limit <= 0) {
       throw new DataLifecycleStateCorrupt();
     }
+    const beforePredicate = completedBeforeMs === undefined ? '' : ' AND completed_at_ms <= ?';
+    const parameters = completedBeforeMs === undefined ? [limit] : [completedBeforeMs, limit];
     return this.db.run(
       `DELETE FROM dl_lifecycle_operations
        WHERE operation_id IN (
          SELECT operation_id FROM dl_lifecycle_operations
          WHERE status = 'completed'
+           ${beforePredicate}
          ORDER BY completed_at_ms, operation_id
          LIMIT ?
        )`,
-      limit,
+      ...parameters,
     ).changes;
   }
 
@@ -793,6 +1149,48 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     return {
       sourceId,
       sourceGeneration: row.source_generation,
+      projectId: row.project_id,
+      conversation: this.toConversation(row),
+    };
+  }
+
+  findLatestSourceIdOperationTargetForConversation(
+    conversation: ConversationIdentity,
+  ): SourceDeletionTarget | null {
+    const row = this.db.get<{
+      source_id: string;
+      source_generation: number;
+      turn_id: string | null;
+      agent_registration_id: string | null;
+      connector_installation_id: string | null;
+      native_session_id: string | null;
+      native_turn_id: string | null;
+      project_id: string | null;
+    }>(
+      `SELECT source_id, source_generation, turn_id, agent_registration_id,
+              connector_installation_id, native_session_id, native_turn_id,
+              project_id
+       FROM dl_lifecycle_operations
+       WHERE target_identity_kind = 'SOURCE_ID'
+         AND turn_id = ? AND agent_registration_id = ?
+         AND connector_installation_id = ? AND native_session_id = ?
+         AND native_turn_id = ? AND project_id = ?
+       ORDER BY deletion_generation DESC, created_at_ms DESC
+       LIMIT 1`,
+      conversation.turnId,
+      conversation.agentRegistrationId,
+      conversation.connectorInstallationId,
+      conversation.nativeSessionId,
+      conversation.nativeTurnId,
+      conversation.projectId,
+    );
+    if (row === undefined) {
+      return null;
+    }
+    return {
+      sourceId: row.source_id,
+      sourceGeneration: row.source_generation,
+      projectId: row.project_id,
       conversation: this.toConversation(row),
     };
   }

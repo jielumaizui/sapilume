@@ -33,8 +33,10 @@ import type {
   CognitionProposalInsert,
   CognitionProposalRecord,
   CognitionRepository,
+  CognitionRevisionEvidenceRef,
   CognitionRevisionHeadRecord,
   CognitionSemanticRelationInsert,
+  SourceChangeSuspension,
   CognitionSuccessorInsert,
   CognitionTriggerInsert,
   CoverageSegmentInsert,
@@ -1122,6 +1124,103 @@ export class SqliteCognitionRepository implements CognitionRepository {
       }));
   }
 
+  listRevisionEvidenceRefs(revisionId: string): readonly CognitionRevisionEvidenceRef[] {
+    return this.db
+      .all<{
+        evidence_span_id: string;
+        source_revision_id: string;
+        link_role: string;
+        ordinal: number;
+      }>(
+        `SELECT evidence_span_id, source_revision_id, link_role, ordinal
+         FROM cg_revision_evidence
+         WHERE cognitive_revision_id = ?
+         ORDER BY link_role, ordinal`,
+        revisionId,
+      )
+      .map((row) => {
+        if (row.link_role !== 'BASIS' && row.link_role !== 'SUPPORT') {
+          throw new CognitionStateCorrupt();
+        }
+        return {
+          evidenceSpanId: row.evidence_span_id,
+          sourceRevisionId: row.source_revision_id,
+          linkRole: row.link_role,
+          ordinal: row.ordinal,
+        };
+      });
+  }
+
+  upsertSourceChangeSuspension(
+    input: SourceChangeSuspension & { readonly createdAtMs: number },
+  ): void {
+    this.db.run(
+      `INSERT INTO cg_source_change_suspensions (
+         operation_id, cognition_id, suspended_revision_id, source_id,
+         source_revision_id, deletion_generation, created_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (operation_id, cognition_id, source_revision_id) DO UPDATE SET
+         suspended_revision_id = excluded.suspended_revision_id,
+         source_id = excluded.source_id,
+         deletion_generation = excluded.deletion_generation,
+         created_at_ms = excluded.created_at_ms`,
+      input.operationId,
+      input.cognitionId,
+      input.suspendedRevisionId,
+      input.sourceId,
+      input.sourceRevisionId,
+      input.deletionGeneration,
+      input.createdAtMs,
+    );
+  }
+
+  listSourceChangeSuspensions(cognitionId: string): readonly SourceChangeSuspension[] {
+    return this.db.all<{
+      operation_id: string;
+      cognition_id: string;
+      suspended_revision_id: string;
+      source_id: string;
+      source_revision_id: string;
+      deletion_generation: number;
+    }>(
+      `SELECT operation_id, cognition_id, suspended_revision_id, source_id,
+              source_revision_id, deletion_generation
+       FROM cg_source_change_suspensions
+       WHERE cognition_id = ?
+       ORDER BY created_at_ms, operation_id, source_revision_id`,
+      cognitionId,
+    ).map((row) => ({
+      operationId: row.operation_id,
+      cognitionId: row.cognition_id,
+      suspendedRevisionId: row.suspended_revision_id,
+      sourceId: row.source_id,
+      sourceRevisionId: row.source_revision_id,
+      deletionGeneration: row.deletion_generation,
+    }));
+  }
+
+  cognitionIdsSuspendedBySourceChangeOperation(operationId: string): readonly string[] {
+    return this.db.all<{ cognition_id: string }>(
+      `SELECT DISTINCT cognition_id FROM cg_source_change_suspensions
+       WHERE operation_id = ? ORDER BY cognition_id`,
+      operationId,
+    ).map((row) => row.cognition_id);
+  }
+
+  isSourceChangeSuspended(cognitionId: string): boolean {
+    return this.db.get<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM cg_source_change_suspensions WHERE cognition_id = ?',
+      cognitionId,
+    )?.n !== 0;
+  }
+
+  clearSourceChangeSuspensions(cognitionId: string): void {
+    this.db.run(
+      'DELETE FROM cg_source_change_suspensions WHERE cognition_id = ?',
+      cognitionId,
+    );
+  }
+
   insertRevisionSuccessor(record: CognitionSuccessorInsert): void {
     this.requireOne(
       this.db.run(
@@ -1150,9 +1249,10 @@ export class SqliteCognitionRepository implements CognitionRepository {
       this.db.run(
         `INSERT INTO cg_revision_parents
            (cognitive_revision_id, parent_revision_id, relation, created_at_ms)
-         VALUES (?, ?, 'REINFORCEMENT', ?)`,
+         VALUES (?, ?, ?, ?)`,
         record.revisionId,
         record.parentRevisionId,
+        record.parentRelation ?? 'REINFORCEMENT',
         record.createdAtMs,
       ),
     );
@@ -1169,18 +1269,34 @@ export class SqliteCognitionRepository implements CognitionRepository {
         ),
       );
     }
+    for (const ref of record.supportSpanRefs ?? []) {
+      this.requireOne(
+        this.db.run(
+          `INSERT INTO cg_revision_evidence
+             (cognitive_revision_id, evidence_span_id, source_revision_id, link_role, ordinal)
+           VALUES (?, ?, ?, 'SUPPORT', ?)`,
+          record.revisionId,
+          ref.evidenceSpanId,
+          ref.sourceRevisionId,
+          ref.ordinal,
+        ),
+      );
+    }
   }
 
   compareAndSwapHead(
     cognitionId: string,
     expectedCurrentRevisionId: string,
     nextCurrentRevisionId: string,
+    nextLifecycle?: 'ACTIVE' | 'WITHDRAWN',
   ): boolean {
     return (
       this.db.run(
-        `UPDATE cg_cognitions SET current_revision_id = ?
+        `UPDATE cg_cognitions
+         SET current_revision_id = ?, lifecycle = COALESCE(?, lifecycle)
          WHERE cognition_id = ? AND current_revision_id = ?`,
         nextCurrentRevisionId,
+        nextLifecycle ?? null,
         cognitionId,
         expectedCurrentRevisionId,
       ).changes === 1
@@ -1244,6 +1360,20 @@ export class SqliteCognitionRepository implements CognitionRepository {
   }
 
   revisionIdsWithBasisIn(sourceRevisionIds: readonly string[]): readonly string[] {
+    if (sourceRevisionIds.length === 0) {
+      return [];
+    }
+    const placeholders = sourceRevisionIds.map(() => '?').join(', ');
+    return this.db
+      .all<{ cognitive_revision_id: string }>(
+        `SELECT DISTINCT cognitive_revision_id FROM cg_revision_evidence
+         WHERE source_revision_id IN (${placeholders}) AND link_role = 'BASIS'`,
+        ...sourceRevisionIds,
+      )
+      .map((row) => row.cognitive_revision_id);
+  }
+
+  revisionIdsWithEvidenceIn(sourceRevisionIds: readonly string[]): readonly string[] {
     if (sourceRevisionIds.length === 0) {
       return [];
     }

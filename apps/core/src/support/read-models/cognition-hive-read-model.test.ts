@@ -17,6 +17,8 @@ describe('CognitionHiveReadModel', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, defaultMigrationsDir);
     db.exec(`
+      INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+      VALUES ('project-1', 'Alpha', 1, 1), ('project-2', 'Beta', 1, 1);
       INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
       VALUES ('cognition-1', 'revision-1', 'ACTIVE', 1), ('cognition-2', 'revision-2', 'ACTIVE', 1);
       INSERT INTO cg_revisions (
@@ -50,5 +52,49 @@ describe('CognitionHiveReadModel', () => {
       { axialQ: first.cells[1]!.axialQ, axialR: first.cells[1]!.axialR },
     ]);
     expect(second.layoutVersion).toBe(1);
+  });
+
+  it('materializes an explicitly global cognition in every Project and removes former projections on scope narrowing', () => {
+    const hive = new CognitionHiveReadModel(db, new ReadModelStore(db));
+    db.run(
+      `UPDATE cg_revisions SET effective_scope = 'USER_GLOBAL'
+       WHERE cognitive_revision_id = 'revision-1'`,
+    );
+
+    expect(hive.applyCognition('cognition-1', 10)).toEqual(
+      expect.arrayContaining([
+        { projectId: 'project-1', entityId: 'cognition-1', kind: 'upsert' },
+        { projectId: 'project-2', entityId: 'cognition-1', kind: 'upsert' },
+      ]),
+    );
+    expect(
+      hive.list({
+        projectId: 'project-2',
+        limit: 20,
+        cursor: null,
+        cognitionType: null,
+        effectiveScope: null,
+      }).map((cell) => cell.cognitionId),
+    ).toEqual(['cognition-1']);
+
+    db.run(
+      `UPDATE cg_revisions SET effective_scope = 'PROJECT'
+       WHERE cognitive_revision_id = 'revision-1'`,
+    );
+    expect(hive.applyCognition('cognition-1', 20)).toEqual(
+      expect.arrayContaining([
+        { projectId: 'project-1', entityId: 'cognition-1', kind: 'upsert' },
+        { projectId: 'project-2', entityId: 'cognition-1', kind: 'delete' },
+      ]),
+    );
+    expect(
+      hive.list({
+        projectId: 'project-2',
+        limit: 20,
+        cursor: null,
+        cognitionType: null,
+        effectiveScope: null,
+      }),
+    ).toEqual([]);
   });
 });

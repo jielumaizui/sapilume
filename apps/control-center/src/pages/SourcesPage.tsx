@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { SourceLibraryResponse } from '@sapilume/core/control-center-contract';
+import type {
+  SourceLibraryChangesResponse,
+  SourceLibraryResponse,
+} from '@sapilume/core/control-center-contract';
 import { controlCenterClient } from '../api/control-center-client';
 import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
@@ -12,8 +15,22 @@ import { useSession } from '../session/SessionProvider';
 import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
 
-function permissionGeneration(dataUses: readonly { generation: number }[]): number {
-  return Math.max(0, ...dataUses.map((item) => item.generation));
+function mergeSourceChanges(
+  cached: SourceLibraryResponse,
+  delta: SourceLibraryChangesResponse,
+): SourceLibraryResponse {
+  const rows = new Map(cached.rows.map((row) => [row.sourceId, row] as const));
+  for (const change of delta.changes) {
+    if (change.row === null) rows.delete(change.sourceId);
+    else rows.set(change.sourceId, change.row);
+  }
+  return {
+    ...cached,
+    rows: [...rows.values()].sort(
+      (left, right) => right.receivedAtMs - left.receivedAtMs || right.sourceId.localeCompare(left.sourceId),
+    ),
+    readModel: delta.readModel,
+  };
 }
 
 export default function SourcesPage({ eyebrow, title }: PageEntryProps) {
@@ -27,9 +44,12 @@ export default function SourcesPage({ eyebrow, title }: PageEntryProps) {
   const [error, setError] = useState<unknown | null>(null);
   const [busy, setBusy] = useState(false);
   const requestEpoch = useRef(0);
-  const currentPermissionGeneration = permissionGeneration(session?.dataUses ?? []);
 
-  const load = async (cursor?: string, signal?: AbortSignal) => {
+  const load = async (
+    cursor: string | undefined,
+    signal: AbortSignal | undefined,
+    cacheVersion: { permissionGeneration: number; deletionGeneration: number } | null,
+  ) => {
     if (projectId === null) return;
     const epoch = requestEpoch.current;
     setBusy(true);
@@ -42,17 +62,24 @@ export default function SourcesPage({ eyebrow, title }: PageEntryProps) {
         coverageState: coverage || undefined,
       }, signal);
       if (epoch !== requestEpoch.current) return;
-      setData((current) => cursor === undefined ? next : { ...next, rows: [...(current?.rows ?? []), ...next.rows] });
-      await displayCache.write({
-        installation: window.location.host,
-        projectId,
-        space: 'sources',
-        schemaVersion: next.readModel.schemaVersion,
-        watermark: next.readModel.watermark,
-        permissionGeneration: currentPermissionGeneration,
-        deletionGeneration: 0,
-        layoutVersion: null,
-      }, next);
+      setData((current) => cursor === undefined
+        ? next
+        : { ...next, rows: [...(current?.rows ?? []), ...next.rows] });
+      // Only the unfiltered bounded first page is a reusable collection cache.
+      // A later cursor page must never replace the latest pointer.
+      if (cursor === undefined && kind === '' && coverage === '' && cacheVersion !== null) {
+        await displayCache.write({
+          installation: window.location.host,
+          projectId,
+          space: 'sources',
+          schemaVersion: next.readModel.schemaVersion,
+          watermark: next.readModel.watermark,
+          permissionGeneration: cacheVersion.permissionGeneration,
+          deletionGeneration: cacheVersion.deletionGeneration,
+          layoutVersion: null,
+          queryKey: null,
+        }, next);
+      }
     } catch (failure) {
       if (signal?.aborted || epoch !== requestEpoch.current) return;
       setError(() => failure);
@@ -66,27 +93,69 @@ export default function SourcesPage({ eyebrow, title }: PageEntryProps) {
     setData(null);
     if (projectId === null) return;
     const controller = new AbortController();
+    const epoch = requestEpoch.current;
     let active = true;
-    if (kind === '' && coverage === '') {
-      void displayCache.readLatest<SourceLibraryResponse>({
-        installation: window.location.host,
-        projectId,
-        space: 'sources',
-      }).then((cached) => {
-        if (
-          active && cached !== null && cached.key.schemaVersion === 1 &&
-          cached.key.permissionGeneration === currentPermissionGeneration && cached.key.deletionGeneration === 0
-        ) {
-          setData((current) => current ?? cached.value);
+    void (async () => {
+      setBusy(true);
+      setError(null);
+      try {
+        // The version is authoritative and is fetched before IndexedDB can
+        // render. Local data never gets to decide whether it is eligible.
+        const version = await controlCenterClient.displayCacheVersion(projectId, controller.signal);
+        if (!active || epoch !== requestEpoch.current) return;
+        if (kind === '' && coverage === '') {
+          const cached = await displayCache.readLatest<SourceLibraryResponse>({
+            installation: window.location.host,
+            projectId,
+            space: 'sources',
+          });
+          const eligible =
+            cached !== null &&
+            cached.key.schemaVersion === 2 &&
+            cached.key.queryKey === null &&
+            cached.key.permissionGeneration === version.permissionGeneration &&
+            cached.key.deletionGeneration === version.deletionGeneration;
+          if (eligible && cached !== null) {
+            setData(cached.value);
+            const delta = await controlCenterClient.sourceChanges(
+              projectId,
+              cached.key.watermark,
+              controller.signal,
+            );
+            if (!active || epoch !== requestEpoch.current) return;
+            const merged = mergeSourceChanges(cached.value, delta);
+            setData(merged);
+            await displayCache.write({
+              installation: window.location.host,
+              projectId,
+              space: 'sources',
+              schemaVersion: delta.readModel.schemaVersion,
+              watermark: delta.watermark,
+              permissionGeneration: version.permissionGeneration,
+              deletionGeneration: version.deletionGeneration,
+              layoutVersion: null,
+              queryKey: null,
+            }, merged);
+            // A nonempty delta gets an immediate merged render, then a bounded
+            // first-page reconciliation for cursor correctness. An unchanged
+            // cache performs no full collection fetch.
+            if (delta.changes.length === 0) return;
+          }
         }
-      });
-    }
-    void load(undefined, controller.signal);
+        await load(undefined, controller.signal, version);
+      } catch (failure) {
+        if (!controller.signal.aborted && epoch === requestEpoch.current) {
+          setError(() => failure);
+        }
+      } finally {
+        if (epoch === requestEpoch.current) setBusy(false);
+      }
+    })();
     return () => {
       active = false;
       controller.abort();
     };
-  }, [projectId, kind, coverage, currentPermissionGeneration]);
+  }, [projectId, kind, coverage]);
   const rows = useMemo(() => data?.rows ?? [], [data]);
   if (session === null) return null;
   return (
@@ -141,7 +210,7 @@ export default function SourcesPage({ eyebrow, title }: PageEntryProps) {
               )}
             />
             {data?.nextCursor !== null && data?.nextCursor !== undefined ? (
-              <button className={space.loadMore} type="button" disabled={busy} onClick={() => void load(data.nextCursor ?? undefined)}>{t('cognitionLoadMore', locale)}</button>
+              <button className={space.loadMore} type="button" disabled={busy} onClick={() => void load(data.nextCursor ?? undefined, undefined, null)}>{t('cognitionLoadMore', locale)}</button>
             ) : null}
             {busy ? <p className={space.muted}>{t('cognitionLoading', locale)}</p> : null}
           </div>

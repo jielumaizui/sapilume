@@ -130,6 +130,32 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     });
   }
 
+  findRunById(runId: string): RunCoordinationRecord | null {
+    const row = this.db.get<RunRow>(
+      `SELECT run_id, turn_id, agent_registration_id, connector_installation_id,
+              agent_session_generation, project_id, native_session_id, native_turn_id,
+              context_permission_generation, deletion_generation_observed,
+              observability, state, run_stop_result
+       FROM ar_run_coordination_records WHERE run_id = ?`,
+      runId,
+    );
+    return row === undefined || row.turn_id === null ? null : this.toRunRecord(row);
+  }
+
+  listRunsForProject(projectId: string, limit: number): readonly RunCoordinationRecord[] {
+    return this.db.all<RunRow>(
+      `SELECT run_id, turn_id, agent_registration_id, connector_installation_id,
+              agent_session_generation, project_id, native_session_id, native_turn_id,
+              context_permission_generation, deletion_generation_observed,
+              observability, state, run_stop_result
+       FROM ar_run_coordination_records
+       WHERE project_id = ? AND state = 'OPEN'
+       ORDER BY created_at_ms DESC, run_id DESC LIMIT ?`,
+      projectId,
+      limit,
+    ).flatMap((row) => row.turn_id === null ? [] : [this.toRunRecord(row)]);
+  }
+
   insertDeliveryResult(input: {
     runId: string;
     outcome: ContextDeliveryOutcome;
@@ -273,6 +299,27 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       runId,
     );
     return updated.changes === 1;
+  }
+
+  private toRunRecord(row: RunRow): RunCoordinationRecord {
+    if (row.turn_id === null) {
+      throw new AgentRuntimeStateCorrupt();
+    }
+    return parseRunRecord({
+      runId: row.run_id,
+      turnId: row.turn_id,
+      agentRegistrationId: row.agent_registration_id,
+      connectorInstallationId: row.connector_installation_id,
+      agentSessionGeneration: row.agent_session_generation,
+      projectId: row.project_id,
+      nativeSessionId: row.native_session_id,
+      nativeTurnId: row.native_turn_id,
+      contextPermissionGeneration: row.context_permission_generation,
+      deletionGenerationObserved: row.deletion_generation_observed,
+      observability: row.observability,
+      state: row.state,
+      runStopResult: row.run_stop_result,
+    });
   }
 }
 

@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { WorkshopResponse } from '@sapilume/core/control-center-contract';
+import type {
+  WorkshopChangesResponse,
+  WorkshopResponse,
+} from '@sapilume/core/control-center-contract';
 import { controlCenterClient } from '../api/control-center-client';
 import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
@@ -11,10 +14,6 @@ import { useInspector } from '../inspector/InspectorProvider';
 import { useSession } from '../session/SessionProvider';
 import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
-
-function permissionGeneration(dataUses: readonly { generation: number }[]): number {
-  return Math.max(0, ...dataUses.map((item) => item.generation));
-}
 
 const WORKSHOP_STATE_KEYS = {
   received: 'workshopStateReceived',
@@ -38,6 +37,24 @@ function stateLabel(state: string, locale: 'zh' | 'en'): string {
   return key === undefined ? state : t(key, locale);
 }
 
+function mergeWorkshopChanges(
+  cached: WorkshopResponse,
+  delta: WorkshopChangesResponse,
+): WorkshopResponse {
+  const rows = new Map(cached.rows.map((row) => [row.operationId, row] as const));
+  for (const change of delta.changes) {
+    if (change.row === null) rows.delete(change.operationId);
+    else rows.set(change.operationId, change.row);
+  }
+  return {
+    ...cached,
+    rows: [...rows.values()].sort(
+      (left, right) => right.createdAtMs - left.createdAtMs || right.operationId.localeCompare(left.operationId),
+    ),
+    readModel: delta.readModel,
+  };
+}
+
 export default function CognitionWorkshopPage({ eyebrow, title }: PageEntryProps) {
   const { session } = useSession();
   const { openInspector } = useInspector();
@@ -48,9 +65,12 @@ export default function CognitionWorkshopPage({ eyebrow, title }: PageEntryProps
   const [error, setError] = useState<unknown | null>(null);
   const [busy, setBusy] = useState(false);
   const requestEpoch = useRef(0);
-  const currentPermissionGeneration = permissionGeneration(session?.dataUses ?? []);
 
-  const load = async (cursor?: string, signal?: AbortSignal) => {
+  const load = async (
+    cursor: string | undefined,
+    signal: AbortSignal | undefined,
+    cacheVersion: { permissionGeneration: number; deletionGeneration: number } | null,
+  ) => {
     if (projectId === null) return;
     const epoch = requestEpoch.current;
     setBusy(true);
@@ -62,17 +82,22 @@ export default function CognitionWorkshopPage({ eyebrow, title }: PageEntryProps
         states: state || undefined,
       }, signal);
       if (epoch !== requestEpoch.current) return;
-      setData((current) => cursor === undefined ? next : { ...next, rows: [...(current?.rows ?? []), ...next.rows] });
-      await displayCache.write({
-        installation: window.location.host,
-        projectId,
-        space: 'workshop',
-        schemaVersion: next.readModel.schemaVersion,
-        watermark: next.readModel.watermark,
-        permissionGeneration: currentPermissionGeneration,
-        deletionGeneration: 0,
-        layoutVersion: null,
-      }, next);
+      setData((current) => cursor === undefined
+        ? next
+        : { ...next, rows: [...(current?.rows ?? []), ...next.rows] });
+      if (cursor === undefined && state === '' && cacheVersion !== null) {
+        await displayCache.write({
+          installation: window.location.host,
+          projectId,
+          space: 'workshop',
+          schemaVersion: next.readModel.schemaVersion,
+          watermark: next.readModel.watermark,
+          permissionGeneration: cacheVersion.permissionGeneration,
+          deletionGeneration: cacheVersion.deletionGeneration,
+          layoutVersion: null,
+          queryKey: null,
+        }, next);
+      }
     } catch (failure) {
       if (signal?.aborted || epoch !== requestEpoch.current) return;
       setError(() => failure);
@@ -86,27 +111,62 @@ export default function CognitionWorkshopPage({ eyebrow, title }: PageEntryProps
     setData(null);
     if (projectId === null) return;
     const controller = new AbortController();
+    const epoch = requestEpoch.current;
     let active = true;
-    if (state === '') {
-      void displayCache.readLatest<WorkshopResponse>({
-        installation: window.location.host,
-        projectId,
-        space: 'workshop',
-      }).then((cached) => {
-        if (
-          active && cached !== null && cached.key.schemaVersion === 1 &&
-          cached.key.permissionGeneration === currentPermissionGeneration && cached.key.deletionGeneration === 0
-        ) {
-          setData((current) => current ?? cached.value);
+    void (async () => {
+      setBusy(true);
+      setError(null);
+      try {
+        const version = await controlCenterClient.displayCacheVersion(projectId, controller.signal);
+        if (!active || epoch !== requestEpoch.current) return;
+        if (state === '') {
+          const cached = await displayCache.readLatest<WorkshopResponse>({
+            installation: window.location.host,
+            projectId,
+            space: 'workshop',
+          });
+          const eligible =
+            cached !== null &&
+            cached.key.schemaVersion === 2 &&
+            cached.key.queryKey === null &&
+            cached.key.permissionGeneration === version.permissionGeneration &&
+            cached.key.deletionGeneration === version.deletionGeneration;
+          if (eligible && cached !== null) {
+            setData(cached.value);
+            const delta = await controlCenterClient.workshopChanges(
+              projectId,
+              cached.key.watermark,
+              controller.signal,
+            );
+            if (!active || epoch !== requestEpoch.current) return;
+            const merged = mergeWorkshopChanges(cached.value, delta);
+            setData(merged);
+            await displayCache.write({
+              installation: window.location.host,
+              projectId,
+              space: 'workshop',
+              schemaVersion: delta.readModel.schemaVersion,
+              watermark: delta.watermark,
+              permissionGeneration: version.permissionGeneration,
+              deletionGeneration: version.deletionGeneration,
+              layoutVersion: null,
+              queryKey: null,
+            }, merged);
+            if (delta.changes.length === 0) return;
+          }
         }
-      });
-    }
-    void load(undefined, controller.signal);
+        await load(undefined, controller.signal, version);
+      } catch (failure) {
+        if (!controller.signal.aborted && epoch === requestEpoch.current) setError(() => failure);
+      } finally {
+        if (epoch === requestEpoch.current) setBusy(false);
+      }
+    })();
     return () => {
       active = false;
       controller.abort();
     };
-  }, [projectId, state, currentPermissionGeneration]);
+  }, [projectId, state]);
   const rows = useMemo(() => data?.rows ?? [], [data]);
   if (session === null) return null;
   return (
@@ -158,7 +218,7 @@ export default function CognitionWorkshopPage({ eyebrow, title }: PageEntryProps
               )}
             />
             {data?.nextCursor !== null && data?.nextCursor !== undefined ? (
-              <button className={space.loadMore} type="button" disabled={busy} onClick={() => void load(data.nextCursor ?? undefined)}>{t('cognitionLoadMore', locale)}</button>
+              <button className={space.loadMore} type="button" disabled={busy} onClick={() => void load(data.nextCursor ?? undefined, undefined, null)}>{t('cognitionLoadMore', locale)}</button>
             ) : null}
             {busy ? <p className={space.muted}>{t('cognitionLoading', locale)}</p> : null}
           </div>

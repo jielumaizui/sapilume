@@ -36,6 +36,10 @@ function sha256Hex(payload: string): string {
   return `sha256:${createHash('sha256').update(payload, 'utf8').digest('hex')}`;
 }
 
+function migrationVersions(first: number, last = 29): number[] {
+  return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+}
+
 describe('sqlite adapter', () => {
   let dir: string;
   let db: SqliteDatabase;
@@ -59,7 +63,7 @@ describe('sqlite adapter', () => {
   it('applies migrations transactionally and never re-runs them', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     const first = runMigrations(db, defaultMigrationsDir);
-    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(first).toEqual(migrationVersions(1));
     const second = runMigrations(db, defaultMigrationsDir);
     expect(second).toEqual([]);
     const tables = db.all<{ name: string }>(
@@ -92,8 +96,10 @@ describe('sqlite adapter', () => {
       'dl_lifecycle_participant_results',
       'dl_data_use_generations',
       'dl_data_use_grants',
+      'dl_display_cache_versions',
       'se_file_sources',
       'se_import_operations',
+      'se_deleted_file_import_requests',
       'uc_cognition_model_profiles',
       'app_configuration_values',
       'app_configuration_revisions',
@@ -111,6 +117,7 @@ describe('sqlite adapter', () => {
       'cg_revisions',
       'cg_revision_evidence',
       'cg_model_calls',
+      'cg_source_change_suspensions',
       'cg_distillation_states',
       'cg_coverage_segments',
       'cg_revision_parents',
@@ -128,6 +135,7 @@ describe('sqlite adapter', () => {
       'app_cognition_hive_edges',
       'app_cognition_hive_layout_meta',
       'app_read_model_work_receipts',
+      'app_read_model_projection_changes',
     ]) {
       expect(names).toContain(expected);
     }
@@ -199,9 +207,7 @@ describe('sqlite adapter', () => {
       2,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([
-      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-    ]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(3));
     expect(
       db.get<{ locale: string; onboarding_step: string }>(
         'SELECT locale, onboarding_step FROM uc_users WHERE user_id = ?',
@@ -404,7 +410,7 @@ describe('sqlite adapter', () => {
                2, 'RETRYABLE_LEGACY_FAILURE', NULL)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(16));
     expect(
       db.all<{ name: string }>('PRAGMA table_info(dl_lifecycle_operations)'),
     ).toEqual(
@@ -559,7 +565,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(17));
     expect(
       db.get<{ last_stop_cycle: number }>(
         "SELECT last_stop_cycle FROM lag_connector_turns WHERE turn_id = 'turn-1'",
@@ -706,7 +712,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(18));
 
     expect(
       db.get<{
@@ -913,7 +919,7 @@ describe('sqlite adapter', () => {
       sha256Hex(payloads.b1),
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(18));
 
     const sources = db.all<{
       source_id: string;
@@ -1040,7 +1046,7 @@ describe('sqlite adapter', () => {
                NULL, 'content-orphan', NULL, NULL, NULL, NULL, NULL, 100, 101)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(18));
 
     expect(
       db.get<{ project_id: string | null; project_status: string }>(
@@ -1135,7 +1141,7 @@ describe('sqlite adapter', () => {
                'content-1', 1, 2, 0, NULL, 10, 10, 11)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(18));
 
     expect(
       db.get<{ project_id: string | null; project_status: string }>(
@@ -1166,7 +1172,7 @@ describe('sqlite adapter', () => {
        WHERE use_kind = 'NEW_CONVERSATION_CAPTURE'`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(18));
 
     expect(
       db.all<{ use_kind: string; current_generation: number }>(
@@ -1241,7 +1247,7 @@ describe('sqlite adapter', () => {
        WHERE use_kind = 'CONTEXT_DELIVERY'`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(18));
 
     const users = db.all<{ user_id: string; onboarding_step: string }>(
       'SELECT user_id, onboarding_step FROM uc_users',
@@ -1264,7 +1270,7 @@ describe('sqlite adapter', () => {
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
     ]);
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(18));
 
     expect(
       db.all<{ use_kind: string; current_generation: number }>(
@@ -1369,7 +1375,7 @@ describe('sqlite adapter', () => {
                2, 3, 'NEXT_OPERATION', 'applied', 100)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(25));
     expect(
       db.get<{ apply_mode: string; applied_revision: number }>(
         `SELECT apply_mode, applied_revision FROM app_configuration_revisions
@@ -1385,6 +1391,136 @@ describe('sqlite adapter', () => {
                  0, 1, 'NEXT_RUN', 'applied', 101)`,
       ),
     ).not.toThrow();
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('repairs lexical scope metadata and retains SOURCE_ID restore mappings in migration 0027', () => {
+    const v26Migrations = migrationsThrough(dir, 'v26-migrations', 26);
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    expect(runMigrations(db, v26Migrations)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+      23, 24, 25, 26,
+    ]);
+    const targetKey = [
+      'turn-restore',
+      'registration-restore',
+      'installation-restore',
+      'session-restore',
+      'native-turn-restore',
+      'project-restore',
+    ].join('\u0000');
+    db.run(
+      `INSERT INTO dl_deletion_generations
+         (target_type, target_key, generation, updated_at_ms)
+       VALUES ('source', ?, 3, 1)`,
+      targetKey,
+    );
+    db.run(
+      `INSERT INTO dl_deletion_tombstones
+         (tombstone_id, target_type, target_key, generation, source_generation, created_at_ms)
+       VALUES ('tombstone-restore', 'source', ?, 3, 5, 1)`,
+      targetKey,
+    );
+    db.run(
+      `INSERT INTO dl_lifecycle_operations
+         (operation_id, operation_kind, target_identity_kind, target_type, target_key,
+          source_id, turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, project_id,
+          deletion_generation, source_generation, status, created_at_ms, completed_at_ms)
+       VALUES ('operation-restore', 'DELETE_SOURCE', 'SOURCE_ID', 'source', 'source-restore',
+               'source-restore', 'turn-restore', 'registration-restore', 'installation-restore',
+               'session-restore', 'native-turn-restore', 'project-restore',
+               3, 5, 'completed', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_cognitions
+         (cognition_id, current_revision_id, lifecycle, created_at_ms)
+       VALUES ('cognition-user-global', 'revision-user-global', 'ACTIVE', 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_revisions
+         (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope,
+          scope_project_id, scope_agent_registration_id, allowed_influence_json,
+          temporal_validity, uncertainty, assertion, created_by_operation_id, created_at_ms)
+       VALUES ('revision-user-global', 'cognition-user-global', 1, 'global migration marker',
+               'UserPreference', 'USER_GLOBAL', 'project-restore', NULL, '["RETRIEVAL"]',
+               'STANDING', 'LOW', 'USER_CONFIRMED', 'operation-user-global', 1)`,
+    );
+    db.run(
+      `INSERT INTO app_cognition_fts
+         (statement, revision_id, cognition_id, type, scope_project_id, scope_agent_registration_id)
+       VALUES ('global migration marker', 'revision-user-global', 'cognition-user-global',
+               'UserPreference', 'project-restore', NULL)`,
+    );
+    db.run(
+      `INSERT INTO app_cognition_fts_work_receipts
+         (revision_id, cognition_id, supersedes_revision_id, status, created_at_ms, applied_at_ms)
+       VALUES ('revision-user-global', 'cognition-user-global', NULL, 'done', 1, 1)`,
+    );
+    db.run(
+      `UPDATE app_cognition_fts_watermark
+       SET applied_receipt_seq = 1, updated_at_ms = 1 WHERE watermark_id = 1`,
+    );
+    db.run(
+      `INSERT INTO app_cognition_hive_layout_meta (project_id, layout_version, updated_at_ms)
+       VALUES ('project-restore', 7, 1)`,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([27, 28, 29]);
+    expect(
+      db.all<{ name: string }>("SELECT name FROM pragma_table_info('app_cognition_fts')"),
+    ).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'effective_scope' })]));
+    expect(
+      db.get<{ source_id: string | null }>(
+        "SELECT source_id FROM dl_deletion_tombstones WHERE tombstone_id = 'tombstone-restore'",
+      ),
+    ).toEqual({ source_id: 'source-restore' });
+    expect(
+      db.all<{ name: string }>("SELECT name FROM pragma_table_info('dl_deletion_tombstones')"),
+    ).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'source_id' })]));
+    expect(
+      db.all<{ revision_id: string; status: string }>(
+        `SELECT revision_id, status FROM app_cognition_fts_work_receipts`,
+      ),
+    ).toEqual([{ revision_id: 'revision-user-global', status: 'pending' }]);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_cognition_fts')).toEqual({ n: 0 });
+    expect(
+      db.get<{ applied_receipt_seq: number }>(
+        'SELECT applied_receipt_seq FROM app_cognition_fts_watermark WHERE watermark_id = 1',
+      ),
+    ).toEqual({ applied_receipt_seq: 0 });
+    expect(
+      db.all<{ project_id: string }>('SELECT project_id FROM app_cognition_hive_layout_meta'),
+    ).toEqual([]);
+    expect(
+      db.all<{ name: string }>("SELECT name FROM pragma_table_info('app_cognition_hive_cells')"),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'project_id' }),
+        expect.objectContaining({ name: 'cognition_id' }),
+        expect.objectContaining({ name: 'origin_project_id' }),
+      ]),
+    );
+    expect(
+      db.all<{ version_kind: string; version: number }>(
+        'SELECT version_kind, version FROM dl_display_cache_versions ORDER BY version_kind',
+      ),
+    ).toEqual([
+      { version_kind: 'deletion', version: 1 },
+      { version_kind: 'permission', version: 1 },
+    ]);
+    expect(
+      db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_deleted_file_import_requests')?.n,
+    ).toBe(0);
+    expect(
+      db.all<{ space: string; schema_version: number }>(
+        'SELECT space, schema_version FROM app_read_model_watermarks ORDER BY space',
+      ),
+    ).toEqual([
+      { space: 'hive', schema_version: 2 },
+      { space: 'sources', schema_version: 2 },
+      { space: 'workshop', schema_version: 2 },
+    ]);
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 
@@ -1407,7 +1543,7 @@ describe('sqlite adapter', () => {
       legacyKey,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(18));
 
     expect(
       db.get<{ generation: number }>(
@@ -1508,7 +1644,7 @@ describe('sqlite adapter', () => {
     v20InboxRow(2, 'accepted', 2, 'SIMULATED_DRAIN_FAILURE');
     v20InboxRow(3, 'failed', 5, 'SIMULATED_TERMINAL_FAILURE');
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(21));
 
     expect(
       db.all<{ name: string }>("SELECT name FROM pragma_table_info('lag_connector_inbox')").map(
@@ -1566,7 +1702,7 @@ describe('sqlite adapter', () => {
          ('operation-legacy', 'connector-capture', 0, 'failed', 5, NULL, 'TERMINAL', NULL, 9)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(21));
 
     expect(
       db.all<{
@@ -1662,7 +1798,7 @@ describe('sqlite adapter', () => {
       ['registration-legacy', 'session-legacy'].join('\u0000'),
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(21));
 
     expect(
       db.all<{ source_id: string; alias_key: string; legacy_source_id: string; created_at_ms: number }>(
@@ -1718,7 +1854,7 @@ describe('sqlite adapter', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, migrationsThrough(dir, 'v21-migrations', 21));
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([22, 23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(22));
 
     const names = db
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -1892,7 +2028,7 @@ describe('sqlite adapter', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, migrationsThrough(dir, 'v22-migrations', 22));
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([23, 24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(23));
 
     const names = db
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -2144,7 +2280,7 @@ describe('sqlite adapter', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, migrationsThrough(dir, 'v23-migrations', 23));
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(24));
 
     const names = db
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -2279,7 +2415,7 @@ describe('sqlite adapter', () => {
                '["revision-1"]', 1)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([24, 25, 26]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(24));
 
     // The pre-existing interpretation survives with a NULL relation claim.
     expect(

@@ -52,6 +52,64 @@
   color: var(--muted);
 }
 
+.grantSummary {
+  display: grid;
+  gap: 8px;
+}
+
+.grantSummary h4,
+.grantSummary p {
+  margin: 0;
+  color: var(--forest);
+  font-size: 0.82rem;
+}
+
+.grantSummary ul {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.grantSummary li {
+  display: flex;
+  min-height: 0;
+  align-items: start;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 9px 10px;
+  background: color-mix(in srgb, var(--surface) 78%, var(--sage));
+}
+
+.grantSummary li > div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.grantSummary strong {
+  color: var(--forest);
+  font-size: 0.78rem;
+}
+
+.grantSummary span,
+.grantSummary small {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.grantSummary small {
+  color: var(--leaf);
+}
+
+.grantSummary button {
+  flex: none;
+}
+
 .permissionHint {
   margin: 22px 0 0;
   border-left: 3px solid var(--sun);

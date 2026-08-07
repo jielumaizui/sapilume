@@ -144,6 +144,16 @@ export function restorableDatabaseIssue(
   if (invalidGrants !== 0) {
     return 'embedded database has invalid DataUseGrant state';
   }
+  const displayCacheVersions = db.get<{ total: number; invalid: number }>(
+    `SELECT COUNT(*) AS total,
+            SUM(CASE WHEN version_kind IN ('permission', 'deletion')
+                          AND version >= 1
+                     THEN 0 ELSE 1 END) AS invalid
+     FROM dl_display_cache_versions`,
+  );
+  if (displayCacheVersions?.total !== 2 || (displayCacheVersions.invalid ?? 0) !== 0) {
+    return 'embedded database has invalid display-cache version state';
+  }
   const installations = db.all<{ installation_id: string }>(
     'SELECT installation_id FROM app_installations',
   );
@@ -181,14 +191,30 @@ export function restorableDatabaseIssue(
   if (uncoveredTombstones !== 0) {
     return 'embedded database has a Tombstone without its deletion barrier';
   }
-  const targetKeys = db.all<{ target_key: string }>(
-    "SELECT DISTINCT target_key FROM dl_deletion_tombstones WHERE target_type = 'source'",
+  const targetKeys = db.all<{ target_key: string; source_id: string | null }>(
+    `SELECT DISTINCT target_key, source_id
+     FROM dl_deletion_tombstones WHERE target_type = 'source'`,
   );
   if (
     targetKeys.some(
-      (row) =>
-        parseSourceTargetKey(row.target_key) === null &&
-        parseLegacySourceTargetKey(row.target_key) === null,
+      (row) => {
+        if (
+          row.source_id !== null &&
+          (row.source_id.length === 0 || row.source_id.includes('\u0000'))
+        ) {
+          return true;
+        }
+        if (parseSourceTargetKey(row.target_key) !== null) {
+          return false;
+        }
+        if (parseLegacySourceTargetKey(row.target_key) !== null) {
+          return false;
+        }
+        // F1-10 manual-source barriers use the canonical source id as key;
+        // unlike historical composite keys, their persisted mapping must be
+        // exact so restore can rebuild the full SOURCE_ID participant graph.
+        return row.source_id !== row.target_key;
+      },
     )
   ) {
     return 'embedded database has an ambiguous source Tombstone identity';
@@ -476,6 +502,7 @@ export function databaseReadable(db: SqliteDatabase): boolean {
     db.get('SELECT COUNT(*) AS n FROM dl_data_use_grants');
     db.get('SELECT COUNT(*) AS n FROM dl_deletion_generations');
     db.get('SELECT COUNT(*) AS n FROM dl_deletion_tombstones');
+    db.get('SELECT COUNT(*) AS n FROM dl_display_cache_versions');
     db.get('SELECT COUNT(*) AS n FROM app_installations');
     db.get('SELECT COUNT(*) AS n FROM app_settings');
     db.get('SELECT COUNT(*) AS n FROM app_web_sessions');
@@ -556,12 +583,19 @@ interface DeletionGenerationRow {
   updated_at_ms: number;
 }
 
+interface DisplayCacheVersionRow {
+  version_kind: 'permission' | 'deletion';
+  version: number;
+  updated_at_ms: number;
+}
+
 interface TombstoneRow {
   tombstone_id: string;
   target_type: string;
   target_key: string;
   generation: number;
   source_generation: number;
+  source_id: string | null;
   created_at_ms: number;
 }
 
@@ -630,8 +664,14 @@ export function mergeCurrentSafetyStateIntoStaging(
   const generations = current.all<DeletionGenerationRow>(
     'SELECT target_type, target_key, generation, updated_at_ms FROM dl_deletion_generations',
   );
+  const displayCacheVersions = current.all<DisplayCacheVersionRow>(
+    `SELECT version_kind, version, updated_at_ms
+     FROM dl_display_cache_versions`,
+  );
   const tombstones = current.all<TombstoneRow>(
-    'SELECT tombstone_id, target_type, target_key, generation, source_generation, created_at_ms FROM dl_deletion_tombstones',
+    `SELECT tombstone_id, target_type, target_key, generation,
+            source_generation, source_id, created_at_ms
+     FROM dl_deletion_tombstones`,
   );
   const installations = current.all<InstallationRow>(
     'SELECT installation_id, control_center_port, created_at_ms FROM app_installations',
@@ -764,10 +804,36 @@ export function mergeCurrentSafetyStateIntoStaging(
         row.updated_at_ms,
       );
     }
+    // Browser display records are disposable support state. Preserve the
+    // strongest eligibility version from both timelines, then advance both
+    // dimensions once because a restore can replace visible content and
+    // authorization facts atomically underneath an already-open browser.
+    for (const row of displayCacheVersions) {
+      staging.run(
+        `INSERT INTO dl_display_cache_versions (version_kind, version, updated_at_ms)
+         VALUES (?, ?, ?)
+         ON CONFLICT (version_kind) DO UPDATE SET
+           version = MAX(dl_display_cache_versions.version, excluded.version),
+           updated_at_ms = MAX(dl_display_cache_versions.updated_at_ms, excluded.updated_at_ms)`,
+        row.version_kind,
+        row.version,
+        row.updated_at_ms,
+      );
+    }
+    const restoreCacheVersionAt = Date.now();
+    if (
+      staging.run(
+        `UPDATE dl_display_cache_versions
+         SET version = version + 1, updated_at_ms = ?`,
+        restoreCacheVersionAt,
+      ).changes !== 2
+    ) {
+      throw new Error('display-cache version state is incomplete during restore merge');
+    }
     for (const row of tombstones) {
       const collision = staging.get<TombstoneRow>(
         `SELECT tombstone_id, target_type, target_key, generation,
-                source_generation, created_at_ms
+                source_generation, source_id, created_at_ms
          FROM dl_deletion_tombstones WHERE tombstone_id = ?`,
         row.tombstone_id,
       );
@@ -788,7 +854,7 @@ export function mergeCurrentSafetyStateIntoStaging(
       }
       const sameTarget = staging.get<TombstoneRow>(
         `SELECT tombstone_id, target_type, target_key, generation,
-                source_generation, created_at_ms
+                source_generation, source_id, created_at_ms
          FROM dl_deletion_tombstones
          WHERE target_type = ? AND target_key = ?`,
         row.target_type,
@@ -797,24 +863,34 @@ export function mergeCurrentSafetyStateIntoStaging(
       if (sameTarget === undefined) {
         staging.run(
           `INSERT INTO dl_deletion_tombstones
-             (tombstone_id, target_type, target_key, generation, source_generation, created_at_ms)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+             (tombstone_id, target_type, target_key, generation, source_generation, source_id, created_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
           row.tombstone_id,
           row.target_type,
           row.target_key,
           row.generation,
           row.source_generation,
+          row.source_id,
           row.created_at_ms,
         );
       } else {
+        if (
+          sameTarget.source_id !== null &&
+          row.source_id !== null &&
+          sameTarget.source_id !== row.source_id
+        ) {
+          throw new Error('deletion Tombstone source mapping conflicts across restore timelines');
+        }
         staging.run(
           `UPDATE dl_deletion_tombstones
            SET generation = MAX(generation, ?),
                source_generation = MAX(source_generation, ?),
+               source_id = COALESCE(source_id, ?),
                created_at_ms = MAX(created_at_ms, ?)
            WHERE tombstone_id = ?`,
           row.generation,
           row.source_generation,
+          row.source_id,
           row.created_at_ms,
           sameTarget.tombstone_id,
         );
@@ -1012,4 +1088,15 @@ export function forceDefaultDenyPermissions(staging: SqliteDatabase, nowMs: numb
      WHERE state = 'active'`,
     nowMs,
   );
+  // This path may replace content and always changes permission truth. A
+  // browser cache is therefore ineligible on both axes after the switch.
+  if (
+    staging.run(
+      `UPDATE dl_display_cache_versions
+       SET version = version + 1, updated_at_ms = ?`,
+      nowMs,
+    ).changes !== 2
+  ) {
+    throw new Error('display-cache version state is incomplete during default deny');
+  }
 }

@@ -3,6 +3,7 @@ import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { COGNITION_AUTOMATIC_PROCESSOR_VERSION } from '../modules/cognition/cognition-contract.js';
 import type { ActivityLog } from './activity-log.js';
 import type { ReadModelStore } from './read-models/read-model-store.js';
+import { READ_MODEL_SCHEMA_VERSION } from './read-models/read-model-contract.js';
 
 export interface DiagnosticsSummary {
   readonly coreVersion: string;
@@ -171,9 +172,9 @@ export class DiagnosticsReadModel {
       ...this.summary(),
       readModels: this.readModelStore === undefined
         ? {
-            sources: { schemaVersion: 1, watermark: 0, pendingReceipts: 0, failedReceipts: 0 },
-            workshop: { schemaVersion: 1, watermark: 0, pendingReceipts: 0, failedReceipts: 0 },
-            hive: { schemaVersion: 1, watermark: 0, pendingReceipts: 0, failedReceipts: 0 },
+            sources: { schemaVersion: READ_MODEL_SCHEMA_VERSION, watermark: 0, pendingReceipts: 0, failedReceipts: 0 },
+            workshop: { schemaVersion: READ_MODEL_SCHEMA_VERSION, watermark: 0, pendingReceipts: 0, failedReceipts: 0 },
+            hive: { schemaVersion: READ_MODEL_SCHEMA_VERSION, watermark: 0, pendingReceipts: 0, failedReceipts: 0 },
           }
         : {
             sources: this.readModelStore.status('sources'),

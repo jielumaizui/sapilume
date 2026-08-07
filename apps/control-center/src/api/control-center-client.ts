@@ -1,5 +1,7 @@
 import {
   AgentsCommandResponseSchema,
+  AgentRunsResponseSchema,
+  AgentRunStopResponseSchema,
   BackupCreateResponseSchema,
   BackupPreviewSchema,
   BackupRestoreResponseSchema,
@@ -13,17 +15,25 @@ import {
   ControlCenterSessionBootstrapSchema,
   ControlCenterSessionSchema,
   DataUsesCommandResponseSchema,
+  DisplayCacheVersionResponseSchema,
   LlmModelProfileResponseSchema,
   F1DiagnosticsResponseSchema,
   HiveChangesResponseSchema,
   HiveTileResponseSchema,
   SourceDetailResponseSchema,
+  SourceDeleteCommandSchema,
+  SourceDeletePreviewResponseSchema,
+  SourceDeleteResponseSchema,
+  SourceDeleteOperationResponseSchema,
   SourceFileImportResponseSchema,
   SourceLibraryResponseSchema,
+  SourceLibraryChangesResponseSchema,
   WorkshopDetailResponseSchema,
   WorkshopResponseSchema,
+  WorkshopChangesResponseSchema,
   WEB_SESSION_HEADER,
   type BrowserCognitionCommandResponse,
+  type AgentRunsResponse,
   type ControlCenterSession,
   type DataUseOverview,
   type LlmModelProfileView,
@@ -32,10 +42,15 @@ import {
   type HiveChangesResponse,
   type HiveTileResponse,
   type SourceDetailResponse,
+  type SourceDeletePreviewResponse,
+  type SourceDeleteResponse,
+  type SourceDeleteOperationResponse,
   type SourceFileImportResponse,
   type SourceLibraryResponse,
+  type SourceLibraryChangesResponse,
   type WorkshopDetailResponse,
   type WorkshopResponse,
+  type WorkshopChangesResponse,
 } from '@sapilume/core/control-center-contract';
 import type { AgentConnectionPreference } from '@sapilume/core/user-control-contract';
 import {
@@ -48,6 +63,7 @@ const WEB_SESSION_STORAGE_KEY = 'sapilume.web-session.v1';
 const RESTORE_RECEIPT_STORAGE_KEY = 'sapilume.restore-receipt.v1';
 
 type CommandPath =
+  | `/api/v1/agent-runs/${string}/stop`
   | '/api/v1/agents/reprobe'
   | '/api/v1/backup/create'
   | '/api/v1/backup/restore'
@@ -72,15 +88,21 @@ type CommandPath =
   | '/api/v1/user-control/onboarding/restart'
   | '/api/v1/user-control/projects'
   | '/api/v1/user-control/projects/rename'
-  | '/api/v1/user-control/projects/select';
+  | '/api/v1/user-control/projects/select'
+  | `/api/v1/source-deletions/${string}/retry`
+  | `/api/v1/sources/${string}`;
 
 type GetPath =
+  | '/api/v1/agent-runs'
+  | '/api/v1/display-cache-version'
   | '/api/v1/configuration/catalog'
   | '/api/v1/configuration/effective'
   | '/api/v1/configuration/history'
   | '/api/v1/model-profiles/llm'
   | '/api/v1/sources'
+  | '/api/v1/sources/changes'
   | '/api/v1/cognition-operations'
+  | '/api/v1/cognition-operations/changes'
   | '/api/v1/cognitions'
   | '/api/v1/cognition-hive/tiles'
   | '/api/v1/cognition-hive/changes'
@@ -169,7 +191,11 @@ class BrowserSessionTransport {
     return session;
   }
 
-  async command(path: CommandPath, body?: unknown, method: 'POST' | 'PUT' = 'POST'): Promise<unknown> {
+  async command(
+    path: CommandPath,
+    body?: unknown,
+    method: 'POST' | 'PUT' | 'DELETE' = 'POST',
+  ): Promise<unknown> {
     const response = await fetch(path, {
       method,
       headers: {
@@ -524,11 +550,14 @@ export class ControlCenterClient {
    * final result or PROCESSING — never an early "saved".
    */
   submitCognitionCommand(input: {
-    operation: 'REMEMBER' | 'DISTILL';
+    operation: 'REMEMBER' | 'DISTILL' | 'CORRECT' | 'FORGET' | 'CHANGE_SCOPE';
     commandText: string;
     projectId: string;
     evidenceRefs?: string[] | undefined;
     exactQuote?: string | undefined;
+    cognitionId?: string | undefined;
+    requestedScope?: 'PROJECT' | 'PROJECT_AGENT' | 'USER_GLOBAL' | undefined;
+    scopeAgentRegistrationId?: string | undefined;
     idempotencyKey: string;
   }): Promise<BrowserCognitionCommandResponse> {
     return this.enqueueCommand(async () =>
@@ -539,6 +568,9 @@ export class ControlCenterClient {
           projectId: input.projectId,
           evidenceRefs: input.evidenceRefs ?? null,
           exactQuote: input.exactQuote ?? null,
+          cognitionId: input.cognitionId ?? null,
+          requestedScope: input.requestedScope ?? null,
+          scopeAgentRegistrationId: input.scopeAgentRegistrationId ?? null,
           idempotencyKey: input.idempotencyKey,
         }),
       ),
@@ -584,6 +616,30 @@ export class ControlCenterClient {
     );
   }
 
+  displayCacheVersion(projectId: string, signal?: AbortSignal) {
+    return this.read(
+      DisplayCacheVersionResponseSchema,
+      '/api/v1/display-cache-version',
+      { projectId },
+      signal,
+    );
+  }
+
+  agentRuns(projectId: string, signal?: AbortSignal): Promise<AgentRunsResponse> {
+    return this.read(AgentRunsResponseSchema, '/api/v1/agent-runs', { projectId }, signal);
+  }
+
+  stopAgentRun(runId: string, projectId: string) {
+    return this.enqueueCommand(async () =>
+      AgentRunStopResponseSchema.parse(
+        await this.transport.command(
+          `/api/v1/agent-runs/${encodeURIComponent(runId)}/stop`,
+          { projectId },
+        ),
+      ),
+    );
+  }
+
   sources(input: {
     projectId: string;
     cursor?: string | undefined;
@@ -598,6 +654,86 @@ export class ControlCenterClient {
     return this.read(SourceDetailResponseSchema, `/api/v1/sources/${encodeURIComponent(sourceId)}` as GetPath, { projectId }, signal);
   }
 
+  sourceChanges(
+    projectId: string,
+    watermark: number,
+    signal?: AbortSignal,
+  ): Promise<SourceLibraryChangesResponse> {
+    return this.read(
+      SourceLibraryChangesResponseSchema,
+      '/api/v1/sources/changes',
+      { projectId, watermark: String(watermark) },
+      signal,
+    );
+  }
+
+  sourceDeleteStatus(
+    sourceId: string,
+    projectId: string,
+    signal?: AbortSignal,
+  ): Promise<SourceDeleteOperationResponse | null> {
+    return this.read(
+      SourceDeleteOperationResponseSchema,
+      `/api/v1/sources/${encodeURIComponent(sourceId)}/delete-status` as GetPath,
+      { projectId },
+      signal,
+    ).catch((error: unknown) => {
+      if (error instanceof ApiCommandError && error.status === 404) return null;
+      throw error;
+    });
+  }
+
+  sourceDeletePreview(
+    sourceId: string,
+    projectId: string,
+    signal?: AbortSignal,
+  ): Promise<SourceDeletePreviewResponse> {
+    return this.read(
+      SourceDeletePreviewResponseSchema,
+      `/api/v1/sources/${encodeURIComponent(sourceId)}/delete-preview` as GetPath,
+      { projectId },
+      signal,
+    );
+  }
+
+  deleteSource(input: {
+    sourceId: string;
+    projectId: string;
+    expectedSourceGeneration: number;
+  }): Promise<SourceDeleteResponse> {
+    return this.enqueueCommand(async () =>
+      SourceDeleteResponseSchema.parse(
+        await this.transport.command(
+          `/api/v1/sources/${encodeURIComponent(input.sourceId)}`,
+          SourceDeleteCommandSchema.parse({
+            projectId: input.projectId,
+            expectedSourceGeneration: input.expectedSourceGeneration,
+            confirm: true,
+          }),
+          'DELETE',
+        ),
+      ),
+    );
+  }
+
+  retrySourceDelete(input: {
+    operationId: string;
+    projectId: string;
+    expectedDeletionGeneration: number;
+  }): Promise<SourceDeleteOperationResponse> {
+    return this.enqueueCommand(async () =>
+      SourceDeleteOperationResponseSchema.parse(
+        await this.transport.command(
+          `/api/v1/source-deletions/${encodeURIComponent(input.operationId)}/retry`,
+          {
+            projectId: input.projectId,
+            expectedDeletionGeneration: input.expectedDeletionGeneration,
+          },
+        ),
+      ),
+    );
+  }
+
   cognitionOperations(input: {
     projectId: string;
     cursor?: string | undefined;
@@ -605,6 +741,19 @@ export class ControlCenterClient {
     states?: string | undefined;
   }, signal?: AbortSignal): Promise<WorkshopResponse> {
     return this.read(WorkshopResponseSchema, '/api/v1/cognition-operations', queryOf(input), signal);
+  }
+
+  workshopChanges(
+    projectId: string,
+    watermark: number,
+    signal?: AbortSignal,
+  ): Promise<WorkshopChangesResponse> {
+    return this.read(
+      WorkshopChangesResponseSchema,
+      '/api/v1/cognition-operations/changes',
+      { projectId, watermark: String(watermark) },
+      signal,
+    );
   }
 
   cognitionOperationDetail(operationId: string, projectId: string, signal?: AbortSignal): Promise<WorkshopDetailResponse> {

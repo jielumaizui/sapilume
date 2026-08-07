@@ -188,6 +188,7 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     entry: {
       readonly statement: string;
       readonly type: string;
+      readonly effectiveScope: 'PROJECT' | 'PROJECT_AGENT' | 'USER_GLOBAL';
       readonly scopeProjectId: string;
       readonly scopeAgentRegistrationId: string | null;
     } | null,
@@ -205,12 +206,13 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
         this.deleteEntry(claim.revisionId);
         this.db.run(
           `INSERT INTO app_cognition_fts
-             (statement, revision_id, cognition_id, type, scope_project_id, scope_agent_registration_id)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+             (statement, revision_id, cognition_id, type, effective_scope, scope_project_id, scope_agent_registration_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
           entry.statement,
           claim.revisionId,
           claim.cognitionId,
           entry.type,
+          entry.effectiveScope,
           entry.scopeProjectId,
           entry.scopeAgentRegistrationId,
         );
@@ -309,11 +311,15 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     if (statement.length === 0 || query.limit < 1) {
       return [];
     }
-    // scope_project_id is always exact. The Agent clause is exact for the
+    // Project scope is exact while USER_GLOBAL is deliberately visible across
+    // Projects. The Agent clause is exact for the
     // dedupe close and the project-wide ∪ own-Agent union for the request
     // recall; a null query Agent only ever matches project-wide rows. The
     // type clause drops only for the request-time recall (type not judged).
-    const conditions = ['app_cognition_fts MATCH ?', 'scope_project_id = ?'];
+    const conditions = [
+      'app_cognition_fts MATCH ?',
+      "(scope_project_id = ? OR effective_scope = 'USER_GLOBAL')",
+    ];
     const parameters: Array<string | number> = [phraseQuery(statement), query.scopeProjectId];
     if (query.type !== null) {
       conditions.push('type = ?');
@@ -354,7 +360,7 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
       return [];
     }
     const conditions = [
-      'scope_project_id = ?',
+      "(scope_project_id = ? OR effective_scope = 'USER_GLOBAL')",
       '(scope_agent_registration_id IS NULL OR scope_agent_registration_id = ?)',
     ];
     const parameters: Array<string | number> = [input.projectId, input.agentRegistrationId];
