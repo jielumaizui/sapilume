@@ -33,8 +33,8 @@
 | F1-04 | VERIFIED | `e3feb3ef9f4d1ebee0435a572e2f5aecdd16eb5b` | 见下 | 独立复审见下 |
 | F1-05 | VERIFIED | `05ebc7b7dd968dcece653ca47de02134d2a758ba` | 见下 | 独立复审见下 |
 | F1-06 | VERIFIED | `7d24ec46d3f5e39a05de248610eb82a97fe43d7d` | 见下 | 独立复审见下 |
-| F1-07 | IMPLEMENTED_PENDING_REVIEW | — | 见下 | 待独立复审 |
-| F1-08 | NOT_STARTED | — | — | — |
+| F1-07 | VERIFIED | `0fb8afe14e0f12015a01c6fb701abfd165af66d0` | 854 单元/集成；35/35 E2E | Standards PASS / Goals PASS |
+| F1-08 | VERIFIED | 本次产品提交（SHA 由紧随的蓝图同步记录） | 864 单元/集成；35/35 E2E | source-boundary review PASS |
 | F1-09 | NOT_STARTED | — | — | — |
 | F1-10 | NOT_STARTED | — | — | — |
 | F1-11 | NOT_STARTED | — | — | — |
@@ -502,5 +502,38 @@
 独立 Standards/Goals 复审已执行（staged diff `7d24ec46d3f5e39a05de248610eb82a97fe43d7d`..staged，41 文件 +2240/-168）：两轴均 PASS，无 blocker/major；复审复跑门禁与本记录一致（854 + 35/35）。minor 记录与后续 owner：
 
 - F1-07 RED 清单的「source role cap」未在本切片新增专项 RED 测试；实质语义由既有测试钉住（文件内容永不成为 UserDirective、type/influence ceiling、automatic 路径 role 检查未改动）。owner：F1-08 串联时补一项 automatic 路径 agent-only span 的用户类型拒绝测试。
+
+本切片不写尚未产生的产品 commit SHA；最终 SHA 由紧随其后的蓝图提交记录。
+
+## F1-08：Context、frozen pack 与真实 Codex 交付
+
+**base**：`0fb8afe14e0f12015a01c6fb701abfd165af66d0`
+**预期切片提交信息**：`feat(context): deliver frozen cognition packs to Codex`
+
+**实现摘要**：新增前向 migration `0025_f1_context_packs.sql`。Context 是 pack、item、decision、render、retention/invalidation receipt 的唯一 owner；AgentRuntime 只保留 frozen identity 和运行协调。prepare 只在内存中使用 `taskText` 与 cwd，范围优先 FTS 只取得有界 refs，随后经 Cognition current-head/watermark 复核、确定性过滤/排序及输出预算生成 `PreparedContextPack`。最终 lifecycle recheck 后，Context 的 `ct_*` 写入与 AgentRuntime 的 `ar_*` 写入在同一 SQLite transaction 内完成；失败或 unique loser 不遗留孤儿 pack。frozen read 只接受 `runId + nativeTurnId + packIdentity`，删除即时失效，retention 只从 Context 显式 maintenance 入口执行。Connector contract 原子升级 v11，删除 `EMPTY_NO_CONSUMER`，交付响应带有界 explanation summary，v10 明确不兼容。
+
+### 关键回归与根因修复
+
+- Support FTS projection 落后不能当作 Core 500：Context 将自身 lexical candidate port 的 stale 规范化为有界 `TIMEOUT`，不制造 pack；关系查询仍保留 Cognition 自己的 stale 语义。
+- Context prepare 不能在最终 recheck 前写 retention：retention 改为启动/maintenance 的显式 owner 行为，避免失败 delivery 留下先行写入。
+- 配置审计表的旧 CHECK 不接受 `NEXT_RUN`：0025 前向重建该表并保留历史 rows，再允许 Context 四个真实 consumer key；不改写 0020。
+- F1-07 交接的 source-role-cap 缺口已补：自动路径只引用 Agent span 时，不能写出 `UserDirective`。
+
+### 门禁命令与计数
+
+| 命令 | 结果 | 计数 |
+|---|---|---|
+| focused：Context、SQLite 迁移、FTS、Gateway/AgentRuntime、automatic source-role cap | PASS | Context/FTS/Gateway 54 + coverage 16 等聚焦回归全绿 |
+| `pnpm build` | PASS | — |
+| `pnpm typecheck` | PASS（strict，含 tsconfig.test/e2e） | — |
+| `pnpm test` | PASS | Core 750 + Connector 70 + Control Center 44 = **864** |
+| `pnpm test:e2e` | PASS | Playwright **35/35**（临时 data dir，未触碰真实 profile） |
+| `git diff --check` | PASS | 无 whitespace 错误 |
+
+### 边界复审
+
+- 无 `EmptyContextPort`、`EMPTY_NO_CONSUMER`、AgentRuntime-owned Context interface、双 renderer、packId-only read 或生产 fallback；Context 不直接读 `cg_*`。
+- `taskText` 与 cwd 仅位于 prepare 入参；不进入 `ct_*`、`ar_*`、projection receipt、Activity、Diagnostics 或普通 error。
+- 数据删除会在 Context lifecycle participant 中立即令关联 frozen pack 失效；撤权的在途行为仍按已冻结 snapshot 排空。恢复、完整 browser explanation/read model、真实 Codex effect 及性能门按计划分别留给 F1-10、F1-09、F1-11。
 
 本切片不写尚未产生的产品 commit SHA；最终 SHA 由紧随其后的蓝图提交记录。

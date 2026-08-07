@@ -235,6 +235,59 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
     ]);
   });
 
+  it('bounds Context recall to the project-wide and requesting-Agent scope before ranking', async () => {
+    addProjection('revision-project', 'release plan is frozen on Friday', {
+      type: 'ProjectDecision',
+    });
+    addProjection('revision-own-agent', 'release plan is frozen on Friday', {
+      scopeAgentRegistrationId: 'registration-1',
+    });
+    addProjection('revision-other-agent', 'release plan is frozen on Friday', {
+      scopeAgentRegistrationId: 'registration-2',
+    });
+    addProjection('revision-other-project', 'release plan is frozen on Friday', {
+      scopeProjectId: 'project-2',
+    });
+    addProjection('revision-no-query-directive', 'always cite the release owner', {
+      type: 'UserDirective',
+    });
+    addProjection('revision-no-query-world-claim', 'the release is annual', {
+      type: 'WorldClaim',
+    });
+    for (const revisionId of source.projections.keys()) {
+      recordWork(revisionId);
+    }
+    while ((await driveOnce()) > 0) {
+      // The test deliberately records more than one claim batch.
+    }
+
+    const matching = index.contextCandidates({
+      terms: ['release', 'Friday'],
+      projectId: 'project-1',
+      agentRegistrationId: 'registration-1',
+      limit: 2,
+    });
+    expect(matching).toHaveLength(2);
+    expect(matching.map((candidate) => candidate.revisionId)).toEqual(
+      expect.arrayContaining(['revision-project', 'revision-own-agent']),
+    );
+    expect(matching.map((candidate) => candidate.revisionId)).not.toContain('revision-other-agent');
+    expect(matching.map((candidate) => candidate.revisionId)).not.toContain('revision-other-project');
+
+    const noQuery = index.contextCandidates({
+      terms: [],
+      projectId: 'project-1',
+      agentRegistrationId: 'registration-1',
+      limit: 8,
+    });
+    expect(noQuery.map((candidate) => candidate.revisionId)).toContain(
+      'revision-no-query-directive',
+    );
+    expect(noQuery.map((candidate) => candidate.revisionId)).not.toContain(
+      'revision-no-query-world-claim',
+    );
+  });
+
   it('replaces the superseded current head when a reinforcement receipt lands', async () => {
     addProjection('revision-1', 'the orchard has three trees');
     addProjection('revision-2', 'the orchard has three trees');

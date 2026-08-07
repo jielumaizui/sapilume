@@ -14,7 +14,7 @@ import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evi
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
-import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
+import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { SourceIngestion } from '../../application/source-ingestion.js';
@@ -104,7 +104,7 @@ describe('secret and content hygiene scan', () => {
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
       claimLeaseMs: 30_000,
-      agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
+      agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new DeterministicContextPort(), 1500),
       database: db,
     });
     await gateway.syncCatalog({ initialDeploymentSync: true });

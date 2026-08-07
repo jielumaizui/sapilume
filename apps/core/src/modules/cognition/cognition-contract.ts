@@ -446,6 +446,10 @@ export interface CurrentCognitionRevision {
   readonly allowedInfluence: readonly AllowedInfluence[];
   readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+  /** Immutable revision timestamp; Context uses it only as a stable rank tie-breaker. */
+  readonly revisionCreatedAtMs: number;
+  /** Source ids are Context invalidation facts, not a second provenance store. */
+  readonly sourceIds: readonly string[];
 }
 
 /**

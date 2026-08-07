@@ -372,7 +372,6 @@ export function observedStateOf(
 /** Versioned content digest (algorithm prefix) for identity/conflict checks. */
 function toWireDeliveryOutcome(
   outcome:
-    | 'EMPTY_NO_CONSUMER'
     | 'DELIVERED'
     | 'TRUNCATED'
     | 'DELIVERED_EMPTY'
@@ -991,7 +990,7 @@ export class LocalAgentGateway {
   }
 
   /**
-   * The bounded F0 context seam. Only a turn with CONTEXT_DELIVERY granted
+   * The bounded Context seam. Only a turn with CONTEXT_DELIVERY granted
    * produces a persistent RunCoordinationRecord; every other path returns a
    * typed outcome without persisting any turn identity.
    */
@@ -1016,6 +1015,7 @@ export class LocalAgentGateway {
       contextText: null,
       contextPackIdentity: null,
       runId: null,
+      explanationSummary: null,
     } as const;
 
     if (connection.preference === 'disabled') {
@@ -1053,6 +1053,7 @@ export class LocalAgentGateway {
         contextText: existing.content,
         contextPackIdentity: existing.delivery.contextPackIdentity,
         runId: existing.record.runId,
+        explanationSummary: this.dependencies.agentRuntime.explanationSummary(existing.record, existing.delivery),
       };
     }
 
@@ -1163,6 +1164,7 @@ export class LocalAgentGateway {
       contextText: content,
       contextPackIdentity: delivery.contextPackIdentity,
       runId: record.runId,
+      explanationSummary: this.dependencies.agentRuntime.explanationSummary(record, delivery),
     };
   }
 
@@ -1187,6 +1189,7 @@ export class LocalAgentGateway {
       contextText: null,
       contextPackIdentity: null,
       runId: null,
+      explanationSummary: null,
     } as const;
     if (connection.preference === 'disabled') {
       return { ...base, outcome: 'AGENT_DISABLED' };
@@ -1226,6 +1229,7 @@ export class LocalAgentGateway {
       contextText: frozen.content,
       contextPackIdentity: frozen.delivery.contextPackIdentity,
       runId: frozen.record.runId,
+      explanationSummary: this.dependencies.agentRuntime.explanationSummary(frozen.record, frozen.delivery),
     };
   }
 

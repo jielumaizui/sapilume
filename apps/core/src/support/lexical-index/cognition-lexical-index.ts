@@ -10,6 +10,10 @@ import {
   type CognitionRelationCandidatePort,
   type CognitionRelationCandidateQuery,
 } from '../../modules/cognition/cognition-contract.js';
+import {
+  ContextLexicalCandidateStale,
+  type ContextLexicalCandidatePort,
+} from '../../modules/context/context-contract.js';
 import type {
   DeletionRetryPolicy,
   LifecycleOperation,
@@ -49,7 +53,7 @@ export interface LexicalTerminalFailure {
  * a rebuild never resurrects deleted content.
  */
 export class CognitionLexicalIndex
-  implements OwnerWorkParticipant, LifecycleParticipant, CognitionRelationCandidatePort
+  implements OwnerWorkParticipant, LifecycleParticipant, CognitionRelationCandidatePort, ContextLexicalCandidatePort
 {
   readonly participantId = 'cognition-lexical-index';
   readonly lane = 'MAINTENANCE' as const;
@@ -75,6 +79,23 @@ export class CognitionLexicalIndex
       throw new CognitionLexicalIndexStale();
     }
     return this.dependencies.store.searchCandidates(query);
+  }
+
+  contextCandidates(input: {
+    readonly terms: readonly string[];
+    readonly projectId: string;
+    readonly agentRegistrationId: string;
+    readonly limit: number;
+  }): readonly CognitionRelationCandidate[] {
+    const status = this.dependencies.store.projectionStatus();
+    if (status.pendingReceipts > 0 || status.failedReceipts > 0) {
+      throw new ContextLexicalCandidateStale();
+    }
+    return this.dependencies.store.searchContextCandidates(input);
+  }
+
+  appliedWatermark(): string {
+    return String(this.dependencies.store.projectionStatus().appliedReceiptSeq);
   }
 
   /** The projection lag facts for Diagnostics (read-only, never a truth). */

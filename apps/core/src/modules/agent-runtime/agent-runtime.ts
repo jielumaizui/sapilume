@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { ContextBuildResultSchema } from './agent-runtime-contract.js';
 import type {
-  ContextBuildRequest,
   ContextDeliveryOutcome,
   ContextDeliveryResult,
-  ContextPort,
   RunCoordinationRecord,
 } from './agent-runtime-contract.js';
+import { ContextIndexStale } from '../context/context.js';
+import type { ContextPort, PreparedContextPack } from '../context/context-contract.js';
+import type { ContextExplanationSummary } from '../context/context-contract.js';
 import type {
   LegacySourceDeletion,
   LifecycleOperation,
@@ -16,9 +16,12 @@ import type {
 export class AgentRuntimeStateCorrupt extends Error {
   readonly code = 'AGENT_RUNTIME_STATE_CORRUPT';
 
-  constructor() {
+  constructor(cause?: unknown) {
     super('The authoritative AgentRuntime state is missing or invalid');
     this.name = 'AgentRuntimeStateCorrupt';
+    if (cause !== undefined) {
+      this.cause = cause;
+    }
   }
 }
 
@@ -38,8 +41,18 @@ export class AgentRuntimeCommitRejected extends Error {
 
 /** AgentRuntime persistence seam; implementations may only mutate ar_* state. */
 export interface AgentRuntimeRepository {
-  /** Inserts the run and its delivery receipt in one transaction. */
+  /** Inserts a no-pack result and its run in one repository-owned transaction. */
   insertRunWithDelivery(
+    record: Omit<RunCoordinationRecord, 'runStopResult'>,
+    delivery: {
+      outcome: ContextDeliveryOutcome;
+      contextPackIdentity: string | null;
+      durationMs: number;
+      content: string | null;
+    },
+  ): TurnDelivery;
+  /** Called only inside Context's transaction after Context has persisted ct_*. */
+  insertRunWithDeliveryInContextTransaction(
     record: Omit<RunCoordinationRecord, 'runStopResult'>,
     delivery: {
       outcome: ContextDeliveryOutcome;
@@ -101,9 +114,8 @@ export interface RunStopResult {
 }
 
 /**
- * AgentRuntime minimal seam (F0-08): one RunCoordinationRecord per observed
- * turn that has CONTEXT_DELIVERY permission, a bounded context build through
- * the Context seam, and an honest RunStop result. It never stores prompt
+ * One RunCoordinationRecord per observed turn with CONTEXT_DELIVERY permission,
+ * a bounded Context build, and an honest RunStop result. It never stores prompt
  * content and never pretends to control the Codex internal loop.
  */
 export class AgentRuntime {
@@ -112,7 +124,7 @@ export class AgentRuntime {
   constructor(
     private readonly repository: AgentRuntimeRepository,
     private readonly context: ContextPort,
-    private readonly contextTimeoutMs: number,
+    private readonly contextTimeoutMs: number | (() => number),
   ) {}
 
   /** Reads the frozen delivery result of a turn, or null if never begun. */
@@ -128,9 +140,13 @@ export class AgentRuntime {
     const content =
       delivery.contextPackIdentity === null
         ? null
-        : await this.context.readFrozenContextPack(delivery.contextPackIdentity);
+        : this.context.readFrozen({
+            runId: record.runId,
+            nativeTurnId: record.nativeTurnId,
+            packIdentity: delivery.contextPackIdentity,
+          })?.content ?? null;
     if (
-      (delivery.outcome === 'DELIVERED' || delivery.outcome === 'TRUNCATED') &&
+      (delivery.outcome === 'DELIVERED' || delivery.outcome === 'TRUNCATED' || delivery.outcome === 'DELIVERED_EMPTY') &&
       content === null
     ) {
       throw new AgentRuntimeStateCorrupt();
@@ -147,8 +163,19 @@ export class AgentRuntime {
     return this.repository.purgeRunsForClosedTurns();
   }
 
+  explanationSummary(record: RunCoordinationRecord, delivery: ContextDeliveryResult): ContextExplanationSummary | null {
+    return delivery.contextPackIdentity === null
+      ? null
+      : this.context.explanationSummary({
+          runId: record.runId,
+          nativeTurnId: record.nativeTurnId,
+          packIdentity: delivery.contextPackIdentity,
+        });
+  }
+
   /**
-   * Builds the (F0: empty) pack first, then persists run and delivery receipt
+   * Builds an in-memory Context pack first, then atomically persists Context,
+   * run and delivery receipt
    * in one transaction. A concurrent duplicate loses to the unique constraint
    * and reads the frozen result instead of corrupting the turn.
    */
@@ -162,7 +189,8 @@ export class AgentRuntime {
     }
 
     const startedAt = Date.now();
-    const build = await this.buildWithBudget(input, startedAt);
+    const runId = randomUUID();
+    const build = await this.buildWithBudget(input, runId, startedAt);
     // No asynchronous work may occur between this authoritative lifecycle
     // check and the synchronous SQLite transaction below. Delete and Agent
     // switch therefore cannot close the turn and then be overwritten by this
@@ -171,23 +199,14 @@ export class AgentRuntime {
       throw new AgentRuntimeCommitRejected();
     }
     try {
-      return this.repository.insertRunWithDelivery(
-        {
-          runId: randomUUID(),
-          turnId: input.turnId,
-          agentRegistrationId: input.agentRegistrationId,
-          connectorInstallationId: input.connectorInstallationId,
-          agentSessionGeneration: input.agentSessionGeneration,
-          projectId: input.projectId,
-          nativeSessionId: input.nativeSessionId,
-          nativeTurnId: input.nativeTurnId,
-          contextPermissionGeneration: input.contextPermissionGeneration,
-          deletionGenerationObserved: input.deletionGenerationObserved,
-          observability: 'OBSERVABLE',
-          state: 'OPEN',
-        },
-        build,
-      );
+      const record = this.newRunRecord(input, runId);
+      if (build.prepared === null) {
+        return this.repository.insertRunWithDelivery(record, build.delivery);
+      }
+      return this.context.commit(build.prepared, () => this.repository.insertRunWithDeliveryInContextTransaction(
+        record,
+        build.delivery,
+      ));
     } catch (error) {
       if (isUniqueConflict(error)) {
         const winner = await this.findRunForTurn(input.turnId);
@@ -201,46 +220,87 @@ export class AgentRuntime {
 
   private async buildWithBudget(
     input: BeginTurnInput,
+    runId: string,
     startedAt: number,
-  ): Promise<{ outcome: ContextDeliveryOutcome; contextPackIdentity: string | null; durationMs: number; content: string | null }> {
-    const request: ContextBuildRequest = {
+  ): Promise<{
+    prepared: PreparedContextPack | null;
+    delivery: { outcome: ContextDeliveryOutcome; contextPackIdentity: string | null; durationMs: number; content: string | null };
+  }> {
+    const request = {
+      runId,
       userId: input.userId,
       projectId: input.projectId,
       agentRegistrationId: input.agentRegistrationId,
-      connectorInstallationId: input.connectorInstallationId,
-      agentSessionGeneration: input.agentSessionGeneration,
       nativeSessionId: input.nativeSessionId,
       nativeTurnId: input.nativeTurnId,
-      taskText: input.taskText,
       currentCwd: input.currentCwd,
+      connectorInstallationId: input.connectorInstallationId,
+      agentSessionGeneration: input.agentSessionGeneration,
+      taskText: input.taskText,
+      contextPermissionGeneration: input.contextPermissionGeneration,
       deletionGenerationObserved: input.deletionGenerationObserved,
     };
     try {
-      const result = await this.withTimeout(
-        this.context.buildContextPack(request),
-        this.contextTimeoutMs,
+      const prepared = await this.withTimeout(
+        Promise.resolve().then(() => this.context.prepare(request)),
+        this.effectiveTimeoutMs(),
       );
-      const parsed = ContextBuildResultSchema.safeParse(result);
-      if (!parsed.success) {
-        throw new AgentRuntimeStateCorrupt();
-      }
       return {
-        outcome: parsed.data.outcome,
-        contextPackIdentity: parsed.data.packIdentity,
-        durationMs: Date.now() - startedAt,
-        content: parsed.data.content,
+        prepared,
+        delivery: {
+          outcome:
+            prepared.items.length === 0
+              ? 'DELIVERED_EMPTY'
+              : prepared.truncated
+                ? 'TRUNCATED'
+                : 'DELIVERED',
+          contextPackIdentity: prepared.packIdentity,
+          durationMs: Date.now() - startedAt,
+          content: prepared.renderedContent,
+        },
       };
     } catch (error) {
       if (error instanceof ContextBuildTimeout) {
-        return {
-          outcome: 'TIMEOUT',
-          contextPackIdentity: null,
-          durationMs: Date.now() - startedAt,
-          content: null,
-        };
+        return this.noPackDelivery(startedAt, 'TIMEOUT');
       }
-      throw error;
+      if (error instanceof ContextIndexStale) {
+        return this.noPackDelivery(startedAt, 'TIMEOUT');
+      }
+      throw new AgentRuntimeStateCorrupt(error);
     }
+  }
+
+  private noPackDelivery(
+    startedAt: number,
+    outcome: 'TIMEOUT',
+  ): { prepared: null; delivery: { outcome: ContextDeliveryOutcome; contextPackIdentity: null; durationMs: number; content: null } } {
+    return { prepared: null, delivery: { outcome, contextPackIdentity: null, durationMs: Date.now() - startedAt, content: null } };
+  }
+
+  private effectiveTimeoutMs(): number {
+    return typeof this.contextTimeoutMs === 'function'
+      ? this.contextTimeoutMs()
+      : this.contextTimeoutMs;
+  }
+
+  private newRunRecord(
+    input: BeginTurnInput,
+    runId: string,
+  ): Omit<RunCoordinationRecord, 'runStopResult'> {
+    return {
+      runId,
+      turnId: input.turnId,
+      agentRegistrationId: input.agentRegistrationId,
+      connectorInstallationId: input.connectorInstallationId,
+      agentSessionGeneration: input.agentSessionGeneration,
+      projectId: input.projectId,
+      nativeSessionId: input.nativeSessionId,
+      nativeTurnId: input.nativeTurnId,
+      contextPermissionGeneration: input.contextPermissionGeneration,
+      deletionGenerationObserved: input.deletionGenerationObserved,
+      observability: 'OBSERVABLE',
+      state: 'OPEN',
+    };
   }
 
   private withTimeout<T>(operation: Promise<T>, timeoutMs: number): Promise<T> {

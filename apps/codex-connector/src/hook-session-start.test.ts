@@ -92,6 +92,12 @@ describe('hook bridge SessionStart handshake', () => {
               contextText: 'frozen compact context',
               contextPackIdentity: 'context-pack-1',
               runId: 'run-1',
+              explanationSummary: {
+                includedCount: 1,
+                excludedCount: 0,
+                truncated: false,
+                reasonCodes: ['INCLUDED_SCOPE_MATCH'],
+              },
             }),
           );
           return;

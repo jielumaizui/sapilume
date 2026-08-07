@@ -84,6 +84,7 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
 
     expect(stack.lifecycleRegistry.participantIds()).toEqual([
       'connector-capture',
+      'context',
       'agent-runtime',
       'source-evidence',
       'cognition',

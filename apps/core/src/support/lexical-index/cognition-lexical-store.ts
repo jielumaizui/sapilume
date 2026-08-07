@@ -344,6 +344,42 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     });
   }
 
+  searchContextCandidates(input: {
+    readonly terms: readonly string[];
+    readonly projectId: string;
+    readonly agentRegistrationId: string;
+    readonly limit: number;
+  }): readonly CognitionRelationCandidate[] {
+    if (input.limit < 1) {
+      return [];
+    }
+    const conditions = [
+      'scope_project_id = ?',
+      '(scope_agent_registration_id IS NULL OR scope_agent_registration_id = ?)',
+    ];
+    const parameters: Array<string | number> = [input.projectId, input.agentRegistrationId];
+    if (input.terms.length > 0) {
+      conditions.unshift('app_cognition_fts MATCH ?');
+      parameters.unshift(input.terms.map(phraseQuery).join(' OR '));
+    } else {
+      conditions.push("type IN ('UserDirective', 'UserPreference', 'ProjectDecision')");
+    }
+    const rows = this.db.all<unknown>(
+      `SELECT revision_id, cognition_id FROM app_cognition_fts
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY ${input.terms.length > 0 ? 'rank' : 'revision_id'} LIMIT ?`,
+      ...parameters,
+      input.limit,
+    );
+    return rows.map((row) => {
+      const parsed = CandidateRowSchema.safeParse(row);
+      if (!parsed.success) {
+        throw new CognitionLexicalStoreCorrupt();
+      }
+      return { revisionId: parsed.data.revision_id, cognitionId: parsed.data.cognition_id };
+    });
+  }
+
   /** The highest receipt sequence canonical commits have written (0 when none). */
   writtenWatermark(): number {
     return (

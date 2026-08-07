@@ -38,6 +38,18 @@ import {
   type DistillationConfiguration,
   type DistillationConfigurationKey,
 } from '../modules/cognition/distillation-configuration.js';
+import {
+  CONTEXT_CONFIGURATION_KEY_LIST,
+  contextConfigurationKeyBounds,
+  type ContextConfiguration,
+  type ContextConfigurationKey,
+} from '../modules/context/context-configuration.js';
+import {
+  CONTEXT_HARD_TIMEOUT_MS_KEY,
+  CONTEXT_MAX_ITEMS_KEY,
+  CONTEXT_OUTPUT_BUDGET_CHARS_KEY,
+  CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY,
+} from '../modules/context/context-contract.js';
 
 /** The catalog entry as the browser Settings page renders it (design §22.2). */
 export interface ConfigurationCatalogEntryView {
@@ -47,7 +59,7 @@ export interface ConfigurationCatalogEntryView {
   readonly unit: string;
   readonly scope: 'USER_GLOBAL';
   readonly visibility: 'STANDARD';
-  readonly applyMode: 'HOT' | 'NEXT_OPERATION' | 'REBUILD_REQUIRED' | 'RESTART_REQUIRED';
+  readonly applyMode: 'HOT' | 'NEXT_RUN' | 'NEXT_OPERATION' | 'REBUILD_REQUIRED' | 'RESTART_REQUIRED';
   readonly sensitivity: 'PUBLIC_CONFIG';
   /** AUTO keys resolve their effective number from the live formula (§9.5). */
   readonly defaultMode: 'FIXED' | 'AUTO';
@@ -90,9 +102,9 @@ export class ConfigurationKeyUnknown extends Error {
 
 interface RegisteredKey {
   readonly key: string;
-  readonly owner: 'source-evidence' | 'cognition-model' | 'cognition' | 'cognition-model-runner';
+  readonly owner: 'source-evidence' | 'cognition-model' | 'cognition' | 'cognition-model-runner' | 'context';
   readonly unit: string;
-  readonly applyMode: 'HOT' | 'NEXT_OPERATION';
+  readonly applyMode: 'HOT' | 'NEXT_RUN' | 'NEXT_OPERATION';
   readonly defaultMode: 'FIXED' | 'AUTO';
   readonly defaultValue: number | null;
   readonly hardMinimum: number;
@@ -126,6 +138,20 @@ function distillationKeyEntry(key: DistillationConfigurationKey, unit: string): 
     applyMode: 'NEXT_OPERATION',
     defaultMode: 'AUTO',
     defaultValue: bounds.autoValue,
+    hardMinimum: bounds.hardMinimum,
+    hardMaximum: bounds.hardMaximum,
+  };
+}
+
+function contextKeyEntry(key: ContextConfigurationKey, unit: string): RegisteredKey {
+  const bounds = contextConfigurationKeyBounds(key);
+  return {
+    key,
+    owner: 'context',
+    unit,
+    applyMode: bounds.applyMode,
+    defaultMode: 'FIXED',
+    defaultValue: bounds.defaultValue,
     hardMinimum: bounds.hardMinimum,
     hardMaximum: bounds.hardMaximum,
   };
@@ -174,6 +200,11 @@ const REGISTERED_KEYS: readonly RegisteredKey[] = [
   distillationKeyEntry(DISTILLATION_OUTPUT_RESERVE_TOKENS_KEY, 'tokens'),
   distillationKeyEntry(DISTILLATION_OVERLAP_TOKENS_KEY, 'tokens'),
   distillationKeyEntry(DISTILLATION_MAX_PARALLEL_CHUNKS_KEY, 'chunks'),
+  // F1-08: Context's bounded build and retention have their first consumers.
+  contextKeyEntry(CONTEXT_HARD_TIMEOUT_MS_KEY, 'ms'),
+  contextKeyEntry(CONTEXT_OUTPUT_BUDGET_CHARS_KEY, 'chars'),
+  contextKeyEntry(CONTEXT_MAX_ITEMS_KEY, 'items'),
+  contextKeyEntry(CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY, 'days'),
 ];
 
 /**
@@ -188,6 +219,7 @@ export class ConfigurationCatalog {
     private readonly cognitionModelConfiguration: CognitionModelConfiguration,
     private readonly cognitionConfiguration: CognitionConfiguration,
     private readonly distillationConfiguration: DistillationConfiguration,
+    private readonly contextConfiguration: ContextConfiguration,
   ) {}
 
   private isCognitionKey(key: string): key is CognitionConfigurationKey {
@@ -196,6 +228,10 @@ export class ConfigurationCatalog {
 
   private isDistillationKey(key: string): key is DistillationConfigurationKey {
     return (DISTILLATION_CONFIGURATION_KEY_LIST as readonly string[]).includes(key);
+  }
+
+  private isContextKey(key: string): key is ContextConfigurationKey {
+    return (CONTEXT_CONFIGURATION_KEY_LIST as readonly string[]).includes(key);
   }
 
   /** Every registered key with saved/effective/default values and revision. */
@@ -238,6 +274,22 @@ export class ConfigurationCatalog {
     readonly outputReserveTokens: number;
   } {
     return this.distillationConfiguration.effectiveReserves();
+  }
+
+  effectiveContextHardTimeoutMs(): number {
+    return this.contextConfiguration.effective(CONTEXT_HARD_TIMEOUT_MS_KEY);
+  }
+
+  effectiveContextOutputBudgetChars(): number {
+    return this.contextConfiguration.effective(CONTEXT_OUTPUT_BUDGET_CHARS_KEY);
+  }
+
+  effectiveContextMaxItems(): number {
+    return this.contextConfiguration.effective(CONTEXT_MAX_ITEMS_KEY);
+  }
+
+  effectiveContextPackReceiptRetentionDays(): number {
+    return this.contextConfiguration.effective(CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY);
   }
 
   /**
@@ -297,6 +349,8 @@ export class ConfigurationCatalog {
         this.cognitionConfiguration.reset(registered.key, input.expectedRevision);
       } else if (this.isDistillationKey(registered.key)) {
         this.distillationConfiguration.reset(registered.key, input.expectedRevision);
+      } else if (this.isContextKey(registered.key)) {
+        this.contextConfiguration.reset(registered.key, input.expectedRevision);
       } else {
         this.cognitionModelConfiguration.resetModelTimeoutMs(input.expectedRevision);
       }
@@ -316,6 +370,8 @@ export class ConfigurationCatalog {
       ? this.cognitionConfiguration.history(key)
       : this.isDistillationKey(key)
         ? this.distillationConfiguration.history(key)
+        : this.isContextKey(key)
+          ? this.contextConfiguration.history(key)
         : key === FILE_MAX_SIZE_MIB_KEY
           ? this.sourceEvidence.fileMaxSizeRevisionHistory()
           : this.cognitionModelConfiguration.modelTimeoutRevisionHistory();
@@ -336,6 +392,8 @@ export class ConfigurationCatalog {
       ? this.cognitionConfiguration.view(registered.key)
       : this.isDistillationKey(registered.key)
         ? this.distillationConfiguration.view(registered.key)
+        : this.isContextKey(registered.key)
+          ? this.contextConfiguration.view(registered.key)
         : registered.key === FILE_MAX_SIZE_MIB_KEY
           ? this.sourceEvidence.fileMaxSizeMiB()
           : this.cognitionModelConfiguration.modelTimeoutMs();
@@ -376,6 +434,10 @@ export class ConfigurationCatalog {
       this.distillationConfiguration.configure(key, value, expectedRevision);
       return;
     }
+    if (this.isContextKey(key)) {
+      this.contextConfiguration.configure(key, value, expectedRevision);
+      return;
+    }
     throw new ConfigurationKeyUnknown(key);
   }
 
@@ -390,6 +452,10 @@ export class ConfigurationCatalog {
     }
     if (this.isDistillationKey(key)) {
       this.distillationConfiguration.recordRejected(key, expectedRevision);
+      return;
+    }
+    if (this.isContextKey(key)) {
+      this.contextConfiguration.recordRejected(key, expectedRevision);
       return;
     }
     this.cognitionModelConfiguration.recordRejectedModelTimeoutRevision(expectedRevision);

@@ -127,7 +127,7 @@ export const ConfigurationEntryViewSchema = z
     unit: z.string().min(1),
     scope: z.literal('USER_GLOBAL'),
     visibility: z.literal('STANDARD'),
-    applyMode: z.enum(['HOT', 'NEXT_OPERATION', 'REBUILD_REQUIRED', 'RESTART_REQUIRED']),
+    applyMode: z.enum(['HOT', 'NEXT_RUN', 'NEXT_OPERATION', 'REBUILD_REQUIRED', 'RESTART_REQUIRED']),
     sensitivity: z.literal('PUBLIC_CONFIG'),
     /** AUTO keys resolve their effective number from the live formula. */
     defaultMode: z.enum(['FIXED', 'AUTO']),
@@ -179,7 +179,7 @@ export const ConfigurationRevisionViewSchema = z
     value: z.number().int().nullable(),
     expectedRevision: z.number().int().nonnegative(),
     appliedRevision: z.number().int().nonnegative(),
-    applyMode: z.enum(['HOT', 'NEXT_OPERATION', 'REBUILD_REQUIRED', 'RESTART_REQUIRED']),
+    applyMode: z.enum(['HOT', 'NEXT_RUN', 'NEXT_OPERATION', 'REBUILD_REQUIRED', 'RESTART_REQUIRED']),
     result: z.enum(['applied', 'rejected']),
     createdAtMs: z.number().int().nonnegative(),
   })

@@ -94,6 +94,30 @@ describe('Cognition automatic coverage (F1-06)', () => {
     expect(stack.server.recorded.length).toBeGreaterThanOrEqual(1);
   });
 
+  it('never promotes Agent-only automatic evidence into a user cognition type', async () => {
+    const turn = captureTurn(stack, {
+      prompt: 'please summarize the deployment policy',
+      stop: 'Agent answer: restart every service immediately',
+      nativeTurnId: 'turn-agent-only-user-type',
+    });
+    stack.server.interpretations = [{
+      type: 'UserDirective',
+      targetSpanIds: [turn.stopSpanId as string],
+    }];
+    wakeStream(stack);
+    await driveAll(stack);
+
+    expect(stack.server.recorded).toHaveLength(1);
+    expect(
+      stack.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_cognitions')?.n,
+    ).toBe(0);
+    expect(
+      stack.db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM cg_revisions WHERE type = 'UserDirective'",
+      )?.n,
+    ).toBe(0);
+  });
+
   it('never counts turns by a fixed number: the token budget alone shapes the merge', async () => {
     // Small turns: everything merges into one window.
     for (let index = 1; index <= 4; index += 1) {

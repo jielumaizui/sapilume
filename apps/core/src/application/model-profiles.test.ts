@@ -19,6 +19,7 @@ import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
 import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition.js';
+import { ContextConfiguration } from '../modules/context/context-configuration.js';
 import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
 import { ConfigurationCatalog } from './configuration-catalog.js';
 import {
@@ -173,6 +174,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       cognitionModelConfiguration,
       new CognitionConfiguration(configurationStore),
       distillation,
+      new ContextConfiguration(configurationStore),
     );
     credentials = new InMemorySecureCredentialStore();
     service = new ModelProfileService({

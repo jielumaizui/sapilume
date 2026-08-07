@@ -59,7 +59,7 @@ describe('sqlite adapter', () => {
   it('applies migrations transactionally and never re-runs them', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     const first = runMigrations(db, defaultMigrationsDir);
-    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
     const second = runMigrations(db, defaultMigrationsDir);
     expect(second).toEqual([]);
     const tables = db.all<{ name: string }>(
@@ -117,6 +117,10 @@ describe('sqlite adapter', () => {
       'app_cognition_fts',
       'app_cognition_fts_watermark',
       'app_cognition_fts_work_receipts',
+      'ct_context_packs',
+      'ct_context_pack_items',
+      'ct_context_decisions',
+      'ct_projection_work_receipts',
     ]) {
       expect(names).toContain(expected);
     }
@@ -189,7 +193,7 @@ describe('sqlite adapter', () => {
     );
 
     expect(runMigrations(db, defaultMigrationsDir)).toEqual([
-      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
     ]);
     expect(
       db.get<{ locale: string; onboarding_step: string }>(
@@ -393,7 +397,7 @@ describe('sqlite adapter', () => {
                2, 'RETRYABLE_LEGACY_FAILURE', NULL)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20, 21, 22, 23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
     expect(
       db.all<{ name: string }>('PRAGMA table_info(dl_lifecycle_operations)'),
     ).toEqual(
@@ -548,7 +552,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17, 18, 19, 20, 21, 22, 23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17, 18, 19, 20, 21, 22, 23, 24, 25]);
     expect(
       db.get<{ last_stop_cycle: number }>(
         "SELECT last_stop_cycle FROM lag_connector_turns WHERE turn_id = 'turn-1'",
@@ -695,7 +699,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25]);
 
     expect(
       db.get<{
@@ -902,7 +906,7 @@ describe('sqlite adapter', () => {
       sha256Hex(payloads.b1),
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25]);
 
     const sources = db.all<{
       source_id: string;
@@ -1029,7 +1033,7 @@ describe('sqlite adapter', () => {
                NULL, 'content-orphan', NULL, NULL, NULL, NULL, NULL, 100, 101)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25]);
 
     expect(
       db.get<{ project_id: string | null; project_status: string }>(
@@ -1124,7 +1128,7 @@ describe('sqlite adapter', () => {
                'content-1', 1, 2, 0, NULL, 10, 10, 11)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25]);
 
     expect(
       db.get<{ project_id: string | null; project_status: string }>(
@@ -1155,7 +1159,7 @@ describe('sqlite adapter', () => {
        WHERE use_kind = 'NEW_CONVERSATION_CAPTURE'`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25]);
 
     expect(
       db.all<{ use_kind: string; current_generation: number }>(
@@ -1230,7 +1234,7 @@ describe('sqlite adapter', () => {
        WHERE use_kind = 'CONTEXT_DELIVERY'`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25]);
 
     const users = db.all<{ user_id: string; onboarding_step: string }>(
       'SELECT user_id, onboarding_step FROM uc_users',
@@ -1253,7 +1257,7 @@ describe('sqlite adapter', () => {
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
     ]);
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25]);
 
     expect(
       db.all<{ use_kind: string; current_generation: number }>(
@@ -1340,6 +1344,43 @@ describe('sqlite adapter', () => {
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 
+  it('preserves configuration history while migration 0025 adds the NEXT_RUN mode', () => {
+    const v24Migrations = migrationsThrough(dir, 'v24-migrations', 24);
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    expect(runMigrations(db, v24Migrations)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+    ]);
+    db.run(
+      `INSERT INTO app_configuration_values (key, value_json, revision, updated_at_ms)
+       VALUES ('cognition.dedupe_similarity_threshold', '0.8', 3, 100)`,
+    );
+    db.run(
+      `INSERT INTO app_configuration_revisions
+         (revision_id, key, value_json, expected_revision, applied_revision,
+          apply_mode, result, created_at_ms)
+       VALUES ('revision-existing', 'cognition.dedupe_similarity_threshold', '0.8',
+               2, 3, 'NEXT_OPERATION', 'applied', 100)`,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([25]);
+    expect(
+      db.get<{ apply_mode: string; applied_revision: number }>(
+        `SELECT apply_mode, applied_revision FROM app_configuration_revisions
+         WHERE revision_id = 'revision-existing'`,
+      ),
+    ).toEqual({ apply_mode: 'NEXT_OPERATION', applied_revision: 3 });
+    expect(() =>
+      db.run(
+        `INSERT INTO app_configuration_revisions
+           (revision_id, key, value_json, expected_revision, applied_revision,
+            apply_mode, result, created_at_ms)
+         VALUES ('revision-next-run', 'context.max_items', '20',
+                 0, 1, 'NEXT_RUN', 'applied', 101)`,
+      ),
+    ).not.toThrow();
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
   it('keeps v17 tombstones and deletion generations intact through the F1-02 migrations', () => {
     const v17Migrations = migrationsThrough(dir, 'v17-migrations', 17);
     db = openDatabase(join(dir, 'test.db'), 5000);
@@ -1359,7 +1400,7 @@ describe('sqlite adapter', () => {
       legacyKey,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24, 25]);
 
     expect(
       db.get<{ generation: number }>(
@@ -1460,7 +1501,7 @@ describe('sqlite adapter', () => {
     v20InboxRow(2, 'accepted', 2, 'SIMULATED_DRAIN_FAILURE');
     v20InboxRow(3, 'failed', 5, 'SIMULATED_TERMINAL_FAILURE');
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23, 24, 25]);
 
     expect(
       db.all<{ name: string }>("SELECT name FROM pragma_table_info('lag_connector_inbox')").map(
@@ -1518,7 +1559,7 @@ describe('sqlite adapter', () => {
          ('operation-legacy', 'connector-capture', 0, 'failed', 5, NULL, 'TERMINAL', NULL, 9)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23, 24, 25]);
 
     expect(
       db.all<{
@@ -1614,7 +1655,7 @@ describe('sqlite adapter', () => {
       ['registration-legacy', 'session-legacy'].join('\u0000'),
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23, 24, 25]);
 
     expect(
       db.all<{ source_id: string; alias_key: string; legacy_source_id: string; created_at_ms: number }>(
@@ -1670,7 +1711,7 @@ describe('sqlite adapter', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, migrationsThrough(dir, 'v21-migrations', 21));
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([22, 23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([22, 23, 24, 25]);
 
     const names = db
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -1844,7 +1885,7 @@ describe('sqlite adapter', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, migrationsThrough(dir, 'v22-migrations', 22));
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([23, 24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([23, 24, 25]);
 
     const names = db
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -2096,7 +2137,7 @@ describe('sqlite adapter', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, migrationsThrough(dir, 'v23-migrations', 23));
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([24, 25]);
 
     const names = db
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -2231,7 +2272,7 @@ describe('sqlite adapter', () => {
                '["revision-1"]', 1)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([24]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([24, 25]);
 
     // The pre-existing interpretation survives with a NULL relation claim.
     expect(

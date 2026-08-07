@@ -45,16 +45,26 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       content: string | null;
     },
   ): TurnDelivery {
-    return this.db.transaction(() => {
-      const run = this.insertRun(record);
-      const receipt = this.insertDeliveryResult({
-        runId: run.runId,
-        outcome: delivery.outcome,
-        contextPackIdentity: delivery.contextPackIdentity,
-        durationMs: delivery.durationMs,
-      });
-      return { record: run, delivery: receipt, content: delivery.content };
+    return this.db.transaction(() => this.insertRunWithDeliveryInContextTransaction(record, delivery));
+  }
+
+  insertRunWithDeliveryInContextTransaction(
+    record: Omit<RunCoordinationRecord, 'runStopResult'>,
+    delivery: {
+      outcome: ContextDeliveryOutcome;
+      contextPackIdentity: string | null;
+      durationMs: number;
+      content: string | null;
+    },
+  ): TurnDelivery {
+    const run = this.insertRun(record);
+    const receipt = this.insertDeliveryResult({
+      runId: run.runId,
+      outcome: delivery.outcome,
+      contextPackIdentity: delivery.contextPackIdentity,
+      durationMs: delivery.durationMs,
     });
+    return { record: run, delivery: receipt, content: delivery.content };
   }
 
   insertRun(record: Omit<RunCoordinationRecord, 'runStopResult'>): RunCoordinationRecord {

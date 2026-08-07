@@ -264,7 +264,7 @@ export class CoreClient {
     return parsed.data;
   }
 
-  /** The bounded context seam: F0 always answers with an empty pack. */
+  /** The bounded Context seam; Core owns the frozen rendering and explanation. */
   async contextDelivery(
     request: ContextDeliveryRequest,
     bindingSecret: string,

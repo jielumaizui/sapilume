@@ -18,10 +18,10 @@ import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evi
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import {
-  type ContextBuildRequest,
-  type ContextBuildResult,
-  type ContextPort,
-} from '../../modules/agent-runtime/agent-runtime-contract.js';
+  type ContextRequest,
+  type PreparedContextPack,
+} from '../../modules/context/context-contract.js';
+import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { sourceTargetKey } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -77,32 +77,26 @@ const PLUGIN_INSTALLED: CodexPluginStatus = {
 
 const TEST_DELETION_RETRY_POLICY = { maxAttempts: 5, delayMs: () => 1 } as const;
 
-class FrozenContextPort implements ContextPort {
+class FrozenContextPort extends DeterministicContextPort {
   builds = 0;
-  requests: ContextBuildRequest[] = [];
+  requests: ContextRequest[] = [];
 
-  buildContextPack(request: ContextBuildRequest): Promise<ContextBuildResult> {
+  override prepare(request: ContextRequest): PreparedContextPack {
     this.builds += 1;
     this.requests.push(request);
-    return Promise.resolve({
-      content: 'frozen-context',
-      packIdentity: 'pack-1',
-      outcome: 'DELIVERED',
-    });
-  }
-
-  readFrozenContextPack(packIdentity: string): Promise<string | null> {
-    return Promise.resolve(packIdentity === 'pack-1' ? 'frozen-context' : null);
+    return frozenPack(super.prepare(request) as PreparedContextPack, 'pack-1', 'frozen-context');
   }
 }
 
-class DeferredContextPort implements ContextPort {
+class DeferredContextPort extends DeterministicContextPort {
   readonly started: Promise<void>;
   private resolveStarted!: () => void;
-  private readonly pending: Promise<ContextBuildResult>;
-  private resolvePending!: (result: ContextBuildResult) => void;
+  private readonly pending: Promise<PreparedContextPack>;
+  private resolvePending!: (result: PreparedContextPack) => void;
+  private request: ContextRequest | null = null;
 
   constructor() {
+    super();
     this.started = new Promise((resolve) => {
       this.resolveStarted = resolve;
     });
@@ -111,22 +105,36 @@ class DeferredContextPort implements ContextPort {
     });
   }
 
-  buildContextPack(): Promise<ContextBuildResult> {
+  override prepare(request: ContextRequest): Promise<PreparedContextPack> {
+    this.request = request;
     this.resolveStarted();
     return this.pending;
   }
 
-  readFrozenContextPack(packIdentity: string): Promise<string | null> {
-    return Promise.resolve(packIdentity === 'deferred-pack' ? 'deferred-context' : null);
-  }
-
   finish(): void {
-    this.resolvePending({
-      content: 'deferred-context',
-      packIdentity: 'deferred-pack',
-      outcome: 'DELIVERED',
-    });
+    if (this.request === null) throw new Error('Context did not start');
+    this.resolvePending(frozenPack(super.prepare(this.request) as PreparedContextPack, 'deferred-pack', 'deferred-context'));
   }
+}
+
+function frozenPack(base: PreparedContextPack, packIdentity: string, content: string): PreparedContextPack {
+  const item = {
+    cognitionId: 'test-cognition',
+    revisionId: 'test-revision',
+    type: 'UserDirective' as const,
+    effectiveScope: 'PROJECT',
+    statement: 'test statement',
+    allowedInfluence: ['RETRIEVAL'] as const,
+    sourceIds: [] as const,
+    inclusionCodes: ['INCLUDED_SCOPE_MATCH'] as const,
+  };
+  return {
+    ...base,
+    packIdentity,
+    items: [item],
+    decisions: [{ revisionId: item.revisionId, outcome: 'INCLUDED', reasonCodes: item.inclusionCodes }],
+    renderedContent: content,
+  };
 }
 
 describe('cross-slice root regressions', () => {

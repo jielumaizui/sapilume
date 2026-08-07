@@ -17,6 +17,7 @@ import {
 import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
 import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
+import { SqliteContextRepository } from '../adapters/sqlite/context-repository.js';
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
 import { config } from '../config.js';
@@ -32,7 +33,8 @@ import { MacosCodexProbe } from '../platform/macos-codex-probe.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
-import { EmptyContextPort } from '../modules/agent-runtime/agent-runtime-contract.js';
+import { Context } from '../modules/context/context.js';
+import { ContextConfiguration } from '../modules/context/context-configuration.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
 import {
@@ -78,6 +80,8 @@ export interface CoreStack {
   configurationCatalog: ConfigurationCatalog;
   modelProfiles: ModelProfileService;
   cognition: Cognition;
+  context: Context;
+  contextConfiguration: ContextConfiguration;
   cognitionConfiguration: CognitionConfiguration;
   /** F1-06: the Support lexical projection adapter (rebuildable FTS). */
   cognitionLexicalIndex: CognitionLexicalIndex;
@@ -214,6 +218,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
 
   const cognitionModelConfiguration = new CognitionModelConfiguration(configurationStore);
   const cognitionConfiguration = new CognitionConfiguration(configurationStore);
+  const contextConfiguration = new ContextConfiguration(configurationStore);
   // F1-06: the distillation budgets resolve against the active profile's
   // declared context window; without an active profile AUTO has no number.
   const distillationConfiguration = new DistillationConfiguration({
@@ -235,6 +240,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     cognitionModelConfiguration,
     cognitionConfiguration,
     distillationConfiguration,
+    contextConfiguration,
   );
   // F1-05 (plan §9.5): the shared attempt budget and the structured repair
   // bound are real configuration values consumed per adapter construction.
@@ -344,10 +350,21 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const connectorInbox = new SqliteConnectorInboxRepository(database);
   const connectorTurns = new ConnectorTurns(new SqliteConnectorTurnRepository(database));
+  const context = new Context({
+    repository: new SqliteContextRepository(database),
+    lexicalCandidates: lexicalIndex,
+    cognition,
+    outputBudgetChars: () => configurationCatalog.effectiveContextOutputBudgetChars(),
+    maxItems: () => configurationCatalog.effectiveContextMaxItems(),
+    retentionDays: () => configurationCatalog.effectiveContextPackReceiptRetentionDays(),
+  });
+  // Context-owned maintenance is explicit, never an incidental write in a
+  // delivery prepare path. The same stack rebuild path runs after restore.
+  context.purgeExpired();
   const agentRuntime = new AgentRuntime(
     new SqliteAgentRuntimeRepository(database),
-    new EmptyContextPort(),
-    config.contextBuildTimeoutMs.value,
+    context,
+    () => configurationCatalog.effectiveContextHardTimeoutMs(),
   );
   const agentGateway = new LocalAgentGateway({
     userControl,
@@ -405,6 +422,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   // reconciliation. Propagation order is durable work contract.
   const lifecycleRegistry = new LifecycleParticipantRegistry();
   lifecycleRegistry.register(new ConnectorCaptureLifecycle(connectorInbox, connectorTurns));
+  lifecycleRegistry.register(context);
   lifecycleRegistry.register(agentRuntime);
   lifecycleRegistry.register(sourceEvidence);
   // F1-05: the Cognition delete sweep discards in-flight MODEL work of a
@@ -540,6 +558,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     connectorTurns,
     agentGateway,
     cognition,
+    context,
+    contextConfiguration,
     cognitionConfiguration,
     cognitionLexicalIndex: lexicalIndex,
     commandRouter,

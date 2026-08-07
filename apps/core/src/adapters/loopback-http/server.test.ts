@@ -32,6 +32,7 @@ import { SqliteConfigurationRepository } from '../sqlite/configuration-repositor
 import { SqliteModelProfileRepository } from '../sqlite/model-profile-repository.js';
 import { ConfigurationCatalog } from '../../application/configuration-catalog.js';
 import { Cognition, CognitionConfiguration } from '../../modules/cognition/cognition.js';
+import { ContextConfiguration } from '../../modules/context/context-configuration.js';
 import type { CognitionLexicalProjectionPort } from '../../modules/cognition/cognition-contract.js';
 import { DistillationConfiguration } from '../../modules/cognition/distillation-configuration.js';
 import { SqliteCognitionLexicalStore } from '../../support/lexical-index/cognition-lexical-store.js';
@@ -48,7 +49,7 @@ import { SqliteConnectorInboxRepository } from '../sqlite/connector-inbox-reposi
 import { SqliteConnectorTurnRepository } from '../sqlite/connector-turn-repository.js';
 import { SqliteSourceEvidenceRepository } from '../sqlite/source-evidence-repository.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
-import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
+import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { SourceIngestion } from '../../application/source-ingestion.js';
 import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
@@ -211,7 +212,7 @@ async function makeServerOptions(
     dataLifecycle,
     limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
     claimLeaseMs: 30_000,
-    agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
+    agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new DeterministicContextPort(), 1500),
     database: db,
   });
   await agentGateway.syncCatalog({ initialDeploymentSync: true });
@@ -246,6 +247,7 @@ async function makeServerOptions(
       new CognitionModelConfiguration(new SqliteConfigurationRepository(db)),
       new CognitionConfiguration(new SqliteConfigurationRepository(db)),
       sharedDistillation,
+      new ContextConfiguration(new SqliteConfigurationRepository(db)),
     ),
     commandRouter: (() => {
       return new ApplicationCommandRouter({
@@ -1030,7 +1032,7 @@ describe('loopback http adapter', () => {
       headers: {
         ...host,
         'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
-        'x-sapilume-contract-version': '999',
+        'x-sapilume-contract-version': '10',
       },
     });
     expect(wrongVersion.statusCode).toBe(409);
@@ -1527,7 +1529,7 @@ describe('loopback http adapter', () => {
     await app.close();
   });
 
-  it('enforces the contract version on both handshake routes', async () => {
+  it('rejects the F1-07 v10 Connector on both v11 handshake routes', async () => {
     const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: 23117 });
     const host = { host: '127.0.0.1:23117' };
 
@@ -1537,7 +1539,7 @@ describe('loopback http adapter', () => {
       headers: {
         ...host,
         'x-sapilume-connector-bootstrap': TEST_CONNECTOR_CREDENTIAL,
-        'x-sapilume-contract-version': '999',
+        'x-sapilume-contract-version': '10',
         'content-type': 'application/json',
       },
       payload: {
@@ -1555,7 +1557,7 @@ describe('loopback http adapter', () => {
       url: '/internal/v1/exchange/handshake',
       headers: {
         ...host,
-        'x-sapilume-contract-version': '999',
+        'x-sapilume-contract-version': '10',
         'x-sapilume-agent-binding': 'anything',
         'content-type': 'application/json',
       },
@@ -3043,6 +3045,54 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
           defaultValue: 1,
           savedValue: null,
           effectiveValue: 1,
+        },
+        {
+          key: 'context.hard_timeout_ms',
+          owner: 'context',
+          unit: 'ms',
+          applyMode: 'NEXT_RUN',
+          defaultValue: 1500,
+          hardMinimum: 250,
+          hardMaximum: 1500,
+          savedValue: null,
+          effectiveValue: 1500,
+          revision: 0,
+        },
+        {
+          key: 'context.output_budget_chars',
+          owner: 'context',
+          unit: 'chars',
+          applyMode: 'NEXT_RUN',
+          defaultValue: 2200,
+          hardMinimum: 256,
+          hardMaximum: 2200,
+          savedValue: null,
+          effectiveValue: 2200,
+          revision: 0,
+        },
+        {
+          key: 'context.max_items',
+          owner: 'context',
+          unit: 'items',
+          applyMode: 'NEXT_RUN',
+          defaultValue: 20,
+          hardMinimum: 1,
+          hardMaximum: 20,
+          savedValue: null,
+          effectiveValue: 20,
+          revision: 0,
+        },
+        {
+          key: 'context.pack_receipt_retention_days',
+          owner: 'context',
+          unit: 'days',
+          applyMode: 'HOT',
+          defaultValue: 30,
+          hardMinimum: 1,
+          hardMaximum: 30,
+          savedValue: null,
+          effectiveValue: 30,
+          revision: 0,
         },
       ],
     });

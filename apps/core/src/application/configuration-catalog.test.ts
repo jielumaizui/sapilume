@@ -10,6 +10,7 @@ import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-eviden
 import { defaultMigrationsDir } from '../composition/paths.js';
 import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition.js';
+import { ContextConfiguration } from '../modules/context/context-configuration.js';
 import {
   DistillationConfiguration,
   type ActiveModelBudgets,
@@ -45,6 +46,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
         configurationStore,
         activeModelBudgets: () => activeBudgets,
       }),
+      new ContextConfiguration(configurationStore),
     );
   });
 
@@ -55,7 +57,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
 
   it('serves the registered file.max_size_mib entry with its default effective value', () => {
     const entries = catalog.describe();
-    expect(entries).toHaveLength(12);
+    expect(entries).toHaveLength(16);
     expect(entries[0]).toMatchObject({
       key: 'file.max_size_mib',
       owner: 'source-evidence',
@@ -158,8 +160,9 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
 
   it('rejects unknown keys: no generic key/value, JSON or SQL setter exists', () => {
     for (const key of [
-      // A §9.5 key whose first consumer lands in a later slice is still unknown.
-      'context.hard_timeout_ms',
+      // An unregistered future key remains unknown; Context's F1-08 keys are
+      // intentionally no longer in this list because they now have consumers.
+      'context.future_key',
       'app_settings',
       'dl_data_use_grants',
       'file.max_size_mib; DROP TABLE se_sources',
@@ -191,7 +194,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       catalog.change({
         changes: [
           { key: 'file.max_size_mib', value: 6, expectedRevision: 0 },
-          { key: 'context.hard_timeout_ms', value: 1500, expectedRevision: 0 },
+          { key: 'context.future_key', value: 1500, expectedRevision: 0 },
         ],
       }),
     ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_KEY_UNKNOWN' }));
@@ -216,6 +219,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
         configurationStore: reloadedStore,
         activeModelBudgets: () => activeBudgets,
       }),
+      new ContextConfiguration(reloadedStore),
     );
     expect(reloaded.describe()[0]).toMatchObject({
       savedValue: 3,
@@ -489,5 +493,34 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     const reset = catalog.reset({ key: 'distillation.target_input_tokens', expectedRevision: 2 });
     expect(reset.find((entry) => entry.key === 'distillation.target_input_tokens'))
       .toMatchObject({ savedValue: null, effectiveValue: 5120 });
+  });
+
+  it('registers and consumes all four Context keys with their fixed bounds and apply modes', () => {
+    const byKey = new Map(catalog.describe().map((entry) => [entry.key, entry]));
+    expect(byKey.get('context.hard_timeout_ms')).toMatchObject({
+      owner: 'context', applyMode: 'NEXT_RUN', defaultValue: 1500, hardMinimum: 250, hardMaximum: 1500,
+    });
+    expect(byKey.get('context.output_budget_chars')).toMatchObject({
+      owner: 'context', applyMode: 'NEXT_RUN', defaultValue: 2200, hardMinimum: 256, hardMaximum: 2200,
+    });
+    expect(byKey.get('context.max_items')).toMatchObject({
+      owner: 'context', applyMode: 'NEXT_RUN', defaultValue: 20, hardMinimum: 1, hardMaximum: 20,
+    });
+    expect(byKey.get('context.pack_receipt_retention_days')).toMatchObject({
+      owner: 'context', applyMode: 'HOT', defaultValue: 30, hardMinimum: 1, hardMaximum: 30,
+    });
+
+    catalog.change({
+      changes: [
+        { key: 'context.hard_timeout_ms', value: 250, expectedRevision: 0 },
+        { key: 'context.output_budget_chars', value: 256, expectedRevision: 0 },
+        { key: 'context.max_items', value: 1, expectedRevision: 0 },
+        { key: 'context.pack_receipt_retention_days', value: 1, expectedRevision: 0 },
+      ],
+    });
+    expect(catalog.effectiveContextHardTimeoutMs()).toBe(250);
+    expect(catalog.effectiveContextOutputBudgetChars()).toBe(256);
+    expect(catalog.effectiveContextMaxItems()).toBe(1);
+    expect(catalog.effectiveContextPackReceiptRetentionDays()).toBe(1);
   });
 });

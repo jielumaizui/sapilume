@@ -32,7 +32,7 @@ import { sourceTargetKey } from '../modules/data-lifecycle/data-lifecycle-contra
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ConnectorTurns } from '../modules/connector-turn/connector-turn.js';
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
-import { EmptyContextPort } from '../modules/agent-runtime/agent-runtime-contract.js';
+import { DeterministicContextPort } from '../test-support/deterministic-context.js';
 import { ConnectorCaptureLifecycle } from '../gateway/local-agent-gateway/connector-capture-lifecycle.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
@@ -147,7 +147,7 @@ function seedDomain(db: SqliteDatabase): Seeded {
   dataLifecycle.attachLifecycle({
     participants: [
       new ConnectorCaptureLifecycle(inbox, turns),
-      new AgentRuntime(arRepository, new EmptyContextPort(), 1500),
+      new AgentRuntime(arRepository, new DeterministicContextPort(), 1500),
       sourceEvidence,
     ],
     sourceResolution: sourceEvidence,

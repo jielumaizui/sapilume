@@ -7,7 +7,7 @@ import { z } from 'zod';
  * browser-safe subpath exports.
  */
 
-export const CONNECTOR_CONTRACT_VERSION = 10;
+export const CONNECTOR_CONTRACT_VERSION = 11;
 
 /**
  * Keychain service name of the InstallationBootstrapCredential, shared by the
@@ -366,7 +366,7 @@ export const ConnectorAcceptanceSchema = z
   .strict();
 export type ConnectorAcceptance = z.infer<typeof ConnectorAcceptanceSchema>;
 
-/** POST /internal/v1/exchange/context — F0-08 bounded context seam. */
+/** POST /internal/v1/exchange/context — bounded frozen Context seam. */
 export const ContextDeliveryRequestSchema = z
   .object({
     agentType: z.literal('codex'),
@@ -380,7 +380,6 @@ export const ContextDeliveryRequestSchema = z
 export type ContextDeliveryRequest = z.infer<typeof ContextDeliveryRequestSchema>;
 
 export const ContextDeliveryOutcomeSchema = z.enum([
-  'EMPTY_NO_CONSUMER',
   'DELIVERED',
   'TRUNCATED',
   'DELIVERED_EMPTY',
@@ -399,12 +398,41 @@ export const ContextDeliveryResponseSchema = z
   .object({
     contractVersion: z.literal(CONNECTOR_CONTRACT_VERSION),
     outcome: ContextDeliveryOutcomeSchema,
-    /** F0 is always null: no fabricated context. F1 packs real content here. */
+    /** Rendered only by the Context owner; the bridge injects it unchanged. */
     contextText: z.string().nullable(),
     contextPackIdentity: z.string().min(1).nullable(),
     runId: z.string().min(1).nullable(),
+    /** v11's bounded wire explanation; detailed decisions stay in Core. */
+    explanationSummary: z
+      .object({
+        includedCount: z.number().int().nonnegative(),
+        excludedCount: z.number().int().nonnegative(),
+        truncated: z.boolean(),
+        reasonCodes: z.array(z.string().min(1)).max(16),
+      })
+      .strict()
+      .nullable(),
   })
-  .strict();
+  .strict()
+  .superRefine((response, context) => {
+    const carriesFrozenPack =
+      response.outcome === 'DELIVERED' ||
+      response.outcome === 'TRUNCATED' ||
+      response.outcome === 'DELIVERED_EMPTY';
+    const carriesCompletePack =
+      response.contextText !== null &&
+      response.contextPackIdentity !== null &&
+      response.runId !== null &&
+      response.explanationSummary !== null;
+    if (carriesFrozenPack !== carriesCompletePack) {
+      context.addIssue({
+        code: 'custom',
+        message: carriesFrozenPack
+          ? 'a Context delivery requires frozen content, identity, run and explanation'
+          : 'a non-delivery Context result cannot carry frozen Context data',
+      });
+    }
+  });
 export type ContextDeliveryResponse = z.infer<typeof ContextDeliveryResponseSchema>;
 
 /**

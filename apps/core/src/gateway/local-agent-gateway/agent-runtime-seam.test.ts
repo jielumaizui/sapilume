@@ -16,10 +16,9 @@ import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import {
-  EmptyContextPort,
-  type ContextBuildResult,
   type ContextPort,
-} from '../../modules/agent-runtime/agent-runtime-contract.js';
+} from '../../modules/context/context-contract.js';
+import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { sourceTargetKey } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { DataUseKind } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -77,27 +76,15 @@ const PLUGIN_INSTALLED: CodexPluginStatus = {
   error: null,
 };
 
-class SlowContextPort implements ContextPort {
-  buildContextPack(): Promise<never> {
+class SlowContextPort extends DeterministicContextPort {
+  override prepare(): Promise<never> {
     return new Promise(() => undefined); // never resolves
-  }
-
-  readFrozenContextPack(): Promise<null> {
-    return Promise.resolve(null);
   }
 }
 
-class InvalidContextPort implements ContextPort {
-  buildContextPack(): Promise<ContextBuildResult> {
-    return Promise.resolve({
-      outcome: 'DELIVERED',
-      content: null,
-      packIdentity: null,
-    } as unknown as ContextBuildResult);
-  }
-
-  readFrozenContextPack(): Promise<null> {
-    return Promise.resolve(null);
+class InvalidContextPort extends DeterministicContextPort {
+  override prepare(): never {
+    throw new Error('invalid deterministic Context result');
   }
 }
 
@@ -119,7 +106,7 @@ describe('AgentRuntime bounded context seam', () => {
     userControl = new UserControl(new SqliteUserControlRepository(db));
     dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
     credentials = new InMemorySecureCredentialStore();
-    gateway = createGateway(new EmptyContextPort());
+    gateway = createGateway(new DeterministicContextPort());
     await gateway.syncCatalog({ initialDeploymentSync: true });
     const handshake = await gateway.handleBootstrapHandshake({
       agentType: 'codex',
@@ -194,8 +181,8 @@ describe('AgentRuntime bounded context seam', () => {
     const response = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
 
     expect(response).toMatchObject({
-      outcome: 'EMPTY_NO_CONSUMER',
-      contextText: null,
+      outcome: 'DELIVERED_EMPTY',
+      contextText: '',
     });
     expect(response.runId).toEqual(expect.any(String));
     const run = db.get<{ state: string; observability: string }>(
@@ -359,7 +346,7 @@ describe('AgentRuntime bounded context seam', () => {
     expect(() =>
       db.run(
         'UPDATE ar_context_delivery_results SET outcome = ? WHERE run_id = ?',
-        'DELIVERED',
+        'TIMEOUT',
         response.runId as string,
       ),
     ).toThrow('invalid ContextDelivery result state');
@@ -369,7 +356,7 @@ describe('AgentRuntime bounded context seam', () => {
     db.exec('DROP TRIGGER ar_context_delivery_state_contract_update');
     db.run(
       'UPDATE ar_context_delivery_results SET outcome = ? WHERE run_id = ?',
-      'DELIVERED',
+      'TIMEOUT',
       response.runId as string,
     );
 
@@ -407,7 +394,7 @@ describe('AgentRuntime bounded context seam', () => {
 
     const runtime = new AgentRuntime(
       new SqliteAgentRuntimeRepository(db),
-      new EmptyContextPort(),
+      new DeterministicContextPort(),
       50,
     );
     const stop = runtime.requestRunStop(runId);
@@ -444,7 +431,7 @@ describe('AgentRuntime bounded context seam', () => {
     expect(event.outcome).toBe('ACCEPTED');
 
     const contextResponse = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
-    expect(contextResponse.outcome).toBe('EMPTY_NO_CONSUMER');
+    expect(contextResponse.outcome).toBe('DELIVERED_EMPTY');
     expect(contextResponse.runId).toEqual(expect.any(String));
     expect(runRecordCount()).toBe(1);
   });
@@ -476,11 +463,11 @@ describe('AgentRuntime bounded context seam', () => {
   it('returns the frozen result for a replay after revocation', async () => {
     dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
     const first = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
-    expect(first.outcome).toBe('EMPTY_NO_CONSUMER');
+    expect(first.outcome).toBe('DELIVERED_EMPTY');
 
     revokeEveryGrantOfKind(dataLifecycle, 'CONTEXT_DELIVERY');
     const replay = await gateway.handleContextDelivery(contextRequest(), bindingSecret);
-    expect(replay).toMatchObject({ outcome: 'EMPTY_NO_CONSUMER', runId: first.runId });
+    expect(replay).toMatchObject({ outcome: 'DELIVERED_EMPTY', runId: first.runId });
   });
 
   it('propagates source deletion to coordination records', async () => {
@@ -488,7 +475,7 @@ describe('AgentRuntime bounded context seam', () => {
     await gateway.handleContextDelivery(contextRequest(), bindingSecret);
     expect(runRecordCount()).toBe(1);
 
-    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 50);
+    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), new DeterministicContextPort(), 50);
     const evidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle);
     dataLifecycle.attachLifecycle({
       participants: [

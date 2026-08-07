@@ -386,6 +386,7 @@ export interface CognitionRevisionHeadRecord {
   readonly allowedInfluence: readonly AllowedInfluence[];
   readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+  readonly revisionCreatedAtMs: number;
   readonly lifecycle: 'ACTIVE' | 'WITHDRAWN';
   readonly isCurrentHead: boolean;
   readonly deleted: boolean;
@@ -1206,6 +1207,8 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         allowedInfluence: head.allowedInfluence,
         uncertainty: head.uncertainty,
         assertion: head.assertion,
+        revisionCreatedAtMs: head.revisionCreatedAtMs,
+        sourceIds: [...new Set(refs.map((ref) => ref.sourceId))],
       });
     }
     return confirmed;

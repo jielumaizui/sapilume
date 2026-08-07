@@ -9,7 +9,7 @@ import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-sessio
 import { SqliteConnectorInboxRepository } from '../../adapters/sqlite/connector-inbox-repository.js';
 import { SqliteConnectorTurnRepository } from '../../adapters/sqlite/connector-turn-repository.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
-import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
+import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import { COGNITION_COMMAND_TEXT_MAX_CHARS } from '../../modules/cognition/cognition-contract.js';
 import { SourceIngestion } from '../../application/source-ingestion.js';
@@ -68,7 +68,7 @@ describe('conversation commit hook (F1-06 wake + explicit intent)', () => {
     const turns = new ConnectorTurns(new SqliteConnectorTurnRepository(stack.db));
     const runtime = new AgentRuntime(
       new SqliteAgentRuntimeRepository(stack.db),
-      new EmptyContextPort(),
+      new DeterministicContextPort(),
       1500,
     );
     // The exact core-stack closure: wake + intent submit, inside the capture

@@ -12,7 +12,7 @@ import { SqliteConnectorInboxRepository } from '../../adapters/sqlite/connector-
 import { SqliteConnectorTurnRepository } from '../../adapters/sqlite/connector-turn-repository.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
-import { EmptyContextPort } from '../../modules/agent-runtime/agent-runtime-contract.js';
+import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { SourceIngestion } from '../../application/source-ingestion.js';
 import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
@@ -103,7 +103,7 @@ describe('LocalAgentGateway exchange preflight (default-deny boundary)', () => {
     dataLifecycle,
     limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
     claimLeaseMs: 30_000,
-    agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new EmptyContextPort(), 1500),
+    agentRuntime: new AgentRuntime(new SqliteAgentRuntimeRepository(db), new DeterministicContextPort(), 1500),
     database: db,
     });
     await gateway.syncCatalog({ initialDeploymentSync: true });

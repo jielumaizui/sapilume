@@ -110,6 +110,7 @@ const RevisionHeadSchema = z
     allowedInfluence: z.array(AllowedInfluenceSchema).min(1),
     uncertainty: CognitionModelUncertaintySchema,
     assertion: z.enum(['USER_CONFIRMED', 'AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']),
+    revisionCreatedAtMs: z.number().int().nonnegative(),
     lifecycle: z.enum(['ACTIVE', 'WITHDRAWN']),
     isCurrentHead: z.boolean(),
     deleted: z.boolean(),
@@ -1065,6 +1066,7 @@ export class SqliteCognitionRepository implements CognitionRepository {
       allowed_influence_json: string;
       uncertainty: string;
       assertion: string;
+      created_at_ms: number;
       lifecycle: string;
       current_revision_id: string;
       deleted_at_ms: number | null;
@@ -1072,7 +1074,7 @@ export class SqliteCognitionRepository implements CognitionRepository {
       `SELECT revision.cognitive_revision_id, revision.cognition_id, revision.revision_no,
               revision.statement, revision.type, revision.effective_scope,
               revision.scope_project_id, revision.scope_agent_registration_id,
-              revision.allowed_influence_json, revision.uncertainty, revision.assertion,
+              revision.allowed_influence_json, revision.uncertainty, revision.assertion, revision.created_at_ms,
               cognition.lifecycle, cognition.current_revision_id, revision.deleted_at_ms
        FROM cg_revisions AS revision
        JOIN cg_cognitions AS cognition ON cognition.cognition_id = revision.cognition_id
@@ -1094,6 +1096,7 @@ export class SqliteCognitionRepository implements CognitionRepository {
       allowedInfluence: JSON.parse(row.allowed_influence_json),
       uncertainty: row.uncertainty,
       assertion: row.assertion,
+      revisionCreatedAtMs: row.created_at_ms,
       lifecycle: row.lifecycle,
       isCurrentHead: row.current_revision_id === row.cognitive_revision_id,
       deleted: row.deleted_at_ms !== null,
