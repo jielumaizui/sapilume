@@ -279,6 +279,7 @@ export const DiagnosticsSummarySchema = z
         processingOperations: z.number().int().nonnegative(),
         failedOperations: z.number().int().nonnegative(),
         openTails: z.number().int().nonnegative(),
+        conflictOperations: z.number().int().nonnegative(),
         technical: z
           .object({
             processorVersion: z.string().min(1),
@@ -287,6 +288,7 @@ export const DiagnosticsSummarySchema = z
             lexicalPendingReceipts: z.number().int().nonnegative(),
             lexicalFailedReceipts: z.number().int().nonnegative(),
             lexicalWatermarkSeq: z.number().int().nonnegative(),
+            semanticRelations: z.number().int().nonnegative(),
           })
           .strict(),
       })

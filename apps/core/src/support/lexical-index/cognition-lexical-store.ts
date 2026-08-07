@@ -309,29 +309,32 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     if (statement.length === 0 || query.limit < 1) {
       return [];
     }
-    const rows =
-      query.scopeAgentRegistrationId === null
-        ? this.db.all<unknown>(
-            `SELECT revision_id, cognition_id FROM app_cognition_fts
-             WHERE app_cognition_fts MATCH ?
-               AND type = ? AND scope_project_id = ? AND scope_agent_registration_id IS NULL
-             ORDER BY rank LIMIT ?`,
-            phraseQuery(statement),
-            query.type,
-            query.scopeProjectId,
-            query.limit,
-          )
-        : this.db.all<unknown>(
-            `SELECT revision_id, cognition_id FROM app_cognition_fts
-             WHERE app_cognition_fts MATCH ?
-               AND type = ? AND scope_project_id = ? AND scope_agent_registration_id = ?
-             ORDER BY rank LIMIT ?`,
-            phraseQuery(statement),
-            query.type,
-            query.scopeProjectId,
-            query.scopeAgentRegistrationId,
-            query.limit,
-          );
+    // scope_project_id is always exact. The Agent clause is exact for the
+    // dedupe close and the project-wide ∪ own-Agent union for the request
+    // recall; a null query Agent only ever matches project-wide rows. The
+    // type clause drops only for the request-time recall (type not judged).
+    const conditions = ['app_cognition_fts MATCH ?', 'scope_project_id = ?'];
+    const parameters: Array<string | number> = [phraseQuery(statement), query.scopeProjectId];
+    if (query.type !== null) {
+      conditions.push('type = ?');
+      parameters.push(query.type);
+    }
+    if (query.scopeAgentRegistrationId === null) {
+      conditions.push('scope_agent_registration_id IS NULL');
+    } else if (query.scopeMatch === 'EXACT') {
+      conditions.push('scope_agent_registration_id = ?');
+      parameters.push(query.scopeAgentRegistrationId);
+    } else {
+      conditions.push('(scope_agent_registration_id IS NULL OR scope_agent_registration_id = ?)');
+      parameters.push(query.scopeAgentRegistrationId);
+    }
+    const rows = this.db.all<unknown>(
+      `SELECT revision_id, cognition_id FROM app_cognition_fts
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY rank LIMIT ?`,
+      ...parameters,
+      query.limit,
+    );
     return rows.map((row) => {
       const parsed = CandidateRowSchema.safeParse(row);
       if (!parsed.success) {
@@ -339,6 +342,15 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
       }
       return { revisionId: parsed.data.revision_id, cognitionId: parsed.data.cognition_id };
     });
+  }
+
+  /** The highest receipt sequence canonical commits have written (0 when none). */
+  writtenWatermark(): number {
+    return (
+      this.db.get<{ watermark: number }>(
+        'SELECT COALESCE(MAX(receipt_seq), 0) AS watermark FROM app_cognition_fts_work_receipts',
+      )?.watermark ?? 0
+    );
   }
 
   /** Immediate exclusion of revisions whose basis belonged to a deleted Source. */

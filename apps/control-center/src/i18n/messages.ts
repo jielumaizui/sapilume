@@ -535,6 +535,7 @@ export const STRINGS = {
   diagnosticsCognitionProcessing: { zh: '处理中', en: 'Processing' },
   diagnosticsCognitionFailed: { zh: '失败', en: 'Failed' },
   diagnosticsCognitionOpenTails: { zh: '等待回复收尾', en: 'Awaiting reply' },
+  diagnosticsCognitionConflicts: { zh: '冲突待重试', en: 'Conflicts to retry' },
   diagnosticsCognitionTechnical: { zh: '技术详情', en: 'Technical details' },
   backupInventoryDataUseGrants: { zh: '数据用途授权', en: 'Data use grants' },
   systemBackupLink: { zh: '前往备份与恢复', en: 'Open Backup & restore' },

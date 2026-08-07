@@ -823,8 +823,9 @@ export class SourceEvidence {
    * The read-only stream window automatic coverage plans against (F1-06): the
    * stream's turns after the coverage cursor, each revision with every
    * byte-verified span. A trailing turn whose Stop exists but falls beyond
-   * the read bound is reported as truncated, never as an open tail; the
-   * stream's latest revision is always reported for tail detection.
+   * the read bound is dropped from this pass entirely — never split by a
+   * read bound, and never mistaken for the open tail; the stream's latest
+   * revision is always reported for tail detection.
    */
   readConversationStreamWindow(input: {
     projectId: string;
@@ -899,24 +900,13 @@ export class SourceEvidence {
       });
     }
     const tailBuilder = builders.at(-1);
-    let truncated = false;
     if (tailBuilder !== undefined && !tailBuilder.hasStopRow) {
       if (this.repository.sourceHasStopRevision(tailBuilder.sourceId)) {
         // The turn's Stop exists but falls beyond the read bound: the turn is
         // dropped from this pass entirely — never split by a read bound, and
         // never mistaken for the open tail.
         builders.pop();
-        truncated = true;
       }
-    }
-    const lastKept = builders.at(-1);
-    if (
-      !truncated &&
-      lastKept !== undefined &&
-      latest !== null &&
-      lastKept.lastAcceptanceSeq < latest.acceptanceSeq
-    ) {
-      truncated = true;
     }
     const turns: ConversationStreamWindowTurn[] = builders.map((builder) => ({
       sourceId: builder.sourceId,
@@ -927,7 +917,6 @@ export class SourceEvidence {
     }));
     return {
       turns,
-      truncated,
       latestRevision:
         latest === null
           ? null

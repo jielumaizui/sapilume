@@ -238,13 +238,14 @@ describe('Cognition semantic dedupe (F1-06)', () => {
       }
     }
     expect(sawStaleDefer).toBe(true);
-    // The rounds were not burned on the stale defer: still the first round.
+    // F1-07: the candidate recall now fails closed before the model call, so
+    // no interpretation round is burned on the stale defer at all.
     expect(
       stack.db.get<{ interpretation_rounds: number }>(
         'SELECT interpretation_rounds FROM cg_operations WHERE operation_id = ?',
         second,
       )?.interpretation_rounds,
-    ).toBe(1);
+    ).toBe(0);
 
     // The projection heals; the deferred commit lands as a reinforcement.
     await driveAll(stack);

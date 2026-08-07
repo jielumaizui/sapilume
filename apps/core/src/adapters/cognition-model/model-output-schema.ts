@@ -5,6 +5,7 @@ import {
   COGNITION_TYPES,
   CognitionModelUncertaintySchema,
   CognitionPersistenceSchema,
+  CognitionRelationJudgmentKindSchema,
   CognitionScopeSchema,
   CognitionTypeSchema,
   type CognitionInterpretationBatch,
@@ -13,10 +14,12 @@ import {
 /**
  * The structured-output contract of the OpenAI-compatible adapter (F1-04,
  * extended by F1-05 with the scope/AllowedInfluence/persistence proposals
- * their admission consumes). The Zod schema is the validation truth after
- * `choices[0].message.content` is JSON-parsed; the JSON Schema below is sent
- * as `response_format.json_schema.schema` so OpenAI-compatible providers
- * enforce the same shape server-side. The two are pinned together by tests.
+ * their admission consumes, and by F1-07 with the nullable relation judgment
+ * the owner verifies before any relation write). The Zod schema is the
+ * validation truth after `choices[0].message.content` is JSON-parsed; the
+ * JSON Schema below is sent as `response_format.json_schema.schema` so
+ * OpenAI-compatible providers enforce the same shape server-side. The two
+ * are pinned together by tests.
  */
 
 export const COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS = 8;
@@ -42,6 +45,13 @@ export const CognitionInterpretationBatchSchema = z
             scope: CognitionScopeSchema,
             allowedInfluence: z.array(AllowedInfluenceSchema).min(1).max(ALLOWED_INFLUENCES.length),
             persistence: CognitionPersistenceSchema,
+            relation: z
+              .object({
+                revisionId: z.string().min(1),
+                kind: CognitionRelationJudgmentKindSchema,
+              })
+              .strict()
+              .nullable(),
           })
           .strict(),
       )
@@ -83,6 +93,7 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
           'scope',
           'allowedInfluence',
           'persistence',
+          'relation',
         ],
         properties: {
           statement: {
@@ -111,6 +122,20 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
             items: { enum: [...ALLOWED_INFLUENCES] },
           },
           persistence: { enum: ['DURABLE', 'TASK_LOCAL'] },
+          relation: {
+            anyOf: [
+              {
+                type: 'object',
+                additionalProperties: false,
+                required: ['revisionId', 'kind'],
+                properties: {
+                  revisionId: { type: 'string', minLength: 1 },
+                  kind: { enum: ['SAME', 'NARROWS', 'CONTRADICTS'] },
+                },
+              },
+              { type: 'null' },
+            ],
+          },
         },
       },
     },

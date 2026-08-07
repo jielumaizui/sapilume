@@ -107,9 +107,30 @@ export const CognitionModelUncertaintySchema = z.enum(['LOW', 'MEDIUM', 'HIGH'])
 export type CognitionModelUncertainty = z.infer<typeof CognitionModelUncertaintySchema>;
 
 /**
+ * The relation judgment the model may attach to one interpretation (F1-07,
+ * design §13.3): SAME converges to a reinforcement of the referenced
+ * candidate, NARROWS records a verified scoped variant, CONTRADICTS records
+ * an obvious WorldClaim contradiction whose sides both stay active. The
+ * referenced revision must be one of the request's candidateRevisions, and
+ * the owner re-verifies every claim against the canonical head before any
+ * write; an unverifiable claim is dropped, never written.
+ */
+export const CognitionRelationJudgmentKindSchema = z.enum(['SAME', 'NARROWS', 'CONTRADICTS']);
+export type CognitionRelationJudgmentKind = z.infer<typeof CognitionRelationJudgmentKindSchema>;
+
+export const CognitionRelationJudgmentSchema = z
+  .object({
+    revisionId: z.string().min(1),
+    kind: CognitionRelationJudgmentKindSchema,
+  })
+  .strict();
+export type CognitionRelationJudgment = z.infer<typeof CognitionRelationJudgmentSchema>;
+
+/**
  * One structured candidate the model returned. Scope, AllowedInfluence and
  * persistence proposals join with their F1-05 admission: code intersects
  * them with type/role caps and the scope ceiling before anything is saved.
+ * The nullable relation judgment (F1-07) names one listed candidate.
  */
 export interface CognitionInterpretation {
   readonly statement: string;
@@ -120,6 +141,7 @@ export interface CognitionInterpretation {
   readonly scope: CognitionScope;
   readonly allowedInfluence: readonly AllowedInfluence[];
   readonly persistence: CognitionPersistence;
+  readonly relation: CognitionRelationJudgment | null;
 }
 
 export interface CognitionInterpretationBatch {

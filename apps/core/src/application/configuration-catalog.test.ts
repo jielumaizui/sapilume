@@ -55,7 +55,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
 
   it('serves the registered file.max_size_mib entry with its default effective value', () => {
     const entries = catalog.describe();
-    expect(entries).toHaveLength(11);
+    expect(entries).toHaveLength(12);
     expect(entries[0]).toMatchObject({
       key: 'file.max_size_mib',
       owner: 'source-evidence',
@@ -73,6 +73,34 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       revision: 0,
       updatedAtMs: null,
     });
+  });
+
+  it('serves the F1-07 cognition.semantic_rebase.max entry with its fixed default and bounds', () => {
+    const entry = catalog
+      .describe()
+      .find((candidate) => candidate.key === 'cognition.semantic_rebase.max');
+    expect(entry).toMatchObject({
+      owner: 'cognition',
+      applyMode: 'NEXT_OPERATION',
+      defaultMode: 'FIXED',
+      defaultValue: 2,
+      hardMinimum: 0,
+      hardMaximum: 2,
+      savedValue: null,
+      effectiveValue: 2,
+    });
+    // The hard boundary is 0-2; anything wider is rejected before any write.
+    expect(() =>
+      catalog.change({
+        changes: [{ key: 'cognition.semantic_rebase.max', value: 3, expectedRevision: 0 }],
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));
+    const changed = catalog.change({
+      changes: [{ key: 'cognition.semantic_rebase.max', value: 0, expectedRevision: 0 }],
+    });
+    expect(
+      changed.find((candidate) => candidate.key === 'cognition.semantic_rebase.max'),
+    ).toMatchObject({ savedValue: 0, effectiveValue: 0, revision: 1 });
   });
 
   it('saves a typed change with an expected revision and bumps the revision', () => {
@@ -130,7 +158,8 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
 
   it('rejects unknown keys: no generic key/value, JSON or SQL setter exists', () => {
     for (const key of [
-      'cognition.semantic_rebase.max',
+      // A §9.5 key whose first consumer lands in a later slice is still unknown.
+      'context.hard_timeout_ms',
       'app_settings',
       'dl_data_use_grants',
       'file.max_size_mib; DROP TABLE se_sources',
@@ -162,7 +191,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       catalog.change({
         changes: [
           { key: 'file.max_size_mib', value: 6, expectedRevision: 0 },
-          { key: 'cognition.semantic_rebase.max', value: 2, expectedRevision: 0 },
+          { key: 'context.hard_timeout_ms', value: 1500, expectedRevision: 0 },
         ],
       }),
     ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_KEY_UNKNOWN' }));

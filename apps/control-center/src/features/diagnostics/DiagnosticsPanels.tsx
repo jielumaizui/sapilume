@@ -71,6 +71,10 @@ export function DiagnosticsSummary({
             <span>{t('diagnosticsCognitionOpenTails', locale)}</span>
             <strong>{session.diagnostics.cognition.openTails}</strong>
           </article>
+          <article>
+            <span>{t('diagnosticsCognitionConflicts', locale)}</span>
+            <strong>{session.diagnostics.cognition.conflictOperations}</strong>
+          </article>
         </div>
         <details>
           <summary>{t('diagnosticsCognitionTechnical', locale)}</summary>
@@ -88,6 +92,8 @@ export function DiagnosticsSummary({
               {session.diagnostics.cognition.technical.lexicalPendingReceipts} pending,{' '}
               {session.diagnostics.cognition.technical.lexicalFailedReceipts} failed)
             </dd>
+            <dt>semantic relations</dt>
+            <dd>{session.diagnostics.cognition.technical.semanticRelations}</dd>
           </dl>
         </details>
       </section>

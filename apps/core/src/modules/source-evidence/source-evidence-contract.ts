@@ -369,8 +369,6 @@ export interface ConversationStreamWindowTurn {
 
 export interface ConversationStreamWindow {
   readonly turns: readonly ConversationStreamWindowTurn[];
-  /** True when the read bound cut the stream before its latest revision. */
-  readonly truncated: boolean;
   /** The stream's latest revision fact, regardless of the cursor (tail detection). */
   readonly latestRevision: {
     readonly sourceRevisionId: string;

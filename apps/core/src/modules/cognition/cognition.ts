@@ -28,6 +28,7 @@ import {
   CognitionModelCallAborted,
   CognitionModelPermanentFailure,
   CognitionModelTransientFailure,
+  type CognitionModelCandidateRevision,
   type CognitionModelPort,
   type CognitionModelRequest,
   type CognitionModelSpanRole,
@@ -60,9 +61,11 @@ import {
   type CognitionLexicalReceiptSink,
   type CognitionOperationState,
   type CognitionPermissionSnapshot,
+  type CognitionReadPort,
   type CognitionRelationCandidatePort,
   type CognitionSubmitReceipt,
   type CognitionTargetSpanRef,
+  type CurrentCognitionRevision,
   type DistillationSubjectRef,
   type ExplicitCommandResult,
 } from './cognition-contract.js';
@@ -243,6 +246,9 @@ export interface CognitionInterpretationInsert {
   readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly targetSpanIds: readonly string[];
   readonly sourceRevisionIds: readonly string[];
+  /** F1-07: the model's relation claim (all-or-nothing pair, may both be null). */
+  readonly relationKind: 'SAME' | 'NARROWS' | 'CONTRADICTS' | null;
+  readonly relationRevisionId: string | null;
   readonly createdAtMs: number;
 }
 
@@ -385,6 +391,16 @@ export interface CognitionRevisionHeadRecord {
   readonly deleted: boolean;
 }
 
+/** F1-07: one verified cross-cognition relation between two revisions. */
+export interface CognitionSemanticRelationInsert {
+  readonly relationId: string;
+  readonly revisionId: string;
+  readonly relatedRevisionId: string;
+  readonly relation: 'NARROWS' | 'CONTRADICTS';
+  readonly createdByOperationId: string;
+  readonly createdAtMs: number;
+}
+
 export interface CognitionRepository {
   /** Runs the callback inside one database transaction. */
   transact<T>(operation: () => T): T;
@@ -481,6 +497,8 @@ export interface CognitionRepository {
   ): void;
   /** Revision + cognition head facts (candidate re-verification). */
   getRevisionHead(revisionId: string): CognitionRevisionHeadRecord | null;
+  /** The current head of one cognition (null when the cognition is unknown). */
+  getCurrentHead(cognitionId: string): CognitionRevisionHeadRecord | null;
   /** The raw BASIS links of one revision (span + source revision ids). */
   listRevisionBasisRefs(
     revisionId: string,
@@ -493,6 +511,8 @@ export interface CognitionRepository {
     expectedCurrentRevisionId: string,
     nextCurrentRevisionId: string,
   ): boolean;
+  /** F1-07: one verified semantic relation row (NARROWS / CONTRADICTS). */
+  insertSemanticRelation(record: CognitionSemanticRelationInsert): void;
   /** Every current-head revision of an ACTIVE, non-deleted cognition. */
   listCurrentRevisionRefs(): readonly {
     readonly revisionId: string;
@@ -554,19 +574,23 @@ export interface CognitionTerminalFailure {
 }
 
 // ---------------------------------------------------------------------------
-// CognitionConfiguration: the four F1-05 typed keys (implementation plan §9.5)
+// CognitionConfiguration: the F1-05 typed keys plus the F1-07 rebase bound
+// (implementation plan §9.5)
 // ---------------------------------------------------------------------------
 
 export const COGNITION_INTERPRETATION_MAX_ROUNDS_KEY = 'cognition.interpretation.max_rounds';
 export const COGNITION_MODEL_TOTAL_ATTEMPTS_KEY = 'cognition.model.total_attempts';
 export const COGNITION_MODEL_STRUCTURED_REPAIR_KEY = 'cognition.model.structured_repair';
 export const COGNITION_MODEL_CONCURRENCY_KEY = 'cognition.model.concurrency';
+/** F1-07: the semantic rebase bound consumed by the head-CAS conflict path. */
+export const COGNITION_SEMANTIC_REBASE_MAX_KEY = 'cognition.semantic_rebase.max';
 
 const COGNITION_CONFIGURATION_KEYS = {
   [COGNITION_INTERPRETATION_MAX_ROUNDS_KEY]: { defaultValue: 3, hardMinimum: 1, hardMaximum: 3 },
   [COGNITION_MODEL_TOTAL_ATTEMPTS_KEY]: { defaultValue: 3, hardMinimum: 1, hardMaximum: 3 },
   [COGNITION_MODEL_STRUCTURED_REPAIR_KEY]: { defaultValue: 1, hardMinimum: 0, hardMaximum: 1 },
   [COGNITION_MODEL_CONCURRENCY_KEY]: { defaultValue: 1, hardMinimum: 1, hardMaximum: 1 },
+  [COGNITION_SEMANTIC_REBASE_MAX_KEY]: { defaultValue: 2, hardMinimum: 0, hardMaximum: 2 },
 } as const;
 
 export type CognitionConfigurationKey = keyof typeof COGNITION_CONFIGURATION_KEYS;
@@ -599,9 +623,9 @@ export class CognitionConfigurationStoreMissing extends Error {
 }
 
 /**
- * The owning typed commands of the four F1-05 cognition.* keys (owner
- * Cognition / NEXT_OPERATION, and the MODEL runner for concurrency). Only
- * the four registered keys are accepted; there is no generic setter.
+ * The owning typed commands of the cognition.* keys (owner Cognition /
+ * NEXT_OPERATION, and the MODEL runner for concurrency). Only the registered
+ * keys are accepted; there is no generic setter.
  */
 export class CognitionConfiguration {
   constructor(private readonly configurationStore: ConfigurationStore | null = null) {}
@@ -786,6 +810,11 @@ interface ProposalDecisionNew {
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
   readonly basisRefs: Map<string, CognitionTargetSpanRef>;
   readonly citedRevisionIds: Set<string>;
+  /** F1-07: the verified relation this new cognition commits with (if any). */
+  readonly relation: {
+    readonly kind: 'NARROWS' | 'CONTRADICTS';
+    readonly relatedRevisionId: string;
+  } | null;
 }
 
 interface ProposalDecisionReinforced {
@@ -798,6 +827,12 @@ interface ProposalDecisionReinforced {
   readonly scopeProjectId: string;
   readonly head: CognitionRevisionHeadRecord;
   readonly mergedBasisRefs: readonly CognitionTargetSpanRef[];
+  /**
+   * The assertion this path contributes (USER_CONFIRMED on the explicit
+   * path): an auto-derived head it meets is upgraded to a confirmation
+   * revision on the same cognition; anything else keeps the head's own.
+   */
+  readonly inputAssertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
 }
 
 type ProposalDecision =
@@ -828,7 +863,7 @@ type TerminalFinalization = {
  * commit transaction re-checks evidence, the deletion barrier, the frozen
  * permission snapshot, the proposal identity and the expected head.
  */
-export class Cognition implements OwnerWorkParticipant {
+export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   readonly participantId = 'cognition';
   readonly lane = 'MODEL' as const;
 
@@ -1138,6 +1173,47 @@ export class Cognition implements OwnerWorkParticipant {
     });
     const sourceRevisionIds = [...new Set(bundle.spans.map((span) => span.sourceRevisionId))];
     return this.repository.revisionIdsWithBasisIn(sourceRevisionIds);
+  }
+
+  // ---- CognitionReadPort (F1-07; the F1-08 Context seam) ----
+
+  /**
+   * Confirms current heads for the lexical candidates a caller collected.
+   * `cg_cognitions.current_revision_id` is the only head truth; a revision
+   * that is not the current head of an ACTIVE cognition, is deleted, or
+   * whose basis sits behind a deletion barrier does not come back.
+   */
+  readCurrent(revisionIds: readonly string[]): readonly CurrentCognitionRevision[] {
+    const confirmed: CurrentCognitionRevision[] = [];
+    for (const revisionId of new Set(revisionIds)) {
+      const head = this.repository.getRevisionHead(revisionId);
+      if (head === null || !head.isCurrentHead || head.lifecycle !== 'ACTIVE' || head.deleted) {
+        continue;
+      }
+      const basis = this.repository.listRevisionBasisRefs(revisionId);
+      const refs = this.resolveRefSources(head.scopeProjectId, basis);
+      if (refs.length !== basis.length || this.deletionBarrierTripped(refs, 0)) {
+        continue;
+      }
+      confirmed.push({
+        revisionId: head.revisionId,
+        cognitionId: head.cognitionId,
+        statement: head.statement,
+        type: head.type,
+        effectiveScope: head.effectiveScope,
+        scopeProjectId: head.scopeProjectId,
+        scopeAgentRegistrationId: head.scopeAgentRegistrationId,
+        allowedInfluence: head.allowedInfluence,
+        uncertainty: head.uncertainty,
+        assertion: head.assertion,
+      });
+    }
+    return confirmed;
+  }
+
+  /** The owner commit watermark (receipt sequence the commits have written). */
+  currentWatermark(): string {
+    return String(this.dependencies.lexicalReceipts.writtenWatermark());
   }
 
   /** Resolves owner-unknown source ids of raw BASIS links through the evidence port. */
@@ -1586,7 +1662,20 @@ export class Cognition implements OwnerWorkParticipant {
     if (spansBundle.spans.length !== operation.targetSpanRefs.length + operation.contextSpanRefs.length) {
       throw new CognitionStateCorrupt();
     }
-    const request = this.buildModelRequest(command, operation, spansBundle, round);
+    // F1-07: the scope-compatible current heads the model judges relations
+    // against. The recall fails closed while the lexical watermark lags —
+    // before the model call, so no round is burned on a stale index.
+    let requestCandidates: CognitionModelCandidateRevision[];
+    try {
+      requestCandidates = this.recallRequestCandidates(command, operation, spansBundle, projectId);
+    } catch (error) {
+      if (error instanceof CognitionLexicalIndexStale) {
+        this.deferInterpretForStaleLexicalIndex(operation, claim.claimToken);
+        return;
+      }
+      throw error;
+    }
+    const request = this.buildModelRequest(command, operation, spansBundle, round, requestCandidates);
     this.dependencies.repository.transitionOperation(operation.operationId, claim.claimToken, {
       state: 'interpreting',
       interpretationRounds: round,
@@ -1637,6 +1726,8 @@ export class Cognition implements OwnerWorkParticipant {
             uncertainty: interpretation.uncertainty,
             targetSpanIds: [...interpretation.targetSpanIds],
             sourceRevisionIds: [...interpretation.sourceRevisionIds],
+            relationKind: interpretation.relation?.kind ?? null,
+            relationRevisionId: interpretation.relation?.revisionId ?? null,
             createdAtMs: Date.now(),
           });
         }
@@ -1880,7 +1971,10 @@ export class Cognition implements OwnerWorkParticipant {
         },
         { byIdentity: new Map(), byDigest: new Map() },
       );
-      this.applyProposalDecision(operation, decision, now);
+      const appliedRevisionId = this.applyProposalDecision(operation, decision, now, {
+        spent: 0,
+        max: this.dependencies.configuration.effective(COGNITION_SEMANTIC_REBASE_MAX_KEY),
+      });
       const outcome: ProposalCommitOutcome =
         decision.outcome === 'NO_CHANGE'
           ? { outcome: 'NO_CHANGE', cognitionId: decision.cognitionId }
@@ -1888,7 +1982,7 @@ export class Cognition implements OwnerWorkParticipant {
             ? {
                 outcome: 'REINFORCED',
                 cognitionId: decision.cognitionId,
-                revisionId: decision.successorRevisionId,
+                revisionId: appliedRevisionId ?? decision.successorRevisionId,
               }
             : {
                 outcome: 'COMMITTED_NEW',
@@ -2243,8 +2337,14 @@ export class Cognition implements OwnerWorkParticipant {
             batch,
           ),
         );
+        // F1-07: one semantic rebase budget per operation commit; a window
+        // batch mate that moved a head is rebased onto, never last-write-wins.
+        const rebaseBudget = {
+          spent: 0,
+          max: this.dependencies.configuration.effective(COGNITION_SEMANTIC_REBASE_MAX_KEY),
+        };
         for (const decision of decisions) {
-          this.applyProposalDecision(operation, decision, now);
+          this.applyProposalDecision(operation, decision, now, rebaseBudget);
           if (decision.outcome === 'NO_CHANGE') {
             noChangeCount += 1;
           } else if (decision.outcome === 'REINFORCED') {
@@ -2313,8 +2413,9 @@ export class Cognition implements OwnerWorkParticipant {
         return;
       }
       if (error instanceof CognitionHeadConflict) {
-        // Head moved underneath: semantic rebase lands with F1-07; the window
-        // did not commit and the cursor did not advance.
+        // The semantic rebase budget is exhausted (or the moved head no longer
+        // converges): the window did not commit and the cursor did not
+        // advance; the explicit conflict state asks for a fresh retry.
         this.terminate(operation, claimToken, {
           state: 'conflict',
           finalResult: 'CONFLICT_RETRY_REQUIRED',
@@ -2465,54 +2566,88 @@ export class Cognition implements OwnerWorkParticipant {
       type: admitted.interpretation.proposedType,
       scopeProjectId,
       scopeAgentRegistrationId: admitted.scopeAgentRegistrationId,
+      scopeMatch: 'EXACT',
       limit: COGNITION_RELATION_CANDIDATE_LIMIT,
     });
     for (const candidate of candidates) {
-      const head = this.dependencies.repository.getRevisionHead(candidate.revisionId);
-      if (
-        head === null ||
-        !head.isCurrentHead ||
-        head.lifecycle !== 'ACTIVE' ||
-        head.deleted ||
-        head.type !== admitted.interpretation.proposedType ||
-        head.scopeProjectId !== scopeProjectId ||
-        head.scopeAgentRegistrationId !== admitted.scopeAgentRegistrationId
-      ) {
-        continue;
-      }
-      if (digestOfStatement(head.statement) !== statementDigest) {
-        continue;
-      }
-      const parentBasis = this.dependencies.repository.listRevisionBasisRefs(head.revisionId);
-      const parentRefs = this.resolveRefSources(scopeProjectId, parentBasis);
-      if (parentRefs.length !== parentBasis.length) {
-        // A basis span no longer resolves: not a sound reinforcement target.
-        continue;
-      }
-      const merged = new Map<string, CognitionTargetSpanRef>();
-      for (const ref of parentRefs) {
-        merged.set(ref.evidenceSpanId, ref);
-      }
-      for (const spanId of admitted.citedSpanIds) {
-        const ref = input.refsById.get(spanId);
-        if (ref === undefined) {
-          throw new CognitionStateCorrupt();
-        }
-        merged.set(ref.evidenceSpanId, ref);
-      }
-      const decision: ProposalDecisionReinforced = {
-        outcome: 'REINFORCED',
-        cognitionId: head.cognitionId,
-        successorRevisionId: randomUUID(),
-        identity,
-        existingProposal: existing,
-        admitted,
+      const verified = this.verifiedCandidateHead(
+        candidate.revisionId,
+        admitted.interpretation.proposedType,
         scopeProjectId,
-        head,
-        mergedBasisRefs: [...merged.values()],
-      };
-      batch.byIdentity.set(identity, head.cognitionId);
+        admitted.scopeAgentRegistrationId,
+        true,
+      );
+      if (verified === null) {
+        continue;
+      }
+      if (digestOfStatement(verified.head.statement) !== statementDigest) {
+        continue;
+      }
+      const decision = this.planReinforcement(
+        verified.head,
+        verified.basisRefs,
+        input,
+        identity,
+        existing,
+      );
+      batch.byIdentity.set(identity, verified.head.cognitionId);
       return decision;
+    }
+    // F1-07: the model's relation judgment against a request candidate. The
+    // owner verifies it against the canonical head; an unverifiable claim is
+    // dropped and the candidate evaluates as a plain new cognition.
+    const claim =
+      admitted.interpretation.relationKind !== null &&
+      admitted.interpretation.relationRevisionId !== null
+        ? {
+            kind: admitted.interpretation.relationKind,
+            revisionId: admitted.interpretation.relationRevisionId,
+          }
+        : null;
+    let claimRelation: {
+      readonly kind: 'NARROWS' | 'CONTRADICTS';
+      readonly relatedRevisionId: string;
+    } | null = null;
+    if (claim !== null) {
+      const verified = this.verifiedCandidateHead(
+        claim.revisionId,
+        admitted.interpretation.proposedType,
+        scopeProjectId,
+        null,
+        false,
+      );
+      if (verified !== null) {
+        if (
+          claim.kind === 'SAME' &&
+          verified.head.scopeAgentRegistrationId === admitted.scopeAgentRegistrationId
+        ) {
+          // A model-judged duplicate converges to a reinforcement even when
+          // the canonical statement digests differ.
+          const decision = this.planReinforcement(
+            verified.head,
+            verified.basisRefs,
+            input,
+            identity,
+            existing,
+          );
+          batch.byIdentity.set(identity, verified.head.cognitionId);
+          return decision;
+        }
+        if (
+          claim.kind === 'NARROWS' &&
+          verified.head.scopeAgentRegistrationId === null &&
+          admitted.scopeAgentRegistrationId !== null
+        ) {
+          claimRelation = { kind: 'NARROWS', relatedRevisionId: verified.head.revisionId };
+        }
+        if (
+          claim.kind === 'CONTRADICTS' &&
+          admitted.interpretation.proposedType === 'WorldClaim' &&
+          verified.head.scopeAgentRegistrationId === admitted.scopeAgentRegistrationId
+        ) {
+          claimRelation = { kind: 'CONTRADICTS', relatedRevisionId: verified.head.revisionId };
+        }
+      }
     }
     const basisRefs = new Map<string, CognitionTargetSpanRef>();
     for (const spanId of admitted.citedSpanIds) {
@@ -2532,6 +2667,7 @@ export class Cognition implements OwnerWorkParticipant {
       assertion: input.assertion,
       basisRefs,
       citedRevisionIds: new Set(admitted.citedRevisionIds),
+      relation: claimRelation,
     };
     batch.byIdentity.set(identity, decision.cognitionId);
     batch.byDigest.set(digestKey, decision);
@@ -2539,53 +2675,106 @@ export class Cognition implements OwnerWorkParticipant {
   }
 
   /**
+   * The owner re-judge of one candidate ref (FTS or model claim): current
+   * head of an ACTIVE cognition, not deleted, type and Project exact, basis
+   * resolvable and not behind a deletion barrier. With `scopeAgentExact` the
+   * Agent scope must match in both directions (the dedupe close); the claim
+   * path passes no Agent so each relation kind applies its own scope rule.
+   * Returns the head with its resolved basis refs.
+   */
+  private verifiedCandidateHead(
+    revisionId: string,
+    type: CognitionType,
+    scopeProjectId: string,
+    scopeAgentRegistrationId: string | null,
+    scopeAgentExact: boolean,
+  ): {
+    readonly head: CognitionRevisionHeadRecord;
+    readonly basisRefs: readonly CognitionTargetSpanRef[];
+  } | null {
+    const head = this.dependencies.repository.getRevisionHead(revisionId);
+    if (
+      head === null ||
+      !head.isCurrentHead ||
+      head.lifecycle !== 'ACTIVE' ||
+      head.deleted ||
+      head.type !== type ||
+      head.scopeProjectId !== scopeProjectId
+    ) {
+      return null;
+    }
+    if (scopeAgentExact && head.scopeAgentRegistrationId !== scopeAgentRegistrationId) {
+      return null;
+    }
+    if (
+      scopeAgentRegistrationId !== null &&
+      head.scopeAgentRegistrationId !== scopeAgentRegistrationId
+    ) {
+      return null;
+    }
+    const basis = this.dependencies.repository.listRevisionBasisRefs(head.revisionId);
+    const refs = this.resolveRefSources(scopeProjectId, basis);
+    if (refs.length !== basis.length || this.deletionBarrierTripped(refs, 0)) {
+      return null;
+    }
+    return { head, basisRefs: refs };
+  }
+
+  /** One immutable successor plan onto a verified head (merged BASIS union). */
+  private planReinforcement(
+    head: CognitionRevisionHeadRecord,
+    headBasisRefs: readonly CognitionTargetSpanRef[],
+    input: {
+      readonly admitted: AdmittedInterpretation;
+      readonly scopeProjectId: string;
+      readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+      readonly refsById: ReadonlyMap<string, CognitionTargetSpanRef>;
+    },
+    identity: string,
+    existing: CognitionProposalRecord | null,
+  ): ProposalDecisionReinforced {
+    const merged = new Map<string, CognitionTargetSpanRef>();
+    for (const ref of headBasisRefs) {
+      merged.set(ref.evidenceSpanId, ref);
+    }
+    for (const spanId of input.admitted.citedSpanIds) {
+      const ref = input.refsById.get(spanId);
+      if (ref === undefined) {
+        throw new CognitionStateCorrupt();
+      }
+      merged.set(ref.evidenceSpanId, ref);
+    }
+    return {
+      outcome: 'REINFORCED',
+      cognitionId: head.cognitionId,
+      successorRevisionId: randomUUID(),
+      identity,
+      existingProposal: existing,
+      admitted: input.admitted,
+      scopeProjectId: input.scopeProjectId,
+      head,
+      mergedBasisRefs: [...merged.values()],
+      inputAssertion: input.assertion,
+    };
+  }
+
+  /**
    * Applies one decision inside the caller's transaction: the canonical
    * revision truth, the COMMITTED proposal and the content-free lexical
-   * receipt commit together; the head moves by CAS only.
+   * receipt commit together; the head moves by CAS only. Returns the applied
+   * revision id (null for a NO_CHANGE convergence).
    */
   private applyProposalDecision(
     operation: CognitionOperationRecord,
     decision: ProposalDecision,
     nowMs: number,
-  ): void {
+    rebaseBudget: { spent: number; max: number },
+  ): string | null {
     if (decision.outcome === 'NO_CHANGE') {
-      return;
+      return null;
     }
     if (decision.outcome === 'REINFORCED') {
-      this.dependencies.repository.insertRevisionSuccessor({
-        revisionId: decision.successorRevisionId,
-        cognitionId: decision.head.cognitionId,
-        revisionNo: decision.head.revisionNo + 1,
-        statement: decision.head.statement,
-        type: decision.head.type,
-        effectiveScope: decision.head.effectiveScope,
-        scopeProjectId: decision.head.scopeProjectId,
-        scopeAgentRegistrationId: decision.head.scopeAgentRegistrationId,
-        allowedInfluence: decision.head.allowedInfluence,
-        uncertainty: decision.head.uncertainty,
-        assertion: decision.head.assertion,
-        createdByOperationId: operation.operationId,
-        parentRevisionId: decision.head.revisionId,
-        basisSpanRefs: decision.mergedBasisRefs.map((ref, ordinal) => ({ ...ref, ordinal })),
-        createdAtMs: nowMs,
-      });
-      if (
-        !this.dependencies.repository.compareAndSwapHead(
-          decision.head.cognitionId,
-          decision.head.revisionId,
-          decision.successorRevisionId,
-        )
-      ) {
-        throw new CognitionHeadConflict();
-      }
-      this.insertCommittedProposalRow(decision.identity, decision.existingProposal, decision.admitted, decision.scopeProjectId, operation.operationId, decision.cognitionId, nowMs);
-      this.dependencies.lexicalReceipts.recordProjectionWork({
-        revisionId: decision.successorRevisionId,
-        cognitionId: decision.cognitionId,
-        supersedesRevisionId: decision.head.revisionId,
-        createdAtMs: nowMs,
-      });
-      return;
+      return this.applyReinforcementDecision(operation, decision, nowMs, rebaseBudget);
     }
     const basisRefs = [...decision.basisRefs.values()];
     const identity = cognitionProposalIdentity({
@@ -2615,12 +2804,136 @@ export class Cognition implements OwnerWorkParticipant {
       createdAtMs: nowMs,
     });
     this.insertCommittedProposalRow(identity, decision.existingProposal, decision.admitted, decision.scopeProjectId, operation.operationId, decision.cognitionId, nowMs);
+    // F1-07: a verified scoped variant or obvious WorldClaim contradiction
+    // lands as a relation row alongside the new cognition — never a merge.
+    if (decision.relation !== null) {
+      this.dependencies.repository.insertSemanticRelation({
+        relationId: randomUUID(),
+        revisionId: decision.revisionId,
+        relatedRevisionId: decision.relation.relatedRevisionId,
+        relation: decision.relation.kind,
+        createdByOperationId: operation.operationId,
+        createdAtMs: nowMs,
+      });
+    }
     this.dependencies.lexicalReceipts.recordProjectionWork({
       revisionId: decision.revisionId,
       cognitionId: decision.cognitionId,
       supersedesRevisionId: null,
       createdAtMs: nowMs,
     });
+    return decision.revisionId;
+  }
+
+  /**
+   * Applies a reinforcement with the F1-07 semantic rebase (design §13.4):
+   * when the head moved underneath this transaction (a window batch mate
+   * reinforced the same cognition), the successor is re-planned onto the
+   * moved head — re-reading it, re-checking that the statement still
+   * converges and re-verifying the basis — at most
+   * `cognition.semantic_rebase.max` times per operation; exhaustion (or a
+   * head that no longer converges) lands the operation in the explicit
+   * conflict state instead of a last-write-wins.
+   */
+  private applyReinforcementDecision(
+    operation: CognitionOperationRecord,
+    decision: ProposalDecisionReinforced,
+    nowMs: number,
+    rebaseBudget: { spent: number; max: number },
+  ): string {
+    const expectedStatementDigest = digestOfStatement(decision.head.statement);
+    let head = decision.head;
+    let mergedBasisRefs = decision.mergedBasisRefs;
+    let successorRevisionId = decision.successorRevisionId;
+    for (;;) {
+      const current = this.dependencies.repository.getCurrentHead(decision.cognitionId);
+      if (current !== null && current.revisionId === head.revisionId) {
+        this.dependencies.repository.insertRevisionSuccessor({
+          revisionId: successorRevisionId,
+          cognitionId: head.cognitionId,
+          revisionNo: head.revisionNo + 1,
+          statement: head.statement,
+          type: head.type,
+          effectiveScope: head.effectiveScope,
+          scopeProjectId: head.scopeProjectId,
+          scopeAgentRegistrationId: head.scopeAgentRegistrationId,
+          allowedInfluence: head.allowedInfluence,
+          uncertainty: head.uncertainty,
+          // An explicit confirmation upgrades an auto-derived head to a
+          // confirmation revision on the same cognition; anything else keeps
+          // the head's own assertion.
+          assertion:
+            decision.inputAssertion === 'USER_CONFIRMED' && head.assertion === 'AUTO_DERIVED'
+              ? 'USER_CONFIRMED'
+              : head.assertion,
+          createdByOperationId: operation.operationId,
+          parentRevisionId: head.revisionId,
+          basisSpanRefs: mergedBasisRefs.map((ref, ordinal) => ({ ...ref, ordinal })),
+          createdAtMs: nowMs,
+        });
+        if (
+          !this.dependencies.repository.compareAndSwapHead(
+            decision.cognitionId,
+            head.revisionId,
+            successorRevisionId,
+          )
+        ) {
+          // Unreachable inside one transaction (the probe above read the same
+          // head); kept as the honest guard against a moved head.
+          throw new CognitionHeadConflict();
+        }
+        this.insertCommittedProposalRow(decision.identity, decision.existingProposal, decision.admitted, decision.scopeProjectId, operation.operationId, decision.cognitionId, nowMs);
+        this.dependencies.lexicalReceipts.recordProjectionWork({
+          revisionId: successorRevisionId,
+          cognitionId: decision.cognitionId,
+          supersedesRevisionId: head.revisionId,
+          createdAtMs: nowMs,
+        });
+        return successorRevisionId;
+      }
+      // The head moved: rebase semantically or conflict out.
+      if (rebaseBudget.spent >= rebaseBudget.max) {
+        throw new CognitionHeadConflict();
+      }
+      rebaseBudget.spent += 1;
+      if (
+        current === null ||
+        current.lifecycle !== 'ACTIVE' ||
+        current.deleted ||
+        digestOfStatement(current.statement) !== expectedStatementDigest
+      ) {
+        throw new CognitionHeadConflict();
+      }
+      const currentBasis = this.dependencies.repository.listRevisionBasisRefs(
+        current.revisionId,
+      );
+      const currentRefs = this.resolveRefSources(decision.scopeProjectId, currentBasis);
+      if (
+        currentRefs.length !== currentBasis.length ||
+        this.deletionBarrierTripped(currentRefs, 0)
+      ) {
+        throw new CognitionHeadConflict();
+      }
+      const merged = new Map<string, CognitionTargetSpanRef>();
+      for (const ref of currentRefs) {
+        merged.set(ref.evidenceSpanId, ref);
+      }
+      for (const spanId of decision.admitted.citedSpanIds) {
+        const ref = merged.get(spanId);
+        if (ref === undefined) {
+          const source = decision.mergedBasisRefs.find(
+            (candidate) => candidate.evidenceSpanId === spanId,
+          );
+          if (source === undefined) {
+            throw new CognitionStateCorrupt();
+          }
+          merged.set(spanId, source);
+        }
+      }
+      head = current;
+      mergedBasisRefs = [...merged.values()];
+      successorRevisionId = randomUUID();
+    }
   }
 
   /** The COMMITTED proposal row: a fresh identity inserts; a DEFERRED-held identity converges. */
@@ -3034,11 +3347,106 @@ export class Cognition implements OwnerWorkParticipant {
 
   // ---- shared helpers ----
 
+  /**
+   * The F1-07 request-time recall (design §9.3, plan §11 F1-07): the bounded,
+   * scope-compatible current heads the model may judge relations against. The
+   * FTS returns bounded refs only; every candidate is re-judged against the
+   * owner truth (current head, ACTIVE, not deleted, basis not behind a
+   * deletion barrier, scope compatibility) before it enters the request.
+   */
+  private recallRequestCandidates(
+    command: CognitionCommandRecord | null,
+    operation: CognitionOperationRecord,
+    bundle: EvidenceBundle,
+    projectId: string,
+  ): CognitionModelCandidateRevision[] {
+    const agentRegistrationId =
+      command === null
+        ? this.subjectOf(operation).agentRegistrationId
+        : command.agentRegistrationId;
+    const targetSpanIds = new Set(operation.targetSpanRefs.map((ref) => ref.evidenceSpanId));
+    const seen = new Set<string>();
+    const candidates: CognitionModelCandidateRevision[] = [];
+    for (const span of bundle.spans) {
+      if (!targetSpanIds.has(span.evidenceSpanId)) {
+        continue;
+      }
+      if (candidates.length >= COGNITION_RELATION_CANDIDATE_LIMIT) {
+        break;
+      }
+      const recalled = this.dependencies.relationCandidates.relationCandidates({
+        statement: span.quote,
+        type: null,
+        scopeProjectId: projectId,
+        scopeAgentRegistrationId: agentRegistrationId,
+        scopeMatch: 'COMPATIBLE',
+        limit: COGNITION_RELATION_CANDIDATE_LIMIT,
+      });
+      for (const candidate of recalled) {
+        if (seen.has(candidate.revisionId)) {
+          continue;
+        }
+        seen.add(candidate.revisionId);
+        if (candidates.length >= COGNITION_RELATION_CANDIDATE_LIMIT) {
+          break;
+        }
+        // The owner re-judge: an FTS row is only ever a bounded ref.
+        const projection = this.readLexicalProjection(candidate.revisionId);
+        if (projection === null || projection.scopeProjectId !== projectId) {
+          continue;
+        }
+        if (
+          agentRegistrationId === null
+            ? projection.scopeAgentRegistrationId !== null
+            : projection.scopeAgentRegistrationId !== null &&
+              projection.scopeAgentRegistrationId !== agentRegistrationId
+        ) {
+          continue;
+        }
+        candidates.push({
+          revisionId: candidate.revisionId,
+          statement: projection.statement,
+        });
+      }
+    }
+    return candidates;
+  }
+
+  /** Stale lexical index before the model call: bounded retry, no burned round. */
+  private deferInterpretForStaleLexicalIndex(
+    operation: CognitionOperationRecord,
+    claimToken: string,
+  ): void {
+    const attempts = operation.retryCount + 1;
+    if (attempts >= this.dependencies.retryPolicy.maxAttempts) {
+      this.terminate(operation, claimToken, {
+        state: 'failed',
+        finalResult: 'FAILED',
+        detailCode: 'COGNITION_LEXICAL_INDEX_STALE',
+      });
+      this.dependencies.onTerminalFailure?.({
+        operationId: operation.operationId,
+        errorCode: 'COGNITION_LEXICAL_INDEX_STALE',
+        attempts,
+      });
+      return;
+    }
+    this.dependencies.repository.transitionOperation(operation.operationId, claimToken, {
+      state: 'retry_pending',
+      retryCount: attempts,
+      nextRunAtMs:
+        Date.now() + this.dependencies.retryPolicy.delayMs(attempts, operation.operationId),
+      lastErrorCode: 'COGNITION_LEXICAL_INDEX_STALE',
+      releaseClaim: true,
+    });
+  }
+
   private buildModelRequest(
     command: CognitionCommandRecord | null,
     operation: CognitionOperationRecord,
     bundle: EvidenceBundle,
     round: number,
+    candidates: readonly CognitionModelCandidateRevision[],
   ): CognitionModelRequest {
     const allowedTypes = [
       ...new Set(
@@ -3061,7 +3469,7 @@ export class Cognition implements OwnerWorkParticipant {
           bodyText: span.quote,
         };
       }),
-      candidateRevisions: [],
+      candidateRevisions: [...candidates],
       allowedTypes,
       explicitCommand:
         command === null

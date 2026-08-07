@@ -22,6 +22,7 @@ import {
   COGNITION_MODEL_STRUCTURED_REPAIR_KEY,
   COGNITION_MODEL_TOTAL_ATTEMPTS_KEY,
   COGNITION_INTERPRETATION_MAX_ROUNDS_KEY,
+  COGNITION_SEMANTIC_REBASE_MAX_KEY,
   cognitionConfigurationKeyBounds,
   type CognitionConfiguration,
   type CognitionConfigurationKey,
@@ -163,6 +164,9 @@ const REGISTERED_KEYS: readonly RegisteredKey[] = [
   cognitionKeyEntry(COGNITION_MODEL_TOTAL_ATTEMPTS_KEY, 'attempts'),
   cognitionKeyEntry(COGNITION_MODEL_STRUCTURED_REPAIR_KEY, 'repairs'),
   cognitionKeyEntry(COGNITION_MODEL_CONCURRENCY_KEY, 'workers', 'cognition-model-runner'),
+  // F1-07 (plan §9.5): the semantic rebase bound joins with its real
+  // consumer — the head-CAS conflict path of the commit transaction.
+  cognitionKeyEntry(COGNITION_SEMANTIC_REBASE_MAX_KEY, 'rebases'),
   // F1-06 (plan §9.5): the five distillation.* keys join with the window
   // planner / chunker consumers; AUTO always displays its effective number.
   distillationKeyEntry(DISTILLATION_TARGET_INPUT_TOKENS_KEY, 'tokens'),

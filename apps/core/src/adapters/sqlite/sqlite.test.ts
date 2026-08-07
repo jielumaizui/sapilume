@@ -59,7 +59,7 @@ describe('sqlite adapter', () => {
   it('applies migrations transactionally and never re-runs them', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     const first = runMigrations(db, defaultMigrationsDir);
-    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(first).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
     const second = runMigrations(db, defaultMigrationsDir);
     expect(second).toEqual([]);
     const tables = db.all<{ name: string }>(
@@ -189,7 +189,7 @@ describe('sqlite adapter', () => {
     );
 
     expect(runMigrations(db, defaultMigrationsDir)).toEqual([
-      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
     ]);
     expect(
       db.get<{ locale: string; onboarding_step: string }>(
@@ -393,7 +393,7 @@ describe('sqlite adapter', () => {
                2, 'RETRYABLE_LEGACY_FAILURE', NULL)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20, 21, 22, 23, 24]);
     expect(
       db.all<{ name: string }>('PRAGMA table_info(dl_lifecycle_operations)'),
     ).toEqual(
@@ -548,7 +548,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17, 18, 19, 20, 21, 22, 23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([17, 18, 19, 20, 21, 22, 23, 24]);
     expect(
       db.get<{ last_stop_cycle: number }>(
         "SELECT last_stop_cycle FROM lag_connector_turns WHERE turn_id = 'turn-1'",
@@ -695,7 +695,7 @@ describe('sqlite adapter', () => {
       stopSha,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
 
     expect(
       db.get<{
@@ -902,7 +902,7 @@ describe('sqlite adapter', () => {
       sha256Hex(payloads.b1),
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
 
     const sources = db.all<{
       source_id: string;
@@ -1029,7 +1029,7 @@ describe('sqlite adapter', () => {
                NULL, 'content-orphan', NULL, NULL, NULL, NULL, NULL, 100, 101)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
 
     expect(
       db.get<{ project_id: string | null; project_status: string }>(
@@ -1124,7 +1124,7 @@ describe('sqlite adapter', () => {
                'content-1', 1, 2, 0, NULL, 10, 10, 11)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
 
     expect(
       db.get<{ project_id: string | null; project_status: string }>(
@@ -1155,7 +1155,7 @@ describe('sqlite adapter', () => {
        WHERE use_kind = 'NEW_CONVERSATION_CAPTURE'`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
 
     expect(
       db.all<{ use_kind: string; current_generation: number }>(
@@ -1230,7 +1230,7 @@ describe('sqlite adapter', () => {
        WHERE use_kind = 'CONTEXT_DELIVERY'`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
 
     const users = db.all<{ user_id: string; onboarding_step: string }>(
       'SELECT user_id, onboarding_step FROM uc_users',
@@ -1253,7 +1253,7 @@ describe('sqlite adapter', () => {
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
     ]);
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
 
     expect(
       db.all<{ use_kind: string; current_generation: number }>(
@@ -1359,7 +1359,7 @@ describe('sqlite adapter', () => {
       legacyKey,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([18, 19, 20, 21, 22, 23, 24]);
 
     expect(
       db.get<{ generation: number }>(
@@ -1460,7 +1460,7 @@ describe('sqlite adapter', () => {
     v20InboxRow(2, 'accepted', 2, 'SIMULATED_DRAIN_FAILURE');
     v20InboxRow(3, 'failed', 5, 'SIMULATED_TERMINAL_FAILURE');
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23, 24]);
 
     expect(
       db.all<{ name: string }>("SELECT name FROM pragma_table_info('lag_connector_inbox')").map(
@@ -1518,7 +1518,7 @@ describe('sqlite adapter', () => {
          ('operation-legacy', 'connector-capture', 0, 'failed', 5, NULL, 'TERMINAL', NULL, 9)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23, 24]);
 
     expect(
       db.all<{
@@ -1614,7 +1614,7 @@ describe('sqlite adapter', () => {
       ['registration-legacy', 'session-legacy'].join('\u0000'),
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([21, 22, 23, 24]);
 
     expect(
       db.all<{ source_id: string; alias_key: string; legacy_source_id: string; created_at_ms: number }>(
@@ -1670,7 +1670,7 @@ describe('sqlite adapter', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, migrationsThrough(dir, 'v21-migrations', 21));
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([22, 23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([22, 23, 24]);
 
     const names = db
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -1844,7 +1844,7 @@ describe('sqlite adapter', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, migrationsThrough(dir, 'v22-migrations', 22));
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([23]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([23, 24]);
 
     const names = db
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -2089,6 +2089,160 @@ describe('sqlite adapter', () => {
          VALUES ('revision-3', 'revision-1', 'MERGES', 3)`,
       ),
     ).toThrow();
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('migrates an empty v23 database forward into the cognition relations schema', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'v23-migrations', 23));
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([24]);
+
+    const names = db
+      .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      .map((row) => row.name);
+    expect(names).toContain('cg_semantic_relations');
+    // Interpretations durably carry the model's relation claim (nullable pair).
+    const interpretationColumns = db
+      .all<{ name: string }>("SELECT name FROM pragma_table_info('cg_interpretations')")
+      .map((column) => column.name);
+    expect(interpretationColumns).toContain('relation_kind');
+    expect(interpretationColumns).toContain('relation_revision_id');
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('refuses the relations migration on a pre-0023 predecessor shape', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'v22-migrations', 22));
+    // Apply 0024 alone: without the 0023 coverage/lexical shape its guard
+    // must abort before any 0024 object exists.
+    const onlyTwentyFour = join(dir, 'only-0024');
+    mkdirSync(onlyTwentyFour);
+    copyFileSync(
+      join(defaultMigrationsDir, '0024_f1_cognition_relations.sql'),
+      join(onlyTwentyFour, '0024_f1_cognition_relations.sql'),
+    );
+
+    expect(() => runMigrations(db, onlyTwentyFour)).toThrow();
+    expect(
+      db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'cg_semantic_relations'",
+      )?.n,
+    ).toBe(0);
+  });
+
+  it('pins the semantic relation shape: fixed kinds, distinct endpoints, unique triple', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    db.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-1', 'Project', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_triggers
+         (trigger_id, kind, source_revision_id, observed_deletion_generation,
+          processor_version, priority, created_at_ms)
+       VALUES ('trigger-1', 'EXPLICIT_COMMAND', NULL, 0, 'f1-explicit-v1', 100, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_operations
+         (operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms)
+       VALUES ('operation-1', 'trigger-1', 'received', 'sha256:test', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
+       VALUES ('cognition-1', 'revision-1', 'ACTIVE', 1),
+              ('cognition-2', 'revision-2', 'ACTIVE', 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_revisions
+         (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope,
+          scope_project_id, allowed_influence_json, temporal_validity, uncertainty, assertion,
+          created_by_operation_id, created_at_ms)
+       VALUES ('revision-1', 'cognition-1', 1, 'wide statement', 'UserPreference', 'PROJECT',
+               'project-1', '["RETRIEVAL"]', 'STANDING', 'LOW', 'USER_CONFIRMED',
+               'operation-1', 1),
+              ('revision-2', 'cognition-2', 1, 'narrow statement', 'UserPreference', 'PROJECT',
+               'project-1', '["RETRIEVAL"]', 'STANDING', 'LOW', 'USER_CONFIRMED',
+               'operation-1', 2)`,
+    );
+    const insertRelation = (
+      relationId: string,
+      revisionId: string,
+      relatedRevisionId: string,
+      relation: string,
+    ): void => {
+      db.run(
+        `INSERT INTO cg_semantic_relations
+           (relation_id, revision_id, related_revision_id, relation,
+            created_by_operation_id, created_at_ms)
+         VALUES (?, ?, ?, ?, 'operation-1', 3)`,
+        relationId,
+        revisionId,
+        relatedRevisionId,
+        relation,
+      );
+    };
+    insertRelation('relation-1', 'revision-2', 'revision-1', 'NARROWS');
+    insertRelation('relation-2', 'revision-1', 'revision-2', 'CONTRADICTS');
+    // The fixed F1 kinds only: no MERGES/SUPERSEDES shell rows in this table.
+    expect(() => insertRelation('relation-3', 'revision-2', 'revision-1', 'MERGES')).toThrow();
+    expect(() => insertRelation('relation-4', 'revision-2', 'revision-1', 'SUPERSEDES')).toThrow();
+    // A relation never points at itself.
+    expect(() => insertRelation('relation-5', 'revision-1', 'revision-1', 'NARROWS')).toThrow();
+    // One row per (revision, related, relation) triple.
+    expect(() => insertRelation('relation-6', 'revision-2', 'revision-1', 'NARROWS')).toThrow();
+    // Dangling endpoints are rejected.
+    expect(() => insertRelation('relation-7', 'revision-missing', 'revision-1', 'NARROWS')).toThrow();
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('keeps v23 cognition rows intact with nullable relation claims and zero relations', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'v23-data-migrations', 23));
+    db.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-1', 'Project', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_triggers
+         (trigger_id, kind, source_revision_id, observed_deletion_generation,
+          processor_version, priority, created_at_ms)
+       VALUES ('trigger-1', 'EXPLICIT_COMMAND', NULL, 0, 'f1-explicit-v1', 100, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_operations
+         (operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms)
+       VALUES ('operation-1', 'trigger-1', 'received', 'sha256:test', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_model_calls
+         (model_call_id, operation_id, round_no, http_attempts, repair_used, latency_ms,
+          status, created_at_ms)
+       VALUES ('call-1', 'operation-1', 1, 1, 0, 5, 'SUCCEEDED', 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_interpretations
+         (interpretation_id, operation_id, model_call_id, round_no, statement, proposed_type,
+          proposed_scope, proposed_allowed_influence_json, persistence, temporal_validity,
+          uncertainty, target_span_refs_json, source_revision_refs_json, created_at_ms)
+       VALUES ('interpretation-1', 'operation-1', 'call-1', 1, 'statement', 'UserPreference',
+               'PROJECT', '["RETRIEVAL"]', 'DURABLE', 'STANDING', 'LOW', '["span-1"]',
+               '["revision-1"]', 1)`,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([24]);
+
+    // The pre-existing interpretation survives with a NULL relation claim.
+    expect(
+      db.get<{ relation_kind: string | null; relation_revision_id: string | null }>(
+        `SELECT relation_kind, relation_revision_id FROM cg_interpretations
+         WHERE interpretation_id = 'interpretation-1'`,
+      ),
+    ).toEqual({ relation_kind: null, relation_revision_id: null });
+    expect(
+      db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_semantic_relations')?.n,
+    ).toBe(0);
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

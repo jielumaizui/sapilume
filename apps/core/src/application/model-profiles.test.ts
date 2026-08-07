@@ -103,6 +103,7 @@ class SmokeContractServer {
                   scope: 'PROJECT',
                   allowedInfluence: ['RETRIEVAL', 'REASONING'],
                   persistence: 'DURABLE',
+                  relation: null,
                 },
               ],
             }),

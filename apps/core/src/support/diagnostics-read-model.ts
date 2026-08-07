@@ -16,6 +16,8 @@ export interface DiagnosticsSummary {
     readonly processingOperations: number;
     readonly failedOperations: number;
     readonly openTails: number;
+    /** F1-07: operations in the explicit conflict state (rebase exhausted). */
+    readonly conflictOperations: number;
     readonly technical: {
       readonly processorVersion: string;
       readonly coveredSegments: number;
@@ -23,6 +25,8 @@ export interface DiagnosticsSummary {
       readonly lexicalPendingReceipts: number;
       readonly lexicalFailedReceipts: number;
       readonly lexicalWatermarkSeq: number;
+      /** F1-07: verified NARROWS/CONTRADICTS relation rows. */
+      readonly semanticRelations: number;
     };
   };
   readonly recentActivity: Array<{
@@ -111,6 +115,10 @@ export class DiagnosticsReadModel {
           this.db.get<{ n: number }>(
             'SELECT COUNT(*) AS n FROM cg_distillation_states WHERE open_tail_revision_id IS NOT NULL',
           )?.n ?? 0,
+        conflictOperations:
+          this.db.get<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM cg_operations WHERE state = 'conflict'",
+          )?.n ?? 0,
         technical: {
           processorVersion: COGNITION_AUTOMATIC_PROCESSOR_VERSION,
           coveredSegments:
@@ -132,6 +140,10 @@ export class DiagnosticsReadModel {
           lexicalWatermarkSeq:
             this.db.get<{ n: number }>(
               'SELECT applied_receipt_seq AS n FROM app_cognition_fts_watermark WHERE watermark_id = 1',
+            )?.n ?? 0,
+          semanticRelations:
+            this.db.get<{ n: number }>(
+              'SELECT COUNT(*) AS n FROM cg_semantic_relations',
             )?.n ?? 0,
         },
       },

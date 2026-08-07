@@ -330,12 +330,27 @@ export function distillationSubjectKey(ref: DistillationSubjectRef): string {
 /** Semantic dedupe candidates: at most this many, after the owner prefilter. */
 export const COGNITION_RELATION_CANDIDATE_LIMIT = 8;
 
-/** One candidate query: the owner prefilter facts plus the match text. */
+/**
+ * One candidate query: the owner prefilter facts plus the match text.
+ *
+ * Two fixed modes (implementation plan §11 F1-07):
+ * - the dedupe close (`scopeMatch: 'EXACT'`, concrete type): an Agent-scoped
+ *   query sees only that Agent's rows, so a reinforcement target is always
+ *   scope-exact at the FTS layer too;
+ * - the request-time recall (`scopeMatch: 'COMPATIBLE'`, `type: null` because
+ *   the model has not judged one yet): an Agent-scoped query sees that
+ *   Agent's rows plus the project-wide rows, so a scoped variant (NARROWS)
+ *   target is discoverable. Every recalled candidate is re-judged against
+ *   the owner truth before it enters the model request.
+ * A null query Agent only ever sees project-wide rows in both modes.
+ * Temporal compatibility is vacuous in F1: every revision is STANDING.
+ */
 export interface CognitionRelationCandidateQuery {
   readonly statement: string;
-  readonly type: CognitionType;
+  readonly type: CognitionType | null;
   readonly scopeProjectId: string;
   readonly scopeAgentRegistrationId: string | null;
+  readonly scopeMatch: 'EXACT' | 'COMPATIBLE';
   readonly limit: number;
 }
 
@@ -406,6 +421,45 @@ export interface CognitionLexicalReceiptSink {
     readonly supersedesRevisionId: string | null;
     readonly createdAtMs: number;
   }): void;
+  /**
+   * The highest receipt sequence the canonical commits have written (0 when
+   * none). The owner read port exposes it as the owner watermark; a Context
+   * build compares it with the projection's applied watermark and fails
+   * closed while the projection lags.
+   */
+  writtenWatermark(): number;
+}
+
+// ---------------------------------------------------------------------------
+// F1-07: the CognitionReadPort (implementation plan §11 F1-07, design §9.2).
+// ---------------------------------------------------------------------------
+
+/** One current head as the read port reports it (eligibility already judged). */
+export interface CurrentCognitionRevision {
+  readonly revisionId: string;
+  readonly cognitionId: string;
+  readonly statement: string;
+  readonly type: CognitionType;
+  readonly effectiveScope: EffectiveCognitionScope;
+  readonly scopeProjectId: string;
+  readonly scopeAgentRegistrationId: string | null;
+  readonly allowedInfluence: readonly AllowedInfluence[];
+  readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
+  readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+}
+
+/**
+ * The narrow bulk read Context (F1-08) uses to confirm current heads after
+ * the lexical candidate query. `cg_cognitions.current_revision_id` is the
+ * only current-head truth — there is no current projection table — and every
+ * requested revision is re-judged here: a revision that is not the current
+ * head of an ACTIVE cognition, is deleted, or whose basis sits behind a
+ * deletion barrier simply does not come back.
+ */
+export interface CognitionReadPort {
+  readCurrent(revisionIds: readonly string[]): readonly CurrentCognitionRevision[];
+  /** The owner's commit watermark (opaque; compared with the FTS watermark). */
+  currentWatermark(): string;
 }
 
 /** Manually constructed CORRECT/FORGET/CHANGE_SCOPE: fixed zero-write refusal. */

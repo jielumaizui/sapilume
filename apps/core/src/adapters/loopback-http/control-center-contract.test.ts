@@ -73,6 +73,7 @@ describe('Control Center runtime contract', () => {
             processingOperations: 0,
             failedOperations: 0,
             openTails: 0,
+            conflictOperations: 0,
             technical: {
               processorVersion: 'f1-automatic-coverage-v1',
               coveredSegments: 0,
@@ -80,6 +81,7 @@ describe('Control Center runtime contract', () => {
               lexicalPendingReceipts: 0,
               lexicalFailedReceipts: 0,
               lexicalWatermarkSeq: 0,
+              semanticRelations: 0,
             },
           },
           recentActivity: [],

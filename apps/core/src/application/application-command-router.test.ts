@@ -85,6 +85,7 @@ describe('ApplicationCommandRouter (F1-05 unified explicit entry)', () => {
                         scope: 'PROJECT',
                         allowedInfluence: ['RETRIEVAL'],
                         persistence: 'DURABLE',
+                        relation: null,
                       },
                     ],
                   }),

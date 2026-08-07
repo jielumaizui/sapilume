@@ -181,6 +181,7 @@ describe('diagnostics summary owner-work counts', () => {
         processingOperations: 1,
         failedOperations: 1,
         openTails: 1,
+        conflictOperations: 0,
         technical: {
           processorVersion: 'f1-automatic-coverage-v1',
           coveredSegments: 1,
@@ -188,6 +189,7 @@ describe('diagnostics summary owner-work counts', () => {
           lexicalPendingReceipts: 1,
           lexicalFailedReceipts: 0,
           lexicalWatermarkSeq: 1,
+          semanticRelations: 0,
         },
       });
     } finally {

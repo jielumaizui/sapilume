@@ -46,6 +46,8 @@ interface ScriptedInterpretation {
   scope?: 'TASK_LOCAL' | 'PROJECT' | 'PROJECT_AGENT' | 'USER_GLOBAL';
   allowedInfluence?: string[];
   persistence?: 'DURABLE' | 'TASK_LOCAL';
+  /** F1-07: the relation judgment against one listed request candidate. */
+  relation?: { revisionId: string; kind: 'SAME' | 'NARROWS' | 'CONTRADICTS' } | null;
 }
 
 class ContractServer {
@@ -104,6 +106,7 @@ class ContractServer {
                 scope: script.scope ?? 'PROJECT',
                 allowedInfluence: script.allowedInfluence ?? ['RETRIEVAL'],
                 persistence: script.persistence ?? 'DURABLE',
+                relation: script.relation ?? null,
               })),
             }),
           },
@@ -366,13 +369,15 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
   }
 
   async function driveOnce(): Promise<number> {
-    const claims = cognition.claimDue(Date.now(), 4);
+    // The small read-ahead matches the shared harness: a deferred operation's
+    // 1ms test retry delay is claimable in the same drive.
+    const claims = cognition.claimDue(Date.now() + 5, 4);
     for (const claim of claims) {
       await cognition.executeClaim(claim, new AbortController().signal);
     }
     // The lexical projection worker shares every test drive: a commit's FTS
     // receipt is applied before the next claim judges candidates.
-    const lexicalClaims = lexicalIndex.claimDue(Date.now(), 4);
+    const lexicalClaims = lexicalIndex.claimDue(Date.now() + 5, 4);
     for (const claim of lexicalClaims) {
       await lexicalIndex.executeClaim(claim, new AbortController().signal);
     }

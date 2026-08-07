@@ -280,4 +280,129 @@ describe('SqliteCognitionRepository', () => {
     })).toBe(true);
     expect(repository.getOperation('operation-done')).toMatchObject({ state: 'failed' });
   });
+
+  it('round-trips relation claims, semantic relations and the current-head read (F1-07)', () => {
+    seedCommand();
+    repository.transact(() => {
+      repository.insertCognitionWithFirstRevision({
+        cognitionId: 'cognition-1',
+        revisionId: 'revision-1',
+        statement: 'The orchard has three trees.',
+        type: 'UserPreference',
+        effectiveScope: 'PROJECT',
+        scopeProjectId: projectId,
+        scopeAgentRegistrationId: null,
+        allowedInfluence: ['RETRIEVAL'],
+        temporalValidity: 'STANDING',
+        uncertainty: 'LOW',
+        assertion: 'USER_CONFIRMED',
+        createdByOperationId: 'operation-1',
+        basisSpanRefs: [
+          {
+            evidenceSpanId: 'span-1',
+            sourceRevisionId: 'source-revision-1',
+            sourceId: 'source-1',
+            ordinal: 0,
+          },
+        ],
+        createdAtMs: 1,
+      });
+      repository.insertCognitionWithFirstRevision({
+        cognitionId: 'cognition-2',
+        revisionId: 'revision-2',
+        statement: 'The orchard has three trees for this agent.',
+        type: 'UserPreference',
+        effectiveScope: 'PROJECT_AGENT',
+        scopeProjectId: projectId,
+        scopeAgentRegistrationId: 'registration-1',
+        allowedInfluence: ['RETRIEVAL'],
+        temporalValidity: 'STANDING',
+        uncertainty: 'LOW',
+        assertion: 'USER_CONFIRMED',
+        createdByOperationId: 'operation-1',
+        basisSpanRefs: [
+          {
+            evidenceSpanId: 'span-2',
+            sourceRevisionId: 'source-revision-2',
+            sourceId: 'source-2',
+            ordinal: 0,
+          },
+        ],
+        createdAtMs: 2,
+      });
+      repository.insertSemanticRelation({
+        relationId: 'relation-1',
+        revisionId: 'revision-2',
+        relatedRevisionId: 'revision-1',
+        relation: 'NARROWS',
+        createdByOperationId: 'operation-1',
+        createdAtMs: 2,
+      });
+      repository.insertInterpretation({
+        interpretationId: 'interpretation-1',
+        operationId: 'operation-1',
+        modelCallId: 'call-1',
+        roundNo: 1,
+        statement: 'The orchard has three trees for this agent.',
+        proposedType: 'UserPreference',
+        proposedScope: 'PROJECT_AGENT',
+        proposedAllowedInfluence: ['RETRIEVAL'],
+        persistence: 'DURABLE',
+        temporalValidity: 'STANDING',
+        uncertainty: 'LOW',
+        targetSpanIds: ['span-2'],
+        sourceRevisionIds: ['source-revision-2'],
+        relationKind: 'NARROWS',
+        relationRevisionId: 'revision-1',
+        createdAtMs: 2,
+      });
+    });
+
+    // The relation claim round-trips as an all-or-nothing pair.
+    const interpretations = repository.listInterpretations('operation-1');
+    expect(interpretations).toHaveLength(1);
+    expect(interpretations[0]).toMatchObject({
+      relationKind: 'NARROWS',
+      relationRevisionId: 'revision-1',
+    });
+    // The relation row links the two revisions; the head read follows the CAS.
+    expect(
+      db.get<{ relation: string }>(
+        `SELECT relation FROM cg_semantic_relations
+         WHERE revision_id = 'revision-2' AND related_revision_id = 'revision-1'`,
+      )?.relation,
+    ).toBe('NARROWS');
+    expect(repository.getCurrentHead('cognition-1')?.revisionId).toBe('revision-1');
+    repository.insertRevisionSuccessor({
+      revisionId: 'revision-3',
+      cognitionId: 'cognition-1',
+      revisionNo: 2,
+      statement: 'The orchard has three trees.',
+      type: 'UserPreference',
+      effectiveScope: 'PROJECT',
+      scopeProjectId: projectId,
+      scopeAgentRegistrationId: null,
+      allowedInfluence: ['RETRIEVAL'],
+      uncertainty: 'LOW',
+      assertion: 'USER_CONFIRMED',
+      createdByOperationId: 'operation-1',
+      parentRevisionId: 'revision-1',
+      basisSpanRefs: [
+        {
+          evidenceSpanId: 'span-1',
+          sourceRevisionId: 'source-revision-1',
+          sourceId: 'source-1',
+          ordinal: 0,
+        },
+      ],
+      createdAtMs: 3,
+    });
+    expect(repository.compareAndSwapHead('cognition-1', 'revision-1', 'revision-3')).toBe(true);
+    expect(repository.getCurrentHead('cognition-1')).toMatchObject({
+      revisionId: 'revision-3',
+      revisionNo: 2,
+      isCurrentHead: true,
+    });
+    expect(repository.getCurrentHead('cognition-unknown')).toBeNull();
+  });
 });

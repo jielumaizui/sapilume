@@ -46,6 +46,7 @@ function sessionFixture(): ControlCenterSession {
         processingOperations: 0,
         failedOperations: 0,
         openTails: 0,
+        conflictOperations: 0,
         technical: {
           processorVersion: 'f1-automatic-coverage-v1',
           coveredSegments: 0,
@@ -53,6 +54,7 @@ function sessionFixture(): ControlCenterSession {
           lexicalPendingReceipts: 0,
           lexicalFailedReceipts: 0,
           lexicalWatermarkSeq: 0,
+          semanticRelations: 0,
         },
       },
       recentActivity: [],

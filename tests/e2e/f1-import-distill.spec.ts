@@ -247,6 +247,7 @@ class ModelContractServer {
                         scope: 'PROJECT',
                         allowedInfluence: ['RETRIEVAL'],
                         persistence: 'DURABLE',
+                        relation: null,
                       },
                     ],
                   }),

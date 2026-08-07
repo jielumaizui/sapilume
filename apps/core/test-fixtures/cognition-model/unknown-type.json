@@ -8,7 +8,8 @@
       "uncertainty": "LOW",
       "scope": "PROJECT",
       "allowedInfluence": ["RETRIEVAL"],
-      "persistence": "DURABLE"
+      "persistence": "DURABLE",
+      "relation": null
     }
   ]
 }

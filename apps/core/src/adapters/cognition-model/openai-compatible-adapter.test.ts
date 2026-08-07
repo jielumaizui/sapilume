@@ -81,6 +81,7 @@ function echoingValidBatch(requestBody: Record<string, unknown>): Record<string,
           scope: 'PROJECT',
           allowedInfluence: ['RETRIEVAL', 'REASONING'],
           persistence: 'DURABLE',
+          relation: null,
         },
       ],
     }),
@@ -288,6 +289,77 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
       targetSpanIds: ['smoke-span-1'],
       sourceRevisionIds: ['smoke-revision-1'],
     });
+  });
+
+  it('accepts a relation judgment that references a listed candidate (F1-07)', async () => {
+    server.onRequest = () => ({
+      status: 200,
+      body: chatCompletion(
+        JSON.stringify({
+          interpretations: [
+            {
+              statement: 'The orchard has three trees.',
+              type: 'OperationalLearning',
+              targetSpanIds: ['smoke-span-1'],
+              sourceRevisionIds: ['smoke-revision-1'],
+              uncertainty: 'LOW',
+              scope: 'PROJECT',
+              allowedInfluence: ['RETRIEVAL'],
+              persistence: 'DURABLE',
+              relation: { revisionId: 'candidate-revision-1', kind: 'SAME' },
+            },
+          ],
+        }),
+      ),
+    });
+    const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
+    const request: CognitionModelRequest = {
+      ...smokeRequest(),
+      candidateRevisions: [
+        { revisionId: 'candidate-revision-1', statement: 'The orchard has three trees.' },
+      ],
+    };
+    const result = await adapter.interpret(request, callOptions());
+    expect(result.batch.interpretations[0]?.relation).toEqual({
+      revisionId: 'candidate-revision-1',
+      kind: 'SAME',
+    });
+    expect(result.repairsUsed).toBe(0);
+  });
+
+  it('rejects a relation judgment outside the candidate window after one repair (F1-07)', async () => {
+    const invalid = chatCompletion(
+      JSON.stringify({
+        interpretations: [
+          {
+            statement: 'The orchard has three trees.',
+            type: 'OperationalLearning',
+            targetSpanIds: ['smoke-span-1'],
+            sourceRevisionIds: ['smoke-revision-1'],
+            uncertainty: 'LOW',
+            scope: 'PROJECT',
+            allowedInfluence: ['RETRIEVAL'],
+            persistence: 'DURABLE',
+            relation: { revisionId: 'never-listed-revision', kind: 'SAME' },
+          },
+        ],
+      }),
+    );
+    server.respondWith([
+      { status: 200, body: invalid },
+      { status: 200, body: invalid },
+    ]);
+    const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
+    const request: CognitionModelRequest = {
+      ...smokeRequest(),
+      candidateRevisions: [
+        { revisionId: 'candidate-revision-1', statement: 'The orchard has three trees.' },
+      ],
+    };
+    const failure = await adapter.interpret(request, callOptions()).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(CognitionModelPermanentFailure);
+    expect((failure as CognitionModelPermanentFailure).code).toBe('MODEL_OUTPUT_INVALID');
+    expect(server.recorded).toHaveLength(1 + COGNITION_MODEL_MAX_STRUCTURED_REPAIRS);
   });
 
   it.each([

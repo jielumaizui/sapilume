@@ -246,6 +246,9 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
       ...request.spans.map((span) => span.sourceRevisionId),
       ...request.candidateRevisions.map((candidate) => candidate.revisionId),
     ]);
+    const candidateWindow = new Set(
+      request.candidateRevisions.map((candidate) => candidate.revisionId),
+    );
     const typeWindow = new Set(request.allowedTypes);
     for (const interpretation of parsed.data.interpretations) {
       if (!typeWindow.has(interpretation.type)) {
@@ -256,6 +259,13 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
       }
       if (interpretation.sourceRevisionIds.some((revisionId) => !revisionWindow.has(revisionId))) {
         return { ok: false, issues: ['revision-reference-out-of-window'] };
+      }
+      // F1-07: a relation judgment may only name a listed request candidate.
+      if (
+        interpretation.relation !== null &&
+        !candidateWindow.has(interpretation.relation.revisionId)
+      ) {
+        return { ok: false, issues: ['relation-reference-out-of-window'] };
       }
     }
     return { ok: true, batch: parsed.data };

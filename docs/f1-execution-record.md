@@ -32,8 +32,8 @@
 | F1-03 | VERIFIED | `2dd611d1d191f324733c98776142ad487a45a58b` | 见下 | 独立复审见下 |
 | F1-04 | VERIFIED | `e3feb3ef9f4d1ebee0435a572e2f5aecdd16eb5b` | 见下 | 独立复审见下 |
 | F1-05 | VERIFIED | `05ebc7b7dd968dcece653ca47de02134d2a758ba` | 见下 | 独立复审见下 |
-| F1-06 | IMPLEMENTED_PENDING_REVIEW | — | 见下 | 待独立复审 |
-| F1-07 | NOT_STARTED | — | — | — |
+| F1-06 | VERIFIED | `7d24ec46d3f5e39a05de248610eb82a97fe43d7d` | 见下 | 独立复审见下 |
+| F1-07 | IMPLEMENTED_PENDING_REVIEW | — | 见下 | 待独立复审 |
 | F1-08 | NOT_STARTED | — | — | — |
 | F1-09 | NOT_STARTED | — | — | — |
 | F1-10 | NOT_STARTED | — | — | — |
@@ -450,5 +450,57 @@
 - 模型级候选判断（`candidateRevisions` 仍空）：F1-07（已在已知限制声明）。
 
 **修复后复跑**：focused 连跑 `conversation-commit-hook.test.ts` **12/12 次全绿**；全量 `pnpm test` **连跑 3 次全绿**（Core 715 + Connector 70 + CC 44 = 829 每次）；`pnpm build`（干净重建）/ `pnpm typecheck` PASS；`pnpm test:e2e` **35/35**；`git diff --cached --check` PASS。
+
+本切片不写尚未产生的产品 commit SHA；最终 SHA 由紧随其后的蓝图提交记录。
+
+## F1-07：revision relation、scope variant 与 semantic conflict 收口
+
+**base**：`7d24ec46d3f5e39a05de248610eb82a97fe43d7d`
+**预期切片提交信息**：`feat(cognition): add revisioned dedupe and lexical candidates`
+**migration delta**：新增 `0024_f1_cognition_relations.sql`（`cg_semantic_relations`：revision↔revision 的已验证关系行，CHECK 仅 `NARROWS|CONTRADICTS`、UNIQUE(revision_id, related_revision_id, relation)、禁止自指、FK 到 `cg_revisions`；`cg_interpretations` 前向 ADD `relation_kind`/`relation_revision_id` 可空对——模型的关系判断随 interpretation 持久化，崩溃后 apply 重读校验的仍是模型原话；predecessor shape guard 要求 0023 形状，FK=0 现场回验）。Connector contract 保持 v10；ConfigurationCatalog 同切片注册 `cognition.semantic_rebase.max`（§9.5 F1-07 行：默认 2、0—2、hard 2、owner cognition、NEXT_OPERATION）并真实消费于 head-CAS 冲突路径。无 Context module。
+
+### RED 测试名与最初失败（先于实现可复现）
+
+| RED 测试 | 最初失败 |
+|---|---|
+| `migrates an empty v23 database forward into the cognition relations schema`、`refuses the relations migration on a pre-0023 predecessor shape`、`pins the semantic relation shape: fixed kinds, distinct endpoints, unique triple`、`keeps v23 cognition rows intact with nullable relation claims and zero relations`（sqlite.test.ts）+ 8 处版本数组断言 | `runMigrations` 返回 `[.., 23]` 而非 `[.., 24]`（0024 不存在）；首跑 sqlite 12 failed |
+| `recalls only scope-compatible current heads into the model request candidates` 等 14 项（cognition-relations.test.ts 新文件） | 严格 Zod 拒绝未知 `relation` 键 → `MODEL_OUTPUT_INVALID` → FAILED；`readCurrent`/`currentWatermark`/`COGNITION_SEMANTIC_REBASE_MAX_KEY` 不存在；`cg_semantic_relations` 表不存在；首跑 14 failed / 1 passed |
+| `recalls across types and the project-wide/own-agent scope union for a compatible query`（cognition-lexical-index.test.ts） | `type: null`/`scopeMatch` 未知 → recall 返回 `[]`；首跑 1 failed |
+
+首次 RED 运行：`vitest run cognition-relations.test.ts sqlite.test.ts cognition-lexical-index.test.ts` → **27 failed / 36 passed**（含 relations 文件 14、sqlite 12、lexical 1；`no AgentLocalMemory dedupe surface exists in the schema` 作为缺席守卫在 RED 阶段即通过，如实记录）。实现后同一批全绿。随实现同步落地、按构造即 RED 的新测试（缺方法/缺键/缺列必失败）：repository 关系回读 1、adapter relation 窗口 2、output-schema pin 扩展、catalog F1-07 键 1、diagnostics 形状扩展、MEDIUM 准入钉 1（后补入 relations 文件）。
+
+### 门禁命令与计数
+
+| 命令 | 结果 | 计数 |
+|---|---|---|
+| focused：`vitest run`（cognition-relations、cognition 模块全部、cognition-repository、sqlite、lexical-index、cognition-model 全部、configuration-catalog、diagnostics-read-model、server、application 全部） | PASS | 见全量 |
+| `pnpm build` | PASS | — |
+| `pnpm typecheck` | PASS（strict，含 tsconfig.test/e2e） | — |
+| `pnpm test` | PASS | Core 740 + Connector 70 + Control Center 44 = **854**（F1-06 下限 829，本切片 +25：cognition-relations 16、cognition-repository +1、lexical recall +1、adapter relation +2、catalog +1、sqlite migration +4） |
+| `pnpm test:e2e` | PASS | Playwright **35/35**（F1-06 的 35 项无退化；本切片无新增页面，E2E 两个模型 contract server 的 wire 批次同切片原子更新） |
+| `git diff --check` | PASS | 无 whitespace 错误 |
+
+### 删除的旧路径
+
+- F1-06 归档项闭合：`ConversationStreamWindow.truncated` 死字段已删除（contract + producer；保留「read bound 切到未完整尾 turn 即整 turn 放弃本轮」行为本身与注释更新）。单 turn 超过 `STREAM_WINDOW_REVISION_READ_LIMIT`（64 revision）时连续覆盖停在 bound 前的既有角落行为不变，归档 F1-11 规模验收一并评估（见已知限制）。
+- F1-06 归档项闭合：`candidateRevisions` 不再是空数组——请求时按目标 span 文本经同一 candidate port 召回（type 未判为 null、`COMPATIBLE` scope 并集、≤8），每个候选回 owner 复核（current head/ACTIVE/未删除/basis 无 barrier/scope 相容）才进 request；模型判断（SAME/NARROWS/CONTRADICTS）随 interpretation 持久化，apply 前 owner 逐条验证（类型/Project/Agent scope 规则/head 活性/basis barrier），不可验证的 claim 丢弃为零关系写入，SAME 收敛为 reinforcement 永不复制。
+- F1-05 归档项闭合：head CAS 冲突测试——同窗口批内多个 admitted interpretation 收敛同一 cognition 时第二个起 CAS 必冲突（decide 全读/apply 全写），现在由 decision 级 semantic rebase 就地重读 moved head、重判 digest 收敛与 basis barrier 后继续；`cognition.semantic_rebase.max` 是每次 operation commit 的真实预算（0 即首次冲突即 terminal conflict），耗尽或 moved head 不再收敛（digest 变化/删除/WITHDRAWN）进入既有明确 `conflict` 终态（`CONFLICT_RETRY_REQUIRED`），整个窗口事务回滚、cursor 不推进、Diagnostics 可见。
+- F1-06 stale 测试断言演进（等价或更强）：stale defer 从「模型调用后、commit 前」前移到「模型调用前」——`interpretation_rounds` 断言由 1 改为 0（有界重试不再浪费一次模型调用），场景与终局（heal 后 reinforcement 落库）不变；cognition.test.ts 私有 `driveOnce` 与共享 harness 对齐 `+5ms` 前瞻（同一确定性重试语义，无 sleep）。
+- 未新增任何：第二真值、current projection 表、MERGES/多 parent consolidation、空 Context module、SUPERSEDES 写入路径（`cg_revision_parents` 枚举保持只定义不写入，CORRECT/FORGET/CHANGE_SCOPE 仍 `OPERATION_NOT_AVAILABLE` 零写入且有测试钉住）。
+
+### 已知限制（非本切片目标）
+
+- 纯语义收窄（同 scope、更窄含义）的 NARROWS 不可代码验证，按丢弃处理（普通新建，不写关系行）；F1 只写 scope 可验证的 scoped variant（PROJECT→PROJECT_AGENT 同 Project）。时间相容性在 F1 恒真（temporal_validity 只有 STANDING），「different time 不合并」由 type/scope 隔离测试与 schema CHECK 共同钉住。
+- 显式路径的 head CAS 在单 Core 单连接下不可达（防御性保留；rebase 代码与自动窗口批内路径共用，已被竞态测试覆盖）。
+- relation 行在 F1-07 尚无独立读口；barrier 后的「不可读」由 readCurrent/候选复核/FTS 排除三条现存读径钉住（测试 8）；F1-09 蜂巢读模型与 F1-10 重评串联接手真正的 relation 消费。
+- `cognition.semantic_rebase.max` 的预算是每次 commit 的内存计数（NEXT_OPERATION 语义）；崩溃恢复后按新 drive 重新计数。
+- command router 无功能改动：F1-05 终态映射（CONFLICT_RETRY_REQUIRED 双语 userAction）与 OPERATION_NOT_AVAILABLE 拒绝已覆盖本切片全部 wire 语义；仅随 wire schema 原子更新其测试 fixture。
+- FTS 非第二真值复核：projection 只存 statement+refs；current head 与 Evidence basis 全部回 owner 表复核，无任何由 projection 反推 head/basis 的读径。
+
+### 复审
+
+独立 Standards/Goals 复审已执行（staged diff `7d24ec46d3f5e39a05de248610eb82a97fe43d7d`..staged，41 文件 +2240/-168）：两轴均 PASS，无 blocker/major；复审复跑门禁与本记录一致（854 + 35/35）。minor 记录与后续 owner：
+
+- F1-07 RED 清单的「source role cap」未在本切片新增专项 RED 测试；实质语义由既有测试钉住（文件内容永不成为 UserDirective、type/influence ceiling、automatic 路径 role 检查未改动）。owner：F1-08 串联时补一项 automatic 路径 agent-only span 的用户类型拒绝测试。
 
 本切片不写尚未产生的产品 commit SHA；最终 SHA 由紧随其后的蓝图提交记录。

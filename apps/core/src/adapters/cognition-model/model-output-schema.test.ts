@@ -75,5 +75,17 @@ describe('cognition model output schema (F1-04)', () => {
     expect(COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA['type']).toBe('object');
     expect(COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA['additionalProperties']).toBe(false);
     expect(COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA['required']).toEqual(['interpretations']);
+    // F1-07: every interpretation carries a nullable relation judgment whose
+    // revision reference must be one of the request's listed candidates.
+    const interpretations = (
+      COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA['properties'] as Record<string, unknown>
+    )['interpretations'] as Record<string, unknown>;
+    const items = interpretations['items'] as Record<string, unknown>;
+    expect(items['required']).toContain('relation');
+    const relation = (items['properties'] as Record<string, unknown>)['relation'] as Record<
+      string,
+      unknown
+    >;
+    expect(relation['anyOf']).toHaveLength(2);
   });
 });

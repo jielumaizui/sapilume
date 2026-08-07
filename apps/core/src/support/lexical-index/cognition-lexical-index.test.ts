@@ -116,6 +116,7 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
         type: 'UserPreference',
         scopeProjectId: 'project-1',
         scopeAgentRegistrationId: null,
+        scopeMatch: 'EXACT',
         limit: 8,
       }),
     ).toThrowError(expect.objectContaining({ code: 'COGNITION_LEXICAL_INDEX_STALE' }));
@@ -131,6 +132,7 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
       type: 'UserPreference',
       scopeProjectId: 'project-1',
       scopeAgentRegistrationId: null,
+      scopeMatch: 'EXACT',
       limit: 8,
     });
     expect(candidates).toEqual([{ revisionId: 'revision-1', cognitionId: 'cognition-revision-1' }]);
@@ -162,6 +164,7 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
       type: 'UserPreference',
       scopeProjectId: 'project-1',
       scopeAgentRegistrationId: null,
+      scopeMatch: 'EXACT',
       limit: 8,
     });
     // At most 8, and never the other type, Project or agent-scoped rows.
@@ -170,6 +173,66 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
     expect(ids).not.toContain('revision-other-type');
     expect(ids).not.toContain('revision-other-project');
     expect(ids).not.toContain('revision-agent');
+  });
+
+  it('recalls across types and the project-wide/own-agent scope union for a compatible query', async () => {
+    addProjection('revision-project', 'shared statement marker beta');
+    recordWork('revision-project');
+    addProjection('revision-world', 'shared statement marker beta', { type: 'WorldClaim' });
+    recordWork('revision-world');
+    addProjection('revision-own-agent', 'shared statement marker beta', {
+      scopeAgentRegistrationId: 'registration-1',
+    });
+    recordWork('revision-own-agent');
+    addProjection('revision-other-agent', 'shared statement marker beta', {
+      scopeAgentRegistrationId: 'registration-2',
+    });
+    recordWork('revision-other-agent');
+    for (let pass = 0; pass < 4; pass += 1) {
+      await driveOnce();
+    }
+
+    // The F1-07 request-time recall: the type is not judged yet, and the
+    // scope union keeps the own-Agent and project-wide heads visible.
+    const recalled = index.relationCandidates({
+      statement: 'shared statement marker beta',
+      type: null,
+      scopeProjectId: 'project-1',
+      scopeAgentRegistrationId: 'registration-1',
+      scopeMatch: 'COMPATIBLE',
+      limit: 8,
+    });
+    const recalledIds = recalled.map((candidate) => candidate.revisionId);
+    expect(recalledIds).toContain('revision-project');
+    expect(recalledIds).toContain('revision-world');
+    expect(recalledIds).toContain('revision-own-agent');
+    expect(recalledIds).not.toContain('revision-other-agent');
+
+    // The dedupe close stays exact: an Agent-scoped statement never recalls
+    // the project-wide row as a reinforcement target.
+    const exact = index.relationCandidates({
+      statement: 'shared statement marker beta',
+      type: 'UserPreference',
+      scopeProjectId: 'project-1',
+      scopeAgentRegistrationId: 'registration-1',
+      scopeMatch: 'EXACT',
+      limit: 8,
+    });
+    expect(exact.map((candidate) => candidate.revisionId)).toEqual(['revision-own-agent']);
+
+    // A null-Agent query only ever sees project-wide rows.
+    const projectWide = index.relationCandidates({
+      statement: 'shared statement marker beta',
+      type: null,
+      scopeProjectId: 'project-1',
+      scopeAgentRegistrationId: null,
+      scopeMatch: 'COMPATIBLE',
+      limit: 8,
+    });
+    expect(projectWide.map((candidate) => candidate.revisionId).sort()).toEqual([
+      'revision-project',
+      'revision-world',
+    ]);
   });
 
   it('replaces the superseded current head when a reinforcement receipt lands', async () => {
@@ -184,6 +247,7 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
       type: 'UserPreference',
       scopeProjectId: 'project-1',
       scopeAgentRegistrationId: null,
+      scopeMatch: 'EXACT',
       limit: 8,
     });
     expect(candidates).toEqual([{ revisionId: 'revision-2', cognitionId: 'cognition-revision-2' }]);
@@ -218,6 +282,7 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
         type: 'UserPreference',
         scopeProjectId: 'project-1',
         scopeAgentRegistrationId: null,
+        scopeMatch: 'EXACT',
         limit: 8,
       }),
     ).toThrowError(expect.objectContaining({ code: 'COGNITION_LEXICAL_INDEX_STALE' }));
@@ -234,6 +299,7 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
         type: 'UserPreference',
         scopeProjectId: 'project-1',
         scopeAgentRegistrationId: null,
+        scopeMatch: 'EXACT',
         limit: 8,
       }),
     ).toHaveLength(1);
@@ -252,6 +318,7 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
         type: 'UserPreference',
         scopeProjectId: 'project-1',
         scopeAgentRegistrationId: null,
+        scopeMatch: 'EXACT',
         limit: 8,
       }),
     ).toHaveLength(1);
@@ -280,6 +347,7 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
         type: 'UserPreference',
         scopeProjectId: 'project-1',
         scopeAgentRegistrationId: null,
+        scopeMatch: 'EXACT',
         limit: 8,
       }),
     ).toHaveLength(0);
@@ -296,6 +364,7 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
         type: 'UserPreference',
         scopeProjectId: 'project-1',
         scopeAgentRegistrationId: null,
+        scopeMatch: 'EXACT',
         limit: 8,
       }),
     ).toHaveLength(0);
@@ -305,6 +374,7 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
         type: 'UserPreference',
         scopeProjectId: 'project-1',
         scopeAgentRegistrationId: null,
+        scopeMatch: 'EXACT',
         limit: 8,
       }),
     ).toHaveLength(1);
@@ -334,6 +404,7 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
         type: 'UserPreference',
         scopeProjectId: 'project-1',
         scopeAgentRegistrationId: null,
+        scopeMatch: 'EXACT',
         limit: 8,
       }),
     ).toHaveLength(1);

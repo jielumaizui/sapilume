@@ -34,6 +34,7 @@ import type {
   CognitionProposalRecord,
   CognitionRepository,
   CognitionRevisionHeadRecord,
+  CognitionSemanticRelationInsert,
   CognitionSuccessorInsert,
   CognitionTriggerInsert,
   CoverageSegmentInsert,
@@ -182,9 +183,21 @@ const InterpretationRecordSchema = z
     uncertainty: CognitionModelUncertaintySchema,
     targetSpanIds: z.array(z.string().min(1)).min(1),
     sourceRevisionIds: z.array(z.string().min(1)),
+    relationKind: z.enum(['SAME', 'NARROWS', 'CONTRADICTS']).nullable(),
+    relationRevisionId: z.string().min(1).nullable(),
     createdAtMs: z.number().int(),
   })
-  .strict();
+  .strict()
+  .superRefine((record, context) => {
+    // The relation claim is an all-or-nothing pair (F1-07).
+    if ((record.relationKind === null) !== (record.relationRevisionId === null)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['relationKind'],
+        message: 'relation kind and revision id must both be set or both be null',
+      });
+    }
+  });
 
 const ProposalRecordSchema = z
   .object({
@@ -654,8 +667,8 @@ export class SqliteCognitionRepository implements CognitionRepository {
            (interpretation_id, operation_id, model_call_id, round_no, statement,
             proposed_type, proposed_scope, proposed_allowed_influence_json, persistence,
             temporal_validity, uncertainty, target_span_refs_json, source_revision_refs_json,
-            created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            relation_kind, relation_revision_id, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.interpretationId,
         record.operationId,
         record.modelCallId,
@@ -669,6 +682,8 @@ export class SqliteCognitionRepository implements CognitionRepository {
         record.uncertainty,
         JSON.stringify(record.targetSpanIds),
         JSON.stringify(record.sourceRevisionIds),
+        record.relationKind,
+        record.relationRevisionId,
         record.createdAtMs,
       ),
     );
@@ -689,6 +704,8 @@ export class SqliteCognitionRepository implements CognitionRepository {
       uncertainty: string;
       target_span_refs_json: string;
       source_revision_refs_json: string;
+      relation_kind: string | null;
+      relation_revision_id: string | null;
       created_at_ms: number;
     }
     return this.db
@@ -712,6 +729,8 @@ export class SqliteCognitionRepository implements CognitionRepository {
           uncertainty: row.uncertainty,
           targetSpanIds: JSON.parse(row.target_span_refs_json),
           sourceRevisionIds: JSON.parse(row.source_revision_refs_json),
+          relationKind: row.relation_kind,
+          relationRevisionId: row.relation_revision_id,
           createdAtMs: row.created_at_ms,
         });
         if (!parsed.success) {
@@ -1162,6 +1181,34 @@ export class SqliteCognitionRepository implements CognitionRepository {
         cognitionId,
         expectedCurrentRevisionId,
       ).changes === 1
+    );
+  }
+
+  getCurrentHead(cognitionId: string): CognitionRevisionHeadRecord | null {
+    const row = this.db.get<{ current_revision_id: string }>(
+      'SELECT current_revision_id FROM cg_cognitions WHERE cognition_id = ?',
+      cognitionId,
+    );
+    if (row === undefined) {
+      return null;
+    }
+    return this.getRevisionHead(row.current_revision_id);
+  }
+
+  insertSemanticRelation(record: CognitionSemanticRelationInsert): void {
+    this.requireOne(
+      this.db.run(
+        `INSERT INTO cg_semantic_relations
+           (relation_id, revision_id, related_revision_id, relation,
+            created_by_operation_id, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        record.relationId,
+        record.revisionId,
+        record.relatedRevisionId,
+        record.relation,
+        record.createdByOperationId,
+        record.createdAtMs,
+      ),
     );
   }
 

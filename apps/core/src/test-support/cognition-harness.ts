@@ -35,6 +35,11 @@ export interface ScriptedInterpretation {
   scope?: 'TASK_LOCAL' | 'PROJECT' | 'PROJECT_AGENT' | 'USER_GLOBAL';
   allowedInfluence?: string[];
   persistence?: 'DURABLE' | 'TASK_LOCAL';
+  /**
+   * F1-07: the model's relation judgment against one request candidate
+   * (revisionId must be listed in the request's candidateRevisions).
+   */
+  relation?: { revisionId: string; kind: 'SAME' | 'NARROWS' | 'CONTRADICTS' } | null;
 }
 
 export class ContractServer {
@@ -114,6 +119,7 @@ export class ContractServer {
                 scope: script.scope ?? 'PROJECT',
                 allowedInfluence: script.allowedInfluence ?? ['RETRIEVAL'],
                 persistence: script.persistence ?? 'DURABLE',
+                relation: script.relation ?? null,
               })),
             }),
           },
@@ -131,6 +137,7 @@ export interface CognitionTestStack {
   readonly sourceEvidence: SourceEvidence;
   readonly turns: ConnectorTurns;
   readonly cognition: Cognition;
+  readonly cognitionConfiguration: CognitionConfiguration;
   readonly lexicalIndex: CognitionLexicalIndex;
   readonly distillation: DistillationConfiguration;
   readonly userId: string;
@@ -175,6 +182,7 @@ export async function buildCognitionTestStack(dbPath: string): Promise<Cognition
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 30_000,
   });
+  const cognitionConfiguration = new CognitionConfiguration(new SqliteConfigurationRepository(db));
   cognition = new Cognition({
     repository: new SqliteCognitionRepository(db),
     sourceEvidence,
@@ -196,7 +204,7 @@ export async function buildCognitionTestStack(dbPath: string): Promise<Cognition
             }
           : null,
       ),
-    configuration: new CognitionConfiguration(new SqliteConfigurationRepository(db)),
+    configuration: cognitionConfiguration,
     distillation,
     relationCandidates: lexicalIndex,
     lexicalReceipts: lexicalStore,
@@ -217,6 +225,7 @@ export async function buildCognitionTestStack(dbPath: string): Promise<Cognition
     sourceEvidence,
     turns,
     cognition,
+    cognitionConfiguration,
     lexicalIndex,
     distillation,
     userId,
