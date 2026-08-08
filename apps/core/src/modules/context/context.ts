@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { LifecycleOperation, ParticipantResult } from '../data-lifecycle/data-lifecycle.js';
+import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
+import type { TemporalValidity } from '../cognition/cognition-model-port.js';
 import { CONTEXT_RENDERER_VERSION, ContextLexicalCandidateStale } from './context-contract.js';
 import type {
   ContextDependencies,
@@ -24,6 +26,7 @@ export class Context implements ContextPort {
   prepare(request: ContextRequest): PreparedContextPack {
     const query = request.taskText.slice(0, MAX_QUERY_CHARS);
     const terms = extractTerms(query);
+    const asOfMs = this.dependencies.nowMs();
     let candidateRefs;
     try {
       candidateRefs = this.dependencies.lexicalCandidates.contextCandidates({
@@ -66,7 +69,7 @@ export class Context implements ContextPort {
         }
         return [];
       }
-      const exclusion = exclusionReason(candidate, request, terms);
+      const exclusion = exclusionReason(candidate, request, terms, asOfMs);
       if (exclusion === null) {
         return [candidate];
       }
@@ -83,6 +86,7 @@ export class Context implements ContextPort {
     for (const candidate of candidates) {
       const inclusionCodes: ContextReasonCode[] = [
         'INCLUDED_SCOPE_MATCH',
+        'INCLUDED_TEMPORAL_MATCH',
         ...(terms.length > 0 ? (['INCLUDED_TASK_RELEVANT'] as const) : []),
         ...(candidate.type === 'UserDirective' ? (['INCLUDED_USER_DIRECTIVE_PRIORITY'] as const) : []),
       ];
@@ -189,6 +193,7 @@ export class Context implements ContextPort {
         taskText: '', contextPermissionGeneration: 0, deletionGenerationObserved: 0,
       },
       [],
+      this.dependencies.nowMs(),
     ) ?? 'EXCLUDED_LOW_RELEVANCE';
     return {
       ...frozen,
@@ -249,9 +254,24 @@ function extractTerms(taskText: string): string[] {
     .slice(0, MAX_QUERY_TERMS);
 }
 
+type RankedCognition = Pick<
+  CurrentCognitionRevision,
+  'revisionId' | 'effectiveScope' | 'type' | 'assertion' | 'revisionCreatedAtMs' | 'temporalValidity'
+>;
+
+type ContextEligibilityCandidate = Pick<
+  CurrentCognitionRevision,
+  | 'effectiveScope'
+  | 'scopeProjectId'
+  | 'scopeAgentRegistrationId'
+  | 'allowedInfluence'
+  | 'type'
+  | 'temporalValidity'
+>;
+
 function rankCandidate(
-  left: { revisionId: string; effectiveScope: string; type: string; assertion: string; revisionCreatedAtMs: number },
-  right: { revisionId: string; effectiveScope: string; type: string; assertion: string; revisionCreatedAtMs: number },
+  left: RankedCognition,
+  right: RankedCognition,
   lexicalOrder: ReadonlyMap<string, number>,
   terms: readonly string[],
 ): number {
@@ -263,8 +283,31 @@ function rankCandidate(
     typeRank(right.type) - typeRank(left.type) ||
     assertionRank(right.assertion) - assertionRank(left.assertion) ||
     right.revisionCreatedAtMs - left.revisionCreatedAtMs ||
+    temporalSpecificityRank(right.temporalValidity) - temporalSpecificityRank(left.temporalValidity) ||
+    temporalKey(left.temporalValidity).localeCompare(temporalKey(right.temporalValidity)) ||
     left.revisionId.localeCompare(right.revisionId)
   );
+}
+
+function temporalSpecificityRank(value: TemporalValidity): number {
+  return value.kind === 'EFFECTIVE_DURING'
+    ? 3
+    : value.kind === 'EFFECTIVE_FROM' || value.kind === 'EXPIRES_AT'
+      ? 2
+      : 1;
+}
+
+function temporalKey(value: TemporalValidity): string {
+  switch (value.kind) {
+    case 'STANDING':
+      return 'STANDING';
+    case 'EFFECTIVE_FROM':
+      return `EFFECTIVE_FROM:${value.effectiveFromMs}`;
+    case 'EXPIRES_AT':
+      return `EXPIRES_AT:${value.expiresAtMs}`;
+    case 'EFFECTIVE_DURING':
+      return `EFFECTIVE_DURING:${value.effectiveFromMs}:${value.expiresAtMs}`;
+  }
 }
 
 function scopeRank(scope: string): number {
@@ -284,21 +327,29 @@ function isContinuousContextType(type: string): boolean {
 }
 
 function exclusionReason(
-  candidate: {
-    readonly effectiveScope: string;
-    readonly scopeProjectId: string;
-    readonly scopeAgentRegistrationId: string | null;
-    readonly allowedInfluence: readonly string[];
-    readonly type: string;
-  },
+  candidate: ContextEligibilityCandidate,
   request: ContextRequest,
   terms: readonly string[],
+  asOfMs: number,
 ): ContextReasonCode | null {
   if (
     (candidate.effectiveScope !== 'USER_GLOBAL' && candidate.scopeProjectId !== request.projectId) ||
     (candidate.scopeAgentRegistrationId !== null && candidate.scopeAgentRegistrationId !== request.agentRegistrationId)
   ) {
     return 'EXCLUDED_SCOPE_MISMATCH';
+  }
+  const temporal = candidate.temporalValidity;
+  if (
+    (temporal.kind === 'EFFECTIVE_FROM' || temporal.kind === 'EFFECTIVE_DURING') &&
+    asOfMs < temporal.effectiveFromMs
+  ) {
+    return 'EXCLUDED_NOT_YET_EFFECTIVE';
+  }
+  if (
+    (temporal.kind === 'EXPIRES_AT' || temporal.kind === 'EFFECTIVE_DURING') &&
+    asOfMs >= temporal.expiresAtMs
+  ) {
+    return 'EXCLUDED_TEMPORALLY_EXPIRED';
   }
   if (!candidate.allowedInfluence.includes('RETRIEVAL')) {
     return 'EXCLUDED_INFLUENCE_NOT_APPLICABLE';

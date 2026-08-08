@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { AllowedInfluence, CognitionType } from './cognition-model-port.js';
+import {
+  canonicalTemporalValidity,
+  type AllowedInfluence,
+  type CognitionType,
+  type TemporalValidity,
+} from './cognition-model-port.js';
 import type { EvidenceRole } from '../source-evidence/source-evidence-contract.js';
 import {
   EffectiveCognitionScopeSchema,
@@ -352,7 +357,7 @@ export function cognitionProposalIdentity(input: {
   readonly effectiveScope: EffectiveCognitionScope;
   readonly scopeProjectId: string;
   readonly scopeAgentRegistrationId: string | null;
-  readonly temporalValidity: 'STANDING';
+  readonly temporalValidity: TemporalValidity;
 }): string {
   const canonical = {
     evidenceSpanIds: [...new Set(input.evidenceSpanIds)].sort(),
@@ -364,7 +369,7 @@ export function cognitionProposalIdentity(input: {
     effectiveScope: input.effectiveScope,
     scopeProjectId: input.scopeProjectId,
     scopeAgentRegistrationId: input.scopeAgentRegistrationId,
-    temporalValidity: input.temporalValidity,
+    temporalValidity: canonicalTemporalValidity(input.temporalValidity),
   };
   return `sha256:${createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex')}`;
 }
@@ -424,7 +429,8 @@ export const COGNITION_RELATION_CANDIDATE_LIMIT = 8;
  *   target is discoverable. Every recalled candidate is re-judged against
  *   the owner truth before it enters the model request.
  * A null query Agent only ever sees project-wide rows in both modes.
- * Temporal compatibility is vacuous in F1: every revision is STANDING.
+ * Temporal compatibility is structural equality: a candidate with a
+ * different validity interval is never a semantic-reinforcement target.
  */
 export interface CognitionRelationCandidateQuery {
   readonly statement: string;
@@ -473,6 +479,7 @@ export interface CognitionLexicalProjection {
   readonly effectiveScope: EffectiveCognitionScope;
   readonly scopeProjectId: string;
   readonly scopeAgentRegistrationId: string | null;
+  readonly temporalValidity: TemporalValidity;
 }
 
 /**
@@ -526,6 +533,7 @@ export interface CurrentCognitionRevision {
   readonly scopeProjectId: string;
   readonly scopeAgentRegistrationId: string | null;
   readonly allowedInfluence: readonly AllowedInfluence[];
+  readonly temporalValidity: TemporalValidity;
   readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
   /** Immutable revision timestamp; Context uses it only as a stable rank tie-breaker. */

@@ -3,6 +3,7 @@ import type { SqliteDatabase } from '../src/adapters/sqlite/database.js';
 
 /** The fixed corpus identity required by the F1 exit plan. */
 export const F1_SYNTHETIC_CORPUS_SEED = 'sapilume-f1-v1';
+export const F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS = 1_725_000_000_000;
 
 export const F1_SCALE = {
   sources: 300_000,
@@ -10,9 +11,8 @@ export const F1_SCALE = {
   cognitionOperations: 250_000,
   activeCognitiveRevisions: 200_000,
   projects: 20,
-  // F1 supports one Codex registration by schema; PROJECT_AGENT coverage is
-  // still exercised against that real registration, not invented agent rows.
-  agentRegistrations: 1,
+  /** Disconnected codex / fixture-01…04 registrations, never real Connectors. */
+  agentRegistrations: 4,
   withdrawnDeletedCognitiveRevisions: 1_000,
   connectedCognitions: 1_000,
 } as const;
@@ -32,6 +32,7 @@ export interface F1SyntheticCorpus {
   readonly changedCognitionId: string;
   readonly unchangedCognitionId: string;
   readonly withdrawnDeletedCognitionId: string;
+  readonly fixtureAgentRegistrationIds: readonly string[];
   readonly counts: typeof F1_SCALE;
 }
 
@@ -44,18 +45,26 @@ const id = (kind: string, index: number): string => `${kind}-${String(index).pad
  * path for Hive to accidentally benchmark.
  */
 export function seedF1SyntheticCorpus(db: SqliteDatabase): F1SyntheticCorpus {
-  const now = 1_725_000_000_000;
+  const now = F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS;
   const sequence = (count: number): string =>
     `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < ${count})`;
   const six = (column = 'i'): string => `printf('%06d', ${column})`;
+  const fixtureAgentId = (column = 'i'): string =>
+    `'agent-fixture-' || printf('%02d', ((${column} - 1) % ${F1_SCALE.agentRegistrations}) + 1)`;
+  const projectAgentFixtureId = (column = 'i'): string =>
+    `'agent-fixture-' || printf('%02d', (((${column} - 1) / 8) % ${F1_SCALE.agentRegistrations}) + 1)`;
   db.exec(`
     ${sequence(F1_SCALE.projects)}
     INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
     SELECT 'project-' || i, 'Synthetic Project ' || i, ${now}, ${now} FROM n;
-    INSERT INTO uc_agent_registrations (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
-    VALUES ('agent-1', 'codex', ${now}, ${now});
+    ${sequence(F1_SCALE.agentRegistrations)}
+    INSERT INTO uc_agent_registrations
+      (agent_registration_id, agent_type, agent_instance_key, created_at_ms, updated_at_ms)
+    SELECT 'agent-fixture-' || printf('%02d', i), 'codex', 'fixture-' || printf('%02d', i), ${now}, ${now}
+    FROM n;
+    ${sequence(F1_SCALE.agentRegistrations)}
     INSERT INTO uc_agent_connection_preferences (agent_registration_id, preference, updated_at_ms)
-    VALUES ('agent-1', 'enabled', ${now});
+    SELECT 'agent-fixture-' || printf('%02d', i), 'disabled', ${now} FROM n;
     INSERT INTO se_content_objects (content_id, sha256, payload, created_at_ms)
     VALUES ('content-synthetic', '${SYNTHETIC_EVIDENCE_SHA256}', '${SYNTHETIC_EVIDENCE_PAYLOAD}', ${now});
     ${sequence(F1_SCALE.sources)}
@@ -67,7 +76,7 @@ export function seedF1SyntheticCorpus(db: SqliteDatabase): F1SyntheticCorpus {
     ${sequence(F1_SCALE.sources)}
     INSERT INTO se_conversation_sources
       (source_id, turn_id, agent_registration_id, connector_installation_id, native_session_id, native_turn_id, created_at_ms)
-    SELECT 'source-' || ${six()}, NULL, 'agent-1', '${F1_SYNTHETIC_CORPUS_SEED}-installation',
+    SELECT 'source-' || ${six()}, NULL, ${fixtureAgentId()}, '${F1_SYNTHETIC_CORPUS_SEED}-installation',
            '${F1_SYNTHETIC_CORPUS_SEED}-session-' || i, NULL, ${now}
     FROM n
     WHERE (i - 1) % 4 < 2;
@@ -94,7 +103,7 @@ export function seedF1SyntheticCorpus(db: SqliteDatabase): F1SyntheticCorpus {
            CASE WHEN i <= ${F1_SCALE.sources} THEN 1 ELSE 2 END,
            'project-' || (((i - 1) % ${F1_SCALE.sources}) % ${F1_SCALE.projects} + 1),
            CASE
-             WHEN (((i - 1) % ${F1_SCALE.sources}) % 4) < 2 THEN 'agent-1'
+             WHEN (((i - 1) % ${F1_SCALE.sources}) % 4) < 2 THEN ${fixtureAgentId()}
              ELSE NULL
            END,
            ${now} FROM n;
@@ -117,9 +126,12 @@ export function seedF1SyntheticCorpus(db: SqliteDatabase): F1SyntheticCorpus {
     INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
     SELECT 'cognition-' || ${six()}, 'revision-' || ${six()}, 'ACTIVE', ${now} FROM n;
     ${sequence(F1_SCALE.activeCognitiveRevisions)}
-    INSERT INTO cg_revisions (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope, scope_project_id, scope_agent_registration_id, allowed_influence_json, temporal_validity, uncertainty, assertion, created_by_operation_id, scope_authorization_kind, scope_authorization_command_id, created_at_ms, deleted_at_ms, delete_reason_code)
+    INSERT INTO cg_revisions (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope, scope_project_id, scope_agent_registration_id, allowed_influence_json, temporal_validity, effective_from_ms, expires_at_ms, uncertainty, assertion, created_by_operation_id, scope_authorization_kind, scope_authorization_command_id, created_at_ms, deleted_at_ms, delete_reason_code)
     SELECT 'revision-' || ${six()}, 'cognition-' || ${six()}, 1,
-           '${F1_SYNTHETIC_CORPUS_SEED} cognition topic' || printf('%03d', ((i - 1) % ${F1_CONTEXT_TOPIC_COUNT}) + 1),
+           CASE WHEN i IN (1, 9, 17, 25)
+             THEN '${F1_SYNTHETIC_CORPUS_SEED} fixturemarker' || printf('%02d', ((i - 1) / 8) + 1)
+             ELSE '${F1_SYNTHETIC_CORPUS_SEED} cognition topic' || printf('%03d', ((i - 1) % ${F1_CONTEXT_TOPIC_COUNT}) + 1)
+           END,
            CASE (i - 1) % 4
              WHEN 0 THEN 'UserPreference'
              WHEN 1 THEN 'ProjectDecision'
@@ -129,18 +141,43 @@ export function seedF1SyntheticCorpus(db: SqliteDatabase): F1SyntheticCorpus {
            CASE
              WHEN (i - 1) % 4 >= 2 THEN 'PROJECT'
              WHEN i % 10 = 0 THEN 'USER_GLOBAL'
-             WHEN i % 10 = 1 THEN 'PROJECT_AGENT'
+             WHEN i % 8 = 1 THEN 'PROJECT_AGENT'
              ELSE 'PROJECT'
            END,
            'project-' || ((i - 1) % ${F1_SCALE.projects} + 1),
-           CASE WHEN (i - 1) % 4 < 2 AND i % 10 = 1 THEN 'agent-1' ELSE NULL END,
+           CASE WHEN (i - 1) % 4 < 2 AND i % 8 = 1 THEN ${projectAgentFixtureId()} ELSE NULL END,
            CASE (i - 1) % 4
              WHEN 0 THEN '["RETRIEVAL","EXPRESSION"]'
              WHEN 1 THEN '["RETRIEVAL","REASONING","PLANNING"]'
              WHEN 2 THEN '["RETRIEVAL","REASONING"]'
              ELSE '["EVOLUTION_INPUT"]'
            END,
-           'STANDING', 'LOW',
+           CASE (i - 1) % 8
+             WHEN 0 THEN 'STANDING'
+             WHEN 1 THEN 'EFFECTIVE_FROM'
+             WHEN 2 THEN 'EFFECTIVE_FROM'
+             WHEN 3 THEN 'EFFECTIVE_FROM'
+             WHEN 4 THEN 'EXPIRES_AT'
+             WHEN 5 THEN 'EXPIRES_AT'
+             WHEN 6 THEN 'EFFECTIVE_DURING'
+             ELSE 'EFFECTIVE_DURING'
+           END,
+           CASE (i - 1) % 8
+             WHEN 1 THEN ${now - 1}
+             WHEN 2 THEN ${now}
+             WHEN 3 THEN ${now + 1}
+             WHEN 6 THEN ${now - 1}
+             WHEN 7 THEN ${now - 2}
+             ELSE NULL
+           END,
+           CASE (i - 1) % 8
+             WHEN 4 THEN ${now + 1}
+             WHEN 5 THEN ${now}
+             WHEN 6 THEN ${now + 1}
+             WHEN 7 THEN ${now}
+             ELSE NULL
+           END,
+           'LOW',
            CASE WHEN (i - 1) % 4 < 2 THEN 'USER_CONFIRMED' ELSE 'SOURCE_ASSERTED_UNVERIFIED' END,
            'operation-' || ${six(`((i - 1) % ${F1_SCALE.cognitionOperations} + 1)`)},
            CASE WHEN (i - 1) % 4 < 2 AND i % 10 = 0 THEN 'COMMAND_TEXT' ELSE NULL END,
@@ -157,11 +194,11 @@ export function seedF1SyntheticCorpus(db: SqliteDatabase): F1SyntheticCorpus {
     INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
     SELECT 'withdrawn-cognition-' || ${six()}, 'withdrawn-revision-' || ${six()}, 'WITHDRAWN', ${now} FROM n;
     ${sequence(F1_SCALE.withdrawnDeletedCognitiveRevisions)}
-    INSERT INTO cg_revisions (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope, scope_project_id, scope_agent_registration_id, allowed_influence_json, temporal_validity, uncertainty, assertion, created_by_operation_id, scope_authorization_kind, scope_authorization_command_id, created_at_ms, deleted_at_ms, delete_reason_code)
+    INSERT INTO cg_revisions (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope, scope_project_id, scope_agent_registration_id, allowed_influence_json, temporal_validity, effective_from_ms, expires_at_ms, uncertainty, assertion, created_by_operation_id, scope_authorization_kind, scope_authorization_command_id, created_at_ms, deleted_at_ms, delete_reason_code)
     SELECT 'withdrawn-revision-' || ${six()}, 'withdrawn-cognition-' || ${six()}, 1,
            '${F1_SYNTHETIC_CORPUS_SEED} withdrawn cognition ' || i, 'WorldClaim', 'PROJECT',
            'project-' || ((i - 1) % ${F1_SCALE.projects} + 1), NULL, '["RETRIEVAL","REASONING"]',
-           'STANDING', 'LOW', 'SOURCE_ASSERTED_UNVERIFIED',
+           'STANDING', NULL, NULL, 'LOW', 'SOURCE_ASSERTED_UNVERIFIED',
            'operation-' || ${six(`((i - 1) % ${F1_SCALE.cognitionOperations} + 1)`)},
            NULL, NULL, ${now}, ${now + 1}, 'SOURCE_DELETED' FROM n;
     ${sequence(F1_SCALE.withdrawnDeletedCognitiveRevisions)}
@@ -175,6 +212,10 @@ export function seedF1SyntheticCorpus(db: SqliteDatabase): F1SyntheticCorpus {
     changedCognitionId: id('cognition', 1),
     unchangedCognitionId: id('cognition', F1_SCALE.activeCognitiveRevisions),
     withdrawnDeletedCognitionId: id('withdrawn-cognition', 1),
+    fixtureAgentRegistrationIds: Array.from(
+      { length: F1_SCALE.agentRegistrations },
+      (_, index) => `agent-fixture-${String(index + 1).padStart(2, '0')}`,
+    ),
     counts: F1_SCALE,
   };
 }
@@ -186,7 +227,7 @@ export function seedF1SyntheticCorpus(db: SqliteDatabase): F1SyntheticCorpus {
  * second source of truth in the benchmark.
  */
 export function seedF1LexicalProjection(db: SqliteDatabase): void {
-  const now = 1_725_000_000_000;
+  const now = F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS;
   db.exec(`
     INSERT INTO app_cognition_fts
       (statement, revision_id, cognition_id, type, effective_scope, scope_project_id, scope_agent_registration_id)

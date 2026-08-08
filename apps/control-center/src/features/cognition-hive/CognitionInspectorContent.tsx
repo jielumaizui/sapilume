@@ -15,9 +15,12 @@ const MAX_STATUS_POLLS = 20;
 
 const CONTEXT_REASON_LABELS = {
   INCLUDED_SCOPE_MATCH: 'contextReasonIncludedScopeMatch',
+  INCLUDED_TEMPORAL_MATCH: 'contextReasonIncludedTemporalMatch',
   INCLUDED_TASK_RELEVANT: 'contextReasonIncludedTaskRelevant',
   INCLUDED_USER_DIRECTIVE_PRIORITY: 'contextReasonIncludedDirectivePriority',
   EXCLUDED_SCOPE_MISMATCH: 'contextReasonExcludedScopeMismatch',
+  EXCLUDED_NOT_YET_EFFECTIVE: 'contextReasonExcludedNotYetEffective',
+  EXCLUDED_TEMPORALLY_EXPIRED: 'contextReasonExcludedTemporallyExpired',
   EXCLUDED_RETRACTED: 'contextReasonExcludedRetracted',
   EXCLUDED_DATA_INELIGIBLE: 'contextReasonExcludedDataIneligible',
   EXCLUDED_SOURCE_DELETED: 'contextReasonExcludedSourceDeleted',

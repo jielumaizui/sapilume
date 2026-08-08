@@ -42,6 +42,7 @@ function bindingOwner(
   const connection: AgentConnection = {
     agentRegistrationId: initial.agentRegistrationId,
     agentType: 'codex',
+    agentInstanceKey: 'primary',
     preference: 'enabled',
     defaultProjectId: null,
   };

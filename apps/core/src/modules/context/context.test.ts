@@ -38,6 +38,7 @@ const revision = (
   scopeProjectId: 'project-1',
   scopeAgentRegistrationId: null,
   allowedInfluence: ['RETRIEVAL'],
+  temporalValidity: { kind: 'STANDING' },
   uncertainty: 'LOW',
   assertion: 'USER_CONFIRMED',
   revisionCreatedAtMs: 10,
@@ -52,6 +53,7 @@ describe('Context frozen pack owner (F1-08)', () => {
   let candidateRefs: Array<{ revisionId: string; cognitionId: string }>;
   let appliedWatermark: string;
   let context: Context;
+  let contextNowMs: number;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-context-'));
@@ -60,6 +62,7 @@ describe('Context frozen pack owner (F1-08)', () => {
     revisions = [];
     candidateRefs = [];
     appliedWatermark = '7';
+    contextNowMs = 1_700_000_000_000;
     context = new Context({
       repository: new SqliteContextRepository(db),
       lexicalCandidates: {
@@ -82,6 +85,7 @@ describe('Context frozen pack owner (F1-08)', () => {
       outputBudgetChars: () => 2200,
       maxItems: () => 20,
       retentionDays: () => 30,
+      nowMs: () => contextNowMs,
     });
   });
 
@@ -129,7 +133,7 @@ describe('Context frozen pack owner (F1-08)', () => {
           cognitionId: 'cognition-r-project',
           revisionId: 'r-project',
           outcome: 'INCLUDED',
-          reasonCodes: ['INCLUDED_SCOPE_MATCH', 'INCLUDED_TASK_RELEVANT'],
+          reasonCodes: ['INCLUDED_SCOPE_MATCH', 'INCLUDED_TEMPORAL_MATCH', 'INCLUDED_TASK_RELEVANT'],
           onDemand: false,
           item: expect.objectContaining({ statement: 'blue deployment policy' }),
         }),
@@ -171,6 +175,102 @@ describe('Context frozen pack owner (F1-08)', () => {
     ]));
   });
 
+  it('filters all four temporal forms at one as-of time and never re-evaluates a frozen pack', () => {
+    revisions = [
+      revision('r-standing', { statement: 'standing blue policy' }),
+      revision('r-not-yet', {
+        statement: 'future blue policy',
+        temporalValidity: { kind: 'EFFECTIVE_FROM', effectiveFromMs: contextNowMs + 1 },
+      }),
+      revision('r-expired', {
+        statement: 'expired blue policy',
+        temporalValidity: { kind: 'EXPIRES_AT', expiresAtMs: contextNowMs },
+      }),
+      revision('r-during', {
+        statement: 'brief blue policy',
+        temporalValidity: {
+          kind: 'EFFECTIVE_DURING',
+          effectiveFromMs: contextNowMs - 1,
+          expiresAtMs: contextNowMs + 1,
+        },
+      }),
+    ];
+    candidateRefs = revisions.map((candidate) => ({
+      revisionId: candidate.revisionId,
+      cognitionId: candidate.cognitionId,
+    }));
+
+    const prepared = context.prepare(request({ nativeTurnId: 'temporal-turn-1' }));
+    expect(prepared.items.map((item) => item.revisionId)).toEqual(['r-standing', 'r-during']);
+    expect(prepared.decisions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ revisionId: 'r-not-yet', reasonCodes: ['EXCLUDED_NOT_YET_EFFECTIVE'] }),
+      expect.objectContaining({ revisionId: 'r-expired', reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'] }),
+      expect.objectContaining({
+        revisionId: 'r-during',
+        reasonCodes: ['INCLUDED_SCOPE_MATCH', 'INCLUDED_TEMPORAL_MATCH', 'INCLUDED_TASK_RELEVANT'],
+      }),
+    ]));
+    context.commit(prepared, () => undefined);
+
+    // Frozen packs carry their already-filtered decision. A later clock does
+    // not rewrite what was delivered; only a fresh prepare sees the new time.
+    contextNowMs += 2;
+    expect(
+      context.explain({ packId: prepared.packId, projectId: 'project-1' })?.decisions,
+    ).toEqual(expect.arrayContaining([
+      expect.objectContaining({ revisionId: 'r-during', outcome: 'INCLUDED' }),
+    ]));
+    const refreshed = context.prepare(request({ runId: 'run-temporal-2', nativeTurnId: 'temporal-turn-2' }));
+    expect(refreshed.items.map((item) => item.revisionId)).toEqual(['r-standing', 'r-not-yet']);
+    expect(refreshed.decisions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ revisionId: 'r-during', reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'] }),
+    ]));
+  });
+
+  it('uses exact half-open temporal boundaries for every non-standing form', () => {
+    revisions = [
+      revision('r-from-start', {
+        temporalValidity: { kind: 'EFFECTIVE_FROM', effectiveFromMs: contextNowMs },
+      }),
+      revision('r-expires-next', {
+        temporalValidity: { kind: 'EXPIRES_AT', expiresAtMs: contextNowMs + 1 },
+      }),
+      revision('r-expires-at', {
+        temporalValidity: { kind: 'EXPIRES_AT', expiresAtMs: contextNowMs },
+      }),
+      revision('r-during-start', {
+        temporalValidity: {
+          kind: 'EFFECTIVE_DURING',
+          effectiveFromMs: contextNowMs,
+          expiresAtMs: contextNowMs + 1,
+        },
+      }),
+      revision('r-during-end', {
+        temporalValidity: {
+          kind: 'EFFECTIVE_DURING',
+          effectiveFromMs: contextNowMs - 1,
+          expiresAtMs: contextNowMs,
+        },
+      }),
+    ];
+    candidateRefs = revisions.map((candidate) => ({
+      revisionId: candidate.revisionId,
+      cognitionId: candidate.cognitionId,
+    }));
+
+    const prepared = context.prepare(request({ nativeTurnId: 'temporal-boundary-turn' }));
+
+    expect(prepared.items.map((item) => item.revisionId)).toEqual([
+      'r-from-start',
+      'r-expires-next',
+      'r-during-start',
+    ]);
+    expect(prepared.decisions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ revisionId: 'r-expires-at', reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'] }),
+      expect.objectContaining({ revisionId: 'r-during-end', reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'] }),
+    ]));
+  });
+
   it('uses only continuously applicable types without query terms and enforces a deterministic output budget', () => {
     revisions = [
       revision('r-directive', { type: 'UserDirective', statement: 'Always use blue.' }),
@@ -206,6 +306,7 @@ describe('Context frozen pack owner (F1-08)', () => {
       outputBudgetChars: () => 80,
       maxItems: () => 1,
       retentionDays: () => 30,
+      nowMs: () => contextNowMs,
     });
     const bounded = context.prepare(request({ taskText: 'blue'.repeat(500) }));
     expect(bounded.items).toHaveLength(1);
@@ -249,6 +350,7 @@ describe('Context frozen pack owner (F1-08)', () => {
       outputBudgetChars: () => 2200,
       maxItems: () => 20,
       retentionDays: () => 30,
+      nowMs: () => contextNowMs,
     });
     const prepared = context.prepare(request());
     context.commit(prepared, () => undefined);
@@ -289,6 +391,7 @@ describe('Context frozen pack owner (F1-08)', () => {
       outputBudgetChars: () => 2200,
       maxItems: () => 20,
       retentionDays: () => 30,
+      nowMs: () => contextNowMs,
     });
 
     expect(() => context.prepare(request())).toThrow(ContextIndexStale);

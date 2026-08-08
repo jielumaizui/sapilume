@@ -115,8 +115,8 @@ describe('DataLifecycle scoped grants and lifecycle', () => {
     );
     db.run(
       `INSERT INTO uc_agent_registrations
-         (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
-       VALUES (?, 'codex', 1, 1)
+         (agent_registration_id, agent_type, agent_instance_key, created_at_ms, updated_at_ms)
+       VALUES (?, 'codex', 'primary', 1, 1)
        ON CONFLICT (agent_registration_id) DO NOTHING`,
       identity.agentRegistrationId,
     );

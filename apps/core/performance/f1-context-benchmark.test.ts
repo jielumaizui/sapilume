@@ -24,6 +24,7 @@ import { SqliteCognitionLexicalStore } from '../src/support/lexical-index/cognit
 import {
   F1_SCALE,
   F1_CONTEXT_TOPIC_COUNT,
+  F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS,
   F1_SYNTHETIC_CORPUS_SEED,
   type F1SyntheticCorpus,
   seedF1LexicalProjection,
@@ -57,7 +58,9 @@ describe('F1 fixed-scale Context owner gate', () => {
     runId: `benchmark-run-${index}`,
     userId: userControl.getState().userId,
     projectId: corpus.projectId,
-    agentRegistrationId: 'agent-1',
+    agentRegistrationId: corpus.fixtureAgentRegistrationIds[
+      index % corpus.fixtureAgentRegistrationIds.length
+    ] as string,
     connectorInstallationId: 'benchmark-installation',
     agentSessionGeneration: 1,
     nativeSessionId: 'benchmark-session',
@@ -129,6 +132,7 @@ describe('F1 fixed-scale Context owner gate', () => {
       outputBudgetChars: () => 2_200,
       maxItems: () => 20,
       retentionDays: () => 30,
+      nowMs: () => F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS,
     });
 
     expect(lexicalIndex.projectionStatus()).toEqual({
@@ -138,6 +142,78 @@ describe('F1 fixed-scale Context owner gate', () => {
     });
     expect(cognition.currentWatermark()).toBe(String(F1_SCALE.activeCognitiveRevisions));
     expect(corpus.seed).toBe(F1_SYNTHETIC_CORPUS_SEED);
+    expect(
+      db.all<{ agent_registration_id: string; agent_instance_key: string; preference: string }>(
+        `SELECT registration.agent_registration_id, registration.agent_instance_key, preference.preference
+         FROM uc_agent_registrations AS registration
+         JOIN uc_agent_connection_preferences AS preference
+           ON preference.agent_registration_id = registration.agent_registration_id
+         ORDER BY registration.agent_registration_id`,
+      ),
+    ).toEqual(corpus.fixtureAgentRegistrationIds.map((agentRegistrationId, index) => ({
+      agent_registration_id: agentRegistrationId,
+      agent_instance_key: `fixture-${String(index + 1).padStart(2, '0')}`,
+      preference: 'disabled',
+    })));
+    expect(
+      db.get<{ n: number }>('SELECT COUNT(*) AS n FROM uc_local_agent_bindings')?.n,
+    ).toBe(0);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM lag_agent_sessions')?.n).toBe(0);
+    expect(
+      db.all<{ agent_registration_id: string; n: number }>(
+        `SELECT scope_agent_registration_id AS agent_registration_id, COUNT(*) AS n
+         FROM cg_revisions
+         WHERE effective_scope = 'PROJECT_AGENT'
+         GROUP BY scope_agent_registration_id
+         ORDER BY scope_agent_registration_id`,
+      ),
+    ).toEqual(corpus.fixtureAgentRegistrationIds.map((agentRegistrationId) => ({
+      agent_registration_id: agentRegistrationId,
+      n: F1_SCALE.activeCognitiveRevisions / 32,
+    })));
+    expect(
+      db.all<{ temporal_validity: string; effective_from_ms: number | null; expires_at_ms: number | null; n: number }>(
+        `SELECT temporal_validity, effective_from_ms, expires_at_ms, COUNT(*) AS n
+         FROM cg_revisions
+         WHERE cognition_id LIKE 'cognition-%'
+         GROUP BY temporal_validity, effective_from_ms, expires_at_ms
+         ORDER BY temporal_validity, effective_from_ms, expires_at_ms`,
+      ),
+    ).toEqual([
+      { temporal_validity: 'EFFECTIVE_DURING', effective_from_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS - 2, expires_at_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS, n: F1_SCALE.activeCognitiveRevisions / 8 },
+      { temporal_validity: 'EFFECTIVE_DURING', effective_from_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS - 1, expires_at_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 1, n: F1_SCALE.activeCognitiveRevisions / 8 },
+      { temporal_validity: 'EFFECTIVE_FROM', effective_from_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS - 1, expires_at_ms: null, n: F1_SCALE.activeCognitiveRevisions / 8 },
+      { temporal_validity: 'EFFECTIVE_FROM', effective_from_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS, expires_at_ms: null, n: F1_SCALE.activeCognitiveRevisions / 8 },
+      { temporal_validity: 'EFFECTIVE_FROM', effective_from_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 1, expires_at_ms: null, n: F1_SCALE.activeCognitiveRevisions / 8 },
+      { temporal_validity: 'EXPIRES_AT', effective_from_ms: null, expires_at_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS, n: F1_SCALE.activeCognitiveRevisions / 8 },
+      { temporal_validity: 'EXPIRES_AT', effective_from_ms: null, expires_at_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 1, n: F1_SCALE.activeCognitiveRevisions / 8 },
+      { temporal_validity: 'STANDING', effective_from_ms: null, expires_at_ms: null, n: F1_SCALE.activeCognitiveRevisions / 8 },
+    ]);
+    for (const [index, agentRegistrationId] of corpus.fixtureAgentRegistrationIds.entries()) {
+      const revisionNo = index * 8 + 1;
+      const revisionId = `revision-${String(revisionNo).padStart(6, '0')}`;
+      const projectId = `project-${((revisionNo - 1) % F1_SCALE.projects) + 1}`;
+      const taskText = `fixturemarker${String(index + 1).padStart(2, '0')}`;
+      const permitted = context.prepare({
+        ...requestFor(SAMPLE_COUNT + index),
+        projectId,
+        agentRegistrationId,
+        nativeTurnId: `fixture-visible-${index}`,
+        taskText,
+      });
+      expect(permitted.items.map((item) => item.revisionId)).toContain(revisionId);
+      for (const otherAgentRegistrationId of corpus.fixtureAgentRegistrationIds) {
+        if (otherAgentRegistrationId === agentRegistrationId) continue;
+        const hidden = context.prepare({
+          ...requestFor(SAMPLE_COUNT + F1_SCALE.agentRegistrations + index),
+          projectId,
+          agentRegistrationId: otherAgentRegistrationId,
+          nativeTurnId: `fixture-hidden-${index}-${otherAgentRegistrationId}`,
+          taskText,
+        });
+        expect(hidden.items.map((item) => item.revisionId)).not.toContain(revisionId);
+      }
+    }
     expect(db.get<{ n: number }>(
       'SELECT COUNT(*) AS n FROM app_cognition_fts WHERE cognition_id = ?',
       corpus.withdrawnDeletedCognitionId,

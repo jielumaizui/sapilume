@@ -83,6 +83,7 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
       effectiveScope: 'PROJECT',
       scopeProjectId: 'project-1',
       scopeAgentRegistrationId: null,
+      temporalValidity: { kind: 'STANDING' },
       ...overrides,
     };
     source.projections.set(revisionId, projection);

@@ -32,8 +32,8 @@ describe('ConnectorCaptureWork (CAPTURE lane participant)', () => {
     );
     db.run(
       `INSERT INTO uc_agent_registrations
-         (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
-       VALUES ('registration-1', 'codex', 1, 1)`,
+         (agent_registration_id, agent_type, agent_instance_key, created_at_ms, updated_at_ms)
+       VALUES ('registration-1', 'codex', 'primary', 1, 1)`,
     );
     db.run(
       `INSERT INTO lag_connector_turns

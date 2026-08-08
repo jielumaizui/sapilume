@@ -14,9 +14,12 @@ export const CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY = 'context.pack_receipt_ret
 
 export type ContextReasonCode =
   | 'INCLUDED_SCOPE_MATCH'
+  | 'INCLUDED_TEMPORAL_MATCH'
   | 'INCLUDED_TASK_RELEVANT'
   | 'INCLUDED_USER_DIRECTIVE_PRIORITY'
   | 'EXCLUDED_SCOPE_MISMATCH'
+  | 'EXCLUDED_NOT_YET_EFFECTIVE'
+  | 'EXCLUDED_TEMPORALLY_EXPIRED'
   | 'EXCLUDED_RETRACTED'
   | 'EXCLUDED_DATA_INELIGIBLE'
   | 'EXCLUDED_SOURCE_DELETED'
@@ -160,4 +163,6 @@ export interface ContextDependencies {
   readonly outputBudgetChars: () => number;
   readonly maxItems: () => number;
   readonly retentionDays: () => number;
+  /** Context evaluates time once per newly prepared pack; frozen packs never re-evaluate it. */
+  readonly nowMs: () => number;
 }

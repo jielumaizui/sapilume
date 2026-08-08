@@ -125,6 +125,7 @@ export class CognitionContextReadFacade {
       scopeProjectId: head.scopeProjectId,
       scopeAgentRegistrationId: head.scopeAgentRegistrationId,
       allowedInfluence: head.allowedInfluence,
+      temporalValidity: head.temporalValidity,
       uncertainty: head.uncertainty,
       assertion: head.assertion,
       revisionCreatedAtMs: head.revisionCreatedAtMs,

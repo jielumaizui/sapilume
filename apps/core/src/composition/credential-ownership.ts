@@ -6,6 +6,7 @@ import type {
   LocalAgentBinding,
   SupportedAgentType,
 } from '../modules/user-control/user-control-contract.js';
+import { PRIMARY_AGENT_INSTANCE_KEY } from '../modules/user-control/user-control-contract.js';
 import type { CredentialAccountRegistry } from './registered-credentials.js';
 
 export interface CredentialOwnershipRegistry extends CredentialAccountRegistry {
@@ -117,6 +118,9 @@ export async function migrateBindingCredentialOwnership(input: {
   const activeAccounts = new Set<string>();
   const cleanupFailures: unknown[] = [];
   for (const connection of input.owner.listAgentConnections()) {
+    if (connection.agentInstanceKey !== PRIMARY_AGENT_INSTANCE_KEY) {
+      continue;
+    }
     const binding = input.owner.getActiveLocalAgentBinding(connection.agentRegistrationId);
     if (binding === null) {
       continue;

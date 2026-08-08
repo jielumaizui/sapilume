@@ -12,7 +12,7 @@
 
 ## 当前实施边界
 
-- P1-F1 实施计划为 `EXECUTION_READY`；用户已在当前任务中明确要求执行。2026-08-08 深度审核曾将 F1-09/F1-10 降为 `REVIEW_FAILED / REMEDIATION_REQUIRED`；报告列出的十项根因已在产品提交 `1a4eb0bc8e846311ad8da66a5586722a48c7a477` 修复并完成全量门禁。当前 standing 为 `F1_00_TO_F1_10_AUDIT_REMEDIATED / F1_11_NEXT`，接收 Agent 不得重复 F1-10，须先运行 `pnpm check:f1-standing` 并完整阅读 `docs/f1-execution-record.md` 的审核修复章节。
+- P1-F1 已完成：2026-08-08 深度审核的十项根因已在产品提交 `1a4eb0bc8e846311ad8da66a5586722a48c7a477` 修复；F1-11 以 migration `0033`/`0034` 完成断连 synthetic fixture corpus、TemporalValidity owner contract 和隔离真实 Codex/模型链验收。当前 standing 为 `F1_11_VERIFIED / P1_F1_IMPLEMENTED / P1_MVP_COMPLETE / CUTOVER_NOT_STARTED`。接收 Agent 须先运行 `pnpm check:f1-standing` 并完整阅读 `docs/f1-execution-record.md`；不得把四条 fixture 误作 P2 多 Agent 接入，P2/cutover/release 仍需新的明确授权。
 - 严格按 `F1-00 → F1-01 → … → F1-11` 串行；前一切片的测试、双轴独立复审、证据和本地提交未闭合，不进入后一切片。
 - F1 migration 从 `0018` 开始，绝不改写 `0001`—`0017`；Connector contract 由 v8 原子升级至 v9/v10/v11，不并存双版本。
 - 永不恢复 F0 migration `0012` 已删除的 `app_durable_jobs` 通用 job 第二状态机；CAPTURE/MODEL/MAINTENANCE 只是 owner-local work 的调度 lane。

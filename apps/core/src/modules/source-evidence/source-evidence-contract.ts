@@ -178,6 +178,9 @@ export const EvidenceSpanJoinSchema = z
     role: EvidenceRoleSchema,
     revisionProjectId: z.string().min(1).nullable(),
     contentId: z.string().min(1),
+    occurredAtMs: z.number().int().nonnegative().nullable(),
+    capturedAtMs: z.number().int().nonnegative().nullable(),
+    receivedAtMs: z.number().int().nonnegative(),
     startUtf8Byte: z.number().int().nonnegative(),
     endUtf8Byte: z.number().int().nonnegative(),
     quoteSha256: z.string().min(1),
@@ -190,7 +193,9 @@ export type EvidenceSpanJoin = z.infer<typeof EvidenceSpanJoinSchema>;
 /**
  * Evidence-level join of one content-containing row (F1-05 exact-quote
  * prefilter): no span fields — byte verification and sub-span resolution
- * happen in the owner.
+ * happen in the owner. Revision timestamps travel with the evidence so a
+ * newly cut exact-quote span retains the same temporal facts as every other
+ * SourceEvidence read path.
  */
 export const EvidenceContentJoinSchema = z
   .object({
@@ -201,6 +206,9 @@ export const EvidenceContentJoinSchema = z
     fragmentOrdinal: z.number().int().min(1),
     role: EvidenceRoleSchema,
     revisionProjectId: z.string().min(1).nullable(),
+    occurredAtMs: z.number().int().nonnegative().nullable(),
+    capturedAtMs: z.number().int().nonnegative().nullable(),
+    receivedAtMs: z.number().int().nonnegative(),
     contentId: z.string().min(1),
   })
   .strict();
@@ -313,6 +321,10 @@ export interface EvidenceSpanView {
   readonly fragmentOrdinal: number;
   readonly role: EvidenceRole;
   readonly projectId: string | null;
+  /** Source revision timing facts; carried to Cognition without reinterpretation. */
+  readonly occurredAtMs: number | null;
+  readonly capturedAtMs: number | null;
+  readonly receivedAtMs: number;
   readonly startUtf8Byte: number;
   readonly endUtf8Byte: number;
   readonly quoteSha256: string;

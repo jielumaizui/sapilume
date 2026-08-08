@@ -37,7 +37,7 @@
 | F1-08 | VERIFIED | 本次产品提交（SHA 由紧随的蓝图同步记录） | 864 单元/集成；35/35 E2E | source-boundary review PASS |
 | F1-09 | AUDIT_REMEDIATED | `1a4eb0bc8e846311ad8da66a5586722a48c7a477` | 见 2026-08-08 审核修复记录 | SAPI-F1-001/002/003/005/006 已原路径修复 |
 | F1-10 | AUDIT_REMEDIATED | `1a4eb0bc8e846311ad8da66a5586722a48c7a477` | 见 2026-08-08 审核修复记录 | SAPI-F1-004/007/008/009/010 已原路径修复 |
-| F1-11 | NOT_VERIFIED（真实 Codex Responses 与 temporal fixture schema 阻塞） | — | 926 单元/集成；40/40 E2E；11 fixed-scale；1 browser performance | 真实模型/Plugin/Hook/MCP 已在隔离环境执行；完整 Codex Stop/next-context 与 temporal fixture 对齐仍不可伪造 |
+| F1-11 | VERIFIED | 本次产品提交（SHA 由紧随的蓝图同步记录） | `pnpm typecheck && pnpm test`；40/40 E2E；11 fixed-scale + 1 browser performance；隔离真实 Codex → Core → model → Context 链 | Standards PASS / Goals PASS；四条 registration 仅为断连 synthetic corpus，不是 P2 接入 |
 
 ## F1-00：冻结真实起点与执行证据
 
@@ -577,7 +577,7 @@
 
 该审计在修复前明确给出 `F1_09/F1_10_REVIEW_FAILED / REMEDIATION_REQUIRED`，因此本记录不把旧 `VERIFIED` 叙述当作当前证据。十项 finding 的 root-cause、migration `0030`—`0032`、完整命令、两次 200k 固定规模原始时延、双轴复审和授权边界见 [f1-audit-remediation-2026-08-08.md](f1-audit-remediation-2026-08-08.md)。本轮 `pnpm build`、`pnpm typecheck`、`pnpm test`（791 Core + 71 Connector + 52 Control Center）、`pnpm test:e2e`（39/39）和连续两次 `pnpm test:performance` 均通过。
 
-## F1-11：本地规模、真实模型与隔离 Codex 进展（未完成）
+## F1-11：历史阻塞记录（后续授权与实现已解决）
 
 本轮修复了 restore FK 提前校验、online restore 后 HTTP owner 仍绑定旧 DB、会话失效被误报为 Core 离线、durable runner 停止/已入队 callback 竞态，以及固定性能语料缺少类型/删除覆盖等根因。最终 `pnpm typecheck`、`pnpm test`（Core 799 + Connector 71 + Control Center 53 = **923**）、`pnpm test:e2e`（**40/40**）和 `pnpm test:performance`（11 fixed-scale + 1 真实 Chromium）全部通过。
 
@@ -590,3 +590,38 @@
 `0018` 的运行 owner 在同一事务内先为早期 v17 补齐可空的 turn 列；当前 v17 的原始 turn 因此不会丢失。迁移本体从 `se_source_revisions → lag_connector_turns` 取 canonical turn/native-turn；同一历史 session Source 跨 turn 时按 turn 与 Project 前向拆分，首个 revision 的 Source id 保留，其他分片保存 alias。无 revision 的早期 Source 仅在共同字段唯一对应一个 ConnectorTurn 时携带该 ref，否则无 turn 保留，不能猜测；当前 v17 的已记录 canonical turn 始终保留。新 RED 回归 `migrates the historical v17 source shape by taking each canonical turn from its revisions` 先稳定复现原错误，后验证 split、alias、FK 与完整 migration；`does not invent a no-revision historical Source turn when common facts are ambiguous` 和 `preserves a current v17 Source turn without revisions even when its common facts are ambiguous` 分别钉住不猜测与不丢失。
 
 修复后正式库原子前进为 `1…32`、`PRAGMA foreign_key_check` 无行、23117 `/health/live` 200 并具有新的 runtimeId。`pnpm typecheck` PASS；`pnpm test` PASS（Core 802 + Connector 71 + Control Center 53 = **926**）；`pnpm test:e2e` PASS（40/40）；`pnpm test:performance` PASS（11 fixed-scale + 1 Chromium）。本修复不改变 F1-11 standing：完整真实 Codex Responses 链仍未验证；用户已澄清 4 Agent fixture 属 P2，故本次没有伪造四个 registration 或修改 `0005`；temporal fixture 的 schema 冲突仍待正式设计同步。
+
+## F1-11：最终实现与隔离验收（2026-08-08）
+
+**standing**：`F1_11_VERIFIED / P1_F1_IMPLEMENTED / P1_MVP_COMPLETE / CUTOVER_NOT_STARTED`
+
+此前段落是当时的诚实阻塞记录；用户随后明确授权在本轮将 fixture 与 TemporalValidity 纳入实现，并在新建隔离 `CODEX_HOME` 中以同一账号完成登录验证。这里记录最终真值，不以旧阻塞叙述覆盖当前状态。
+
+### 原路径实现
+
+- migration `0033_f1_agent_registration_instances.sql` 为 `uc_agent_registrations` 引入稳定 `agent_instance_key`，保持生产 Codex 的唯一 `primary` lookup；固定规模语料仅创建四条**断连、无 binding、无 session、无 credential、无 UI consumer**的 Codex registration rows。它们只用于验证 identity/corpus scale，不是 P2 多 Agent 接入。
+- migration `0034_f1_temporal_validity.sql` 以 forward-only rebuild 为 `cg_interpretations`、`cg_proposals`、`cg_revisions` 加入 `STANDING`、`EFFECTIVE_FROM`、`EXPIRES_AT`、半开 `EFFECTIVE_DURING` 的完整约束；升级历史事实明确映射为 `STANDING`，migration runner 仅在这两次受控 rebuild 暂停 FK，并在记录版本前执行 `foreign_key_check`。
+- `TemporalValiditySchema`、Cognition owner、所有 `cg_*` repository 写入入口与 SQLite CHECK 共同验证结构、字段组合、有序范围、整数类型和 JavaScript safe-integer 边界。任何 alternate `CognitionModelPort` 的 malformed output 在记录 durable truth 前失败，不能借 TypeScript 类型或 SQLite affinity 写入 REAL/NaN/越界时间。
+- `SourceEvidence` 的每一个 Cognition span 将原始 `occurredAtMs`、`capturedAtMs`、`receivedAtMs` 带入 `CognitionModelRequest`；OpenAI-compatible adapter 的实际 payload 和单测均锁定该 wire。模型只能基于提供的 Evidence time、明确文本和 request reference time 推出时间结构；不清楚时 contract 明确要求 `STANDING`。
+- 实测还修复 two root causes：model I/O 的预期超时大于旧 owner claim lease 时会提前失租（现在以 held claim CAS 延长至配置 deadline）；物理 cwd 与符号链接/词法 cwd 不一致时会丢失 Project mapping（现在以 `realpath` canonical identity 作为 owner key）。macOS Keychain 的 prompt secret 改为 parent→Expect 私有 stdin pipe→PTY，不进入 argv、env、stdout 或 stderr。
+
+### 验证与独立复审
+
+| 门禁 | 结果 |
+|---|---|
+| `pnpm typecheck && pnpm test` | PASS；Core 819 + Connector 71 + Control Center 53 = **943**，所有 workspace strict 类型检查、构建和单元/集成回归通过 |
+| `pnpm test:e2e` | PASS；40/40，临时 data-dir、临时浏览器/`CODEX_HOME` |
+| `pnpm test:performance` | PASS；11 fixed-scale + 1 Chromium 路径；300,000 Source、500,000 span、250,000 operation、200,000 active revision、20 Project、4 disconnected fixture registration。Context 1,000 次 p50/p95/p99 为 24.23/25.40/36.16 ms，200k Hive 初次物化 305 ms。 |
+| focused adversarial | PASS；model output malformed time、repository 四个 temporal write entry、SQLite REAL/safe-integer、半开边界、Evidence time wire、lease deadline、canonical cwd、Keychain PTY 均有直接回归 |
+| hygiene | PASS；`git diff --check` 与 skip/fake-green 静态扫描均无问题 |
+
+- **Standards PASS**：复审确认 Keychain secret 只经 private pipe/PTY 传递，且 `EFFECTIVE_FROM`、`EXPIRES_AT`、`EFFECTIVE_DURING` 的两端半开语义都有精确边界测试。
+- **Goals PASS**：复审发现的两个 major 与两个 minor 均已按 owner 修复：Evidence 时间不再只在 prompt 描述中而是真实 wire 字段；alternate model port 不能绕过 Cognition/SQLite temporal validation；SQLite 原生 write 与 JavaScript safe-integer 上限一致；非 adapter 越窗 span/source revision 直接 fail closed。过时“时间恒真”注释也已删除。
+
+### 隔离真实链路
+
+隔离 synthetic workspace 的真实 Codex CLI 以同一账户的 Responses 登录执行合成 marker，再 `resume` 同一会话；Core 从 Codex Event/Hook 接受 Source，初次形成 2 条 conversation Source、4 条 EvidenceSpan、2 个 ContextPack，最新 Pack 的 4 项中 2 项来自当前会话的 ground truth。最终构建后又重启**隔离** Core 并再次 resume 同一合成会话，aggregate 为 8 条 conversation Source、16 条 EvidenceSpan、5 条 Cognition/Revision、8 个 ContextPack，其中该 session 有 3 个仍有效 Pack，模型调用有 4 次 `SUCCEEDED`。配置的 OpenAI-compatible chat-completions 模型实际完成 Cognition 处理，后续 Context 可读。所有读取仅针对新建临时 data-dir 的 aggregate metadata；没有读取用户正文或当前正式 Codex profile。
+
+一次早期未带 `SAPILUME_DATA_DIR` 的 Codex 命令可能在默认正式 data-dir 留下一个**无内容的诊断 GapMarker**。它不包含 prompt/model payload，未被用于任何验收；因本轮没有正式数据清理授权，未读取、删除或以其他方式处理该对象。它是待单独授权的操作清理项，不影响上述隔离链路的证据边界。
+
+P1 到此完成；P2 多 Agent 接入、正式 cutover/release、以及任何正式数据清理均未开始，也不由本结论隐含授权。

@@ -27,9 +27,14 @@ import type { ExactQuoteResolution } from '../source-evidence/source-evidence.js
 import type { SourceDeletionTarget } from '../data-lifecycle/data-lifecycle.js';
 import {
   CognitionModelCallAborted,
+  CognitionModelEvidenceTimeSchema,
+  CognitionInterpretationBatchSchema,
   CognitionModelPermanentFailure,
   CognitionModelTransientFailure,
+  canonicalTemporalValidity,
+  temporalValidityEquals,
   type CognitionModelCandidateRevision,
+  type CognitionInterpretationBatch,
   type CognitionModelPort,
   type CognitionModelRequest,
   type CognitionModelSpanRole,
@@ -69,7 +74,7 @@ import {
   type DistillationSubjectRef,
   type ExplicitCommandResult,
 } from './cognition-contract.js';
-import type { AllowedInfluence, CognitionType } from './cognition-model-port.js';
+import type { AllowedInfluence, CognitionType, TemporalValidity } from './cognition-model-port.js';
 import type { ProcessingLocation } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { EffectiveCognitionScope, CognitionTargetHint, CognitionTriggerKind } from './cognition-contract.js';
 import {
@@ -243,7 +248,7 @@ export interface CognitionInterpretationInsert {
   readonly proposedScope: 'TASK_LOCAL' | 'PROJECT' | 'PROJECT_AGENT' | 'USER_GLOBAL';
   readonly proposedAllowedInfluence: readonly AllowedInfluence[];
   readonly persistence: 'DURABLE' | 'TASK_LOCAL';
-  readonly temporalValidity: 'STANDING';
+  readonly temporalValidity: TemporalValidity;
   readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly targetSpanIds: readonly string[];
   readonly sourceRevisionIds: readonly string[];
@@ -266,7 +271,7 @@ export interface CognitionProposalInsert {
   readonly scopeProjectId: string;
   readonly scopeAgentRegistrationId: string | null;
   readonly effectiveAllowedInfluence: readonly AllowedInfluence[];
-  readonly temporalValidity: 'STANDING';
+  readonly temporalValidity: TemporalValidity;
   readonly disposition: 'COMMITTED' | 'NO_CHANGE_IDEMPOTENT' | 'DEFERRED';
   readonly cognitionId: string | null;
   readonly createdAtMs: number;
@@ -290,7 +295,7 @@ export interface CognitionCommitInsert {
   readonly scopeProjectId: string;
   readonly scopeAgentRegistrationId: string | null;
   readonly allowedInfluence: readonly AllowedInfluence[];
-  readonly temporalValidity: 'STANDING';
+  readonly temporalValidity: TemporalValidity;
   readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
   readonly createdByOperationId: string;
@@ -373,6 +378,7 @@ export interface CognitionSuccessorInsert {
   readonly scopeProjectId: string;
   readonly scopeAgentRegistrationId: string | null;
   readonly allowedInfluence: readonly AllowedInfluence[];
+  readonly temporalValidity: TemporalValidity;
   readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
   readonly createdByOperationId: string;
@@ -415,6 +421,7 @@ export interface CognitionRevisionHeadRecord {
   readonly scopeAgentRegistrationId: string | null;
   readonly scopeAuthorization: ScopeAuthorizationProvenance | null;
   readonly allowedInfluence: readonly AllowedInfluence[];
+  readonly temporalValidity: TemporalValidity;
   readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
   readonly revisionCreatedAtMs: number;
@@ -886,7 +893,7 @@ function proposalIdentityOf(
     effectiveScope: admitted.effectiveScope,
     scopeProjectId,
     scopeAgentRegistrationId: admitted.scopeAgentRegistrationId,
-    temporalValidity: 'STANDING',
+    temporalValidity: admitted.interpretation.temporalValidity,
   });
 }
 
@@ -1290,6 +1297,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
           scopeAgentRegistrationId,
           scopeAuthorization: effectiveScope === 'USER_GLOBAL' ? scopeAuthorization : null,
           allowedInfluence: head.allowedInfluence,
+          temporalValidity: head.temporalValidity,
           uncertainty: head.uncertainty,
           assertion: head.assertion,
           createdByOperationId: current.operationId,
@@ -1598,6 +1606,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
       effectiveScope: head.effectiveScope,
       scopeProjectId: head.scopeProjectId,
       scopeAgentRegistrationId: head.scopeAgentRegistrationId,
+      temporalValidity: head.temporalValidity,
     };
   }
 
@@ -1999,6 +2008,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
         scopeAgentRegistrationId: head.scopeAgentRegistrationId,
         scopeAuthorization: head.scopeAuthorization,
         allowedInfluence: head.allowedInfluence,
+        temporalValidity: head.temporalValidity,
         uncertainty: head.uncertainty,
         assertion: head.assertion,
         createdByOperationId: operation.operationId,
@@ -2323,9 +2333,22 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
       lastErrorCode: null,
     });
     const startedAtMs = Date.now();
-    const deadlineMs = Math.min(claim.leaseUntilMs, startedAtMs + this.dependencies.modelTimeoutMs());
+    const deadlineMs = startedAtMs + this.dependencies.modelTimeoutMs();
+    // A work lease protects exclusive ownership; it is not the user-configured
+    // HTTP deadline. Before outbound I/O, extend the exact held claim through
+    // the configured model window and retain the original lease duration for
+    // the post-response owner transaction. Without this CAS renewal, a valid
+    // 120s model timeout is silently clipped by the normal 30s work lease.
+    const settlementLeaseMs = Math.max(1, claim.leaseUntilMs - startedAtMs);
+    if (!this.renewClaim(claim, deadlineMs + settlementLeaseMs)) {
+      // Another owner/recovery path won the claim before model I/O. It owns
+      // the next transition; never send a duplicated request under a stale
+      // token.
+      return;
+    }
     try {
       const result = await model.adapter.interpret(request, { deadlineMs, signal });
+      const batch = this.validateModelBatch(result.batch, request, result.httpAttempts);
       const latencyMs = Date.now() - startedAtMs;
       const modelCallId = randomUUID();
       // Claim-lost rollback: a delete sweep that landed mid-call wins; the
@@ -2351,7 +2374,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
           errorCode: null,
           createdAtMs: Date.now(),
         });
-        for (const interpretation of result.batch.interpretations) {
+        for (const interpretation of batch.interpretations) {
           this.dependencies.repository.insertInterpretation({
             interpretationId: randomUUID(),
             operationId: operation.operationId,
@@ -2362,7 +2385,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
             proposedScope: interpretation.scope,
             proposedAllowedInfluence: [...interpretation.allowedInfluence],
             persistence: interpretation.persistence,
-            temporalValidity: 'STANDING',
+            temporalValidity: interpretation.temporalValidity,
             uncertainty: interpretation.uncertainty,
             targetSpanIds: [...interpretation.targetSpanIds],
             sourceRevisionIds: [...interpretation.sourceRevisionIds],
@@ -2695,7 +2718,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
           effectiveScope: deferred.effectiveScope,
           scopeProjectId: command.projectId as string,
           scopeAgentRegistrationId: deferred.scopeAgentRegistrationId,
-          temporalValidity: 'STANDING',
+          temporalValidity: deferred.interpretation.temporalValidity,
         });
         if (this.dependencies.repository.findProposalByIdentity(deferredIdentity) === null) {
           this.dependencies.repository.insertProposal({
@@ -2709,7 +2732,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
             scopeProjectId: command.projectId as string,
             scopeAgentRegistrationId: deferred.scopeAgentRegistrationId,
             effectiveAllowedInfluence: [...deferred.influence],
-            temporalValidity: 'STANDING',
+            temporalValidity: deferred.interpretation.temporalValidity,
             disposition: 'DEFERRED',
             cognitionId: null,
             createdAtMs: now,
@@ -3216,6 +3239,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
       scopeProjectId,
       admitted.scopeAgentRegistrationId ?? '',
       statementDigest,
+      JSON.stringify(canonicalTemporalValidity(admitted.interpretation.temporalValidity)),
     ].join(' ');
     const batchedNew = batch.byDigest.get(digestKey);
     if (batchedNew !== undefined) {
@@ -3247,6 +3271,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
         admitted.interpretation.proposedType,
         scopeProjectId,
         admitted.scopeAgentRegistrationId,
+        admitted.interpretation.temporalValidity,
         true,
       );
       if (verified === null) {
@@ -3286,6 +3311,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
         admitted.interpretation.proposedType,
         scopeProjectId,
         null,
+        admitted.interpretation.temporalValidity,
         false,
       );
       if (verified !== null) {
@@ -3359,6 +3385,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
     type: CognitionType,
     scopeProjectId: string,
     scopeAgentRegistrationId: string | null,
+    temporalValidity: TemporalValidity,
     scopeAgentExact: boolean,
   ): {
     readonly head: CognitionRevisionHeadRecord;
@@ -3371,7 +3398,8 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
       head.lifecycle !== 'ACTIVE' ||
       head.deleted ||
       head.type !== type ||
-      head.scopeProjectId !== scopeProjectId
+      head.scopeProjectId !== scopeProjectId ||
+      !temporalValidityEquals(head.temporalValidity, temporalValidity)
     ) {
       return null;
     }
@@ -3457,7 +3485,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
       effectiveScope: decision.admitted.effectiveScope,
       scopeProjectId: decision.scopeProjectId,
       scopeAgentRegistrationId: decision.admitted.scopeAgentRegistrationId,
-      temporalValidity: 'STANDING',
+      temporalValidity: decision.admitted.interpretation.temporalValidity,
     });
     this.dependencies.repository.insertCognitionWithFirstRevision({
       cognitionId: decision.cognitionId,
@@ -3468,7 +3496,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
       scopeProjectId: decision.scopeProjectId,
       scopeAgentRegistrationId: decision.admitted.scopeAgentRegistrationId,
       allowedInfluence: [...decision.admitted.influence],
-      temporalValidity: 'STANDING',
+      temporalValidity: decision.admitted.interpretation.temporalValidity,
       uncertainty: decision.admitted.interpretation.uncertainty,
       assertion: decision.assertion,
       createdByOperationId: operation.operationId,
@@ -3534,6 +3562,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
           scopeAgentRegistrationId: head.scopeAgentRegistrationId,
           scopeAuthorization: head.scopeAuthorization,
           allowedInfluence: head.allowedInfluence,
+          temporalValidity: head.temporalValidity,
           uncertainty: head.uncertainty,
           // An explicit confirmation upgrades an auto-derived head to a
           // confirmation revision on the same cognition; anything else keeps
@@ -3576,7 +3605,11 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
         current === null ||
         current.lifecycle !== 'ACTIVE' ||
         current.deleted ||
-        digestOfStatement(current.statement) !== expectedStatementDigest
+        digestOfStatement(current.statement) !== expectedStatementDigest ||
+        !temporalValidityEquals(
+          current.temporalValidity,
+          decision.admitted.interpretation.temporalValidity,
+        )
       ) {
         throw new CognitionHeadConflict();
       }
@@ -3638,7 +3671,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
       scopeProjectId,
       scopeAgentRegistrationId: admitted.scopeAgentRegistrationId,
       effectiveAllowedInfluence: [...admitted.influence],
-      temporalValidity: 'STANDING',
+      temporalValidity: admitted.interpretation.temporalValidity,
       disposition: 'COMMITTED',
       cognitionId,
       createdAtMs: nowMs,
@@ -4096,6 +4129,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
         candidates.push({
           revisionId: candidate.revisionId,
           statement: projection.statement,
+          temporalValidity: projection.temporalValidity,
         });
       }
     }
@@ -4131,6 +4165,54 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
     });
   }
 
+  /**
+   * Every model port is an untrusted producer, including a future local or
+   * vendor-specific implementation that bypasses the OpenAI adapter. Validate
+   * the complete portable contract at the Cognition owner before recording a
+   * model call or any `cg_*` fact; the adapter's earlier validation is a
+   * latency optimisation, never the authority boundary.
+   */
+  private validateModelBatch(
+    rawBatch: unknown,
+    request: CognitionModelRequest,
+    attemptsUsed: number,
+  ): CognitionInterpretationBatch {
+    const parsed = CognitionInterpretationBatchSchema.safeParse(rawBatch);
+    if (!parsed.success) {
+      throw new CognitionModelPermanentFailure(
+        'MODEL_OUTPUT_INVALID',
+        'the model port returned an invalid interpretation batch',
+        null,
+        attemptsUsed,
+      );
+    }
+    const spanWindow = new Set(request.spans.map((span) => span.spanId));
+    const revisionWindow = new Set([
+      ...request.spans.map((span) => span.sourceRevisionId),
+      ...request.candidateRevisions.map((candidate) => candidate.revisionId),
+    ]);
+    const candidateWindow = new Set(
+      request.candidateRevisions.map((candidate) => candidate.revisionId),
+    );
+    const typeWindow = new Set(request.allowedTypes);
+    for (const interpretation of parsed.data.interpretations) {
+      if (
+        !typeWindow.has(interpretation.type) ||
+        interpretation.targetSpanIds.some((spanId) => !spanWindow.has(spanId)) ||
+        interpretation.sourceRevisionIds.some((revisionId) => !revisionWindow.has(revisionId)) ||
+        (interpretation.relation !== null && !candidateWindow.has(interpretation.relation.revisionId))
+      ) {
+        throw new CognitionModelPermanentFailure(
+          'MODEL_OUTPUT_INVALID',
+          'the model port referenced a value outside its authorized request window',
+          null,
+          attemptsUsed,
+        );
+      }
+    }
+    return parsed.data;
+  }
+
   private buildModelRequest(
     command: CognitionCommandRecord | null,
     operation: CognitionOperationRecord,
@@ -4145,6 +4227,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
     ];
     return {
       requestId: `${operation.operationId}:${round}`,
+      referenceTimeMs: operation.createdAtMs,
       triggerKind: operation.triggerKind === 'AUTOMATIC_WINDOW' ? 'AUTOMATIC_WINDOW' : 'EXPLICIT_COMMAND',
       spans: bundle.spans.map((span) => {
         const role = this.modelRoleFor(span.role);
@@ -4152,10 +4235,19 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
           // Resolution already rejects these spans; reaching this is corrupt.
           throw new CognitionStateCorrupt();
         }
+        const evidenceTime = CognitionModelEvidenceTimeSchema.safeParse({
+          occurredAtMs: span.occurredAtMs,
+          capturedAtMs: span.capturedAtMs,
+          receivedAtMs: span.receivedAtMs,
+        });
+        if (!evidenceTime.success) {
+          throw new CognitionStateCorrupt();
+        }
         return {
           spanId: span.evidenceSpanId,
           sourceRevisionId: span.sourceRevisionId,
           role,
+          evidenceTime: evidenceTime.data,
           bodyText: span.quote,
         };
       }),

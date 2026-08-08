@@ -66,8 +66,84 @@ export type CognitionModelAllowedInfluenceCaps = typeof TYPE_ALLOWED_INFLUENCE;
 export const CognitionPersistenceSchema = z.enum(['DURABLE', 'TASK_LOCAL']);
 export type CognitionPersistence = z.infer<typeof CognitionPersistenceSchema>;
 
+/**
+ * A JavaScript number can represent an SQLite INTEGER only exactly inside
+ * this range.  Keeping epoch milliseconds here prevents a provider or an
+ * alternate model port from silently rounding a temporal boundary before it
+ * reaches Cognition truth.
+ */
+const UtcEpochMillisecondsSchema = z
+  .number()
+  .int()
+  .nonnegative()
+  .refine(Number.isSafeInteger, 'UTC epoch milliseconds must be a safe integer');
+
+/**
+ * Immutable validity of one Cognition fact. Timestamps are UTC epoch
+ * milliseconds; EFFECTIVE_DURING is half-open [effectiveFromMs, expiresAtMs).
+ */
+export const TemporalValiditySchema = z
+  .discriminatedUnion('kind', [
+    z.object({ kind: z.literal('STANDING') }).strict(),
+    z
+      .object({ kind: z.literal('EFFECTIVE_FROM'), effectiveFromMs: UtcEpochMillisecondsSchema })
+      .strict(),
+    z
+      .object({ kind: z.literal('EXPIRES_AT'), expiresAtMs: UtcEpochMillisecondsSchema })
+      .strict(),
+    z
+      .object({
+        kind: z.literal('EFFECTIVE_DURING'),
+        effectiveFromMs: UtcEpochMillisecondsSchema,
+        expiresAtMs: UtcEpochMillisecondsSchema,
+      })
+      .strict()
+      .refine((value) => value.effectiveFromMs < value.expiresAtMs, {
+        message: 'effectiveFromMs must precede expiresAtMs',
+        path: ['effectiveFromMs'],
+      }),
+  ]);
+export type TemporalValidity = z.infer<typeof TemporalValiditySchema>;
+
+/** Canonical form and structural equality used by proposal/relation ownership. */
+export function canonicalTemporalValidity(value: TemporalValidity): TemporalValidity {
+  switch (value.kind) {
+    case 'STANDING':
+      return { kind: 'STANDING' };
+    case 'EFFECTIVE_FROM':
+      return { kind: 'EFFECTIVE_FROM', effectiveFromMs: value.effectiveFromMs };
+    case 'EXPIRES_AT':
+      return { kind: 'EXPIRES_AT', expiresAtMs: value.expiresAtMs };
+    case 'EFFECTIVE_DURING':
+      return {
+        kind: 'EFFECTIVE_DURING',
+        effectiveFromMs: value.effectiveFromMs,
+        expiresAtMs: value.expiresAtMs,
+      };
+  }
+}
+
+export function temporalValidityEquals(left: TemporalValidity, right: TemporalValidity): boolean {
+  return JSON.stringify(canonicalTemporalValidity(left)) === JSON.stringify(canonicalTemporalValidity(right));
+}
+
 export const CognitionModelSpanRoleSchema = z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT']);
 export type CognitionModelSpanRole = z.infer<typeof CognitionModelSpanRoleSchema>;
+
+/**
+ * SourceEvidence owns these three independently meaningful timestamps.  They
+ * are sent to the model as evidence facts, never synthesized from the task
+ * clock: a connector may know when an event occurred, while Sapilume always
+ * knows when it captured and received the revision.
+ */
+export const CognitionModelEvidenceTimeSchema = z
+  .object({
+    occurredAtMs: UtcEpochMillisecondsSchema.nullable(),
+    capturedAtMs: UtcEpochMillisecondsSchema.nullable(),
+    receivedAtMs: UtcEpochMillisecondsSchema,
+  })
+  .strict();
+export type CognitionModelEvidenceTime = z.infer<typeof CognitionModelEvidenceTimeSchema>;
 
 export const CognitionModelTriggerKindSchema = z.enum([
   'EXPLICIT_COMMAND',
@@ -82,6 +158,8 @@ export interface CognitionModelSpanInput {
   readonly spanId: string;
   readonly sourceRevisionId: string;
   readonly role: CognitionModelSpanRole;
+  /** Exact SourceEvidence timing facts for this revision. */
+  readonly evidenceTime: CognitionModelEvidenceTime;
   readonly bodyText: string;
 }
 
@@ -89,6 +167,7 @@ export interface CognitionModelSpanInput {
 export interface CognitionModelCandidateRevision {
   readonly revisionId: string;
   readonly statement: string;
+  readonly temporalValidity: TemporalValidity;
 }
 
 /**
@@ -108,6 +187,8 @@ export interface CognitionModelExplicitCommand {
  */
 export interface CognitionModelRequest {
   readonly requestId: string;
+  /** Stable operation reference time used for temporal interpretation. */
+  readonly referenceTimeMs: number;
   readonly triggerKind: CognitionModelTriggerKind;
   readonly spans: readonly CognitionModelSpanInput[];
   readonly candidateRevisions: readonly CognitionModelCandidateRevision[];
@@ -146,27 +227,45 @@ export const CognitionRelationJudgmentSchema = z
   .strict();
 export type CognitionRelationJudgment = z.infer<typeof CognitionRelationJudgmentSchema>;
 
+/** The bounded structured contract every CognitionModelPort must return. */
+export const COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS = 8;
+export const COGNITION_MODEL_OUTPUT_MAX_REFERENCES = 16;
+export const COGNITION_MODEL_OUTPUT_MAX_STATEMENT_CHARS = 2000;
+
 /**
  * One structured candidate the model returned. Scope, AllowedInfluence and
  * persistence proposals join with their F1-05 admission: code intersects
  * them with type/role caps and the scope ceiling before anything is saved.
  * The nullable relation judgment (F1-07) names one listed candidate.
  */
-export interface CognitionInterpretation {
-  readonly statement: string;
-  readonly type: CognitionType;
-  readonly targetSpanIds: readonly string[];
-  readonly sourceRevisionIds: readonly string[];
-  readonly uncertainty: CognitionModelUncertainty;
-  readonly scope: CognitionScope;
-  readonly allowedInfluence: readonly AllowedInfluence[];
-  readonly persistence: CognitionPersistence;
-  readonly relation: CognitionRelationJudgment | null;
-}
+export const CognitionInterpretationSchema = z
+  .object({
+    statement: z.string().min(1).max(COGNITION_MODEL_OUTPUT_MAX_STATEMENT_CHARS),
+    type: CognitionTypeSchema,
+    targetSpanIds: z
+      .array(z.string().min(1))
+      .min(1)
+      .max(COGNITION_MODEL_OUTPUT_MAX_REFERENCES),
+    sourceRevisionIds: z.array(z.string().min(1)).max(COGNITION_MODEL_OUTPUT_MAX_REFERENCES),
+    uncertainty: CognitionModelUncertaintySchema,
+    scope: CognitionScopeSchema,
+    allowedInfluence: z.array(AllowedInfluenceSchema).min(1).max(ALLOWED_INFLUENCES.length),
+    persistence: CognitionPersistenceSchema,
+    temporalValidity: TemporalValiditySchema,
+    relation: CognitionRelationJudgmentSchema.nullable(),
+  })
+  .strict();
+export type CognitionInterpretation = z.infer<typeof CognitionInterpretationSchema>;
 
-export interface CognitionInterpretationBatch {
-  readonly interpretations: readonly CognitionInterpretation[];
-}
+export const CognitionInterpretationBatchSchema = z
+  .object({
+    interpretations: z
+      .array(CognitionInterpretationSchema)
+      .min(1)
+      .max(COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS),
+  })
+  .strict();
+export type CognitionInterpretationBatch = z.infer<typeof CognitionInterpretationBatchSchema>;
 
 /**
  * Content-free accounting of one logical call: how much of the shared
@@ -254,12 +353,18 @@ export const PROFILE_SMOKE_REVISION_ID = 'smoke-revision-1';
 export function buildProfileSmokeRequest(requestId: string): CognitionModelRequest {
   return {
     requestId,
+    referenceTimeMs: 1_700_000_000_000,
     triggerKind: 'PROFILE_SMOKE',
     spans: [
       {
         spanId: PROFILE_SMOKE_SPAN_IDS[0],
         sourceRevisionId: PROFILE_SMOKE_REVISION_ID,
         role: 'USER',
+        evidenceTime: {
+          occurredAtMs: null,
+          capturedAtMs: 1_700_000_000_000,
+          receivedAtMs: 1_700_000_000_000,
+        },
         bodyText:
           'Sapilume synthetic smoke marker alpha: remember that the test orchard has three trees.',
       },
@@ -267,6 +372,11 @@ export function buildProfileSmokeRequest(requestId: string): CognitionModelReque
         spanId: PROFILE_SMOKE_SPAN_IDS[1],
         sourceRevisionId: PROFILE_SMOKE_REVISION_ID,
         role: 'AGENT_GENERATED',
+        evidenceTime: {
+          occurredAtMs: null,
+          capturedAtMs: 1_700_000_000_000,
+          receivedAtMs: 1_700_000_000_000,
+        },
         bodyText:
           'Sapilume synthetic smoke marker beta: noted, the orchard count will be treated as a candidate fact.',
       },

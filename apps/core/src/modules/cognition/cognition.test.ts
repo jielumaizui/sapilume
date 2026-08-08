@@ -32,6 +32,7 @@ import {
   CognitionCommandInvalid,
   type CognitionChannel,
 } from './cognition-contract.js';
+import type { CognitionModelPort, TemporalValidity } from './cognition-model-port.js';
 
 /**
  * F1-05 RED: the explicit Cognition command pipeline (implementation plan
@@ -47,6 +48,7 @@ interface ScriptedInterpretation {
   scope?: 'TASK_LOCAL' | 'PROJECT' | 'PROJECT_AGENT' | 'USER_GLOBAL';
   allowedInfluence?: string[];
   persistence?: 'DURABLE' | 'TASK_LOCAL';
+  temporalValidity?: TemporalValidity;
   /** F1-07: the relation judgment against one listed request candidate. */
   relation?: { revisionId: string; kind: 'SAME' | 'NARROWS' | 'CONTRADICTS' } | null;
 }
@@ -56,7 +58,11 @@ class ContractServer {
   private server: Server | null = null;
   baseUrl = '';
   interpretations: ScriptedInterpretation[] = [{}];
-  respond: ((body: Record<string, unknown>) => { status: number; body: unknown }) | null = null;
+  respond: ((body: Record<string, unknown>) => {
+    status: number;
+    body: unknown;
+    delayMs?: number;
+  }) | null = null;
 
   async start(): Promise<void> {
     this.server = createServer((request: IncomingMessage, response: ServerResponse) => {
@@ -66,8 +72,15 @@ class ContractServer {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
         this.recorded.push(body);
         const scripted = this.respond?.(body) ?? { status: 200, body: this.validBatch(body) };
-        response.writeHead(scripted.status, { 'content-type': 'application/json' });
-        response.end(JSON.stringify(scripted.body));
+        const respond = () => {
+          response.writeHead(scripted.status, { 'content-type': 'application/json' });
+          response.end(JSON.stringify(scripted.body));
+        };
+        if (scripted.delayMs === undefined) {
+          respond();
+        } else {
+          setTimeout(respond, scripted.delayMs);
+        }
       });
     });
     await new Promise<void>((resolveListen) => {
@@ -107,6 +120,7 @@ class ContractServer {
                 scope: script.scope ?? 'PROJECT',
                 allowedInfluence: script.allowedInfluence ?? ['RETRIEVAL'],
                 persistence: script.persistence ?? 'DURABLE',
+                temporalValidity: script.temporalValidity ?? { kind: 'STANDING' },
                 relation: script.relation ?? null,
               })),
             }),
@@ -133,8 +147,11 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
   let modelAvailable: boolean;
   let terminalFailures: CognitionTerminalFailure[];
   let evidenceWaitMaxMs: number;
+  let modelTimeoutMs: number;
+  let cognitionClaimLeaseMs: number;
   let lexicalIndex: CognitionLexicalIndex;
   let distillation: DistillationConfiguration;
+  let modelAdapterOverride: CognitionModelPort | null;
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-cognition-'));
@@ -161,6 +178,9 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
     });
     modelAvailable = true;
     evidenceWaitMaxMs = 30_000;
+    modelTimeoutMs = 5_000;
+    cognitionClaimLeaseMs = 30_000;
+    modelAdapterOverride = null;
     terminalFailures = [];
     const lexicalStore = new SqliteCognitionLexicalStore(db);
     lexicalIndex = new CognitionLexicalIndex({
@@ -207,13 +227,15 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
         Promise.resolve(
           modelAvailable
             ? {
-                adapter: new OpenAiCompatibleCognitionModelAdapter({
-                  endpointUrl: `${server.baseUrl}/v1/chat/completions`,
-                  modelId: 'qwen3-synthetic',
-                  credentialSecret: null,
-                  inputBudgetTokens: 4096,
-                  outputBudgetTokens: 1024,
-                }),
+                adapter:
+                  modelAdapterOverride ??
+                  new OpenAiCompatibleCognitionModelAdapter({
+                    endpointUrl: `${server.baseUrl}/v1/chat/completions`,
+                    modelId: 'qwen3-synthetic',
+                    credentialSecret: null,
+                    inputBudgetTokens: 4096,
+                    outputBudgetTokens: 1024,
+                  }),
                 profileId: 'profile-1',
                 profileGeneration: 1,
                 processingLocation: 'LOCAL' as const,
@@ -225,10 +247,10 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
       relationCandidates: candidates,
       lexicalReceipts: receipts,
       userId: () => userId,
-      modelTimeoutMs: () => 5_000,
+      modelTimeoutMs: () => modelTimeoutMs,
       evidenceWaitMaxMs: () => evidenceWaitMaxMs,
       retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
-      claimLeaseMs: 30_000,
+      claimLeaseMs: cognitionClaimLeaseMs,
       onTerminalFailure: (failure) => {
         terminalFailures.push(failure);
       },
@@ -696,6 +718,148 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
     expect(call).toEqual({ status: 'PERMANENT_FAILURE', error_code: 'MODEL_OUTPUT_INVALID' });
   });
 
+  it('fails closed before any write when a non-adapter model port returns malformed temporal truth', async () => {
+    const target = captureText('malformed-temporal-content', 'native-turn-1');
+    modelAdapterOverride = {
+      interpret: async (request) => {
+        const span = request.spans[0];
+        if (span === undefined) throw new Error('test requires one target span');
+        return {
+          batch: {
+            interpretations: [
+              {
+                statement: 'Malformed temporal truth must not persist.',
+                type: 'UserPreference',
+                targetSpanIds: [span.spanId],
+                sourceRevisionIds: [span.sourceRevisionId],
+                uncertainty: 'LOW',
+                scope: 'PROJECT',
+                allowedInfluence: ['RETRIEVAL'],
+                persistence: 'DURABLE',
+                // This cast represents an untrusted alternate port at the
+                // runtime boundary; TypeScript alone cannot protect a domain
+                // owner from malformed plugin/provider output.
+                temporalValidity: {
+                  kind: 'EFFECTIVE_FROM',
+                  effectiveFromMs: 1.5,
+                } as unknown as TemporalValidity,
+                relation: null,
+              },
+            ],
+          },
+          httpAttempts: 1,
+          repairsUsed: 0,
+        };
+      },
+    };
+    const { operationId } = submit({
+      targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [target.evidenceSpanId] },
+    });
+
+    await driveAll();
+
+    expect(view(operationId)).toMatchObject({
+      state: 'failed',
+      finalResult: 'FAILED',
+      finalDetailCode: 'MODEL_OUTPUT_INVALID',
+    });
+    expect(countRows('cg_interpretations')).toBe(0);
+    expect(countRows('cg_proposals')).toBe(0);
+    expect(countRows('cg_cognitions')).toBe(0);
+    expect(db.get<{ status: string; error_code: string; http_attempts: number }>(
+      'SELECT status, error_code, http_attempts FROM cg_model_calls',
+    )).toEqual({ status: 'PERMANENT_FAILURE', error_code: 'MODEL_OUTPUT_INVALID', http_attempts: 1 });
+  });
+
+  it.each(['span', 'source revision'] as const)(
+    'fails closed when a non-adapter model port references an out-of-window %s',
+    async (referenceKind) => {
+      const target = captureText(`out-of-window-${referenceKind}-content`, 'native-turn-1');
+      modelAdapterOverride = {
+        interpret: async (request) => {
+          const span = request.spans[0];
+          if (span === undefined) throw new Error('test requires one target span');
+          return {
+            batch: {
+              interpretations: [
+                {
+                  statement: 'Out-of-window references must not persist.',
+                  type: 'UserPreference',
+                  targetSpanIds:
+                    referenceKind === 'span' ? ['span-not-in-request'] : [span.spanId],
+                  sourceRevisionIds:
+                    referenceKind === 'source revision'
+                      ? ['revision-not-in-request']
+                      : [span.sourceRevisionId],
+                  uncertainty: 'LOW',
+                  scope: 'PROJECT',
+                  allowedInfluence: ['RETRIEVAL'],
+                  persistence: 'DURABLE',
+                  temporalValidity: { kind: 'STANDING' },
+                  relation: null,
+                },
+              ],
+            },
+            httpAttempts: 1,
+            repairsUsed: 0,
+          };
+        },
+      };
+      const { operationId } = submit({
+        targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [target.evidenceSpanId] },
+      });
+
+      await driveAll();
+
+      expect(view(operationId)).toMatchObject({
+        state: 'failed',
+        finalResult: 'FAILED',
+        finalDetailCode: 'MODEL_OUTPUT_INVALID',
+      });
+      expect(countRows('cg_interpretations')).toBe(0);
+      expect(countRows('cg_proposals')).toBe(0);
+      expect(countRows('cg_cognitions')).toBe(0);
+      expect(db.get<{ status: string; error_code: string }>(
+        'SELECT status, error_code FROM cg_model_calls',
+      )).toEqual({ status: 'PERMANENT_FAILURE', error_code: 'MODEL_OUTPUT_INVALID' });
+    },
+  );
+
+  it('provides SourceEvidence timestamps to the model temporal decision boundary', async () => {
+    const target = captureText('timestamped temporal content', 'native-turn-1');
+    db.run(
+      `UPDATE se_source_revisions
+       SET occurred_at_ms = ?, captured_at_ms = ?, received_at_ms = ?
+       WHERE source_revision_id = ?`,
+      1_699_999_000_000,
+      1_699_999_500_000,
+      1_700_000_000_000,
+      target.sourceRevisionId,
+    );
+    server.interpretations = [
+      {
+        temporalValidity: { kind: 'EFFECTIVE_FROM', effectiveFromMs: 1_700_000_000_000 },
+      },
+    ];
+    const { operationId } = submit({
+      targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [target.evidenceSpanId] },
+    });
+
+    await driveAll();
+
+    expect(view(operationId)).toMatchObject({ state: 'completed', finalResult: 'SAVED' });
+    const requestBody = server.recorded[0];
+    const messages = requestBody?.['messages'] as Array<{ role: string; content: string }>;
+    const payload = JSON.parse(messages.find((message) => message.role === 'user')?.content ?? '{}') as {
+      spans: Array<{ evidenceTime: unknown }>;
+    };
+    expect(payload.spans[0]?.evidenceTime).toEqual({
+      occurredAtMs: 1_699_999_000_000,
+      capturedAtMs: 1_699_999_500_000,
+      receivedAtMs: 1_700_000_000_000,
+    });
+  });
+
   it('retries a bounded transient failure and saves on the next round', async () => {
     const target = captureText('transient-content', 'native-turn-1');
     let calls = 0;
@@ -720,6 +884,33 @@ describe('Cognition explicit command pipeline (F1-05)', () => {
       .all<{ status: string }>('SELECT status FROM cg_model_calls ORDER BY created_at_ms, model_call_id')
       .map((row) => row.status);
     expect(statuses).toEqual(['TRANSIENT_FAILURE', 'SUCCEEDED']);
+  });
+
+  it('extends the held owner lease so a configured model timeout is not silently clipped', async () => {
+    // Keep this deliberately tiny: the provider reply outlives the base
+    // lease but remains inside the configured model timeout. Before the
+    // renewal fix this deterministic request timed out around 40ms.
+    cognitionClaimLeaseMs = 40;
+    modelTimeoutMs = 200;
+    server.respond = (body) => ({
+      status: 200,
+      body: server.validBatch(body),
+      delayMs: 80,
+    });
+    const target = captureText('lease-extension-target', 'native-turn-lease');
+    const { operationId } = submit({
+      targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [target.evidenceSpanId] },
+    });
+
+    await driveUntilFinal(operationId);
+
+    expect(view(operationId)).toMatchObject({ state: 'completed', finalResult: 'SAVED' });
+    const modelCall = db.get<{ status: string; latency_ms: number }>(
+      'SELECT status, latency_ms FROM cg_model_calls WHERE operation_id = ?',
+      operationId,
+    );
+    expect(modelCall?.status).toBe('SUCCEEDED');
+    expect(modelCall?.latency_ms).toBeGreaterThanOrEqual(60);
   });
 
   it('fails instead of retrying when cognition.interpretation.max_rounds is exhausted', async () => {

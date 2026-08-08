@@ -141,6 +141,58 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
     expect(gateway.listAgents()[0]?.observed).toMatchObject({ state: 'CONNECTED' });
   });
 
+  it('keeps synthetic non-primary registrations out of every Connector lifecycle path', async () => {
+    const fixtureIds = ['fixture-01', 'fixture-02', 'fixture-03', 'fixture-04'];
+    for (const fixtureId of fixtureIds) {
+      db.run(
+        `INSERT INTO uc_agent_registrations
+           (agent_registration_id, agent_type, agent_instance_key, created_at_ms, updated_at_ms)
+         VALUES (?, 'codex', ?, 1, 1)`,
+        `agent-${fixtureId}`,
+        fixtureId,
+      );
+      db.run(
+        `INSERT INTO uc_agent_connection_preferences
+           (agent_registration_id, preference, updated_at_ms)
+         VALUES (?, 'disabled', 1)`,
+        `agent-${fixtureId}`,
+      );
+    }
+
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+    const primary = userControl.getPrimaryAgentConnection('codex');
+    expect(primary).not.toBeNull();
+    expect(gateway.listAgents()).toEqual([
+      expect.objectContaining({ agentRegistrationId: primary?.agentRegistrationId, agentType: 'codex' }),
+    ]);
+
+    await gateway.handleBootstrapHandshake(HANDSHAKE);
+    expect(
+      db.all<{ agent_registration_id: string }>(
+        `SELECT agent_registration_id FROM uc_local_agent_bindings ORDER BY agent_registration_id`,
+      ),
+    ).toEqual([{ agent_registration_id: primary?.agentRegistrationId }]);
+    expect(
+      db.all<{ agent_registration_id: string }>(
+        `SELECT agent_registration_id FROM lag_agent_sessions ORDER BY agent_registration_id`,
+      ),
+    ).toEqual([{ agent_registration_id: primary?.agentRegistrationId }]);
+    expect(
+      db.get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM uc_local_agent_bindings
+         WHERE agent_registration_id IN (${fixtureIds.map(() => '?').join(', ')})`,
+        ...fixtureIds.map((fixtureId) => `agent-${fixtureId}`),
+      )?.n,
+    ).toBe(0);
+    expect(
+      db.get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM lag_agent_sessions
+         WHERE agent_registration_id IN (${fixtureIds.map(() => '?').join(', ')})`,
+        ...fixtureIds.map((fixtureId) => `agent-${fixtureId}`),
+      )?.n,
+    ).toBe(0);
+  });
+
   it('reuses the binding and generation across restarts of a conversation', async () => {
     const first = await gateway.handleBootstrapHandshake(HANDSHAKE);
     const second = await gateway.handleBootstrapHandshake({

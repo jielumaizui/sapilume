@@ -4,6 +4,10 @@ import type { SqliteDatabase } from './database.js';
 
 const MIGRATION_NAME = /^(\d+)_[a-z0-9_]+\.sql$/;
 const F1_SOURCE_PROJECT_EVIDENCE_SPANS_MIGRATION = '0018_f1_source_project_evidence_spans.sql';
+const FOREIGN_KEY_REBUILD_MIGRATIONS = new Set([
+  '0033_f1_agent_registration_instances.sql',
+  '0034_f1_temporal_validity.sql',
+]);
 
 /**
  * The released F0 desktop database marked the session-scoped Source shape as
@@ -49,7 +53,8 @@ export function highestAvailableMigrationVersion(migrationsDir: string): number 
  * back its transaction so core never serves a half-applied schema; already
  * applied versions are never re-run and out-of-order versions are rejected.
  */
-export function runMigrations(db: SqliteDatabase, migrationsDir: string): number[] {  db.exec(`
+export function runMigrations(db: SqliteDatabase, migrationsDir: string): number[] {
+  db.exec(`
     CREATE TABLE IF NOT EXISTS app_schema_migrations (
       version INTEGER PRIMARY KEY,
       applied_at_ms INTEGER NOT NULL
@@ -88,17 +93,41 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
       throw new Error(`forward-only migration violation: ${file} (already at ${maxApplied})`);
     }
     const sql = readFileSync(join(migrationsDir, file), 'utf8');
-    db.transaction(() => {
-      if (file === F1_SOURCE_PROJECT_EVIDENCE_SPANS_MIGRATION) {
-        normalizeHistoricalV17SourceTurnColumns(db);
+    const rebuildsForeignKeyParents = FOREIGN_KEY_REBUILD_MIGRATIONS.has(file);
+    const foreignKeysWereEnabled =
+      rebuildsForeignKeyParents && db.pragmaValue<number>('foreign_keys') === 1;
+
+    // SQLite cannot replace a referenced parent table while foreign keys are
+    // enforced, even when the replacement has the same name and all child
+    // rows remain valid. These two forward migrations deliberately rebuild
+    // such parents. Scope the suspension to them, preserve the caller's
+    // setting, and validate the fully rebuilt graph before recording success.
+    if (foreignKeysWereEnabled) {
+      db.exec('PRAGMA foreign_keys = OFF');
+    }
+    try {
+      db.transaction(() => {
+        if (file === F1_SOURCE_PROJECT_EVIDENCE_SPANS_MIGRATION) {
+          normalizeHistoricalV17SourceTurnColumns(db);
+        }
+        db.exec(sql);
+        if (
+          rebuildsForeignKeyParents &&
+          db.all<{ table: string }>('PRAGMA foreign_key_check').length > 0
+        ) {
+          throw new Error(`foreign-key integrity failure after ${file}`);
+        }
+        db.run(
+          'INSERT INTO app_schema_migrations (version, applied_at_ms) VALUES (?, ?)',
+          version,
+          Date.now(),
+        );
+      });
+    } finally {
+      if (foreignKeysWereEnabled) {
+        db.exec('PRAGMA foreign_keys = ON');
       }
-      db.exec(sql);
-      db.run(
-        'INSERT INTO app_schema_migrations (version, applied_at_ms) VALUES (?, ?)',
-        version,
-        Date.now(),
-      );
-    });
+    }
     appliedNow.push(version);
     applied.add(version);
     maxApplied = version;

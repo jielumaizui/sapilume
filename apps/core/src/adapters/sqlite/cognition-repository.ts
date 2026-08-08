@@ -17,6 +17,8 @@ import {
   CognitionScopeSchema,
   CognitionTypeSchema,
   CognitionModelUncertaintySchema,
+  TemporalValiditySchema,
+  type TemporalValidity,
 } from '../../modules/cognition/cognition-model-port.js';
 import type {
   CognitionCommandFinalization,
@@ -82,6 +84,65 @@ const WindowPlanSchema = z
   })
   .strict();
 
+function temporalColumns(value: TemporalValidity): {
+  readonly kind: TemporalValidity['kind'];
+  readonly effectiveFromMs: number | null;
+  readonly expiresAtMs: number | null;
+} {
+  // The Cognition owner validates model output before this adapter is called;
+  // parse again at the persistence seam so a malformed direct repository
+  // caller cannot smuggle a SQLite REAL/NaN temporal value into canonical
+  // truth merely by escaping TypeScript's structural type.
+  const parsed = TemporalValiditySchema.safeParse(value);
+  if (!parsed.success) {
+    throw new CognitionStateCorrupt();
+  }
+  switch (parsed.data.kind) {
+    case 'STANDING':
+      return { kind: parsed.data.kind, effectiveFromMs: null, expiresAtMs: null };
+    case 'EFFECTIVE_FROM':
+      return {
+        kind: parsed.data.kind,
+        effectiveFromMs: parsed.data.effectiveFromMs,
+        expiresAtMs: null,
+      };
+    case 'EXPIRES_AT':
+      return {
+        kind: parsed.data.kind,
+        effectiveFromMs: null,
+        expiresAtMs: parsed.data.expiresAtMs,
+      };
+    case 'EFFECTIVE_DURING':
+      return {
+        kind: parsed.data.kind,
+        effectiveFromMs: parsed.data.effectiveFromMs,
+        expiresAtMs: parsed.data.expiresAtMs,
+      };
+  }
+}
+
+function temporalValidityFromRow(
+  temporalValidity: string,
+  effectiveFromMs: number | null,
+  expiresAtMs: number | null,
+): TemporalValidity {
+  const raw: unknown =
+    temporalValidity === 'STANDING'
+      ? { kind: temporalValidity }
+      : temporalValidity === 'EFFECTIVE_FROM'
+        ? { kind: temporalValidity, effectiveFromMs }
+        : temporalValidity === 'EXPIRES_AT'
+          ? { kind: temporalValidity, expiresAtMs }
+          : temporalValidity === 'EFFECTIVE_DURING'
+            ? { kind: temporalValidity, effectiveFromMs, expiresAtMs }
+            : { kind: temporalValidity };
+  const parsed = TemporalValiditySchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new CognitionStateCorrupt();
+  }
+  return parsed.data;
+}
+
 const DistillationStateSchema = z
   .object({
     subjectKey: z.string().min(1),
@@ -114,6 +175,7 @@ const RevisionHeadSchema = z
       commandId: z.string().min(1),
     }).strict().nullable(),
     allowedInfluence: z.array(AllowedInfluenceSchema).min(1),
+    temporalValidity: TemporalValiditySchema,
     uncertainty: CognitionModelUncertaintySchema,
     assertion: z.enum(['USER_CONFIRMED', 'AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']),
     revisionCreatedAtMs: z.number().int().nonnegative(),
@@ -135,6 +197,9 @@ interface RevisionHeadRow {
   scope_authorization_kind: 'COMMAND_TEXT' | 'BROWSER_SCOPE_DIALOG' | null;
   scope_authorization_command_id: string | null;
   allowed_influence_json: string;
+  temporal_validity: string;
+  effective_from_ms: number | null;
+  expires_at_ms: number | null;
   uncertainty: string;
   assertion: string;
   created_at_ms: number;
@@ -147,7 +212,8 @@ const REVISION_HEAD_SELECT = `SELECT revision.cognitive_revision_id, revision.co
        revision.statement, revision.type, revision.effective_scope,
        revision.scope_project_id, revision.scope_agent_registration_id,
        revision.scope_authorization_kind, revision.scope_authorization_command_id,
-       revision.allowed_influence_json, revision.uncertainty, revision.assertion, revision.created_at_ms,
+       revision.allowed_influence_json, revision.temporal_validity, revision.effective_from_ms,
+       revision.expires_at_ms, revision.uncertainty, revision.assertion, revision.created_at_ms,
        cognition.lifecycle, cognition.current_revision_id, revision.deleted_at_ms
   FROM cg_revisions AS revision
   JOIN cg_cognitions AS cognition ON cognition.cognition_id = revision.cognition_id`;
@@ -215,7 +281,7 @@ const InterpretationRecordSchema = z
     proposedScope: CognitionScopeSchema,
     proposedAllowedInfluence: z.array(AllowedInfluenceSchema).min(1),
     persistence: CognitionPersistenceSchema,
-    temporalValidity: z.literal('STANDING'),
+    temporalValidity: TemporalValiditySchema,
     uncertainty: CognitionModelUncertaintySchema,
     targetSpanIds: z.array(z.string().min(1)).min(1),
     sourceRevisionIds: z.array(z.string().min(1)),
@@ -247,7 +313,7 @@ const ProposalRecordSchema = z
     scopeProjectId: z.string().min(1),
     scopeAgentRegistrationId: z.string().min(1).nullable(),
     effectiveAllowedInfluence: z.array(AllowedInfluenceSchema).min(1),
-    temporalValidity: z.literal('STANDING'),
+    temporalValidity: TemporalValiditySchema,
     disposition: z.enum(['COMMITTED', 'NO_CHANGE_IDEMPOTENT', 'DEFERRED']),
     cognitionId: z.string().min(1).nullable(),
     createdAtMs: z.number().int(),
@@ -697,14 +763,16 @@ export class SqliteCognitionRepository implements CognitionRepository {
   }
 
   insertInterpretation(record: CognitionInterpretationInsert): void {
+    const temporal = temporalColumns(record.temporalValidity);
     this.requireOne(
       this.db.run(
         `INSERT INTO cg_interpretations
            (interpretation_id, operation_id, model_call_id, round_no, statement,
             proposed_type, proposed_scope, proposed_allowed_influence_json, persistence,
-            temporal_validity, uncertainty, target_span_refs_json, source_revision_refs_json,
+            temporal_validity, effective_from_ms, expires_at_ms, uncertainty,
+            target_span_refs_json, source_revision_refs_json,
             relation_kind, relation_revision_id, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.interpretationId,
         record.operationId,
         record.modelCallId,
@@ -714,7 +782,9 @@ export class SqliteCognitionRepository implements CognitionRepository {
         record.proposedScope,
         JSON.stringify(record.proposedAllowedInfluence),
         record.persistence,
-        record.temporalValidity,
+        temporal.kind,
+        temporal.effectiveFromMs,
+        temporal.expiresAtMs,
         record.uncertainty,
         JSON.stringify(record.targetSpanIds),
         JSON.stringify(record.sourceRevisionIds),
@@ -737,6 +807,8 @@ export class SqliteCognitionRepository implements CognitionRepository {
       proposed_allowed_influence_json: string;
       persistence: string;
       temporal_validity: string;
+      effective_from_ms: number | null;
+      expires_at_ms: number | null;
       uncertainty: string;
       target_span_refs_json: string;
       source_revision_refs_json: string;
@@ -761,7 +833,11 @@ export class SqliteCognitionRepository implements CognitionRepository {
           proposedScope: row.proposed_scope,
           proposedAllowedInfluence: JSON.parse(row.proposed_allowed_influence_json),
           persistence: row.persistence,
-          temporalValidity: row.temporal_validity,
+          temporalValidity: temporalValidityFromRow(
+            row.temporal_validity,
+            row.effective_from_ms,
+            row.expires_at_ms,
+          ),
           uncertainty: row.uncertainty,
           targetSpanIds: JSON.parse(row.target_span_refs_json),
           sourceRevisionIds: JSON.parse(row.source_revision_refs_json),
@@ -789,6 +865,8 @@ export class SqliteCognitionRepository implements CognitionRepository {
       scope_agent_registration_id: string | null;
       effective_allowed_influence_json: string;
       temporal_validity: string;
+      effective_from_ms: number | null;
+      expires_at_ms: number | null;
       disposition: string;
       cognition_id: string | null;
       created_at_ms: number;
@@ -811,7 +889,11 @@ export class SqliteCognitionRepository implements CognitionRepository {
       scopeProjectId: row.scope_project_id,
       scopeAgentRegistrationId: row.scope_agent_registration_id,
       effectiveAllowedInfluence: JSON.parse(row.effective_allowed_influence_json),
-      temporalValidity: row.temporal_validity,
+      temporalValidity: temporalValidityFromRow(
+        row.temporal_validity,
+        row.effective_from_ms,
+        row.expires_at_ms,
+      ),
       disposition: row.disposition,
       cognitionId: row.cognition_id,
       createdAtMs: row.created_at_ms,
@@ -823,14 +905,15 @@ export class SqliteCognitionRepository implements CognitionRepository {
   }
 
   insertProposal(record: CognitionProposalInsert): void {
+    const temporal = temporalColumns(record.temporalValidity);
     this.requireOne(
       this.db.run(
         `INSERT INTO cg_proposals
            (proposal_id, proposal_identity, operation_id, canonical_statement,
             statement_digest, type, effective_scope, scope_project_id,
             scope_agent_registration_id, effective_allowed_influence_json,
-            temporal_validity, disposition, cognition_id, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            temporal_validity, effective_from_ms, expires_at_ms, disposition, cognition_id, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.proposalId,
         record.proposalIdentity,
         record.operationId,
@@ -841,7 +924,9 @@ export class SqliteCognitionRepository implements CognitionRepository {
         record.scopeProjectId,
         record.scopeAgentRegistrationId,
         JSON.stringify(record.effectiveAllowedInfluence),
-        record.temporalValidity,
+        temporal.kind,
+        temporal.effectiveFromMs,
+        temporal.expiresAtMs,
         record.disposition,
         record.cognitionId,
         record.createdAtMs,
@@ -851,6 +936,7 @@ export class SqliteCognitionRepository implements CognitionRepository {
 
   insertCognitionWithFirstRevision(record: CognitionCommitInsert): void {
     this.requireScopeAuthorization(record.effectiveScope, record.scopeAuthorization);
+    const temporal = temporalColumns(record.temporalValidity);
     this.requireOne(
       this.db.run(
         `INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
@@ -865,9 +951,10 @@ export class SqliteCognitionRepository implements CognitionRepository {
         `INSERT INTO cg_revisions
            (cognitive_revision_id, cognition_id, revision_no, statement, type,
             effective_scope, scope_project_id, scope_agent_registration_id,
-            allowed_influence_json, temporal_validity, uncertainty, assertion,
+            allowed_influence_json, temporal_validity, effective_from_ms, expires_at_ms,
+            uncertainty, assertion,
             created_by_operation_id, scope_authorization_kind, scope_authorization_command_id, created_at_ms)
-         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.revisionId,
         record.cognitionId,
         record.statement,
@@ -876,7 +963,9 @@ export class SqliteCognitionRepository implements CognitionRepository {
         record.scopeProjectId,
         record.scopeAgentRegistrationId,
         JSON.stringify(record.allowedInfluence),
-        record.temporalValidity,
+        temporal.kind,
+        temporal.effectiveFromMs,
+        temporal.expiresAtMs,
         record.uncertainty,
         record.assertion,
         record.createdByOperationId,
@@ -1137,6 +1226,11 @@ export class SqliteCognitionRepository implements CognitionRepository {
           ? null
           : { kind: row.scope_authorization_kind, commandId: row.scope_authorization_command_id },
       allowedInfluence: JSON.parse(row.allowed_influence_json),
+      temporalValidity: temporalValidityFromRow(
+        row.temporal_validity,
+        row.effective_from_ms,
+        row.expires_at_ms,
+      ),
       uncertainty: row.uncertainty,
       assertion: row.assertion,
       revisionCreatedAtMs: row.created_at_ms,
@@ -1315,14 +1409,16 @@ export class SqliteCognitionRepository implements CognitionRepository {
 
   insertRevisionSuccessor(record: CognitionSuccessorInsert): void {
     this.requireScopeAuthorization(record.effectiveScope, record.scopeAuthorization);
+    const temporal = temporalColumns(record.temporalValidity);
     this.requireOne(
       this.db.run(
         `INSERT INTO cg_revisions
            (cognitive_revision_id, cognition_id, revision_no, statement, type,
             effective_scope, scope_project_id, scope_agent_registration_id,
-            allowed_influence_json, temporal_validity, uncertainty, assertion,
+            allowed_influence_json, temporal_validity, effective_from_ms, expires_at_ms,
+            uncertainty, assertion,
             created_by_operation_id, scope_authorization_kind, scope_authorization_command_id, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'STANDING', ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.revisionId,
         record.cognitionId,
         record.revisionNo,
@@ -1332,6 +1428,9 @@ export class SqliteCognitionRepository implements CognitionRepository {
         record.scopeProjectId,
         record.scopeAgentRegistrationId,
         JSON.stringify(record.allowedInfluence),
+        temporal.kind,
+        temporal.effectiveFromMs,
+        temporal.expiresAtMs,
         record.uncertainty,
         record.assertion,
         record.createdByOperationId,

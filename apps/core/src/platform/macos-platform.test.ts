@@ -9,7 +9,7 @@ import {
 } from './macos-platform.js';
 
 describe('macOS SecureCredentialStore adapter', () => {
-  it('writes a Keychain secret through stdin (prompt pair) and never argv', async () => {
+  it('passes a Keychain secret as a prompt pair and never through argv', async () => {
     const commands: SecurityCommand[] = [];
     const runner: SecurityCommandRunner = {
       run: (command) => {
@@ -34,7 +34,7 @@ describe('macOS SecureCredentialStore adapter', () => {
           'installation-1',
           '-w',
         ],
-        // The CLI prompts "password data" + "retype password": both lines.
+        // The platform runner supplies the CLI prompt pair: both values.
         stdin: 'top-secret\ntop-secret\n',
       },
       {

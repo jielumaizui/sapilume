@@ -1,8 +1,8 @@
 # Sapilume 代码仓库
 
-> 当前状态：P1_F0_REVIEW_REMEDIATED / F0_WEB_A_PLUS_COMPLETE / F0_12_REVALIDATED / F1_00_TO_F1_10_AUDIT_REMEDIATED / F1_11_NEXT
-> 产品阶段：F0-01—F0-12 与 F0 Web A+ 已实现并完成连片根因深审。P1-F1 核心认知闭环已获用户当前任务明确执行授权，按 F1-00—F1-11 串行推进；执行记录见 `docs/f1-execution-record.md`。
-> F1 审计修复：`1a4eb0bc8e846311ad8da66a5586722a48c7a477` 已闭合 2026-08-08 深度审核的十项根因；下一切片仅为 F1-11。
+> 当前状态：P1_F0_REVIEW_REMEDIATED / F0_WEB_A_PLUS_COMPLETE / F0_12_REVALIDATED / F1_00_TO_F1_10_AUDIT_REMEDIATED / F1_11_VERIFIED / P1_F1_IMPLEMENTED / P1_MVP_COMPLETE / CUTOVER_NOT_STARTED
+> 产品阶段：F0-01—F0-12 与 F0 Web A+ 已实现并完成连片根因深审；P1-F1 核心认知闭环 F1-00—F1-11 已按授权完成。执行证据、隔离真实 Codex/模型链与剩余非 P1 范围见 `docs/f1-execution-record.md`。
+> F1 审计修复：`1a4eb0bc8e846311ad8da66a5586722a48c7a477` 已闭合 2026-08-08 深度审核的十项根因；F1-11 以前向 migration `0033`/`0034` 完成四条**断连合成** Codex registration 语料、TemporalValidity 与真实隔离链验收，不代表 P2 多 Agent 接入已启动。
 
 ## 普通使用说明
 

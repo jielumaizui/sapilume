@@ -3,6 +3,8 @@ import type { CognitionScopeAuthorizationPort } from '../cognition/cognition.js'
 import { userTextAuthorizesUserGlobalScope } from './cognition-scope-authorization.js';
 import {
   classifyModelEndpoint,
+  PRIMARY_AGENT_INSTANCE_KEY,
+  type AgentInstanceKey,
   type AgentConnection,
   type AgentConnectionPreference,
   type AgentProjectMapping,
@@ -39,10 +41,14 @@ export interface UserControlRepository {
   renameProject(projectId: string, name: string): boolean;
   setDefaultProject(userId: string, projectId: string): boolean;
   listAgentConnections(): AgentConnection[];
-  findAgentConnection(agentType: SupportedAgentType): AgentConnection | null;
+  findAgentConnection(
+    agentType: SupportedAgentType,
+    agentInstanceKey: AgentInstanceKey,
+  ): AgentConnection | null;
   getAgentConnection(agentRegistrationId: string): AgentConnection | null;
   insertAgentRegistration(
     agentType: SupportedAgentType,
+    agentInstanceKey: AgentInstanceKey,
     preference: AgentConnectionPreference,
   ): AgentConnection;
   setAgentConnectionPreference(
@@ -229,6 +235,8 @@ export class UserControl implements UserControlAccessPort, CognitionScopeAuthori
   constructor(
     private readonly repository: UserControlRepository,
     private readonly modelProfiles: ModelProfileRepository | null = null,
+    /** Physical CWD identity belongs at the platform boundary, not in SQLite. */
+    private readonly canonicalizeCwd: (cwd: string) => string = (cwd) => cwd,
   ) {}
 
   /** Every stored CognitionModelProfile (non-secret state). */
@@ -566,15 +574,24 @@ export class UserControl implements UserControlAccessPort, CognitionScopeAuthori
     agentType: SupportedAgentType,
     preference: AgentConnectionPreference,
   ): AgentConnection {
-    const existing = this.repository.findAgentConnection(agentType);
+    const existing = this.repository.findAgentConnection(agentType, PRIMARY_AGENT_INSTANCE_KEY);
     if (existing !== null) {
       return existing;
     }
-    return this.repository.insertAgentRegistration(agentType, preference);
+    return this.repository.insertAgentRegistration(
+      agentType,
+      PRIMARY_AGENT_INSTANCE_KEY,
+      preference,
+    );
   }
 
   listAgentConnections(): AgentConnection[] {
     return this.repository.listAgentConnections();
+  }
+
+  /** Production Connector paths are intentionally pinned to P1's primary instance. */
+  getPrimaryAgentConnection(agentType: SupportedAgentType): AgentConnection | null {
+    return this.repository.findAgentConnection(agentType, PRIMARY_AGENT_INSTANCE_KEY);
   }
 
   getAgentConnection(agentRegistrationId: string): AgentConnection | null {
@@ -651,7 +668,10 @@ export class UserControl implements UserControlAccessPort, CognitionScopeAuthori
     if (this.repository.getProject(input.projectId) === null) {
       throw new ProjectUnknown(input.projectId);
     }
-    const key = input.key.trim();
+    const key =
+      input.kind === 'cwd'
+        ? this.normalizeCwdKey(input.key, { rejectEmpty: true })
+        : input.key.trim();
     if (key.length === 0) {
       throw new UserControlStateCorrupt();
     }
@@ -692,17 +712,19 @@ export class UserControl implements UserControlAccessPort, CognitionScopeAuthori
           input.nativeSessionId,
         )
       : null;
-    const cwdHit = input.cwd
-      ? this.repository.findAgentProjectMapping(input.agentRegistrationId, null, 'cwd', input.cwd)
-      : null;
+    const cwdHits = input.cwd ? this.findEquivalentCwdMappings(input.agentRegistrationId, input.cwd) : [];
+    const candidateProjectIds = [
+      ...(sessionHit === null ? [] : [sessionHit.projectId]),
+      ...cwdHits.map((mapping) => mapping.projectId),
+    ].filter((projectId, index, all) => all.indexOf(projectId) === index);
 
-    if (sessionHit !== null && cwdHit !== null && sessionHit.projectId !== cwdHit.projectId) {
+    if (candidateProjectIds.length > 1) {
       return {
         outcome: 'AMBIGUOUS',
-        candidateProjectIds: [sessionHit.projectId, cwdHit.projectId],
+        candidateProjectIds,
       };
     }
-    const exact = sessionHit ?? cwdHit;
+    const exact = sessionHit ?? cwdHits[0] ?? null;
     if (exact !== null) {
       // A mapping pointing at a vanished Project is corruption, not a
       // fallback candidate.
@@ -723,6 +745,44 @@ export class UserControl implements UserControlAccessPort, CognitionScopeAuthori
       return { outcome: 'AUTHORIZED_DEFAULT', projectId: connection.defaultProjectId };
     }
     return { outcome: 'UNBOUND' };
+  }
+
+  private normalizeCwdKey(rawCwd: string, options: { rejectEmpty: boolean }): string {
+    const trimmed = rawCwd.trim();
+    if (trimmed.length === 0) {
+      if (options.rejectEmpty) {
+        throw new UserControlStateCorrupt();
+      }
+      return '';
+    }
+    const canonical = this.canonicalizeCwd(trimmed).trim();
+    if (canonical.length === 0) {
+      throw new UserControlStateCorrupt();
+    }
+    return canonical;
+  }
+
+  /**
+   * A forward write stores the platform's canonical path. During the F1-11
+   * rollout, historical rows may still use an alias such as /tmp, so compare
+   * their physical identities too. More than one Project is deliberately an
+   * ambiguity, never a silent migration or a default-project fallback.
+   */
+  private findEquivalentCwdMappings(
+    agentRegistrationId: string,
+    cwd: string,
+  ): AgentProjectMapping[] {
+    const canonicalCwd = this.normalizeCwdKey(cwd, { rejectEmpty: false });
+    if (canonicalCwd.length === 0) {
+      return [];
+    }
+    return this.repository
+      .listAgentProjectMappings(agentRegistrationId)
+      .filter(
+        (mapping) =>
+          mapping.kind === 'cwd' &&
+          this.normalizeCwdKey(mapping.key, { rejectEmpty: true }) === canonicalCwd,
+      );
   }
 
   /** Atomically records the binding credential account and its secret fingerprint. */

@@ -63,6 +63,36 @@ describe('cognition model output schema (F1-04)', () => {
     ).toBe(false);
   });
 
+  it('requires a structurally valid, ordered temporal fact', () => {
+    const batch = fixture('valid-batch.json') as {
+      interpretations: Array<Record<string, unknown>>;
+    };
+    const validInterval = structuredClone(batch);
+    validInterval.interpretations[0]!.temporalValidity = {
+      kind: 'EFFECTIVE_DURING',
+      effectiveFromMs: 1_700_000_000_000,
+      expiresAtMs: 1_700_000_000_001,
+    };
+    expect(CognitionInterpretationBatchSchema.safeParse(validInterval).success).toBe(true);
+
+    const invalidInterval = structuredClone(validInterval);
+    invalidInterval.interpretations[0]!.temporalValidity = {
+      kind: 'EFFECTIVE_DURING',
+      effectiveFromMs: 1_700_000_000_001,
+      expiresAtMs: 1_700_000_000_001,
+    };
+    expect(CognitionInterpretationBatchSchema.safeParse(invalidInterval).success).toBe(false);
+
+    for (const malformedTime of [1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      const invalidTimestamp = structuredClone(batch);
+      invalidTimestamp.interpretations[0]!.temporalValidity = {
+        kind: 'EFFECTIVE_FROM',
+        effectiveFromMs: malformedTime,
+      };
+      expect(CognitionInterpretationBatchSchema.safeParse(invalidTimestamp).success).toBe(false);
+    }
+  });
+
   it('covers exactly the seven F1 cognition types in both contracts', () => {
     expect(COGNITION_TYPES).toHaveLength(7);
     const jsonSchemaTypes = (
@@ -90,11 +120,16 @@ describe('cognition model output schema (F1-04)', () => {
     )['interpretations'] as Record<string, unknown>;
     const items = interpretations['items'] as Record<string, unknown>;
     expect(items['required']).toContain('relation');
+    expect(items['required']).toContain('temporalValidity');
     const relation = (items['properties'] as Record<string, unknown>)['relation'] as Record<
       string,
       unknown
     >;
     expect(relation['anyOf']).toHaveLength(2);
+    const temporalValidity = (items['properties'] as Record<string, unknown>)[
+      'temporalValidity'
+    ] as Record<string, unknown>;
+    expect(temporalValidity['oneOf']).toHaveLength(4);
   });
 
   it('narrows a request schema to its exact reference windows and permits no relation without candidates', () => {
@@ -124,7 +159,11 @@ describe('cognition model output schema (F1-04)', () => {
       ...buildProfileSmokeRequest('candidate-window'),
       allowedTypes: ['OperationalLearning'],
       candidateRevisions: [
-        { revisionId: 'candidate-revision-1', statement: 'The orchard has three trees.' },
+        {
+          revisionId: 'candidate-revision-1',
+          statement: 'The orchard has three trees.',
+          temporalValidity: { kind: 'STANDING' },
+        },
       ],
     });
     const interpretations = (schema['properties'] as Record<string, unknown>)[

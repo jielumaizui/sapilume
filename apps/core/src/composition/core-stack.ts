@@ -30,6 +30,7 @@ import { ConnectorCaptureLifecycle } from '../gateway/local-agent-gateway/connec
 import { ConnectorCaptureWork } from '../gateway/local-agent-gateway/connector-capture-work.js';
 import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
 import { MacosCodexProbe } from '../platform/macos-codex-probe.js';
+import { canonicalizeCwdIdentity } from '../platform/cwd-identity.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
@@ -147,6 +148,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const userControl = new UserControl(
     new SqliteUserControlRepository(database),
     new SqliteModelProfileRepository(database),
+    canonicalizeCwdIdentity,
   );
   // S-5 (F1-04): the model-processing eligibility check now has its real
   // consumer; a grant's providerId is the exact profile identity and resolves
@@ -330,6 +332,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     outputBudgetChars: () => configurationCatalog.effectiveContextOutputBudgetChars(),
     maxItems: () => configurationCatalog.effectiveContextMaxItems(),
     retentionDays: () => configurationCatalog.effectiveContextPackReceiptRetentionDays(),
+    nowMs: () => Date.now(),
   });
   // Context-owned maintenance is explicit, never an incidental write in a
   // delivery prepare path. The same stack rebuild path runs after restore.

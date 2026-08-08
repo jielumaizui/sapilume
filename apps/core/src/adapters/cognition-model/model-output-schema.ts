@@ -1,14 +1,10 @@
-import { z } from 'zod';
 import {
   ALLOWED_INFLUENCES,
-  AllowedInfluenceSchema,
   COGNITION_TYPES,
-  CognitionModelUncertaintySchema,
-  CognitionPersistenceSchema,
-  CognitionRelationJudgmentKindSchema,
-  CognitionScopeSchema,
-  CognitionTypeSchema,
-  type CognitionInterpretationBatch,
+  COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS,
+  COGNITION_MODEL_OUTPUT_MAX_REFERENCES,
+  COGNITION_MODEL_OUTPUT_MAX_STATEMENT_CHARS,
+  CognitionInterpretationBatchSchema as CognitionInterpretationBatchOwnerSchema,
   type CognitionModelRequest,
 } from '../../modules/cognition/cognition-model-port.js';
 
@@ -23,54 +19,49 @@ import {
  * are pinned together by tests.
  */
 
-export const COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS = 8;
-export const COGNITION_MODEL_OUTPUT_MAX_REFERENCES = 16;
-export const COGNITION_MODEL_OUTPUT_MAX_STATEMENT_CHARS = 2000;
+const TEMPORAL_VALIDITY_JSON_SCHEMA: Record<string, unknown> = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['kind'],
+      properties: { kind: { enum: ['STANDING'] } },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['kind', 'effectiveFromMs'],
+      properties: {
+        kind: { enum: ['EFFECTIVE_FROM'] },
+        effectiveFromMs: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['kind', 'expiresAtMs'],
+      properties: {
+        kind: { enum: ['EXPIRES_AT'] },
+        expiresAtMs: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['kind', 'effectiveFromMs', 'expiresAtMs'],
+      properties: {
+        kind: { enum: ['EFFECTIVE_DURING'] },
+        effectiveFromMs: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+        expiresAtMs: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+      },
+    },
+  ],
+};
 
-export const CognitionInterpretationBatchSchema = z
-  .object({
-    interpretations: z
-      .array(
-        z
-          .object({
-            statement: z.string().min(1).max(COGNITION_MODEL_OUTPUT_MAX_STATEMENT_CHARS),
-            type: CognitionTypeSchema,
-            targetSpanIds: z
-              .array(z.string().min(1))
-              .min(1)
-              .max(COGNITION_MODEL_OUTPUT_MAX_REFERENCES),
-            sourceRevisionIds: z
-              .array(z.string().min(1))
-              .max(COGNITION_MODEL_OUTPUT_MAX_REFERENCES),
-            uncertainty: CognitionModelUncertaintySchema,
-            scope: CognitionScopeSchema,
-            allowedInfluence: z.array(AllowedInfluenceSchema).min(1).max(ALLOWED_INFLUENCES.length),
-            persistence: CognitionPersistenceSchema,
-            relation: z
-              .object({
-                revisionId: z.string().min(1),
-                kind: CognitionRelationJudgmentKindSchema,
-              })
-              .strict()
-              .nullable(),
-          })
-          .strict(),
-      )
-      .min(1)
-      .max(COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS),
-  })
-  .strict();
-
-/**
- * Compile-time guard: the Zod boundary stays assignable to the port contract
- * (its arrays are mutable; the port reads them as readonly).
- */
-type _BatchMatchesPort =
-  z.infer<typeof CognitionInterpretationBatchSchema> extends CognitionInterpretationBatch
-    ? true
-    : never;
-const _batchMatchesPort: _BatchMatchesPort = true;
-void _batchMatchesPort;
+// The adapter and Cognition owner deliberately share the same structural
+// schema. The adapter validates provider output early; the owner validates
+// every CognitionModelPort result again before any durable write.
+export const CognitionInterpretationBatchSchema = CognitionInterpretationBatchOwnerSchema;
 
 /** The JSON Schema mirror sent in `response_format` (strict, closed, bounded). */
 export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown> = {
@@ -94,6 +85,7 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
           'scope',
           'allowedInfluence',
           'persistence',
+          'temporalValidity',
           'relation',
         ],
         properties: {
@@ -123,6 +115,7 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
             items: { enum: [...ALLOWED_INFLUENCES] },
           },
           persistence: { enum: ['DURABLE', 'TASK_LOCAL'] },
+          temporalValidity: TEMPORAL_VALIDITY_JSON_SCHEMA,
           relation: {
             anyOf: [
               {

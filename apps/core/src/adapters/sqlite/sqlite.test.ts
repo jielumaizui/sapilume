@@ -95,7 +95,7 @@ function sha256Hex(payload: string): string {
   return `sha256:${createHash('sha256').update(payload, 'utf8').digest('hex')}`;
 }
 
-function migrationVersions(first: number, last = 32): number[] {
+function migrationVersions(first: number, last = 34): number[] {
   return Array.from({ length: last - first + 1 }, (_, index) => first + index);
 }
 
@@ -198,6 +198,160 @@ describe('sqlite adapter', () => {
     ]) {
       expect(names).toContain(expected);
     }
+  });
+
+  it('forward-migrates primary references and historical Cognition facts into the F1-11 shapes', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    const v32Migrations = migrationsThrough(dir, 'v32-migrations', 32);
+    expect(runMigrations(db, v32Migrations)).toEqual(migrationVersions(1, 32));
+
+    db.exec(`
+      INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+      VALUES ('project-1', 'Migration Project', 1, 1);
+      INSERT INTO uc_agent_registrations
+        (agent_registration_id, agent_type, default_project_id, created_at_ms, updated_at_ms)
+      VALUES ('agent-legacy', 'codex', 'project-1', 1, 1);
+      INSERT INTO uc_agent_connection_preferences
+        (agent_registration_id, preference, updated_at_ms)
+      VALUES ('agent-legacy', 'enabled', 1);
+      INSERT INTO uc_local_agent_bindings
+        (binding_id, agent_registration_id, agent_installation_id, keychain_account, secret_hash,
+         status, created_at_ms, revoked_at_ms, observed_plugin_definition_digest)
+      VALUES ('binding-1', 'agent-legacy', 'installation-1', 'account-1', 'hash-1',
+              'active', 1, NULL, 'digest-1');
+      INSERT INTO lag_agent_sessions
+        (agent_session_id, agent_registration_id, generation, native_sessions_last_seen,
+         created_at_ms, closed_at_ms, connector_installation_id)
+      VALUES ('session-1', 'agent-legacy', 1, '{}', 1, NULL, 'installation-1');
+      INSERT INTO uc_agent_project_mappings
+        (mapping_id, agent_registration_id, connector_installation_id, kind, mapping_key,
+         project_id, created_at_ms, updated_at_ms)
+      VALUES ('mapping-1', 'agent-legacy', NULL, 'cwd', '/migration/project', 'project-1', 1, 1);
+      INSERT INTO lag_connector_turns
+        (turn_id, agent_registration_id, connector_installation_id, native_session_id, native_turn_id,
+         agent_session_generation, project_id, project_resolution, capture_permission_generation,
+         context_permission_generation, deletion_generation_observed, state, opened_at_ms)
+      VALUES ('turn-1', 'agent-legacy', 'installation-1', 'native-session-1', 'native-turn-1',
+              1, 'project-1', 'EXACT', 1, 1, 0, 'OPEN', 1);
+      INSERT INTO cg_triggers
+        (trigger_id, kind, source_revision_id, target_span_refs_json, context_span_refs_json,
+         observed_deletion_generation, processor_version, priority, created_at_ms, subject_key)
+      VALUES ('trigger-1', 'EXPLICIT_COMMAND', NULL, NULL, NULL, 0, 'migration-test', 1, 1, NULL);
+      INSERT INTO cg_operations
+        (operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms, terminal_at_ms)
+      VALUES ('operation-1', 'trigger-1', 'completed', 'sha256:migration-test', 1, 1, 1);
+      INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
+      VALUES ('cognition-1', 'revision-1', 'ACTIVE', 1),
+             ('cognition-2', 'revision-2', 'ACTIVE', 1);
+      INSERT INTO cg_revisions
+        (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope,
+         scope_project_id, scope_agent_registration_id, allowed_influence_json, temporal_validity,
+         uncertainty, assertion, created_by_operation_id, created_at_ms, deleted_at_ms,
+         delete_reason_code, scope_authorization_kind, scope_authorization_command_id)
+      VALUES
+        ('revision-1', 'cognition-1', 1, 'historical first fact', 'ProjectDecision', 'PROJECT',
+         'project-1', NULL, '["RETRIEVAL"]', 'STANDING', 'LOW', 'USER_CONFIRMED',
+         'operation-1', 1, NULL, NULL, NULL, NULL),
+        ('revision-2', 'cognition-2', 1, 'historical second fact', 'ProjectDecision', 'PROJECT',
+         'project-1', NULL, '["RETRIEVAL"]', 'STANDING', 'LOW', 'USER_CONFIRMED',
+         'operation-1', 1, NULL, NULL, NULL, NULL);
+      INSERT INTO cg_interpretations
+        (interpretation_id, operation_id, model_call_id, round_no, statement, proposed_type,
+         proposed_scope, proposed_allowed_influence_json, persistence, temporal_validity,
+         uncertainty, target_span_refs_json, source_revision_refs_json, created_at_ms,
+         relation_kind, relation_revision_id)
+      VALUES ('interpretation-1', 'operation-1', 'call-1', 1, 'historical first fact',
+              'ProjectDecision', 'PROJECT', '["RETRIEVAL"]', 'DURABLE', 'STANDING', 'LOW',
+              '["span-1"]', '["source-revision-1"]', 1, NULL, NULL);
+      INSERT INTO cg_proposals
+        (proposal_id, proposal_identity, operation_id, canonical_statement, statement_digest, type,
+         effective_scope, scope_project_id, scope_agent_registration_id,
+         effective_allowed_influence_json, temporal_validity, disposition, cognition_id, created_at_ms)
+      VALUES ('proposal-1', 'sha256:migration-proposal', 'operation-1', 'historical first fact',
+              'sha256:statement', 'ProjectDecision', 'PROJECT', 'project-1', NULL,
+              '["RETRIEVAL"]', 'STANDING', 'COMMITTED', 'cognition-1', 1);
+      INSERT INTO cg_semantic_relations
+        (relation_id, revision_id, related_revision_id, relation, created_by_operation_id, created_at_ms)
+      VALUES ('relation-1', 'revision-1', 'revision-2', 'CONTRADICTS', 'operation-1', 1);
+    `);
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([33, 34]);
+    expect(
+      db.get<{ agent_instance_key: string }>(
+        'SELECT agent_instance_key FROM uc_agent_registrations WHERE agent_registration_id = ?',
+        'agent-legacy',
+      ),
+    ).toEqual({ agent_instance_key: 'primary' });
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+    expect(
+      db.all<{ table_name: string; n: number }>(
+        `SELECT 'uc_local_agent_bindings' AS table_name, COUNT(*) AS n FROM uc_local_agent_bindings
+         UNION ALL SELECT 'lag_agent_sessions', COUNT(*) FROM lag_agent_sessions
+         UNION ALL SELECT 'uc_agent_project_mappings', COUNT(*) FROM uc_agent_project_mappings
+         UNION ALL SELECT 'lag_connector_turns', COUNT(*) FROM lag_connector_turns`,
+      ),
+    ).toEqual([
+      { table_name: 'uc_local_agent_bindings', n: 1 },
+      { table_name: 'lag_agent_sessions', n: 1 },
+      { table_name: 'uc_agent_project_mappings', n: 1 },
+      { table_name: 'lag_connector_turns', n: 1 },
+    ]);
+    expect(
+      db.all<{ table_name: string; temporal_validity: string; effective_from_ms: number | null; expires_at_ms: number | null }>(
+        `SELECT 'cg_interpretations' AS table_name, temporal_validity, effective_from_ms, expires_at_ms
+           FROM cg_interpretations
+         UNION ALL
+         SELECT 'cg_proposals', temporal_validity, effective_from_ms, expires_at_ms FROM cg_proposals
+         UNION ALL
+         SELECT 'cg_revisions', temporal_validity, effective_from_ms, expires_at_ms FROM cg_revisions
+         ORDER BY table_name`,
+      ),
+    ).toEqual([
+      { table_name: 'cg_interpretations', temporal_validity: 'STANDING', effective_from_ms: null, expires_at_ms: null },
+      { table_name: 'cg_proposals', temporal_validity: 'STANDING', effective_from_ms: null, expires_at_ms: null },
+      { table_name: 'cg_revisions', temporal_validity: 'STANDING', effective_from_ms: null, expires_at_ms: null },
+      { table_name: 'cg_revisions', temporal_validity: 'STANDING', effective_from_ms: null, expires_at_ms: null },
+    ]);
+
+    const receiptsBefore = db.get<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM app_read_model_work_receipts',
+    )?.n ?? 0;
+    db.run(
+      `INSERT INTO cg_semantic_relations
+         (relation_id, revision_id, related_revision_id, relation, created_by_operation_id, created_at_ms)
+       VALUES ('relation-2', 'revision-2', 'revision-1', 'CONTRADICTS', 'operation-1', 2)`,
+    );
+    expect(
+      db.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_read_model_work_receipts')?.n,
+    ).toBeGreaterThan(receiptsBefore);
+    expect(() => db.run(
+      `UPDATE cg_interpretations
+       SET temporal_validity = 'EFFECTIVE_FROM', effective_from_ms = NULL, expires_at_ms = NULL
+       WHERE interpretation_id = 'interpretation-1'`,
+    )).toThrow(/CHECK/);
+    expect(() => db.run(
+      `UPDATE cg_proposals
+       SET temporal_validity = 'EXPIRES_AT', effective_from_ms = NULL, expires_at_ms = NULL
+       WHERE proposal_id = 'proposal-1'`,
+    )).toThrow(/CHECK/);
+    expect(() => db.run(
+      `UPDATE cg_revisions
+       SET temporal_validity = 'EFFECTIVE_DURING', effective_from_ms = 2, expires_at_ms = 2
+       WHERE cognitive_revision_id = 'revision-1'`,
+    )).toThrow(/CHECK/);
+    // SQLite INTEGER affinity accepts a REAL unless the schema defends the
+    // physical truth boundary explicitly.  F1-11 rejects fractions even for
+    // a caller that bypasses the TypeScript repository.
+    expect(() => db.run(
+      `UPDATE cg_interpretations
+       SET temporal_validity = 'EFFECTIVE_FROM', effective_from_ms = 1.5, expires_at_ms = NULL
+       WHERE interpretation_id = 'interpretation-1'`,
+    )).toThrow(/CHECK/);
+    expect(() => db.run(
+      `UPDATE cg_proposals
+       SET temporal_validity = 'EFFECTIVE_FROM', effective_from_ms = 9007199254740992, expires_at_ms = NULL
+       WHERE proposal_id = 'proposal-1'`,
+    )).toThrow(/CHECK/);
   });
 
   it('rejects out-of-order migrations (forward-only)', () => {
@@ -1810,7 +1964,7 @@ describe('sqlite adapter', () => {
        VALUES ('project-restore', 7, 1)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([27, 28, 29, 30, 31, 32]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(27));
     expect(
       db.all<{ name: string }>("SELECT name FROM pragma_table_info('app_cognition_fts')"),
     ).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'effective_scope' })]));
@@ -2174,7 +2328,15 @@ describe('sqlite adapter', () => {
   it('enforces the claim/lease shape of the inbox running state at the trigger boundary', () => {
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, defaultMigrationsDir);
-    seedV20InboxPrerequisites(db);
+    db.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-1', 'Project', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO uc_agent_registrations
+         (agent_registration_id, agent_type, agent_instance_key, created_at_ms, updated_at_ms)
+       VALUES ('registration-1', 'codex', 'primary', 1, 1)`,
+    );
     seedV20Turn(1);
     const insertRunningWithoutToken = (): void => {
       db.run(

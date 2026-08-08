@@ -10,6 +10,37 @@ import {
 } from './platform-adapter.js';
 
 const execFileAsync = promisify(execFile);
+const SECURITY_EXPECT_PATH = '/usr/bin/expect';
+
+// `security add-generic-password ... -w` reads its two prompt responses from
+// the controlling terminal, not from the child process's stdin pipe. Running
+// it directly therefore blocks a headless Core at startup. Expect provides a
+// private pseudo-terminal. The parent supplies the prompt data through a
+// private pipe before the PTY exists, so the secret is not in argv, env,
+// stdout or stderr.
+const ADD_GENERIC_PASSWORD_EXPECT_SCRIPT = String.raw`
+set timeout 15
+log_user 0
+set prompt_input [split [read stdin] "\n"]
+if {[llength $prompt_input] != 4 || [lindex $prompt_input 3] ne ""} { exit 1 }
+set service [lindex $prompt_input 0]
+set account [lindex $prompt_input 1]
+set secret [lindex $prompt_input 2]
+spawn /usr/bin/security add-generic-password -s $service -a $account -w
+set prompt_count 0
+expect {
+  -re {(password data|retype password).*:} {
+    send -- "$secret\r"
+    incr prompt_count
+    exp_continue
+  }
+  timeout { exit 124 }
+  eof {}
+}
+if {$prompt_count != 2} { exit 1 }
+catch wait result
+exit [lindex $result 3]
+`;
 
 export interface SecurityCommand {
   args: string[];
@@ -58,12 +89,54 @@ function stripSecurityOutputTerminator(stdout: string): string {
   return stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout;
 }
 
+function promptedPassword(command: SecurityCommand): {
+  service: string;
+  account: string;
+  secret: string;
+} | null {
+  if (
+    command.args[0] !== 'add-generic-password' ||
+    command.args.at(-1) !== '-w' ||
+    command.stdin === undefined
+  ) {
+    return null;
+  }
+  const values = command.stdin.split('\n');
+  const serviceIndex = command.args.indexOf('-s');
+  const accountIndex = command.args.indexOf('-a');
+  const service = command.args[serviceIndex + 1];
+  const account = command.args[accountIndex + 1];
+  if (
+    values.length !== 3 ||
+    values[2] !== '' ||
+    values[0] !== values[1] ||
+    service === undefined ||
+    account === undefined ||
+    /[\r\n]/.test(service) ||
+    /[\r\n]/.test(account)
+  ) {
+    throw new Error('invalid prompted security credential command');
+  }
+  return { service, account, secret: values[0] ?? '' };
+}
+
+function promptedPasswordInput(prompted: { service: string; account: string; secret: string }): string {
+  return `${prompted.service}\n${prompted.account}\n${prompted.secret}\n`;
+}
+
 class SpawnSecurityCommandRunner implements SecurityCommandRunner {
   run(command: SecurityCommand): Promise<{ stdout: string }> {
     return new Promise((resolveCommand, rejectCommand) => {
-      const child = spawn('/usr/bin/security', command.args, {
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
+      const prompted = promptedPassword(command);
+      const child = spawn(
+        prompted === null ? '/usr/bin/security' : SECURITY_EXPECT_PATH,
+        prompted === null
+          ? command.args
+          : ['-c', ADD_GENERIC_PASSWORD_EXPECT_SCRIPT],
+        {
+          stdio: ['pipe', 'pipe', 'pipe'],
+        },
+      );
       const stdout: Buffer[] = [];
       const stderr: Buffer[] = [];
       child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
@@ -77,7 +150,7 @@ class SpawnSecurityCommandRunner implements SecurityCommandRunner {
         }
         resolveCommand({ stdout: Buffer.concat(stdout).toString('utf8') });
       });
-      child.stdin.end(command.stdin);
+      child.stdin.end(prompted === null ? command.stdin : promptedPasswordInput(prompted));
     });
   }
 }
@@ -106,9 +179,9 @@ export class MacosSecureCredentialStore implements SecureCredentialStore {
       throw new SecurityCommandFailed(null, 'secret must not contain line breaks');
     }
     try {
-      // `security add-generic-password -w` without a value prompts twice on
-      // stdin ("password data" + "retype password"); a single line silently
-      // stores an EMPTY secret, so both lines carry the secret.
+      // `security add-generic-password -w` without a value prompts twice
+      // ("password data" + "retype password"). The platform runner drives
+      // that pair over a private PTY; both values must carry the secret.
       await this.runner.run({
         args: ['add-generic-password', '-s', service, '-a', account, '-w'],
         stdin: `${secret}\n${secret}\n`,

@@ -8,6 +8,7 @@ import { SqliteCognitionRepository } from './cognition-repository.js';
 import { SqliteUserControlRepository } from './user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
+import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
 
 /**
  * F1-05: the cg_* SQLite adapter — claim CAS, lease recovery, state-machine
@@ -281,6 +282,100 @@ describe('SqliteCognitionRepository', () => {
     expect(repository.getOperation('operation-done')).toMatchObject({ state: 'failed' });
   });
 
+  it('rejects malformed temporal truth at every Cognition persistence entry point', () => {
+    seedCommand();
+    const malformed = {
+      kind: 'EFFECTIVE_FROM',
+      effectiveFromMs: 1.5,
+    } as never;
+
+    expect(() =>
+      repository.insertInterpretation({
+        interpretationId: 'interpretation-invalid-time',
+        operationId: 'operation-1',
+        modelCallId: 'model-call-1',
+        roundNo: 1,
+        statement: 'Invalid temporal truth.',
+        proposedType: 'UserPreference',
+        proposedScope: 'PROJECT',
+        proposedAllowedInfluence: ['RETRIEVAL'],
+        persistence: 'DURABLE',
+        temporalValidity: malformed,
+        uncertainty: 'LOW',
+        targetSpanIds: ['span-1'],
+        sourceRevisionIds: ['source-revision-1'],
+        relationKind: null,
+        relationRevisionId: null,
+        createdAtMs: 2,
+      }),
+    ).toThrow(CognitionStateCorrupt);
+    expect(() =>
+      repository.insertProposal({
+        proposalId: 'proposal-invalid-time',
+        proposalIdentity: 'sha256:proposal-invalid-time',
+        operationId: 'operation-1',
+        canonicalStatement: 'Invalid temporal truth.',
+        statementDigest: 'sha256:statement-invalid-time',
+        type: 'UserPreference',
+        effectiveScope: 'PROJECT',
+        scopeProjectId: projectId,
+        scopeAgentRegistrationId: null,
+        effectiveAllowedInfluence: ['RETRIEVAL'],
+        temporalValidity: malformed,
+        disposition: 'DEFERRED',
+        cognitionId: null,
+        createdAtMs: 2,
+      }),
+    ).toThrow(CognitionStateCorrupt);
+    expect(() =>
+      repository.insertCognitionWithFirstRevision({
+        cognitionId: 'cognition-invalid-time',
+        revisionId: 'revision-invalid-time',
+        statement: 'Invalid temporal truth.',
+        type: 'UserPreference',
+        effectiveScope: 'PROJECT',
+        scopeProjectId: projectId,
+        scopeAgentRegistrationId: null,
+        allowedInfluence: ['RETRIEVAL'],
+        temporalValidity: malformed,
+        uncertainty: 'LOW',
+        assertion: 'USER_CONFIRMED',
+        createdByOperationId: 'operation-1',
+        basisSpanRefs: [],
+        createdAtMs: 2,
+      }),
+    ).toThrow(CognitionStateCorrupt);
+    expect(() =>
+      repository.insertRevisionSuccessor({
+        revisionId: 'revision-successor-invalid-time',
+        cognitionId: 'cognition-missing',
+        revisionNo: 2,
+        statement: 'Invalid temporal truth.',
+        type: 'UserPreference',
+        effectiveScope: 'PROJECT',
+        scopeProjectId: projectId,
+        scopeAgentRegistrationId: null,
+        allowedInfluence: ['RETRIEVAL'],
+        temporalValidity: malformed,
+        uncertainty: 'LOW',
+        assertion: 'USER_CONFIRMED',
+        createdByOperationId: 'operation-1',
+        parentRevisionId: 'revision-missing',
+        basisSpanRefs: [],
+        createdAtMs: 2,
+      }),
+    ).toThrow(CognitionStateCorrupt);
+    expect(
+      db.get<{ n: number }>(
+        `SELECT
+           (SELECT COUNT(*) FROM cg_interpretations) +
+           (SELECT COUNT(*) FROM cg_proposals) +
+           (SELECT COUNT(*) FROM cg_cognitions) +
+           (SELECT COUNT(*) FROM cg_revisions) AS n`,
+      ),
+    ).toEqual({ n: 0 });
+  });
+
   it('round-trips relation claims, semantic relations and the current-head read (F1-07)', () => {
     seedCommand();
     repository.transact(() => {
@@ -293,7 +388,7 @@ describe('SqliteCognitionRepository', () => {
         scopeProjectId: projectId,
         scopeAgentRegistrationId: null,
         allowedInfluence: ['RETRIEVAL'],
-        temporalValidity: 'STANDING',
+        temporalValidity: { kind: 'STANDING' },
         uncertainty: 'LOW',
         assertion: 'USER_CONFIRMED',
         createdByOperationId: 'operation-1',
@@ -316,7 +411,7 @@ describe('SqliteCognitionRepository', () => {
         scopeProjectId: projectId,
         scopeAgentRegistrationId: 'registration-1',
         allowedInfluence: ['RETRIEVAL'],
-        temporalValidity: 'STANDING',
+        temporalValidity: { kind: 'STANDING' },
         uncertainty: 'LOW',
         assertion: 'USER_CONFIRMED',
         createdByOperationId: 'operation-1',
@@ -348,7 +443,7 @@ describe('SqliteCognitionRepository', () => {
         proposedScope: 'PROJECT_AGENT',
         proposedAllowedInfluence: ['RETRIEVAL'],
         persistence: 'DURABLE',
-        temporalValidity: 'STANDING',
+        temporalValidity: { kind: 'STANDING' },
         uncertainty: 'LOW',
         targetSpanIds: ['span-2'],
         sourceRevisionIds: ['source-revision-2'],
@@ -383,6 +478,7 @@ describe('SqliteCognitionRepository', () => {
       scopeProjectId: projectId,
       scopeAgentRegistrationId: null,
       allowedInfluence: ['RETRIEVAL'],
+      temporalValidity: { kind: 'STANDING' },
       uncertainty: 'LOW',
       assertion: 'USER_CONFIRMED',
       createdByOperationId: 'operation-1',

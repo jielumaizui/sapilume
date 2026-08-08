@@ -3819,6 +3819,7 @@ async function startModelContractServer(
                       scope: 'PROJECT',
                       allowedInfluence: ['RETRIEVAL'],
                       persistence: 'DURABLE',
+                      temporalValidity: { kind: 'STANDING' },
                       relation: null,
                     },
                   ],

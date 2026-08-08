@@ -68,10 +68,8 @@ export class ContextExchangeCoordinator {
     request: ContextDeliveryRequest,
     presentedSecret: string | undefined,
   ): Promise<ContextDeliveryResponse> {
-    const connection = this.dependencies.userControl
-      .listAgentConnections()
-      .find((entry) => entry.agentType === 'codex');
-    if (connection === undefined) throw this.dependencies.notSynced();
+    const connection = this.dependencies.userControl.getPrimaryAgentConnection('codex');
+    if (connection === null) throw this.dependencies.notSynced();
     this.dependencies.authenticateBinding(
       connection.agentRegistrationId,
       request.codexInstallationId,
@@ -206,10 +204,8 @@ export class ContextExchangeCoordinator {
     request: ContextReplayRequest,
     presentedSecret: string | undefined,
   ): Promise<ContextDeliveryResponse> {
-    const connection = this.dependencies.userControl
-      .listAgentConnections()
-      .find((entry) => entry.agentType === request.agentType);
-    if (connection === undefined) throw this.dependencies.notSynced();
+    const connection = this.dependencies.userControl.getPrimaryAgentConnection(request.agentType);
+    if (connection === null) throw this.dependencies.notSynced();
     this.dependencies.authenticateBinding(
       connection.agentRegistrationId,
       request.codexInstallationId,
@@ -247,11 +243,11 @@ export class ContextExchangeCoordinator {
   }
 
   private continuationOutcome(expectedTurn: ConnectorTurnRecord): ContinuationOutcome | null {
-    const connection = this.dependencies.userControl
-      .listAgentConnections()
-      .find((entry) => entry.agentRegistrationId === expectedTurn.agentRegistrationId);
-    if (connection?.preference === 'disabled') return 'AGENT_DISABLED';
-    if (connection === undefined) return 'STALE_AGENT_SESSION';
+    const connection = this.dependencies.userControl.getPrimaryAgentConnection('codex');
+    if (connection === null || connection.agentRegistrationId !== expectedTurn.agentRegistrationId) {
+      return 'STALE_AGENT_SESSION';
+    }
+    if (connection.preference === 'disabled') return 'AGENT_DISABLED';
     const currentTurn = this.dependencies.turns.find({
       agentRegistrationId: expectedTurn.agentRegistrationId,
       connectorInstallationId: expectedTurn.connectorInstallationId,

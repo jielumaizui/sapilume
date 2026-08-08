@@ -71,6 +71,13 @@ export type ProjectCommandResponse = z.infer<typeof ProjectCommandResponseSchema
 export const SupportedAgentTypeSchema = z.enum(['codex']);
 export type SupportedAgentType = z.infer<typeof SupportedAgentTypeSchema>;
 
+/** Stable local-instance identity for one registration of an Agent type. */
+export const AgentInstanceKeySchema = z.string().min(1).max(128);
+export type AgentInstanceKey = z.infer<typeof AgentInstanceKeySchema>;
+
+/** The only instance that P1 production Connector paths may address. */
+export const PRIMARY_AGENT_INSTANCE_KEY = 'primary' as const;
+
 export const AgentConnectionPreferenceSchema = z.enum(['enabled', 'disabled']);
 export type AgentConnectionPreference = z.infer<typeof AgentConnectionPreferenceSchema>;
 
@@ -78,6 +85,7 @@ export const AgentConnectionSchema = z
   .object({
     agentRegistrationId: z.string().min(1),
     agentType: SupportedAgentTypeSchema,
+    agentInstanceKey: AgentInstanceKeySchema,
     preference: AgentConnectionPreferenceSchema,
     /** Registration-level authorized default Project for ProjectResolution. */
     defaultProjectId: z.string().min(1).nullable(),

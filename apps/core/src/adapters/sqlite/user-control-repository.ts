@@ -6,6 +6,7 @@ import {
   ProjectStateSchema,
   UserControlStateSchema,
   type AgentConnection,
+  type AgentInstanceKey,
   type AgentConnectionPreference,
   type AgentProjectMapping,
   type LocalAgentBinding,
@@ -37,6 +38,7 @@ interface ProjectRow {
 interface AgentConnectionRow {
   agent_registration_id: string;
   agent_type: string;
+  agent_instance_key: string;
   preference: string | null;
   default_project_id: string | null;
 }
@@ -197,7 +199,8 @@ export class SqliteUserControlRepository implements UserControlRepository {
   listAgentConnections(): AgentConnection[] {
     return this.db
       .all<AgentConnectionRow>(
-        `SELECT r.agent_registration_id, r.agent_type, p.preference, r.default_project_id
+        `SELECT r.agent_registration_id, r.agent_type, r.agent_instance_key,
+                p.preference, r.default_project_id
          FROM uc_agent_registrations AS r
          LEFT JOIN uc_agent_connection_preferences AS p
            ON p.agent_registration_id = r.agent_registration_id
@@ -206,21 +209,27 @@ export class SqliteUserControlRepository implements UserControlRepository {
       .map((row) => this.toAgentConnection(row));
   }
 
-  findAgentConnection(agentType: SupportedAgentType): AgentConnection | null {
+  findAgentConnection(
+    agentType: SupportedAgentType,
+    agentInstanceKey: AgentInstanceKey,
+  ): AgentConnection | null {
     const row = this.db.get<AgentConnectionRow>(
-      `SELECT r.agent_registration_id, r.agent_type, p.preference, r.default_project_id
+      `SELECT r.agent_registration_id, r.agent_type, r.agent_instance_key,
+              p.preference, r.default_project_id
        FROM uc_agent_registrations AS r
        LEFT JOIN uc_agent_connection_preferences AS p
          ON p.agent_registration_id = r.agent_registration_id
-       WHERE r.agent_type = ?`,
+       WHERE r.agent_type = ? AND r.agent_instance_key = ?`,
       agentType,
+      agentInstanceKey,
     );
     return row === undefined ? null : this.toAgentConnection(row);
   }
 
   getAgentConnection(agentRegistrationId: string): AgentConnection | null {
     const row = this.db.get<AgentConnectionRow>(
-      `SELECT r.agent_registration_id, r.agent_type, p.preference, r.default_project_id
+      `SELECT r.agent_registration_id, r.agent_type, r.agent_instance_key,
+              p.preference, r.default_project_id
        FROM uc_agent_registrations AS r
        LEFT JOIN uc_agent_connection_preferences AS p
          ON p.agent_registration_id = r.agent_registration_id
@@ -232,6 +241,7 @@ export class SqliteUserControlRepository implements UserControlRepository {
 
   insertAgentRegistration(
     agentType: SupportedAgentType,
+    agentInstanceKey: AgentInstanceKey,
     preference: AgentConnectionPreference,
   ): AgentConnection {
     const agentRegistrationId = randomUUID();
@@ -242,10 +252,11 @@ export class SqliteUserControlRepository implements UserControlRepository {
     return this.db.transaction(() => {
       this.db.run(
         `INSERT INTO uc_agent_registrations
-           (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
-         VALUES (?, ?, ?, ?)`,
+           (agent_registration_id, agent_type, agent_instance_key, created_at_ms, updated_at_ms)
+         VALUES (?, ?, ?, ?, ?)`,
         agentRegistrationId,
         agentType,
+        agentInstanceKey,
         now,
         now,
       );
@@ -538,6 +549,7 @@ export class SqliteUserControlRepository implements UserControlRepository {
     const parsed = AgentConnectionSchema.safeParse({
       agentRegistrationId: row.agent_registration_id,
       agentType: row.agent_type,
+      agentInstanceKey: row.agent_instance_key,
       preference: row.preference,
       defaultProjectId: row.default_project_id,
     });

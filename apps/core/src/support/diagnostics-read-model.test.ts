@@ -58,8 +58,8 @@ describe('diagnostics summary owner-work counts', () => {
       );
       db.run(
         `INSERT INTO uc_agent_registrations
-           (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
-         VALUES ('registration-1', 'codex', 1, 1)`,
+           (agent_registration_id, agent_type, agent_instance_key, created_at_ms, updated_at_ms)
+         VALUES ('registration-1', 'codex', 'primary', 1, 1)`,
       );
       const inbox = new SqliteConnectorInboxRepository(db);
       const acceptAt = (ordinal: number): string => {

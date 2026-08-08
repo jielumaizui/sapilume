@@ -23,6 +23,7 @@ import {
   CognitionSourceChangeSuspender,
 } from '../modules/cognition/cognition.js';
 import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
+import type { TemporalValidity } from '../modules/cognition/cognition-model-port.js';
 
 /**
  * Shared F1-06 cognition test harness (test-only; excluded from dist). The
@@ -39,6 +40,7 @@ export interface ScriptedInterpretation {
   scope?: 'TASK_LOCAL' | 'PROJECT' | 'PROJECT_AGENT' | 'USER_GLOBAL';
   allowedInfluence?: string[];
   persistence?: 'DURABLE' | 'TASK_LOCAL';
+  temporalValidity?: TemporalValidity;
   /**
    * F1-07: the model's relation judgment against one request candidate
    * (revisionId must be listed in the request's candidateRevisions).
@@ -123,6 +125,7 @@ export class ContractServer {
                 scope: script.scope ?? 'PROJECT',
                 allowedInfluence: script.allowedInfluence ?? ['RETRIEVAL'],
                 persistence: script.persistence ?? 'DURABLE',
+                temporalValidity: script.temporalValidity ?? { kind: 'STANDING' },
                 relation: script.relation ?? null,
               })),
             }),

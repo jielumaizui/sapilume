@@ -119,6 +119,9 @@ interface SpanJoinRow {
   role: string;
   revision_project_id: string | null;
   content_id: string;
+  occurred_at_ms: number | null;
+  captured_at_ms: number | null;
+  received_at_ms: number;
   start_utf8_byte: number;
   end_utf8_byte: number;
   quote_sha256: string;
@@ -134,6 +137,9 @@ interface ContentJoinRow {
   fragment_ordinal: number;
   role: string;
   revision_project_id: string | null;
+  occurred_at_ms: number | null;
+  captured_at_ms: number | null;
+  received_at_ms: number;
   content_id: string;
 }
 
@@ -158,6 +164,7 @@ const SPAN_JOIN_SELECT = `SELECT span.evidence_span_id, span.evidence_id,
        evidence.source_revision_id, revision.source_id, revision.revision_seq,
        evidence.fragment_ordinal, evidence.role,
        revision.project_id AS revision_project_id, revision.content_id,
+       revision.occurred_at_ms, revision.captured_at_ms, revision.received_at_ms,
        span.start_utf8_byte, span.end_utf8_byte, span.quote_sha256,
        span.line_start, span.line_end
   FROM se_evidence_spans AS span
@@ -774,7 +781,9 @@ export class SqliteSourceEvidenceRepository implements SourceEvidenceRepository 
       .all<ContentJoinRow>(
         `SELECT evidence.evidence_id, evidence.source_revision_id, revision.source_id,
                 revision.revision_seq, evidence.fragment_ordinal, evidence.role,
-                revision.project_id AS revision_project_id, revision.content_id
+                revision.project_id AS revision_project_id,
+                revision.occurred_at_ms, revision.captured_at_ms, revision.received_at_ms,
+                revision.content_id
          FROM se_evidence AS evidence
          JOIN se_source_revisions AS revision
            ON revision.source_revision_id = evidence.source_revision_id
@@ -794,6 +803,9 @@ export class SqliteSourceEvidenceRepository implements SourceEvidenceRepository 
           fragmentOrdinal: row.fragment_ordinal,
           role: row.role,
           revisionProjectId: row.revision_project_id,
+          occurredAtMs: row.occurred_at_ms,
+          capturedAtMs: row.captured_at_ms,
+          receivedAtMs: row.received_at_ms,
           contentId: row.content_id,
         });
         if (!parsed.success) {
@@ -980,6 +992,9 @@ export class SqliteSourceEvidenceRepository implements SourceEvidenceRepository 
       role: row.role,
       revisionProjectId: row.revision_project_id,
       contentId: row.content_id,
+      occurredAtMs: row.occurred_at_ms,
+      capturedAtMs: row.captured_at_ms,
+      receivedAtMs: row.received_at_ms,
       startUtf8Byte: row.start_utf8_byte,
       endUtf8Byte: row.end_utf8_byte,
       quoteSha256: row.quote_sha256,

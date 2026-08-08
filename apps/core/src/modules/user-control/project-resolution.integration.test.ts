@@ -109,6 +109,109 @@ describe('UserControl ProjectResolution', () => {
     ).toEqual({ outcome: 'EXACT', projectId: beta.projectId, source: 'cwd' });
   });
 
+  it('stores new CWD mappings by physical identity and resolves either macOS temp spelling', () => {
+    const physicalCwd = '/private/tmp/sapilume-cwd-identity';
+    const canonicalUserControl = new UserControl(
+      new SqliteUserControlRepository(db),
+      null,
+      (cwd) =>
+        cwd === '/tmp/sapilume-cwd-identity' || cwd === physicalCwd ? physicalCwd : cwd,
+    );
+    const beta = canonicalUserControl.createProject('Canonical CWD');
+    const stored = canonicalUserControl.upsertAgentProjectMapping({
+      agentRegistrationId: registrationId,
+      connectorInstallationId: null,
+      kind: 'cwd',
+      key: '/tmp/sapilume-cwd-identity',
+      projectId: beta.projectId,
+    });
+
+    expect(stored.key).toBe(physicalCwd);
+    expect(
+      canonicalUserControl.resolveAgentProject({
+        agentRegistrationId: registrationId,
+        connectorInstallationId,
+        cwd: '/tmp/sapilume-cwd-identity',
+      }),
+    ).toEqual({ outcome: 'EXACT', projectId: beta.projectId, source: 'cwd' });
+    expect(
+      canonicalUserControl.resolveAgentProject({
+        agentRegistrationId: registrationId,
+        connectorInstallationId,
+        cwd: physicalCwd,
+      }),
+    ).toEqual({ outcome: 'EXACT', projectId: beta.projectId, source: 'cwd' });
+  });
+
+  it('resolves a pre-F1-11 CWD alias by physical identity without rewriting it', () => {
+    const physicalCwd = '/private/tmp/sapilume-legacy-cwd';
+    const beta = project('Legacy CWD');
+    // Seed the historical raw form through the repository to model a database
+    // created before F1-11 canonicalized CWD writes.
+    new SqliteUserControlRepository(db).upsertAgentProjectMapping({
+      agentRegistrationId: registrationId,
+      connectorInstallationId: null,
+      kind: 'cwd',
+      key: '/tmp/sapilume-legacy-cwd',
+      projectId: beta.projectId,
+    });
+    const canonicalUserControl = new UserControl(
+      new SqliteUserControlRepository(db),
+      null,
+      (cwd) =>
+        cwd === '/tmp/sapilume-legacy-cwd' || cwd === physicalCwd ? physicalCwd : cwd,
+    );
+
+    expect(
+      canonicalUserControl.resolveAgentProject({
+        agentRegistrationId: registrationId,
+        connectorInstallationId,
+        cwd: physicalCwd,
+      }),
+    ).toEqual({ outcome: 'EXACT', projectId: beta.projectId, source: 'cwd' });
+    expect(canonicalUserControl.listAgentProjectMappings(registrationId)[0]?.key).toBe(
+      '/tmp/sapilume-legacy-cwd',
+    );
+  });
+
+  it('fails closed as AMBIGUOUS when equivalent historical CWD aliases name different Projects', () => {
+    const physicalCwd = '/private/tmp/sapilume-conflicting-cwd';
+    const alpha = project('Alias Alpha');
+    const beta = project('Alias Beta');
+    const repository = new SqliteUserControlRepository(db);
+    repository.upsertAgentProjectMapping({
+      agentRegistrationId: registrationId,
+      connectorInstallationId: null,
+      kind: 'cwd',
+      key: '/tmp/sapilume-conflicting-cwd',
+      projectId: alpha.projectId,
+    });
+    repository.upsertAgentProjectMapping({
+      agentRegistrationId: registrationId,
+      connectorInstallationId: null,
+      kind: 'cwd',
+      key: physicalCwd,
+      projectId: beta.projectId,
+    });
+    const canonicalUserControl = new UserControl(
+      repository,
+      null,
+      (cwd) =>
+        cwd === '/tmp/sapilume-conflicting-cwd' || cwd === physicalCwd ? physicalCwd : cwd,
+    );
+
+    expect(
+      canonicalUserControl.resolveAgentProject({
+        agentRegistrationId: registrationId,
+        connectorInstallationId,
+        cwd: physicalCwd,
+      }),
+    ).toMatchObject({
+      outcome: 'AMBIGUOUS',
+      candidateProjectIds: expect.arrayContaining([alpha.projectId, beta.projectId]),
+    });
+  });
+
   it('resolves AMBIGUOUS when session and cwd mappings disagree', () => {
     const alpha = project('Alpha');
     const beta = project('Beta');

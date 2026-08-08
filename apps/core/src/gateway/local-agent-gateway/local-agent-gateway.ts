@@ -528,12 +528,13 @@ export class LocalAgentGateway {
   }
 
   listAgents(): AgentListEntry[] {
-    const connections = this.dependencies.userControl.listAgentConnections();
     return SUPPORTED_AGENT_CATALOG.map((descriptor) => {
       const detection = this.detections.get(descriptor.agentType);
       const pluginStatus = this.pluginStatuses.get(descriptor.agentType);
-      const connection = connections.find((entry) => entry.agentType === descriptor.agentType);
-      if (detection === undefined || pluginStatus === undefined || connection === undefined) {
+      const connection = this.dependencies.userControl.getPrimaryAgentConnection(
+        descriptor.agentType,
+      );
+      if (detection === undefined || pluginStatus === undefined || connection === null) {
         throw new LocalAgentGatewayNotSynced();
       }
       return {
@@ -563,24 +564,22 @@ export class LocalAgentGateway {
     if (descriptor === undefined || detection === undefined || pluginStatus === undefined) {
       throw new LocalAgentGatewayNotSynced();
     }
-    const connection = this.dependencies.userControl
-      .listAgentConnections()
-      .find((entry) => entry.agentType === agentType);
+    const connection = this.dependencies.userControl.getPrimaryAgentConnection(agentType);
     const binding =
-      connection === undefined
+      connection === null
         ? null
         : this.dependencies.userControl.getActiveLocalAgentBinding(
             connection.agentRegistrationId,
           );
     const openSession =
-      connection === undefined
+      connection === null
         ? null
         : this.dependencies.sessions.findOpen(connection.agentRegistrationId);
     return {
       contractVersion: CONNECTOR_CONTRACT_VERSION,
       agentType,
       registration:
-        connection === undefined
+        connection === null
           ? null
           : {
               agentRegistrationId: connection.agentRegistrationId,
@@ -620,10 +619,8 @@ export class LocalAgentGateway {
   async handleBootstrapHandshake(
     request: BootstrapHandshakeRequest,
   ): Promise<BootstrapHandshakeResponse> {
-    const connection = this.dependencies.userControl
-      .listAgentConnections()
-      .find((entry) => entry.agentType === request.agentType);
-    if (connection === undefined) {
+    const connection = this.dependencies.userControl.getPrimaryAgentConnection(request.agentType);
+    if (connection === null) {
       throw new LocalAgentGatewayNotSynced();
     }
     // v9: no global dataUses projection crosses this wire. Scoped eligibility
@@ -717,9 +714,9 @@ export class LocalAgentGateway {
       // The preference may have flipped while this handshake awaited the
       // Keychain: re-check after the last await so a disabled agent never
       // ends up with a freshly opened generation.
-      const currentPreference = this.dependencies.userControl
-        .listAgentConnections()
-        .find((entry) => entry.agentType === request.agentType)?.preference;
+      const currentPreference = this.dependencies.userControl.getPrimaryAgentConnection(
+        request.agentType,
+      )?.preference;
       if (currentPreference !== 'enabled') {
         return {
           ...base,
@@ -762,10 +759,8 @@ export class LocalAgentGateway {
     request: ExchangeHandshakeRequest,
     presentedSecret: string | undefined,
   ): Promise<ExchangeHandshakeResponse> {
-    const connection = this.dependencies.userControl
-      .listAgentConnections()
-      .find((entry) => entry.agentType === request.agentType);
-    if (connection === undefined) {
+    const connection = this.dependencies.userControl.getPrimaryAgentConnection(request.agentType);
+    if (connection === null) {
       throw new LocalAgentGatewayNotSynced();
     }
     this.authenticateBinding(
@@ -790,10 +785,8 @@ export class LocalAgentGateway {
 
   /** SessionEnd closes this native lifecycle and its canonical open turn; it never opens one. */
   handleSessionEnded(request: SessionEndedRequest): SessionEndedResponse {
-    const connection = this.dependencies.userControl
-      .listAgentConnections()
-      .find((entry) => entry.agentType === request.agentType);
-    if (connection === undefined) {
+    const connection = this.dependencies.userControl.getPrimaryAgentConnection(request.agentType);
+    if (connection === null) {
       throw new LocalAgentGatewayNotSynced();
     }
     if (connection.preference === 'disabled') {
@@ -835,10 +828,8 @@ export class LocalAgentGateway {
       'agentType' | 'codexInstallationId' | 'nativeSessionId'
     >,
   ): boolean {
-    const connection = this.dependencies.userControl
-      .listAgentConnections()
-      .find((entry) => entry.agentType === request.agentType);
-    if (connection === undefined || connection.preference === 'disabled') return false;
+    const connection = this.dependencies.userControl.getPrimaryAgentConnection(request.agentType);
+    if (connection === null || connection.preference === 'disabled') return false;
     const binding = this.dependencies.userControl.getActiveLocalAgentBinding(
       connection.agentRegistrationId,
     );
@@ -857,10 +848,8 @@ export class LocalAgentGateway {
     request: ExchangePreflightRequest,
     presentedSecret: string | undefined,
   ): Promise<ExchangePreflightResponse> {
-    const connection = this.dependencies.userControl
-      .listAgentConnections()
-      .find((entry) => entry.agentType === request.agentType);
-    if (connection === undefined) {
+    const connection = this.dependencies.userControl.getPrimaryAgentConnection(request.agentType);
+    if (connection === null) {
       throw new LocalAgentGatewayNotSynced();
     }
     this.authenticateBinding(
@@ -1036,10 +1025,8 @@ export class LocalAgentGateway {
     codexInstallationId: string,
     presentedSecret: string | undefined,
   ): { agentRegistrationId: string; preference: 'enabled' | 'disabled' } {
-    const connection = this.dependencies.userControl
-      .listAgentConnections()
-      .find((entry) => entry.agentType === agentType);
-    if (connection === undefined) {
+    const connection = this.dependencies.userControl.getPrimaryAgentConnection(agentType);
+    if (connection === null) {
       throw new LocalAgentGatewayNotSynced();
     }
     this.authenticateBinding(
@@ -1063,10 +1050,8 @@ export class LocalAgentGateway {
     envelope: ConnectorEventEnvelope,
     presentedSecret: string | undefined,
   ): Promise<ConnectorAcceptance> {
-    const connection = this.dependencies.userControl
-      .listAgentConnections()
-      .find((entry) => entry.agentType === 'codex');
-    if (connection === undefined) {
+    const connection = this.dependencies.userControl.getPrimaryAgentConnection('codex');
+    if (connection === null) {
       throw new LocalAgentGatewayNotSynced();
     }
     this.authenticateBinding(

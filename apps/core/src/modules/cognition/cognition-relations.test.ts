@@ -214,6 +214,54 @@ describe('Cognition revision relations and semantic conflict (F1-07)', () => {
     expect(countRows('cg_semantic_relations')).toBe(0);
   });
 
+  it('never merges or relates equal statements whose temporal facts differ', async () => {
+    const turn = captureTurn(stack, {
+      prompt: 'the orchard opens in spring',
+      stop: 'noted',
+      nativeTurnId: 'turn-temporal-1',
+    });
+    stack.server.interpretations = [
+      {
+        statement: 'The orchard opens in spring.',
+        temporalValidity: { kind: 'EFFECTIVE_FROM', effectiveFromMs: 1_700_000_000_000 },
+      },
+    ];
+    const first = submitExplicit(turn.promptSpanId, 'key-temporal-1');
+    await driveAll(stack);
+    const firstView = stack.cognition.commandView(first);
+    expect(firstView?.finalResult).toBe('SAVED');
+    const firstCognitionId = firstView?.finalCognitionId as string;
+    const firstHeadId = headRevisionId(firstCognitionId);
+
+    // Same source span and canonical statement. If temporal validity were not
+    // part of proposal and relation identity, this would incorrectly become a
+    // NO_CHANGE or a SAME reinforcement.
+    stack.server.interpretations = [
+      {
+        statement: 'The orchard opens in spring.',
+        temporalValidity: { kind: 'EFFECTIVE_FROM', effectiveFromMs: 1_700_000_000_001 },
+        relation: { revisionId: firstHeadId, kind: 'SAME' },
+      },
+    ];
+    const second = submitExplicit(turn.promptSpanId, 'key-temporal-2');
+    await driveAll(stack);
+    const secondView = stack.cognition.commandView(second);
+
+    expect(secondView?.finalResult).toBe('SAVED');
+    expect(secondView?.finalDetailCode).not.toBe('REINFORCED_EXISTING_COGNITION');
+    expect(secondView?.finalCognitionId).not.toBe(firstCognitionId);
+    expect(countRows('cg_cognitions')).toBe(2);
+    expect(countRows('cg_revisions')).toBe(2);
+    expect(countRows('cg_revision_parents')).toBe(0);
+    expect(countRows('cg_semantic_relations')).toBe(0);
+    expect(
+      stack.db.all<{ effective_from_ms: number }>(
+        `SELECT effective_from_ms FROM cg_revisions
+         WHERE temporal_validity = 'EFFECTIVE_FROM' ORDER BY effective_from_ms`,
+      ),
+    ).toEqual([{ effective_from_ms: 1_700_000_000_000 }, { effective_from_ms: 1_700_000_000_001 }]);
+  });
+
   it('a different Project is never recalled, related or merged', async () => {
     const firstTurn = captureTurn(stack, {
       prompt: 'the orchard has three trees',

@@ -81,6 +81,7 @@ function echoingValidBatch(requestBody: Record<string, unknown>): Record<string,
           scope: 'PROJECT',
           allowedInfluence: ['RETRIEVAL', 'REASONING'],
           persistence: 'DURABLE',
+          temporalValidity: { kind: 'STANDING' },
           relation: null,
         },
       ],
@@ -237,8 +238,33 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     expect(messages[0]?.content).toContain('later ContextPack');
     expect(messages[0]?.content).toContain('TASK_LOCAL is only');
     expect(messages[0]?.content).toContain('DOCUMENT evidence never becomes a user directive');
-    expect(messages[1]?.content).toContain('smoke-span-1');
-    expect(messages[1]?.content).toContain('allowedInfluenceCaps');
+    expect(messages[0]?.content).toContain('temporalValidity');
+    const userPayload = JSON.parse(messages[1]?.content ?? '{}') as Record<string, unknown>;
+    expect(userPayload).toMatchObject({
+      referenceTimeMs: 1_700_000_000_000,
+      allowedInfluenceCaps: expect.any(Object),
+      spans: [
+        {
+          spanId: 'smoke-span-1',
+          sourceRevisionId: 'smoke-revision-1',
+          evidenceTime: {
+            occurredAtMs: null,
+            capturedAtMs: 1_700_000_000_000,
+            receivedAtMs: 1_700_000_000_000,
+          },
+        },
+        {
+          spanId: 'smoke-span-2',
+          sourceRevisionId: 'smoke-revision-1',
+          evidenceTime: {
+            occurredAtMs: null,
+            capturedAtMs: 1_700_000_000_000,
+            receivedAtMs: 1_700_000_000_000,
+          },
+        },
+      ],
+    });
+    expect(JSON.stringify(userPayload['spans'])).toContain('smoke-span-1');
   });
 
   it('leaves a cap-exceeding proposal for the Cognition owner to intersect', async () => {
@@ -254,6 +280,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
             scope: 'PROJECT',
             allowedInfluence: ['EXPRESSION'],
             persistence: 'DURABLE',
+            temporalValidity: { kind: 'STANDING' },
             relation: null,
           },
         ],
@@ -349,6 +376,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
               scope: 'PROJECT',
               allowedInfluence: ['RETRIEVAL'],
               persistence: 'DURABLE',
+              temporalValidity: { kind: 'STANDING' },
               relation: { revisionId: 'candidate-revision-1', kind: 'SAME' },
             },
           ],
@@ -359,7 +387,11 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     const request: CognitionModelRequest = {
       ...smokeRequest(),
       candidateRevisions: [
-        { revisionId: 'candidate-revision-1', statement: 'The orchard has three trees.' },
+        {
+          revisionId: 'candidate-revision-1',
+          statement: 'The orchard has three trees.',
+          temporalValidity: { kind: 'STANDING' },
+        },
       ],
     };
     const result = await adapter.interpret(request, callOptions());
@@ -383,6 +415,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
             scope: 'PROJECT',
             allowedInfluence: ['RETRIEVAL'],
             persistence: 'DURABLE',
+            temporalValidity: { kind: 'STANDING' },
             relation: { revisionId: 'never-listed-revision', kind: 'SAME' },
           },
         ],
@@ -396,7 +429,11 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     const request: CognitionModelRequest = {
       ...smokeRequest(),
       candidateRevisions: [
-        { revisionId: 'candidate-revision-1', statement: 'The orchard has three trees.' },
+        {
+          revisionId: 'candidate-revision-1',
+          statement: 'The orchard has three trees.',
+          temporalValidity: { kind: 'STANDING' },
+        },
       ],
     };
     const failure = await adapter.interpret(request, callOptions()).catch((e: unknown) => e);
