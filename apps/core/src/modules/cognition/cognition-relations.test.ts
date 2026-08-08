@@ -746,7 +746,7 @@ describe('Cognition revision relations and semantic conflict (F1-07)', () => {
     expect(countRows('cg_revisions')).toBe(1);
   });
 
-  it('a stale lexical watermark defers before the model call and lands after the projection heals', async () => {
+  it('a claimed-but-incomplete lexical batch defers before the model call and lands after it heals', async () => {
     const firstTurn = captureTurn(stack, {
       prompt: 'the orchard has three trees',
       stop: 'noted',
@@ -754,7 +754,10 @@ describe('Cognition revision relations and semantic conflict (F1-07)', () => {
     });
     stack.server.interpretations = [{ statement: 'The orchard has three trees.' }];
     const first = submitExplicit(firstTurn.promptSpanId, 'key-stale-req-1');
-    // Drive only the MODEL lane: the projection receipt stays pending.
+    // Drive only the MODEL lane so the canonical commit writes one projection
+    // receipt, then claim that receipt without applying it. This reproduces
+    // the real MAINTENANCE/MODEL interleaving where pending reaches zero while
+    // the FTS mutation is still incomplete.
     for (
       let pass = 0;
       pass < 20 && stack.cognition.commandView(first)?.finalResult === null;
@@ -766,7 +769,13 @@ describe('Cognition revision relations and semantic conflict (F1-07)', () => {
       }
     }
     expect(stack.cognition.commandView(first)?.finalResult).toBe('SAVED');
-    expect(stack.lexicalIndex.projectionStatus().pendingReceipts).toBe(1);
+    const inFlightProjection = stack.lexicalIndex.claimDue(Date.now() + 5, 4)[0];
+    expect(inFlightProjection).toBeDefined();
+    expect(stack.lexicalIndex.projectionStatus()).toMatchObject({
+      pendingReceipts: 0,
+      processingReceipts: 1,
+      isCurrent: false,
+    });
     const callsBefore = stack.server.recorded.length;
 
     // The candidate recall fails closed before any model call: a bounded
@@ -804,7 +813,12 @@ describe('Cognition revision relations and semantic conflict (F1-07)', () => {
     ).toBe(0);
     expect(stack.server.recorded.length).toBe(callsBefore);
 
-    // The projection heals; the deferred work lands as a reinforcement.
+    // The projection heals; only then may the deferred MODEL work consume the
+    // complete candidate set and land as a reinforcement.
+    await stack.lexicalIndex.executeClaim(
+      inFlightProjection as NonNullable<typeof inFlightProjection>,
+      new AbortController().signal,
+    );
     await driveAll(stack);
     expect(stack.cognition.commandView(second)?.finalResult).toBe('SAVED');
     expect(countRows('cg_cognitions')).toBe(1);

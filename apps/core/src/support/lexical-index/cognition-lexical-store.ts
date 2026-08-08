@@ -38,8 +38,16 @@ export interface LexicalReceiptClaim {
 
 export interface LexicalProjectionStatus {
   readonly pendingReceipts: number;
+  readonly processingReceipts: number;
   readonly failedReceipts: number;
   readonly appliedReceiptSeq: number;
+  readonly latestWrittenReceiptSeq: number;
+  /**
+   * The one projection-current invariant shared by every FTS consumer. A
+   * claimed batch is not current until every row is durably complete, even if
+   * a later receipt temporarily advances the numeric watermark.
+   */
+  readonly isCurrent: boolean;
 }
 
 const CandidateRowSchema = z
@@ -284,10 +292,17 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
 
   /** The projection lag facts the candidate port and Diagnostics read. */
   projectionStatus(): LexicalProjectionStatus {
-    const counts = this.db.get<{ pending: number; failed: number }>(
+    const counts = this.db.get<{
+      pending: number;
+      processing: number;
+      failed: number;
+      latest_written_receipt_seq: number;
+    }>(
       `SELECT
          COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
-         COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed
+         COALESCE(SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END), 0) AS processing,
+         COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
+         COALESCE(MAX(receipt_seq), 0) AS latest_written_receipt_seq
        FROM app_cognition_fts_work_receipts`,
     );
     const watermark = this.db.get<{ applied_receipt_seq: number }>(
@@ -296,10 +311,22 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     if (watermark === undefined) {
       throw new CognitionLexicalStoreCorrupt();
     }
+    const pendingReceipts = counts?.pending ?? 0;
+    const processingReceipts = counts?.processing ?? 0;
+    const failedReceipts = counts?.failed ?? 0;
+    const latestWrittenReceiptSeq = counts?.latest_written_receipt_seq ?? 0;
+    const appliedReceiptSeq = watermark.applied_receipt_seq;
     return {
-      pendingReceipts: counts?.pending ?? 0,
-      failedReceipts: counts?.failed ?? 0,
-      appliedReceiptSeq: watermark.applied_receipt_seq,
+      pendingReceipts,
+      processingReceipts,
+      failedReceipts,
+      appliedReceiptSeq,
+      latestWrittenReceiptSeq,
+      isCurrent:
+        pendingReceipts === 0 &&
+        processingReceipts === 0 &&
+        failedReceipts === 0 &&
+        appliedReceiptSeq === latestWrittenReceiptSeq,
     };
   }
 

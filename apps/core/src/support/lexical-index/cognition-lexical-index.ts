@@ -75,7 +75,7 @@ export class CognitionLexicalIndex
     query: CognitionRelationCandidateQuery,
   ): readonly CognitionRelationCandidate[] {
     const status = this.dependencies.store.projectionStatus();
-    if (status.pendingReceipts > 0 || status.failedReceipts > 0) {
+    if (!status.isCurrent) {
       throw new CognitionLexicalIndexStale();
     }
     return this.dependencies.store.searchCandidates(query);
@@ -88,7 +88,7 @@ export class CognitionLexicalIndex
     readonly limit: number;
   }): readonly CognitionRelationCandidate[] {
     const status = this.dependencies.store.projectionStatus();
-    if (status.pendingReceipts > 0 || status.failedReceipts > 0) {
+    if (!status.isCurrent) {
       throw new ContextLexicalCandidateStale();
     }
     return this.dependencies.store.searchContextCandidates(input);

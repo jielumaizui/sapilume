@@ -126,8 +126,11 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
     expect(await driveOnce()).toBe(1);
     expect(index.projectionStatus()).toMatchObject({
       pendingReceipts: 0,
+      processingReceipts: 0,
       failedReceipts: 0,
       appliedReceiptSeq: 1,
+      latestWrittenReceiptSeq: 1,
+      isCurrent: true,
     });
     const candidates = index.relationCandidates({
       statement: 'the release freezes on Friday',
@@ -138,6 +141,65 @@ describe('CognitionLexicalIndex (F1-06 Support lexical projection)', () => {
       limit: 8,
     });
     expect(candidates).toEqual([{ revisionId: 'revision-1', cognitionId: 'cognition-revision-1' }]);
+  });
+
+  it('fails every FTS consumer closed while a claimed batch is only partially applied', async () => {
+    addProjection('revision-1', 'shared partial batch marker');
+    addProjection('revision-2', 'shared partial batch marker');
+    recordWork('revision-1');
+    recordWork('revision-2');
+
+    const claims = index.claimDue(Date.now(), 2);
+    expect(claims).toHaveLength(2);
+    // Complete the later receipt first. MAX(done) now equals the latest
+    // written sequence, but receipt 1 is still processing and the FTS view is
+    // necessarily partial.
+    await index.executeClaim(claims[1]!, new AbortController().signal);
+
+    expect(index.projectionStatus()).toEqual({
+      pendingReceipts: 0,
+      processingReceipts: 1,
+      failedReceipts: 0,
+      appliedReceiptSeq: 2,
+      latestWrittenReceiptSeq: 2,
+      isCurrent: false,
+    });
+    expect(() =>
+      index.relationCandidates({
+        statement: 'shared partial batch marker',
+        type: 'UserPreference',
+        scopeProjectId: 'project-1',
+        scopeAgentRegistrationId: null,
+        scopeMatch: 'EXACT',
+        limit: 8,
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'COGNITION_LEXICAL_INDEX_STALE' }));
+    expect(() =>
+      index.contextCandidates({
+        terms: ['shared', 'partial'],
+        projectId: 'project-1',
+        agentRegistrationId: 'registration-1',
+        limit: 8,
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'CONTEXT_LEXICAL_CANDIDATES_STALE' }));
+
+    await index.executeClaim(claims[0]!, new AbortController().signal);
+    expect(index.projectionStatus()).toMatchObject({
+      processingReceipts: 0,
+      appliedReceiptSeq: 2,
+      latestWrittenReceiptSeq: 2,
+      isCurrent: true,
+    });
+    expect(
+      index.relationCandidates({
+        statement: 'shared partial batch marker',
+        type: 'UserPreference',
+        scopeProjectId: 'project-1',
+        scopeAgentRegistrationId: null,
+        scopeMatch: 'EXACT',
+        limit: 8,
+      }),
+    ).toHaveLength(2);
   });
 
   it('scopes candidates by type/scope and caps them at the query limit', async () => {
