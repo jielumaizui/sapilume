@@ -29,6 +29,19 @@
   font-size: 0.9rem;
 }
 
+.form fieldset label {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  gap: 10px;
+}
+
+.form input[type='radio'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+
 .fileSummary {
   margin: 0;
   color: var(--muted);

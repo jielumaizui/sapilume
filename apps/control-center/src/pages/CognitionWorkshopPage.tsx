@@ -7,6 +7,7 @@ import { controlCenterClient } from '../api/control-center-client';
 import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
 import { VirtualWindow } from '../components/VirtualWindow';
+import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
 import { displayCache } from '../display-cache/indexed-display-cache';
 import space from '../features/cognition-space/cognition-space.module.css';
 import { translate as t } from '../i18n';
@@ -55,7 +56,7 @@ function mergeWorkshopChanges(
   };
 }
 
-export default function CognitionWorkshopPage({ eyebrow, title }: PageEntryProps) {
+export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: PageEntryProps) {
   const { session } = useSession();
   const { openInspector } = useInspector();
   const locale = session?.userControl.locale ?? 'en';
@@ -171,7 +172,8 @@ export default function CognitionWorkshopPage({ eyebrow, title }: PageEntryProps
   if (session === null) return null;
   return (
     <div className={primitives.pageStack} data-page-stack>
-      <PageHeader eyebrow={eyebrow} title={title} description={t('workshopDescription', locale)} />
+      <PageHeader eyebrow={eyebrow} title={title} displayTitle={displayTitle} description={t('workshopDescription', locale)} />
+      <SpaceDeliveryBanner kind="workshop" locale={locale} visibleCount={rows.length} pendingReceipts={data?.readModel.pendingReceipts ?? 0} />
       {projectId === null ? <p>{t('cognitionProjectRequired', locale)}</p> : (
         <section className={space.layout} aria-label={title}>
           <aside className={space.rail}>

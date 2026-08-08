@@ -12,6 +12,8 @@ export interface ControlCenterRoute {
   readonly group: NavigationGroup;
   readonly labelKey: StringKey;
   readonly titleKey: StringKey;
+  readonly narrativeTitleKey: StringKey;
+  readonly eyebrow: string;
   readonly load: () => Promise<{ default: ComponentType<PageEntryProps> }>;
 }
 
@@ -29,6 +31,8 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
     group: 'cognition',
     labelKey: 'navigationSources',
     titleKey: 'sourcesTitle',
+    narrativeTitleKey: 'sourcesNarrativeTitle',
+    eyebrow: 'SOURCES · RAW RECORDS',
     load: () => import('../pages/SourcesPage'),
   },
   {
@@ -37,6 +41,8 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
     group: 'cognition',
     labelKey: 'navigationWorkshop',
     titleKey: 'workshopTitle',
+    narrativeTitleKey: 'workshopNarrativeTitle',
+    eyebrow: 'COGNITION WORKSHOP · WHITE BOX',
     load: () => import('../pages/CognitionWorkshopPage'),
   },
   {
@@ -45,6 +51,8 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
     group: 'cognition',
     labelKey: 'navigationHive',
     titleKey: 'hiveTitle',
+    narrativeTitleKey: 'hiveNarrativeTitle',
+    eyebrow: 'COGNITION HIVE · WIKI PROJECTION',
     load: () => import('../pages/CognitionHivePage'),
   },
   {
@@ -53,6 +61,8 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
     group: 'today',
     labelKey: 'navigationGarden',
     titleKey: 'gardenTitle',
+    narrativeTitleKey: 'gardenNarrativeTitle',
+    eyebrow: 'GARDEN OVERVIEW',
     load: () => import('../pages/GardenPage'),
   },
   {
@@ -61,6 +71,8 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
     group: 'run',
     labelKey: 'navigationAgents',
     titleKey: 'agentsTitle',
+    narrativeTitleKey: 'agentsNarrativeTitle',
+    eyebrow: 'AGENTS & TASKS',
     load: () => import('../pages/AgentsPage'),
   },
   {
@@ -69,6 +81,8 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
     group: 'system',
     labelKey: 'dataPrivacyTitle',
     titleKey: 'dataPrivacyTitle',
+    narrativeTitleKey: 'privacyNarrativeTitle',
+    eyebrow: 'DATA & PRIVACY',
     load: () => import('../pages/DataPrivacyPage'),
   },
   {
@@ -77,6 +91,8 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
     group: 'system',
     labelKey: 'settingsTitle',
     titleKey: 'settingsTitle',
+    narrativeTitleKey: 'settingsNarrativeTitle',
+    eyebrow: 'SETTINGS · GARDEN RHYTHM',
     load: () => import('../pages/SettingsPage'),
   },
   {
@@ -85,6 +101,8 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
     group: 'system',
     labelKey: 'systemTitle',
     titleKey: 'systemTitle',
+    narrativeTitleKey: 'systemNarrativeTitle',
+    eyebrow: 'SYSTEM / DIAGNOSTICS',
     load: () => import('../pages/SystemPage'),
   },
 ] as const;

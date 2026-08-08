@@ -21,10 +21,12 @@ type CopyState = 'idle' | 'copied' | 'failed';
 export default function SettingsPage({
   eyebrow,
   title,
+  displayTitle,
   onOnboardingRestarted,
 }: {
   eyebrow: string;
   title: string;
+  displayTitle: string;
   onOnboardingRestarted: () => void;
 }) {
   const { session, replaceUserControl } = useSession();
@@ -68,6 +70,7 @@ export default function SettingsPage({
       <PageHeader
         eyebrow={eyebrow}
         title={title}
+        displayTitle={displayTitle}
         description={t('settingsDescription', locale)}
       />
       <section className={styles.languageCard} aria-labelledby="language-heading">

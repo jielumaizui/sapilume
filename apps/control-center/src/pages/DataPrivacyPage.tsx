@@ -7,7 +7,7 @@ import { translate as t } from '../i18n';
 import { useSession } from '../session/SessionProvider';
 import type { PageEntryProps } from './page-entry';
 
-export default function DataPrivacyPage({ eyebrow, title }: PageEntryProps) {
+export default function DataPrivacyPage({ eyebrow, title, displayTitle }: PageEntryProps) {
   const { session } = useSession();
   if (session === null) return null;
   const locale = session.userControl.locale ?? 'en';
@@ -16,6 +16,7 @@ export default function DataPrivacyPage({ eyebrow, title }: PageEntryProps) {
       <PageHeader
         eyebrow={eyebrow}
         title={title}
+        displayTitle={displayTitle}
         description={t('dataPrivacyDescription', locale)}
       />
       <DataUsePanel dataUses={session.dataUses} locale={locale} />

@@ -8,7 +8,7 @@ import { translate as t } from '../i18n';
 import { useSession } from '../session/SessionProvider';
 import type { PageEntryProps } from './page-entry';
 
-export default function SystemPage({ eyebrow, title, dataPrivacyPath }: PageEntryProps) {
+export default function SystemPage({ eyebrow, title, displayTitle, dataPrivacyPath }: PageEntryProps) {
   const { session, refreshFailed } = useSession();
   if (session === null) return null;
   const locale = session.userControl.locale ?? 'en';
@@ -17,6 +17,7 @@ export default function SystemPage({ eyebrow, title, dataPrivacyPath }: PageEntr
       <PageHeader
         eyebrow={eyebrow}
         title={title}
+        displayTitle={displayTitle}
         description={t('systemDescription', locale)}
         action={
           <Link className={linkStyles.linkButton} to={dataPrivacyPath}>

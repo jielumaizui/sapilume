@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { HiveCell, HiveEdge } from '@sapilume/core/control-center-contract';
 import space from '../cognition-space/cognition-space.module.css';
+import type { ResolvedTheme } from '../../preferences/ui-preferences';
 import { HIVE_HEX_RADIUS, hivePosition, type HivePan, type HiveViewport } from './hive-viewport';
 
 function hex(context: CanvasRenderingContext2D, x: number, y: number, radius: number) {
@@ -51,6 +52,7 @@ export function HiveCanvas({
   onZoom,
   onSelect,
   onViewportChange,
+  theme,
 }: {
   readonly cells: readonly HiveCell[];
   readonly edges: readonly HiveEdge[];
@@ -64,6 +66,7 @@ export function HiveCanvas({
   onZoom(delta: number): void;
   onSelect(cognitionId: string, target: HTMLElement): void;
   onViewportChange(next: HiveViewport): void;
+  readonly theme: ResolvedTheme;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   // Do not report a synthetic 760×520 viewport. The tile cache is keyed by
@@ -98,8 +101,11 @@ export function HiveCanvas({
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, size.width, size.height);
     const byId = new Map(cells.map((cell) => [cell.cognitionId, cell]));
-    context.strokeStyle = 'color-mix(in srgb, #665c4c 44%, transparent)';
-    context.lineWidth = Math.max(2, 3 * scale);
+    const palette = theme === 'moon'
+      ? { surface: '#142630', surfaceFocus: '#24383c', line: '#435b66', ink: '#edf0e6', honey: '#c9963e', honeyLight: '#edce78' }
+      : { surface: '#fbf8ef', surfaceFocus: '#f7edcf', line: '#b8af9a', ink: '#292d27', honey: '#d9a740', honeyLight: '#f4d884' };
+    context.strokeStyle = palette.honeyLight;
+    context.lineWidth = Math.max(2.2, 3.4 * scale);
     for (const edge of edges) {
       const from = byId.get(edge.cognitionId);
       if (from === undefined) continue;
@@ -121,18 +127,32 @@ export function HiveCanvas({
       const radius = HIVE_HEX_RADIUS * scale;
       if (position.x < -radius || position.y < -radius || position.x > size.width + radius || position.y > size.height + radius) continue;
       hex(context, position.x, position.y, radius);
-      context.fillStyle = cell.cognitionId === selectedId ? '#c79036' : '#f4dca8';
+      const selected = cell.cognitionId === selectedId;
+      context.fillStyle = selected ? palette.surfaceFocus : palette.surface;
       context.fill();
-      context.strokeStyle = '#665c4c';
+      context.strokeStyle = selected ? palette.honeyLight : palette.line;
+      context.lineWidth = selected ? Math.max(1.8, 2.2 * scale) : Math.max(0.9, 1.05 * scale);
       context.stroke();
+      context.beginPath();
+      context.ellipse(
+        position.x,
+        position.y + radius * 0.38,
+        radius * 0.22,
+        Math.max(2, radius * 0.055),
+        0,
+        0,
+        Math.PI * 2,
+      );
+      context.fillStyle = selected ? palette.honeyLight : palette.honey;
+      context.fill();
       if (scale >= 0.72) {
-        context.fillStyle = '#2e271e';
-        context.font = `${Math.max(10, 11 * scale)}px system-ui`;
+        context.fillStyle = palette.ink;
+        context.font = `600 ${Math.max(9, 10.5 * scale)}px system-ui`;
         context.textAlign = 'center';
-        context.fillText(cell.title.slice(0, 20), position.x, position.y + 4 * scale, radius * 1.55);
+        context.fillText(cell.title.slice(0, 18), position.x, position.y + 1 * scale, radius * 1.48);
       }
     }
-  }, [cells, edges, pan, scale, selectedId, size]);
+  }, [cells, edges, pan, scale, selectedId, size, theme]);
 
   const selectAt = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();

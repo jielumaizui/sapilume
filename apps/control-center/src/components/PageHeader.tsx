@@ -5,11 +5,13 @@ import primitives from './primitives.module.css';
 export function PageHeader({
   eyebrow,
   title,
+  displayTitle,
   description,
   action,
 }: {
   eyebrow: string;
   title: string;
+  displayTitle?: string;
   description?: string;
   action?: ReactNode;
 }) {
@@ -17,7 +19,7 @@ export function PageHeader({
     <header className={styles.header}>
       <div>
         <p className={primitives.eyebrow}>{eyebrow}</p>
-        <h1>{title}</h1>
+        <h1 aria-label={title}>{displayTitle ?? title}</h1>
         {description === undefined ? null : <p className={styles.description}>{description}</p>}
       </div>
       {action === undefined ? null : <div className={styles.action}>{action}</div>}

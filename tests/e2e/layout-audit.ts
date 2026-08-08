@@ -27,7 +27,7 @@ export async function expectLayoutIntegrity(page: Page, label: string): Promise<
         element.getAttribute('aria-labelledby') ??
         element.getAttribute('id');
       const text = element.textContent?.replace(/\s+/g, ' ').trim();
-      return (explicit ?? text ?? element.tagName).slice(0, 120);
+      return (explicit?.trim() || text || element.tagName).slice(0, 120);
     };
 
     if (document.documentElement.scrollWidth > window.innerWidth + tolerance) {
@@ -82,11 +82,18 @@ export async function expectLayoutIntegrity(page: Page, label: string): Promise<
       ),
     ).filter(isRendered);
     for (const control of controls) {
-      const rect = control.getBoundingClientRect();
+      const associatedLabel = control instanceof HTMLInputElement
+        && (control.type === 'checkbox' || control.type === 'radio')
+        ? control.closest('label') ?? (control.id === '' ? null : document.querySelector<HTMLLabelElement>(`label[for="${CSS.escape(control.id)}"]`))
+        : null;
+      const effectiveTarget = associatedLabel !== null && isRendered(associatedLabel)
+        ? associatedLabel
+        : control;
+      const rect = effectiveTarget.getBoundingClientRect();
       if (rect.width + tolerance < 42 || rect.height + tolerance < 42) {
         found.push({
           kind: 'undersized-control',
-          target: describe(control),
+          target: describe(effectiveTarget),
           detail: `${rect.width.toFixed(1)}x${rect.height.toFixed(1)}`,
         });
       }
@@ -197,7 +204,12 @@ export async function expectResponsiveColumns(
 ): Promise<void> {
   if (route === '/') {
     const hero = page.locator('main h1').locator('xpath=ancestor::section[1]');
-    await expectPairMode(hero.locator('h1').locator('..'), hero.locator('dl'), stacked, 'Garden hero');
+    await expectPairMode(
+      hero.locator('h1').locator('..'),
+      hero.locator('[data-garden-hero-metrics]'),
+      stacked,
+      'Garden hero',
+    );
     return;
   }
   if (route === '/agents') {

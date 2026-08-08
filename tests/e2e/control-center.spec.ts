@@ -610,9 +610,11 @@ test('Garden stays honest while browser-only appearance preferences persist', as
   await expect(page.getByText('Morning has arrived; cognition', { exact: true })).toBeVisible();
   await expect(page.getByText('grows in measured order.', { exact: true })).toBeVisible();
   await expect(
-    page.getByText('Not started · Waiting for cognition capabilities', { exact: true }),
+    page.getByRole('heading', { name: 'Cognition growth', exact: true }),
   ).toBeVisible();
-  await expect(page.locator('svg[data-garden-illustration]')).toBeVisible();
+  await expect(page.getByText('Formation stays traceable', { exact: true })).toBeVisible();
+  await expect(page.locator('canvas[data-garden-canvas]')).toBeVisible();
+  await expect(page.locator('[data-canvas-enhanced="true"]')).toHaveCount(1);
   await expect(page.locator('nav a[href="/sources"]')).toHaveCount(1);
   await expect(page.locator('nav a[href="/workshop"]')).toHaveCount(1);
   await expect(page.locator('nav a[href="/hive"]')).toHaveCount(1);
@@ -1230,23 +1232,33 @@ test('Garden motion pauses while the page is hidden', async ({ browser }: { brow
   const context = await browser.newContext({ locale: 'en-US', reducedMotion: 'no-preference' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
-  const celestial = page.locator('[data-garden-celestial]');
+  const gardenCanvas = page.locator('[data-garden-canvas]');
   await expect(page.locator('html')).toHaveAttribute('data-page-visibility', 'visible');
-  await expect(celestial).toHaveCSS('animation-play-state', 'running');
+  await expect(gardenCanvas).toBeVisible();
+  const visibleFrame = await gardenCanvas.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  await page.waitForTimeout(120);
+  const nextVisibleFrame = await gardenCanvas.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  expect(nextVisibleFrame).not.toBe(visibleFrame);
 
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await expect(page.locator('html')).toHaveAttribute('data-page-visibility', 'hidden');
-  await expect(celestial).toHaveCSS('animation-play-state', 'paused');
+  await page.waitForTimeout(80);
+  const hiddenFrame = await gardenCanvas.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  await page.waitForTimeout(120);
+  const nextHiddenFrame = await gardenCanvas.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  expect(nextHiddenFrame).toBe(hiddenFrame);
 
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await expect(page.locator('html')).toHaveAttribute('data-page-visibility', 'visible');
-  await expect(celestial).toHaveCSS('animation-play-state', 'running');
+  await page.waitForTimeout(120);
+  const resumedFrame = await gardenCanvas.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  expect(resumedFrame).not.toBe(nextHiddenFrame);
   await context.close();
 });
 
@@ -1396,6 +1408,8 @@ test('desktop layout matrix stays intact across widths, languages and themes', a
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
+  await createProjectThroughUi(page, 'Visual Atlas');
+  await page.getByRole('button', { name: 'Set as current', exact: true }).click();
   const widths = [1024, 1280, 1440, 1512, 1728, 1920] as const;
   const configurations = [
     { locale: 'en', theme: 'dawn' },
@@ -1438,7 +1452,11 @@ test('desktop layout matrix stays intact across widths, languages and themes', a
           await testInfo.attach(screenshotName, { path: screenshotPath, contentType: 'image/png' });
         }
         if (configurationIndex === 0) {
-          await expectResponsiveColumns(page, route.path, width < 1200);
+          await expectResponsiveColumns(
+            page,
+            route.path,
+            route.path === '/' ? width <= 1280 : width < 1200,
+          );
         }
       }
 
@@ -1449,6 +1467,22 @@ test('desktop layout matrix stays intact across widths, languages and themes', a
         await expectInspectorGeometry(page, `${width}px`);
         await expectLayoutIntegrity(page, `${width}px Inspector`);
         await page.keyboard.press('Escape');
+      }
+
+      if (configurationIndex === 0 && width === 1440) {
+        for (const route of [
+          { path: '/sources', heading: 'Sources', artifact: 'Sources' },
+          { path: '/workshop', heading: 'Cognition Workshop', artifact: 'Workshop' },
+          { path: '/hive', heading: 'Cognition Hive', artifact: 'Hive' },
+        ] as const) {
+          await navigateTo(page, route.path);
+          await expect(page.getByRole('heading', { level: 1, name: route.heading, exact: true })).toBeVisible();
+          await expectLayoutIntegrity(page, `1440/en/dawn${route.path}`);
+          const screenshotName = `${route.artifact}-1440-en-dawn.png`;
+          const screenshotPath = testInfo.outputPath(screenshotName);
+          await page.screenshot({ path: screenshotPath, fullPage: true });
+          await testInfo.attach(screenshotName, { path: screenshotPath, contentType: 'image/png' });
+        }
       }
     }
   }

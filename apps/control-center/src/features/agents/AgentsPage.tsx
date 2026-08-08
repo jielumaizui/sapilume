@@ -225,7 +225,7 @@ function AgentCard({
   );
 }
 
-export default function AgentsPage({ eyebrow, title }: { eyebrow: string; title: string }) {
+export default function AgentsPage({ eyebrow, title, displayTitle }: { eyebrow: string; title: string; displayTitle: string }) {
   const { session, replaceAgents } = useSession();
   const locale = session?.userControl.locale ?? 'en';
   const [busy, setBusy] = useState(false);
@@ -278,6 +278,7 @@ export default function AgentsPage({ eyebrow, title }: { eyebrow: string; title:
       <PageHeader
         eyebrow={eyebrow}
         title={title}
+        displayTitle={displayTitle}
         description={t('agentsDescription', locale)}
         action={
           <button

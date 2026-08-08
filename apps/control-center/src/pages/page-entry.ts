@@ -5,6 +5,7 @@
 export interface PageEntryProps {
   readonly eyebrow: string;
   readonly title: string;
+  readonly displayTitle: string;
   readonly gardenPath: string;
   readonly dataPrivacyPath: string;
 }

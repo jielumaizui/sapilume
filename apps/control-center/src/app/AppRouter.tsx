@@ -83,8 +83,9 @@ function RegisteredPage({
   return (
     <LazyPage>
       <Component
-        eyebrow={t(route.labelKey, locale)}
+        eyebrow={route.eyebrow}
         title={t(route.titleKey, locale)}
+        displayTitle={t(route.narrativeTitleKey, locale)}
         gardenPath={pathForRoute('garden')}
         dataPrivacyPath={pathForRoute('dataPrivacy')}
       />

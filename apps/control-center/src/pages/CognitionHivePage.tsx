@@ -5,11 +5,13 @@ import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
 import { displayCache } from '../display-cache/indexed-display-cache';
 import { HiveCanvas } from '../features/cognition-hive/HiveCanvas';
+import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
 import { centerHiveCell, fitHiveView, visibleHiveTileWindow, type HiveViewport } from '../features/cognition-hive/hive-viewport';
 import space from '../features/cognition-space/cognition-space.module.css';
 import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
 import { useSession } from '../session/SessionProvider';
+import { useUiPreferences } from '../preferences/UiPreferencesProvider';
 import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
 
@@ -24,8 +26,9 @@ function hiveQueryKey(input: {
   return [input.minTileQ, input.maxTileQ, input.minTileR, input.maxTileR].join(':');
 }
 
-export default function CognitionHivePage({ eyebrow, title }: PageEntryProps) {
+export default function CognitionHivePage({ eyebrow, title, displayTitle }: PageEntryProps) {
   const { session } = useSession();
+  const { resolvedTheme } = useUiPreferences();
   const { openInspector } = useInspector();
   const locale = session?.userControl.locale ?? 'en';
   const projectId = session?.userControl.defaultProjectId ?? null;
@@ -175,7 +178,8 @@ export default function CognitionHivePage({ eyebrow, title }: PageEntryProps) {
   if (session === null) return null;
   return (
     <div className={primitives.pageStack} data-page-stack>
-      <PageHeader eyebrow={eyebrow} title={title} description={t('hiveDescription', locale)} />
+      <PageHeader eyebrow={eyebrow} title={title} displayTitle={displayTitle} description={t('hiveDescription', locale)} />
+      <SpaceDeliveryBanner kind="hive" locale={locale} visibleCount={cells.length} pendingReceipts={tile?.readModel.pendingReceipts ?? 0} />
       {projectId === null ? <p>{t('cognitionProjectRequired', locale)}</p> : (
         <section className={space.hivePage} aria-label={title}>
           <div className={space.hiveTools}>
@@ -201,6 +205,7 @@ export default function CognitionHivePage({ eyebrow, title }: PageEntryProps) {
             onZoom={(delta) => setScale((value) => Math.max(0.8, Math.min(2.4, value + delta)))}
             onSelect={select}
             onViewportChange={setViewport}
+            theme={resolvedTheme}
           />
           {tile === null ? <p>{t('cognitionLoading', locale)}</p> : cells.length === 0 ? <p>{t('cognitionEmptyHive', locale)}</p> : null}
           <section aria-label={t('hiveAccessibleList', locale)}>
