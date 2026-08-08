@@ -3996,7 +3996,66 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
       userAction: null,
     });
     const operationId = submit.json().operationId as string;
-    expect(submit.json().cognitionId).toBeTruthy();
+    const cognitionId = submit.json().cognitionId as string;
+    expect(cognitionId).toBeTruthy();
+
+    const readHeaders = {
+      host: canonicalHost(TEST_PORT),
+      'x-sapilume-web-session': sessionToken,
+    };
+    const cognitionDetail = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cognitions/${encodeURIComponent(cognitionId)}?projectId=${encodeURIComponent(projectId)}`,
+      headers: readHeaders,
+    });
+    expect(cognitionDetail.statusCode, cognitionDetail.body).toBe(200);
+    expect(cognitionDetail.json()).toMatchObject({
+      cognitionId,
+      createdByOperationId: operationId,
+      evidenceRefs: [
+        {
+          evidenceSpanId: target.evidenceSpanId,
+          sourceId: target.sourceId,
+          startUtf8Byte: 0,
+          lineStart: 1,
+        },
+      ],
+    });
+    expect(cognitionDetail.json().evidenceRefs[0].quoteSha256).toMatch(/^sha256:[a-f0-9]{64}$/u);
+
+    const operationDetail = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cognition-operations/${encodeURIComponent(operationId)}?projectId=${encodeURIComponent(projectId)}`,
+      headers: readHeaders,
+    });
+    expect(operationDetail.statusCode, operationDetail.body).toBe(200);
+    expect(operationDetail.json()).toMatchObject({
+      operationId,
+      targetSpans: [
+        {
+          evidenceSpanId: target.evidenceSpanId,
+          sourceId: target.sourceId,
+        },
+      ],
+    });
+
+    const sourceDetail = await app.inject({
+      method: 'GET',
+      url: `/api/v1/sources/${encodeURIComponent(target.sourceId)}?projectId=${encodeURIComponent(projectId)}&evidenceSpanId=${encodeURIComponent(target.evidenceSpanId)}`,
+      headers: readHeaders,
+    });
+    expect(sourceDetail.statusCode, sourceDetail.body).toBe(200);
+    expect(sourceDetail.json()).toMatchObject({
+      sourceId: target.sourceId,
+      spans: [{ evidenceSpanId: target.evidenceSpanId, startUtf8Byte: 0, lineStart: 1 }],
+      focusedSpan: { evidenceSpanId: target.evidenceSpanId, startUtf8Byte: 0, lineStart: 1 },
+    });
+    const invalidFocus = await app.inject({
+      method: 'GET',
+      url: `/api/v1/sources/${encodeURIComponent(target.sourceId)}?projectId=${encodeURIComponent(projectId)}&evidenceSpanId=not-this-source`,
+      headers: readHeaders,
+    });
+    expect(invalidFocus.statusCode).toBe(404);
 
     const replay = await app.inject({
       method: 'POST',
@@ -4053,6 +4112,7 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
       },
     });
     const operationId = submitted.json().operationId as string;
+    const cognitionId = submitted.json().cognitionId as string;
 
     const status = await app.inject({
       method: 'GET',
@@ -4068,6 +4128,18 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
       headers: { host: canonicalHost(TEST_PORT), 'x-sapilume-web-session': sessionToken },
     });
     expect(otherProject.statusCode).toBe(404);
+    for (const url of [
+      `/api/v1/cognitions/${encodeURIComponent(cognitionId)}?projectId=${encodeURIComponent(otherProjectId)}`,
+      `/api/v1/cognition-operations/${encodeURIComponent(operationId)}?projectId=${encodeURIComponent(otherProjectId)}`,
+      `/api/v1/sources/${encodeURIComponent(target.sourceId)}?projectId=${encodeURIComponent(otherProjectId)}`,
+    ]) {
+      const hidden = await app.inject({
+        method: 'GET',
+        url,
+        headers: { host: canonicalHost(TEST_PORT), 'x-sapilume-web-session': sessionToken },
+      });
+      expect(hidden.statusCode).toBe(404);
+    }
     const noSession = await app.inject({
       method: 'GET',
       url: `/api/v1/cognition-commands/${operationId}?projectId=${projectId}`,

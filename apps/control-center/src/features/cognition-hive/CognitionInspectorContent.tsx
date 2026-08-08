@@ -5,6 +5,8 @@ import { Dialog } from '../../components/Dialog';
 import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
+import { useInspector } from '../../inspector/InspectorProvider';
+import { pathForRoute } from '../../app/route-registry';
 
 type DirectAction = 'CORRECT' | 'FORGET' | 'CHANGE_SCOPE';
 type RequestedScope = 'PROJECT' | 'PROJECT_AGENT' | 'USER_GLOBAL';
@@ -47,6 +49,7 @@ function waitForStatusPoll(delayMs: number, signal: AbortSignal): Promise<void> 
 }
 
 export function CognitionInspectorContent({ cognitionId }: { cognitionId: string }) {
+  const { openInspector } = useInspector();
   const { session } = useSession();
   const locale = session?.userControl.locale ?? 'en';
   const projectId = session?.userControl.defaultProjectId ?? null;
@@ -218,6 +221,20 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
         <dt>{t('detailInfluence', locale)}</dt><dd>{detail.allowedInfluence.join(', ')}</dd>
         <dt>{t('detailSources', locale)}</dt><dd>{detail.sourceIds.length}</dd>
       </dl>
+      <section className={inspector.stack}>
+        <h3>{t('cognitionProvenance', locale)}</h3>
+        <p>{t('cognitionProvenanceSummary', locale).replace('{count}', String(detail.evidenceRefs.length))}</p>
+        <button
+          type="button"
+          onClick={(event) => openInspector(
+            { kind: 'cognition-operation', id: detail.createdByOperationId },
+            event.currentTarget,
+            pathForRoute('workshop'),
+          )}
+        >
+          {t('cognitionOpenWorkshopOperation', locale)}
+        </button>
+      </section>
       {detail.contextPackId === null ? null : (
         <section className={inspector.stack}>
           <button type="button" disabled={contextExplanationLoading} onClick={() => void loadContextExplanation()}>

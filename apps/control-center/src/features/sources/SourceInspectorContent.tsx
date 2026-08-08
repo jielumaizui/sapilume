@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { controlCenterClient } from '../../api/control-center-client';
 import { commandErrorText } from '../../api/command-error';
 import { Dialog } from '../../components/Dialog';
@@ -6,7 +6,13 @@ import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
 
-export function SourceInspectorContent({ sourceId }: { sourceId: string }) {
+export function SourceInspectorContent({
+  sourceId,
+  evidenceSpanId,
+}: {
+  sourceId: string;
+  evidenceSpanId?: string;
+}) {
   const { session } = useSession();
   const locale = session?.userControl.locale ?? 'en';
   const projectId = session?.userControl.defaultProjectId ?? null;
@@ -18,6 +24,7 @@ export function SourceInspectorContent({ sourceId }: { sourceId: string }) {
   const [deleteError, setDeleteError] = useState<unknown | null>(null);
   const [deleteWarning, setDeleteWarning] = useState<'ACTIVITY_LOG_WRITE_FAILED' | null>(null);
   const [deleteOperation, setDeleteOperation] = useState<Awaited<ReturnType<typeof controlCenterClient.sourceDeleteStatus>>>(null);
+  const focusedSpan = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (projectId === null) return;
@@ -37,7 +44,12 @@ export function SourceInspectorContent({ sourceId }: { sourceId: string }) {
           setDeleteOperation(existing);
           return;
         }
-        const next = await controlCenterClient.sourceDetail(sourceId, projectId, controller.signal);
+        const next = await controlCenterClient.sourceDetail(
+          sourceId,
+          projectId,
+          controller.signal,
+          evidenceSpanId,
+        );
         if (active) setDetail(next);
       } catch (failure) {
         if (active && !controller.signal.aborted) setError(failure);
@@ -47,7 +59,17 @@ export function SourceInspectorContent({ sourceId }: { sourceId: string }) {
       active = false;
       controller.abort();
     };
-  }, [projectId, sourceId]);
+  }, [evidenceSpanId, projectId, sourceId]);
+
+  useEffect(() => {
+    if (detail === null || evidenceSpanId === undefined) return;
+    const target = focusedSpan.current;
+    if (target === null) return;
+    requestAnimationFrame(() => {
+      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      target.focus({ preventScroll: true });
+    });
+  }, [detail, evidenceSpanId]);
 
   useEffect(() => {
     if (projectId === null || deleteOperation?.status !== 'pending') return undefined;
@@ -150,18 +172,38 @@ export function SourceInspectorContent({ sourceId }: { sourceId: string }) {
   }
   if (error !== null) return <p role="alert">{commandErrorText(error, locale)}</p>;
   if (detail === null) return <p>{t('cognitionLoading', locale)}</p>;
+  const displayedSpans =
+    detail.focusedSpan === null
+      ? detail.spans
+      : [
+          detail.focusedSpan,
+          ...detail.spans.filter(
+            (span) => span.evidenceSpanId !== detail.focusedSpan?.evidenceSpanId,
+          ),
+        ];
   return (
     <div className={inspector.stack}>
       <dl className={inspector.factList}>
         <dt>{t('detailRevision', locale)}</dt><dd>{detail.latestRevision.revisionSeq}</dd>
         <dt>{t('detailSourceSpans', locale)}</dt><dd>{detail.spans.length}</dd>
       </dl>
-      {detail.spans.map((span) => (
-        <section key={span.evidenceSpanId}>
-          <h3>{span.role}</h3>
-          <p>{span.quote}</p>
-        </section>
-      ))}
+      {displayedSpans.map((span) => {
+        const focused = span.evidenceSpanId === detail.focusedSpan?.evidenceSpanId;
+        return (
+          <section
+            key={span.evidenceSpanId}
+            ref={focused ? focusedSpan : undefined}
+            className={focused ? inspector.focusedEvidence : undefined}
+            data-evidence-span-id={span.evidenceSpanId}
+            tabIndex={focused ? -1 : undefined}
+            aria-label={focused ? t('sourceFocusedEvidence', locale) : undefined}
+          >
+            <h3>{span.role}</h3>
+            {focused ? <strong>{t('sourceFocusedEvidence', locale)}</strong> : null}
+            <p>{span.quote}</p>
+          </section>
+        );
+      })}
       {deleteError === null ? null : <p role="alert">{commandErrorText(deleteError, locale)}</p>}
       <div className={inspector.actionRow}>
         <button type="button" disabled={deleteBusy} onClick={() => void openDeletePreview()}>

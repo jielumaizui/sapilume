@@ -178,6 +178,7 @@ const RevisionHeadSchema = z
     temporalValidity: TemporalValiditySchema,
     uncertainty: CognitionModelUncertaintySchema,
     assertion: z.enum(['USER_CONFIRMED', 'AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']),
+    createdByOperationId: z.string().min(1),
     revisionCreatedAtMs: z.number().int().nonnegative(),
     lifecycle: z.enum(['ACTIVE', 'WITHDRAWN']),
     isCurrentHead: z.boolean(),
@@ -202,6 +203,7 @@ interface RevisionHeadRow {
   expires_at_ms: number | null;
   uncertainty: string;
   assertion: string;
+  created_by_operation_id: string;
   created_at_ms: number;
   lifecycle: string;
   current_revision_id: string;
@@ -213,7 +215,8 @@ const REVISION_HEAD_SELECT = `SELECT revision.cognitive_revision_id, revision.co
        revision.scope_project_id, revision.scope_agent_registration_id,
        revision.scope_authorization_kind, revision.scope_authorization_command_id,
        revision.allowed_influence_json, revision.temporal_validity, revision.effective_from_ms,
-       revision.expires_at_ms, revision.uncertainty, revision.assertion, revision.created_at_ms,
+       revision.expires_at_ms, revision.uncertainty, revision.assertion,
+       revision.created_by_operation_id, revision.created_at_ms,
        cognition.lifecycle, cognition.current_revision_id, revision.deleted_at_ms
   FROM cg_revisions AS revision
   JOIN cg_cognitions AS cognition ON cognition.cognition_id = revision.cognition_id`;
@@ -1233,6 +1236,7 @@ export class SqliteCognitionRepository implements CognitionRepository {
       ),
       uncertainty: row.uncertainty,
       assertion: row.assertion,
+      createdByOperationId: row.created_by_operation_id,
       revisionCreatedAtMs: row.created_at_ms,
       lifecycle: row.lifecycle,
       isCurrentHead: row.current_revision_id === row.cognitive_revision_id,

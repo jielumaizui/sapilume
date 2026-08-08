@@ -4,6 +4,8 @@ import { commandErrorText } from '../../api/command-error';
 import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
+import { useInspector } from '../../inspector/InspectorProvider';
+import { pathForRoute } from '../../app/route-registry';
 
 const STATE_LABELS = {
   received: 'workshopStateReceived',
@@ -23,6 +25,7 @@ const STATE_LABELS = {
 } as const;
 
 export function WorkshopInspectorContent({ operationId }: { operationId: string }) {
+  const { openInspector } = useInspector();
   const { session } = useSession();
   const locale = session?.userControl.locale ?? 'en';
   const projectId = session?.userControl.defaultProjectId ?? null;
@@ -48,7 +51,28 @@ export function WorkshopInspectorContent({ operationId }: { operationId: string 
     <div className={inspector.stack}>
       <section>
         <h3>{t('workshopSourceEvidence', locale)}</h3>
-        <p>{t('detailSourceSpans', locale)}: {detail.targetSpanIds.length}</p>
+        {detail.targetSpans.length === 0 ? <p>{t('workshopNoSourceEvidence', locale)}</p> : (
+          <div className={inspector.linkList}>
+            {detail.targetSpans.map((span, index) => (
+              <button
+                type="button"
+                key={span.evidenceSpanId}
+                onClick={(event) => openInspector(
+                  {
+                    kind: 'source',
+                    id: span.sourceId,
+                    evidenceSpanId: span.evidenceSpanId,
+                  },
+                  event.currentTarget,
+                  pathForRoute('sources'),
+                )}
+              >
+                {t('workshopOpenEvidenceSpan', locale).replace('{index}', String(index + 1))}
+                <small>{span.lineStart === null ? span.evidenceSpanId : `${t('sourceLine', locale)} ${span.lineStart}${span.lineEnd === span.lineStart || span.lineEnd === null ? '' : `–${span.lineEnd}`}`}</small>
+              </button>
+            ))}
+          </div>
+        )}
       </section>
       <section>
         <h3>{t('workshopInterpretation', locale)}</h3>

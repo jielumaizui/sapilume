@@ -824,10 +824,11 @@ export class SourceEvidence {
    * deliberately not trusted for the body: Project and every returned span
    * are re-read and byte-verified here at the SourceEvidence boundary.
    */
-  inspectSource(sourceId: string, projectId: string): {
+  inspectSource(sourceId: string, projectId: string, focusEvidenceSpanId?: string): {
     readonly source: SourceRecord;
     readonly latestRevision: SourceRevisionRecord;
     readonly spans: readonly EvidenceSpanView[];
+    readonly focusedSpan: EvidenceSpanView | null;
   } | null {
     const source = this.repository.findSourceById(sourceId);
     if (source === null || source.projectId !== projectId || !this.sourceReadable(source)) return null;
@@ -852,7 +853,24 @@ export class SourceEvidence {
       evidenceSpanIds: spanIds,
     }).spans;
     if (spans.length !== spanIds.length) return null;
-    return { source, latestRevision, spans };
+    const focusedSpan = (() => {
+      if (focusEvidenceSpanId === undefined) return null;
+      const focused = this.read({
+        mode: 'EXACT_SPANS',
+        projectId,
+        purpose: 'USER_INSPECTION',
+        evidenceSpanIds: [focusEvidenceSpanId],
+      }).spans[0];
+      return focused?.sourceId === sourceId &&
+        focused.sourceRevisionId === latestRevision.sourceRevisionId
+        ? focused
+        : null;
+    })();
+    // A requested focus is part of the navigation identity. Never replace a
+    // missing/deleted/wrong-revision span with the whole document and pretend
+    // the causal link succeeded.
+    if (focusEvidenceSpanId !== undefined && focusedSpan === null) return null;
+    return { source, latestRevision, spans, focusedSpan };
   }
 
   /**

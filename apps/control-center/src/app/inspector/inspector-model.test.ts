@@ -28,6 +28,21 @@ describe('Inspector query model', () => {
     expect(parseInspectorDescriptor(new URLSearchParams('inspect=unknown&id=agent-1'))).toBeNull();
   });
 
+  it('round-trips an exact source evidence focus and removes it with the inspector', () => {
+    const written = writeInspectorDescriptor(new URLSearchParams('keep=yes'), {
+      kind: 'source',
+      id: 'source/one',
+      evidenceSpanId: 'span one',
+    });
+
+    expect(parseInspectorDescriptor(written)).toEqual({
+      kind: 'source',
+      id: 'source/one',
+      evidenceSpanId: 'span one',
+    });
+    expect(removeInspectorDescriptor(written).toString()).toBe('keep=yes');
+  });
+
   it('resolves all three descriptor kinds from the current session instead of copied state', () => {
     expect(resolveInspectorEntity(session, { kind: 'agent', id: 'agent/one' })?.kind).toBe('agent');
     expect(

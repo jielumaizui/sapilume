@@ -48,6 +48,44 @@
   gap: 10px;
 }
 
+.linkList {
+  display: grid;
+  gap: 10px;
+}
+
+.linkList button {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  text-align: left;
+}
+
+.linkList small {
+  color: var(--muted);
+}
+
+.focusedEvidence {
+  border: 1px solid var(--accent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  padding: 18px;
+  outline: none;
+  animation: evidence-focus 520ms ease-out both;
+}
+
+@keyframes evidence-focus {
+  from {
+    transform: translateY(8px);
+    opacity: 0.62;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focusedEvidence {
+    animation: none;
+  }
+}
+
 .dialogForm {
   display: grid;
   gap: 12px;

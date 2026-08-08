@@ -1606,10 +1606,17 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   app.get('/api/v1/sources/:sourceId', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     const params = z.object({ sourceId: z.string().min(1) }).strict().safeParse(request.params);
-    const query = z.object({ projectId: z.string().min(1) }).strict().safeParse(request.query);
+    const query = z.object({
+      projectId: z.string().min(1),
+      evidenceSpanId: z.string().min(1).optional(),
+    }).strict().safeParse(request.query);
     if (!params.success || !query.success) return sendError(reply, 400, 'SOURCE_QUERY_INVALID');
     if (!requireProject(query.data.projectId, reply)) return;
-    const detail = options.sourceEvidence.inspectSource(params.data.sourceId, query.data.projectId);
+    const detail = options.sourceEvidence.inspectSource(
+      params.data.sourceId,
+      query.data.projectId,
+      query.data.evidenceSpanId,
+    );
     if (detail === null) return sendError(reply, 404, 'SOURCE_NOT_FOUND');
     return SourceDetailResponseSchema.parse({
       sourceId: detail.source.sourceId,
@@ -1623,11 +1630,26 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       },
       spans: detail.spans.map((span) => ({
         evidenceSpanId: span.evidenceSpanId,
+        sourceRevisionId: span.sourceRevisionId,
         role: span.role,
+        startUtf8Byte: span.startUtf8Byte,
+        endUtf8Byte: span.endUtf8Byte,
+        quoteSha256: span.quoteSha256,
         lineStart: span.lineStart,
         lineEnd: span.lineEnd,
         quote: span.quote,
       })),
+      focusedSpan: detail.focusedSpan === null ? null : {
+        evidenceSpanId: detail.focusedSpan.evidenceSpanId,
+        sourceRevisionId: detail.focusedSpan.sourceRevisionId,
+        role: detail.focusedSpan.role,
+        startUtf8Byte: detail.focusedSpan.startUtf8Byte,
+        endUtf8Byte: detail.focusedSpan.endUtf8Byte,
+        quoteSha256: detail.focusedSpan.quoteSha256,
+        lineStart: detail.focusedSpan.lineStart,
+        lineEnd: detail.focusedSpan.lineEnd,
+        quote: detail.focusedSpan.quote,
+      },
     });
   });
 
@@ -1798,7 +1820,16 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       state: detail.operation.state,
       finalResult: detail.command?.finalResult ?? null,
       detailCode: detail.command?.finalDetailCode ?? detail.operation.failureCode ?? detail.operation.lastErrorCode,
-      targetSpanIds: detail.operation.targetSpanRefs.map((reference) => reference.evidenceSpanId),
+      targetSpans: detail.targetSpans.map((span) => ({
+        evidenceSpanId: span.evidenceSpanId,
+        sourceId: span.sourceId,
+        sourceRevisionId: span.sourceRevisionId,
+        startUtf8Byte: span.startUtf8Byte,
+        endUtf8Byte: span.endUtf8Byte,
+        lineStart: span.lineStart,
+        lineEnd: span.lineEnd,
+        quoteSha256: span.quoteSha256,
+      })),
       interpretationCount: detail.interpretations.length,
       interpretations: detail.interpretations.map((interpretation) => ({
         proposedType: interpretation.proposedType,
@@ -1866,6 +1897,8 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       effectiveScope: detail.revision.effectiveScope,
       allowedInfluence: [...detail.revision.allowedInfluence],
       sourceIds: [...detail.revision.sourceIds],
+      createdByOperationId: detail.createdByOperationId,
+      evidenceRefs: detail.basis,
       contextPackId: options.context.latestPackForCognition({
         projectId: query.data.projectId,
         cognitionId: detail.revision.cognitionId,

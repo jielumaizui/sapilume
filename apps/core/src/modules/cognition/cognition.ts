@@ -424,6 +424,7 @@ export interface CognitionRevisionHeadRecord {
   readonly temporalValidity: TemporalValidity;
   readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+  readonly createdByOperationId: string;
   readonly revisionCreatedAtMs: number;
   readonly lifecycle: 'ACTIVE' | 'WITHDRAWN';
   readonly isCurrentHead: boolean;
@@ -1401,32 +1402,42 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
     readonly operation: CognitionOperationRecord;
     readonly command: CognitionCommandView | null;
     readonly interpretations: readonly CognitionInterpretationRecord[];
+    readonly targetSpans: readonly EvidenceSpanView[];
   } | null {
     const operation = this.dependencies.repository.getOperation(operationId);
     if (operation === null) return null;
     const command = this.dependencies.repository.findCommandByOperationId(operationId);
     if (command !== null && command.projectId !== projectId) return null;
-    if (command === null) {
-      if (operation.targetSpanRefs.length === 0) return null;
-      const spans = this.dependencies.sourceEvidence.read({
-        mode: 'EXACT_SPANS',
-        projectId,
-        purpose: 'USER_INSPECTION',
-        evidenceSpanIds: operation.targetSpanRefs.map((reference) => reference.evidenceSpanId),
-      }).spans;
-      if (spans.length !== operation.targetSpanRefs.length) return null;
-    }
+    if (command === null && operation.targetSpanRefs.length === 0) return null;
+    const targetSpans =
+      operation.targetSpanRefs.length === 0
+        ? []
+        : this.dependencies.sourceEvidence.read({
+            mode: 'EXACT_SPANS',
+            projectId,
+            purpose: 'USER_INSPECTION',
+            evidenceSpanIds: operation.targetSpanRefs.map((reference) => reference.evidenceSpanId),
+          }).spans;
+    if (targetSpans.length !== operation.targetSpanRefs.length) return null;
     return {
       operation,
       command: command === null ? null : this.commandView(operationId),
       interpretations: this.dependencies.repository.listInterpretations(operationId),
+      targetSpans,
     };
   }
 
   /** Current Hive detail rechecks the authoritative head and its provenance. */
   inspectCurrentCognition(cognitionId: string, projectId: string): {
     readonly revision: CurrentCognitionRevision;
-    readonly basis: readonly CognitionTargetSpanRef[];
+    readonly createdByOperationId: string;
+    readonly basis: readonly (CognitionTargetSpanRef & {
+      readonly startUtf8Byte: number;
+      readonly endUtf8Byte: number;
+      readonly lineStart: number | null;
+      readonly lineEnd: number | null;
+      readonly quoteSha256: string;
+    })[];
   } | null {
     const head = this.dependencies.repository.getCurrentHead(cognitionId);
     if (head === null || !this.headVisibleInProject(head, projectId)) return null;
@@ -1455,9 +1466,14 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
         evidenceSpanId: reference.evidenceSpanId,
         sourceRevisionId: reference.sourceRevisionId,
         sourceId: span.sourceId,
+        startUtf8Byte: span.startUtf8Byte,
+        endUtf8Byte: span.endUtf8Byte,
+        lineStart: span.lineStart,
+        lineEnd: span.lineEnd,
+        quoteSha256: span.quoteSha256,
       };
     });
-    return { revision, basis };
+    return { revision, createdByOperationId: head.createdByOperationId, basis };
   }
 
   // ---- F1-06: automatic coverage wake and file distillation entries ----

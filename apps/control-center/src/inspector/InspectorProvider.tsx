@@ -20,7 +20,11 @@ const INSPECTOR_HISTORY_STATE = 'sapilumeInspectorEntry';
 
 interface InspectorContextValue {
   readonly descriptor: InspectorDescriptor | null;
-  openInspector(descriptor: InspectorDescriptor, trigger?: HTMLElement | null): void;
+  openInspector(
+    descriptor: InspectorDescriptor,
+    trigger?: HTMLElement | null,
+    destinationPath?: string,
+  ): void;
   closeInspector(): void;
 }
 
@@ -42,7 +46,11 @@ export function InspectorProvider({ children }: { children: ReactNode }) {
   const returnFocus = useRef<HTMLElement | null>(null);
 
   const openInspector = useCallback(
-    (nextDescriptor: InspectorDescriptor, trigger?: HTMLElement | null) => {
+    (
+      nextDescriptor: InspectorDescriptor,
+      trigger?: HTMLElement | null,
+      destinationPath?: string,
+    ) => {
       returnFocus.current =
         trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
       const search = writeInspectorDescriptor(
@@ -51,8 +59,11 @@ export function InspectorProvider({ children }: { children: ReactNode }) {
       );
       const currentState =
         location.state !== null && typeof location.state === 'object' ? location.state : {};
-      void navigate(searchPath(location.pathname, search, location.hash), {
-        replace: descriptor !== null,
+      void navigate(searchPath(destinationPath ?? location.pathname, search, location.hash), {
+        // A causal cross-view traversal is real browser history: Back restores
+        // the prior Inspector and its underlying space. Same-view replacement
+        // keeps incidental re-selection from growing an unbounded stack.
+        replace: descriptor !== null && destinationPath === undefined,
         state: { ...currentState, [INSPECTOR_HISTORY_STATE]: true },
       });
     },

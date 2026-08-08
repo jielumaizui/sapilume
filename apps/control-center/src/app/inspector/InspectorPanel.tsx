@@ -180,7 +180,12 @@ export function InspectorPanel() {
           ) : entity?.kind === 'diagnostic-activity' ? (
             <DiagnosticActivityInspectorContent activity={entity.value} locale={locale} />
           ) : descriptor.kind === 'source' ? (
-            <SourceInspectorContent sourceId={descriptor.id} />
+            <SourceInspectorContent
+              sourceId={descriptor.id}
+              {...(descriptor.evidenceSpanId === undefined
+                ? {}
+                : { evidenceSpanId: descriptor.evidenceSpanId })}
+            />
           ) : descriptor.kind === 'cognition-operation' ? (
             <WorkshopInspectorContent operationId={descriptor.id} />
           ) : descriptor.kind === 'cognition' ? (

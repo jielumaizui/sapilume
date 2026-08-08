@@ -428,6 +428,30 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
   await expect(inspector.getByText('Synthetic E2E distill statement.', { exact: true })).toBeVisible();
   const modelRequestsBeforeDirectActions = contract.recordedSpanCounts.length;
 
+  // The provenance trail is a real, refresh-safe browser-history chain:
+  // Hive Cognition -> creating Workshop operation -> exact Source span.
+  await inspector.getByRole('button', { name: 'View its creation in Workshop', exact: true }).click();
+  await expect(page).toHaveURL(/\/workshop\?[^#]*inspect=cognition-operation/u);
+  const workshopInspector = page.getByRole('dialog', { name: 'Cognition Workshop' });
+  await expect(workshopInspector.getByRole('button', { name: /Open source span 1/u })).toBeVisible();
+  await workshopInspector.getByRole('button', { name: /Open source span 1/u }).click();
+  await expect(page).toHaveURL(/\/sources\?[^#]*inspect=source[^#]*evidenceSpanId=/u);
+  const exactEvidence = page.locator(
+    '[data-evidence-span-id][aria-label="Source span referenced by the current cognition"]',
+  );
+  await expect(exactEvidence).toHaveAttribute(
+    'aria-label',
+    'Source span referenced by the current cognition',
+  );
+  await expect(exactEvidence).toBeFocused();
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/workshop\?[^#]*inspect=cognition-operation/u);
+  await expect(page.getByRole('dialog', { name: 'Cognition Workshop' })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/hive\?[^#]*inspect=cognition/u);
+  await expect(inspector).toBeVisible();
+
   await inspector.getByRole('button', { name: 'Change scope', exact: true }).click();
   const scopeDialog = page.getByRole('dialog', { name: 'Change cognition scope' });
   await scopeDialog.getByRole('radio', { name: 'All projects', exact: true }).check();

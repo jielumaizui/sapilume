@@ -9,7 +9,7 @@ export type InspectorDescriptor =
   | { readonly kind: 'agent'; readonly id: string }
   | { readonly kind: 'needs-attention'; readonly id: string }
   | { readonly kind: 'diagnostic-activity'; readonly id: string }
-  | { readonly kind: 'source'; readonly id: string }
+  | { readonly kind: 'source'; readonly id: string; readonly evidenceSpanId?: string }
   | { readonly kind: 'cognition-operation'; readonly id: string }
   | { readonly kind: 'cognition'; readonly id: string };
 
@@ -29,7 +29,7 @@ const ID_PARAMETER = {
   cognition: 'cognitionId',
 } as const;
 
-const INSPECTOR_PARAMETERS = ['inspect', ...Object.values(ID_PARAMETER)] as const;
+const INSPECTOR_PARAMETERS = ['inspect', 'evidenceSpanId', ...Object.values(ID_PARAMETER)] as const;
 
 export function parseInspectorDescriptor(search: URLSearchParams): InspectorDescriptor | null {
   const kind = search.get('inspect');
@@ -44,7 +44,14 @@ export function parseInspectorDescriptor(search: URLSearchParams): InspectorDesc
     return null;
   }
   const id = search.get(ID_PARAMETER[kind]);
-  return id === null || id.length === 0 ? null : { kind, id };
+  if (id === null || id.length === 0) return null;
+  if (kind === 'source') {
+    const evidenceSpanId = search.get('evidenceSpanId');
+    return evidenceSpanId === null || evidenceSpanId.length === 0
+      ? { kind, id }
+      : { kind, id, evidenceSpanId };
+  }
+  return { kind, id };
 }
 
 export function removeInspectorDescriptor(search: URLSearchParams): URLSearchParams {
@@ -62,6 +69,9 @@ export function writeInspectorDescriptor(
   const next = removeInspectorDescriptor(search);
   next.set('inspect', descriptor.kind);
   next.set(ID_PARAMETER[descriptor.kind], descriptor.id);
+  if (descriptor.kind === 'source' && descriptor.evidenceSpanId !== undefined) {
+    next.set('evidenceSpanId', descriptor.evidenceSpanId);
+  }
   return next;
 }
 

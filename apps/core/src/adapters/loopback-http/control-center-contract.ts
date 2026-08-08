@@ -212,6 +212,23 @@ export const SourceLibraryChangesResponseSchema = z
   .strict();
 export type SourceLibraryChangesResponse = z.infer<typeof SourceLibraryChangesResponseSchema>;
 
+const EvidenceCoordinatesSchema = z.object({
+  evidenceSpanId: z.string().min(1),
+  sourceRevisionId: z.string().min(1),
+  startUtf8Byte: z.number().int().nonnegative(),
+  endUtf8Byte: z.number().int().nonnegative(),
+  quoteSha256: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
+  lineStart: z.number().int().min(1).nullable(),
+  lineEnd: z.number().int().min(1).nullable(),
+});
+
+function evidenceRangeIsValid(value: {
+  readonly startUtf8Byte: number;
+  readonly endUtf8Byte: number;
+}): boolean {
+  return value.endUtf8Byte >= value.startUtf8Byte;
+}
+
 export const SourceDetailResponseSchema = z
   .object({
     sourceId: z.string().min(1),
@@ -223,13 +240,14 @@ export const SourceDetailResponseSchema = z
       revisionKind: z.string().min(1),
       receivedAtMs: z.number().int().nonnegative(),
     }).strict(),
-    spans: z.array(z.object({
-      evidenceSpanId: z.string().min(1),
+    spans: z.array(EvidenceCoordinatesSchema.extend({
       role: z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT', 'VERIFIED_OBSERVATION']),
-      lineStart: z.number().int().min(1).nullable(),
-      lineEnd: z.number().int().min(1).nullable(),
       quote: z.string(),
-    }).strict()),
+    }).strict().refine(evidenceRangeIsValid, { message: 'evidence byte range is invalid' })),
+    focusedSpan: EvidenceCoordinatesSchema.extend({
+      role: z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT', 'VERIFIED_OBSERVATION']),
+      quote: z.string(),
+    }).strict().refine(evidenceRangeIsValid, { message: 'evidence byte range is invalid' }).nullable(),
   })
   .strict();
 export type SourceDetailResponse = z.infer<typeof SourceDetailResponseSchema>;
@@ -345,7 +363,9 @@ export const WorkshopDetailResponseSchema = z
     state: z.string().min(1),
     finalResult: z.string().min(1).nullable(),
     detailCode: z.string().min(1).nullable(),
-    targetSpanIds: z.array(z.string().min(1)),
+    targetSpans: z.array(EvidenceCoordinatesSchema.extend({
+      sourceId: z.string().min(1),
+    }).strict().refine(evidenceRangeIsValid, { message: 'evidence byte range is invalid' })),
     interpretationCount: z.number().int().nonnegative(),
     interpretations: z.array(z.object({
       proposedType: z.string().min(1),
@@ -434,6 +454,10 @@ export const CognitionDetailResponseSchema = z
     effectiveScope: z.string().min(1),
     allowedInfluence: z.array(z.string().min(1)),
     sourceIds: z.array(z.string().min(1)),
+    createdByOperationId: z.string().min(1),
+    evidenceRefs: z.array(EvidenceCoordinatesSchema.extend({
+      sourceId: z.string().min(1),
+    }).strict().refine(evidenceRangeIsValid, { message: 'evidence byte range is invalid' })),
     /** The newest non-invalidated local Context pack containing this cognition. */
     contextPackId: z.string().min(1).nullable(),
   })

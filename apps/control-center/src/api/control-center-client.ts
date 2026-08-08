@@ -697,8 +697,18 @@ export class ControlCenterClient {
     return this.read(SourceLibraryResponseSchema, '/api/v1/sources', queryOf(input), signal);
   }
 
-  sourceDetail(sourceId: string, projectId: string, signal?: AbortSignal): Promise<SourceDetailResponse> {
-    return this.read(SourceDetailResponseSchema, `/api/v1/sources/${encodeURIComponent(sourceId)}` as GetPath, { projectId }, signal);
+  sourceDetail(
+    sourceId: string,
+    projectId: string,
+    signal?: AbortSignal,
+    evidenceSpanId?: string,
+  ): Promise<SourceDetailResponse> {
+    return this.read(
+      SourceDetailResponseSchema,
+      `/api/v1/sources/${encodeURIComponent(sourceId)}` as GetPath,
+      { projectId, ...(evidenceSpanId === undefined ? {} : { evidenceSpanId }) },
+      signal,
+    );
   }
 
   sourceChanges(
