@@ -487,11 +487,15 @@ export class CognitionModelConfiguration {
   }
 
   /** Content-free rejected receipt for a failed attempt. */
-  recordRejectedModelTimeoutRevision(expectedRevision: number): void {
+  recordRejectedModelTimeoutRevision(
+    expectedRevision: number,
+    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT',
+  ): void {
     this.requireStore().recordRejectedRevision({
       key: COGNITION_MODEL_TIMEOUT_MS_KEY,
       expectedRevision,
       applyMode: 'NEXT_OPERATION',
+      reasonCode,
     });
   }
 

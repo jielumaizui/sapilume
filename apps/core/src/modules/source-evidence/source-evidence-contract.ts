@@ -508,10 +508,16 @@ export interface ConfigurationRevisionRecord {
   readonly key: string;
   /** Null on reset and on rejected attempts (no content). */
   readonly valueJson: string | null;
+  readonly previousValueJson: string | null;
   readonly expectedRevision: number;
   readonly appliedRevision: number;
   readonly applyMode: string;
   readonly result: 'applied' | 'rejected';
+  readonly reasonCode:
+    | 'APPLIED'
+    | 'VALUE_INVALID'
+    | 'REVISION_CONFLICT'
+    | 'HISTORICAL_REJECTED_REASON_UNAVAILABLE';
   readonly createdAtMs: number;
 }
 
@@ -529,6 +535,7 @@ export interface ConfigurationStore {
     key: string;
     expectedRevision: number;
     applyMode: string;
+    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT';
   }): void;
   listRevisions(key: string): ConfigurationRevisionRecord[];
 }

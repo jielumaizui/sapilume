@@ -179,6 +179,33 @@ function assertPublishedF1Schema(db: SqliteDatabase, applied: ReadonlySet<number
       'schema invariant after migration 0037',
     );
   }
+  if (applied.has(38)) {
+    requireColumns(
+      db,
+      'app_configuration_revisions',
+      ['previous_value_json', 'reason_code'],
+      'schema invariant after migration 0038',
+    );
+    for (const trigger of [
+      'app_configuration_revisions_evidence_insert',
+      'app_configuration_revisions_evidence_update',
+    ]) {
+      if (
+        db.get<{ name: string }>(
+          "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+          trigger,
+        ) === undefined
+      ) {
+        throw new Error(`schema invariant after migration 0038: missing trigger ${trigger}`);
+      }
+    }
+    const missingReasons = db.get<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM app_configuration_revisions WHERE reason_code IS NULL',
+    )?.n ?? 0;
+    if (missingReasons !== 0) {
+      throw new Error(`schema invariant after migration 0038: ${missingReasons} history row(s) missing reason`);
+    }
+  }
   if (db.all<Record<string, unknown>>('PRAGMA foreign_key_check').length > 0) {
     throw new Error(`schema invariant after migration ${highest}: foreign key violation`);
   }
@@ -304,6 +331,18 @@ function assertMigrationPrecondition(
       ['state'],
       'migration 0037 predecessor',
     );
+  }
+  if (file === '0038_f1_configuration_history_evidence.sql') {
+    requireColumns(
+      db,
+      'app_configuration_revisions',
+      ['value_json', 'result', 'created_at_ms'],
+      'migration 0038 predecessor',
+    );
+    const columns = tableColumns(db, 'app_configuration_revisions');
+    if (columns.has('previous_value_json') || columns.has('reason_code')) {
+      throw new Error('migration 0038 predecessor: history evidence columns already partially applied');
+    }
   }
 }
 

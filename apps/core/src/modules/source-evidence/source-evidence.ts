@@ -426,11 +426,15 @@ export class SourceEvidence {
   }
 
   /** Content-free rejected receipt for a failed file.max_size_mib attempt. */
-  recordRejectedFileMaxSizeRevision(expectedRevision: number): void {
+  recordRejectedFileMaxSizeRevision(
+    expectedRevision: number,
+    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT',
+  ): void {
     this.requireConfigurationStore().recordRejectedRevision({
       key: FILE_MAX_SIZE_MIB_KEY,
       expectedRevision,
       applyMode: 'HOT',
+      reasonCode,
     });
   }
 

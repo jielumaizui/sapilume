@@ -32,6 +32,8 @@ interface RevisionRow {
   applied_revision: number;
   apply_mode: string;
   result: string;
+  previous_value_json: string | null;
+  reason_code: string;
   created_at_ms: number;
 }
 
@@ -102,10 +104,12 @@ export class SqliteConfigurationRepository implements ConfigurationStore {
       this.insertRevision({
         key: input.key,
         valueJson: input.valueJson,
+        previousValueJson: current?.valueJson ?? null,
         expectedRevision: input.expectedRevision,
         appliedRevision: nextRevision,
         applyMode: input.applyMode,
         result: 'applied',
+        reasonCode: 'APPLIED',
       });
       return nextRevision;
     });
@@ -138,10 +142,12 @@ export class SqliteConfigurationRepository implements ConfigurationStore {
       this.insertRevision({
         key: input.key,
         valueJson: null,
+        previousValueJson: current?.valueJson ?? null,
         expectedRevision: input.expectedRevision,
         appliedRevision: nextRevision,
         applyMode: input.applyMode,
         result: 'applied',
+        reasonCode: 'APPLIED',
       });
       return nextRevision;
     });
@@ -151,30 +157,35 @@ export class SqliteConfigurationRepository implements ConfigurationStore {
     key: string;
     expectedRevision: number;
     applyMode: string;
+    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT';
   }): void {
     this.insertRevision({
       key: input.key,
       valueJson: null,
+      previousValueJson: this.readValue(input.key)?.valueJson ?? null,
       expectedRevision: input.expectedRevision,
       appliedRevision: this.currentRevision(input.key),
       applyMode: input.applyMode,
       result: 'rejected',
+      reasonCode: input.reasonCode,
     });
   }
 
   private insertRevision(input: {
     key: string;
     valueJson: string | null;
+    previousValueJson: string | null;
     expectedRevision: number;
     appliedRevision: number;
     applyMode: string;
     result: 'applied' | 'rejected';
+    reasonCode: ConfigurationRevisionRecord['reasonCode'];
   }): void {
     const inserted = this.db.run(
       `INSERT INTO app_configuration_revisions
          (revision_id, key, value_json, expected_revision, applied_revision,
-          apply_mode, result, created_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          apply_mode, result, created_at_ms, previous_value_json, reason_code)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       randomUUID(),
       input.key,
       input.valueJson,
@@ -183,6 +194,8 @@ export class SqliteConfigurationRepository implements ConfigurationStore {
       input.applyMode,
       input.result,
       Date.now(),
+      input.previousValueJson,
+      input.reasonCode,
     );
     if (inserted.changes !== 1) {
       throw new ConfigurationStateCorrupt();
@@ -193,7 +206,7 @@ export class SqliteConfigurationRepository implements ConfigurationStore {
     return this.db
       .all<RevisionRow>(
         `SELECT revision_id, key, value_json, expected_revision, applied_revision,
-                apply_mode, result, created_at_ms
+                apply_mode, result, created_at_ms, previous_value_json, reason_code
          FROM app_configuration_revisions WHERE key = ?
          ORDER BY created_at_ms, rowid`,
         key,
@@ -202,10 +215,12 @@ export class SqliteConfigurationRepository implements ConfigurationStore {
         revisionId: row.revision_id,
         key: row.key,
         valueJson: row.value_json,
+        previousValueJson: row.previous_value_json,
         expectedRevision: row.expected_revision,
         appliedRevision: row.applied_revision,
         applyMode: row.apply_mode,
         result: row.result === 'applied' ? ('applied' as const) : ('rejected' as const),
+        reasonCode: row.reason_code as ConfigurationRevisionRecord['reasonCode'],
         createdAtMs: row.created_at_ms,
       }));
   }

@@ -1,15 +1,10 @@
 import { useEffect, useState } from 'react';
-import type {
-  ConfigurationEntryView,
-  LlmModelProfileView,
-} from '@sapilume/core/control-center-contract';
+import type { LlmModelProfileView } from '@sapilume/core/control-center-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
 import { controlCenterClient } from '../../api/control-center-client';
 import { translate as t } from '../../i18n';
 import styles from './settings.module.css';
-
-const MODEL_TIMEOUT_KEY = 'cognition.model.timeout_ms';
 
 /**
  * The F1-04 LLM model card (design §22.3/22.4): the same card surface with a
@@ -26,8 +21,6 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
   const [outputBudgetTokens, setOutputBudgetTokens] = useState('1024');
   const [credentialAction, setCredentialAction] = useState<'keep' | 'set' | 'clear'>('keep');
   const [secret, setSecret] = useState('');
-  const [timeoutEntry, setTimeoutEntry] = useState<ConfigurationEntryView | null>(null);
-  const [timeoutDraft, setTimeoutDraft] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -46,10 +39,6 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
     void (async () => {
       try {
         applyProfile(await controlCenterClient.llmModelProfile());
-        const entries = await controlCenterClient.configurationCatalog();
-        const entry = entries.find((candidate) => candidate.key === MODEL_TIMEOUT_KEY) ?? null;
-        setTimeoutEntry(entry);
-        setTimeoutDraft(entry === null ? '' : String(entry.savedValue ?? entry.effectiveValue));
       } catch (failure) {
         setError(() => failure);
       }
@@ -124,17 +113,6 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
       });
       applyProfile(await controlCenterClient.llmModelProfile());
       setNotice(t('settingsModelGrantSaved', locale));
-    });
-
-  const saveTimeout = () =>
-    run('timeout', async () => {
-      if (timeoutEntry === null) return;
-      const entries = await controlCenterClient.changeConfiguration([
-        { key: MODEL_TIMEOUT_KEY, value: Number(timeoutDraft), expectedRevision: timeoutEntry.revision },
-      ]);
-      const entry = entries.find((candidate) => candidate.key === MODEL_TIMEOUT_KEY) ?? null;
-      setTimeoutEntry(entry);
-      setNotice(t('settingsModelTimeoutSaved', locale));
     });
 
   const stateText = (state: LlmModelProfileView['state']): string => {
@@ -330,30 +308,6 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
               </p>
             ) : null}
           </div>
-          {timeoutEntry !== null ? (
-            <label>
-              <span>{t('settingsModelTimeoutConfigLabel', locale)}</span>
-              <small>
-                {t('settingsModelTimeoutConfigMeta', locale)
-                  .replace('{min}', String(timeoutEntry.hardMinimum))
-                  .replace('{max}', String(timeoutEntry.hardMaximum))
-                  .replace('{default}', String(timeoutEntry.defaultValue))
-                  .replace('{effective}', String(timeoutEntry.effectiveValue))}
-              </small>
-              <input
-                aria-label={t('settingsModelTimeoutConfigLabel', locale)}
-                type="number"
-                min={timeoutEntry.hardMinimum}
-                max={timeoutEntry.hardMaximum}
-                step={1000}
-                value={timeoutDraft}
-                onChange={(event) => setTimeoutDraft(event.target.value)}
-              />
-              <button type="button" disabled={busy !== null} onClick={() => void saveTimeout()}>
-                {t('settingsModelTimeoutConfigSave', locale)}
-              </button>
-            </label>
-          ) : null}
         </div>
       )}
       <p className={styles.scopeHint}>{t('settingsModelSmokeHint', locale)}</p>

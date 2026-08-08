@@ -10,6 +10,10 @@ import {
   UserControlStateSchema,
 } from '../../modules/user-control/user-control-contract.js';
 import { EffectiveCognitionScopeSchema } from '../../modules/cognition/cognition-scope-contract.js';
+export {
+  F1_CONFIGURATION_KEYS,
+  type F1ConfigurationKey,
+} from '../../application/configuration-keys.js';
 
 /** Browser grant view: identical to the domain grant minus the single local user id. */
 export const DataUseGrantViewSchema = z
@@ -541,13 +545,21 @@ export const ConfigurationRevisionViewSchema = z
     revisionId: z.string().min(1),
     key: z.string().min(1),
     value: z.number().int().nullable(),
+    previousValue: z.number().int().nullable(),
     expectedRevision: z.number().int().nonnegative(),
     appliedRevision: z.number().int().nonnegative(),
     applyMode: z.enum(['HOT', 'NEXT_RUN', 'NEXT_OPERATION', 'REBUILD_REQUIRED', 'RESTART_REQUIRED']),
     result: z.enum(['applied', 'rejected']),
+    reasonCode: z.enum([
+      'APPLIED',
+      'VALUE_INVALID',
+      'REVISION_CONFLICT',
+      'HISTORICAL_REJECTED_REASON_UNAVAILABLE',
+    ]),
     createdAtMs: z.number().int().nonnegative(),
   })
   .strict();
+export type ConfigurationRevisionView = z.infer<typeof ConfigurationRevisionViewSchema>;
 
 export const ConfigurationHistoryResponseSchema = z
   .object({ revisions: z.array(ConfigurationRevisionViewSchema) })

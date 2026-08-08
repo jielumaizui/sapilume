@@ -275,6 +275,17 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       'rejected',
       'rejected',
     ]);
+    expect(history.map((revision) => ({
+      previousValue: revision.previousValue,
+      value: revision.value,
+      reasonCode: revision.reasonCode,
+    }))).toEqual([
+      { previousValue: null, value: 45_000, reasonCode: 'APPLIED' },
+      { previousValue: 45_000, value: null, reasonCode: 'REVISION_CONFLICT' },
+      { previousValue: 45_000, value: null, reasonCode: 'VALUE_INVALID' },
+      { previousValue: 45_000, value: null, reasonCode: 'VALUE_INVALID' },
+      { previousValue: 45_000, value: null, reasonCode: 'VALUE_INVALID' },
+    ]);
 
     const reset = catalog.reset({ key: 'cognition.model.timeout_ms', expectedRevision: 1 });
     expect(reset.find((candidate) => candidate.key === 'cognition.model.timeout_ms')).toMatchObject(

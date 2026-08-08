@@ -95,7 +95,7 @@ function sha256Hex(payload: string): string {
   return `sha256:${createHash('sha256').update(payload, 'utf8').digest('hex')}`;
 }
 
-function migrationVersions(first: number, last = 37): number[] {
+function migrationVersions(first: number, last = 38): number[] {
   return Array.from({ length: last - first + 1 }, (_, index) => first + index);
 }
 
@@ -275,7 +275,7 @@ describe('sqlite adapter', () => {
       VALUES ('relation-1', 'revision-1', 'revision-2', 'CONTRADICTS', 'operation-1', 1);
     `);
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([33, 34, 35, 36, 37]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([33, 34, 35, 36, 37, 38]);
     expect(
       db.get<{ agent_instance_key: string }>(
         'SELECT agent_instance_key FROM uc_agent_registrations WHERE agent_registration_id = ?',
@@ -1104,7 +1104,7 @@ describe('sqlite adapter', () => {
                1700000000000, NULL, NULL)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([36, 37]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([36, 37, 38]);
     expect(db.get<{ evaluated_at_ms: number }>(
       "SELECT evaluated_at_ms FROM ct_context_packs WHERE pack_id = 'pack-historical'",
     )).toEqual({ evaluated_at_ms: 1_700_000_000_000 });
@@ -1139,7 +1139,7 @@ describe('sqlite adapter', () => {
        VALUES ('cognition.model.timeout_ms', '1000', 1, 1)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([37]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([37, 38]);
     expect(
       db.all<{ name: string }>("SELECT name FROM pragma_table_info('uc_cognition_model_profiles')")
         .map((column) => column.name),
@@ -1983,18 +1983,29 @@ describe('sqlite adapter', () => {
 
     expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(25));
     expect(
-      db.get<{ apply_mode: string; applied_revision: number }>(
-        `SELECT apply_mode, applied_revision FROM app_configuration_revisions
+      db.get<{
+        apply_mode: string;
+        applied_revision: number;
+        previous_value_json: string | null;
+        reason_code: string;
+      }>(
+        `SELECT apply_mode, applied_revision, previous_value_json, reason_code
+         FROM app_configuration_revisions
          WHERE revision_id = 'revision-existing'`,
       ),
-    ).toEqual({ apply_mode: 'NEXT_OPERATION', applied_revision: 3 });
+    ).toEqual({
+      apply_mode: 'NEXT_OPERATION',
+      applied_revision: 3,
+      previous_value_json: null,
+      reason_code: 'APPLIED',
+    });
     expect(() =>
       db.run(
         `INSERT INTO app_configuration_revisions
            (revision_id, key, value_json, expected_revision, applied_revision,
-            apply_mode, result, created_at_ms)
+            apply_mode, result, created_at_ms, previous_value_json, reason_code)
          VALUES ('revision-next-run', 'context.max_items', '20',
-                 0, 1, 'NEXT_RUN', 'applied', 101)`,
+                 0, 1, 'NEXT_RUN', 'applied', 101, NULL, 'APPLIED')`,
       ),
     ).not.toThrow();
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);

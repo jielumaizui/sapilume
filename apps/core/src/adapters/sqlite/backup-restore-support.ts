@@ -557,6 +557,8 @@ interface ConfigurationRevisionRow {
   apply_mode: string;
   result: string;
   created_at_ms: number;
+  previous_value_json: string | null;
+  reason_code: string;
 }
 
 interface ModelProfileRow {
@@ -681,7 +683,7 @@ export function mergeCurrentSafetyStateIntoStaging(
   );
   const configurationRevisions = current.all<ConfigurationRevisionRow>(
     `SELECT revision_id, key, value_json, expected_revision, applied_revision,
-            apply_mode, result, created_at_ms
+            apply_mode, result, created_at_ms, previous_value_json, reason_code
      FROM app_configuration_revisions`,
   );
   const modelProfiles = current.all<ModelProfileRow>(
@@ -931,8 +933,8 @@ export function mergeCurrentSafetyStateIntoStaging(
       staging.run(
         `INSERT INTO app_configuration_revisions
            (revision_id, key, value_json, expected_revision, applied_revision,
-            apply_mode, result, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            apply_mode, result, created_at_ms, previous_value_json, reason_code)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         row.revision_id,
         row.key,
         row.value_json,
@@ -941,6 +943,8 @@ export function mergeCurrentSafetyStateIntoStaging(
         row.apply_mode,
         row.result,
         row.created_at_ms,
+        row.previous_value_json,
+        row.reason_code,
       );
     }
     staging.run('DELETE FROM uc_cognition_model_profiles');

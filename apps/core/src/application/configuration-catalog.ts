@@ -9,6 +9,7 @@ import {
   type SourceEvidence,
 } from '../modules/source-evidence/source-evidence.js';
 import { ConfigurationRevisionConflict } from '../modules/source-evidence/source-evidence-contract.js';
+import { F1_CONFIGURATION_KEYS } from './configuration-keys.js';
 import {
   COGNITION_MODEL_TIMEOUT_MS_DEFAULT,
   COGNITION_MODEL_TIMEOUT_MS_KEY,
@@ -84,10 +85,16 @@ export interface ConfigurationRevisionView {
   readonly revisionId: string;
   readonly key: string;
   readonly value: number | null;
+  readonly previousValue: number | null;
   readonly expectedRevision: number;
   readonly appliedRevision: number;
   readonly applyMode: string;
   readonly result: 'applied' | 'rejected';
+  readonly reasonCode:
+    | 'APPLIED'
+    | 'VALUE_INVALID'
+    | 'REVISION_CONFLICT'
+    | 'HISTORICAL_REJECTED_REASON_UNAVAILABLE';
   readonly createdAtMs: number;
 }
 
@@ -206,6 +213,15 @@ const REGISTERED_KEYS: readonly RegisteredKey[] = [
   contextKeyEntry(CONTEXT_MAX_ITEMS_KEY, 'items'),
   contextKeyEntry(CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY, 'days'),
 ];
+
+const registeredKeySet = new Set(REGISTERED_KEYS.map((entry) => entry.key));
+if (
+  registeredKeySet.size !== REGISTERED_KEYS.length ||
+  F1_CONFIGURATION_KEYS.some((key) => !registeredKeySet.has(key)) ||
+  REGISTERED_KEYS.some((entry) => !(F1_CONFIGURATION_KEYS as readonly string[]).includes(entry.key))
+) {
+  throw new Error('ConfigurationCatalog registry and F1 configuration key vocabulary disagree');
+}
 
 /**
  * ConfigurationCatalog: the typed composition facade. It only aggregates
@@ -331,7 +347,13 @@ export class ConfigurationCatalog {
       ) {
         const failed = input.changes.find((change) => change.key === error.key);
         if (failed !== undefined) {
-          this.recordRejected(failed.key, failed.expectedRevision);
+          this.recordRejected(
+            failed.key,
+            failed.expectedRevision,
+            error instanceof ConfigurationRevisionConflict
+              ? 'REVISION_CONFLICT'
+              : 'VALUE_INVALID',
+          );
         }
       }
       throw error;
@@ -356,7 +378,7 @@ export class ConfigurationCatalog {
       }
     } catch (error) {
       if (error instanceof ConfigurationRevisionConflict) {
-        this.recordRejected(registered.key, input.expectedRevision);
+        this.recordRejected(registered.key, input.expectedRevision, 'REVISION_CONFLICT');
       }
       throw error;
     }
@@ -379,10 +401,15 @@ export class ConfigurationCatalog {
       revisionId: revision.revisionId,
       key: revision.key,
       value: revision.valueJson === null ? null : (JSON.parse(revision.valueJson) as number),
+      previousValue:
+        revision.previousValueJson === null
+          ? null
+          : (JSON.parse(revision.previousValueJson) as number | null),
       expectedRevision: revision.expectedRevision,
       appliedRevision: revision.appliedRevision,
       applyMode: revision.applyMode,
       result: revision.result,
+      reasonCode: revision.reasonCode,
       createdAtMs: revision.createdAtMs,
     }));
   }
@@ -441,24 +468,28 @@ export class ConfigurationCatalog {
     throw new ConfigurationKeyUnknown(key);
   }
 
-  private recordRejected(key: string, expectedRevision: number): void {
+  private recordRejected(
+    key: string,
+    expectedRevision: number,
+    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT',
+  ): void {
     if (key === FILE_MAX_SIZE_MIB_KEY) {
-      this.sourceEvidence.recordRejectedFileMaxSizeRevision(expectedRevision);
+      this.sourceEvidence.recordRejectedFileMaxSizeRevision(expectedRevision, reasonCode);
       return;
     }
     if (this.isCognitionKey(key)) {
-      this.cognitionConfiguration.recordRejected(key, expectedRevision);
+      this.cognitionConfiguration.recordRejected(key, expectedRevision, reasonCode);
       return;
     }
     if (this.isDistillationKey(key)) {
-      this.distillationConfiguration.recordRejected(key, expectedRevision);
+      this.distillationConfiguration.recordRejected(key, expectedRevision, reasonCode);
       return;
     }
     if (this.isContextKey(key)) {
-      this.contextConfiguration.recordRejected(key, expectedRevision);
+      this.contextConfiguration.recordRejected(key, expectedRevision, reasonCode);
       return;
     }
-    this.cognitionModelConfiguration.recordRejectedModelTimeoutRevision(expectedRevision);
+    this.cognitionModelConfiguration.recordRejectedModelTimeoutRevision(expectedRevision, reasonCode);
   }
 
   private rejectInvalid(
@@ -466,7 +497,7 @@ export class ConfigurationCatalog {
     expectedRevision: number,
     detail: string,
   ): ConfigurationValueInvalid {
-    this.recordRejected(registered.key, expectedRevision);
+    this.recordRejected(registered.key, expectedRevision, 'VALUE_INVALID');
     return new ConfigurationValueInvalid(registered.key, detail);
   }
 

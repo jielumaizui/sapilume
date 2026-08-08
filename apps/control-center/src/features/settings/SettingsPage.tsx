@@ -12,8 +12,7 @@ import type {
   ThemePreference,
 } from '../../preferences/ui-preferences';
 import { useSession } from '../../session/SessionProvider';
-import { DistillationConfigCard } from './DistillationConfigCard';
-import { FileConfigCard } from './FileConfigCard';
+import { ConfigurationCatalogPanel } from './ConfigurationCatalogPanel';
 import { ModelProfileCard } from './ModelProfileCard';
 import styles from './settings.module.css';
 
@@ -138,8 +137,7 @@ export default function SettingsPage({
       </section>
 
       <ModelProfileCard locale={locale} />
-      <FileConfigCard locale={locale} />
-      <DistillationConfigCard locale={locale} />
+      <ConfigurationCatalogPanel locale={locale} />
 
       <div className={styles.secondaryGrid}>
         <section aria-labelledby="stable-address-heading">

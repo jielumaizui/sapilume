@@ -785,11 +785,16 @@ export class CognitionConfiguration {
   }
 
   /** Content-free rejected receipt for a failed attempt. */
-  recordRejected(key: CognitionConfigurationKey, expectedRevision: number): void {
+  recordRejected(
+    key: CognitionConfigurationKey,
+    expectedRevision: number,
+    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT',
+  ): void {
     this.requireStore().recordRejectedRevision({
       key,
       expectedRevision,
       applyMode: 'NEXT_OPERATION',
+      reasonCode,
     });
   }
 

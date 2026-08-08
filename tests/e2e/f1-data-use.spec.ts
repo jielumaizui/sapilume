@@ -333,44 +333,59 @@ test('Settings saves the file limit and surfaces a CAS conflict at the field', a
   await openReadyControlCenter(pageA);
   await navigateTo(pageA, '/settings');
 
-  const input = pageA.getByRole('spinbutton', { name: 'Single-file limit', exact: true });
-  await expect(input).toHaveValue('10');
-  const fileCardA = pageA.locator('section', {
-    has: pageA.getByRole('heading', { name: 'File import limit', exact: true }),
-  });
-  await expect(fileCardA.getByText(/Revision: 0/)).toBeVisible();
+  const fileCardA = pageA.locator('[data-configuration-key="file.max_size_mib"]');
+  const input = fileCardA.getByRole('spinbutton', { name: 'File import limit', exact: true });
+  await expect(input).toHaveValue('');
+  await expect(fileCardA).toContainText(/Revision\s*0/);
 
   // A second browser page holds a stale revision of the same entry.
   const contextB = await browser.newContext({ locale: 'en-US' });
   const pageB = await contextB.newPage();
   await openControlCenter(pageB, '/settings');
-  const inputB = pageB.getByRole('spinbutton', { name: 'Single-file limit', exact: true });
-  await expect(inputB).toHaveValue('10');
+  const fileCardB = pageB.locator('[data-configuration-key="file.max_size_mib"]');
+  const inputB = fileCardB.getByRole('spinbutton', { name: 'File import limit', exact: true });
+  await expect(inputB).toHaveValue('');
 
   await input.fill('5');
-  await pageA.getByRole('button', { name: 'Check & save', exact: true }).click();
-  await expect(fileCardA.getByText(/Revision: 1/)).toBeVisible();
-  await expect(fileCardA.getByText(/Effective: 5/)).toBeVisible();
+  await fileCardA.getByRole('button', { name: 'Check & save', exact: true }).click();
+  await expect(fileCardA).toContainText(/Revision\s*1/);
+  await expect(fileCardA).toContainText(/Effective\s*5/);
 
   await inputB.fill('7');
-  await pageB.getByRole('button', { name: 'Check & save', exact: true }).click();
-  const conflict = pageB.getByTestId('file-config-error');
+  await fileCardB.getByRole('button', { name: 'Check & save', exact: true }).click();
+  const conflict = pageB.getByTestId('configuration-catalog-error');
   await expect(conflict).toBeVisible();
   await expect(conflict).toContainText('CONFIGURATION_REVISION_CONFLICT');
   // The losing page keeps the old confirmed value until it reloads.
-  await expect(fileCardA.getByText(/Effective: 5/)).toBeVisible();
+  await expect(fileCardA).toContainText(/Effective\s*5/);
 
   await conflict.getByRole('button', { name: 'Reload', exact: true }).click();
-  const fileCardB = pageB.locator('section', {
-    has: pageB.getByRole('heading', { name: 'File import limit', exact: true }),
-  });
-  await expect(fileCardB.getByText(/Effective: 5/)).toBeVisible();
+  await expect(fileCardB).toContainText(/Effective\s*5/);
 
   // Out-of-range values are rejected with the error at the field.
-  await pageA.getByRole('spinbutton', { name: 'Single-file limit', exact: true }).fill('0');
-  await pageA.getByRole('button', { name: 'Check & save', exact: true }).click();
-  await expect(pageA.getByTestId('file-config-error')).toContainText('CONFIGURATION_VALUE_INVALID');
-  await expect(fileCardA.getByText(/Effective: 5/)).toBeVisible();
+  await input.fill('0');
+  await fileCardA.getByRole('button', { name: 'Check & save', exact: true }).click();
+  await expect(pageA.getByTestId('configuration-catalog-error')).toContainText('CONFIGURATION_VALUE_INVALID');
+  await expect(fileCardA).toContainText(/Effective\s*5/);
+
+  // Previously missing Cognition and Context keys use the same typed owner,
+  // persistence and history path as the original file setting.
+  const roundsCard = pageA.locator('[data-configuration-key="cognition.interpretation.max_rounds"]');
+  await roundsCard.getByRole('spinbutton', { name: 'Interpretation rounds', exact: true }).fill('2');
+  await roundsCard.getByRole('button', { name: 'Check & save', exact: true }).click();
+  await expect(roundsCard).toContainText(/Effective\s*2/);
+
+  const contextItemsCard = pageA.locator('[data-configuration-key="context.max_items"]');
+  await contextItemsCard.getByRole('spinbutton', { name: 'Maximum Context items', exact: true }).fill('12');
+  await contextItemsCard.getByRole('button', { name: 'Check & save', exact: true }).click();
+  await expect(contextItemsCard).toContainText(/Effective\s*12/);
+  await contextItemsCard.getByRole('button', { name: 'Show history', exact: true }).click();
+  await expect(contextItemsCard.getByText(/Accepted/)).toBeVisible();
+  await expect(contextItemsCard).toContainText(/Auto\s*→\s*12/);
+
+  await pageA.reload();
+  await expect(pageA.locator('[data-configuration-key="cognition.interpretation.max_rounds"]')).toContainText(/Effective\s*2/);
+  await expect(pageA.locator('[data-configuration-key="context.max_items"]')).toContainText(/Effective\s*12/);
   await contextA.close();
   await contextB.close();
 });

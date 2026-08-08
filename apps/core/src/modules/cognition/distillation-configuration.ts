@@ -189,11 +189,16 @@ export class DistillationConfiguration {
   }
 
   /** Content-free rejected receipt for a failed attempt. */
-  recordRejected(key: DistillationConfigurationKey, expectedRevision: number): void {
+  recordRejected(
+    key: DistillationConfigurationKey,
+    expectedRevision: number,
+    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT',
+  ): void {
     this.requireStore().recordRejectedRevision({
       key,
       expectedRevision,
       applyMode: 'NEXT_OPERATION',
+      reasonCode,
     });
   }
 

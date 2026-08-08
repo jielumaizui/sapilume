@@ -87,11 +87,16 @@ export class ContextConfiguration {
     });
   }
 
-  recordRejected(key: ContextConfigurationKey, expectedRevision: number): void {
+  recordRejected(
+    key: ContextConfigurationKey,
+    expectedRevision: number,
+    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT',
+  ): void {
     this.store.recordRejectedRevision({
       key,
       expectedRevision,
       applyMode: CONTEXT_CONFIGURATION_KEYS[key].applyMode,
+      reasonCode,
     });
   }
 
