@@ -1141,6 +1141,18 @@ test('Inspector keeps one URL, history and focus lifecycle across management pag
   await expect(reducedScrim).toHaveCSS('animation-name', /scrim-fade-in/);
   await expect(reducedScrim).toHaveCSS('animation-duration', '0.12s');
   await expect(reducedScrim).toHaveCSS('backdrop-filter', 'blur(4px)');
+  expect(await reducedScrim.evaluate((element) => {
+    const effect = element.getAnimations()[0]?.effect;
+    if (!(effect instanceof KeyframeEffect)) return null;
+    const metadata = new Set(['offset', 'computedOffset', 'easing', 'composite']);
+    return effect.getKeyframes().map((frame) => ({
+      animatedProperties: Object.keys(frame).filter((key) => !metadata.has(key)).sort(),
+      opacity: frame.opacity,
+    }));
+  })).toEqual([
+    { animatedProperties: ['opacity'], opacity: '0' },
+    { animatedProperties: ['opacity'], opacity: '1' },
+  ]);
   await reducedInspector.getByRole('button', { name: 'Close details' }).click();
   await context.close();
 });

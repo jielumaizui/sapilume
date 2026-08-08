@@ -26,7 +26,8 @@ describe('F1 fixed-scale Hive owner gate', () => {
 
   it('materializes the fixed 200k owner corpus, then changes only one connected component', () => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-f1-scale-'));
-    db = openDatabase(join(dir, 'f1-scale.db'), 5000);
+    const databasePath = join(dir, 'f1-scale.db');
+    db = openDatabase(databasePath, 5000);
     runMigrations(db, defaultMigrationsDir);
     const seededAt = performance.now();
     const cpuStarted = process.cpuUsage();
@@ -50,6 +51,18 @@ describe('F1 fixed-scale Hive owner gate', () => {
       withdrawnDeletedCognitiveRevisions: F1_SCALE.withdrawnDeletedCognitiveRevisions,
     });
     expect(corpus.seed).toBe(F1_SYNTHETIC_CORPUS_SEED);
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+    db.close();
+    db = openDatabase(databasePath, 5000);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([]);
+    expect(db.get<{ n: number }>(`
+      SELECT COUNT(*) AS n
+      FROM cg_revisions AS revision
+      LEFT JOIN cg_explicit_commands AS command
+        ON command.command_id = revision.scope_authorization_command_id
+       AND command.operation_id = revision.created_by_operation_id
+      WHERE revision.effective_scope = 'USER_GLOBAL' AND command.command_id IS NULL
+    `)).toEqual({ n: 0 });
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
     const hive = new CognitionHiveReadModel(db, new ReadModelStore(db));
     const visibleCognitionCount = (projectId: string): number =>
@@ -127,5 +140,24 @@ describe('F1 fixed-scale Hive owner gate', () => {
       corpus: F1_SCALE,
       initialMs: expect.any(Number),
     });
+    const authorization = db.get<{ command_id: string; revision_id: string }>(`
+      SELECT command.command_id, revision.cognitive_revision_id AS revision_id
+      FROM cg_revisions AS revision
+      JOIN cg_explicit_commands AS command
+        ON command.command_id = revision.scope_authorization_command_id
+       AND command.operation_id = revision.created_by_operation_id
+      WHERE revision.effective_scope = 'USER_GLOBAL'
+      ORDER BY revision.cognitive_revision_id
+      LIMIT 1
+    `);
+    expect(authorization).toBeDefined();
+    db.run('DELETE FROM cg_explicit_commands WHERE command_id = ?', authorization!.command_id);
+    db.close();
+    const invalidDb = openDatabase(databasePath, 5000);
+    db = invalidDb;
+    expect(() => runMigrations(invalidDb, defaultMigrationsDir)).toThrow(
+      new RegExp(`USER_GLOBAL revision ${authorization!.revision_id} has no auditable authorization evidence`),
+    );
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   }, 180_000);
 });
