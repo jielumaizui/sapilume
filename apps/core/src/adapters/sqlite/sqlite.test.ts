@@ -95,7 +95,7 @@ function sha256Hex(payload: string): string {
   return `sha256:${createHash('sha256').update(payload, 'utf8').digest('hex')}`;
 }
 
-function migrationVersions(first: number, last = 34): number[] {
+function migrationVersions(first: number, last = 35): number[] {
   return Array.from({ length: last - first + 1 }, (_, index) => first + index);
 }
 
@@ -275,7 +275,7 @@ describe('sqlite adapter', () => {
       VALUES ('relation-1', 'revision-1', 'revision-2', 'CONTRADICTS', 'operation-1', 1);
     `);
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([33, 34]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([33, 34, 35]);
     expect(
       db.get<{ agent_instance_key: string }>(
         'SELECT agent_instance_key FROM uc_agent_registrations WHERE agent_registration_id = ?',
@@ -1042,6 +1042,50 @@ describe('sqlite adapter', () => {
       quote_sha256: stopSha,
     });
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('refuses migration 0035 when a historical USER_GLOBAL revision has no real command owner', () => {
+    db = openDatabase(join(dir, 'orphan-global.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'v30-orphan-global', 30));
+    db.exec(`
+      INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
+      VALUES ('cognition-orphan', 'revision-orphan', 'ACTIVE', 1);
+      INSERT INTO cg_revisions
+        (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope,
+         scope_project_id, scope_agent_registration_id, allowed_influence_json,
+         temporal_validity, uncertainty, assertion, created_by_operation_id, created_at_ms)
+      VALUES ('revision-orphan', 'cognition-orphan', 1, 'orphan global fact',
+              'UserPreference', 'USER_GLOBAL', 'project-orphan', NULL, '["RETRIEVAL"]',
+              'STANDING', 'LOW', 'USER_CONFIRMED', 'missing-operation', 1);
+    `);
+
+    expect(() => runMigrations(db, defaultMigrationsDir)).toThrow(
+      /migration 0035 predecessor: 1 USER_GLOBAL revision\(s\) missing explicit command owner/,
+    );
+    expect(
+      db.get<{ version: number | null }>('SELECT MAX(version) AS version FROM app_schema_migrations'),
+    ).toEqual({ version: 34 });
+    expect(
+      db.get<{ kind: string | null; command_id: string | null }>(
+        `SELECT scope_authorization_kind AS kind,
+                scope_authorization_command_id AS command_id
+         FROM cg_revisions WHERE cognitive_revision_id = 'revision-orphan'`,
+      ),
+    ).toEqual({ kind: null, command_id: null });
+  });
+
+  it('audits the published 0030-0032 schema before serving a tampered database', () => {
+    db = openDatabase(join(dir, 'tampered-schema.db'), 5000);
+    runMigrations(db, defaultMigrationsDir);
+    db.exec(`
+      DROP INDEX ct_context_decisions_pack_cognition;
+      CREATE INDEX ct_context_decisions_pack_cognition
+        ON ct_context_decisions (cognition_id);
+    `);
+
+    expect(() => runMigrations(db, defaultMigrationsDir)).toThrow(
+      /schema invariant after migration 0032: ct_context_decisions_pack_cognition expected \(pack_id, cognition_id\)/,
+    );
   });
 
   it('migrates the historical v17 source shape by taking each canonical turn from its revisions', () => {
@@ -1930,6 +1974,21 @@ describe('sqlite adapter', () => {
                'session-restore', 'native-turn-restore', 'project-restore',
                3, 5, 'completed', 1, 1)`,
     );
+    db.exec(`
+      INSERT INTO cg_triggers
+        (trigger_id, kind, observed_deletion_generation, processor_version, priority, created_at_ms)
+      VALUES ('trigger-user-global', 'EXPLICIT_COMMAND', 0, 'migration-fixture', 100, 1);
+      INSERT INTO cg_operations
+        (operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms, terminal_at_ms)
+      VALUES ('operation-user-global', 'trigger-user-global', 'completed',
+              'sha256:user-global', 1, 1, 1);
+      INSERT INTO cg_explicit_commands
+        (command_id, operation_id, channel, command_kind, command_text,
+         caller_idempotency_key, target_hint_json, created_at_ms)
+      VALUES ('command-user-global', 'operation-user-global', 'BROWSER', 'CHANGE_SCOPE',
+              'Use this across my projects', 'migration-user-global',
+              '{"requestedScope":"USER_GLOBAL","scopeAuthorizationBasis":"BROWSER_SCOPE_DIALOG"}', 1);
+    `);
     db.run(
       `INSERT INTO cg_cognitions
          (cognition_id, current_revision_id, lifecycle, created_at_ms)
@@ -1965,6 +2024,18 @@ describe('sqlite adapter', () => {
     );
 
     expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(27));
+    expect(
+      db.get<{
+        scope_authorization_kind: string;
+        scope_authorization_command_id: string;
+      }>(
+        `SELECT scope_authorization_kind, scope_authorization_command_id
+         FROM cg_revisions WHERE cognitive_revision_id = 'revision-user-global'`,
+      ),
+    ).toEqual({
+      scope_authorization_kind: 'BROWSER_SCOPE_DIALOG',
+      scope_authorization_command_id: 'command-user-global',
+    });
     expect(
       db.all<{ name: string }>("SELECT name FROM pragma_table_info('app_cognition_fts')"),
     ).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'effective_scope' })]));

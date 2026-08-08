@@ -62,8 +62,14 @@ describe('CognitionHiveReadModel', () => {
     );
     hive.rebuildProject('project-1', 5);
     hive.rebuildProject('project-2', 5);
+    // This read-model fixture represents an already-authorized revision. The
+    // UserControl/Cognition tests own authorization behavior; the database
+    // still requires its immutable command provenance on every global row.
     db.run(
-      `UPDATE cg_revisions SET effective_scope = 'USER_GLOBAL'
+      `UPDATE cg_revisions
+       SET effective_scope = 'USER_GLOBAL',
+           scope_authorization_kind = 'COMMAND_TEXT',
+           scope_authorization_command_id = 'command-global'
        WHERE cognitive_revision_id = 'revision-1'`,
     );
 
@@ -98,7 +104,10 @@ describe('CognitionHiveReadModel', () => {
     ).toEqual(['cognition-1']);
 
     db.run(
-      `UPDATE cg_revisions SET effective_scope = 'PROJECT'
+      `UPDATE cg_revisions
+       SET effective_scope = 'PROJECT',
+           scope_authorization_kind = NULL,
+           scope_authorization_command_id = NULL
        WHERE cognitive_revision_id = 'revision-1'`,
     );
     expect(hive.applyCognition('cognition-1', 20)).toEqual(

@@ -9,6 +9,225 @@ const FOREIGN_KEY_REBUILD_MIGRATIONS = new Set([
   '0034_f1_temporal_validity.sql',
 ]);
 
+function tableColumns(db: SqliteDatabase, table: string): Set<string> {
+  return new Set(
+    db.all<{ name: string }>(`SELECT name FROM pragma_table_info('${table}')`).map(
+      (column) => column.name,
+    ),
+  );
+}
+
+function requireColumns(
+  db: SqliteDatabase,
+  table: string,
+  required: readonly string[],
+  context: string,
+): void {
+  const columns = tableColumns(db, table);
+  const missing = required.filter((column) => !columns.has(column));
+  if (missing.length > 0) {
+    throw new Error(`${context}: ${table} missing column(s) ${missing.join(', ')}`);
+  }
+}
+
+function indexColumns(db: SqliteDatabase, index: string): string[] | null {
+  const exists = db.get<{ name: string }>(
+    "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?",
+    index,
+  );
+  return exists === undefined
+    ? null
+    : db.all<{ name: string }>(`SELECT name FROM pragma_index_info('${index}')`).map(
+        (column) => column.name,
+      );
+}
+
+function requireIndex(
+  db: SqliteDatabase,
+  index: string,
+  expectedColumns: readonly string[],
+  context: string,
+): void {
+  const actual = indexColumns(db, index);
+  if (actual === null || actual.join('\u0000') !== expectedColumns.join('\u0000')) {
+    throw new Error(
+      `${context}: ${index} expected (${expectedColumns.join(', ')}) but found ${actual === null ? 'missing' : `(${actual.join(', ')})`}`,
+    );
+  }
+}
+
+function requireIndexAbsent(db: SqliteDatabase, index: string, context: string): void {
+  if (indexColumns(db, index) !== null) {
+    throw new Error(`${context}: unexpected pre-existing index ${index}`);
+  }
+}
+
+function assertPublishedF1Schema(db: SqliteDatabase, applied: ReadonlySet<number>): void {
+  const highest = applied.size === 0 ? 0 : Math.max(...applied);
+  if (highest < 30) return;
+  for (let version = 1; version <= highest; version += 1) {
+    if (!applied.has(version)) {
+      throw new Error(`schema invariant: migration ledger gap before ${highest} at ${version}`);
+    }
+  }
+  if (applied.has(30)) {
+    requireIndex(
+      db,
+      'app_cognition_hive_cells_project_coordinate',
+      ['project_id', 'axial_q', 'axial_r'],
+      'schema invariant after migration 0030',
+    );
+  }
+  if (applied.has(31)) {
+    requireColumns(
+      db,
+      'cg_revisions',
+      ['scope_authorization_kind', 'scope_authorization_command_id'],
+      'schema invariant after migration 0031',
+    );
+    requireIndex(
+      db,
+      'cg_revisions_scope_authorization_command',
+      ['scope_authorization_command_id'],
+      'schema invariant after migration 0031',
+    );
+  }
+  if (applied.has(32)) {
+    requireColumns(
+      db,
+      'ct_context_decisions',
+      ['cognition_id'],
+      'schema invariant after migration 0032',
+    );
+    requireIndex(
+      db,
+      'ct_context_decisions_pack_cognition',
+      ['pack_id', 'cognition_id'],
+      'schema invariant after migration 0032',
+    );
+  }
+  if (applied.has(34)) {
+    requireColumns(
+      db,
+      'cg_revisions',
+      ['effective_from_ms', 'expires_at_ms'],
+      'schema invariant after migration 0034',
+    );
+  }
+  if (applied.has(35)) {
+    for (const trigger of [
+      'cg_revisions_scope_authorization_insert',
+      'cg_revisions_scope_authorization_update',
+    ]) {
+      if (
+        db.get<{ name: string }>(
+          "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+          trigger,
+        ) === undefined
+      ) {
+        throw new Error(`schema invariant after migration 0035: missing trigger ${trigger}`);
+      }
+    }
+    const invalid = db.get<{ n: number }>(`
+      SELECT COUNT(*) AS n FROM cg_revisions
+      WHERE (effective_scope = 'USER_GLOBAL') <>
+            (scope_authorization_kind IS NOT NULL AND scope_authorization_command_id IS NOT NULL)
+         OR (scope_authorization_kind IS NULL) <> (scope_authorization_command_id IS NULL)
+    `)?.n ?? 0;
+    if (invalid !== 0) {
+      throw new Error(`schema invariant after migration 0035: ${invalid} invalid provenance row(s)`);
+    }
+  }
+  if (db.all<Record<string, unknown>>('PRAGMA foreign_key_check').length > 0) {
+    throw new Error(`schema invariant after migration ${highest}: foreign key violation`);
+  }
+}
+
+function assertMigrationPrecondition(
+  db: SqliteDatabase,
+  file: string,
+): void {
+  if (file === '0030_f1_hive_incremental_layout_indexes.sql') {
+    requireColumns(
+      db,
+      'app_cognition_hive_cells',
+      ['project_id', 'axial_q', 'axial_r'],
+      'migration 0030 predecessor',
+    );
+    requireIndexAbsent(db, 'app_cognition_hive_cells_project_coordinate', 'migration 0030 predecessor');
+  }
+  if (file === '0031_f1_cognition_scope_authorization_provenance.sql') {
+    requireColumns(db, 'cg_revisions', ['effective_scope', 'created_by_operation_id'], 'migration 0031 predecessor');
+    const columns = tableColumns(db, 'cg_revisions');
+    if (columns.has('scope_authorization_kind') || columns.has('scope_authorization_command_id')) {
+      throw new Error('migration 0031 predecessor: provenance columns already partially applied');
+    }
+    requireIndexAbsent(db, 'cg_revisions_scope_authorization_command', 'migration 0031 predecessor');
+  }
+  if (file === '0032_f1_context_explanation_decision_identity.sql') {
+    requireColumns(db, 'ct_context_decisions', ['pack_id', 'decision_id'], 'migration 0032 predecessor');
+    if (tableColumns(db, 'ct_context_decisions').has('cognition_id')) {
+      throw new Error('migration 0032 predecessor: cognition_id already partially applied');
+    }
+    requireIndexAbsent(db, 'ct_context_decisions_pack_cognition', 'migration 0032 predecessor');
+  }
+  if (file === '0035_f1_scope_provenance_and_schema_invariants.sql') {
+    requireColumns(
+      db,
+      'cg_revisions',
+      [
+        'effective_scope',
+        'created_by_operation_id',
+        'scope_authorization_kind',
+        'scope_authorization_command_id',
+        'effective_from_ms',
+        'expires_at_ms',
+      ],
+      'migration 0035 predecessor',
+    );
+    requireColumns(
+      db,
+      'ct_context_decisions',
+      ['cognition_id'],
+      'migration 0035 predecessor',
+    );
+    requireIndex(
+      db,
+      'app_cognition_hive_cells_project_coordinate',
+      ['project_id', 'axial_q', 'axial_r'],
+      'migration 0035 predecessor',
+    );
+
+    const inconsistentPairs = db.get<{ n: number }>(`
+      SELECT COUNT(*) AS n
+      FROM cg_revisions
+      WHERE (scope_authorization_kind IS NULL) <>
+            (scope_authorization_command_id IS NULL)
+    `)?.n ?? 0;
+    if (inconsistentPairs !== 0) {
+      throw new Error(
+        `migration 0035 predecessor: ${inconsistentPairs} revision(s) have partially populated scope authorization provenance`,
+      );
+    }
+
+    const missingOwners = db.get<{ n: number }>(`
+      SELECT COUNT(*) AS n
+      FROM cg_revisions AS revision
+      LEFT JOIN cg_explicit_commands AS command
+        ON command.operation_id = revision.created_by_operation_id
+      WHERE revision.effective_scope = 'USER_GLOBAL'
+        AND revision.scope_authorization_kind IS NULL
+        AND revision.scope_authorization_command_id IS NULL
+        AND command.command_id IS NULL
+    `)?.n ?? 0;
+    if (missingOwners !== 0) {
+      throw new Error(
+        `migration 0035 predecessor: ${missingOwners} USER_GLOBAL revision(s) missing explicit command owner`,
+      );
+    }
+  }
+}
+
 /**
  * The released F0 desktop database marked the session-scoped Source shape as
  * v17, while the later v17 SQL files describe the turn-scoped shape. Normalize
@@ -65,6 +284,7 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
     'SELECT version FROM app_schema_migrations',
   );
   const applied = new Set(appliedRows.map((row) => row.version));
+  assertPublishedF1Schema(db, applied);
   let maxApplied = applied.size === 0 ? 0 : Math.max(...applied);
 
   const seenVersions = new Set<number>();
@@ -107,6 +327,7 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
     }
     try {
       db.transaction(() => {
+        assertMigrationPrecondition(db, file);
         if (file === F1_SOURCE_PROJECT_EVIDENCE_SPANS_MIGRATION) {
           normalizeHistoricalV17SourceTurnColumns(db);
         }
@@ -131,6 +352,7 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
     appliedNow.push(version);
     applied.add(version);
     maxApplied = version;
+    assertPublishedF1Schema(db, applied);
   }
   return appliedNow;
 }
