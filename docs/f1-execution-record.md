@@ -2,9 +2,9 @@
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
 {
-  "schemaVersion": "sapilume.f1-standing.v1",
+  "schemaVersion": "sapilume.f1-standing.v2",
   "manifestPath": "90-来源与完整性/f1-standing.json",
-  "reviewedProductCommit": "eaea7d670920b4fedeebcc019a2d219efe5628dc",
+  "reviewedProductCommit": "b96ad9e9888f3a7b5ea27fa81aa00e686bd76be8",
   "standing": {
     "slice": "F1-11",
     "designStatus": "VERIFIED",
@@ -29,13 +29,16 @@
 
 ## 2026-08-09 深度审核全量根因修复
 
-桌面问题清单记录的 13 项 Major 与 1 项 Minor 已全部修复。语义修复提交依次为 `f4c97ad`、`f515c18`、`53a960b`、`91d0fcf`、`7a540cc`、`d7a0a28`、`59430c1`、`04ce6d7`、`992bcdc`；Web 复刻为 `fff2fc2`；Cognition contract/循环依赖修复为 `2711564`；最终等价重构、文件上限、浏览器性能测试根因与结构化 standing gate 收口于 reviewed product commit `eaea7d670920b4fedeebcc019a2d219efe5628dc`。
+桌面问题清单记录的 13 项 Major 与 1 项 Minor 已全部修复。语义修复提交依次为 `f4c97ad`、`f515c18`、`53a960b`、`91d0fcf`、`7a540cc`、`d7a0a28`、`59430c1`、`04ce6d7`、`992bcdc`；Web 复刻为 `fff2fc2`；Cognition contract/循环依赖修复为 `2711564`；等价重构、文件上限、浏览器性能测试根因与结构化 standing gate 首次收口于 `eaea7d6`。首次收口后的两轴独立复审重新打开 5 个 Major 和 1 个 Minor：migration 0035 仍凭 command ownership 猜测授权、`/system`/motion owner 未完整替换、Context deadline 只检查事务入口、缺失 decision 时仍用当前 head 冒充历史、gate receipt 只查非空字段、macOS runner cleanup 会删除共享前缀目录，先由 `c56efd7` 修复。继续复审发现的 forward-only migration、真实 Diagnostics command、Reduced Motion cascade 和 ON_DEMAND 主合同由 `12f6ff8` 修复；最终复审继续清出假历史 Browser fixture、Diagnostics 失败链缺测、scrim 非纯淡入、具体 owner 死参数及 fixed-scale 幽灵 command owner，由 `f6a3116` 回原 owner闭合，并由 `b96ad9e` 增加 WAAPI 属性级和 close→reopen startup audit 对抗门。最终 reviewed product commit 为 `b96ad9e9888f3a7b5ea27fa81aa00e686bd76be8`。
 
-- `pnpm test`：PASS；Core 83 files / 828 tests、Connector 71、Control Center 58。
+- `pnpm test`：PASS；Core 83 files / 833 tests、Connector 71、Control Center 58。
 - `pnpm typecheck`：PASS；四 package strict typecheck 与 E2E/performance 配置均通过。
 - `pnpm test:e2e`：PASS，40/40。
-- `pnpm test:performance`：PASS；固定 300k/500k/250k/200k 语料和 1 Chromium；Context p50/p95/p99/max 36.55/37.75/48.77/61.44ms，Hive 200k 初次物化 304ms；Control Center cold Sources/Workshop/Hive 4313.39/3064.33/2894.29ms、pan 1098.23ms、cached 2937.26ms。
-- standing mutation tests：15/15；production import graph：0 SCC；默认生产文件门为 1000 行，6 个既有大型 owner 以精确 no-growth ceiling 登记。
+- `pnpm test:performance`：PASS；固定 300k/500k/250k/200k 语料和 1 Chromium；Context p50/p95/p99/max 36.77/37.68/48.71/49.91ms，Hive 200k 初次物化 309ms；Control Center cold Sources/Workshop/Hive 4343.74/2883.92/2950.66ms、pan 976.27ms、cached 3198.30ms。
+- standing mutation tests：28/28；除了文档/commit/双仓完整性，还覆盖 receipt 缺失、unsafe path、文件篡改、任意/重复命令、FAIL、空 evidence、wrong id 与 stale reviewed commit。production import graph：0 SCC；默认生产文件门为 1000 行，6 个既有大型 owner 以精确 no-growth ceiling 登记。
+- Context commit 在 transaction 入口、persist 后和 AgentRuntime committer 后检查同一 monotonic deadline，任一步越界由 SQLite owner 回滚；历史解释只读 persisted decision，从未评估的 Cognition 返回 `HISTORICAL_DECISION_UNAVAILABLE`，不再读取当前 head。
+- `/system` 已按 refined diagnostics archetype 交付真实 Run checks、四张紧凑 health cards、mono log、future note 与 compact extension；Run checks 经 session+CSRF+Origin 保护的 typed command实际执行 SQLite `quick_check` 和完整 foreign-key check。quick/FK 两种失败在 owner→HTTP→UI 均保留 typed error 与上次稳定快照。page/Inspector/scrim motion 分别为 360/380/260ms，Reduced Motion computed style 为 120ms opacity-only 淡入。
+- 已发布 migration 0035 保持原字节；0039 对已经登记 0035/0038 的库再次使用 UserControl canonical parser，只接受明确用户原话或 browser dialog marker；Browser 正例由真实 v38 UserControl owner 产生，中性/缺失/HOOK 证据事务失败，v39 启动继续 semantic audit。fixed-scale USER_GLOBAL 语料也具有完整 command/operation owner 链，关闭连接后真实 Core 重启 audit 通过。`test:macos-real` runner 只清理本 run 的精确 tempRoot/label/keychain，不扫描共享前缀。
 - refined 原件 SHA-256：`2f7f6e68295efc404433718b0b4b068681d8f874a77b6ad8caedf24c86a253ab`；产品以 React/真实 Core consumer 重建，不使用 iframe/静态 Demo/第二页面。自动门已通过，最终用户视觉签收尚未代签。
 - 未运行 `pnpm test:macos-real`，未触碰当前用户内容、Codex profile、Keychain、LaunchAgent 或正式 Core 数据；未 cutover、release、push。
 

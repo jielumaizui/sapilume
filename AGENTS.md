@@ -2,9 +2,9 @@
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
 {
-  "schemaVersion": "sapilume.f1-standing.v1",
+  "schemaVersion": "sapilume.f1-standing.v2",
   "manifestPath": "90-来源与完整性/f1-standing.json",
-  "reviewedProductCommit": "eaea7d670920b4fedeebcc019a2d219efe5628dc",
+  "reviewedProductCommit": "b96ad9e9888f3a7b5ea27fa81aa00e686bd76be8",
   "standing": {
     "slice": "F1-11",
     "designStatus": "VERIFIED",
@@ -30,7 +30,7 @@
 
 ## 当前实施边界
 
-- P1-F1 已完成并完成 2026-08-08/09 深度审核全量根因修复；已审核产品提交为 `eaea7d670920b4fedeebcc019a2d219efe5628dc`。Web 一比一复刻已实现并通过自动门，但必须等待用户最终视觉签收；这不启动 P2、cutover 或 release。接收 Agent 须先运行 `pnpm check:f1-standing` 并完整阅读 `docs/f1-execution-record.md`。
+- P1-F1 已完成并完成 2026-08-08/09 深度审核全量根因修复；已审核产品提交为 `b96ad9e9888f3a7b5ea27fa81aa00e686bd76be8`。Web 一比一复刻已实现并通过自动门，但必须等待用户最终视觉签收；这不启动 P2、cutover 或 release。接收 Agent 须先运行 `pnpm check:f1-standing` 并完整阅读 `docs/f1-execution-record.md`。
 - 严格按 `F1-00 → F1-01 → … → F1-11` 串行；前一切片的测试、双轴独立复审、证据和本地提交未闭合，不进入后一切片。
 - F1 migration 从 `0018` 开始，绝不改写 `0001`—`0017`；Connector contract 由 v8 原子升级至 v9/v10/v11，不并存双版本。
 - 永不恢复 F0 migration `0012` 已删除的 `app_durable_jobs` 通用 job 第二状态机；CAPTURE/MODEL/MAINTENANCE 只是 owner-local work 的调度 lane。

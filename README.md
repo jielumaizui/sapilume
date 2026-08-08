@@ -2,9 +2,9 @@
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
 {
-  "schemaVersion": "sapilume.f1-standing.v1",
+  "schemaVersion": "sapilume.f1-standing.v2",
   "manifestPath": "90-来源与完整性/f1-standing.json",
-  "reviewedProductCommit": "eaea7d670920b4fedeebcc019a2d219efe5628dc",
+  "reviewedProductCommit": "b96ad9e9888f3a7b5ea27fa81aa00e686bd76be8",
   "standing": {
     "slice": "F1-11",
     "designStatus": "VERIFIED",
@@ -19,7 +19,7 @@
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 当前状态：P1-F0 已闭合；P1-F1 F1-00—F1-11 已实现并完成 2026-08-08/09 深度审核全量根因修复。Web 已按绑定 refined HTML 重建，自动门通过，等待用户最终视觉签收。cutover、release 与 P2 均未开始。
-> 已审核产品提交：`eaea7d670920b4fedeebcc019a2d219efe5628dc`。详细提交链、命令、性能与授权边界见 `docs/f1-execution-record.md`。
+> 已审核产品提交：`b96ad9e9888f3a7b5ea27fa81aa00e686bd76be8`。详细提交链、命令、性能与授权边界见 `docs/f1-execution-record.md`。
 
 ## 普通使用说明
 

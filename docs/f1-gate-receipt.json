@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "sapilume.f1-gate-receipt.v1",
+  "id": "f1-full-remediation-2026-08-09-r4",
+  "reviewedProductCommit": "b96ad9e9888f3a7b5ea27fa81aa00e686bd76be8",
+  "executedAt": "2026-08-09T05:17:55+08:00",
+  "commands": [
+    {
+      "command": "pnpm test",
+      "outcome": "PASS",
+      "evidence": "Core 83 files/833 tests, Codex Connector 71 tests, Control Center 58 tests; production file-size and import-cycle gates included."
+    },
+    {
+      "command": "pnpm typecheck",
+      "outcome": "PASS",
+      "evidence": "Strict typecheck passed for contracts, connector, Core, Control Center, E2E and performance configurations."
+    },
+    {
+      "command": "pnpm test:e2e",
+      "outcome": "PASS",
+      "evidence": "40/40 Playwright paths passed, including Diagnostics failure retention, WAAPI opacity-only Reduced Motion, restart, F0-to-F1 and full cognition loops."
+    },
+    {
+      "command": "pnpm test:performance",
+      "outcome": "PASS",
+      "evidence": "11 fixed-scale tests plus Chromium passed; 300k Sources, 500k EvidenceSpans, 250k operations, 200k active revisions; corpus close/reopen startup audit and broken-owner fail-closed gate passed."
+    },
+    {
+      "command": "git diff --check",
+      "outcome": "PASS",
+      "evidence": "Product evidence edits contain no whitespace errors after the reviewed code commit."
+    }
+  ]
+}

@@ -2,9 +2,9 @@
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
 {
-  "schemaVersion": "sapilume.f1-standing.v1",
+  "schemaVersion": "sapilume.f1-standing.v2",
   "manifestPath": "90-来源与完整性/f1-standing.json",
-  "reviewedProductCommit": "eaea7d670920b4fedeebcc019a2d219efe5628dc",
+  "reviewedProductCommit": "b96ad9e9888f3a7b5ea27fa81aa00e686bd76be8",
   "standing": {
     "slice": "F1-11",
     "designStatus": "VERIFIED",
@@ -60,6 +60,6 @@
 
 ## 2026-08-09 F1-00—F1-11 深度审核全量闭环
 
-桌面完整问题清单新增的 13 项 Major 与 1 项 Minor 均已按原 owner 修复：STD-01/03 `f515c18`；STD-02 `2711564`/`eaea7d6`；SPEC-01 `7a540cc`；SPEC-02 `d7a0a28`；SPEC-03 `992bcdc`；SPEC-04 `04ce6d7`；SPEC-05 `59430c1`；WEB-01 `fff2fc2`/`eaea7d6`；CHAIN-01 `53a960b`；CHAIN-02/03 `91d0fcf`；GATE-01 `eaea7d6` 与双仓 manifest/receipt；TEST-01 `f4c97ad`。
+桌面完整问题清单新增的 13 项 Major 与 1 项 Minor 均已按原 owner 修复：STD-01/03 `f515c18`；STD-02 `2711564`/`eaea7d6`；SPEC-01 `7a540cc`；SPEC-02 `d7a0a28`；SPEC-03 `992bcdc`；SPEC-04 `04ce6d7`；SPEC-05 `59430c1`；WEB-01 `fff2fc2`/`eaea7d6`；CHAIN-01 `53a960b`；CHAIN-02/03 `91d0fcf`；GATE-01 `eaea7d6`；TEST-01 `f4c97ad`。首次修复后的独立复审重新打开项先由 `c56efd7` 修复；forward-only migration、真 Diagnostics command、Reduced Motion cascade 和 ON_DEMAND 主合同由 `12f6ff8` 修复；最终复审又发现的迁移假历史 fixture、Diagnostics 失败链缺测、scrim 非纯淡入、具体 owner 死参数与 fixed-scale 幽灵 command owner，由 `f6a3116` 回原 owner 闭合，并由 `b96ad9e` 增加 WAAPI 属性级与 close→reopen startup audit 对抗门。
 
-最终 reviewed product commit 为 `eaea7d670920b4fedeebcc019a2d219efe5628dc`。`pnpm test`（Core 828、Connector 71、Control Center 58）、`pnpm typecheck`、`pnpm test:e2e`（40/40）、fixed-scale + Chromium performance、0 import SCC、production file-size/no-growth gate 和 15 项 standing mutation tests 均通过。默认测试未运行真实 macOS 集成，Web 自动 parity 已通过但仍等待用户最终视觉签收；P2、cutover、release、push 未开始。
+最终 reviewed product commit 为 `b96ad9e9888f3a7b5ea27fa81aa00e686bd76be8`。`pnpm test`（Core 833、Connector 71、Control Center 58）、`pnpm typecheck`、`pnpm test:e2e`（40/40）、fixed-scale + Chromium performance、0 import SCC、production file-size/no-growth gate 和 28 项 standing/receipt mutation tests 均通过。默认测试未运行真实 macOS 集成，Web 自动 parity 已通过但仍等待用户最终视觉签收；P2、cutover、release、push 未开始。
