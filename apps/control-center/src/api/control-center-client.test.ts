@@ -800,4 +800,59 @@ describe('ControlCenterClient F1-02 commands', () => {
       }),
     ).rejects.toMatchObject({ code: 'COGNITION_COMMAND_INVALID', status: 400 });
   });
+
+  it('requests one frozen-pack decision with the exact cognition revision identity', async () => {
+    const localStorage = new MemoryStorage();
+    localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
+    vi.stubGlobal('window', {
+      location: { hash: '', pathname: '/', search: '' },
+      history: { replaceState: vi.fn() },
+      localStorage,
+      sessionStorage: new MemoryStorage(),
+    });
+    const request = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          packId: 'pack-1',
+          packIdentity: 'pack-identity-1',
+          runId: 'run-1',
+          nativeTurnId: 'turn-1',
+          projectId: 'project-1',
+          evaluatedAtMs: 1_700_000_000_000,
+          status: 'ON_DEMAND',
+          truncated: false,
+          decisions: [{
+            cognitionId: 'cognition-1',
+            cognitiveRevisionId: 'revision-1',
+            outcome: 'EXCLUDED',
+            reasonCodes: ['EXCLUDED_LOW_RELEVANCE'],
+            item: null,
+          }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', request);
+
+    const explanation = await new ControlCenterClient().contextPackExplanation(
+      'pack-1',
+      'project-1',
+      'cognition-1',
+      'revision-1',
+    );
+
+    expect(explanation).toMatchObject({
+      status: 'ON_DEMAND',
+      packIdentity: 'pack-identity-1',
+      nativeTurnId: 'turn-1',
+    });
+    expect(request).toHaveBeenCalledWith(
+      '/api/v1/context-packs/pack-1/explanation?projectId=project-1&cognitionId=cognition-1&revisionId=revision-1',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          'x-sapilume-web-session': 'session-token-more-than-thirty-two-chars',
+        }),
+      }),
+    );
+  });
 });

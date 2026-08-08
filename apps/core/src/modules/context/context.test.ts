@@ -324,23 +324,36 @@ describe('Context frozen pack owner (F1-08)', () => {
     expect(db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')?.count).toBe(0);
   });
 
-  it('finds excluded decisions and never substitutes current state for a missing historical decision', () => {
-    revisions = [revision('r-on-demand', { type: 'ProjectDecision' })];
+  it('finds persisted exclusions and evaluates missing top candidates against frozen owner facts', () => {
+    revisions = [
+      revision('r-on-demand', { type: 'ProjectDecision' }),
+      revision('r-agent-mismatch', {
+        effectiveScope: 'PROJECT_AGENT',
+        scopeAgentRegistrationId: 'agent-2',
+      }),
+      revision('r-expired-on-demand', {
+        temporalValidity: { kind: 'EXPIRES_AT', expiresAtMs: contextNowMs },
+      }),
+      revision('r-created-later', { revisionCreatedAtMs: contextNowMs + 1 }),
+    ];
     candidateRefs = [{ revisionId: 'r-deleted', cognitionId: 'cognition-r-deleted' }];
     context = new Context({
       repository: new SqliteContextRepository(db),
       lexicalCandidates: { contextCandidates: () => candidateRefs, appliedWatermark: () => '7' },
       cognition: {
         readCurrent: () => [],
-        inspectContextCandidate: (revisionId) =>
-          revisionId === 'r-deleted'
-            ? {
+        inspectContextCandidate: (revisionId) => {
+          if (revisionId === 'r-deleted') {
+            return {
                 kind: 'EXCLUDED',
                 cognitionId: 'cognition-r-deleted',
                 revisionId,
                 reasonCode: 'EXCLUDED_SOURCE_DELETED',
-              }
-            : null,
+              };
+          }
+          const candidate = revisions.find((entry) => entry.revisionId === revisionId);
+          return candidate === undefined ? null : { kind: 'CURRENT', revision: candidate };
+        },
         currentWatermark: () => '7',
       },
       outputBudgetChars: () => 2200,
@@ -367,8 +380,48 @@ describe('Context frozen pack owner (F1-08)', () => {
       packId: prepared.packId,
       projectId: 'project-1',
       cognitionId: 'cognition-r-on-demand',
+      revisionId: 'r-on-demand',
     })).toMatchObject({
       evaluatedAtMs: contextNowMs,
+      status: 'ON_DEMAND',
+      decisions: [{ reasonCodes: ['EXCLUDED_LOW_RELEVANCE'], outcome: 'EXCLUDED' }],
+    });
+    expect(context.latestPackForCognition({
+      projectId: 'project-1',
+      cognitionId: 'cognition-r-on-demand',
+    })).toBe(prepared.packId);
+    expect(context.explain({
+      packId: prepared.packId,
+      projectId: 'project-1',
+      cognitionId: 'cognition-r-on-demand',
+    })).toMatchObject({
+      status: 'HISTORICAL_DECISION_UNAVAILABLE',
+      decisions: [],
+    });
+    expect(context.explain({
+      packId: prepared.packId,
+      projectId: 'project-1',
+      cognitionId: 'cognition-r-agent-mismatch',
+      revisionId: 'r-agent-mismatch',
+    })).toMatchObject({
+      status: 'ON_DEMAND',
+      decisions: [{ reasonCodes: ['EXCLUDED_SCOPE_MISMATCH'] }],
+    });
+    expect(context.explain({
+      packId: prepared.packId,
+      projectId: 'project-1',
+      cognitionId: 'cognition-r-expired-on-demand',
+      revisionId: 'r-expired-on-demand',
+    })).toMatchObject({
+      status: 'ON_DEMAND',
+      decisions: [{ reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'] }],
+    });
+    expect(context.explain({
+      packId: prepared.packId,
+      projectId: 'project-1',
+      cognitionId: 'cognition-r-created-later',
+      revisionId: 'r-created-later',
+    })).toMatchObject({
       status: 'HISTORICAL_DECISION_UNAVAILABLE',
       decisions: [],
     });

@@ -80,7 +80,11 @@ export class Context implements ContextPort {
         }
         continue;
       }
-      const exclusion = exclusionReason(candidate, request, terms, asOfMs);
+      const exclusion = exclusionReason(candidate, {
+        projectId: request.projectId,
+        agentRegistrationId: request.agentRegistrationId,
+        hasTaskTerms: terms.length > 0,
+      }, asOfMs);
       if (exclusion === null) {
         candidates.push(candidate);
         continue;
@@ -180,16 +184,68 @@ export class Context implements ContextPort {
     return this.dependencies.repository.explanationSummary(input);
   }
 
-  explain(input: { packId: string; projectId: string; cognitionId?: string | undefined }): ContextPackExplanation | null {
+  explain(input: {
+    packId: string;
+    projectId: string;
+    cognitionId?: string | undefined;
+    revisionId?: string | undefined;
+  }): ContextPackExplanation | null {
     const frozen = this.dependencies.repository.readExplanation(input);
     if (frozen === null || input.cognitionId === undefined) return frozen;
     const decided = frozen.decisions.find((decision) => decision.cognitionId === input.cognitionId);
     if (decided !== undefined) {
       return { ...frozen, status: 'FROZEN', decisions: [decided] };
     }
-    // A Pack may explain only identities evaluated when it was built. Current
-    // Cognition state must never masquerade as historical Pack evidence.
-    return { ...frozen, status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] };
+    if (input.revisionId === undefined) {
+      return { ...frozen, status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] };
+    }
+    const inspection = this.dependencies.cognition.inspectContextCandidate(input.revisionId);
+    if (inspection === null) {
+      return { ...frozen, status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] };
+    }
+    if (inspection.kind === 'EXCLUDED') {
+      return inspection.cognitionId !== input.cognitionId
+        ? { ...frozen, status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] }
+        : {
+            ...frozen,
+            status: 'ON_DEMAND',
+            decisions: [{
+              cognitionId: inspection.cognitionId,
+              revisionId: inspection.revisionId,
+              outcome: 'EXCLUDED',
+              reasonCodes: [inspection.reasonCode],
+              item: null,
+            }],
+          };
+    }
+    const revision = inspection.revision;
+    if (
+      revision.cognitionId !== input.cognitionId ||
+      revision.revisionCreatedAtMs > frozen.evaluatedAtMs
+    ) {
+      return { ...frozen, status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] };
+    }
+    // The pack intentionally does not persist task text. The shared evaluator
+    // can still judge every owner fact that is frozen in the Pack; a current
+    // revision that passes them but had no decision was outside the bounded
+    // top candidate set and is therefore honestly low-relevance, never a
+    // retroactive member.
+    const reasonCode = exclusionReason(revision, {
+      projectId: frozen.projectId,
+      agentRegistrationId: frozen.agentRegistrationId,
+      hasTaskTerms: false,
+    }, frozen.evaluatedAtMs) ?? 'EXCLUDED_LOW_RELEVANCE';
+    return {
+      ...frozen,
+      status: 'ON_DEMAND',
+      decisions: [{
+        cognitionId: revision.cognitionId,
+        revisionId: revision.revisionId,
+        outcome: 'EXCLUDED',
+        reasonCodes: [reasonCode],
+        item: null,
+      }],
+    };
   }
 
   latestPackForCognition(input: { projectId: string; cognitionId: string }): string | null {
@@ -318,13 +374,16 @@ function isContinuousContextType(type: string): boolean {
 
 function exclusionReason(
   candidate: ContextEligibilityCandidate,
-  request: ContextRequest,
-  terms: readonly string[],
+  scope: {
+    readonly projectId: string;
+    readonly agentRegistrationId: string;
+    readonly hasTaskTerms: boolean;
+  },
   asOfMs: number,
 ): ContextReasonCode | null {
   if (
-    (candidate.effectiveScope !== 'USER_GLOBAL' && candidate.scopeProjectId !== request.projectId) ||
-    (candidate.scopeAgentRegistrationId !== null && candidate.scopeAgentRegistrationId !== request.agentRegistrationId)
+    (candidate.effectiveScope !== 'USER_GLOBAL' && candidate.scopeProjectId !== scope.projectId) ||
+    (candidate.scopeAgentRegistrationId !== null && candidate.scopeAgentRegistrationId !== scope.agentRegistrationId)
   ) {
     return 'EXCLUDED_SCOPE_MISMATCH';
   }
@@ -344,7 +403,7 @@ function exclusionReason(
   if (!candidate.allowedInfluence.includes('RETRIEVAL')) {
     return 'EXCLUDED_INFLUENCE_NOT_APPLICABLE';
   }
-  if (candidate.type === 'ProcedureHypothesis' || (terms.length === 0 && !isContinuousContextType(candidate.type))) {
+  if (candidate.type === 'ProcedureHypothesis' || (!scope.hasTaskTerms && !isContinuousContextType(candidate.type))) {
     return 'EXCLUDED_LOW_RELEVANCE';
   }
   return null;

@@ -835,12 +835,17 @@ export class ControlCenterClient {
     packId: string,
     projectId: string,
     cognitionId?: string,
+    revisionId?: string,
     signal?: AbortSignal,
   ): Promise<ContextPackExplanationResponse> {
     return this.read(
       ContextPackExplanationResponseSchema,
       `/api/v1/context-packs/${encodeURIComponent(packId)}/explanation` as GetPath,
-      { projectId, ...(cognitionId === undefined ? {} : { cognitionId }) },
+      {
+        projectId,
+        ...(cognitionId === undefined ? {} : { cognitionId }),
+        ...(revisionId === undefined ? {} : { revisionId }),
+      },
       signal,
     );
   }

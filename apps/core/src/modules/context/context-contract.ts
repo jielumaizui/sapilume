@@ -131,9 +131,12 @@ export interface ContextExplanationDecision {
 
 export interface ContextPackExplanation {
   readonly packId: string;
+  readonly packIdentity: string;
+  readonly runId: string;
+  readonly nativeTurnId: string;
   readonly projectId: string;
   readonly evaluatedAtMs: number;
-  readonly status: 'FROZEN' | 'HISTORICAL_DECISION_UNAVAILABLE';
+  readonly status: 'FROZEN' | 'ON_DEMAND' | 'HISTORICAL_DECISION_UNAVAILABLE';
   readonly truncated: boolean;
   readonly decisions: readonly ContextExplanationDecision[];
   /** Internal evaluator input; never crosses the Browser boundary. */
@@ -158,7 +161,12 @@ export interface ContextPort {
   commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T): T;
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null;
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
-  explain(input: { packId: string; projectId: string; cognitionId?: string | undefined }): ContextPackExplanation | null;
+  explain(input: {
+    packId: string;
+    projectId: string;
+    cognitionId?: string | undefined;
+    revisionId?: string | undefined;
+  }): ContextPackExplanation | null;
   latestPackForCognition(input: { projectId: string; cognitionId: string }): string | null;
 }
 

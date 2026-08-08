@@ -200,6 +200,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
         detail.contextPackId,
         projectId,
         detail.cognitionId,
+        detail.cognitiveRevisionId,
       ));
     } catch (failure) {
       setContextExplanationError(() => failure);
@@ -248,14 +249,23 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
                 {t('contextExplanationEvaluatedAt', locale)}：
                 {new Date(contextExplanation.evaluatedAtMs).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US')}
               </p>
+              <p>{t('contextExplanationTurn', locale)}：{contextExplanation.nativeTurnId}</p>
+              <p>{t('contextExplanationPack', locale)}：{contextExplanation.packIdentity}</p>
               {contextExplanation.status === 'HISTORICAL_DECISION_UNAVAILABLE' ? (
                 <p>{t('contextExplanationUnavailable', locale)}</p>
-              ) : contextExplanation.decisions.map((decision) => (
-                <div key={decision.cognitiveRevisionId ?? 'query'}>
-                  <strong>{decision.outcome === 'INCLUDED' ? t('contextExplanationIncluded', locale) : t('contextExplanationExcluded', locale)}</strong>
-                  <p>{decision.reasonCodes.map((code) => t(CONTEXT_REASON_LABELS[code], locale)).join(' · ')}</p>
-                </div>
-              ))}
+              ) : (
+                <>
+                  {contextExplanation.status === 'ON_DEMAND' ? (
+                    <p>{t('contextExplanationOnDemand', locale)}</p>
+                  ) : null}
+                  {contextExplanation.decisions.map((decision) => (
+                    <div key={decision.cognitiveRevisionId ?? 'query'}>
+                      <strong>{decision.outcome === 'INCLUDED' ? t('contextExplanationIncluded', locale) : t('contextExplanationExcluded', locale)}</strong>
+                      <p>{decision.reasonCodes.map((code) => t(CONTEXT_REASON_LABELS[code], locale)).join(' · ')}</p>
+                    </div>
+                  ))}
+                </>
+              )}
             </div>
           )}
         </section>

@@ -458,7 +458,7 @@ export const CognitionDetailResponseSchema = z
     evidenceRefs: z.array(EvidenceCoordinatesSchema.extend({
       sourceId: z.string().min(1),
     }).strict().refine(evidenceRangeIsValid, { message: 'evidence byte range is invalid' })),
-    /** The newest non-invalidated local Context pack containing this cognition. */
+    /** Newest persisted decision Pack, or a same-Project Pack for on-demand evaluation. */
     contextPackId: z.string().min(1).nullable(),
   })
   .strict();
@@ -488,9 +488,12 @@ const ContextReasonCodeViewSchema = z.enum([
 export const ContextPackExplanationResponseSchema = z
   .object({
     packId: z.string().min(1),
+    packIdentity: z.string().min(1),
+    runId: z.string().min(1),
+    nativeTurnId: z.string().min(1),
     projectId: z.string().min(1),
     evaluatedAtMs: z.number().int().nonnegative(),
-    status: z.enum(['FROZEN', 'HISTORICAL_DECISION_UNAVAILABLE']),
+    status: z.enum(['FROZEN', 'ON_DEMAND', 'HISTORICAL_DECISION_UNAVAILABLE']),
     truncated: z.boolean(),
     decisions: z.array(z.object({
       cognitionId: z.string().min(1).nullable(),

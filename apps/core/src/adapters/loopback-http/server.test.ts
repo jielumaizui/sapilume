@@ -29,6 +29,7 @@ import {
 import { SqliteAgentRuntimeRepository } from '../sqlite/agent-runtime-repository.js';
 import { SqliteCognitionRepository } from '../sqlite/cognition-repository.js';
 import { SqliteConfigurationRepository } from '../sqlite/configuration-repository.js';
+import { SqliteContextRepository } from '../sqlite/context-repository.js';
 import { SqliteModelProfileRepository } from '../sqlite/model-profile-repository.js';
 import { ConfigurationCatalog } from '../../application/configuration-catalog.js';
 import {
@@ -37,6 +38,8 @@ import {
   CognitionSourceChangeSuspender,
 } from '../../modules/cognition/cognition.js';
 import { ContextConfiguration } from '../../modules/context/context-configuration.js';
+import { Context } from '../../modules/context/context.js';
+import type { ContextPort } from '../../modules/context/context-contract.js';
 import type { CognitionLexicalProjectionPort } from '../../modules/cognition/cognition-contract.js';
 import { DistillationConfiguration } from '../../modules/cognition/distillation-configuration.js';
 import { SqliteCognitionLexicalStore } from '../../support/lexical-index/cognition-lexical-store.js';
@@ -144,7 +147,13 @@ async function makeServerOptions(
   db: SqliteDatabase,
   detection: CodexProbeResult = CODEX_NOT_DETECTED,
   pluginStatus: CodexPluginStatus = PLUGIN_NOT_INSTALLED,
-): Promise<Omit<ControlCenterServerOptions, 'port'>> {
+  contextMode: 'deterministic' | 'production' = 'deterministic',
+): Promise<Omit<ControlCenterServerOptions, 'port'> & {
+  testing: {
+    readonly context: ContextPort;
+    readonly lexicalIndex: CognitionLexicalIndex;
+  };
+}> {
   runMigrations(db, defaultMigrationsDir);
   cognitionModelEndpoint = null;
   const userControl = new UserControl(
@@ -202,7 +211,18 @@ async function makeServerOptions(
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 30_000,
   });
-  const context = new DeterministicContextPort();
+  const context: ContextPort = contextMode === 'production'
+    ? new Context({
+        repository: new SqliteContextRepository(db),
+        lexicalCandidates: sharedLexicalIndex,
+        cognition: sharedCognition,
+        outputBudgetChars: () => 2_200,
+        maxItems: () => 20,
+        retentionDays: () => 30,
+        nowMs: () => Date.now(),
+        deadlineNowMs: () => performance.now(),
+      })
+    : new DeterministicContextPort();
   const agentRuntime = new AgentRuntime(
     new SqliteAgentRuntimeRepository(db),
     context,
@@ -337,6 +357,7 @@ async function makeServerOptions(
       cancel: () => Promise.resolve(),
     },
     transaction: <T>(operation: () => T): T => db.transaction(operation),
+    testing: { context, lexicalIndex: sharedLexicalIndex },
   };
 }
 
@@ -3760,6 +3781,17 @@ interface ModelContractServer {
   baseUrl: string;
   mode: 'valid' | 'error';
   requestCount: number;
+  statement: string;
+  cognitionType: 'UserPreference' | 'ProjectDecision' | 'WorldClaim' | 'ProcedureHypothesis';
+  temporalValidity:
+    | { readonly kind: 'STANDING' }
+    | { readonly kind: 'EFFECTIVE_FROM'; readonly effectiveFromMs: number }
+    | { readonly kind: 'EXPIRES_AT'; readonly expiresAtMs: number }
+    | {
+        readonly kind: 'EFFECTIVE_DURING';
+        readonly effectiveFromMs: number;
+        readonly expiresAtMs: number;
+      };
   stop(): Promise<void>;
 }
 
@@ -3771,6 +3803,9 @@ async function startModelContractServer(
     baseUrl: '',
     mode,
     requestCount: 0,
+    statement: 'Synthetic smoke statement from the route contract server.',
+    cognitionType: 'UserPreference',
+    temporalValidity: { kind: 'STANDING' },
     stop: async () => {},
   };
   const server = createHttpServer((request, response) => {
@@ -3804,15 +3839,15 @@ async function startModelContractServer(
                 content: JSON.stringify({
                   interpretations: [
                     {
-                      statement: 'Synthetic smoke statement from the route contract server.',
-                      type: 'UserPreference',
+                      statement: state.statement,
+                      type: state.cognitionType,
                       targetSpanIds: [firstSpan?.spanId ?? 'missing'],
                       sourceRevisionIds: [firstSpan?.sourceRevisionId ?? 'missing'],
                       uncertainty: 'LOW',
                       scope: 'PROJECT',
                       allowedInfluence: ['RETRIEVAL'],
                       persistence: 'DURABLE',
-                      temporalValidity: { kind: 'STANDING' },
+                      temporalValidity: state.temporalValidity,
                       relation: null,
                     },
                   ],
@@ -4619,6 +4654,153 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
     await app.close();
   });
 
+  it('reaches persisted and on-demand exclusions through production Context repositories and HTTP', async () => {
+    const options = await makeServerOptions(
+      db,
+      DETECTED,
+      PLUGIN_NOT_INSTALLED,
+      'production',
+    );
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
+    const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
+    const projectId = options.userControl.createProject('Real Context explanation').projectId;
+    const otherProjectId = options.userControl.createProject('Foreign explanation').projectId;
+    grantRouteModel(options, projectId);
+    const target = seedEvidence(options, projectId, 'explainexpiredmarker source evidence');
+    const headers = {
+      host: canonicalHost(TEST_PORT),
+      origin: canonicalOrigin(TEST_PORT),
+      'x-sapilume-web-session': sessionToken,
+      'x-sapilume-csrf': csrf,
+      'content-type': 'application/json',
+    };
+    const submitCurrentContract = async (idempotencyKey: string) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/cognition-commands',
+        headers,
+        payload: {
+          operation: 'REMEMBER',
+          commandText: `remember ${idempotencyKey}`,
+          projectId,
+          evidenceRefs: [target.evidenceSpanId],
+          idempotencyKey,
+        },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      const receipt = response.json() as {
+        cognitionId: string;
+        operationId: string;
+        outcome: string;
+        finalResult: string;
+        detailCode?: string | null;
+      };
+      if (receipt.outcome !== 'FINAL' || receipt.finalResult !== 'SAVED') {
+        throw new Error(`unexpected cognition receipt: ${JSON.stringify(receipt)}`);
+      }
+      return receipt;
+    };
+    const drainLexicalProjection = async () => {
+      for (const claim of options.testing.lexicalIndex.claimDue(Date.now() + 10_000, 20)) {
+        await options.testing.lexicalIndex.executeClaim(claim, new AbortController().signal);
+      }
+    };
+
+    contract.statement = 'explainexpiredmarker expires before this Context build';
+    contract.cognitionType = 'UserPreference';
+    contract.temporalValidity = { kind: 'EXPIRES_AT', expiresAtMs: Date.now() - 1 };
+    const expired = await submitCurrentContract('real-context-expired');
+    await drainLexicalProjection();
+
+    contract.statement = 'explainondemandmarker bounded candidate outside this task';
+    contract.cognitionType = 'ProjectDecision';
+    contract.temporalValidity = { kind: 'STANDING' };
+    const onDemand = await submitCurrentContract('real-context-on-demand');
+    await drainLexicalProjection();
+    expect(options.testing.lexicalIndex.projectionStatus().isCurrent).toBe(true);
+    const registration = options.userControl.listAgentConnections()[0];
+    if (registration === undefined) throw new Error('production Context fixture has no Agent');
+    const prepared = await options.testing.context.prepare({
+      runId: 'run-real-context-explanation',
+      userId: options.userControl.getState().userId,
+      projectId,
+      agentRegistrationId: registration.agentRegistrationId,
+      connectorInstallationId: 'codex-installation-1',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'session-real-context-explanation',
+      nativeTurnId: 'turn-real-context-explanation',
+      currentCwd: null,
+      taskText: 'explainexpiredmarker',
+      deadlineMs: performance.now() + 5_000,
+      contextPermissionGeneration: 1,
+      deletionGenerationObserved: 0,
+    });
+    options.testing.context.commit(prepared, () => undefined);
+    expect(prepared.decisions).toContainEqual(expect.objectContaining({
+      cognitionId: expired.cognitionId,
+      outcome: 'EXCLUDED',
+      reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'],
+    }));
+    expect(prepared.decisions.map((decision) => decision.cognitionId)).not.toContain(
+      onDemand.cognitionId,
+    );
+
+    const readHeaders = {
+      host: canonicalHost(TEST_PORT),
+      'x-sapilume-web-session': sessionToken,
+    };
+    const detailOf = async (cognitionId: string, requestedProjectId = projectId) => {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/cognitions/${encodeURIComponent(cognitionId)}?projectId=${encodeURIComponent(requestedProjectId)}`,
+        headers: readHeaders,
+      });
+      return response;
+    };
+    const expiredDetail = await detailOf(expired.cognitionId);
+    expect(expiredDetail.statusCode, expiredDetail.body).toBe(200);
+    expect(expiredDetail.json()).toMatchObject({ contextPackId: prepared.packId });
+    const expiredExplanation = await app.inject({
+      method: 'GET',
+      url: `/api/v1/context-packs/${encodeURIComponent(prepared.packId)}/explanation?projectId=${encodeURIComponent(projectId)}&cognitionId=${encodeURIComponent(expired.cognitionId)}&revisionId=${encodeURIComponent(expiredDetail.json().cognitiveRevisionId as string)}`,
+      headers: readHeaders,
+    });
+    expect(expiredExplanation.statusCode, expiredExplanation.body).toBe(200);
+    expect(expiredExplanation.json()).toMatchObject({
+      packId: prepared.packId,
+      packIdentity: prepared.packIdentity,
+      runId: prepared.runId,
+      nativeTurnId: prepared.request.nativeTurnId,
+      evaluatedAtMs: prepared.evaluatedAtMs,
+      status: 'FROZEN',
+      decisions: [{
+        cognitionId: expired.cognitionId,
+        outcome: 'EXCLUDED',
+        reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'],
+      }],
+    });
+
+    const onDemandDetail = await detailOf(onDemand.cognitionId);
+    expect(onDemandDetail.statusCode, onDemandDetail.body).toBe(200);
+    expect(onDemandDetail.json()).toMatchObject({ contextPackId: prepared.packId });
+    const onDemandExplanation = await app.inject({
+      method: 'GET',
+      url: `/api/v1/context-packs/${encodeURIComponent(prepared.packId)}/explanation?projectId=${encodeURIComponent(projectId)}&cognitionId=${encodeURIComponent(onDemand.cognitionId)}&revisionId=${encodeURIComponent(onDemandDetail.json().cognitiveRevisionId as string)}`,
+      headers: readHeaders,
+    });
+    expect(onDemandExplanation.statusCode, onDemandExplanation.body).toBe(200);
+    expect(onDemandExplanation.json()).toMatchObject({
+      status: 'ON_DEMAND',
+      decisions: [{
+        cognitionId: onDemand.cognitionId,
+        outcome: 'EXCLUDED',
+        reasonCodes: ['EXCLUDED_LOW_RELEVANCE'],
+      }],
+    });
+    expect((await detailOf(expired.cognitionId, otherProjectId)).statusCode).toBe(404);
+    await app.close();
+  });
+
   it('exposes full Context explanations only through the local session and matching Project', async () => {
     const options = await makeServerOptions(db, DETECTED);
     const projectId = options.userControl.createProject('Context explanation').projectId;
@@ -4629,6 +4811,9 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
         packId === 'pack-context-1' && requestedProjectId === projectId
           ? {
               packId,
+              packIdentity: 'identity-context-1',
+              runId: 'run-context-1',
+              nativeTurnId: 'turn-context-1',
               projectId,
               agentRegistrationId: 'agent-1',
               evaluatedAtMs: 1_700_000_000_000,
