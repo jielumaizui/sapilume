@@ -1,5 +1,23 @@
 # Sapilume P1-F1 执行记录
 
+<!-- SAPILUME_CURRENT_STANDING_BEGIN -->
+{
+  "schemaVersion": "sapilume.f1-standing.v1",
+  "manifestPath": "90-来源与完整性/f1-standing.json",
+  "reviewedProductCommit": "eaea7d670920b4fedeebcc019a2d219efe5628dc",
+  "standing": {
+    "slice": "F1-11",
+    "designStatus": "VERIFIED",
+    "implementationStatus": "IMPLEMENTED",
+    "reviewStatus": "REMEDIATED",
+    "mvpStatus": "COMPLETE",
+    "webParityStatus": "IMPLEMENTED_PENDING_USER_VISUAL_SIGNOFF",
+    "cutoverStatus": "NOT_STARTED",
+    "releaseStatus": "NOT_STARTED"
+  }
+}
+<!-- SAPILUME_CURRENT_STANDING_END -->
+
 > 用途：记录 F1-00—F1-11 每切片的命令、计数、base、错误码与局限。设计真值在 `/Users/zhuwei/Desktop/sapilume系统蓝图`（F1 详细设计 v1、F1 实施计划 v1），本文件不复制设计，也不记录本文件自身提交尚未产生的 SHA。
 
 ## 授权与边界
@@ -8,6 +26,18 @@
 - 严格串行 `F1-00 → F1-01 → … → F1-11`；前一切片测试、双轴独立复审、证据与本地提交未闭合不进入后一切片。
 - 不读取真实用户内容；不触碰当前用户 Codex profile / LaunchAgent / Keychain / 真实数据目录；不迁移 Obsidian；不 cutover、release、push。
 - 普通测试只使用临时 data dir、隔离 CODEX_HOME、合成内容与内存 credential seam；不写 login Keychain，不在当前 `gui/$UID` launchd domain bootstrap/bootout。真实 Keychain/launchd 覆盖已迁入默认拒绝的 `pnpm test:macos-real`：Keychain 使用专用临时 keychain，launchd 使用唯一测试 label，运行仍需另行报告精确对象并取得明确授权。
+
+## 2026-08-09 深度审核全量根因修复
+
+桌面问题清单记录的 13 项 Major 与 1 项 Minor 已全部修复。语义修复提交依次为 `f4c97ad`、`f515c18`、`53a960b`、`91d0fcf`、`7a540cc`、`d7a0a28`、`59430c1`、`04ce6d7`、`992bcdc`；Web 复刻为 `fff2fc2`；Cognition contract/循环依赖修复为 `2711564`；最终等价重构、文件上限、浏览器性能测试根因与结构化 standing gate 收口于 reviewed product commit `eaea7d670920b4fedeebcc019a2d219efe5628dc`。
+
+- `pnpm test`：PASS；Core 83 files / 828 tests、Connector 71、Control Center 58。
+- `pnpm typecheck`：PASS；四 package strict typecheck 与 E2E/performance 配置均通过。
+- `pnpm test:e2e`：PASS，40/40。
+- `pnpm test:performance`：PASS；固定 300k/500k/250k/200k 语料和 1 Chromium；Context p50/p95/p99/max 36.55/37.75/48.77/61.44ms，Hive 200k 初次物化 304ms；Control Center cold Sources/Workshop/Hive 4313.39/3064.33/2894.29ms、pan 1098.23ms、cached 2937.26ms。
+- standing mutation tests：15/15；production import graph：0 SCC；默认生产文件门为 1000 行，6 个既有大型 owner 以精确 no-growth ceiling 登记。
+- refined 原件 SHA-256：`2f7f6e68295efc404433718b0b4b068681d8f874a77b6ad8caedf24c86a253ab`；产品以 React/真实 Core consumer 重建，不使用 iframe/静态 Demo/第二页面。自动门已通过，最终用户视觉签收尚未代签。
+- 未运行 `pnpm test:macos-real`，未触碰当前用户内容、Codex profile、Keychain、LaunchAgent 或正式 Core 数据；未 cutover、release、push。
 
 ## 固定起点（F1-00 现场复核，2026-08-06）
 
@@ -569,6 +599,7 @@
 
 本切片不写尚未产生的产品 commit SHA；最终 SHA 由紧随其后的蓝图同步记录。
 
+<!-- SAPILUME_HISTORICAL_BEGIN -->
 ## F1-09 / F1-10：2026-08-08 深度审核后的根因修复
 
 **审计基线**：`e7ab2ba0ec1894ac307a4c48558799c96521ac27`
@@ -590,6 +621,8 @@
 `0018` 的运行 owner 在同一事务内先为早期 v17 补齐可空的 turn 列；当前 v17 的原始 turn 因此不会丢失。迁移本体从 `se_source_revisions → lag_connector_turns` 取 canonical turn/native-turn；同一历史 session Source 跨 turn 时按 turn 与 Project 前向拆分，首个 revision 的 Source id 保留，其他分片保存 alias。无 revision 的早期 Source 仅在共同字段唯一对应一个 ConnectorTurn 时携带该 ref，否则无 turn 保留，不能猜测；当前 v17 的已记录 canonical turn 始终保留。新 RED 回归 `migrates the historical v17 source shape by taking each canonical turn from its revisions` 先稳定复现原错误，后验证 split、alias、FK 与完整 migration；`does not invent a no-revision historical Source turn when common facts are ambiguous` 和 `preserves a current v17 Source turn without revisions even when its common facts are ambiguous` 分别钉住不猜测与不丢失。
 
 修复后正式库原子前进为 `1…32`、`PRAGMA foreign_key_check` 无行、23117 `/health/live` 200 并具有新的 runtimeId。`pnpm typecheck` PASS；`pnpm test` PASS（Core 802 + Connector 71 + Control Center 53 = **926**）；`pnpm test:e2e` PASS（40/40）；`pnpm test:performance` PASS（11 fixed-scale + 1 Chromium）。本修复不改变 F1-11 standing：完整真实 Codex Responses 链仍未验证；用户已澄清 4 Agent fixture 属 P2，故本次没有伪造四个 registration 或修改 `0005`；temporal fixture 的 schema 冲突仍待正式设计同步。
+
+<!-- SAPILUME_HISTORICAL_END -->
 
 ## F1-11：最终实现与隔离验收（2026-08-08）
 

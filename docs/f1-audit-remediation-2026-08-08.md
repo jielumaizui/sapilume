@@ -1,5 +1,25 @@
 # F1-00—F1-10 深度审核修复记录（2026-08-08）
 
+<!-- SAPILUME_CURRENT_STANDING_BEGIN -->
+{
+  "schemaVersion": "sapilume.f1-standing.v1",
+  "manifestPath": "90-来源与完整性/f1-standing.json",
+  "reviewedProductCommit": "eaea7d670920b4fedeebcc019a2d219efe5628dc",
+  "standing": {
+    "slice": "F1-11",
+    "designStatus": "VERIFIED",
+    "implementationStatus": "IMPLEMENTED",
+    "reviewStatus": "REMEDIATED",
+    "mvpStatus": "COMPLETE",
+    "webParityStatus": "IMPLEMENTED_PENDING_USER_VISUAL_SIGNOFF",
+    "cutoverStatus": "NOT_STARTED",
+    "releaseStatus": "NOT_STARTED"
+  }
+}
+<!-- SAPILUME_CURRENT_STANDING_END -->
+
+<!-- SAPILUME_HISTORICAL_BEGIN -->
+
 **standing**：`F1_00_TO_F1_10_AUDIT_REMEDIATED / F1_11_NEXT`  
 **审计基线**：`e7ab2ba0ec1894ac307a4c48558799c96521ac27`  
 **根因修复提交**：`1a4eb0bc8e846311ad8da66a5586722a48c7a477`
@@ -36,3 +56,10 @@
 - **Goals PASS**：删除中间态 fail-closed、显式跨项目授权、Context 完整解释、浏览器异步终态、删除后成功反馈、真实 Core composition、固定规模 Hive 及可维护性边界均有生产路径测试；未删除功能或降低原有断言。
 
 下一切片仍只有 F1-11。它负责真实 Codex/模型效应、恢复与 P1 退出门；不得以本轮通过来虚报尚未授权的真实用户数据、profile、LaunchAgent、Keychain、cutover、release 或 push。
+<!-- SAPILUME_HISTORICAL_END -->
+
+## 2026-08-09 F1-00—F1-11 深度审核全量闭环
+
+桌面完整问题清单新增的 13 项 Major 与 1 项 Minor 均已按原 owner 修复：STD-01/03 `f515c18`；STD-02 `2711564`/`eaea7d6`；SPEC-01 `7a540cc`；SPEC-02 `d7a0a28`；SPEC-03 `992bcdc`；SPEC-04 `04ce6d7`；SPEC-05 `59430c1`；WEB-01 `fff2fc2`/`eaea7d6`；CHAIN-01 `53a960b`；CHAIN-02/03 `91d0fcf`；GATE-01 `eaea7d6` 与双仓 manifest/receipt；TEST-01 `f4c97ad`。
+
+最终 reviewed product commit 为 `eaea7d670920b4fedeebcc019a2d219efe5628dc`。`pnpm test`（Core 828、Connector 71、Control Center 58）、`pnpm typecheck`、`pnpm test:e2e`（40/40）、fixed-scale + Chromium performance、0 import SCC、production file-size/no-growth gate 和 15 项 standing mutation tests 均通过。默认测试未运行真实 macOS 集成，Web 自动 parity 已通过但仍等待用户最终视觉签收；P2、cutover、release、push 未开始。
