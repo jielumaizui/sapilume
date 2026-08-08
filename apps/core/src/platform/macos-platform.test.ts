@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   MacosSecureCredentialStore,
@@ -163,26 +162,5 @@ describe('macOS SecureCredentialStore adapter', () => {
 
     await expect(store.read('service', 'empty')).resolves.toBe('');
     await expect(store.read('service', 'spaced')).resolves.toBe('  damaged value  ');
-  });
-});
-
-// The real `security` CLI: the only test level that sees the interactive
-// prompt behavior of add-generic-password. Creates and deletes one uniquely
-// named entry; nothing else in the login keychain is touched.
-describe.skipIf(process.platform !== 'darwin')('macOS SecureCredentialStore (real Keychain)', () => {
-  it('creates, reads back and deletes a real credential', async () => {
-    const service = `com.sapilume.test.${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
-    const secret = `roundtrip-${Date.now()}-${'x'.repeat(24)}`;
-    const store = new MacosSecureCredentialStore();
-    try {
-      await store.create(service, 'acceptance', secret);
-      await expect(store.read(service, 'acceptance')).resolves.toBe(secret);
-      await expect(store.create(service, 'acceptance', secret)).rejects.toMatchObject({
-        code: 'SECURE_CREDENTIAL_ALREADY_EXISTS',
-      });
-    } finally {
-      await store.delete(service, 'acceptance');
-    }
-    await expect(store.read(service, 'acceptance')).resolves.toBeNull();
   });
 });

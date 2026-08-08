@@ -42,6 +42,7 @@
 
 - `pnpm install`：安装锁定依赖；`better-sqlite3`/`esbuild` 的构建脚本经 `pnpm-workspace.yaml` 的 `onlyBuiltDependencies` 批准。
 - `pnpm build` / `pnpm typecheck`：递归构建四个 package（contracts → codex-connector/core → control-center）与 strict 类型检查。
-- `pnpm test`：先 `pnpm -r build`（contracts 的 dist 是运行时解析目标），再跑各包 Vitest。core 的部分集成测试（codex-plugin-installer）会调用真实 Codex CLI，但全部使用隔离临时 CODEX_HOME，不触碰真实 profile。
+- `pnpm test`：先 `pnpm -r build`（contracts 的 dist 是运行时解析目标），再跑各包 Vitest。core 的部分集成测试（codex-plugin-installer）会调用真实 Codex CLI，但全部使用隔离临时 CODEX_HOME；默认测试不写 login Keychain，也不调用当前 `gui/$UID` launchd domain 的 bootstrap/bootout。
+- `pnpm test:macos-real`：真实 macOS Keychain/launchd 集成门，默认拒绝；仅在另行报告精确临时 keychain、launchd label/plist/process/domain 并取得明确授权后，以 `SAPILUME_ALLOW_MACOS_REAL_TESTS=1 pnpm test:macos-real` 运行。Keychain 使用不加入 search list 的专用临时 keychain；launchd 只用唯一测试 label；runner 在正常退出、失败、SIGINT/SIGTERM 时清理。
 - `pnpm test:e2e`：Playwright 浏览器关键路径（首次引导双语收藏建议、语言切换持久化、重启后地址与语言保持、Project 关键路径、Agents 默认开启与开关持久化），使用临时数据目录与 `SAPILUME_NO_AUTO_OPEN=1`；首次运行前需执行一次 `pnpm exec playwright install chromium`。其中 Agents E2E 断言本机真实探测结果，要求执行机 PATH 上存在 ≥0.142.0 的 Codex CLI。
 - 运行：`node apps/core/dist/main.js serve [--data-dir DIR] [--port N] [--no-open]`；`... open` 重新打开稳定地址。

@@ -1,41 +1,17 @@
-import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   LaunchctlFailed,
   MacosCoreLauncher,
-  ProcessLaunchctlRunner,
   type CoreLaunchDescriptor,
   type LaunchctlRunner,
 } from './macos-launcher.js';
 
-const execFileAsync = promisify(execFile);
-
 const tempDirs: string[] = [];
-const loadedTestLabels: string[] = [];
 
-beforeEach(async () => {
-  // Sweep any leftover test labels from a previously crashed run.
-  const runner = new ProcessLaunchctlRunner(5000);
-  const uid = process.getuid?.() ?? 501;
-  const print = await runner.run(['print', `gui/${uid}`]).catch(() => '');
-  for (const match of print.matchAll(/com\.sapilume\.core\.test\.[a-z0-9]+/g)) {
-    await runner.run(['bootout', `gui/${uid}/${match[0]}`]).catch(() => undefined);
-  }
-});
-
-afterEach(async () => {
-  // Defensive: no test label may stay loaded, whatever the test did.
-  const runner = new ProcessLaunchctlRunner(5000);
-  while (loadedTestLabels.length > 0) {
-    const label = loadedTestLabels.pop() as string;
-    await runner
-      .run(['bootout', `gui/${process.getuid?.() ?? 501}/${label}`])
-      .catch(() => undefined);
-  }
+afterEach(() => {
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop() as string, { recursive: true, force: true });
   }
@@ -206,80 +182,3 @@ function readFileSyncOrNull(path: string): string | null {
     return null;
   }
 }
-
-async function waitFor(condition: () => Promise<boolean> | boolean, timeoutMs: number): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (await condition()) {
-      return;
-    }
-    if (Date.now() > deadline) {
-      throw new Error('condition not met within timeout');
-    }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 200));
-  }
-}
-
-function pidOf(printOutput: string): number | null {
-  const match = /pid = (\d+)/.exec(printOutput);
-  return match?.[1] === undefined ? null : Number(match[1]);
-}
-
-// Real launchd in the current user's gui domain with a unique test label and
-// a harmless stub program: proves the plist, bootstrap, KeepAlive respawn and
-// bootout semantics without touching the production label.
-describe('MacosCoreLauncher (real launchd, test label)', () => {
-  it('loads, respawns after a kill and leaves no process after uninstall', async () => {
-    const dir = makeDir();
-    const label = `com.sapilume.core.test.${Date.now().toString(36)}`;
-    loadedTestLabels.push(label);
-    const stub = join(dir, 'stub.js');
-    writeFileSync(stub, "console.log('stub alive');\nsetInterval(() => {}, 1000);\n");
-    // launchd creates the log files but not their parent directory.
-    mkdirSync(join(dir, 'logs'), { recursive: true });
-    const launcher = new MacosCoreLauncher(
-      { plistPath: join(dir, 'Library', 'LaunchAgents', `${label}.plist`), label },
-      new ProcessLaunchctlRunner(10_000),
-    );
-
-    await launcher.install(makeDescriptor(dir, stub));
-    expect(await launcher.isLoaded()).toBe(true);
-
-    const runner = new ProcessLaunchctlRunner(10_000);
-    const uid = process.getuid?.() ?? 501;
-    const print = () => runner.run(['print', `gui/${uid}/${label}`]);
-    let firstPid: number | undefined;
-    await waitFor(async () => {
-      firstPid = pidOf(await print()) ?? undefined;
-      return firstPid !== undefined;
-    }, 10_000);
-    await waitFor(
-      () => readFileSyncOrNull(join(dir, 'logs', 'core.stdout.log'))?.includes('stub alive') ?? false,
-      10_000,
-    );
-
-    // KeepAlive: killing the stub makes launchd respawn a fresh process.
-    process.kill(firstPid as number, 'SIGTERM');
-    let secondPid: number | undefined;
-    await waitFor(async () => {
-      secondPid = pidOf(await print()) ?? undefined;
-      return secondPid !== undefined && secondPid !== firstPid;
-    }, 15_000);
-
-    await launcher.uninstall();
-    loadedTestLabels.pop(); // uninstall succeeded; no defensive cleanup needed
-    // launchd state settles asynchronously after bootout.
-    await waitFor(() => launcher.isLoaded().then((loaded) => !loaded), 10_000);
-    expect(readFileSyncOrNull(launcher.plistPath)).toBeNull();
-    // No residual process: both pids are gone.
-    await waitFor(async () => {
-      try {
-        process.kill(secondPid as number, 0);
-        return false;
-      } catch {
-        return true;
-      }
-    }, 10_000);
-    await expect(execFileAsync('pgrep', ['-f', stub]).catch(() => null)).resolves.toBeNull();
-  }, 60_000);
-});

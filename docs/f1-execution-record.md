@@ -7,7 +7,7 @@
 - 用户已在当前任务中明确要求执行 P1-F1 实施计划；本记录自 F1-00 起。
 - 严格串行 `F1-00 → F1-01 → … → F1-11`；前一切片测试、双轴独立复审、证据与本地提交未闭合不进入后一切片。
 - 不读取真实用户内容；不触碰当前用户 Codex profile / LaunchAgent / Keychain / 真实数据目录；不迁移 Obsidian；不 cutover、release、push。
-- 普通测试只使用临时 data dir、隔离 CODEX_HOME、合成内容与内存/测试 Keychain account（`com.sapilume.test.*`，`finally` 中删除）。
+- 普通测试只使用临时 data dir、隔离 CODEX_HOME、合成内容与内存 credential seam；不写 login Keychain，不在当前 `gui/$UID` launchd domain bootstrap/bootout。真实 Keychain/launchd 覆盖已迁入默认拒绝的 `pnpm test:macos-real`：Keychain 使用专用临时 keychain，launchd 使用唯一测试 label，运行仍需另行报告精确对象并取得明确授权。
 
 ## 固定起点（F1-00 现场复核，2026-08-06）
 

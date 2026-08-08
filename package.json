@@ -10,6 +10,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "test": "pnpm -r build && pnpm -r --if-present test",
+    "test:macos-real": "node scripts/run-macos-real-tests.mjs",
     "test:e2e": "pnpm build && playwright test",
     "test:performance": "pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts && pnpm build && pnpm exec playwright test --config=playwright.performance.config.ts",
     "check:f1-standing": "node scripts/check-f1-standing.mjs",

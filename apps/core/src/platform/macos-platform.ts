@@ -22,11 +22,16 @@ const ADD_GENERIC_PASSWORD_EXPECT_SCRIPT = String.raw`
 set timeout 15
 log_user 0
 set prompt_input [split [read stdin] "\n"]
-if {[llength $prompt_input] != 4 || [lindex $prompt_input 3] ne ""} { exit 1 }
+if {[llength $prompt_input] != 5 || [lindex $prompt_input 4] ne ""} { exit 1 }
 set service [lindex $prompt_input 0]
 set account [lindex $prompt_input 1]
 set secret [lindex $prompt_input 2]
-spawn /usr/bin/security add-generic-password -s $service -a $account -w
+set keychain [lindex $prompt_input 3]
+if {$keychain eq ""} {
+  spawn /usr/bin/security add-generic-password -s $service -a $account -w
+} else {
+  spawn /usr/bin/security add-generic-password -s $service -a $account -w $keychain
+}
 set prompt_count 0
 expect {
   -re {(password data|retype password).*:} {
@@ -120,18 +125,32 @@ function promptedPassword(command: SecurityCommand): {
   return { service, account, secret: values[0] ?? '' };
 }
 
-function promptedPasswordInput(prompted: { service: string; account: string; secret: string }): string {
-  return `${prompted.service}\n${prompted.account}\n${prompted.secret}\n`;
+function promptedPasswordInput(
+  prompted: { service: string; account: string; secret: string },
+  keychainPath: string | null,
+): string {
+  return `${prompted.service}\n${prompted.account}\n${prompted.secret}\n${keychainPath ?? ''}\n`;
 }
 
-class SpawnSecurityCommandRunner implements SecurityCommandRunner {
+/**
+ * Real `security` CLI runner. Tests may bind it to a dedicated temporary
+ * keychain; production deliberately leaves `keychainPath` null so macOS uses
+ * the user's configured default keychain.
+ */
+export class ProcessSecurityCommandRunner implements SecurityCommandRunner {
+  constructor(private readonly keychainPath: string | null = null) {}
+
   run(command: SecurityCommand): Promise<{ stdout: string }> {
     return new Promise((resolveCommand, rejectCommand) => {
       const prompted = promptedPassword(command);
+      const commandArgs =
+        prompted === null && this.keychainPath !== null
+          ? [...command.args, this.keychainPath]
+          : command.args;
       const child = spawn(
         prompted === null ? '/usr/bin/security' : SECURITY_EXPECT_PATH,
         prompted === null
-          ? command.args
+          ? commandArgs
           : ['-c', ADD_GENERIC_PASSWORD_EXPECT_SCRIPT],
         {
           stdio: ['pipe', 'pipe', 'pipe'],
@@ -150,13 +169,19 @@ class SpawnSecurityCommandRunner implements SecurityCommandRunner {
         }
         resolveCommand({ stdout: Buffer.concat(stdout).toString('utf8') });
       });
-      child.stdin.end(prompted === null ? command.stdin : promptedPasswordInput(prompted));
+      child.stdin.end(
+        prompted === null
+          ? command.stdin
+          : promptedPasswordInput(prompted, this.keychainPath),
+      );
     });
   }
 }
 
 export class MacosSecureCredentialStore implements SecureCredentialStore {
-  constructor(private readonly runner: SecurityCommandRunner = new SpawnSecurityCommandRunner()) {}
+  constructor(
+    private readonly runner: SecurityCommandRunner = new ProcessSecurityCommandRunner(),
+  ) {}
 
   async read(service: string, account: string): Promise<string | null> {
     try {
