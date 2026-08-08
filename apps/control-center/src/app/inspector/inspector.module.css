@@ -111,6 +111,10 @@
   }
 }
 
+@keyframes scrim-fade-in {
+  from { opacity: 0; }
+}
+
 @keyframes panel-in {
   from { transform: translateX(34px); }
   to { transform: translateX(0); }
@@ -121,6 +125,7 @@
 }
 
 :global(:root[data-motion='reduced']) .scrim {
+  animation-name: scrim-fade-in;
   animation-duration: var(--duration-fast) !important;
   animation-timing-function: ease-out !important;
 }

@@ -3,13 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openDatabase } from '../adapters/sqlite/database.js';
+import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { SqliteConnectorInboxRepository } from '../adapters/sqlite/connector-inbox-repository.js';
 import { defaultMigrationsDir } from '../composition/paths.js';
 import { ActivityLog } from './activity-log.js';
 import {
   CoreVersionUnavailable,
+  DiagnosticsCheckFailed,
   DiagnosticsReadModel,
   readInstalledCoreVersion,
 } from './diagnostics-read-model.js';
@@ -123,6 +124,43 @@ describe('diagnostics summary owner-work counts', () => {
         database: { quickCheck: 'OK', foreignKeyViolations: 0 },
         diagnostics: { pendingJobs: 3, failedJobs: 1 },
       });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('fails with the typed quick-check code when SQLite reports damaged pages', () => {
+    const damagedDb = {
+      all: (sql: string) => {
+        if (sql === 'PRAGMA quick_check') {
+          return [{ quick_check: '*** in database main ***' }];
+        }
+        throw new Error(`unexpected SQL after failed quick_check: ${sql}`);
+      },
+    } as unknown as SqliteDatabase;
+    const diagnostics = new DiagnosticsReadModel(damagedDb, new ActivityLog(damagedDb));
+
+    expect(() => diagnostics.recheck()).toThrow(DiagnosticsCheckFailed);
+    expect(() => diagnostics.recheck()).toThrow('DIAGNOSTICS_QUICK_CHECK_FAILED');
+  });
+
+  it('fails with the typed foreign-key code for a real broken SQLite owner reference', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sapilume-diagnostics-fk-'));
+    tempDirs.push(dir);
+    const db = openDatabase(join(dir, 'test.db'), 5000);
+    try {
+      runMigrations(db, defaultMigrationsDir);
+      db.exec('PRAGMA foreign_keys = OFF');
+      db.run(
+         `INSERT INTO cg_operations
+           (operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms)
+         VALUES ('operation-broken-fk', 'missing-trigger', 'received', 'sha256:broken', 1, 1)`,
+      );
+      db.exec('PRAGMA foreign_keys = ON');
+      const diagnostics = new DiagnosticsReadModel(db, new ActivityLog(db));
+
+      expect(() => diagnostics.recheck()).toThrow(DiagnosticsCheckFailed);
+      expect(() => diagnostics.recheck()).toThrow('DIAGNOSTICS_FOREIGN_KEY_CHECK_FAILED');
     } finally {
       db.close();
     }

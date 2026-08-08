@@ -49,7 +49,10 @@ import { ModelProfileService } from '../../application/model-profiles.js';
 import { CognitionModelConfiguration } from '../../modules/cognition/cognition-model-port.js';
 import { OpenAiCompatibleCognitionModelAdapter } from '../cognition-model/openai-compatible-adapter.js';
 import { ActivityLog } from '../../support/activity-log.js';
-import { DiagnosticsReadModel } from '../../support/diagnostics-read-model.js';
+import {
+  DiagnosticsCheckFailed,
+  DiagnosticsReadModel,
+} from '../../support/diagnostics-read-model.js';
 import { NeedsAttention } from '../../support/needs-attention.js';
 import { SqliteAgentSessionRepository } from '../sqlite/agent-session-repository.js';
 import { SqliteConnectorInboxRepository } from '../sqlite/connector-inbox-repository.js';
@@ -3743,6 +3746,29 @@ describe('F1-09 cognition-space read routes', () => {
       database: { quickCheck: 'OK', foreignKeyViolations: 0 },
       diagnostics: { coreVersion: expect.any(String) },
     });
+    const successfulRecheck = options.diagnosticsReadModel.recheck.bind(options.diagnosticsReadModel);
+    for (const code of [
+      'DIAGNOSTICS_QUICK_CHECK_FAILED',
+      'DIAGNOSTICS_FOREIGN_KEY_CHECK_FAILED',
+    ] as const) {
+      options.diagnosticsReadModel.recheck = () => {
+        throw new DiagnosticsCheckFailed(code);
+      };
+      const failedRecheck = await app.inject({
+        method: 'POST',
+        url: '/api/v1/diagnostics/recheck',
+        headers: {
+          ...headers,
+          origin: canonicalOrigin(TEST_PORT),
+          'x-sapilume-csrf': csrf,
+          'content-type': 'application/json',
+        },
+        payload: {},
+      });
+      expect(failedRecheck.statusCode, failedRecheck.body).toBe(500);
+      expect(failedRecheck.json()).toMatchObject({ error: { code } });
+    }
+    options.diagnosticsReadModel.recheck = successfulRecheck;
 
     db.exec(`
       INSERT INTO app_source_library_rows (
@@ -4671,7 +4697,7 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
     await app.close();
   });
 
-  it('reaches persisted and on-demand exclusions through production Context repositories and HTTP', async () => {
+  it('keeps never-evaluated Cognitions separate from persisted historical exclusions', async () => {
     const options = await makeServerOptions(
       db,
       DETECTED,
@@ -4729,10 +4755,10 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
     const expired = await submitCurrentContract('real-context-expired');
     await drainLexicalProjection();
 
-    contract.statement = 'explainondemandmarker bounded candidate outside this task';
+    contract.statement = 'explainneverevaluatedmarker bounded candidate outside this task';
     contract.cognitionType = 'ProjectDecision';
     contract.temporalValidity = { kind: 'STANDING' };
-    const onDemand = await submitCurrentContract('real-context-on-demand');
+    const neverEvaluated = await submitCurrentContract('real-context-never-evaluated');
     await drainLexicalProjection();
     expect(options.testing.lexicalIndex.projectionStatus().isCurrent).toBe(true);
     const registration = options.userControl.listAgentConnections()[0];
@@ -4759,7 +4785,7 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
       reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'],
     }));
     expect(prepared.decisions.map((decision) => decision.cognitionId)).not.toContain(
-      onDemand.cognitionId,
+      neverEvaluated.cognitionId,
     );
 
     const readHeaders = {
@@ -4797,13 +4823,13 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
       }],
     });
 
-    const onDemandDetail = await detailOf(onDemand.cognitionId);
-    expect(onDemandDetail.statusCode, onDemandDetail.body).toBe(200);
-    expect(onDemandDetail.json()).toMatchObject({ contextPackId: null });
+    const neverEvaluatedDetail = await detailOf(neverEvaluated.cognitionId);
+    expect(neverEvaluatedDetail.statusCode, neverEvaluatedDetail.body).toBe(200);
+    expect(neverEvaluatedDetail.json()).toMatchObject({ contextPackId: null });
     expect(options.testing.context.explain({
       packId: prepared.packId,
       projectId,
-      cognitionId: onDemand.cognitionId,
+      cognitionId: neverEvaluated.cognitionId,
     })).toMatchObject({
       status: 'HISTORICAL_DECISION_UNAVAILABLE',
       decisions: [],

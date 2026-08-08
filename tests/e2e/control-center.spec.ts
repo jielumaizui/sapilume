@@ -1033,6 +1033,19 @@ test('needs attention, diagnostics and re-detect render and work', async ({
   await page.getByRole('button', { name: 'Run checks', exact: true }).click();
   await sessionResponse;
   await expect(page.getByText('Checks complete; the latest Core state is loaded.')).toBeVisible();
+  await page.route('**/api/v1/diagnostics/recheck', async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'DIAGNOSTICS_QUICK_CHECK_FAILED' } }),
+    });
+  });
+  await page.getByRole('button', { name: 'Run checks', exact: true }).click();
+  await expect(
+    page.getByText('Checks failed; the last Core-confirmed state is retained.'),
+  ).toBeVisible();
+  await expect(healthGrid.locator('article')).toHaveCount(4);
+  await page.unroute('**/api/v1/diagnostics/recheck');
 
   await expect(
     page.getByRole('heading', { name: 'Needs attention', exact: true }),
@@ -1124,7 +1137,10 @@ test('Inspector keeps one URL, history and focus lifecycle across management pag
   const reducedInspector = page.getByRole('dialog', { name: 'Codex details' });
   await expect(reducedInspector).toHaveCSS('animation-duration', '0.12s');
   await expect(reducedInspector).toHaveCSS('animation-timing-function', 'ease-out');
-  await expect(page.locator('[data-inspector-scrim]')).toHaveCSS('animation-duration', '0.12s');
+  const reducedScrim = page.locator('[data-inspector-scrim]');
+  await expect(reducedScrim).toHaveCSS('animation-name', /scrim-fade-in/);
+  await expect(reducedScrim).toHaveCSS('animation-duration', '0.12s');
+  await expect(reducedScrim).toHaveCSS('backdrop-filter', 'blur(4px)');
   await reducedInspector.getByRole('button', { name: 'Close details' }).click();
   await context.close();
 });

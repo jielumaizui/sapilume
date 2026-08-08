@@ -307,6 +307,19 @@ export function seedF1SyntheticCorpus(db: SqliteDatabase): F1SyntheticCorpus {
     SELECT 'operation-' || ${six()}, 'trigger-' || ${six()}, 'completed', 'sha256:synthetic-operation-' || i,
            NULL, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ${now}, ${now}, ${now} FROM n;
     ${sequence(F1_SCALE.activeCognitiveRevisions)}
+    INSERT INTO cg_explicit_commands
+      (command_id, operation_id, channel, command_kind, command_text, project_id,
+       caller_idempotency_key, target_hint_json, final_result, final_cognition_id,
+       created_at_ms, finalized_at_ms)
+    SELECT '${F1_SYNTHETIC_CORPUS_SEED}-command-' || i,
+           'operation-' || ${six()}, 'BROWSER', 'REMEMBER',
+           'Use this across all projects.',
+           'project-' || ((i - 1) % ${F1_SCALE.projects} + 1),
+           '${F1_SYNTHETIC_CORPUS_SEED}-global-' || i, NULL, 'SAVED',
+           'cognition-' || ${six()}, ${now}, ${now}
+    FROM n
+    WHERE (i - 1) % 4 < 2 AND i % 10 = 0;
+    ${sequence(F1_SCALE.activeCognitiveRevisions)}
     INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
     SELECT 'cognition-' || ${six()}, 'revision-' || ${six()}, 'ACTIVE', ${now} FROM n;
     ${sequence(F1_SCALE.activeCognitiveRevisions)}

@@ -15,8 +15,10 @@ import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js';
 import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
+import { SqliteUserControlRepository } from './user-control-repository.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { UserControl } from '../../modules/user-control/user-control.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 
 /** Copies the frozen predecessor migrations so upgrades run against the
@@ -1072,6 +1074,72 @@ describe('sqlite adapter', () => {
          FROM cg_revisions WHERE cognitive_revision_id = 'revision-orphan'`,
       ),
     ).toEqual({ kind: null, command_id: null });
+  });
+
+  it('accepts a v38 browser scope decision produced by the current UserControl owner', () => {
+    db = openDatabase(join(dir, 'browser-owner-v38.db'), 5000);
+    expect(runMigrations(db, migrationsThrough(dir, 'browser-owner-v38', 38)))
+      .toEqual(migrationVersions(1, 38));
+    const userControl = new UserControl(new SqliteUserControlRepository(db));
+    const projectId = userControl.createProject('Browser scope owner').projectId;
+    db.run(
+      `INSERT INTO cg_triggers
+         (trigger_id, kind, observed_deletion_generation, processor_version, priority, created_at_ms)
+       VALUES ('trigger-browser-owner', 'EXPLICIT_COMMAND', 0, 'owner-fixture', 100, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_operations
+         (operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms, terminal_at_ms)
+       VALUES ('operation-browser-owner', 'trigger-browser-owner', 'completed',
+               'sha256:browser-owner', 1, 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_explicit_commands
+         (command_id, operation_id, channel, command_kind, command_text, project_id,
+          caller_idempotency_key, target_hint_json, created_at_ms)
+       VALUES ('command-browser-owner', 'operation-browser-owner', 'BROWSER', 'CHANGE_SCOPE',
+               'Keep this for the current project.', ?, 'browser-owner',
+               '{"requestedScope":"USER_GLOBAL","scopeAuthorizationBasis":"BROWSER_SCOPE_DIALOG"}', 1)`,
+      projectId,
+    );
+    const authorization = userControl.authorizeCognitionScopeChange({
+      projectId,
+      requestedScope: 'USER_GLOBAL',
+      scopeAgentRegistrationId: null,
+      commandChannel: 'BROWSER',
+      commandText: 'Keep this for the current project.',
+      commandId: 'command-browser-owner',
+      authorizationBasis: 'BROWSER_SCOPE_DIALOG',
+    });
+    db.run(
+      `INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
+       VALUES ('cognition-browser-owner', 'revision-browser-owner', 'ACTIVE', 1)`,
+    );
+    db.run(
+      `INSERT INTO cg_revisions
+         (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope,
+          scope_project_id, scope_agent_registration_id, allowed_influence_json,
+          temporal_validity, uncertainty, assertion, created_by_operation_id,
+          scope_authorization_kind, scope_authorization_command_id, created_at_ms)
+       VALUES ('revision-browser-owner', 'cognition-browser-owner', 1, 'browser-owned global fact',
+               'UserPreference', ?, ?, ?, '["RETRIEVAL"]', 'STANDING', 'LOW', 'USER_CONFIRMED',
+               'operation-browser-owner', ?, ?, 1)`,
+      authorization.effectiveScope,
+      projectId,
+      authorization.scopeAgentRegistrationId,
+      authorization.authorizationBasis,
+      authorization.authorizationCommandId,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([39]);
+    expect(
+      db.get<{ kind: string; command_id: string }>(
+        `SELECT scope_authorization_kind AS kind,
+                scope_authorization_command_id AS command_id
+         FROM cg_revisions WHERE cognitive_revision_id = 'revision-browser-owner'`,
+      ),
+    ).toEqual({ kind: 'BROWSER_SCOPE_DIALOG', command_id: 'command-browser-owner' });
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 
   it('refuses migration 0039 when released 0035 inferred authorization from command ownership alone', () => {
@@ -2146,37 +2214,12 @@ describe('sqlite adapter', () => {
       VALUES ('command-user-global', 'operation-user-global', 'BROWSER', 'CHANGE_SCOPE',
               'Use this across all projects.', 'migration-user-global',
               NULL, 1);
-      INSERT INTO cg_triggers
-        (trigger_id, kind, observed_deletion_generation, processor_version, priority, created_at_ms)
-      VALUES ('trigger-browser-global', 'EXPLICIT_COMMAND', 0, 'migration-fixture', 100, 1);
-      INSERT INTO cg_operations
-        (operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms, terminal_at_ms)
-      VALUES ('operation-browser-global', 'trigger-browser-global', 'completed',
-              'sha256:browser-global', 1, 1, 1);
-      INSERT INTO cg_explicit_commands
-        (command_id, operation_id, channel, command_kind, command_text,
-         caller_idempotency_key, target_hint_json, created_at_ms)
-      VALUES ('command-browser-global', 'operation-browser-global', 'BROWSER', 'CHANGE_SCOPE',
-              'Keep this for the current project.', 'migration-browser-global',
-              '{"requestedScope":"USER_GLOBAL","scopeAuthorizationBasis":"BROWSER_SCOPE_DIALOG"}', 1);
     `);
     db.run(
       `INSERT INTO cg_cognitions
          (cognition_id, current_revision_id, lifecycle, created_at_ms)
        VALUES ('cognition-user-global', 'revision-user-global', 'ACTIVE', 1)`,
     );
-    db.exec(`
-      INSERT INTO cg_cognitions
-        (cognition_id, current_revision_id, lifecycle, created_at_ms)
-      VALUES ('cognition-browser-global', 'revision-browser-global', 'ACTIVE', 1);
-      INSERT INTO cg_revisions
-        (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope,
-         scope_project_id, scope_agent_registration_id, allowed_influence_json,
-         temporal_validity, uncertainty, assertion, created_by_operation_id, created_at_ms)
-      VALUES ('revision-browser-global', 'cognition-browser-global', 1, 'browser global marker',
-              'UserPreference', 'USER_GLOBAL', 'project-restore', NULL, '["RETRIEVAL"]',
-              'STANDING', 'LOW', 'USER_CONFIRMED', 'operation-browser-global', 1);
-    `);
     db.run(
       `INSERT INTO cg_revisions
          (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope,
@@ -2220,18 +2263,6 @@ describe('sqlite adapter', () => {
       scope_authorization_command_id: 'command-user-global',
     });
     expect(
-      db.get<{
-        scope_authorization_kind: string;
-        scope_authorization_command_id: string;
-      }>(
-        `SELECT scope_authorization_kind, scope_authorization_command_id
-         FROM cg_revisions WHERE cognitive_revision_id = 'revision-browser-global'`,
-      ),
-    ).toEqual({
-      scope_authorization_kind: 'BROWSER_SCOPE_DIALOG',
-      scope_authorization_command_id: 'command-browser-global',
-    });
-    expect(
       db.all<{ name: string }>("SELECT name FROM pragma_table_info('app_cognition_fts')"),
     ).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'effective_scope' })]));
     expect(
@@ -2246,10 +2277,7 @@ describe('sqlite adapter', () => {
       db.all<{ revision_id: string; status: string }>(
         `SELECT revision_id, status FROM app_cognition_fts_work_receipts`,
       ),
-    ).toEqual([
-      { revision_id: 'revision-user-global', status: 'pending' },
-      { revision_id: 'revision-browser-global', status: 'pending' },
-    ]);
+    ).toEqual([{ revision_id: 'revision-user-global', status: 'pending' }]);
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_cognition_fts')).toEqual({ n: 0 });
     expect(
       db.get<{ applied_receipt_seq: number }>(

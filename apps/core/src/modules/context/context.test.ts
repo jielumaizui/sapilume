@@ -405,7 +405,6 @@ describe('Context frozen pack owner (F1-08)', () => {
       packId: prepared.packId,
       projectId: 'project-1',
       cognitionId: 'cognition-never-evaluated',
-      revisionId: 'current-revision-that-must-not-be-read',
     })).toMatchObject({
       status: 'HISTORICAL_DECISION_UNAVAILABLE',
       decisions: [],

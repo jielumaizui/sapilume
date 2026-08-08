@@ -191,7 +191,6 @@ export class Context implements ContextPort {
     packId: string;
     projectId: string;
     cognitionId?: string | undefined;
-    revisionId?: string | undefined;
   }): ContextPackExplanation | null {
     const frozen = this.dependencies.repository.readExplanation(input);
     if (frozen === null || input.cognitionId === undefined) return frozen;

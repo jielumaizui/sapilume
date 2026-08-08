@@ -458,7 +458,7 @@ export const CognitionDetailResponseSchema = z
     evidenceRefs: z.array(EvidenceCoordinatesSchema.extend({
       sourceId: z.string().min(1),
     }).strict().refine(evidenceRangeIsValid, { message: 'evidence byte range is invalid' })),
-    /** Newest persisted decision Pack, or a same-Project Pack for on-demand evaluation. */
+    /** Newest Pack containing a persisted decision for this Cognition. */
     contextPackId: z.string().min(1).nullable(),
   })
   .strict();
