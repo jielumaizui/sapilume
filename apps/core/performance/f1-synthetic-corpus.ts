@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { SqliteDatabase } from '../src/adapters/sqlite/database.js';
+import type { TemporalValidity } from '../src/modules/cognition/cognition-model-port.js';
+import type { ContextReasonCode } from '../src/modules/context/context-contract.js';
 
 /** The fixed corpus identity required by the F1 exit plan. */
 export const F1_SYNTHETIC_CORPUS_SEED = 'sapilume-f1-v1';
@@ -33,10 +35,192 @@ export interface F1SyntheticCorpus {
   readonly unchangedCognitionId: string;
   readonly withdrawnDeletedCognitionId: string;
   readonly fixtureAgentRegistrationIds: readonly string[];
+  readonly temporalMarkers: readonly F1TemporalMarker[];
   readonly counts: typeof F1_SCALE;
 }
 
+export interface F1TemporalMarker {
+  readonly caseId:
+    | 'STANDING'
+    | 'EFFECTIVE_FROM_PAST'
+    | 'EFFECTIVE_FROM_BOUNDARY'
+    | 'EFFECTIVE_FROM_FUTURE'
+    | 'EXPIRES_AT_FUTURE'
+    | 'EXPIRES_AT_BOUNDARY'
+    | 'EFFECTIVE_DURING_BEFORE'
+    | 'EFFECTIVE_DURING_INSIDE'
+    | 'EFFECTIVE_DURING_AFTER';
+  readonly agentRegistrationId: string;
+  readonly cognitionId: string;
+  readonly revisionId: string;
+  readonly projectId: string;
+  readonly taskText: string;
+  readonly statement: string;
+  readonly temporalValidity: TemporalValidity;
+  readonly expectedOutcome: 'INCLUDED' | 'EXCLUDED';
+  readonly expectedReasonCode: ContextReasonCode;
+}
+
 const id = (kind: string, index: number): string => `${kind}-${String(index).padStart(6, '0')}`;
+
+const TEMPORAL_CASES = [
+  {
+    caseId: 'STANDING',
+    indexOffset: 0,
+    taskSuffix: 'standing',
+    temporalValidity: { kind: 'STANDING' },
+    expectedOutcome: 'INCLUDED',
+    expectedReasonCode: 'INCLUDED_TEMPORAL_MATCH',
+  },
+  {
+    caseId: 'EFFECTIVE_FROM_PAST',
+    indexOffset: 1,
+    taskSuffix: 'effectivepast',
+    temporalValidity: {
+      kind: 'EFFECTIVE_FROM',
+      effectiveFromMs: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS - 1,
+    },
+    expectedOutcome: 'INCLUDED',
+    expectedReasonCode: 'INCLUDED_TEMPORAL_MATCH',
+  },
+  {
+    caseId: 'EFFECTIVE_FROM_BOUNDARY',
+    indexOffset: 2,
+    taskSuffix: 'effectiveboundary',
+    temporalValidity: {
+      kind: 'EFFECTIVE_FROM',
+      effectiveFromMs: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS,
+    },
+    expectedOutcome: 'INCLUDED',
+    expectedReasonCode: 'INCLUDED_TEMPORAL_MATCH',
+  },
+  {
+    caseId: 'EFFECTIVE_FROM_FUTURE',
+    indexOffset: 3,
+    taskSuffix: 'effectivefuture',
+    temporalValidity: {
+      kind: 'EFFECTIVE_FROM',
+      effectiveFromMs: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 1,
+    },
+    expectedOutcome: 'EXCLUDED',
+    expectedReasonCode: 'EXCLUDED_NOT_YET_EFFECTIVE',
+  },
+  {
+    caseId: 'EXPIRES_AT_FUTURE',
+    indexOffset: 4,
+    taskSuffix: 'expiresfuture',
+    temporalValidity: {
+      kind: 'EXPIRES_AT',
+      expiresAtMs: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 1,
+    },
+    expectedOutcome: 'INCLUDED',
+    expectedReasonCode: 'INCLUDED_TEMPORAL_MATCH',
+  },
+  {
+    caseId: 'EXPIRES_AT_BOUNDARY',
+    indexOffset: 5,
+    taskSuffix: 'expiresboundary',
+    temporalValidity: {
+      kind: 'EXPIRES_AT',
+      expiresAtMs: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS,
+    },
+    expectedOutcome: 'EXCLUDED',
+    expectedReasonCode: 'EXCLUDED_TEMPORALLY_EXPIRED',
+  },
+  {
+    caseId: 'EFFECTIVE_DURING_INSIDE',
+    indexOffset: 6,
+    taskSuffix: 'temporalpair',
+    temporalValidity: {
+      kind: 'EFFECTIVE_DURING',
+      effectiveFromMs: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS - 1,
+      expiresAtMs: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 1,
+    },
+    expectedOutcome: 'INCLUDED',
+    expectedReasonCode: 'INCLUDED_TEMPORAL_MATCH',
+  },
+  {
+    caseId: 'EFFECTIVE_DURING_AFTER',
+    indexOffset: 7,
+    taskSuffix: 'durationexpired',
+    temporalValidity: {
+      kind: 'EFFECTIVE_DURING',
+      effectiveFromMs: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS - 2,
+      expiresAtMs: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS,
+    },
+    expectedOutcome: 'EXCLUDED',
+    expectedReasonCode: 'EXCLUDED_TEMPORALLY_EXPIRED',
+  },
+] as const;
+
+// Same Project as each Agent's DURING_INSIDE marker, but a distinct revision
+// that originally belongs to the same temporal kind. This preserves the
+// 200k corpus distribution while creating a same statement/type/scope pair.
+const DURING_BEFORE_INDICES = [47, 55, 63, 71] as const;
+
+function temporalColumns(value: TemporalValidity): {
+  readonly kind: TemporalValidity['kind'];
+  readonly effectiveFromMs: number | null;
+  readonly expiresAtMs: number | null;
+} {
+  return value.kind === 'STANDING'
+    ? { kind: value.kind, effectiveFromMs: null, expiresAtMs: null }
+    : value.kind === 'EFFECTIVE_FROM'
+      ? { kind: value.kind, effectiveFromMs: value.effectiveFromMs, expiresAtMs: null }
+      : value.kind === 'EXPIRES_AT'
+        ? { kind: value.kind, effectiveFromMs: null, expiresAtMs: value.expiresAtMs }
+        : {
+            kind: value.kind,
+            effectiveFromMs: value.effectiveFromMs,
+            expiresAtMs: value.expiresAtMs,
+          };
+}
+
+function temporalMarkers(): F1TemporalMarker[] {
+  return Array.from({ length: F1_SCALE.agentRegistrations }, (_, agentIndex) => {
+    const agentNumber = agentIndex + 1;
+    const agentRegistrationId = `agent-fixture-${String(agentNumber).padStart(2, '0')}`;
+    const prefix = `fixturea${String(agentNumber).padStart(2, '0')}`;
+    const baseIndex = agentIndex * 8 + 1;
+    const regular = TEMPORAL_CASES.map((entry) => {
+      const index = baseIndex + entry.indexOffset;
+      const taskText = `${prefix}${entry.taskSuffix}`;
+      return {
+        caseId: entry.caseId,
+        agentRegistrationId,
+        cognitionId: id('cognition', index),
+        revisionId: id('revision', index),
+        projectId: `project-${((index - 1) % F1_SCALE.projects) + 1}`,
+        taskText,
+        statement: `${F1_SYNTHETIC_CORPUS_SEED} ${taskText}`,
+        temporalValidity: entry.temporalValidity,
+        expectedOutcome: entry.expectedOutcome,
+        expectedReasonCode: entry.expectedReasonCode,
+      } satisfies F1TemporalMarker;
+    });
+    const beforeIndex = DURING_BEFORE_INDICES[agentIndex] as number;
+    const pairText = `${prefix}temporalpair`;
+    return [
+      ...regular,
+      {
+        caseId: 'EFFECTIVE_DURING_BEFORE',
+        agentRegistrationId,
+        cognitionId: id('cognition', beforeIndex),
+        revisionId: id('revision', beforeIndex),
+        projectId: `project-${((beforeIndex - 1) % F1_SCALE.projects) + 1}`,
+        taskText: pairText,
+        statement: `${F1_SYNTHETIC_CORPUS_SEED} ${pairText}`,
+        temporalValidity: {
+          kind: 'EFFECTIVE_DURING',
+          effectiveFromMs: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 1,
+          expiresAtMs: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 2,
+        },
+        expectedOutcome: 'EXCLUDED',
+        expectedReasonCode: 'EXCLUDED_NOT_YET_EFFECTIVE',
+      } satisfies F1TemporalMarker,
+    ];
+  }).flat();
+}
 
 /**
  * The F1 fixed-scale corpus is intentionally persisted in the production
@@ -128,10 +312,7 @@ export function seedF1SyntheticCorpus(db: SqliteDatabase): F1SyntheticCorpus {
     ${sequence(F1_SCALE.activeCognitiveRevisions)}
     INSERT INTO cg_revisions (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope, scope_project_id, scope_agent_registration_id, allowed_influence_json, temporal_validity, effective_from_ms, expires_at_ms, uncertainty, assertion, created_by_operation_id, scope_authorization_kind, scope_authorization_command_id, created_at_ms, deleted_at_ms, delete_reason_code)
     SELECT 'revision-' || ${six()}, 'cognition-' || ${six()}, 1,
-           CASE WHEN i IN (1, 9, 17, 25)
-             THEN '${F1_SYNTHETIC_CORPUS_SEED} fixturemarker' || printf('%02d', ((i - 1) / 8) + 1)
-             ELSE '${F1_SYNTHETIC_CORPUS_SEED} cognition topic' || printf('%03d', ((i - 1) % ${F1_CONTEXT_TOPIC_COUNT}) + 1)
-           END,
+           '${F1_SYNTHETIC_CORPUS_SEED} cognition topic' || printf('%03d', ((i - 1) % ${F1_CONTEXT_TOPIC_COUNT}) + 1),
            CASE (i - 1) % 4
              WHEN 0 THEN 'UserPreference'
              WHEN 1 THEN 'ProjectDecision'
@@ -205,6 +386,28 @@ export function seedF1SyntheticCorpus(db: SqliteDatabase): F1SyntheticCorpus {
     INSERT INTO cg_revision_evidence (cognitive_revision_id, evidence_span_id, source_revision_id, link_role, ordinal)
     SELECT 'withdrawn-revision-' || ${six()}, 'span-' || ${six()}, 'source-revision-' || ${six()}, 'BASIS', 0 FROM n;
   `);
+  const markers = temporalMarkers();
+  for (const marker of markers) {
+    const temporal = temporalColumns(marker.temporalValidity);
+    const updated = db.run(
+      `UPDATE cg_revisions
+       SET statement = ?, type = 'UserPreference', effective_scope = 'PROJECT_AGENT',
+           scope_agent_registration_id = ?, allowed_influence_json = '["RETRIEVAL","EXPRESSION"]',
+           temporal_validity = ?, effective_from_ms = ?, expires_at_ms = ?,
+           uncertainty = 'LOW', assertion = 'USER_CONFIRMED',
+           scope_authorization_kind = NULL, scope_authorization_command_id = NULL
+       WHERE cognitive_revision_id = ?`,
+      marker.statement,
+      marker.agentRegistrationId,
+      temporal.kind,
+      temporal.effectiveFromMs,
+      temporal.expiresAtMs,
+      marker.revisionId,
+    );
+    if (updated.changes !== 1) {
+      throw new Error(`F1 temporal marker revision missing: ${marker.revisionId}`);
+    }
+  }
   return {
     seed: F1_SYNTHETIC_CORPUS_SEED,
     projectId: 'project-1',
@@ -216,6 +419,7 @@ export function seedF1SyntheticCorpus(db: SqliteDatabase): F1SyntheticCorpus {
       { length: F1_SCALE.agentRegistrations },
       (_, index) => `agent-fixture-${String(index + 1).padStart(2, '0')}`,
     ),
+    temporalMarkers: markers,
     counts: F1_SCALE,
   };
 }

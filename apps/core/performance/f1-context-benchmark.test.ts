@@ -68,7 +68,7 @@ describe('F1 fixed-scale Context owner gate', () => {
     currentCwd: null,
     taskText: `topic${String((index % F1_CONTEXT_TOPIC_COUNT) + 1).padStart(3, '0')}`,
     deadlineMs: Number.MAX_SAFE_INTEGER,
-    contextPermissionGeneration: 0,
+    contextPermissionGeneration: 1,
     deletionGenerationObserved: 0,
   });
 
@@ -174,7 +174,7 @@ describe('F1 fixed-scale Context owner gate', () => {
       ),
     ).toEqual(corpus.fixtureAgentRegistrationIds.map((agentRegistrationId) => ({
       agent_registration_id: agentRegistrationId,
-      n: F1_SCALE.activeCognitiveRevisions / 32,
+      n: F1_SCALE.activeCognitiveRevisions / 32 + 8,
     })));
     expect(
       db.all<{ temporal_validity: string; effective_from_ms: number | null; expires_at_ms: number | null; n: number }>(
@@ -186,7 +186,8 @@ describe('F1 fixed-scale Context owner gate', () => {
       ),
     ).toEqual([
       { temporal_validity: 'EFFECTIVE_DURING', effective_from_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS - 2, expires_at_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS, n: F1_SCALE.activeCognitiveRevisions / 8 },
-      { temporal_validity: 'EFFECTIVE_DURING', effective_from_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS - 1, expires_at_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 1, n: F1_SCALE.activeCognitiveRevisions / 8 },
+      { temporal_validity: 'EFFECTIVE_DURING', effective_from_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS - 1, expires_at_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 1, n: F1_SCALE.activeCognitiveRevisions / 8 - F1_SCALE.agentRegistrations },
+      { temporal_validity: 'EFFECTIVE_DURING', effective_from_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 1, expires_at_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 2, n: F1_SCALE.agentRegistrations },
       { temporal_validity: 'EFFECTIVE_FROM', effective_from_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS - 1, expires_at_ms: null, n: F1_SCALE.activeCognitiveRevisions / 8 },
       { temporal_validity: 'EFFECTIVE_FROM', effective_from_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS, expires_at_ms: null, n: F1_SCALE.activeCognitiveRevisions / 8 },
       { temporal_validity: 'EFFECTIVE_FROM', effective_from_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 1, expires_at_ms: null, n: F1_SCALE.activeCognitiveRevisions / 8 },
@@ -194,30 +195,114 @@ describe('F1 fixed-scale Context owner gate', () => {
       { temporal_validity: 'EXPIRES_AT', effective_from_ms: null, expires_at_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 1, n: F1_SCALE.activeCognitiveRevisions / 8 },
       { temporal_validity: 'STANDING', effective_from_ms: null, expires_at_ms: null, n: F1_SCALE.activeCognitiveRevisions / 8 },
     ]);
-    for (const [index, agentRegistrationId] of corpus.fixtureAgentRegistrationIds.entries()) {
-      const revisionNo = index * 8 + 1;
-      const revisionId = `revision-${String(revisionNo).padStart(6, '0')}`;
-      const projectId = `project-${((revisionNo - 1) % F1_SCALE.projects) + 1}`;
-      const taskText = `fixturemarker${String(index + 1).padStart(2, '0')}`;
+    const expectedCases = [
+      'STANDING',
+      'EFFECTIVE_FROM_PAST',
+      'EFFECTIVE_FROM_BOUNDARY',
+      'EFFECTIVE_FROM_FUTURE',
+      'EXPIRES_AT_FUTURE',
+      'EXPIRES_AT_BOUNDARY',
+      'EFFECTIVE_DURING_BEFORE',
+      'EFFECTIVE_DURING_INSIDE',
+      'EFFECTIVE_DURING_AFTER',
+    ];
+    expect(corpus.temporalMarkers).toHaveLength(
+      F1_SCALE.agentRegistrations * expectedCases.length,
+    );
+    for (const agentRegistrationId of corpus.fixtureAgentRegistrationIds) {
+      expect(
+        corpus.temporalMarkers
+          .filter((marker) => marker.agentRegistrationId === agentRegistrationId)
+          .map((marker) => marker.caseId)
+          .sort(),
+      ).toEqual([...expectedCases].sort());
+    }
+    for (const [index, marker] of corpus.temporalMarkers.entries()) {
       const permitted = context.prepare({
         ...requestFor(SAMPLE_COUNT + index),
-        projectId,
-        agentRegistrationId,
-        nativeTurnId: `fixture-visible-${index}`,
-        taskText,
+        projectId: marker.projectId,
+        agentRegistrationId: marker.agentRegistrationId,
+        nativeTurnId: `temporal-visible-${index}`,
+        taskText: marker.taskText,
       });
-      expect(permitted.items.map((item) => item.revisionId)).toContain(revisionId);
+      const decision = permitted.decisions.find(
+        (candidate) => candidate.revisionId === marker.revisionId,
+      );
+      expect(decision, `${marker.agentRegistrationId}/${marker.caseId}`).toEqual(
+        expect.objectContaining({
+          outcome: marker.expectedOutcome,
+          reasonCodes: expect.arrayContaining([marker.expectedReasonCode]),
+        }),
+      );
+      expect(permitted.items.some((item) => item.revisionId === marker.revisionId)).toBe(
+        marker.expectedOutcome === 'INCLUDED',
+      );
+
+      context.commit(permitted, () => undefined);
+      expect(context.explain({
+        packId: permitted.packId,
+        projectId: marker.projectId,
+        cognitionId: marker.cognitionId,
+      })).toMatchObject({
+        packId: permitted.packId,
+        evaluatedAtMs: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS,
+        status: 'FROZEN',
+        decisions: [
+          {
+            cognitionId: marker.cognitionId,
+            revisionId: marker.revisionId,
+            outcome: marker.expectedOutcome,
+            reasonCodes: expect.arrayContaining([marker.expectedReasonCode]),
+          },
+        ],
+      });
+
       for (const otherAgentRegistrationId of corpus.fixtureAgentRegistrationIds) {
-        if (otherAgentRegistrationId === agentRegistrationId) continue;
+        if (otherAgentRegistrationId === marker.agentRegistrationId) continue;
         const hidden = context.prepare({
-          ...requestFor(SAMPLE_COUNT + F1_SCALE.agentRegistrations + index),
-          projectId,
+          ...requestFor(SAMPLE_COUNT + corpus.temporalMarkers.length + index),
+          projectId: marker.projectId,
           agentRegistrationId: otherAgentRegistrationId,
-          nativeTurnId: `fixture-hidden-${index}-${otherAgentRegistrationId}`,
-          taskText,
+          nativeTurnId: `temporal-hidden-${index}-${otherAgentRegistrationId}`,
+          taskText: marker.taskText,
         });
-        expect(hidden.items.map((item) => item.revisionId)).not.toContain(revisionId);
+        expect(hidden.items.map((item) => item.revisionId)).not.toContain(marker.revisionId);
+        expect(hidden.decisions.map((item) => item.revisionId)).not.toContain(marker.revisionId);
       }
+    }
+    for (const agentRegistrationId of corpus.fixtureAgentRegistrationIds) {
+      const pair = corpus.temporalMarkers.filter(
+        (marker) =>
+          marker.agentRegistrationId === agentRegistrationId &&
+          marker.taskText.endsWith('temporalpair'),
+      );
+      expect(pair).toHaveLength(2);
+      expect(new Set(pair.map((marker) => marker.statement)).size).toBe(1);
+      expect(new Set(pair.map((marker) => marker.projectId)).size).toBe(1);
+      expect(new Set(pair.map((marker) => marker.cognitionId)).size).toBe(2);
+      const pairStatement = pair[0]?.statement;
+      if (pairStatement === undefined) throw new Error('temporal pair statement missing');
+      expect(
+        db.all<{ cognition_id: string; temporal_validity: string; effective_from_ms: number }>(
+          `SELECT cognition_id, temporal_validity, effective_from_ms
+           FROM cg_revisions
+           WHERE statement = ? AND scope_agent_registration_id = ?
+           ORDER BY effective_from_ms`,
+          pairStatement,
+          agentRegistrationId,
+        ),
+      ).toEqual([
+        {
+          cognition_id: pair.find((marker) => marker.caseId === 'EFFECTIVE_DURING_INSIDE')?.cognitionId,
+          temporal_validity: 'EFFECTIVE_DURING',
+          effective_from_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS - 1,
+        },
+        {
+          cognition_id: pair.find((marker) => marker.caseId === 'EFFECTIVE_DURING_BEFORE')?.cognitionId,
+          temporal_validity: 'EFFECTIVE_DURING',
+          effective_from_ms: F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS + 1,
+        },
+      ]);
     }
     expect(db.get<{ n: number }>(
       'SELECT COUNT(*) AS n FROM app_cognition_fts WHERE cognition_id = ?',
