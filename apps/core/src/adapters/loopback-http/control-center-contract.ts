@@ -566,7 +566,6 @@ export const LlmModelProfileViewSchema = z
     credentialFingerprint: z.string().min(1).nullable(),
     inputBudgetTokens: z.number().int().min(1),
     outputBudgetTokens: z.number().int().min(1),
-    timeoutMs: z.number().int().min(1000).max(120000),
     state: z.enum(['candidate', 'verified', 'active']),
     generation: z.number().int().min(1),
     verifiedAtMs: z.number().int().nonnegative().nullable(),
@@ -597,7 +596,6 @@ export const LlmModelProfilePutCommandSchema = z
     ]),
     inputBudgetTokens: z.number().int().min(1).max(1_000_000),
     outputBudgetTokens: z.number().int().min(1).max(1_000_000),
-    timeoutMs: z.number().int().min(1000).max(120000),
   })
   .strict();
 export type LlmModelProfilePutCommand = z.infer<typeof LlmModelProfilePutCommandSchema>;

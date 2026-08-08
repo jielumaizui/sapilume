@@ -223,7 +223,6 @@ export const CognitionModelProfileSchema = z
     credentialFingerprint: z.string().min(1).nullable(),
     inputBudgetTokens: z.number().int().min(1),
     outputBudgetTokens: z.number().int().min(1),
-    timeoutMs: z.number().int().min(1000).max(120000),
     state: CognitionModelProfileStateSchema,
     generation: z.number().int().min(1),
     createdAtMs: z.number().int().nonnegative(),

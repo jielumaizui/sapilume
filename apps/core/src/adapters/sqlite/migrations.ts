@@ -167,6 +167,18 @@ function assertPublishedF1Schema(db: SqliteDatabase, applied: ReadonlySet<number
       );
     }
   }
+  if (applied.has(37)) {
+    const profileColumns = tableColumns(db, 'uc_cognition_model_profiles');
+    if (profileColumns.has('timeout_ms')) {
+      throw new Error('schema invariant after migration 0037: duplicate profile timeout_ms still exists');
+    }
+    requireIndex(
+      db,
+      'uc_cognition_model_profiles_single_active',
+      ['state'],
+      'schema invariant after migration 0037',
+    );
+  }
   if (db.all<Record<string, unknown>>('PRAGMA foreign_key_check').length > 0) {
     throw new Error(`schema invariant after migration ${highest}: foreign key violation`);
   }
@@ -278,6 +290,20 @@ function assertMigrationPrecondition(
         throw new Error(`migration 0036 predecessor: unexpected pre-existing trigger ${trigger}`);
       }
     }
+  }
+  if (file === '0037_f1_single_model_timeout_owner.sql') {
+    requireColumns(
+      db,
+      'uc_cognition_model_profiles',
+      ['profile_id', 'timeout_ms', 'state', 'generation'],
+      'migration 0037 predecessor',
+    );
+    requireIndex(
+      db,
+      'uc_cognition_model_profiles_single_active',
+      ['state'],
+      'migration 0037 predecessor',
+    );
   }
 }
 

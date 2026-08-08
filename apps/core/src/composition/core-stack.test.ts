@@ -372,7 +372,6 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
       credential: { action: 'set', secret: 'sk-s5-wiring-proof-secret' },
       inputBudgetTokens: 4096,
       outputBudgetTokens: 1024,
-      timeoutMs: 30000,
     });
     const expectedFingerprint = saved.credentialFingerprint;
     expect(expectedFingerprint).toMatch(/^sha256:/);

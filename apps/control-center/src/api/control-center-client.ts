@@ -864,7 +864,6 @@ export class ControlCenterClient {
       | { action: 'clear' };
     inputBudgetTokens: number;
     outputBudgetTokens: number;
-    timeoutMs: number;
   }): Promise<LlmModelProfileView> {
     return this.enqueueCommand(async () => {
       const { profile } = LlmModelProfileResponseSchema.parse(

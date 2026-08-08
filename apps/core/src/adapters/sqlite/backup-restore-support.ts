@@ -569,7 +569,6 @@ interface ModelProfileRow {
   credential_fingerprint: string | null;
   input_budget_tokens: number;
   output_budget_tokens: number;
-  timeout_ms: number;
   state: string;
   generation: number;
   created_at_ms: number;
@@ -688,7 +687,7 @@ export function mergeCurrentSafetyStateIntoStaging(
   const modelProfiles = current.all<ModelProfileRow>(
     `SELECT profile_id, adapter_kind, endpoint_url, model_id, processing_location,
             credential_ref, credential_fingerprint, input_budget_tokens,
-            output_budget_tokens, timeout_ms, state, generation,
+            output_budget_tokens, state, generation,
             created_at_ms, updated_at_ms
      FROM uc_cognition_model_profiles`,
   );
@@ -950,9 +949,9 @@ export function mergeCurrentSafetyStateIntoStaging(
         `INSERT INTO uc_cognition_model_profiles
            (profile_id, adapter_kind, endpoint_url, model_id, processing_location,
             credential_ref, credential_fingerprint, input_budget_tokens,
-            output_budget_tokens, timeout_ms, state, generation,
+            output_budget_tokens, state, generation,
             created_at_ms, updated_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         row.profile_id,
         row.adapter_kind,
         row.endpoint_url,
@@ -962,7 +961,6 @@ export function mergeCurrentSafetyStateIntoStaging(
         row.credential_fingerprint,
         row.input_budget_tokens,
         row.output_budget_tokens,
-        row.timeout_ms,
         row.state,
         row.generation,
         row.created_at_ms,

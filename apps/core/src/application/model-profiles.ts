@@ -22,7 +22,6 @@ export interface LlmModelProfileView {
   readonly credentialFingerprint: string | null;
   readonly inputBudgetTokens: number;
   readonly outputBudgetTokens: number;
-  readonly timeoutMs: number;
   readonly state: 'candidate' | 'verified' | 'active';
   readonly generation: number;
   /** Smoke timestamp of the valid verification receipt (null while unverified). */
@@ -190,7 +189,6 @@ export class ModelProfileService {
     credential: LlmProfileCredentialCommand;
     inputBudgetTokens: number;
     outputBudgetTokens: number;
-    timeoutMs: number;
   }): Promise<LlmModelProfileView> {
     const { credentials, credentialService, credentialAccountFor } = this.dependencies;
     const profileId = input.profileId ?? randomUUID();
@@ -229,7 +227,6 @@ export class ModelProfileService {
         credentialFingerprint,
         inputBudgetTokens: input.inputBudgetTokens,
         outputBudgetTokens: input.outputBudgetTokens,
-        timeoutMs: input.timeoutMs,
       });
       if (input.credential.action === 'clear' && existing?.credentialRef) {
         await credentials.delete(credentialService, existing.credentialRef);
@@ -393,7 +390,6 @@ export class ModelProfileService {
       credentialFingerprint: profile.credentialFingerprint,
       inputBudgetTokens: profile.inputBudgetTokens,
       outputBudgetTokens: profile.outputBudgetTokens,
-      timeoutMs: profile.timeoutMs,
       state: profile.state,
       generation: profile.generation,
       verifiedAtMs:

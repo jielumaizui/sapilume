@@ -3306,7 +3306,6 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
         credential: { action: 'set', secret },
         inputBudgetTokens: 4096,
         outputBudgetTokens: 1024,
-        timeoutMs: 30000,
       },
     });
     expect(created.statusCode).toBe(200);
@@ -3357,7 +3356,6 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
         credential: { action: 'keep' },
         inputBudgetTokens: 4096,
         outputBudgetTokens: 1024,
-        timeoutMs: 30000,
       },
     });
     expect(edited.statusCode).toBe(200);
@@ -3377,7 +3375,6 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
         credential: { action: 'keep' },
         inputBudgetTokens: 4096,
         outputBudgetTokens: 1024,
-        timeoutMs: 30000,
       },
     });
     expect(insecureRemote.statusCode).toBe(400);
@@ -3393,7 +3390,6 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
         credential: { action: 'keep' },
         inputBudgetTokens: 4096,
         outputBudgetTokens: 1024,
-        timeoutMs: 30000,
       },
     });
     expect(keepWithoutProfile.statusCode).toBe(404);
@@ -3424,7 +3420,6 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
         credential: { action: 'clear' },
         inputBudgetTokens: 4096,
         outputBudgetTokens: 1024,
-        timeoutMs: 30000,
       },
     });
     expect(created.statusCode).toBe(200);
@@ -3512,7 +3507,6 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
         credential: { action: 'clear' },
         inputBudgetTokens: 4096,
         outputBudgetTokens: 1024,
-        timeoutMs: 30000,
       },
     });
     const profileId = (created.json() as { profile: { profileId: string } }).profile.profileId;
@@ -3619,7 +3613,6 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
         credential: { action: 'clear' },
         inputBudgetTokens: 4096,
         outputBudgetTokens: 1024,
-        timeoutMs: 30000,
       },
     });
     const profile = (created.json() as { profile: { profileId: string } }).profile;

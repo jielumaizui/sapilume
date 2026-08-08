@@ -95,7 +95,7 @@ function sha256Hex(payload: string): string {
   return `sha256:${createHash('sha256').update(payload, 'utf8').digest('hex')}`;
 }
 
-function migrationVersions(first: number, last = 36): number[] {
+function migrationVersions(first: number, last = 37): number[] {
   return Array.from({ length: last - first + 1 }, (_, index) => first + index);
 }
 
@@ -275,7 +275,7 @@ describe('sqlite adapter', () => {
       VALUES ('relation-1', 'revision-1', 'revision-2', 'CONTRADICTS', 'operation-1', 1);
     `);
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([33, 34, 35, 36]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([33, 34, 35, 36, 37]);
     expect(
       db.get<{ agent_instance_key: string }>(
         'SELECT agent_instance_key FROM uc_agent_registrations WHERE agent_registration_id = ?',
@@ -1104,7 +1104,7 @@ describe('sqlite adapter', () => {
                1700000000000, NULL, NULL)`,
     );
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([36]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([36, 37]);
     expect(db.get<{ evaluated_at_ms: number }>(
       "SELECT evaluated_at_ms FROM ct_context_packs WHERE pack_id = 'pack-historical'",
     )).toEqual({ evaluated_at_ms: 1_700_000_000_000 });
@@ -1120,6 +1120,36 @@ describe('sqlite adapter', () => {
                'project-1', 'agent-1', 'installation-1', 1, 'session-1', 'turn-2',
                1, 0, '7', 'renderer-v1', '', 0, 1700000000001, NULL, NULL, NULL)`,
     )).toThrow(/Context Pack evaluated_at_ms is required/);
+  });
+
+  it('drops the historical profile timeout without changing the catalog owner or profile generation', () => {
+    db = openDatabase(join(dir, 'duplicate-timeout-owner.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'v36-duplicate-timeout', 36));
+    db.run(
+      `INSERT INTO uc_cognition_model_profiles
+         (profile_id, adapter_kind, endpoint_url, model_id, processing_location,
+          credential_ref, credential_fingerprint, input_budget_tokens,
+          output_budget_tokens, timeout_ms, state, generation, created_at_ms, updated_at_ms)
+       VALUES ('profile-1', 'OPENAI_COMPATIBLE', 'http://127.0.0.1:11434/v1',
+               'model-1', 'LOCAL', NULL, NULL, 4096, 1024, 120000,
+               'active', 7, 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO app_configuration_values (key, value_json, revision, updated_at_ms)
+       VALUES ('cognition.model.timeout_ms', '1000', 1, 1)`,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([37]);
+    expect(
+      db.all<{ name: string }>("SELECT name FROM pragma_table_info('uc_cognition_model_profiles')")
+        .map((column) => column.name),
+    ).not.toContain('timeout_ms');
+    expect(db.get<{ generation: number; state: string }>(
+      "SELECT generation, state FROM uc_cognition_model_profiles WHERE profile_id = 'profile-1'",
+    )).toEqual({ generation: 7, state: 'active' });
+    expect(db.get<{ value_json: string; revision: number }>(
+      "SELECT value_json, revision FROM app_configuration_values WHERE key = 'cognition.model.timeout_ms'",
+    )).toEqual({ value_json: '1000', revision: 1 });
   });
 
   it('migrates the historical v17 source shape by taking each canonical turn from its revisions', () => {

@@ -16,7 +16,6 @@ interface ProfileRow {
   credential_fingerprint: string | null;
   input_budget_tokens: number;
   output_budget_tokens: number;
-  timeout_ms: number;
   state: string;
   generation: number;
   created_at_ms: number;
@@ -25,7 +24,7 @@ interface ProfileRow {
 
 const PROFILE_SELECT = `SELECT profile_id, adapter_kind, endpoint_url, model_id,
        processing_location, credential_ref, credential_fingerprint,
-       input_budget_tokens, output_budget_tokens, timeout_ms, state,
+       input_budget_tokens, output_budget_tokens, state,
        generation, created_at_ms, updated_at_ms
   FROM uc_cognition_model_profiles`;
 
@@ -49,9 +48,8 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
       `INSERT INTO uc_cognition_model_profiles (
          profile_id, adapter_kind, endpoint_url, model_id, processing_location,
          credential_ref, credential_fingerprint, input_budget_tokens,
-         output_budget_tokens, timeout_ms, state, generation,
-         created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         output_budget_tokens, state, generation, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       profile.profileId,
       profile.adapterKind,
       profile.endpointUrl,
@@ -61,7 +59,6 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
       profile.credentialFingerprint,
       profile.inputBudgetTokens,
       profile.outputBudgetTokens,
-      profile.timeoutMs,
       profile.state,
       profile.generation,
       profile.createdAtMs,
@@ -88,14 +85,13 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
     credentialFingerprint: string | null;
     inputBudgetTokens: number;
     outputBudgetTokens: number;
-    timeoutMs: number;
     expectedGeneration: number;
   }): number | null {
     const result = this.db.run(
       `UPDATE uc_cognition_model_profiles
        SET endpoint_url = ?, model_id = ?, processing_location = ?,
            credential_ref = ?, credential_fingerprint = ?,
-           input_budget_tokens = ?, output_budget_tokens = ?, timeout_ms = ?,
+           input_budget_tokens = ?, output_budget_tokens = ?,
            state = 'candidate', generation = generation + 1, updated_at_ms = ?
        WHERE profile_id = ? AND state IN ('candidate', 'verified', 'active') AND generation = ?`,
       input.endpointUrl,
@@ -105,7 +101,6 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
       input.credentialFingerprint,
       input.inputBudgetTokens,
       input.outputBudgetTokens,
-      input.timeoutMs,
       Date.now(),
       input.profileId,
       input.expectedGeneration,
@@ -174,7 +169,6 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
       credentialFingerprint: row.credential_fingerprint,
       inputBudgetTokens: row.input_budget_tokens,
       outputBudgetTokens: row.output_budget_tokens,
-      timeoutMs: row.timeout_ms,
       state: row.state,
       generation: row.generation,
       createdAtMs: row.created_at_ms,

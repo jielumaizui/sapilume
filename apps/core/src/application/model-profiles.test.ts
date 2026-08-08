@@ -216,7 +216,6 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
           : { action: 'clear' },
       inputBudgetTokens: overrides.inputBudgetTokens ?? 4096,
       outputBudgetTokens: overrides.outputBudgetTokens ?? 1024,
-      timeoutMs: 30000,
     });
   }
 
@@ -285,7 +284,6 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       credential: { action: 'keep' },
       inputBudgetTokens: 4096,
       outputBudgetTokens: 1024,
-      timeoutMs: 30000,
     });
     expect(edited.state).toBe('candidate');
     expect(edited.generation).toBe(2);
@@ -367,6 +365,23 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     ).toBe('candidate');
   });
 
+  it('changes the sole catalog timeout without invalidating profile verification or generation', async () => {
+    const candidate = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
+    const verified = await service.smokeLlmProfile({ profileId: candidate.profileId });
+    expect(verified).toMatchObject({ state: 'verified', generation: 1 });
+
+    catalog.change({
+      changes: [{ key: 'cognition.model.timeout_ms', value: 45_000, expectedRevision: 0 }],
+    });
+
+    expect(service.currentLlmProfile()).toMatchObject({
+      profileId: candidate.profileId,
+      state: 'verified',
+      generation: 1,
+    });
+    expect(catalog.effectiveModelTimeoutMs()).toBe(45_000);
+  });
+
   it('sends the stored credential through the adapter and fails when the store lost it', async () => {
     const candidate = await createCandidate(`${server.baseUrl}/v1/chat/completions`, {
       withCredential: true,
@@ -415,7 +430,6 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       credential: { action: 'keep' },
       inputBudgetTokens: 4096,
       outputBudgetTokens: 1024,
-      timeoutMs: 30000,
     });
     expect(service.currentLlmProfile()?.remoteProcessingGranted).toBeNull();
     const eligibility = dataLifecycle.checkEligibility({

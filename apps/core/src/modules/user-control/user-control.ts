@@ -171,7 +171,6 @@ export interface ModelProfileRepository {
     credentialFingerprint: string | null;
     inputBudgetTokens: number;
     outputBudgetTokens: number;
-    timeoutMs: number;
     expectedGeneration: number;
   }): number | null;
   transitionProfileToVerified(input: {
@@ -261,7 +260,6 @@ export class UserControl implements UserControlAccessPort, CognitionScopeAuthori
     credentialFingerprint: string | null;
     inputBudgetTokens: number;
     outputBudgetTokens: number;
-    timeoutMs: number;
   }): CognitionModelProfile {
     const repository = this.requireModelProfiles();
     const endpoint = classifyModelEndpoint(input.endpointUrl);
@@ -275,12 +273,9 @@ export class UserControl implements UserControlAccessPort, CognitionScopeAuthori
       input.inputBudgetTokens < 1 ||
       !Number.isInteger(input.outputBudgetTokens) ||
       input.outputBudgetTokens < 1 ||
-      !Number.isInteger(input.timeoutMs) ||
-      input.timeoutMs < 1000 ||
-      input.timeoutMs > 120000 ||
       input.modelId.trim().length === 0
     ) {
-      throw new ModelProfileEndpointInvalid('budgets and timeout are outside their bounds');
+      throw new ModelProfileEndpointInvalid('budgets are outside their bounds');
     }
     if ((input.credentialRef === null) !== (input.credentialFingerprint === null)) {
       throw new ModelProfileEndpointInvalid(
@@ -300,7 +295,6 @@ export class UserControl implements UserControlAccessPort, CognitionScopeAuthori
         credentialFingerprint: input.credentialFingerprint,
         inputBudgetTokens: input.inputBudgetTokens,
         outputBudgetTokens: input.outputBudgetTokens,
-        timeoutMs: input.timeoutMs,
         state: 'candidate',
         generation: 1,
         createdAtMs: now,
@@ -328,7 +322,6 @@ export class UserControl implements UserControlAccessPort, CognitionScopeAuthori
       credentialFingerprint: input.credentialFingerprint,
       inputBudgetTokens: input.inputBudgetTokens,
       outputBudgetTokens: input.outputBudgetTokens,
-      timeoutMs: input.timeoutMs,
       expectedGeneration: existing.generation,
     });
     if (nextGeneration === null) {
