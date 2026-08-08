@@ -124,7 +124,10 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
 
   return (
     <div className={styles.heroGrid} data-page-eyebrow={eyebrow}>
-      <section className={styles.welcomeCard}>
+      <section
+        className={styles.welcomeCard}
+        aria-label={`${locale === 'zh' ? '系统健康' : 'System health'}: ${t(SYSTEM_HEALTH_LABELS[health], locale)}`}
+      >
         <div className={styles.nightSky} aria-hidden="true"><span className={styles.moon} /><span className={styles.starfield} /></div>
         <div className={styles.welcomeCopy}>
           <StatusBadge tone={SYSTEM_HEALTH_TONES[health]}>{t(SYSTEM_HEALTH_LABELS[health], locale)}</StatusBadge>

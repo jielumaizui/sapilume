@@ -17,6 +17,10 @@ import {
   F1_SCALE,
   seedF1SyntheticCorpus,
 } from '../../apps/core/performance/f1-synthetic-corpus.js';
+import {
+  HIVE_HEX_RADIUS,
+  hiveTilePanDistance,
+} from '../../apps/control-center/src/features/cognition-hive/hive-viewport.js';
 
 const credentialBrokerScript = fileURLToPath(
   new URL('../e2e/credential-broker.mjs', import.meta.url),
@@ -266,15 +270,23 @@ test('keeps the three Control Center cognition spaces bounded on the fixed F1 co
   const accessibleHiveCells = await accessibleCells.count();
   expect(accessibleHiveCells).toBeLessThanOrEqual(100);
 
+  // Locator visibility only requires some intersection with the viewport. Put
+  // the canvas centre inside the viewport before sending physical mouse input.
+  await canvas.scrollIntoViewIfNeeded();
   const panResponse = page.waitForResponse(
     (response) => new URL(response.url()).pathname === '/api/v1/cognition-hive/tiles',
   );
   const panStartedAt = performance.now();
   const bounds = await canvas.boundingBox();
   if (bounds === null) throw new Error('Cognition Hive canvas was not measurable');
+  // Cross a complete axial tile plus one hex radius. The former hard-coded
+  // 400px drag was shorter than the real 415.7px tile at scale 1, so it could
+  // correctly leave the tile window unchanged and then wait forever for a
+  // request that the UI had no reason to issue.
+  const panDistance = hiveTilePanDistance(1) + HIVE_HEX_RADIUS;
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   await page.mouse.down();
-  await page.mouse.move(bounds.x + bounds.width / 2 + 400, bounds.y + bounds.height / 2);
+  await page.mouse.move(bounds.x + bounds.width / 2 + panDistance, bounds.y + bounds.height / 2);
   await page.mouse.up();
   await panResponse;
   const panMs = performance.now() - panStartedAt;

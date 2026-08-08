@@ -48,7 +48,8 @@ export async function expectLayoutIntegrity(page: Page, label: string): Promise<
       const sidebarRect = sidebar.getBoundingClientRect();
       const workspaceRect = workspace.getBoundingClientRect();
       const topbarRect = topbar.getBoundingClientRect();
-      if (sidebarRect.right > workspaceRect.left + tolerance) {
+      const sidebarIsStackedAboveWorkspace = sidebarRect.bottom <= workspaceRect.top + tolerance;
+      if (!sidebarIsStackedAboveWorkspace && sidebarRect.right > workspaceRect.left + tolerance) {
         found.push({ kind: 'landmark-overlap', target: 'sidebar/workspace', detail: 'sidebar crosses workspace' });
       }
       if (topbarRect.bottom > mainRect.top + tolerance) {

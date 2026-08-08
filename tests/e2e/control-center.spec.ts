@@ -263,6 +263,12 @@ async function openReadyControlCenter(page: Page, locale: 'en' | 'zh' = 'en'): P
   await expect(readyHeading).toBeVisible();
 }
 
+async function expectGardenHealthy(page: Page): Promise<void> {
+  await expect(
+    page.getByRole('region', { name: 'System health: Healthy', exact: true }),
+  ).toBeVisible();
+}
+
 async function createProjectThroughUi(
   page: Page,
   name: string,
@@ -419,7 +425,8 @@ test('first visit exposes and persists language choices from the bookmark step',
   await page
     .getByRole('button', { name: 'Finish and open the Control Center', exact: true })
     .click();
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(page);
+  await navigateTo(page, '/settings');
   await expect(page.getByText(canonicalUrl)).toBeVisible();
   expect(await htmlLang(page)).toBe('en');
   await context.close();
@@ -439,7 +446,7 @@ test('a fresh browser uses persisted locale, and confirmed language changes surv
   const page = await context.newPage();
   await openControlCenter(page);
 
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(page);
   expect(await htmlLang(page)).toBe('en');
 
   await navigateTo(page, '/settings');
@@ -674,11 +681,11 @@ test('opening a second tab does not invalidate the first tab CSRF token', async 
   const context = await browser.newContext({ locale: 'en-US' });
   const first = await context.newPage();
   await openReadyControlCenter(first);
-  await expect(first.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(first);
 
   const second = await context.newPage();
   await second.goto(canonicalUrl);
-  await expect(second.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(second);
 
   await navigateTo(first, '/settings');
   await navigateTo(second, '/settings');
@@ -699,7 +706,7 @@ test('a rejected language command does not create an optimistic local state', as
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(page);
 
   await navigateTo(page, '/settings');
 
@@ -754,7 +761,7 @@ test('rerun state, stable address and language survive a core restart', async ({
   const context = await browser.newContext({ locale: 'zh-CN' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(page);
 
   await navigateTo(page, '/settings');
 
@@ -796,7 +803,7 @@ test('rerun state, stable address and language survive a core restart', async ({
   await page
     .getByRole('button', { name: 'Finish and open the Control Center', exact: true })
     .click();
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(page);
   await context.close();
 });
 
@@ -808,7 +815,7 @@ test('projects can be created, renamed and selected while data uses stay off', a
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(page);
 
   await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
   await expect(page.getByText('No projects yet.')).toBeVisible();
@@ -857,7 +864,7 @@ test('projects can be created, renamed and selected while data uses stay off', a
   await navigateTo(page, '/settings');
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await navigateTo(page, '/');
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(page);
   await context.close();
 });
 
@@ -870,7 +877,7 @@ test('a duplicate project name shows the conflict message instead of a generic f
   const page = await context.newPage();
   await openReadyControlCenter(page);
   await createProjectThroughUi(page, 'Alpha Renamed');
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(page);
 
   const nameInput = page.getByRole('textbox', { name: 'New project name', exact: true });
   await nameInput.fill('alpha renamed');
@@ -893,7 +900,7 @@ test('the detected Codex is enabled by default and the toggle persists', async (
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(page);
   await navigateTo(page, '/agents');
 
   // The worker runs the production read-only Codex probe. On the required
@@ -935,7 +942,7 @@ test('the agent default project can be chosen and persists across reload', async
   const page = await context.newPage();
   await openReadyControlCenter(page);
   await createProjectThroughUi(page, 'Alpha Renamed');
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(page);
   await navigateTo(page, '/agents');
 
   const selector = page.getByRole('combobox', { name: 'Default project' });
@@ -958,7 +965,7 @@ test('a directory mapping can be added and removed from the Agents section', asy
   const page = await context.newPage();
   await openReadyControlCenter(page);
   await createProjectThroughUi(page, 'Alpha Renamed');
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(page);
   await navigateTo(page, '/agents');
 
   await page.getByRole('textbox', { name: 'Directory path, e.g. /Users/you/work' }).fill('/Users/alice/work');
@@ -986,7 +993,7 @@ test('needs attention, diagnostics and re-detect render and work', async ({
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(page);
   await navigateTo(page, '/system');
 
   await expect(
@@ -1079,7 +1086,7 @@ test('backup and restore round-trip through the Data & privacy section', async (
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(page);
 
   // Anchor project exists before the backup.
   await page.getByRole('textbox', { name: 'New project name' }).fill('Backup Anchor');
@@ -1117,7 +1124,7 @@ test('backup and restore round-trip through the Data & privacy section', async (
   ).toHaveCount(0);
   // The browser session survived the restore: a reload still lands on Home.
   await page.reload();
-  await expect(page.getByText('Healthy')).toBeVisible();
+  await expectGardenHealthy(page);
   await context.close();
 });
 

@@ -1,41 +1,93 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { validateStandingSnapshot } from './f1-standing-lib.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const blueprintRoot = resolve(repoRoot, '../Desktop/sapilume系统蓝图');
-const standing = 'F1_11_VERIFIED';
-const completion = 'P1_F1_IMPLEMENTED';
-const mvp = 'P1_MVP_COMPLETE';
-const cutover = 'CUTOVER_NOT_STARTED';
-const remediationCommit = '1a4eb0bc8e846311ad8da66a5586722a48c7a477';
-const auditBase = 'e7ab2ba0ec1894ac307a4c48558799c96521ac27';
+const manifestPath = resolve(blueprintRoot, '90-来源与完整性/f1-standing.json');
+const receiptPath = resolve(repoRoot, 'docs/f1-standing-receipt.json');
+const sumsPath = resolve(blueprintRoot, '90-来源与完整性/SHA256SUMS');
 
-const completionDocuments = [
-  resolve(repoRoot, 'README.md'),
-  resolve(repoRoot, 'AGENTS.md'),
-  resolve(repoRoot, 'docs/f1-execution-record.md'),
-  resolve(blueprintRoot, 'README.md'),
-  resolve(blueprintRoot, 'AGENTS.md'),
-  resolve(blueprintRoot, '90-来源与完整性/来源清单.md'),
-  resolve(blueprintRoot, '03-P1实施计划/2026-08-06-Sapilume-P1-F1实施计划-v1.md'),
-  resolve(
-    blueprintRoot,
-    '02-P1详细设计/2026-08-08-Sapilume-P1-F1-F1-11多Agent语料与时间有效性修正设计-v1.md',
-  ),
-];
+function git(root, args, options = {}) {
+  return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', ...options }).trim();
+}
 
-const failures = completionDocuments.flatMap((path) => {
-  const text = readFileSync(path, 'utf8');
-  return [standing, completion, mvp, cutover].filter((token) => !text.includes(token)).map(
-    (token) => `${path}: missing ${token}`,
-  );
+function sha256(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+function verifyBlueprintIntegrity() {
+  const failures = [];
+  for (const line of readFileSync(sumsPath, 'utf8').split('\n')) {
+    if (line.trim() === '') continue;
+    const match = /^([0-9a-f]{64})  \.\/(.+)$/.exec(line);
+    if (match === null) {
+      failures.push(`invalid SHA256SUMS line: ${line}`);
+      continue;
+    }
+    const [, expected, relativePath] = match;
+    try {
+      if (sha256(resolve(blueprintRoot, relativePath)) !== expected) failures.push(relativePath);
+    } catch {
+      failures.push(relativePath);
+    }
+  }
+  return failures;
+}
+
+const manifestText = readFileSync(manifestPath, 'utf8');
+const manifest = JSON.parse(manifestText);
+const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+const documentTexts = Object.fromEntries(manifest.activeDocuments.map((document) => {
+  const root = document.repository === 'product' ? repoRoot : blueprintRoot;
+  return [`${document.repository}:${document.path}`, readFileSync(resolve(root, document.path), 'utf8')];
+}));
+const productHead = git(repoRoot, ['rev-parse', 'HEAD']);
+const blueprintHead = git(blueprintRoot, ['rev-parse', 'HEAD']);
+const reviewedProductCommit = git(repoRoot, ['rev-parse', manifest.reviewedProductCommit]);
+let reviewedProductIsAncestor = true;
+try {
+  execFileSync('git', ['-C', repoRoot, 'merge-base', '--is-ancestor', reviewedProductCommit, productHead]);
+} catch {
+  reviewedProductIsAncestor = false;
+}
+const productPathsAfterReview = reviewedProductIsAncestor && reviewedProductCommit !== productHead
+  ? git(repoRoot, ['diff', '--name-only', `${reviewedProductCommit}..${productHead}`]).split('\n').filter(Boolean)
+  : [];
+const designBaselinePath = manifest.designBaseline.path;
+const integrityFailures = verifyBlueprintIntegrity();
+
+const failures = validateStandingSnapshot({
+  manifest,
+  receipt,
+  blueprintManifestSha256: createHash('sha256').update(manifestText).digest('hex'),
+  productHead,
+  blueprintHead,
+  reviewedProductCommit,
+  reviewedProductIsAncestor,
+  productClean: git(repoRoot, ['status', '--porcelain']) === '',
+  blueprintClean: git(blueprintRoot, ['status', '--porcelain']) === '',
+  productPathsAfterReview,
+  blueprintIntegrityValid: integrityFailures.length === 0,
+  documentTexts,
+  designBaselinePath,
+  designBaselineSha256: sha256(designBaselinePath),
 });
-const productRecord = readFileSync(resolve(repoRoot, 'docs/f1-execution-record.md'), 'utf8');
-if (!productRecord.includes(auditBase) || !productRecord.includes(remediationCommit)) {
-  failures.push('product execution record: missing audit base or remediation commit');
+if (integrityFailures.length > 0) {
+  failures.push(`blueprint integrity mismatches: ${integrityFailures.join(', ')}`);
 }
 if (failures.length > 0) throw new Error(`F1 standing drift:\n${failures.join('\n')}`);
-console.log(
-  `F1 standing consistent: ${standing} / ${completion} / ${mvp} / ${cutover} / ${remediationCommit.slice(0, 7)}`,
-);
+
+console.log(JSON.stringify({
+  outcome: 'PASS',
+  schemaVersion: manifest.schemaVersion,
+  standing: manifest.standing,
+  reviewedProductCommit,
+  productHead,
+  blueprintCommit: blueprintHead,
+  blueprintManifestSha256: receipt.blueprintManifestSha256,
+  gateReceipt: manifest.gateReceipt.id,
+}, null, 2));

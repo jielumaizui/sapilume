@@ -1,7 +1,7 @@
 import type { HiveCell } from '@sapilume/core/control-center-contract';
 
 export const HIVE_HEX_RADIUS = 30;
-const TILE_SIZE = 8;
+export const HIVE_TILE_SIZE = 8;
 
 export interface HiveViewport {
   readonly width: number;
@@ -54,11 +54,16 @@ export function visibleHiveTileWindow(
   const q = corners.map((corner) => corner.q);
   const r = corners.map((corner) => corner.r);
   return {
-    minTileQ: Math.floor(Math.min(...q) / TILE_SIZE),
-    maxTileQ: Math.floor(Math.max(...q) / TILE_SIZE),
-    minTileR: Math.floor(Math.min(...r) / TILE_SIZE),
-    maxTileR: Math.floor(Math.max(...r) / TILE_SIZE),
+    minTileQ: Math.floor(Math.min(...q) / HIVE_TILE_SIZE),
+    maxTileQ: Math.floor(Math.max(...q) / HIVE_TILE_SIZE),
+    minTileR: Math.floor(Math.min(...r) / HIVE_TILE_SIZE),
+    maxTileR: Math.floor(Math.max(...r) / HIVE_TILE_SIZE),
   };
+}
+
+/** Horizontal canvas distance occupied by one axial tile at the current scale. */
+export function hiveTilePanDistance(scale: number): number {
+  return HIVE_TILE_SIZE * HIVE_HEX_RADIUS * Math.sqrt(3) * scale;
 }
 
 export function fitHiveView(cells: readonly HiveCell[], viewport: HiveViewport): { scale: number; pan: HivePan } {

@@ -1,0 +1,80 @@
+import type { BackupCreateResponse } from './control-center-contract.js';
+import type { BackupRestorePreview } from '../../composition/backup-restore.js';
+import type { WebSessionBootstrap } from '../../composition/web-session-bootstrap.js';
+import type { WebSessions } from '../../composition/web-sessions.js';
+import type { ActivityLog } from '../../support/activity-log.js';
+import type { DiagnosticsReadModel } from '../../support/diagnostics-read-model.js';
+import type { NeedsAttention } from '../../support/needs-attention.js';
+import type { SourceLibraryReadModel } from '../../support/read-models/source-library-read-model.js';
+import type { CognitionWorkshopReadModel } from '../../support/read-models/cognition-workshop-read-model.js';
+import type { CognitionHiveReadModel } from '../../support/read-models/cognition-hive-read-model.js';
+import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import type { ReadModelMaintenance } from '../../support/read-models/read-model-maintenance.js';
+import type { ContextPort } from '../../modules/context/context-contract.js';
+import type { RequestQuiescenceGate } from '../../support/request-quiescence.js';
+import type { SessionEndWatcher } from '../../support/session-end-watcher.js';
+import type { LocalAgentGateway } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
+import type { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
+import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import type { Cognition } from '../../modules/cognition/cognition.js';
+import type { ApplicationCommandRouter } from '../../application/application-command-router.js';
+import type { SourceDeletionCommandCoordinator } from '../../application/source-deletion-command.js';
+import type { SourceIngestion } from '../../application/source-ingestion.js';
+import type { ConfigurationCatalog } from '../../application/configuration-catalog.js';
+import type { ModelProfileService } from '../../application/model-profiles.js';
+import type { UserControl } from '../../modules/user-control/user-control.js';
+
+/** Backup/restore use cases wired by the one composition root. */
+export interface BackupRestoreRoutes {
+  create(input: { destinationPath?: string | undefined }): Promise<BackupCreateResponse>;
+  restore(
+    input: {
+      path: string;
+      confirmReintroduceOldData?: boolean | undefined;
+    },
+    runExclusive: <T>(operation: () => Promise<T>) => Promise<T>,
+  ): Promise<{
+    restored: true;
+    backup: BackupRestorePreview;
+  }>;
+}
+
+/**
+ * One dependency surface for the loopback transport. Route registrars receive
+ * narrow Pick views of this contract; they never become state owners.
+ */
+export interface ControlCenterServerOptions {
+  host: string;
+  port: number;
+  runtimeId: string;
+  sessions: WebSessions;
+  userControl: UserControl;
+  dataLifecycle: DataLifecycle;
+  agentRuntime: AgentRuntime;
+  agentGateway: LocalAgentGateway;
+  uiDir: string;
+  canonicalHostname: string;
+  sessionBootstrap: WebSessionBootstrap;
+  connectorBootstrapCredential: string;
+  needsAttention: NeedsAttention;
+  activityLog: ActivityLog;
+  diagnosticsReadModel: DiagnosticsReadModel;
+  backupRestore: BackupRestoreRoutes;
+  sourceIngestion: SourceIngestion;
+  sourceDeletionCommands: SourceDeletionCommandCoordinator;
+  sourceEvidence: SourceEvidence;
+  cognition: Cognition;
+  context: Pick<ContextPort, 'explain' | 'latestPackForCognition'>;
+  sourceLibraryReadModel: SourceLibraryReadModel;
+  cognitionWorkshopReadModel: CognitionWorkshopReadModel;
+  cognitionHiveReadModel: CognitionHiveReadModel;
+  readModelStore: ReadModelStore;
+  readModelMaintenance: ReadModelMaintenance;
+  configurationCatalog: ConfigurationCatalog;
+  modelProfiles: ModelProfileService;
+  commandRouter: ApplicationCommandRouter;
+  sessionEndWatcher: Pick<SessionEndWatcher, 'register' | 'cancel'>;
+  transaction<T>(operation: () => T): T;
+  requestGate?: RequestQuiescenceGate | undefined;
+}

@@ -1,0 +1,14 @@
+import type { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import type { DataUseGrantView, DataUseOverview } from './control-center-contract.js';
+
+/** Browser views never carry the single local user id. */
+export function dataUseOverviews(dataLifecycle: DataLifecycle): DataUseOverview[] {
+  return dataLifecycle.listUseOverviews().map((overview) => ({
+    useKind: overview.useKind,
+    generation: overview.generation,
+    grants: overview.grants.map((grant): DataUseGrantView => {
+      const { userId: _userId, ...view } = grant;
+      return view;
+    }),
+  }));
+}

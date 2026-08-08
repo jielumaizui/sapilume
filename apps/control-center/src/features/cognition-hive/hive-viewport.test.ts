@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HiveCell } from '@sapilume/core/control-center-contract';
-import { centerHiveCell, fitHiveView, visibleHiveTileWindow } from './hive-viewport';
+import { centerHiveCell, fitHiveView, hiveTilePanDistance, visibleHiveTileWindow } from './hive-viewport';
 
 const cell = (axialQ: number, axialR: number): HiveCell => ({
   cognitionId: `${axialQ}:${axialR}`,
@@ -32,5 +32,10 @@ describe('Hive viewport', () => {
     expect(view.scale).toBeGreaterThanOrEqual(0.8);
     expect(view.pan.x).toBeCloseTo(viewport.width / 2);
     expect(centerHiveCell(cell(8, 0), viewport, 1).x).toBeLessThan(viewport.width / 2);
+  });
+
+  it('exposes the real tile pan distance instead of a rounded test guess', () => {
+    expect(hiveTilePanDistance(1)).toBeCloseTo(8 * 30 * Math.sqrt(3));
+    expect(hiveTilePanDistance(1)).toBeGreaterThan(400);
   });
 });
