@@ -4,12 +4,11 @@ import {
 } from '@sapilume/core/agent-connection-contract';
 import type { NeedsAttentionIssue } from '@sapilume/core/control-center-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import actionList from '../../components/action-list.module.css';
-import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { StatusBadge } from '../../components/StatusBadge';
 import { useInspector } from '../../inspector/InspectorProvider';
 import { translate as t } from '../../i18n';
+import diagnostics from '../diagnostics/diagnostics.module.css';
 
 export function NeedsAttentionPanel({
   issues,
@@ -20,8 +19,8 @@ export function NeedsAttentionPanel({
 }) {
   const { openInspector } = useInspector();
   return (
-    <section className={management.card} aria-labelledby="needs-attention-heading">
-      <header className={management.header}>
+    <section className={diagnostics.compactSection} aria-labelledby="needs-attention-heading">
+      <header className={diagnostics.sectionHeader}>
         <div>
           <p className={primitives.eyebrow}>{t('systemHealthSummary', locale)}</p>
           <h2 id="needs-attention-heading">{t('needsAttentionTitle', locale)}</h2>
@@ -31,9 +30,9 @@ export function NeedsAttentionPanel({
         </StatusBadge>
       </header>
       {issues.length === 0 ? (
-        <p className={actionList.empty}>{t('needsAttentionEmpty', locale)}</p>
+        <p className={diagnostics.empty}>{t('needsAttentionEmpty', locale)}</p>
       ) : (
-        <ul className={actionList.list}>
+        <ul className={diagnostics.timeline}>
           {issues.map((issue) => {
             const entry = (NEEDS_ATTENTION_REGISTRY as Record<string, AgentConnectionReasonEntry>)[
               issue.code

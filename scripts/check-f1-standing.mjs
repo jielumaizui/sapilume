@@ -19,6 +19,22 @@ function sha256(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
+function readProductEvidence(relativePath) {
+  if (
+    typeof relativePath !== 'string' ||
+    relativePath.length === 0 ||
+    relativePath.startsWith('/') ||
+    relativePath.split('/').includes('..')
+  ) {
+    return null;
+  }
+  try {
+    return readFileSync(resolve(repoRoot, relativePath), 'utf8');
+  } catch {
+    return null;
+  }
+}
+
 function verifyBlueprintIntegrity() {
   const failures = [];
   for (const line of readFileSync(sumsPath, 'utf8').split('\n')) {
@@ -41,6 +57,8 @@ function verifyBlueprintIntegrity() {
 const manifestText = readFileSync(manifestPath, 'utf8');
 const manifest = JSON.parse(manifestText);
 const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+const executionRecordText = readProductEvidence(manifest.gateReceipt?.executionRecord);
+const gateReceiptText = readProductEvidence(manifest.gateReceipt?.receiptPath);
 const documentTexts = Object.fromEntries(manifest.activeDocuments.map((document) => {
   const root = document.repository === 'product' ? repoRoot : blueprintRoot;
   return [`${document.repository}:${document.path}`, readFileSync(resolve(root, document.path), 'utf8')];
@@ -75,6 +93,8 @@ const failures = validateStandingSnapshot({
   documentTexts,
   designBaselinePath,
   designBaselineSha256: sha256(designBaselinePath),
+  executionRecordText,
+  gateReceiptText,
 });
 if (integrityFailures.length > 0) {
   failures.push(`blueprint integrity mismatches: ${integrityFailures.join(', ')}`);

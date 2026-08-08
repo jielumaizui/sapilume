@@ -2,6 +2,24 @@
   display: grid;
   min-width: 0;
   gap: var(--space-6);
+  animation: page-view-in var(--duration-view) var(--ease-spring) both;
+}
+
+@keyframes page-view-in {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+}
+
+@keyframes page-fade-in {
+  from { opacity: 0; }
+}
+
+:global(:root[data-motion='reduced']) .pageStack {
+  animation-name: page-fade-in;
+  animation-duration: var(--duration-fast);
+  animation-timing-function: ease-out;
 }
 
 .eyebrow {

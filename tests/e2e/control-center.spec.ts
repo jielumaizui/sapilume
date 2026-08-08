@@ -193,6 +193,13 @@ async function htmlLang(page: Page): Promise<string> {
 }
 
 async function expectNoSeriousAccessibilityViolations(page: Page, label: string): Promise<void> {
+  // Axe samples computed contrast at one animation frame. Settle the finite
+  // route transition first; motion timing is asserted independently.
+  await page.locator('[data-page-stack]').evaluate(async (element) => {
+    await Promise.all(
+      element.getAnimations().map((animation) => animation.finished.catch(() => undefined)),
+    );
+  });
   const result = await new AxeBuilder({ page }).analyze();
   const violations = result.violations
     .filter((violation) => violation.impact === 'serious' || violation.impact === 'critical')
@@ -218,7 +225,13 @@ const LAYOUT_ROUTES = [
   { path: '/agents', heading: { en: 'Agents', zh: 'Agent 接入' } },
   { path: '/data-privacy', heading: { en: 'Data & privacy', zh: '数据与隐私' } },
   { path: '/settings', heading: { en: 'Settings', zh: '系统设置' } },
-  { path: '/system', heading: { en: 'System & Diagnostics', zh: '系统与诊断' } },
+  {
+    path: '/system',
+    heading: {
+      en: 'See the garden—and the health of its roots.',
+      zh: '看见花园，也看见根系健康。',
+    },
+  },
 ] as const;
 
 async function setInterfaceConfiguration(
@@ -497,7 +510,7 @@ test('formal routes support deep links, refresh and browser history', async ({
 
   await page.goto(`${canonicalUrl}system`);
   await expect(
-    page.getByRole('heading', { name: 'System & Diagnostics', exact: true }),
+    page.getByRole('heading', { name: 'See the garden—and the health of its roots.', exact: true }),
   ).toBeVisible();
 
   await page.goto(`${canonicalUrl}route-that-does-not-exist`);
@@ -581,7 +594,7 @@ test('representative pages, Inspector and restore Dialog have no serious accessi
     ['/agents', 'Agents'],
     ['/data-privacy', 'Data & privacy'],
     ['/settings', 'Settings'],
-    ['/system', 'System & Diagnostics'],
+    ['/system', 'See the garden—and the health of its roots.'],
   ] as const;
   for (const [path, heading] of managementPages) {
     await navigateTo(page, path);
@@ -996,16 +1009,39 @@ test('needs attention, diagnostics and re-detect render and work', async ({
   await expectGardenHealthy(page);
   await navigateTo(page, '/system');
 
+  await expect(page.getByRole('heading', {
+    name: 'See the garden—and the health of its roots.',
+    exact: true,
+  })).toBeVisible();
+  const healthGrid = page.locator('[data-health-grid]');
+  await expect(healthGrid.locator('article')).toHaveCount(4);
+  await expect(healthGrid.locator('article').nth(0)).toContainText('Local Core');
+  await expect(healthGrid.locator('article').nth(1)).toContainText('Local database');
+  await expect(healthGrid.locator('article').nth(2)).toContainText('Source & cognition index');
+  await expect(healthGrid.locator('article').nth(3)).toContainText('Current runtime boundary');
+  await expect(page.locator('[data-diagnostic-log]')).toContainText('cognition.index');
+  await expect(page.locator('[data-future-note]')).toContainText('Evolution · Future capability');
+  await expect(page.locator('[data-page-stack]')).toHaveCSS('animation-duration', '0.36s');
+  await expect(page.locator('[data-page-stack]')).toHaveCSS(
+    'animation-timing-function',
+    'cubic-bezier(0.22, 0.82, 0.24, 1.08)',
+  );
+
+  const sessionResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/v1/session' && response.status() === 200,
+  );
+  await page.getByRole('button', { name: 'Run checks', exact: true }).click();
+  await sessionResponse;
+  await expect(page.getByText('Checks complete; the latest Core state is loaded.')).toBeVisible();
+
   await expect(
     page.getByRole('heading', { name: 'Needs attention', exact: true }),
   ).toBeVisible();
   await expect(page.getByText('Nothing needs your attention.')).toBeVisible();
 
-  await expect(
-    page.getByRole('heading', { name: 'Diagnostics', exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Diagnostics', exact: true })).toBeVisible();
   await expect(page.getByText('Core version')).toBeVisible();
-  await expect(page.getByText('Pending background jobs')).toBeVisible();
+  await expect(page.locator('[data-diagnostic-log]')).toContainText('background.work');
 
   await navigateTo(page, '/agents');
   await page.getByRole('button', { name: 'Re-detect', exact: true }).click();
@@ -1015,7 +1051,7 @@ test('needs attention, diagnostics and re-detect render and work', async ({
   await page.getByRole('button', { name: '中文', exact: true }).click();
   await navigateTo(page, '/system');
   await expect(page.getByRole('heading', { name: '需要处理', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '诊断', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '诊断', exact: true })).toBeVisible();
   await navigateTo(page, '/settings');
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await context.close();
@@ -1036,6 +1072,11 @@ test('Inspector keeps one URL, history and focus lifecycle across management pag
   await expect(page).toHaveURL(/\/agents\?inspect=agent&agentId=/);
   const inspector = page.getByRole('dialog', { name: 'Codex details' });
   await expect(inspector).toBeVisible();
+  await expect(inspector).toHaveCSS('animation-duration', '0.38s');
+  await expect(inspector).toHaveCSS(
+    'animation-timing-function',
+    'cubic-bezier(0.2, 0.82, 0.22, 1)',
+  );
   await expect(page.getByRole('button', { name: 'Close details' })).toBeFocused();
   await expect(inspector.getByText('Expected connection')).toBeVisible();
   await expect(inspector.getByText('Observed connection')).toBeVisible();
@@ -1389,7 +1430,11 @@ test('Project routing and Agent state remain coherent across pages and a Core re
   expect(canonicalUrl).toBe(addressBeforeRestart);
   await page.reload();
   await expect(
-    page.getByRole('heading', { level: 1, name: 'System & Diagnostics', exact: true }),
+    page.getByRole('heading', {
+      level: 1,
+      name: 'See the garden—and the health of its roots.',
+      exact: true,
+    }),
   ).toBeVisible();
 
   await navigateTo(page, '/');
@@ -1462,7 +1507,11 @@ test('desktop layout matrix stays intact across widths, languages and themes', a
           await expectResponsiveColumns(
             page,
             route.path,
-            route.path === '/' ? width <= 1280 : width < 1200,
+            route.path === '/'
+              ? width <= 1280
+              : route.path === '/system'
+                ? false
+                : width < 1200,
           );
         }
       }

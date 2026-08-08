@@ -493,7 +493,7 @@ export const ContextPackExplanationResponseSchema = z
     nativeTurnId: z.string().min(1),
     projectId: z.string().min(1),
     evaluatedAtMs: z.number().int().nonnegative(),
-    status: z.enum(['FROZEN', 'ON_DEMAND', 'HISTORICAL_DECISION_UNAVAILABLE']),
+    status: z.enum(['FROZEN', 'HISTORICAL_DECISION_UNAVAILABLE']),
     truncated: z.boolean(),
     decisions: z.array(z.object({
       cognitionId: z.string().min(1).nullable(),

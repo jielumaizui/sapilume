@@ -4782,20 +4782,15 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
 
     const onDemandDetail = await detailOf(onDemand.cognitionId);
     expect(onDemandDetail.statusCode, onDemandDetail.body).toBe(200);
-    expect(onDemandDetail.json()).toMatchObject({ contextPackId: prepared.packId });
-    const onDemandExplanation = await app.inject({
-      method: 'GET',
-      url: `/api/v1/context-packs/${encodeURIComponent(prepared.packId)}/explanation?projectId=${encodeURIComponent(projectId)}&cognitionId=${encodeURIComponent(onDemand.cognitionId)}&revisionId=${encodeURIComponent(onDemandDetail.json().cognitiveRevisionId as string)}`,
-      headers: readHeaders,
-    });
-    expect(onDemandExplanation.statusCode, onDemandExplanation.body).toBe(200);
-    expect(onDemandExplanation.json()).toMatchObject({
-      status: 'ON_DEMAND',
-      decisions: [{
-        cognitionId: onDemand.cognitionId,
-        outcome: 'EXCLUDED',
-        reasonCodes: ['EXCLUDED_LOW_RELEVANCE'],
-      }],
+    expect(onDemandDetail.json()).toMatchObject({ contextPackId: null });
+    expect(options.testing.context.explain({
+      packId: prepared.packId,
+      projectId,
+      cognitionId: onDemand.cognitionId,
+      revisionId: onDemandDetail.json().cognitiveRevisionId as string,
+    })).toMatchObject({
+      status: 'HISTORICAL_DECISION_UNAVAILABLE',
+      decisions: [],
     });
     expect((await detailOf(expired.cognitionId, otherProjectId)).statusCode).toBe(404);
     await app.close();

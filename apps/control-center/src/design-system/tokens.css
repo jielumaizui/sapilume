@@ -54,7 +54,11 @@
   --focus-ring-offset: 3px;
   --duration-fast: 120ms;
   --duration-normal: 220ms;
+  --duration-view: 360ms;
+  --duration-inspector: 380ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.22, 0.82, 0.24, 1.08);
+  --ease-inspector: cubic-bezier(0.2, 0.82, 0.22, 1);
   --layer-content: 1;
   --layer-topbar: 10;
   --layer-inspector: 80;

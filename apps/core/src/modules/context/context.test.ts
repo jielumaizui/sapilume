@@ -10,6 +10,7 @@ import type { CurrentCognitionRevision } from '../cognition/cognition-contract.j
 import {
   ContextDeadlineExceeded,
   ContextLexicalCandidateStale,
+  type PreparedContextPack,
   type ContextRequest,
 } from './context-contract.js';
 import { Context, ContextIndexStale } from './context.js';
@@ -324,25 +325,33 @@ describe('Context frozen pack owner (F1-08)', () => {
     expect(db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')?.count).toBe(0);
   });
 
-  it('finds persisted exclusions and evaluates missing top candidates against frozen owner facts', () => {
+  it('finds persisted exclusions and never substitutes current state for a missing frozen decision', () => {
+    let explanationPhase = false;
     revisions = [
-      revision('r-on-demand', { type: 'ProjectDecision' }),
       revision('r-agent-mismatch', {
         effectiveScope: 'PROJECT_AGENT',
         scopeAgentRegistrationId: 'agent-2',
       }),
-      revision('r-expired-on-demand', {
+      revision('r-expired', {
         temporalValidity: { kind: 'EXPIRES_AT', expiresAtMs: contextNowMs },
       }),
-      revision('r-created-later', { revisionCreatedAtMs: contextNowMs + 1 }),
+      revision('r-low-relevance', { type: 'ProcedureHypothesis' }),
     ];
-    candidateRefs = [{ revisionId: 'r-deleted', cognitionId: 'cognition-r-deleted' }];
+    candidateRefs = [
+      { revisionId: 'r-deleted', cognitionId: 'cognition-r-deleted' },
+      ...revisions.map((candidate) => ({
+        revisionId: candidate.revisionId,
+        cognitionId: candidate.cognitionId,
+      })),
+    ];
     context = new Context({
       repository: new SqliteContextRepository(db),
       lexicalCandidates: { contextCandidates: () => candidateRefs, appliedWatermark: () => '7' },
       cognition: {
-        readCurrent: () => [],
+        readCurrent: (revisionIds) =>
+          revisions.filter((candidate) => revisionIds.includes(candidate.revisionId)),
         inspectContextCandidate: (revisionId) => {
+          if (explanationPhase) throw new Error('current Cognition state was read for a frozen Pack');
           if (revisionId === 'r-deleted') {
             return {
                 kind: 'EXCLUDED',
@@ -364,63 +373,39 @@ describe('Context frozen pack owner (F1-08)', () => {
     });
     const prepared = context.prepare(request());
     context.commit(prepared, () => undefined);
+    explanationPhase = true;
+    // Simulate revision replacement, scope change and deletion after the Pack.
+    // Frozen explanations must now be entirely repository-owned.
+    revisions = [];
 
-    expect(context.explain({
-      packId: prepared.packId,
-      projectId: 'project-1',
-      cognitionId: 'cognition-r-deleted',
-    })?.decisions).toEqual([expect.objectContaining({
-      outcome: 'EXCLUDED', reasonCodes: ['EXCLUDED_SOURCE_DELETED'],
-    })]);
+    const expectedReasons = new Map([
+      ['cognition-r-deleted', 'EXCLUDED_SOURCE_DELETED'],
+      ['cognition-r-agent-mismatch', 'EXCLUDED_SCOPE_MISMATCH'],
+      ['cognition-r-expired', 'EXCLUDED_TEMPORALLY_EXPIRED'],
+      ['cognition-r-low-relevance', 'EXCLUDED_LOW_RELEVANCE'],
+    ]);
+    for (const [cognitionId, reasonCode] of expectedReasons) {
+      expect(context.latestPackForCognition({ projectId: 'project-1', cognitionId })).toBe(prepared.packId);
+      expect(context.explain({
+        packId: prepared.packId,
+        projectId: 'project-1',
+        cognitionId,
+      })).toMatchObject({
+        evaluatedAtMs: contextNowMs,
+        status: 'FROZEN',
+        decisions: [{ outcome: 'EXCLUDED', reasonCodes: [reasonCode] }],
+      });
+    }
+
     expect(context.latestPackForCognition({
       projectId: 'project-1',
-      cognitionId: 'cognition-r-deleted',
-    })).toBe(prepared.packId);
+      cognitionId: 'cognition-never-evaluated',
+    })).toBeNull();
     expect(context.explain({
       packId: prepared.packId,
       projectId: 'project-1',
-      cognitionId: 'cognition-r-on-demand',
-      revisionId: 'r-on-demand',
-    })).toMatchObject({
-      evaluatedAtMs: contextNowMs,
-      status: 'ON_DEMAND',
-      decisions: [{ reasonCodes: ['EXCLUDED_LOW_RELEVANCE'], outcome: 'EXCLUDED' }],
-    });
-    expect(context.latestPackForCognition({
-      projectId: 'project-1',
-      cognitionId: 'cognition-r-on-demand',
-    })).toBe(prepared.packId);
-    expect(context.explain({
-      packId: prepared.packId,
-      projectId: 'project-1',
-      cognitionId: 'cognition-r-on-demand',
-    })).toMatchObject({
-      status: 'HISTORICAL_DECISION_UNAVAILABLE',
-      decisions: [],
-    });
-    expect(context.explain({
-      packId: prepared.packId,
-      projectId: 'project-1',
-      cognitionId: 'cognition-r-agent-mismatch',
-      revisionId: 'r-agent-mismatch',
-    })).toMatchObject({
-      status: 'ON_DEMAND',
-      decisions: [{ reasonCodes: ['EXCLUDED_SCOPE_MISMATCH'] }],
-    });
-    expect(context.explain({
-      packId: prepared.packId,
-      projectId: 'project-1',
-      cognitionId: 'cognition-r-expired-on-demand',
-      revisionId: 'r-expired-on-demand',
-    })).toMatchObject({
-      status: 'ON_DEMAND',
-      decisions: [{ reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'] }],
-    });
-    expect(context.explain({
-      packId: prepared.packId,
-      projectId: 'project-1',
-      cognitionId: 'cognition-r-created-later',
-      revisionId: 'r-created-later',
+      cognitionId: 'cognition-never-evaluated',
+      revisionId: 'current-revision-that-must-not-be-read',
     })).toMatchObject({
       status: 'HISTORICAL_DECISION_UNAVAILABLE',
       decisions: [],
@@ -428,7 +413,7 @@ describe('Context frozen pack owner (F1-08)', () => {
     expect(context.explain({ packId: prepared.packId, projectId: 'other-project' })).toBeNull();
   });
 
-  it('checks the absolute deadline after a synchronous owner stage and again before commit', () => {
+  it('checks the absolute deadline after every synchronous transaction stage and rolls back overruns', () => {
     let monotonicNowMs = 0;
     let overrunCandidateRead = true;
     revisions = [revision('r-deadline')];
@@ -462,6 +447,47 @@ describe('Context frozen pack owner (F1-08)', () => {
     const prepared = context.prepare(request({ deadlineMs: 10 }));
     monotonicNowMs = 10;
     expect(() => context.commit(prepared, () => undefined)).toThrow(ContextDeadlineExceeded);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM ct_context_packs')?.n).toBe(0);
+
+    monotonicNowMs = 0;
+    const committerOverrun = context.prepare(request({
+      runId: 'run-committer-overrun',
+      nativeTurnId: 'turn-committer-overrun',
+      deadlineMs: 10,
+    }));
+    expect(() => context.commit(committerOverrun, () => {
+      monotonicNowMs = 10;
+    })).toThrow(ContextDeadlineExceeded);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM ct_context_packs')?.n).toBe(0);
+
+    monotonicNowMs = 0;
+    const persistenceOverrunRepository = new class extends SqliteContextRepository {
+      override persist(value: PreparedContextPack): void {
+        super.persist(value);
+        monotonicNowMs = 10;
+      }
+    }(db);
+    const persistenceOverrunContext = new Context({
+      repository: persistenceOverrunRepository,
+      lexicalCandidates: { contextCandidates: () => candidateRefs, appliedWatermark: () => '7' },
+      cognition: {
+        readCurrent: () => revisions,
+        inspectContextCandidate: () => null,
+        currentWatermark: () => '7',
+      },
+      outputBudgetChars: () => 2200,
+      maxItems: () => 20,
+      retentionDays: () => 30,
+      nowMs: () => contextNowMs,
+      deadlineNowMs: () => monotonicNowMs,
+    });
+    const persistenceOverrun = persistenceOverrunContext.prepare(request({
+      runId: 'run-persistence-overrun',
+      nativeTurnId: 'turn-persistence-overrun',
+      deadlineMs: 10,
+    }));
+    expect(() => persistenceOverrunContext.commit(persistenceOverrun, () => undefined))
+      .toThrow(ContextDeadlineExceeded);
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM ct_context_packs')?.n).toBe(0);
   });
 

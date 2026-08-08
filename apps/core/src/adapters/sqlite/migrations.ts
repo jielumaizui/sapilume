@@ -1,9 +1,11 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { userTextAuthorizesUserGlobalScope } from '../../modules/user-control/cognition-scope-authorization.js';
 import type { SqliteDatabase } from './database.js';
 
 const MIGRATION_NAME = /^(\d+)_[a-z0-9_]+\.sql$/;
 const F1_SOURCE_PROJECT_EVIDENCE_SPANS_MIGRATION = '0018_f1_source_project_evidence_spans.sql';
+const F1_SCOPE_PROVENANCE_INVARIANTS_MIGRATION = '0035_f1_scope_provenance_and_schema_invariants.sql';
 const FOREIGN_KEY_REBUILD_MIGRATIONS = new Set([
   '0033_f1_agent_registration_instances.sql',
   '0034_f1_temporal_validity.sql',
@@ -373,6 +375,79 @@ function normalizeHistoricalV17SourceTurnColumns(db: SqliteDatabase): void {
   }
 }
 
+/**
+ * Migration 0031 added immutable provenance columns but did not populate
+ * legacy USER_GLOBAL rows. Recover only evidence UserControl itself would
+ * have accepted: an explicit browser confirmation marker, or affirmative
+ * command text checked by the canonical parser. Command ownership alone is
+ * deliberately insufficient.
+ */
+function backfillHistoricalScopeAuthorization(db: SqliteDatabase): void {
+  const revisions = db.all<{
+    revision_id: string;
+    command_id: string | null;
+    channel: 'BROWSER' | 'MCP' | 'HOOK' | null;
+    command_text: string | null;
+    target_hint_json: string | null;
+  }>(`
+    SELECT revision.cognitive_revision_id AS revision_id,
+           command.command_id,
+           command.channel,
+           command.command_text,
+           command.target_hint_json
+    FROM cg_revisions AS revision
+    LEFT JOIN cg_explicit_commands AS command
+      ON command.operation_id = revision.created_by_operation_id
+    WHERE revision.effective_scope = 'USER_GLOBAL'
+      AND revision.scope_authorization_kind IS NULL
+      AND revision.scope_authorization_command_id IS NULL
+  `);
+
+  for (const revision of revisions) {
+    if (
+      revision.command_id === null ||
+      revision.channel === null ||
+      revision.command_text === null ||
+      revision.target_hint_json === null
+    ) {
+      throw new Error(
+        `migration 0035 predecessor: USER_GLOBAL revision ${revision.revision_id} has no auditable authorization evidence`,
+      );
+    }
+    let browserConfirmed = false;
+    try {
+      const target = JSON.parse(revision.target_hint_json) as unknown;
+      browserConfirmed = revision.channel === 'BROWSER' &&
+        typeof target === 'object' && target !== null &&
+        (target as Record<string, unknown>).scopeAuthorizationBasis === 'BROWSER_SCOPE_DIALOG';
+    } catch {
+      browserConfirmed = false;
+    }
+    const commandAuthorized = revision.channel !== 'HOOK' &&
+      userTextAuthorizesUserGlobalScope(revision.command_text);
+    const kind = browserConfirmed
+      ? 'BROWSER_SCOPE_DIALOG'
+      : commandAuthorized
+        ? 'COMMAND_TEXT'
+        : null;
+    if (kind === null) {
+      throw new Error(
+        `migration 0035 predecessor: USER_GLOBAL revision ${revision.revision_id} has no auditable authorization evidence`,
+      );
+    }
+    db.run(
+      `UPDATE cg_revisions
+       SET scope_authorization_kind = ?, scope_authorization_command_id = ?
+       WHERE cognitive_revision_id = ?
+         AND scope_authorization_kind IS NULL
+         AND scope_authorization_command_id IS NULL`,
+      kind,
+      revision.command_id,
+      revision.revision_id,
+    );
+  }
+}
+
 /** Highest migration version this build ships; restore compatibility gate. */
 export function highestAvailableMigrationVersion(migrationsDir: string): number {
   let highest = 0;
@@ -448,6 +523,9 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
         assertMigrationPrecondition(db, file);
         if (file === F1_SOURCE_PROJECT_EVIDENCE_SPANS_MIGRATION) {
           normalizeHistoricalV17SourceTurnColumns(db);
+        }
+        if (file === F1_SCOPE_PROVENANCE_INVARIANTS_MIGRATION) {
+          backfillHistoricalScopeAuthorization(db);
         }
         db.exec(sql);
         if (

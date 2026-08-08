@@ -232,7 +232,7 @@ export async function expectResponsiveColumns(
     await expectPairMode(cards.nth(0), cards.nth(1), stacked, 'Appearance preferences');
     return;
   }
-  const cards = page.locator('section[aria-labelledby="diagnostics-heading"] article');
+  const cards = page.locator('[data-health-grid] article');
   await expectPairMode(cards.nth(0), cards.nth(1), stacked, 'Diagnostics');
 }
 

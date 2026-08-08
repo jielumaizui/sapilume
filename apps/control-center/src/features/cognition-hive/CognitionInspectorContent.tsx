@@ -254,17 +254,12 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
               {contextExplanation.status === 'HISTORICAL_DECISION_UNAVAILABLE' ? (
                 <p>{t('contextExplanationUnavailable', locale)}</p>
               ) : (
-                <>
-                  {contextExplanation.status === 'ON_DEMAND' ? (
-                    <p>{t('contextExplanationOnDemand', locale)}</p>
-                  ) : null}
-                  {contextExplanation.decisions.map((decision) => (
+                contextExplanation.decisions.map((decision) => (
                     <div key={decision.cognitiveRevisionId ?? 'query'}>
                       <strong>{decision.outcome === 'INCLUDED' ? t('contextExplanationIncluded', locale) : t('contextExplanationExcluded', locale)}</strong>
                       <p>{decision.reasonCodes.map((code) => t(CONTEXT_REASON_LABELS[code], locale)).join(' · ')}</p>
                     </div>
-                  ))}
-                </>
+                  ))
               )}
             </div>
           )}

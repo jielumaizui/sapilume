@@ -36,6 +36,8 @@ interface SessionContextValue {
   loadState: SessionLoadState;
   loadFailure: SessionLoadFailure | null;
   refreshFailed: boolean;
+  /** Browser receipt time for the latest Core-confirmed snapshot. */
+  refreshedAtMs: number | null;
   refresh(): Promise<void>;
   replaceUserControl(next: UserControlState): void;
   replaceProjectCommand(result: ProjectCommandResponse): void;
@@ -50,6 +52,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [loadState, setLoadState] = useState<SessionLoadState>('loading');
   const [loadFailure, setLoadFailure] = useState<SessionLoadFailure | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [refreshedAtMs, setRefreshedAtMs] = useState<number | null>(null);
   const hasStableSession = useRef(false);
 
   const refresh = useCallback(async () => {
@@ -60,6 +63,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setLoadState('ready');
       setLoadFailure(null);
       setRefreshFailed(false);
+      setRefreshedAtMs(Date.now());
     } catch (error) {
       if (!hasStableSession.current) {
         setLoadFailure(classifySessionLoadFailure(error));
@@ -99,12 +103,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       replaceProjectCommand,
       replaceAgents,
       replaceDataUses,
+      refreshedAtMs,
     }),
     [
       loadState,
       loadFailure,
       refresh,
       refreshFailed,
+      refreshedAtMs,
       replaceAgents,
       replaceProjectCommand,
       replaceUserControl,

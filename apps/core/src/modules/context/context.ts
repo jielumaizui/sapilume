@@ -172,7 +172,10 @@ export class Context implements ContextPort {
     this.assertBeforeDeadline(prepared.deadlineMs);
     return this.dependencies.repository.transact(() => {
       this.dependencies.repository.persist(prepared);
-      return committer(prepared);
+      this.assertBeforeDeadline(prepared.deadlineMs);
+      const result = committer(prepared);
+      this.assertBeforeDeadline(prepared.deadlineMs);
+      return result;
     });
   }
 
@@ -196,56 +199,10 @@ export class Context implements ContextPort {
     if (decided !== undefined) {
       return { ...frozen, status: 'FROZEN', decisions: [decided] };
     }
-    if (input.revisionId === undefined) {
-      return { ...frozen, status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] };
-    }
-    const inspection = this.dependencies.cognition.inspectContextCandidate(input.revisionId);
-    if (inspection === null) {
-      return { ...frozen, status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] };
-    }
-    if (inspection.kind === 'EXCLUDED') {
-      return inspection.cognitionId !== input.cognitionId
-        ? { ...frozen, status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] }
-        : {
-            ...frozen,
-            status: 'ON_DEMAND',
-            decisions: [{
-              cognitionId: inspection.cognitionId,
-              revisionId: inspection.revisionId,
-              outcome: 'EXCLUDED',
-              reasonCodes: [inspection.reasonCode],
-              item: null,
-            }],
-          };
-    }
-    const revision = inspection.revision;
-    if (
-      revision.cognitionId !== input.cognitionId ||
-      revision.revisionCreatedAtMs > frozen.evaluatedAtMs
-    ) {
-      return { ...frozen, status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] };
-    }
-    // The pack intentionally does not persist task text. The shared evaluator
-    // can still judge every owner fact that is frozen in the Pack; a current
-    // revision that passes them but had no decision was outside the bounded
-    // top candidate set and is therefore honestly low-relevance, never a
-    // retroactive member.
-    const reasonCode = exclusionReason(revision, {
-      projectId: frozen.projectId,
-      agentRegistrationId: frozen.agentRegistrationId,
-      hasTaskTerms: false,
-    }, frozen.evaluatedAtMs) ?? 'EXCLUDED_LOW_RELEVANCE';
-    return {
-      ...frozen,
-      status: 'ON_DEMAND',
-      decisions: [{
-        cognitionId: revision.cognitionId,
-        revisionId: revision.revisionId,
-        outcome: 'EXCLUDED',
-        reasonCodes: [reasonCode],
-        item: null,
-      }],
-    };
+    // Absence is itself frozen truth: this Cognition was not evaluated for
+    // this Pack. Current Cognition state must never be used to invent a past
+    // scope, lifecycle, deletion or relevance decision.
+    return { ...frozen, status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] };
   }
 
   latestPackForCognition(input: { projectId: string; cognitionId: string }): string | null {

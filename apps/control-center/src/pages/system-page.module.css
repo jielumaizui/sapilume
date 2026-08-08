@@ -1,0 +1,14 @@
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.actions button {
+  margin-top: 0;
+}
+
+@media (max-width: 860px) {
+  .actions { justify-content: flex-start; }
+}

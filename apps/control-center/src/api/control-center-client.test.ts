@@ -819,7 +819,7 @@ describe('ControlCenterClient F1-02 commands', () => {
           nativeTurnId: 'turn-1',
           projectId: 'project-1',
           evaluatedAtMs: 1_700_000_000_000,
-          status: 'ON_DEMAND',
+          status: 'FROZEN',
           truncated: false,
           decisions: [{
             cognitionId: 'cognition-1',
@@ -842,7 +842,7 @@ describe('ControlCenterClient F1-02 commands', () => {
     );
 
     expect(explanation).toMatchObject({
-      status: 'ON_DEMAND',
+      status: 'FROZEN',
       packIdentity: 'pack-identity-1',
       nativeTurnId: 'turn-1',
     });

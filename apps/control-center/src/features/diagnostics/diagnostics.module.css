@@ -1,75 +1,152 @@
-.healthHero {
-  display: flex;
-  min-height: 210px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 32px;
+.diagnostics {
+  display: grid;
+  min-width: 0;
+  gap: 18px;
+}
+
+.healthGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: 14px;
+}
+
+.healthCard {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 12px minmax(0, 1fr);
+  gap: 12px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  padding: clamp(28px, 4vw, 48px);
-  background:
-    radial-gradient(circle at 88% 18%, color-mix(in srgb, var(--sun) 23%, transparent), transparent 18rem),
-    linear-gradient(140deg, var(--surface), var(--surface-soft));
-  box-shadow: var(--shadow-soft);
+  border-radius: 15px 22px;
+  padding: 17px;
+  background: var(--surface);
 }
 
-.healthHero h2 {
-  margin-bottom: 12px;
-  font-family: var(--font-display-mixed);
-  font-size: clamp(2rem, 3vw, 3rem);
-  font-weight: 500;
+.healthDot {
+  width: 10px;
+  height: 10px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--healthy-ink);
 }
 
-.healthHero p:last-child {
-  max-width: 700px;
-  margin-bottom: 0;
+.healthCard[data-health-tone='attention'] .healthDot,
+.healthCard[data-health-tone='progress'] .healthDot { background: var(--attention-ink); }
+.healthCard[data-health-tone='limited'] .healthDot { background: var(--limited-ink); }
+.healthCard[data-health-tone='failed'] .healthDot {
+  border-radius: 2px;
+  background: var(--failed-ink);
+}
+
+.healthCard strong,
+.healthCard small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.healthCard small {
+  margin-top: 3px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.log {
+  overflow-x: auto;
+  border-radius: 16px;
+  padding: 18px;
+  background: #2f352f;
+  color: #e3e9dc;
+  font: 12px/1.9 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+}
+
+.log time { color: #e0b76b; }
+.log span { color: #c9d9bf; }
+
+.futureNote {
+  display: grid;
+  gap: 3px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 14px;
+  padding: 15px;
   color: var(--muted);
 }
 
-.metricGrid {
+.futureNote strong { color: var(--ink); }
+
+.compactSection {
   min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 28px;
-  padding: clamp(24px, 3vw, 38px);
-  background: var(--surface);
-  box-shadow: var(--shadow-soft);
+  border-top: 1px solid var(--line);
+  padding: 22px 0 0;
 }
 
-.metricGrid > div {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 18px;
+.sectionHeader {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 18px;
 }
 
-.metricGrid article {
+.sectionHeader h2 { margin: 0; }
+
+.sectionStatus {
+  max-width: 520px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  text-align: right;
+}
+
+.counterList {
   display: grid;
-  min-height: 112px;
-  align-content: space-between;
-  border: 1px solid var(--line);
-  border-radius: 19px;
-  padding: 17px 19px;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.counterList div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: 12px;
+  padding: 10px 12px;
   background: var(--surface-soft);
 }
 
-.metricGrid article span {
+.counterList dt { color: var(--muted); font-size: 0.78rem; }
+.counterList dd { margin: 0; color: var(--forest); font-weight: 800; }
+.compactSection details { color: var(--muted); }
+.compactSection details dl { display: grid; grid-template-columns: minmax(130px, auto) minmax(0, 1fr); gap: 6px 18px; }
+.compactSection details dd { margin: 0; overflow-wrap: anywhere; }
+
+.empty {
+  margin: 14px 0 0;
   color: var(--muted);
-  font-size: 0.78rem;
 }
 
-.metricGrid article strong {
-  overflow-wrap: anywhere;
-  color: var(--forest);
-  font-size: 1.35rem;
+.timeline {
+  display: grid;
+  gap: 0;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
 }
 
-@media (max-width: 1199px) {
-  .metricGrid > div {
-    grid-template-columns: 1fr;
-  }
+.timeline li {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
 
-  .healthHero {
-    align-items: start;
-    flex-direction: column;
-  }
+.timeline li > div { display: grid; min-width: 0; gap: 3px; }
+.timeline span { color: var(--muted); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+@media (max-width: 700px) {
+  .sectionHeader,
+  .timeline li { grid-template-columns: 1fr; }
+  .sectionHeader { display: grid; }
+  .sectionStatus { text-align: left; }
 }

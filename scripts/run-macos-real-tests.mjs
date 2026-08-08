@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -22,23 +22,12 @@ const keychainPath = join(tempRoot, 'isolated-test.keychain-db');
 const launchdLabel = `com.sapilume.core.test.${runId}`;
 const launchdTarget = `gui/${uid}/${launchdLabel}`;
 
-function cleanStaleTempRoots() {
-  for (const entry of readdirSync(tmpdir())) {
-    if (!entry.startsWith(tempPrefix)) continue;
-    const target = resolve(tmpdir(), entry);
-    if (resolve(target, '..') !== resolve(tmpdir())) continue;
-    if (target === tempRoot) continue;
-    rmSync(target, { recursive: true, force: true });
-  }
-}
-
 function cleanup() {
   spawnSync('launchctl', ['bootout', launchdTarget], { stdio: 'ignore' });
   spawnSync('/usr/bin/security', ['delete-keychain', keychainPath], { stdio: 'ignore' });
   rmSync(tempRoot, { recursive: true, force: true });
 }
 
-cleanStaleTempRoots();
 console.log('Authorized real macOS integration scope:');
 console.log(`- dedicated temporary Keychain: ${keychainPath}`);
 console.log(`- launchd domain and exact label: ${launchdTarget}`);

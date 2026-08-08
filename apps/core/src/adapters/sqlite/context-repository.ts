@@ -220,11 +220,11 @@ export class SqliteContextRepository implements ContextRepository {
       `SELECT pack.pack_id
        FROM ct_context_packs AS pack
        WHERE pack.project_id = ? AND pack.invalidated_at_ms IS NULL
-       ORDER BY CASE WHEN EXISTS (
+         AND EXISTS (
            SELECT 1 FROM ct_context_decisions AS decision
            WHERE decision.pack_id = pack.pack_id AND decision.cognition_id = ?
-         ) THEN 0 ELSE 1 END,
-         pack.created_at_ms DESC, pack.pack_id DESC LIMIT 1`,
+         )
+       ORDER BY pack.created_at_ms DESC, pack.pack_id DESC LIMIT 1`,
       input.projectId,
       input.cognitionId,
     )?.pack_id ?? null;

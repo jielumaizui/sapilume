@@ -1074,6 +1074,49 @@ describe('sqlite adapter', () => {
     ).toEqual({ kind: null, command_id: null });
   });
 
+  it('refuses migration 0035 when command ownership exists without user-global authorization evidence', () => {
+    db = openDatabase(join(dir, 'ambiguous-global.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'v30-ambiguous-global', 30));
+    db.exec(`
+      INSERT INTO cg_triggers
+        (trigger_id, kind, observed_deletion_generation, processor_version, priority, created_at_ms)
+      VALUES ('trigger-ambiguous', 'EXPLICIT_COMMAND', 0, 'legacy-fixture', 100, 1);
+      INSERT INTO cg_operations
+        (operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms, terminal_at_ms)
+      VALUES ('operation-ambiguous', 'trigger-ambiguous', 'completed',
+              'sha256:ambiguous', 1, 1, 1);
+      INSERT INTO cg_explicit_commands
+        (command_id, operation_id, channel, command_kind, command_text,
+         caller_idempotency_key, target_hint_json, created_at_ms)
+      VALUES ('command-ambiguous', 'operation-ambiguous', 'BROWSER', 'CHANGE_SCOPE',
+              'Keep this for the current project.', 'migration-ambiguous',
+              '{"requestedScope":"USER_GLOBAL"}', 1);
+      INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle, created_at_ms)
+      VALUES ('cognition-ambiguous', 'revision-ambiguous', 'ACTIVE', 1);
+      INSERT INTO cg_revisions
+        (cognitive_revision_id, cognition_id, revision_no, statement, type, effective_scope,
+         scope_project_id, scope_agent_registration_id, allowed_influence_json,
+         temporal_validity, uncertainty, assertion, created_by_operation_id, created_at_ms)
+      VALUES ('revision-ambiguous', 'cognition-ambiguous', 1, 'ambiguous global fact',
+              'UserPreference', 'USER_GLOBAL', 'project-ambiguous', NULL, '["RETRIEVAL"]',
+              'STANDING', 'LOW', 'USER_CONFIRMED', 'operation-ambiguous', 1);
+    `);
+
+    expect(() => runMigrations(db, defaultMigrationsDir)).toThrow(
+      /migration 0035 predecessor: USER_GLOBAL revision revision-ambiguous has no auditable authorization evidence/,
+    );
+    expect(
+      db.get<{ version: number | null }>('SELECT MAX(version) AS version FROM app_schema_migrations'),
+    ).toEqual({ version: 34 });
+    expect(
+      db.get<{ kind: string | null; command_id: string | null }>(
+        `SELECT scope_authorization_kind AS kind,
+                scope_authorization_command_id AS command_id
+         FROM cg_revisions WHERE cognitive_revision_id = 'revision-ambiguous'`,
+      ),
+    ).toEqual({ kind: null, command_id: null });
+  });
+
   it('audits the published 0030-0032 schema before serving a tampered database', () => {
     db = openDatabase(join(dir, 'tampered-schema.db'), 5000);
     runMigrations(db, defaultMigrationsDir);
@@ -2061,8 +2104,8 @@ describe('sqlite adapter', () => {
         (command_id, operation_id, channel, command_kind, command_text,
          caller_idempotency_key, target_hint_json, created_at_ms)
       VALUES ('command-user-global', 'operation-user-global', 'BROWSER', 'CHANGE_SCOPE',
-              'Use this across my projects', 'migration-user-global',
-              '{"requestedScope":"USER_GLOBAL","scopeAuthorizationBasis":"BROWSER_SCOPE_DIALOG"}', 1);
+              'Use this across all projects.', 'migration-user-global',
+              '{"requestedScope":"USER_GLOBAL"}', 1);
     `);
     db.run(
       `INSERT INTO cg_cognitions
@@ -2108,7 +2151,7 @@ describe('sqlite adapter', () => {
          FROM cg_revisions WHERE cognitive_revision_id = 'revision-user-global'`,
       ),
     ).toEqual({
-      scope_authorization_kind: 'BROWSER_SCOPE_DIALOG',
+      scope_authorization_kind: 'COMMAND_TEXT',
       scope_authorization_command_id: 'command-user-global',
     });
     expect(

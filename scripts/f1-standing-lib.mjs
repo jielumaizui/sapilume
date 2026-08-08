@@ -1,7 +1,15 @@
 import { createHash } from 'node:crypto';
 
-export const STANDING_SCHEMA_VERSION = 'sapilume.f1-standing.v1';
-export const RECEIPT_SCHEMA_VERSION = 'sapilume.f1-standing-receipt.v1';
+export const STANDING_SCHEMA_VERSION = 'sapilume.f1-standing.v2';
+export const RECEIPT_SCHEMA_VERSION = 'sapilume.f1-standing-receipt.v2';
+export const GATE_RECEIPT_SCHEMA_VERSION = 'sapilume.f1-gate-receipt.v1';
+export const REQUIRED_GATE_COMMANDS = Object.freeze([
+  'pnpm test',
+  'pnpm typecheck',
+  'pnpm test:e2e',
+  'pnpm test:performance',
+  'git diff --check',
+]);
 export const STANDING_BLOCK_BEGIN = '<!-- SAPILUME_CURRENT_STANDING_BEGIN -->';
 export const STANDING_BLOCK_END = '<!-- SAPILUME_CURRENT_STANDING_END -->';
 
@@ -29,7 +37,22 @@ const MANIFEST_KEYS = [
 const RECEIPT_KEYS = ['schemaVersion', 'blueprintCommit', 'blueprintManifestSha256'];
 const STANDING_KEYS = Object.keys(EXACT_STANDING);
 const DOCUMENT_KEYS = ['repository', 'path'];
-const GATE_RECEIPT_KEYS = ['id', 'executionRecord', 'commands'];
+const GATE_RECEIPT_KEYS = [
+  'id',
+  'executionRecord',
+  'executionRecordSha256',
+  'receiptPath',
+  'receiptSha256',
+  'requiredCommands',
+];
+const GATE_EVIDENCE_KEYS = [
+  'schemaVersion',
+  'id',
+  'reviewedProductCommit',
+  'executedAt',
+  'commands',
+];
+const GATE_COMMAND_KEYS = ['command', 'outcome', 'evidence'];
 const DESIGN_BASELINE_KEYS = ['path', 'sha256'];
 
 const ACTIVE_CONTRADICTIONS = [
@@ -64,6 +87,17 @@ function exactKeys(value, keys, label, failures) {
 
 function isFullCommit(value) {
   return typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+}
+
+function isSha256(value) {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+}
+
+function isSafeProductPath(value) {
+  return typeof value === 'string' &&
+    value.length > 0 &&
+    !value.startsWith('/') &&
+    !value.split('/').includes('..');
 }
 
 export function sha256Text(text) {
@@ -137,7 +171,7 @@ export function validateStandingSnapshot(snapshot) {
   if (!isFullCommit(receipt.blueprintCommit)) {
     failures.push('receipt.blueprintCommit: full 40-character commit required');
   }
-  if (typeof receipt.blueprintManifestSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(receipt.blueprintManifestSha256)) {
+  if (!isSha256(receipt.blueprintManifestSha256)) {
     failures.push('receipt.blueprintManifestSha256: sha256 required');
   } else if (receipt.blueprintManifestSha256 !== snapshot.blueprintManifestSha256) {
     failures.push('receipt.blueprintManifestSha256: does not match the active manifest bytes');
@@ -168,11 +202,93 @@ export function validateStandingSnapshot(snapshot) {
     if (typeof manifest.gateReceipt.id !== 'string' || manifest.gateReceipt.id.length === 0) {
       failures.push('manifest.gateReceipt.id: non-empty string required');
     }
-    if (typeof manifest.gateReceipt.executionRecord !== 'string' || manifest.gateReceipt.executionRecord.length === 0) {
-      failures.push('manifest.gateReceipt.executionRecord: non-empty path required');
+    if (!isSafeProductPath(manifest.gateReceipt.executionRecord)) {
+      failures.push('manifest.gateReceipt.executionRecord: safe product-relative path required');
     }
-    if (!Array.isArray(manifest.gateReceipt.commands) || manifest.gateReceipt.commands.length === 0) {
-      failures.push('manifest.gateReceipt.commands: non-empty array required');
+    if (!isSafeProductPath(manifest.gateReceipt.receiptPath)) {
+      failures.push('manifest.gateReceipt.receiptPath: safe product-relative path required');
+    }
+    if (!isSha256(manifest.gateReceipt.executionRecordSha256)) {
+      failures.push('manifest.gateReceipt.executionRecordSha256: sha256 required');
+    }
+    if (!isSha256(manifest.gateReceipt.receiptSha256)) {
+      failures.push('manifest.gateReceipt.receiptSha256: sha256 required');
+    }
+    if (JSON.stringify(manifest.gateReceipt.requiredCommands) !== JSON.stringify(REQUIRED_GATE_COMMANDS)) {
+      failures.push('manifest.gateReceipt.requiredCommands: exact required command set and order required');
+    }
+    const executionRecordKey = `product:${manifest.gateReceipt.executionRecord}`;
+    if (!Array.isArray(manifest.activeDocuments) || !manifest.activeDocuments.some(
+      (document) => `${document.repository}:${document.path}` === executionRecordKey,
+    )) {
+      failures.push('manifest.gateReceipt.executionRecord: must be an active product document');
+    }
+    for (const evidencePath of [
+      manifest.gateReceipt.executionRecord,
+      manifest.gateReceipt.receiptPath,
+    ]) {
+      if (
+        !Array.isArray(manifest.allowedProductPathsAfterReview) ||
+        !manifest.allowedProductPathsAfterReview.includes(evidencePath)
+      ) {
+        failures.push(`manifest.gateReceipt: ${String(evidencePath)} is outside the post-review evidence boundary`);
+      }
+    }
+
+    if (typeof snapshot.executionRecordText !== 'string') {
+      failures.push('gate execution record: file missing or unreadable');
+    } else if (sha256Text(snapshot.executionRecordText) !== manifest.gateReceipt.executionRecordSha256) {
+      failures.push('gate execution record: sha256 does not match manifest');
+    }
+    if (typeof snapshot.gateReceiptText !== 'string') {
+      failures.push('gate receipt: file missing or unreadable');
+    } else if (sha256Text(snapshot.gateReceiptText) !== manifest.gateReceipt.receiptSha256) {
+      failures.push('gate receipt: sha256 does not match manifest');
+    }
+
+    let gateEvidence = null;
+    if (typeof snapshot.gateReceiptText === 'string') {
+      try {
+        gateEvidence = JSON.parse(snapshot.gateReceiptText);
+      } catch (error) {
+        failures.push(`gate receipt: invalid JSON (${error instanceof Error ? error.message : String(error)})`);
+      }
+    }
+    if (exactKeys(gateEvidence, GATE_EVIDENCE_KEYS, 'gate receipt', failures)) {
+      if (gateEvidence.schemaVersion !== GATE_RECEIPT_SCHEMA_VERSION) {
+        failures.push(`gate receipt: unsupported schemaVersion ${String(gateEvidence.schemaVersion)}`);
+      }
+      if (gateEvidence.id !== manifest.gateReceipt.id) {
+        failures.push('gate receipt.id: does not match manifest');
+      }
+      if (gateEvidence.reviewedProductCommit !== manifest.reviewedProductCommit) {
+        failures.push('gate receipt.reviewedProductCommit: does not match reviewed product commit');
+      }
+      if (Number.isNaN(Date.parse(gateEvidence.executedAt))) {
+        failures.push('gate receipt.executedAt: ISO timestamp required');
+      } else if (
+        !Number.isNaN(Date.parse(manifest.evidenceTimestamp)) &&
+        Date.parse(gateEvidence.executedAt) > Date.parse(manifest.evidenceTimestamp)
+      ) {
+        failures.push('gate receipt.executedAt: cannot be later than manifest evidenceTimestamp');
+      }
+      if (!Array.isArray(gateEvidence.commands)) {
+        failures.push('gate receipt.commands: expected array');
+      } else {
+        const actualCommands = gateEvidence.commands.map((entry) => entry?.command);
+        if (JSON.stringify(actualCommands) !== JSON.stringify(REQUIRED_GATE_COMMANDS)) {
+          failures.push('gate receipt.commands: exact required command set and order required');
+        }
+        for (const [index, entry] of gateEvidence.commands.entries()) {
+          if (!exactKeys(entry, GATE_COMMAND_KEYS, `gate receipt.commands[${index}]`, failures)) continue;
+          if (entry.outcome !== 'PASS') {
+            failures.push(`gate receipt.commands[${index}].outcome: PASS required`);
+          }
+          if (typeof entry.evidence !== 'string' || entry.evidence.trim().length === 0) {
+            failures.push(`gate receipt.commands[${index}].evidence: non-empty string required`);
+          }
+        }
+      }
     }
   }
   if (!Array.isArray(manifest.activeDocuments) || manifest.activeDocuments.length === 0) {

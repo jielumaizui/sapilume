@@ -136,7 +136,7 @@ export interface ContextPackExplanation {
   readonly nativeTurnId: string;
   readonly projectId: string;
   readonly evaluatedAtMs: number;
-  readonly status: 'FROZEN' | 'ON_DEMAND' | 'HISTORICAL_DECISION_UNAVAILABLE';
+  readonly status: 'FROZEN' | 'HISTORICAL_DECISION_UNAVAILABLE';
   readonly truncated: boolean;
   readonly decisions: readonly ContextExplanationDecision[];
   /** Internal evaluator input; never crosses the Browser boundary. */

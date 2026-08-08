@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  GATE_RECEIPT_SCHEMA_VERSION,
   RECEIPT_SCHEMA_VERSION,
+  REQUIRED_GATE_COMMANDS,
   STANDING_SCHEMA_VERSION,
   sha256Text,
   standingBlock,
@@ -11,32 +13,63 @@ import {
 const productCommit = '1'.repeat(40);
 const blueprintCommit = '2'.repeat(40);
 const baselinePath = '/design/concept-a-lumen-garden-refined.html';
-const manifest = {
-  schemaVersion: STANDING_SCHEMA_VERSION,
-  standing: {
-    slice: 'F1-11',
-    designStatus: 'VERIFIED',
-    implementationStatus: 'IMPLEMENTED',
-    reviewStatus: 'REMEDIATED',
-    mvpStatus: 'COMPLETE',
-    webParityStatus: 'IMPLEMENTED_PENDING_USER_VISUAL_SIGNOFF',
-    cutoverStatus: 'NOT_STARTED',
-    releaseStatus: 'NOT_STARTED',
-  },
+const gateEvidence = {
+  schemaVersion: GATE_RECEIPT_SCHEMA_VERSION,
+  id: 'f1-full-remediation-2026-08-09',
   reviewedProductCommit: productCommit,
-  evidenceTimestamp: '2026-08-09T02:00:00+08:00',
-  gateReceipt: {
-    id: 'f1-full-remediation-2026-08-09',
-    executionRecord: 'docs/f1-execution-record.md',
-    commands: ['pnpm test'],
-  },
-  activeDocuments: [
-    { repository: 'product', path: 'README.md' },
-    { repository: 'blueprint', path: 'README.md' },
-  ],
-  allowedProductPathsAfterReview: ['docs/f1-standing-receipt.json'],
-  designBaseline: { path: baselinePath, sha256: '3'.repeat(64) },
+  executedAt: '2026-08-09T01:59:00+08:00',
+  commands: REQUIRED_GATE_COMMANDS.map((command) => ({
+    command,
+    outcome: 'PASS',
+    evidence: `verified ${command}`,
+  })),
 };
+
+function makeManifest() {
+  const value = {
+    schemaVersion: STANDING_SCHEMA_VERSION,
+    standing: {
+      slice: 'F1-11',
+      designStatus: 'VERIFIED',
+      implementationStatus: 'IMPLEMENTED',
+      reviewStatus: 'REMEDIATED',
+      mvpStatus: 'COMPLETE',
+      webParityStatus: 'IMPLEMENTED_PENDING_USER_VISUAL_SIGNOFF',
+      cutoverStatus: 'NOT_STARTED',
+      releaseStatus: 'NOT_STARTED',
+    },
+    reviewedProductCommit: productCommit,
+    evidenceTimestamp: '2026-08-09T02:00:00+08:00',
+    gateReceipt: {
+      id: gateEvidence.id,
+      executionRecord: 'docs/f1-execution-record.md',
+      executionRecordSha256: '',
+      receiptPath: 'docs/f1-gate-receipt.json',
+      receiptSha256: '',
+      requiredCommands: [...REQUIRED_GATE_COMMANDS],
+    },
+    activeDocuments: [
+      { repository: 'product', path: 'README.md' },
+      { repository: 'product', path: 'docs/f1-execution-record.md' },
+      { repository: 'blueprint', path: 'README.md' },
+    ],
+    allowedProductPathsAfterReview: [
+      'README.md',
+      'docs/f1-execution-record.md',
+      'docs/f1-gate-receipt.json',
+      'docs/f1-standing-receipt.json',
+    ],
+    designBaseline: { path: baselinePath, sha256: '3'.repeat(64) },
+  };
+  const executionRecordText = `# Execution\n${standingBlock(value)}\n`;
+  const gateReceiptText = `${JSON.stringify(gateEvidence, null, 2)}\n`;
+  value.gateReceipt.executionRecordSha256 = sha256Text(executionRecordText);
+  value.gateReceipt.receiptSha256 = sha256Text(gateReceiptText);
+  return { value, executionRecordText, gateReceiptText };
+}
+
+const built = makeManifest();
+const manifest = built.value;
 const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
 const receipt = {
   schemaVersion: RECEIPT_SCHEMA_VERSION,
@@ -45,9 +78,10 @@ const receipt = {
 };
 
 function validSnapshot() {
-  const block = standingBlock(manifest);
+  const value = structuredClone(manifest);
+  const block = standingBlock(value);
   return {
-    manifest: structuredClone(manifest),
+    manifest: value,
     receipt: structuredClone(receipt),
     blueprintManifestSha256: receipt.blueprintManifestSha256,
     productHead: '4'.repeat(40),
@@ -56,18 +90,28 @@ function validSnapshot() {
     reviewedProductIsAncestor: true,
     productClean: true,
     blueprintClean: true,
-    productPathsAfterReview: ['docs/f1-standing-receipt.json'],
+    productPathsAfterReview: [...value.allowedProductPathsAfterReview],
     blueprintIntegrityValid: true,
     documentTexts: {
       'product:README.md': `# Product\n${block}\n`,
+      'product:docs/f1-execution-record.md': built.executionRecordText,
       'blueprint:README.md': `# Blueprint\n${block}\n`,
     },
     designBaselinePath: baselinePath,
     designBaselineSha256: '3'.repeat(64),
+    executionRecordText: built.executionRecordText,
+    gateReceiptText: built.gateReceiptText,
   };
 }
 
-test('accepts one exact manifest, receipt, document block and reviewed ancestor', () => {
+function replaceGateReceipt(value, mutate) {
+  const parsed = JSON.parse(value.gateReceiptText);
+  mutate(parsed);
+  value.gateReceiptText = `${JSON.stringify(parsed, null, 2)}\n`;
+  value.manifest.gateReceipt.receiptSha256 = sha256Text(value.gateReceiptText);
+}
+
+test('accepts one exact manifest, hashed gate evidence, document block and reviewed ancestor', () => {
   assert.deepEqual(validateStandingSnapshot(validSnapshot()), []);
 });
 
@@ -85,6 +129,19 @@ for (const [name, mutate, expected] of [
   ['broken blueprint integrity', (value) => { value.blueprintIntegrityValid = false; }, 'integrity'],
   ['changed design original', (value) => { value.designBaselineSha256 = '8'.repeat(64); }, 'original HTML digest changed'],
   ['unknown standing field', (value) => { value.manifest.standing.extra = 'fake-green'; }, 'manifest.standing: keys'],
+  ['missing execution record', (value) => { value.executionRecordText = null; }, 'file missing or unreadable'],
+  ['tampered execution record', (value) => { value.executionRecordText += 'tampered\n'; }, 'sha256 does not match'],
+  ['missing gate receipt', (value) => { value.gateReceiptText = null; }, 'file missing or unreadable'],
+  ['tampered gate receipt', (value) => { value.gateReceiptText += ' '; }, 'sha256 does not match'],
+  ['unsafe execution path', (value) => { value.manifest.gateReceipt.executionRecord = '../pass.md'; }, 'safe product-relative path'],
+  ['invented command set', (value) => { value.manifest.gateReceipt.requiredCommands = ['echo pass']; }, 'exact required command set'],
+  ['echo-pass gate evidence', (value) => replaceGateReceipt(value, (gate) => { gate.commands[0].command = 'echo pass'; }), 'exact required command set'],
+  ['failed gate command', (value) => replaceGateReceipt(value, (gate) => { gate.commands[1].outcome = 'FAIL'; }), 'PASS required'],
+  ['empty gate evidence', (value) => replaceGateReceipt(value, (gate) => { gate.commands[2].evidence = ''; }), 'non-empty string'],
+  ['stale gate commit', (value) => replaceGateReceipt(value, (gate) => { gate.reviewedProductCommit = '9'.repeat(40); }), 'does not match reviewed product commit'],
+  ['extra gate command', (value) => replaceGateReceipt(value, (gate) => { gate.commands.push({ command: 'echo pass', outcome: 'PASS', evidence: 'fake' }); }), 'exact required command set'],
+  ['duplicate gate command', (value) => replaceGateReceipt(value, (gate) => { gate.commands[1] = structuredClone(gate.commands[0]); }), 'exact required command set'],
+  ['wrong gate id', (value) => replaceGateReceipt(value, (gate) => { gate.id = 'other'; }), 'does not match manifest'],
 ]) {
   test(`rejects ${name}`, () => {
     const value = validSnapshot();

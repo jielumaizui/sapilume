@@ -6,7 +6,7 @@
   justify-content: flex-end;
   background: color-mix(in srgb, var(--paper-deep) 56%, transparent);
   backdrop-filter: blur(4px);
-  animation: scrim-in var(--duration-normal) ease-out both;
+  animation: scrim-in 260ms ease-out both;
 }
 
 .panel {
@@ -17,7 +17,7 @@
   background: var(--surface);
   box-shadow: -24px 0 70px color-mix(in srgb, var(--paper-deep) 45%, transparent);
   color: var(--ink);
-  animation: panel-in var(--duration-normal) var(--ease-out) both;
+  animation: panel-in var(--duration-inspector) var(--ease-inspector) both;
 }
 
 .header {
@@ -116,10 +116,16 @@
   to { transform: translateX(0); }
 }
 
+@keyframes panel-fade-in {
+  from { opacity: 0; }
+}
+
 :global(:root[data-motion='reduced']) .scrim {
   animation-duration: var(--duration-fast);
 }
 
 :global(:root[data-motion='reduced']) .panel {
-  animation: none;
+  animation-name: panel-fade-in;
+  animation-duration: var(--duration-fast);
+  animation-timing-function: ease-out;
 }

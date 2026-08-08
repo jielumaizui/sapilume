@@ -350,7 +350,9 @@ test('import & distill enqueues the real chunked operation and Diagnostics shows
   // The background lane runs the real chunked windows; Diagnostics reports
   // them in plain language (covered ≥ 1, failed = 0, nothing pending).
   await navigateTo(page, '/system');
-  const cognitionCard = page.getByRole('heading', { name: 'Cognition work', exact: true }).locator('..');
+  const cognitionCard = page
+    .getByRole('heading', { name: 'Cognition work', exact: true })
+    .locator('xpath=ancestor::section[1]');
   await expect
     .poll(
       async () => {
