@@ -11,7 +11,7 @@ import {
 import type { ConnectorTurnRecord, ConversationIdentity } from '../../modules/connector-turn/connector-turn-contract.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { AgentSessionRecord } from '../../adapters/sqlite/agent-session-repository.js';
-import type { AgentSessionStore, GatewayDataLifecyclePort } from './local-agent-gateway.js';
+import type { AgentSessionStore, GatewayDataLifecyclePort } from './gateway-ports.js';
 
 type ContinuationOutcome =
   | 'AGENT_DISABLED'

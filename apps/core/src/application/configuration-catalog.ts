@@ -27,7 +27,7 @@ import {
   cognitionConfigurationKeyBounds,
   type CognitionConfiguration,
   type CognitionConfigurationKey,
-} from '../modules/cognition/cognition.js';
+} from '../modules/cognition/cognition-configuration.js';
 import {
   DISTILLATION_CONFIGURATION_KEY_LIST,
   DISTILLATION_KEY_BOUNDS,

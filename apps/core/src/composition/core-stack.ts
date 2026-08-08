@@ -40,10 +40,10 @@ import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
 import {
   Cognition,
-  CognitionConfiguration,
   CognitionSourceChangeSuspender,
-  type CognitionModelResolution,
 } from '../modules/cognition/cognition.js';
+import { CognitionConfiguration } from '../modules/cognition/cognition-configuration.js';
+import type { CognitionModelResolution } from '../modules/cognition/cognition-persistence-contract.js';
 import {
   COGNITION_COMMAND_TEXT_MAX_CHARS,
   COGNITION_EVIDENCE_WAIT_MAX_MS,

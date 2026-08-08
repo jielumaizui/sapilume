@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { CognitionScopeAuthorizationPort } from '../cognition/cognition.js';
+import type { CognitionScopeAuthorizationPort } from '../cognition/cognition-authorization-port.js';
 import { userTextAuthorizesUserGlobalScope } from './cognition-scope-authorization.js';
 import {
   classifyModelEndpoint,

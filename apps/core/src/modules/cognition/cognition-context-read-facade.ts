@@ -1,15 +1,15 @@
 import { sourceDeletionBarrierKey } from '../data-lifecycle/data-lifecycle-contract.js';
 import type {
-  CognitionEvidencePort,
-  CognitionEligibilityPort,
-  CognitionRepository,
-  CognitionRevisionHeadRecord,
-} from './cognition.js';
-import type {
   CognitionTargetSpanRef,
   ContextCandidateInspection,
   CurrentCognitionRevision,
 } from './cognition-contract.js';
+import type {
+  CognitionContextEligibilityPort,
+  CognitionContextEvidencePort,
+  CognitionContextHeadRecord,
+  CognitionContextRepository,
+} from './cognition-context-read-port.js';
 
 /**
  * The complete, read-only Cognition seam consumed by Context. Keeping this
@@ -20,9 +20,9 @@ import type {
 export class CognitionContextReadFacade {
   constructor(
     private readonly dependencies: {
-      readonly repository: CognitionRepository;
-      readonly sourceEvidence: CognitionEvidencePort;
-      readonly dataLifecycle: CognitionEligibilityPort;
+      readonly repository: CognitionContextRepository;
+      readonly sourceEvidence: CognitionContextEvidencePort;
+      readonly dataLifecycle: CognitionContextEligibilityPort;
     },
   ) {}
 
@@ -78,7 +78,7 @@ export class CognitionContextReadFacade {
     return head === null ? null : this.inspectHead(head);
   }
 
-  private inspectHead(head: CognitionRevisionHeadRecord): ContextCandidateInspection {
+  private inspectHead(head: CognitionContextHeadRecord): ContextCandidateInspection {
     if (
       !head.isCurrentHead ||
       head.lifecycle !== 'ACTIVE' ||
@@ -108,7 +108,7 @@ export class CognitionContextReadFacade {
   }
 
   private toCurrentRevision(
-    head: CognitionRevisionHeadRecord,
+    head: CognitionContextHeadRecord,
     refs: readonly CognitionTargetSpanRef[],
   ): CurrentCognitionRevision {
     return {
@@ -154,7 +154,7 @@ export class CognitionContextReadFacade {
    * the deletion-barrier check below.
    */
   private resolveRefSourcesForHeads(
-    heads: readonly CognitionRevisionHeadRecord[],
+    heads: readonly CognitionContextHeadRecord[],
     evidenceByRevision: ReadonlyMap<string, readonly {
       evidenceSpanId: string;
       sourceRevisionId: string;

@@ -44,7 +44,7 @@ import type {
   CoverageSegmentInsert,
   DistillationStateRecord,
   WindowPlanFacts,
-} from '../../modules/cognition/cognition.js';
+} from '../../modules/cognition/cognition-persistence-contract.js';
 import type { SqliteDatabase } from './database.js';
 
 const NON_TERMINAL_STATES = [
