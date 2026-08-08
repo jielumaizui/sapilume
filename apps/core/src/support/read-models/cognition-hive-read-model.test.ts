@@ -54,8 +54,14 @@ describe('CognitionHiveReadModel', () => {
     expect(second.layoutVersion).toBe(1);
   });
 
-  it('materializes an explicitly global cognition in every Project and removes former projections on scope narrowing', () => {
+  it('updates every materialized global Hive and lazily builds dormant Projects', () => {
     const hive = new CognitionHiveReadModel(db, new ReadModelStore(db));
+    db.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-3', 'Gamma', 1, 1)`,
+    );
+    hive.rebuildProject('project-1', 5);
+    hive.rebuildProject('project-2', 5);
     db.run(
       `UPDATE cg_revisions SET effective_scope = 'USER_GLOBAL'
        WHERE cognitive_revision_id = 'revision-1'`,
@@ -68,8 +74,22 @@ describe('CognitionHiveReadModel', () => {
       ]),
     );
     expect(
+      db.get<{ project_id: string }>(
+        "SELECT project_id FROM app_cognition_hive_layout_meta WHERE project_id = 'project-3'",
+      ),
+    ).toBeUndefined();
+    expect(
       hive.list({
         projectId: 'project-2',
+        limit: 20,
+        cursor: null,
+        cognitionType: null,
+        effectiveScope: null,
+      }).map((cell) => cell.cognitionId),
+    ).toEqual(['cognition-1']);
+    expect(
+      hive.list({
+        projectId: 'project-3',
         limit: 20,
         cursor: null,
         cognitionType: null,
@@ -85,11 +105,21 @@ describe('CognitionHiveReadModel', () => {
       expect.arrayContaining([
         { projectId: 'project-1', entityId: 'cognition-1', kind: 'upsert' },
         { projectId: 'project-2', entityId: 'cognition-1', kind: 'delete' },
+        { projectId: 'project-3', entityId: 'cognition-1', kind: 'delete' },
       ]),
     );
     expect(
       hive.list({
         projectId: 'project-2',
+        limit: 20,
+        cursor: null,
+        cognitionType: null,
+        effectiveScope: null,
+      }),
+    ).toEqual([]);
+    expect(
+      hive.list({
+        projectId: 'project-3',
         limit: 20,
         cursor: null,
         cognitionType: null,

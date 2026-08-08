@@ -1526,14 +1526,28 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     if (!requireProject(parsed.data.projectId, reply)) return;
     const cursor = decodeCursor(parsed.data.cursor, sourceCursorSchema);
     if (parsed.data.cursor !== undefined && cursor === null) return sendError(reply, 400, 'SOURCE_CURSOR_INVALID');
-    options.readModelMaintenance.synchronizeForRead(200);
-    const projectedRows = options.sourceLibraryReadModel.list({
+    const sourceQuery = {
       projectId: parsed.data.projectId,
       limit: parsed.data.limit + 1,
       cursor,
       sourceKind: parsed.data.sourceKind ?? null,
       coverageState: parsed.data.coverageState ?? null,
-    });
+    };
+    let projectedRows = options.sourceLibraryReadModel.list(sourceQuery);
+    // A cold cache may need one bounded catch-up to expose the first data.
+    // Once it has rows, advancing an arbitrary historical backlog belongs to
+    // the MAINTENANCE lane, never the user's page request.
+    const hasSourceProjection = options.sourceLibraryReadModel.list({
+      projectId: parsed.data.projectId,
+      limit: 1,
+      cursor: null,
+      sourceKind: null,
+      coverageState: null,
+    }).length > 0;
+    if (projectedRows.length === 0 && !hasSourceProjection) {
+      options.readModelMaintenance.synchronizeForRead(200);
+      projectedRows = options.sourceLibraryReadModel.list(sourceQuery);
+    }
     const rows = projectedRows.slice(0, parsed.data.limit);
     const last = rows.at(-1);
     return SourceLibraryResponseSchema.parse({
@@ -1554,7 +1568,6 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     }).strict().safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'SOURCE_CHANGE_INVALID');
     if (!requireProject(parsed.data.projectId, reply)) return;
-    options.readModelMaintenance.synchronizeForRead(200);
     const changes = options.readModelStore.receiptChanges(
       'sources',
       parsed.data.projectId,
@@ -1719,13 +1732,23 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     if (parsed.data.cursor !== undefined && cursor === null) return sendError(reply, 400, 'WORKSHOP_CURSOR_INVALID');
     const states = parsed.data.states?.split(',').filter((state) => state.length > 0) ?? [];
     if (states.length > 8) return sendError(reply, 400, 'WORKSHOP_QUERY_INVALID');
-    options.readModelMaintenance.synchronizeForRead(200);
-    const projectedRows = options.cognitionWorkshopReadModel.list({
+    const workshopQuery = {
       projectId: parsed.data.projectId,
       limit: parsed.data.limit + 1,
       cursor,
       states,
-    });
+    };
+    let projectedRows = options.cognitionWorkshopReadModel.list(workshopQuery);
+    const hasWorkshopProjection = options.cognitionWorkshopReadModel.list({
+      projectId: parsed.data.projectId,
+      limit: 1,
+      cursor: null,
+      states: [],
+    }).length > 0;
+    if (projectedRows.length === 0 && !hasWorkshopProjection) {
+      options.readModelMaintenance.synchronizeForRead(200);
+      projectedRows = options.cognitionWorkshopReadModel.list(workshopQuery);
+    }
     const rows = projectedRows.slice(0, parsed.data.limit);
     const last = rows.at(-1);
     return WorkshopResponseSchema.parse({
@@ -1746,7 +1769,6 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     }).strict().safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'WORKSHOP_CHANGE_INVALID');
     if (!requireProject(parsed.data.projectId, reply)) return;
-    options.readModelMaintenance.synchronizeForRead(200);
     const changes = options.readModelStore.receiptChanges(
       'workshop',
       parsed.data.projectId,
@@ -1800,14 +1822,25 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     }).strict().safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'COGNITION_QUERY_INVALID');
     if (!requireProject(parsed.data.projectId, reply)) return;
-    options.readModelMaintenance.synchronizeForRead(200);
-    const projectedRows = options.cognitionHiveReadModel.list({
+    const cognitionQuery = {
       projectId: parsed.data.projectId,
       limit: parsed.data.limit + 1,
       cursor: parsed.data.cursor ?? null,
       cognitionType: parsed.data.type ?? null,
       effectiveScope: parsed.data.scope ?? null,
-    });
+    };
+    let projectedRows = options.cognitionHiveReadModel.list(cognitionQuery);
+    const hasCognitionProjection = options.cognitionHiveReadModel.list({
+      projectId: parsed.data.projectId,
+      limit: 1,
+      cursor: null,
+      cognitionType: null,
+      effectiveScope: null,
+    }).length > 0;
+    if (projectedRows.length === 0 && !hasCognitionProjection) {
+      options.readModelMaintenance.synchronizeForRead(200);
+      projectedRows = options.cognitionHiveReadModel.list(cognitionQuery);
+    }
     const rows = projectedRows.slice(0, parsed.data.limit);
     return CognitionListResponseSchema.parse({
       projectId: parsed.data.projectId,
@@ -1893,8 +1926,18 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     }).safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'HIVE_TILE_INVALID');
     if (!requireProject(parsed.data.projectId, reply)) return;
-    options.readModelMaintenance.synchronizeForRead(200);
-    const tile = options.cognitionHiveReadModel.tile(parsed.data);
+    let tile = options.cognitionHiveReadModel.tile(parsed.data);
+    const hasHiveProjection = options.cognitionHiveReadModel.list({
+      projectId: parsed.data.projectId,
+      limit: 1,
+      cursor: null,
+      cognitionType: null,
+      effectiveScope: null,
+    }).length > 0;
+    if (tile.cells.length === 0 && !hasHiveProjection) {
+      options.readModelMaintenance.synchronizeForRead(200);
+      tile = options.cognitionHiveReadModel.tile(parsed.data);
+    }
     return HiveTileResponseSchema.parse({
       projectId: parsed.data.projectId,
       ...tile,
@@ -1910,7 +1953,6 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     }).strict().safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'HIVE_CHANGE_INVALID');
     if (!requireProject(parsed.data.projectId, reply)) return;
-    options.readModelMaintenance.synchronizeForRead(200);
     const changes = options.cognitionHiveReadModel.changes(parsed.data.projectId, parsed.data.watermark);
     return HiveChangesResponseSchema.parse({
       projectId: parsed.data.projectId,
@@ -2272,7 +2314,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     }
     const staticFile = resolveStaticFile(uiRoot, pathname);
     if (staticFile !== null) {
-      serveStaticFile(staticFile, reply);
+      serveStaticFile(staticFile, reply, pathname.startsWith('/assets/'));
       return;
     }
 
@@ -2375,7 +2417,7 @@ function serveUiEntry(uiRoot: string, reply: FastifyReply): FastifyReply {
   return serveStaticFile(entry, reply);
 }
 
-function serveStaticFile(filePath: string, reply: FastifyReply): FastifyReply {
+function serveStaticFile(filePath: string, reply: FastifyReply, immutable = false): FastifyReply {
   if (!existsSync(filePath)) {
     return reply
       .code(503)
@@ -2383,5 +2425,11 @@ function serveStaticFile(filePath: string, reply: FastifyReply): FastifyReply {
       .send('Control Center UI has not been built yet (apps/control-center/dist missing).');
   }
   reply.type(CONTENT_TYPES[extname(filePath)] ?? 'application/octet-stream');
+  // Vite emits content-addressed files under /assets. Immutable caching lets a
+  // browser reload the Hive shell from its local bundle cache while index.html
+  // remains revalidated and therefore still discovers a newly deployed build.
+  if (immutable) {
+    reply.header('cache-control', 'public, max-age=31536000, immutable');
+  }
   return reply.send(createReadStream(filePath));
 }

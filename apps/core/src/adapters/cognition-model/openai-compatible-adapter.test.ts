@@ -216,13 +216,56 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     expect(responseFormat.json_schema.name).toBe('sapilume_cognition_interpretation_batch');
     expect(responseFormat.json_schema.strict).toBe(true);
     expect(responseFormat.json_schema.schema['type']).toBe('object');
+    const interpretations = (
+      responseFormat.json_schema.schema['properties'] as Record<string, unknown>
+    )['interpretations'] as Record<string, unknown>;
+    const interpretationProperties = (interpretations['items'] as Record<string, unknown>)[
+      'properties'
+    ] as Record<string, unknown>;
+    expect((interpretationProperties['targetSpanIds'] as Record<string, unknown>)['items']).toEqual({
+      type: 'string',
+      minLength: 1,
+      enum: ['smoke-span-1', 'smoke-span-2'],
+    });
+    expect(interpretationProperties['relation']).toEqual({ type: 'null' });
     const messages = sent?.body['messages'] as Array<{ role: string; content: string }>;
     expect(messages.map((message) => message.role)).toEqual(['system', 'user']);
     // The input/output budgets are named for the model; the synthetic spans
     // travel inside the user message, never in headers or the URL.
     expect(messages[0]?.content).toContain('4096');
     expect(messages[0]?.content).toContain('1024');
+    expect(messages[0]?.content).toContain('later ContextPack');
+    expect(messages[0]?.content).toContain('TASK_LOCAL is only');
+    expect(messages[0]?.content).toContain('DOCUMENT evidence never becomes a user directive');
     expect(messages[1]?.content).toContain('smoke-span-1');
+    expect(messages[1]?.content).toContain('allowedInfluenceCaps');
+  });
+
+  it('leaves a cap-exceeding proposal for the Cognition owner to intersect', async () => {
+    const invalid = chatCompletion(
+      JSON.stringify({
+        interpretations: [
+          {
+            statement: 'The orchard has three trees.',
+            type: 'OperationalLearning',
+            targetSpanIds: ['smoke-span-1'],
+            sourceRevisionIds: ['smoke-revision-1'],
+            uncertainty: 'LOW',
+            scope: 'PROJECT',
+            allowedInfluence: ['EXPRESSION'],
+            persistence: 'DURABLE',
+            relation: null,
+          },
+        ],
+      }),
+    );
+    server.onRequest = () => ({ status: 200, body: invalid });
+    const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
+
+    const result = await adapter.interpret(smokeRequest(), callOptions());
+
+    expect(result.repairsUsed).toBe(0);
+    expect(result.batch.interpretations[0]?.allowedInfluence).toEqual(['EXPRESSION']);
   });
 
   it('sends Authorization only when the profile references a credential, and never leaks the secret', async () => {

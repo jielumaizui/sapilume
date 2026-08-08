@@ -191,6 +191,14 @@ export const STRINGS = {
     zh: '无法连接 Sapilume 本机服务。请确认 core 已启动后刷新。',
     en: 'Cannot reach the Sapilume local service. Make sure core is running, then reload.',
   },
+  sessionReopenRequired: {
+    zh: '此控制中心会话已失效或尚未建立。Core 可能仍在运行；请从 Sapilume 重新打开控制中心以创建新会话。',
+    en: 'This Control Center session is missing or no longer valid. Core may still be running. Reopen the Control Center from Sapilume to create a new session.',
+  },
+  sessionLoadFailed: {
+    zh: '无法打开当前控制中心会话。请刷新；若问题持续，请从 Sapilume 重新打开控制中心。',
+    en: 'The current Control Center session could not be opened. Reload the page; if the problem continues, reopen the Control Center from Sapilume.',
+  },
   commandFailed: {
     zh: '操作未保存，请重试。界面仍显示上一次已确认的状态。',
     en: 'The change was not saved. Try again; the screen still shows the last confirmed state.',

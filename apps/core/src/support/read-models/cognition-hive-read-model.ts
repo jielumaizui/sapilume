@@ -158,34 +158,29 @@ export class CognitionHiveReadModel implements LifecycleParticipant {
        WHERE cognition.cognition_id = ?`,
       cognitionId,
     );
+    // Hive is a rebuildable viewport cache. A global revision must refresh
+    // every Project that already has a visible Hive, but must not eagerly
+    // build every dormant Project (each first visit builds its own exact view
+    // from canonical Cognition truth in ensureProject()). This keeps a single
+    // global revision from turning a background receipt into N full layouts.
+    const materializedProjects = new Set(
+      this.db.all<{ project_id: string }>(
+        'SELECT project_id FROM app_cognition_hive_layout_meta',
+      ).map((row) => row.project_id),
+    );
     const projects = new Set(previousProjects.map((row) => row.project_id));
     if (current !== undefined) {
-      projects.add(current.origin_project_id);
+      if (materializedProjects.has(current.origin_project_id)) {
+        projects.add(current.origin_project_id);
+      }
       if (current.effective_scope === 'USER_GLOBAL') {
-        for (const project of this.db.all<{ project_id: string }>('SELECT project_id FROM uc_projects')) {
-          projects.add(project.project_id);
+        for (const projectId of materializedProjects) {
+          projects.add(projectId);
         }
       }
     }
     const changes: ReadModelProjectionChange[] = [];
     for (const projectId of projects) {
-      if (
-        this.db.get<{ project_id: string }>(
-          'SELECT project_id FROM app_cognition_hive_layout_meta WHERE project_id = ?',
-          projectId,
-        ) === undefined
-      ) {
-        if (this.rebuildProject(projectId, nowMs)) {
-          const visible = this.db.get<{ n: number }>(
-            `SELECT COUNT(*) AS n FROM app_cognition_hive_cells
-             WHERE project_id = ? AND cognition_id = ?`,
-            projectId,
-            cognitionId,
-          )?.n === 1;
-          changes.push({ projectId, entityId: cognitionId, kind: visible ? 'upsert' : 'delete' });
-        }
-        continue;
-      }
       const result = this.rematerializeAffectedComponent(projectId, cognitionId, nowMs);
       if (!result.changed) continue;
       for (const affectedId of result.affectedIds) {

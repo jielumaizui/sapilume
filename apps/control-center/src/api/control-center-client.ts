@@ -124,11 +124,38 @@ export class ApiCommandError extends Error {
   }
 }
 
-class SessionBootstrapError extends Error {
-  constructor(readonly status: number) {
-    super(`session bootstrap failed: ${status}`);
-    this.name = 'SessionBootstrapError';
+/** A failed initial session request with the Core-owned reason preserved. */
+export class SessionLoadError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status: number,
+  ) {
+    super(`session load failed with ${status}: ${code}`);
+    this.name = 'SessionLoadError';
   }
+}
+
+export type SessionLoadFailure =
+  | 'core-unreachable'
+  | 'session-reopen-required'
+  | 'request-failed';
+
+/**
+ * Keeps the application gate honest: a 401 from a healthy Core is a local
+ * browser-session recovery action, never evidence that the Core is offline.
+ */
+export function classifySessionLoadFailure(error: unknown): SessionLoadFailure {
+  if (error instanceof SessionLoadError) {
+    switch (error.code) {
+      case 'WEB_SESSION_BOOTSTRAP_REQUIRED':
+      case 'WEB_SESSION_INVALID':
+      case 'WEB_BOOTSTRAP_TICKET_INVALID':
+        return 'session-reopen-required';
+      default:
+        return 'request-failed';
+    }
+  }
+  return error instanceof TypeError ? 'core-unreachable' : 'request-failed';
 }
 
 async function responseJson(response: Response): Promise<unknown> {
@@ -178,7 +205,8 @@ class BrowserSessionTransport {
       this.pendingBootstrapTicket = null;
     }
     if (!response.ok) {
-      throw new SessionBootstrapError(response.status);
+      const failure = await commandFailure(response);
+      throw new SessionLoadError(failure.code, response.status);
     }
 
     const body = await responseJson(response);

@@ -18,6 +18,22 @@ const E2E_PLUGIN_PROBE = {
       installedVersion: null,
       mcpServerConfigured: false,
       error: null,
+  }),
+};
+
+// Performance fixtures exercise the Control Center data surfaces, not Agent
+// installation detection. Keeping this probe explicit prevents that isolated
+// path from reading the user's CODEX_HOME; real Agent E2E continues to use the
+// production read-only probe by default.
+const E2E_NO_CODEX_PROBE = {
+  probeCodex: () =>
+    Promise.resolve({
+      cli: { version: null, error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+      ideExtensionError: null,
+      codexInstallationId: null,
+      codexInstallationIdError: null,
     }),
 };
 
@@ -109,6 +125,9 @@ async function runCore(platform) {
   const core = await startCore({
     ...toStartCoreOptions(flags),
     platform,
+    ...(process.env.SAPILUME_E2E_NO_CODEX_PROBE === '1'
+      ? { codexProbe: E2E_NO_CODEX_PROBE }
+      : {}),
     codexPluginProbe: E2E_PLUGIN_PROBE,
   });
   send({ type: 'core-ready', canonicalUrl: core.url });

@@ -44,6 +44,24 @@ export const AllowedInfluenceSchema = z.enum([
 export type AllowedInfluence = z.infer<typeof AllowedInfluenceSchema>;
 export const ALLOWED_INFLUENCES = AllowedInfluenceSchema.options;
 
+/**
+ * The owner-enforced capability ceiling for each Cognition type.  This is
+ * also part of the model request so a provider can make an informed proposal
+ * instead of guessing what an otherwise-valid influence label means.
+ */
+export const TYPE_ALLOWED_INFLUENCE: Readonly<
+  Record<CognitionType, readonly AllowedInfluence[]>
+> = {
+  UserPreference: ['RETRIEVAL', 'EXPRESSION'],
+  UserDirective: ['RETRIEVAL', 'EXPRESSION', 'PLANNING'],
+  ProjectDecision: ['RETRIEVAL', 'REASONING', 'PLANNING'],
+  UserBelief: ['RETRIEVAL', 'REASONING'],
+  WorldClaim: ['RETRIEVAL', 'REASONING'],
+  OperationalLearning: ['RETRIEVAL', 'REASONING', 'PLANNING', 'EVOLUTION_INPUT'],
+  ProcedureHypothesis: ['EVOLUTION_INPUT'],
+};
+export type CognitionModelAllowedInfluenceCaps = typeof TYPE_ALLOWED_INFLUENCE;
+
 /** One-off, current-task content never becomes a durable Cognition. */
 export const CognitionPersistenceSchema = z.enum(['DURABLE', 'TASK_LOCAL']);
 export type CognitionPersistence = z.infer<typeof CognitionPersistenceSchema>;
@@ -94,6 +112,8 @@ export interface CognitionModelRequest {
   readonly spans: readonly CognitionModelSpanInput[];
   readonly candidateRevisions: readonly CognitionModelCandidateRevision[];
   readonly allowedTypes: readonly CognitionType[];
+  /** Exact per-type capability caps; the model proposes inside these bounds only. */
+  readonly allowedInfluenceCaps: CognitionModelAllowedInfluenceCaps;
   readonly explicitCommand?: CognitionModelExplicitCommand | undefined;
 }
 
@@ -253,6 +273,7 @@ export function buildProfileSmokeRequest(requestId: string): CognitionModelReque
     ],
     candidateRevisions: [],
     allowedTypes: [...COGNITION_TYPES],
+    allowedInfluenceCaps: TYPE_ALLOWED_INFLUENCE,
   };
 }
 

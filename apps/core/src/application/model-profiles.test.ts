@@ -228,6 +228,11 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     expect(verified.state).toBe('verified');
     expect(verified.generation).toBe(1);
     expect(verified.verifiedAtMs).toEqual(expect.any(Number));
+    expect(service.currentLlmProfile()).toMatchObject({
+      profileId: candidate.profileId,
+      state: 'verified',
+      generation: 1,
+    });
 
     const activated = await service.activateLlmProfile({
       profileId: candidate.profileId,

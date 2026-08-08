@@ -9,6 +9,7 @@ import {
   CognitionScopeSchema,
   CognitionTypeSchema,
   type CognitionInterpretationBatch,
+  type CognitionModelRequest,
 } from '../../modules/cognition/cognition-model-port.js';
 
 /**
@@ -141,3 +142,81 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
     },
   },
 };
+
+type JsonSchemaObject = Record<string, unknown>;
+
+function uniqueStrings(values: readonly string[]): string[] {
+  return [...new Set(values)];
+}
+
+function interpretationProperties(schema: JsonSchemaObject): JsonSchemaObject {
+  const properties = schema['properties'] as JsonSchemaObject;
+  const interpretations = properties['interpretations'] as JsonSchemaObject;
+  const items = interpretations['items'] as JsonSchemaObject;
+  return items['properties'] as JsonSchemaObject;
+}
+
+function narrowedStringItems(values: readonly string[]): JsonSchemaObject | null {
+  const allowed = uniqueStrings(values);
+  return allowed.length === 0 ? null : { type: 'string', minLength: 1, enum: allowed };
+}
+
+/**
+ * Per-request JSON Schema sent to the provider. The static schema above is
+ * the durable output contract; this copy additionally binds identifiers and
+ * types to the request window, so a provider can reject impossible references
+ * before a costly repair round. Local validation remains mandatory.
+ */
+export function createCognitionInterpretationBatchJsonSchema(
+  request: Pick<CognitionModelRequest, 'allowedTypes' | 'spans' | 'candidateRevisions'>,
+): JsonSchemaObject {
+  const schema = JSON.parse(
+    JSON.stringify(COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA),
+  ) as JsonSchemaObject;
+  const properties = interpretationProperties(schema);
+
+  const allowedTypes = uniqueStrings(request.allowedTypes);
+  if (allowedTypes.length > 0) {
+    properties['type'] = { enum: allowedTypes };
+  }
+
+  const targetSpanItems = narrowedStringItems(request.spans.map((span) => span.spanId));
+  if (targetSpanItems !== null) {
+    const targetSpanIds = properties['targetSpanIds'] as JsonSchemaObject;
+    targetSpanIds['items'] = targetSpanItems;
+  }
+
+  const sourceRevisionItems = narrowedStringItems(
+    request.spans.map((span) => span.sourceRevisionId),
+  );
+  const sourceRevisionIds = properties['sourceRevisionIds'] as JsonSchemaObject;
+  if (sourceRevisionItems === null) {
+    sourceRevisionIds['maxItems'] = 0;
+  } else {
+    sourceRevisionIds['items'] = sourceRevisionItems;
+  }
+
+  const candidateRevisionIds = uniqueStrings(
+    request.candidateRevisions.map((candidate) => candidate.revisionId),
+  );
+  if (candidateRevisionIds.length === 0) {
+    properties['relation'] = { type: 'null' };
+  } else {
+    properties['relation'] = {
+      anyOf: [
+        {
+          type: 'object',
+          additionalProperties: false,
+          required: ['revisionId', 'kind'],
+          properties: {
+            revisionId: { type: 'string', minLength: 1, enum: candidateRevisionIds },
+            kind: { enum: ['SAME', 'NARROWS', 'CONTRADICTS'] },
+          },
+        },
+        { type: 'null' },
+      ],
+    };
+  }
+
+  return schema;
+}

@@ -34,15 +34,19 @@ export default function CognitionHivePage({ eyebrow, title }: PageEntryProps) {
   const [error, setError] = useState<unknown | null>(null);
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: INITIAL_VIEWPORT.width / 2, y: INITIAL_VIEWPORT.height / 2 });
-  const [viewport, setViewport] = useState<HiveViewport>(INITIAL_VIEWPORT);
+  // The tile key must describe the physical canvas, not a guessed fallback.
+  // Rendering the empty canvas first lets ResizeObserver provide that fact
+  // before any tile request. Otherwise a reload fetches a 760px fallback tile
+  // and immediately fetches the real viewport tile again.
+  const [viewport, setViewport] = useState<HiveViewport | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [listBusy, setListBusy] = useState(false);
   const listEpoch = useRef(0);
   const tileWindow = useMemo(
-    () => visibleHiveTileWindow(viewport, scale, pan),
+    () => viewport === null ? null : visibleHiveTileWindow(viewport, scale, pan),
     [viewport, scale, pan],
   );
-  const tileKey = useMemo(() => hiveQueryKey(tileWindow), [tileWindow]);
+  const tileKey = useMemo(() => tileWindow === null ? null : hiveQueryKey(tileWindow), [tileWindow]);
 
   useEffect(() => {
     setTile(null);
@@ -53,20 +57,26 @@ export default function CognitionHivePage({ eyebrow, title }: PageEntryProps) {
   }, [projectId]);
 
   useEffect(() => {
-    if (projectId === null) return undefined;
+    if (projectId === null || tileWindow === null || tileKey === null) return undefined;
+    const requestWindow = tileWindow;
     const controller = new AbortController();
     let active = true;
     void (async () => {
       setError(null);
       try {
-        const version = await controlCenterClient.displayCacheVersion(projectId, controller.signal);
+        // The local cache cannot decide eligibility. Read it concurrently with
+        // the fresh server authority stamp so a long-lived session never
+        // accepts a projection after a revoke or deletion generation change.
+        const [version, cached] = await Promise.all([
+          controlCenterClient.displayCacheVersion(projectId, controller.signal),
+          displayCache.readLatest<HiveTileResponse>({
+            installation: window.location.host,
+            projectId,
+            space: 'hive',
+            queryKey: tileKey,
+          }),
+        ]);
         if (!active) return;
-        const cached = await displayCache.readLatest<HiveTileResponse>({
-          installation: window.location.host,
-          projectId,
-          space: 'hive',
-          queryKey: tileKey,
-        });
         const eligible =
           cached !== null &&
           cached.key.schemaVersion === 2 &&
@@ -101,7 +111,7 @@ export default function CognitionHivePage({ eyebrow, title }: PageEntryProps) {
           // coordinates, so reconcile only this visible bounded tile.
         }
         const nextTile = await controlCenterClient.hiveTiles(
-          { projectId, ...tileWindow, limit: 1200 },
+          { projectId, ...requestWindow, limit: 1200 },
           controller.signal,
         );
         if (!active) return;
@@ -128,10 +138,6 @@ export default function CognitionHivePage({ eyebrow, title }: PageEntryProps) {
   }, [
     projectId,
     tileKey,
-    tileWindow.minTileQ,
-    tileWindow.maxTileQ,
-    tileWindow.minTileR,
-    tileWindow.maxTileR,
   ]);
 
   const loadList = async (cursor?: string, signal?: AbortSignal) => {
@@ -162,7 +168,7 @@ export default function CognitionHivePage({ eyebrow, title }: PageEntryProps) {
     openInspector({ kind: 'cognition', id: cognitionId }, target);
   };
   const fit = () => {
-    const view = fitHiveView(cells, viewport);
+    const view = fitHiveView(cells, viewport ?? INITIAL_VIEWPORT);
     setScale(view.scale);
     setPan(view.pan);
   };
@@ -178,14 +184,25 @@ export default function CognitionHivePage({ eyebrow, title }: PageEntryProps) {
             <button type="button" onClick={fit}>{t('hiveFit', locale)}</button>
             {selectedId === null ? null : <button type="button" onClick={() => {
               const selected = cells.find((cell) => cell.cognitionId === selectedId);
-              if (selected !== undefined) setPan(centerHiveCell(selected, viewport, scale));
+              if (selected !== undefined) setPan(centerHiveCell(selected, viewport ?? INITIAL_VIEWPORT, scale));
             }}>{t('hiveReturnSelection', locale)}</button>}
             {tile !== null && tile.readModel.pendingReceipts > 0 ? <span className={space.muted}>{t('readModelUpdating', locale)}</span> : null}
           </div>
           {error !== null ? <p role="alert">{commandErrorText(error, locale)}</p> : null}
-          {tile === null ? <p>{t('cognitionLoading', locale)}</p> : cells.length === 0 ? <p>{t('cognitionEmptyHive', locale)}</p> : (
-            <HiveCanvas cells={cells} edges={tile.edges} scale={scale} pan={pan} selectedId={selectedId} ariaLabel={t('hiveCanvasLabel', locale)} onPan={setPan} onZoom={(delta) => setScale((value) => Math.max(0.8, Math.min(2.4, value + delta)))} onSelect={select} onViewportChange={setViewport} />
-          )}
+          <HiveCanvas
+            cells={cells}
+            edges={tile?.edges ?? []}
+            scale={scale}
+            pan={pan}
+            selectedId={selectedId}
+            ariaLabel={t('hiveCanvasLabel', locale)}
+            busy={tile === null}
+            onPan={setPan}
+            onZoom={(delta) => setScale((value) => Math.max(0.8, Math.min(2.4, value + delta)))}
+            onSelect={select}
+            onViewportChange={setViewport}
+          />
+          {tile === null ? <p>{t('cognitionLoading', locale)}</p> : cells.length === 0 ? <p>{t('cognitionEmptyHive', locale)}</p> : null}
           <section aria-label={t('hiveAccessibleList', locale)}>
             <h2>{t('hiveAccessibleList', locale)}</h2>
             <ul className={space.accessibleList}>

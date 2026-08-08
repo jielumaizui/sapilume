@@ -1,0 +1,93 @@
+# F1-11 本地验收记录（真实链路已部分执行，尚未完成）
+
+**日期**：2026-08-08
+**产品基线**：`69fdb8da9eccf34be28b4221e6142cb25cabdc9a`（以下工作树修复尚未产生提交 SHA）
+**结论**：F1-11 的可实现根因、全量回归、固定规模与隔离真实模型链均已完成；**不得标记为 VERIFIED**。仍有两类不能由本仓库代码诚实解决的阻塞：真实 Codex 的 Responses 认证路径，以及蓝图 fixture 要求与现行 schema 的冲突。
+
+## 隔离、范围与安全边界
+
+- 所有本轮数据、浏览器 profile、`CODEX_HOME`、XDG 目录与模型凭据均为新建的隔离临时对象；语料为固定 synthetic marker，没有读取、复制、写入或删除当前用户内容、`CODEX_HOME`、Keychain、LaunchAgent 或真实 Sapilume data dir。
+- 用户授权的临时 OpenAI-compatible profile 只接收合成 marker。凭据未写入仓库、日志、测试快照或本记录。
+- Chromium 性能检查使用临时 Core、临时 credential broker 和 `SAPILUME_E2E_NO_CODEX_PROBE=1`；它证明真实 HTTP/Fastify/SQLite/Canvas2D/IndexedDB 页面路径，不证明真实 Codex。
+- 真正的 Codex/Plugin/Hook/MCP 检查也只使用隔离 profile；没有登录、复制或探测当前用户 Codex profile。
+
+## 固定语料与机器
+
+| 项目 | 值 |
+|---|---|
+| OS / 硬件 | macOS 15.7.4；arm64 Mac16,8；24 GiB RAM |
+| Node / pnpm / SQLite / Playwright | v26.5.0 / 10.30.3 / 3.53.2 / 1.62.1 |
+| 本机 Codex CLI | 0.146.0（隔离 profile） |
+| fixed corpus seed | `sapilume-f1-v1` |
+| canonical 规模 | 300,000 Source、500,000 EvidenceSpan、250,000 CognitionOperation、200,000 active CognitiveRevision、20 Project、1 `codex` registration |
+| 覆盖变化 | 4 个 cognition type；1,000 withdrawn/deleted revision；一个 1,000 节点 NARROWS component（999 relation rows） |
+| temporal state | 仅 `STANDING`；现行 migration `0022` 的约束不允许其它 temporal validity，未伪造混合状态 |
+
+## 最终门禁
+
+| 命令 | 结果 |
+|---|---|
+| `pnpm typecheck` | PASS（含 strict test/performance/E2E 配置） |
+| `pnpm test` | PASS：Core 799、Connector 71、Control Center 53，共 **923** |
+| `pnpm test:e2e` | PASS：**40/40**，隔离 Chromium 与隔离 `CODEX_HOME` |
+| `pnpm test:performance` | PASS：Core fixed-scale **11** 项 + Chromium Control Center **1** 项 |
+| `git diff --check` | PASS |
+| 跳过/假绿静态扫描 | PASS：未发现 `.only`、`.skip`、`TODO`、`FIXME`、`@ts-ignore`、`as any` 或 `eslint-disable` |
+
+最后一次固定规模测量（固定 seed/count，机器指标只作证据而非跨机器阈值）：
+
+| 项目 | 实测 | 验收/说明 |
+|---|---:|---|
+| Context 1,000 samples（5 warmups）p50 / p95 / p99 / max | 24.44 / 25.28 / 37.02 / 47.45 ms | p95 ≤350 ms；p99 ≤1,000 ms |
+| Context 最大 items / rendered chars | 20 / 1,370 | ≤20 / ≤2,200 |
+| Context RSS；CPU user/system | 312,819,712 bytes；28,532 / 7,401 ms | 记录值 |
+| Context DB pages × page size；FTS rows | 161,378 × 4,096 bytes；200,000 | 记录值；无 Model/lexical backlog |
+| 200k Hive 初次物化；语料 seed | 301 ms；10,132 ms | 记录值 |
+| Hive RSS；CPU user/system | 370,524,160 bytes；10,149 / 1,201 ms | 记录值 |
+| Hive DB pages × page size；relation rows | 152,150 × 4,096 bytes；999 | 记录值 |
+| Control Center cold Sources / Workshop / Hive | 4,182.10 / 2,790.37 / 2,942.69 ms | 真实浏览器路径 |
+| Hive pan / IndexedDB reload | 969.31 / 3,129.83 ms | 真实浏览器路径 |
+| Sources / Workshop rows；Hive cells / accessibility cells | 80 / 80；57 / 100 | bounded；≤1,200 / ≤100 |
+| reload 的 Hive tile / version 请求 | 0 / 1 | version 为实时权威 cache eligibility check |
+
+57 个 1280×720 viewport 可见 Hive cell 满足上界，但低于计划中约 400—1,200 的经验性密度下沿。本轮没有通过扩大 cell、缩小布局或伪造节点凑数；该体验指标需由蓝图对目标 viewport/布局参数作决定。
+
+## 已修复的原路径根因
+
+| 问题点 | 影响 | 根因与修复 | 验证与验收标准 |
+|---|---|---|---|
+| 页面把 `WEB_SESSION_INVALID` 一律说成“Core 未启动” | 健康 Core 的过期/直达浏览器会话被误导为服务故障 | Control Center client 丢弃 Core error code；现在保留严格错误 envelope，并把缺失/无效 session 分为“从 Sapilume 重新打开”，仅网络 `TypeError` 才显示 Core 不可达 | client 18 tests + 浏览器直达地址用例；旧错误文案与 Retry 均不可见 |
+| restore 合并时手动文件 import grant 的 FK 提前校验 | 备份后删除的 import 在恢复回放前可能使 restore 失败 | 外层恢复原子事务使用 `defer_foreign_keys`，但保留 FK；owner 删除回放后才在 commit 校验最终图 | restore 回归、`PRAGMA foreign_key_check = []`，删除 source/import 不复活 |
+| 在线 restore 后部分 HTTP owner 仍持有关闭的旧 DB | 已恢复的 Core 在认知读取等端点抛出 `database connection is not open` | composition root 只 rebinding 一部分 server options；现一次性 rewire 所有 stateful HTTP owner/read model/command owner | running Core restore 后 `/api/v1/cognitions` 返回 200，root restore 回归通过 |
+| stop/restore 等待不完整，队列回调可能在关闭后再获准 | SQLite 关闭后仍可能写 owner receipt/support projection | runner 现在 abort 并等待已获准 tick；每个 timer 回调携带当前 controller，已排队的旧 callback 在 stop/restart 后不能创建新 tick | runner 13 tests、root lifecycle/restore 38 targeted tests；Core 关闭前 runner 完全排空 |
+| 固定性能语料没有覆盖类型、删除状态和可复现实例标识 | 规模绿可能遗漏 schema trigger、FTS/Hive 删除屏障与类型过滤 | corpus 固定 seed，新增四种真实 type、1,000 withdrawn/deleted revision、Source/Evidence role 合法混合；FTS 只由 canonical active head 重建 | 11 项 fixed-scale 通过，FK check 空、deleted cognition 不进 FTS/Hive、Context/Hive 均走 owner 路径 |
+
+## 末轮双轴复审
+
+- **Standards（通过，可执行范围）**：没有增加第二状态机、shadow truth、权限/deletion fallback 或 schema 绕过；restore 与 shutdown 均由原 owner 的事务/runner 关闭；Context、Hive、FTS 和 DisplayCache 仍是可重建投影，不能成为授权或删除真值。
+- **Goals（通过，可执行范围）**：直达过期会话不再误报 Core 离线；恢复后认知路由可用；固定 corpus 实际约束类型、删除、关系、CPU/DB/FTS backlog；浏览器仍覆盖无障碍、会话、恢复、DataUse、模型卡和 F1 三空间。
+- **限制**：本轮是实现完成后的两轮 checklist 复审，不是第二名 reviewer 的签字；且下列 Codex/蓝图阻塞使 F1-11 不能按计划收口为 VERIFIED。
+
+## 隔离真实链路证据
+
+| 链路 | 结果与证据 |
+|---|---|
+| Source → real model → Cognition → scoped Context → correction → withdraw | PASS；真实模型 `REMEMBER`、`CORRECT`、`FORGET` 分别返回 `SAVED`，scope revision 可见，withdraw 后 retrieval 隐藏 |
+| revoke race | PASS；已 claim 的工作按 frozen permission 保存，等待中的工作终态为 `MODEL_PERMISSION_REQUIRED`，regrant 后可重试 |
+| delete/tombstone race | PASS；in-flight 最终 `REFUSED / DISCARDED_DELETED_GENERATION`，可见 cognition 数为 0 |
+| encrypted restore | PASS；恢复 200、receipt 已发，2 个 deleted file source 未复活，`foreign_key_check` 为空 |
+| online restore rewire | PASS；restore 后 cognitions HTTP read 200、返回 1 行，无 error code |
+| actual Plugin/Hook/MCP | PASS（隔离 profile）；Plugin 已安装，MCP 三个 command surface 可列出并成功调用；synthetic prompt 实际触发 `SessionStart` 和 `UserPromptSubmit` Hook |
+| 模型运行元数据 | 只读 metadata：9 次 `SUCCEEDED`（平均约 23.2 s、最大约 29.4 s）、2 次 transient failure、12 次 aborted；隐私合同不存正文、token/cost，未声称 cost 结论 |
+
+恢复旧备份后，备份里的 CWD→Project mapping 与当前保留的 scoped DataUse 不一致时，Hook 正确失败为 `DATA_USE_DENIED`；未绕过授权。通过隔离 Control Center 的正式 mapping 命令重新对齐后，真实 Hook 依次给出 `ELIGIBLE`、`DELIVERED`、`ACCEPTED`，并在 Core metadata 中留下 committed source 与 Context pack 记录。
+
+## 未完成项与精确阻塞
+
+| 未完成项 | 不是代码可绕过的问题 | 需要的下一步 |
+|---|---|---|
+| 真实 Codex prompt → Stop → EvidenceSpan → model → 下一 turn Context 全链 | 当前隔离 Codex CLI 使用 Responses API；用户提供的临时 profile 支持本轮实际使用的 chat-completions 路径，但 `/v1/responses` 返回 404。直接 `codex exec` 因无可用 Responses 认证失败，watcher 正确没有伪造 Stop | 在**隔离 `CODEX_HOME`** 登录，或提供真实 Responses-compatible 的隔离认证/profile；不得复制当前用户凭据 |
+| 4 个 fixture Agent identity | `0005_agent_registrations.sql` 规定 `agent_type` 唯一且只允许 `codex`；现有 schema 只能有一个真实 registration | 蓝图须明确目标模型并单独授权 forward migration/owner 变化；不能靠复制/伪造 registration 满足计数 |
+| temporal validity 混合 fixture | `0022_f1_explicit_cognition.sql` 的 `temporal_validity` 仅允许 `STANDING` | 蓝图须确认该要求是否调整，或单独授权前向 schema 与 consumer 设计；不能写入违反约束的测试数据 |
+
+因此：本轮代码、可执行的验收缺口和真实模型链已修复/验证；F1-11 的**完整 Codex 闭环与 fixture 规格对齐仍 blocked**。本文件不以任一合成、mock、contract server 或失败后 Stop 事件替代它们。

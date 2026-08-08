@@ -300,6 +300,29 @@ test.afterEach(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
+test('a direct Control Center address names a missing session instead of falsely blaming Core', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+
+  await page.goto(canonicalUrl);
+
+  await expect(
+    page.getByText(
+      'This Control Center session is missing or no longer valid. Core may still be running. Reopen the Control Center from Sapilume to create a new session.',
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText('Cannot reach the Sapilume local service. Make sure core is running, then reload.'),
+  ).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reload page', exact: true })).toHaveCount(0);
+  await context.close();
+});
+
 test('first visit exposes and persists language choices from the bookmark step', async ({
   browser,
 }: {

@@ -32,6 +32,7 @@ import { sourceTargetKey } from '../modules/data-lifecycle/data-lifecycle-contra
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ConnectorTurns } from '../modules/connector-turn/connector-turn.js';
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
+import { SourceIngestion } from '../application/source-ingestion.js';
 import { DeterministicContextPort } from '../test-support/deterministic-context.js';
 import { ConnectorCaptureLifecycle } from '../gateway/local-agent-gateway/connector-capture-lifecycle.js';
 import { UserControl } from '../modules/user-control/user-control.js';
@@ -829,6 +830,62 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
     const backup = await createBackup(makeDeps(sourceDir, credentials), sourceDb, undefined);
     return { backup, credentials, sourceIdentity: deletedIdentity };
   }
+
+  it('replays a post-backup manual-file deletion without violating its import-grant foreign key', async () => {
+    const dir = makeDir();
+    const credentials = new InMemorySecureCredentialStore();
+    const db = buildDatabase(dir);
+    const seeded = seedDomain(db);
+    const userId = seeded.userControl.getState().userId;
+    const ingestion = new SourceIngestion(seeded.sourceEvidence, {
+      dataLifecycle: seeded.dataLifecycle,
+      transact: <T>(operation: () => T): T => db.transaction(operation),
+      enqueueDistillation: () => {
+        throw new Error('IMPORT_ONLY must not enqueue distillation');
+      },
+    });
+    const imported = ingestion.importManualFile({
+      importRequestId: 'manual-import-before-backup',
+      projectId: seeded.projectId,
+      userId,
+      mode: 'IMPORT_ONLY',
+      fileName: 'restore.md',
+      declaredContentType: 'text/markdown',
+      bytes: Buffer.from('manual source deleted after backup', 'utf8'),
+      maxSizeBytes: 1024,
+    });
+    const backup = await createBackup(makeDeps(dir, credentials), db, undefined);
+
+    expect(seeded.dataLifecycle.requestDeleteSource(imported.sourceId)).toMatchObject({
+      completed: true,
+    });
+    expect(
+      db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_import_operations')?.n,
+    ).toBe(0);
+
+    const staged = await stageRestoredDatabase(makeDeps(dir, credentials), backup.path);
+    const outcome = applyCurrentSafetyStateOrDefaultDeny(
+      staged.stagingDb,
+      { db, exists: true },
+      { preview: staged.preview },
+      reconcileDepsFor(dir, credentials),
+    );
+    expect(outcome).toBe('merged');
+    expect(staged.stagingDb.pragmaValue('defer_foreign_keys')).toBe(0);
+    expect(staged.stagingDb.all<Record<string, unknown>>('PRAGMA foreign_key_check')).toEqual([]);
+    expect(
+      staged.stagingDb.get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM se_sources WHERE source_id = ?',
+        imported.sourceId,
+      )?.n,
+    ).toBe(0);
+    expect(
+      staged.stagingDb.get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM se_import_operations')?.n,
+    ).toBe(0);
+    staged.stagingDb.close();
+    cleanupStagedRestore(staged.stagingPath);
+  });
 
   it('merges current safety state: newer tombstones, permissions, sessions and settings win', async () => {
     const { backup, credentials, sourceIdentity: backupSourceIdentity } = await makeSourceBackup();

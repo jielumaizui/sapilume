@@ -9,10 +9,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * F1-06 E2E: IMPORT_AND_DISTILL is open — a real markdown import enqueues the
- * real chunked DISTILL operation (never a whole-file model request), the
- * LOCAL model-processing grant is explicit, and the coverage shows up in
- * Diagnostics in plain language. Temporary data dir and synthetic content.
+ * F1-11 deterministic browser regression: a real markdown import enqueues
+ * the real chunked DISTILL operation (never a whole-file model request),
+ * its owner result drives the three Cognition spaces, and delete invalidates
+ * the real browser cache. The local contract model protects the production
+ * browser/owner path; isolated live Codex/model evidence is recorded
+ * separately and is never replaced by this test.
  */
 
 let dataDir: string;

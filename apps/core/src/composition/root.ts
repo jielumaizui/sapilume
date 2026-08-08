@@ -151,7 +151,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
   let publishedRuntimeId: string | null = null;
   const createdCredentialAccounts: Array<{ service: string; account: string }> = [];
   let installationPersisted = false;
-  let startedJobRunner: { stop(): void } | null = null;
+  let startedJobRunner: { stop(): Promise<void> } | null = null;
 
   try {
     const migrationsDir = options.migrationsDir ?? defaultMigrationsDir;
@@ -195,8 +195,14 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         `[sapilume] durable failure projection failed (${supportErrorCode(error)})\n`,
       );
     }
-    await live.stack.durableWorkRunner.runDueNow();
-    live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
+    // Capture may contain a just-accepted bridge event whose outcome needs to
+    // be observable before catalog probing. Support rebuilding is deliberately
+    // excluded: a large historical MAINTENANCE backlog must not delay binding
+    // the healthy Control Center surface.
+    await live.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
+    // Keep capture recovery observable while a catalog probe is awaiting I/O;
+    // the other two lanes begin only after the HTTP surface is bound below.
+    live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value, ['CAPTURE']);
     startedJobRunner = live.stack.durableWorkRunner;
     // Project any bridge GapMarkers recorded while the core was down.
     projectGapMarkers(
@@ -298,11 +304,21 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       target.sessions = stack.sessions;
       target.userControl = stack.userControl;
       target.dataLifecycle = stack.dataLifecycle;
+      target.agentRuntime = stack.agentRuntime;
       target.agentGateway = stack.agentGateway;
       target.needsAttention = stack.needsAttention;
       target.activityLog = stack.activityLog;
       target.diagnosticsReadModel = stack.diagnosticsReadModel;
       target.sourceIngestion = stack.sourceIngestion;
+      target.sourceDeletionCommands = stack.sourceDeletionCommands;
+      target.sourceEvidence = stack.sourceEvidence;
+      target.cognition = stack.cognition;
+      target.context = stack.context;
+      target.sourceLibraryReadModel = stack.sourceLibraryReadModel;
+      target.cognitionWorkshopReadModel = stack.cognitionWorkshopReadModel;
+      target.cognitionHiveReadModel = stack.cognitionHiveReadModel;
+      target.readModelStore = stack.readModelStore;
+      target.readModelMaintenance = stack.readModelMaintenance;
       target.configurationCatalog = stack.configurationCatalog;
       target.modelProfiles = stack.modelProfiles;
       target.commandRouter = stack.commandRouter;
@@ -360,7 +376,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         // Accepting new connector work while staging an older snapshot would
         // acknowledge data and then silently discard it at the file switch.
         // Existing leases drain before this callback; new leases wait.
-        live.stack.durableWorkRunner.stop();
+        await live.stack.durableWorkRunner.stop();
         let staged: Awaited<ReturnType<typeof stageRestoredDatabase>>;
         try {
           staged = await stageRestoredDatabase(backupDeps, input.path);
@@ -700,6 +716,13 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
           }
         }
 
+        // The HTTP surface and its runtime record are now live. Starting
+        // independent owner lanes earlier would let a large synchronous
+        // MAINTENANCE catch-up monopolize this process before it has bound a
+        // healthy Control Center, making the core appear offline. Work still
+        // begins on the first normal poll; no owner state is skipped.
+        live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
+
         let fullyClosed = false;
         let closePromise: Promise<void> | null = null;
         let durableWorkStopped = false;
@@ -739,7 +762,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
           }
           if (!durableWorkStopped) {
             try {
-              live.stack.durableWorkRunner.stop();
+              await live.stack.durableWorkRunner.stop();
               durableWorkStopped = true;
             } catch (error) {
               cleanupFailures.push(error);
@@ -823,7 +846,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
   } catch (error) {
     const cleanupErrors: unknown[] = [];
     try {
-      startedJobRunner?.stop();
+      await startedJobRunner?.stop();
     } catch (cleanupError) {
       cleanupErrors.push(cleanupError);
     }

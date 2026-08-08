@@ -88,6 +88,27 @@ export class DiagnosticsReadModel {
   }
 
   summary(): DiagnosticsSummary {
+    // These four values are shown together and all come from cg_operations.
+    // Aggregate them in one owner-table scan so a large completed history
+    // cannot make every Control Center session reload re-scan the same rows.
+    const operationCounts = this.db.get<{
+      pending: number;
+      processing: number;
+      failed: number;
+      conflict: number;
+    }>(
+      `SELECT
+         COALESCE(SUM(CASE
+           WHEN state IN ('received', 'waiting_for_evidence', 'retry_pending', 'applying')
+             AND claim_token IS NULL THEN 1 ELSE 0 END), 0) AS pending,
+         COALESCE(SUM(CASE
+           WHEN state IN ('received', 'waiting_for_evidence', 'target_resolved',
+                          'interpreting', 'retry_pending', 'applying')
+             AND claim_token IS NOT NULL THEN 1 ELSE 0 END), 0) AS processing,
+         COALESCE(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
+         COALESCE(SUM(CASE WHEN state = 'conflict' THEN 1 ELSE 0 END), 0) AS conflict
+       FROM cg_operations`,
+    ) ?? { pending: 0, processing: 0, failed: 0, conflict: 0 };
     return {
       coreVersion: this.coreVersion,
       pendingJobs:
@@ -104,31 +125,14 @@ export class DiagnosticsReadModel {
              (SELECT COUNT(*) FROM dl_lifecycle_operations WHERE status = 'failed') AS n`,
         )?.n ?? 0,
       cognition: {
-        pendingOperations:
-          this.db.get<{ n: number }>(
-            `SELECT COUNT(*) AS n FROM cg_operations
-             WHERE state IN ('received', 'waiting_for_evidence', 'retry_pending', 'applying')
-               AND claim_token IS NULL`,
-          )?.n ?? 0,
-        processingOperations:
-          this.db.get<{ n: number }>(
-            `SELECT COUNT(*) AS n FROM cg_operations
-             WHERE state IN ('received', 'waiting_for_evidence', 'target_resolved',
-                             'interpreting', 'retry_pending', 'applying')
-               AND claim_token IS NOT NULL`,
-          )?.n ?? 0,
-        failedOperations:
-          this.db.get<{ n: number }>(
-            "SELECT COUNT(*) AS n FROM cg_operations WHERE state = 'failed'",
-          )?.n ?? 0,
+        pendingOperations: operationCounts.pending,
+        processingOperations: operationCounts.processing,
+        failedOperations: operationCounts.failed,
         openTails:
           this.db.get<{ n: number }>(
             'SELECT COUNT(*) AS n FROM cg_distillation_states WHERE open_tail_revision_id IS NOT NULL',
           )?.n ?? 0,
-        conflictOperations:
-          this.db.get<{ n: number }>(
-            "SELECT COUNT(*) AS n FROM cg_operations WHERE state = 'conflict'",
-          )?.n ?? 0,
+        conflictOperations: operationCounts.conflict,
         technical: {
           processorVersion: COGNITION_AUTOMATIC_PROCESSOR_VERSION,
           coveredSegments:

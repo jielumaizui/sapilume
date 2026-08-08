@@ -11,6 +11,7 @@ export {
   EffectiveCognitionScopeSchema,
   type EffectiveCognitionScope,
 } from './cognition-scope-contract.js';
+export { TYPE_ALLOWED_INFLUENCE } from './cognition-model-port.js';
 
 /**
  * Cognition domain contract (F1-05, detailed design §9/§10/§12/§13). The
@@ -154,17 +155,6 @@ export const SOURCE_ROLE_ALLOWED_TYPES: Readonly<Record<EvidenceRole, readonly C
   ],
   DOCUMENT: ['WorldClaim', 'ProcedureHypothesis'],
   VERIFIED_OBSERVATION: ['OperationalLearning'],
-};
-
-/** The F1 AllowedInfluence ceiling of each type (detailed design §12.3). */
-export const TYPE_ALLOWED_INFLUENCE: Readonly<Record<CognitionType, readonly AllowedInfluence[]>> = {
-  UserPreference: ['RETRIEVAL', 'EXPRESSION'],
-  UserDirective: ['RETRIEVAL', 'EXPRESSION', 'PLANNING'],
-  ProjectDecision: ['RETRIEVAL', 'REASONING', 'PLANNING'],
-  UserBelief: ['RETRIEVAL', 'REASONING'],
-  WorldClaim: ['RETRIEVAL', 'REASONING'],
-  OperationalLearning: ['RETRIEVAL', 'REASONING', 'PLANNING', 'EVOLUTION_INPUT'],
-  ProcedureHypothesis: ['EVOLUTION_INPUT'],
 };
 
 /** The target of one explicit command, in the fixed priority order. */

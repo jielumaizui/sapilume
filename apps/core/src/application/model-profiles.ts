@@ -164,15 +164,16 @@ export class ModelProfileService {
   ) {}
 
   /**
-   * The working profile for the Settings model card: the latest candidate if
-   * one exists, otherwise the active profile, otherwise null.
+   * The working profile for the Settings model card: the latest pending
+   * candidate or verified profile, otherwise the active profile, otherwise
+   * null. A verified profile must remain visible so Settings can activate it.
    */
   currentLlmProfile(): LlmModelProfileView | null {
     const profiles = this.dependencies.userControl.listCognitionModelProfiles();
-    const candidate = profiles
-      .filter((profile) => profile.state === 'candidate')
+    const pending = profiles
+      .filter((profile) => profile.state === 'candidate' || profile.state === 'verified')
       .sort((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
-    const current = candidate ?? profiles.find((profile) => profile.state === 'active') ?? null;
+    const current = pending ?? profiles.find((profile) => profile.state === 'active') ?? null;
     return current === null ? null : this.toView(current);
   }
 

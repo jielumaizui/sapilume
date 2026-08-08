@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ControlCenterSession } from '@sapilume/core/control-center-contract';
-import { ControlCenterClient } from './control-center-client';
+import {
+  classifySessionLoadFailure,
+  ControlCenterClient,
+  SessionLoadError,
+} from './control-center-client';
 
 class MemoryStorage {
   private readonly values = new Map<string, string>();
@@ -158,6 +162,34 @@ describe('ControlCenterClient session authentication', () => {
       body: JSON.stringify({ ticket: 'one-time-ticket' }),
     });
     expect(replaceState).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves an invalid browser-session reason instead of treating Core as unreachable', async () => {
+    const localStorage = new MemoryStorage();
+    const sessionStorage = new MemoryStorage();
+    localStorage.setItem('sapilume.web-session.v1', 'stale-session-token');
+    vi.stubGlobal('window', {
+      location: { hash: '', pathname: '/', search: '' },
+      history: { replaceState: vi.fn() },
+      localStorage,
+      sessionStorage,
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ error: { code: 'WEB_SESSION_INVALID' } }),
+          { status: 401, headers: { 'content-type': 'application/json' } },
+        ),
+      ),
+    );
+
+    const failure = await new ControlCenterClient().loadSession().catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(SessionLoadError);
+    if (!(failure instanceof SessionLoadError)) throw failure;
+    expect(failure).toMatchObject({ code: 'WEB_SESSION_INVALID', status: 401 });
+    expect(classifySessionLoadFailure(failure)).toBe('session-reopen-required');
   });
 
   it('coalesces concurrent session loads into one bootstrap request', async () => {

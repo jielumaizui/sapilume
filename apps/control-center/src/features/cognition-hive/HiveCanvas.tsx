@@ -46,6 +46,7 @@ export function HiveCanvas({
   pan,
   selectedId,
   ariaLabel,
+  busy,
   onPan,
   onZoom,
   onSelect,
@@ -57,13 +58,18 @@ export function HiveCanvas({
   readonly pan: HivePan;
   readonly selectedId: string | null;
   readonly ariaLabel: string;
+  /** Exposes real tile readiness to assistive technology. */
+  readonly busy: boolean;
   onPan(next: HivePan): void;
   onZoom(delta: number): void;
   onSelect(cognitionId: string, target: HTMLElement): void;
   onViewportChange(next: HiveViewport): void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [size, setSize] = useState<HiveViewport>({ width: 760, height: 520 });
+  // Do not report a synthetic 760×520 viewport. The tile cache is keyed by
+  // this value, so the first request must use ResizeObserver's real canvas
+  // dimensions rather than a key that immediately becomes stale.
+  const [size, setSize] = useState<HiveViewport | null>(null);
   const drag = useRef<{ x: number; y: number; pan: HivePan } | null>(null);
 
   useEffect(() => {
@@ -77,11 +83,13 @@ export function HiveCanvas({
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => onViewportChange(size), [onViewportChange, size]);
+  useEffect(() => {
+    if (size !== null) onViewportChange(size);
+  }, [onViewportChange, size]);
 
   useEffect(() => {
     const element = canvas.current;
-    if (element === null) return;
+    if (element === null || size === null) return;
     const ratio = window.devicePixelRatio || 1;
     element.width = Math.floor(size.width * ratio);
     element.height = Math.floor(size.height * ratio);
@@ -142,6 +150,7 @@ export function HiveCanvas({
       ref={canvas}
       className={space.hiveCanvas}
       aria-label={ariaLabel}
+      aria-busy={busy}
       onWheel={(event) => {
         if (!event.ctrlKey && !event.metaKey) return;
         event.preventDefault();

@@ -4,8 +4,13 @@ import { describe, expect, it } from 'vitest';
 import {
   COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA,
   CognitionInterpretationBatchSchema,
+  createCognitionInterpretationBatchJsonSchema,
 } from './model-output-schema.js';
-import { COGNITION_TYPES } from '../../modules/cognition/cognition-model-port.js';
+import {
+  COGNITION_TYPES,
+  TYPE_ALLOWED_INFLUENCE,
+  buildProfileSmokeRequest,
+} from '../../modules/cognition/cognition-model-port.js';
 
 /**
  * F1-04: the structured-output contract. The Zod boundary is the validation
@@ -69,6 +74,9 @@ describe('cognition model output schema (F1-04)', () => {
     const items = jsonSchemaTypes['items'] as Record<string, unknown>;
     const properties = items['properties'] as Record<string, unknown>;
     expect(properties['type']).toEqual({ enum: [...COGNITION_TYPES] });
+    expect(buildProfileSmokeRequest('policy').allowedInfluenceCaps).toBe(
+      TYPE_ALLOWED_INFLUENCE,
+    );
   });
 
   it('pins the response_format JSON Schema shape (closed object, bounded arrays)', () => {
@@ -87,5 +95,54 @@ describe('cognition model output schema (F1-04)', () => {
       unknown
     >;
     expect(relation['anyOf']).toHaveLength(2);
+  });
+
+  it('narrows a request schema to its exact reference windows and permits no relation without candidates', () => {
+    const schema = createCognitionInterpretationBatchJsonSchema(buildProfileSmokeRequest('smoke'));
+    const interpretations = (schema['properties'] as Record<string, unknown>)[
+      'interpretations'
+    ] as Record<string, unknown>;
+    const properties = (interpretations['items'] as Record<string, unknown>)[
+      'properties'
+    ] as Record<string, unknown>;
+
+    expect((properties['targetSpanIds'] as Record<string, unknown>)['items']).toEqual({
+      type: 'string',
+      minLength: 1,
+      enum: ['smoke-span-1', 'smoke-span-2'],
+    });
+    expect((properties['sourceRevisionIds'] as Record<string, unknown>)['items']).toEqual({
+      type: 'string',
+      minLength: 1,
+      enum: ['smoke-revision-1'],
+    });
+    expect(properties['relation']).toEqual({ type: 'null' });
+  });
+
+  it('permits relation references only from the request candidate window', () => {
+    const schema = createCognitionInterpretationBatchJsonSchema({
+      ...buildProfileSmokeRequest('candidate-window'),
+      allowedTypes: ['OperationalLearning'],
+      candidateRevisions: [
+        { revisionId: 'candidate-revision-1', statement: 'The orchard has three trees.' },
+      ],
+    });
+    const interpretations = (schema['properties'] as Record<string, unknown>)[
+      'interpretations'
+    ] as Record<string, unknown>;
+    const properties = (interpretations['items'] as Record<string, unknown>)[
+      'properties'
+    ] as Record<string, unknown>;
+    const relation = properties['relation'] as { anyOf: Array<Record<string, unknown>> };
+    const relationObject = relation.anyOf[0] as Record<string, unknown>;
+    const relationProperties = relationObject['properties'] as Record<string, unknown>;
+
+    expect(properties['type']).toEqual({ enum: ['OperationalLearning'] });
+    expect(relationProperties['revisionId']).toEqual({
+      type: 'string',
+      minLength: 1,
+      enum: ['candidate-revision-1'],
+    });
+    expect(relation.anyOf[1]).toEqual({ type: 'null' });
   });
 });

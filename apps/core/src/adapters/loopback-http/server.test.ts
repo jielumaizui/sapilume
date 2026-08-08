@@ -474,6 +474,7 @@ describe('loopback http adapter', () => {
     });
     expect(asset.statusCode).toBe(200);
     expect(asset.headers['content-type']).toContain('text/javascript');
+    expect(asset.headers['cache-control']).toBe('public, max-age=31536000, immutable');
     expect(asset.body).toContain('sapilumeUiLoaded');
 
     for (const path of [
@@ -3443,6 +3444,17 @@ describe('F1-02 browser routes: file import, grants, configuration, model profil
     });
     expect(contract.requestCount).toBe(1);
 
+    const verifiedRead = await app.inject({
+      method: 'GET',
+      url: '/api/v1/model-profiles/llm',
+      headers: { host: canonicalHost(TEST_PORT), 'x-sapilume-web-session': sessionToken },
+    });
+    expect((verifiedRead.json() as { profile: Record<string, unknown> }).profile).toMatchObject({
+      profileId,
+      state: 'verified',
+      generation: 1,
+    });
+
     const activated = await app.inject({
       method: 'POST',
       url: '/api/v1/model-profiles/llm/activate',
@@ -3672,7 +3684,8 @@ describe('F1-09 cognition-space read routes', () => {
   });
 
   it('serves project-scoped projection metadata and rejects an unknown source without writes', async () => {
-    const app = buildControlCenterServer({ ...(await makeServerOptions(db)), port: TEST_PORT });
+    const options = await makeServerOptions(db);
+    const app = buildControlCenterServer({ ...options, port: TEST_PORT });
     const { sessionToken, csrf } = await bootstrapSession(app, TEST_PORT);
     const project = await app.inject({
       method: 'POST',
@@ -3721,6 +3734,20 @@ describe('F1-09 cognition-space read routes', () => {
     expect(secondPage.json()).toMatchObject({ rows: [{ sourceId: 'source-older' }] });
     const failedSources = await app.inject({ method: 'GET', url: `/api/v1/sources?projectId=${projectId}&coverageState=FAILED`, headers });
     expect(failedSources.json()).toMatchObject({ rows: [{ sourceId: 'source-failed', coverageState: 'FAILED' }] });
+
+    let synchronousCatchUps = 0;
+    const synchronizeForRead = options.readModelMaintenance.synchronizeForRead.bind(options.readModelMaintenance);
+    options.readModelMaintenance.synchronizeForRead = (limit) => {
+      synchronousCatchUps += 1;
+      return synchronizeForRead(limit);
+    };
+    const emptyFilter = await app.inject({
+      method: 'GET',
+      url: `/api/v1/sources?projectId=${projectId}&coverageState=PROCESSED`,
+      headers,
+    });
+    expect(emptyFilter.json()).toMatchObject({ rows: [] });
+    expect(synchronousCatchUps).toBe(0);
 
     const before = db.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_read_model_work_receipts')!.n;
     const unavailable = await app.inject({

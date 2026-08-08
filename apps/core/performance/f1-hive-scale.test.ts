@@ -7,7 +7,11 @@ import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
 import { CognitionHiveReadModel } from '../src/support/read-models/cognition-hive-read-model.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
-import { F1_SCALE, seedF1SyntheticCorpus } from './f1-synthetic-corpus.js';
+import {
+  F1_SCALE,
+  F1_SYNTHETIC_CORPUS_SEED,
+  seedF1SyntheticCorpus,
+} from './f1-synthetic-corpus.js';
 
 describe('F1 fixed-scale Hive owner gate', () => {
   let dir: string | undefined;
@@ -25,6 +29,7 @@ describe('F1 fixed-scale Hive owner gate', () => {
     db = openDatabase(join(dir, 'f1-scale.db'), 5000);
     runMigrations(db, defaultMigrationsDir);
     const seededAt = performance.now();
+    const cpuStarted = process.cpuUsage();
     const corpus = seedF1SyntheticCorpus(db);
     const seededMs = performance.now() - seededAt;
     expect({
@@ -34,19 +39,38 @@ describe('F1 fixed-scale Hive owner gate', () => {
       activeCognitiveRevisions: db.get<{ n: number }>(
         "SELECT COUNT(*) AS n FROM cg_cognitions WHERE lifecycle = 'ACTIVE'",
       )?.n,
+      withdrawnDeletedCognitiveRevisions: db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM cg_revisions WHERE deleted_at_ms IS NOT NULL",
+      )?.n,
     }).toEqual({
       sources: F1_SCALE.sources,
       evidenceSpans: F1_SCALE.evidenceSpans,
       cognitionOperations: F1_SCALE.cognitionOperations,
       activeCognitiveRevisions: F1_SCALE.activeCognitiveRevisions,
+      withdrawnDeletedCognitiveRevisions: F1_SCALE.withdrawnDeletedCognitiveRevisions,
     });
+    expect(corpus.seed).toBe(F1_SYNTHETIC_CORPUS_SEED);
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
     const hive = new CognitionHiveReadModel(db, new ReadModelStore(db));
+    const visibleCognitionCount = (projectId: string): number =>
+      db?.get<{ n: number }>(
+        `SELECT COUNT(*) AS n
+         FROM cg_cognitions AS cognition
+         JOIN cg_revisions AS revision ON revision.cognitive_revision_id = cognition.current_revision_id
+         WHERE cognition.lifecycle = 'ACTIVE' AND revision.deleted_at_ms IS NULL
+           AND (revision.scope_project_id = ? OR revision.effective_scope = 'USER_GLOBAL')`,
+        projectId,
+      )?.n ?? 0;
     const startedAt = performance.now();
     expect(hive.rebuildProject(corpus.projectId, Date.now())).toBe(true);
     const initialMs = performance.now() - startedAt;
     expect(db.get<{ n: number }>(
       'SELECT COUNT(*) AS n FROM app_cognition_hive_cells WHERE project_id = ?', corpus.projectId,
-    )?.n).toBe(F1_SCALE.activeCognitiveRevisions);
+    )?.n).toBe(visibleCognitionCount(corpus.projectId));
+    expect(db.get<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM app_cognition_hive_cells WHERE cognition_id = ?',
+      corpus.withdrawnDeletedCognitionId,
+    )?.n).toBe(0);
     expect(hive.tile({
       projectId: corpus.projectId, minTileQ: -500, maxTileQ: 500,
       minTileR: -500, maxTileR: 500, limit: 1200,
@@ -54,7 +78,7 @@ describe('F1 fixed-scale Hive owner gate', () => {
     expect(hive.rebuildProject(corpus.unrelatedProjectId, Date.now())).toBe(true);
     expect(db.get<{ n: number }>(
       'SELECT COUNT(*) AS n FROM app_cognition_hive_cells WHERE project_id = ?', corpus.unrelatedProjectId,
-    )?.n).toBe(F1_SCALE.activeCognitiveRevisions / 10);
+    )?.n).toBe(visibleCognitionCount(corpus.unrelatedProjectId));
     const unchangedBefore = db.get<{ axial_q: number; axial_r: number; layout_version: number }>(
       `SELECT axial_q, axial_r, layout_version FROM app_cognition_hive_cells
        WHERE project_id = ? AND cognition_id = ?`,
@@ -87,6 +111,13 @@ describe('F1 fixed-scale Hive owner gate', () => {
         node: process.version,
         sqlite: db.get<{ version: string }>('SELECT sqlite_version() AS version')?.version,
         rssBytes: process.memoryUsage().rss,
+        cpuMs: Object.fromEntries(
+          Object.entries(process.cpuUsage(cpuStarted)).map(([key, value]) => [key, Math.round(value / 1_000)]),
+        ),
+        databasePages: db.get<{ page_count: number }>('PRAGMA page_count')?.page_count,
+        databasePageSizeBytes: db.get<{ page_size: number }>('PRAGMA page_size')?.page_size,
+        ftsRows: db.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_cognition_fts')?.n,
+        relationRows: db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_semantic_relations')?.n,
       },
     }));
     // The report is intentionally emitted as test metadata rather than a

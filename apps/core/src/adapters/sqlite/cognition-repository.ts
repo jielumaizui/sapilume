@@ -123,6 +123,35 @@ const RevisionHeadSchema = z
   })
   .strict();
 
+interface RevisionHeadRow {
+  cognitive_revision_id: string;
+  cognition_id: string;
+  revision_no: number;
+  statement: string;
+  type: string;
+  effective_scope: string;
+  scope_project_id: string;
+  scope_agent_registration_id: string | null;
+  scope_authorization_kind: 'COMMAND_TEXT' | 'BROWSER_SCOPE_DIALOG' | null;
+  scope_authorization_command_id: string | null;
+  allowed_influence_json: string;
+  uncertainty: string;
+  assertion: string;
+  created_at_ms: number;
+  lifecycle: string;
+  current_revision_id: string;
+  deleted_at_ms: number | null;
+}
+
+const REVISION_HEAD_SELECT = `SELECT revision.cognitive_revision_id, revision.cognition_id, revision.revision_no,
+       revision.statement, revision.type, revision.effective_scope,
+       revision.scope_project_id, revision.scope_agent_registration_id,
+       revision.scope_authorization_kind, revision.scope_authorization_command_id,
+       revision.allowed_influence_json, revision.uncertainty, revision.assertion, revision.created_at_ms,
+       cognition.lifecycle, cognition.current_revision_id, revision.deleted_at_ms
+  FROM cg_revisions AS revision
+  JOIN cg_cognitions AS cognition ON cognition.cognition_id = revision.cognition_id`;
+
 const OperationRecordSchema = z
   .object({
     operationId: z.string().min(1),
@@ -1063,39 +1092,28 @@ export class SqliteCognitionRepository implements CognitionRepository {
   }
 
   getRevisionHead(revisionId: string): CognitionRevisionHeadRecord | null {
-    const row = this.db.get<{
-      cognitive_revision_id: string;
-      cognition_id: string;
-      revision_no: number;
-      statement: string;
-      type: string;
-      effective_scope: string;
-      scope_project_id: string;
-      scope_agent_registration_id: string | null;
-      scope_authorization_kind: 'COMMAND_TEXT' | 'BROWSER_SCOPE_DIALOG' | null;
-      scope_authorization_command_id: string | null;
-      allowed_influence_json: string;
-      uncertainty: string;
-      assertion: string;
-      created_at_ms: number;
-      lifecycle: string;
-      current_revision_id: string;
-      deleted_at_ms: number | null;
-    }>(
-      `SELECT revision.cognitive_revision_id, revision.cognition_id, revision.revision_no,
-              revision.statement, revision.type, revision.effective_scope,
-              revision.scope_project_id, revision.scope_agent_registration_id,
-              revision.scope_authorization_kind, revision.scope_authorization_command_id,
-              revision.allowed_influence_json, revision.uncertainty, revision.assertion, revision.created_at_ms,
-              cognition.lifecycle, cognition.current_revision_id, revision.deleted_at_ms
-       FROM cg_revisions AS revision
-       JOIN cg_cognitions AS cognition ON cognition.cognition_id = revision.cognition_id
-       WHERE revision.cognitive_revision_id = ?`,
+    const row = this.db.get<RevisionHeadRow>(
+      `${REVISION_HEAD_SELECT} WHERE revision.cognitive_revision_id = ?`,
       revisionId,
     );
-    if (row === undefined) {
-      return null;
+    return row === undefined ? null : this.toRevisionHead(row);
+  }
+
+  listRevisionHeads(revisionIds: readonly string[]): readonly CognitionRevisionHeadRecord[] {
+    const uniqueRevisionIds = [...new Set(revisionIds)];
+    if (uniqueRevisionIds.length === 0) {
+      return [];
     }
+    const placeholders = uniqueRevisionIds.map(() => '?').join(', ');
+    return this.db
+      .all<RevisionHeadRow>(
+        `${REVISION_HEAD_SELECT} WHERE revision.cognitive_revision_id IN (${placeholders})`,
+        ...uniqueRevisionIds,
+      )
+      .map((row) => this.toRevisionHead(row));
+  }
+
+  private toRevisionHead(row: RevisionHeadRow): CognitionRevisionHeadRecord {
     const hasScopeAuthorization =
       row.scope_authorization_kind !== null || row.scope_authorization_command_id !== null;
     if (
@@ -1174,6 +1192,42 @@ export class SqliteCognitionRepository implements CognitionRepository {
       });
   }
 
+  listRevisionEvidenceRefsForRevisions(
+    revisionIds: readonly string[],
+  ): readonly (CognitionRevisionEvidenceRef & { readonly revisionId: string })[] {
+    const uniqueRevisionIds = [...new Set(revisionIds)];
+    if (uniqueRevisionIds.length === 0) {
+      return [];
+    }
+    const placeholders = uniqueRevisionIds.map(() => '?').join(', ');
+    return this.db
+      .all<{
+        cognitive_revision_id: string;
+        evidence_span_id: string;
+        source_revision_id: string;
+        link_role: string;
+        ordinal: number;
+      }>(
+        `SELECT cognitive_revision_id, evidence_span_id, source_revision_id, link_role, ordinal
+         FROM cg_revision_evidence
+         WHERE cognitive_revision_id IN (${placeholders})
+         ORDER BY cognitive_revision_id, link_role, ordinal`,
+        ...uniqueRevisionIds,
+      )
+      .map((row) => {
+        if (row.link_role !== 'BASIS' && row.link_role !== 'SUPPORT') {
+          throw new CognitionStateCorrupt();
+        }
+        return {
+          revisionId: row.cognitive_revision_id,
+          evidenceSpanId: row.evidence_span_id,
+          sourceRevisionId: row.source_revision_id,
+          linkRole: row.link_role,
+          ordinal: row.ordinal,
+        };
+      });
+  }
+
   upsertSourceChangeSuspension(
     input: SourceChangeSuspension & { readonly createdAtMs: number },
   ): void {
@@ -1235,6 +1289,21 @@ export class SqliteCognitionRepository implements CognitionRepository {
       'SELECT COUNT(*) AS n FROM cg_source_change_suspensions WHERE cognition_id = ?',
       cognitionId,
     )?.n !== 0;
+  }
+
+  suspendedCognitionIds(cognitionIds: readonly string[]): readonly string[] {
+    const uniqueCognitionIds = [...new Set(cognitionIds)];
+    if (uniqueCognitionIds.length === 0) {
+      return [];
+    }
+    const placeholders = uniqueCognitionIds.map(() => '?').join(', ');
+    return this.db
+      .all<{ cognition_id: string }>(
+        `SELECT DISTINCT cognition_id FROM cg_source_change_suspensions
+         WHERE cognition_id IN (${placeholders})`,
+        ...uniqueCognitionIds,
+      )
+      .map((row) => row.cognition_id);
   }
 
   clearSourceChangeSuspensions(cognitionId: string): void {

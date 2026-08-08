@@ -604,6 +604,13 @@ export function applyCurrentSafetyStateOrDefaultDeny(
       // resurrect content the current database deleted after the backup.
       // The replay runs through the same owner registry as a live boot.
       stagingDb.transaction(() => {
+        // Replacing the current grant set can briefly leave a staged manual
+        // import operation pointing at its historical grant. That is a real
+        // foreign-key relationship, not something to disable: defer it only
+        // for this outer atomic restore so owner-driven deletion replay can
+        // remove a post-backup import before SQLite validates the final
+        // graph at commit. Any unresolved reference still aborts the restore.
+        stagingDb.exec('PRAGMA defer_foreign_keys = ON');
         mergeCurrentSafetyStateIntoStaging(current.db as SqliteDatabase, stagingDb);
         buildCoreStack({
           database: stagingDb,

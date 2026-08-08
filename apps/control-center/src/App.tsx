@@ -10,7 +10,7 @@ import { SessionProvider, useSession } from './session/SessionProvider';
 import styles from './app/application-gate.module.css';
 
 function Application() {
-  const { session, loadState, refresh } = useSession();
+  const { session, loadState, loadFailure, refresh } = useSession();
   const [suggestedLocale] = useState<Locale>(detectInitialLocale);
   const locale = session?.userControl.locale ?? suggestedLocale;
 
@@ -19,12 +19,20 @@ function Application() {
   }, [locale]);
 
   if (loadState === 'failed') {
+    const requiresReopen = loadFailure === 'session-reopen-required';
+    const message = requiresReopen
+      ? t('sessionReopenRequired', locale)
+      : loadFailure === 'core-unreachable'
+        ? t('loadFailed', locale)
+        : t('sessionLoadFailed', locale);
     return (
       <main className={styles.gate} role="alert">
-        <p>{t('loadFailed', locale)}</p>
-        <button type="button" onClick={() => void refresh().catch(() => undefined)}>
-          {t('routeRetry', locale)}
-        </button>
+        <p>{message}</p>
+        {requiresReopen ? null : (
+          <button type="button" onClick={() => void refresh().catch(() => undefined)}>
+            {t('routeRetry', locale)}
+          </button>
+        )}
       </main>
     );
   }

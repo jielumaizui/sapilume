@@ -174,6 +174,59 @@ describe('DurableWorkRunner owner-work lanes', () => {
     ).toBe(0);
   });
 
+  it('keeps a foreground capture pass from synchronously running maintenance', async () => {
+    const row = accept('capture-only');
+    let maintenanceRuns = 0;
+    const maintenance: OwnerWorkParticipant = {
+      participantId: 'maintenance-probe',
+      lane: 'MAINTENANCE',
+      claimDue: () => [{
+        ownerId: 'maintenance-probe',
+        workId: 'one',
+        claimToken: 'token',
+        leaseUntilMs: 10,
+        deadlineMs: 10,
+      }],
+      renewClaim: () => true,
+      executeClaim: async () => {
+        maintenanceRuns += 1;
+      },
+      failClaim: () => undefined,
+    };
+    const work = runner(registryWith(captureWork(committingDrain), maintenance));
+
+    expect(await work.runDueNow({ lanes: ['CAPTURE'] })).toBe(1);
+    expect(inbox.get(row.inboxId)).toMatchObject({ status: 'discarded' });
+    expect(maintenanceRuns).toBe(0);
+  });
+
+  it('yields between maintenance claims so loopback work can run during a backlog', async () => {
+    const trace: string[] = [];
+    const maintenance: OwnerWorkParticipant = {
+      participantId: 'yielding-maintenance',
+      lane: 'MAINTENANCE',
+      claimDue: () => ['one', 'two'].map((workId) => ({
+        ownerId: 'yielding-maintenance',
+        workId,
+        claimToken: `token-${workId}`,
+        leaseUntilMs: 10,
+        deadlineMs: 10,
+      })),
+      renewClaim: () => true,
+      executeClaim: async (claim) => {
+        trace.push(claim.workId);
+        if (claim.workId === 'one') {
+          setImmediate(() => trace.push('loopback'));
+        }
+      },
+      failClaim: () => undefined,
+    };
+    const work = runner(registryWith(maintenance));
+
+    expect(await work.runDueNow()).toBe(2);
+    expect(trace).toEqual(['one', 'loopback', 'two']);
+  });
+
   function seedConversationSource(sourceId: string): void {
     db.run(
       `INSERT INTO se_sources
@@ -218,7 +271,9 @@ describe('DurableWorkRunner owner-work lanes', () => {
         },
       ],
       renewClaim: () => false,
-      executeClaim: () => new Promise<void>(() => undefined),
+      executeClaim: (_claim, signal) => new Promise<void>((resolve) => {
+        signal.addEventListener('abort', () => resolve(), { once: true });
+      }),
       failClaim: () => undefined,
     };
     const work = runner(registryWith(captureWork(committingDrain), hung));
@@ -227,7 +282,90 @@ describe('DurableWorkRunner owner-work lanes', () => {
     await vi.waitFor(() => {
       expect(inbox.get(row.inboxId)?.status).toBe('discarded');
     });
-    work.stop();
+    await work.stop();
+  });
+
+  it('waits for an admitted tick to finish before shutdown resolves', async () => {
+    const trace: string[] = [];
+    let release!: () => void;
+    let resolveStarted!: () => void;
+    let resolveAborted!: () => void;
+    const started = new Promise<void>((resolve) => { resolveStarted = resolve; });
+    const aborted = new Promise<void>((resolve) => { resolveAborted = resolve; });
+    const maintenance: OwnerWorkParticipant = {
+      participantId: 'draining-maintenance',
+      lane: 'MAINTENANCE',
+      claimDue: () => [{
+        ownerId: 'draining-maintenance',
+        workId: 'draining-work',
+        claimToken: 'draining-token',
+        leaseUntilMs: Date.now() + 60_000,
+        deadlineMs: Date.now() + 60_000,
+      }],
+      renewClaim: () => false,
+      executeClaim: (_claim, signal) => new Promise<void>((resolve) => {
+        trace.push('started');
+        resolveStarted();
+        signal.addEventListener('abort', () => {
+          trace.push('aborted');
+          resolveAborted();
+          release = resolve;
+        }, { once: true });
+      }),
+      failClaim: () => undefined,
+    };
+    const work = new DurableWorkRunner({
+      registry: registryWith(maintenance),
+      lanes: LANE_CONFIG,
+      onUnexpectedFailure: () => undefined,
+      afterLanePass: () => trace.push('after-pass'),
+    });
+
+    work.start(1, ['MAINTENANCE']);
+    await started;
+    let stopped = false;
+    const stopping = work.stop().then(() => { stopped = true; });
+    await aborted;
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    expect(trace).toEqual(['started', 'aborted', 'after-pass']);
+  });
+
+  it('does not admit an interval callback that was already queued when shutdown began', async () => {
+    let claims = 0;
+    const maintenance: OwnerWorkParticipant = {
+      participantId: 'queued-callback-probe',
+      lane: 'MAINTENANCE',
+      claimDue: () => {
+        claims += 1;
+        return [];
+      },
+      renewClaim: () => false,
+      executeClaim: () => Promise.resolve(),
+      failClaim: () => undefined,
+    };
+    const intervalSpy = vi.spyOn(global, 'setInterval');
+    const work = runner(registryWith(maintenance));
+
+    try {
+      work.start(60_000, ['MAINTENANCE']);
+      const queuedCallback = intervalSpy.mock.calls[0]?.[0];
+      if (typeof queuedCallback !== 'function') {
+        throw new Error('expected DurableWorkRunner to register its lane timer');
+      }
+
+      await work.stop();
+      // Simulate a callback that the event loop queued immediately before
+      // clearInterval(). It must retain its obsolete controller and decline
+      // admission rather than obtaining a fresh, non-aborted signal.
+      queuedCallback();
+      await Promise.resolve();
+      expect(claims).toBe(0);
+    } finally {
+      intervalSpy.mockRestore();
+      await work.stop();
+    }
   });
 
   it('reports one lane failure without stopping the other lanes', async () => {
@@ -257,7 +395,7 @@ describe('DurableWorkRunner owner-work lanes', () => {
     await vi.waitFor(() => {
       expect(inbox.get(row.inboxId)?.status).toBe('discarded');
     });
-    work.stop();
+    await work.stop();
   });
 
   it('surfaces one persistent diagnostic per lane failure streak and keeps retrying', async () => {
@@ -290,7 +428,7 @@ describe('DurableWorkRunner owner-work lanes', () => {
     failing = true;
     await vi.advanceTimersByTimeAsync(10);
     expect(failures).toEqual(['SQLITE_CORRUPT', 'SQLITE_CORRUPT']);
-    work.stop();
+    await work.stop();
   });
 
   it('fails a claim whose execute returns while the owner row is still running', async () => {
@@ -339,12 +477,12 @@ describe('DurableWorkRunner owner-work lanes', () => {
     expect(inbox.get(row.inboxId)).toBeNull();
   });
 
-  it('keeps every lane timer independent', () => {
+  it('keeps every lane timer independent', async () => {
     const work = runner(registryWith(dataLifecycle));
     work.start(10);
     work.start(10);
     // Three lanes, three timers, all unref'd; stopping is global.
     expect(OWNER_WORK_LANES).toEqual(['CAPTURE', 'MODEL', 'MAINTENANCE']);
-    work.stop();
+    await work.stop();
   });
 });

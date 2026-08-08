@@ -537,10 +537,18 @@ export interface CognitionRepository {
   ): readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[];
   /** All provenance links, preserving BASIS/SUPPORT for F1-10 re-evaluation. */
   listRevisionEvidenceRefs(revisionId: string): readonly CognitionRevisionEvidenceRef[];
+  /** Bounded Context reads batch candidate provenance without weakening owner checks. */
+  listRevisionEvidenceRefsForRevisions(revisionIds: readonly string[]): readonly (
+    CognitionRevisionEvidenceRef & { readonly revisionId: string }
+  )[];
+  /** Bounded Context reads batch candidate heads before SourceEvidence re-checks them. */
+  listRevisionHeads(revisionIds: readonly string[]): readonly CognitionRevisionHeadRecord[];
   upsertSourceChangeSuspension(input: SourceChangeSuspension & { readonly createdAtMs: number }): void;
   listSourceChangeSuspensions(cognitionId: string): readonly SourceChangeSuspension[];
   cognitionIdsSuspendedBySourceChangeOperation(operationId: string): readonly string[];
   isSourceChangeSuspended(cognitionId: string): boolean;
+  /** The suspended subset of a bounded candidate set. */
+  suspendedCognitionIds(cognitionIds: readonly string[]): readonly string[];
   clearSourceChangeSuspensions(cognitionId: string): void;
   /** Immutable successor + parent link + merged BASIS links, in one call. */
   insertRevisionSuccessor(record: CognitionSuccessorInsert): void;
@@ -4153,6 +4161,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
       }),
       candidateRevisions: [...candidates],
       allowedTypes,
+      allowedInfluenceCaps: TYPE_ALLOWED_INFLUENCE,
       explicitCommand:
         command === null
           ? undefined

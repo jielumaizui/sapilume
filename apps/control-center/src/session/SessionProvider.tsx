@@ -17,7 +17,11 @@ import type {
   ProjectCommandResponse,
   UserControlState,
 } from '@sapilume/core/user-control-contract';
-import { controlCenterClient } from '../api/control-center-client';
+import {
+  classifySessionLoadFailure,
+  controlCenterClient,
+  type SessionLoadFailure,
+} from '../api/control-center-client';
 import {
   replaceAgents as withAgents,
   replaceDataUses as withDataUses,
@@ -30,6 +34,7 @@ type SessionLoadState = 'loading' | 'ready' | 'failed';
 interface SessionContextValue {
   session: ControlCenterSession | null;
   loadState: SessionLoadState;
+  loadFailure: SessionLoadFailure | null;
   refreshFailed: boolean;
   refresh(): Promise<void>;
   replaceUserControl(next: UserControlState): void;
@@ -43,6 +48,7 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<ControlCenterSession | null>(null);
   const [loadState, setLoadState] = useState<SessionLoadState>('loading');
+  const [loadFailure, setLoadFailure] = useState<SessionLoadFailure | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const hasStableSession = useRef(false);
 
@@ -52,9 +58,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setSession(next);
       hasStableSession.current = true;
       setLoadState('ready');
+      setLoadFailure(null);
       setRefreshFailed(false);
     } catch (error) {
       if (!hasStableSession.current) {
+        setLoadFailure(classifySessionLoadFailure(error));
         setLoadState('failed');
       } else {
         setRefreshFailed(true);
@@ -84,6 +92,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     () => ({
       session,
       loadState,
+      loadFailure,
       refreshFailed,
       refresh,
       replaceUserControl,
@@ -93,6 +102,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }),
     [
       loadState,
+      loadFailure,
       refresh,
       refreshFailed,
       replaceAgents,

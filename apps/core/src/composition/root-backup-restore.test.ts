@@ -179,6 +179,18 @@ async function projectNamesViaApi(session: BrowserSession): Promise<string[]> {
   return body.projects.map((project) => project.name).sort();
 }
 
+async function projectIdViaApi(session: BrowserSession, name: string): Promise<string> {
+  const response = await http('GET', `${session.base}/api/v1/session`, session.headers);
+  expect(response.status).toBe(200);
+  const project = (JSON.parse(response.body) as {
+    projects: Array<{ projectId: string; name: string }>;
+  }).projects.find((entry) => entry.name === name);
+  if (project === undefined) {
+    throw new Error(`project is missing from the authoritative session state: ${name}`);
+  }
+  return project.projectId;
+}
+
 describe('online backup/restore through the loopback API', () => {
   it('restores state under a running core; the driving browser session survives', async () => {
     const dataDir = makeDataDir();
@@ -218,6 +230,21 @@ describe('online backup/restore through the loopback API', () => {
     // The same explicit session/CSRF pair still works against the restored database,
     // and the post-backup project is gone.
     expect(await projectNamesViaApi(session)).toEqual(['before-backup']);
+
+    // Restore closes the old SQLite handle. Every browser-owned read port
+    // must be rebound to the adopted stack, not only the session/project
+    // owners that this test exercised above.
+    const restoredProjectId = await projectIdViaApi(session, 'before-backup');
+    const cognitionList = await http(
+      'GET',
+      `${session.base}/api/v1/cognitions?projectId=${encodeURIComponent(restoredProjectId)}&limit=1`,
+      session.headers,
+    );
+    expect(cognitionList.status).toBe(200);
+    expect(JSON.parse(cognitionList.body)).toMatchObject({
+      projectId: restoredProjectId,
+      rows: [],
+    });
 
     // The previous database file is kept once, bounded.
     expect(readFileSync(join(dataDir, 'sapilume.db.pre-restore'))).not.toBeNull();

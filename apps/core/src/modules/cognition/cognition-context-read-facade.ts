@@ -27,12 +27,50 @@ export class CognitionContextReadFacade {
   ) {}
 
   readCurrent(revisionIds: readonly string[]): readonly CurrentCognitionRevision[] {
-    const confirmed: CurrentCognitionRevision[] = [];
-    for (const revisionId of new Set(revisionIds)) {
-      const inspected = this.inspectCandidate(revisionId);
-      if (inspected?.kind === 'CURRENT') confirmed.push(inspected.revision);
+    const requested = [...new Set(revisionIds)];
+    if (requested.length === 0) {
+      return [];
     }
-    return confirmed;
+    const headsByRevision = new Map(
+      this.dependencies.repository.listRevisionHeads(requested).map((head) => [head.revisionId, head]),
+    );
+    const suspended = new Set(
+      this.dependencies.repository.suspendedCognitionIds(
+        [...headsByRevision.values()].map((head) => head.cognitionId),
+      ),
+    );
+    const heads = requested.flatMap((revisionId) => {
+      const head = headsByRevision.get(revisionId);
+      return head === undefined ||
+        !head.isCurrentHead ||
+        head.lifecycle !== 'ACTIVE' ||
+        head.deleted ||
+        suspended.has(head.cognitionId)
+        ? []
+        : [head];
+    });
+    const evidenceByRevision = new Map<string, Array<{
+      evidenceSpanId: string;
+      sourceRevisionId: string;
+    }>>();
+    for (const link of this.dependencies.repository.listRevisionEvidenceRefsForRevisions(
+      heads.map((head) => head.revisionId),
+    )) {
+      const links = evidenceByRevision.get(link.revisionId) ?? [];
+      links.push({
+        evidenceSpanId: link.evidenceSpanId,
+        sourceRevisionId: link.sourceRevisionId,
+      });
+      evidenceByRevision.set(link.revisionId, links);
+    }
+    const refsByRevision = this.resolveRefSourcesForHeads(heads, evidenceByRevision);
+    return heads.flatMap((head) => {
+      const evidence = evidenceByRevision.get(head.revisionId) ?? [];
+      const refs = refsByRevision.get(head.revisionId) ?? [];
+      return refs.length !== evidence.length || this.deletionBarrierTripped(refs)
+        ? []
+        : [this.toCurrentRevision(head, refs)];
+    });
   }
 
   inspectCandidate(revisionId: string): ContextCandidateInspection | null {
@@ -70,20 +108,27 @@ export class CognitionContextReadFacade {
     }
     return {
       kind: 'CURRENT',
-      revision: {
-        revisionId: head.revisionId,
-        cognitionId: head.cognitionId,
-        statement: head.statement,
-        type: head.type,
-        effectiveScope: head.effectiveScope,
-        scopeProjectId: head.scopeProjectId,
-        scopeAgentRegistrationId: head.scopeAgentRegistrationId,
-        allowedInfluence: head.allowedInfluence,
-        uncertainty: head.uncertainty,
-        assertion: head.assertion,
-        revisionCreatedAtMs: head.revisionCreatedAtMs,
-        sourceIds: [...new Set(refs.map((ref) => ref.sourceId))],
-      },
+      revision: this.toCurrentRevision(head, refs),
+    };
+  }
+
+  private toCurrentRevision(
+    head: CognitionRevisionHeadRecord,
+    refs: readonly CognitionTargetSpanRef[],
+  ): CurrentCognitionRevision {
+    return {
+      revisionId: head.revisionId,
+      cognitionId: head.cognitionId,
+      statement: head.statement,
+      type: head.type,
+      effectiveScope: head.effectiveScope,
+      scopeProjectId: head.scopeProjectId,
+      scopeAgentRegistrationId: head.scopeAgentRegistrationId,
+      allowedInfluence: head.allowedInfluence,
+      uncertainty: head.uncertainty,
+      assertion: head.assertion,
+      revisionCreatedAtMs: head.revisionCreatedAtMs,
+      sourceIds: [...new Set(refs.map((ref) => ref.sourceId))],
     };
   }
 
@@ -103,6 +148,57 @@ export class CognitionContextReadFacade {
       sourceRevisionId: span.sourceRevisionId,
       sourceId: span.sourceId,
     }));
+  }
+
+  /**
+   * Context candidate selection is bounded but can still contain several
+   * dozen rows. Batch the Cognition owner reads, then group exact
+   * SourceEvidence verification by provenance Project. Every returned span is
+   * still byte/hash-verified by SourceEvidence and every source still passes
+   * the deletion-barrier check below.
+   */
+  private resolveRefSourcesForHeads(
+    heads: readonly CognitionRevisionHeadRecord[],
+    evidenceByRevision: ReadonlyMap<string, readonly {
+      evidenceSpanId: string;
+      sourceRevisionId: string;
+    }[]>,
+  ): ReadonlyMap<string, readonly CognitionTargetSpanRef[]> {
+    const linksByProject = new Map<string, Array<{
+      evidenceSpanId: string;
+      sourceRevisionId: string;
+    }>>();
+    for (const head of heads) {
+      const links = evidenceByRevision.get(head.revisionId) ?? [];
+      const grouped = linksByProject.get(head.scopeProjectId) ?? [];
+      grouped.push(...links);
+      linksByProject.set(head.scopeProjectId, grouped);
+    }
+    const refsByProjectAndSpan = new Map<string, CognitionTargetSpanRef>();
+    for (const [projectId, links] of linksByProject) {
+      const spans = this.dependencies.sourceEvidence.read({
+        mode: 'EXACT_SPANS',
+        projectId,
+        purpose: 'AUTOMATIC_COVERAGE',
+        evidenceSpanIds: [...new Set(links.map((link) => link.evidenceSpanId))],
+      }).spans;
+      for (const span of spans) {
+        refsByProjectAndSpan.set(`${projectId}\u0000${span.evidenceSpanId}`, {
+          evidenceSpanId: span.evidenceSpanId,
+          sourceRevisionId: span.sourceRevisionId,
+          sourceId: span.sourceId,
+        });
+      }
+    }
+    const refsByRevision = new Map<string, readonly CognitionTargetSpanRef[]>();
+    for (const head of heads) {
+      const refs = (evidenceByRevision.get(head.revisionId) ?? []).flatMap((link) => {
+        const ref = refsByProjectAndSpan.get(`${head.scopeProjectId}\u0000${link.evidenceSpanId}`);
+        return ref === undefined || ref.sourceRevisionId !== link.sourceRevisionId ? [] : [ref];
+      });
+      refsByRevision.set(head.revisionId, refs);
+    }
+    return refsByRevision;
   }
 
   private deletionBarrierTripped(refs: readonly CognitionTargetSpanRef[]): boolean {

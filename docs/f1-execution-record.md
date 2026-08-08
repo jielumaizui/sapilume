@@ -37,7 +37,7 @@
 | F1-08 | VERIFIED | 本次产品提交（SHA 由紧随的蓝图同步记录） | 864 单元/集成；35/35 E2E | source-boundary review PASS |
 | F1-09 | AUDIT_REMEDIATED | `1a4eb0bc8e846311ad8da66a5586722a48c7a477` | 见 2026-08-08 审核修复记录 | SAPI-F1-001/002/003/005/006 已原路径修复 |
 | F1-10 | AUDIT_REMEDIATED | `1a4eb0bc8e846311ad8da66a5586722a48c7a477` | 见 2026-08-08 审核修复记录 | SAPI-F1-004/007/008/009/010 已原路径修复 |
-| F1-11 | NOT_STARTED | — | — | — |
+| F1-11 | NOT_VERIFIED（真实 Codex Responses 与 fixture schema 阻塞） | — | 923 单元/集成；40/40 E2E；11 fixed-scale；1 browser performance | 真实模型/Plugin/Hook/MCP 已在隔离环境执行；完整 Codex Stop/next-context 与蓝图 fixture 对齐仍不可伪造 |
 
 ## F1-00：冻结真实起点与执行证据
 
@@ -576,3 +576,9 @@
 **standing**：`F1_00_TO_F1_10_AUDIT_REMEDIATED / F1_11_NEXT`
 
 该审计在修复前明确给出 `F1_09/F1_10_REVIEW_FAILED / REMEDIATION_REQUIRED`，因此本记录不把旧 `VERIFIED` 叙述当作当前证据。十项 finding 的 root-cause、migration `0030`—`0032`、完整命令、两次 200k 固定规模原始时延、双轴复审和授权边界见 [f1-audit-remediation-2026-08-08.md](f1-audit-remediation-2026-08-08.md)。本轮 `pnpm build`、`pnpm typecheck`、`pnpm test`（791 Core + 71 Connector + 52 Control Center）、`pnpm test:e2e`（39/39）和连续两次 `pnpm test:performance` 均通过。
+
+## F1-11：本地规模、真实模型与隔离 Codex 进展（未完成）
+
+本轮修复了 restore FK 提前校验、online restore 后 HTTP owner 仍绑定旧 DB、会话失效被误报为 Core 离线、durable runner 停止/已入队 callback 竞态，以及固定性能语料缺少类型/删除覆盖等根因。最终 `pnpm typecheck`、`pnpm test`（Core 799 + Connector 71 + Control Center 53 = **923**）、`pnpm test:e2e`（**40/40**）和 `pnpm test:performance`（11 fixed-scale + 1 真实 Chromium）全部通过。
+
+用户授权的隔离真实 OpenAI-compatible 模型已完成 Source → Cognition → Context → correction/withdraw、revoke/delete race 和 encrypted/online restore 证据；隔离真实 Codex Plugin/Hook/MCP 也已安装并触发 SessionStart/UserPromptSubmit。完整 Codex prompt → Stop → EvidenceSpan → model → 下一 turn Context 仍未完成：该临时 profile 的 chat-completions 路径可用，但 Codex CLI 所需 `/v1/responses` 返回 404，未复制当前用户认证。另有 4 fixture Agent identity 与 temporal validity 混合的蓝图要求，分别与现行 `0005`（唯一且仅 `codex`）和 `0022`（仅 `STANDING`）schema 冲突。两者均需蓝图决定和单独的前向 schema/授权，不能伪造通过。因此 F1-11 维持 **NOT_VERIFIED**；完整证据、准确阻塞与下一步见 [f1-local-acceptance-2026-08-08.md](f1-local-acceptance-2026-08-08.md)。

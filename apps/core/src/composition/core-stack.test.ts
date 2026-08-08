@@ -195,7 +195,7 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
       expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM ar_run_coordination_records')?.n).toBe(1);
       expect(JSON.stringify(db.all('SELECT * FROM ct_context_packs'))).not.toContain('Do not persist this Context query.');
     } finally {
-      stack.durableWorkRunner.stop();
+      await stack.durableWorkRunner.stop();
     }
   });
 
@@ -234,7 +234,7 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
         { participant_name: 'source-evidence', participant_order: 9 },
       ]);
     } finally {
-      stack.durableWorkRunner.stop();
+      await stack.durableWorkRunner.stop();
     }
   });
 
@@ -325,10 +325,10 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
     expect(
       db.get<{ payload: string }>('SELECT payload FROM se_content_objects'),
     ).toEqual({ payload: 'pending capture body' });
-    reconciled.durableWorkRunner.stop();
+    await reconciled.durableWorkRunner.stop();
   });
 
-  it('recovers an expired capture lease at stack build instead of mid-flight', () => {
+  it('recovers an expired capture lease at stack build instead of mid-flight', async () => {
     const inboxId = seedTurnAndAccept();
     const stack = buildStack();
     const [claim] = stack.connectorInbox.claimDue(Date.now(), 1, 30_000);
@@ -349,11 +349,11 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
       claimToken: null,
     });
     expect(rebuilt.connectorInbox.get(inboxId)?.retryCount).toBe(0);
-    stack.durableWorkRunner.stop();
-    rebuilt.durableWorkRunner.stop();
+    await stack.durableWorkRunner.stop();
+    await rebuilt.durableWorkRunner.stop();
   });
 
-  it('consumes the catalog MODEL concurrency for the lane config (F1: exactly 1)', () => {
+  it('consumes the catalog MODEL concurrency for the lane config (F1: exactly 1)', async () => {
     const stack = buildStack();
     // cognition.model.concurrency is a real configuration value; the runner's
     // MODEL lane consumes its effective value (fixed at 1 in F1).
@@ -361,7 +361,7 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
     expect(stack.durableWorkRunner.laneConcurrency('MODEL')).toBe(
       stack.configurationCatalog.effectiveModelConcurrency(),
     );
-    stack.durableWorkRunner.stop();
+    await stack.durableWorkRunner.stop();
   });
 
   it('wires the ProfileFingerprintPort (S-5): a model-processing check resolves the stored credential fingerprint', async () => {
@@ -416,6 +416,6 @@ describe('buildCoreStack: one rebuild function for every DB-bound owner', () => 
     });
     expect(unknown.eligible).toBe(false);
     expect(unknown.profileFingerprint).toBeNull();
-    stack.durableWorkRunner.stop();
+    await stack.durableWorkRunner.stop();
   });
 });

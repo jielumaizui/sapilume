@@ -11,6 +11,11 @@ export interface OwnerWorkLaneConfig {
   readonly concurrency: number;
 }
 
+export interface RunDueNowOptions {
+  /** Restricts a foreground pass without changing the independently polled lanes. */
+  readonly lanes?: readonly OwnerWorkLane[];
+}
+
 /**
  * One runner for the owners' durable work, split into three isolated lanes.
  * CAPTURE/MODEL/MAINTENANCE are scheduling categories only: every owner
@@ -24,6 +29,8 @@ export class DurableWorkRunner {
   private readonly controllers = new Map<OwnerWorkLane, AbortController>();
   private readonly laneBusy = new Set<OwnerWorkLane>();
   private readonly laneFailureActive = new Set<OwnerWorkLane>();
+  /** Ticks already admitted by a timer; shutdown waits for this exact set. */
+  private readonly activeTicks = new Set<Promise<void>>();
 
   constructor(
     private readonly dependencies: {
@@ -55,31 +62,41 @@ export class DurableWorkRunner {
     return this.dependencies.lanes[lane].concurrency;
   }
 
-  /** Runs one pass of every lane. Returns the number of claims attempted. */
-  async runDueNow(): Promise<number> {
+  /** Runs one foreground pass. Returns the number of claims attempted. */
+  async runDueNow(options: RunDueNowOptions = {}): Promise<number> {
     let attempted = 0;
-    for (const lane of OWNER_WORK_LANES) {
+    const lanes = options.lanes ?? OWNER_WORK_LANES;
+    for (const lane of lanes) {
       attempted += await this.runLanePass(lane, new AbortController().signal);
     }
     return attempted;
   }
 
-  start(intervalMs: number): void {
-    for (const lane of OWNER_WORK_LANES) {
+  start(intervalMs: number, lanes: readonly OwnerWorkLane[] = OWNER_WORK_LANES): void {
+    for (const lane of lanes) {
       if (this.timers.has(lane)) {
         continue;
       }
       const controller = new AbortController();
       this.controllers.set(lane, controller);
       const timer = setInterval(() => {
-        void this.tick(lane);
+        // A callback can already be queued when stop() clears its interval.
+        // Carry the controller that admitted this timer so a stale callback
+        // cannot start a new, unabortable tick after shutdown begins.
+        this.startTick(lane, controller);
       }, intervalMs);
       timer.unref();
       this.timers.set(lane, timer);
     }
   }
 
-  stop(): void {
+  /**
+   * Stops admission, aborts in-flight owner work, then waits for already
+   * admitted ticks to finish. Callers must await this before closing SQLite:
+   * an owner is otherwise able to report its final receipt against a closed
+   * database during shutdown or a restore switch.
+   */
+  async stop(): Promise<void> {
     for (const timer of this.timers.values()) {
       clearInterval(timer);
     }
@@ -88,15 +105,27 @@ export class DurableWorkRunner {
       controller.abort();
     }
     this.controllers.clear();
+    await Promise.all([...this.activeTicks]);
   }
 
-  private async tick(lane: OwnerWorkLane): Promise<void> {
-    if (this.laneBusy.has(lane)) {
+  private startTick(lane: OwnerWorkLane, controller: AbortController): void {
+    if (controller.signal.aborted || this.controllers.get(lane) !== controller) {
+      return;
+    }
+    const tick = this.tick(lane, controller.signal);
+    this.activeTicks.add(tick);
+    void tick.then(
+      () => this.activeTicks.delete(tick),
+      () => this.activeTicks.delete(tick),
+    );
+  }
+
+  private async tick(lane: OwnerWorkLane, signal: AbortSignal): Promise<void> {
+    if (signal.aborted || this.laneBusy.has(lane)) {
       return;
     }
     this.laneBusy.add(lane);
     try {
-      const signal = this.controllers.get(lane)?.signal ?? new AbortController().signal;
       const attempted = await this.runLanePass(lane, signal);
       this.laneFailureActive.delete(lane);
       this.reportPass(lane, attempted);
@@ -154,6 +183,13 @@ export class DurableWorkRunner {
           attempted += 1;
           try {
             await participant.executeClaim(claim, signal);
+            // Owner maintenance is synchronous SQLite work today. Yielding
+            // between claims preserves its owner-local state machine while
+            // letting the loopback server accept health and user requests
+            // during a large Support backlog.
+            if (participant.lane === 'MAINTENANCE' && index < claims.length && !signal.aborted) {
+              await new Promise<void>((resolveYield) => setImmediate(resolveYield));
+            }
           } catch (error) {
             // The owner gets the original claim token back; the runner never
             // writes owner tables itself.

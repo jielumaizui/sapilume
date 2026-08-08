@@ -31,6 +31,8 @@ export interface OwnerWorkFailure {
  * The runner only ever calls these four methods and reports errors through
  * `failClaim` with the original claim token; it never writes owner tables.
  * A foreign or expired token must not renew, complete or fail another claim.
+ * Implementations must observe an aborted signal and settle promptly so Core
+ * can quiesce before closing its SQLite connection.
  */
 export interface OwnerWorkParticipant {
   readonly participantId: string;

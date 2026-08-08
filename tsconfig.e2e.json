@@ -9,5 +9,10 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["node"]
   },
-  "include": ["playwright.config.ts", "tests/e2e/**/*.ts"]
+  "include": [
+    "playwright.config.ts",
+    "playwright.performance.config.ts",
+    "tests/e2e/**/*.ts",
+    "tests/performance/**/*.ts"
+  ]
 }
