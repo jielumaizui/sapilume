@@ -708,6 +708,13 @@ export const DiagnosticsSummarySchema = z
   .strict();
 export type DiagnosticsSummary = z.infer<typeof DiagnosticsSummarySchema>;
 
+export const DiagnosticsRecheckResponseSchema = z.object({
+  checkedAtMs: z.number().int().nonnegative(),
+  database: z.object({ quickCheck: z.literal('OK'), foreignKeyViolations: z.literal(0) }).strict(),
+  diagnostics: DiagnosticsSummarySchema,
+}).strict();
+export type DiagnosticsRecheckResponse = z.infer<typeof DiagnosticsRecheckResponseSchema>;
+
 /** F1-09's page-scoped Diagnostics response; bootstrap stays a tiny summary. */
 // Do not use `.extend()` here: this repository's Zod build shares the shape
 // object for an extension, which would accidentally enlarge session bootstrap.

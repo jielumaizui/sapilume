@@ -11,7 +11,7 @@ import type { PageEntryProps } from './page-entry';
 import styles from './system-page.module.css';
 
 export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: PageEntryProps) {
-  const { session, refresh, refreshFailed, refreshedAtMs } = useSession();
+  const { session, runDiagnosticsChecks, refreshFailed, refreshedAtMs } = useSession();
   const [checking, setChecking] = useState(false);
   const [checkOutcome, setCheckOutcome] = useState<'idle' | 'complete' | 'failed'>('idle');
   if (session === null) return null;
@@ -20,7 +20,7 @@ export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: P
     setChecking(true);
     setCheckOutcome('idle');
     try {
-      await refresh();
+      await runDiagnosticsChecks();
       setCheckOutcome('complete');
     } catch {
       setCheckOutcome('failed');

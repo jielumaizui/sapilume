@@ -200,7 +200,6 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
         detail.contextPackId,
         projectId,
         detail.cognitionId,
-        detail.cognitiveRevisionId,
       ));
     } catch (failure) {
       setContextExplanationError(() => failure);

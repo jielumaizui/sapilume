@@ -145,12 +145,11 @@ export class SqliteContextRepository implements ContextRepository {
       run_id: string;
       native_turn_id: string;
       project_id: string;
-      agent_registration_id: string;
       truncated: number;
       evaluated_at_ms: number;
     }>(
       `SELECT pack_id, pack_identity, run_id, native_turn_id, project_id,
-              agent_registration_id, truncated, evaluated_at_ms
+              truncated, evaluated_at_ms
        FROM ct_context_packs
        WHERE pack_id = ? AND project_id = ? AND invalidated_at_ms IS NULL`,
       input.packId,
@@ -207,7 +206,6 @@ export class SqliteContextRepository implements ContextRepository {
       runId: pack.run_id,
       nativeTurnId: pack.native_turn_id,
       projectId: pack.project_id,
-      agentRegistrationId: pack.agent_registration_id,
       evaluatedAtMs: pack.evaluated_at_ms,
       status: 'FROZEN',
       truncated: pack.truncated === 1,

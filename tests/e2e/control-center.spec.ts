@@ -1028,7 +1028,7 @@ test('needs attention, diagnostics and re-detect render and work', async ({
   );
 
   const sessionResponse = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === '/api/v1/session' && response.status() === 200,
+    new URL(response.url()).pathname === '/api/v1/diagnostics/recheck' && response.status() === 200,
   );
   await page.getByRole('button', { name: 'Run checks', exact: true }).click();
   await sessionResponse;
@@ -1116,6 +1116,16 @@ test('Inspector keeps one URL, history and focus lifecycle across management pag
   await expect(page.getByText('This item is no longer in the current Core snapshot.')).toBeVisible();
   await page.getByRole('button', { name: 'Close details' }).click();
   await expect(page).toHaveURL(new URL('/system', canonicalUrl).href);
+
+  await setInterfaceConfiguration(page, 'en', 'dawn', '100', 'reduced');
+  await navigateTo(page, '/agents');
+  await expect(page.locator('[data-page-stack]')).toHaveCSS('animation-duration', '0.12s');
+  await page.getByRole('button', { name: 'View details', exact: true }).first().click();
+  const reducedInspector = page.getByRole('dialog', { name: 'Codex details' });
+  await expect(reducedInspector).toHaveCSS('animation-duration', '0.12s');
+  await expect(reducedInspector).toHaveCSS('animation-timing-function', 'ease-out');
+  await expect(page.locator('[data-inspector-scrim]')).toHaveCSS('animation-duration', '0.12s');
+  await reducedInspector.getByRole('button', { name: 'Close details' }).click();
   await context.close();
 });
 
@@ -1575,6 +1585,7 @@ test('125% text, system preferences and a 150% effective viewport survive reload
     if (route.path === '/') {
       await expectFixedGardenHeroLines(page, '150% effective viewport');
     }
+    await expect(page.locator('[data-page-stack]')).toHaveCSS('animation-duration', '0.12s');
   }
 
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });

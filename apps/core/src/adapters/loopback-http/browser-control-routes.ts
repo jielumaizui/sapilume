@@ -12,6 +12,7 @@ import {
   DataUseGrantCommandSchema,
   DataUseRevokeCommandSchema,
   DataUsesCommandResponseSchema,
+  DiagnosticsRecheckResponseSchema,
 } from './control-center-contract.js';
 import type { ControlCenterServerOptions } from './server-dependencies.js';
 import { dataUseOverviews } from './browser-view-mappers.js';
@@ -22,6 +23,7 @@ import {
 import {
   DataUseGrantUnknown,
 } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { DiagnosticsCheckFailed } from '../../support/diagnostics-read-model.js';
 import { CognitionCommandInvalid } from '../../modules/cognition/cognition-contract.js';
 import {
   ModelProfileGenerationConflict,
@@ -134,6 +136,15 @@ export function registerBrowserControlRoutes(context: BrowserControlRouteContext
     requireProject,
     sendError,
   } = context;
+
+  app.post('/api/v1/diagnostics/recheck', async (_request, reply) => {
+    try {
+      return DiagnosticsRecheckResponseSchema.parse(options.diagnosticsReadModel.recheck());
+    } catch (error) {
+      if (error instanceof DiagnosticsCheckFailed) return sendError(reply, 500, error.code);
+      throw error;
+    }
+  });
 
   app.post('/api/v1/cognition-commands', async (request, reply) => {
     const parsed = BrowserCognitionCommandRequestSchema.safeParse(request.body);

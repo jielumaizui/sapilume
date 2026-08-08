@@ -114,9 +114,15 @@ describe('diagnostics summary owner-work counts', () => {
       inbox.failClaimTerminal(retrying, claims[2]!.claimToken, 'TERMINAL');
       inbox.releaseClaim(failed, claims[3]!.claimToken, 'accepted');
 
-      const summary = new DiagnosticsReadModel(db, new ActivityLog(db)).summary();
+      const diagnostics = new DiagnosticsReadModel(db, new ActivityLog(db));
+      const summary = diagnostics.summary();
       expect(summary.pendingJobs).toBe(3);
       expect(summary.failedJobs).toBe(1);
+      expect(diagnostics.recheck()).toMatchObject({
+        checkedAtMs: expect.any(Number),
+        database: { quickCheck: 'OK', foreignKeyViolations: 0 },
+        diagnostics: { pendingJobs: 3, failedJobs: 1 },
+      });
     } finally {
       db.close();
     }

@@ -18,8 +18,8 @@
 
 :global(:root[data-motion='reduced']) .pageStack {
   animation-name: page-fade-in;
-  animation-duration: var(--duration-fast);
-  animation-timing-function: ease-out;
+  animation-duration: var(--duration-fast) !important;
+  animation-timing-function: ease-out !important;
 }
 
 .eyebrow {

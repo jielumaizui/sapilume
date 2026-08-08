@@ -838,7 +838,6 @@ describe('ControlCenterClient F1-02 commands', () => {
       'pack-1',
       'project-1',
       'cognition-1',
-      'revision-1',
     );
 
     expect(explanation).toMatchObject({
@@ -847,7 +846,7 @@ describe('ControlCenterClient F1-02 commands', () => {
       nativeTurnId: 'turn-1',
     });
     expect(request).toHaveBeenCalledWith(
-      '/api/v1/context-packs/pack-1/explanation?projectId=project-1&cognitionId=cognition-1&revisionId=revision-1',
+      '/api/v1/context-packs/pack-1/explanation?projectId=project-1&cognitionId=cognition-1',
       expect.objectContaining({
         headers: expect.objectContaining({
           'x-sapilume-web-session': 'session-token-more-than-thirty-two-chars',

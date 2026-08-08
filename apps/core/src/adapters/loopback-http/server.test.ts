@@ -3721,11 +3721,28 @@ describe('F1-09 cognition-space read routes', () => {
     const workshop = await app.inject({ method: 'GET', url: `/api/v1/cognition-operations?projectId=${projectId}`, headers });
     const hive = await app.inject({ method: 'GET', url: `/api/v1/cognition-hive/tiles?projectId=${projectId}`, headers });
     const diagnostics = await app.inject({ method: 'GET', url: '/api/v1/diagnostics/f1', headers });
+    const recheck = await app.inject({
+      method: 'POST',
+      url: '/api/v1/diagnostics/recheck',
+      headers: {
+        ...headers,
+        origin: canonicalOrigin(TEST_PORT),
+        'x-sapilume-csrf': csrf,
+        'content-type': 'application/json',
+      },
+      payload: {},
+    });
 
     expect(sources.json()).toMatchObject({ projectId, rows: [], readModel: { schemaVersion: 2 } });
     expect(workshop.json()).toMatchObject({ projectId, rows: [], readModel: { schemaVersion: 2 } });
     expect(hive.json()).toMatchObject({ projectId, cells: [], edges: [], layoutVersion: 1 });
     expect(diagnostics.json()).toMatchObject({ readModels: { sources: { schemaVersion: 2 }, workshop: { schemaVersion: 2 }, hive: { schemaVersion: 2 } } });
+    expect(recheck.statusCode, recheck.body).toBe(200);
+    expect(recheck.json()).toMatchObject({
+      checkedAtMs: expect.any(Number),
+      database: { quickCheck: 'OK', foreignKeyViolations: 0 },
+      diagnostics: { coreVersion: expect.any(String) },
+    });
 
     db.exec(`
       INSERT INTO app_source_library_rows (
@@ -4762,7 +4779,7 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
     expect(expiredDetail.json()).toMatchObject({ contextPackId: prepared.packId });
     const expiredExplanation = await app.inject({
       method: 'GET',
-      url: `/api/v1/context-packs/${encodeURIComponent(prepared.packId)}/explanation?projectId=${encodeURIComponent(projectId)}&cognitionId=${encodeURIComponent(expired.cognitionId)}&revisionId=${encodeURIComponent(expiredDetail.json().cognitiveRevisionId as string)}`,
+      url: `/api/v1/context-packs/${encodeURIComponent(prepared.packId)}/explanation?projectId=${encodeURIComponent(projectId)}&cognitionId=${encodeURIComponent(expired.cognitionId)}`,
       headers: readHeaders,
     });
     expect(expiredExplanation.statusCode, expiredExplanation.body).toBe(200);
@@ -4787,7 +4804,6 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
       packId: prepared.packId,
       projectId,
       cognitionId: onDemand.cognitionId,
-      revisionId: onDemandDetail.json().cognitiveRevisionId as string,
     })).toMatchObject({
       status: 'HISTORICAL_DECISION_UNAVAILABLE',
       decisions: [],

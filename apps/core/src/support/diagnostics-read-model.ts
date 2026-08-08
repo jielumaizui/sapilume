@@ -46,6 +46,22 @@ export interface F1DiagnosticsSummary extends DiagnosticsSummary {
   >;
 }
 
+export interface DiagnosticsCheckReceipt {
+  readonly checkedAtMs: number;
+  readonly database: {
+    readonly quickCheck: 'OK';
+    readonly foreignKeyViolations: 0;
+  };
+  readonly diagnostics: DiagnosticsSummary;
+}
+
+export class DiagnosticsCheckFailed extends Error {
+  constructor(readonly code: 'DIAGNOSTICS_QUICK_CHECK_FAILED' | 'DIAGNOSTICS_FOREIGN_KEY_CHECK_FAILED') {
+    super(code);
+    this.name = 'DiagnosticsCheckFailed';
+  }
+}
+
 export class CoreVersionUnavailable extends Error {
   readonly code = 'CORE_VERSION_UNAVAILABLE';
 
@@ -167,6 +183,29 @@ export class DiagnosticsReadModel {
         summary: entry.summary,
         createdAtMs: entry.createdAtMs,
       })),
+    };
+  }
+
+  /** Explicit, potentially expensive user check. A session GET only reads the
+   * cached/owner summaries; this command additionally asks SQLite to verify
+   * page/index consistency and the complete foreign-key graph. */
+  recheck(): DiagnosticsCheckReceipt {
+    const quickCheck = this.db.all<Record<string, unknown>>('PRAGMA quick_check');
+    if (
+      quickCheck.length !== 1 ||
+      Object.values(quickCheck[0] ?? {}).length !== 1 ||
+      Object.values(quickCheck[0] ?? {})[0] !== 'ok'
+    ) {
+      throw new DiagnosticsCheckFailed('DIAGNOSTICS_QUICK_CHECK_FAILED');
+    }
+    const foreignKeyViolations = this.db.all<Record<string, unknown>>('PRAGMA foreign_key_check');
+    if (foreignKeyViolations.length !== 0) {
+      throw new DiagnosticsCheckFailed('DIAGNOSTICS_FOREIGN_KEY_CHECK_FAILED');
+    }
+    return {
+      checkedAtMs: Date.now(),
+      database: { quickCheck: 'OK', foreignKeyViolations: 0 },
+      diagnostics: this.summary(),
     };
   }
 

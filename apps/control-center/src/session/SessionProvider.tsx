@@ -12,6 +12,7 @@ import type {
   AgentsCommandResponse,
   ControlCenterSession,
   DataUseOverview,
+  DiagnosticsRecheckResponse,
 } from '@sapilume/core/control-center-contract';
 import type {
   ProjectCommandResponse,
@@ -39,6 +40,7 @@ interface SessionContextValue {
   /** Browser receipt time for the latest Core-confirmed snapshot. */
   refreshedAtMs: number | null;
   refresh(): Promise<void>;
+  runDiagnosticsChecks(): Promise<DiagnosticsRecheckResponse>;
   replaceUserControl(next: UserControlState): void;
   replaceProjectCommand(result: ProjectCommandResponse): void;
   replaceAgents(result: AgentsCommandResponse): void;
@@ -91,6 +93,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const replaceDataUses = useCallback((next: readonly DataUseOverview[]) => {
     setSession((current) => (current === null ? current : withDataUses(current, next)));
   }, []);
+  const runDiagnosticsChecks = useCallback(async () => {
+    const receipt = await controlCenterClient.recheckDiagnostics();
+    setSession((current) => current === null
+      ? current
+      : { ...current, diagnostics: receipt.diagnostics });
+    setRefreshFailed(false);
+    setRefreshedAtMs(receipt.checkedAtMs);
+    return receipt;
+  }, []);
 
   const value = useMemo<SessionContextValue>(
     () => ({
@@ -99,6 +110,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       loadFailure,
       refreshFailed,
       refresh,
+      runDiagnosticsChecks,
       replaceUserControl,
       replaceProjectCommand,
       replaceAgents,
@@ -109,6 +121,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       loadState,
       loadFailure,
       refresh,
+      runDiagnosticsChecks,
       refreshFailed,
       refreshedAtMs,
       replaceAgents,

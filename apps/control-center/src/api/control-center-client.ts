@@ -17,6 +17,7 @@ import {
   ControlCenterSessionSchema,
   DataUsesCommandResponseSchema,
   DisplayCacheVersionResponseSchema,
+  DiagnosticsRecheckResponseSchema,
   LlmModelProfileResponseSchema,
   F1DiagnosticsResponseSchema,
   HiveChangesResponseSchema,
@@ -37,6 +38,7 @@ import {
   type AgentRunsResponse,
   type ControlCenterSession,
   type DataUseOverview,
+  type DiagnosticsRecheckResponse,
   type LlmModelProfileView,
   type CognitionDetailResponse,
   type ContextPackExplanationResponse,
@@ -75,6 +77,7 @@ type CommandPath =
   | '/api/v1/configuration/reset'
   | '/api/v1/data-use-grants'
   | '/api/v1/data-use-grants/revoke'
+  | '/api/v1/diagnostics/recheck'
   | '/api/v1/model-profiles/llm'
   | '/api/v1/model-profiles/llm/activate'
   | '/api/v1/model-profiles/llm/smoke'
@@ -388,6 +391,14 @@ export class ControlCenterClient {
       () => this.clearSessionLoad(inFlight),
     );
     return request;
+  }
+
+  recheckDiagnostics(): Promise<DiagnosticsRecheckResponse> {
+    return this.enqueueCommand(async () =>
+      DiagnosticsRecheckResponseSchema.parse(
+        await this.transport.command('/api/v1/diagnostics/recheck'),
+      ),
+    );
   }
 
   private read<T>(
@@ -835,7 +846,6 @@ export class ControlCenterClient {
     packId: string,
     projectId: string,
     cognitionId?: string,
-    revisionId?: string,
     signal?: AbortSignal,
   ): Promise<ContextPackExplanationResponse> {
     return this.read(
@@ -844,7 +854,6 @@ export class ControlCenterClient {
       {
         projectId,
         ...(cognitionId === undefined ? {} : { cognitionId }),
-        ...(revisionId === undefined ? {} : { revisionId }),
       },
       signal,
     );

@@ -601,7 +601,6 @@ export function registerSourceCognitionRoutes(context: SourceCognitionRouteConte
     const query = z.object({
       projectId: z.string().min(1),
       cognitionId: z.string().min(1).optional(),
-      revisionId: z.string().min(1).optional(),
     }).strict().safeParse(request.query);
     if (!params.success || !query.success) {
       return sendError(reply, 400, 'CONTEXT_EXPLANATION_QUERY_INVALID');
@@ -611,7 +610,6 @@ export function registerSourceCognitionRoutes(context: SourceCognitionRouteConte
       packId: params.data.packId,
       projectId: query.data.projectId,
       cognitionId: query.data.cognitionId,
-      revisionId: query.data.revisionId,
     });
     if (explanation === null) return sendError(reply, 404, 'CONTEXT_EXPLANATION_NOT_FOUND');
     return ContextPackExplanationResponseSchema.parse({

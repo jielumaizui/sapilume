@@ -121,11 +121,12 @@
 }
 
 :global(:root[data-motion='reduced']) .scrim {
-  animation-duration: var(--duration-fast);
+  animation-duration: var(--duration-fast) !important;
+  animation-timing-function: ease-out !important;
 }
 
 :global(:root[data-motion='reduced']) .panel {
   animation-name: panel-fade-in;
-  animation-duration: var(--duration-fast);
-  animation-timing-function: ease-out;
+  animation-duration: var(--duration-fast) !important;
+  animation-timing-function: ease-out !important;
 }

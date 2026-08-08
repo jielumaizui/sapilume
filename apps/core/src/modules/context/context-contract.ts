@@ -139,8 +139,6 @@ export interface ContextPackExplanation {
   readonly status: 'FROZEN' | 'HISTORICAL_DECISION_UNAVAILABLE';
   readonly truncated: boolean;
   readonly decisions: readonly ContextExplanationDecision[];
-  /** Internal evaluator input; never crosses the Browser boundary. */
-  readonly agentRegistrationId: string;
 }
 
 export interface ContextRepository {
@@ -165,7 +163,6 @@ export interface ContextPort {
     packId: string;
     projectId: string;
     cognitionId?: string | undefined;
-    revisionId?: string | undefined;
   }): ContextPackExplanation | null;
   latestPackForCognition(input: { projectId: string; cognitionId: string }): string | null;
 }
