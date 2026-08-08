@@ -91,3 +91,16 @@
 | temporal validity 混合 fixture | `0022_f1_explicit_cognition.sql` 的 `temporal_validity` 仅允许 `STANDING` | 蓝图须确认该要求是否调整，或单独授权前向 schema 与 consumer 设计；不能写入违反约束的测试数据 |
 
 因此：本轮代码、可执行的验收缺口和真实模型链已修复/验证；F1-11 的**完整 Codex 闭环与 fixture 规格对齐仍 blocked**。本文件不以任一合成、mock、contract server 或失败后 Stop 事件替代它们。
+
+## 补充：已授权正式 Core 重启与历史 v17 schema 修复
+
+用户随后明确授权重启正在运行的正式 Core。重启前只读取了服务进程、迁移版本和 SQLite schema 元数据；没有读取任何 Source、Evidence、Cognition 或 Codex 内容，也没有读取/复制 Codex profile、Keychain 或其他用户凭据。
+
+| 问题点 | 影响 | 根因与修复 | 验证与验收标准 |
+|---|---|---|---|
+| 正式 Core 重启后连续退出，日志为 `no such column: source.turn_id` | 23117 不监听，Control Center 无法连接 | 正式库已标记 v17，但早期桌面构建的 `se_sources` 把 canonical turn 只存于 `se_source_revisions`；`0018` 假定了另一种同版本 source-level turn 形状。运行 owner 先在同一事务中为早期 shape 补齐可空列；`0018` 再从 revision 的 canonical ConnectorTurn 取得 turn/native-turn，并按 turn 与 Project 前向拆分旧 session Source。无 revision 的早期 Source 只在共同字段唯一匹配一个 ConnectorTurn 时带入 ref，否则保留为无 turn；当前 v17 的原始 canonical turn 永远保留。 | 新 RED 回归 `migrates the historical v17 source shape by taking each canonical turn from its revisions` 在旧实现稳定报同一错误；修复后验证跨 turn 分裂、旧 Source id/alias、FK。`does not invent a no-revision historical Source turn when common facts are ambiguous` 与 `preserves a current v17 Source turn without revisions even when its common facts are ambiguous` 分别钉住不猜测与不丢失。 |
+
+- 受控目标仅为 `gui/501/com.sapilume.core`（23117）。修复后的 LaunchAgent 进程已重新监听；`/health/live` 返回 200 和新的 runtimeId。
+- 正式数据库迁移记录已从 `1…17` 原子前进至 `1…32`，`PRAGMA foreign_key_check` 无行；现场 aggregate 显示 Source、revision、content、turn 与 inbox 均为 0，因此没有内容迁移或内容读取。
+- 本次修复门禁：`pnpm typecheck` PASS；`pnpm test` PASS（Core 802 + Connector 71 + Control Center 53 = **926**）；`pnpm test:e2e` PASS（**40/40**）；`pnpm test:performance` PASS（11 fixed-scale + 1 Chromium）。本机本轮 fixed-scale Context 为 p95 26.92 ms / p99 38.31 ms，200k Hive 初次物化 300 ms。
+- 用户澄清“4 个 Agent fixture”是 P2 接入范围，而不是要在 F1 接入四个真实 Agent；本次未复制 registration、未放宽 `0005` 约束、未建假 fixture。蓝图中的该 fixture 要求仍需在 P2 前正式同步，不能据此把 F1-11 标成 VERIFIED。真实 Codex Responses 链路和 temporal validity 规格冲突也仍按上文保留。

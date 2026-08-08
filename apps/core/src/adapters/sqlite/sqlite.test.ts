@@ -3,6 +3,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
@@ -29,6 +30,64 @@ function migrationsThrough(targetDir: string, name: string, throughVersion: numb
       copyFileSync(join(defaultMigrationsDir, file), join(migrations, file));
     }
   }
+  return migrations;
+}
+
+/**
+ * The F0 desktop build shipped a v17 `se_sources` shape whose conversation
+ * identity lived only on `se_source_revisions`. The later source migration
+ * files used the same version numbers but added source-level turn columns, so
+ * a real v17 database can legitimately have the historical shape below.
+ */
+function migrationsThroughWithHistoricalSourceShape(
+  targetDir: string,
+  name: string,
+  throughVersion: number,
+): string {
+  const migrations = migrationsThrough(targetDir, name, throughVersion);
+  const migrationPath = join(migrations, '0011_connector_turn_identity.sql');
+  const migration = readFileSync(migrationPath, 'utf8');
+  const start = migration.indexOf('CREATE TABLE se_sources (');
+  const endMarker = 'FROM se_sources_legacy_0011;';
+  const end = migration.indexOf(endMarker, start);
+  if (start < 0 || end < 0) {
+    throw new Error('frozen v17 source migration fixture is missing its se_sources block');
+  }
+
+  const historicalShape = `CREATE TABLE se_sources (
+  source_id TEXT PRIMARY KEY,
+  agent_registration_id TEXT NOT NULL REFERENCES uc_agent_registrations (agent_registration_id),
+  connector_installation_id TEXT NOT NULL,
+  native_session_id TEXT NOT NULL,
+  project_id TEXT REFERENCES uc_projects (project_id),
+  source_generation INTEGER NOT NULL CHECK (source_generation >= 1),
+  provenance_scope TEXT NOT NULL CHECK (provenance_scope IN ('SCOPED', 'LEGACY_UNSCOPED')),
+  created_at_ms INTEGER NOT NULL,
+  CHECK (
+    provenance_scope = 'LEGACY_UNSCOPED' OR
+    (connector_installation_id != 'legacy-unscoped' AND project_id IS NOT NULL)
+  ),
+  UNIQUE (
+    agent_registration_id,
+    connector_installation_id,
+    native_session_id,
+    project_id,
+    source_generation
+  )
+);
+
+INSERT INTO se_sources (
+  source_id, agent_registration_id, connector_installation_id, native_session_id,
+  project_id, source_generation, provenance_scope, created_at_ms
+)
+SELECT source_id, agent_registration_id, 'legacy-unscoped', native_session_id,
+       NULL, source_generation, 'LEGACY_UNSCOPED', created_at_ms
+FROM se_sources_legacy_0011;`;
+
+  writeFileSync(
+    migrationPath,
+    `${migration.slice(0, start)}${historicalShape}${migration.slice(end + endMarker.length)}`,
+  );
   return migrations;
 }
 
@@ -827,6 +886,291 @@ describe('sqlite adapter', () => {
       start_utf8_byte: 0,
       end_utf8_byte: Buffer.byteLength(stopPayload, 'utf8'),
       quote_sha256: stopSha,
+    });
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('migrates the historical v17 source shape by taking each canonical turn from its revisions', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    expect(
+      runMigrations(
+        db,
+        migrationsThroughWithHistoricalSourceShape(dir, 'historical-v17-migrations', 17),
+      ),
+    ).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+    ]);
+    db.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-1', 'Project', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO uc_agent_registrations
+         (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
+       VALUES ('registration-1', 'codex', 1, 1)`,
+    );
+    db.run(
+      `UPDATE dl_data_use_permissions
+       SET state = 'granted', generation = 2, updated_at_ms = 2
+       WHERE use_kind = 'NEW_CONVERSATION_CAPTURE'`,
+    );
+    db.run(
+      `INSERT INTO lag_connector_turns
+         (turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, agent_session_generation,
+          project_id, project_resolution, capture_permission_generation,
+          context_permission_generation, deletion_generation_observed,
+          last_stop_cycle, state, opened_at_ms, ended_at_ms)
+       VALUES
+         ('turn-a', 'registration-1', 'installation-1', 'session-1',
+          'native-turn-a', 1, 'project-1', 'EXACT', 2, NULL, 0, 0,
+          'ENDED', 1, 2),
+         ('turn-b', 'registration-1', 'installation-1', 'session-1',
+          'native-turn-b', 1, 'project-1', 'EXACT', 2, NULL, 0, 0,
+          'OPEN', 3, NULL)`,
+    );
+    // This is the exact released v17 shape: a session-scoped Source has no
+    // source-level turn columns, while each revision carries the true turn.
+    db.run(
+      `INSERT INTO se_sources
+         (source_id, agent_registration_id, connector_installation_id,
+          native_session_id, project_id, source_generation, provenance_scope,
+          created_at_ms)
+       VALUES ('source-session', 'registration-1', 'installation-1',
+               'session-1', 'project-1', 1, 'SCOPED', 1)`,
+    );
+    db.run(
+      `INSERT INTO se_content_objects (content_id, sha256, payload, created_at_ms)
+       VALUES ('content-a', ?, 'first turn', 1), ('content-b', ?, 'second turn', 2)`,
+      sha256Hex('first turn'),
+      sha256Hex('second turn'),
+    );
+    db.run(
+      `INSERT INTO se_source_revisions
+         (source_revision_id, source_id, turn_id, event_identity_key,
+          acceptance_seq, revision_seq, event_kind, role, native_turn_id,
+          stop_cycle, stop_hook_active, content_id, agent_session_generation,
+          permission_generation, deletion_generation_observed, occurred_at_ms,
+          captured_at_ms, received_at_ms, committed_at_ms)
+       VALUES
+         ('revision-a', 'source-session', 'turn-a', 'event-a', 1, 1,
+          'USER_PROMPT_SUBMITTED', 'user', 'native-turn-a', NULL, NULL,
+          'content-a', 1, 2, 0, NULL, 10, 10, 11),
+         ('revision-b', 'source-session', 'turn-b', 'event-b', 2, 2,
+          'USER_PROMPT_SUBMITTED', 'user', 'native-turn-b', NULL, NULL,
+          'content-b', 1, 2, 0, NULL, 20, 20, 21)`,
+    );
+
+    expect(
+      runMigrations(
+        db,
+        migrationsThroughWithHistoricalSourceShape(dir, 'historical-v18-migrations', 18),
+      ),
+    ).toEqual([18]);
+
+    const conversations = db.all<{
+      source_id: string;
+      source_key: string;
+      turn_id: string;
+      native_turn_id: string;
+    }>(
+      `SELECT source.source_id, source.source_key, conversation.turn_id,
+              conversation.native_turn_id
+       FROM se_sources AS source
+       JOIN se_conversation_sources AS conversation
+         ON conversation.source_id = source.source_id
+       ORDER BY conversation.turn_id`,
+    );
+    expect(conversations).toHaveLength(2);
+    expect(conversations[0]).toEqual({
+      source_id: 'source-session',
+      source_key: [
+        'turn-a', 'registration-1', 'installation-1', 'session-1', 'native-turn-a', 'project-1',
+      ].join('\u0000'),
+      turn_id: 'turn-a',
+      native_turn_id: 'native-turn-a',
+    });
+    expect(conversations[1]).toMatchObject({
+      source_key: [
+        'turn-b', 'registration-1', 'installation-1', 'session-1', 'native-turn-b', 'project-1',
+      ].join('\u0000'),
+      turn_id: 'turn-b',
+      native_turn_id: 'native-turn-b',
+    });
+    expect(conversations[1]?.source_id).not.toBe('source-session');
+    expect(
+      db.all<{ source_revision_id: string; source_id: string; parent_source_revision_id: string | null }>(
+        `SELECT source_revision_id, source_id, parent_source_revision_id
+         FROM se_source_revisions ORDER BY source_revision_id`,
+      ),
+    ).toEqual([
+      {
+        source_revision_id: 'revision-a',
+        source_id: 'source-session',
+        parent_source_revision_id: null,
+      },
+      {
+        source_revision_id: 'revision-b',
+        source_id: conversations[1]?.source_id,
+        parent_source_revision_id: null,
+      },
+    ]);
+    expect(
+      db.all<{ source_id: string; alias_key: string; legacy_source_id: string }>(
+        'SELECT source_id, alias_key, legacy_source_id FROM se_source_aliases',
+      ),
+    ).toEqual([
+      {
+        source_id: conversations[1]?.source_id,
+        alias_key: [
+          'turn-b', 'registration-1', 'installation-1', 'session-1', 'native-turn-b', 'project-1',
+        ].join('\u0000'),
+        legacy_source_id: 'source-session',
+      },
+    ]);
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('does not invent a no-revision historical Source turn when common facts are ambiguous', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(
+      db,
+      migrationsThroughWithHistoricalSourceShape(dir, 'historical-no-revision-v17-migrations', 17),
+    );
+    db.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-1', 'Project', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO uc_agent_registrations
+         (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
+       VALUES ('registration-1', 'codex', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO lag_connector_turns
+         (turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, agent_session_generation,
+          project_id, project_resolution, capture_permission_generation,
+          context_permission_generation, deletion_generation_observed,
+          last_stop_cycle, state, opened_at_ms, ended_at_ms)
+       VALUES
+         ('turn-unique', 'registration-1', 'installation-1', 'session-unique',
+          'native-unique', 1, 'project-1', 'EXACT', NULL, NULL, 0, 0,
+          'OPEN', 1, NULL),
+         ('turn-first', 'registration-1', 'installation-1', 'session-ambiguous',
+          'native-first', 1, 'project-1', 'EXACT', NULL, NULL, 0, 0,
+          'ENDED', 1, 2),
+         ('turn-second', 'registration-1', 'installation-1', 'session-ambiguous',
+          'native-second', 1, 'project-1', 'EXACT', NULL, NULL, 0, 0,
+          'OPEN', 3, NULL)`,
+    );
+    db.run(
+      `INSERT INTO se_sources
+         (source_id, agent_registration_id, connector_installation_id,
+          native_session_id, project_id, source_generation, provenance_scope,
+          created_at_ms)
+       VALUES
+         ('source-unique', 'registration-1', 'installation-1', 'session-unique',
+          'project-1', 1, 'SCOPED', 1),
+         ('source-ambiguous', 'registration-1', 'installation-1', 'session-ambiguous',
+          'project-1', 1, 'SCOPED', 1)`,
+    );
+
+    expect(
+      runMigrations(
+        db,
+        migrationsThroughWithHistoricalSourceShape(dir, 'historical-no-revision-v18-migrations', 18),
+      ),
+    ).toEqual([18]);
+
+    expect(
+      db.all<{
+        source_id: string;
+        source_key: string;
+        project_status: string;
+        turn_id: string | null;
+        native_turn_id: string | null;
+      }>(
+        `SELECT source.source_id, source.source_key, source.project_status,
+                conversation.turn_id, conversation.native_turn_id
+         FROM se_sources AS source
+         JOIN se_conversation_sources AS conversation
+           ON conversation.source_id = source.source_id
+         ORDER BY source.source_id`,
+      ),
+    ).toEqual([
+      {
+        source_id: 'source-ambiguous',
+        source_key: ['registration-1', 'session-ambiguous'].join('\u0000'),
+        project_status: 'RESOLVED',
+        turn_id: null,
+        native_turn_id: null,
+      },
+      {
+        source_id: 'source-unique',
+        source_key: [
+          'turn-unique', 'registration-1', 'installation-1', 'session-unique', 'native-unique', 'project-1',
+        ].join('\u0000'),
+        project_status: 'RESOLVED',
+        turn_id: 'turn-unique',
+        native_turn_id: 'native-unique',
+      },
+    ]);
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('preserves a current v17 Source turn without revisions even when its common facts are ambiguous', () => {
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'current-no-revision-v17-migrations', 17));
+    db.run(
+      `INSERT INTO uc_projects (project_id, name, created_at_ms, updated_at_ms)
+       VALUES ('project-1', 'Project', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO uc_agent_registrations
+         (agent_registration_id, agent_type, created_at_ms, updated_at_ms)
+       VALUES ('registration-1', 'codex', 1, 1)`,
+    );
+    db.run(
+      `INSERT INTO lag_connector_turns
+         (turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, agent_session_generation,
+          project_id, project_resolution, capture_permission_generation,
+          context_permission_generation, deletion_generation_observed,
+          last_stop_cycle, state, opened_at_ms, ended_at_ms)
+       VALUES
+         ('turn-recorded', 'registration-1', 'installation-1', 'session-1',
+          'native-recorded', 1, 'project-1', 'EXACT', NULL, NULL, 0, 0,
+          'ENDED', 1, 2),
+         ('turn-other', 'registration-1', 'installation-1', 'session-1',
+          'native-other', 1, 'project-1', 'EXACT', NULL, NULL, 0, 0,
+          'OPEN', 3, NULL)`,
+    );
+    db.run(
+      `INSERT INTO se_sources
+         (source_id, turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, project_id, source_generation,
+          provenance_scope, created_at_ms)
+       VALUES ('source-recorded', 'turn-recorded', 'registration-1', 'installation-1',
+               'session-1', 'native-recorded', 'project-1', 1, 'SCOPED', 1)`,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(migrationVersions(18));
+    expect(
+      db.get<{ source_key: string; turn_id: string; native_turn_id: string }>(
+        `SELECT source.source_key, conversation.turn_id, conversation.native_turn_id
+         FROM se_sources AS source
+         JOIN se_conversation_sources AS conversation
+           ON conversation.source_id = source.source_id
+         WHERE source.source_id = 'source-recorded'`,
+      ),
+    ).toEqual({
+      source_key: [
+        'turn-recorded', 'registration-1', 'installation-1', 'session-1',
+        'native-recorded', 'project-1',
+      ].join('\u0000'),
+      turn_id: 'turn-recorded',
+      native_turn_id: 'native-recorded',
     });
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   });

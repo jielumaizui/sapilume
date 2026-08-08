@@ -6,6 +6,9 @@
 -- unique. No default Project is ever guessed.
 
 -- Predecessor shape guard: this migration only runs on the frozen v17 shape.
+-- The migration runner atomically appends nullable turn columns when it sees
+-- the released session-scoped v17 Source shape, so both known predecessor
+-- forms are normalized before this raw SQL is parsed.
 CREATE TABLE migration_0018_predecessor_guard (
   valid INTEGER NOT NULL CHECK (valid = 1)
 );
@@ -48,17 +51,22 @@ ALTER TABLE se_content_objects RENAME TO se_content_objects_legacy_0018;
 CREATE TABLE migration_0018_resolution (
   source_revision_id TEXT PRIMARY KEY,
   source_id TEXT NOT NULL,
+  turn_id TEXT,
+  native_turn_id TEXT,
   evidence_state TEXT NOT NULL CHECK (evidence_state IN ('RESOLVED', 'CONFLICT', 'UNRESOLVED')),
   resolved_project_id TEXT,
   fragment_project_id TEXT
 );
 
 INSERT INTO migration_0018_resolution (
-  source_revision_id, source_id, evidence_state, resolved_project_id
+  source_revision_id, source_id, turn_id, native_turn_id,
+  evidence_state, resolved_project_id
 )
 SELECT
   revision.source_revision_id,
   revision.source_id,
+  revision.turn_id,
+  CASE WHEN revision.turn_id IS NULL THEN NULL ELSE turn.native_turn_id END,
   CASE
     WHEN source.provenance_scope = 'SCOPED' AND turn.turn_id IS NOT NULL THEN
       CASE WHEN source.project_id = turn.project_id THEN 'RESOLVED' ELSE 'CONFLICT' END
@@ -140,36 +148,74 @@ END;
 
 CREATE TABLE migration_0018_fragments (
   source_id TEXT NOT NULL,
-  fragment_key TEXT NOT NULL,
+  fragment_project_key TEXT NOT NULL,
+  conversation_key TEXT NOT NULL,
   fragment_project_id TEXT,
+  turn_id TEXT,
+  native_turn_id TEXT,
   new_source_id TEXT NOT NULL,
   keeps_identity INTEGER NOT NULL CHECK (keeps_identity IN (0, 1)),
   base_key TEXT,
-  PRIMARY KEY (source_id, fragment_key)
+  CHECK (
+    (turn_id IS NULL AND native_turn_id IS NULL)
+    OR (turn_id IS NOT NULL AND native_turn_id IS NOT NULL)
+  ),
+  PRIMARY KEY (source_id, fragment_project_key, conversation_key)
 );
 
 INSERT INTO migration_0018_fragments (
-  source_id, fragment_key, fragment_project_id, new_source_id, keeps_identity
+  source_id, fragment_project_key, conversation_key, fragment_project_id,
+  turn_id, native_turn_id, new_source_id, keeps_identity
 )
 SELECT source_id,
-       COALESCE(fragment_project_id, char(31) || 'unresolved'),
+       CASE WHEN fragment_project_id IS NULL THEN 'N' ELSE 'V' || hex(fragment_project_id) END,
+       CASE WHEN turn_id IS NULL THEN 'N' ELSE 'V' || hex(turn_id) END,
        fragment_project_id,
+       turn_id,
+       native_turn_id,
        lower(hex(randomblob(16))),
        0
 FROM migration_0018_resolution
-GROUP BY source_id, fragment_project_id;
+GROUP BY source_id, fragment_project_id, turn_id, native_turn_id;
 
 -- A source without revisions still migrates: a scoped source keeps its
--- recorded Project, an unscoped one has no evidence and stays unresolved.
+-- recorded Project, an unscoped one has no evidence and stays unresolved. A
+-- current v17 Source's recorded canonical turn wins. The released historical
+-- v17 shape has null normalized turn fields, so it carries a turn only when
+-- the surviving common source fields identify exactly one ConnectorTurn;
+-- choosing among several would invent truth.
 INSERT INTO migration_0018_fragments (
-  source_id, fragment_key, fragment_project_id, new_source_id, keeps_identity
+  source_id, fragment_project_key, conversation_key, fragment_project_id,
+  turn_id, native_turn_id, new_source_id, keeps_identity
 )
 SELECT source.source_id,
-       COALESCE(source.project_id, char(31) || 'unresolved'),
+       CASE WHEN source.project_id IS NULL THEN 'N' ELSE 'V' || hex(source.project_id) END,
+       CASE WHEN candidate.turn_id IS NULL THEN 'N' ELSE 'V' || hex(candidate.turn_id) END,
        source.project_id,
+       candidate.turn_id,
+       candidate.native_turn_id,
        source.source_id,
        1
 FROM se_sources_legacy_0018 AS source
+LEFT JOIN (
+  SELECT source.source_id,
+         CASE
+           WHEN MAX(source_turn.turn_id) IS NOT NULL THEN MAX(source_turn.turn_id)
+           WHEN COUNT(turn.turn_id) = 1 THEN MIN(turn.turn_id)
+         END AS turn_id,
+         CASE
+           WHEN MAX(source_turn.turn_id) IS NOT NULL THEN MAX(source_turn.native_turn_id)
+           WHEN COUNT(turn.turn_id) = 1 THEN MIN(turn.native_turn_id)
+         END AS native_turn_id
+  FROM se_sources_legacy_0018 AS source
+  LEFT JOIN lag_connector_turns AS source_turn ON source_turn.turn_id = source.turn_id
+  LEFT JOIN lag_connector_turns AS turn
+    ON turn.agent_registration_id = source.agent_registration_id
+   AND turn.connector_installation_id = source.connector_installation_id
+   AND turn.native_session_id = source.native_session_id
+   AND turn.project_id IS source.project_id
+  GROUP BY source.source_id
+) AS candidate ON candidate.source_id = source.source_id
 WHERE NOT EXISTS (
   SELECT 1 FROM migration_0018_resolution AS resolution
   WHERE resolution.source_id = source.source_id
@@ -185,8 +231,9 @@ WHERE EXISTS (
   JOIN se_source_revisions_legacy_0018 AS revision
     ON revision.source_revision_id = resolution.source_revision_id
   WHERE resolution.source_id = migration_0018_fragments.source_id
-    AND COALESCE(resolution.fragment_project_id, char(31) || 'unresolved') =
-        migration_0018_fragments.fragment_key
+    AND resolution.fragment_project_id IS migration_0018_fragments.fragment_project_id
+    AND resolution.turn_id IS migration_0018_fragments.turn_id
+    AND resolution.native_turn_id IS migration_0018_fragments.native_turn_id
     AND revision.revision_seq = (
       SELECT MIN(peer.revision_seq)
       FROM se_source_revisions_legacy_0018 AS peer
@@ -200,10 +247,10 @@ WHERE EXISTS (
 -- agent/native-session pair (so legacy Tombstones still recognize them).
 UPDATE migration_0018_fragments
 SET base_key = (
-  SELECT CASE WHEN source.provenance_scope = 'SCOPED' THEN
-           source.turn_id || char(0) || source.agent_registration_id || char(0)
+  SELECT CASE WHEN migration_0018_fragments.turn_id IS NOT NULL THEN
+           migration_0018_fragments.turn_id || char(0) || source.agent_registration_id || char(0)
            || source.connector_installation_id || char(0) || source.native_session_id
-           || char(0) || source.native_turn_id || char(0) || source.project_id
+           || char(0) || migration_0018_fragments.native_turn_id || char(0) || source.project_id
          ELSE
            source.agent_registration_id || char(0) || source.native_session_id
          END
@@ -235,7 +282,7 @@ INSERT INTO se_sources (
 SELECT
   fragment.new_source_id,
   'AGENT_CONVERSATION',
-  CASE WHEN fragment.keeps_identity = 1 THEN fragment.base_key
+  CASE WHEN fragment.keeps_identity = 1 OR fragment.turn_id IS NOT NULL THEN fragment.base_key
        ELSE fragment.base_key || char(0) || 'project' || char(0)
             || COALESCE(fragment.fragment_project_id, 'unresolved')
   END,
@@ -267,11 +314,11 @@ INSERT INTO se_conversation_sources (
 )
 SELECT
   fragment.new_source_id,
-  source.turn_id,
+  fragment.turn_id,
   source.agent_registration_id,
   source.connector_installation_id,
   source.native_session_id,
-  source.native_turn_id,
+  fragment.native_turn_id,
   source.created_at_ms
 FROM migration_0018_fragments AS fragment
 JOIN se_sources_legacy_0018 AS source ON source.source_id = fragment.source_id;
@@ -347,8 +394,9 @@ JOIN migration_0018_resolution AS resolution
   ON resolution.source_revision_id = revision.source_revision_id
 JOIN migration_0018_fragments AS fragment
   ON fragment.source_id = revision.source_id
- AND fragment.fragment_key =
-     COALESCE(resolution.fragment_project_id, char(31) || 'unresolved');
+ AND fragment.fragment_project_id IS resolution.fragment_project_id
+ AND fragment.turn_id IS resolution.turn_id
+ AND fragment.native_turn_id IS resolution.native_turn_id;
 
 -- Chain every revision to its predecessor inside the migrated lineage.
 UPDATE se_source_revisions
