@@ -78,11 +78,6 @@ export class CognitionContextReadFacade {
     return head === null ? null : this.inspectHead(head);
   }
 
-  inspectCognition(cognitionId: string): ContextCandidateInspection | null {
-    const head = this.dependencies.repository.getCurrentHead(cognitionId);
-    return head === null ? null : this.inspectHead(head);
-  }
-
   private inspectHead(head: CognitionRevisionHeadRecord): ContextCandidateInspection {
     if (
       !head.isCurrentHead ||

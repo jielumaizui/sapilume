@@ -23,8 +23,9 @@ export class SqliteContextRepository implements ContextRepository {
          (pack_id, pack_identity, request_identity, run_id, project_id, agent_registration_id,
           connector_installation_id, agent_session_generation, native_session_id, native_turn_id, context_permission_generation,
           deletion_generation_observed, cognition_watermark, renderer_version,
-          rendered_content, truncated, created_at_ms, invalidated_at_ms, invalidation_reason)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
+          rendered_content, truncated, created_at_ms, invalidated_at_ms, invalidation_reason,
+          evaluated_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`,
       prepared.packId,
       prepared.packIdentity,
       prepared.requestIdentity,
@@ -42,6 +43,7 @@ export class SqliteContextRepository implements ContextRepository {
       prepared.renderedContent,
       prepared.truncated ? 1 : 0,
       Date.now(),
+      prepared.evaluatedAtMs,
     );
     for (const [ordinal, item] of prepared.items.entries()) {
       this.db.run(
@@ -72,7 +74,7 @@ export class SqliteContextRepository implements ContextRepository {
         decision.revisionId,
         decision.outcome,
         JSON.stringify(decision.reasonCodes),
-        Date.now(),
+        prepared.evaluatedAtMs,
       );
     }
   }
@@ -142,8 +144,9 @@ export class SqliteContextRepository implements ContextRepository {
       project_id: string;
       agent_registration_id: string;
       truncated: number;
+      evaluated_at_ms: number;
     }>(
-      `SELECT pack_id, project_id, agent_registration_id, truncated
+      `SELECT pack_id, project_id, agent_registration_id, truncated, evaluated_at_ms
        FROM ct_context_packs
        WHERE pack_id = ? AND project_id = ? AND invalidated_at_ms IS NULL`,
       input.packId,
@@ -193,12 +196,13 @@ export class SqliteContextRepository implements ContextRepository {
       outcome: row.outcome,
       reasonCodes: JSON.parse(row.reason_codes_json) as ContextPackExplanation['decisions'][number]['reasonCodes'],
       item: row.cognitive_revision_id === null ? null : (items.get(row.cognitive_revision_id) ?? null),
-      onDemand: false,
     }));
     return {
       packId: pack.pack_id,
       projectId: pack.project_id,
       agentRegistrationId: pack.agent_registration_id,
+      evaluatedAtMs: pack.evaluated_at_ms,
+      status: 'FROZEN',
       truncated: pack.truncated === 1,
       decisions,
     };
@@ -208,8 +212,12 @@ export class SqliteContextRepository implements ContextRepository {
     return this.db.get<{ pack_id: string }>(
       `SELECT pack.pack_id
        FROM ct_context_packs AS pack
-       JOIN ct_context_pack_items AS item ON item.pack_id = pack.pack_id
-       WHERE pack.project_id = ? AND item.cognition_id = ? AND pack.invalidated_at_ms IS NULL
+       WHERE pack.project_id = ?
+         AND pack.invalidated_at_ms IS NULL
+         AND EXISTS (
+           SELECT 1 FROM ct_context_decisions AS decision
+           WHERE decision.pack_id = pack.pack_id AND decision.cognition_id = ?
+         )
        ORDER BY pack.created_at_ms DESC, pack.pack_id DESC LIMIT 1`,
       input.projectId,
       input.cognitionId,

@@ -14,13 +14,20 @@ export class DeterministicContextPort implements ContextPort {
   constructor(private readonly content = '') {}
 
   prepare(request: ContextRequest): PreparedContextPack | Promise<PreparedContextPack> {
-    const { taskText: _taskText, currentCwd: _currentCwd, ...identity } = request;
+    const {
+      taskText: _taskText,
+      currentCwd: _currentCwd,
+      deadlineMs: _deadlineMs,
+      ...identity
+    } = request;
     return {
       packId: randomUUID(),
       packIdentity: randomUUID(),
       requestIdentity: `test:${request.runId}:${request.nativeTurnId}`,
       runId: request.runId,
       request: identity,
+      evaluatedAtMs: Date.now(),
+      deadlineMs: request.deadlineMs,
       cognitionWatermark: 'test',
       rendererVersion: 'test',
       items: [],

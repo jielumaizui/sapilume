@@ -45,6 +45,8 @@ export interface ContextRequest {
   readonly currentCwd: string | null;
   /** Exists only while prepare is running; never enters PreparedContextPack. */
   readonly taskText: string;
+  /** Absolute monotonic deadline; transient and excluded from pack identity. */
+  readonly deadlineMs: number;
   readonly contextPermissionGeneration: number;
   readonly deletionGenerationObserved: number;
 }
@@ -86,7 +88,11 @@ export interface PreparedContextPack {
   /** Stable identity of this frozen request; deliberately excludes taskText. */
   readonly requestIdentity: string;
   readonly runId: string;
-  readonly request: Omit<ContextRequest, 'taskText' | 'currentCwd'>;
+  readonly request: Omit<ContextRequest, 'taskText' | 'currentCwd' | 'deadlineMs'>;
+  /** One frozen domain-time coordinate used for every eligibility decision. */
+  readonly evaluatedAtMs: number;
+  /** Transient build deadline; repository adapters must never persist it. */
+  readonly deadlineMs: number;
   readonly cognitionWatermark: string;
   readonly rendererVersion: string;
   readonly items: readonly ContextPackItem[];
@@ -121,13 +127,13 @@ export interface ContextExplanationDecision {
   readonly outcome: 'INCLUDED' | 'EXCLUDED';
   readonly reasonCodes: readonly ContextReasonCode[];
   readonly item: ContextPackItem | null;
-  /** True only for an on-demand re-evaluation; never persisted. */
-  readonly onDemand: boolean;
 }
 
 export interface ContextPackExplanation {
   readonly packId: string;
   readonly projectId: string;
+  readonly evaluatedAtMs: number;
+  readonly status: 'FROZEN' | 'HISTORICAL_DECISION_UNAVAILABLE';
   readonly truncated: boolean;
   readonly decisions: readonly ContextExplanationDecision[];
   /** Internal evaluator input; never crosses the Browser boundary. */
@@ -165,4 +171,16 @@ export interface ContextDependencies {
   readonly retentionDays: () => number;
   /** Context evaluates time once per newly prepared pack; frozen packs never re-evaluate it. */
   readonly nowMs: () => number;
+  /** Monotonic clock in the same coordinate system as ContextRequest.deadlineMs. */
+  readonly deadlineNowMs: () => number;
+}
+
+/** Cooperative Context deadline crossed before a Pack could be committed. */
+export class ContextDeadlineExceeded extends Error {
+  readonly code = 'CONTEXT_DEADLINE_EXCEEDED';
+
+  constructor() {
+    super('The Context build exceeded its absolute deadline');
+    this.name = 'ContextDeadlineExceeded';
+  }
 }

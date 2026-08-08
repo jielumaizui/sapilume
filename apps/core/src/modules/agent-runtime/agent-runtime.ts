@@ -1,11 +1,16 @@
 import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import type {
   ContextDeliveryOutcome,
   ContextDeliveryResult,
   RunCoordinationRecord,
 } from './agent-runtime-contract.js';
 import { ContextIndexStale } from '../context/context.js';
-import type { ContextPort, PreparedContextPack } from '../context/context-contract.js';
+import {
+  ContextDeadlineExceeded,
+  type ContextPort,
+  type PreparedContextPack,
+} from '../context/context-contract.js';
 import type { ContextExplanationSummary } from '../context/context-contract.js';
 import type {
   LegacySourceDeletion,
@@ -209,8 +214,9 @@ export class AgentRuntime {
     }
 
     const startedAt = Date.now();
+    const deadlineMs = performance.now() + this.effectiveTimeoutMs();
     const runId = randomUUID();
-    const build = await this.buildWithBudget(input, runId, startedAt);
+    const build = await this.buildWithBudget(input, runId, startedAt, deadlineMs);
     // No asynchronous work may occur between this authoritative lifecycle
     // check and the synchronous SQLite transaction below. Delete and Agent
     // switch therefore cannot close the turn and then be overwritten by this
@@ -223,10 +229,20 @@ export class AgentRuntime {
       if (build.prepared === null) {
         return this.repository.insertRunWithDelivery(record, build.delivery);
       }
-      return this.context.commit(build.prepared, () => this.repository.insertRunWithDeliveryInContextTransaction(
-        record,
-        build.delivery,
-      ));
+      try {
+        return this.context.commit(build.prepared, () => this.repository.insertRunWithDeliveryInContextTransaction(
+          record,
+          build.delivery,
+        ));
+      } catch (error) {
+        if (error instanceof ContextDeadlineExceeded) {
+          return this.repository.insertRunWithDelivery(
+            record,
+            this.noPackDelivery(startedAt, 'TIMEOUT').delivery,
+          );
+        }
+        throw error;
+      }
     } catch (error) {
       if (isUniqueConflict(error)) {
         const winner = await this.findRunForTurn(input.turnId);
@@ -242,6 +258,7 @@ export class AgentRuntime {
     input: BeginTurnInput,
     runId: string,
     startedAt: number,
+    deadlineMs: number,
   ): Promise<{
     prepared: PreparedContextPack | null;
     delivery: { outcome: ContextDeliveryOutcome; contextPackIdentity: string | null; durationMs: number; content: string | null };
@@ -259,12 +276,16 @@ export class AgentRuntime {
       taskText: input.taskText,
       contextPermissionGeneration: input.contextPermissionGeneration,
       deletionGenerationObserved: input.deletionGenerationObserved,
+      deadlineMs,
     };
     try {
       const prepared = await this.withTimeout(
         Promise.resolve().then(() => this.context.prepare(request)),
-        this.effectiveTimeoutMs(),
+        Math.max(0, deadlineMs - performance.now()),
       );
+      if (performance.now() >= deadlineMs) {
+        throw new ContextBuildTimeout();
+      }
       return {
         prepared,
         delivery: {
@@ -280,7 +301,7 @@ export class AgentRuntime {
         },
       };
     } catch (error) {
-      if (error instanceof ContextBuildTimeout) {
+      if (error instanceof ContextBuildTimeout || error instanceof ContextDeadlineExceeded) {
         return this.noPackDelivery(startedAt, 'TIMEOUT');
       }
       if (error instanceof ContextIndexStale) {

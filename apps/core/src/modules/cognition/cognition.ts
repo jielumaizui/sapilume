@@ -1679,10 +1679,6 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort, Lifec
     return this.contextReads.inspectCandidate(revisionId);
   }
 
-  inspectContextCognition(cognitionId: string): ContextCandidateInspection | null {
-    return this.contextReads.inspectCognition(cognitionId);
-  }
-
   /** The owner commit watermark (receipt sequence the commits have written). */
   currentWatermark(): string {
     return String(this.dependencies.lexicalReceipts.writtenWatermark());

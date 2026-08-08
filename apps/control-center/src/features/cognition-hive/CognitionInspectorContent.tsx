@@ -225,14 +225,22 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
           </button>
           {contextExplanationLoading ? <p>{t('contextExplanationLoading', locale)}</p> : null}
           {contextExplanationError === null ? null : <p role="alert">{commandErrorText(contextExplanationError, locale)}</p>}
-          {contextExplanation === null ? null : contextExplanation.decisions.length === 0 ? (
-            <p>{t('contextExplanationUnavailable', locale)}</p>
-          ) : contextExplanation.decisions.map((decision) => (
-            <div key={`${decision.cognitiveRevisionId ?? 'query'}-${decision.onDemand}`}>
-              <strong>{decision.outcome === 'INCLUDED' ? t('contextExplanationIncluded', locale) : t('contextExplanationExcluded', locale)}</strong>
-              <p>{decision.reasonCodes.map((code) => t(CONTEXT_REASON_LABELS[code], locale)).join(' · ')}</p>
+          {contextExplanation === null ? null : (
+            <div className={inspector.stack}>
+              <p>
+                {t('contextExplanationEvaluatedAt', locale)}：
+                {new Date(contextExplanation.evaluatedAtMs).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US')}
+              </p>
+              {contextExplanation.status === 'HISTORICAL_DECISION_UNAVAILABLE' ? (
+                <p>{t('contextExplanationUnavailable', locale)}</p>
+              ) : contextExplanation.decisions.map((decision) => (
+                <div key={decision.cognitiveRevisionId ?? 'query'}>
+                  <strong>{decision.outcome === 'INCLUDED' ? t('contextExplanationIncluded', locale) : t('contextExplanationExcluded', locale)}</strong>
+                  <p>{decision.reasonCodes.map((code) => t(CONTEXT_REASON_LABELS[code], locale)).join(' · ')}</p>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </section>
       )}
       <div className={inspector.actionRow} aria-label={t('cognitionActionsLabel', locale)}>

@@ -1196,13 +1196,15 @@ describe('applyCurrentSafetyStateOrDefaultDeny + adoptStagedDatabase', () => {  
           agent_registration_id, connector_installation_id, agent_session_generation,
           native_session_id, native_turn_id, context_permission_generation,
           deletion_generation_observed, cognition_watermark, renderer_version,
-          rendered_content, truncated, created_at_ms, invalidated_at_ms, invalidation_reason)
+          rendered_content, truncated, created_at_ms, invalidated_at_ms, invalidation_reason,
+          evaluated_at_ms)
        VALUES ('pack-post-backup', 'pack-identity-post-backup', 'request-post-backup',
                'context-run-post-backup', ?, ?, ?, 1, 'native-post-backup',
-               'turn-1', 1, 0, '1', 'test', 'frozen source-derived context', 0, ?, NULL, NULL)`,
+               'turn-1', 1, 0, '1', 'test', 'frozen source-derived context', 0, ?, NULL, NULL, ?)`,
       seeded.projectId,
       seeded.registrationId,
       seeded.connectorInstallationId,
+      backedUpContextCreatedAt,
       backedUpContextCreatedAt,
     );
     db.run(

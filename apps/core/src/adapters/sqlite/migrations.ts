@@ -138,6 +138,35 @@ function assertPublishedF1Schema(db: SqliteDatabase, applied: ReadonlySet<number
       throw new Error(`schema invariant after migration 0035: ${invalid} invalid provenance row(s)`);
     }
   }
+  if (applied.has(36)) {
+    requireColumns(
+      db,
+      'ct_context_packs',
+      ['evaluated_at_ms'],
+      'schema invariant after migration 0036',
+    );
+    for (const trigger of [
+      'ct_context_packs_evaluated_at_insert',
+      'ct_context_packs_evaluated_at_update',
+    ]) {
+      if (
+        db.get<{ name: string }>(
+          "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+          trigger,
+        ) === undefined
+      ) {
+        throw new Error(`schema invariant after migration 0036: missing trigger ${trigger}`);
+      }
+    }
+    const missingEvaluationTime = db.get<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM ct_context_packs WHERE evaluated_at_ms IS NULL',
+    )?.n ?? 0;
+    if (missingEvaluationTime !== 0) {
+      throw new Error(
+        `schema invariant after migration 0036: ${missingEvaluationTime} Context Pack(s) missing evaluated_at_ms`,
+      );
+    }
+  }
   if (db.all<Record<string, unknown>>('PRAGMA foreign_key_check').length > 0) {
     throw new Error(`schema invariant after migration ${highest}: foreign key violation`);
   }
@@ -224,6 +253,30 @@ function assertMigrationPrecondition(
       throw new Error(
         `migration 0035 predecessor: ${missingOwners} USER_GLOBAL revision(s) missing explicit command owner`,
       );
+    }
+  }
+  if (file === '0036_f1_context_frozen_evaluation_time.sql') {
+    requireColumns(
+      db,
+      'ct_context_packs',
+      ['created_at_ms'],
+      'migration 0036 predecessor',
+    );
+    if (tableColumns(db, 'ct_context_packs').has('evaluated_at_ms')) {
+      throw new Error('migration 0036 predecessor: evaluated_at_ms already partially applied');
+    }
+    for (const trigger of [
+      'ct_context_packs_evaluated_at_insert',
+      'ct_context_packs_evaluated_at_update',
+    ]) {
+      if (
+        db.get<{ name: string }>(
+          "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+          trigger,
+        ) !== undefined
+      ) {
+        throw new Error(`migration 0036 predecessor: unexpected pre-existing trigger ${trigger}`);
+      }
     }
   }
 }

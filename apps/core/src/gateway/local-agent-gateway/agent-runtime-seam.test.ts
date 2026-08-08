@@ -82,6 +82,16 @@ class SlowContextPort extends DeterministicContextPort {
   }
 }
 
+class BlockingContextPort extends DeterministicContextPort {
+  override prepare(request: Parameters<DeterministicContextPort['prepare']>[0]) {
+    const releaseAt = performance.now() + 80;
+    while (performance.now() < releaseAt) {
+      // Reproduce the synchronous better-sqlite3/CPU production failure mode.
+    }
+    return super.prepare(request);
+  }
+}
+
 class InvalidContextPort extends DeterministicContextPort {
   override prepare(): never {
     throw new Error('invalid deterministic Context result');
@@ -326,6 +336,22 @@ describe('AgentRuntime bounded context seam', () => {
       response.runId as string,
     );
     expect(delivery?.outcome).toBe('TIMEOUT');
+  });
+
+  it('discards a synchronous Context result that returns after the absolute deadline', async () => {
+    const blockingGateway = createGateway(new BlockingContextPort());
+    dataLifecycle.grantScopedUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId });
+
+    const response = await blockingGateway.handleContextDelivery(contextRequest(), bindingSecret);
+
+    expect(response).toMatchObject({ outcome: 'TIMEOUT', contextText: null });
+    expect(db.get<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM ct_context_packs',
+    )?.n).toBe(0);
+    expect(db.get<{ outcome: string }>(
+      'SELECT outcome FROM ar_context_delivery_results WHERE run_id = ?',
+      response.runId as string,
+    )?.outcome).toBe('TIMEOUT');
   });
 
   it('rejects an invalid Context owner result before persisting coordination state', async () => {

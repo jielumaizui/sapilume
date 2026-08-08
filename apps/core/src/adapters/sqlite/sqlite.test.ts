@@ -95,7 +95,7 @@ function sha256Hex(payload: string): string {
   return `sha256:${createHash('sha256').update(payload, 'utf8').digest('hex')}`;
 }
 
-function migrationVersions(first: number, last = 35): number[] {
+function migrationVersions(first: number, last = 36): number[] {
   return Array.from({ length: last - first + 1 }, (_, index) => first + index);
 }
 
@@ -275,7 +275,7 @@ describe('sqlite adapter', () => {
       VALUES ('relation-1', 'revision-1', 'revision-2', 'CONTRADICTS', 'operation-1', 1);
     `);
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([33, 34, 35]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([33, 34, 35, 36]);
     expect(
       db.get<{ agent_instance_key: string }>(
         'SELECT agent_instance_key FROM uc_agent_registrations WHERE agent_registration_id = ?',
@@ -1086,6 +1086,40 @@ describe('sqlite adapter', () => {
     expect(() => runMigrations(db, defaultMigrationsDir)).toThrow(
       /schema invariant after migration 0032: ct_context_decisions_pack_cognition expected \(pack_id, cognition_id\)/,
     );
+  });
+
+  it('backfills one immutable evaluation time for historical Context packs in migration 0036', () => {
+    db = openDatabase(join(dir, 'historical-context-pack.db'), 5000);
+    runMigrations(db, migrationsThrough(dir, 'v35-context-pack', 35));
+    db.run(
+      `INSERT INTO ct_context_packs
+         (pack_id, pack_identity, request_identity, run_id, project_id,
+          agent_registration_id, connector_installation_id, agent_session_generation,
+          native_session_id, native_turn_id, context_permission_generation,
+          deletion_generation_observed, cognition_watermark, renderer_version,
+          rendered_content, truncated, created_at_ms, invalidated_at_ms, invalidation_reason)
+       VALUES ('pack-historical', 'identity-historical', 'request-historical',
+               'run-historical', 'project-1', 'agent-1', 'installation-1', 1,
+               'session-1', 'turn-1', 1, 0, '7', 'renderer-v1', '', 0,
+               1700000000000, NULL, NULL)`,
+    );
+
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([36]);
+    expect(db.get<{ evaluated_at_ms: number }>(
+      "SELECT evaluated_at_ms FROM ct_context_packs WHERE pack_id = 'pack-historical'",
+    )).toEqual({ evaluated_at_ms: 1_700_000_000_000 });
+    expect(() => db.run(
+      `INSERT INTO ct_context_packs
+         (pack_id, pack_identity, request_identity, run_id, project_id,
+          agent_registration_id, connector_installation_id, agent_session_generation,
+          native_session_id, native_turn_id, context_permission_generation,
+          deletion_generation_observed, cognition_watermark, renderer_version,
+          rendered_content, truncated, created_at_ms, invalidated_at_ms, invalidation_reason,
+          evaluated_at_ms)
+       VALUES ('pack-invalid', 'identity-invalid', 'request-invalid', 'run-invalid',
+               'project-1', 'agent-1', 'installation-1', 1, 'session-1', 'turn-2',
+               1, 0, '7', 'renderer-v1', '', 0, 1700000000001, NULL, NULL, NULL)`,
+    )).toThrow(/Context Pack evaluated_at_ms is required/);
   });
 
   it('migrates the historical v17 source shape by taking each canonical turn from its revisions', () => {

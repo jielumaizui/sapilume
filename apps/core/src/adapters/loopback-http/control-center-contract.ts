@@ -461,13 +461,14 @@ export const ContextPackExplanationResponseSchema = z
   .object({
     packId: z.string().min(1),
     projectId: z.string().min(1),
+    evaluatedAtMs: z.number().int().nonnegative(),
+    status: z.enum(['FROZEN', 'HISTORICAL_DECISION_UNAVAILABLE']),
     truncated: z.boolean(),
     decisions: z.array(z.object({
       cognitionId: z.string().min(1).nullable(),
       cognitiveRevisionId: z.string().min(1).nullable(),
       outcome: z.enum(['INCLUDED', 'EXCLUDED']),
       reasonCodes: z.array(ContextReasonCodeViewSchema).min(1).max(16),
-      onDemand: z.boolean(),
       item: z.object({
         cognitionId: z.string().min(1),
         cognitiveRevisionId: z.string().min(1),

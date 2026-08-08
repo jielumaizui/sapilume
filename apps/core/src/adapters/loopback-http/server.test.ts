@@ -4566,13 +4566,14 @@ describe('F1-05 cognition routes: browser command and Binding-authenticated inte
               packId,
               projectId,
               agentRegistrationId: 'agent-1',
+              evaluatedAtMs: 1_700_000_000_000,
+              status: 'FROZEN' as const,
               truncated: false,
               decisions: [{
                 cognitionId: cognitionId ?? 'cognition-1',
                 revisionId: 'revision-1',
                 outcome: 'INCLUDED' as const,
                 reasonCodes: ['INCLUDED_SCOPE_MATCH' as const, 'INCLUDED_TASK_RELEVANT' as const],
-                onDemand: false,
                 item: {
                   cognitionId: cognitionId ?? 'cognition-1',
                   revisionId: 'revision-1',

@@ -564,7 +564,6 @@ export type ContextCandidateInspection =
 export interface CognitionReadPort {
   readCurrent(revisionIds: readonly string[]): readonly CurrentCognitionRevision[];
   inspectContextCandidate(revisionId: string): ContextCandidateInspection | null;
-  inspectContextCognition(cognitionId: string): ContextCandidateInspection | null;
   /** The owner's commit watermark (opaque; compared with the FTS watermark). */
   currentWatermark(): string;
 }

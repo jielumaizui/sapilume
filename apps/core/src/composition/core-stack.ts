@@ -333,6 +333,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     maxItems: () => configurationCatalog.effectiveContextMaxItems(),
     retentionDays: () => configurationCatalog.effectiveContextPackReceiptRetentionDays(),
     nowMs: () => Date.now(),
+    deadlineNowMs: () => performance.now(),
   });
   // Context-owned maintenance is explicit, never an incidental write in a
   // delivery prepare path. The same stack rebuild path runs after restore.

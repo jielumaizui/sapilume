@@ -67,6 +67,7 @@ describe('F1 fixed-scale Context owner gate', () => {
     nativeTurnId: `benchmark-turn-${index}`,
     currentCwd: null,
     taskText: `topic${String((index % F1_CONTEXT_TOPIC_COUNT) + 1).padStart(3, '0')}`,
+    deadlineMs: Number.MAX_SAFE_INTEGER,
     contextPermissionGeneration: 0,
     deletionGenerationObserved: 0,
   });
@@ -133,12 +134,16 @@ describe('F1 fixed-scale Context owner gate', () => {
       maxItems: () => 20,
       retentionDays: () => 30,
       nowMs: () => F1_SYNTHETIC_CORPUS_REFERENCE_TIME_MS,
+      deadlineNowMs: () => 0,
     });
 
     expect(lexicalIndex.projectionStatus()).toEqual({
       pendingReceipts: 0,
+      processingReceipts: 0,
       failedReceipts: 0,
       appliedReceiptSeq: F1_SCALE.activeCognitiveRevisions,
+      latestWrittenReceiptSeq: F1_SCALE.activeCognitiveRevisions,
+      isCurrent: true,
     });
     expect(cognition.currentWatermark()).toBe(String(F1_SCALE.activeCognitiveRevisions));
     expect(corpus.seed).toBe(F1_SYNTHETIC_CORPUS_SEED);

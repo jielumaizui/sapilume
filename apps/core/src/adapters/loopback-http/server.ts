@@ -1891,13 +1891,14 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     return ContextPackExplanationResponseSchema.parse({
       packId: explanation.packId,
       projectId: explanation.projectId,
+      evaluatedAtMs: explanation.evaluatedAtMs,
+      status: explanation.status,
       truncated: explanation.truncated,
       decisions: explanation.decisions.map((decision) => ({
         cognitionId: decision.cognitionId,
         cognitiveRevisionId: decision.revisionId,
         outcome: decision.outcome,
         reasonCodes: decision.reasonCodes,
-        onDemand: decision.onDemand,
         item: decision.item === null ? null : {
           cognitionId: decision.item.cognitionId,
           cognitiveRevisionId: decision.item.revisionId,

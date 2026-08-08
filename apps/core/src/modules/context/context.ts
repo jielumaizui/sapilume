@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import type { LifecycleOperation, ParticipantResult } from '../data-lifecycle/data-lifecycle.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type { TemporalValidity } from '../cognition/cognition-model-port.js';
-import { CONTEXT_RENDERER_VERSION, ContextLexicalCandidateStale } from './context-contract.js';
+import {
+  CONTEXT_RENDERER_VERSION,
+  ContextDeadlineExceeded,
+  ContextLexicalCandidateStale,
+} from './context-contract.js';
 import type {
   ContextDependencies,
   ContextExplanationSummary,
@@ -24,9 +28,11 @@ export class Context implements ContextPort {
   constructor(private readonly dependencies: ContextDependencies) {}
 
   prepare(request: ContextRequest): PreparedContextPack {
+    this.assertBeforeDeadline(request.deadlineMs);
     const query = request.taskText.slice(0, MAX_QUERY_CHARS);
     const terms = extractTerms(query);
     const asOfMs = this.dependencies.nowMs();
+    this.assertBeforeDeadline(request.deadlineMs);
     let candidateRefs;
     try {
       candidateRefs = this.dependencies.lexicalCandidates.contextCandidates({
@@ -41,11 +47,14 @@ export class Context implements ContextPort {
       }
       throw error;
     }
+    this.assertBeforeDeadline(request.deadlineMs);
     const ownerWatermark = this.dependencies.cognition.currentWatermark();
     if (this.dependencies.lexicalCandidates.appliedWatermark() !== ownerWatermark) {
       throw new ContextIndexStale();
     }
+    this.assertBeforeDeadline(request.deadlineMs);
     const confirmed = this.dependencies.cognition.readCurrent(candidateRefs.map((candidate) => candidate.revisionId));
+    this.assertBeforeDeadline(request.deadlineMs);
     const order = new Map(candidateRefs.map((candidate, index) => [candidate.revisionId, index]));
     const items: ContextPackItem[] = [];
     const decisions: Array<{
@@ -55,7 +64,9 @@ export class Context implements ContextPort {
       reasonCodes: readonly ContextReasonCode[];
     }> = [];
     const currentByRevision = new Map(confirmed.map((candidate) => [candidate.revisionId, candidate]));
-    const candidates = candidateRefs.flatMap((candidateRef) => {
+    const candidates: CurrentCognitionRevision[] = [];
+    for (const candidateRef of candidateRefs) {
+      this.assertBeforeDeadline(request.deadlineMs);
       const candidate = currentByRevision.get(candidateRef.revisionId);
       if (candidate === undefined) {
         const inspection = this.dependencies.cognition.inspectContextCandidate(candidateRef.revisionId);
@@ -67,11 +78,12 @@ export class Context implements ContextPort {
             reasonCodes: [inspection.reasonCode],
           });
         }
-        return [];
+        continue;
       }
       const exclusion = exclusionReason(candidate, request, terms, asOfMs);
       if (exclusion === null) {
-        return [candidate];
+        candidates.push(candidate);
+        continue;
       }
       decisions.push({
         cognitionId: candidate.cognitionId,
@@ -79,11 +91,13 @@ export class Context implements ContextPort {
         outcome: 'EXCLUDED',
         reasonCodes: [exclusion],
       });
-      return [];
-    }).sort((left, right) => rankCandidate(left, right, order, terms));
+    }
+    candidates.sort((left, right) => rankCandidate(left, right, order, terms));
+    this.assertBeforeDeadline(request.deadlineMs);
     let rendered = 'Sapilume cognition:\n';
     let truncated = false;
     for (const candidate of candidates) {
+      this.assertBeforeDeadline(request.deadlineMs);
       const inclusionCodes: ContextReasonCode[] = [
         'INCLUDED_SCOPE_MATCH',
         'INCLUDED_TEMPORAL_MATCH',
@@ -126,13 +140,21 @@ export class Context implements ContextPort {
     if (items.length === 0) {
       rendered = '';
     }
-    const { taskText: _taskText, currentCwd: _currentCwd, ...identity } = request;
+    this.assertBeforeDeadline(request.deadlineMs);
+    const {
+      taskText: _taskText,
+      currentCwd: _currentCwd,
+      deadlineMs: _deadlineMs,
+      ...identity
+    } = request;
     return {
       packId: randomUUID(),
       packIdentity: randomUUID(),
       requestIdentity: contextRequestIdentity(identity, ownerWatermark),
       runId: request.runId,
       request: identity,
+      evaluatedAtMs: asOfMs,
+      deadlineMs: request.deadlineMs,
       cognitionWatermark: ownerWatermark,
       rendererVersion: CONTEXT_RENDERER_VERSION,
       items,
@@ -143,6 +165,7 @@ export class Context implements ContextPort {
   }
 
   commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T): T {
+    this.assertBeforeDeadline(prepared.deadlineMs);
     return this.dependencies.repository.transact(() => {
       this.dependencies.repository.persist(prepared);
       return committer(prepared);
@@ -162,50 +185,11 @@ export class Context implements ContextPort {
     if (frozen === null || input.cognitionId === undefined) return frozen;
     const decided = frozen.decisions.find((decision) => decision.cognitionId === input.cognitionId);
     if (decided !== undefined) {
-      return { ...frozen, decisions: [decided] };
+      return { ...frozen, status: 'FROZEN', decisions: [decided] };
     }
-    const inspected = this.dependencies.cognition.inspectContextCognition(input.cognitionId);
-    if (inspected === null) return { ...frozen, decisions: [] };
-    if (inspected.kind === 'EXCLUDED') {
-      return {
-        ...frozen,
-        decisions: [{
-          cognitionId: inspected.cognitionId,
-          revisionId: inspected.revisionId,
-          outcome: 'EXCLUDED',
-          reasonCodes: [inspected.reasonCode],
-          item: null,
-          onDemand: true,
-        }],
-      };
-    }
-    // taskText is intentionally absent from the frozen record. A current
-    // cognition that was not among the bounded lexical candidates is assessed
-    // with the same static eligibility evaluator, then honestly reported as
-    // not task-relevant for that frozen selection rather than inventing a
-    // post-hoc LLM explanation.
-    const reason = exclusionReason(
-      inspected.revision,
-      {
-        runId: '', userId: '', projectId: frozen.projectId,
-        agentRegistrationId: frozen.agentRegistrationId, connectorInstallationId: '',
-        agentSessionGeneration: 0, nativeSessionId: '', nativeTurnId: '', currentCwd: null,
-        taskText: '', contextPermissionGeneration: 0, deletionGenerationObserved: 0,
-      },
-      [],
-      this.dependencies.nowMs(),
-    ) ?? 'EXCLUDED_LOW_RELEVANCE';
-    return {
-      ...frozen,
-      decisions: [{
-        cognitionId: inspected.revision.cognitionId,
-        revisionId: inspected.revision.revisionId,
-        outcome: 'EXCLUDED',
-        reasonCodes: [reason],
-        item: null,
-        onDemand: true,
-      }],
-    };
+    // A Pack may explain only identities evaluated when it was built. Current
+    // Cognition state must never masquerade as historical Pack evidence.
+    return { ...frozen, status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] };
   }
 
   latestPackForCognition(input: { projectId: string; cognitionId: string }): string | null {
@@ -230,6 +214,12 @@ export class Context implements ContextPort {
     }
     this.dependencies.repository.invalidateSource(operation.sourceId, Date.now());
     return { outcome: 'APPLIED' };
+  }
+
+  private assertBeforeDeadline(deadlineMs: number): void {
+    if (this.dependencies.deadlineNowMs() >= deadlineMs) {
+      throw new ContextDeadlineExceeded();
+    }
   }
 }
 
@@ -365,7 +355,7 @@ function renderLine(candidate: { type: string; effectiveScope: string; statement
 }
 
 function contextRequestIdentity(
-  request: Omit<ContextRequest, 'taskText' | 'currentCwd'>,
+  request: Omit<ContextRequest, 'taskText' | 'currentCwd' | 'deadlineMs'>,
   cognitionWatermark: string,
 ): string {
   return [
