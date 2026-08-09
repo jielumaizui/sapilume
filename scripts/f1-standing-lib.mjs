@@ -3,6 +3,15 @@ import { createHash } from 'node:crypto';
 export const STANDING_SCHEMA_VERSION = 'sapilume.f1-standing.v2';
 export const RECEIPT_SCHEMA_VERSION = 'sapilume.f1-standing-receipt.v2';
 export const GATE_RECEIPT_SCHEMA_VERSION = 'sapilume.f1-gate-receipt.v1';
+export const F1_GCS_HANDOFF_PARENT_COMMIT = '9ee2b650966ebd9f9a8082c97b67c2a482fbc86b';
+export const PINNED_PRODUCT_ARTIFACT_PATHS = Object.freeze([
+  'package.json',
+  'scripts/check-f1-standing.mjs',
+  'scripts/check-f1-standing.test.mjs',
+  'scripts/check-global-cognition-cutover.mjs',
+  'scripts/check-global-cognition-cutover.test.mjs',
+  'scripts/f1-standing-lib.mjs',
+]);
 export const REQUIRED_GATE_COMMANDS = Object.freeze([
   'pnpm test',
   'pnpm typecheck',
@@ -10,6 +19,7 @@ export const REQUIRED_GATE_COMMANDS = Object.freeze([
   'pnpm test:performance',
   'git diff --check',
 ]);
+export const EXPECTED_GCS_CUTOVER_SCRIPT = 'node --test scripts/check-global-cognition-cutover.test.mjs && node scripts/check-global-cognition-cutover.mjs';
 export const STANDING_BLOCK_BEGIN = '<!-- SAPILUME_CURRENT_STANDING_BEGIN -->';
 export const STANDING_BLOCK_END = '<!-- SAPILUME_CURRENT_STANDING_END -->';
 
@@ -32,6 +42,7 @@ const MANIFEST_KEYS = [
   'gateReceipt',
   'activeDocuments',
   'allowedProductPathsAfterReview',
+  'pinnedProductArtifactsAfterReview',
   'designBaseline',
 ];
 const RECEIPT_KEYS = ['schemaVersion', 'blueprintCommit', 'blueprintManifestSha256'];
@@ -174,11 +185,10 @@ export function validateStandingSnapshot(snapshot) {
   if (!isSha256(receipt.blueprintManifestSha256)) {
     failures.push('receipt.blueprintManifestSha256: sha256 required');
   } else if (receipt.blueprintManifestSha256 !== snapshot.blueprintManifestSha256) {
-    failures.push('receipt.blueprintManifestSha256: does not match the active manifest bytes');
+    failures.push('receipt.blueprintManifestSha256: does not match the receipt-anchored manifest bytes');
   }
-  if (receipt.blueprintCommit !== snapshot.blueprintHead) {
-    failures.push(`blueprint HEAD ${snapshot.blueprintHead} != receipt ${receipt.blueprintCommit}`);
-  }
+  if (!snapshot.receiptBlueprintIsAncestor) failures.push('receipt blueprint commit is not an ancestor of blueprint HEAD');
+  if (!snapshot.receiptBlueprintIsHandoff) failures.push('receipt blueprint commit is not the unique first-parent handoff after the frozen GCS design baseline');
   if (manifest.reviewedProductCommit !== snapshot.reviewedProductCommit) {
     failures.push(`reviewed product commit ${snapshot.reviewedProductCommit} != manifest ${manifest.reviewedProductCommit}`);
   }
@@ -188,6 +198,9 @@ export function validateStandingSnapshot(snapshot) {
   if (!snapshot.productClean) failures.push('product worktree is dirty');
   if (!snapshot.blueprintClean) failures.push('blueprint worktree is dirty');
   if (!snapshot.blueprintIntegrityValid) failures.push('blueprint SHA256SUMS integrity check failed');
+  if (snapshot.gcsCutoverScript !== EXPECTED_GCS_CUTOVER_SCRIPT) {
+    failures.push('package check:gcs-cutover script does not match the independent F1 standing bootstrap');
+  }
 
   if (!Array.isArray(manifest.allowedProductPathsAfterReview)) {
     failures.push('manifest.allowedProductPathsAfterReview: expected array');
@@ -195,6 +208,26 @@ export function validateStandingSnapshot(snapshot) {
     const allowed = new Set(manifest.allowedProductPathsAfterReview);
     for (const path of snapshot.productPathsAfterReview) {
       if (!allowed.has(path)) failures.push(`product changed after review outside evidence boundary: ${path}`);
+    }
+  }
+
+  if (!isPlainObject(manifest.pinnedProductArtifactsAfterReview)) {
+    failures.push('manifest.pinnedProductArtifactsAfterReview: expected object');
+  } else {
+    if (JSON.stringify(Object.keys(manifest.pinnedProductArtifactsAfterReview).sort()) !== JSON.stringify([...PINNED_PRODUCT_ARTIFACT_PATHS].sort())) {
+      failures.push('manifest.pinnedProductArtifactsAfterReview: exact six-artifact trust set required');
+    }
+    for (const [path, expected] of Object.entries(manifest.pinnedProductArtifactsAfterReview)) {
+      if (!isSafeProductPath(path) || !isSha256(expected)) {
+        failures.push(`manifest.pinnedProductArtifactsAfterReview: invalid entry ${path}`);
+        continue;
+      }
+      if (!Array.isArray(manifest.allowedProductPathsAfterReview) || !manifest.allowedProductPathsAfterReview.includes(path)) {
+        failures.push(`manifest.pinnedProductArtifactsAfterReview: ${path} is outside the post-review boundary`);
+      }
+      if (snapshot.productArtifactSha256s?.[path] !== expected) {
+        failures.push(`pinned post-review product artifact changed: ${path}`);
+      }
     }
   }
 

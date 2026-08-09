@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   GATE_RECEIPT_SCHEMA_VERSION,
+  PINNED_PRODUCT_ARTIFACT_PATHS,
   RECEIPT_SCHEMA_VERSION,
   REQUIRED_GATE_COMMANDS,
   STANDING_SCHEMA_VERSION,
@@ -58,7 +59,11 @@ function makeManifest() {
       'docs/f1-execution-record.md',
       'docs/f1-gate-receipt.json',
       'docs/f1-standing-receipt.json',
+      ...PINNED_PRODUCT_ARTIFACT_PATHS,
     ],
+    pinnedProductArtifactsAfterReview: Object.fromEntries(
+      PINNED_PRODUCT_ARTIFACT_PATHS.map((path, index) => [path, (index + 10).toString(16).repeat(64)]),
+    ),
     designBaseline: { path: baselinePath, sha256: '3'.repeat(64) },
   };
   const executionRecordText = `# Execution\n${standingBlock(value)}\n`;
@@ -86,12 +91,16 @@ function validSnapshot() {
     blueprintManifestSha256: receipt.blueprintManifestSha256,
     productHead: '4'.repeat(40),
     blueprintHead: blueprintCommit,
+    receiptBlueprintIsAncestor: true,
+    receiptBlueprintIsHandoff: true,
     reviewedProductCommit: productCommit,
     reviewedProductIsAncestor: true,
     productClean: true,
     blueprintClean: true,
     productPathsAfterReview: [...value.allowedProductPathsAfterReview],
+    productArtifactSha256s: structuredClone(value.pinnedProductArtifactsAfterReview),
     blueprintIntegrityValid: true,
+    gcsCutoverScript: 'node --test scripts/check-global-cognition-cutover.test.mjs && node scripts/check-global-cognition-cutover.mjs',
     documentTexts: {
       'product:README.md': `# Product\n${block}\n`,
       'product:docs/f1-execution-record.md': built.executionRecordText,
@@ -122,7 +131,12 @@ for (const [name, mutate, expected] of [
   ['stale product commit', (value) => { value.reviewedProductCommit = '5'.repeat(40); }, 'reviewed product commit'],
   ['non-ancestor product commit', (value) => { value.reviewedProductIsAncestor = false; }, 'not an ancestor'],
   ['source changed after review', (value) => { value.productPathsAfterReview.push('apps/core/src/main.ts'); }, 'outside evidence boundary'],
-  ['wrong blueprint commit', (value) => { value.blueprintHead = '6'.repeat(40); }, 'blueprint HEAD'],
+  ['pinned verifier changed', (value) => { value.productArtifactSha256s['scripts/check-global-cognition-cutover.mjs'] = 'b'.repeat(64); }, 'pinned post-review product artifact changed'],
+  ['non-ancestor receipt blueprint commit', (value) => { value.receiptBlueprintIsAncestor = false; }, 'receipt blueprint commit'],
+  ['descendant receipt replacing the unique handoff', (value) => { value.receiptBlueprintIsHandoff = false; }, 'unique first-parent handoff'],
+  ['empty pinned trust set', (value) => { value.manifest.pinnedProductArtifactsAfterReview = {}; value.productArtifactSha256s = {}; }, 'exact six-artifact trust set'],
+  ['missing pinned verifier', (value) => { delete value.manifest.pinnedProductArtifactsAfterReview['scripts/check-global-cognition-cutover.mjs']; }, 'exact six-artifact trust set'],
+  ['echo-pass GCS wrapper', (value) => { value.gcsCutoverScript = 'echo pass'; }, 'independent F1 standing bootstrap'],
   ['wrong manifest hash', (value) => { value.blueprintManifestSha256 = '7'.repeat(64); }, 'manifest bytes'],
   ['dirty product docs', (value) => { value.productClean = false; }, 'product worktree is dirty'],
   ['dirty blueprint docs', (value) => { value.blueprintClean = false; }, 'blueprint worktree is dirty'],
