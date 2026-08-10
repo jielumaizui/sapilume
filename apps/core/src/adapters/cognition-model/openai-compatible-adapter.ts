@@ -22,9 +22,10 @@ import {
  * §9.3). One `interpret` is one logical call: every outbound request —
  * initial, bounded transient retry or the single structured repair — shares
  * the fixed total budget of 3. There is no fallback to another provider, no
- * redirect following, no streaming and no telemetry of prompt or model
- * bodies; failures are classified transient (the operation owner retries)
- * or permanent (definite).
+ * redirect following, no provider streaming mode and no telemetry of prompt
+ * or model bodies. The HTTP response itself is read incrementally under a
+ * hard decoded-byte cap; failures are classified transient (the operation
+ * owner retries) or permanent (definite).
  */
 
 export interface OpenAiCompatibleAdapterConfig {
@@ -52,17 +53,25 @@ interface ChatMessage {
   readonly content: string;
 }
 
-/** The wire envelope: only `choices[0].message.content` is ever read. */
+export const COGNITION_MODEL_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+export const COGNITION_MODEL_MAX_RESPONSE_CHOICES = 8;
+export const COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES = 1024 * 1024;
+
+/** The wire envelope: only `choices[0].message.content` is ever returned. */
 const ChatCompletionEnvelopeSchema = z.object({
   choices: z
     .array(
       z.object({
         message: z.object({
-          content: z.string(),
+          content: z.string().refine(
+            (content) => Buffer.byteLength(content, 'utf8') <= COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES,
+            'choice content exceeds the decoded UTF-8 byte limit',
+          ),
         }),
       }),
     )
-    .min(1),
+    .min(1)
+    .max(COGNITION_MODEL_MAX_RESPONSE_CHOICES),
 });
 
 type OutputValidation =
@@ -70,6 +79,76 @@ type OutputValidation =
   | { readonly ok: false; readonly issues: readonly string[] };
 
 const DEADLINE_ABORT_REASON = 'sapilume-model-deadline';
+const RESPONSE_TOO_LARGE_ABORT_REASON = 'sapilume-model-response-too-large';
+
+function responseTooLarge(): CognitionModelPermanentFailure {
+  return new CognitionModelPermanentFailure(
+    'MODEL_RESPONSE_TOO_LARGE',
+    'the endpoint response exceeded the transport resource limit',
+  );
+}
+
+function discardResponseBody(response: Response): void {
+  void response.body?.cancel().catch(() => undefined);
+}
+
+async function readBoundedResponseText(
+  response: Response,
+  controller: AbortController,
+): Promise<string> {
+  const declaredLength = response.headers.get('content-length');
+  if (declaredLength !== null) {
+    const parsedLength = /^\d+$/.test(declaredLength) ? Number(declaredLength) : Number.NaN;
+    if (
+      !Number.isSafeInteger(parsedLength) ||
+      parsedLength < 0 ||
+      parsedLength > COGNITION_MODEL_MAX_RESPONSE_BYTES
+    ) {
+      controller.abort(RESPONSE_TOO_LARGE_ABORT_REASON);
+      throw responseTooLarge();
+    }
+  }
+
+  if (response.body === null) return '';
+  const reader = response.body.getReader();
+  let bytes = Buffer.allocUnsafe(8 * 1024);
+  let byteLength = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const nextLength = byteLength + value.byteLength;
+      if (nextLength > COGNITION_MODEL_MAX_RESPONSE_BYTES) {
+        controller.abort(RESPONSE_TOO_LARGE_ABORT_REASON);
+        await reader.cancel(RESPONSE_TOO_LARGE_ABORT_REASON).catch(() => undefined);
+        throw responseTooLarge();
+      }
+      if (nextLength > bytes.byteLength) {
+        const expanded = Buffer.allocUnsafe(
+          Math.min(
+            COGNITION_MODEL_MAX_RESPONSE_BYTES,
+            Math.max(nextLength, bytes.byteLength * 2),
+          ),
+        );
+        bytes.copy(expanded, 0, 0, byteLength);
+        bytes = expanded;
+      }
+      bytes.set(value, byteLength);
+      byteLength = nextLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, byteLength));
+  } catch {
+    throw new CognitionModelPermanentFailure(
+      'MODEL_OUTPUT_INVALID',
+      'the endpoint response was not valid UTF-8',
+    );
+  }
+}
 
 export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort {
   private readonly totalAttempts: number;
@@ -331,6 +410,7 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
         redirect: 'manual',
       });
       if (response.status >= 300 && response.status < 400) {
+        discardResponseBody(response);
         throw new CognitionModelPermanentFailure(
           'MODEL_ENDPOINT_REDIRECT',
           `the endpoint answered with redirect status ${response.status}; redirects are never followed`,
@@ -338,6 +418,7 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
         );
       }
       if (response.status === 429 || response.status === 408 || response.status >= 500) {
+        discardResponseBody(response);
         throw new CognitionModelTransientFailure(
           'MODEL_HTTP_TRANSIENT',
           `the endpoint answered with transient status ${response.status}`,
@@ -345,13 +426,14 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
         );
       }
       if (response.status >= 400) {
+        discardResponseBody(response);
         throw new CognitionModelPermanentFailure(
           'MODEL_HTTP_PERMANENT',
           `the endpoint answered with status ${response.status}`,
           response.status,
         );
       }
-      const bodyText = await response.text();
+      const bodyText = await readBoundedResponseText(response, controller);
       let envelope: unknown;
       try {
         envelope = JSON.parse(bodyText);

@@ -26,6 +26,23 @@ import type { ControlCenterServerOptions } from './server-dependencies.js';
 export type { BackupRestoreRoutes, ControlCenterServerOptions } from './server-dependencies.js';
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', '::1', 'localhost']);
+const CONTROL_CENTER_CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "base-uri 'none'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "frame-src 'none'",
+  "script-src 'self'",
+  // React's bounded layout styles and Canvas sizing currently use style
+  // attributes. Script execution remains nonce-free and strictly self-only.
+  "style-src 'self' 'unsafe-inline'",
+  "connect-src 'self'",
+  "img-src 'self'",
+  "font-src 'self'",
+  "worker-src 'none'",
+  "manifest-src 'self'",
+  "form-action 'self'",
+].join('; ');
 
 export class NonLoopbackBindRejected extends Error {
   readonly code = 'NON_LOOPBACK_BIND_REJECTED';
@@ -183,7 +200,13 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   // resolves, while onResponse is intentionally skipped. This is therefore
   // the earliest lifecycle point at which the handler's database work is
   // known to be complete on both connected and disconnected requests.
-  app.addHook('onSend', async (request, _reply, payload) => {
+  app.addHook('onSend', async (request, reply, payload) => {
+    reply.headers({
+      'content-security-policy': CONTROL_CENTER_CONTENT_SECURITY_POLICY,
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'x-frame-options': 'DENY',
+    });
     releaseRequestLease(request);
     return payload;
   });

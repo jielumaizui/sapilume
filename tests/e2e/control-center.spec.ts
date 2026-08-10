@@ -396,9 +396,11 @@ test('first visit exposes and persists language choices from the bookmark step',
     await page.evaluate(() => sessionStorage.getItem('sapilume.web-session.v1')),
   ).toBeNull();
 
-  // Same host, different port: neither an ambient Cookie nor an ambient custom
-  // header exists. The product transport's no-arbitrary-URL interface is
-  // separately covered by ControlCenterClient tests.
+  // The document CSP blocks same-host/different-port requests outright. The
+  // browser context request shares the page's Cookie jar while bypassing the
+  // document CSP, so it separately proves that no ambient Sapilume credential
+  // would cross the port boundary. The product transport's no-arbitrary-URL
+  // interface is covered by ControlCenterClient tests.
   const attackerPort = await freePort();
   let resolveHeaders: (headers: Record<string, string | string[] | undefined>) => void = () => {};
   const receivedHeaders = new Promise<Record<string, string | string[] | undefined>>(
@@ -419,7 +421,11 @@ test('first visit exposes and persists language choices from the bookmark step',
     const attackerUrl = new URL(canonicalUrl);
     attackerUrl.port = String(attackerPort);
     attackerUrl.pathname = '/probe';
-    await page.evaluate((url) => fetch(url).then((response) => response.text()), attackerUrl.href);
+    await expect(
+      page.evaluate((url) => fetch(url).then((response) => response.text()), attackerUrl.href),
+    ).rejects.toThrow('Failed to fetch');
+    const probeResponse = await context.request.get(attackerUrl.href);
+    expect(probeResponse.ok()).toBe(true);
     const headers = await receivedHeaders;
     expect(headers['cookie']).toBeUndefined();
     expect(headers['x-sapilume-web-session']).toBeUndefined();

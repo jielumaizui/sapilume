@@ -317,6 +317,7 @@ export type CognitionModelPermanentCode =
   | 'MODEL_ENDPOINT_INVALID'
   | 'MODEL_ENDPOINT_REDIRECT'
   | 'MODEL_HTTP_PERMANENT'
+  | 'MODEL_RESPONSE_TOO_LARGE'
   | 'MODEL_OUTPUT_INVALID';
 
 /** Definite failure: no retry inside this call, no fallback to another provider. */

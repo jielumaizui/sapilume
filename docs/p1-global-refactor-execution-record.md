@@ -1,10 +1,10 @@
 # Sapilume P1 全局认知空间局部重构执行记录
 
 > 日期：2026-08-10
-> 当前切片：`P1R-02`
-> 当前事实：`G3_PRODUCT_IMPLEMENTATION_AUTHORIZED / P1R_01_PRODUCT_VERIFIED / P1R_02_DENOMINATOR_FROZEN / PROJECT_RUNTIME_BASELINE / GLOBAL_COGNITION_SPACE_NOT_IMPLEMENTED`
-> 产品基线：`main@f2ff050caddcf6df6688f19ba447a64b909b5d8a`
-> 蓝图基线：`main@ff1920a54b581e72f5b0a583f09d59b40fa406b0`
+> 当前切片：`P1R-03`
+> 当前事实：`G3_PRODUCT_IMPLEMENTATION_AUTHORIZED / P1R_03_PRODUCT_VERIFIED / PROJECT_RUNTIME_BASELINE / GLOBAL_COGNITION_SPACE_NOT_IMPLEMENTED`
+> 产品基线：`main@ba5a9af03a7159ff13df4b89079170f8781b9e82`
+> 蓝图基线：`main@a8dfead8a3b56ce283881b085228a47544674a06`
 
 本文件只记录产品实施事实、命令、分母和限制。设计真值是桌面蓝图仓库的 G1 详细设计与 G2 实施计划；完整问题证据仍在桌面 `Sapilume-P1全量问题与根因审核报告-2026-08-10.md`，不在产品仓库复制第二份设计真值。
 
@@ -26,6 +26,7 @@
 | 2026-08-10-P1R00-final-review | 3 | G1 owner/验收/授权、G2 P1R-00/退出门、产品 AGENTS/执行记录、完整工作树 diff、全量回归证据 | P1R-00 未改生产代码；活动旧治理入口已归零；产品侧可提交并同步蓝图 |
 | 2026-08-10-P1R01-final-review | 2（P1R-01 周期） | 当前 G2 P1R-01/02、产品执行记录、完整工作树 diff、owner/consumer/test、旧路径删除与回归证据 | P1R-01 只做等价结构重构；Project/schema/wire不变；被替代路径与重复MCP语义已在同切片清零 |
 | 2026-08-10-P1R02-reread | 2（跨 P1R-01/02 checkpoint） | v2.2 全文、当前 G1 全文、当前 G2 全文、产品执行记录、双仓库 HEAD/status；产品 `886dd632747a27d0c5a116dd981c7719aa92c032`、蓝图 `7d91c483c11fe7928823daa151bcb2884d2aa406` 均 clean | 继续 P1R-02 等价去耦；不提前改变 Project/schema/wire；先冻结 Gateway、跨 owner SQL、HTTP/Web vertical、SCC 与 focused runtime 分母 |
+| 2026-08-10-P1R03-reread | 3（跨 P1R-02/03 checkpoint） | v2.2 全文、当前 G1 全文、当前 G2 全文、产品执行记录、根 README/AGENTS/CONTEXT/退役裁决、双仓库 HEAD/status；产品 `ba5a9af03a7159ff13df4b89079170f8781b9e82`、蓝图 `a8dfead8a3b56ce283881b085228a47544674a06` 均 clean | 只关闭 P1-35/P1-36；P1-34 等待 P1R-04 global schema；不提前修改 Project/schema/wire，且被替代读取路径与旧 E2E 安全假设必须同切片删除 |
 
 后续每 2—3 次上下文压缩完整复读；单次压缩只复核当前 checkpoint、授权、双仓 HEAD/status、完整 diff、当前切片 owner/consumer/test 和最近证据。出现 owner 漂移、两次不同修复仍失败、连续三个 blocker、第二 owner/fallback 或 diff 超出 ledger 时立即复读并重新判断 repair/refactor/rewrite。
 
@@ -121,8 +122,8 @@ Action/Evolution 本轮只消费 Project-free typed refs，不新增 P2—P4 能
 |---|---|---|
 | P1R-00 | PRODUCT_VERIFIED | 基线、46/7、owner map、真实 invariant/mutation gate、旧治理退役 |
 | P1R-01 | PRODUCT_VERIFIED | Cognition组合化、配置中性owner、命令单一语义owner；旧路径同切片清零 |
-| P1R-02 | NOT_STARTED | Gateway/HTTP/Web client/跨 owner 等价去耦；SCC=0；focused 自包含 |
-| P1R-03 | NOT_STARTED | LLM transport cap + browser security headers |
+| P1R-02 | PRODUCT_VERIFIED | Gateway/HTTP/Web client/跨 owner 等价去耦；SCC=0；focused 自包含 |
+| P1R-03 | PRODUCT_VERIFIED | LLM transport cap + browser security headers；旧无界读取与跨端口页面 fetch 假设同切片删除 |
 | P1R-04 | NOT_STARTED | `sapilume-global-v1` 原子替换；无实际 reset |
 | P1R-05 | NOT_STARTED | SourceEvidence/DataLifecycle 目标合同 |
 | P1R-06 | NOT_STARTED | Cognition/Workshop/Context/AgentRuntime 目标合同 |
@@ -346,3 +347,44 @@ HTTP inventory 逐项比较为旧 `54`、新 `54`，method+path 差异为 0；�
 第二轮 Standards/Goals 复审没有未处置 finding：五个被替代中央生产文件、活动引用、AgentRuntime cross-owner SQL、两组 SCC、workspace-dist test runtime dependency、兼容 selector、临时 wrapper 均为 0。`scripts/check-global-cognition-cutover*` 内的旧文件名仅作为 P1R-00 冻结历史 verifier 证据保留，未被 package/README/AGENTS 或产品运行时调用，不是活动兼容路径。
 
 当前仍是 Project runtime 和 Connector v11；本切片没有修改 schema、wire、权限/删除语义或用户可见产品合同。global schema、Project 退出、cutover、release、push 和真实用户数据均未开始。
+
+## 13. P1R-03 安全原 owner 闭合
+
+本切片只关闭 P1-35 与 P1-36。P1-34 credential 原子切换需要 P1R-04 的 global schema owner，禁止在旧 Project family 上增加过渡 migration、兼容列或第二 cleanup owner。
+
+### 13.1 冻结分母与 change ledger
+
+| requirement | canonical owner / 旧路径 | 目标合同 | 本切片必须删除或归零 | proof | 状态 |
+|---|---|---|---|---|---|
+| P1-35 | OpenAI-compatible adapter 直接 `response.text()`，只把 token budget 发送给 provider；transport 对 decoded bytes、choices 和 content 没有自有资源边界 | 同一 adapter 在共享绝对 deadline 内增量读取；decoded envelope≤2MiB、choices≤8、单 content UTF-8≤1MiB；超限永久失败且立即 abort，不重试、不记录 body/prompt/secret | 无界 `response.text()`=0；chunks-array 二次放大=0；provider 遵守 token budget 的隐式信任=0；无 fallback/provider selector/wrapper | exact boundary、declared/chunked/gzip oversize、slow body、attempt count、early close、UTF-8 structure | VERIFIED |
+| P1-36 | Loopback HTTP 已有 Host/Origin/session/CSRF 请求边界，但文档、asset、API、error 均无统一浏览器隔离响应策略 | 唯一全局 response hook 发出最小 CSP、`frame-ancestors 'none'`、`nosniff`、strict referrer 与 `DENY`；script/connect 均 self-only | 分散 route header=0；`unsafe-eval`/宽泛 connect=0；页面跨端口 fetch 的旧 E2E 假设=0；无临时中间件/兼容分支 | Fastify 四类 response header + Chromium 真实三阅读面/theme/Canvas/IDB/跨端口拒绝 | VERIFIED |
+
+### 13.2 实现与同切片删除事实
+
+- 模型 adapter 只保留一个 bounded reader。`Content-Length` 只作 fail-fast 提示，真正边界按 Fetch 解码后的流累计；Buffer 以有界倍增增长，峰值受 2MiB cap 限制，不保留攻击者可放大的 chunk 元数据数组。
+- transient status、redirect 与 permanent status 不读取不可信 body；oversize 立即 abort/cancel，错误只返回稳定 code/message。新增 `MODEL_RESPONSE_TOO_LARGE` 进入既有 permanent failure contract，没有新 retry 状态、fallback 或第二 error owner。
+- HTTP server 只在既有全局 `onSend` lifecycle hook 写一次安全头。当前 React layout/Canvas 仍需要 inline style，因此 `style-src 'unsafe-inline'` 是明确的最小例外；script 无 nonce/inline 例外，`unsafe-eval` 与跨源 connect 均不存在。
+- CSP 落地后，旧 E2E 的页面跨端口 fetch 被正确拒绝。测试直接改为断言 CSP 拒绝，再用共享浏览器 Cookie jar 的 test request 验证无 ambient Sapilume credential；没有放宽 CSP 或增加测试旁路生产路径。
+- 本切片没有 schema、migration、wire、Project、permission/deletion、credential store 或用户数据变更；P1-34 仍明确留给 P1R-04 的目标 owner。
+
+### 13.3 验证证据
+
+| 命令/复审 | 结果 | 分母与限制 |
+|---|---|---|
+| focused model adapter / loopback HTTP | PASS | adapter 30 + server 73；覆盖 exact 2MiB、chunked 64MiB tail early abort、gzip decoded cap、8 choices、1MiB UTF-8 content、slow-body deadline及四类 HTTP response |
+| `pnpm check:p1-global-invariants` | PASS | 13/13 mutation；P1R-03 没有放宽 Project、SCC、focused-runtime、GET-write、legacy 或 size 分母 |
+| `pnpm build` / `pnpm typecheck` | PASS | 四 package production composition 与 strict 类型门 |
+| `pnpm test` | PASS | 990：Connector 72 + Core 860 + Control Center 58 |
+| `pnpm test:e2e` | PASS | Chromium 40/40；首轮 39/40 精确暴露旧跨端口 fetch 假设，更新合同后全量复跑 40/40；不把重跑冒充原先成功 |
+| `pnpm test:performance` | PASS | Core 11 + Chromium 1；仍只证明旧 Project baseline 未被本安全切片破坏，不关闭 P1-20 |
+| residual/static review + `git diff --check` | PASS | adapter `response.text()`=0；model bounded reader=1；global CSP hook=1；`unsafe-eval`/wide connect/new wrapper/fallback/second owner=0；新增生产文件=0且生产文件均≤800行 |
+
+本轮旧性能基线：Context p50/p95/p99/max `38.04/41.46/50.89/64.03ms`，RSS `309,116,928` bytes；Hive seed `10,965ms`、初次物化 `310ms`、RSS `351,698,944` bytes；Chromium Sources/Workshop/Hive cold `4242.44/2848.44/2913.09ms`，pan `956.63ms`，cached Hive `3167.53ms`。这些数字不宣称 global 新门已经实现。
+
+### 13.4 Standards / Goals 双轴与残留审核
+
+第一轮一次性发现并闭合两项同根问题：初版流读取保存 `Uint8Array[]`，攻击者可用大量微小 chunk 放大元数据；直接改为上限固定的倍增 Buffer。CSP 真实阻断了旧 E2E 的跨端口页面 fetch；直接修正测试合同为“页面请求被拒 + 共享 Cookie jar 无 credential”，没有削弱产品策略。
+
+第二轮复审未发现未处置 finding：模型 HTTP 成功响应只有一个受限读取路径；错误响应不消费 body；choices/content 结构限额、共享 deadline 和总 attempt budget 同时成立；浏览器响应安全头只有一个 owner 并覆盖 document/asset/API/error；被替代的无界读取、旧安全假设、第二 owner、兼容分支和临时 wrapper 均未留到 P1R-04。
+
+当前仍是 Project runtime 和 Connector v11。下一切片是 P1R-04 `sapilume-global-v1` 原子替换；实际 reset、真实用户数据、macOS-real、当前 Codex profile/LaunchAgent/Keychain、cutover、release 和 push 均未授权、未开始。

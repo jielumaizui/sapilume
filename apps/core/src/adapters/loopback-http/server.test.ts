@@ -85,6 +85,21 @@ const TEST_CONNECTOR_CREDENTIAL = 'test-connector-bootstrap-credential';
 const TEST_LLM_CREDENTIAL_SERVICE = 'com.sapilume.test.llm-profile';
 const CONTRACT_VERSION_HEADER = String(CONNECTOR_CONTRACT_VERSION);
 const TEST_CANONICAL_HOSTNAME = 'sapilume-test.localhost';
+const EXPECTED_CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "base-uri 'none'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "frame-src 'none'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "connect-src 'self'",
+  "img-src 'self'",
+  "font-src 'self'",
+  "worker-src 'none'",
+  "manifest-src 'self'",
+  "form-action 'self'",
+].join('; ');
 
 const CODEX_NOT_DETECTED: CodexProbeResult = {
   cli: { version: null, error: null },
@@ -114,6 +129,15 @@ function canonicalHost(port: number): string {
 
 function canonicalOrigin(port: number): string {
   return `http://${canonicalHost(port)}`;
+}
+
+function expectBrowserIsolationHeaders(
+  headers: Record<string, string | string[] | number | undefined>,
+): void {
+  expect(headers['content-security-policy']).toBe(EXPECTED_CONTENT_SECURITY_POLICY);
+  expect(headers['x-content-type-options']).toBe('nosniff');
+  expect(headers['referrer-policy']).toBe('no-referrer');
+  expect(headers['x-frame-options']).toBe('DENY');
 }
 
 function buildTestUi(root: string): string {
@@ -433,6 +457,41 @@ describe('loopback http adapter', () => {
     const evil = await app.inject({ method: 'GET', url: '/health/live', headers: { host: 'evil.example.com' } });
     expect(evil.statusCode).toBe(403);
     expect(evil.json().error.code).toBe('HOST_NOT_ALLOWED');
+    await app.close();
+  });
+
+  it('adds one minimal browser-isolation policy to documents, assets, APIs and errors', async () => {
+    const app = buildControlCenterServer({
+      ...await makeServerOptions(db),
+      port: 23117,
+      uiDir: buildTestUi(dir),
+    });
+    const responses = await Promise.all([
+      app.inject({
+        method: 'GET',
+        url: '/',
+        headers: { host: canonicalHost(23117), accept: 'text/html' },
+      }),
+      app.inject({
+        method: 'GET',
+        url: '/assets/app.js',
+        headers: { host: canonicalHost(23117), accept: '*/*' },
+      }),
+      app.inject({
+        method: 'GET',
+        url: '/health/live',
+        headers: { host: '127.0.0.1:23117' },
+      }),
+      app.inject({
+        method: 'GET',
+        url: '/health/live',
+        headers: { host: 'evil.example.com' },
+      }),
+    ]);
+
+    for (const response of responses) expectBrowserIsolationHeaders(response.headers);
+    expect(EXPECTED_CONTENT_SECURITY_POLICY).not.toContain("'unsafe-eval'");
+    expect(EXPECTED_CONTENT_SECURITY_POLICY).not.toContain('connect-src *');
     await app.close();
   });
 

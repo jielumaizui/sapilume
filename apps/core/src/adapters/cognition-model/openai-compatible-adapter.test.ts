@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   COGNITION_MODEL_MAX_STRUCTURED_REPAIRS,
@@ -12,7 +13,12 @@ import {
   buildProfileSmokeRequest,
   type CognitionModelRequest,
 } from '../../modules/cognition/cognition-model-port.js';
-import { OpenAiCompatibleCognitionModelAdapter } from './openai-compatible-adapter.js';
+import {
+  COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES,
+  COGNITION_MODEL_MAX_RESPONSE_BYTES,
+  COGNITION_MODEL_MAX_RESPONSE_CHOICES,
+  OpenAiCompatibleCognitionModelAdapter,
+} from './openai-compatible-adapter.js';
 
 /**
  * F1-04 RED/GREEN: the bounded OpenAI-compatible adapter against a local
@@ -44,6 +50,16 @@ interface ScriptedResponse {
   headers?: Record<string, string> | undefined;
   /** Delay the response by this many ms (timeout tests). */
   delayMs?: number | undefined;
+  /** Stream raw response chunks without a Content-Length header. */
+  chunks?: readonly Buffer[] | undefined;
+  /** Delay between streamed chunks (slow-body and abort tests). */
+  chunkDelayMs?: number | undefined;
+}
+
+interface StreamedResponseObservation {
+  bytesWritten: number;
+  completed: boolean;
+  closedEarly: boolean;
 }
 
 function chatCompletion(content: string): Record<string, unknown> {
@@ -91,6 +107,7 @@ function echoingValidBatch(requestBody: Record<string, unknown>): Record<string,
 
 class ContractServer {
   readonly recorded: RecordedRequest[] = [];
+  readonly streamedResponses: StreamedResponseObservation[] = [];
   private script: ScriptedResponse[] = [];
   private server: Server | null = null;
   baseUrl = '';
@@ -125,8 +142,37 @@ class ContractServer {
             'content-type': 'application/json',
             ...scripted.headers,
           });
+          if (scripted.chunks !== undefined) {
+            const observation: StreamedResponseObservation = {
+              bytesWritten: 0,
+              completed: false,
+              closedEarly: false,
+            };
+            this.streamedResponses.push(observation);
+            let chunkIndex = 0;
+            response.once('close', () => {
+              if (!observation.completed) observation.closedEarly = true;
+            });
+            const writeNext = (): void => {
+              if (response.destroyed || response.writableEnded) return;
+              const chunk = scripted.chunks?.[chunkIndex];
+              if (chunk === undefined) {
+                observation.completed = true;
+                response.end();
+                return;
+              }
+              chunkIndex += 1;
+              observation.bytesWritten += chunk.byteLength;
+              response.write(chunk);
+              setTimeout(writeNext, scripted.chunkDelayMs ?? 0);
+            };
+            writeNext();
+            return;
+          }
           response.end(
-            typeof scripted.body === 'string' ? scripted.body : JSON.stringify(scripted.body),
+            typeof scripted.body === 'string' || Buffer.isBuffer(scripted.body)
+              ? scripted.body
+              : JSON.stringify(scripted.body),
           );
         };
         if (scripted.delayMs !== undefined) {
@@ -537,6 +583,161 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     expect((failure as CognitionModelTransientFailure).code).toBe('MODEL_REQUEST_TIMEOUT');
     expect(server.recorded.length).toBeGreaterThanOrEqual(1);
     expect(server.recorded.length).toBeLessThanOrEqual(COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET);
+  });
+
+  it('accepts an exact 2 MiB decoded envelope and rejects a declared byte beyond it without retry', async () => {
+    const validContent = fixtureText('valid-batch.json');
+    const exactEnvelope = { ...chatCompletion(validContent), padding: '' };
+    const emptyBytes = Buffer.byteLength(JSON.stringify(exactEnvelope));
+    exactEnvelope.padding = 'x'.repeat(COGNITION_MODEL_MAX_RESPONSE_BYTES - emptyBytes);
+    const exactBody = JSON.stringify(exactEnvelope);
+    expect(Buffer.byteLength(exactBody)).toBe(COGNITION_MODEL_MAX_RESPONSE_BYTES);
+
+    server.respondWith([{ status: 200, body: exactBody }]);
+    const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
+    await expect(adapter.interpret(smokeRequest(), callOptions())).resolves.toMatchObject({
+      httpAttempts: 1,
+    });
+
+    server.respondWith([
+      {
+        status: 200,
+        body: chatCompletion(validContent),
+        headers: { 'content-length': String(COGNITION_MODEL_MAX_RESPONSE_BYTES + 1) },
+      },
+    ]);
+    const failure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(CognitionModelPermanentFailure);
+    expect((failure as CognitionModelPermanentFailure).code).toBe('MODEL_RESPONSE_TOO_LARGE');
+    expect(server.recorded).toHaveLength(2);
+  });
+
+  it('aborts a chunked oversized decoded response near the byte cap without retrying or buffering the tail', async () => {
+    const prefix = Buffer.from('{"choices":[{"message":{"content":"', 'utf8');
+    const repeatedChunk = Buffer.alloc(8 * 1024, 0x61);
+    const chunks = [prefix, ...Array.from({ length: 8_192 }, () => repeatedChunk)];
+    server.respondWith([{ status: 200, body: '', chunks, chunkDelayMs: 1 }]);
+    const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
+
+    const failure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
+
+    expect(failure).toBeInstanceOf(CognitionModelPermanentFailure);
+    expect((failure as CognitionModelPermanentFailure).code).toBe('MODEL_RESPONSE_TOO_LARGE');
+    expect(server.recorded).toHaveLength(1);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(server.streamedResponses).toHaveLength(1);
+    expect(server.streamedResponses[0]?.closedEarly).toBe(true);
+    expect(server.streamedResponses[0]?.bytesWritten).toBeLessThan(4 * 1024 * 1024);
+  });
+
+  it('applies the decoded-byte cap after content encoding decompression', async () => {
+    const compressed = gzipSync(
+      Buffer.from(
+        `{"choices":[{"message":{"content":"${'a'.repeat(COGNITION_MODEL_MAX_RESPONSE_BYTES + 1)}"}}]}`,
+        'utf8',
+      ),
+    );
+    expect(compressed.byteLength).toBeLessThan(COGNITION_MODEL_MAX_RESPONSE_BYTES);
+    server.respondWith([
+      {
+        status: 200,
+        body: compressed,
+        headers: {
+          'content-encoding': 'gzip',
+          'content-length': String(compressed.byteLength),
+        },
+      },
+    ]);
+    const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
+
+    const failure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
+
+    expect(failure).toBeInstanceOf(CognitionModelPermanentFailure);
+    expect((failure as CognitionModelPermanentFailure).code).toBe('MODEL_RESPONSE_TOO_LARGE');
+    expect(server.recorded).toHaveLength(1);
+  });
+
+  it('accepts the exact eight-choice and 1 MiB content boundaries', async () => {
+    const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
+    server.respondWith([
+      {
+        status: 200,
+        body: {
+          choices: Array.from({ length: COGNITION_MODEL_MAX_RESPONSE_CHOICES }, () => ({
+            message: { content: fixtureText('valid-batch.json') },
+          })),
+        },
+      },
+    ]);
+    await expect(adapter.interpret(smokeRequest(), callOptions())).resolves.toMatchObject({
+      httpAttempts: 1,
+    });
+
+    const valid = fixtureText('valid-batch.json').trimEnd();
+    const boundedContent = `${valid}${' '.repeat(
+      COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES - Buffer.byteLength(valid),
+    )}`;
+    expect(Buffer.byteLength(boundedContent)).toBe(COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES);
+    server.respondWith([{ status: 200, body: chatCompletion(boundedContent) }]);
+    await expect(adapter.interpret(smokeRequest(), callOptions())).resolves.toMatchObject({
+      httpAttempts: 1,
+    });
+    expect(server.recorded).toHaveLength(2);
+  });
+
+  it('enforces the choices and per-content UTF-8 byte caps without a repair or retry', async () => {
+    server.respondWith([
+      {
+        status: 200,
+        body: {
+          choices: Array.from({ length: COGNITION_MODEL_MAX_RESPONSE_CHOICES + 1 }, () => ({
+            message: { content: fixtureText('valid-batch.json') },
+          })),
+        },
+      },
+    ]);
+    const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
+    const choicesFailure = await adapter
+      .interpret(smokeRequest(), callOptions())
+      .catch((e: unknown) => e);
+    expect(choicesFailure).toBeInstanceOf(CognitionModelPermanentFailure);
+    expect((choicesFailure as CognitionModelPermanentFailure).code).toBe('MODEL_OUTPUT_INVALID');
+    expect(server.recorded).toHaveLength(1);
+
+    server.respondWith([
+      {
+        status: 200,
+        body: chatCompletion('界'.repeat(Math.floor(COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES / 3) + 1)),
+      },
+    ]);
+    const contentFailure = await adapter
+      .interpret(smokeRequest(), callOptions())
+      .catch((e: unknown) => e);
+    expect(contentFailure).toBeInstanceOf(CognitionModelPermanentFailure);
+    expect((contentFailure as CognitionModelPermanentFailure).code).toBe('MODEL_OUTPUT_INVALID');
+    expect(server.recorded).toHaveLength(2);
+  });
+
+  it('applies the shared deadline while reading a slow chunked body and never retries after expiry', async () => {
+    const chunks = [
+      Buffer.from('{"choices":[{"message":{"content":"', 'utf8'),
+      ...Array.from({ length: 100 }, () => Buffer.from('a'.repeat(1024))),
+    ];
+    server.respondWith([{ status: 200, body: '', chunks, chunkDelayMs: 20 }]);
+    const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
+    const startedAt = performance.now();
+
+    const failure = await adapter
+      .interpret(smokeRequest(), {
+        deadlineMs: Date.now() + 120,
+        signal: new AbortController().signal,
+      })
+      .catch((e: unknown) => e);
+
+    expect(failure).toBeInstanceOf(CognitionModelTransientFailure);
+    expect((failure as CognitionModelTransientFailure).code).toBe('MODEL_REQUEST_TIMEOUT');
+    expect(performance.now() - startedAt).toBeLessThan(500);
+    expect(server.recorded).toHaveLength(1);
   });
 
   it('honors the caller AbortSignal without issuing any request', async () => {
