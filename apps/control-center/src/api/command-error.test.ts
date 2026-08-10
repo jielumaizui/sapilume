@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiCommandError } from './control-center-client';
+import { ApiCommandError } from './transport';
 import { commandErrorText } from './command-error';
 
 describe('command error presentation', () => {

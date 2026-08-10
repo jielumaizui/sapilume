@@ -3,7 +3,7 @@ import {
   NEEDS_ATTENTION_REGISTRY,
   type AgentConnectionReasonEntry,
 } from '@sapilume/core/agent-connection-contract';
-import { controlCenterClient } from '../../api/control-center-client';
+import { userControlClient } from '../../api/user-control-client';
 import { commandErrorText } from '../../api/command-error';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
 import { AgentInspectorContent } from '../../features/agents/AgentInspectorContent';
@@ -110,7 +110,7 @@ export function InspectorPanel() {
     setLanguageBusy(true);
     setLanguageError(null);
     try {
-      replaceUserControl(await controlCenterClient.chooseLocale(nextLocale));
+      replaceUserControl(await userControlClient.chooseLocale(nextLocale));
     } catch (error) {
       setLanguageError(() => error);
     } finally {

@@ -1,15 +1,7 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { ControlCenterServerOptions } from './server-dependencies.js';
 import { dataUseOverviews } from './browser-view-mappers.js';
 import {
-  CognitionDetailResponseSchema,
-  CognitionListResponseSchema,
-  ContextPackExplanationResponseSchema,
   DisplayCacheVersionResponseSchema,
-  F1DiagnosticsResponseSchema,
-  HiveChangesResponseSchema,
-  HiveTileResponseSchema,
   SourceDeleteCommandSchema,
   SourceDeleteOperationResponseSchema,
   SourceDeletePreviewResponseSchema,
@@ -19,10 +11,8 @@ import {
   SourceFileImportResponseSchema,
   SourceLibraryChangesResponseSchema,
   SourceLibraryResponseSchema,
-  WorkshopChangesResponseSchema,
-  WorkshopDetailResponseSchema,
-  WorkshopResponseSchema,
-} from './control-center-contract.js';
+} from './contracts/sources.js';
+import type { VerticalRouteContext } from './route-context.js';
 import {
   SourceDeletionOperationUnknown,
   SourceDeletionRetryUnavailable,
@@ -38,66 +28,42 @@ import {
   SourceFileTooLarge,
 } from '../../application/source-ingestion.js';
 
-type SourceCognitionOptions = Pick<
-  ControlCenterServerOptions,
-  | 'activityLog'
-  | 'cognition'
-  | 'cognitionHiveReadModel'
-  | 'cognitionWorkshopReadModel'
-  | 'configurationCatalog'
-  | 'context'
-  | 'dataLifecycle'
-  | 'diagnosticsReadModel'
-  | 'readModelMaintenance'
-  | 'readModelStore'
-  | 'sourceDeletionCommands'
-  | 'sourceEvidence'
-  | 'sourceIngestion'
-  | 'sourceLibraryReadModel'
-  | 'userControl'
->;
-
-type SendError = (
-  reply: FastifyReply,
-  statusCode: number,
-  code: string,
-  details?: Record<string, unknown>,
-) => FastifyReply;
-
-interface SourceCognitionRouteContext {
-  app: FastifyInstance;
-  options: SourceCognitionOptions;
-  requireWebSession(request: FastifyRequest, reply: FastifyReply): boolean;
-  requireProject(projectId: string, reply: FastifyReply): boolean;
-  sendError: SendError;
-}
-
 const encodeCursor = (value: Record<string, string | number>): string =>
   Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
-
-const decodeCursor = <T extends z.ZodType>(
-  cursor: string | undefined,
-  schema: T,
-): z.output<T> | null => {
+const sourceCursorSchema = z
+  .object({
+    receivedAtMs: z.number().int().nonnegative(),
+    sourceId: z.string().min(1),
+  })
+  .strict();
+const decodeCursor = (cursor: string | undefined, _schema?: unknown) => {
   if (cursor === undefined) return null;
   try {
-    const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
-    const parsed = schema.safeParse(value);
+    const parsed = sourceCursorSchema.safeParse(
+      JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')),
+    );
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
 };
 
-const sourceCursorSchema = z
-  .object({ receivedAtMs: z.number().int().nonnegative(), sourceId: z.string().min(1) })
-  .strict();
-const workshopCursorSchema = z
-  .object({ createdAtMs: z.number().int().nonnegative(), operationId: z.string().min(1) })
-  .strict();
+type SourcesRouteContext = VerticalRouteContext<
+  | 'activityLog'
+  | 'cognition'
+  | 'configurationCatalog'
+  | 'dataLifecycle'
+  | 'readModelMaintenance'
+  | 'readModelStore'
+  | 'sourceDeletionCommands'
+  | 'sourceEvidence'
+  | 'sourceIngestion'
+  | 'sourceLibraryReadModel'
+  | 'userControl',
+  'requireWebSession' | 'requireProject'
+>;
 
-/** Registers Source Library, Workshop, Context explanation and Hive routes. */
-export function registerSourceCognitionRoutes(context: SourceCognitionRouteContext): void {
+export function registerSourcesRoutes(context: SourcesRouteContext): void {
   const { app, options, requireWebSession, requireProject, sendError } = context;
 
   app.post('/api/v1/sources/files', async (request, reply) => {
@@ -424,276 +390,4 @@ export function registerSourceCognitionRoutes(context: SourceCognitionRouteConte
     }
   });
 
-  app.get('/api/v1/cognition-operations', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({
-      projectId: z.string().min(1),
-      cursor: z.string().min(1).optional(),
-      limit: z.coerce.number().int().min(1).max(100).default(80),
-      states: z.string().optional(),
-    }).strict().safeParse(request.query);
-    if (!parsed.success) return sendError(reply, 400, 'WORKSHOP_QUERY_INVALID');
-    if (!requireProject(parsed.data.projectId, reply)) return;
-    const cursor = decodeCursor(parsed.data.cursor, workshopCursorSchema);
-    if (parsed.data.cursor !== undefined && cursor === null) {
-      return sendError(reply, 400, 'WORKSHOP_CURSOR_INVALID');
-    }
-    const states = parsed.data.states?.split(',').filter((state) => state.length > 0) ?? [];
-    if (states.length > 8) return sendError(reply, 400, 'WORKSHOP_QUERY_INVALID');
-    const workshopQuery = {
-      projectId: parsed.data.projectId,
-      limit: parsed.data.limit + 1,
-      cursor,
-      states,
-    };
-    let projectedRows = options.cognitionWorkshopReadModel.list(workshopQuery);
-    const hasWorkshopProjection = options.cognitionWorkshopReadModel.list({
-      projectId: parsed.data.projectId,
-      limit: 1,
-      cursor: null,
-      states: [],
-    }).length > 0;
-    if (projectedRows.length === 0 && !hasWorkshopProjection) {
-      options.readModelMaintenance.synchronizeForRead(200);
-      projectedRows = options.cognitionWorkshopReadModel.list(workshopQuery);
-    }
-    const rows = projectedRows.slice(0, parsed.data.limit);
-    const last = rows.at(-1);
-    return WorkshopResponseSchema.parse({
-      projectId: parsed.data.projectId,
-      rows,
-      nextCursor: projectedRows.length > parsed.data.limit && last !== undefined
-        ? encodeCursor({ createdAtMs: last.createdAtMs, operationId: last.operationId })
-        : null,
-      readModel: options.readModelStore.status('workshop'),
-    });
-  });
-
-  app.get('/api/v1/cognition-operations/changes', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({
-      projectId: z.string().min(1),
-      watermark: z.coerce.number().int().min(0).default(0),
-    }).strict().safeParse(request.query);
-    if (!parsed.success) return sendError(reply, 400, 'WORKSHOP_CHANGE_INVALID');
-    if (!requireProject(parsed.data.projectId, reply)) return;
-    const changes = options.readModelStore.receiptChanges(
-      'workshop',
-      parsed.data.projectId,
-      parsed.data.watermark,
-    );
-    return WorkshopChangesResponseSchema.parse({
-      projectId: parsed.data.projectId,
-      watermark: changes.watermark,
-      changes: changes.changes.map((change) => {
-        const row = options.cognitionWorkshopReadModel.row(change.entityId, parsed.data.projectId);
-        return { kind: row === null ? 'delete' : 'upsert', operationId: change.entityId, row };
-      }),
-      readModel: options.readModelStore.status('workshop'),
-    });
-  });
-
-  app.get('/api/v1/cognition-operations/:operationId', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    const params = z.object({ operationId: z.string().min(1) }).strict().safeParse(request.params);
-    const query = z.object({ projectId: z.string().min(1) }).strict().safeParse(request.query);
-    if (!params.success || !query.success) return sendError(reply, 400, 'WORKSHOP_QUERY_INVALID');
-    if (!requireProject(query.data.projectId, reply)) return;
-    const detail = options.cognition.inspectOperation(params.data.operationId, query.data.projectId);
-    if (detail === null) return sendError(reply, 404, 'COGNITION_OPERATION_NOT_FOUND');
-    return WorkshopDetailResponseSchema.parse({
-      operationId: detail.operation.operationId,
-      state: detail.operation.state,
-      finalResult: detail.command?.finalResult ?? null,
-      detailCode: detail.command?.finalDetailCode ?? detail.operation.failureCode ?? detail.operation.lastErrorCode,
-      targetSpans: detail.targetSpans.map((span) => ({
-        evidenceSpanId: span.evidenceSpanId,
-        sourceId: span.sourceId,
-        sourceRevisionId: span.sourceRevisionId,
-        startUtf8Byte: span.startUtf8Byte,
-        endUtf8Byte: span.endUtf8Byte,
-        lineStart: span.lineStart,
-        lineEnd: span.lineEnd,
-        quoteSha256: span.quoteSha256,
-      })),
-      interpretationCount: detail.interpretations.length,
-      interpretations: detail.interpretations.map((interpretation) => ({
-        proposedType: interpretation.proposedType,
-        proposedScope: interpretation.proposedScope,
-        allowedInfluence: [...interpretation.proposedAllowedInfluence],
-        uncertainty: interpretation.uncertainty,
-        persistence: interpretation.persistence,
-      })),
-    });
-  });
-
-  app.get('/api/v1/cognitions', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({
-      projectId: z.string().min(1),
-      cursor: z.string().min(1).optional(),
-      limit: z.coerce.number().int().min(1).max(100).default(50),
-      type: z.string().min(1).optional(),
-      scope: z.string().min(1).optional(),
-      status: z.literal('active').optional(),
-    }).strict().safeParse(request.query);
-    if (!parsed.success) return sendError(reply, 400, 'COGNITION_QUERY_INVALID');
-    if (!requireProject(parsed.data.projectId, reply)) return;
-    const cognitionQuery = {
-      projectId: parsed.data.projectId,
-      limit: parsed.data.limit + 1,
-      cursor: parsed.data.cursor ?? null,
-      cognitionType: parsed.data.type ?? null,
-      effectiveScope: parsed.data.scope ?? null,
-    };
-    let projectedRows = options.cognitionHiveReadModel.list(cognitionQuery);
-    const hasCognitionProjection = options.cognitionHiveReadModel.list({
-      projectId: parsed.data.projectId,
-      limit: 1,
-      cursor: null,
-      cognitionType: null,
-      effectiveScope: null,
-    }).length > 0;
-    if (projectedRows.length === 0 && !hasCognitionProjection) {
-      options.readModelMaintenance.synchronizeForRead(200);
-      projectedRows = options.cognitionHiveReadModel.list(cognitionQuery);
-    }
-    const rows = projectedRows.slice(0, parsed.data.limit);
-    return CognitionListResponseSchema.parse({
-      projectId: parsed.data.projectId,
-      rows,
-      nextCursor: projectedRows.length > parsed.data.limit ? rows.at(-1)?.cognitionId ?? null : null,
-      readModel: options.readModelStore.status('hive'),
-    });
-  });
-
-  app.get('/api/v1/cognitions/:cognitionId', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    const params = z.object({ cognitionId: z.string().min(1) }).strict().safeParse(request.params);
-    const query = z.object({ projectId: z.string().min(1) }).strict().safeParse(request.query);
-    if (!params.success || !query.success) return sendError(reply, 400, 'COGNITION_QUERY_INVALID');
-    if (!requireProject(query.data.projectId, reply)) return;
-    const detail = options.cognition.inspectCurrentCognition(
-      params.data.cognitionId,
-      query.data.projectId,
-    );
-    if (detail === null) return sendError(reply, 404, 'COGNITION_NOT_FOUND');
-    return CognitionDetailResponseSchema.parse({
-      cognitionId: detail.revision.cognitionId,
-      cognitiveRevisionId: detail.revision.revisionId,
-      statement: detail.revision.statement,
-      type: detail.revision.type,
-      effectiveScope: detail.revision.effectiveScope,
-      allowedInfluence: [...detail.revision.allowedInfluence],
-      sourceIds: [...detail.revision.sourceIds],
-      createdByOperationId: detail.createdByOperationId,
-      evidenceRefs: detail.basis,
-      contextPackId: options.context.latestPackForCognition({
-        projectId: query.data.projectId,
-        cognitionId: detail.revision.cognitionId,
-      }),
-    });
-  });
-
-  app.get('/api/v1/context-packs/:packId/explanation', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    const params = z.object({ packId: z.string().min(1) }).strict().safeParse(request.params);
-    const query = z.object({
-      projectId: z.string().min(1),
-      cognitionId: z.string().min(1).optional(),
-    }).strict().safeParse(request.query);
-    if (!params.success || !query.success) {
-      return sendError(reply, 400, 'CONTEXT_EXPLANATION_QUERY_INVALID');
-    }
-    if (!requireProject(query.data.projectId, reply)) return;
-    const explanation = options.context.explain({
-      packId: params.data.packId,
-      projectId: query.data.projectId,
-      cognitionId: query.data.cognitionId,
-    });
-    if (explanation === null) return sendError(reply, 404, 'CONTEXT_EXPLANATION_NOT_FOUND');
-    return ContextPackExplanationResponseSchema.parse({
-      packId: explanation.packId,
-      packIdentity: explanation.packIdentity,
-      runId: explanation.runId,
-      nativeTurnId: explanation.nativeTurnId,
-      projectId: explanation.projectId,
-      evaluatedAtMs: explanation.evaluatedAtMs,
-      status: explanation.status,
-      truncated: explanation.truncated,
-      decisions: explanation.decisions.map((decision) => ({
-        cognitionId: decision.cognitionId,
-        cognitiveRevisionId: decision.revisionId,
-        outcome: decision.outcome,
-        reasonCodes: decision.reasonCodes,
-        item: decision.item === null ? null : {
-          cognitionId: decision.item.cognitionId,
-          cognitiveRevisionId: decision.item.revisionId,
-          statement: decision.item.statement,
-          type: decision.item.type,
-          effectiveScope: decision.item.effectiveScope,
-          allowedInfluence: [...decision.item.allowedInfluence],
-        },
-      })),
-    });
-  });
-
-  app.get('/api/v1/cognition-hive/tiles', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({
-      projectId: z.string().min(1),
-      minTileQ: z.coerce.number().int().default(-1),
-      maxTileQ: z.coerce.number().int().default(1),
-      minTileR: z.coerce.number().int().default(-1),
-      maxTileR: z.coerce.number().int().default(1),
-      limit: z.coerce.number().int().min(1).max(1200).default(600),
-    }).strict().superRefine((query, refinement) => {
-      if (query.minTileQ > query.maxTileQ || query.minTileR > query.maxTileR) {
-        refinement.addIssue({ code: 'custom', message: 'tile bounds are inverted' });
-      }
-    }).safeParse(request.query);
-    if (!parsed.success) return sendError(reply, 400, 'HIVE_TILE_INVALID');
-    if (!requireProject(parsed.data.projectId, reply)) return;
-    let tile = options.cognitionHiveReadModel.tile(parsed.data);
-    const hasHiveProjection = options.cognitionHiveReadModel.list({
-      projectId: parsed.data.projectId,
-      limit: 1,
-      cursor: null,
-      cognitionType: null,
-      effectiveScope: null,
-    }).length > 0;
-    if (tile.cells.length === 0 && !hasHiveProjection) {
-      options.readModelMaintenance.synchronizeForRead(200);
-      tile = options.cognitionHiveReadModel.tile(parsed.data);
-    }
-    return HiveTileResponseSchema.parse({
-      projectId: parsed.data.projectId,
-      ...tile,
-      readModel: options.readModelStore.status('hive'),
-    });
-  });
-
-  app.get('/api/v1/cognition-hive/changes', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({
-      projectId: z.string().min(1),
-      watermark: z.coerce.number().int().min(0).default(0),
-    }).strict().safeParse(request.query);
-    if (!parsed.success) return sendError(reply, 400, 'HIVE_CHANGE_INVALID');
-    if (!requireProject(parsed.data.projectId, reply)) return;
-    const changes = options.cognitionHiveReadModel.changes(
-      parsed.data.projectId,
-      parsed.data.watermark,
-    );
-    return HiveChangesResponseSchema.parse({
-      projectId: parsed.data.projectId,
-      ...changes,
-      readModel: options.readModelStore.status('hive'),
-    });
-  });
-
-  app.get('/api/v1/diagnostics/f1', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    return F1DiagnosticsResponseSchema.parse(options.diagnosticsReadModel.f1Summary());
-  });
 }

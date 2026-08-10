@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { LlmModelProfileView } from '@sapilume/core/control-center-contract';
+import type { LlmModelProfileView } from '@sapilume/core/control-center/user-control-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
-import { controlCenterClient } from '../../api/control-center-client';
+import { dataLifecycleClient } from '../../api/data-lifecycle-client';
+import { userControlClient } from '../../api/user-control-client';
 import { translate as t } from '../../i18n';
 import styles from './settings.module.css';
 
@@ -38,7 +39,7 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
   useEffect(() => {
     void (async () => {
       try {
-        applyProfile(await controlCenterClient.llmModelProfile());
+        applyProfile(await userControlClient.llmModelProfile());
       } catch (failure) {
         setError(() => failure);
       }
@@ -60,7 +61,7 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
 
   const save = () =>
     run('save', async () => {
-      const next = await controlCenterClient.saveLlmModelProfile({
+      const next = await userControlClient.saveLlmModelProfile({
         profileId: profile?.profileId,
         endpointUrl,
         modelId,
@@ -83,7 +84,7 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
     run('smoke', async () => {
       if (profile === null || profile === undefined) return;
       applyProfile(
-        await controlCenterClient.smokeLlmModelProfile({
+        await userControlClient.smokeLlmModelProfile({
           profileId: profile.profileId,
           expectedGeneration: profile.generation,
         }),
@@ -95,7 +96,7 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
     run('activate', async () => {
       if (profile === null || profile === undefined) return;
       applyProfile(
-        await controlCenterClient.activateLlmModelProfile({
+        await userControlClient.activateLlmModelProfile({
           profileId: profile.profileId,
           expectedGeneration: profile.generation,
         }),
@@ -106,12 +107,12 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
   const grantProcessing = () =>
     run('grant', async () => {
       if (profile === null || profile === undefined) return;
-      await controlCenterClient.grantDataUse('COGNITION_MODEL_PROCESSING', {
+      await dataLifecycleClient.grantDataUse('COGNITION_MODEL_PROCESSING', {
         processingLocation: profile.processingLocation,
         providerId: profile.profileId,
         profileGeneration: profile.generation,
       });
-      applyProfile(await controlCenterClient.llmModelProfile());
+      applyProfile(await userControlClient.llmModelProfile());
       setNotice(t('settingsModelGrantSaved', locale));
     });
 

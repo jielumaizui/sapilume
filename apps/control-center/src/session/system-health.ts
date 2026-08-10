@@ -1,4 +1,4 @@
-import type { ControlCenterSession } from '@sapilume/core/control-center-contract';
+import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import type { StringKey } from '../i18n';
 
 export type SystemHealth =

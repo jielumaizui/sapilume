@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useRef } from 'react';
-import type { GardenGrowthKey } from './GardenIllustration';
+import type { GardenGrowthKey } from './garden-growth';
 import {
   mountGardenCanvas,
   type GardenCanvasController,

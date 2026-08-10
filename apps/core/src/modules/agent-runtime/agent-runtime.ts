@@ -99,8 +99,12 @@ export interface AgentRuntimeRepository {
   }): void;
   /** Restore-only deletion of rows migrated from the pre-ConnectorTurn schema. */
   deleteLegacyRunsForConversation(input: LegacySourceDeletion): void;
-  /** Removes transient coordination once its canonical turn can no longer replay. */
-  purgeRunsForClosedTurns(): number;
+  /** Content-free turn references used by composition to reconcile owner lifecycles. */
+  listCoordinatedTurnIds(): readonly string[];
+  /** Removes pre-ConnectorTurn coordination rows that have no canonical turn identity. */
+  deleteUnlinkedRuns(): number;
+  /** Removes only AgentRuntime state for the exact turn identities selected by composition. */
+  deleteRunsForTurnIds(turnIds: readonly string[]): number;
 }
 
 export interface BeginTurnInput {
@@ -176,8 +180,16 @@ export class AgentRuntime {
    * turn. ConnectorTurn keeps the durable identity barrier; ar_* must not
    * grow as an unbounded second turn history.
    */
-  purgeClosedTurns(): number {
-    return this.repository.purgeRunsForClosedTurns();
+  listCoordinatedTurnIds(): readonly string[] {
+    return this.repository.listCoordinatedTurnIds();
+  }
+
+  purgeUnlinkedRuns(): number {
+    return this.repository.deleteUnlinkedRuns();
+  }
+
+  purgeTurnIds(turnIds: readonly string[]): number {
+    return this.repository.deleteRunsForTurnIds(turnIds);
   }
 
   /** Bounded, content-free Control Center view of current Project runs. */

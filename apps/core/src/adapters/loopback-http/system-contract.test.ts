@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ControlCenterSessionSchema } from './control-center-contract.js';
+import { ControlCenterSessionSchema } from './contracts/system.js';
 
 describe('Control Center runtime contract', () => {
   it('composes the UserControl state schema without redeclaring a projection', () => {

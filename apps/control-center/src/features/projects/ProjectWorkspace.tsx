@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import { ApiCommandError, controlCenterClient } from '../../api/control-center-client';
+import { ApiCommandError } from '../../api/transport';
+import { userControlClient } from '../../api/user-control-client';
 import { commandErrorText } from '../../api/command-error';
 import { translate as t } from '../../i18n';
 import primitives from '../../components/primitives.module.css';
@@ -32,7 +33,7 @@ export function ProjectWorkspace({ locale }: { locale: Locale }) {
   }
 
   const runCommand = async (
-    command: () => ReturnType<typeof controlCenterClient.createProject>,
+    command: () => ReturnType<typeof userControlClient.createProject>,
     onSuccess?: () => void,
   ) => {
     setBusy(true);
@@ -78,7 +79,7 @@ export function ProjectWorkspace({ locale }: { locale: Locale }) {
                     disabled={busy || renameDraft.trim().length === 0}
                     onClick={() =>
                       void runCommand(
-                        () => controlCenterClient.renameProject(project.projectId, renameDraft),
+                        () => userControlClient.renameProject(project.projectId, renameDraft),
                         () => setRenamingId(null),
                       )
                     }
@@ -99,7 +100,7 @@ export function ProjectWorkspace({ locale }: { locale: Locale }) {
                       type="button"
                       disabled={busy}
                       onClick={() =>
-                        void runCommand(() => controlCenterClient.selectProject(project.projectId))
+                        void runCommand(() => userControlClient.selectProject(project.projectId))
                       }
                     >
                       {t('projectSetCurrent', locale)}
@@ -125,7 +126,7 @@ export function ProjectWorkspace({ locale }: { locale: Locale }) {
         className={styles.create}
         onSubmit={(event) => {
           event.preventDefault();
-          void runCommand(() => controlCenterClient.createProject(newName), () => setNewName(''));
+          void runCommand(() => userControlClient.createProject(newName), () => setNewName(''));
         }}
       >
         <input

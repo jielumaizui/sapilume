@@ -90,6 +90,23 @@ export class SqliteConnectorTurnRepository implements ConnectorTurnRepository {
     return row === undefined ? null : toRecord(row);
   }
 
+  findOpenIds(turnIds: readonly string[]): readonly string[] {
+    const open: string[] = [];
+    for (let offset = 0; offset < turnIds.length; offset += 500) {
+      const chunk = turnIds.slice(offset, offset + 500);
+      if (chunk.length === 0) continue;
+      const placeholders = chunk.map(() => '?').join(', ');
+      open.push(...this.db
+        .all<{ turn_id: string }>(
+          `SELECT turn_id FROM lag_connector_turns
+           WHERE state = 'OPEN' AND turn_id IN (${placeholders})`,
+          ...chunk,
+        )
+        .map((row) => row.turn_id));
+    }
+    return open;
+  }
+
   insert(input: ConnectorTurnRecord): ConnectorTurnRecord {
     this.db.run(
       `INSERT INTO lag_connector_turns (

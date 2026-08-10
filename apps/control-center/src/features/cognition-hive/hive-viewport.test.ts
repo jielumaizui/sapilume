@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { HiveCell } from '@sapilume/core/control-center-contract';
+import type { HiveCell } from '@sapilume/core/control-center/hive-contract';
 import { centerHiveCell, fitHiveView, hiveTilePanDistance, visibleHiveTileWindow } from './hive-viewport';
 
 const cell = (axialQ: number, axialR: number): HiveCell => ({

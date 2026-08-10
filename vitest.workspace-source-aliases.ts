@@ -1,0 +1,57 @@
+import { fileURLToPath } from 'node:url';
+
+/**
+ * Vitest must execute workspace contracts from source so a focused test is
+ * independent of any stale build output. Production continues to resolve the
+ * package `import` conditions to dist.
+ */
+export function workspaceSourceAliases(repositoryRoot: URL) {
+  const source = (path: string): string => fileURLToPath(new URL(path, repositoryRoot));
+  const aliases: ReadonlyArray<readonly [string, string]> = [
+    ['@sapilume/contracts/connector-contract', 'packages/contracts/src/connector-contract.ts'],
+    ['@sapilume/contracts/runtime-descriptor', 'packages/contracts/src/runtime-descriptor.ts'],
+    ['@sapilume/contracts/credential-account', 'packages/contracts/src/credential-account.ts'],
+    [
+      '@sapilume/contracts/cognition-command-contract',
+      'packages/contracts/src/cognition-command-contract.ts',
+    ],
+    ['@sapilume/core/user-control-contract', 'apps/core/src/modules/user-control/user-control-contract.ts'],
+    [
+      '@sapilume/core/data-lifecycle-contract',
+      'apps/core/src/modules/data-lifecycle/data-lifecycle-contract.ts',
+    ],
+    [
+      '@sapilume/core/agent-connection-contract',
+      'apps/core/src/gateway/local-agent-gateway/agent-connection-contract.ts',
+    ],
+    [
+      '@sapilume/core/control-center/user-control-contract',
+      'apps/core/src/adapters/loopback-http/contracts/user-control.ts',
+    ],
+    [
+      '@sapilume/core/control-center/data-lifecycle-contract',
+      'apps/core/src/adapters/loopback-http/contracts/data-lifecycle.ts',
+    ],
+    [
+      '@sapilume/core/control-center/sources-contract',
+      'apps/core/src/adapters/loopback-http/contracts/sources.ts',
+    ],
+    [
+      '@sapilume/core/control-center/workshop-contract',
+      'apps/core/src/adapters/loopback-http/contracts/workshop.ts',
+    ],
+    [
+      '@sapilume/core/control-center/hive-contract',
+      'apps/core/src/adapters/loopback-http/contracts/hive.ts',
+    ],
+    [
+      '@sapilume/core/control-center/context-contract',
+      'apps/core/src/adapters/loopback-http/contracts/context.ts',
+    ],
+    [
+      '@sapilume/core/control-center/system-contract',
+      'apps/core/src/adapters/loopback-http/contracts/system.ts',
+    ],
+  ];
+  return aliases.map(([find, path]) => ({ find, replacement: source(path) }));
+}

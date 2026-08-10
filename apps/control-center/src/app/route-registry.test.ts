@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STRINGS } from '../i18n';
-import { CONTROL_CENTER_ROUTES, pathForRoute, routeForPath } from './route-registry';
+import { CONTROL_CENTER_ROUTES, routeForPath } from './route-registry';
+import { pathForRoute } from './route-paths';
 
 describe('Control Center route registry', () => {
   it('owns the exact F1 navigation surface, including the three real cognition spaces', () => {
@@ -43,7 +44,7 @@ describe('Control Center route registry', () => {
     expect(routeForPath('/AGENTS')).toBeUndefined();
   });
 
-  it('resolves internal navigation through the same registry owner', () => {
+  it('resolves internal navigation through the dependency-leaf path owner', () => {
     expect(pathForRoute('garden')).toBe('/');
     expect(pathForRoute('dataPrivacy')).toBe('/data-privacy');
   });

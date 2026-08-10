@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ControlCenterSession } from '@sapilume/core/control-center-contract';
+import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import { deriveSystemHealth, SYSTEM_HEALTH_TONES } from './system-health';
 
 function sessionWith(input: {

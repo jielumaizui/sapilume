@@ -4,7 +4,7 @@ import { translate as t } from '../../i18n';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
 import { useSession } from '../../session/SessionProvider';
 import { deriveSystemHealth, SYSTEM_HEALTH_LABELS, SYSTEM_HEALTH_TONES } from '../../session/system-health';
-import { pathForRoute } from '../../app/route-registry';
+import { pathForRoute } from '../../app/route-paths';
 import { StatusBadge } from '../../components/StatusBadge';
 import { GardenIllustration, type GardenGrowthKey } from './GardenIllustration';
 import styles from './garden.module.css';

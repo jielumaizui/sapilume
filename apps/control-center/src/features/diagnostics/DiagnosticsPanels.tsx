@@ -1,4 +1,4 @@
-import type { ControlCenterSession } from '@sapilume/core/control-center-contract';
+import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import primitives from '../../components/primitives.module.css';
 import { useInspector } from '../../inspector/InspectorProvider';

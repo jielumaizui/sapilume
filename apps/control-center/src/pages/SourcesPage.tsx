@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   SourceLibraryChangesResponse,
   SourceLibraryResponse,
-} from '@sapilume/core/control-center-contract';
-import { controlCenterClient } from '../api/control-center-client';
+} from '@sapilume/core/control-center/sources-contract';
+import { sourcesClient } from '../api/sources-client';
 import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
 import { VirtualWindow } from '../components/VirtualWindow';
@@ -56,7 +56,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
     setBusy(true);
     setError(null);
     try {
-      const next = await controlCenterClient.sources({
+      const next = await sourcesClient.sources({
         projectId,
         cursor,
         sourceKind: kind || undefined,
@@ -102,7 +102,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
       try {
         // The version is authoritative and is fetched before IndexedDB can
         // render. Local data never gets to decide whether it is eligible.
-        const version = await controlCenterClient.displayCacheVersion(projectId, controller.signal);
+        const version = await sourcesClient.displayCacheVersion(projectId, controller.signal);
         if (!active || epoch !== requestEpoch.current) return;
         if (kind === '' && coverage === '') {
           const cached = await displayCache.readLatest<SourceLibraryResponse>({
@@ -118,7 +118,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
             cached.key.deletionGeneration === version.deletionGeneration;
           if (eligible && cached !== null) {
             setData(cached.value);
-            const delta = await controlCenterClient.sourceChanges(
+            const delta = await sourcesClient.sourceChanges(
               projectId,
               cached.key.watermark,
               controller.signal,

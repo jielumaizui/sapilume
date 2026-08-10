@@ -1,8 +1,8 @@
 # Sapilume P1 全局认知空间局部重构执行记录
 
 > 日期：2026-08-10
-> 当前切片：`P1R-01`
-> 当前事实：`G3_PRODUCT_IMPLEMENTATION_AUTHORIZED / P1R_01_PRODUCT_VERIFIED / PROJECT_RUNTIME_BASELINE / GLOBAL_COGNITION_SPACE_NOT_IMPLEMENTED`
+> 当前切片：`P1R-02`
+> 当前事实：`G3_PRODUCT_IMPLEMENTATION_AUTHORIZED / P1R_01_PRODUCT_VERIFIED / P1R_02_DENOMINATOR_FROZEN / PROJECT_RUNTIME_BASELINE / GLOBAL_COGNITION_SPACE_NOT_IMPLEMENTED`
 > 产品基线：`main@f2ff050caddcf6df6688f19ba447a64b909b5d8a`
 > 蓝图基线：`main@ff1920a54b581e72f5b0a583f09d59b40fa406b0`
 
@@ -25,6 +25,7 @@
 | 2026-08-10-P1R00-reread | 2 | 当前 G1/G2、v2.2 增补、CONTEXT、产品 README/AGENTS/F0/F1/GCS 历史记录、双仓 HEAD/status | 继续 P1R-00；旧 F0/F1 只作能力分母；旧 GCS/trust 不再治理 |
 | 2026-08-10-P1R00-final-review | 3 | G1 owner/验收/授权、G2 P1R-00/退出门、产品 AGENTS/执行记录、完整工作树 diff、全量回归证据 | P1R-00 未改生产代码；活动旧治理入口已归零；产品侧可提交并同步蓝图 |
 | 2026-08-10-P1R01-final-review | 2（P1R-01 周期） | 当前 G2 P1R-01/02、产品执行记录、完整工作树 diff、owner/consumer/test、旧路径删除与回归证据 | P1R-01 只做等价结构重构；Project/schema/wire不变；被替代路径与重复MCP语义已在同切片清零 |
+| 2026-08-10-P1R02-reread | 2（跨 P1R-01/02 checkpoint） | v2.2 全文、当前 G1 全文、当前 G2 全文、产品执行记录、双仓库 HEAD/status；产品 `886dd632747a27d0c5a116dd981c7719aa92c032`、蓝图 `7d91c483c11fe7928823daa151bcb2884d2aa406` 均 clean | 继续 P1R-02 等价去耦；不提前改变 Project/schema/wire；先冻结 Gateway、跨 owner SQL、HTTP/Web vertical、SCC 与 focused runtime 分母 |
 
 后续每 2—3 次上下文压缩完整复读；单次压缩只复核当前 checkpoint、授权、双仓 HEAD/status、完整 diff、当前切片 owner/consumer/test 和最近证据。出现 owner 漂移、两次不同修复仍失败、连续三个 blocker、第二 owner/fallback 或 diff 超出 ledger 时立即复读并重新判断 repair/refactor/rewrite。
 
@@ -283,3 +284,65 @@ P1R-00 不修改业务生产代码、schema、Connector contract、数据或测�
 第一轮Standards/Goals审核一次性发现一项同根残留：MCP工具仍本地重复operation/scope/长度schema，虽由Core最终拒绝非法组合，但违反单一命令语义owner。该残留已改为直接消费共享schema/refinement，并用真实MCP in-memory transport证明非法组合不会进入handler。
 
 第二轮复审未发现未处置finding：功能语义、Project/schema/wire、用户可见行为均未改变；四个被替代父类生产路径、SourceEvidence generic config owner、重复command semantics、selector、兼容分支、临时wrapper均没有留到后续切片。当前仍是Project runtime；P1R-02尚未开始，global、cutover、release、push仍未开始。
+
+## 12. P1R-02 冻结分母与 change ledger
+
+本切片保持 Connector v11、Project schema、`lag_connector_turns/lag_connector_inbox` 持久实现和用户可见行为不变。发现阶段已枚举全部 Gateway 方法及 Core/bridge/test consumer、AgentRuntime 跨 owner SQL、三个中央 route registrar、中央 Core contract、中央 Web client、两个 production SCC 与 focused-test workspace runtime 依赖；不得在实现中增加 SourceEvidence forwarding receipt/table、global 分支或旧新 selector。
+
+### 12.1 冻结分母
+
+| requirement/finding | canonical owner/invariant | 旧生产路径与全部 consumer | 目标生产路径 | 本切片必须删除/归零 | proof | 状态 |
+|---|---|---|---|---|---|---|
+| P1-11 | LocalAgentGateway 是无持久业务状态 façade；UserControl 拥有 registration/binding，ConnectorTurn/Inbox 保持当前唯一 durable owner | `local-agent-gateway.ts` 1,345 行同时实现 catalog/status、binding/session、preflight、capture acceptance、inbox drain、Context façade；consumer 为 `connector-routes.ts`、Control Center routes、composition/root、CAPTURE runner及 Gateway/composition tests | catalog/status、binding-session、capture acceptance、inbox drain、既有 Context coordinator 各自承担单一职责；`LocalAgentGateway` 只组合与转发稳定入口 | 原 1,345 行聚合实现=0；facade 默认≤600、所有新增生产文件≤800；无第二 durable receipt/table/owner、无 old/new selector、无临时 forwarding wrapper | handshake/rebind/order/backpressure/gap/replay/Context production composition characterization + size/owner scan | VERIFIED |
+| P1-15 | AgentRuntime repository 只访问 `ar_*`；ConnectorTurn 是 turn lifecycle read owner | `agent-runtime-repository.ts::purgeRunsForClosedTurns` 用 correlated `lag_connector_turns` SQL；Gateway 在 epoch/session/rebind/preference 路径触发 | ConnectorTurn/CaptureStatus read port提供 closed turn identities；composition 将 identity 传给 AgentRuntime owner 删除自己的 run/delivery | AgentRuntime module/repository 的 `lag_*` 引用=0；repository cross-owner join=0；不得复制 turn state到 `ar_*` | closed/open/missing turn、restart、session end、rebind characterization；table-prefix architecture test | VERIFIED |
+| P1-12 | 七个 HTTP vertical 各拥有 DTO/route/client；共享层只拥有 BrowserSessionTransport、CSRF、serialization/error envelope | Core `control-center-contract.ts` 917 行；`browser-control-routes.ts`、`operations-routes.ts`、`source-cognition-routes.ts`；Web `control-center-client.ts` 973 行；29 个生产 contract consumer、20 个生产 client consumer | `contracts/`、`routes/` 与 Web `api/` 按 UserControl/DataLifecycle/Sources/Workshop/Hive/Context/System 拆分，consumer直接依赖对应 leaf | 五个中央业务聚合文件全部删除；中央 contract/client 业务 re-export/forwarding shell=0；唯一 transport 不含业务方法 | vertical 独立 typecheck/contract tests、全 HTTP/client characterization、production import graph | VERIFIED |
+| P2-01 | production import graph 无 SCC | Garden route registry↔GardenExperience↔GardenPage；GardenCanvas↔GardenIllustration↔renderer 两组 SCC | route path metadata与 GardenGrowthKey 分别下沉到无反向依赖 leaf | 两组旧反向边=0；Core+Web+packages production SCC=0；不以动态字符串或 barrel隐藏环 | invariant graph + targeted render/navigation tests | VERIFIED |
+| P2-02 | focused tests直接解析受控 source，不依赖先前 workspace dist | 20 个 runtime dependency：Connector tests→contracts dist、Core tests→contracts dist、Control Center settings test→Core contract dist | package-local relative source或显式测试 source alias；production package exports不改成TS runtime | focused runtime dist dependencies=0；无 dist、陈旧 dist、fresh checkout结果一致 | 删除/篡改 dist 后 focused tests + normal build/full test；invariant mutation | VERIFIED |
+
+### 12.2 批次与退出硬门
+
+固定顺序为：characterization/architecture tests → AgentRuntime owner port → Gateway 职责拆分 → Core contract/routes vertical → Web transport/vertical client → SCC leaf 修复 → focused source composition。每批 consumer 切换后立即删除被替代生产路径；P1R-09 不接收本节任何清理债务。
+
+切片退出必须同时满足：Gateway 无 durable content/receipt 且所有文件尺寸合格；AgentRuntime adapter 无 `lag_*`；五个中央业务聚合文件不存在；七 vertical 直接被真实 consumer 使用；production SCC=0；focused runtime dependency=0；Project/schema/wire/HTTP 行为等价；focused/package/build/typecheck/full/E2E/旧 performance 全绿；Standards/Goals 两轮审核无未处置 finding。
+
+### 12.3 实现与同切片删除事实
+
+| requirement | canonical owner / 目标组合 | 已删除或归零 | 结果 |
+|---|---|---|---|
+| P1-11 | `LocalAgentGateway` 只组合 catalog、binding/session、ingress、inbox drainer 与既有 Context coordinator；所有 durable truth 仍由 UserControl、ConnectorTurn/Inbox、SourceEvidence、AgentRuntime 各自拥有 | 原 1,345 行聚合实现被直接替换；facade 为 236 行，最大新增生产文件为 `connector-ingress.ts` 485 行；没有新增 table、receipt、selector、旧新双轨或 forwarding wrapper | VERIFIED |
+| P1-15 | ConnectorTurn 通过批量 `openTurnIds` 提供 content-free lifecycle identity，composition 计算 closed/missing turn，AgentRuntime 只删除自己的 `ar_*` run/result | AgentRuntime repository 对 `lag_connector_turns/lag_connector_inbox` 的 SQL 和 cross-owner join 为 0；没有复制 turn state 到 `ar_*` | VERIFIED |
+| P1-12 | Core DTO/route/package export 与 Web client 按 UserControl、DataLifecycle、Sources、Workshop、Hive、Context、System 七 vertical 直接组合；`BrowserSessionTransport` 是唯一 session/CSRF/serialization/error owner | `browser-control-routes.ts`、`operations-routes.ts`、`source-cognition-routes.ts`、`control-center-contract.ts`、`control-center-client.ts` 五个中央生产文件全部删除；活动生产引用、业务 re-export shell 和各 client 自建 fetch/credential path 均为 0 | VERIFIED |
+| P2-01 | route path metadata 与 `GardenGrowthKey` 分别下沉到无反向依赖 leaf | 两组旧反向边删除；Core+Web+packages production SCC 从 2 组降为 0 | VERIFIED |
+| P2-02 | `vitest.workspace-source-aliases.ts` 是测试 workspace source composition 的唯一 owner；生产 package `import` condition 仍指向 `dist` | 测试内跨 workspace 相对源码绕行已删除；临时移走 Contracts/Core `dist` 后 focused Connector/Core/Web 真实通过；alias 缺失或 config 未真实 import+call 均由 AST mutation 门稳定变红 | VERIFIED |
+
+HTTP inventory 逐项比较为旧 `54`、新 `54`，method+path 差异为 0；旧 Web client 的 `52` 个业务方法在七个 client 中逐项保持且无重复。旧 contract 的 123 个 export 全部仍可由七 vertical 获得；新增的两个 export 只是跨 vertical 复用的既有内部 schema（`EvidenceCoordinatesSchema`、`ReadModelMetaSchema`），没有新 wire 字段或语义。
+
+同一生产变更分母为 85 个文件：旧 `16,401` 行，当前 `13,386` 行，净减少 `3,015` 行。Project token 总量从 P1R-01 后 `1,693` 继续降到 `1,685`；结构拆分使 ConnectorGateway/ControlCenter/LoopbackHttp 文件数上升，但对应 occurrence 未放宽并分别为 `83/361/190`。GLOBAL 目标仍是 0。
+
+### 12.4 验证证据
+
+| 命令/复审 | 结果 | 分母与限制 |
+|---|---|---|
+| focused Gateway/server/architecture/cleanup | PASS | 6 files / 102 tests；另有 Connector 49 + Core 76 + Web 58 在 Contracts/Core `dist` 临时移走时通过 |
+| `pnpm check:p1-global-invariants` | PASS | 13/13 mutation；SCC=0、focused runtime dependency=0、被替代中央路径=0、Project 112 files/1,685 occurrences |
+| `pnpm build` | PASS | Contracts → Connector/Core → Control Center production package composition |
+| `pnpm typecheck` | PASS | 四 package strict + test/E2E/performance config；测试 source alias helper 也在严格分母内 |
+| `pnpm test` | PASS | 983：Connector 72 + Core 853 + Control Center 58 |
+| `pnpm test:e2e` | PASS | Chromium 40/40；Project/wire/HTTP/Web 用户可见行为保持等价，不代表 global 已完成 |
+| `pnpm test:performance` | PASS | Core 11 + Chromium 1；仍是旧 Project baseline，不关闭 P1-20 的既有假绿问题 |
+| endpoint/export/client/residual scan + `git diff --check` | PASS | HTTP 54=54；旧中央生产引用、AgentRuntime `lag_*`、client 自建 transport、`.only/.skip`、临时 wrapper/compat selector 均为 0 |
+
+本轮旧性能基线：Context p50/p95/p99/max `35.06/36.46/46.50/47.89ms`，RSS `308,641,792` bytes；Hive seed `10,453ms`、初次物化 `301ms`、RSS `378,306,560` bytes；Chromium Sources/Workshop/Hive cold `4340.36/2882.23/2951.69ms`，pan `974.29ms`，cached Hive `3202.93ms`。这些数字只证明行为等价重构未造成已知基线退化，不把旧门的已知限制包装成 global 性能完成。
+
+### 12.5 Standards / Goals 双轴与残留审核
+
+第一轮一次性发现并按根因闭合两项：
+
+1. 初版 cleanup 在 composition 逐 turn 调 `isOpen`，形成 N+1，且遗漏 `turn_id IS NULL` 的旧 coordination row。最终改成 ConnectorTurn 500-id 批量 owner query，并由 AgentRuntime 显式清理 unlinked 与 exact closed/missing identities；单元和真实 Gateway SessionEnd/new-turn characterization 均通过。
+2. 初版 focused dependency 静态门只看 test file 直接 import，无法发现 `test → production module → workspace dist` 的传递依赖。真实移走 `dist` 后稳定暴露失败；最终删除各测试的相对源码绕行，建立唯一 Vitest source resolver，并把门提升为 alias tuple 与各 config import/call 的 TypeScript AST 检查。
+
+实现中一次机械格式化把三个新 route header 的字符串暂时替换为非法 `++`；残留扫描在任何提交和后续验证前即发现，直接恢复原 owner 文件并通过 Core strict typecheck、102 项 focused 与随后全量门。没有增加补偿代码、fallback 或第二路径。
+
+第二轮 Standards/Goals 复审没有未处置 finding：五个被替代中央生产文件、活动引用、AgentRuntime cross-owner SQL、两组 SCC、workspace-dist test runtime dependency、兼容 selector、临时 wrapper 均为 0。`scripts/check-global-cognition-cutover*` 内的旧文件名仅作为 P1R-00 冻结历史 verifier 证据保留，未被 package/README/AGENTS 或产品运行时调用，不是活动兼容路径。
+
+当前仍是 Project runtime 和 Connector v11；本切片没有修改 schema、wire、权限/删除语义或用户可见产品合同。global schema、Project 退出、cutover、release、push 和真实用户数据均未开始。

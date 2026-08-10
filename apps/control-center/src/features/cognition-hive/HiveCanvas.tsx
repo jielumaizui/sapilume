@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { HiveCell, HiveEdge } from '@sapilume/core/control-center-contract';
+import type { HiveCell, HiveEdge } from '@sapilume/core/control-center/hive-contract';
 import space from '../cognition-space/cognition-space.module.css';
 import type { ResolvedTheme } from '../../preferences/ui-preferences';
 import { HIVE_HEX_RADIUS, hivePosition, type HivePan, type HiveViewport } from './hive-viewport';

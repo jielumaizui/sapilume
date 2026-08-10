@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CognitionListResponse, HiveTileResponse } from '@sapilume/core/control-center-contract';
-import { controlCenterClient } from '../api/control-center-client';
+import type { CognitionListResponse, HiveTileResponse } from '@sapilume/core/control-center/hive-contract';
+import { hiveClient } from '../api/hive-client';
+import { sourcesClient } from '../api/sources-client';
 import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
 import { displayCache } from '../display-cache/indexed-display-cache';
@@ -71,7 +72,7 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
         // the fresh server authority stamp so a long-lived session never
         // accepts a projection after a revoke or deletion generation change.
         const [version, cached] = await Promise.all([
-          controlCenterClient.displayCacheVersion(projectId, controller.signal),
+          sourcesClient.displayCacheVersion(projectId, controller.signal),
           displayCache.readLatest<HiveTileResponse>({
             installation: window.location.host,
             projectId,
@@ -88,7 +89,7 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
           cached.key.deletionGeneration === version.deletionGeneration;
         if (eligible && cached !== null) {
           setTile(cached.value);
-          const delta = await controlCenterClient.hiveChanges(
+          const delta = await hiveClient.hiveChanges(
             projectId,
             cached.key.watermark,
             controller.signal,
@@ -113,7 +114,7 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
           // A delta anywhere in the Project can move deterministic layout
           // coordinates, so reconcile only this visible bounded tile.
         }
-        const nextTile = await controlCenterClient.hiveTiles(
+        const nextTile = await hiveClient.hiveTiles(
           { projectId, ...requestWindow, limit: 1200 },
           controller.signal,
         );
@@ -148,7 +149,7 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
     const epoch = listEpoch.current;
     setListBusy(true);
     try {
-      const next = await controlCenterClient.cognitions({ projectId, cursor, limit: 100 }, signal);
+      const next = await hiveClient.cognitions({ projectId, cursor, limit: 100 }, signal);
       if (epoch !== listEpoch.current) return;
       setList((current) => cursor === undefined ? next : { ...next, rows: [...(current?.rows ?? []), ...next.rows] });
     } catch (failure) {

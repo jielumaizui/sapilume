@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   WorkshopChangesResponse,
   WorkshopResponse,
-} from '@sapilume/core/control-center-contract';
-import { controlCenterClient } from '../api/control-center-client';
+} from '@sapilume/core/control-center/workshop-contract';
+import { sourcesClient } from '../api/sources-client';
+import { workshopClient } from '../api/workshop-client';
 import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
 import { VirtualWindow } from '../components/VirtualWindow';
@@ -77,7 +78,7 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
     setBusy(true);
     setError(null);
     try {
-      const next = await controlCenterClient.cognitionOperations({
+      const next = await workshopClient.cognitionOperations({
         projectId,
         cursor,
         states: state || undefined,
@@ -118,7 +119,7 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
       setBusy(true);
       setError(null);
       try {
-        const version = await controlCenterClient.displayCacheVersion(projectId, controller.signal);
+        const version = await sourcesClient.displayCacheVersion(projectId, controller.signal);
         if (!active || epoch !== requestEpoch.current) return;
         if (state === '') {
           const cached = await displayCache.readLatest<WorkshopResponse>({
@@ -134,7 +135,7 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
             cached.key.deletionGeneration === version.deletionGeneration;
           if (eligible && cached !== null) {
             setData(cached.value);
-            const delta = await controlCenterClient.workshopChanges(
+            const delta = await workshopClient.workshopChanges(
               projectId,
               cached.key.watermark,
               controller.signal,

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { controlCenterClient } from '../../api/control-center-client';
+import { workshopClient } from '../../api/workshop-client';
 import { commandErrorText } from '../../api/command-error';
 import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
 import { useInspector } from '../../inspector/InspectorProvider';
-import { pathForRoute } from '../../app/route-registry';
+import { pathForRoute } from '../../app/route-paths';
 
 const STATE_LABELS = {
   received: 'workshopStateReceived',
@@ -29,13 +29,13 @@ export function WorkshopInspectorContent({ operationId }: { operationId: string 
   const { session } = useSession();
   const locale = session?.userControl.locale ?? 'en';
   const projectId = session?.userControl.defaultProjectId ?? null;
-  const [detail, setDetail] = useState<Awaited<ReturnType<typeof controlCenterClient.cognitionOperationDetail>> | null>(null);
+  const [detail, setDetail] = useState<Awaited<ReturnType<typeof workshopClient.cognitionOperationDetail>> | null>(null);
   const [error, setError] = useState<unknown | null>(null);
   useEffect(() => {
     if (projectId === null) return;
     let active = true;
     const controller = new AbortController();
-    void controlCenterClient.cognitionOperationDetail(operationId, projectId, controller.signal).then(
+    void workshopClient.cognitionOperationDetail(operationId, projectId, controller.signal).then(
       (next) => active && setDetail(next),
       (failure) => active && !controller.signal.aborted && setError(failure),
     );

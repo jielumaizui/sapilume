@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   F1_CONFIGURATION_KEYS,
   type ConfigurationEntryView,
-} from '@sapilume/core/control-center-contract';
+} from '@sapilume/core/control-center/user-control-contract';
 import {
   assertConfigurationCatalogComplete,
   CONFIGURATION_PRESENTATIONS,

@@ -31,6 +31,7 @@ export interface ConnectorTurnRepository {
     connectorInstallationId: string;
     nativeSessionId: string;
   }): ConnectorTurnRecord | null;
+  findOpenIds(turnIds: readonly string[]): readonly string[];
   insert(input: ConnectorTurnRecord): ConnectorTurnRecord;
   attachPermissionGenerations(
     turnId: string,
@@ -123,6 +124,10 @@ export class ConnectorTurns {
     nativeSessionId: string;
   }): ConnectorTurnRecord | null {
     return this.repository.findLatestOpenForNativeSession(input);
+  }
+
+  openTurnIds(turnIds: readonly string[]): readonly string[] {
+    return this.repository.findOpenIds(turnIds);
   }
 
   closeAllOpen(): void {

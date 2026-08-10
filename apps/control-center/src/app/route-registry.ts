@@ -2,13 +2,13 @@ import type { ComponentType } from 'react';
 import { matchPath } from 'react-router';
 import type { StringKey } from '../i18n';
 import type { PageEntryProps } from '../pages/page-entry';
+import type { RouteId, RoutePath } from './route-paths';
 
-export type RouteId = 'garden' | 'sources' | 'workshop' | 'hive' | 'agents' | 'dataPrivacy' | 'settings' | 'system';
 export type NavigationGroup = 'today' | 'cognition' | 'run' | 'system';
 
 export interface ControlCenterRoute {
   readonly id: RouteId;
-  readonly path: '/' | '/sources' | '/workshop' | '/hive' | '/agents' | '/data-privacy' | '/settings' | '/system';
+  readonly path: RoutePath;
   readonly group: NavigationGroup;
   readonly labelKey: StringKey;
   readonly titleKey: StringKey;
@@ -112,12 +112,4 @@ export function routeForPath(pathname: string): ControlCenterRoute | undefined {
     (route) =>
       matchPath({ path: route.path, end: true, caseSensitive: true }, pathname) !== null,
   );
-}
-
-export function pathForRoute(routeId: RouteId): ControlCenterRoute['path'] {
-  const route = CONTROL_CENTER_ROUTES.find((candidate) => candidate.id === routeId);
-  if (route === undefined) {
-    throw new Error(`route registry is missing ${routeId}`);
-  }
-  return route.path;
 }

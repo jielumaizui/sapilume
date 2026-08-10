@@ -1,10 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ControlCenterSession } from '@sapilume/core/control-center-contract';
+import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
+import { ContextClient } from './context-client';
+import { DataLifecycleClient } from './data-lifecycle-client';
+import { HiveClient } from './hive-client';
+import { SourcesClient } from './sources-client';
+import { SystemClient } from './system-client';
 import {
+  BrowserSessionTransport,
   classifySessionLoadFailure,
-  ControlCenterClient,
   SessionLoadError,
-} from './control-center-client';
+} from './transport';
+import { UserControlClient } from './user-control-client';
+import { WorkshopClient } from './workshop-client';
 
 class MemoryStorage {
   private readonly values = new Map<string, string>();
@@ -67,16 +74,31 @@ function sessionFixture(): ControlCenterSession {
   };
 }
 
-describe('ControlCenterClient session authentication', () => {
+function makeClients() {
+  const transport = new BrowserSessionTransport();
+  return {
+    context: new ContextClient(transport),
+    dataLifecycle: new DataLifecycleClient(transport),
+    hive: new HiveClient(transport),
+    sources: new SourcesClient(transport),
+    system: new SystemClient(transport),
+    userControl: new UserControlClient(transport),
+    workshop: new WorkshopClient(transport),
+  };
+}
+
+describe('vertical clients session authentication', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   it('exposes no arbitrary URL or raw transport command surface', () => {
-    const client = new ControlCenterClient();
+    const clients = makeClients();
 
-    expect('postJson' in client).toBe(false);
-    expect('command' in client).toBe(false);
+    for (const client of Object.values(clients)) {
+      expect('postJson' in client).toBe(false);
+      expect('command' in client).toBe(false);
+    }
   });
 
   it('consumes a deep-link bootstrap ticket without replacing the route', async () => {
@@ -104,7 +126,7 @@ describe('ControlCenterClient session authentication', () => {
     );
     vi.stubGlobal('fetch', request);
 
-    await new ControlCenterClient().loadSession();
+    await makeClients().system.loadSession();
 
     expect(request).toHaveBeenCalledWith('/api/v1/session/bootstrap', {
       method: 'POST',
@@ -146,7 +168,7 @@ describe('ControlCenterClient session authentication', () => {
         ),
       );
     vi.stubGlobal('fetch', request);
-    const client = new ControlCenterClient();
+    const client = makeClients().system;
 
     await expect(client.loadSession()).rejects.toThrow('network unavailable');
     await expect(client.loadSession()).resolves.toMatchObject({ sessionId: 'session-1' });
@@ -184,7 +206,7 @@ describe('ControlCenterClient session authentication', () => {
       ),
     );
 
-    const failure = await new ControlCenterClient().loadSession().catch((error: unknown) => error);
+    const failure = await makeClients().system.loadSession().catch((error: unknown) => error);
 
     expect(failure).toBeInstanceOf(SessionLoadError);
     if (!(failure instanceof SessionLoadError)) throw failure;
@@ -211,7 +233,7 @@ describe('ControlCenterClient session authentication', () => {
     });
     const request = vi.fn(() => response);
     vi.stubGlobal('fetch', request);
-    const client = new ControlCenterClient();
+    const client = makeClients().system;
 
     const first = client.loadSession();
     const second = client.loadSession();
@@ -269,11 +291,11 @@ describe('ControlCenterClient session authentication', () => {
         }),
       );
     vi.stubGlobal('fetch', request);
-    const client = new ControlCenterClient();
+    const clients = makeClients();
 
-    const beforeCommand = client.loadSession();
-    const localeCommand = client.chooseLocale('zh');
-    const afterCommand = client.loadSession();
+    const beforeCommand = clients.system.loadSession();
+    const localeCommand = clients.userControl.chooseLocale('zh');
+    const afterCommand = clients.system.loadSession();
 
     expect(afterCommand).not.toBe(beforeCommand);
     resolveInitialLoad(
@@ -321,7 +343,7 @@ describe('ControlCenterClient session authentication', () => {
     );
     vi.stubGlobal('fetch', request);
 
-    await expect(new ControlCenterClient().loadSession()).resolves.toMatchObject({
+    await expect(makeClients().system.loadSession()).resolves.toMatchObject({
       sessionId: 'session-1',
     });
     expect(request).toHaveBeenCalledWith('/api/v1/session/bootstrap', expect.any(Object));
@@ -345,7 +367,7 @@ describe('ControlCenterClient session authentication', () => {
     );
     vi.stubGlobal('fetch', request);
 
-    await new ControlCenterClient().loadSession();
+    await makeClients().system.loadSession();
 
     expect(request).toHaveBeenCalledWith('/api/v1/session', {
       headers: { 'x-sapilume-web-session': 'legacy-token' },
@@ -368,7 +390,7 @@ describe('ControlCenterClient session authentication', () => {
       sessionStorage,
     });
 
-    await expect(new ControlCenterClient().consumePendingRestoreReceipt()).resolves.toBe('none');
+    await expect(makeClients().system.consumePendingRestoreReceipt()).resolves.toBe('none');
   });
 
   it('renders restore success only after Core consumes its same-tab receipt', async () => {
@@ -412,7 +434,7 @@ describe('ControlCenterClient session authentication', () => {
         }),
       );
     vi.stubGlobal('fetch', request);
-    const client = new ControlCenterClient();
+    const client = makeClients().system;
 
     await client.restoreBackup('/tmp/a.sapbk', true);
     expect(sessionStorage.getItem('sapilume.restore-receipt.v1')).toBe(receipt);
@@ -434,7 +456,7 @@ describe('ControlCenterClient session authentication', () => {
   });
 });
 
-describe('ControlCenterClient F1-09 reads', () => {
+describe('vertical clients F1-09 reads', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -453,7 +475,7 @@ describe('ControlCenterClient F1-09 reads', () => {
     }));
     vi.stubGlobal('fetch', request);
 
-    const pending = new ControlCenterClient().sources({ projectId: 'project-1' }, controller.signal);
+    const pending = makeClients().sources.sources({ projectId: 'project-1' }, controller.signal);
     await Promise.resolve();
     expect(request).toHaveBeenCalledWith('/api/v1/sources?projectId=project-1', {
       headers: { 'x-sapilume-web-session': 'session-token-abc' },
@@ -465,7 +487,7 @@ describe('ControlCenterClient F1-09 reads', () => {
 });
 
 
-describe('ControlCenterClient F1-02 commands', () => {
+describe('vertical clients F1-02 commands', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -518,7 +540,7 @@ describe('ControlCenterClient F1-02 commands', () => {
       ),
     );
     vi.stubGlobal('fetch', request);
-    const client = new ControlCenterClient();
+    const client = makeClients().dataLifecycle;
 
     const granted = await client.grantDataUse('CONTEXT_DELIVERY');
     expect(granted[0]?.generation).toBe(2);
@@ -569,7 +591,7 @@ describe('ControlCenterClient F1-02 commands', () => {
       ),
     );
     vi.stubGlobal('fetch', request);
-    const client = new ControlCenterClient();
+    const client = makeClients().sources;
 
     const file = new File(['hello 世界'], 'notes.md', { type: 'text/markdown' });
     const result = await client.importSourceFile({
@@ -623,7 +645,7 @@ describe('ControlCenterClient F1-02 commands', () => {
       ),
     );
     vi.stubGlobal('fetch', request);
-    const client = new ControlCenterClient();
+    const client = makeClients().userControl;
 
     const entries = await client.changeConfiguration([
       { key: 'file.max_size_mib', value: 5, expectedRevision: 0 },
@@ -668,7 +690,7 @@ describe('ControlCenterClient F1-02 commands', () => {
       ),
     );
     vi.stubGlobal('fetch', request);
-    const client = new ControlCenterClient();
+    const client = makeClients().userControl;
 
     const profile = await client.saveLlmModelProfile({
       endpointUrl: 'http://localhost:11434/v1/chat/completions',
@@ -708,7 +730,7 @@ describe('ControlCenterClient F1-02 commands', () => {
       ),
     );
     vi.stubGlobal('fetch', request);
-    const client = new ControlCenterClient();
+    const client = makeClients().workshop;
 
     const receipt = await client.submitCognitionCommand({
       operation: 'REMEMBER',
@@ -760,7 +782,7 @@ describe('ControlCenterClient F1-02 commands', () => {
       ),
     );
     vi.stubGlobal('fetch', request);
-    const status = await new ControlCenterClient().cognitionCommandStatus('operation-1', 'project-1');
+    const status = await makeClients().workshop.cognitionCommandStatus('operation-1', 'project-1');
 
     expect(status).toMatchObject({ outcome: 'PROCESSING', operationId: 'operation-1' });
     expect(request).toHaveBeenCalledWith(
@@ -789,7 +811,7 @@ describe('ControlCenterClient F1-02 commands', () => {
       }),
     );
     vi.stubGlobal('fetch', request);
-    const client = new ControlCenterClient();
+    const client = makeClients().workshop;
 
     await expect(
       client.submitCognitionCommand({
@@ -834,7 +856,7 @@ describe('ControlCenterClient F1-02 commands', () => {
     );
     vi.stubGlobal('fetch', request);
 
-    const explanation = await new ControlCenterClient().contextPackExplanation(
+    const explanation = await makeClients().context.contextPackExplanation(
       'pack-1',
       'project-1',
       'cognition-1',

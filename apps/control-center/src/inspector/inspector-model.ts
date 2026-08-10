@@ -1,7 +1,7 @@
 import type {
   ControlCenterSession,
   NeedsAttentionIssue,
-} from '@sapilume/core/control-center-contract';
+} from '@sapilume/core/control-center/system-contract';
 import type { AgentListEntry } from '@sapilume/core/agent-connection-contract';
 
 /** Serializable, non-sensitive identity carried in browser history. */

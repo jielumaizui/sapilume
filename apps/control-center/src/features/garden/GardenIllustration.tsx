@@ -1,8 +1,9 @@
 import { useRef } from 'react';
 import { GardenCanvas } from './GardenCanvas';
+import type { GardenGrowthKey } from './garden-growth';
 import styles from './garden.module.css';
 
-export type GardenGrowthKey = 'source' | 'candidate' | 'active' | 'influence';
+export type { GardenGrowthKey } from './garden-growth';
 
 interface GardenNode {
   readonly key: GardenGrowthKey;

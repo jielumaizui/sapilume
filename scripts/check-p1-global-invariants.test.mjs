@@ -18,6 +18,19 @@ function fixture() {
     }),
     'apps/control-center/package.json': packageJson('@sapilume/control-center'),
     'packages/contracts/package.json': packageJson('@sapilume/contracts'),
+    'vitest.workspace-source-aliases.ts': [
+      'const aliases = [',
+      "  ['@sapilume/core/contract', 'apps/core/src/contract.ts'],",
+      '];',
+    ].join('\n'),
+    'apps/control-center/vitest.config.ts': [
+      "import { workspaceSourceAliases } from '../../vitest.workspace-source-aliases.js';",
+      'workspaceSourceAliases();',
+    ].join('\n'),
+    'apps/core/vitest.config.ts': [
+      "import { workspaceSourceAliases } from '../../vitest.workspace-source-aliases.js';",
+      'workspaceSourceAliases();',
+    ].join('\n'),
     'apps/core/src/contract.ts': 'export const value = 1;\n',
     'apps/core/src/a.ts': "import { b } from './b.js';\nexport const a = b;\n",
     'apps/core/src/b.ts': 'export const b = 1;\n',
@@ -129,7 +142,9 @@ test('rejects a new file above 800 lines or growth beyond a frozen ceiling', () 
 
 test('detects focused-test runtime dependency on workspace dist', () => {
   const files = fixture();
-  files['apps/control-center/src/new.test.ts'] = "import { value } from '@sapilume/core/contract';\n";
+  files['vitest.workspace-source-aliases.ts'] = files[
+    'vitest.workspace-source-aliases.ts'
+  ].replace("'@sapilume/core/contract'", "'@sapilume/core/missing'");
   assert.match(failures(files).join('\n'), /focused-test/);
 
   const typeOnly = fixture();
@@ -165,7 +180,7 @@ test('global mode requires zero Project, SCC, GET repair, legacy, inheritance, l
   files['apps/core/src/b.ts'] = "import { a } from './a.js';\nexport const b = a;\n";
   files['apps/core/src/modules/cognition/new.ts'] = "export class CognitionNew extends CognitionOld {}\nexport const x = synchronizeForRead(1);\nexport const y = 'LEGACY_PROJECT';\n";
   files['apps/core/src/huge.ts'] = 'export const line = 1;\n'.repeat(801);
-  files['apps/control-center/src/new.test.ts'] = "import { value } from '@sapilume/core/contract';\n";
+  files['vitest.workspace-source-aliases.ts'] = '';
   const text = failures(files).join('\n');
   for (const expected of ['Project', 'SCC', 'read repair', 'legacy', 'inheritance', '800 lines', 'workspace dist']) {
     assert.match(text, new RegExp(expected));

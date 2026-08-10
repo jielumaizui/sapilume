@@ -1,5 +1,5 @@
 import type { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
-import type { DataUseGrantView, DataUseOverview } from './control-center-contract.js';
+import type { DataUseGrantView, DataUseOverview } from './contracts/data-lifecycle.js';
 
 /** Browser views never carry the single local user id. */
 export function dataUseOverviews(dataLifecycle: DataLifecycle): DataUseOverview[] {

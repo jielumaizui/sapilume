@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { controlCenterClient } from '../../api/control-center-client';
+import { sourcesClient } from '../../api/sources-client';
 import { commandErrorText } from '../../api/command-error';
 import { Dialog } from '../../components/Dialog';
 import inspector from '../../components/inspector-content.module.css';
@@ -16,14 +16,14 @@ export function SourceInspectorContent({
   const { session } = useSession();
   const locale = session?.userControl.locale ?? 'en';
   const projectId = session?.userControl.defaultProjectId ?? null;
-  const [detail, setDetail] = useState<Awaited<ReturnType<typeof controlCenterClient.sourceDetail>> | null>(null);
+  const [detail, setDetail] = useState<Awaited<ReturnType<typeof sourcesClient.sourceDetail>> | null>(null);
   const [error, setError] = useState<unknown | null>(null);
-  const [deletePreview, setDeletePreview] = useState<Awaited<ReturnType<typeof controlCenterClient.sourceDeletePreview>> | null>(null);
+  const [deletePreview, setDeletePreview] = useState<Awaited<ReturnType<typeof sourcesClient.sourceDeletePreview>> | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<unknown | null>(null);
   const [deleteWarning, setDeleteWarning] = useState<'ACTIVITY_LOG_WRITE_FAILED' | null>(null);
-  const [deleteOperation, setDeleteOperation] = useState<Awaited<ReturnType<typeof controlCenterClient.sourceDeleteStatus>>>(null);
+  const [deleteOperation, setDeleteOperation] = useState<Awaited<ReturnType<typeof sourcesClient.sourceDeleteStatus>>>(null);
   const focusedSpan = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -38,13 +38,13 @@ export function SourceInspectorContent({
       try {
         // Status is deliberately checked first: after the barrier commits,
         // owner content must 404 but the user still needs a truthful receipt.
-        const existing = await controlCenterClient.sourceDeleteStatus(sourceId, projectId, controller.signal);
+        const existing = await sourcesClient.sourceDeleteStatus(sourceId, projectId, controller.signal);
         if (!active) return;
         if (existing !== null) {
           setDeleteOperation(existing);
           return;
         }
-        const next = await controlCenterClient.sourceDetail(
+        const next = await sourcesClient.sourceDetail(
           sourceId,
           projectId,
           controller.signal,
@@ -76,7 +76,7 @@ export function SourceInspectorContent({
     let active = true;
     const poll = async () => {
       try {
-        const next = await controlCenterClient.sourceDeleteStatus(deleteOperation.sourceId, projectId);
+        const next = await sourcesClient.sourceDeleteStatus(deleteOperation.sourceId, projectId);
         if (active && next !== null) setDeleteOperation(next);
       } catch (failure) {
         if (active) setDeleteError(() => failure);
@@ -94,7 +94,7 @@ export function SourceInspectorContent({
     setDeleteBusy(true);
     setDeleteError(null);
     try {
-      setDeletePreview(await controlCenterClient.sourceDeletePreview(sourceId, projectId));
+      setDeletePreview(await sourcesClient.sourceDeletePreview(sourceId, projectId));
       setDeleteDialogOpen(true);
     } catch (failure) {
       setDeleteError(() => failure);
@@ -108,13 +108,13 @@ export function SourceInspectorContent({
     setDeleteBusy(true);
     setDeleteError(null);
     try {
-      const result = await controlCenterClient.deleteSource({
+      const result = await sourcesClient.deleteSource({
         sourceId,
         projectId,
         expectedSourceGeneration: deletePreview.sourceGeneration,
       });
       setDeleteWarning(result.warningCode);
-      const status = await controlCenterClient.sourceDeleteStatus(result.sourceId, projectId);
+      const status = await sourcesClient.sourceDeleteStatus(result.sourceId, projectId);
       if (status === null) throw new Error('the committed delete operation has no status receipt');
       setDeleteOperation(status);
       setDeleteDialogOpen(false);
@@ -130,7 +130,7 @@ export function SourceInspectorContent({
     setDeleteBusy(true);
     setDeleteError(null);
     try {
-      setDeleteOperation(await controlCenterClient.retrySourceDelete({
+      setDeleteOperation(await sourcesClient.retrySourceDelete({
         operationId: deleteOperation.operationId,
         projectId,
         expectedDeletionGeneration: deleteOperation.deletionGeneration,

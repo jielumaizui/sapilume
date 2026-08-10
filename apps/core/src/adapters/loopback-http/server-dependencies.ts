@@ -1,4 +1,4 @@
-import type { BackupCreateResponse } from './control-center-contract.js';
+import type { BackupCreateResponse } from './contracts/system.js';
 import type { BackupRestorePreview } from '../../composition/backup-restore.js';
 import type { WebSessionBootstrap } from '../../composition/web-session-bootstrap.js';
 import type { WebSessions } from '../../composition/web-sessions.js';

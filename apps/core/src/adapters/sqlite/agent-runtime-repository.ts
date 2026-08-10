@@ -272,23 +272,51 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     );
   }
 
-  purgeRunsForClosedTurns(): number {
+  listCoordinatedTurnIds(): readonly string[] {
+    return this.db
+      .all<{ turn_id: string }>(
+        `SELECT DISTINCT turn_id FROM ar_run_coordination_records
+         WHERE turn_id IS NOT NULL ORDER BY turn_id`,
+      )
+      .map((row) => row.turn_id);
+  }
+
+  deleteUnlinkedRuns(): number {
     return this.db.transaction(() => {
-      const closedPredicate = `run.turn_id IS NULL OR EXISTS (
-        SELECT 1 FROM lag_connector_turns AS turn
-        WHERE turn.turn_id = run.turn_id AND turn.state != 'OPEN'
-      )`;
       this.db.run(
         `DELETE FROM ar_context_delivery_results
          WHERE run_id IN (
-           SELECT run.run_id FROM ar_run_coordination_records AS run
-           WHERE ${closedPredicate}
+           SELECT run_id FROM ar_run_coordination_records WHERE turn_id IS NULL
          )`,
       );
       return this.db.run(
-        `DELETE FROM ar_run_coordination_records AS run
-         WHERE ${closedPredicate}`,
+        'DELETE FROM ar_run_coordination_records WHERE turn_id IS NULL',
       ).changes;
+    });
+  }
+
+  deleteRunsForTurnIds(turnIds: readonly string[]): number {
+    if (turnIds.length === 0) return 0;
+    return this.db.transaction(() => {
+      let deleted = 0;
+      for (let offset = 0; offset < turnIds.length; offset += 500) {
+        const chunk = turnIds.slice(offset, offset + 500);
+        const placeholders = chunk.map(() => '?').join(', ');
+        this.db.run(
+          `DELETE FROM ar_context_delivery_results
+           WHERE run_id IN (
+             SELECT run_id FROM ar_run_coordination_records
+             WHERE turn_id IN (${placeholders})
+           )`,
+          ...chunk,
+        );
+        deleted += this.db.run(
+          `DELETE FROM ar_run_coordination_records
+           WHERE turn_id IN (${placeholders})`,
+          ...chunk,
+        ).changes;
+      }
+      return deleted;
     });
   }
 

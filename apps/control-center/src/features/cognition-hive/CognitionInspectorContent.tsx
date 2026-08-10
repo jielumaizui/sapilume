@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react';
-import { controlCenterClient } from '../../api/control-center-client';
+import { contextClient } from '../../api/context-client';
+import { hiveClient } from '../../api/hive-client';
+import { workshopClient } from '../../api/workshop-client';
 import { commandErrorText } from '../../api/command-error';
 import { Dialog } from '../../components/Dialog';
 import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
 import { useInspector } from '../../inspector/InspectorProvider';
-import { pathForRoute } from '../../app/route-registry';
+import { pathForRoute } from '../../app/route-paths';
 
 type DirectAction = 'CORRECT' | 'FORGET' | 'CHANGE_SCOPE';
 type RequestedScope = 'PROJECT' | 'PROJECT_AGENT' | 'USER_GLOBAL';
-type CognitionCommandReceipt = Awaited<ReturnType<typeof controlCenterClient.submitCognitionCommand>>;
-type ContextExplanation = Awaited<ReturnType<typeof controlCenterClient.contextPackExplanation>>;
+type CognitionCommandReceipt = Awaited<ReturnType<typeof workshopClient.submitCognitionCommand>>;
+type ContextExplanation = Awaited<ReturnType<typeof contextClient.contextPackExplanation>>;
 
 const MAX_STATUS_POLLS = 20;
 
@@ -53,7 +55,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
   const { session } = useSession();
   const locale = session?.userControl.locale ?? 'en';
   const projectId = session?.userControl.defaultProjectId ?? null;
-  const [detail, setDetail] = useState<Awaited<ReturnType<typeof controlCenterClient.cognitionDetail>> | null>(null);
+  const [detail, setDetail] = useState<Awaited<ReturnType<typeof hiveClient.cognitionDetail>> | null>(null);
   const [error, setError] = useState<unknown | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [action, setAction] = useState<DirectAction | null>(null);
@@ -85,7 +87,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
     setDetail(null);
     setError(null);
     setWithdrawn(false);
-    void controlCenterClient.cognitionDetail(cognitionId, projectId, controller.signal).then(
+    void hiveClient.cognitionDetail(cognitionId, projectId, controller.signal).then(
       (next) => active && setDetail(next),
       (failure) => active && !controller.signal.aborted && setError(failure),
     );
@@ -128,7 +130,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
         await waitForStatusPoll(Math.min(250 * 2 ** Math.min(attempt, 3), 2_000), controller.signal);
         if (controller.signal.aborted) return;
         try {
-          const status = await controlCenterClient.cognitionCommandStatus(
+          const status = await workshopClient.cognitionCommandStatus(
             pendingCommand.operationId,
             projectId,
             controller.signal,
@@ -164,7 +166,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
     setActionBusy(true);
     setActionError(null);
     try {
-      const result = await controlCenterClient.submitCognitionCommand({
+      const result = await workshopClient.submitCognitionCommand({
         operation: action,
         commandText,
         projectId,
@@ -196,7 +198,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
     setContextExplanationLoading(true);
     setContextExplanationError(null);
     try {
-      setContextExplanation(await controlCenterClient.contextPackExplanation(
+      setContextExplanation(await contextClient.contextPackExplanation(
         detail.contextPackId,
         projectId,
         detail.cognitionId,

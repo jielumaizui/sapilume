@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiCommandError, ControlCenterClient } from './api/control-center-client';
+import { SystemClient } from './api/system-client';
+import { ApiCommandError, BrowserSessionTransport } from './api/transport';
+import { UserControlClient } from './api/user-control-client';
+
+function makeClients() {
+  const transport = new BrowserSessionTransport();
+  return {
+    system: new SystemClient(transport),
+    userControl: new UserControlClient(transport),
+  };
+}
 
 describe('Control Center API client', () => {
   afterEach(() => {
@@ -31,7 +41,7 @@ describe('Control Center API client', () => {
       ),
     );
 
-    await expect(new ControlCenterClient().loadSession()).rejects.toThrow();
+    await expect(makeClients().system.loadSession()).rejects.toThrow();
   });
 
   it('rejects a malformed command response before it can become React state', async () => {
@@ -51,7 +61,7 @@ describe('Control Center API client', () => {
       ),
     );
 
-    await expect(new ControlCenterClient().chooseLocale('en')).rejects.toThrow();
+    await expect(makeClients().userControl.chooseLocale('en')).rejects.toThrow();
   });
 
   it('serializes overlapping commands that return authoritative session fragments', async () => {
@@ -77,10 +87,10 @@ describe('Control Center API client', () => {
         ),
       );
     vi.stubGlobal('fetch', request);
-    const client = new ControlCenterClient();
+    const clients = makeClients();
 
-    const localeCommand = client.chooseLocale('zh');
-    const projectCommand = client.selectProject('project-1');
+    const localeCommand = clients.userControl.chooseLocale('zh');
+    const projectCommand = clients.userControl.selectProject('project-1');
     await Promise.resolve();
 
     expect(request).toHaveBeenCalledTimes(1);
@@ -126,7 +136,7 @@ describe('Control Center API client', () => {
       ),
     );
 
-    const failure = await new ControlCenterClient()
+    const failure = await makeClients().userControl
       .createProject('Alpha')
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ApiCommandError);
@@ -152,7 +162,7 @@ describe('Control Center API client', () => {
       ),
     );
 
-    await expect(new ControlCenterClient().createProject('Alpha')).rejects.toThrow();
+    await expect(makeClients().userControl.createProject('Alpha')).rejects.toThrow();
   });
 
   it('exposes the backup preview on the old-data confirmation error', async () => {
@@ -181,7 +191,7 @@ describe('Control Center API client', () => {
       ),
     );
 
-    const client = new ControlCenterClient();
+    const client = makeClients().system;
     const failure = await client
       .restoreBackup('/tmp/a.sapbk', false)
       .catch((error: unknown) => error);
@@ -206,7 +216,7 @@ describe('Control Center API client', () => {
       ),
     );
 
-    const client = new ControlCenterClient();
+    const client = makeClients().system;
     const failure = await client
       .restoreBackup('/tmp/a.sapbk', false)
       .catch((error: unknown) => error);

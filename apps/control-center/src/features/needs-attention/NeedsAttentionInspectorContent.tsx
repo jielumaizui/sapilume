@@ -3,9 +3,10 @@ import {
   NEEDS_ATTENTION_REGISTRY,
   type AgentConnectionReasonEntry,
 } from '@sapilume/core/agent-connection-contract';
-import type { NeedsAttentionIssue } from '@sapilume/core/control-center-contract';
+import type { NeedsAttentionIssue } from '@sapilume/core/control-center/system-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import { ApiCommandError, controlCenterClient } from '../../api/control-center-client';
+import { ApiCommandError } from '../../api/transport';
+import { systemClient } from '../../api/system-client';
 import { commandErrorText } from '../../api/command-error';
 import inspector from '../../components/inspector-content.module.css';
 import primitives from '../../components/primitives.module.css';
@@ -34,7 +35,7 @@ export function NeedsAttentionInspectorContent({
     setFailure(null);
     try {
       try {
-        await controlCenterClient.dismissNeedsAttention(issue.issueId);
+        await systemClient.dismissNeedsAttention(issue.issueId);
       } catch (error) {
         if (!(error instanceof ApiCommandError && error.code === 'NEEDS_ATTENTION_NOT_FOUND')) {
           throw error;

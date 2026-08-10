@@ -1,4 +1,4 @@
-import type { GardenGrowthKey } from './GardenIllustration';
+import type { GardenGrowthKey } from './garden-growth';
 
 interface Point {
   readonly x: number;

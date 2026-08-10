@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import type { BackupPreview } from '@sapilume/core/control-center-contract';
+import type { BackupPreview } from '@sapilume/core/control-center/system-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import { ApiCommandError, controlCenterClient } from '../../api/control-center-client';
+import { ApiCommandError } from '../../api/transport';
+import { systemClient } from '../../api/system-client';
 import { commandErrorText } from '../../api/command-error';
 import { Dialog } from '../../components/Dialog';
 import management from '../../components/management-card.module.css';
@@ -64,7 +65,7 @@ export function BackupRestorePanel({ locale }: { locale: Locale }) {
 
   useEffect(() => {
     let active = true;
-    void controlCenterClient.consumePendingRestoreReceipt().then(
+    void systemClient.consumePendingRestoreReceipt().then(
       (result) => {
         if (active && result !== 'none') setRestoreNotice(result);
       },
@@ -88,7 +89,7 @@ export function BackupRestorePanel({ locale }: { locale: Locale }) {
     setFailure(null);
     setCreateSupportWarning(false);
     try {
-      const result = await controlCenterClient.createBackup();
+      const result = await systemClient.createBackup();
       setCreatedPath(result.path);
       setCreateSupportWarning(result.supportWarning === 'ACTIVITY_LOG_WRITE_FAILED');
     } catch (error) {
@@ -102,9 +103,9 @@ export function BackupRestorePanel({ locale }: { locale: Locale }) {
     setBusy(true);
     setFailure(null);
     try {
-      await controlCenterClient.restoreBackup(restorePath.trim(), confirmOldData);
+      await systemClient.restoreBackup(restorePath.trim(), confirmOldData);
     } catch (error) {
-      const preview = controlCenterClient.backupPreviewOf(error);
+      const preview = systemClient.backupPreviewOf(error);
       if (preview !== null && !confirmOldData) {
         setOldDataPreview(preview);
       } else {

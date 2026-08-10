@@ -11,11 +11,11 @@ export const BASELINE_PROJECT_CEILINGS = Object.freeze({
   Cognition: { files: 13, occurrences: 135 },
   CompositionPlatform: { files: 6, occurrences: 13 },
   ConnectorBridge: { files: 3, occurrences: 11 },
-  ConnectorGateway: { files: 6, occurrences: 83 },
+  ConnectorGateway: { files: 9, occurrences: 83 },
   Context: { files: 2, occurrences: 21 },
-  ControlCenter: { files: 22, occurrences: 369 },
+  ControlCenter: { files: 27, occurrences: 361 },
   DataLifecycle: { files: 2, occurrences: 43 },
-  LoopbackHttp: { files: 5, occurrences: 194 },
+  LoopbackHttp: { files: 15, occurrences: 190 },
   OtherProduction: { files: 4, occurrences: 29 },
   SharedContracts: { files: 2, occurrences: 23 },
   SourceEvidence: { files: 4, occurrences: 134 },
@@ -24,23 +24,14 @@ export const BASELINE_PROJECT_CEILINGS = Object.freeze({
   UserControl: { files: 3, occurrences: 123 },
 });
 
-export const BASELINE_SCCS = Object.freeze([
-  Object.freeze([
-    'apps/control-center/src/app/route-registry.ts',
-    'apps/control-center/src/features/garden/GardenExperience.tsx',
-    'apps/control-center/src/pages/GardenPage.tsx',
-  ]),
-  Object.freeze([
-    'apps/control-center/src/features/garden/garden-canvas-renderer.ts',
-    'apps/control-center/src/features/garden/GardenCanvas.tsx',
-    'apps/control-center/src/features/garden/GardenIllustration.tsx',
-  ]),
-]);
+export const BASELINE_SCCS = Object.freeze([]);
 
 export const BASELINE_COGNITION_INHERITANCE = Object.freeze([]);
 
 export const BASELINE_GET_WRITE_CALLS = Object.freeze([
-  'apps/core/src/adapters/loopback-http/source-cognition-routes.ts:synchronizeForRead',
+  'apps/core/src/adapters/loopback-http/hive-routes.ts:synchronizeForRead',
+  'apps/core/src/adapters/loopback-http/sources-routes.ts:synchronizeForRead',
+  'apps/core/src/adapters/loopback-http/workshop-routes.ts:synchronizeForRead',
   'apps/core/src/support/read-models/cognition-hive-read-model.ts:ensureProject',
   'apps/core/src/support/read-models/cognition-hive-read-model.ts:rebuildProject',
   'apps/core/src/support/read-models/read-model-maintenance.ts:synchronizeForRead',
@@ -61,13 +52,10 @@ export const BASELINE_LIVE_LEGACY_PATHS = Object.freeze([
 
 export const BASELINE_LARGE_FILE_CEILINGS = Object.freeze({
   'apps/core/src/modules/source-evidence/source-evidence.ts': 1_378,
-  'apps/core/src/gateway/local-agent-gateway/local-agent-gateway.ts': 1_345,
   'apps/core/src/adapters/sqlite/data-lifecycle-repository.ts': 1_335,
   'apps/core/src/modules/data-lifecycle/data-lifecycle.ts': 1_124,
   'apps/core/src/adapters/sqlite/backup-restore-support.ts': 1_104,
   'apps/core/src/adapters/sqlite/source-evidence-repository.ts': 1_009,
-  'apps/core/src/adapters/loopback-http/control-center-contract.ts': 1_000,
-  'apps/control-center/src/api/control-center-client.ts': 973,
   'apps/core/src/composition/installer.ts': 969,
   'apps/core/src/modules/cognition/cognition.ts': 957,
   'apps/core/src/composition/root.ts': 889,
@@ -75,28 +63,7 @@ export const BASELINE_LARGE_FILE_CEILINGS = Object.freeze({
   'apps/core/src/modules/user-control/user-control.ts': 827,
 });
 
-export const BASELINE_FOCUSED_RUNTIME_DEPENDENCIES = Object.freeze([
-  'apps/codex-connector/src/core-client.test.ts>@sapilume/contracts/connector-contract',
-  'apps/codex-connector/src/hook-preflight.test.ts>@sapilume/contracts/connector-contract',
-  'apps/codex-connector/src/hook-session-start.test.ts>@sapilume/contracts/connector-contract',
-  'apps/codex-connector/src/hook-session-start.test.ts>@sapilume/contracts/runtime-descriptor',
-  'apps/codex-connector/src/mcp-main.test.ts>@sapilume/contracts/connector-contract',
-  'apps/control-center/src/features/settings/configuration-presentations.test.ts>@sapilume/core/control-center-contract',
-  'apps/core/src/adapters/loopback-http/server.test.ts>@sapilume/contracts/connector-contract',
-  'apps/core/src/composition/core-stack.test.ts>@sapilume/contracts/connector-contract',
-  'apps/core/src/composition/credential-ownership.test.ts>@sapilume/contracts/connector-contract',
-  'apps/core/src/composition/installer.test.ts>@sapilume/contracts/connector-contract',
-  'apps/core/src/composition/installer.test.ts>@sapilume/contracts/credential-account',
-  'apps/core/src/composition/root.test.ts>@sapilume/contracts/credential-account',
-  'apps/core/src/gateway/local-agent-gateway/agent-runtime-seam.test.ts>@sapilume/contracts/connector-contract',
-  'apps/core/src/gateway/local-agent-gateway/connector-events.test.ts>@sapilume/contracts/connector-contract',
-  'apps/core/src/gateway/local-agent-gateway/conversation-commit-hook.test.ts>@sapilume/contracts/connector-contract',
-  'apps/core/src/gateway/local-agent-gateway/cross-slice-root-regressions.test.ts>@sapilume/contracts/connector-contract',
-  'apps/core/src/gateway/local-agent-gateway/exchange-preflight.test.ts>@sapilume/contracts/connector-contract',
-  'apps/core/src/gateway/local-agent-gateway/hygiene-scan.test.ts>@sapilume/contracts/connector-contract',
-  'apps/core/src/gateway/local-agent-gateway/local-agent-gateway-handshake.test.ts>@sapilume/contracts/connector-contract',
-  'apps/core/src/gateway/local-agent-gateway/local-agent-gateway.test.ts>@sapilume/contracts/connector-contract',
-]);
+export const BASELINE_FOCUSED_RUNTIME_DEPENDENCIES = Object.freeze([]);
 
 function sorted(values) {
   return [...values].sort((left, right) => left.localeCompare(right));
@@ -308,37 +275,82 @@ function largeFiles(files, productionPaths) {
     .sort((left, right) => left.path.localeCompare(right.path));
 }
 
-function runtimeModuleSpecifiers(source, path) {
-  const kind = path.endsWith('.tsx') || path.endsWith('.jsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const sourceFile = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, kind);
-  const results = new Set();
+function sourceAliasEntries(source) {
+  const sourceFile = ts.createSourceFile(
+    'vitest.workspace-source-aliases.ts',
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TS,
+  );
+  const aliases = new Map();
   const visit = (node) => {
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const clause = node.importClause;
-      const named = clause?.namedBindings;
-      const onlyNamedTypes = named !== undefined && ts.isNamedImports(named) &&
-        clause?.name === undefined && named.elements.every((element) => element.isTypeOnly);
-      if (!clause?.isTypeOnly && !onlyNamedTypes) results.add(node.moduleSpecifier.text);
+    if (
+      ts.isArrayLiteralExpression(node) &&
+      node.elements.length === 2 &&
+      node.elements.every((element) => ts.isStringLiteral(element))
+    ) {
+      const [specifier, target] = node.elements;
+      aliases.set(specifier.text, target.text);
     }
-    if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
-      results.add(node.moduleSpecifier.text);
-    }
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0])) results.add(node.arguments[0].text);
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
-  return [...results];
+  return aliases;
+}
+
+function callsWorkspaceSourceAliases(source, path) {
+  const kind = path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sourceFile = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, kind);
+  let imported = false;
+  let called = false;
+  const visit = (node) => {
+    if (
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      node.moduleSpecifier.text.endsWith('/vitest.workspace-source-aliases.js')
+    ) {
+      imported = true;
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'workspaceSourceAliases'
+    ) {
+      called = true;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return imported && called;
 }
 
 function focusedRuntimeDependencies(files) {
   const exports = workspaceExports(files);
   const results = [];
-  for (const [path, source] of Object.entries(files)) {
-    if (!isTestPath(path) || !SOURCE_EXTENSIONS.has(extname(path))) continue;
-    for (const specifier of runtimeModuleSpecifiers(source, path)) {
-      const target = exports.get(specifier);
-      if (target?.runtime?.includes('/dist/')) results.push(`${path}>${specifier}`);
+  const aliases = sourceAliasEntries(files['vitest.workspace-source-aliases.ts'] ?? '');
+  for (const [specifier, target] of exports) {
+    if (!target.runtime?.includes('/dist/')) continue;
+    if (aliases.get(specifier) !== target.source) {
+      results.push(`vitest.workspace-source-aliases.ts>${specifier}`);
+    }
+  }
+  for (const [root, config] of [
+    ['apps/codex-connector/', 'apps/codex-connector/vitest.config.ts'],
+    ['apps/control-center/', 'apps/control-center/vitest.config.ts'],
+    ['apps/core/', 'apps/core/vitest.config.ts'],
+  ]) {
+    const hasFocusedTests = Object.keys(files).some((path) => path.startsWith(root) && isTestPath(path));
+    if (hasFocusedTests && !callsWorkspaceSourceAliases(files[config] ?? '', config)) {
+      results.push(`${config}>vitest.workspace-source-aliases.ts`);
+    }
+  }
+  for (const config of [
+    'apps/core/vitest.macos-real.config.ts',
+    'apps/core/vitest.performance.config.ts',
+  ]) {
+    if (files[config] !== undefined && !callsWorkspaceSourceAliases(files[config], config)) {
+      results.push(`${config}>vitest.workspace-source-aliases.ts`);
     }
   }
   return sorted(new Set(results));

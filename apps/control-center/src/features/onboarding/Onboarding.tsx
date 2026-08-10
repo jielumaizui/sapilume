@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Locale, OnboardingStep } from '@sapilume/core/user-control-contract';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
-import { controlCenterClient } from '../../api/control-center-client';
+import { userControlClient } from '../../api/user-control-client';
 import { commandErrorText } from '../../api/command-error';
 import { useSession } from '../../session/SessionProvider';
 import { STRINGS, translate as t } from '../../i18n';
@@ -17,7 +17,7 @@ export function Onboarding(props: { locale: Locale; step: ActiveOnboardingStep }
   const { locale } = props;
 
   const runCommand = async (
-    command: () => ReturnType<typeof controlCenterClient.acknowledgeBookmark>,
+    command: () => ReturnType<typeof userControlClient.acknowledgeBookmark>,
   ) => {
     setBusy(true);
     setCommandError(null);
@@ -48,7 +48,7 @@ export function Onboarding(props: { locale: Locale; step: ActiveOnboardingStep }
             <LanguageSwitch
               locale={locale}
               disabled={busy}
-              onSelect={(next) => void runCommand(() => controlCenterClient.chooseLocale(next))}
+              onSelect={(next) => void runCommand(() => userControlClient.chooseLocale(next))}
             />
           </header>
           <div className={styles.suggestions}>
@@ -60,7 +60,7 @@ export function Onboarding(props: { locale: Locale; step: ActiveOnboardingStep }
             type="button"
             className="primary"
             disabled={busy}
-            onClick={() => void runCommand(() => controlCenterClient.acknowledgeBookmark())}
+            onClick={() => void runCommand(() => userControlClient.acknowledgeBookmark())}
           >
             {STRINGS.bookmarkContinue.zh} / {STRINGS.bookmarkContinue.en}
           </button>
@@ -83,7 +83,7 @@ export function Onboarding(props: { locale: Locale; step: ActiveOnboardingStep }
           <LanguageSwitch
             locale={locale}
             disabled={busy}
-            onSelect={(next) => void runCommand(() => controlCenterClient.chooseLocale(next))}
+            onSelect={(next) => void runCommand(() => userControlClient.chooseLocale(next))}
           />
           <p className={primitives.hint}>{t('chooseLanguageHint', locale)}</p>
           {error}
@@ -92,7 +92,7 @@ export function Onboarding(props: { locale: Locale; step: ActiveOnboardingStep }
               type="button"
               className="primary"
               disabled={busy}
-              onClick={() => void runCommand(() => controlCenterClient.completeOnboarding(locale))}
+              onClick={() => void runCommand(() => userControlClient.completeOnboarding(locale))}
             >
               {t('finishOnboarding', locale)}
             </button>

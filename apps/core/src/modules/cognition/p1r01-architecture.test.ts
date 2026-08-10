@@ -70,7 +70,7 @@ describe('P1R-01 architecture boundary', () => {
     const mcp = read('apps/codex-connector/src/mcp-main.ts');
     const domain = read('apps/core/src/modules/cognition/cognition-contract.ts');
     const browserContract = read(
-      'apps/core/src/adapters/loopback-http/control-center-contract.ts',
+      'apps/core/src/adapters/loopback-http/contracts/workshop.ts',
     );
 
     expect(owner).toContain('refineCognitionCommandIntent');

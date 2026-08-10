@@ -1,8 +1,8 @@
 import type {
   AgentsCommandResponse,
   ControlCenterSession,
-  DataUseOverview,
-} from '@sapilume/core/control-center-contract';
+} from '@sapilume/core/control-center/system-contract';
+import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import type {
   ProjectCommandResponse,
   UserControlState,

@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
-import type { SourceFileImportResponse } from '@sapilume/core/control-center-contract';
+import type { SourceFileImportResponse } from '@sapilume/core/control-center/sources-contract';
 import type { Locale, ProjectState } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
-import { controlCenterClient } from '../../api/control-center-client';
+import { sourcesClient } from '../../api/sources-client';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
@@ -45,7 +45,7 @@ export function FileImportPanel({
     setResult(null);
     try {
       requestCounter.current += 1;
-      const imported = await controlCenterClient.importSourceFile({
+      const imported = await sourcesClient.importSourceFile({
         projectId,
         importRequestId: `web-import-${Date.now().toString(36)}-${requestCounter.current}`,
         file,

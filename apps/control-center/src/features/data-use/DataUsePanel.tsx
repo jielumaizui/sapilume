@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { ControlCenterSession, DataUseOverview } from '@sapilume/core/control-center-contract';
+import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
+import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
-import { controlCenterClient } from '../../api/control-center-client';
+import { dataLifecycleClient } from '../../api/data-lifecycle-client';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -102,7 +103,7 @@ export function DataUsePanel({
   const { replaceDataUses, session } = useSession();
   const [busyKind, setBusyKind] = useState<string | null>(null);
   const [error, setError] = useState<unknown | null>(null);
-  const [runs, setRuns] = useState<Awaited<ReturnType<typeof controlCenterClient.agentRuns>>['runs']>([]);
+  const [runs, setRuns] = useState<Awaited<ReturnType<typeof dataLifecycleClient.agentRuns>>['runs']>([]);
   const [runError, setRunError] = useState<unknown | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
   const projectId = session?.userControl.defaultProjectId ?? null;
@@ -117,7 +118,7 @@ export function DataUsePanel({
     }
     let active = true;
     setRunError(null);
-    void controlCenterClient.agentRuns(projectId).then(
+    void dataLifecycleClient.agentRuns(projectId).then(
       (response) => active && setRuns(response.runs),
       (failure) => active && setRunError(failure),
     );
@@ -200,7 +201,7 @@ export function DataUsePanel({
                             <button
                               type="button"
                               disabled={busyKind !== null}
-                              onClick={() => void run(() => controlCenterClient.revokeDataUse(grant.permissionId), grant.permissionId)}
+                              onClick={() => void run(() => dataLifecycleClient.revokeDataUse(grant.permissionId), grant.permissionId)}
                             >{t('dataUseRevokeGrant', locale)}</button>
                           )}
                         </li>
@@ -217,8 +218,8 @@ export function DataUsePanel({
                         void run(
                           () =>
                             wideActive && wide !== undefined
-                              ? controlCenterClient.revokeDataUse(wide.permissionId)
-                              : controlCenterClient.grantDataUse(overview.useKind),
+                              ? dataLifecycleClient.revokeDataUse(wide.permissionId)
+                              : dataLifecycleClient.grantDataUse(overview.useKind),
                           overview.useKind,
                         )
                       }
@@ -277,7 +278,7 @@ export function DataUsePanel({
                     if (projectId === null) return;
                     setStoppingRunId(run.runId);
                     setRunError(null);
-                    void controlCenterClient.stopAgentRun(run.runId, projectId).then(
+                    void dataLifecycleClient.stopAgentRun(run.runId, projectId).then(
                       (result) => setRuns((current) => current.map((entry) =>
                         entry.runId === run.runId
                           ? { ...entry, runStopResult: result.outcome }

@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { translate as t } from '../i18n';
-import { controlCenterClient } from '../api/control-center-client';
+import { userControlClient } from '../api/user-control-client';
 import { commandErrorText } from '../api/command-error';
 import { useUiPreferences } from '../preferences/UiPreferencesProvider';
 import { useSession } from '../session/SessionProvider';
 import {
   CONTROL_CENTER_ROUTES,
   NAVIGATION_GROUP_LABEL_KEYS,
-  pathForRoute,
   routeForPath,
   type NavigationGroup,
 } from './route-registry';
+import { pathForRoute } from './route-paths';
 import styles from './app-shell.module.css';
 
 const GROUP_ORDER: readonly NavigationGroup[] = ['today', 'cognition', 'run', 'system'];
@@ -82,7 +82,7 @@ export function AppShell() {
     setProjectBusy(true);
     setProjectError(null);
     try {
-      replaceProjectCommand(await controlCenterClient.selectProject(projectId));
+      replaceProjectCommand(await userControlClient.selectProject(projectId));
     } catch (error) {
       setProjectError(() => error);
     } finally {
@@ -94,7 +94,7 @@ export function AppShell() {
     setLocaleBusy(true);
     setLocaleError(null);
     try {
-      replaceUserControl(await controlCenterClient.chooseLocale(locale === 'zh' ? 'en' : 'zh'));
+      replaceUserControl(await userControlClient.chooseLocale(locale === 'zh' ? 'en' : 'zh'));
     } catch (error) {
       setLocaleError(() => error);
     } finally {

@@ -1,4 +1,4 @@
-import type { HiveCell } from '@sapilume/core/control-center-contract';
+import type { HiveCell } from '@sapilume/core/control-center/hive-contract';
 
 export const HIVE_HEX_RADIUS = 30;
 export const HIVE_TILE_SIZE = 8;

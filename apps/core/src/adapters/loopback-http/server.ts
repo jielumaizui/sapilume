@@ -7,11 +7,16 @@ import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contra
 import {
   ControlCenterSessionSchema,
   WEB_SESSION_HEADER,
-} from './control-center-contract.js';
+} from './contracts/system.js';
 import { registerConnectorRoutes } from './connector-routes.js';
-import { registerBrowserControlRoutes } from './browser-control-routes.js';
-import { registerSourceCognitionRoutes } from './source-cognition-routes.js';
-import { registerOperationsRoutes } from './operations-routes.js';
+import { registerContextRoutes } from './context-routes.js';
+import { registerDataLifecycleRoutes } from './data-lifecycle-routes.js';
+import { registerHiveRoutes } from './hive-routes.js';
+import type { ControlCenterRouteContext } from './route-context.js';
+import { registerSourcesRoutes } from './sources-routes.js';
+import { registerSystemRoutes } from './system-routes.js';
+import { registerUserControlRoutes } from './user-control-routes.js';
+import { registerWorkshopRoutes } from './workshop-routes.js';
 import { dataUseOverviews } from './browser-view-mappers.js';
 import { RequestQuiescenceGate } from '../../support/request-quiescence.js';
 import { config } from '../../config.js';
@@ -297,7 +302,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   });
 
 
-  registerBrowserControlRoutes({
+  const controlCenterRoutes: ControlCenterRouteContext = {
     app,
     options,
     canonicalAddress,
@@ -305,31 +310,21 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     sessionPayload,
     requireWebSession,
     requireProject,
-    sendError,
-  });
-
-
-  registerSourceCognitionRoutes({
-    app,
-    options,
-    requireWebSession,
-    requireProject,
-    sendError,
-  });
-
-
-  registerOperationsRoutes({
-    app,
-    options,
-    requireWebSession,
-    webSessionToken,
     runRestoreExclusive: (requestId, operation) =>
       requestGate.runExclusive(requestId, operation),
     createRestoreReceipt,
     registerRestoreReceipt,
     consumeRestoreReceipt,
     sendError,
-  });
+  };
+
+  registerSystemRoutes(controlCenterRoutes);
+  registerUserControlRoutes(controlCenterRoutes);
+  registerDataLifecycleRoutes(controlCenterRoutes);
+  registerSourcesRoutes(controlCenterRoutes);
+  registerWorkshopRoutes(controlCenterRoutes);
+  registerHiveRoutes(controlCenterRoutes);
+  registerContextRoutes(controlCenterRoutes);
 
 
   app.setNotFoundHandler((request, reply) => {

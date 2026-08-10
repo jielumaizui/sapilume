@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { AgentsCommandResponse } from '@sapilume/core/control-center-contract';
+import type { AgentsCommandResponse } from '@sapilume/core/control-center/system-contract';
 import {
   AGENT_CONNECTION_REASON_REGISTRY,
   AGENT_CONNECTION_STATE_TEXT,
@@ -10,7 +10,7 @@ import type {
   Locale,
   ProjectState,
 } from '@sapilume/core/user-control-contract';
-import { controlCenterClient } from '../../api/control-center-client';
+import { userControlClient } from '../../api/user-control-client';
 import { commandErrorText } from '../../api/command-error';
 import { useInspector } from '../../inspector/InspectorProvider';
 import { PageHeader } from '../../components/PageHeader';
@@ -58,7 +58,7 @@ function AgentCard({
   const toggle = () => {
     const next: AgentConnectionPreference = enabled ? 'disabled' : 'enabled';
     runCommand('connection', () =>
-      controlCenterClient.setAgentConnectionPreference(agent.agentRegistrationId, next),
+      userControlClient.setAgentConnectionPreference(agent.agentRegistrationId, next),
     );
   };
 
@@ -110,7 +110,7 @@ function AgentCard({
               disabled={busy}
               onClick={() =>
                 runCommand('connection', () =>
-                  controlCenterClient.rebindAgent(agent.agentRegistrationId),
+                  userControlClient.rebindAgent(agent.agentRegistrationId),
                 )
               }
             >
@@ -139,7 +139,7 @@ function AgentCard({
               disabled={busy}
               onChange={(event) =>
                 runCommand('routing', () =>
-                  controlCenterClient.setAgentDefaultProject(
+                  userControlClient.setAgentDefaultProject(
                     agent.agentRegistrationId,
                     event.target.value === '' ? null : event.target.value,
                   ),
@@ -166,7 +166,7 @@ function AgentCard({
                   disabled={busy}
                   onClick={() =>
                     runCommand('routing', () =>
-                      controlCenterClient.removeAgentProjectMapping(mapping.mappingId),
+                      userControlClient.removeAgentProjectMapping(mapping.mappingId),
                     )
                   }
                 >
@@ -186,7 +186,7 @@ function AgentCard({
             runCommand(
               'routing',
               () =>
-                controlCenterClient.addAgentProjectMapping(
+                userControlClient.addAgentProjectMapping(
                   agent.agentRegistrationId,
                   'cwd',
                   path,
@@ -262,7 +262,7 @@ export default function AgentsPage({ eyebrow, title, displayTitle }: { eyebrow: 
       setBusy(true);
       setReprobeError(null);
       try {
-        replaceAgents(await controlCenterClient.reprobeAgents());
+        replaceAgents(await userControlClient.reprobeAgents());
       } catch (error) {
         setReprobeError(() => error);
       } finally {

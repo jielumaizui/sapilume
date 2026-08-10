@@ -2,7 +2,7 @@ import {
   F1_CONFIGURATION_KEYS,
   type F1ConfigurationKey,
   type ConfigurationEntryView,
-} from '@sapilume/core/control-center-contract';
+} from '@sapilume/core/control-center/user-control-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 
 export type ConfigurationGroup = 'source' | 'cognition' | 'distillation' | 'context';

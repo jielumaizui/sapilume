@@ -1,5 +1,5 @@
 import { request as httpRequest, type IncomingMessage } from 'node:http';
-import { ControlCenterOpenTicketResponseSchema } from '../adapters/loopback-http/control-center-contract.js';
+import { ControlCenterOpenTicketResponseSchema } from '../adapters/loopback-http/contracts/system.js';
 import { config } from '../config.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
 import { CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';

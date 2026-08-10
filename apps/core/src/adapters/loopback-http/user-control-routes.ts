@@ -1,14 +1,6 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyReply } from 'fastify';
 import { z } from 'zod';
-import type { ControlCenterServerOptions } from './server-dependencies.js';
 import {
-  AgentsCommandResponseSchema,
-  BackupCreateCommandSchema,
-  BackupCreateResponseSchema,
-  BackupRestoreCommandSchema,
-  BackupRestoreReceiptCommandSchema,
-  BackupRestoreReceiptResponseSchema,
-  BackupRestoreResponseSchema,
   ConfigurationCatalogResponseSchema,
   ConfigurationChangesCommandSchema,
   ConfigurationHistoryResponseSchema,
@@ -17,19 +9,9 @@ import {
   LlmModelProfilePutCommandSchema,
   LlmModelProfileResponseSchema,
   LlmModelProfileSmokeCommandSchema,
-} from './control-center-contract.js';
-import {
-  BackupArchiveIncompatible,
-  BackupArchiveInvalid,
-  BackupKeyInvalid,
-  BackupKeyMissing,
-} from '../../composition/backup-archive.js';
-import {
-  BackupOperationInProgress,
-  BackupPathInvalid,
-  RestoreMayReintroduceOldData,
-  RestoreSwitchFailed,
-} from '../../composition/backup-restore.js';
+} from './contracts/user-control.js';
+import { AgentsCommandResponseSchema } from './contracts/system.js';
+import type { SendError, VerticalRouteContext } from './route-context.js';
 import { ConfigurationKeyUnknown } from '../../application/configuration-catalog.js';
 import {
   ModelCredentialMissing,
@@ -49,84 +31,223 @@ import {
   ConfigurationValueInvalid,
 } from '../../application/configuration-store.js';
 import {
+  AgentRegistrationUnknown,
   ModelProfileEndpointInvalid,
   ModelProfileUnknown,
+  ProjectNameConflict,
+  ProjectNameInvalid,
+  ProjectUnknown,
+  UserControlStateCorrupt,
+  UserControlTransitionInvalid,
+  type UserControlState,
 } from '../../modules/user-control/user-control.js';
 import {
+  AgentDefaultProjectCommandSchema,
+  AgentPreferenceCommandSchema,
+  AgentProjectMappingCommandSchema,
+  AgentProjectMappingRemoveCommandSchema,
   AgentRebindCommandSchema,
+  ProjectCommandResponseSchema,
+  ProjectCreateCommandSchema,
+  ProjectRenameCommandSchema,
+  ProjectSelectCommandSchema,
+  UserControlCommandResponseSchema,
   UserControlEmptyCommandSchema,
+  UserControlLocaleCommandSchema,
 } from '../../modules/user-control/user-control-contract.js';
 
-type OperationsOptions = Pick<
-  ControlCenterServerOptions,
+function userControlResponse(reply: FastifyReply, operation: () => UserControlState, sendError: SendError) {
+  try { return UserControlCommandResponseSchema.parse({ userControl: operation() }); }
+  catch (error) {
+    if (error instanceof UserControlTransitionInvalid) return sendError(reply, 409, error.code);
+    if (error instanceof UserControlStateCorrupt) return sendError(reply, 500, error.code);
+    throw error;
+  }
+}
+
+type UserControlRouteContext = VerticalRouteContext<
   | 'activityLog'
   | 'agentGateway'
-  | 'backupRestore'
   | 'configurationCatalog'
   | 'diagnosticsReadModel'
   | 'modelProfiles'
   | 'needsAttention'
-  | 'sessions'
   | 'transaction'
-  | 'userControl'
+  | 'userControl',
+  'requireWebSession'
 >;
 
-type SendError = (
-  reply: FastifyReply,
-  statusCode: number,
-  code: string,
-  details?: Record<string, unknown>,
-) => FastifyReply;
-
-interface OperationsRouteContext {
-  app: FastifyInstance;
-  options: OperationsOptions;
-  requireWebSession(request: FastifyRequest, reply: FastifyReply): boolean;
-  webSessionToken(request: FastifyRequest): string | undefined;
-  runRestoreExclusive<T>(requestId: string, operation: () => Promise<T>): Promise<T>;
-  createRestoreReceipt(): string;
-  registerRestoreReceipt(sessionId: string, receipt: string): void;
-  consumeRestoreReceipt(sessionId: string, receipt: string): boolean;
-  sendError: SendError;
+function projectCommandResponse(context: UserControlRouteContext, reply: FastifyReply, operation: () => unknown) {
+  const { options, sendError } = context;
+  try {
+    operation();
+    return ProjectCommandResponseSchema.parse({
+      userControl: options.userControl.getState(),
+      projects: options.userControl.listProjects(),
+    });
+  } catch (error) {
+    if (error instanceof ProjectNameInvalid) return sendError(reply, 400, error.code);
+    if (error instanceof ProjectNameConflict) return sendError(reply, 409, error.code);
+    if (error instanceof ProjectUnknown) return sendError(reply, 404, error.code);
+    if (error instanceof UserControlStateCorrupt) return sendError(reply, 500, error.code);
+    throw error;
+  }
 }
 
-function backupErrorResponse(
-  reply: FastifyReply,
-  error: unknown,
-  sendError: SendError,
-): FastifyReply | undefined {
-  if (error instanceof BackupPathInvalid || error instanceof BackupArchiveInvalid) {
-    return sendError(reply, 400, error.code);
-  }
-  if (error instanceof BackupKeyMissing || error instanceof BackupKeyInvalid) {
-    return sendError(reply, 409, error.code);
-  }
-  if (error instanceof BackupArchiveIncompatible) return sendError(reply, 409, error.code);
-  if (error instanceof RestoreMayReintroduceOldData) {
-    return sendError(reply, 409, error.code, { backup: error.backup });
-  }
-  if (error instanceof RestoreSwitchFailed) return sendError(reply, 500, error.code);
-  if (error instanceof BackupOperationInProgress) return sendError(reply, 409, error.code);
-  return undefined;
-}
+export function registerUserControlRoutes(context: UserControlRouteContext): void {
+  const { app, options, requireWebSession, sendError } = context;
+  const agentsCommandPayload = () =>
+    AgentsCommandResponseSchema.parse({
+      agents: options.agentGateway.listAgents(),
+      needsAttention: options.needsAttention.listOpen(),
+      diagnostics: options.diagnosticsReadModel.summary(),
+    });
 
-/** Registers settings, agent maintenance and backup/restore control routes. */
-export function registerOperationsRoutes(context: OperationsRouteContext): void {
-  const {
-    app,
-    options,
-    requireWebSession,
-    webSessionToken,
-    runRestoreExclusive,
-    createRestoreReceipt,
-    registerRestoreReceipt,
-    consumeRestoreReceipt,
-    sendError,
-  } = context;
-  const agentsCommandPayload = () => AgentsCommandResponseSchema.parse({
-    agents: options.agentGateway.listAgents(),
-    needsAttention: options.needsAttention.listOpen(),
-    diagnostics: options.diagnosticsReadModel.summary(),
+  app.post('/api/v1/user-control/locale', async (request, reply) => {
+    const parsed = UserControlLocaleCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'LOCALE_INVALID');
+    return userControlResponse(
+      reply,
+      () => options.userControl.chooseLocale(parsed.data.locale),
+      sendError,
+    );
+  });
+
+  app.post('/api/v1/user-control/onboarding/bookmark', async (request, reply) => {
+    if (!UserControlEmptyCommandSchema.safeParse(request.body).success) {
+      return sendError(reply, 400, 'ONBOARDING_COMMAND_INVALID');
+    }
+    return userControlResponse(reply, () => options.userControl.acknowledgeBookmark(), sendError);
+  });
+
+  app.post('/api/v1/user-control/onboarding/complete', async (request, reply) => {
+    const parsed = UserControlLocaleCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'LOCALE_INVALID');
+    return userControlResponse(
+      reply,
+      () => options.userControl.completeOnboarding(parsed.data.locale),
+      sendError,
+    );
+  });
+
+  app.post('/api/v1/user-control/onboarding/restart', async (request, reply) => {
+    if (!UserControlEmptyCommandSchema.safeParse(request.body).success) {
+      return sendError(reply, 400, 'ONBOARDING_COMMAND_INVALID');
+    }
+    return userControlResponse(reply, () => options.userControl.restartOnboarding(), sendError);
+  });
+
+  app.post('/api/v1/user-control/projects', async (request, reply) => {
+    const parsed = ProjectCreateCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'PROJECT_COMMAND_INVALID');
+    return projectCommandResponse(
+      context,
+      reply,
+      () => options.userControl.createProject(parsed.data.name)
+    );
+  });
+
+  app.post('/api/v1/user-control/projects/rename', async (request, reply) => {
+    const parsed = ProjectRenameCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'PROJECT_COMMAND_INVALID');
+    return projectCommandResponse(
+      context,
+      reply,
+      () => options.userControl.renameProject(parsed.data.projectId, parsed.data.name)
+    );
+  });
+
+  app.post('/api/v1/user-control/projects/select', async (request, reply) => {
+    const parsed = ProjectSelectCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'PROJECT_COMMAND_INVALID');
+    return projectCommandResponse(
+      context,
+      reply,
+      () => options.userControl.selectProject(parsed.data.projectId)
+    );
+  });
+
+  app.post('/api/v1/user-control/agents/preference', async (request, reply) => {
+    const parsed = AgentPreferenceCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
+    try {
+      options.transaction(() => {
+        const updated = options.userControl.setAgentConnectionPreference(
+          parsed.data.agentRegistrationId,
+          parsed.data.preference,
+        );
+        if (updated.preference === 'disabled') {
+          options.agentGateway.handlePreferenceDisabled(updated.agentRegistrationId);
+        }
+        options.activityLog.record(
+          'AGENT_PREFERENCE_CHANGED',
+          'agent_registration',
+          updated.agentRegistrationId,
+          `preference=${updated.preference}`,
+        );
+      });
+    } catch (error) {
+      if (error instanceof AgentRegistrationUnknown) return sendError(reply, 404, error.code);
+      if (error instanceof UserControlStateCorrupt) return sendError(reply, 500, error.code);
+      throw error;
+    }
+    return AgentsCommandResponseSchema.parse({
+      agents: options.agentGateway.listAgents(),
+      needsAttention: options.needsAttention.listOpen(),
+      diagnostics: options.diagnosticsReadModel.summary(),
+    });
+  });
+
+  app.post('/api/v1/user-control/agents/default-project', async (request, reply) => {
+    const parsed = AgentDefaultProjectCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
+    try {
+      options.userControl.setAgentDefaultProject(
+        parsed.data.agentRegistrationId,
+        parsed.data.projectId,
+      );
+    } catch (error) {
+      if (error instanceof AgentRegistrationUnknown || error instanceof ProjectUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (error instanceof UserControlStateCorrupt) return sendError(reply, 500, error.code);
+      throw error;
+    }
+    return AgentsCommandResponseSchema.parse({
+      agents: options.agentGateway.listAgents(),
+      needsAttention: options.needsAttention.listOpen(),
+      diagnostics: options.diagnosticsReadModel.summary(),
+    });
+  });
+
+  app.post('/api/v1/user-control/agents/project-mappings', async (request, reply) => {
+    const parsed = AgentProjectMappingCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
+    try {
+      options.userControl.upsertAgentProjectMapping(parsed.data);
+    } catch (error) {
+      if (error instanceof AgentRegistrationUnknown || error instanceof ProjectUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (error instanceof UserControlStateCorrupt) return sendError(reply, 500, error.code);
+      throw error;
+    }
+    return AgentsCommandResponseSchema.parse({
+      agents: options.agentGateway.listAgents(),
+      needsAttention: options.needsAttention.listOpen(),
+      diagnostics: options.diagnosticsReadModel.summary(),
+    });
+  });
+
+  app.post('/api/v1/user-control/agents/project-mappings/remove', async (request, reply) => {
+    const parsed = AgentProjectMappingRemoveCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
+    options.userControl.removeAgentProjectMapping(parsed.data.mappingId);
+    return AgentsCommandResponseSchema.parse({
+      agents: options.agentGateway.listAgents(),
+      needsAttention: options.needsAttention.listOpen(),
+      diagnostics: options.diagnosticsReadModel.summary(),
+    });
   });
 
   app.get('/api/v1/configuration/catalog', async (request, reply) => {
@@ -288,23 +409,6 @@ export function registerOperationsRoutes(context: OperationsRouteContext): void 
     }
   });
 
-  app.post('/api/v1/needs-attention/dismiss', async (request, reply) => {
-    const parsed = z.object({ issueId: z.string().min(1) }).strict().safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'NEEDS_ATTENTION_COMMAND_INVALID');
-    const dismissed = options.transaction(() => {
-      if (!options.needsAttention.dismiss(parsed.data.issueId)) return false;
-      options.activityLog.record(
-        'NEEDS_ATTENTION_DISMISSED',
-        'issue',
-        parsed.data.issueId,
-        'dismissed',
-      );
-      return true;
-    });
-    if (!dismissed) return sendError(reply, 404, 'NEEDS_ATTENTION_NOT_FOUND');
-    return { ok: true };
-  });
-
   app.post('/api/v1/agents/reprobe', async (request, reply) => {
     if (!UserControlEmptyCommandSchema.safeParse(request.body).success) {
       return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
@@ -336,46 +440,4 @@ export function registerOperationsRoutes(context: OperationsRouteContext): void 
     return agentsCommandPayload();
   });
 
-  app.post('/api/v1/backup/create', async (request, reply) => {
-    const parsed = BackupCreateCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'BACKUP_COMMAND_INVALID');
-    try {
-      const result = await options.backupRestore.create(parsed.data);
-      return BackupCreateResponseSchema.parse(result);
-    } catch (error) {
-      const mapped = backupErrorResponse(reply, error, sendError);
-      if (mapped !== undefined) return mapped;
-      throw error;
-    }
-  });
-
-  app.post('/api/v1/backup/restore', async (request, reply) => {
-    const parsed = BackupRestoreCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'BACKUP_COMMAND_INVALID');
-    const requestingSession = options.sessions.verify(webSessionToken(request));
-    if (requestingSession === null) return sendError(reply, 401, 'WEB_SESSION_INVALID');
-    try {
-      const result = await options.backupRestore.restore(parsed.data, (operation) =>
-        runRestoreExclusive(request.id, operation),
-      );
-      const receipt = createRestoreReceipt();
-      const response = BackupRestoreResponseSchema.parse({ ...result, receipt });
-      registerRestoreReceipt(requestingSession.sessionId, receipt);
-      return response;
-    } catch (error) {
-      const mapped = backupErrorResponse(reply, error, sendError);
-      if (mapped !== undefined) return mapped;
-      throw error;
-    }
-  });
-
-  app.post('/api/v1/backup/restore/receipt', async (request, reply) => {
-    const parsed = BackupRestoreReceiptCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'BACKUP_RESTORE_RECEIPT_INVALID');
-    const requestingSession = options.sessions.verify(webSessionToken(request));
-    if (requestingSession === null) return sendError(reply, 401, 'WEB_SESSION_INVALID');
-    return BackupRestoreReceiptResponseSchema.parse({
-      verified: consumeRestoreReceipt(requestingSession.sessionId, parsed.data.receipt),
-    });
-  });
 }

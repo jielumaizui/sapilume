@@ -3,10 +3,11 @@ import type {
   ConfigurationEntryView,
   ConfigurationRevisionView,
   F1ConfigurationKey,
-} from '@sapilume/core/control-center-contract';
+} from '@sapilume/core/control-center/user-control-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
-import { ApiCommandError, controlCenterClient } from '../../api/control-center-client';
+import { ApiCommandError } from '../../api/transport';
+import { userControlClient } from '../../api/user-control-client';
 import { translate as t } from '../../i18n';
 import styles from './settings.module.css';
 import {
@@ -50,7 +51,7 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
 
   const reload = async () => {
     setError(null);
-    applyCatalog(await controlCenterClient.configurationCatalog());
+    applyCatalog(await userControlClient.configurationCatalog());
   };
 
   useEffect(() => {
@@ -58,7 +59,7 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
   }, []);
 
   const refreshHistory = async (key: string) => {
-    const revisions = await controlCenterClient.configurationHistory(key);
+    const revisions = await userControlClient.configurationHistory(key);
     setHistory((current) => ({ ...current, [key]: revisions }));
   };
 
@@ -69,8 +70,8 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
     setConflictKey(null);
     try {
       const next = raw === ''
-        ? await controlCenterClient.resetConfiguration(entry.key, entry.revision)
-        : await controlCenterClient.changeConfiguration([{
+        ? await userControlClient.resetConfiguration(entry.key, entry.revision)
+        : await userControlClient.changeConfiguration([{
             key: entry.key,
             value: Number(raw),
             expectedRevision: entry.revision,
@@ -93,7 +94,7 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
     setError(null);
     setConflictKey(null);
     try {
-      applyCatalog(await controlCenterClient.resetConfiguration(entry.key, entry.revision));
+      applyCatalog(await userControlClient.resetConfiguration(entry.key, entry.revision));
       if (historyKey === entry.key) await refreshHistory(entry.key);
     } catch (failure) {
       setError(() => failure);

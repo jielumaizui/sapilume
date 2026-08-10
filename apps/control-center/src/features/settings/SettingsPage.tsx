@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { controlCenterClient } from '../../api/control-center-client';
+import { userControlClient } from '../../api/user-control-client';
 import { commandErrorText } from '../../api/command-error';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
 import { PageHeader } from '../../components/PageHeader';
@@ -42,7 +42,7 @@ export default function SettingsPage({
   if (session === null) return null;
 
   const runUserControlCommand = async (
-    command: () => ReturnType<typeof controlCenterClient.chooseLocale>,
+    command: () => ReturnType<typeof userControlClient.chooseLocale>,
   ) => {
     setLanguageBusy(true);
     setLanguageError(null);
@@ -83,7 +83,7 @@ export default function SettingsPage({
           locale={locale}
           disabled={languageBusy}
           onSelect={(next) =>
-            void runUserControlCommand(() => controlCenterClient.chooseLocale(next))
+            void runUserControlCommand(() => userControlClient.chooseLocale(next))
           }
         />
         {languageError === null ? null : (
@@ -167,7 +167,7 @@ export default function SettingsPage({
                 setOnboardingBusy(true);
                 setOnboardingError(null);
                 try {
-                  const next = await controlCenterClient.restartOnboarding();
+                  const next = await userControlClient.restartOnboarding();
                   onOnboardingRestarted();
                   replaceUserControl(next);
                 } catch (error) {

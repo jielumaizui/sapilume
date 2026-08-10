@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BrowserCognitionCommandRequestSchema } from '../../adapters/loopback-http/control-center-contract.js';
+import { BrowserCognitionCommandRequestSchema } from '../../adapters/loopback-http/contracts/workshop.js';
 import { CognitionSubmitRequestSchema } from './cognition-contract.js';
 
 type Operation = 'REMEMBER' | 'DISTILL' | 'CORRECT' | 'FORGET' | 'CHANGE_SCOPE';

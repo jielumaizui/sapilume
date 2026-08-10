@@ -14,9 +14,9 @@ import { useSession } from '../session/SessionProvider';
 import { AppShell } from './AppShell';
 import {
   CONTROL_CENTER_ROUTES,
-  pathForRoute,
   type ControlCenterRoute,
 } from './route-registry';
+import { pathForRoute } from './route-paths';
 import primitives from '../components/primitives.module.css';
 import styles from './app-router.module.css';
 

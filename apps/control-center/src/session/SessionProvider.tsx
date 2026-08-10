@@ -11,18 +11,18 @@ import {
 import type {
   AgentsCommandResponse,
   ControlCenterSession,
-  DataUseOverview,
   DiagnosticsRecheckResponse,
-} from '@sapilume/core/control-center-contract';
+} from '@sapilume/core/control-center/system-contract';
+import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import type {
   ProjectCommandResponse,
   UserControlState,
 } from '@sapilume/core/user-control-contract';
 import {
   classifySessionLoadFailure,
-  controlCenterClient,
   type SessionLoadFailure,
-} from '../api/control-center-client';
+} from '../api/transport';
+import { systemClient } from '../api/system-client';
 import {
   replaceAgents as withAgents,
   replaceDataUses as withDataUses,
@@ -59,7 +59,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const next = await controlCenterClient.loadSession();
+      const next = await systemClient.loadSession();
       setSession(next);
       hasStableSession.current = true;
       setLoadState('ready');
@@ -94,7 +94,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setSession((current) => (current === null ? current : withDataUses(current, next)));
   }, []);
   const runDiagnosticsChecks = useCallback(async () => {
-    const receipt = await controlCenterClient.recheckDiagnostics();
+    const receipt = await systemClient.recheckDiagnostics();
     setSession((current) => current === null
       ? current
       : { ...current, diagnostics: receipt.diagnostics });
