@@ -1,25 +1,7 @@
 # Sapilume 代码仓库
 
-<!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{
-  "schemaVersion": "sapilume.f1-standing.v2",
-  "manifestPath": "90-来源与完整性/f1-standing.json",
-  "reviewedProductCommit": "b96ad9e9888f3a7b5ea27fa81aa00e686bd76be8",
-  "standing": {
-    "slice": "F1-11",
-    "designStatus": "VERIFIED",
-    "implementationStatus": "IMPLEMENTED",
-    "reviewStatus": "REMEDIATED",
-    "mvpStatus": "COMPLETE",
-    "webParityStatus": "IMPLEMENTED_PENDING_USER_VISUAL_SIGNOFF",
-    "cutoverStatus": "NOT_STARTED",
-    "releaseStatus": "NOT_STARTED"
-  }
-}
-<!-- SAPILUME_CURRENT_STANDING_END -->
-
-> 当前状态：P1-F0 已闭合；P1-F1 F1-00—F1-11 已实现并完成 2026-08-08/09 深度审核全量根因修复。Web 已按绑定 refined HTML 重建，自动门通过，等待用户最终视觉签收。cutover、release 与 P2 均未开始。
-> 已审核产品提交：`b96ad9e9888f3a7b5ea27fa81aa00e686bd76be8`。详细提交链、命令、性能与授权边界见 `docs/f1-execution-record.md`。
+> 当前活动状态：P1 全局认知空间局部重构已获 G3 产品实施授权，从 P1R-00 开始。当前运行时代码仍是 Project-scoped 基线；单一全局认知空间尚未实现，cutover、release、push 均未开始。
+> 当前设计与计划位于桌面蓝图仓库；产品侧执行事实、46 项问题分母、7 个根因和门禁见 `docs/p1-global-refactor-execution-record.md`。旧 F0/F1 记录只作能力与回归分母。
 
 ## 普通使用说明
 
@@ -34,7 +16,7 @@
 
 `/Users/zhuwei/Desktop/sapilume系统蓝图`
 
-当前仓库内容：
+当前仓库内容（下列 Project-scoped 形状是 P1R-00 的旧运行时基线，不是 global 目标合同）：
 
 - `apps/core`：唯一常驻有状态进程（Fastify loopback、SQLite 私有 Adapter、UserControl 模块与 DataLifecycle 模块、LocalAgentGateway 应用网关、浏览器 session/CSRF/Host-Origin、持久端口、SecureCredentialStore/macOS Keychain 与公共 launcher composition）；
 - `apps/control-center`：React + Vite 的总控；单一 Session snapshot owner、统一 typed client、晨光/月光与 Reduce Motion、诚实 Garden、Project/Agents/Data & Privacy/Settings/System，以及 Sources/Workshop/Hive 三空间、统一 Inspector、双语与可访问性均由可维护的 page/feature/design-system 边界承载；

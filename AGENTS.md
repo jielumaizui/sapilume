@@ -1,43 +1,31 @@
 # Sapilume 代码仓库工作指引
 
-<!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{
-  "schemaVersion": "sapilume.f1-standing.v2",
-  "manifestPath": "90-来源与完整性/f1-standing.json",
-  "reviewedProductCommit": "b96ad9e9888f3a7b5ea27fa81aa00e686bd76be8",
-  "standing": {
-    "slice": "F1-11",
-    "designStatus": "VERIFIED",
-    "implementationStatus": "IMPLEMENTED",
-    "reviewStatus": "REMEDIATED",
-    "mvpStatus": "COMPLETE",
-    "webParityStatus": "IMPLEMENTED_PENDING_USER_VISUAL_SIGNOFF",
-    "cutoverStatus": "NOT_STARTED",
-    "releaseStatus": "NOT_STARTED"
-  }
-}
-<!-- SAPILUME_CURRENT_STANDING_END -->
+> 当前活动任务：Sapilume P1 全局认知空间局部重构。用户已授权 G3 产品实施；当前从 P1R-00 开始。活动 runtime 仍是 Project-scoped 基线，`GLOBAL_COGNITION_SPACE_NOT_IMPLEMENTED`，不得提前写成 global 已完成。
 
 ## 权威输入
 
 - 系统蓝图仓库：`/Users/zhuwei/Desktop/sapilume系统蓝图`
 - 当前架构：`/Users/zhuwei/Desktop/sapilume系统蓝图/00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md`
 - 当前领域语言：`/Users/zhuwei/Desktop/sapilume系统蓝图/CONTEXT.md`
-- 当前实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-06-Sapilume-P1-F1实施计划-v1.md`
-- 当前详细设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-05-Sapilume-P1-F1核心认知闭环详细设计-v1.md`
+- 当前实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-10-Sapilume-P1全局认知空间局部重构实施计划-v1.md`
+- 当前详细设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-10-Sapilume-P1全局认知空间局部重构详细设计-v1.md`
+- 当前产品执行记录：`docs/p1-global-refactor-execution-record.md`
 
 必须先按根 README 的顺序完整阅读这些文件。桌面设计仓库是设计真值，本仓库是产品代码真值；不得在两个仓库复制同一份设计或源码。
 
 ## 当前实施边界
 
-- P1-F1 已完成并完成 2026-08-08/09 深度审核全量根因修复；已审核产品提交为 `b96ad9e9888f3a7b5ea27fa81aa00e686bd76be8`。Web 一比一复刻已实现并通过自动门，但必须等待用户最终视觉签收；这不启动 P2、cutover 或 release。接收 Agent 须先运行 `pnpm check:f1-standing` 并完整阅读 `docs/f1-execution-record.md`。
-- 严格按 `F1-00 → F1-01 → … → F1-11` 串行；前一切片的测试、双轴独立复审、证据和本地提交未闭合，不进入后一切片。
-- F1 migration 从 `0018` 开始，绝不改写 `0001`—`0017`；Connector contract 由 v8 原子升级至 v9/v10/v11，不并存双版本。
+- 严格按 `P1R-00 → P1R-01 → … → P1R-09` 推进；每个切片先冻结完整问题分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
+- v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 与 Lumen Garden 不变；只重构 P1 认知空间及紧邻合同。
+- P1R-01/02 只做行为等价去耦；P1R-04 才原子切换 `sapilume-global-v1`。不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier。
+- 旧 P1-F0/F1 已完成记录只作能力与回归分母，见 `docs/f1-execution-record.md`；不是当前 schema 或治理入口。
 - 永不恢复 F0 migration `0012` 已删除的 `app_durable_jobs` 通用 job 第二状态机；CAPTURE/MODEL/MAINTENANCE 只是 owner-local work 的调度 lane。
 - 每个切片只实现第一个真实 consumer 所需能力；不先建空 package、空表、空页面或未来模型接口。
+- 被替代的生产路径、第二 owner、兼容分支和临时 wrapper 必须在所属切片同一提交内删除；任一残留都使该切片保持未完成，不得积压到 P1R-09。
 - 授权边界：不读取真实用户内容，不触碰当前用户 Codex profile/LaunchAgent/Keychain，不迁移 Obsidian，不 cutover、release 或 push；触及上述对象前必须报告精确对象并取得单独明确授权。
+- 实际 test-data reset 也不在 G3 一般授权内：必须先报告精确 realpath、文件/字节/hash、恢复副本和 plan digest，再取得单独批准。
 
-## F0 历史边界（已闭合，保留作回归参照）
+## F0/F1 历史边界（已闭合，只作回归参照）
 
 - P1-F0 计划已经用户确认；从 F0-01 开始，按依赖关系推进到 F0-12。
 - 当前仓库初始化不等于业务实现已经开始。
@@ -48,6 +36,7 @@
 ## 工程规则
 
 - 一个名词一个定义，一个权威状态一个 owner；新增前搜索本仓库和设计仓库 `CONTEXT.md`。
+- 每个 change ledger 必须列出“必须删除的旧路径”和归零证据；新 consumer 接管后立即删除旧生产路径，不保留双读、双写、fallback 或过渡 wrapper。
 - 保持模块化单体：一个有状态 core、两个无业务状态 Codex bridge；只有 core 打开 SQLite。
 - bootstrap/status/rebind 与 event/Context exchange 分路；不能恢复 Mnemos 的全局 `principal_required` 总闸门。
 - Agent 接入开关、DataUsePermission、RunStop 和 Delete 是四个不同动作。
@@ -61,6 +50,7 @@
 - `pnpm install`：安装锁定依赖；`better-sqlite3`/`esbuild` 的构建脚本经 `pnpm-workspace.yaml` 的 `onlyBuiltDependencies` 批准。
 - `pnpm build` / `pnpm typecheck`：递归构建四个 package（contracts → codex-connector/core → control-center）与 strict 类型检查。
 - `pnpm test`：先 `pnpm -r build`（contracts 的 dist 是运行时解析目标），再跑各包 Vitest。core 的部分集成测试（codex-plugin-installer）会调用真实 Codex CLI，但全部使用隔离临时 CODEX_HOME；默认测试不写 login Keychain，也不调用当前 `gui/$UID` launchd domain 的 bootstrap/bootout。
+- `pnpm check:p1-global-invariants`：活动 P1 小门；直接解析工作树代码/schema/import graph，不读取聊天、回执或信任账本。旧 Project runtime 时为 BASELINE 债务上限，global family 启用后自动切为零容忍。
 - `pnpm test:macos-real`：真实 macOS Keychain/launchd 集成门，默认拒绝；仅在另行报告精确临时 keychain、launchd label/plist/process/domain 并取得明确授权后，以 `SAPILUME_ALLOW_MACOS_REAL_TESTS=1 pnpm test:macos-real` 运行。Keychain 使用不加入 search list 的专用临时 keychain；launchd 只用唯一测试 label；runner 在正常退出、失败、SIGINT/SIGTERM 时清理。
 - `pnpm test:e2e`：Playwright 浏览器关键路径（首次引导双语收藏建议、语言切换持久化、重启后地址与语言保持、Project 关键路径、Agents 默认开启与开关持久化），使用临时数据目录与 `SAPILUME_NO_AUTO_OPEN=1`；首次运行前需执行一次 `pnpm exec playwright install chromium`。其中 Agents E2E 断言本机真实探测结果，要求执行机 PATH 上存在 ≥0.142.0 的 Codex CLI。
 - 运行：`node apps/core/dist/main.js serve [--data-dir DIR] [--port N] [--no-open]`；`... open` 重新打开稳定地址。

@@ -13,8 +13,7 @@
     "test:macos-real": "node scripts/run-macos-real-tests.mjs",
     "test:e2e": "pnpm build && playwright test",
     "test:performance": "pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts && pnpm build && pnpm exec playwright test --config=playwright.performance.config.ts",
-    "check:f1-standing": "node --test scripts/check-f1-standing.test.mjs && node scripts/check-f1-standing.mjs",
-    "check:gcs-cutover": "node --test scripts/check-global-cognition-cutover.test.mjs && node scripts/check-global-cognition-cutover.mjs",
+    "check:p1-global-invariants": "node --test scripts/check-p1-global-invariants.test.mjs && node scripts/check-p1-global-invariants.mjs",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.e2e.json"
   },
   "devDependencies": {
