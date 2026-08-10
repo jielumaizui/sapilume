@@ -1,4 +1,12 @@
 import { z } from 'zod';
+import {
+  COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS,
+  COGNITION_COMMAND_TARGET_REFS_MAX,
+  COGNITION_COMMAND_TEXT_MAX_CHARS,
+  CognitionCommandKindSchema,
+  CognitionCommandScopeSchema,
+  refineCognitionCommandIntent,
+} from '@sapilume/contracts/cognition-command-contract';
 import { AgentListEntrySchema } from '../../gateway/local-agent-gateway/agent-connection-contract.js';
 import {
   DataUseKindSchema,
@@ -9,7 +17,6 @@ import {
   ProjectStateSchema,
   UserControlStateSchema,
 } from '../../modules/user-control/user-control-contract.js';
-import { EffectiveCognitionScopeSchema } from '../../modules/cognition/cognition-scope-contract.js';
 export {
   F1_CONFIGURATION_KEYS,
   type F1ConfigurationKey,
@@ -859,116 +866,26 @@ export const ControlCenterErrorSchema = z
 /** The browser explicit cognition command (F1-10): session + CSRF guarded. */
 export const BrowserCognitionCommandRequestSchema = z
   .object({
-    operation: z.enum(['REMEMBER', 'DISTILL', 'CORRECT', 'FORGET', 'CHANGE_SCOPE']),
-    commandText: z.string().min(1).max(2000),
+    operation: CognitionCommandKindSchema,
+    commandText: z.string().min(1).max(COGNITION_COMMAND_TEXT_MAX_CHARS),
     projectId: z.string().min(1),
-    evidenceRefs: z.array(z.string().min(1)).min(1).max(16).nullable().default(null),
-    exactQuote: z.string().min(1).max(2000).nullable().default(null),
+    evidenceRefs: z.array(z.string().min(1)).min(1).max(COGNITION_COMMAND_TARGET_REFS_MAX).nullable().default(null),
+    exactQuote: z.string().min(1).max(COGNITION_COMMAND_TEXT_MAX_CHARS).nullable().default(null),
     cognitionId: z.string().min(1).nullable().default(null),
-    requestedScope: EffectiveCognitionScopeSchema.nullable().default(null),
+    requestedScope: CognitionCommandScopeSchema.nullable().default(null),
     scopeAgentRegistrationId: z.string().min(1).nullable().default(null),
     /** The browser scope dialog's explicit confirmation, never an MCP flag. */
     scopeConfirmation: z.literal(true).nullable().default(null),
-    idempotencyKey: z.string().min(1).max(200),
+    idempotencyKey: z.string().min(1).max(COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS),
   })
   .strict()
-  .superRefine((command, context) => {
-    if (command.evidenceRefs !== null && command.exactQuote !== null) {
-      context.addIssue({
-        code: 'custom',
-        path: ['exactQuote'],
-        message: 'a command carries at most one target hint',
-      });
-    }
-    const direct =
-      command.operation === 'CORRECT' ||
-      command.operation === 'FORGET' ||
-      command.operation === 'CHANGE_SCOPE';
-    if (direct && command.cognitionId === null) {
-      context.addIssue({
-        code: 'custom',
-        path: ['cognitionId'],
-        message: 'a direct cognition command requires a cognition id',
-      });
-    }
-    if (direct && (command.evidenceRefs !== null || command.exactQuote !== null)) {
-      context.addIssue({
-        code: 'custom',
-        path: ['evidenceRefs'],
-        message: 'a direct cognition command cannot carry an evidence target',
-      });
-    }
-    if (!direct && command.cognitionId !== null) {
-      context.addIssue({
-        code: 'custom',
-        path: ['cognitionId'],
-        message: 'an evidence command cannot target a cognition id',
-      });
-    }
-    if (command.operation === 'CHANGE_SCOPE' && command.requestedScope === null) {
-      context.addIssue({
-        code: 'custom',
-        path: ['requestedScope'],
-        message: 'a scope change requires the requested effective scope',
-      });
-    }
-    if (command.operation !== 'CHANGE_SCOPE' && command.requestedScope !== null) {
-      context.addIssue({
-        code: 'custom',
-        path: ['requestedScope'],
-        message: 'only a scope change carries an effective scope',
-      });
-    }
-    if (command.operation !== 'CHANGE_SCOPE' && command.scopeAgentRegistrationId !== null) {
-      context.addIssue({
-        code: 'custom',
-        path: ['scopeAgentRegistrationId'],
-        message: 'only a scope change carries an agent registration',
-      });
-    }
-    if (
-      command.scopeConfirmation !== null &&
-      (command.operation !== 'CHANGE_SCOPE' || command.requestedScope !== 'USER_GLOBAL')
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['scopeConfirmation'],
-        message: 'only a user-global scope change may carry a browser scope confirmation',
-      });
-    }
-    if (
-      command.operation === 'CHANGE_SCOPE' &&
-      command.requestedScope === 'USER_GLOBAL' &&
-      command.scopeConfirmation === null
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['scopeConfirmation'],
-        message: 'a browser user-global scope change requires explicit confirmation',
-      });
-    }
-    if (
-      command.requestedScope === 'PROJECT_AGENT' &&
-      command.scopeAgentRegistrationId === null
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['scopeAgentRegistrationId'],
-        message: 'a project-agent scope requires an agent registration',
-      });
-    }
-    if (
-      command.requestedScope !== null &&
-      command.requestedScope !== 'PROJECT_AGENT' &&
-      command.scopeAgentRegistrationId !== null
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['scopeAgentRegistrationId'],
-        message: 'only a project-agent scope carries an agent registration',
-      });
-    }
-  });
+  .superRefine((command, context) =>
+    refineCognitionCommandIntent(
+      { ...command, browserUserGlobalConfirmed: command.scopeConfirmation === true },
+      context,
+      { requireBrowserUserGlobalConfirmation: true },
+    ),
+  );
 export type BrowserCognitionCommandRequest = z.infer<typeof BrowserCognitionCommandRequestSchema>;
 
 export const BrowserCognitionFinalResultSchema = z.enum([

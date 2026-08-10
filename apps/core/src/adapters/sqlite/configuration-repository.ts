@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { SqliteDatabase } from './database.js';
-import { ConfigurationRevisionConflict } from '../../modules/source-evidence/source-evidence-contract.js';
-import type {
+import {
+  ConfigurationRevisionConflict,
   ConfigurationRevisionRecord,
   ConfigurationStore,
   StoredConfigurationValue,
-} from '../../modules/source-evidence/source-evidence.js';
+} from '../../application/configuration-store.js';
 
 export { ConfigurationRevisionConflict };
 

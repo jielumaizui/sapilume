@@ -24,9 +24,9 @@ import { SourceEvidence } from '../source-evidence/source-evidence.js';
 import {
   Cognition,
   CognitionConfiguration,
-  CognitionSourceChangeSuspender,
   type CognitionTerminalFailure,
 } from './cognition.js';
+import { CognitionSourceChangeSuspender } from './cognition-source-change-suspender.js';
 import { DistillationConfiguration } from './distillation-configuration.js';
 import {
   CognitionCommandInvalid,

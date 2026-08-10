@@ -1,8 +1,8 @@
 # Sapilume P1 全局认知空间局部重构执行记录
 
 > 日期：2026-08-10
-> 当前切片：`P1R-00`
-> 当前事实：`G3_PRODUCT_IMPLEMENTATION_AUTHORIZED / P1R_00_PRODUCT_VERIFIED / PROJECT_RUNTIME_BASELINE / GLOBAL_COGNITION_SPACE_NOT_IMPLEMENTED`
+> 当前切片：`P1R-01`
+> 当前事实：`G3_PRODUCT_IMPLEMENTATION_AUTHORIZED / P1R_01_PRODUCT_VERIFIED / PROJECT_RUNTIME_BASELINE / GLOBAL_COGNITION_SPACE_NOT_IMPLEMENTED`
 > 产品基线：`main@f2ff050caddcf6df6688f19ba447a64b909b5d8a`
 > 蓝图基线：`main@ff1920a54b581e72f5b0a583f09d59b40fa406b0`
 
@@ -24,6 +24,7 @@
 | 2026-08-10-G3-start | 0 | v2.2、退役裁决、CONTEXT、G1、G2、完整系统设计/路线图、F0/F1 设计与记录、Lumen Garden、失败 GCS 计划、46 项报告、产品记录 | v2.2 整体不变；只重构 P1 认知域与邻接合同 |
 | 2026-08-10-P1R00-reread | 2 | 当前 G1/G2、v2.2 增补、CONTEXT、产品 README/AGENTS/F0/F1/GCS 历史记录、双仓 HEAD/status | 继续 P1R-00；旧 F0/F1 只作能力分母；旧 GCS/trust 不再治理 |
 | 2026-08-10-P1R00-final-review | 3 | G1 owner/验收/授权、G2 P1R-00/退出门、产品 AGENTS/执行记录、完整工作树 diff、全量回归证据 | P1R-00 未改生产代码；活动旧治理入口已归零；产品侧可提交并同步蓝图 |
+| 2026-08-10-P1R01-final-review | 2（P1R-01 周期） | 当前 G2 P1R-01/02、产品执行记录、完整工作树 diff、owner/consumer/test、旧路径删除与回归证据 | P1R-01 只做等价结构重构；Project/schema/wire不变；被替代路径与重复MCP语义已在同切片清零 |
 
 后续每 2—3 次上下文压缩完整复读；单次压缩只复核当前 checkpoint、授权、双仓 HEAD/status、完整 diff、当前切片 owner/consumer/test 和最近证据。出现 owner 漂移、两次不同修复仍失败、连续三个 blocker、第二 owner/fallback 或 diff 超出 ledger 时立即复读并重新判断 repair/refactor/rewrite。
 
@@ -118,7 +119,7 @@ Action/Evolution 本轮只消费 Project-free typed refs，不新增 P2—P4 能
 | 切片 | 状态 | 退出事实 |
 |---|---|---|
 | P1R-00 | PRODUCT_VERIFIED | 基线、46/7、owner map、真实 invariant/mutation gate、旧治理退役 |
-| P1R-01 | NOT_STARTED | Cognition/配置/命令等价去耦；无语义改变 |
+| P1R-01 | PRODUCT_VERIFIED | Cognition组合化、配置中性owner、命令单一语义owner；旧路径同切片清零 |
 | P1R-02 | NOT_STARTED | Gateway/HTTP/Web client/跨 owner 等价去耦；SCC=0；focused 自包含 |
 | P1R-03 | NOT_STARTED | LLM transport cap + browser security headers |
 | P1R-04 | NOT_STARTED | `sapilume-global-v1` 原子替换；无实际 reset |
@@ -228,3 +229,57 @@ P1R-00 不修改业务生产代码、schema、Connector contract、数据或测�
 - 新 gate 是防回退与切换真实性门，不是开放世界 verifier、认证系统或完成证明。
 - P1R-00 产品侧实现、全量复审、回归和本地提交已闭合；蓝图授权事实、活动入口、manifest/来源/SHA由独立设计仓库同步，不改变本产品事实。
 - P1R-01 只有在 P1R-00 产品与蓝图提交均闭合后开始；只做行为等价 Cognition/配置/命令去耦。
+
+## 11. P1R-01 冻结分母与 change ledger
+
+本切片先完成一次有界全量发现，再按同一依赖批次修改；不得在实现中临时发明第二 owner、兼容分支或转发 wrapper。Project、wire、schema 与用户可见行为保持不变。
+
+### 11.1 冻结分母
+
+| 分母 | 当前事实 | 目标 owner / 组合 | 同切片删除或归零 |
+|---|---|---|---|
+| Cognition orchestration | `Cognition → ExplicitPipeline → DirectPipeline → AdmissionOrchestrator → AutomaticCoverage`，4 条生产继承边；owner 回调、准入、关系候选、来源删除屏障和状态推进交叉调用 | `Cognition` 保持唯一 `cg_*` owner；显式协调器、自动 worker、准入策略、关系策略、来源 provenance 策略、既有 Context read facade 通过窄端口组合 | 4 条继承边=0；被替代的 abstract hook/父类入口=0；无旧/新选择器、转发 facade 或兼容路径 |
+| ConfigurationStore | 通用 `StoredConfigurationValue`、revision、CAS error、`ConfigurationStore` 由 `SourceEvidence` contract 导出，并被 Cognition、Context、Model、Catalog、SQLite adapter 反向依赖 | neutral application configuration boundary 拥有存储 contract/CAS/value error；各 Module 只保留 typed key validation 与 consumer | SourceEvidence 对通用配置 contract 的定义/转发导出=0；生产 import from SourceEvidence=0 |
+| explicit command contract | Connector、Browser、Cognition submit 各自维护 operation/target/scope refinement；Hook 检测后走同一 owner，但没有逐通道等价矩阵 | shared contracts 拥有 operation/scope/target 语义 refinement；transport 只拥有自身 envelope/身份字段；Cognition submit 是唯一最终 acceptance owner | 三份语义分支归一；重复 enum/refinement=0；不得保留旧 schema fallback |
+
+### 11.2 本切片验证与验收
+
+- 先加结构门：生产 Cognition inheritance=0、SourceEvidence generic configuration owner=0、explicit-command semantic refinement 只有一个 owner。
+- 加 Browser/MCP/Hook property matrix，覆盖 REMEMBER/DISTILL/direct target、scope、agent registration、browser USER_GLOBAL confirmation 与冲突 target；三个入口最终必须由同一 Cognition submit contract 接受或拒绝。
+- 复跑 explicit、automatic、retry/CAS、delete propagation、Context characterization；focused build/typecheck/test 后再跑全量 unit/integration、E2E 和旧 performance baseline。
+- production LOC 必须净减少；新增生产文件不得超过 800 行；同切片退出前删除所有被替代路径、第二 owner、兼容分支和临时 wrapper。
+- Project inventory 只允许结构拆分导致文件数变化且 token 总量继续下降：P1R-01 冻结后的 Cognition 为 `13 files / 135 occurrences`（原 `12 / 143`），SharedContracts 为 `2 / 23`（原 `1 / 23`）；这不是放宽语义分母，后续仍只许下降，GLOBAL 仍必须为零。
+
+### 11.3 实现与同切片删除事实
+
+| requirement | canonical owner / 目标组合 | 已删除或归零 | 结果 |
+|---|---|---|---|
+| P1-10 | `Cognition` 唯一 `cg_*` owner；automatic worker、admission/relation/provenance policy、direct/explicit coordinator通过窄owner port组合 | 删除四个旧父类文件和 `cognition-scope-contract.ts`；生产继承边、old/new selector、转发fallback均为0 | VERIFIED |
+| P1-13 | `application/configuration-store.ts` 是generic store/revision/CAS/value error的中性owner；Module只保留typed validator/consumer | SourceEvidence generic定义、转发导出和生产反向import为0 | VERIFIED |
+| P1-14 | `packages/contracts/src/cognition-command-contract.ts` 唯一拥有operation/scope/target refinement和公共bounds | Connector、Browser、Domain、MCP均直接消费共享schema/refinement；旧enum、重复bounds、重复语义分支和fallback为0 | VERIFIED |
+
+旧 `CognitionSourceChangeSuspender` 只是从原 `cognition.ts` 移到独立文件，仍是同一个DataLifecycle participant和同一个Cognition repository truth；本切片为保持旧Project删除行为等价不改变其语义。它不是新owner、兼容selector或临时双轨；目标global删除语义仍只在P1R-04/05按G1原子替换。
+
+生产LOC按相同分母净减少：旧Cognition orchestration `3,905`行，当前 `3,883`行（`-22`）；全部本切片生产变更为tracked `+283/-3,304` 加新增生产文件 `2,972`行，净值 `-49`。所有新增生产文件≤800行；最大为explicit coordinator `792`行。
+
+### 11.4 验证证据
+
+| 命令/复审 | 结果 | 分母与限制 |
+|---|---|---|
+| focused Cognition/Context/config/router/Hook | PASS | 初轮12 files / 147 tests；显式、自动、retry/CAS、delete、Context行为等价 |
+| P1R-01结构/命令矩阵 | PASS | 16/16；inheritance=0、generic config owner=0、共享命令refinement；MCP非法direct intent在handler前拒绝 |
+| Connector package | PASS | 7 files / 72 tests |
+| `pnpm typecheck` | PASS | 四package strict + E2E/performance config |
+| `pnpm test` | PASS | 979：Core 849 + Connector 72 + Control Center 58 |
+| `pnpm test:e2e` | PASS | Chromium 40/40；仍只证明旧Project行为无回归，不是global证据 |
+| `pnpm test:performance` | PASS | Core 11 + Chromium 1；仍是旧Project baseline，不关闭P1-20 |
+| `pnpm check:p1-global-invariants` | PASS | 13/13 mutation；inheritance=0；Project 94 files/1,693 occurrences，其中Cognition 13/135、SharedContracts 2/23；两个既有Web SCC未增长 |
+| `git diff --check` + residual scans | PASS | 旧类/文件活跃引用=0；重复MCP enum/bounds=0；`.only/.skip`新增=0；无新wrapper/fallback/第二owner |
+
+本轮旧性能基线：Context p50/p95/p99/max `36.56/41.23/48.85/59.85ms`，RSS `306,364,416` bytes；Hive seed `11,366ms`、初次物化 `309ms`、RSS `375,930,880` bytes；Chromium Sources/Workshop/Hive cold `4542.43/2858.45/2875.04ms`，pan `950.33ms`，cached Hive `2908.70ms`。这些数字只证明等价重构没有破坏旧门；其已知假绿限制不变。
+
+### 11.5 双轴与残留审核
+
+第一轮Standards/Goals审核一次性发现一项同根残留：MCP工具仍本地重复operation/scope/长度schema，虽由Core最终拒绝非法组合，但违反单一命令语义owner。该残留已改为直接消费共享schema/refinement，并用真实MCP in-memory transport证明非法组合不会进入handler。
+
+第二轮复审未发现未处置finding：功能语义、Project/schema/wire、用户可见行为均未改变；四个被替代父类生产路径、SourceEvidence generic config owner、重复command semantics、selector、兼容分支、临时wrapper均没有留到后续切片。当前仍是Project runtime；P1R-02尚未开始，global、cutover、release、push仍未开始。

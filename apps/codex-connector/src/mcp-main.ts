@@ -10,6 +10,14 @@ import {
   type ConnectorCognitionCommandStatusResponse,
   type ConnectorStatusResponse,
 } from '@sapilume/contracts/connector-contract';
+import {
+  COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS,
+  COGNITION_COMMAND_TARGET_REFS_MAX,
+  COGNITION_COMMAND_TEXT_MAX_CHARS,
+  CognitionCommandKindSchema,
+  CognitionCommandScopeSchema,
+  refineCognitionCommandIntent,
+} from '@sapilume/contracts/cognition-command-contract';
 import { agentBindingCredentialAccount } from '@sapilume/contracts/credential-account';
 import {
   CoreClient,
@@ -20,18 +28,43 @@ import {
 } from './core-client.js';
 import { readCodexInstallationId } from './hook-main.js';
 
-/** The F1-10 MCP tool inputs; the Core remains the command-state owner. */
-export interface CognitionCommandToolInput {
-  readonly operation: 'REMEMBER' | 'DISTILL' | 'CORRECT' | 'FORGET' | 'CHANGE_SCOPE';
-  readonly commandText: string;
-  readonly evidenceRefs?: readonly string[] | undefined;
-  readonly exactQuote?: string | undefined;
-  readonly cognitionId?: string | undefined;
-  readonly requestedScope?: 'PROJECT' | 'PROJECT_AGENT' | 'USER_GLOBAL' | undefined;
-  readonly scopeAgentRegistrationId?: string | undefined;
-  readonly cwd?: string | undefined;
-  readonly idempotencyKey?: string | undefined;
-}
+/** MCP envelope around the shared command intent; the Core remains the state owner. */
+export const CognitionCommandToolInputSchema = z
+  .object({
+    operation: CognitionCommandKindSchema,
+    commandText: z.string().min(1).max(COGNITION_COMMAND_TEXT_MAX_CHARS),
+    evidenceRefs: z
+      .array(z.string().min(1))
+      .min(1)
+      .max(COGNITION_COMMAND_TARGET_REFS_MAX)
+      .optional(),
+    exactQuote: z.string().min(1).max(COGNITION_COMMAND_TEXT_MAX_CHARS).optional(),
+    cognitionId: z.string().min(1).optional(),
+    requestedScope: CognitionCommandScopeSchema.optional(),
+    scopeAgentRegistrationId: z.string().min(1).optional(),
+    cwd: z.string().min(1).optional(),
+    idempotencyKey: z
+      .string()
+      .min(1)
+      .max(COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS)
+      .optional(),
+  })
+  .strict()
+  .superRefine((command, context) =>
+    refineCognitionCommandIntent(
+      {
+        operation: command.operation,
+        evidenceRefs: command.evidenceRefs ?? null,
+        exactQuote: command.exactQuote ?? null,
+        cognitionId: command.cognitionId ?? null,
+        requestedScope: command.requestedScope ?? null,
+        scopeAgentRegistrationId: command.scopeAgentRegistrationId ?? null,
+        browserUserGlobalConfirmed: false,
+      },
+      context,
+    ),
+  );
+export type CognitionCommandToolInput = z.infer<typeof CognitionCommandToolInputSchema>;
 
 export interface ConnectorMcpHandlers {
   readonly connectorStatus: () => Promise<ConnectorStatusResponse>;
@@ -90,17 +123,7 @@ export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServ
     {
       description:
         'Ask Sapilume to remember or distill specific content with evidenceRefs or one unique exactQuote. Correct, forget, or change the scope of an existing cognition with cognitionId; CHANGE_SCOPE also requires requestedScope (and scopeAgentRegistrationId for PROJECT_AGENT). Never guess a session or source. The result is an honest final receipt or a processing operation id to poll.',
-      inputSchema: {
-        operation: z.enum(['REMEMBER', 'DISTILL', 'CORRECT', 'FORGET', 'CHANGE_SCOPE']),
-        commandText: z.string().min(1).max(2000),
-        evidenceRefs: z.array(z.string().min(1)).min(1).max(16).optional(),
-        exactQuote: z.string().min(1).max(2000).optional(),
-        cognitionId: z.string().min(1).optional(),
-        requestedScope: z.enum(['PROJECT', 'PROJECT_AGENT', 'USER_GLOBAL']).optional(),
-        scopeAgentRegistrationId: z.string().min(1).optional(),
-        cwd: z.string().min(1).optional(),
-        idempotencyKey: z.string().min(1).max(200).optional(),
-      },
+      inputSchema: CognitionCommandToolInputSchema,
     },
     async (input) => {
       try {

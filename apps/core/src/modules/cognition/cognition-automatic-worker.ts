@@ -9,10 +9,7 @@ import {
   COGNITION_MANUAL_FILE_PRIORITY,
   CognitionLexicalIndexStale,
   CognitionStateCorrupt,
-  SOURCE_ROLE_ALLOWED_TYPES,
-  type CognitionLexicalProjection,
   type CognitionTargetSpanRef,
-  type DistillationSubjectRef,
 } from './cognition-contract.js';
 import {
   DISTILLATION_WINDOW_MAX_SPANS,
@@ -28,84 +25,40 @@ import {
   COGNITION_SEMANTIC_REBASE_MAX_KEY,
 } from './cognition-configuration.js';
 import type {
-  CognitionInterpretationRecord,
   CognitionOperationRecord,
   CognitionRepository,
   DistillationStateRecord,
   WindowPlanFacts,
 } from './cognition-persistence-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
+import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
+import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
+import type { CognitionRelationPolicy } from './cognition-relation-policy.js';
 import {
   CognitionHeadConflict,
-  type AdmittedInterpretation,
-  type ProposalDecision,
   type ProposalDecisionBatch,
-  type TerminalFinalization,
+  type CognitionOrchestrationOwnerPort,
 } from './cognition-orchestration-internals.js';
 
-export abstract class CognitionAutomaticCoverage {
-  protected constructor(protected readonly dependencies: CognitionDependencies) {}
+export class CognitionAutomaticWorker {
+  constructor(
+    private readonly dependencies: CognitionDependencies,
+    private readonly owner: CognitionOrchestrationOwnerPort,
+    private readonly admission: CognitionAdmissionPolicy,
+    private readonly relations: CognitionRelationPolicy,
+    private readonly provenance: CognitionSourceProvenancePolicy,
+  ) {}
 
-  protected get repository(): CognitionRepository {
+  private get repository(): CognitionRepository {
     return this.dependencies.repository;
   }
 
-  protected abstract ensureSubject(ref: DistillationSubjectRef): DistillationStateRecord;
-  protected abstract insertAutomaticOperation(
-    subjectKey: string,
-    priority: number,
-    sourceRevisionId: string | null,
-  ): string;
-  protected abstract resolveRefSources(
-    projectId: string,
-    links: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[],
-  ): readonly CognitionTargetSpanRef[];
-  abstract readLexicalProjection(revisionId: string): CognitionLexicalProjection | null;
-  protected abstract admitAutomaticInterpretations(
-    interpretations: readonly CognitionInterpretationRecord[],
-    refsById: ReadonlyMap<string, CognitionTargetSpanRef>,
-    spanRoles: ReadonlyMap<string, keyof typeof SOURCE_ROLE_ALLOWED_TYPES>,
-    state: DistillationStateRecord,
-  ): { admitted: AdmittedInterpretation[]; skipped: number };
-  protected abstract decideProposalCommit(
-    input: {
-      readonly operation: CognitionOperationRecord;
-      readonly admitted: AdmittedInterpretation;
-      readonly scopeProjectId: string;
-      readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
-      readonly refsById: ReadonlyMap<string, CognitionTargetSpanRef>;
-    },
-    batch: ProposalDecisionBatch,
-  ): ProposalDecision;
-  protected abstract applyProposalDecision(
-    operation: CognitionOperationRecord,
-    decision: ProposalDecision,
-    nowMs: number,
-    rebaseBudget: { spent: number; max: number },
-  ): string | null;
-  protected abstract subjectOf(operation: CognitionOperationRecord): DistillationStateRecord;
-  protected abstract deletionBarrierTripped(
-    refs: readonly CognitionTargetSpanRef[],
-    observedDeletionGeneration: number,
-  ): boolean;
-  protected abstract transitionTerminalLocked(
-    operation: CognitionOperationRecord,
-    claimToken: string,
-    commandId: string | null,
-    finalization: TerminalFinalization,
-  ): void;
-  protected abstract terminate(
-    operation: CognitionOperationRecord,
-    claimToken: string,
-    finalization: TerminalFinalization,
-  ): void;
-
-  protected planWindowPhase(claimToken: string, operation: CognitionOperationRecord): void {
-    const state = this.subjectOf(operation);
+  planWindowPhase(claimToken: string, operation: CognitionOperationRecord): void {
+    const state = this.admission.subjectOf(operation);
     const targetTokens = this.dependencies.distillation.effectiveTargetInputTokens();
     if (targetTokens === null) {
       // No active model: no input budget exists to plan against.
-      this.terminate(operation, claimToken, {
+      this.admission.terminate(operation, claimToken, {
         state: 'blocked_model_setup',
         finalResult: 'MODEL_SETUP_REQUIRED',
         detailCode: null,
@@ -157,7 +110,7 @@ export abstract class CognitionAutomaticCoverage {
     if (plan.kind === 'NO_WORK') {
       this.repository.transact(() => {
         this.recordOpenTailIfPresent(state, window, operation.operationId);
-        this.transitionTerminalLocked(operation, claimToken, null, {
+        this.admission.transitionTerminalLocked(operation, claimToken, null, {
           state: 'completed',
           finalResult: 'NO_CHANGE',
           detailCode: null,
@@ -168,7 +121,7 @@ export abstract class CognitionAutomaticCoverage {
     if (plan.kind === 'STRUCTURAL_HOLE') {
       this.repository.transact(() => {
         this.recordStructuralHole(state, plan.unit, operation.operationId);
-        this.transitionTerminalLocked(operation, claimToken, null, {
+        this.admission.transitionTerminalLocked(operation, claimToken, null, {
           state: 'completed',
           finalResult: 'NO_CHANGE',
           detailCode: null,
@@ -214,7 +167,7 @@ export abstract class CognitionAutomaticCoverage {
       sourceRevisionId: state.sourceRevisionId,
     });
     if (file === null) {
-      this.terminate(operation, claimToken, {
+      this.admission.terminate(operation, claimToken, {
         state: 'failed',
         finalResult: 'FAILED',
         detailCode: 'DISTILLATION_SUBJECT_MISSING',
@@ -233,7 +186,7 @@ export abstract class CognitionAutomaticCoverage {
       maxSpans: DISTILLATION_WINDOW_MAX_SPANS,
     });
     if (plan.kind === 'NO_WORK') {
-      this.terminate(operation, claimToken, {
+      this.admission.terminate(operation, claimToken, {
         state: 'completed',
         finalResult: 'NO_CHANGE',
         detailCode: null,
@@ -243,7 +196,7 @@ export abstract class CognitionAutomaticCoverage {
     if (plan.kind === 'STRUCTURAL_HOLE') {
       this.repository.transact(() => {
         this.recordStructuralHole(state, plan.unit, operation.operationId);
-        this.transitionTerminalLocked(operation, claimToken, null, {
+        this.admission.transitionTerminalLocked(operation, claimToken, null, {
           state: 'completed',
           finalResult: 'NO_CHANGE',
           detailCode: null,
@@ -275,8 +228,8 @@ export abstract class CognitionAutomaticCoverage {
   }
 
   /** applying → completed | conflict | discarded | failed (window + coverage commit). */
-  protected applyAutomaticPhase(claimToken: string, operation: CognitionOperationRecord): void {
-    const state = this.subjectOf(operation);
+  applyAutomaticPhase(claimToken: string, operation: CognitionOperationRecord): void {
+    const state = this.admission.subjectOf(operation);
     const plan = operation.windowPlan;
     if (plan === null) {
       throw new CognitionStateCorrupt();
@@ -301,7 +254,7 @@ export abstract class CognitionAutomaticCoverage {
         })
         .spans.map((span) => [span.evidenceSpanId, span.role] as const),
     );
-    const { admitted, skipped } = this.admitAutomaticInterpretations(
+    const { admitted, skipped } = this.admission.admitAutomaticInterpretations(
       interpretations,
       refsById,
       spanRoles,
@@ -319,8 +272,8 @@ export abstract class CognitionAutomaticCoverage {
         ) {
           return 'LOST';
         }
-        if (this.deletionBarrierTripped(refs, current.observedDeletionGeneration)) {
-          this.transitionTerminalLocked(current, claimToken, null, {
+        if (this.provenance.barrierTripped(refs, current.observedDeletionGeneration)) {
+          this.admission.transitionTerminalLocked(current, claimToken, null, {
             state: 'discarded_deleted_generation',
             finalResult: 'REFUSED',
             detailCode: 'DISCARDED_DELETED_GENERATION',
@@ -334,7 +287,7 @@ export abstract class CognitionAutomaticCoverage {
         // lexical receipts never make a later candidate read look stale.
         const batch: ProposalDecisionBatch = { byIdentity: new Map(), byDigest: new Map() };
         const decisions = admitted.map((candidate) =>
-          this.decideProposalCommit(
+          this.relations.decideProposalCommit(
             {
               operation,
               admitted: candidate,
@@ -355,7 +308,7 @@ export abstract class CognitionAutomaticCoverage {
           max: this.dependencies.configuration.effective(COGNITION_SEMANTIC_REBASE_MAX_KEY),
         };
         for (const decision of decisions) {
-          this.applyProposalDecision(operation, decision, now, rebaseBudget);
+          this.admission.applyProposalDecision(operation, decision, now, rebaseBudget);
           if (decision.outcome === 'NO_CHANGE') {
             noChangeCount += 1;
           } else if (decision.outcome === 'REINFORCED') {
@@ -403,7 +356,7 @@ export abstract class CognitionAutomaticCoverage {
           now,
         );
         if (this.moreCoverageRemain(state, plan)) {
-          this.insertAutomaticOperation(
+          this.owner.insertAutomaticOperation(
             state.subjectKey,
             state.subjectKind === 'FILE_DISTILLATION'
               ? COGNITION_MANUAL_FILE_PRIORITY
@@ -411,7 +364,7 @@ export abstract class CognitionAutomaticCoverage {
             state.sourceRevisionId,
           );
         }
-        this.transitionTerminalLocked(current, claimToken, null, {
+        this.admission.transitionTerminalLocked(current, claimToken, null, {
           state: 'completed',
           finalResult: 'NO_CHANGE',
           detailCode: null,
@@ -427,7 +380,7 @@ export abstract class CognitionAutomaticCoverage {
         // The semantic rebase budget is exhausted (or the moved head no longer
         // converges): the window did not commit and the cursor did not
         // advance; the explicit conflict state asks for a fresh retry.
-        this.terminate(operation, claimToken, {
+        this.admission.terminate(operation, claimToken, {
           state: 'conflict',
           finalResult: 'CONFLICT_RETRY_REQUIRED',
           detailCode: null,
@@ -599,47 +552,6 @@ export abstract class CognitionAutomaticCoverage {
     );
   }
 
-  /**
-   * A bounded-retry-exhausted automatic window becomes a HOLE (design §11:
-   * model/structural failure forms a HOLE or WAITING and never advances the
-   * contiguous cursor). Unplanned work has no window, so nothing is recorded.
-   */
-  protected recordModelFailureHole(operation: CognitionOperationRecord): void {
-    if (
-      operation.triggerKind !== 'AUTOMATIC_WINDOW' ||
-      operation.subjectKey === null ||
-      operation.windowPlan === null ||
-      operation.targetSpanRefs.length === 0
-    ) {
-      return;
-    }
-    if (
-      this.repository.hasCoverageSegment(
-        operation.subjectKey,
-        'HOLE',
-        'MODEL_FAILED',
-        operation.windowPlan.startSeq,
-      )
-    ) {
-      return;
-    }
-    this.repository.insertCoverageSegment({
-      segmentId: randomUUID(),
-      subjectKey: operation.subjectKey,
-      channel: 'AUTOMATIC',
-      kind: 'HOLE',
-      startSeq: operation.windowPlan.startSeq,
-      endSeq: operation.windowPlan.endSeq,
-      sourceRevisionRefs: [...new Set(operation.targetSpanRefs.map((ref) => ref.sourceRevisionId))],
-      evidenceSpanRefs: operation.targetSpanRefs.map((ref) => ref.evidenceSpanId),
-      overlapRevisionRefs: null,
-      windowStatus: 'MODEL_FAILED',
-      windowResult: null,
-      operationId: operation.operationId,
-      createdAtMs: Date.now(),
-    });
-  }
-
   /** A permanent structural hole (an unsplittable oversized unit), recorded once. */
   private recordStructuralHole(
     state: DistillationStateRecord,
@@ -724,13 +636,13 @@ export abstract class CognitionAutomaticCoverage {
   }
 
   /** Stale lexical index: bounded retry in place; never a model re-call. */
-  protected deferForStaleLexicalIndex(
+  deferForStaleLexicalIndex(
     operation: CognitionOperationRecord,
     claimToken: string,
   ): void {
     const attempts = operation.retryCount + 1;
     if (attempts >= this.dependencies.retryPolicy.maxAttempts) {
-      this.terminate(operation, claimToken, {
+      this.admission.terminate(operation, claimToken, {
         state: 'failed',
         finalResult: 'FAILED',
         detailCode: 'COGNITION_LEXICAL_INDEX_STALE',

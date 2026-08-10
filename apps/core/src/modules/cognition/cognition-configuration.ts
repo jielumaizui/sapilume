@@ -1,5 +1,7 @@
-import type { ConfigurationStore } from '../source-evidence/source-evidence-contract.js';
-import { ConfigurationValueInvalid } from '../source-evidence/source-evidence.js';
+import {
+  ConfigurationValueInvalid,
+  type ConfigurationStore,
+} from '../../application/configuration-store.js';
 
 // ---------------------------------------------------------------------------
 // CognitionConfiguration: the F1-05 typed keys plus the F1-07 rebase bound

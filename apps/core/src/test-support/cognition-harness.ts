@@ -20,8 +20,8 @@ import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import {
   Cognition,
   CognitionConfiguration,
-  CognitionSourceChangeSuspender,
 } from '../modules/cognition/cognition.js';
+import { CognitionSourceChangeSuspender } from '../modules/cognition/cognition-source-change-suspender.js';
 import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
 import type { TemporalValidity } from '../modules/cognition/cognition-model-port.js';
 

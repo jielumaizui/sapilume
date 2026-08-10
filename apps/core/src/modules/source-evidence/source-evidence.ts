@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
 import {
+  ConfigurationValueInvalid,
+  type ConfigurationStore,
+} from '../../application/configuration-store.js';
+import {
   sourceDeletionBarrierKey,
   sourceTargetKey,
 } from '../data-lifecycle/data-lifecycle-contract.js';
@@ -18,7 +22,6 @@ import {
   FILE_MAX_SIZE_MIB_MIN,
   IngestManualFileCommandSchema,
   type CaptureConversationCommand,
-  type ConfigurationStore,
   type ConversationStreamWindow,
   type ConversationStreamWindowTurn,
   type DeletionBarrierPort,
@@ -116,16 +119,6 @@ export class SourceFileImportDeleted extends Error {
   }
 }
 
-/** A typed configuration value outside its registered range. */
-export class ConfigurationValueInvalid extends Error {
-  readonly code = 'CONFIGURATION_VALUE_INVALID';
-
-  constructor(readonly key: string, detail: string) {
-    super(`Configuration value for ${key} is invalid: ${detail}`);
-    this.name = 'ConfigurationValueInvalid';
-  }
-}
-
 /** Configuration write attempted without its storage seam wired. */
 export class ConfigurationStoreMissing extends Error {
   readonly code = 'CONFIGURATION_STORE_MISSING';
@@ -136,11 +129,6 @@ export class ConfigurationStoreMissing extends Error {
   }
 }
 
-export type {
-  ConfigurationRevisionRecord,
-  ConfigurationStore,
-  StoredConfigurationValue,
-} from './source-evidence-contract.js';
 
 /** Opaque lineage key of one import operation (never the file path). */
 export function fileSourceKey(importOperationId: string): string {

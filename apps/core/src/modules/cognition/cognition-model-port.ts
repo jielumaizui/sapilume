@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import {
   ConfigurationRevisionConflict,
+  ConfigurationValueInvalid,
   type ConfigurationStore,
-} from '../source-evidence/source-evidence-contract.js';
-import { ConfigurationValueInvalid } from '../source-evidence/source-evidence.js';
+} from '../../application/configuration-store.js';
 
 export { ConfigurationRevisionConflict };
 

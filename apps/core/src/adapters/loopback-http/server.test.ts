@@ -35,8 +35,8 @@ import { ConfigurationCatalog } from '../../application/configuration-catalog.js
 import {
   Cognition,
   CognitionConfiguration,
-  CognitionSourceChangeSuspender,
 } from '../../modules/cognition/cognition.js';
+import { CognitionSourceChangeSuspender } from '../../modules/cognition/cognition-source-change-suspender.js';
 import { ContextConfiguration } from '../../modules/context/context-configuration.js';
 import { Context } from '../../modules/context/context.js';
 import type { ContextPort } from '../../modules/context/context-contract.js';

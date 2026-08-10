@@ -152,6 +152,31 @@ describe('connector MCP bridge', () => {
     ]);
   });
 
+  it('rejects an invalid command intent before the MCP handler runs', async () => {
+    let calls = 0;
+    const server = buildConnectorMcpServer(
+      handlers({
+        cognitionCommand: () => {
+          calls += 1;
+          return Promise.reject(new Error('unreachable'));
+        },
+      }),
+    );
+    const client = await connectClient(server);
+
+    const result = await client.callTool({
+      name: 'cognition_command',
+      arguments: {
+        operation: 'CORRECT',
+        commandText: 'invalid direct command',
+        evidenceRefs: ['span-1'],
+      },
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain('Invalid arguments');
+    expect(calls).toBe(0);
+  });
+
   it('forwards a direct scope change with its cognition target intact', async () => {
     const seen: unknown[] = [];
     const server = buildConnectorMcpServer(

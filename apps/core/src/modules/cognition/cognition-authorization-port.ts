@@ -1,5 +1,5 @@
 import type { CognitionChannel } from './cognition-contract.js';
-import type { EffectiveCognitionScope } from './cognition-scope-contract.js';
+import type { EffectiveCognitionScope } from './cognition-contract.js';
 
 /** UserControl owns the explicit authorization and shape of a scope change. */
 export interface CognitionScopeAuthorizationPort {

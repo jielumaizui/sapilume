@@ -4,11 +4,11 @@ import {
   FILE_MAX_SIZE_MIB_MAX,
   FILE_MAX_SIZE_MIB_MIN,
 } from '../modules/source-evidence/source-evidence-contract.js';
+import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import {
+  ConfigurationRevisionConflict,
   ConfigurationValueInvalid,
-  type SourceEvidence,
-} from '../modules/source-evidence/source-evidence.js';
-import { ConfigurationRevisionConflict } from '../modules/source-evidence/source-evidence-contract.js';
+} from './configuration-store.js';
 import { F1_CONFIGURATION_KEYS } from './configuration-keys.js';
 import {
   COGNITION_MODEL_TIMEOUT_MS_DEFAULT,

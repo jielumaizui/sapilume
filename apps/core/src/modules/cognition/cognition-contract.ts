@@ -1,21 +1,24 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
+  COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS,
+  COGNITION_COMMAND_TARGET_REFS_MAX,
+  COGNITION_COMMAND_TEXT_MAX_CHARS,
+  CognitionCommandKindSchema,
+  CognitionCommandScopeSchema,
+  refineCognitionCommandIntent,
+  type CognitionCommandKind,
+  type CognitionCommandScope,
+} from '@sapilume/contracts/cognition-command-contract';
+import {
   canonicalTemporalValidity,
   type AllowedInfluence,
   type CognitionType,
   type TemporalValidity,
 } from './cognition-model-port.js';
 import type { EvidenceRole } from '../source-evidence/source-evidence-contract.js';
-import {
-  EffectiveCognitionScopeSchema,
-  type EffectiveCognitionScope,
-} from './cognition-scope-contract.js';
-
-export {
-  EffectiveCognitionScopeSchema,
-  type EffectiveCognitionScope,
-} from './cognition-scope-contract.js';
+export const EffectiveCognitionScopeSchema = CognitionCommandScopeSchema;
+export type EffectiveCognitionScope = CognitionCommandScope;
 export { TYPE_ALLOWED_INFLUENCE } from './cognition-model-port.js';
 
 /**
@@ -29,14 +32,7 @@ export { TYPE_ALLOWED_INFLUENCE } from './cognition-model-port.js';
 export const CognitionChannelSchema = z.enum(['BROWSER', 'MCP', 'HOOK']);
 export type CognitionChannel = z.infer<typeof CognitionChannelSchema>;
 
-export const CognitionCommandKindSchema = z.enum([
-  'REMEMBER',
-  'DISTILL',
-  'CORRECT',
-  'FORGET',
-  'CHANGE_SCOPE',
-]);
-export type CognitionCommandKind = z.infer<typeof CognitionCommandKindSchema>;
+export { CognitionCommandKindSchema, type CognitionCommandKind };
 
 /** The fixed operation state machine (implementation plan §11 F1-05). */
 export const CognitionOperationStateSchema = z.enum([
@@ -114,10 +110,11 @@ export const COGNITION_AUTOMATIC_WINDOW_PRIORITY = 10;
 export const COGNITION_EVIDENCE_WAIT_MAX_MS = 30_000;
 
 /** Wire/domain bounds of one explicit command. */
-export const COGNITION_COMMAND_TEXT_MAX_CHARS = 2000;
-export const COGNITION_EXACT_QUOTE_MAX_CHARS = 2000;
-export const COGNITION_TARGET_REFS_MAX = 16;
-export const COGNITION_CALLER_IDEMPOTENCY_KEY_MAX_CHARS = 200;
+export { COGNITION_COMMAND_TEXT_MAX_CHARS };
+export const COGNITION_EXACT_QUOTE_MAX_CHARS = COGNITION_COMMAND_TEXT_MAX_CHARS;
+export const COGNITION_TARGET_REFS_MAX = COGNITION_COMMAND_TARGET_REFS_MAX;
+export const COGNITION_CALLER_IDEMPOTENCY_KEY_MAX_CHARS =
+  COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS;
 
 /** The trigger kinds of Cognition work (detailed design §9.1). */
 export const CognitionTriggerKindSchema = z.enum([
@@ -196,6 +193,64 @@ export const CognitionTargetHintSchema = z.discriminatedUnion('kind', [
 ]);
 export type CognitionTargetHint = z.infer<typeof CognitionTargetHintSchema>;
 
+function refineCognitionSubmitRequest(
+  request: {
+    readonly kind: CognitionCommandKind;
+    readonly channel: CognitionChannel;
+    readonly agentRegistrationId: string | null;
+    readonly targetHint: CognitionTargetHint | null;
+  },
+  context: z.RefinementCtx,
+): void {
+  const target = request.targetHint;
+  refineCognitionCommandIntent(
+    {
+      operation: request.kind,
+      evidenceRefs: target?.kind === 'EVIDENCE_REFS' ? target.evidenceSpanIds : null,
+      exactQuote: target?.kind === 'EXACT_QUOTE' ? target.quote : null,
+      cognitionId: target?.kind === 'COGNITION_ID' ? target.cognitionId : null,
+      requestedScope: target?.kind === 'COGNITION_ID' ? (target.requestedScope ?? null) : null,
+      scopeAgentRegistrationId:
+        target?.kind === 'COGNITION_ID' ? (target.scopeAgentRegistrationId ?? null) : null,
+      browserUserGlobalConfirmed:
+        target?.kind === 'COGNITION_ID' &&
+        target.scopeAuthorizationBasis === 'BROWSER_SCOPE_DIALOG',
+    },
+    context,
+  );
+  if ((request.channel === 'BROWSER') !== (request.agentRegistrationId === null)) {
+    context.addIssue({
+      code: 'custom',
+      path: ['agentRegistrationId'],
+      message: 'browser commands carry no agent identity; connector commands require one',
+    });
+  }
+  if (
+    request.kind !== 'CHANGE_SCOPE' &&
+    target?.kind === 'COGNITION_ID' &&
+    (target.requestedScope !== undefined ||
+      target.scopeAgentRegistrationId !== undefined ||
+      target.scopeAuthorizationBasis !== undefined)
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['targetHint', 'requestedScope'],
+      message: 'only a scope change carries an effective scope',
+    });
+  }
+  if (
+    target?.kind === 'COGNITION_ID' &&
+    target.scopeAuthorizationBasis !== undefined &&
+    (request.channel !== 'BROWSER' || target.requestedScope !== 'USER_GLOBAL')
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['targetHint', 'scopeAuthorizationBasis'],
+      message: 'only a browser-confirmed user-global scope may carry a scope authorization basis',
+    });
+  }
+}
+
 /**
  * The one domain submit input. The project is already resolved by the
  * caller (browser body or the Core-resolved cwd hint); a null project can
@@ -212,92 +267,7 @@ export const CognitionSubmitRequestSchema = z
     targetHint: CognitionTargetHintSchema.nullable(),
   })
   .strict()
-  .superRefine((request, context) => {
-    if ((request.channel === 'BROWSER') !== (request.agentRegistrationId === null)) {
-      context.addIssue({
-        code: 'custom',
-        path: ['agentRegistrationId'],
-        message: 'browser commands carry no agent identity; connector commands require one',
-      });
-    }
-    const direct =
-      request.kind === 'CORRECT' ||
-      request.kind === 'FORGET' ||
-      request.kind === 'CHANGE_SCOPE';
-    if (direct && request.targetHint?.kind !== 'COGNITION_ID') {
-      context.addIssue({
-        code: 'custom',
-        path: ['targetHint'],
-        message: 'direct cognition commands require a cognition id target',
-      });
-    }
-    if (
-      request.kind === 'CHANGE_SCOPE' &&
-      (request.targetHint?.kind !== 'COGNITION_ID' || request.targetHint.requestedScope === undefined)
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['targetHint', 'requestedScope'],
-        message: 'a scope change requires the requested effective scope',
-      });
-    }
-    if (
-      request.kind !== 'CHANGE_SCOPE' &&
-      request.targetHint?.kind === 'COGNITION_ID' &&
-      (request.targetHint.requestedScope !== undefined ||
-        request.targetHint.scopeAgentRegistrationId !== undefined ||
-        request.targetHint.scopeAuthorizationBasis !== undefined)
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['targetHint', 'requestedScope'],
-        message: 'only a scope change carries an effective scope',
-      });
-    }
-    if (
-      request.targetHint?.kind === 'COGNITION_ID' &&
-      request.targetHint.requestedScope === 'PROJECT_AGENT' &&
-      (request.targetHint.scopeAgentRegistrationId === undefined ||
-        request.targetHint.scopeAgentRegistrationId === null)
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['targetHint', 'scopeAgentRegistrationId'],
-        message: 'a project-agent scope requires an agent registration',
-      });
-    }
-    if (
-      request.targetHint?.kind === 'COGNITION_ID' &&
-      request.targetHint.requestedScope !== undefined &&
-      request.targetHint.requestedScope !== 'PROJECT_AGENT' &&
-      request.targetHint.scopeAgentRegistrationId !== undefined &&
-      request.targetHint.scopeAgentRegistrationId !== null
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['targetHint', 'scopeAgentRegistrationId'],
-        message: 'only a project-agent scope carries an agent registration',
-      });
-    }
-    if (!direct && request.targetHint?.kind === 'COGNITION_ID') {
-      context.addIssue({
-        code: 'custom',
-        path: ['targetHint'],
-        message: 'evidence commands cannot target a cognition id',
-      });
-    }
-    if (
-      request.targetHint?.kind === 'COGNITION_ID' &&
-      request.targetHint.scopeAuthorizationBasis !== undefined &&
-      (request.channel !== 'BROWSER' || request.targetHint.requestedScope !== 'USER_GLOBAL')
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['targetHint', 'scopeAuthorizationBasis'],
-        message: 'only a browser-confirmed user-global scope may carry a scope authorization basis',
-      });
-    }
-  });
+  .superRefine(refineCognitionSubmitRequest);
 export type CognitionSubmitRequest = z.infer<typeof CognitionSubmitRequestSchema>;
 
 export interface CognitionSubmitReceipt {

@@ -16,6 +16,24 @@ import type {
   CognitionRevisionHeadRecord,
   ScopeAuthorizationProvenance,
 } from './cognition-persistence-contract.js';
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import type {
+  CognitionLexicalProjection,
+  DistillationSubjectRef,
+} from './cognition-contract.js';
+import type { DistillationStateRecord } from './cognition-persistence-contract.js';
+
+/** Narrow callbacks into the sole Cognition owner; orchestration services own no state. */
+export interface CognitionOrchestrationOwnerPort {
+  ensureSubject(ref: DistillationSubjectRef): DistillationStateRecord;
+  insertAutomaticOperation(
+    subjectKey: string,
+    priority: number,
+    sourceRevisionId: string | null,
+  ): string;
+  readLexicalProjection(revisionId: string): CognitionLexicalProjection | null;
+  renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean;
+}
 
 export const USER_CONFIRMATION_REQUIRED_TYPES = [
   'UserPreference',

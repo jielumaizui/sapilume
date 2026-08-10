@@ -34,14 +34,19 @@ import {
 } from './cognition-contract.js';
 import { CognitionContextReadFacade } from './cognition-context-read-facade.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
-import { CognitionExplicitPipeline } from './cognition-explicit-pipeline.js';
+import { CognitionExplicitCoordinator } from './cognition-explicit-coordinator.js';
+import { CognitionDirectCommandCoordinator } from './cognition-direct-command-coordinator.js';
+import { CognitionAutomaticWorker } from './cognition-automatic-worker.js';
+import { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
+import { CognitionRelationPolicy } from './cognition-relation-policy.js';
+import { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 import {
   CognitionHeadConflict,
+  type CognitionOrchestrationOwnerPort,
 } from './cognition-orchestration-internals.js';
 
 export type { CognitionScopeAuthorizationPort } from './cognition-authorization-port.js';
 export type { CognitionDependencies } from './cognition-dependencies.js';
-
 import type {
   CognitionOperationRecord,
   CognitionInterpretationRecord,
@@ -123,18 +128,62 @@ const SOURCE_DELETION_RETRACTION_STATEMENT =
  * commit transaction re-checks evidence, the deletion barrier, the frozen
  * permission snapshot, the proposal identity and the expected head.
  */
-export class Cognition extends CognitionExplicitPipeline implements OwnerWorkParticipant, CognitionReadPort, LifecycleParticipant {
+export class Cognition implements OwnerWorkParticipant, CognitionReadPort, LifecycleParticipant {
   readonly participantId = 'cognition';
   readonly lane = 'MODEL' as const;
   private readonly contextReads: CognitionContextReadFacade;
+  private readonly provenance: CognitionSourceProvenancePolicy;
+  private readonly relations: CognitionRelationPolicy;
+  private readonly admission: CognitionAdmissionPolicy;
+  private readonly automatic: CognitionAutomaticWorker;
+  private readonly direct: CognitionDirectCommandCoordinator;
+  private readonly explicit: CognitionExplicitCoordinator;
 
-  constructor(dependencies: CognitionDependencies) {
-    super(dependencies);
+  constructor(private readonly dependencies: CognitionDependencies) {
+    const owner: CognitionOrchestrationOwnerPort = {
+      ensureSubject: (ref) => this.ensureSubject(ref),
+      insertAutomaticOperation: (subjectKey, priority, sourceRevisionId) =>
+        this.insertAutomaticOperation(subjectKey, priority, sourceRevisionId),
+      readLexicalProjection: (revisionId) => this.readLexicalProjection(revisionId),
+      renewClaim: (claim, leaseUntilMs) => this.renewClaim(claim, leaseUntilMs),
+    };
+    this.provenance = new CognitionSourceProvenancePolicy(dependencies);
+    this.relations = new CognitionRelationPolicy(dependencies, owner, this.provenance);
+    this.admission = new CognitionAdmissionPolicy(
+      dependencies,
+      owner,
+      this.provenance,
+    );
+    this.automatic = new CognitionAutomaticWorker(
+      dependencies,
+      owner,
+      this.admission,
+      this.relations,
+      this.provenance,
+    );
+    this.direct = new CognitionDirectCommandCoordinator(
+      dependencies,
+      this.admission,
+      this.provenance,
+    );
+    this.explicit = new CognitionExplicitCoordinator(
+      dependencies,
+      owner,
+      this.admission,
+      this.automatic,
+      this.direct,
+      this.relations,
+      this.provenance,
+    );
     this.contextReads = new CognitionContextReadFacade({
       repository: dependencies.repository,
       sourceEvidence: dependencies.sourceEvidence,
       dataLifecycle: dependencies.dataLifecycle,
     });
+  }
+
+  private get repository() {
+    return this.dependencies.repository;
   }
 
   // ---- submit / status (the unified entry) ----
@@ -167,7 +216,7 @@ export class Cognition extends CognitionExplicitPipeline implements OwnerWorkPar
           replayed: true,
         };
       }
-      const targetHint = this.captureDirectTargetHead(input);
+      const targetHint = this.direct.captureDirectTargetHead(input);
       const now = Date.now();
       const triggerId = randomUUID();
       const operationId = randomUUID();
@@ -321,7 +370,7 @@ export class Cognition extends CognitionExplicitPipeline implements OwnerWorkPar
     })[];
   } | null {
     const head = this.dependencies.repository.getCurrentHead(cognitionId);
-    if (head === null || !this.headVisibleInProject(head, projectId)) return null;
+    if (head === null || !this.admission.headVisibleInProject(head, projectId)) return null;
     const revisions = this.readCurrent([head.revisionId]);
     const revision = revisions[0];
     if (revision === undefined) return null;
@@ -492,8 +541,8 @@ export class Cognition extends CognitionExplicitPipeline implements OwnerWorkPar
       return null;
     }
     const evidence = this.repository.listRevisionEvidenceRefs(revisionId);
-    const refs = this.resolveRefSources(head.scopeProjectId, evidence);
-    if (refs.length !== evidence.length || this.deletionBarrierTripped(refs, 0)) {
+    const refs = this.provenance.resolve(head.scopeProjectId, evidence);
+    if (refs.length !== evidence.length || this.provenance.barrierTripped(refs, 0)) {
       return null;
     }
     return {
@@ -582,27 +631,6 @@ export class Cognition extends CognitionExplicitPipeline implements OwnerWorkPar
     return String(this.dependencies.lexicalReceipts.writtenWatermark());
   }
 
-  /** Resolves owner-unknown source ids of raw provenance links through the evidence port. */
-  protected resolveRefSources(
-    projectId: string,
-    links: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[],
-  ): readonly CognitionTargetSpanRef[] {
-    if (links.length === 0) {
-      return [];
-    }
-    const bundle = this.dependencies.sourceEvidence.read({
-      mode: 'EXACT_SPANS',
-      projectId,
-      purpose: 'AUTOMATIC_COVERAGE',
-      evidenceSpanIds: links.map((link) => link.evidenceSpanId),
-    });
-    return bundle.spans.map((span) => ({
-      evidenceSpanId: span.evidenceSpanId,
-      sourceRevisionId: span.sourceRevisionId,
-      sourceId: span.sourceId,
-    }));
-  }
-
   // ---- OwnerWorkParticipant (MODEL lane) ----
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
@@ -670,7 +698,7 @@ export class Cognition extends CognitionExplicitPipeline implements OwnerWorkPar
     ) {
       throw new CognitionWorkInvariantViolation(claim.workId);
     }
-    await this.driveClaimed(claim, signal);
+    await this.explicit.driveClaimed(claim, signal);
     const after = this.dependencies.repository.getOperation(claim.workId);
     if (after !== null && after.claimToken === claim.claimToken) {
       // A successful pass must have released the claim (terminal or re-queued).
@@ -693,16 +721,10 @@ export class Cognition extends CognitionExplicitPipeline implements OwnerWorkPar
     }
     const attempts = row.retryCount + 1;
     if (attempts >= this.dependencies.retryPolicy.maxAttempts) {
-      this.dependencies.repository.transact(() => {
-        // A model/structural failure of a planned window becomes a HOLE; the
-        // contiguous cursor never advances past it.
-        this.recordModelFailureHole(row);
-        const command = this.dependencies.repository.findCommandByOperationId(row.operationId);
-        this.transitionTerminalLocked(row, claim.claimToken, command?.commandId ?? null, {
-          state: 'failed',
-          finalResult: 'FAILED',
-          detailCode: failure.errorCode,
-        });
+      this.admission.terminate(row, claim.claimToken, {
+        state: 'failed',
+        finalResult: 'FAILED',
+        detailCode: failure.errorCode,
       });
       this.dependencies.onTerminalFailure?.({
         operationId: row.operationId,
@@ -863,10 +885,10 @@ export class Cognition extends CognitionExplicitPipeline implements OwnerWorkPar
       const retained = evidence.filter(
         (ref) => !suspendedSourceRevisionIds.has(ref.sourceRevisionId),
       );
-      const retainedRefs = this.resolveRefSources(head.scopeProjectId, retained);
+      const retainedRefs = this.provenance.resolve(head.scopeProjectId, retained);
       if (
         retainedRefs.length !== retained.length ||
-        this.deletionBarrierTripped(retainedRefs, 0)
+        this.provenance.barrierTripped(retainedRefs, 0)
       ) {
         // A different barrier has overtaken this re-evaluation. Failing the
         // participant preserves the original barrier and retries visibly;
@@ -932,26 +954,4 @@ export class Cognition extends CognitionExplicitPipeline implements OwnerWorkPar
     }
   }
 
-  // ---- The state machine drive ----
-
-}
-
-/**
- * Separate lifecycle receipt for the durable suspended state. It is a thin
- * Cognition-owned adapter, not a second state owner: all facts stay in the
- * Cognition repository and the following `Cognition` participant performs
- * the successor/retraction transaction.
- */
-export class CognitionSourceChangeSuspender implements LifecycleParticipant {
-  readonly participantId = 'cognition-source-change-suspender';
-
-  constructor(private readonly cognition: Cognition) {}
-
-  supports(operation: LifecycleOperation): boolean {
-    return this.cognition.supports(operation);
-  }
-
-  apply(operation: LifecycleOperation): ParticipantResult {
-    return this.cognition.suspendSourceChange(operation);
-  }
 }

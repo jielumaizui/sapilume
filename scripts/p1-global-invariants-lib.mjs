@@ -8,7 +8,7 @@ const TEXT_EXTENSIONS = new Set([...SOURCE_EXTENSIONS, '.css', '.json']);
 
 export const BASELINE_PROJECT_CEILINGS = Object.freeze({
   AgentRuntime: { files: 2, occurrences: 17 },
-  Cognition: { files: 12, occurrences: 143 },
+  Cognition: { files: 13, occurrences: 135 },
   CompositionPlatform: { files: 6, occurrences: 13 },
   ConnectorBridge: { files: 3, occurrences: 11 },
   ConnectorGateway: { files: 6, occurrences: 83 },
@@ -17,7 +17,7 @@ export const BASELINE_PROJECT_CEILINGS = Object.freeze({
   DataLifecycle: { files: 2, occurrences: 43 },
   LoopbackHttp: { files: 5, occurrences: 194 },
   OtherProduction: { files: 4, occurrences: 29 },
-  SharedContracts: { files: 1, occurrences: 23 },
+  SharedContracts: { files: 2, occurrences: 23 },
   SourceEvidence: { files: 4, occurrences: 134 },
   SqliteAdapters: { files: 11, occurrences: 264 },
   SupportProjection: { files: 9, occurrences: 242 },
@@ -37,12 +37,7 @@ export const BASELINE_SCCS = Object.freeze([
   ]),
 ]);
 
-export const BASELINE_COGNITION_INHERITANCE = Object.freeze([
-  'apps/core/src/modules/cognition/cognition-admission-orchestrator.ts:CognitionAdmissionOrchestrator>CognitionAutomaticCoverage',
-  'apps/core/src/modules/cognition/cognition-direct-command-pipeline.ts:CognitionDirectCommandPipeline>CognitionAdmissionOrchestrator',
-  'apps/core/src/modules/cognition/cognition-explicit-pipeline.ts:CognitionExplicitPipeline>CognitionDirectCommandPipeline',
-  'apps/core/src/modules/cognition/cognition.ts:Cognition>CognitionExplicitPipeline',
-]);
+export const BASELINE_COGNITION_INHERITANCE = Object.freeze([]);
 
 export const BASELINE_GET_WRITE_CALLS = Object.freeze([
   'apps/core/src/adapters/loopback-http/source-cognition-routes.ts:synchronizeForRead',
@@ -72,7 +67,6 @@ export const BASELINE_LARGE_FILE_CEILINGS = Object.freeze({
   'apps/core/src/adapters/sqlite/backup-restore-support.ts': 1_104,
   'apps/core/src/adapters/sqlite/source-evidence-repository.ts': 1_009,
   'apps/core/src/adapters/loopback-http/control-center-contract.ts': 1_000,
-  'apps/core/src/modules/cognition/cognition-admission-orchestrator.ts': 978,
   'apps/control-center/src/api/control-center-client.ts': 973,
   'apps/core/src/composition/installer.ts': 969,
   'apps/core/src/modules/cognition/cognition.ts': 957,

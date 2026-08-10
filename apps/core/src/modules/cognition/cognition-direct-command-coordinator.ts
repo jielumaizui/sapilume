@@ -12,14 +12,21 @@ import {
   CognitionHeadConflict,
   isDirectCognitionCommand,
 } from './cognition-orchestration-internals.js';
-import { CognitionAdmissionOrchestrator } from './cognition-admission-orchestrator.js';
+import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
+import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 
-export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionOrchestrator {
-  protected constructor(dependencies: CognitionDependencies) {
-    super(dependencies);
+export class CognitionDirectCommandCoordinator {
+  constructor(
+    private readonly dependencies: CognitionDependencies,
+    private readonly admission: CognitionAdmissionPolicy,
+    private readonly provenance: CognitionSourceProvenancePolicy,
+  ) {}
+
+  private get repository() {
+    return this.dependencies.repository;
   }
 
-  protected captureDirectTargetHead(
+  captureDirectTargetHead(
     input: ReturnType<typeof CognitionSubmitRequestSchema.parse>,
   ): CognitionTargetHint | null {
     if (
@@ -30,7 +37,7 @@ export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionO
       return input.targetHint;
     }
     const head = this.dependencies.repository.getCurrentHead(input.targetHint.cognitionId);
-    if (head === null || !this.headVisibleInProject(head, input.projectId)) {
+    if (head === null || !this.admission.headVisibleInProject(head, input.projectId)) {
       return { ...input.targetHint, expectedRevisionId: undefined };
     }
     return { ...input.targetHint, expectedRevisionId: head.revisionId };
@@ -43,16 +50,16 @@ export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionO
    * CAS at commit, deliberately without the semantic rebase used for model
    * reinforcement.
    */
-  protected applyDirectCommandPhase(
+  applyDirectCommandPhase(
     claimToken: string,
     operation: CognitionOperationRecord,
   ): void {
-    const command = this.requireCommand(operation.operationId);
+    const command = this.admission.requireCommand(operation.operationId);
     if (!isDirectCognitionCommand(command.kind)) {
       throw new CognitionStateCorrupt();
     }
     if (command.projectId === null) {
-      this.terminate(operation, claimToken, {
+      this.admission.terminate(operation, claimToken, {
         state: 'needs_scope',
         finalResult: 'NEEDS_SCOPE',
         detailCode: 'PROJECT_UNRESOLVED',
@@ -62,7 +69,7 @@ export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionO
     const projectId = command.projectId;
     const target = command.targetHint;
     if (target?.kind !== 'COGNITION_ID' || target.expectedRevisionId === undefined) {
-      this.terminate(operation, claimToken, {
+      this.admission.terminate(operation, claimToken, {
         state: 'needs_target',
         finalResult: 'NEEDS_TARGET',
         detailCode: 'COGNITION_HEAD_UNRESOLVED',
@@ -81,7 +88,7 @@ export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionO
         }
         const head = this.repository.getCurrentHead(target.cognitionId);
         if (head !== null && this.dependencies.repository.isSourceChangeSuspended(head.cognitionId)) {
-          this.transitionTerminalLocked(current, claimToken, command.commandId, {
+          this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
             state: 'needs_target',
             finalResult: 'NEEDS_TARGET',
             detailCode: 'COGNITION_TARGET_SUSPENDED_SOURCE_CHANGE',
@@ -92,9 +99,9 @@ export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionO
           head === null ||
           !head.isCurrentHead ||
           head.deleted ||
-          !this.headVisibleInProject(head, projectId)
+          !this.admission.headVisibleInProject(head, projectId)
         ) {
-          this.transitionTerminalLocked(current, claimToken, command.commandId, {
+          this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
             state: 'needs_target',
             finalResult: 'NEEDS_TARGET',
             detailCode: 'COGNITION_TARGET_UNAVAILABLE',
@@ -102,7 +109,7 @@ export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionO
           return;
         }
         if (head.revisionId !== target.expectedRevisionId) {
-          this.transitionTerminalLocked(current, claimToken, command.commandId, {
+          this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
             state: 'conflict',
             finalResult: 'CONFLICT_RETRY_REQUIRED',
             detailCode: 'COGNITION_HEAD_MOVED',
@@ -110,7 +117,7 @@ export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionO
           return;
         }
         if (head.lifecycle === 'WITHDRAWN') {
-          this.transitionTerminalLocked(current, claimToken, command.commandId, {
+          this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
             state: command.kind === 'FORGET' ? 'completed' : 'needs_target',
             finalResult: command.kind === 'FORGET' ? 'NO_CHANGE' : 'NEEDS_TARGET',
             detailCode:
@@ -122,12 +129,12 @@ export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionO
           return;
         }
         const evidence = this.repository.listRevisionEvidenceRefs(head.revisionId);
-        const resolvedRefs = this.resolveRefSources(head.scopeProjectId, evidence);
+        const resolvedRefs = this.provenance.resolve(head.scopeProjectId, evidence);
         if (
           resolvedRefs.length !== evidence.length ||
-          this.deletionBarrierTripped(resolvedRefs, current.observedDeletionGeneration)
+          this.provenance.barrierTripped(resolvedRefs, current.observedDeletionGeneration)
         ) {
-          this.transitionTerminalLocked(current, claimToken, command.commandId, {
+          this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
             state: 'discarded_deleted_generation',
             finalResult: 'REFUSED',
             detailCode: 'DISCARDED_DELETED_GENERATION',
@@ -160,7 +167,7 @@ export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionO
         if (command.kind === 'CORRECT') {
           statement = normalizeStatementText(command.commandText);
           if (statement === normalizeStatementText(head.statement)) {
-            this.transitionTerminalLocked(current, claimToken, command.commandId, {
+            this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
               state: 'completed',
               finalResult: 'NO_CHANGE',
               detailCode: 'CORRECTION_MATCHES_CURRENT_HEAD',
@@ -174,7 +181,7 @@ export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionO
           }
           const authorizer = this.dependencies.scopeAuthorization;
           if (authorizer === undefined) {
-            this.transitionTerminalLocked(current, claimToken, command.commandId, {
+            this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
               state: 'needs_scope',
               finalResult: 'NEEDS_SCOPE',
               detailCode: 'SCOPE_AUTHORIZATION_UNAVAILABLE',
@@ -200,7 +207,7 @@ export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionO
               ? null
               : { kind: authorized.authorizationBasis, commandId: authorized.authorizationCommandId };
           } catch {
-            this.transitionTerminalLocked(current, claimToken, command.commandId, {
+            this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
               state: 'needs_scope',
               finalResult: 'NEEDS_SCOPE',
               detailCode: 'SCOPE_TARGET_UNAUTHORIZED',
@@ -211,7 +218,7 @@ export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionO
             effectiveScope === head.effectiveScope &&
             scopeAgentRegistrationId === head.scopeAgentRegistrationId
           ) {
-            this.transitionTerminalLocked(current, claimToken, command.commandId, {
+            this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
               state: 'completed',
               finalResult: 'NO_CHANGE',
               detailCode: 'SCOPE_MATCHES_CURRENT_HEAD',
@@ -262,7 +269,7 @@ export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionO
           supersedesRevisionId: head.revisionId,
           createdAtMs: now,
         });
-        this.transitionTerminalLocked(current, claimToken, command.commandId, {
+        this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
           state: 'completed',
           finalResult: 'SAVED',
           detailCode:
@@ -277,7 +284,7 @@ export abstract class CognitionDirectCommandPipeline extends CognitionAdmissionO
       });
     } catch (error) {
       if (error instanceof CognitionHeadConflict) {
-        this.terminate(operation, claimToken, {
+        this.admission.terminate(operation, claimToken, {
           state: 'conflict',
           finalResult: 'CONFLICT_RETRY_REQUIRED',
           detailCode: 'COGNITION_HEAD_MOVED',

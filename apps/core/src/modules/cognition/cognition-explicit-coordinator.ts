@@ -22,10 +22,15 @@ import {
 } from './cognition-configuration.js';
 import type { CognitionOperationRecord } from './cognition-persistence-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
-import { CognitionDirectCommandPipeline } from './cognition-direct-command-pipeline.js';
+import type { CognitionDirectCommandCoordinator } from './cognition-direct-command-coordinator.js';
+import type { CognitionAutomaticWorker } from './cognition-automatic-worker.js';
+import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
+import type { CognitionRelationPolicy } from './cognition-relation-policy.js';
+import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 import {
   ClaimLostDuringModelCall,
   CognitionHeadConflict,
+  type CognitionOrchestrationOwnerPort,
   isDirectCognitionCommand,
   type AdmittedInterpretation,
   type ProposalCommitOutcome,
@@ -33,14 +38,18 @@ import {
 
 const DRIVE_PASS_STATE_GUARD = 8;
 
-export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPipeline {
-  protected constructor(dependencies: CognitionDependencies) {
-    super(dependencies);
-  }
+export class CognitionExplicitCoordinator {
+  constructor(
+    private readonly dependencies: CognitionDependencies,
+    private readonly owner: CognitionOrchestrationOwnerPort,
+    private readonly admission: CognitionAdmissionPolicy,
+    private readonly automatic: CognitionAutomaticWorker,
+    private readonly direct: CognitionDirectCommandCoordinator,
+    private readonly relations: CognitionRelationPolicy,
+    private readonly provenance: CognitionSourceProvenancePolicy,
+  ) {}
 
-  abstract renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean;
-
-  protected async driveClaimed(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
+  async driveClaimed(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
     for (let guard = 0; guard < DRIVE_PASS_STATE_GUARD; guard += 1) {
       const current = this.dependencies.repository.getOperation(claim.workId);
       if (current === null || current.claimToken !== claim.claimToken) {
@@ -54,9 +63,9 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
         case 'received':
         case 'waiting_for_evidence':
           if (automatic) {
-            this.planWindowPhase(claim.claimToken, current);
+            this.automatic.planWindowPhase(claim.claimToken, current);
           } else if (command !== null && isDirectCognitionCommand(command.kind)) {
-            this.applyDirectCommandPhase(claim.claimToken, current);
+            this.direct.applyDirectCommandPhase(claim.claimToken, current);
           } else {
             this.resolveTargetPhase(claim.claimToken, current);
           }
@@ -67,7 +76,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
           continue;
         case 'applying':
           if (automatic) {
-            this.applyAutomaticPhase(claim.claimToken, current);
+            this.automatic.applyAutomaticPhase(claim.claimToken, current);
           } else {
             this.applyPhase(claim.claimToken, current);
           }
@@ -84,12 +93,12 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
     claimToken: string,
     operation: CognitionOperationRecord,
   ): void {
-    const command = this.requireCommand(operation.operationId);
+    const command = this.admission.requireCommand(operation.operationId);
     const terminateAs = (
       state: 'needs_target' | 'needs_scope' | 'discarded_deleted_generation',
       detailCode: string,
     ): void => {
-      this.terminate(operation, claimToken, {
+      this.admission.terminate(operation, claimToken, {
         state,
         finalResult: TERMINAL_STATE_TO_FINAL_RESULT[state],
         detailCode,
@@ -119,7 +128,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
       // The barrier observation was frozen at submit: any barrier — older
       // than the command or landing right now — refuses the work instead of
       // resurrecting deleted content into a cognition.
-      if (this.deletionBarrierTripped(refs, operation.observedDeletionGeneration)) {
+      if (this.provenance.barrierTripped(refs, operation.observedDeletionGeneration)) {
         terminateAs('discarded_deleted_generation', 'DISCARDED_DELETED_GENERATION');
         return;
       }
@@ -174,7 +183,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
         waitOrTimeout('TARGET_EVIDENCE_REF_NOT_FOUND');
         return;
       }
-      if (bundle.spans.some((span) => !span.eligibleForCognition || !this.modelRoleFor(span.role))) {
+      if (bundle.spans.some((span) => !span.eligibleForCognition || !this.admission.modelRoleFor(span.role))) {
         terminateAs('needs_target', 'TARGET_EVIDENCE_INELIGIBLE');
         return;
       }
@@ -204,7 +213,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
       terminateAs('needs_target', 'TARGET_QUOTE_AMBIGUOUS');
       return;
     }
-    if (!resolution.span.eligibleForCognition || !this.modelRoleFor(resolution.span.role)) {
+    if (!resolution.span.eligibleForCognition || !this.admission.modelRoleFor(resolution.span.role)) {
       terminateAs('needs_target', 'TARGET_EVIDENCE_INELIGIBLE');
       return;
     }
@@ -224,7 +233,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
     signal: AbortSignal,
   ): Promise<void> {
     const command = this.dependencies.repository.findCommandByOperationId(operation.operationId);
-    const projectId = command?.projectId ?? this.subjectOf(operation).projectId;
+    const projectId = command?.projectId ?? this.admission.subjectOf(operation).projectId;
     if (command !== null && command.projectId === null) {
       throw new CognitionStateCorrupt();
     }
@@ -236,7 +245,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
       COGNITION_INTERPRETATION_MAX_ROUNDS_KEY,
     );
     if (operation.interpretationRounds >= maxRounds) {
-      this.terminate(operation, claim.claimToken, {
+      this.admission.terminate(operation, claim.claimToken, {
         state: 'failed',
         finalResult: 'FAILED',
         detailCode: 'COGNITION_INTERPRETATION_ROUNDS_EXHAUSTED',
@@ -249,8 +258,8 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
       return;
     }
     // The delete barrier precedes any model call, unconditionally.
-    if (this.deletionBarrierTripped(refs, operation.observedDeletionGeneration)) {
-      this.terminate(operation, claim.claimToken, {
+    if (this.provenance.barrierTripped(refs, operation.observedDeletionGeneration)) {
+      this.admission.terminate(operation, claim.claimToken, {
         state: 'discarded_deleted_generation',
         finalResult: 'REFUSED',
         detailCode: 'DISCARDED_DELETED_GENERATION',
@@ -259,7 +268,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
     }
     const model = await this.dependencies.modelResolver();
     if (model === null) {
-      this.terminate(operation, claim.claimToken, {
+      this.admission.terminate(operation, claim.claimToken, {
         state: 'blocked_model_setup',
         finalResult: 'MODEL_SETUP_REQUIRED',
         detailCode: null,
@@ -284,7 +293,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
         },
       });
       if (!eligibility.eligible) {
-        this.terminate(operation, claim.claimToken, {
+        this.admission.terminate(operation, claim.claimToken, {
           state: 'blocked_permission',
           finalResult: 'MODEL_PERMISSION_REQUIRED',
           detailCode: null,
@@ -317,15 +326,15 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
     // before the model call, so no round is burned on a stale index.
     let requestCandidates: CognitionModelCandidateRevision[];
     try {
-      requestCandidates = this.recallRequestCandidates(command, operation, spansBundle, projectId);
+      requestCandidates = this.relations.recallRequestCandidates(command, operation, spansBundle, projectId);
     } catch (error) {
       if (error instanceof CognitionLexicalIndexStale) {
-        this.deferInterpretForStaleLexicalIndex(operation, claim.claimToken);
+        this.admission.deferInterpretForStaleLexicalIndex(operation, claim.claimToken);
         return;
       }
       throw error;
     }
-    const request = this.buildModelRequest(command, operation, spansBundle, round, requestCandidates);
+    const request = this.admission.buildModelRequest(command, operation, spansBundle, round, requestCandidates);
     this.dependencies.repository.transitionOperation(operation.operationId, claim.claimToken, {
       state: 'interpreting',
       interpretationRounds: round,
@@ -340,7 +349,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
     // the post-response owner transaction. Without this CAS renewal, a valid
     // 120s model timeout is silently clipped by the normal 30s work lease.
     const settlementLeaseMs = Math.max(1, claim.leaseUntilMs - startedAtMs);
-    if (!this.renewClaim(claim, deadlineMs + settlementLeaseMs)) {
+    if (!this.owner.renewClaim(claim, deadlineMs + settlementLeaseMs)) {
       // Another owner/recovery path won the claim before model I/O. It owns
       // the next transition; never send a duplicated request under a stale
       // token.
@@ -348,7 +357,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
     }
     try {
       const result = await model.adapter.interpret(request, { deadlineMs, signal });
-      const batch = this.validateModelBatch(result.batch, request, result.httpAttempts);
+      const batch = this.admission.validateModelBatch(result.batch, request, result.httpAttempts);
       const latencyMs = Date.now() - startedAtMs;
       const modelCallId = randomUUID();
       // Claim-lost rollback: a delete sweep that landed mid-call wins; the
@@ -438,7 +447,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
             createdAtMs: Date.now(),
           });
         });
-        this.terminate(operation, claim.claimToken, {
+        this.admission.terminate(operation, claim.claimToken, {
           state: 'failed',
           finalResult: 'FAILED',
           detailCode: error.code,
@@ -456,7 +465,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
 
   /** applying → completed | discarded | failed (the commit transaction). */
   private applyPhase(claimToken: string, operation: CognitionOperationRecord): void {
-    const command = this.requireCommand(operation.operationId);
+    const command = this.admission.requireCommand(operation.operationId);
     if (command.projectId === null) {
       throw new CognitionStateCorrupt();
     }
@@ -589,14 +598,14 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
     }
     if (admitted.length === 0) {
       if (skippedTaskLocal > 0 && skippedUncertain === 0 && skippedCapped === 0) {
-        this.terminate(operation, claimToken, {
+        this.admission.terminate(operation, claimToken, {
           state: 'completed',
           finalResult: 'NO_CHANGE',
           detailCode: 'TASK_LOCAL_ONLY',
         });
         return;
       }
-      this.terminate(operation, claimToken, {
+      this.admission.terminate(operation, claimToken, {
         state: 'failed',
         finalResult: 'FAILED',
         detailCode: 'COGNITION_NO_ADMISSIBLE_INTERPRETATION',
@@ -637,8 +646,8 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
       const evidenceGone =
         spansNow.spans.length !== winner.citedSpanIds.length ||
         spansNow.spans.some((span) => !span.eligibleForCognition);
-      if (this.deletionBarrierTripped(refs, current.observedDeletionGeneration)) {
-        this.transitionTerminalLocked(current, claimToken, command.commandId, {
+      if (this.provenance.barrierTripped(refs, current.observedDeletionGeneration)) {
+        this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
           state: 'discarded_deleted_generation',
           finalResult: 'REFUSED',
           detailCode: 'DISCARDED_DELETED_GENERATION',
@@ -646,14 +655,14 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
         return 'DONE';
       }
       if (evidenceGone) {
-        this.transitionTerminalLocked(current, claimToken, command.commandId, {
+        this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
           state: 'failed',
           finalResult: 'FAILED',
           detailCode: 'COGNITION_EVIDENCE_VANISHED',
         });
         return 'DONE';
       }
-      const decision = this.decideProposalCommit(
+      const decision = this.relations.decideProposalCommit(
         {
           operation,
           admitted: winner,
@@ -666,7 +675,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
         },
         { byIdentity: new Map(), byDigest: new Map() },
       );
-      const appliedRevisionId = this.applyProposalDecision(operation, decision, now, {
+      const appliedRevisionId = this.admission.applyProposalDecision(operation, decision, now, {
         spent: 0,
         max: this.dependencies.configuration.effective(COGNITION_SEMANTIC_REBASE_MAX_KEY),
       });
@@ -686,7 +695,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
               };
       if (outcome.outcome === 'NO_CHANGE') {
         // Exact idempotent convergence (command replay or a Hook/MCP race).
-        this.transitionTerminalLocked(current, claimToken, command.commandId, {
+        this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
           state: 'completed',
           finalResult: 'NO_CHANGE',
           detailCode: 'NO_CHANGE_IDEMPOTENT',
@@ -696,7 +705,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
       }
       // A handled explicit target is recorded as a non-contiguous EXPLICIT
       // segment; it never advances the AUTOMATIC cursor.
-      this.recordExplicitSegments(
+      this.admission.recordExplicitSegments(
         winner.citedSpanIds.map((spanId) => {
           const ref = refsById.get(spanId);
           if (ref === undefined) {
@@ -739,7 +748,7 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
           });
         }
       }
-      this.transitionTerminalLocked(current, claimToken, command.commandId, {
+      this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
         state: 'completed',
         finalResult:
           outcome.outcome === 'REINFORCED'
@@ -762,11 +771,11 @@ export abstract class CognitionExplicitPipeline extends CognitionDirectCommandPi
       if (error instanceof CognitionLexicalIndexStale) {
         // The lexical watermark lags: retry with a bound, never dedupe
         // against a stale index or a bare statement digest.
-        this.deferForStaleLexicalIndex(operation, claimToken);
+        this.automatic.deferForStaleLexicalIndex(operation, claimToken);
         return;
       }
       if (error instanceof CognitionHeadConflict) {
-        this.terminate(operation, claimToken, {
+        this.admission.terminate(operation, claimToken, {
           state: 'conflict',
           finalResult: 'CONFLICT_RETRY_REQUIRED',
           detailCode: null,

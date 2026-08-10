@@ -38,10 +38,8 @@ import { Context } from '../modules/context/context.js';
 import { ContextConfiguration } from '../modules/context/context-configuration.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
-import {
-  Cognition,
-  CognitionSourceChangeSuspender,
-} from '../modules/cognition/cognition.js';
+import { Cognition } from '../modules/cognition/cognition.js';
+import { CognitionSourceChangeSuspender } from '../modules/cognition/cognition-source-change-suspender.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition-configuration.js';
 import type { CognitionModelResolution } from '../modules/cognition/cognition-persistence-contract.js';
 import {

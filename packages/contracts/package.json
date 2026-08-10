@@ -15,6 +15,10 @@
     "./credential-account": {
       "types": "./src/credential-account.ts",
       "import": "./dist/credential-account.js"
+    },
+    "./cognition-command-contract": {
+      "types": "./src/cognition-command-contract.ts",
+      "import": "./dist/cognition-command-contract.js"
     }
   },
   "scripts": {

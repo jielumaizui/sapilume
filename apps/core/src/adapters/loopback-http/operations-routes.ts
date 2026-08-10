@@ -46,8 +46,8 @@ import {
 } from '../../modules/cognition/cognition-model-port.js';
 import {
   ConfigurationRevisionConflict,
-} from '../../modules/source-evidence/source-evidence-contract.js';
-import { ConfigurationValueInvalid } from '../../modules/source-evidence/source-evidence.js';
+  ConfigurationValueInvalid,
+} from '../../application/configuration-store.js';
 import {
   ModelProfileEndpointInvalid,
   ModelProfileUnknown,

@@ -1,7 +1,7 @@
 import type { SourceDeletionTarget } from '../data-lifecycle/data-lifecycle.js';
 import type { EvidenceBundle, EvidenceReadRequest } from '../source-evidence/source-evidence-contract.js';
 import type { AllowedInfluence, CognitionType, TemporalValidity } from './cognition-model-port.js';
-import type { EffectiveCognitionScope } from './cognition-scope-contract.js';
+import type { EffectiveCognitionScope } from './cognition-contract.js';
 
 /** The head facts required by Context candidate re-verification. */
 export interface CognitionContextHeadRecord {

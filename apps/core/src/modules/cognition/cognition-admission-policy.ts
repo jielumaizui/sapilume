@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { sourceDeletionBarrierKey } from '../data-lifecycle/data-lifecycle-contract.js';
 import type {
   EvidenceBundle,
 } from '../source-evidence/source-evidence-contract.js';
@@ -7,17 +6,13 @@ import {
   CognitionModelEvidenceTimeSchema,
   CognitionInterpretationBatchSchema,
   CognitionModelPermanentFailure,
-  canonicalTemporalValidity,
   temporalValidityEquals,
   type CognitionModelCandidateRevision,
   type CognitionInterpretationBatch,
   type CognitionModelRequest,
   type CognitionModelSpanRole,
-  type CognitionType,
-  type TemporalValidity,
 } from './cognition-model-port.js';
 import {
-  COGNITION_RELATION_CANDIDATE_LIMIT,
   CognitionStateCorrupt,
   SOURCE_ROLE_ALLOWED_TYPES,
   TYPE_ALLOWED_INFLUENCE,
@@ -35,26 +30,30 @@ import type {
   DistillationStateRecord,
 } from './cognition-persistence-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
+import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 import {
   CognitionHeadConflict,
   USER_CONFIRMATION_REQUIRED_TYPES,
   digestOfStatement,
-  proposalIdentityOf,
   type AdmittedInterpretation,
   type ProposalDecision,
-  type ProposalDecisionBatch,
-  type ProposalDecisionNew,
   type ProposalDecisionReinforced,
   type TerminalFinalization,
+  type CognitionOrchestrationOwnerPort,
 } from './cognition-orchestration-internals.js';
-import { CognitionAutomaticCoverage } from './cognition-automatic-coverage.js';
 
-export abstract class CognitionAdmissionOrchestrator extends CognitionAutomaticCoverage {
-  protected constructor(dependencies: CognitionDependencies) {
-    super(dependencies);
+export class CognitionAdmissionPolicy {
+  constructor(
+    private readonly dependencies: CognitionDependencies,
+    private readonly owner: CognitionOrchestrationOwnerPort,
+    private readonly provenance: CognitionSourceProvenancePolicy,
+  ) {}
+
+  private get repository() {
+    return this.dependencies.repository;
   }
 
-  protected admitAutomaticInterpretations(
+  admitAutomaticInterpretations(
     interpretations: readonly CognitionInterpretationRecord[],
     refsById: ReadonlyMap<string, CognitionTargetSpanRef>,
     spanRoles: ReadonlyMap<string, keyof typeof SOURCE_ROLE_ALLOWED_TYPES>,
@@ -126,265 +125,12 @@ export abstract class CognitionAdmissionOrchestrator extends CognitionAutomaticC
   }
 
   /**
-   * The dedupe-close decision (reads only): exact duplicate → NO_CHANGE;
-   * semantic reinforcement → an immutable successor plan; otherwise a new
-   * cognition plan. The candidate port throws CognitionLexicalIndexStale
-   * while the watermark lags, and every candidate is re-judged against the
-   * owner truth — the FTS row is only ever a bounded ref. Batching keeps one
-   * window's own commits visible to each other before any write exists.
-   */
-  protected decideProposalCommit(
-    input: {
-      readonly operation: CognitionOperationRecord;
-      readonly admitted: AdmittedInterpretation;
-      readonly scopeProjectId: string;
-      readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
-      readonly refsById: ReadonlyMap<string, CognitionTargetSpanRef>;
-    },
-    batch: ProposalDecisionBatch,
-  ): ProposalDecision {
-    const { admitted, scopeProjectId } = input;
-    const identity = proposalIdentityOf(admitted, scopeProjectId);
-    const batched = batch.byIdentity.get(identity);
-    if (batched !== undefined) {
-      return { outcome: 'NO_CHANGE', cognitionId: batched };
-    }
-    const existing = this.dependencies.repository.findProposalByIdentity(identity);
-    if (existing !== null && existing.disposition === 'COMMITTED' && existing.cognitionId !== null) {
-      return { outcome: 'NO_CHANGE', cognitionId: existing.cognitionId };
-    }
-    const statementDigest = digestOfStatement(admitted.interpretation.statement);
-    const digestKey = [
-      admitted.interpretation.proposedType,
-      scopeProjectId,
-      admitted.scopeAgentRegistrationId ?? '',
-      statementDigest,
-      JSON.stringify(canonicalTemporalValidity(admitted.interpretation.temporalValidity)),
-    ].join(' ');
-    const batchedNew = batch.byDigest.get(digestKey);
-    if (batchedNew !== undefined) {
-      // The same statement already lands in this window: merge the extra
-      // evidence into the pending commit instead of duplicating the cognition.
-      for (const spanId of admitted.citedSpanIds) {
-        const ref = input.refsById.get(spanId);
-        if (ref === undefined) {
-          throw new CognitionStateCorrupt();
-        }
-        batchedNew.basisRefs.set(ref.evidenceSpanId, ref);
-      }
-      for (const revisionId of admitted.citedRevisionIds) {
-        batchedNew.citedRevisionIds.add(revisionId);
-      }
-      return { outcome: 'NO_CHANGE', cognitionId: batchedNew.cognitionId };
-    }
-    const candidates = this.dependencies.relationCandidates.relationCandidates({
-      statement: admitted.interpretation.statement,
-      type: admitted.interpretation.proposedType,
-      scopeProjectId,
-      scopeAgentRegistrationId: admitted.scopeAgentRegistrationId,
-      scopeMatch: 'EXACT',
-      limit: COGNITION_RELATION_CANDIDATE_LIMIT,
-    });
-    for (const candidate of candidates) {
-      const verified = this.verifiedCandidateHead(
-        candidate.revisionId,
-        admitted.interpretation.proposedType,
-        scopeProjectId,
-        admitted.scopeAgentRegistrationId,
-        admitted.interpretation.temporalValidity,
-        true,
-      );
-      if (verified === null) {
-        continue;
-      }
-      if (digestOfStatement(verified.head.statement) !== statementDigest) {
-        continue;
-      }
-      const decision = this.planReinforcement(
-        verified.head,
-        verified.basisRefs,
-        input,
-        identity,
-        existing,
-      );
-      batch.byIdentity.set(identity, verified.head.cognitionId);
-      return decision;
-    }
-    // F1-07: the model's relation judgment against a request candidate. The
-    // owner verifies it against the canonical head; an unverifiable claim is
-    // dropped and the candidate evaluates as a plain new cognition.
-    const claim =
-      admitted.interpretation.relationKind !== null &&
-      admitted.interpretation.relationRevisionId !== null
-        ? {
-            kind: admitted.interpretation.relationKind,
-            revisionId: admitted.interpretation.relationRevisionId,
-          }
-        : null;
-    let claimRelation: {
-      readonly kind: 'NARROWS' | 'CONTRADICTS';
-      readonly relatedRevisionId: string;
-    } | null = null;
-    if (claim !== null) {
-      const verified = this.verifiedCandidateHead(
-        claim.revisionId,
-        admitted.interpretation.proposedType,
-        scopeProjectId,
-        null,
-        admitted.interpretation.temporalValidity,
-        false,
-      );
-      if (verified !== null) {
-        if (
-          claim.kind === 'SAME' &&
-          verified.head.scopeAgentRegistrationId === admitted.scopeAgentRegistrationId
-        ) {
-          // A model-judged duplicate converges to a reinforcement even when
-          // the canonical statement digests differ.
-          const decision = this.planReinforcement(
-            verified.head,
-            verified.basisRefs,
-            input,
-            identity,
-            existing,
-          );
-          batch.byIdentity.set(identity, verified.head.cognitionId);
-          return decision;
-        }
-        if (
-          claim.kind === 'NARROWS' &&
-          verified.head.scopeAgentRegistrationId === null &&
-          admitted.scopeAgentRegistrationId !== null
-        ) {
-          claimRelation = { kind: 'NARROWS', relatedRevisionId: verified.head.revisionId };
-        }
-        if (
-          claim.kind === 'CONTRADICTS' &&
-          admitted.interpretation.proposedType === 'WorldClaim' &&
-          verified.head.scopeAgentRegistrationId === admitted.scopeAgentRegistrationId
-        ) {
-          claimRelation = { kind: 'CONTRADICTS', relatedRevisionId: verified.head.revisionId };
-        }
-      }
-    }
-    const basisRefs = new Map<string, CognitionTargetSpanRef>();
-    for (const spanId of admitted.citedSpanIds) {
-      const ref = input.refsById.get(spanId);
-      if (ref === undefined) {
-        throw new CognitionStateCorrupt();
-      }
-      basisRefs.set(ref.evidenceSpanId, ref);
-    }
-    const decision: ProposalDecisionNew = {
-      outcome: 'COMMITTED_NEW',
-      cognitionId: randomUUID(),
-      revisionId: randomUUID(),
-      existingProposal: existing,
-      admitted,
-      scopeProjectId,
-      assertion: input.assertion,
-      basisRefs,
-      citedRevisionIds: new Set(admitted.citedRevisionIds),
-      relation: claimRelation,
-    };
-    batch.byIdentity.set(identity, decision.cognitionId);
-    batch.byDigest.set(digestKey, decision);
-    return decision;
-  }
-
-  /**
-   * The owner re-judge of one candidate ref (FTS or model claim): current
-   * head of an ACTIVE cognition, not deleted, type and Project exact, basis
-   * resolvable and not behind a deletion barrier. With `scopeAgentExact` the
-   * Agent scope must match in both directions (the dedupe close); the claim
-   * path passes no Agent so each relation kind applies its own scope rule.
-   * Returns the head with its resolved basis refs.
-   */
-  private verifiedCandidateHead(
-    revisionId: string,
-    type: CognitionType,
-    scopeProjectId: string,
-    scopeAgentRegistrationId: string | null,
-    temporalValidity: TemporalValidity,
-    scopeAgentExact: boolean,
-  ): {
-    readonly head: CognitionRevisionHeadRecord;
-    readonly basisRefs: readonly CognitionTargetSpanRef[];
-  } | null {
-    const head = this.dependencies.repository.getRevisionHead(revisionId);
-    if (
-      head === null ||
-      !head.isCurrentHead ||
-      head.lifecycle !== 'ACTIVE' ||
-      head.deleted ||
-      head.type !== type ||
-      head.scopeProjectId !== scopeProjectId ||
-      !temporalValidityEquals(head.temporalValidity, temporalValidity)
-    ) {
-      return null;
-    }
-    if (scopeAgentExact && head.scopeAgentRegistrationId !== scopeAgentRegistrationId) {
-      return null;
-    }
-    if (
-      scopeAgentRegistrationId !== null &&
-      head.scopeAgentRegistrationId !== scopeAgentRegistrationId
-    ) {
-      return null;
-    }
-    const basis = this.dependencies.repository.listRevisionBasisRefs(head.revisionId);
-    const refs = this.resolveRefSources(scopeProjectId, basis);
-    if (refs.length !== basis.length || this.deletionBarrierTripped(refs, 0)) {
-      return null;
-    }
-    return { head, basisRefs: refs };
-  }
-
-  /** One immutable successor plan onto a verified head (merged BASIS union). */
-  private planReinforcement(
-    head: CognitionRevisionHeadRecord,
-    headBasisRefs: readonly CognitionTargetSpanRef[],
-    input: {
-      readonly admitted: AdmittedInterpretation;
-      readonly scopeProjectId: string;
-      readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
-      readonly refsById: ReadonlyMap<string, CognitionTargetSpanRef>;
-    },
-    identity: string,
-    existing: CognitionProposalRecord | null,
-  ): ProposalDecisionReinforced {
-    const merged = new Map<string, CognitionTargetSpanRef>();
-    for (const ref of headBasisRefs) {
-      merged.set(ref.evidenceSpanId, ref);
-    }
-    for (const spanId of input.admitted.citedSpanIds) {
-      const ref = input.refsById.get(spanId);
-      if (ref === undefined) {
-        throw new CognitionStateCorrupt();
-      }
-      merged.set(ref.evidenceSpanId, ref);
-    }
-    return {
-      outcome: 'REINFORCED',
-      cognitionId: head.cognitionId,
-      successorRevisionId: randomUUID(),
-      identity,
-      existingProposal: existing,
-      admitted: input.admitted,
-      scopeProjectId: input.scopeProjectId,
-      head,
-      mergedBasisRefs: [...merged.values()],
-      inputAssertion: input.assertion,
-    };
-  }
-
-  /**
    * Applies one decision inside the caller's transaction: the canonical
    * revision truth, the COMMITTED proposal and the content-free lexical
    * receipt commit together; the head moves by CAS only. Returns the applied
    * revision id (null for a NO_CHANGE convergence).
    */
-  protected applyProposalDecision(
+  applyProposalDecision(
     operation: CognitionOperationRecord,
     decision: ProposalDecision,
     nowMs: number,
@@ -536,10 +282,10 @@ export abstract class CognitionAdmissionOrchestrator extends CognitionAutomaticC
       const currentBasis = this.dependencies.repository.listRevisionBasisRefs(
         current.revisionId,
       );
-      const currentRefs = this.resolveRefSources(decision.scopeProjectId, currentBasis);
+      const currentRefs = this.provenance.resolve(decision.scopeProjectId, currentBasis);
       if (
         currentRefs.length !== currentBasis.length ||
-        this.deletionBarrierTripped(currentRefs, 0)
+        this.provenance.barrierTripped(currentRefs, 0)
       ) {
         throw new CognitionHeadConflict();
       }
@@ -604,7 +350,7 @@ export abstract class CognitionAdmissionOrchestrator extends CognitionAutomaticC
    * a non-contiguous segment. The AUTOMATIC cursor never moves here, and the
    * later automatic window converges through the same proposal identity.
    */
-  protected recordExplicitSegments(
+  recordExplicitSegments(
     refs: readonly CognitionTargetSpanRef[],
     operationId: string,
     nowMs: number,
@@ -650,7 +396,7 @@ export abstract class CognitionAdmissionOrchestrator extends CognitionAutomaticC
       groups.set(key, group);
     }
     for (const [subjectKey, group] of groups) {
-      this.ensureSubject(group.ref);
+      this.owner.ensureSubject(group.ref);
       this.repository.insertCoverageSegment({
         segmentId: randomUUID(),
         subjectKey,
@@ -672,7 +418,7 @@ export abstract class CognitionAdmissionOrchestrator extends CognitionAutomaticC
   // ---- F1-06: window planning helpers ----
 
   /** The canonical full-body unit of one stream revision. */
-  protected headVisibleInProject(
+  headVisibleInProject(
     head: CognitionRevisionHeadRecord,
     projectId: string,
   ): boolean {
@@ -682,77 +428,8 @@ export abstract class CognitionAdmissionOrchestrator extends CognitionAutomaticC
     );
   }
 
-  /**
-   * The F1-07 request-time recall (design §9.3, plan §11 F1-07): the bounded,
-   * scope-compatible current heads the model may judge relations against. The
-   * FTS returns bounded refs only; every candidate is re-judged against the
-   * owner truth (current head, ACTIVE, not deleted, basis not behind a
-   * deletion barrier, scope compatibility) before it enters the request.
-   */
-  protected recallRequestCandidates(
-    command: CognitionCommandRecord | null,
-    operation: CognitionOperationRecord,
-    bundle: EvidenceBundle,
-    projectId: string,
-  ): CognitionModelCandidateRevision[] {
-    const agentRegistrationId =
-      command === null
-        ? this.subjectOf(operation).agentRegistrationId
-        : command.agentRegistrationId;
-    const targetSpanIds = new Set(operation.targetSpanRefs.map((ref) => ref.evidenceSpanId));
-    const seen = new Set<string>();
-    const candidates: CognitionModelCandidateRevision[] = [];
-    for (const span of bundle.spans) {
-      if (!targetSpanIds.has(span.evidenceSpanId)) {
-        continue;
-      }
-      if (candidates.length >= COGNITION_RELATION_CANDIDATE_LIMIT) {
-        break;
-      }
-      const recalled = this.dependencies.relationCandidates.relationCandidates({
-        statement: span.quote,
-        type: null,
-        scopeProjectId: projectId,
-        scopeAgentRegistrationId: agentRegistrationId,
-        scopeMatch: 'COMPATIBLE',
-        limit: COGNITION_RELATION_CANDIDATE_LIMIT,
-      });
-      for (const candidate of recalled) {
-        if (seen.has(candidate.revisionId)) {
-          continue;
-        }
-        seen.add(candidate.revisionId);
-        if (candidates.length >= COGNITION_RELATION_CANDIDATE_LIMIT) {
-          break;
-        }
-        // The owner re-judge: an FTS row is only ever a bounded ref.
-        const projection = this.readLexicalProjection(candidate.revisionId);
-        if (
-          projection === null ||
-          (projection.effectiveScope !== 'USER_GLOBAL' && projection.scopeProjectId !== projectId)
-        ) {
-          continue;
-        }
-        if (
-          agentRegistrationId === null
-            ? projection.scopeAgentRegistrationId !== null
-            : projection.scopeAgentRegistrationId !== null &&
-              projection.scopeAgentRegistrationId !== agentRegistrationId
-        ) {
-          continue;
-        }
-        candidates.push({
-          revisionId: candidate.revisionId,
-          statement: projection.statement,
-          temporalValidity: projection.temporalValidity,
-        });
-      }
-    }
-    return candidates;
-  }
-
   /** Stale lexical index before the model call: bounded retry, no burned round. */
-  protected deferInterpretForStaleLexicalIndex(
+  deferInterpretForStaleLexicalIndex(
     operation: CognitionOperationRecord,
     claimToken: string,
   ): void {
@@ -787,7 +464,7 @@ export abstract class CognitionAdmissionOrchestrator extends CognitionAutomaticC
    * model call or any `cg_*` fact; the adapter's earlier validation is a
    * latency optimisation, never the authority boundary.
    */
-  protected validateModelBatch(
+  validateModelBatch(
     rawBatch: unknown,
     request: CognitionModelRequest,
     attemptsUsed: number,
@@ -828,7 +505,7 @@ export abstract class CognitionAdmissionOrchestrator extends CognitionAutomaticC
     return parsed.data;
   }
 
-  protected buildModelRequest(
+  buildModelRequest(
     command: CognitionCommandRecord | null,
     operation: CognitionOperationRecord,
     bundle: EvidenceBundle,
@@ -880,7 +557,7 @@ export abstract class CognitionAdmissionOrchestrator extends CognitionAutomaticC
   }
 
   /** The durable subject of an automatic trigger (corrupt for explicit work). */
-  protected subjectOf(operation: CognitionOperationRecord): DistillationStateRecord {
+  subjectOf(operation: CognitionOperationRecord): DistillationStateRecord {
     if (operation.subjectKey === null) {
       throw new CognitionStateCorrupt();
     }
@@ -891,33 +568,11 @@ export abstract class CognitionAdmissionOrchestrator extends CognitionAutomaticC
     return state;
   }
 
-  protected modelRoleFor(role: keyof typeof SOURCE_ROLE_ALLOWED_TYPES): CognitionModelSpanRole | null {
+  modelRoleFor(role: keyof typeof SOURCE_ROLE_ALLOWED_TYPES): CognitionModelSpanRole | null {
     return role === 'VERIFIED_OBSERVATION' ? null : role;
   }
 
-  /** Unconditional: any barrier newer than the trigger observation trips. */
-  protected deletionBarrierTripped(
-    refs: readonly CognitionTargetSpanRef[],
-    observedDeletionGeneration: number,
-  ): boolean {
-    for (const sourceId of new Set(refs.map((ref) => ref.sourceId))) {
-      const target = this.dependencies.sourceEvidence.findSourceDeletionTarget(sourceId);
-      if (target === null) {
-        // The source no longer resolves at all: fail closed.
-        return true;
-      }
-      const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
-        'source',
-        sourceDeletionBarrierKey(target),
-      );
-      if (barrier !== null && barrier.generation > observedDeletionGeneration) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  protected requireCommand(operationId: string): CognitionCommandRecord {
+  requireCommand(operationId: string): CognitionCommandRecord {
     const command = this.dependencies.repository.findCommandByOperationId(operationId);
     if (command === null) {
       throw new CognitionStateCorrupt();
@@ -926,7 +581,7 @@ export abstract class CognitionAdmissionOrchestrator extends CognitionAutomaticC
   }
 
   /** Terminal transition + command finalization in the caller's transaction. */
-  protected transitionTerminalLocked(
+  transitionTerminalLocked(
     operation: CognitionOperationRecord,
     claimToken: string,
     commandId: string | null,
@@ -953,7 +608,39 @@ export abstract class CognitionAdmissionOrchestrator extends CognitionAutomaticC
     }
   }
 
-  protected terminate(
+  private recordModelFailureHole(operation: CognitionOperationRecord): void {
+    if (
+      operation.triggerKind !== 'AUTOMATIC_WINDOW' ||
+      operation.subjectKey === null ||
+      operation.windowPlan === null ||
+      operation.targetSpanRefs.length === 0 ||
+      this.repository.hasCoverageSegment(
+        operation.subjectKey,
+        'HOLE',
+        'MODEL_FAILED',
+        operation.windowPlan.startSeq,
+      )
+    ) {
+      return;
+    }
+    this.repository.insertCoverageSegment({
+      segmentId: randomUUID(),
+      subjectKey: operation.subjectKey,
+      channel: 'AUTOMATIC',
+      kind: 'HOLE',
+      startSeq: operation.windowPlan.startSeq,
+      endSeq: operation.windowPlan.endSeq,
+      sourceRevisionRefs: [...new Set(operation.targetSpanRefs.map((ref) => ref.sourceRevisionId))],
+      evidenceSpanRefs: operation.targetSpanRefs.map((ref) => ref.evidenceSpanId),
+      overlapRevisionRefs: null,
+      windowStatus: 'MODEL_FAILED',
+      windowResult: null,
+      operationId: operation.operationId,
+      createdAtMs: Date.now(),
+    });
+  }
+
+  terminate(
     operation: CognitionOperationRecord,
     claimToken: string,
     finalization: TerminalFinalization,
