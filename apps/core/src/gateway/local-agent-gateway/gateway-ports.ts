@@ -1,4 +1,4 @@
-import type { AgentSessionRecord } from '../../adapters/sqlite/agent-session-repository.js';
+import type { AgentSessionRecord } from './agent-session-store.js';
 import type {
   DataEligibility,
   DataEligibilityRequest,
@@ -14,7 +14,7 @@ export interface GatewayDataLifecyclePort {
   ): { generation: number; sourceGeneration: number } | null;
 }
 
-/** Narrow store port for AgentSession generations (lag_*). */
+/** Process-memory observation of the current Core epoch's Agent sessions. */
 export interface AgentSessionStore {
   closeAllOpen(): void;
   closeOpen(agentRegistrationId: string): void;

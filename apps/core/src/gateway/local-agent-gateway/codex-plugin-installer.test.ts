@@ -106,7 +106,7 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
     expect(readdirSync(scratch).some((name) => name.includes('.render-'))).toBe(false);
   });
 
-  it('recovers fixed and legacy interrupted render states before a retry', () => {
+  it('recovers the current interrupted render state before a retry', () => {
     const broken = new CodexPluginInstaller(
       { ...layout, templatesDir: join(scratch, 'missing-templates') },
       new ProcessCodexCliRunner(30_000),
@@ -124,15 +124,6 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
         .some((artifact) => existsSync(artifact)),
     ).toBe(false);
 
-    rmSync(marketplaceDir, { recursive: true, force: true });
-    const legacyPrevious = `${marketplaceDir}.previous-legacy`;
-    mkdirSync(legacyPrevious, { recursive: true });
-    writeFileSync(join(legacyPrevious, 'keep.txt'), 'legacy-previous');
-    mkdirSync(`${marketplaceDir}.render-legacy`, { recursive: true });
-
-    expect(() => broken.renderMarketplace(marketplaceDir)).toThrow();
-    expect(readFileSync(join(marketplaceDir, 'keep.txt'), 'utf8')).toBe('legacy-previous');
-    expect(readdirSync(scratch).some((name) => /\.render-|\.previous-/.test(name))).toBe(false);
   });
 
   it('is idempotent across repeated installs', { timeout: 90_000 }, async () => {

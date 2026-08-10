@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { layoutHive, shortestHivePath, type HiveLayoutInput } from './hive-layout.js';
+import type { HiveEdge } from './read-model-contract.js';
 
 const inputs: HiveLayoutInput[] = [
-  { cognitionId: 'c1', cognitiveRevisionId: 'r1', projectId: 'p1', title: 'One', cognitionType: 'ProjectDecision', effectiveScope: 'PROJECT' },
-  { cognitionId: 'c2', cognitiveRevisionId: 'r2', projectId: 'p1', title: 'Two', cognitionType: 'ProjectDecision', effectiveScope: 'PROJECT' },
-  { cognitionId: 'c3', cognitiveRevisionId: 'r3', projectId: 'p1', title: 'Three', cognitionType: 'ProjectDecision', effectiveScope: 'PROJECT' },
-  { cognitionId: 'c4', cognitiveRevisionId: 'r4', projectId: 'p1', title: 'Four', cognitionType: 'ProjectDecision', effectiveScope: 'PROJECT' },
+  { cognitionId: 'c1', cognitiveRevisionId: 'r1', title: 'One', cognitionType: 'UserDecision' },
+  { cognitionId: 'c2', cognitiveRevisionId: 'r2', title: 'Two', cognitionType: 'UserDecision' },
+  { cognitionId: 'c3', cognitiveRevisionId: 'r3', title: 'Three', cognitionType: 'UserDecision' },
+  { cognitionId: 'c4', cognitiveRevisionId: 'r4', title: 'Four', cognitionType: 'UserDecision' },
 ];
 
-const edges = [
-  { cognitionId: 'c1', relatedCognitionId: 'c2', relation: 'NARROWS' as const },
-  { cognitionId: 'c2', relatedCognitionId: 'c3', relation: 'CONTRADICTS' as const },
+const edges: HiveEdge[] = [
+  { relationId: 'edge-1', cognitionId: 'c1', relatedCognitionId: 'c2', relation: 'NARROWS' },
+  { relationId: 'edge-2', cognitionId: 'c2', relatedCognitionId: 'c3', relation: 'CONTRADICTS' },
 ];
 
 describe('deterministic Hive axial layout', () => {

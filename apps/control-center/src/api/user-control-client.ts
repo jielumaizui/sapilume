@@ -7,7 +7,6 @@ import {
 import { AgentsCommandResponseSchema } from '@sapilume/core/control-center/system-contract';
 import type { AgentConnectionPreference } from '@sapilume/core/user-control-contract';
 import {
-  ProjectCommandResponseSchema,
   UserControlCommandResponseSchema,
   type Locale,
 } from '@sapilume/core/user-control-contract';
@@ -37,18 +36,6 @@ export class UserControlClient {
     return this.userControlCommand('/api/v1/user-control/onboarding/restart');
   }
 
-  createProject(name: string) {
-    return this.projectCommand('/api/v1/user-control/projects', { name });
-  }
-
-  renameProject(projectId: string, name: string) {
-    return this.projectCommand('/api/v1/user-control/projects/rename', { projectId, name });
-  }
-
-  selectProject(projectId: string) {
-    return this.projectCommand('/api/v1/user-control/projects/select', { projectId });
-  }
-
   setAgentConnectionPreference(
     agentRegistrationId: string,
     preference: AgentConnectionPreference,
@@ -65,34 +52,6 @@ export class UserControlClient {
 
   rebindAgent(agentRegistrationId: string) {
     return this.agentsCommand('/api/v1/user-control/agents/rebind', { agentRegistrationId });
-  }
-
-  addAgentProjectMapping(
-    agentRegistrationId: string,
-    kind: 'cwd' | 'native_session',
-    key: string,
-    projectId: string,
-  ) {
-    return this.agentsCommand('/api/v1/user-control/agents/project-mappings', {
-      agentRegistrationId,
-      connectorInstallationId: null,
-      kind,
-      key,
-      projectId,
-    });
-  }
-
-  removeAgentProjectMapping(mappingId: string) {
-    return this.agentsCommand('/api/v1/user-control/agents/project-mappings/remove', {
-      mappingId,
-    });
-  }
-
-  setAgentDefaultProject(agentRegistrationId: string, projectId: string | null) {
-    return this.agentsCommand('/api/v1/user-control/agents/default-project', {
-      agentRegistrationId,
-      projectId,
-    });
   }
 
   configurationCatalog() {
@@ -165,12 +124,6 @@ export class UserControlClient {
       UserControlCommandResponseSchema.parse(
         await this.transport.command(path, body),
       ).userControl,
-    );
-  }
-
-  private projectCommand(path: ApiPath, body: unknown) {
-    return this.transport.enqueueCommand(async () =>
-      ProjectCommandResponseSchema.parse(await this.transport.command(path, body)),
     );
   }
 

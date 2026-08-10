@@ -3,9 +3,8 @@ import { z } from 'zod';
 import {
   BackupCreateCommandSchema,
   BackupCreateResponseSchema,
+  BackupOperationProgressSchema,
   BackupRestoreCommandSchema,
-  BackupRestoreReceiptCommandSchema,
-  BackupRestoreReceiptResponseSchema,
   BackupRestoreResponseSchema,
   ControlCenterOpenTicketResponseSchema,
   ControlCenterSessionBootstrapSchema,
@@ -18,13 +17,15 @@ import { DiagnosticsCheckFailed } from '../../support/diagnostics-read-model.js'
 import {
   BackupArchiveIncompatible,
   BackupArchiveInvalid,
+  BackupAuthenticationFailed,
   BackupKeyInvalid,
   BackupKeyMissing,
+  BackupResourceLimitExceeded,
 } from '../../composition/backup-archive.js';
 import {
   BackupOperationInProgress,
   BackupPathInvalid,
-  RestoreMayReintroduceOldData,
+  BackupSecurityReconciliationFailed,
   RestoreSwitchFailed,
 } from '../../composition/backup-restore.js';
 
@@ -36,13 +37,13 @@ function backupErrorResponse(
   if (error instanceof BackupPathInvalid || error instanceof BackupArchiveInvalid) {
     return sendError(reply, 400, error.code);
   }
+  if (error instanceof BackupAuthenticationFailed) return sendError(reply, 400, error.code);
+  if (error instanceof BackupResourceLimitExceeded) return sendError(reply, 413, error.code);
   if (error instanceof BackupKeyMissing || error instanceof BackupKeyInvalid) {
     return sendError(reply, 409, error.code);
   }
   if (error instanceof BackupArchiveIncompatible) return sendError(reply, 409, error.code);
-  if (error instanceof RestoreMayReintroduceOldData) {
-    return sendError(reply, 409, error.code, { backup: error.backup });
-  }
+  if (error instanceof BackupSecurityReconciliationFailed) return sendError(reply, 409, error.code);
   if (error instanceof RestoreSwitchFailed) return sendError(reply, 500, error.code);
   if (error instanceof BackupOperationInProgress) return sendError(reply, 409, error.code);
   return undefined;
@@ -61,9 +62,6 @@ type SystemRouteContext = VerticalRouteContext<
   | 'sessionPayload'
   | 'requireWebSession'
   | 'runRestoreExclusive'
-  | 'createRestoreReceipt'
-  | 'registerRestoreReceipt'
-  | 'consumeRestoreReceipt'
 >;
 
 export function registerSystemRoutes(context: SystemRouteContext): void {
@@ -75,9 +73,6 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
     sessionPayload,
     requireWebSession,
     runRestoreExclusive,
-    createRestoreReceipt,
-    registerRestoreReceipt,
-    consumeRestoreReceipt,
     sendError,
   } = context;
 
@@ -157,19 +152,29 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
     }
   });
 
+  app.get('/api/v1/backup/status', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    return BackupOperationProgressSchema.parse(options.backupRestore.status());
+  });
+
   app.post('/api/v1/backup/restore', async (request, reply) => {
     const parsed = BackupRestoreCommandSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'BACKUP_COMMAND_INVALID');
-    const requestingSession = options.sessions.verify(webSessionToken(request));
-    if (requestingSession === null) return sendError(reply, 401, 'WEB_SESSION_INVALID');
+    if (options.sessions.verify(webSessionToken(request)) === null) {
+      return sendError(reply, 401, 'WEB_SESSION_INVALID');
+    }
     try {
       const result = await options.backupRestore.restore(parsed.data, (operation) =>
         runRestoreExclusive(request.id, operation),
       );
-      const receipt = createRestoreReceipt();
-      const response = BackupRestoreResponseSchema.parse({ ...result, receipt });
-      registerRestoreReceipt(requestingSession.sessionId, receipt);
-      return response;
+      const issued = options.sessions.issue();
+      return BackupRestoreResponseSchema.parse({
+        ...result,
+        session: {
+          ...sessionPayload(issued) as object,
+          sessionToken: `${issued.sessionId}.${issued.secret}`,
+        },
+      });
     } catch (error) {
       const mapped = backupErrorResponse(reply, error, sendError);
       if (mapped !== undefined) return mapped;
@@ -177,15 +182,6 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
     }
   });
 
-  app.post('/api/v1/backup/restore/receipt', async (request, reply) => {
-    const parsed = BackupRestoreReceiptCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'BACKUP_RESTORE_RECEIPT_INVALID');
-    const requestingSession = options.sessions.verify(webSessionToken(request));
-    if (requestingSession === null) return sendError(reply, 401, 'WEB_SESSION_INVALID');
-    return BackupRestoreReceiptResponseSchema.parse({
-      verified: consumeRestoreReceipt(requestingSession.sessionId, parsed.data.receipt),
-    });
-  });
   app.get('/api/v1/diagnostics/f1', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     return F1DiagnosticsResponseSchema.parse(options.diagnosticsReadModel.f1Summary());

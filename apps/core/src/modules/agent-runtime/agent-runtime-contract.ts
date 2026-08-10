@@ -8,7 +8,6 @@ export const RunCoordinationRecordSchema = z
     agentRegistrationId: z.string().min(1),
     connectorInstallationId: z.string().min(1),
     agentSessionGeneration: z.number().int().min(1),
-    projectId: z.string().min(1),
     nativeSessionId: z.string().min(1),
     nativeTurnId: z.string().min(1),
     contextPermissionGeneration: z.number().int().min(1),
@@ -21,12 +20,12 @@ export const RunCoordinationRecordSchema = z
 export type RunCoordinationRecord = z.infer<typeof RunCoordinationRecordSchema>;
 
 export const ContextDeliveryOutcomeSchema = z.enum([
-  'DELIVERED',
-  'TRUNCATED',
-  'DELIVERED_EMPTY',
-  'DENIED',
+  'PREPARED',
+  'EMPTY',
   'TIMEOUT',
-  'LIMIT_EXCEEDED',
+  'INDEX_STALE',
+  'UNAVAILABLE',
+  'REJECTED',
 ]);
 export type ContextDeliveryOutcome = z.infer<typeof ContextDeliveryOutcomeSchema>;
 
@@ -41,9 +40,7 @@ export const ContextDeliveryResultSchema = z
   .strict()
   .superRefine((result, context) => {
     const carriesPack =
-      result.outcome === 'DELIVERED' ||
-      result.outcome === 'TRUNCATED' ||
-      result.outcome === 'DELIVERED_EMPTY';
+      result.outcome === 'PREPARED' || result.outcome === 'EMPTY';
     if (carriesPack !== (result.contextPackIdentity !== null)) {
       context.addIssue({
         code: 'custom',

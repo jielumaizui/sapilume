@@ -14,15 +14,13 @@ import type {
   RunCoordinationRecord,
 } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import type { TurnDelivery } from '../../modules/agent-runtime/agent-runtime.js';
-import type { LegacySourceDeletion } from '../../modules/data-lifecycle/data-lifecycle.js';
 
 interface RunRow {
   run_id: string;
-  turn_id: string | null;
+  turn_id: string;
   agent_registration_id: string;
   connector_installation_id: string;
   agent_session_generation: number;
-  project_id: string;
   native_session_id: string;
   native_turn_id: string;
   context_permission_generation: number;
@@ -72,16 +70,15 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     this.db.run(
       `INSERT INTO ar_run_coordination_records
          (run_id, turn_id, agent_registration_id, connector_installation_id,
-          agent_session_generation, project_id,
+          agent_session_generation,
           native_session_id, native_turn_id, context_permission_generation,
           deletion_generation_observed, observability, state, run_stop_result, created_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
       validated.runId,
       validated.turnId,
       validated.agentRegistrationId,
       validated.connectorInstallationId,
       validated.agentSessionGeneration,
-      validated.projectId,
       validated.nativeSessionId,
       validated.nativeTurnId,
       validated.contextPermissionGeneration,
@@ -100,7 +97,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
   findRunByTurnId(turnId: string): RunCoordinationRecord | null {
     const row = this.db.get<RunRow>(
       `SELECT run_id, turn_id, agent_registration_id, connector_installation_id,
-              agent_session_generation, project_id,
+              agent_session_generation,
               native_session_id, native_turn_id, context_permission_generation,
               deletion_generation_observed, observability, state, run_stop_result
        FROM ar_run_coordination_records
@@ -110,16 +107,12 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     if (row === undefined) {
       return null;
     }
-    if (row.turn_id === null) {
-      return null;
-    }
     return parseRunRecord({
       runId: row.run_id,
       turnId: row.turn_id,
       agentRegistrationId: row.agent_registration_id,
       connectorInstallationId: row.connector_installation_id,
       agentSessionGeneration: row.agent_session_generation,
-      projectId: row.project_id,
       nativeSessionId: row.native_session_id,
       nativeTurnId: row.native_turn_id,
       contextPermissionGeneration: row.context_permission_generation,
@@ -133,27 +126,53 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
   findRunById(runId: string): RunCoordinationRecord | null {
     const row = this.db.get<RunRow>(
       `SELECT run_id, turn_id, agent_registration_id, connector_installation_id,
-              agent_session_generation, project_id, native_session_id, native_turn_id,
+              agent_session_generation, native_session_id, native_turn_id,
               context_permission_generation, deletion_generation_observed,
               observability, state, run_stop_result
        FROM ar_run_coordination_records WHERE run_id = ?`,
       runId,
     );
-    return row === undefined || row.turn_id === null ? null : this.toRunRecord(row);
+    return row === undefined ? null : this.toRunRecord(row);
   }
 
-  listRunsForProject(projectId: string, limit: number): readonly RunCoordinationRecord[] {
-    return this.db.all<RunRow>(
+  findLatestOpenRunForSession(input: {
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    agentSessionGeneration: number;
+    nativeSessionId: string;
+  }): RunCoordinationRecord | null {
+    const row = this.db.get<RunRow>(
       `SELECT run_id, turn_id, agent_registration_id, connector_installation_id,
-              agent_session_generation, project_id, native_session_id, native_turn_id,
+              agent_session_generation, native_session_id, native_turn_id,
               context_permission_generation, deletion_generation_observed,
               observability, state, run_stop_result
        FROM ar_run_coordination_records
-       WHERE project_id = ? AND state = 'OPEN'
+       WHERE agent_registration_id = ?
+         AND connector_installation_id = ?
+         AND agent_session_generation = ?
+         AND native_session_id = ?
+         AND state = 'OPEN'
+       ORDER BY created_at_ms DESC, run_id DESC
+       LIMIT 1`,
+      input.agentRegistrationId,
+      input.connectorInstallationId,
+      input.agentSessionGeneration,
+      input.nativeSessionId,
+    );
+    return row === undefined ? null : this.toRunRecord(row);
+  }
+
+  listOpenRuns(limit: number): readonly RunCoordinationRecord[] {
+    return this.db.all<RunRow>(
+      `SELECT run_id, turn_id, agent_registration_id, connector_installation_id,
+              agent_session_generation, native_session_id, native_turn_id,
+              context_permission_generation, deletion_generation_observed,
+              observability, state, run_stop_result
+       FROM ar_run_coordination_records
+       WHERE state = 'OPEN'
        ORDER BY created_at_ms DESC, run_id DESC LIMIT ?`,
-      projectId,
       limit,
-    ).flatMap((row) => row.turn_id === null ? [] : [this.toRunRecord(row)]);
+    ).map((row) => this.toRunRecord(row));
   }
 
   insertDeliveryResult(input: {
@@ -208,115 +227,47 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     });
   }
 
-  deleteRunsForConversation(input: {
-    turnId: string;
-    agentRegistrationId: string;
-    connectorInstallationId: string;
-    nativeSessionId: string;
-    nativeTurnId: string;
-    projectId: string;
-    deletionGeneration: number;
-  }): void {
-    this.db.run(
-      `DELETE FROM ar_context_delivery_results
-       WHERE run_id IN (
-         SELECT run_id FROM ar_run_coordination_records
-         WHERE turn_id = ? AND agent_registration_id = ? AND connector_installation_id = ?
-           AND native_session_id = ? AND native_turn_id = ? AND project_id = ?
-           AND deletion_generation_observed < ?
-       )`,
-      input.turnId,
-      input.agentRegistrationId,
-      input.connectorInstallationId,
-      input.nativeSessionId,
-      input.nativeTurnId,
-      input.projectId,
-      input.deletionGeneration,
-    );
-    this.db.run(
-      `DELETE FROM ar_run_coordination_records
-       WHERE turn_id = ? AND agent_registration_id = ? AND connector_installation_id = ?
-         AND native_session_id = ? AND native_turn_id = ? AND project_id = ?
-         AND deletion_generation_observed < ?`,
-      input.turnId,
-      input.agentRegistrationId,
-      input.connectorInstallationId,
-      input.nativeSessionId,
-      input.nativeTurnId,
-      input.projectId,
-      input.deletionGeneration,
-    );
-  }
-
-  deleteLegacyRunsForConversation(input: LegacySourceDeletion): void {
-    this.db.run(
-      `DELETE FROM ar_context_delivery_results
-       WHERE run_id IN (
-         SELECT run_id FROM ar_run_coordination_records
-         WHERE turn_id IS NULL AND connector_installation_id = 'legacy-unscoped'
-           AND agent_registration_id = ? AND native_session_id = ?
-           AND deletion_generation_observed < ?
-       )`,
-      input.agentRegistrationId,
-      input.nativeSessionId,
-      input.deletionGeneration,
-    );
-    this.db.run(
-      `DELETE FROM ar_run_coordination_records
-       WHERE turn_id IS NULL AND connector_installation_id = 'legacy-unscoped'
-         AND agent_registration_id = ? AND native_session_id = ?
-         AND deletion_generation_observed < ?`,
-      input.agentRegistrationId,
-      input.nativeSessionId,
-      input.deletionGeneration,
-    );
-  }
-
-  listCoordinatedTurnIds(): readonly string[] {
-    return this.db
-      .all<{ turn_id: string }>(
-        `SELECT DISTINCT turn_id FROM ar_run_coordination_records
-         WHERE turn_id IS NOT NULL ORDER BY turn_id`,
-      )
-      .map((row) => row.turn_id);
-  }
-
-  deleteUnlinkedRuns(): number {
+  deleteAllRuns(): number {
     return this.db.transaction(() => {
-      this.db.run(
-        `DELETE FROM ar_context_delivery_results
-         WHERE run_id IN (
-           SELECT run_id FROM ar_run_coordination_records WHERE turn_id IS NULL
-         )`,
-      );
-      return this.db.run(
-        'DELETE FROM ar_run_coordination_records WHERE turn_id IS NULL',
-      ).changes;
+      this.db.run('DELETE FROM ar_context_delivery_results');
+      return this.db.run('DELETE FROM ar_run_coordination_records').changes;
     });
   }
 
-  deleteRunsForTurnIds(turnIds: readonly string[]): number {
-    if (turnIds.length === 0) return 0;
+  deleteRunsForAgentOutsideSession(input: {
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    agentSessionGeneration: number;
+    activeNativeSessionIds: readonly string[];
+  }): number {
+    const keepNativeSessions = [...new Set(input.activeNativeSessionIds)].sort();
     return this.db.transaction(() => {
-      let deleted = 0;
-      for (let offset = 0; offset < turnIds.length; offset += 500) {
-        const chunk = turnIds.slice(offset, offset + 500);
-        const placeholders = chunk.map(() => '?').join(', ');
-        this.db.run(
-          `DELETE FROM ar_context_delivery_results
-           WHERE run_id IN (
-             SELECT run_id FROM ar_run_coordination_records
-             WHERE turn_id IN (${placeholders})
-           )`,
-          ...chunk,
-        );
-        deleted += this.db.run(
-          `DELETE FROM ar_run_coordination_records
-           WHERE turn_id IN (${placeholders})`,
-          ...chunk,
-        ).changes;
-      }
-      return deleted;
+      const sessionPlaceholders = keepNativeSessions.map(() => '?').join(', ');
+      const keepPredicate = keepNativeSessions.length === 0
+        ? '0'
+        : `connector_installation_id = ? AND agent_session_generation = ?
+           AND native_session_id IN (${sessionPlaceholders})`;
+      const parameters = keepNativeSessions.length === 0
+        ? [input.agentRegistrationId]
+        : [
+            input.agentRegistrationId,
+            input.connectorInstallationId,
+            input.agentSessionGeneration,
+            ...keepNativeSessions,
+          ];
+      this.db.run(
+        `DELETE FROM ar_context_delivery_results
+         WHERE run_id IN (
+           SELECT run_id FROM ar_run_coordination_records
+           WHERE agent_registration_id = ? AND NOT (${keepPredicate})
+         )`,
+        ...parameters,
+      );
+      return this.db.run(
+        `DELETE FROM ar_run_coordination_records
+         WHERE agent_registration_id = ? AND NOT (${keepPredicate})`,
+        ...parameters,
+      ).changes;
     });
   }
 
@@ -330,16 +281,12 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
   }
 
   private toRunRecord(row: RunRow): RunCoordinationRecord {
-    if (row.turn_id === null) {
-      throw new AgentRuntimeStateCorrupt();
-    }
     return parseRunRecord({
       runId: row.run_id,
       turnId: row.turn_id,
       agentRegistrationId: row.agent_registration_id,
       connectorInstallationId: row.connector_installation_id,
       agentSessionGeneration: row.agent_session_generation,
-      projectId: row.project_id,
       nativeSessionId: row.native_session_id,
       nativeTurnId: row.native_turn_id,
       contextPermissionGeneration: row.context_permission_generation,

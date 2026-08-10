@@ -99,8 +99,11 @@ function claimCurrentFile(file: string): string | null {
   }
 }
 
-function legacyMarkerId(rawLine: string): string {
-  return `legacy-sha256:${createHash('sha256').update(rawLine, 'utf8').digest('hex')}`;
+function corruptMarker(rawLine: string): ProjectableMarker {
+  return {
+    markerId: `corrupt-sha256:${createHash('sha256').update(rawLine, 'utf8').digest('hex')}`,
+    errorCode: 'GAP_MARKER_CORRUPT',
+  };
 }
 
 function projectionFailureMarkerId(path: string): string {
@@ -115,27 +118,24 @@ function readProjectableMarkers(path: string): ProjectableMarker[] | null {
       .flatMap((line) => {
         try {
           const marker = JSON.parse(line) as GapMarkerLike;
-          if (typeof marker.errorCode !== 'string' || marker.errorCode.length === 0) {
-            return [];
+          if (
+            typeof marker.markerId !== 'string' ||
+            marker.markerId.length === 0 ||
+            typeof marker.errorCode !== 'string' ||
+            marker.errorCode.length === 0
+          ) {
+            return [corruptMarker(line)];
           }
           return [
             {
-              markerId:
-                typeof marker.markerId === 'string' && marker.markerId.length > 0
-                  ? marker.markerId
-                  : legacyMarkerId(line),
+              markerId: marker.markerId,
               errorCode: marker.errorCode,
             },
           ];
         } catch {
           // The content-free fields are unrecoverable, but silently deleting
           // a corrupt line would erase the fact that an event gap occurred.
-          return [
-            {
-              markerId: legacyMarkerId(line),
-              errorCode: 'GAP_MARKER_CORRUPT',
-            },
-          ];
+          return [corruptMarker(line)];
         }
       });
   } catch {
@@ -161,11 +161,11 @@ function existingClaims(dataDir: string, fileName: string): string[] {
 }
 
 /**
- * Claims every bridge diagnostics file, projects each marker exactly once,
+ * Claims every bridge diagnostics file, materializes each marker exactly once,
  * and removes claims only after the database transaction commits. New bridge
  * appends use a fresh base file; a crash at any point is replay-safe.
  */
-export function projectGapMarkers(
+export function materializeGapMarkers(
   dataDir: string,
   db: SqliteDatabase,
   needsAttention: NeedsAttention,

@@ -16,11 +16,7 @@ export interface ControlCenterRouteContext {
   webSessionToken(request: FastifyRequest): string | undefined;
   sessionPayload(session: { sessionId: string; csrfToken: string }): unknown;
   requireWebSession(request: FastifyRequest, reply: FastifyReply): boolean;
-  requireProject(projectId: string, reply: FastifyReply): boolean;
   runRestoreExclusive<T>(requestId: string, operation: () => Promise<T>): Promise<T>;
-  createRestoreReceipt(): string;
-  registerRestoreReceipt(sessionId: string, receipt: string): void;
-  consumeRestoreReceipt(sessionId: string, receipt: string): boolean;
   sendError: SendError;
 }
 

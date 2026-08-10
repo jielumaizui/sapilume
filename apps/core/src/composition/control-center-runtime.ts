@@ -6,7 +6,6 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -19,7 +18,6 @@ import {
 import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 
 const RUNTIME_FILE = RUNTIME_DESCRIPTOR_FILENAME;
-const LEGACY_BOOTSTRAP_CREDENTIAL_FILE = 'control-center.bootstrap';
 const INSTALLATION_IDENTITY_FILE = 'installation.identity.json';
 
 export class InstallationIdentityInvalid extends Error {
@@ -62,12 +60,10 @@ export type ControlCenterRuntimeDescriptor = RuntimeDescriptor;
  */
 export class ControlCenterRuntimeFiles {
   private readonly runtimeFile: string;
-  private readonly legacyBootstrapCredentialFile: string;
   private readonly installationIdentityFile: string;
 
   constructor(private readonly dataDir: string) {
     this.runtimeFile = join(dataDir, RUNTIME_FILE);
-    this.legacyBootstrapCredentialFile = join(dataDir, LEGACY_BOOTSTRAP_CREDENTIAL_FILE);
     this.installationIdentityFile = join(dataDir, INSTALLATION_IDENTITY_FILE);
   }
 
@@ -192,21 +188,6 @@ export class ControlCenterRuntimeFiles {
       temporary,
       `${JSON.stringify(document)}\n`,
     );
-  }
-
-  clearLegacyBootstrapCredential(): void {
-    try {
-      const metadata = lstatSync(this.legacyBootstrapCredentialFile);
-      if (!metadata.isFile() && !metadata.isSymbolicLink()) {
-        throw new Error('LEGACY_BOOTSTRAP_CREDENTIAL_UNSAFE_TYPE');
-      }
-      unlinkSync(this.legacyBootstrapCredentialFile);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        return;
-      }
-      throw error;
-    }
   }
 
   publish(

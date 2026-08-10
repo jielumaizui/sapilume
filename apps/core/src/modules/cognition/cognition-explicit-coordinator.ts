@@ -13,7 +13,6 @@ import {
   SOURCE_ROLE_ALLOWED_TYPES,
   TERMINAL_STATE_TO_FINAL_RESULT,
   TYPE_ALLOWED_INFLUENCE,
-  cognitionProposalIdentity,
   type CognitionTargetSpanRef,
 } from './cognition-contract.js';
 import {
@@ -88,14 +87,14 @@ export class CognitionExplicitCoordinator {
     throw new CognitionWorkInvariantViolation(claim.workId);
   }
 
-  /** received / waiting_for_evidence → target_resolved | waiting | needs_target | needs_scope. */
+    /** received / waiting_for_evidence → target_resolved | waiting | needs_target. */
   private resolveTargetPhase(
     claimToken: string,
     operation: CognitionOperationRecord,
   ): void {
     const command = this.admission.requireCommand(operation.operationId);
     const terminateAs = (
-      state: 'needs_target' | 'needs_scope' | 'discarded_deleted_generation',
+      state: 'needs_target' | 'discarded_deleted_generation',
       detailCode: string,
     ): void => {
       this.admission.terminate(operation, claimToken, {
@@ -104,11 +103,6 @@ export class CognitionExplicitCoordinator {
         detailCode,
       });
     };
-    if (command.projectId === null) {
-      // Even the narrowest safe scope is indeterminate without a Project.
-      terminateAs('needs_scope', 'PROJECT_UNRESOLVED');
-      return;
-    }
     const waitOrTimeout = (detailCode: string): void => {
       const now = Date.now();
       const deadline = operation.createdAtMs + this.dependencies.evidenceWaitMaxMs();
@@ -137,7 +131,7 @@ export class CognitionExplicitCoordinator {
           operation.triggerId,
           refs[0]?.sourceRevisionId ?? null,
           refs,
-          null,
+          [],
           operation.observedDeletionGeneration,
         );
         this.dependencies.repository.transitionOperation(operation.operationId, claimToken, {
@@ -152,10 +146,9 @@ export class CognitionExplicitCoordinator {
     if (hint === null) {
       if (command.channel === 'HOOK') {
         // Target priority level 3 (F1-06): the Hook-detected intent targets
-        // the bounded most recent Agent reply in the same Project — never a
-        // guessed native session and never the whole conversation.
+        // the bounded most recent eligible Agent reply in the single user
+        // space — never a guessed native session or the whole conversation.
         const recent = this.dependencies.sourceEvidence.findLatestRoleSpan(
-          command.projectId,
           'AGENT_GENERATED',
         );
         if (recent !== null && recent.eligibleForCognition) {
@@ -175,7 +168,6 @@ export class CognitionExplicitCoordinator {
     if (hint.kind === 'EVIDENCE_REFS') {
       const bundle = this.dependencies.sourceEvidence.read({
         mode: 'EXACT_SPANS',
-        projectId: command.projectId,
         purpose: 'EXPLICIT_COMMAND',
         evidenceSpanIds: hint.evidenceSpanIds,
       });
@@ -202,7 +194,6 @@ export class CognitionExplicitCoordinator {
       throw new CognitionStateCorrupt();
     }
     const resolution = this.dependencies.sourceEvidence.resolveExactQuote({
-      projectId: command.projectId,
       quote: hint.quote,
     });
     if (resolution.outcome === 'NOT_FOUND') {
@@ -233,10 +224,6 @@ export class CognitionExplicitCoordinator {
     signal: AbortSignal,
   ): Promise<void> {
     const command = this.dependencies.repository.findCommandByOperationId(operation.operationId);
-    const projectId = command?.projectId ?? this.admission.subjectOf(operation).projectId;
-    if (command !== null && command.projectId === null) {
-      throw new CognitionStateCorrupt();
-    }
     const refs = operation.targetSpanRefs;
     if (refs.length === 0) {
       throw new CognitionStateCorrupt();
@@ -280,11 +267,10 @@ export class CognitionExplicitCoordinator {
     let snapshot = operation.permissionSnapshot;
     if (snapshot === null) {
       const eligibility = this.dependencies.dataLifecycle.checkEligibility({
-        useKind: 'COGNITION_MODEL_PROCESSING',
+        useKind: 'MODEL_PROCESSING',
         scope: {
           userId: this.dependencies.userId(),
           agentRegistrationId: null,
-          projectId,
           sourceId: null,
           operationId: null,
           processingLocation: model.processingLocation,
@@ -311,7 +297,6 @@ export class CognitionExplicitCoordinator {
     const round = operation.interpretationRounds + 1;
     const spansBundle = this.dependencies.sourceEvidence.read({
       mode: 'EXACT_SPANS',
-      projectId,
       purpose:
         operation.triggerKind === 'AUTOMATIC_WINDOW' ? 'AUTOMATIC_COVERAGE' : 'EXPLICIT_COMMAND',
       evidenceSpanIds: [...operation.targetSpanRefs, ...operation.contextSpanRefs].map(
@@ -321,12 +306,13 @@ export class CognitionExplicitCoordinator {
     if (spansBundle.spans.length !== operation.targetSpanRefs.length + operation.contextSpanRefs.length) {
       throw new CognitionStateCorrupt();
     }
-    // F1-07: the scope-compatible current heads the model judges relations
+    // Current global heads the model may judge relations against after the
+    // owner has revalidated typed applicability and temporal validity.
     // against. The recall fails closed while the lexical watermark lags —
     // before the model call, so no round is burned on a stale index.
     let requestCandidates: CognitionModelCandidateRevision[];
     try {
-      requestCandidates = this.relations.recallRequestCandidates(command, operation, spansBundle, projectId);
+      requestCandidates = this.relations.recallRequestCandidates(command, operation, spansBundle);
     } catch (error) {
       if (error instanceof CognitionLexicalIndexStale) {
         this.admission.deferInterpretForStaleLexicalIndex(operation, claim.claimToken);
@@ -391,11 +377,12 @@ export class CognitionExplicitCoordinator {
             roundNo: round,
             statement: interpretation.statement,
             proposedType: interpretation.type,
-            proposedScope: interpretation.scope,
+            applicability: interpretation.applicability,
             proposedAllowedInfluence: [...interpretation.allowedInfluence],
-            persistence: interpretation.persistence,
             temporalValidity: interpretation.temporalValidity,
-            uncertainty: interpretation.uncertainty,
+            uncertainty: 1 - interpretation.confidence,
+            assertionStatus: interpretation.assertionStatus,
+            rationaleSummary: interpretation.rationaleSummary,
             targetSpanIds: [...interpretation.targetSpanIds],
             sourceRevisionIds: [...interpretation.sourceRevisionIds],
             relationKind: interpretation.relation?.kind ?? null,
@@ -466,9 +453,6 @@ export class CognitionExplicitCoordinator {
   /** applying → completed | discarded | failed (the commit transaction). */
   private applyPhase(claimToken: string, operation: CognitionOperationRecord): void {
     const command = this.admission.requireCommand(operation.operationId);
-    if (command.projectId === null) {
-      throw new CognitionStateCorrupt();
-    }
     const refs = operation.targetSpanRefs;
     const refsById = new Map(refs.map((ref) => [ref.evidenceSpanId, ref]));
     const rounds = this.dependencies.repository.listInterpretations(operation.operationId);
@@ -481,7 +465,6 @@ export class CognitionExplicitCoordinator {
       this.dependencies.sourceEvidence
         .read({
           mode: 'EXACT_SPANS',
-          projectId: command.projectId,
           purpose: 'EXPLICIT_COMMAND',
           evidenceSpanIds: refs.map((ref) => ref.evidenceSpanId),
         })
@@ -489,18 +472,10 @@ export class CognitionExplicitCoordinator {
     );
 
     const admitted: AdmittedInterpretation[] = [];
-    let skippedTaskLocal = 0;
+    const workshop: AdmittedInterpretation[] = [];
     let skippedUncertain = 0;
     let skippedCapped = 0;
     for (const interpretation of interpretations) {
-      if (interpretation.persistence !== 'DURABLE' || interpretation.proposedScope === 'TASK_LOCAL') {
-        skippedTaskLocal += 1;
-        continue;
-      }
-      if (interpretation.uncertainty !== 'LOW') {
-        skippedUncertain += 1;
-        continue;
-      }
       const cited = interpretation.targetSpanIds.filter((spanId) => refsById.has(spanId));
       if (cited.length !== interpretation.targetSpanIds.length) {
         throw new CognitionStateCorrupt();
@@ -527,82 +502,32 @@ export class CognitionExplicitCoordinator {
         skippedCapped += 1;
         continue;
       }
-      // The model proposes scope but never authorizes an expansion.  The same
-      // UserControl authorizer used by CHANGE_SCOPE consumes the original
-      // user command here; without a positive authorization it is narrowed.
-      if (interpretation.proposedScope === 'USER_GLOBAL') {
-        const authorizer = this.dependencies.scopeAuthorization;
-        if (authorizer !== undefined) {
-          try {
-            const authorized = authorizer.authorizeCognitionScopeChange({
-              projectId: command.projectId,
-              requestedScope: 'USER_GLOBAL',
-              scopeAgentRegistrationId: null,
-              commandChannel: command.channel,
-              commandText: command.commandText,
-              commandId: command.commandId,
-              authorizationBasis: 'COMMAND_TEXT',
-            });
-            admitted.push({
-              interpretation,
-              citedSpanIds: cited,
-              citedRevisionIds: [...new Set(cited.map((spanId) => refsById.get(spanId)?.sourceRevisionId ?? ''))],
-              influence,
-              effectiveScope: authorized.effectiveScope,
-              scopeAgentRegistrationId: authorized.scopeAgentRegistrationId,
-              scopeAuthorization:
-                authorized.authorizationBasis === null || authorized.authorizationCommandId === null
-                  ? null
-                  : { kind: authorized.authorizationBasis, commandId: authorized.authorizationCommandId },
-              narrowed: false,
-            });
-            continue;
-          } catch {
-            // The user did not give an admissible explicit expansion; retain
-            // the safe Project-local result and surface SAVED_WITH_LIMITS.
-          }
-        }
-        admitted.push({
-          interpretation,
-          citedSpanIds: cited,
-          citedRevisionIds: [...new Set(cited.map((spanId) => refsById.get(spanId)?.sourceRevisionId ?? ''))],
-          influence,
-          effectiveScope: 'PROJECT',
-          scopeAgentRegistrationId: null,
-          scopeAuthorization: null,
-          narrowed: true,
-        });
-        continue;
-      }
-      if (interpretation.proposedScope === 'PROJECT_AGENT' && command.agentRegistrationId !== null) {
-        admitted.push({
-          interpretation,
-          citedSpanIds: cited,
-          citedRevisionIds: [...new Set(cited.map((spanId) => refsById.get(spanId)?.sourceRevisionId ?? ''))],
-          influence,
-          effectiveScope: 'PROJECT_AGENT',
-          scopeAgentRegistrationId: command.agentRegistrationId,
-          narrowed: false,
-        });
-        continue;
-      }
-      admitted.push({
+      const candidate = {
         interpretation,
         citedSpanIds: cited,
         citedRevisionIds: [...new Set(cited.map((spanId) => refsById.get(spanId)?.sourceRevisionId ?? ''))],
         influence,
-        effectiveScope: 'PROJECT',
-        scopeAgentRegistrationId: null,
-        narrowed: interpretation.proposedScope !== 'PROJECT',
-      });
+      } satisfies AdmittedInterpretation;
+      if (interpretation.proposedType === 'ProcedureHypothesis') {
+        workshop.push(candidate);
+        continue;
+      }
+      if (interpretation.uncertainty > 0.25) {
+        skippedUncertain += 1;
+        continue;
+      }
+      admitted.push(candidate);
     }
     if (admitted.length === 0) {
-      if (skippedTaskLocal > 0 && skippedUncertain === 0 && skippedCapped === 0) {
-        this.admission.terminate(operation, claimToken, {
-          state: 'completed',
-          finalResult: 'NO_CHANGE',
-          detailCode: 'TASK_LOCAL_ONLY',
-        });
+      if (workshop.length > 0) {
+        this.applyWorkshopOnly(
+          claimToken,
+          operation,
+          command.commandId,
+          refs,
+          refsById,
+          workshop,
+        );
         return;
       }
       this.admission.terminate(operation, claimToken, {
@@ -639,7 +564,6 @@ export class CognitionExplicitCoordinator {
       // deletion barrier has not advanced since the trigger observed it.
       const spansNow = this.dependencies.sourceEvidence.read({
         mode: 'EXACT_SPANS',
-        projectId: command.projectId as string,
         purpose: 'EXPLICIT_COMMAND',
         evidenceSpanIds: [...winner.citedSpanIds],
       });
@@ -666,7 +590,6 @@ export class CognitionExplicitCoordinator {
         {
           operation,
           admitted: winner,
-          scopeProjectId: command.projectId as string,
           assertion:
             winner.interpretation.proposedType === 'WorldClaim'
               ? 'SOURCE_ASSERTED_UNVERIFIED'
@@ -716,52 +639,21 @@ export class CognitionExplicitCoordinator {
         operation.operationId,
         now,
       );
-      // Further admissible interpretations are recorded, never silently
-      // merged or dropped without a trace.
-      for (const deferred of rest) {
-        const deferredIdentity = cognitionProposalIdentity({
-          sourceRevisionIds: deferred.citedRevisionIds,
-          evidenceSpanIds: deferred.citedSpanIds,
-          statement: deferred.interpretation.statement,
-          type: deferred.interpretation.proposedType,
-          effectiveScope: deferred.effectiveScope,
-          scopeProjectId: command.projectId as string,
-          scopeAgentRegistrationId: deferred.scopeAgentRegistrationId,
-          temporalValidity: deferred.interpretation.temporalValidity,
-        });
-        if (this.dependencies.repository.findProposalByIdentity(deferredIdentity) === null) {
-          this.dependencies.repository.insertProposal({
-            proposalId: randomUUID(),
-            proposalIdentity: deferredIdentity,
-            operationId: operation.operationId,
-            canonicalStatement: deferred.interpretation.statement,
-            statementDigest: deferredIdentity,
-            type: deferred.interpretation.proposedType,
-            effectiveScope: deferred.effectiveScope,
-            scopeProjectId: command.projectId as string,
-            scopeAgentRegistrationId: deferred.scopeAgentRegistrationId,
-            effectiveAllowedInfluence: [...deferred.influence],
-            temporalValidity: deferred.interpretation.temporalValidity,
-            disposition: 'DEFERRED',
-            cognitionId: null,
-            createdAtMs: now,
-          });
-        }
+      // Procedure hypotheses and non-winning admissible interpretations remain
+      // reviewable Workshop proposals with an immutable admission trace.
+      for (const deferred of [...workshop, ...rest]) {
+        this.admission.deferWorkshopProposal(operation, deferred, now);
       }
       this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
         state: 'completed',
         finalResult:
           outcome.outcome === 'REINFORCED'
             ? 'SAVED'
-            : winner.narrowed
-              ? 'SAVED_WITH_LIMITS'
-              : 'SAVED',
+            : 'SAVED',
         detailCode:
           outcome.outcome === 'REINFORCED'
             ? 'REINFORCED_EXISTING_COGNITION'
-            : winner.narrowed
-              ? 'SCOPE_NARROWED_TO_PROJECT'
-              : null,
+            : null,
         cognitionId: outcome.cognitionId,
         resultRevisionId: outcome.revisionId,
       });
@@ -788,5 +680,73 @@ export class CognitionExplicitCoordinator {
       return;
     }
     // 'LOST': the sweep owns the terminal transition now.
+  }
+
+  /** Commits a procedure-only explicit result to Workshop, never to final cognition truth. */
+  private applyWorkshopOnly(
+    claimToken: string,
+    operation: CognitionOperationRecord,
+    commandId: string,
+    refs: readonly CognitionTargetSpanRef[],
+    refsById: ReadonlyMap<string, CognitionTargetSpanRef>,
+    workshop: readonly AdmittedInterpretation[],
+  ): void {
+    const now = Date.now();
+    this.dependencies.repository.transact(() => {
+      const current = this.dependencies.repository.getOperation(operation.operationId);
+      if (
+        current === null ||
+        current.claimToken !== claimToken ||
+        current.state !== 'applying'
+      ) {
+        return;
+      }
+      if (this.provenance.barrierTripped(refs, current.observedDeletionGeneration)) {
+        this.admission.transitionTerminalLocked(current, claimToken, commandId, {
+          state: 'discarded_deleted_generation',
+          finalResult: 'REFUSED',
+          detailCode: 'DISCARDED_DELETED_GENERATION',
+        });
+        return;
+      }
+      const citedSpanIds = [
+        ...new Set(workshop.flatMap((candidate) => [...candidate.citedSpanIds])),
+      ];
+      const spansNow = this.dependencies.sourceEvidence.read({
+        mode: 'EXACT_SPANS',
+        purpose: 'EXPLICIT_COMMAND',
+        evidenceSpanIds: citedSpanIds,
+      });
+      if (
+        spansNow.spans.length !== citedSpanIds.length ||
+        spansNow.spans.some((span) => !span.eligibleForCognition)
+      ) {
+        this.admission.transitionTerminalLocked(current, claimToken, commandId, {
+          state: 'failed',
+          finalResult: 'FAILED',
+          detailCode: 'COGNITION_EVIDENCE_VANISHED',
+        });
+        return;
+      }
+      for (const candidate of workshop) {
+        this.admission.deferWorkshopProposal(operation, candidate, now);
+      }
+      this.admission.recordExplicitSegments(
+        citedSpanIds.map((spanId) => {
+          const ref = refsById.get(spanId);
+          if (ref === undefined) {
+            throw new CognitionStateCorrupt();
+          }
+          return ref;
+        }),
+        operation.operationId,
+        now,
+      );
+      this.admission.transitionTerminalLocked(current, claimToken, commandId, {
+        state: 'completed',
+        finalResult: 'SAVED_WITH_LIMITS',
+        detailCode: 'PROCEDURE_HYPOTHESIS_DEFERRED_TO_WORKSHOP',
+      });
+    });
   }
 }

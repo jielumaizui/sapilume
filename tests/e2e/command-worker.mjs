@@ -1,9 +1,9 @@
-import { createConnection } from 'node:net';
 import {
   executeOpenCommand,
   toStartCoreOptions,
 } from '../../apps/core/dist/main.js';
 import { startCore } from '../../apps/core/dist/composition/root.js';
+import { BrokerSecureCredentialStore } from './credential-broker-client.mjs';
 
 // Installation detection is the production read-only probe. The plugin probe
 // stays deterministic because E2E must never install into the user's profile.
@@ -11,14 +11,16 @@ const E2E_PLUGIN_PROBE = {
   probeCodexPlugin: () =>
     Promise.resolve({
       marketplaceRegistered: false,
+      marketplaceSource: null,
       pluginRegistered: false,
       cachePresent: false,
       pluginInstalled: false,
       pluginEnabled: false,
       installedVersion: null,
       mcpServerConfigured: false,
+      definitionDigest: null,
       error: null,
-  }),
+    }),
 };
 
 // Performance fixtures exercise the Control Center data surfaces, not Agent
@@ -37,6 +39,20 @@ const E2E_NO_CODEX_PROBE = {
     }),
 };
 
+function isolatedCodexProbe(installationId) {
+  return {
+    probeCodex: () =>
+      Promise.resolve({
+        cli: { version: '0.142.0', error: null },
+        desktop: { version: null, error: null },
+        ideExtensionDetected: false,
+        ideExtensionError: null,
+        codexInstallationId: installationId,
+        codexInstallationIdError: null,
+      }),
+  };
+}
+
 const mode = process.argv[2];
 const dataDir = process.argv[3];
 const credentialSocketPath = process.argv[4];
@@ -45,50 +61,9 @@ if (mode === undefined || dataDir === undefined || credentialSocketPath === unde
   throw new Error('command worker requires mode, data-dir and credential socket');
 }
 
-class BrokerSecureCredentialStore {
-  request(payload) {
-    return new Promise((resolveRequest, rejectRequest) => {
-      const connection = createConnection(credentialSocketPath);
-      connection.setEncoding('utf8');
-      let buffer = '';
-      connection.once('connect', () => connection.write(`${JSON.stringify(payload)}\n`));
-      connection.on('data', (chunk) => {
-        buffer += chunk;
-        const newline = buffer.indexOf('\n');
-        if (newline < 0) {
-          return;
-        }
-        const response = JSON.parse(buffer.slice(0, newline));
-        connection.end();
-        if (response.ok) {
-          resolveRequest(response.result);
-        } else {
-          const error = new Error(response.error?.message ?? 'credential broker failed');
-          error.code = response.error?.code;
-          rejectRequest(error);
-        }
-      });
-      connection.once('error', rejectRequest);
-    });
-  }
-
-  async read(service, account) {
-    const result = await this.request({ operation: 'read', service, account });
-    return result.value;
-  }
-
-  async create(service, account, secret) {
-    await this.request({ operation: 'create', service, account, secret });
-  }
-
-  async delete(service, account) {
-    await this.request({ operation: 'delete', service, account });
-  }
-}
-
 class E2EPlatformAdapter {
   kind = 'e2e-process';
-  credentials = new BrokerSecureCredentialStore();
+  credentials = new BrokerSecureCredentialStore(credentialSocketPath);
 
   defaultDataDir() {
     return dataDir;
@@ -122,12 +97,16 @@ async function runCore(platform) {
     ...(rawPort === undefined ? {} : { port: Number(rawPort) }),
     noOpen: false,
   };
+  const isolatedInstallationId = process.env.SAPILUME_E2E_CODEX_INSTALLATION_ID;
+  const codexProbe = isolatedInstallationId !== undefined
+    ? isolatedCodexProbe(isolatedInstallationId)
+    : process.env.SAPILUME_E2E_NO_CODEX_PROBE === '1'
+      ? E2E_NO_CODEX_PROBE
+      : undefined;
   const core = await startCore({
     ...toStartCoreOptions(flags),
     platform,
-    ...(process.env.SAPILUME_E2E_NO_CODEX_PROBE === '1'
-      ? { codexProbe: E2E_NO_CODEX_PROBE }
-      : {}),
+    ...(codexProbe === undefined ? {} : { codexProbe }),
     codexPluginProbe: E2E_PLUGIN_PROBE,
   });
   send({ type: 'core-ready', canonicalUrl: core.url });

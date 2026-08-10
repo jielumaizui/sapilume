@@ -151,7 +151,7 @@ export class ModelProfileService {
       dataLifecycle: DataEligibilityPort;
       credentials: SecureCredentialStore;
       credentialService: string;
-      credentialAccountFor: (profileId: string) => string;
+      credentialAccountFor: (profileId: string, credentialVersionId: string) => string;
       modelTimeoutMs: () => number;
       /** F1-06: activation re-checks the AUTO floor with the effective reserves. */
       distillationReserves: () => {
@@ -209,13 +209,21 @@ export class ModelProfileService {
       credentialRef = existing.credentialRef;
       credentialFingerprint = existing.credentialFingerprint;
     } else if (input.credential.action === 'set') {
-      credentialRef = credentialAccountFor(profileId);
-      await credentials.delete(credentialService, credentialRef);
+      credentialRef = credentialAccountFor(profileId, randomUUID());
       await credentials.create(credentialService, credentialRef, input.credential.secret);
       storedNewSecret = true;
       credentialFingerprint = fingerprintOf(input.credential.secret);
     }
-    // 'clear' leaves both references null; the old item is removed below.
+    const oldCredentialRef = existing?.credentialRef ?? null;
+    const cleanup = oldCredentialRef !== null && oldCredentialRef !== credentialRef
+      ? {
+          cleanupId: randomUUID(),
+          service: credentialService,
+          account: oldCredentialRef,
+          ownerId: profileId,
+          createdAtMs: Date.now(),
+        }
+      : null;
 
     try {
       const saved = this.dependencies.userControl.saveCognitionModelProfileCandidate({
@@ -227,14 +235,32 @@ export class ModelProfileService {
         credentialFingerprint,
         inputBudgetTokens: input.inputBudgetTokens,
         outputBudgetTokens: input.outputBudgetTokens,
+        credentialCleanup: cleanup,
       });
-      if (input.credential.action === 'clear' && existing?.credentialRef) {
-        await credentials.delete(credentialService, existing.credentialRef);
+      if (cleanup !== null) {
+        try {
+          await credentials.delete(credentialService, cleanup.account);
+          this.dependencies.userControl.completeCredentialCleanup(cleanup.cleanupId);
+        } catch {
+          // The committed profile remains authoritative; the durable
+          // UserControl cleanup operation retries this external side effect.
+        }
       }
       return this.toView(saved);
     } catch (error) {
       if (storedNewSecret && credentialRef !== null) {
-        await credentials.delete(credentialService, credentialRef);
+        try {
+          await credentials.delete(credentialService, credentialRef);
+        } catch (cleanupError) {
+          this.dependencies.userControl.enqueueCredentialCleanup({
+            cleanupId: randomUUID(),
+            service: credentialService,
+            account: credentialRef,
+            ownerId: profileId,
+            createdAtMs: Date.now(),
+          });
+          throw new AggregateError([error, cleanupError], 'profile save failed; new credential cleanup is pending');
+        }
       }
       throw error;
     }
@@ -361,11 +387,10 @@ export class ModelProfileService {
     processingLocation: 'LOCAL' | 'REMOTE',
   ): boolean {
     return this.dependencies.dataLifecycle.checkEligibility({
-      useKind: 'COGNITION_MODEL_PROCESSING',
+      useKind: 'MODEL_PROCESSING',
       scope: {
         userId: this.dependencies.userControl.getState().userId,
         agentRegistrationId: null,
-        projectId: null,
         sourceId: null,
         operationId: null,
         processingLocation,

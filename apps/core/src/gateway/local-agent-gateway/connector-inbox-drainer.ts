@@ -1,19 +1,15 @@
-import { sourceTargetKey } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import type { SourceIngestion } from '../../application/source-ingestion.js';
-import { ConnectorInboxStateCorrupt } from '../../adapters/sqlite/connector-inbox-repository.js';
-import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
+import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 import type { GatewayDataLifecyclePort } from './gateway-ports.js';
-import type { ConnectorInboxStore } from './local-agent-gateway-contract.js';
 import type { LocalAgentGatewayDependencies } from './local-agent-gateway-dependencies.js';
 
 export class ConnectorInboxDrainer {
   constructor(
     private readonly dependencies: {
-      readonly inbox: ConnectorInboxStore;
+      readonly sourceEvidence: SourceEvidence;
+      readonly userId: () => string;
       readonly claimLeaseMs: number;
       readonly dataLifecycle: GatewayDataLifecyclePort;
-      readonly sourceIngestion: SourceIngestion;
-      readonly database: SqliteDatabase;
       readonly conversationCommitHook: LocalAgentGatewayDependencies['conversationCommitHook'];
     },
   ) {}
@@ -35,7 +31,7 @@ export class ConnectorInboxDrainer {
     | 'already-terminal'
     | 'failed-corrupt'
     | 'deferred-order' {
-    const row = this.dependencies.inbox.get(inboxId);
+    const row = this.dependencies.sourceEvidence.connectorInbox(inboxId);
     if (row === null) {
       return 'not-found';
     }
@@ -43,15 +39,14 @@ export class ConnectorInboxDrainer {
       return 'already-terminal';
     }
     if (
-      row.turnId !== null &&
-      this.dependencies.inbox.hasEarlierPending(row.turnId, row.acceptanceSeq)
+      this.dependencies.sourceEvidence.hasEarlierConnectorInboxEvent(inboxId)
     ) {
       // The public drain seam obeys the same canonical turn ordering as the
       // durable runner; callers cannot create an assistant-only aggregate by
       // manually overtaking the user fragment.
       return 'deferred-order';
     }
-    const claim = this.dependencies.inbox.claimSpecific(
+    const claim = this.dependencies.sourceEvidence.claimConnectorInbox(
       inboxId,
       this.dependencies.claimLeaseMs,
     );
@@ -61,7 +56,11 @@ export class ConnectorInboxDrainer {
     try {
       return this.drainClaimedRow(inboxId, claim.claimToken);
     } catch (error) {
-      this.dependencies.inbox.releaseClaim(inboxId, claim.claimToken, row.status);
+      this.dependencies.sourceEvidence.releaseConnectorInboxClaim(
+        inboxId,
+        claim.claimToken,
+        row.status,
+      );
       throw error;
     }
   }
@@ -82,54 +81,48 @@ export class ConnectorInboxDrainer {
     inboxId: string,
     claimToken: string,
   ): 'committed' | 'discarded' | 'failed-corrupt' {
-    const row = this.dependencies.inbox.get(inboxId);
+    const row = this.dependencies.sourceEvidence.connectorInbox(inboxId);
     if (row === null || row.status !== 'running' || row.claimToken !== claimToken) {
-      throw new ConnectorInboxStateCorrupt();
+      throw new SourceEvidenceStateCorrupt();
     }
-    return this.dependencies.database.transaction(() => {
-      if (row.payload === null || row.turnId === null) {
+    return this.dependencies.sourceEvidence.transact(() => {
+      if (row.payload === null) {
         // An unfinished row without payload is corrupt; fail terminally.
-        this.dependencies.inbox.failClaimTerminal(
+        this.dependencies.sourceEvidence.failConnectorInboxClaim(
           inboxId,
           claimToken,
           'CONNECTOR_INBOX_STATE_CORRUPT',
         );
         return 'failed-corrupt' as const;
       }
-      const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
-        'source',
-        sourceTargetKey({
-          turnId: row.turnId,
-          agentRegistrationId: row.agentRegistrationId,
-          connectorInstallationId: row.connectorInstallationId,
-          nativeSessionId: row.nativeSessionId,
-          nativeTurnId: row.nativeTurnId,
-          projectId: row.projectId,
-        }),
-      );
+      const sourceId = this.dependencies.sourceEvidence.findConversationSourceId({
+        userId: this.dependencies.userId(),
+        agentRegistrationId: row.agentRegistrationId,
+        connectorInstallationId: row.connectorInstallationId,
+        nativeSessionId: row.nativeSessionId,
+      });
+      const barrier = sourceId === null
+        ? null
+        : this.dependencies.dataLifecycle.deletionBarrierFor('source', sourceId);
       if (barrier !== null && barrier.generation > row.deletionGenerationObserved) {
-        this.dependencies.inbox.completeClaimDiscarded(
+        this.dependencies.sourceEvidence.discardConnectorInboxClaim(
           inboxId,
           claimToken,
           'DELETED_GENERATION',
         );
         return 'discarded' as const;
       }
-      const result = this.dependencies.sourceIngestion.captureAcceptedConversationEvent({
-        turnId: row.turnId,
+      const result = this.dependencies.sourceEvidence.captureConversation({
+        connectorTurnId: row.connectorTurnId,
+        userId: this.dependencies.userId(),
         agentRegistrationId: row.agentRegistrationId,
         connectorInstallationId: row.connectorInstallationId,
         nativeSessionId: row.nativeSessionId,
-        projectId: row.projectId,
-        eventIdentityKey: row.identityKey,
-        acceptanceSeq: row.acceptanceSeq,
-        agentSessionGeneration: row.agentSessionGeneration,
         nativeTurnId: row.nativeTurnId,
         eventKind: row.eventKind,
         payload: row.payload,
         payloadSha256: row.payloadSha256,
-        stopCycle: row.stopCycle,
-        stopHookActive: row.stopHookActive,
+        cwdHint: row.cwdHint,
         permissionGeneration: row.permissionGeneration,
         deletionGenerationObserved: row.deletionGenerationObserved,
         occurredAtMs: row.occurredAtMs,
@@ -144,16 +137,14 @@ export class ConnectorInboxDrainer {
           agentRegistrationId: row.agentRegistrationId,
           connectorInstallationId: row.connectorInstallationId,
           nativeSessionId: row.nativeSessionId,
-          projectId: row.projectId,
-          eventIdentityKey: row.identityKey,
+          eventIdentityKey: row.connectorTurnId,
           promptText: row.eventKind === 'USER_PROMPT_SUBMITTED' ? row.payload : null,
         });
       }
-      this.dependencies.inbox.completeClaimCommitted(
+      this.dependencies.sourceEvidence.completeConnectorInboxClaim(
         inboxId,
         claimToken,
         result.sourceRevisionId,
-        result.sourceGeneration,
       );
       return 'committed' as const;
     });

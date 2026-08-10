@@ -14,15 +14,12 @@ export class WorkshopClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
 
   submitCognitionCommand(input: {
-    operation: 'REMEMBER' | 'DISTILL' | 'CORRECT' | 'FORGET' | 'CHANGE_SCOPE';
+    operation: 'REMEMBER' | 'DISTILL' | 'CORRECT' | 'FORGET';
     commandText: string;
-    projectId: string;
     evidenceRefs?: string[] | undefined;
     exactQuote?: string | undefined;
     cognitionId?: string | undefined;
-    requestedScope?: 'USER_GLOBAL' | 'PROJECT' | 'PROJECT_AGENT' | undefined;
-    scopeAgentRegistrationId?: string | undefined;
-    scopeConfirmation?: true | undefined;
+    expectedRevisionId?: string | undefined;
     idempotencyKey: string;
   }): Promise<BrowserCognitionCommandResponse> {
     return this.transport.enqueueCommand(async () =>
@@ -32,9 +29,7 @@ export class WorkshopClient {
           evidenceRefs: input.evidenceRefs ?? null,
           exactQuote: input.exactQuote ?? null,
           cognitionId: input.cognitionId ?? null,
-          requestedScope: input.requestedScope ?? null,
-          scopeAgentRegistrationId: input.scopeAgentRegistrationId ?? null,
-          scopeConfirmation: input.scopeConfirmation ?? null,
+          expectedRevisionId: input.expectedRevisionId ?? null,
         }),
       ),
     );
@@ -42,20 +37,18 @@ export class WorkshopClient {
 
   cognitionCommandStatus(
     operationId: string,
-    projectId: string,
     signal?: AbortSignal,
   ): Promise<BrowserCognitionCommandResponse> {
     return this.transport.read(
       BrowserCognitionCommandResponseSchema,
       `/api/v1/cognition-commands/${encodeURIComponent(operationId)}`,
-      { projectId },
+      undefined,
       signal,
     );
   }
 
   cognitionOperations(
     input: {
-      projectId: string;
       cursor?: string | undefined;
       limit?: number | undefined;
       states?: string | undefined;
@@ -71,27 +64,25 @@ export class WorkshopClient {
   }
 
   workshopChanges(
-    projectId: string,
     watermark: number,
     signal?: AbortSignal,
   ): Promise<WorkshopChangesResponse> {
     return this.transport.read(
       WorkshopChangesResponseSchema,
       '/api/v1/cognition-operations/changes',
-      { projectId, watermark: String(watermark) },
+      { watermark: String(watermark) },
       signal,
     );
   }
 
   cognitionOperationDetail(
     operationId: string,
-    projectId: string,
     signal?: AbortSignal,
   ): Promise<WorkshopDetailResponse> {
     return this.transport.read(
       WorkshopDetailResponseSchema,
       `/api/v1/cognition-operations/${encodeURIComponent(operationId)}`,
-      { projectId },
+      undefined,
       signal,
     );
   }

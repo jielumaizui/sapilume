@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { SourceFileImportResponse } from '@sapilume/core/control-center/sources-contract';
-import type { Locale, ProjectState } from '@sapilume/core/user-control-contract';
+import type { Locale } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
 import { sourcesClient } from '../../api/sources-client';
 import management from '../../components/management-card.module.css';
@@ -22,15 +22,10 @@ function formatBytes(bytes: number, locale: Locale): string {
  */
 export function FileImportPanel({
   locale,
-  projects,
-  currentProjectId,
 }: {
   locale: Locale;
-  projects: readonly ProjectState[];
-  currentProjectId: string | null;
 }) {
   const { replaceDataUses } = useSession();
-  const [projectId, setProjectId] = useState<string>(currentProjectId ?? projects[0]?.projectId ?? '');
   const [file, setFile] = useState<File | null>(null);
   const [mode, setMode] = useState<'IMPORT_ONLY' | 'IMPORT_AND_DISTILL'>('IMPORT_ONLY');
   const [busy, setBusy] = useState(false);
@@ -39,14 +34,13 @@ export function FileImportPanel({
   const requestCounter = useRef(0);
 
   const importFile = async () => {
-    if (file === null || projectId === '') return;
+    if (file === null) return;
     setBusy(true);
     setError(null);
     setResult(null);
     try {
       requestCounter.current += 1;
       const imported = await sourcesClient.importSourceFile({
-        projectId,
         importRequestId: `web-import-${Date.now().toString(36)}-${requestCounter.current}`,
         file,
         mode,
@@ -70,24 +64,7 @@ export function FileImportPanel({
           <p>{t('fileImportDescription', locale)}</p>
         </div>
       </div>
-      {projects.length === 0 ? (
-        <p className={styles.emptyHint}>{t('fileImportNoProject', locale)}</p>
-      ) : (
-        <div className={styles.form}>
-          <label>
-            <span>{t('fileImportProjectLabel', locale)}</span>
-            <select
-              aria-label={t('fileImportProjectLabel', locale)}
-              value={projectId}
-              onChange={(event) => setProjectId(event.target.value)}
-            >
-              {projects.map((project) => (
-                <option key={project.projectId} value={project.projectId}>
-                  {project.name}
-                </option>
-              ))}
-            </select>
-          </label>
+      <div className={styles.form}>
           <label>
             <span>{t('fileImportFileLabel', locale)}</span>
             <input
@@ -134,7 +111,7 @@ export function FileImportPanel({
           <div>
             <button
               type="button"
-              disabled={busy || file === null || projectId === ''}
+              disabled={busy || file === null}
               onClick={() => void importFile()}
             >
               {busy ? t('fileImportBusy', locale) : t('fileImportAction', locale)}
@@ -165,8 +142,7 @@ export function FileImportPanel({
               ) : null}
             </div>
           ) : null}
-        </div>
-      )}
+      </div>
     </section>
   );
 }

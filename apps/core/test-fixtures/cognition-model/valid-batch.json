@@ -5,11 +5,12 @@
       "type": "OperationalLearning",
       "targetSpanIds": ["smoke-span-1"],
       "sourceRevisionIds": ["smoke-revision-1"],
-      "uncertainty": "LOW",
-      "scope": "PROJECT",
+      "applicability": { "summary": "orchard work", "activities": ["orchard care"], "objects": ["orchard"], "toolsTechnologies": [], "environments": [], "audiences": [] },
       "allowedInfluence": ["RETRIEVAL", "REASONING"],
-      "persistence": "DURABLE",
       "temporalValidity": { "kind": "STANDING" },
+      "assertionStatus": "AUTO_DERIVED",
+      "confidence": 0.9,
+      "rationaleSummary": "Directly supported by the cited span.",
       "relation": null
     }
   ]

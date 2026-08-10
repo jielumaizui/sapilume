@@ -15,16 +15,15 @@ import { ModelProfileGenerationConflict } from '../../application/model-profiles
 import {
   AgentRegistrationUnknown,
   ModelProfileUnknown,
-  ProjectUnknown,
 } from '../../modules/user-control/user-control.js';
 
 type DataLifecycleRouteContext = VerticalRouteContext<
   'activityLog' | 'agentRuntime' | 'dataLifecycle' | 'transaction' | 'userControl',
-  'requireWebSession' | 'requireProject'
+  'requireWebSession'
 >;
 
 export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext): void {
-  const { app, options, requireWebSession, requireProject, sendError } = context;
+  const { app, options, requireWebSession, sendError } = context;
 
   app.post('/api/v1/data-use-grants', async (request, reply) => {
     const parsed = DataUseGrantCommandSchema.safeParse(request.body);
@@ -32,37 +31,29 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
     try {
       options.transaction(() => {
         if (
-          parsed.data.projectId !== null &&
-          !options.userControl.listProjects().some((project) => project.projectId === parsed.data.projectId)
-        ) {
-          throw new ProjectUnknown(parsed.data.projectId);
-        }
-        if (
-          parsed.data.agentRegistrationId !== null &&
-          options.userControl.getAgentConnection(parsed.data.agentRegistrationId) === null
+          parsed.data.agentRegistrationId !== null
+          && options.userControl.getAgentConnection(parsed.data.agentRegistrationId) === null
         ) {
           throw new AgentRegistrationUnknown(parsed.data.agentRegistrationId);
         }
-        if (parsed.data.useKind === 'COGNITION_MODEL_PROCESSING') {
-          const provider = options.userControl
+        if (parsed.data.useKind === 'MODEL_PROCESSING') {
+          const profile = options.userControl
             .listCognitionModelProfiles()
-            .find((profile) => profile.profileId === parsed.data.providerId);
-          if (provider === undefined) throw new ModelProfileUnknown(parsed.data.providerId ?? '');
+            .find((candidate) => candidate.profileId === parsed.data.providerId);
+          if (profile === undefined) throw new ModelProfileUnknown(parsed.data.providerId ?? '');
           if (
-            provider.processingLocation !== parsed.data.processingLocation ||
-            provider.generation !== parsed.data.profileGeneration
+            profile.processingLocation !== parsed.data.processingLocation
+            || profile.generation !== parsed.data.profileGeneration
           ) {
-            throw new ModelProfileGenerationConflict(provider.profileId);
+            throw new ModelProfileGenerationConflict(profile.profileId);
           }
         }
-        const created = options.dataLifecycle.grantScopedUse({
-          useKind: parsed.data.useKind,
+        const created = options.dataLifecycle.grantUse({
+          ...parsed.data,
           userId: options.userControl.getState().userId,
-          projectId: parsed.data.projectId,
-          agentRegistrationId: parsed.data.agentRegistrationId,
-          processingLocation: parsed.data.processingLocation,
-          providerId: parsed.data.providerId,
-          profileGeneration: parsed.data.profileGeneration,
+          sourceId: null,
+          operationId: null,
+          retentionPolicy: 'KEEP_UNTIL_USER_DELETES',
         });
         options.activityLog.record(
           'DATA_USE_GRANTED',
@@ -72,10 +63,9 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
         );
       });
     } catch (error) {
-      if (error instanceof ProjectUnknown || error instanceof AgentRegistrationUnknown) {
+      if (error instanceof AgentRegistrationUnknown || error instanceof ModelProfileUnknown) {
         return sendError(reply, 404, error.code);
       }
-      if (error instanceof ModelProfileUnknown) return sendError(reply, 404, error.code);
       if (error instanceof ModelProfileGenerationConflict) return sendError(reply, 409, error.code);
       throw error;
     }
@@ -104,12 +94,12 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
 
   app.get('/api/v1/agent-runs', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({ projectId: z.string().min(1) }).strict().safeParse(request.query);
+    const parsed = z.object({
+      limit: z.coerce.number().int().min(1).max(100).default(50),
+    }).strict().safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'AGENT_RUN_QUERY_INVALID');
-    if (!requireProject(parsed.data.projectId, reply)) return;
     return AgentRunsResponseSchema.parse({
-      projectId: parsed.data.projectId,
-      runs: options.agentRuntime.listRunsForProject(parsed.data.projectId, 50).map((run) => ({
+      runs: options.agentRuntime.listOpenRuns(parsed.data.limit).map((run) => ({
         runId: run.runId,
         agentRegistrationId: run.agentRegistrationId,
         state: run.state,
@@ -124,12 +114,8 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
     const params = z.object({ runId: z.string().min(1) }).strict().safeParse(request.params);
     const parsed = AgentRunStopCommandSchema.safeParse(request.body);
     if (!params.success || !parsed.success) return sendError(reply, 400, 'AGENT_RUN_STOP_INVALID');
-    if (!requireProject(parsed.data.projectId, reply)) return;
     try {
-      const result = options.agentRuntime.requestRunStopForProject(
-        params.data.runId,
-        parsed.data.projectId,
-      );
+      const result = options.agentRuntime.requestRunStop(params.data.runId);
       options.activityLog.record('RUN_STOP_REQUESTED', 'agent_run', params.data.runId, result.outcome);
       return AgentRunStopResponseSchema.parse({ runId: params.data.runId, ...result });
     } catch (error) {

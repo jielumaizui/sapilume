@@ -15,7 +15,6 @@ import type {
   SessionEndedResponse,
 } from '@sapilume/contracts/connector-contract';
 import type { SupportedAgentType } from '../../modules/user-control/user-control-contract.js';
-import { ConnectorRuntimeCleanup } from '../../application/connector-runtime-cleanup.js';
 import type { AgentListEntry } from './agent-connection-contract.js';
 import { AgentCatalogService } from './agent-catalog-service.js';
 import { AgentBindingSessionService } from './agent-binding-session-service.js';
@@ -39,7 +38,6 @@ export {
   type CodexProbeResult,
   type CodexProbes,
   type CodexSurfaceProbe,
-  type ConnectorInboxStore,
 } from './local-agent-gateway-contract.js';
 
 /**
@@ -55,12 +53,18 @@ export class LocalAgentGateway {
   private readonly contextExchange: ContextExchangeCoordinator;
 
   constructor(dependencies: LocalAgentGatewayDependencies) {
-    const runtimeCleanup = new ConnectorRuntimeCleanup(
-      dependencies.turns,
-      dependencies.agentRuntime,
-    );
-    const purgeClosedTurnRuntimeState = (): void => {
-      runtimeCleanup.purgeClosedTurns();
+    const purgeClosedTurnRuntimeState = (agentRegistrationId?: string): void => {
+      if (agentRegistrationId === undefined) {
+        dependencies.agentRuntime.purgeAllCoordination();
+        return;
+      }
+      const session = dependencies.sessions.findOpen(agentRegistrationId);
+      dependencies.agentRuntime.reconcileSession({
+        agentRegistrationId,
+        connectorInstallationId: session?.connectorInstallationId ?? '',
+        agentSessionGeneration: session?.generation ?? 1,
+        activeNativeSessionIds: session?.activeNativeSessionIds ?? [],
+      });
     };
     this.catalog = new AgentCatalogService({
       userControl: dependencies.userControl,
@@ -73,7 +77,6 @@ export class LocalAgentGateway {
       sessions: dependencies.sessions,
       credentials: dependencies.credentials,
       bindingCredentialAccount: dependencies.bindingCredentialAccount,
-      turns: dependencies.turns,
       database: dependencies.database,
       catalog: this.catalog,
       purgeClosedTurnRuntimeState,
@@ -81,28 +84,23 @@ export class LocalAgentGateway {
     this.ingress = new ConnectorIngress({
       userControl: dependencies.userControl,
       sessions: dependencies.sessions,
-      turns: dependencies.turns,
       dataLifecycle: dependencies.dataLifecycle,
-      inbox: dependencies.inbox,
       sourceEvidence: dependencies.sourceEvidence,
       limits: dependencies.limits,
-      database: dependencies.database,
       binding: this.binding,
-      purgeClosedTurnRuntimeState,
     });
     this.drainer = new ConnectorInboxDrainer({
-      inbox: dependencies.inbox,
+      sourceEvidence: dependencies.sourceEvidence,
+      userId: () => dependencies.userControl.getState().userId,
       claimLeaseMs: dependencies.claimLeaseMs,
       dataLifecycle: dependencies.dataLifecycle,
-      sourceIngestion: dependencies.sourceIngestion,
-      database: dependencies.database,
       conversationCommitHook: dependencies.conversationCommitHook,
     });
     this.contextExchange = new ContextExchangeCoordinator({
       userControl: dependencies.userControl,
       dataLifecycle: dependencies.dataLifecycle,
+      sourceEvidence: dependencies.sourceEvidence,
       sessions: dependencies.sessions,
-      turns: dependencies.turns,
       agentRuntime: dependencies.agentRuntime,
       authenticateBinding: (agentRegistrationId, codexInstallationId, presentedSecret) => {
         this.binding.authenticateBinding(
@@ -117,7 +115,6 @@ export class LocalAgentGateway {
           codexInstallationId,
           nativeSessionId,
         ),
-      purgeClosedTurnRuntimeState,
       notSynced: () => new LocalAgentGatewayNotSynced(),
     });
   }

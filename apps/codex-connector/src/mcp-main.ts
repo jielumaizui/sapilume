@@ -15,7 +15,6 @@ import {
   COGNITION_COMMAND_TARGET_REFS_MAX,
   COGNITION_COMMAND_TEXT_MAX_CHARS,
   CognitionCommandKindSchema,
-  CognitionCommandScopeSchema,
   refineCognitionCommandIntent,
 } from '@sapilume/contracts/cognition-command-contract';
 import { agentBindingCredentialAccount } from '@sapilume/contracts/credential-account';
@@ -40,9 +39,7 @@ export const CognitionCommandToolInputSchema = z
       .optional(),
     exactQuote: z.string().min(1).max(COGNITION_COMMAND_TEXT_MAX_CHARS).optional(),
     cognitionId: z.string().min(1).optional(),
-    requestedScope: CognitionCommandScopeSchema.optional(),
-    scopeAgentRegistrationId: z.string().min(1).optional(),
-    cwd: z.string().min(1).optional(),
+    cwdHint: z.string().min(1).optional(),
     idempotencyKey: z
       .string()
       .min(1)
@@ -57,9 +54,6 @@ export const CognitionCommandToolInputSchema = z
         evidenceRefs: command.evidenceRefs ?? null,
         exactQuote: command.exactQuote ?? null,
         cognitionId: command.cognitionId ?? null,
-        requestedScope: command.requestedScope ?? null,
-        scopeAgentRegistrationId: command.scopeAgentRegistrationId ?? null,
-        browserUserGlobalConfirmed: false,
       },
       context,
     ),
@@ -122,7 +116,7 @@ export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServ
     'cognition_command',
     {
       description:
-        'Ask Sapilume to remember or distill specific content with evidenceRefs or one unique exactQuote. Correct, forget, or change the scope of an existing cognition with cognitionId; CHANGE_SCOPE also requires requestedScope (and scopeAgentRegistrationId for PROJECT_AGENT). Never guess a session or source. The result is an honest final receipt or a processing operation id to poll.',
+        'Ask Sapilume to remember or distill specific content with evidenceRefs or one unique exactQuote. Correct or forget an existing cognition with cognitionId. Never guess a session or source. The result is an honest final receipt or a processing operation id to poll.',
       inputSchema: CognitionCommandToolInputSchema,
     },
     async (input) => {
@@ -133,9 +127,7 @@ export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServ
           evidenceRefs: input.evidenceRefs,
           exactQuote: input.exactQuote,
           cognitionId: input.cognitionId,
-          requestedScope: input.requestedScope,
-          scopeAgentRegistrationId: input.scopeAgentRegistrationId,
-          cwd: input.cwd,
+          cwdHint: input.cwdHint,
           idempotencyKey: input.idempotencyKey,
         });
         return {
@@ -175,7 +167,7 @@ export interface McpBridgeEnvironment {
   readonly dataDir?: string | undefined;
   readonly codexHome?: string | undefined;
   readonly credentialReader?: CredentialReader | undefined;
-  /** The bridge process cwd, used as the Project hint when a call omits it. */
+  /** The bridge process cwd, used only as a relevance hint when a call omits it. */
   readonly cwd?: string | undefined;
 }
 
@@ -234,9 +226,7 @@ export async function runMcpMain(environment?: McpBridgeEnvironment): Promise<vo
           evidenceRefs: input.evidenceRefs === undefined ? null : [...input.evidenceRefs],
           exactQuote: input.exactQuote ?? null,
           cognitionId: input.cognitionId ?? null,
-          requestedScope: input.requestedScope ?? null,
-          scopeAgentRegistrationId: input.scopeAgentRegistrationId ?? null,
-          projectHint: { cwd: input.cwd ?? environment?.cwd ?? process.cwd() },
+          cwdHint: input.cwdHint ?? environment?.cwd ?? process.cwd(),
           idempotencyKey: input.idempotencyKey ?? randomUUID(),
           bridgeRequestId: randomUUID(),
         },

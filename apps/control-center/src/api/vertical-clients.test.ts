@@ -37,14 +37,12 @@ function sessionFixture(): ControlCenterSession {
       userId: 'user-1',
       locale: 'en',
       onboardingStep: 'done',
-      defaultProjectId: null,
     },
-    projects: [],
     dataUses: [
       { useKind: 'NEW_CONVERSATION_CAPTURE', generation: 1, grants: [] },
       { useKind: 'CONTEXT_DELIVERY', generation: 1, grants: [] },
-      { useKind: 'MANUAL_FILE_IMPORT', generation: 1, grants: [] },
-      { useKind: 'COGNITION_MODEL_PROCESSING', generation: 1, grants: [] },
+      { useKind: 'NEW_FILE_IMPORT', generation: 1, grants: [] },
+      { useKind: 'MODEL_PROCESSING', generation: 1, grants: [] },
     ],
     agents: [],
     needsAttention: [],
@@ -214,6 +212,31 @@ describe('vertical clients session authentication', () => {
     expect(classifySessionLoadFailure(failure)).toBe('session-reopen-required');
   });
 
+  it('never trusts a tab-scoped session token after the origin-scoped owner replaced it', async () => {
+    const localStorage = new MemoryStorage();
+    const sessionStorage = new MemoryStorage();
+    sessionStorage.setItem('sapilume.web-session.v1', 'stale-tab-token');
+    vi.stubGlobal('window', {
+      location: { hash: '', pathname: '/', search: '' },
+      history: { replaceState: vi.fn() },
+      localStorage,
+      sessionStorage,
+    });
+    const request = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ error: { code: 'WEB_SESSION_BOOTSTRAP_REQUIRED' } }),
+        { status: 401, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', request);
+
+    const failure = await makeClients().system.loadSession().catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ code: 'WEB_SESSION_BOOTSTRAP_REQUIRED', status: 401 });
+    expect(request).toHaveBeenCalledWith('/api/v1/session', { headers: {} });
+    expect(localStorage.getItem('sapilume.web-session.v1')).toBeNull();
+  });
+
   it('coalesces concurrent session loads into one bootstrap request', async () => {
     const localStorage = new MemoryStorage();
     const sessionStorage = new MemoryStorage();
@@ -275,7 +298,6 @@ describe('vertical clients session authentication', () => {
               userId: 'user-1',
               locale: 'zh',
               onboardingStep: 'done',
-              defaultProjectId: null,
             },
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
@@ -349,33 +371,6 @@ describe('vertical clients session authentication', () => {
     expect(request).toHaveBeenCalledWith('/api/v1/session/bootstrap', expect.any(Object));
   });
 
-  it('migrates the legacy tab token once and sends the explicit session header', async () => {
-    const localStorage = new MemoryStorage();
-    const sessionStorage = new MemoryStorage();
-    sessionStorage.setItem('sapilume.web-session.v1', 'legacy-token');
-    vi.stubGlobal('window', {
-      location: { hash: '', pathname: '/', search: '' },
-      history: { replaceState: vi.fn() },
-      localStorage,
-      sessionStorage,
-    });
-    const request = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(sessionFixture()), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      }),
-    );
-    vi.stubGlobal('fetch', request);
-
-    await makeClients().system.loadSession();
-
-    expect(request).toHaveBeenCalledWith('/api/v1/session', {
-      headers: { 'x-sapilume-web-session': 'legacy-token' },
-    });
-    expect(localStorage.getItem('sapilume.web-session.v1')).toBe('legacy-token');
-    expect(sessionStorage.getItem('sapilume.web-session.v1')).toBeNull();
-  });
-
   it('does not treat a user-authored restore query parameter as success', async () => {
     const localStorage = new MemoryStorage();
     const sessionStorage = new MemoryStorage();
@@ -390,10 +385,10 @@ describe('vertical clients session authentication', () => {
       sessionStorage,
     });
 
-    await expect(makeClients().system.consumePendingRestoreReceipt()).resolves.toBe('none');
+    expect(makeClients().system.consumeRestoreCompleted()).toBe('none');
   });
 
-  it('renders restore success only after Core consumes its same-tab receipt', async () => {
+  it('adopts the regenerated post-restore session before recording local completion', async () => {
     const localStorage = new MemoryStorage();
     const sessionStorage = new MemoryStorage();
     vi.stubGlobal('window', {
@@ -402,57 +397,43 @@ describe('vertical clients session authentication', () => {
       localStorage,
       sessionStorage,
     });
-    const receipt = 'r'.repeat(32);
-    const request = vi
-      .fn()
-      .mockResolvedValueOnce(
+    const request = vi.fn().mockResolvedValueOnce(
         new Response(
           JSON.stringify({
             restored: true,
-            receipt,
             backup: {
               createdAtMs: 1_760_000_000_000,
-              maxMigrationVersion: 10,
+              schemaFamily: 'sapilume-global-v1',
+              schemaVersion: 1,
               installationId: 'installation-1',
               inventory: {
-                projects: 1,
                 sources: 2,
                 sourceRevisions: 5,
-                pendingInboxEvents: 0,
+                cognitions: 3,
+                pendingOwnerWork: 0,
                 deletionTombstones: 1,
                 dataUseGrants: 2,
               },
             },
+            session: {
+              ...sessionFixture(),
+              sessionId: 'restored-session',
+              csrfToken: 'restored-csrf',
+              sessionToken: 'restored-session-token-with-more-than-thirty-two-characters',
+            },
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ verified: true }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        }),
-      );
+        ));
     vi.stubGlobal('fetch', request);
     const client = makeClients().system;
 
-    await client.restoreBackup('/tmp/a.sapbk', true);
-    expect(sessionStorage.getItem('sapilume.restore-receipt.v1')).toBe(receipt);
-    const first = client.consumePendingRestoreReceipt();
-    const second = client.consumePendingRestoreReceipt();
-    expect(second).toBe(first);
-    await expect(first).resolves.toBe('verified');
-
-    expect(request).toHaveBeenNthCalledWith(
-      2,
-      '/api/v1/backup/restore/receipt',
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({ receipt }),
-      }),
-    );
-    expect(sessionStorage.getItem('sapilume.restore-receipt.v1')).toBeNull();
-    await expect(client.consumePendingRestoreReceipt()).resolves.toBe('none');
+    await client.restoreBackup('/tmp/a.sapbk');
+    expect(localStorage.getItem('sapilume.web-session.v1')).toContain('restored-session-token');
+    expect(sessionStorage.getItem('sapilume.restore-completed.v2')).toBe('1');
+    expect(client.consumeRestoreCompleted()).toBe('verified');
+    expect(sessionStorage.getItem('sapilume.restore-completed.v2')).toBeNull();
+    expect(client.consumeRestoreCompleted()).toBe('none');
+    expect(request).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -475,9 +456,9 @@ describe('vertical clients F1-09 reads', () => {
     }));
     vi.stubGlobal('fetch', request);
 
-    const pending = makeClients().sources.sources({ projectId: 'project-1' }, controller.signal);
+    const pending = makeClients().sources.sources({}, controller.signal);
     await Promise.resolve();
-    expect(request).toHaveBeenCalledWith('/api/v1/sources?projectId=project-1', {
+    expect(request).toHaveBeenCalledWith('/api/v1/sources', {
       headers: { 'x-sapilume-web-session': 'session-token-abc' },
       signal: controller.signal,
     });
@@ -515,13 +496,12 @@ describe('vertical clients F1-02 commands', () => {
               permissionId: 'grant-1',
               useKind: 'CONTEXT_DELIVERY',
               agentRegistrationId: null,
-              projectId: null,
               sourceId: null,
               operationId: null,
               processingLocation: null,
               providerId: null,
               profileGeneration: null,
-              state: 'active',
+              state: 'granted',
               generation: 2,
               retentionPolicy: 'KEEP_UNTIL_USER_DELETES',
               createdAtMs: 1,
@@ -550,7 +530,6 @@ describe('vertical clients F1-02 commands', () => {
         method: 'POST',
         body: JSON.stringify({
           useKind: 'CONTEXT_DELIVERY',
-          projectId: null,
           agentRegistrationId: null,
           processingLocation: null,
           providerId: null,
@@ -577,7 +556,6 @@ describe('vertical clients F1-02 commands', () => {
           sourceRevisionId: 'revision-1',
           evidenceId: 'evidence-1',
           evidenceSpanId: 'span-1',
-          projectId: 'project-1',
           mode: 'IMPORT_ONLY',
           distillationOperationId: null,
           originalSha256: 'sha256:a',
@@ -595,7 +573,6 @@ describe('vertical clients F1-02 commands', () => {
 
     const file = new File(['hello 世界'], 'notes.md', { type: 'text/markdown' });
     const result = await client.importSourceFile({
-      projectId: 'project-1',
       importRequestId: 'req-1',
       file,
     });
@@ -605,7 +582,7 @@ describe('vertical clients F1-02 commands', () => {
     expect(init.method).toBe('POST');
     expect(init.body).toBeInstanceOf(FormData);
     const form = init.body as FormData;
-    expect(form.get('projectId')).toBe('project-1');
+    expect(form.has('projectId')).toBe(false);
     expect(form.get('importRequestId')).toBe('req-1');
     expect(form.get('mode')).toBe('IMPORT_ONLY');
     expect((form.get('file') as File | null)?.name).toBe('notes.md');
@@ -735,7 +712,6 @@ describe('vertical clients F1-02 commands', () => {
     const receipt = await client.submitCognitionCommand({
       operation: 'REMEMBER',
       commandText: '记住这个',
-      projectId: 'project-1',
       exactQuote: 'marker',
       idempotencyKey: 'key-1',
     });
@@ -747,18 +723,15 @@ describe('vertical clients F1-02 commands', () => {
     expect(JSON.parse(init.body as string)).toEqual({
       operation: 'REMEMBER',
       commandText: '记住这个',
-      projectId: 'project-1',
       evidenceRefs: null,
       exactQuote: 'marker',
       cognitionId: null,
-      requestedScope: null,
-      scopeAgentRegistrationId: null,
-      scopeConfirmation: null,
+      expectedRevisionId: null,
       idempotencyKey: 'key-1',
     });
   });
 
-  it('reads a pending cognition command through the Project-scoped status route', async () => {
+  it('reads a pending cognition command through the global status route', async () => {
     const localStorage = new MemoryStorage();
     localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
     vi.stubGlobal('window', {
@@ -782,11 +755,11 @@ describe('vertical clients F1-02 commands', () => {
       ),
     );
     vi.stubGlobal('fetch', request);
-    const status = await makeClients().workshop.cognitionCommandStatus('operation-1', 'project-1');
+    const status = await makeClients().workshop.cognitionCommandStatus('operation-1');
 
     expect(status).toMatchObject({ outcome: 'PROCESSING', operationId: 'operation-1' });
     expect(request).toHaveBeenCalledWith(
-      '/api/v1/cognition-commands/operation-1?projectId=project-1',
+      '/api/v1/cognition-commands/operation-1',
       expect.objectContaining({
         headers: expect.objectContaining({
           'x-sapilume-web-session': 'session-token-more-than-thirty-two-chars',
@@ -817,7 +790,6 @@ describe('vertical clients F1-02 commands', () => {
       client.submitCognitionCommand({
         operation: 'REMEMBER',
         commandText: 'x',
-        projectId: 'project-1',
         idempotencyKey: 'key-2',
       }),
     ).rejects.toMatchObject({ code: 'COGNITION_COMMAND_INVALID', status: 400 });
@@ -839,7 +811,6 @@ describe('vertical clients F1-02 commands', () => {
           packIdentity: 'pack-identity-1',
           runId: 'run-1',
           nativeTurnId: 'turn-1',
-          projectId: 'project-1',
           evaluatedAtMs: 1_700_000_000_000,
           status: 'FROZEN',
           truncated: false,
@@ -858,7 +829,6 @@ describe('vertical clients F1-02 commands', () => {
 
     const explanation = await makeClients().context.contextPackExplanation(
       'pack-1',
-      'project-1',
       'cognition-1',
     );
 
@@ -868,7 +838,7 @@ describe('vertical clients F1-02 commands', () => {
       nativeTurnId: 'turn-1',
     });
     expect(request).toHaveBeenCalledWith(
-      '/api/v1/context-packs/pack-1/explanation?projectId=project-1&cognitionId=cognition-1',
+      '/api/v1/context-packs/pack-1/explanation?cognitionId=cognition-1',
       expect.objectContaining({
         headers: expect.objectContaining({
           'x-sapilume-web-session': 'session-token-more-than-thirty-two-chars',

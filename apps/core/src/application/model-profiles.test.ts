@@ -30,6 +30,7 @@ import {
   ModelProfileVerificationStale,
 } from './model-profiles.js';
 import { CognitionModelTransientFailure } from '../modules/cognition/cognition-model-port.js';
+import { ReadModelStore } from '../support/read-models/read-model-store.js';
 
 /**
  * F1-04: the profile state machine through the real service — candidate →
@@ -100,11 +101,19 @@ class SmokeContractServer {
                   type: 'OperationalLearning',
                   targetSpanIds: [firstSpan?.spanId ?? 'missing'],
                   sourceRevisionIds: [firstSpan?.sourceRevisionId ?? 'missing'],
-                  uncertainty: 'LOW',
-                  scope: 'PROJECT',
+                  applicability: {
+                    summary: 'synthetic smoke check',
+                    activities: ['smoke-test'],
+                    objects: [],
+                    toolsTechnologies: [],
+                    environments: [],
+                    audiences: [],
+                  },
                   allowedInfluence: ['RETRIEVAL', 'REASONING'],
-                  persistence: 'DURABLE',
                   temporalValidity: { kind: 'STANDING' },
+                  assertionStatus: 'AUTO_DERIVED',
+                  confidence: 0.9,
+                  rationaleSummary: 'synthetic contract response',
                   relation: null,
                 },
               ],
@@ -151,7 +160,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     );
     const configurationStore = new SqliteConfigurationRepository(db);
     const sourceEvidence = new SourceEvidence(
-      new SqliteSourceEvidenceRepository(db),
+      new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
       dataLifecycle,
       configurationStore,
     );
@@ -412,8 +421,8 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     expect(activated.remoteProcessingGranted).toBe(false);
 
     const userId = userControl.getState().userId;
-    dataLifecycle.grantScopedUse({
-      useKind: 'COGNITION_MODEL_PROCESSING',
+    dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
       userId,
       processingLocation: 'REMOTE',
       providerId: remote.profileId,
@@ -433,11 +442,10 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     });
     expect(service.currentLlmProfile()?.remoteProcessingGranted).toBeNull();
     const eligibility = dataLifecycle.checkEligibility({
-      useKind: 'COGNITION_MODEL_PROCESSING',
+      useKind: 'MODEL_PROCESSING',
       scope: {
         userId,
         agentRegistrationId: null,
-        projectId: null,
         sourceId: null,
         operationId: null,
         processingLocation: 'REMOTE',
@@ -460,8 +468,8 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     expect(activated.localProcessingGranted).toBe(false);
     expect(activated.remoteProcessingGranted).toBeNull();
 
-    dataLifecycle.grantScopedUse({
-      useKind: 'COGNITION_MODEL_PROCESSING',
+    dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
       userId: userControl.getState().userId,
       processingLocation: 'LOCAL',
       providerId: local.profileId,

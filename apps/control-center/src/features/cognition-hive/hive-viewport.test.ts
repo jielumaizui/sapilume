@@ -5,10 +5,8 @@ import { centerHiveCell, fitHiveView, hiveTilePanDistance, visibleHiveTileWindow
 const cell = (axialQ: number, axialR: number): HiveCell => ({
   cognitionId: `${axialQ}:${axialR}`,
   cognitiveRevisionId: 'revision',
-  projectId: 'project',
   title: 'Title',
-  cognitionType: 'FACT',
-  effectiveScope: 'PROJECT',
+  cognitionType: 'WorldClaim',
   axialQ,
   axialR,
   tileQ: Math.floor(axialQ / 8),

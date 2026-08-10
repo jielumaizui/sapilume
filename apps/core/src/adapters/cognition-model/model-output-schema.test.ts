@@ -44,7 +44,7 @@ describe('cognition model output schema (F1-04)', () => {
     );
   });
 
-  it('rejects extra keys, empty interpretations and out-of-enum uncertainty', () => {
+  it('rejects extra keys, empty interpretations and out-of-range confidence', () => {
     expect(
       CognitionInterpretationBatchSchema.safeParse({ interpretations: [], unexpected: 1 }).success,
     ).toBe(false);
@@ -56,7 +56,13 @@ describe('cognition model output schema (F1-04)', () => {
             type: 'WorldClaim',
             targetSpanIds: ['s1'],
             sourceRevisionIds: [],
-            uncertainty: 'CERTAIN',
+            applicability: { summary: 'x', activities: [], objects: [], toolsTechnologies: [], environments: [], audiences: [] },
+            allowedInfluence: ['RETRIEVAL'],
+            temporalValidity: { kind: 'STANDING' },
+            assertionStatus: 'AUTO_DERIVED',
+            confidence: 2,
+            rationaleSummary: '',
+            relation: null,
           },
         ],
       }).success,
@@ -93,8 +99,8 @@ describe('cognition model output schema (F1-04)', () => {
     }
   });
 
-  it('covers exactly the seven F1 cognition types in both contracts', () => {
-    expect(COGNITION_TYPES).toHaveLength(7);
+  it('covers exactly the six final cognition types in both contracts', () => {
+    expect(COGNITION_TYPES).toHaveLength(6);
     const jsonSchemaTypes = (
       (COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA['properties'] as Record<string, unknown>)[
         'interpretations'

@@ -48,6 +48,10 @@ export class WebSessionBootstrap {
     return expiresAtMs !== undefined && expiresAtMs > Date.now();
   }
 
+  invalidateTickets(): void {
+    this.tickets.clear();
+  }
+
   private prune(): void {
     const now = Date.now();
     for (const [ticketHash, expiresAtMs] of this.tickets) {

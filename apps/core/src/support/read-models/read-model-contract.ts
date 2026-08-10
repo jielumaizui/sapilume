@@ -1,37 +1,38 @@
-/** Support-owned contracts for the three rebuildable Control Center projections. */
+/** Support-owned contracts for the three rebuildable global reading surfaces. */
 
-// v2 adds authoritative display-cache eligibility and a visible-Project Hive
-// identity. A schema bump makes every v1 IndexedDB record fail closed.
-export const READ_MODEL_SCHEMA_VERSION = 2;
+export const READ_MODEL_SCHEMA_VERSION = 1;
 export const READ_MODEL_SPACES = ['sources', 'workshop', 'hive'] as const;
 export type ReadModelSpace = (typeof READ_MODEL_SPACES)[number];
-
-export type ReadModelEntityKind = 'SOURCE' | 'OPERATION' | 'COGNITION' | 'RELATION';
+export type ReadModelReadiness = 'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED';
 
 export interface ReadModelReceiptClaim {
-  readonly receiptSeq: number;
+  readonly receiptId: string;
   readonly space: ReadModelSpace;
-  readonly entityKind: ReadModelEntityKind;
-  readonly entityId: string;
+  readonly ownerKind: string;
+  readonly ownerObjectId: string;
+  readonly ownerWatermark: number;
   readonly claimToken: string;
   readonly attemptCount: number;
 }
 
 export interface ReadModelStatus {
   readonly schemaVersion: number;
-  readonly watermark: number;
-  readonly pendingReceipts: number;
-  readonly failedReceipts: number;
+  readonly ownerWatermark: number;
+  readonly readiness: ReadModelReadiness;
+  readonly backlogCount: number;
+  readonly lastErrorCode: string | null;
 }
 
 export interface SourceLibraryRow {
   readonly sourceId: string;
-  readonly projectId: string;
-  readonly sourceKind: 'AGENT_CONVERSATION' | 'MANUAL_FILE';
+  readonly sourceKind: 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND';
   readonly latestRevisionId: string;
   readonly latestRevisionSeq: number;
   readonly latestRevisionKind: string;
+  readonly displayName: string | null;
   readonly receivedAtMs: number;
+  readonly sourceGeneration: number;
+  readonly lifecycleState: 'ACTIVE' | 'DELETE_PENDING' | 'CONTENT_REMOVED';
   readonly evidenceSpanCount: number;
   readonly referencedOperationCount: number;
   readonly coverageState: 'WAITING' | 'PROCESSED' | 'FAILED';
@@ -39,7 +40,6 @@ export interface SourceLibraryRow {
 
 export interface WorkshopRow {
   readonly operationId: string;
-  readonly projectId: string;
   readonly state: string;
   readonly finalResult: string | null;
   readonly detailCode: string | null;
@@ -51,10 +51,8 @@ export interface WorkshopRow {
 export interface HiveCell {
   readonly cognitionId: string;
   readonly cognitiveRevisionId: string;
-  readonly projectId: string;
   readonly title: string;
   readonly cognitionType: string;
-  readonly effectiveScope: string;
   readonly axialQ: number;
   readonly axialR: number;
   readonly tileQ: number;
@@ -63,13 +61,12 @@ export interface HiveCell {
 }
 
 export interface HiveEdge {
+  readonly relationId: string;
   readonly cognitionId: string;
   readonly relatedCognitionId: string;
-  readonly relation: 'NARROWS' | 'CONTRADICTS';
-  /** Present on tile reads so Canvas can draw an existing remote relation to its boundary. */
+  readonly relation: string;
   readonly relatedAxialQ?: number;
   readonly relatedAxialR?: number;
-  /** Stable shortest path through the axial honeycomb, including both ends. */
   readonly path?: readonly { readonly axialQ: number; readonly axialR: number }[];
 }
 

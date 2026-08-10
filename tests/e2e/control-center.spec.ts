@@ -221,7 +221,7 @@ async function navigateTo(page: Page, path: '/' | '/sources' | '/workshop' | '/h
 }
 
 const LAYOUT_ROUTES = [
-  { path: '/', heading: { en: 'Projects', zh: '项目' } },
+  { path: '/', heading: { en: 'Lumen Garden', zh: '晨光花园' } },
   { path: '/agents', heading: { en: 'Agents', zh: 'Agent 接入' } },
   { path: '/data-privacy', heading: { en: 'Data & privacy', zh: '数据与隐私' } },
   { path: '/settings', heading: { en: 'Settings', zh: '系统设置' } },
@@ -260,10 +260,7 @@ async function openReadyControlCenter(page: Page, locale: 'en' | 'zh' = 'en'): P
     name: '我知道了，继续 / Got it, continue',
     exact: true,
   });
-  const readyHeading = page.getByRole('heading', {
-    name: locale === 'en' ? 'Projects' : '项目',
-    exact: true,
-  });
+  const readyHeading = page.locator('[data-garden-hero]');
   await expect(bookmarkContinue).toBeVisible();
   await page.getByRole('button', { name: locale === 'en' ? 'English' : '中文', exact: true }).click();
   await bookmarkContinue.click();
@@ -280,21 +277,6 @@ async function expectGardenHealthy(page: Page): Promise<void> {
   await expect(
     page.getByRole('region', { name: 'System health: Healthy', exact: true }),
   ).toBeVisible();
-}
-
-async function createProjectThroughUi(
-  page: Page,
-  name: string,
-): Promise<void> {
-  await navigateTo(page, '/');
-  const chinese = (await htmlLang(page)) === 'zh';
-  const regionName = chinese ? '项目' : 'Projects';
-  const inputName = chinese ? '新项目名称' : 'New project name';
-  const createName = chinese ? '创建' : 'Create';
-  await page.getByRole('textbox', { name: inputName, exact: true }).fill(name);
-  await page.getByRole('button', { name: createName, exact: true }).click();
-  const region = page.getByRole('region', { name: regionName });
-  await expect(region.getByText(name, { exact: true })).toBeVisible();
 }
 
 test.beforeEach(async () => {
@@ -531,7 +513,7 @@ test('formal routes support deep links, refresh and browser history', async ({
   await context.close();
 });
 
-test('the three F1 cognition spaces use their real routes and native IndexedDB display cache', async ({
+test('the three reading surfaces of the cognition space use real routes and native IndexedDB display cache', async ({
   browser,
 }: {
   browser: Browser;
@@ -539,14 +521,11 @@ test('the three F1 cognition spaces use their real routes and native IndexedDB d
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
-  await createProjectThroughUi(page, 'F1 projection space');
-  await page.getByRole('button', { name: 'Set as current', exact: true }).click();
-  await expect(page.getByText('Current', { exact: true })).toBeVisible();
 
   for (const [path, heading, empty] of [
-    ['/sources', 'Sources', 'This project has no sources yet.'],
-    ['/workshop', 'Cognition Workshop', 'This project has no cognition operations yet.'],
-    ['/hive', 'Cognition Hive', 'This project has no usable cognition yet.'],
+    ['/sources', 'Sources', 'The global cognition space has no sources yet.'],
+    ['/workshop', 'Cognition Workshop', 'The global cognition space has no cognition operations yet.'],
+    ['/hive', 'Cognition Hive', 'The global cognition space has no usable cognition yet.'],
   ] as const) {
     await navigateTo(page, path);
     await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible();
@@ -565,7 +544,7 @@ test('the three F1 cognition spaces use their real routes and native IndexedDB d
   await context.close();
 });
 
-test('Garden does not prefetch the three F1 read spaces', async ({ browser }: { browser: Browser }) => {
+test('Garden does not prefetch the three cognition reading surfaces', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   const reads: string[] = [];
@@ -576,7 +555,7 @@ test('Garden does not prefetch the three F1 read spaces', async ({ browser }: { 
     }
   });
   await openReadyControlCenter(page);
-  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+  await expect(page.locator('[data-garden-hero]')).toBeVisible();
   expect(reads).toEqual([]);
   await context.close();
 });
@@ -591,7 +570,7 @@ test('representative pages, Inspector and restore Dialog have no serious accessi
   await openReadyControlCenter(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
 
-  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+  await expect(page.locator('[data-garden-hero]')).toBeVisible();
   await expectNoSeriousAccessibilityViolations(page, 'Garden');
   const managementPages = [
     ['/sources', 'Sources'],
@@ -645,12 +624,9 @@ test('Garden stays honest while browser-only appearance preferences persist', as
   await expect(page.locator('nav a[href="/workshop"]')).toHaveCount(1);
   await expect(page.locator('nav a[href="/hive"]')).toHaveCount(1);
 
-  const unsubmittedProject = page.getByRole('textbox', { name: 'New project name' });
-  await unsubmittedProject.fill('Unsubmitted draft');
   await page.getByRole('button', { name: 'Theme', exact: true }).click();
-  await expect(unsubmittedProject).toHaveValue('Unsubmitted draft');
+  await expect(page.locator('[data-garden-hero]')).toBeVisible();
   await expect(page).toHaveURL(canonicalUrl);
-  await unsubmittedProject.fill('');
 
   await navigateTo(page, '/settings');
   await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('moon');
@@ -826,91 +802,6 @@ test('rerun state, stable address and language survive a core restart', async ({
   await context.close();
 });
 
-test('projects can be created, renamed and selected while data uses stay off', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
-  const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await expectGardenHealthy(page);
-
-  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
-  await expect(page.getByText('No projects yet.')).toBeVisible();
-
-  const nameInput = page.getByRole('textbox', { name: 'New project name', exact: true });
-  await nameInput.fill('  Alpha Project  ');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(
-    page.getByRole('region', { name: 'Projects' }).getByText('Alpha Project'),
-  ).toBeVisible();
-
-  await page.getByRole('button', { name: 'Set as current', exact: true }).click();
-  await expect(page.getByText('Current', { exact: true })).toBeVisible();
-
-  await page.getByRole('button', { name: 'Rename', exact: true }).click();
-  const renameInput = page.getByRole('textbox', { name: 'Rename', exact: true });
-  await expect(renameInput).toHaveValue('Alpha Project');
-  await renameInput.fill('Alpha Renamed');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(
-    page.getByRole('region', { name: 'Projects' }).getByText('Alpha Renamed'),
-  ).toBeVisible();
-
-  await page.reload();
-  await expect(
-    page.getByRole('region', { name: 'Projects' }).getByText('Alpha Renamed'),
-  ).toBeVisible();
-  await expect(page.getByText('Current', { exact: true })).toBeVisible();
-
-  await navigateTo(page, '/data-privacy');
-  await expect(page.getByRole('heading', { name: 'Data & privacy', exact: true })).toBeVisible();
-  await expect(page.getByText('New conversation capture', { exact: true })).toBeVisible();
-  await expect(page.getByText('Context delivery', { exact: true })).toBeVisible();
-  await expect(page.getByText('Off', { exact: true })).toHaveCount(4);
-
-  await navigateTo(page, '/settings');
-  await page.getByRole('button', { name: '中文', exact: true }).click();
-  await navigateTo(page, '/');
-  await expect(page.getByRole('heading', { name: '项目', exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: '项目' }).getByText('Alpha Renamed')).toBeVisible();
-  await navigateTo(page, '/data-privacy');
-  await expect(page.getByText('新对话采集')).toBeVisible();
-  await expect(page.getByText('Context 提供')).toBeVisible();
-  await expect(page.getByText('已关闭', { exact: true })).toHaveCount(4);
-
-  await navigateTo(page, '/settings');
-  await page.getByRole('button', { name: 'English', exact: true }).click();
-  await navigateTo(page, '/');
-  await expectGardenHealthy(page);
-  await context.close();
-});
-
-test('a duplicate project name shows the conflict message instead of a generic failure', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
-  const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await createProjectThroughUi(page, 'Alpha Renamed');
-  await expectGardenHealthy(page);
-
-  const nameInput = page.getByRole('textbox', { name: 'New project name', exact: true });
-  await nameInput.fill('alpha renamed');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
-
-  await expect(
-    page.getByText('A project with this name already exists. Please choose another name.'),
-  ).toBeVisible();
-  await expect(
-    page.getByRole('region', { name: 'Projects' }).getByText('Alpha Renamed'),
-  ).toHaveCount(1);
-  await context.close();
-});
-
 test('the detected Codex is enabled by default and the toggle persists', async ({
   browser,
 }: {
@@ -949,58 +840,6 @@ test('the detected Codex is enabled by default and the toggle persists', async (
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await navigateTo(page, '/agents');
   await expect(page.getByText('Enabled', { exact: true })).toBeVisible();
-  await context.close();
-});
-
-test('the agent default project can be chosen and persists across reload', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
-  const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await createProjectThroughUi(page, 'Alpha Renamed');
-  await expectGardenHealthy(page);
-  await navigateTo(page, '/agents');
-
-  const selector = page.getByRole('combobox', { name: 'Default project' });
-  await expect(selector).toBeVisible();
-  await expect(selector).toHaveValue('');
-  await selector.selectOption({ label: 'Alpha Renamed' });
-  await expect(selector).not.toHaveValue('');
-
-  await page.reload();
-  await expect(page.getByRole('combobox', { name: 'Default project' })).not.toHaveValue('');
-  await context.close();
-});
-
-test('a directory mapping can be added and removed from the Agents section', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
-  const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await createProjectThroughUi(page, 'Alpha Renamed');
-  await expectGardenHealthy(page);
-  await navigateTo(page, '/agents');
-
-  await page.getByRole('textbox', { name: 'Directory path, e.g. /Users/you/work' }).fill('/Users/alice/work');
-  await page.getByRole('combobox', { name: 'Directory mappings' }).selectOption({ label: 'Alpha Renamed' });
-  await page.getByRole('button', { name: 'Add mapping', exact: true }).click();
-  await expect(
-    page.getByRole('list', { name: 'Directory mappings' }).getByText('/Users/alice/work'),
-  ).toBeVisible();
-
-  await page.reload();
-  await expect(
-    page.getByRole('list', { name: 'Directory mappings' }).getByText('/Users/alice/work'),
-  ).toBeVisible();
-
-  await page.getByRole('button', { name: 'Remove', exact: true }).click();
-  await expect(page.getByRole('list', { name: 'Directory mappings' })).toHaveCount(0);
   await context.close();
 });
 
@@ -1173,12 +1012,13 @@ test('backup and restore round-trip through the Data & privacy section', async (
   await openReadyControlCenter(page);
   await expectGardenHealthy(page);
 
-  // Anchor project exists before the backup.
-  await page.getByRole('textbox', { name: 'New project name' }).fill('Backup Anchor');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(
-    page.getByRole('region', { name: 'Projects' }).getByText('Backup Anchor'),
-  ).toBeVisible();
+  // ConfigurationStore is non-security owner data, so the archive value is
+  // restored instead of being reconciled from the current live database.
+  await navigateTo(page, '/settings');
+  const fileLimit = page.locator('[data-configuration-key="file.max_size_mib"]');
+  await fileLimit.getByRole('spinbutton', { name: 'File import limit' }).fill('5');
+  await fileLimit.getByRole('button', { name: 'Check & save', exact: true }).click();
+  await expect(fileLimit.getByRole('spinbutton', { name: 'File import limit' })).toHaveValue('5');
 
   await navigateTo(page, '/data-privacy');
   await page.getByRole('button', { name: 'Create backup', exact: true }).click();
@@ -1186,13 +1026,12 @@ test('backup and restore round-trip through the Data & privacy section', async (
   await expect(createdPath).toBeVisible();
   const backupPath = (await createdPath.textContent()) as string;
 
-  // Diverge after the backup: this project only exists in the live database.
-  await navigateTo(page, '/');
-  await page.getByRole('textbox', { name: 'New project name' }).fill('After Backup');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(
-    page.getByRole('region', { name: 'Projects' }).getByText('After Backup'),
-  ).toBeVisible();
+  // Diverge after the backup so the assertion proves owner state, not merely
+  // successful archive decoding and publication.
+  await navigateTo(page, '/settings');
+  await fileLimit.getByRole('spinbutton', { name: 'File import limit' }).fill('7');
+  await fileLimit.getByRole('button', { name: 'Check & save', exact: true }).click();
+  await expect(fileLimit.getByRole('spinbutton', { name: 'File import limit' })).toHaveValue('7');
 
   await navigateTo(page, '/data-privacy');
   await page.getByRole('textbox', { name: 'Backup file path (.sapbk)' }).fill(backupPath);
@@ -1200,16 +1039,11 @@ test('backup and restore round-trip through the Data & privacy section', async (
   await page.getByRole('button', { name: 'Confirm restore', exact: true }).click();
 
   await expect(page.getByText('Restore complete.')).toBeVisible();
-  await navigateTo(page, '/');
-  await expect(
-    page.getByRole('region', { name: 'Projects' }).getByText('Backup Anchor'),
-  ).toBeVisible();
-  await expect(
-    page.getByRole('region', { name: 'Projects' }).getByText('After Backup'),
-  ).toHaveCount(0);
-  // The browser session survived the restore: a reload still lands on Home.
+  await navigateTo(page, '/settings');
+  await expect(fileLimit.getByRole('spinbutton', { name: 'File import limit' })).toHaveValue('5');
+  // The browser session survived the restore: a reload still reaches Core.
   await page.reload();
-  await expectGardenHealthy(page);
+  await expect(fileLimit.getByRole('spinbutton', { name: 'File import limit' })).toHaveValue('5');
   await context.close();
 });
 
@@ -1389,7 +1223,7 @@ test('skip navigation reaches the real main landmark with the keyboard', async (
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
-  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+  await expect(page.locator('[data-garden-hero]')).toBeVisible();
 
   await page.keyboard.press('Tab');
   const skipLink = page.getByRole('link', { name: 'Skip to main content', exact: true });
@@ -1418,7 +1252,7 @@ test('the stable address copy action writes the current canonical address', asyn
   await context.close();
 });
 
-test('Project routing and Agent state remain coherent across pages and a Core restart', async ({
+test('global routing and Agent state remain coherent across pages and a Core restart', async ({
   browser,
 }: {
   browser: Browser;
@@ -1426,28 +1260,11 @@ test('Project routing and Agent state remain coherent across pages and a Core re
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
-  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
-
-  await page.getByRole('textbox', { name: 'New project name' }).fill('Cross Slice Project');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
-  const projectRegion = page.getByRole('region', { name: 'Projects' });
-  await expect(projectRegion.getByText('Cross Slice Project', { exact: true })).toBeVisible();
-  await projectRegion.getByRole('button', { name: 'Set as current', exact: true }).last().click();
+  await expect(page.locator('[data-garden-hero]')).toBeVisible();
+  await expect(page.getByText('Cognition space', { exact: true })).toBeVisible();
+  await expect(page.getByText('Global', { exact: true })).toBeVisible();
 
   await navigateTo(page, '/agents');
-  const defaultProject = page.getByRole('combobox', { name: 'Default project' });
-  await defaultProject.selectOption({ label: 'Cross Slice Project' });
-  await page
-    .getByRole('textbox', { name: 'Directory path, e.g. /Users/you/work' })
-    .fill('/Users/alice/cross-slice');
-  await page
-    .getByRole('combobox', { name: 'Directory mappings' })
-    .selectOption({ label: 'Cross Slice Project' });
-  await page.getByRole('button', { name: 'Add mapping', exact: true }).click();
-  await expect(
-    page.getByRole('list', { name: 'Directory mappings' }).getByText('/Users/alice/cross-slice'),
-  ).toBeVisible();
-
   await page.getByRole('button', { name: 'Disable', exact: true }).click();
   await page.getByRole('button', { name: 'Re-detect', exact: true }).click();
   const details = page.getByRole('button', { name: 'View details', exact: true }).first();
@@ -1482,17 +1299,13 @@ test('Project routing and Agent state remain coherent across pages and a Core re
   ).toBeVisible();
 
   await navigateTo(page, '/');
-  await expect(projectRegion.getByText('Cross Slice Project', { exact: true })).toBeVisible();
-  await expect(page.locator('aside select option:checked')).toHaveText('Cross Slice Project');
+  await expect(page.locator('[data-garden-hero]')).toBeVisible();
+  await expect(page.getByText('Cognition space', { exact: true })).toBeVisible();
+  await expect(page.getByText('Global', { exact: true })).toBeVisible();
   await navigateTo(page, '/agents');
-  await expect(defaultProject.locator('option:checked')).toHaveText('Cross Slice Project');
-  await expect(
-    page.getByRole('list', { name: 'Directory mappings' }).getByText('/Users/alice/cross-slice'),
-  ).toBeVisible();
   await expect(page.getByText('Disabled', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Enable', exact: true }).click();
-  await page.getByRole('button', { name: 'Remove', exact: true }).last().click();
   await context.close();
 });
 
@@ -1504,8 +1317,6 @@ test('desktop layout matrix stays intact across widths, languages and themes', a
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
-  await createProjectThroughUi(page, 'Visual Atlas');
-  await page.getByRole('button', { name: 'Set as current', exact: true }).click();
   const widths = [1024, 1280, 1440, 1512, 1728, 1920] as const;
   const configurations = [
     { locale: 'en', theme: 'dawn' },
@@ -1528,12 +1339,12 @@ test('desktop layout matrix stays intact across widths, languages and themes', a
       await page.setViewportSize({ width, height: 1000 });
       for (const route of LAYOUT_ROUTES) {
         await navigateTo(page, route.path);
-        await expect(
-          page.getByRole('heading', {
-            name: route.heading[configuration.locale],
-            exact: true,
-          }),
-        ).toBeVisible();
+        await expect(route.path === '/'
+          ? page.locator('[data-garden-hero]')
+          : page.getByRole('heading', {
+              name: route.heading[configuration.locale],
+              exact: true,
+            })).toBeVisible();
         const stateLabel = `${width}/${configuration.locale}/${configuration.theme}${route.path}`;
         await expectLayoutIntegrity(page, stateLabel);
         if (route.path === '/') {
@@ -1614,7 +1425,9 @@ test('125% text, system preferences and a 150% effective viewport survive reload
   await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
   for (const route of LAYOUT_ROUTES) {
     await navigateTo(page, route.path);
-    await expect(page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
+    await expect(route.path === '/'
+      ? page.locator('[data-garden-hero]')
+      : page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
     await expectLayoutIntegrity(page, `150% scale ${route.path}`);
     if (route.path === '/') {
       await expectFixedGardenHeroLines(page, '150% effective viewport');
@@ -1634,7 +1447,9 @@ test('125% text, system preferences and a 150% effective viewport survive reload
   await expect(page.locator('html')).toHaveAttribute('data-text-scale', '125');
   for (const route of LAYOUT_ROUTES) {
     await navigateTo(page, route.path);
-    await expect(page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
+    await expect(route.path === '/'
+      ? page.locator('[data-garden-hero]')
+      : page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
     await expectLayoutIntegrity(page, `150% effective viewport + 125% text ${route.path}`);
     if (route.path === '/') {
       await expectFixedGardenHeroLines(page, '150% effective viewport + 125% text');
@@ -1688,7 +1503,9 @@ test('Chrome at a real 150% browser zoom keeps every F0 route readable', async (
 
     for (const route of LAYOUT_ROUTES) {
       await navigateTo(page, route.path);
-      await expect(page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
+      await expect(route.path === '/'
+        ? page.locator('[data-garden-hero]')
+        : page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
       await expectLayoutIntegrity(page, `real browser 150% ${route.path}`);
       if (route.path === '/') {
         await expectFixedGardenHeroLines(page, 'real browser 150%');

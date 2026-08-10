@@ -10,8 +10,8 @@ import {
 
 /**
  * The structured-output contract of the OpenAI-compatible adapter (F1-04,
- * extended by F1-05 with the scope/AllowedInfluence/persistence proposals
- * their admission consumes, and by F1-07 with the nullable relation judgment
+ * The global family exposes typed applicability and AllowedInfluence proposals
+ * to admission, plus the nullable relation judgment
  * the owner verifies before any relation write). The Zod schema is the
  * validation truth after `choices[0].message.content` is JSON-parsed; the
  * JSON Schema below is sent as `response_format.json_schema.schema` so
@@ -58,6 +58,20 @@ const TEMPORAL_VALIDITY_JSON_SCHEMA: Record<string, unknown> = {
   ],
 };
 
+const APPLICABILITY_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['summary', 'activities', 'objects', 'toolsTechnologies', 'environments', 'audiences'],
+  properties: {
+    summary: { type: 'string', minLength: 1, maxLength: 512 },
+    activities: { type: 'array', maxItems: 16, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    objects: { type: 'array', maxItems: 16, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    toolsTechnologies: { type: 'array', maxItems: 16, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    environments: { type: 'array', maxItems: 16, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    audiences: { type: 'array', maxItems: 16, items: { type: 'string', minLength: 1, maxLength: 128 } },
+  },
+};
+
 // The adapter and Cognition owner deliberately share the same structural
 // schema. The adapter validates provider output early; the owner validates
 // every CognitionModelPort result again before any durable write.
@@ -81,11 +95,12 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
           'type',
           'targetSpanIds',
           'sourceRevisionIds',
-          'uncertainty',
-          'scope',
+          'applicability',
           'allowedInfluence',
-          'persistence',
           'temporalValidity',
+          'assertionStatus',
+          'confidence',
+          'rationaleSummary',
           'relation',
         ],
         properties: {
@@ -106,16 +121,17 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
             maxItems: COGNITION_MODEL_OUTPUT_MAX_REFERENCES,
             items: { type: 'string', minLength: 1 },
           },
-          uncertainty: { enum: ['LOW', 'MEDIUM', 'HIGH'] },
-          scope: { enum: ['TASK_LOCAL', 'PROJECT', 'PROJECT_AGENT', 'USER_GLOBAL'] },
+          applicability: APPLICABILITY_JSON_SCHEMA,
           allowedInfluence: {
             type: 'array',
             minItems: 1,
             maxItems: ALLOWED_INFLUENCES.length,
             items: { enum: [...ALLOWED_INFLUENCES] },
           },
-          persistence: { enum: ['DURABLE', 'TASK_LOCAL'] },
           temporalValidity: TEMPORAL_VALIDITY_JSON_SCHEMA,
+          assertionStatus: { enum: ['AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED'] },
+          confidence: { type: 'number', minimum: 0, maximum: 1 },
+          rationaleSummary: { type: 'string', maxLength: 512 },
           relation: {
             anyOf: [
               {

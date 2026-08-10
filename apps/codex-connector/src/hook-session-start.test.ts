@@ -88,7 +88,7 @@ describe('hook bridge SessionStart handshake', () => {
           response.end(
             JSON.stringify({
               contractVersion: CONNECTOR_CONTRACT_VERSION,
-              outcome: 'DELIVERED',
+              outcome: 'PREPARED',
               contextText: 'frozen compact context',
               contextPackIdentity: 'context-pack-1',
               runId: 'run-1',

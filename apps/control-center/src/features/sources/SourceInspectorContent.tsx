@@ -15,7 +15,6 @@ export function SourceInspectorContent({
 }) {
   const { session } = useSession();
   const locale = session?.userControl.locale ?? 'en';
-  const projectId = session?.userControl.defaultProjectId ?? null;
   const [detail, setDetail] = useState<Awaited<ReturnType<typeof sourcesClient.sourceDetail>> | null>(null);
   const [error, setError] = useState<unknown | null>(null);
   const [deletePreview, setDeletePreview] = useState<Awaited<ReturnType<typeof sourcesClient.sourceDeletePreview>> | null>(null);
@@ -27,7 +26,6 @@ export function SourceInspectorContent({
   const focusedSpan = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (projectId === null) return;
     let active = true;
     const controller = new AbortController();
     setDetail(null);
@@ -38,7 +36,7 @@ export function SourceInspectorContent({
       try {
         // Status is deliberately checked first: after the barrier commits,
         // owner content must 404 but the user still needs a truthful receipt.
-        const existing = await sourcesClient.sourceDeleteStatus(sourceId, projectId, controller.signal);
+        const existing = await sourcesClient.sourceDeleteStatus(sourceId, controller.signal);
         if (!active) return;
         if (existing !== null) {
           setDeleteOperation(existing);
@@ -46,7 +44,6 @@ export function SourceInspectorContent({
         }
         const next = await sourcesClient.sourceDetail(
           sourceId,
-          projectId,
           controller.signal,
           evidenceSpanId,
         );
@@ -59,7 +56,7 @@ export function SourceInspectorContent({
       active = false;
       controller.abort();
     };
-  }, [evidenceSpanId, projectId, sourceId]);
+  }, [evidenceSpanId, sourceId]);
 
   useEffect(() => {
     if (detail === null || evidenceSpanId === undefined) return;
@@ -72,11 +69,11 @@ export function SourceInspectorContent({
   }, [detail, evidenceSpanId]);
 
   useEffect(() => {
-    if (projectId === null || deleteOperation?.status !== 'pending') return undefined;
+    if (deleteOperation?.status !== 'pending') return undefined;
     let active = true;
     const poll = async () => {
       try {
-        const next = await sourcesClient.sourceDeleteStatus(deleteOperation.sourceId, projectId);
+        const next = await sourcesClient.sourceDeleteStatus(deleteOperation.sourceId);
         if (active && next !== null) setDeleteOperation(next);
       } catch (failure) {
         if (active) setDeleteError(() => failure);
@@ -87,14 +84,13 @@ export function SourceInspectorContent({
       active = false;
       window.clearInterval(timer);
     };
-  }, [projectId, deleteOperation?.operationId, deleteOperation?.status]);
+  }, [deleteOperation?.operationId, deleteOperation?.status]);
 
   const openDeletePreview = async () => {
-    if (projectId === null) return;
     setDeleteBusy(true);
     setDeleteError(null);
     try {
-      setDeletePreview(await sourcesClient.sourceDeletePreview(sourceId, projectId));
+      setDeletePreview(await sourcesClient.sourceDeletePreview(sourceId));
       setDeleteDialogOpen(true);
     } catch (failure) {
       setDeleteError(() => failure);
@@ -104,17 +100,16 @@ export function SourceInspectorContent({
   };
 
   const confirmDelete = async () => {
-    if (projectId === null || deletePreview === null) return;
+    if (deletePreview === null) return;
     setDeleteBusy(true);
     setDeleteError(null);
     try {
       const result = await sourcesClient.deleteSource({
         sourceId,
-        projectId,
         expectedSourceGeneration: deletePreview.sourceGeneration,
       });
       setDeleteWarning(result.warningCode);
-      const status = await sourcesClient.sourceDeleteStatus(result.sourceId, projectId);
+      const status = await sourcesClient.sourceDeleteStatus(result.sourceId);
       if (status === null) throw new Error('the committed delete operation has no status receipt');
       setDeleteOperation(status);
       setDeleteDialogOpen(false);
@@ -126,13 +121,12 @@ export function SourceInspectorContent({
   };
 
   const retryDelete = async () => {
-    if (projectId === null || deleteOperation === null) return;
+    if (deleteOperation === null) return;
     setDeleteBusy(true);
     setDeleteError(null);
     try {
       setDeleteOperation(await sourcesClient.retrySourceDelete({
         operationId: deleteOperation.operationId,
-        projectId,
         expectedDeletionGeneration: deleteOperation.deletionGeneration,
       }));
     } catch (failure) {
@@ -142,7 +136,6 @@ export function SourceInspectorContent({
     }
   };
 
-  if (projectId === null) return <p>{t('cognitionProjectRequired', locale)}</p>;
   if (deleteOperation !== null) {
     const failure = deleteOperation.failure;
     return (
@@ -154,7 +147,7 @@ export function SourceInspectorContent({
               ? t('sourceDeleteFailed', locale)
               : t('sourceDeleteProcessing', locale)}
         </p>
-        <p>{t('sourceDeleteContextStopped', locale)}</p>
+        <p>{locale === 'zh' ? '认知会保留；来源可用性将显示为缺失或降级。' : 'Cognition is preserved; provenance becomes missing or degraded.'}</p>
         {deleteWarning === null ? null : <p role="status">{t('sourceDeleteActivityLogWarning', locale)}</p>}
         {failure === null ? null : (
           <p role="alert">{failure.participantName}: {failure.errorCode} ({failure.attempts})</p>
@@ -172,23 +165,20 @@ export function SourceInspectorContent({
   }
   if (error !== null) return <p role="alert">{commandErrorText(error, locale)}</p>;
   if (detail === null) return <p>{t('cognitionLoading', locale)}</p>;
-  const displayedSpans =
-    detail.focusedSpan === null
-      ? detail.spans
-      : [
-          detail.focusedSpan,
-          ...detail.spans.filter(
-            (span) => span.evidenceSpanId !== detail.focusedSpan?.evidenceSpanId,
-          ),
-        ];
+  const displayedSpans = detail.focusedSpanId === null
+    ? detail.spans
+    : [...detail.spans].sort((left, right) =>
+      Number(right.evidenceSpanId === detail.focusedSpanId)
+      - Number(left.evidenceSpanId === detail.focusedSpanId));
   return (
     <div className={inspector.stack}>
       <dl className={inspector.factList}>
-        <dt>{t('detailRevision', locale)}</dt><dd>{detail.latestRevision.revisionSeq}</dd>
+        <dt>{t('detailRevision', locale)}</dt><dd>{detail.latestRevision?.revisionSeq ?? '—'}</dd>
+        <dt>Lifecycle</dt><dd>{detail.lifecycleState}</dd>
         <dt>{t('detailSourceSpans', locale)}</dt><dd>{detail.spans.length}</dd>
       </dl>
       {displayedSpans.map((span) => {
-        const focused = span.evidenceSpanId === detail.focusedSpan?.evidenceSpanId;
+        const focused = span.evidenceSpanId === detail.focusedSpanId;
         return (
           <section
             key={span.evidenceSpanId}
@@ -220,14 +210,11 @@ export function SourceInspectorContent({
           <>
             <p>{t('sourceDeleteConfirm', locale)}</p>
             <dl className={inspector.factList}>
-              <dt>{t('sourceDeleteAffected', locale)}</dt>
-              <dd>{deletePreview.affectedCognitionCount}</dd>
-              <dt>{t('sourceDeleteSuccessors', locale)}</dt>
-              <dd>{deletePreview.successorCount}</dd>
-              <dt>{t('sourceDeleteRetractions', locale)}</dt>
-              <dd>{deletePreview.retractionCount}</dd>
+              <dt>Mode</dt><dd>{deletePreview.operationKind}</dd>
+              <dt>Cognition</dt><dd>{deletePreview.cognitionPolicy}</dd>
+              <dt>Provenance</dt><dd>{deletePreview.provenanceAfterDeletion}</dd>
             </dl>
-            <p>{t('sourceDeleteContextStopped', locale)}</p>
+            <p>{locale === 'zh' ? '默认删除不会撤回或改写 Cognition。' : 'Default deletion never retracts or rewrites Cognition.'}</p>
             <p>{t('sourceDeletePhysicalCleanup', locale)}</p>
           </>
         )}

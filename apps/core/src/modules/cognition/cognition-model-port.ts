@@ -16,22 +16,34 @@ export { ConfigurationRevisionConflict };
  * F1-05.
  */
 
-/** The seven F1 cognition types (detailed design §12.1). */
+/** Final Hive types. ProcedureHypothesis is proposal-only Workshop state. */
 export const CognitionTypeSchema = z.enum([
   'UserPreference',
   'UserDirective',
-  'ProjectDecision',
+  'UserDecision',
   'UserBelief',
   'WorldClaim',
   'OperationalLearning',
-  'ProcedureHypothesis',
 ]);
 export type CognitionType = z.infer<typeof CognitionTypeSchema>;
 export const COGNITION_TYPES = CognitionTypeSchema.options;
 
-/** Proposed scope of one interpretation (detailed design §12.2). */
-export const CognitionScopeSchema = z.enum(['TASK_LOCAL', 'PROJECT', 'PROJECT_AGENT', 'USER_GLOBAL']);
-export type CognitionScope = z.infer<typeof CognitionScopeSchema>;
+export const ProposedCognitionTypeSchema = z.enum([
+  ...CognitionTypeSchema.options,
+  'ProcedureHypothesis',
+]);
+export type ProposedCognitionType = z.infer<typeof ProposedCognitionTypeSchema>;
+
+const ApplicabilityDimensionSchema = z.string().trim().min(1).max(128);
+export const ApplicabilityProfileSchema = z.object({
+  summary: z.string().trim().min(1).max(512),
+  activities: z.array(ApplicabilityDimensionSchema).max(16),
+  objects: z.array(ApplicabilityDimensionSchema).max(16),
+  toolsTechnologies: z.array(ApplicabilityDimensionSchema).max(16),
+  environments: z.array(ApplicabilityDimensionSchema).max(16),
+  audiences: z.array(ApplicabilityDimensionSchema).max(16),
+}).strict();
+export type ApplicabilityProfile = z.infer<typeof ApplicabilityProfileSchema>;
 
 /** AllowedInfluence ladder (detailed design §12.3); never a permission. */
 export const AllowedInfluenceSchema = z.enum([
@@ -50,21 +62,17 @@ export const ALLOWED_INFLUENCES = AllowedInfluenceSchema.options;
  * instead of guessing what an otherwise-valid influence label means.
  */
 export const TYPE_ALLOWED_INFLUENCE: Readonly<
-  Record<CognitionType, readonly AllowedInfluence[]>
+  Record<ProposedCognitionType, readonly AllowedInfluence[]>
 > = {
   UserPreference: ['RETRIEVAL', 'EXPRESSION'],
   UserDirective: ['RETRIEVAL', 'EXPRESSION', 'PLANNING'],
-  ProjectDecision: ['RETRIEVAL', 'REASONING', 'PLANNING'],
+  UserDecision: ['RETRIEVAL', 'REASONING', 'PLANNING'],
   UserBelief: ['RETRIEVAL', 'REASONING'],
   WorldClaim: ['RETRIEVAL', 'REASONING'],
   OperationalLearning: ['RETRIEVAL', 'REASONING', 'PLANNING', 'EVOLUTION_INPUT'],
   ProcedureHypothesis: ['EVOLUTION_INPUT'],
 };
 export type CognitionModelAllowedInfluenceCaps = typeof TYPE_ALLOWED_INFLUENCE;
-
-/** One-off, current-task content never becomes a durable Cognition. */
-export const CognitionPersistenceSchema = z.enum(['DURABLE', 'TASK_LOCAL']);
-export type CognitionPersistence = z.infer<typeof CognitionPersistenceSchema>;
 
 /**
  * A JavaScript number can represent an SQLite INTEGER only exactly inside
@@ -127,7 +135,13 @@ export function temporalValidityEquals(left: TemporalValidity, right: TemporalVa
   return JSON.stringify(canonicalTemporalValidity(left)) === JSON.stringify(canonicalTemporalValidity(right));
 }
 
-export const CognitionModelSpanRoleSchema = z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT']);
+export const CognitionModelSpanRoleSchema = z.enum([
+  'USER',
+  'AGENT_GENERATED',
+  'DOCUMENT',
+  'OBSERVATION',
+  'COMMAND',
+]);
 export type CognitionModelSpanRole = z.infer<typeof CognitionModelSpanRoleSchema>;
 
 /**
@@ -192,7 +206,7 @@ export interface CognitionModelRequest {
   readonly triggerKind: CognitionModelTriggerKind;
   readonly spans: readonly CognitionModelSpanInput[];
   readonly candidateRevisions: readonly CognitionModelCandidateRevision[];
-  readonly allowedTypes: readonly CognitionType[];
+  readonly allowedTypes: readonly ProposedCognitionType[];
   /** Exact per-type capability caps; the model proposes inside these bounds only. */
   readonly allowedInfluenceCaps: CognitionModelAllowedInfluenceCaps;
   readonly explicitCommand?: CognitionModelExplicitCommand | undefined;
@@ -204,8 +218,11 @@ export interface CognitionModelCallOptions {
   readonly signal: AbortSignal;
 }
 
-export const CognitionModelUncertaintySchema = z.enum(['LOW', 'MEDIUM', 'HIGH']);
-export type CognitionModelUncertainty = z.infer<typeof CognitionModelUncertaintySchema>;
+export const CognitionAssertionStatusSchema = z.enum([
+  'AUTO_DERIVED',
+  'SOURCE_ASSERTED_UNVERIFIED',
+]);
+export type CognitionAssertionStatus = z.infer<typeof CognitionAssertionStatusSchema>;
 
 /**
  * The relation judgment the model may attach to one interpretation (F1-07,
@@ -233,25 +250,26 @@ export const COGNITION_MODEL_OUTPUT_MAX_REFERENCES = 16;
 export const COGNITION_MODEL_OUTPUT_MAX_STATEMENT_CHARS = 2000;
 
 /**
- * One structured candidate the model returned. Scope, AllowedInfluence and
- * persistence proposals join with their F1-05 admission: code intersects
- * them with type/role caps and the scope ceiling before anything is saved.
+ * One structured candidate the model returned. Applicability and
+ * AllowedInfluence proposals join admission: code intersects them with
+ * type/role caps before anything is saved.
  * The nullable relation judgment (F1-07) names one listed candidate.
  */
 export const CognitionInterpretationSchema = z
   .object({
     statement: z.string().min(1).max(COGNITION_MODEL_OUTPUT_MAX_STATEMENT_CHARS),
-    type: CognitionTypeSchema,
+    type: ProposedCognitionTypeSchema,
     targetSpanIds: z
       .array(z.string().min(1))
       .min(1)
       .max(COGNITION_MODEL_OUTPUT_MAX_REFERENCES),
     sourceRevisionIds: z.array(z.string().min(1)).max(COGNITION_MODEL_OUTPUT_MAX_REFERENCES),
-    uncertainty: CognitionModelUncertaintySchema,
-    scope: CognitionScopeSchema,
+    applicability: ApplicabilityProfileSchema,
     allowedInfluence: z.array(AllowedInfluenceSchema).min(1).max(ALLOWED_INFLUENCES.length),
-    persistence: CognitionPersistenceSchema,
     temporalValidity: TemporalValiditySchema,
+    assertionStatus: CognitionAssertionStatusSchema,
+    confidence: z.number().min(0).max(1),
+    rationaleSummary: z.string().max(512),
     relation: CognitionRelationJudgmentSchema.nullable(),
   })
   .strict();

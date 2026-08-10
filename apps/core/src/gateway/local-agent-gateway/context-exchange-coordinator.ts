@@ -1,53 +1,38 @@
-import { CONNECTOR_CONTRACT_VERSION, type ContextDeliveryRequest, type ContextDeliveryResponse, type ContextReplayRequest } from '@sapilume/contracts/connector-contract';
-import { sourceTargetKey } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { createHash } from 'node:crypto';
+import {
+  CONNECTOR_CONTRACT_VERSION,
+  type ContextDeliveryRequest,
+  type ContextDeliveryResponse,
+  type ContextReplayRequest,
+} from '@sapilume/contracts/connector-contract';
 import {
   AgentRuntimeCommitRejected,
   type AgentRuntime,
 } from '../../modules/agent-runtime/agent-runtime.js';
-import {
-  ConnectorTurnStale,
-  type ConnectorTurns,
-} from '../../modules/connector-turn/connector-turn.js';
-import type { ConnectorTurnRecord, ConversationIdentity } from '../../modules/connector-turn/connector-turn-contract.js';
+import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
-import type { AgentSessionRecord } from '../../adapters/sqlite/agent-session-repository.js';
+import type { AgentSessionRecord } from './agent-session-store.js';
 import type { AgentSessionStore, GatewayDataLifecyclePort } from './gateway-ports.js';
 
-type ContinuationOutcome =
-  | 'AGENT_DISABLED'
-  | 'DISCARDED_DELETED_GENERATION'
-  | 'STALE_AGENT_SESSION';
-
-function conversationIdentityForTurn(turn: ConnectorTurnRecord): ConversationIdentity {
-  return {
-    turnId: turn.turnId,
-    agentRegistrationId: turn.agentRegistrationId,
-    connectorInstallationId: turn.connectorInstallationId,
-    nativeSessionId: turn.nativeSessionId,
-    nativeTurnId: turn.nativeTurnId,
-    projectId: turn.projectId,
-  };
+function contextTurnId(parts: readonly string[]): string {
+  const hash = createHash('sha256');
+  for (const part of parts) {
+    const bytes = Buffer.from(part, 'utf8');
+    const length = Buffer.allocUnsafe(4);
+    length.writeUInt32BE(bytes.byteLength);
+    hash.update(length).update(bytes);
+  }
+  return `context-turn-${hash.digest('hex')}`;
 }
 
-function toWireDeliveryOutcome(
-  outcome: 'DELIVERED' | 'TRUNCATED' | 'DELIVERED_EMPTY' | 'DENIED' | 'TIMEOUT' | 'LIMIT_EXCEEDED',
-): ContextDeliveryResponse['outcome'] {
-  return outcome;
-}
-
-/**
- * The Context exchange behavior of the local gateway. It owns no state and
- * creates no queue: Binding/session mechanics stay with LocalAgentGateway,
- * while this collaborator composes the authoritative UserControl,
- * DataLifecycle, ConnectorTurn and AgentRuntime owners for one turn.
- */
+/** Stateless Context exchange over AgentRuntime and Context canonical owners. */
 export class ContextExchangeCoordinator {
   constructor(
     private readonly dependencies: {
       readonly userControl: UserControl;
       readonly dataLifecycle: GatewayDataLifecyclePort;
+      readonly sourceEvidence: SourceEvidence;
       readonly sessions: AgentSessionStore;
-      readonly turns: ConnectorTurns;
       readonly agentRuntime: AgentRuntime;
       readonly authenticateBinding: (
         agentRegistrationId: string,
@@ -59,7 +44,6 @@ export class ContextExchangeCoordinator {
         connectorInstallationId: string,
         nativeSessionId: string,
       ) => AgentSessionRecord;
-      readonly purgeClosedTurnRuntimeState: () => void;
       readonly notSynced: () => Error;
     },
   ) {}
@@ -75,129 +59,52 @@ export class ContextExchangeCoordinator {
       request.codexInstallationId,
       presentedSecret,
     );
-
     const base = emptyResponse();
     if (connection.preference === 'disabled') return { ...base, outcome: 'AGENT_DISABLED' };
-
-    const turnIdentity = {
-      agentRegistrationId: connection.agentRegistrationId,
-      connectorInstallationId: request.codexInstallationId,
-      nativeSessionId: request.nativeSessionId,
-      nativeTurnId: request.nativeTurnId,
-    };
-    const knownTurn = this.dependencies.turns.find(turnIdentity);
-    if (knownTurn?.state === 'DELETED') return { ...base, outcome: 'DISCARDED_DELETED_GENERATION' };
-    if (knownTurn?.state === 'ENDED') return { ...base, outcome: 'STALE_AGENT_SESSION' };
-
-    const existing =
-      knownTurn === null
-        ? null
-        : await this.dependencies.agentRuntime.findRunForTurn(knownTurn.turnId);
-    if (existing !== null && knownTurn !== null) {
-      const continuationOutcome = this.continuationOutcome(knownTurn);
-      if (continuationOutcome !== null) return { ...base, outcome: continuationOutcome };
-      return {
-        ...base,
-        outcome: toWireDeliveryOutcome(existing.delivery.outcome),
-        contextText: existing.content,
-        contextPackIdentity: existing.delivery.contextPackIdentity,
-        runId: existing.record.runId,
-        explanationSummary: this.dependencies.agentRuntime.explanationSummary(existing.record, existing.delivery),
-      };
-    }
-
-    const resolution =
-      knownTurn === null
-        ? this.dependencies.userControl.resolveAgentProject({
-            agentRegistrationId: connection.agentRegistrationId,
-            connectorInstallationId: request.codexInstallationId,
-            nativeSessionId: request.nativeSessionId,
-            cwd: request.projectHint?.cwd,
-          })
-        : { outcome: knownTurn.projectResolution, projectId: knownTurn.projectId };
-    if (resolution.outcome === 'AMBIGUOUS') return { ...base, outcome: 'PROJECT_AMBIGUOUS' };
-    if (resolution.outcome === 'UNBOUND') return { ...base, outcome: 'PROJECT_UNBOUND' };
-
-    const context = this.dependencies.dataLifecycle.checkEligibility({
-      useKind: 'CONTEXT_DELIVERY',
-      scope: {
-        userId: this.dependencies.userControl.getState().userId,
-        agentRegistrationId: connection.agentRegistrationId,
-        projectId: resolution.projectId,
-        sourceId: null,
-        operationId: null,
-        processingLocation: null,
-        providerId: null,
-        profileGeneration: null,
-      },
-    });
-    if (!context.eligible) return { ...base, outcome: 'NOT_ELIGIBLE' };
-
     const session = this.dependencies.ensureOpenSession(
       connection.agentRegistrationId,
       request.codexInstallationId,
       request.nativeSessionId,
     );
-    const barrier =
-      knownTurn === null
-        ? null
-        : this.dependencies.dataLifecycle.deletionBarrierFor(
-            'source',
-            sourceTargetKey(conversationIdentityForTurn(knownTurn)),
-          );
-    let turn: ConnectorTurnRecord;
+    const facts = this.contextEligibility(
+      connection.agentRegistrationId,
+      request.codexInstallationId,
+      request.nativeSessionId,
+    );
+    if (!facts.context.eligible) return { ...base, outcome: 'REJECTED' };
+    const turnId = contextTurnId([
+      connection.agentRegistrationId,
+      request.codexInstallationId,
+      request.nativeSessionId,
+      request.nativeTurnId,
+    ]);
     try {
-      turn = this.dependencies.turns.begin({
-        ...turnIdentity,
+      const delivered = await this.dependencies.agentRuntime.beginTurnAndDeliverContext({
+        turnId,
+        userId: this.dependencies.userControl.getState().userId,
+        agentRegistrationId: connection.agentRegistrationId,
+        connectorInstallationId: request.codexInstallationId,
         agentSessionGeneration: session.generation,
-        projectId: resolution.projectId,
-        projectResolution: resolution.outcome,
-        capturePermissionGeneration: null,
-        contextPermissionGeneration: context.generation,
-        deletionGenerationObserved: barrier?.generation ?? 0,
-      });
-      this.dependencies.purgeClosedTurnRuntimeState();
-    } catch (error) {
-      if (error instanceof ConnectorTurnStale) return { ...base, outcome: 'STALE_AGENT_SESSION' };
-      throw error;
-    }
-
-    let delivered: Awaited<ReturnType<AgentRuntime['beginTurnAndDeliverContext']>>;
-    try {
-      delivered = await this.dependencies.agentRuntime.beginTurnAndDeliverContext(
-        {
-          turnId: turn.turnId,
-          userId: this.dependencies.userControl.getState().userId,
-          agentRegistrationId: connection.agentRegistrationId,
-          connectorInstallationId: request.codexInstallationId,
-          agentSessionGeneration: session.generation,
-          projectId: turn.projectId,
-          nativeSessionId: request.nativeSessionId,
-          nativeTurnId: request.nativeTurnId,
-          contextPermissionGeneration: context.generation,
-          deletionGenerationObserved: turn.deletionGenerationObserved,
-          taskText: request.taskText,
-          currentCwd: request.projectHint?.cwd ?? null,
-        },
-        () => this.continuationOutcome(turn) === null,
-      );
+        nativeSessionId: request.nativeSessionId,
+        nativeTurnId: request.nativeTurnId,
+        contextPermissionGeneration: facts.context.generation,
+        deletionGenerationObserved: facts.deletionGeneration,
+        taskText: request.taskText,
+        currentCwd: request.cwdHint,
+      }, () => this.commitAllowed({
+        agentRegistrationId: connection.agentRegistrationId,
+        connectorInstallationId: request.codexInstallationId,
+        nativeSessionId: request.nativeSessionId,
+        sessionGeneration: session.generation,
+        deletionGenerationObserved: facts.deletionGeneration,
+      }));
+      return this.responseOf(delivered);
     } catch (error) {
       if (error instanceof AgentRuntimeCommitRejected) {
-        return { ...base, outcome: this.continuationOutcome(turn) ?? 'STALE_AGENT_SESSION' };
+        return { ...base, outcome: 'STALE_AGENT_SESSION' };
       }
       throw error;
     }
-    const continuationOutcome = this.continuationOutcome(turn);
-    if (continuationOutcome !== null) return { ...base, outcome: continuationOutcome };
-    const { record, delivery, content } = delivered;
-    return {
-      ...base,
-      outcome: toWireDeliveryOutcome(delivery.outcome),
-      contextText: content,
-      contextPackIdentity: delivery.contextPackIdentity,
-      runId: record.runId,
-      explanationSummary: this.dependencies.agentRuntime.explanationSummary(record, delivery),
-    };
   }
 
   async replay(
@@ -213,71 +120,99 @@ export class ContextExchangeCoordinator {
     );
     const base = emptyResponse();
     if (connection.preference === 'disabled') return { ...base, outcome: 'AGENT_DISABLED' };
-
     const session = this.dependencies.sessions.findOpen(connection.agentRegistrationId);
-    const turn = this.dependencies.turns.findLatestOpenForNativeSession({
-      agentRegistrationId: connection.agentRegistrationId,
-      connectorInstallationId: request.codexInstallationId,
-      nativeSessionId: request.nativeSessionId,
-    });
     if (
       session === null ||
       session.connectorInstallationId !== request.codexInstallationId ||
-      turn === null ||
-      turn.agentSessionGeneration !== session.generation
+      !session.activeNativeSessionIds.includes(request.nativeSessionId)
     ) {
       return { ...base, outcome: 'STALE_AGENT_SESSION' };
     }
-    const continuationOutcome = this.continuationOutcome(turn);
-    if (continuationOutcome !== null) return { ...base, outcome: continuationOutcome };
-    const frozen = await this.dependencies.agentRuntime.findRunForTurn(turn.turnId);
-    if (frozen === null) return { ...base, outcome: 'NOT_ELIGIBLE' };
+    const record = this.dependencies.agentRuntime.findLatestOpenRunForSession({
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: request.codexInstallationId,
+      nativeSessionId: request.nativeSessionId,
+      agentSessionGeneration: session.generation,
+    });
+    if (record === null) return { ...base, outcome: 'REJECTED' };
+    const frozen = await this.dependencies.agentRuntime.findRunForTurn(record.turnId);
+    return frozen === null ? { ...base, outcome: 'REJECTED' } : this.responseOf(frozen);
+  }
+
+  private contextEligibility(
+    agentRegistrationId: string,
+    connectorInstallationId: string,
+    nativeSessionId: string,
+  ) {
+    const userId = this.dependencies.userControl.getState().userId;
+    const sourceId = this.dependencies.sourceEvidence.findConversationSourceId({
+      userId,
+      agentRegistrationId,
+      connectorInstallationId,
+      nativeSessionId,
+    });
+    const context = this.dependencies.dataLifecycle.checkEligibility({
+      useKind: 'CONTEXT_DELIVERY',
+      scope: {
+        userId,
+        agentRegistrationId,
+        sourceId,
+        operationId: null,
+        processingLocation: null,
+        providerId: null,
+        profileGeneration: null,
+      },
+    });
     return {
-      ...base,
-      outcome: toWireDeliveryOutcome(frozen.delivery.outcome),
-      contextText: frozen.content,
-      contextPackIdentity: frozen.delivery.contextPackIdentity,
-      runId: frozen.record.runId,
-      explanationSummary: this.dependencies.agentRuntime.explanationSummary(frozen.record, frozen.delivery),
+      context,
+      deletionGeneration:
+        sourceId === null
+          ? 0
+          : (this.dependencies.dataLifecycle.deletionBarrierFor('source', sourceId)?.generation ?? 0),
     };
   }
 
-  private continuationOutcome(expectedTurn: ConnectorTurnRecord): ContinuationOutcome | null {
+  private commitAllowed(expected: {
+    readonly agentRegistrationId: string;
+    readonly connectorInstallationId: string;
+    readonly nativeSessionId: string;
+    readonly sessionGeneration: number;
+    readonly deletionGenerationObserved: number;
+  }): boolean {
     const connection = this.dependencies.userControl.getPrimaryAgentConnection('codex');
-    if (connection === null || connection.agentRegistrationId !== expectedTurn.agentRegistrationId) {
-      return 'STALE_AGENT_SESSION';
-    }
-    if (connection.preference === 'disabled') return 'AGENT_DISABLED';
-    const currentTurn = this.dependencies.turns.find({
-      agentRegistrationId: expectedTurn.agentRegistrationId,
-      connectorInstallationId: expectedTurn.connectorInstallationId,
-      nativeSessionId: expectedTurn.nativeSessionId,
-      nativeTurnId: expectedTurn.nativeTurnId,
-    });
-    if (currentTurn?.state === 'DELETED') return 'DISCARDED_DELETED_GENERATION';
+    const session = this.dependencies.sessions.findOpen(expected.agentRegistrationId);
     if (
-      currentTurn === null ||
-      currentTurn.state !== 'OPEN' ||
-      currentTurn.turnId !== expectedTurn.turnId ||
-      currentTurn.agentSessionGeneration !== expectedTurn.agentSessionGeneration
-    ) {
-      return 'STALE_AGENT_SESSION';
-    }
-    const session = this.dependencies.sessions.findOpen(expectedTurn.agentRegistrationId);
-    if (
+      connection?.agentRegistrationId !== expected.agentRegistrationId ||
+      connection.preference !== 'enabled' ||
       session === null ||
-      session.connectorInstallationId !== expectedTurn.connectorInstallationId ||
-      session.generation !== expectedTurn.agentSessionGeneration
+      session.connectorInstallationId !== expected.connectorInstallationId ||
+      session.generation !== expected.sessionGeneration ||
+      !session.activeNativeSessionIds.includes(expected.nativeSessionId)
     ) {
-      return 'STALE_AGENT_SESSION';
+      return false;
     }
-    const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
-      'source',
-      sourceTargetKey(conversationIdentityForTurn(currentTurn)),
+    const facts = this.contextEligibility(
+      expected.agentRegistrationId,
+      expected.connectorInstallationId,
+      expected.nativeSessionId,
     );
-    return barrier !== null && barrier.generation > currentTurn.deletionGenerationObserved
-      ? 'DISCARDED_DELETED_GENERATION'
-      : null;
+    return facts.context.eligible && facts.deletionGeneration === expected.deletionGenerationObserved;
+  }
+
+  private responseOf(
+    delivered: Awaited<ReturnType<AgentRuntime['beginTurnAndDeliverContext']>>,
+  ): ContextDeliveryResponse {
+    return {
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      outcome: delivered.delivery.outcome,
+      contextText: delivered.content,
+      contextPackIdentity: delivered.delivery.contextPackIdentity,
+      runId: delivered.record.runId,
+      explanationSummary: this.dependencies.agentRuntime.explanationSummary(
+        delivered.record,
+        delivered.delivery,
+      ),
+    };
   }
 }
 

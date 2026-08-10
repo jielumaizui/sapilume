@@ -1,18 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import {
-  CORE_LAUNCH_AGENT_LABEL,
-  CORE_UNINSTALL_MARKER_FILENAME,
-} from '@sapilume/contracts/runtime-descriptor';
-import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
-import {
-  agentBindingCredentialAccount,
-  bootstrapCredentialAccount,
-} from '@sapilume/contracts/credential-account';
-import { openDatabase } from '../adapters/sqlite/database.js';
-import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
+import { dirname, join } from 'node:path';
+import { CORE_UNINSTALL_MARKER_FILENAME } from '@sapilume/contracts/runtime-descriptor';
 import { config } from '../config.js';
 import { verifyCoreLiveness } from '../support/core-liveness.js';
 import { cleanupAndRethrow } from '../support/resource-cleanup.js';
@@ -23,96 +12,24 @@ import {
   CODEX_PLUGIN_ID,
 } from '../gateway/local-agent-gateway/codex-plugin-identity.js';
 import type { CodexPluginStatus } from '../gateway/local-agent-gateway/local-agent-gateway.js';
-import { SUPPORTED_AGENT_CATALOG } from '../gateway/local-agent-gateway/catalog.js';
-import {
-  codexPluginTemplatesDir,
-  corePackageDir,
-  defaultCodexBridgeMainPath,
-} from './paths.js';
 import { marketplaceRenderArtifactPaths } from '../gateway/local-agent-gateway/codex-plugin-installer.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { acquireInstallerOperationLock } from './installer-operation-lock.js';
-import {
-  CONTROL_CENTER_BOOTSTRAP_SERVICE,
-  CONNECTOR_BOOTSTRAP_SERVICE,
-} from './control-center-credential.js';
+import { deleteOwnedRuntimeCredentials } from './uninstall-credential-cleanup.js';
+import type { InstallLayout } from './install-layout.js';
 
 /**
  * F0-11 installer / repair / uninstall orchestration. Codex registration and
  * the current-user LaunchAgent are recorded in the external change inventory;
  * Keychain ownership is recorded separately in installation.identity.json.
  * Every step has a repair/uninstall dual.
- * The data directory's user content (SourceEvidence, Projects, backups) is
+ * The data directory's user content (SourceEvidence and backups) is
  * never removed by uninstall.
  *
  * The first Control Center auto-open is owned by the core itself (the
  * settings-tracked first-start mechanism), so install, manual serve and
  * retry paths can never double-open or never-open.
  */
-
-export interface InstallLayout {
-  readonly homeDir: string;
-  readonly dataDir: string;
-  readonly codexHome: string;
-  readonly nodePath: string;
-  readonly coreMainPath: string;
-  readonly bridgeMainPath: string;
-  readonly templatesDir: string;
-  readonly launcherLabel: string;
-  readonly launcherPlistPath: string;
-}
-
-export const CORE_LAUNCHER_LABEL = CORE_LAUNCH_AGENT_LABEL;
-
-export class InstallLayoutInvalid extends Error {
-  readonly code = 'INSTALL_LAYOUT_INVALID';
-
-  constructor(readonly field: string) {
-    super(`Sapilume install layout requires a non-empty ${field} path`);
-    this.name = 'InstallLayoutInvalid';
-  }
-}
-
-function absoluteLayoutPath(value: string, field: string): string {
-  if (value.trim().length === 0) {
-    throw new InstallLayoutInvalid(field);
-  }
-  return resolve(value);
-}
-
-/** Resolves the reference macOS install layout; env overrides keep tests isolated. */
-export function resolveInstallLayout(
-  env: NodeJS.ProcessEnv = process.env,
-  dataDirOverride?: string,
-): InstallLayout {
-  const homeDir = absoluteLayoutPath(env['HOME'] ?? homedir(), 'HOME');
-  const dataDir = absoluteLayoutPath(
-    dataDirOverride ??
-    env['SAPILUME_DATA_DIR'] ??
-    join(homeDir, 'Library', 'Application Support', 'Sapilume'),
-    'data directory',
-  );
-  const codexHome = absoluteLayoutPath(
-    env['CODEX_HOME'] ?? join(homeDir, '.codex'),
-    'CODEX_HOME',
-  );
-  return {
-    homeDir,
-    dataDir,
-    codexHome,
-    nodePath: process.execPath,
-    coreMainPath: join(corePackageDir, 'dist', 'main.js'),
-    bridgeMainPath: defaultCodexBridgeMainPath,
-    templatesDir: codexPluginTemplatesDir,
-    launcherLabel: CORE_LAUNCHER_LABEL,
-    launcherPlistPath: join(
-      homeDir,
-      'Library',
-      'LaunchAgents',
-      `${CORE_LAUNCHER_LABEL}.plist`,
-    ),
-  };
-}
 
 /** One runtime path check failed; the user gets a concrete recovery action. */
 export class InstallerRuntimeInvalid extends Error {
@@ -810,127 +727,9 @@ export class SapilumeInstaller {
       }
     }
 
-    // Every registered, non-backup credential leaves the Keychain. Account
-    // references are durable outside SQLite, so database corruption cannot
-    // silently turn cleanup into a no-op. The backup key deliberately stays:
-    // archived backups restorability depends on it.
-    const runtimeFiles = new ControlCenterRuntimeFiles(this.layout.dataDir);
-    let retainedInstallationId: string | null = null;
-    let registeredAccounts: Array<{ service: string; account: string }> = [];
-    try {
-      retainedInstallationId = runtimeFiles.readInstallationIdentity();
-      registeredAccounts = runtimeFiles.listCredentialAccounts();
-    } catch (error) {
-      failures.push({
-        step: 'installation-identity',
-        message: error instanceof Error ? error.message : String(error),
-        recoveryAction: `repair ${join(this.layout.dataDir, 'installation.identity.json')} before retrying uninstall`,
-      });
-    }
-
-    let databaseInstallationId: string | null = null;
-    let databaseBindingAccounts: string[] = [];
-    let databaseUnreadable = false;
-    const dbPath = join(this.layout.dataDir, 'sapilume.db');
-    if (existsSync(dbPath)) {
-      try {
-        const db = openDatabase(dbPath, config.sqliteBusyTimeoutMs.value);
-        try {
-          databaseInstallationId =
-            new SqliteInstallationRepository(db).get()?.installationId ?? null;
-          databaseBindingAccounts = db
-            .all<{ keychain_account: string }>(
-              'SELECT DISTINCT keychain_account FROM uc_local_agent_bindings',
-            )
-            .map((row) => row.keychain_account);
-        } finally {
-          db.close();
-        }
-      } catch (error) {
-        databaseUnreadable = true;
-        if (retainedInstallationId === null) {
-          failures.push({
-            step: 'keychain-credentials',
-            message: `database is unreadable and no retained installation identity is available: ${error instanceof Error ? error.message : String(error)}`,
-            recoveryAction: 'restore installation.identity.json or the database, then re-run uninstall',
-          });
-        }
-      }
-    }
-
-    const identityMismatch =
-      retainedInstallationId !== null &&
-      databaseInstallationId !== null &&
-      retainedInstallationId !== databaseInstallationId;
-    if (identityMismatch) {
-      failures.push({
-        step: 'installation-identity',
-        message: `identity file names ${retainedInstallationId}, database names ${databaseInstallationId}`,
-        recoveryAction: 'resolve the installation identity mismatch before retrying uninstall',
-      });
-    }
-
-    const credentialAccounts = new Map<string, { service: string; account: string }>();
-    const addCredential = (service: string, account: string): void => {
-      credentialAccounts.set(`${service}\u0000${account}`, { service, account });
-    };
-    // These accounts are recoverable from the requested data-directory path,
-    // even if that directory and its identity/database files were manually
-    // removed before uninstall.
-    const scopedAccount = bootstrapCredentialAccount(this.layout.dataDir);
-    const scopedBindingAccounts = new Set(
-      SUPPORTED_AGENT_CATALOG.map((descriptor) =>
-        agentBindingCredentialAccount(this.layout.dataDir, descriptor.agentType),
-      ),
-    );
-    addCredential(CONTROL_CENTER_BOOTSTRAP_SERVICE, scopedAccount);
-    addCredential(CONNECTOR_BOOTSTRAP_SERVICE, scopedAccount);
-    for (const account of scopedBindingAccounts) {
-      addCredential(AGENT_BINDING_CREDENTIAL_SERVICE, account);
-    }
-    for (const entry of registeredAccounts) {
-      const ownedBootstrap =
-        (entry.service === CONTROL_CENTER_BOOTSTRAP_SERVICE ||
-          entry.service === CONNECTOR_BOOTSTRAP_SERVICE) &&
-        (entry.account === scopedAccount ||
-          (retainedInstallationId !== null && entry.account === retainedInstallationId));
-      const ownedBinding =
-        entry.service === AGENT_BINDING_CREDENTIAL_SERVICE &&
-        (entry.account.startsWith('binding-') || scopedBindingAccounts.has(entry.account));
-      if (ownedBootstrap || ownedBinding) {
-        addCredential(entry.service, entry.account);
-      } else {
-        failures.push({
-          step: 'installation-identity',
-          message: `unrecognized credential account ${entry.service}/${entry.account}`,
-          recoveryAction: 'repair the installation identity credential registry before retrying uninstall',
-        });
-      }
-    }
-    const trustedInstallationId =
-      identityMismatch ? null : retainedInstallationId ?? databaseInstallationId;
-    if (trustedInstallationId !== null) {
-      addCredential(CONTROL_CENTER_BOOTSTRAP_SERVICE, trustedInstallationId);
-      addCredential(CONNECTOR_BOOTSTRAP_SERVICE, trustedInstallationId);
-    }
-    if (!identityMismatch && !databaseUnreadable) {
-      for (const account of databaseBindingAccounts) {
-        addCredential(AGENT_BINDING_CREDENTIAL_SERVICE, account);
-      }
-    }
-
-    for (const { service, account } of credentialAccounts.values()) {
-      try {
-        await this.ports.credentials.delete(service, account);
-        runtimeFiles.forgetCredentialAccount(service, account);
-      } catch (error) {
-        failures.push({
-          step: 'keychain-credentials',
-          message: error instanceof Error ? error.message : String(error),
-          recoveryAction: `security delete-generic-password -s ${service} -a ${account}`,
-        });
-      }
-    }
+    // The backup key deliberately stays: archived backup restorability depends
+    // on it. The credential component removes only installation-owned accounts.
+    await deleteOwnedRuntimeCredentials(this.layout, this.ports.credentials, failures);
 
     if (failures.length === 0) {
       try {

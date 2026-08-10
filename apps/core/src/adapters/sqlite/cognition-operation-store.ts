@@ -1,26 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
-  CognitionChannelSchema,
-  CognitionCommandKindSchema,
-  CognitionOperationStateSchema,
-  CognitionTargetHintSchema,
-  CognitionTriggerKindSchema,
-  EffectiveCognitionScopeSchema,
-  ExplicitCommandResultSchema,
   CognitionStateCorrupt,
   type CognitionTargetSpanRef,
 } from '../../modules/cognition/cognition-contract.js';
 import {
   AllowedInfluenceSchema,
-  CognitionPersistenceSchema,
-  CognitionScopeSchema,
-  CognitionTypeSchema,
-  CognitionModelUncertaintySchema,
+  ApplicabilityProfileSchema,
+  ProposedCognitionTypeSchema,
   TemporalValiditySchema,
 } from '../../modules/cognition/cognition-model-port.js';
 import type {
   CognitionCommandFinalization,
+  CognitionAdmissionDecisionInsert,
   CognitionCommandRecord,
   CognitionExplicitCommandInsert,
   CognitionInterpretationInsert,
@@ -35,7 +27,16 @@ import type {
   CognitionTriggerInsert,
 } from '../../modules/cognition/cognition-persistence-contract.js';
 import type { SqliteDatabase } from './database.js';
+import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { temporalColumns, temporalValidityFromRow } from './cognition-temporal-columns.js';
+import {
+  OPERATION_SELECT,
+  commandFromRow,
+  operationFromRow,
+  parseCognitionTargetSpanRefs,
+  type CommandRow,
+  type OperationJoinRow,
+} from './cognition-operation-row-codec.js';
 
 const NON_TERMINAL_STATES = [
   'received',
@@ -46,86 +47,6 @@ const NON_TERMINAL_STATES = [
   'applying',
 ] as const;
 
-const TargetSpanRefSchema = z
-  .object({
-    evidenceSpanId: z.string().min(1),
-    sourceRevisionId: z.string().min(1),
-    sourceId: z.string().min(1),
-  })
-  .strict();
-
-const PermissionSnapshotSchema = z
-  .object({
-    generation: z.number().int().min(1),
-    matchedPermissionIds: z.array(z.string().min(1)),
-    providerId: z.string().min(1),
-    profileGeneration: z.number().int().min(1),
-    processingLocation: z.enum(['LOCAL', 'REMOTE']),
-  })
-  .strict();
-
-const WindowPlanSchema = z
-  .object({
-    coveredThroughSeq: z.number().int().nonnegative(),
-    partialThroughOrdinal: z.number().int().nonnegative(),
-    lastTurnSourceId: z.string().min(1).nullable(),
-    startSeq: z.number().int().nonnegative(),
-    endSeq: z.number().int().nonnegative(),
-  })
-  .strict();
-
-const OperationRecordSchema = z
-  .object({
-    operationId: z.string().min(1),
-    triggerId: z.string().min(1),
-    state: CognitionOperationStateSchema,
-    inputDigest: z.string().min(1),
-    permissionSnapshot: PermissionSnapshotSchema.nullable(),
-    interpretationRounds: z.number().int().nonnegative(),
-    retryCount: z.number().int().nonnegative(),
-    nextRunAtMs: z.number().int().nullable(),
-    waitingDeadlineMs: z.number().int().nullable(),
-    lastErrorCode: z.string().min(1).nullable(),
-    claimToken: z.string().min(1).nullable(),
-    claimedAtMs: z.number().int().nullable(),
-    leaseUntilMs: z.number().int().nullable(),
-    resultRevisionId: z.string().min(1).nullable(),
-    failureCode: z.string().min(1).nullable(),
-    createdAtMs: z.number().int(),
-    updatedAtMs: z.number().int(),
-    terminalAtMs: z.number().int().nullable(),
-    triggerKind: CognitionTriggerKindSchema,
-    sourceRevisionId: z.string().min(1).nullable(),
-    targetSpanRefs: z.array(TargetSpanRefSchema),
-    contextSpanRefs: z.array(TargetSpanRefSchema),
-    observedDeletionGeneration: z.number().int().nonnegative(),
-    processorVersion: z.string().min(1),
-    priority: z.number().int().nonnegative(),
-    subjectKey: z.string().min(1).nullable(),
-    windowPlan: WindowPlanSchema.nullable(),
-  })
-  .strict();
-
-const CommandRecordSchema = z
-  .object({
-    commandId: z.string().min(1),
-    operationId: z.string().min(1),
-    channel: CognitionChannelSchema,
-    kind: CognitionCommandKindSchema,
-    commandText: z.string().min(1),
-    projectId: z.string().min(1).nullable(),
-    callerIdempotencyKey: z.string().min(1),
-    agentRegistrationId: z.string().min(1).nullable(),
-    targetHint: CognitionTargetHintSchema.nullable(),
-    finalResult: ExplicitCommandResultSchema.nullable(),
-    finalCognitionId: z.string().min(1).nullable(),
-    finalDetailCode: z.string().min(1).nullable(),
-    notificationDeliveredAtMs: z.number().int().nullable(),
-    createdAtMs: z.number().int(),
-    finalizedAtMs: z.number().int().nullable(),
-  })
-  .strict();
-
 const InterpretationRecordSchema = z
   .object({
     interpretationId: z.string().min(1),
@@ -133,12 +54,13 @@ const InterpretationRecordSchema = z
     modelCallId: z.string().min(1),
     roundNo: z.number().int().min(1),
     statement: z.string().min(1),
-    proposedType: CognitionTypeSchema,
-    proposedScope: CognitionScopeSchema,
+    proposedType: ProposedCognitionTypeSchema,
+    applicability: ApplicabilityProfileSchema,
     proposedAllowedInfluence: z.array(AllowedInfluenceSchema).min(1),
-    persistence: CognitionPersistenceSchema,
     temporalValidity: TemporalValiditySchema,
-    uncertainty: CognitionModelUncertaintySchema,
+    uncertainty: z.number().min(0).max(1),
+    assertionStatus: z.enum(['AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']),
+    rationaleSummary: z.string().max(512),
     targetSpanIds: z.array(z.string().min(1)).min(1),
     sourceRevisionIds: z.array(z.string().min(1)),
     relationKind: z.enum(['SAME', 'NARROWS', 'CONTRADICTS']).nullable(),
@@ -164,82 +86,24 @@ const ProposalRecordSchema = z
     operationId: z.string().min(1),
     canonicalStatement: z.string().min(1),
     statementDigest: z.string().min(1),
-    type: CognitionTypeSchema,
-    effectiveScope: EffectiveCognitionScopeSchema,
-    scopeProjectId: z.string().min(1),
-    scopeAgentRegistrationId: z.string().min(1).nullable(),
+    type: ProposedCognitionTypeSchema,
+    applicability: ApplicabilityProfileSchema,
     effectiveAllowedInfluence: z.array(AllowedInfluenceSchema).min(1),
     temporalValidity: TemporalValiditySchema,
+    uncertainty: z.number().min(0).max(1),
+    assertionStatus: z.enum(['AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']),
     disposition: z.enum(['COMMITTED', 'NO_CHANGE_IDEMPOTENT', 'DEFERRED']),
     cognitionId: z.string().min(1).nullable(),
     createdAtMs: z.number().int(),
   })
   .strict();
 
-interface OperationJoinRow {
-  operation_id: string;
-  trigger_id: string;
-  state: string;
-  input_digest: string;
-  permission_snapshot_json: string | null;
-  interpretation_rounds: number;
-  retry_count: number;
-  next_run_at_ms: number | null;
-  waiting_deadline_ms: number | null;
-  last_error_code: string | null;
-  claim_token: string | null;
-  claimed_at_ms: number | null;
-  lease_until_ms: number | null;
-  result_revision_id: string | null;
-  failure_code: string | null;
-  created_at_ms: number;
-  updated_at_ms: number;
-  terminal_at_ms: number | null;
-  kind: string;
-  source_revision_id: string | null;
-  target_span_refs_json: string | null;
-  context_span_refs_json: string | null;
-  observed_deletion_generation: number;
-  processor_version: string;
-  priority: number;
-  subject_key: string | null;
-  window_plan_json: string | null;
-}
-
-interface CommandRow {
-  command_id: string;
-  operation_id: string;
-  channel: string;
-  command_kind: string;
-  command_text: string;
-  project_id: string | null;
-  caller_idempotency_key: string;
-  agent_registration_id: string | null;
-  target_hint_json: string | null;
-  final_result: string | null;
-  final_cognition_id: string | null;
-  final_detail_code: string | null;
-  notification_delivered_at_ms: number | null;
-  created_at_ms: number;
-  finalized_at_ms: number | null;
-}
-
-const OPERATION_SELECT = `SELECT operation.operation_id, operation.trigger_id, operation.state,
-       operation.input_digest, operation.permission_snapshot_json,
-       operation.interpretation_rounds, operation.retry_count, operation.next_run_at_ms,
-       operation.waiting_deadline_ms, operation.last_error_code, operation.claim_token,
-       operation.claimed_at_ms, operation.lease_until_ms, operation.result_revision_id,
-       operation.failure_code, operation.created_at_ms, operation.updated_at_ms,
-       operation.terminal_at_ms, trigger.kind, trigger.source_revision_id,
-       trigger.target_span_refs_json, trigger.context_span_refs_json,
-       trigger.observed_deletion_generation, trigger.processor_version, trigger.priority,
-       trigger.subject_key, trigger.window_plan_json
-  FROM cg_operations AS operation
-  JOIN cg_triggers AS trigger ON trigger.trigger_id = operation.trigger_id`;
-
 /** SQLite adapter for Cognition; it only touches cg_* tables. */
 export class CognitionOperationStore {
-  constructor(protected readonly db: SqliteDatabase) {}
+  constructor(
+    protected readonly db: SqliteDatabase,
+    protected readonly readModels: ReadModelStore,
+  ) {}
 
   insertTrigger(record: CognitionTriggerInsert): void {
     this.requireOne(
@@ -247,7 +111,7 @@ export class CognitionOperationStore {
         `INSERT INTO cg_triggers
            (trigger_id, kind, source_revision_id, target_span_refs_json, context_span_refs_json,
             observed_deletion_generation, processor_version, priority, created_at_ms, subject_key)
-         VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, '[]', '[]', ?, ?, ?, ?, ?)`,
         record.triggerId,
         record.kind,
         record.sourceRevisionId,
@@ -265,7 +129,7 @@ export class CognitionOperationStore {
       this.db.run(
         `INSERT INTO cg_operations
            (operation_id, trigger_id, state, input_digest, permission_snapshot_json,
-            interpretation_rounds, retry_count, next_run_at_ms, waiting_deadline_ms,
+            interpretation_rounds, retry_count, due_at_ms, waiting_deadline_ms,
             last_error_code, claim_token, claimed_at_ms, lease_until_ms,
             result_revision_id, failure_code, created_at_ms, updated_at_ms, terminal_at_ms)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -291,23 +155,23 @@ export class CognitionOperationStore {
         record.terminalAtMs,
       ),
     );
+    this.recordWorkshopChange(record.operationId, record.createdAtMs);
   }
 
   insertExplicitCommand(record: CognitionExplicitCommandInsert): void {
     this.requireOne(
       this.db.run(
         `INSERT INTO cg_explicit_commands
-           (command_id, operation_id, channel, command_kind, command_text, project_id,
+           (command_id, operation_id, channel, command_kind, command_text,
             caller_idempotency_key, agent_registration_id, target_hint_json, final_result,
             final_cognition_id, final_detail_code, notification_delivered_at_ms,
             created_at_ms, finalized_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.commandId,
         record.operationId,
         record.channel,
         record.kind,
         record.commandText,
-        record.projectId,
         record.callerIdempotencyKey,
         record.agentRegistrationId,
         record.targetHint === null ? null : JSON.stringify(record.targetHint),
@@ -326,7 +190,7 @@ export class CognitionOperationStore {
       `${OPERATION_SELECT} WHERE operation.operation_id = ?`,
       operationId,
     );
-    return row === undefined ? null : this.toOperation(row);
+    return row === undefined ? null : operationFromRow(row);
   }
 
   findCommandByIdempotency(
@@ -338,7 +202,7 @@ export class CognitionOperationStore {
       channel,
       callerIdempotencyKey,
     );
-    return row === undefined ? null : this.toCommand(row);
+    return row === undefined ? null : commandFromRow(row);
   }
 
   findCommandByOperationId(operationId: string): CognitionCommandRecord | null {
@@ -346,7 +210,7 @@ export class CognitionOperationStore {
       'SELECT * FROM cg_explicit_commands WHERE operation_id = ?',
       operationId,
     );
-    return row === undefined ? null : this.toCommand(row);
+    return row === undefined ? null : commandFromRow(row);
   }
 
   findCommandById(commandId: string): CognitionCommandRecord | null {
@@ -354,14 +218,14 @@ export class CognitionOperationStore {
       'SELECT * FROM cg_explicit_commands WHERE command_id = ?',
       commandId,
     );
-    return row === undefined ? null : this.toCommand(row);
+    return row === undefined ? null : commandFromRow(row);
   }
 
   updateTriggerTargetRefs(
     triggerId: string,
     sourceRevisionId: string | null,
     targetSpanRefs: readonly CognitionTargetSpanRef[],
-    contextSpanRefs: readonly CognitionTargetSpanRef[] | null,
+    contextSpanRefs: readonly CognitionTargetSpanRef[],
     observedDeletionGeneration: number,
   ): void {
     this.requireOne(
@@ -372,7 +236,7 @@ export class CognitionOperationStore {
          WHERE trigger_id = ?`,
         sourceRevisionId,
         JSON.stringify(targetSpanRefs),
-        contextSpanRefs === null ? null : JSON.stringify(contextSpanRefs),
+        JSON.stringify(contextSpanRefs),
         observedDeletionGeneration,
         triggerId,
       ),
@@ -387,9 +251,9 @@ export class CognitionOperationStore {
        WHERE operation.claim_token IS NULL
          AND (
            (operation.state IN ('received', 'waiting_for_evidence', 'retry_pending')
-             AND COALESCE(operation.next_run_at_ms, operation.created_at_ms) <= ?)
+             AND COALESCE(operation.due_at_ms, operation.created_at_ms) <= ?)
            OR (operation.state = 'applying'
-             AND COALESCE(operation.next_run_at_ms, operation.created_at_ms) <= ?)
+             AND COALESCE(operation.due_at_ms, operation.created_at_ms) <= ?)
          )
        ORDER BY trigger.priority DESC, operation.created_at_ms ASC
        LIMIT ?`,
@@ -459,7 +323,7 @@ export class CognitionOperationStore {
     return this.db.run(
       `UPDATE cg_operations
        SET claim_token = NULL, claimed_at_ms = NULL, lease_until_ms = NULL,
-           next_run_at_ms = ?, last_error_code = ?, updated_at_ms = ?,
+           due_at_ms = ?, last_error_code = ?, updated_at_ms = ?,
            state = CASE WHEN state = 'interpreting' THEN 'retry_pending' ELSE state END
        WHERE claim_token IS NOT NULL AND lease_until_ms <= ?
          AND state IN (${nonTerminal})`,
@@ -494,7 +358,7 @@ export class CognitionOperationStore {
     }
     push('interpretation_rounds', transition.interpretationRounds);
     push('retry_count', transition.retryCount);
-    push('next_run_at_ms', transition.nextRunAtMs);
+    push('due_at_ms', transition.nextRunAtMs);
     push('waiting_deadline_ms', transition.waitingDeadlineMs);
     push('last_error_code', transition.lastErrorCode);
     push('result_revision_id', transition.resultRevisionId);
@@ -503,15 +367,15 @@ export class CognitionOperationStore {
     if (transition.releaseClaim === true) {
       assignments.push('claim_token = NULL', 'claimed_at_ms = NULL', 'lease_until_ms = NULL');
     }
-    return (
-      this.db.run(
+    const changed = this.db.run(
         `UPDATE cg_operations SET ${assignments.join(', ')}
          WHERE operation_id = ? AND claim_token = ?`,
         ...parameters,
         operationId,
         claimToken,
-      ).changes === 1
-    );
+      ).changes === 1;
+    if (changed) this.recordWorkshopChange(operationId, Date.now());
+    return changed;
   }
 
   finalizeCommand(commandId: string, finalization: CognitionCommandFinalization): boolean {
@@ -573,25 +437,35 @@ export class CognitionOperationStore {
       )
       .map((row) => ({
         operationId: row.operation_id,
-        targetSpanRefs: this.parseSpanRefs(row.target_span_refs_json),
+        targetSpanRefs: parseCognitionTargetSpanRefs(row.target_span_refs_json),
       }));
   }
 
   discardOperationForDeletedSource(operationId: string, terminalAtMs: number): boolean {
     const nonTerminal = NON_TERMINAL_STATES.map(() => '?').join(', ');
-    return (
-      this.db.run(
+    const changed = this.db.run(
         `UPDATE cg_operations
          SET state = 'discarded_deleted_generation', terminal_at_ms = ?, updated_at_ms = ?,
              claim_token = NULL, claimed_at_ms = NULL, lease_until_ms = NULL,
-             next_run_at_ms = NULL, waiting_deadline_ms = NULL
+             due_at_ms = NULL, waiting_deadline_ms = NULL
          WHERE operation_id = ? AND state IN (${nonTerminal})`,
         terminalAtMs,
         terminalAtMs,
         operationId,
         ...NON_TERMINAL_STATES,
-      ).changes === 1
-    );
+      ).changes === 1;
+    if (changed) this.recordWorkshopChange(operationId, terminalAtMs);
+    return changed;
+  }
+
+  protected recordWorkshopChange(operationId: string, createdAtMs: number): void {
+    this.readModels.recordOwnerChange({
+      space: 'workshop',
+      ownerKind: 'OPERATION',
+      ownerObjectId: operationId,
+      dueAtMs: createdAtMs,
+      createdAtMs,
+    });
   }
 
   insertModelCall(record: CognitionModelCallInsert): void {
@@ -620,24 +494,26 @@ export class CognitionOperationStore {
       this.db.run(
         `INSERT INTO cg_interpretations
            (interpretation_id, operation_id, model_call_id, round_no, statement,
-            proposed_type, proposed_scope, proposed_allowed_influence_json, persistence,
+            proposed_type, applicability_json, allowed_influence_json,
             temporal_validity, effective_from_ms, expires_at_ms, uncertainty,
+            assertion_status, rationale_summary,
             target_span_refs_json, source_revision_refs_json,
             relation_kind, relation_revision_id, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.interpretationId,
         record.operationId,
         record.modelCallId,
         record.roundNo,
         record.statement,
         record.proposedType,
-        record.proposedScope,
+        JSON.stringify(record.applicability),
         JSON.stringify(record.proposedAllowedInfluence),
-        record.persistence,
         temporal.kind,
         temporal.effectiveFromMs,
         temporal.expiresAtMs,
         record.uncertainty,
+        record.assertionStatus,
+        record.rationaleSummary,
         JSON.stringify(record.targetSpanIds),
         JSON.stringify(record.sourceRevisionIds),
         record.relationKind,
@@ -655,13 +531,14 @@ export class CognitionOperationStore {
       round_no: number;
       statement: string;
       proposed_type: string;
-      proposed_scope: string;
-      proposed_allowed_influence_json: string;
-      persistence: string;
+      applicability_json: string;
+      allowed_influence_json: string;
       temporal_validity: string;
       effective_from_ms: number | null;
       expires_at_ms: number | null;
-      uncertainty: string;
+      uncertainty: number;
+      assertion_status: string;
+      rationale_summary: string;
       target_span_refs_json: string;
       source_revision_refs_json: string;
       relation_kind: string | null;
@@ -682,15 +559,16 @@ export class CognitionOperationStore {
           roundNo: row.round_no,
           statement: row.statement,
           proposedType: row.proposed_type,
-          proposedScope: row.proposed_scope,
-          proposedAllowedInfluence: JSON.parse(row.proposed_allowed_influence_json),
-          persistence: row.persistence,
+          applicability: JSON.parse(row.applicability_json),
+          proposedAllowedInfluence: JSON.parse(row.allowed_influence_json),
           temporalValidity: temporalValidityFromRow(
             row.temporal_validity,
             row.effective_from_ms,
             row.expires_at_ms,
           ),
           uncertainty: row.uncertainty,
+          assertionStatus: row.assertion_status,
+          rationaleSummary: row.rationale_summary,
           targetSpanIds: JSON.parse(row.target_span_refs_json),
           sourceRevisionIds: JSON.parse(row.source_revision_refs_json),
           relationKind: row.relation_kind,
@@ -711,14 +589,14 @@ export class CognitionOperationStore {
       operation_id: string;
       canonical_statement: string;
       statement_digest: string;
-      type: string;
-      effective_scope: string;
-      scope_project_id: string;
-      scope_agent_registration_id: string | null;
-      effective_allowed_influence_json: string;
+      cognition_type: string;
+      applicability_json: string;
+      allowed_influence_json: string;
       temporal_validity: string;
       effective_from_ms: number | null;
       expires_at_ms: number | null;
+      uncertainty: number;
+      assertion_status: string;
       disposition: string;
       cognition_id: string | null;
       created_at_ms: number;
@@ -736,16 +614,16 @@ export class CognitionOperationStore {
       operationId: row.operation_id,
       canonicalStatement: row.canonical_statement,
       statementDigest: row.statement_digest,
-      type: row.type,
-      effectiveScope: row.effective_scope,
-      scopeProjectId: row.scope_project_id,
-      scopeAgentRegistrationId: row.scope_agent_registration_id,
-      effectiveAllowedInfluence: JSON.parse(row.effective_allowed_influence_json),
+      type: row.cognition_type,
+      applicability: JSON.parse(row.applicability_json),
+      effectiveAllowedInfluence: JSON.parse(row.allowed_influence_json),
       temporalValidity: temporalValidityFromRow(
         row.temporal_validity,
         row.effective_from_ms,
         row.expires_at_ms,
       ),
+      uncertainty: row.uncertainty,
+      assertionStatus: row.assertion_status,
       disposition: row.disposition,
       cognitionId: row.cognition_id,
       createdAtMs: row.created_at_ms,
@@ -762,9 +640,9 @@ export class CognitionOperationStore {
       this.db.run(
         `INSERT INTO cg_proposals
            (proposal_id, proposal_identity, operation_id, canonical_statement,
-            statement_digest, type, effective_scope, scope_project_id,
-            scope_agent_registration_id, effective_allowed_influence_json,
-            temporal_validity, effective_from_ms, expires_at_ms, disposition, cognition_id, created_at_ms)
+            statement_digest, cognition_type, applicability_json, allowed_influence_json,
+            temporal_validity, effective_from_ms, expires_at_ms, uncertainty,
+            assertion_status, disposition, cognition_id, created_at_ms)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.proposalId,
         record.proposalIdentity,
@@ -772,18 +650,51 @@ export class CognitionOperationStore {
         record.canonicalStatement,
         record.statementDigest,
         record.type,
-        record.effectiveScope,
-        record.scopeProjectId,
-        record.scopeAgentRegistrationId,
+        JSON.stringify(record.applicability),
         JSON.stringify(record.effectiveAllowedInfluence),
         temporal.kind,
         temporal.effectiveFromMs,
         temporal.expiresAtMs,
+        record.uncertainty,
+        record.assertionStatus,
         record.disposition,
         record.cognitionId,
         record.createdAtMs,
       ),
     );
+  }
+
+  insertAdmissionDecision(record: CognitionAdmissionDecisionInsert): void {
+    this.requireOne(this.db.run(
+      `INSERT INTO cg_admission_decisions (
+         admission_decision_id, operation_id, proposal_id, decision, reason_code,
+         explanation, result_cognition_id, result_revision_id, created_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      record.admissionDecisionId,
+      record.operationId,
+      record.proposalId,
+      record.decision,
+      record.reasonCode,
+      record.explanation,
+      record.resultCognitionId,
+      record.resultRevisionId,
+      record.createdAtMs,
+    ));
+  }
+
+  attachProposalAdmissionDecision(proposalId: string, admissionDecisionId: string): void {
+    this.requireOne(this.db.run(
+      `UPDATE cg_proposals SET terminal_admission_decision_id = ?
+       WHERE proposal_id = ? AND (
+         terminal_admission_decision_id IS NULL OR EXISTS (
+           SELECT 1 FROM cg_admission_decisions AS prior
+           WHERE prior.admission_decision_id = cg_proposals.terminal_admission_decision_id
+             AND prior.decision = 'DEFERRED'
+         )
+       )`,
+      admissionDecisionId,
+      proposalId,
+    ));
   }
 
   findNonTerminalSubjectOperationId(subjectKey: string): string | null {
@@ -798,78 +709,6 @@ export class CognitionOperationStore {
       ...NON_TERMINAL_STATES,
     );
     return row?.operation_id ?? null;
-  }
-
-  private toOperation(row: OperationJoinRow): CognitionOperationRecord {
-    const parsed = OperationRecordSchema.safeParse({
-      operationId: row.operation_id,
-      triggerId: row.trigger_id,
-      state: row.state,
-      inputDigest: row.input_digest,
-      permissionSnapshot:
-        row.permission_snapshot_json === null ? null : JSON.parse(row.permission_snapshot_json),
-      interpretationRounds: row.interpretation_rounds,
-      retryCount: row.retry_count,
-      nextRunAtMs: row.next_run_at_ms,
-      waitingDeadlineMs: row.waiting_deadline_ms,
-      lastErrorCode: row.last_error_code,
-      claimToken: row.claim_token,
-      claimedAtMs: row.claimed_at_ms,
-      leaseUntilMs: row.lease_until_ms,
-      resultRevisionId: row.result_revision_id,
-      failureCode: row.failure_code,
-      createdAtMs: row.created_at_ms,
-      updatedAtMs: row.updated_at_ms,
-      terminalAtMs: row.terminal_at_ms,
-      triggerKind: row.kind,
-      sourceRevisionId: row.source_revision_id,
-      targetSpanRefs: this.parseSpanRefs(row.target_span_refs_json),
-      contextSpanRefs: this.parseSpanRefs(row.context_span_refs_json),
-      observedDeletionGeneration: row.observed_deletion_generation,
-      processorVersion: row.processor_version,
-      priority: row.priority,
-      subjectKey: row.subject_key,
-      windowPlan: row.window_plan_json === null ? null : JSON.parse(row.window_plan_json),
-    });
-    if (!parsed.success) {
-      throw new CognitionStateCorrupt();
-    }
-    return parsed.data;
-  }
-
-  private toCommand(row: CommandRow): CognitionCommandRecord {
-    const parsed = CommandRecordSchema.safeParse({
-      commandId: row.command_id,
-      operationId: row.operation_id,
-      channel: row.channel,
-      kind: row.command_kind,
-      commandText: row.command_text,
-      projectId: row.project_id,
-      callerIdempotencyKey: row.caller_idempotency_key,
-      agentRegistrationId: row.agent_registration_id,
-      targetHint: row.target_hint_json === null ? null : JSON.parse(row.target_hint_json),
-      finalResult: row.final_result,
-      finalCognitionId: row.final_cognition_id,
-      finalDetailCode: row.final_detail_code,
-      notificationDeliveredAtMs: row.notification_delivered_at_ms,
-      createdAtMs: row.created_at_ms,
-      finalizedAtMs: row.finalized_at_ms,
-    });
-    if (!parsed.success) {
-      throw new CognitionStateCorrupt();
-    }
-    return parsed.data;
-  }
-
-  private parseSpanRefs(json: string | null): CognitionTargetSpanRef[] {
-    if (json === null) {
-      return [];
-    }
-    const parsed = z.array(TargetSpanRefSchema).safeParse(JSON.parse(json));
-    if (!parsed.success) {
-      throw new CognitionStateCorrupt();
-    }
-    return parsed.data;
   }
 
   protected requireOne(result: { changes: number }): void {

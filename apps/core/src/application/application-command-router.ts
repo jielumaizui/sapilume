@@ -6,7 +6,6 @@ import {
   type CognitionTargetHint,
   type ExplicitCommandResult,
 } from '../modules/cognition/cognition-contract.js';
-import type { UserControl } from '../modules/user-control/user-control.js';
 
 /**
  * Application command router (F1-05): the one seam every explicit-command
@@ -31,7 +30,6 @@ export interface CognitionCommandOutcome {
 export interface BrowserCognitionCommandInput {
   readonly kind: CognitionCommandKind;
   readonly commandText: string;
-  readonly projectId: string;
   readonly callerIdempotencyKey: string;
   readonly targetHint: CognitionTargetHint | null;
 }
@@ -40,9 +38,6 @@ export interface ConnectorCognitionCommandInput {
   readonly kind: CognitionCommandKind;
   readonly commandText: string;
   readonly agentRegistrationId: string;
-  readonly connectorInstallationId: string;
-  /** The Core-resolved cwd hint; never a native session guess. */
-  readonly projectCwdHint: string | null;
   readonly callerIdempotencyKey: string;
   readonly targetHint: CognitionTargetHint | null;
 }
@@ -67,10 +62,6 @@ const FINAL_RESULT_USER_ACTIONS: Partial<
     zh: '选中一段明确的内容，或引用一句唯一的原文后重试。',
     en: 'Target an exact span or a unique quote of the content, then retry.',
   },
-  NEEDS_SCOPE: {
-    zh: '先把当前目录或会话绑定到一个项目，然后重试。',
-    en: 'Bind the current directory or session to a project, then retry.',
-  },
   REFUSED: {
     zh: '相关内容已被删除；这条命令不会重放。',
     en: 'The referenced content has been deleted; this command is not replayable.',
@@ -81,7 +72,6 @@ export class ApplicationCommandRouter {
   constructor(
     private readonly dependencies: {
       cognition: Cognition;
-      userControl: UserControl;
       /** The bounded interactive wait of one submit (not a tunable owner key). */
       interactiveBudgetMs: number;
     },
@@ -94,19 +84,12 @@ export class ApplicationCommandRouter {
     }
   }
 
-  /** Browser entry: the project comes from the validated request body. */
+  /** Browser entry into the one UserCognitionSpace. */
   async submitBrowserCommand(input: BrowserCognitionCommandInput): Promise<CognitionCommandOutcome> {
-    const projectKnown = this.dependencies.userControl
-      .listProjects()
-      .some((project) => project.projectId === input.projectId);
-    if (!projectKnown) {
-      throw new CognitionCommandInvalid('the project does not exist');
-    }
     const receipt = this.dependencies.cognition.submit({
       kind: input.kind,
       channel: 'BROWSER',
       commandText: input.commandText,
-      projectId: input.projectId,
       callerIdempotencyKey: input.callerIdempotencyKey,
       agentRegistrationId: null,
       targetHint: input.targetHint,
@@ -115,28 +98,16 @@ export class ApplicationCommandRouter {
   }
 
   /**
-   * MCP entry: the project is resolved by the Core from the cwd hint
-   * (explicit EvidenceRef or exact quote target the content; the MCP never
-   * guesses a native session). An unresolvable project terminates honestly
-   * as NEEDS_SCOPE.
+   * MCP entry: explicit EvidenceRef or exact quote targets content globally;
+   * the MCP never guesses a native session or creates another scope owner.
    */
   async submitConnectorCommand(
     input: ConnectorCognitionCommandInput,
   ): Promise<CognitionCommandOutcome> {
-    const resolution = this.dependencies.userControl.resolveAgentProject({
-      agentRegistrationId: input.agentRegistrationId,
-      connectorInstallationId: input.connectorInstallationId,
-      cwd: input.projectCwdHint ?? undefined,
-    });
-    const projectId =
-      resolution.outcome === 'EXACT' || resolution.outcome === 'AUTHORIZED_DEFAULT'
-        ? resolution.projectId
-        : null;
     const receipt = this.dependencies.cognition.submit({
       kind: input.kind,
       channel: 'MCP',
       commandText: input.commandText,
-      projectId,
       callerIdempotencyKey: input.callerIdempotencyKey,
       agentRegistrationId: input.agentRegistrationId,
       targetHint: input.targetHint,
@@ -164,14 +135,12 @@ export class ApplicationCommandRouter {
   }
 
   /**
-   * Browser status is a Project-scoped receipt, not a general operation
-   * lookup.  A browser session may only observe its own channel's command in
-   * the currently selected Project; MCP and cross-Project ids are therefore
-   * indistinguishable from unknown.
+   * Browser status can observe only Browser-channel commands; connector
+   * operation ids remain indistinguishable from unknown.
    */
-  browserCommandStatus(operationId: string, projectId: string): CognitionCommandOutcome | null {
+  browserCommandStatus(operationId: string): CognitionCommandOutcome | null {
     const view = this.dependencies.cognition.commandView(operationId);
-    if (view === null || view.channel !== 'BROWSER' || view.projectId !== projectId) return null;
+    if (view === null || view.channel !== 'BROWSER') return null;
     return this.toOutcome(view);
   }
 

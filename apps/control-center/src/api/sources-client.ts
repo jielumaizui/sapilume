@@ -1,5 +1,4 @@
 import {
-  DisplayCacheVersionResponseSchema,
   SourceDeleteCommandSchema,
   SourceDeleteOperationResponseSchema,
   SourceDeletePreviewResponseSchema,
@@ -27,14 +26,12 @@ export class SourcesClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
 
   importSourceFile(input: {
-    projectId: string;
     importRequestId: string;
     file: File;
     mode?: 'IMPORT_ONLY' | 'IMPORT_AND_DISTILL' | undefined;
   }): Promise<SourceFileImportResponse> {
     return this.transport.enqueueCommand(async () => {
       const form = new FormData();
-      form.append('projectId', input.projectId);
       form.append('importRequestId', input.importRequestId);
       form.append('mode', input.mode ?? 'IMPORT_ONLY');
       form.append('file', input.file, input.file.name);
@@ -44,21 +41,11 @@ export class SourcesClient {
     });
   }
 
-  displayCacheVersion(projectId: string, signal?: AbortSignal) {
-    return this.transport.read(
-      DisplayCacheVersionResponseSchema,
-      '/api/v1/display-cache-version',
-      { projectId },
-      signal,
-    );
-  }
-
   sources(
     input: {
-      projectId: string;
       cursor?: string | undefined;
       limit?: number | undefined;
-      sourceKind?: 'AGENT_CONVERSATION' | 'MANUAL_FILE' | undefined;
+      sourceKind?: 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | undefined;
       coverageState?: 'WAITING' | 'PROCESSED' | 'FAILED' | undefined;
     },
     signal?: AbortSignal,
@@ -68,40 +55,37 @@ export class SourcesClient {
 
   sourceDetail(
     sourceId: string,
-    projectId: string,
     signal?: AbortSignal,
     evidenceSpanId?: string,
   ): Promise<SourceDetailResponse> {
     return this.transport.read(
       SourceDetailResponseSchema,
       `/api/v1/sources/${encodeURIComponent(sourceId)}`,
-      { projectId, ...(evidenceSpanId === undefined ? {} : { evidenceSpanId }) },
+      evidenceSpanId === undefined ? undefined : { evidenceSpanId },
       signal,
     );
   }
 
   sourceChanges(
-    projectId: string,
     watermark: number,
     signal?: AbortSignal,
   ): Promise<SourceLibraryChangesResponse> {
     return this.transport.read(
       SourceLibraryChangesResponseSchema,
       '/api/v1/sources/changes',
-      { projectId, watermark: String(watermark) },
+      { watermark: String(watermark) },
       signal,
     );
   }
 
   sourceDeleteStatus(
     sourceId: string,
-    projectId: string,
     signal?: AbortSignal,
   ): Promise<SourceDeleteOperationResponse | null> {
     return this.transport.read(
       SourceDeleteOperationResponseSchema,
       `/api/v1/sources/${encodeURIComponent(sourceId)}/delete-status`,
-      { projectId },
+      undefined,
       signal,
     ).catch((error: unknown) => {
       if (error instanceof ApiCommandError && error.status === 404) return null;
@@ -111,20 +95,18 @@ export class SourcesClient {
 
   sourceDeletePreview(
     sourceId: string,
-    projectId: string,
     signal?: AbortSignal,
   ): Promise<SourceDeletePreviewResponse> {
     return this.transport.read(
       SourceDeletePreviewResponseSchema,
       `/api/v1/sources/${encodeURIComponent(sourceId)}/delete-preview`,
-      { projectId },
+      undefined,
       signal,
     );
   }
 
   deleteSource(input: {
     sourceId: string;
-    projectId: string;
     expectedSourceGeneration: number;
   }): Promise<SourceDeleteResponse> {
     return this.transport.enqueueCommand(async () =>
@@ -132,7 +114,6 @@ export class SourcesClient {
         await this.transport.command(
           `/api/v1/sources/${encodeURIComponent(input.sourceId)}`,
           SourceDeleteCommandSchema.parse({
-            projectId: input.projectId,
             expectedSourceGeneration: input.expectedSourceGeneration,
             confirm: true,
           }),
@@ -144,7 +125,6 @@ export class SourcesClient {
 
   retrySourceDelete(input: {
     operationId: string;
-    projectId: string;
     expectedDeletionGeneration: number;
   }): Promise<SourceDeleteOperationResponse> {
     return this.transport.enqueueCommand(async () =>
@@ -152,7 +132,6 @@ export class SourcesClient {
         await this.transport.command(
           `/api/v1/source-deletions/${encodeURIComponent(input.operationId)}/retry`,
           {
-            projectId: input.projectId,
             expectedDeletionGeneration: input.expectedDeletionGeneration,
           },
         ),

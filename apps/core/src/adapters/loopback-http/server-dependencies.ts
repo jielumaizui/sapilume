@@ -1,4 +1,4 @@
-import type { BackupCreateResponse } from './contracts/system.js';
+import type { BackupCreateResponse, BackupOperationProgress } from './contracts/system.js';
 import type { BackupRestorePreview } from '../../composition/backup-restore.js';
 import type { WebSessionBootstrap } from '../../composition/web-session-bootstrap.js';
 import type { WebSessions } from '../../composition/web-sessions.js';
@@ -27,12 +27,10 @@ import type { UserControl } from '../../modules/user-control/user-control.js';
 
 /** Backup/restore use cases wired by the one composition root. */
 export interface BackupRestoreRoutes {
+  status(): BackupOperationProgress;
   create(input: { destinationPath?: string | undefined }): Promise<BackupCreateResponse>;
   restore(
-    input: {
-      path: string;
-      confirmReintroduceOldData?: boolean | undefined;
-    },
+    input: { path: string },
     runExclusive: <T>(operation: () => Promise<T>) => Promise<T>,
   ): Promise<{
     restored: true;

@@ -10,7 +10,7 @@ import {
   parseCliArguments,
   toStartCoreOptions,
 } from './main.js';
-import { resolveInstallLayout } from './composition/installer.js';
+import { resolveInstallLayout } from './composition/install-layout.js';
 
 describe('cli arguments', () => {
   it('rejects --data-dir without a value', () => {
@@ -26,7 +26,7 @@ describe('cli arguments', () => {
   it('parses the doctor command', () => {
     expect(parseCliArguments(['doctor'])).toEqual({
       command: 'doctor',
-      flags: { noOpen: false, confirmReintroduceOldData: false },
+      flags: { noOpen: false },
     });
     expect(parseCliArguments(['doctor', '--data-dir', '/tmp/x']).flags.dataDir).toBe('/tmp/x');
   });
@@ -51,18 +51,33 @@ describe('cli arguments', () => {
     expect(() => parseCliArguments(['restore'])).toThrow(/requires --backup/);
     expect(parseCliArguments(['restore', '--backup', '/tmp/a.sapbk'])).toEqual({
       command: 'restore',
-      flags: { noOpen: false, confirmReintroduceOldData: false, backupPath: '/tmp/a.sapbk' },
+      flags: { noOpen: false, backupPath: '/tmp/a.sapbk' },
     });
-    expect(
-      parseCliArguments(['restore', '--backup', '/tmp/a.sapbk', '--confirm-reintroduce-old-data'])
-        .flags.confirmReintroduceOldData,
-    ).toBe(true);
+    expect(() =>
+      parseCliArguments(['restore', '--backup', '/tmp/a.sapbk', '--confirm-reintroduce-old-data']),
+    ).toThrow(/unknown argument/);
     expect(() => parseCliArguments(['serve', '--backup', '/tmp/a.sapbk'])).toThrow(
       /only valid with restore/,
     );
     expect(() =>
       parseCliArguments(['restore', '--backup', '/tmp/a.sapbk', '--port', '23117']),
     ).toThrow(/only valid with serve/);
+  });
+
+  it('requires a two-step digest-bound test-data reset command', () => {
+    expect(parseCliArguments([
+      'dev', 'reset-test-data', '--data-dir', '/tmp/sapilume-test', '--plan',
+    ])).toEqual({
+      command: 'reset-test-data',
+      flags: { noOpen: false, dataDir: '/tmp/sapilume-test', resetMode: 'plan' },
+    });
+    expect(parseCliArguments([
+      'dev', 'reset-test-data', '--data-dir', '/tmp/sapilume-test', '--execute',
+      '--plan-digest', 'a'.repeat(64),
+    ]).flags).toMatchObject({ resetMode: 'execute', planDigest: 'a'.repeat(64) });
+    expect(() => parseCliArguments([
+      'dev', 'reset-test-data', '--data-dir', '/tmp/sapilume-test', '--execute',
+    ])).toThrow(/requires --plan-digest/);
   });
 
   it('parses the install lifecycle commands', () => {

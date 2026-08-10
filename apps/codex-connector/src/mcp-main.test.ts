@@ -94,13 +94,13 @@ describe('connector MCP bridge', () => {
       'cognition_command_status',
     ]);
     const command = tools.tools.find((tool) => tool.name === 'cognition_command');
-    expect(command?.description).toMatch(/CORRECT|FORGET|CHANGE_SCOPE/);
+    expect(command?.description).toMatch(/correct.*forget/i);
     const schema = JSON.stringify(command?.inputSchema ?? {});
     expect(schema).toContain('REMEMBER');
     expect(schema).toContain('DISTILL');
     expect(schema).toContain('CORRECT');
     expect(schema).toContain('FORGET');
-    expect(schema).toContain('CHANGE_SCOPE');
+    expect(schema).not.toContain('CHANGE_SCOPE');
   });
 
   it('runs a cognition_command call through the wired handler and returns its honest receipt', async () => {
@@ -131,7 +131,7 @@ describe('connector MCP bridge', () => {
         operation: 'REMEMBER',
         commandText: '记住这段',
         exactQuote: 'unique-marker',
-        cwd: '/Users/test/work',
+        cwdHint: '/Users/test/work',
         idempotencyKey: 'caller-key-1',
       },
     });
@@ -144,9 +144,7 @@ describe('connector MCP bridge', () => {
         evidenceRefs: undefined,
         exactQuote: 'unique-marker',
         cognitionId: undefined,
-        requestedScope: undefined,
-        scopeAgentRegistrationId: undefined,
-        cwd: '/Users/test/work',
+        cwdHint: '/Users/test/work',
         idempotencyKey: 'caller-key-1',
       },
     ]);
@@ -177,7 +175,7 @@ describe('connector MCP bridge', () => {
     expect(calls).toBe(0);
   });
 
-  it('forwards a direct scope change with its cognition target intact', async () => {
+  it('forwards a direct correction with its cognition target intact', async () => {
     const seen: unknown[] = [];
     const server = buildConnectorMcpServer(
       handlers({
@@ -186,11 +184,11 @@ describe('connector MCP bridge', () => {
           return Promise.resolve({
             contractVersion: CONNECTOR_CONTRACT_VERSION,
             outcome: 'FINAL',
-            operationId: 'operation-scope',
-            commandId: 'command-scope',
+            operationId: 'operation-correct',
+            commandId: 'command-correct',
             finalResult: 'SAVED',
             cognitionId: 'cognition-1',
-            detailCode: 'COGNITION_SCOPE_CHANGED',
+            detailCode: 'COGNITION_CORRECTED',
             userAction: null,
           });
         },
@@ -201,24 +199,21 @@ describe('connector MCP bridge', () => {
     const result = await client.callTool({
       name: 'cognition_command',
       arguments: {
-        operation: 'CHANGE_SCOPE',
-        commandText: 'Use this across projects.',
+        operation: 'CORRECT',
+        commandText: 'Use the corrected statement.',
         cognitionId: 'cognition-1',
-        requestedScope: 'USER_GLOBAL',
       },
     });
 
     expect(result.structuredContent).toMatchObject({ finalResult: 'SAVED' });
     expect(seen).toEqual([
       {
-        operation: 'CHANGE_SCOPE',
-        commandText: 'Use this across projects.',
+        operation: 'CORRECT',
+        commandText: 'Use the corrected statement.',
         evidenceRefs: undefined,
         exactQuote: undefined,
         cognitionId: 'cognition-1',
-        requestedScope: 'USER_GLOBAL',
-        scopeAgentRegistrationId: undefined,
-        cwd: undefined,
+        cwdHint: undefined,
         idempotencyKey: undefined,
       },
     ]);

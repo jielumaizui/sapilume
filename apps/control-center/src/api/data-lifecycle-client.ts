@@ -13,7 +13,7 @@ export class DataLifecycleClient {
   grantDataUse(
     useKind: DataUseOverview['useKind'],
     scope?: {
-      projectId?: string | undefined;
+      agentRegistrationId?: string | undefined;
       processingLocation?: 'LOCAL' | 'REMOTE' | undefined;
       providerId?: string | undefined;
       profileGeneration?: number | undefined;
@@ -23,8 +23,7 @@ export class DataLifecycleClient {
       DataUsesCommandResponseSchema.parse(
         await this.transport.command('/api/v1/data-use-grants', {
           useKind,
-          projectId: scope?.projectId ?? null,
-          agentRegistrationId: null,
+          agentRegistrationId: scope?.agentRegistrationId ?? null,
           processingLocation: scope?.processingLocation ?? null,
           providerId: scope?.providerId ?? null,
           profileGeneration: scope?.profileGeneration ?? null,
@@ -41,16 +40,16 @@ export class DataLifecycleClient {
     );
   }
 
-  agentRuns(projectId: string, signal?: AbortSignal): Promise<AgentRunsResponse> {
-    return this.transport.read(AgentRunsResponseSchema, '/api/v1/agent-runs', { projectId }, signal);
+  agentRuns(signal?: AbortSignal): Promise<AgentRunsResponse> {
+    return this.transport.read(AgentRunsResponseSchema, '/api/v1/agent-runs', undefined, signal);
   }
 
-  stopAgentRun(runId: string, projectId: string) {
+  stopAgentRun(runId: string) {
     return this.transport.enqueueCommand(async () =>
       AgentRunStopResponseSchema.parse(
         await this.transport.command(
           `/api/v1/agent-runs/${encodeURIComponent(runId)}/stop`,
-          { projectId },
+          { confirm: true },
         ),
       ),
     );

@@ -84,7 +84,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
           response.end(
             JSON.stringify({
               contractVersion: CONNECTOR_CONTRACT_VERSION,
-              outcome: 'DELIVERED',
+              outcome: 'PREPARED',
               contextText: 'bounded synthetic context',
               contextPackIdentity: 'pack-test-1',
               runId: 'run-1',
@@ -124,20 +124,14 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
             JSON.stringify({
               contractVersion: CONNECTOR_CONTRACT_VERSION,
               outcome: preflightOutcome,
-              projectResolution:
-                preflightOutcome === 'ELIGIBLE'
-                  ? 'EXACT'
-                  : preflightOutcome === 'PROJECT_UNBOUND'
-                    ? 'UNBOUND'
-                    : null,
-              projectId: null,
               captureEligible: preflightOutcome === 'ELIGIBLE',
               contextEligible,
-              captureGeneration: null,
-              contextGeneration: null,
+              captureGeneration: preflightOutcome === 'ELIGIBLE' ? 1 : null,
+              contextGeneration: contextEligible ? 1 : null,
+              deletionGeneration: 0,
               userAction:
-                preflightOutcome === 'PROJECT_UNBOUND'
-                  ? { zh: '未绑定提示', en: 'Unbound hint' }
+                preflightOutcome === 'DATA_USE_DENIED'
+                  ? { zh: '未授权捕获', en: 'Capture not authorized' }
                   : null,
             }),
           );
@@ -271,7 +265,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
       agentType: 'codex',
       eventKind: 'USER_PROMPT_SUBMITTED',
       nativeTurnId: promptEvent().turnId,
-      projectHint: { cwd: '/tmp/sapilume-isolated/work' },
+      cwdHint: '/tmp/sapilume-isolated/work',
     });
     expect(preflight?.bindingHeader).toBe(BINDING_SECRET);
   });
@@ -358,7 +352,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     expect(contextCall?.body).toMatchObject({
       nativeTurnId: promptEvent().turnId,
       taskText: 'Reply with exactly: ok',
-      projectHint: { cwd: '/tmp/sapilume-isolated/work' },
+      cwdHint: '/tmp/sapilume-isolated/work',
     });
   });
 
@@ -383,13 +377,13 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
   });
 
   it('surfaces the bilingual user action when the boundary reports one', async () => {
-    preflightOutcome = 'PROJECT_UNBOUND';
+    preflightOutcome = 'DATA_USE_DENIED';
     const result = await handleUserPromptEvent(promptEvent(), environment());
-    expect(result.userAction).toBe('未绑定提示 / Unbound hint');
+    expect(result.userAction).toBe('未授权捕获 / Capture not authorized');
   });
 
   it('returns null without a user action on plain denials', async () => {
-    preflightOutcome = 'DATA_USE_DENIED';
+    preflightOutcome = 'AGENT_DISABLED';
     const result = await handleUserPromptEvent(promptEvent(), environment());
     expect(result.userAction).toBeNull();
     expect(result.contextText).toBeNull();

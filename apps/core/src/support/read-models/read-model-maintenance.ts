@@ -32,7 +32,7 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
     return this.dependencies.store.claimDue(nowMs, limit, this.dependencies.claimLeaseMs).map((claim) => ({
       ownerId: this.participantId,
-      workId: String(claim.receiptSeq),
+      workId: this.workId(claim.space, claim.receiptId),
       claimToken: claim.claimToken,
       leaseUntilMs: nowMs + this.dependencies.claimLeaseMs,
       deadlineMs: nowMs + this.dependencies.claimLeaseMs,
@@ -40,7 +40,13 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
   }
 
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean {
-    return this.dependencies.store.renewClaim(this.receiptSeq(claim), claim.claimToken, leaseUntilMs);
+    const identity = this.receiptIdentity(claim.workId);
+    return this.dependencies.store.renewClaim(
+      identity.space,
+      identity.receiptId,
+      claim.claimToken,
+      leaseUntilMs,
+    );
   }
 
   executeClaim(claim: OwnerWorkClaim, _signal: AbortSignal): Promise<void> {
@@ -53,12 +59,12 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
     const nowMs = Date.now();
     this.dependencies.store.completeClaimWithProjection(receipt, nowMs, () => {
       if (receipt.space === 'sources') {
-        return this.dependencies.sources.applySource(receipt.entityId, nowMs);
+        return this.dependencies.sources.applySource(receipt.ownerObjectId, nowMs);
       }
       if (receipt.space === 'workshop') {
-        return this.dependencies.workshop.applyOperation(receipt.entityId, nowMs);
+        return this.dependencies.workshop.applyOperation(receipt.ownerObjectId, nowMs);
       }
-      return this.dependencies.hive.applyCognition(receipt.entityId, nowMs);
+      return this.dependencies.hive.applyCognition(receipt.ownerObjectId, nowMs);
     });
   }
 
@@ -80,45 +86,36 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
     return this.dependencies.store.recoverExpiredClaims(nowMs);
   }
 
-  /**
-   * Bounded request-side catch-up. It only advances Support cache receipts;
-   * canonical owner state remains unchanged and a large initial rebuild keeps
-   * progressing through the normal MAINTENANCE lane after this budget ends.
-   */
-  synchronizeForRead(limit = 100): number {
-    const claims = this.claimDue(Date.now(), limit);
-    for (const claim of claims) {
-      try {
-        this.applyClaim(claim);
-      } catch (error) {
-        this.failClaim(claim, {
-          errorCode:
-            typeof error === 'object' && error !== null && 'code' in error &&
-            typeof error.code === 'string'
-              ? error.code
-              : error instanceof Error
-                ? error.name
-                : 'READ_MODEL_APPLY_FAILED',
-        });
-      }
-    }
-    return claims.length;
-  }
-
-  private receiptSeq(claim: OwnerWorkClaim): number {
-    const receiptSeq = Number(claim.workId);
-    if (!Number.isSafeInteger(receiptSeq) || receiptSeq < 1) {
-      throw new ReadModelWorkInvariantViolation(claim.workId);
-    }
-    return receiptSeq;
-  }
-
   private heldReceipt(claim: OwnerWorkClaim) {
-    const receipt = this.dependencies.store.claimedReceipt(this.receiptSeq(claim));
+    const identity = this.receiptIdentity(claim.workId);
+    const receipt = this.dependencies.store.claimedReceipt(identity.space, identity.receiptId);
     if (receipt === null || receipt.claimToken !== claim.claimToken) {
       throw new ReadModelWorkInvariantViolation(claim.workId);
     }
     return receipt;
+  }
+
+  private workId(space: 'sources' | 'workshop' | 'hive', receiptId: string): string {
+    return `${space}:${encodeURIComponent(receiptId)}`;
+  }
+
+  private receiptIdentity(workId: string): {
+    readonly space: 'sources' | 'workshop' | 'hive';
+    readonly receiptId: string;
+  } {
+    const separator = workId.indexOf(':');
+    const space = workId.slice(0, separator);
+    if (separator < 1 || (space !== 'sources' && space !== 'workshop' && space !== 'hive')) {
+      throw new ReadModelWorkInvariantViolation(workId);
+    }
+    try {
+      const receiptId = decodeURIComponent(workId.slice(separator + 1));
+      if (receiptId.length === 0) throw new ReadModelWorkInvariantViolation(workId);
+      return { space, receiptId };
+    } catch (error) {
+      if (error instanceof ReadModelWorkInvariantViolation) throw error;
+      throw new ReadModelWorkInvariantViolation(workId);
+    }
   }
 }
 

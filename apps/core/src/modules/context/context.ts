@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import type { LifecycleOperation, ParticipantResult } from '../data-lifecycle/data-lifecycle.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type { TemporalValidity } from '../cognition/cognition-model-port.js';
 import {
@@ -23,7 +22,7 @@ const MAX_QUERY_CHARS = 1200;
 const MAX_QUERY_TERMS = 12;
 
 export class Context implements ContextPort {
-  readonly participantId = 'context';
+  readonly participantName = 'CONTEXT_PACKS';
 
   constructor(private readonly dependencies: ContextDependencies) {}
 
@@ -37,7 +36,6 @@ export class Context implements ContextPort {
     try {
       candidateRefs = this.dependencies.lexicalCandidates.contextCandidates({
         terms,
-        projectId: request.projectId,
         agentRegistrationId: request.agentRegistrationId,
         limit: Math.max(this.dependencies.maxItems() * 4, 20),
       });
@@ -57,6 +55,7 @@ export class Context implements ContextPort {
     this.assertBeforeDeadline(request.deadlineMs);
     const order = new Map(candidateRefs.map((candidate, index) => [candidate.revisionId, index]));
     const items: ContextPackItem[] = [];
+    const packSourceIds = new Set<string>();
     const decisions: Array<{
       cognitionId: string | null;
       revisionId: string | null;
@@ -80,11 +79,7 @@ export class Context implements ContextPort {
         }
         continue;
       }
-      const exclusion = exclusionReason(candidate, {
-        projectId: request.projectId,
-        agentRegistrationId: request.agentRegistrationId,
-        hasTaskTerms: terms.length > 0,
-      }, asOfMs);
+      const exclusion = exclusionReason(candidate, terms.length > 0, asOfMs);
       if (exclusion === null) {
         candidates.push(candidate);
         continue;
@@ -103,7 +98,7 @@ export class Context implements ContextPort {
     for (const candidate of candidates) {
       this.assertBeforeDeadline(request.deadlineMs);
       const inclusionCodes: ContextReasonCode[] = [
-        'INCLUDED_SCOPE_MATCH',
+        'INCLUDED_APPLICABILITY_MATCH',
         'INCLUDED_TEMPORAL_MATCH',
         ...(terms.length > 0 ? (['INCLUDED_TASK_RELEVANT'] as const) : []),
         ...(candidate.type === 'UserDirective' ? (['INCLUDED_USER_DIRECTIVE_PRIORITY'] as const) : []),
@@ -120,14 +115,18 @@ export class Context implements ContextPort {
         continue;
       }
       const sourceIds = candidate.sourceIds ?? [];
+      sourceIds.forEach((sourceId) => packSourceIds.add(sourceId));
       items.push({
         cognitionId: candidate.cognitionId,
         revisionId: candidate.revisionId,
         type: candidate.type,
-        effectiveScope: candidate.effectiveScope,
+        applicabilitySummary: candidate.applicability.summary,
         statement: candidate.statement,
         allowedInfluence: candidate.allowedInfluence,
-        sourceIds,
+        temporalSummary: JSON.stringify(candidate.temporalValidity),
+        uncertainty: candidate.uncertainty,
+        conflictNotice: null,
+        provenanceHealth: candidate.provenanceHealth,
         inclusionCodes,
       });
       decisions.push({
@@ -162,6 +161,7 @@ export class Context implements ContextPort {
       cognitionWatermark: ownerWatermark,
       rendererVersion: CONTEXT_RENDERER_VERSION,
       items,
+      sourceIds: [...packSourceIds].sort(),
       decisions,
       renderedContent: rendered,
       truncated,
@@ -189,10 +189,9 @@ export class Context implements ContextPort {
 
   explain(input: {
     packId: string;
-    projectId: string;
     cognitionId?: string | undefined;
   }): ContextPackExplanation | null {
-    const frozen = this.dependencies.repository.readExplanation(input);
+    const frozen = this.dependencies.repository.readExplanation(input.packId);
     if (frozen === null || input.cognitionId === undefined) return frozen;
     const decided = frozen.decisions.find((decision) => decision.cognitionId === input.cognitionId);
     if (decided !== undefined) {
@@ -204,8 +203,8 @@ export class Context implements ContextPort {
     return { ...frozen, status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] };
   }
 
-  latestPackForCognition(input: { projectId: string; cognitionId: string }): string | null {
-    return this.dependencies.repository.findLatestPackForCognition(input);
+  latestPackForCognition(cognitionId: string): string | null {
+    return this.dependencies.repository.findLatestPackForCognition(cognitionId);
   }
 
   /** Startup/maintenance entry: never runs from prepare, so a failed Context
@@ -216,16 +215,8 @@ export class Context implements ContextPort {
     );
   }
 
-  supports(operation: LifecycleOperation): boolean {
-    return operation.operationKind === 'DELETE_SOURCE' && operation.targetIdentityKind === 'SOURCE_ID';
-  }
-
-  apply(operation: LifecycleOperation): ParticipantResult {
-    if (!this.supports(operation) || operation.targetIdentityKind !== 'SOURCE_ID') {
-      throw new ContextStateCorrupt();
-    }
+  applySourceDeletion(operation: { readonly sourceId: string }): void {
     this.dependencies.repository.invalidateSource(operation.sourceId, Date.now());
-    return { outcome: 'APPLIED' };
   }
 
   private assertBeforeDeadline(deadlineMs: number): void {
@@ -258,14 +249,11 @@ function extractTerms(taskText: string): string[] {
 
 type RankedCognition = Pick<
   CurrentCognitionRevision,
-  'revisionId' | 'effectiveScope' | 'type' | 'assertion' | 'revisionCreatedAtMs' | 'temporalValidity'
+  'revisionId' | 'type' | 'assertion' | 'revisionCreatedAtMs' | 'temporalValidity'
 >;
 
 type ContextEligibilityCandidate = Pick<
   CurrentCognitionRevision,
-  | 'effectiveScope'
-  | 'scopeProjectId'
-  | 'scopeAgentRegistrationId'
   | 'allowedInfluence'
   | 'type'
   | 'temporalValidity'
@@ -281,7 +269,6 @@ function rankCandidate(
   const rightLexical = terms.length === 0 ? 0 : (lexicalOrder.get(right.revisionId) ?? Number.MAX_SAFE_INTEGER);
   return (
     leftLexical - rightLexical ||
-    scopeRank(right.effectiveScope) - scopeRank(left.effectiveScope) ||
     typeRank(right.type) - typeRank(left.type) ||
     assertionRank(right.assertion) - assertionRank(left.assertion) ||
     right.revisionCreatedAtMs - left.revisionCreatedAtMs ||
@@ -312,12 +299,8 @@ function temporalKey(value: TemporalValidity): string {
   }
 }
 
-function scopeRank(scope: string): number {
-  return scope === 'PROJECT_AGENT' ? 2 : scope === 'PROJECT' ? 1 : 0;
-}
-
 function typeRank(type: string): number {
-  return type === 'UserDirective' ? 2 : type === 'ProjectDecision' ? 1 : 0;
+  return type === 'UserDirective' ? 2 : type === 'UserDecision' ? 1 : 0;
 }
 
 function assertionRank(assertion: string): number {
@@ -325,24 +308,14 @@ function assertionRank(assertion: string): number {
 }
 
 function isContinuousContextType(type: string): boolean {
-  return type === 'UserDirective' || type === 'UserPreference' || type === 'ProjectDecision';
+  return type === 'UserDirective' || type === 'UserPreference' || type === 'UserDecision';
 }
 
 function exclusionReason(
   candidate: ContextEligibilityCandidate,
-  scope: {
-    readonly projectId: string;
-    readonly agentRegistrationId: string;
-    readonly hasTaskTerms: boolean;
-  },
+  hasTaskTerms: boolean,
   asOfMs: number,
 ): ContextReasonCode | null {
-  if (
-    (candidate.effectiveScope !== 'USER_GLOBAL' && candidate.scopeProjectId !== scope.projectId) ||
-    (candidate.scopeAgentRegistrationId !== null && candidate.scopeAgentRegistrationId !== scope.agentRegistrationId)
-  ) {
-    return 'EXCLUDED_SCOPE_MISMATCH';
-  }
   const temporal = candidate.temporalValidity;
   if (
     (temporal.kind === 'EFFECTIVE_FROM' || temporal.kind === 'EFFECTIVE_DURING') &&
@@ -359,14 +332,14 @@ function exclusionReason(
   if (!candidate.allowedInfluence.includes('RETRIEVAL')) {
     return 'EXCLUDED_INFLUENCE_NOT_APPLICABLE';
   }
-  if (candidate.type === 'ProcedureHypothesis' || (!scope.hasTaskTerms && !isContinuousContextType(candidate.type))) {
+  if (!hasTaskTerms && !isContinuousContextType(candidate.type)) {
     return 'EXCLUDED_LOW_RELEVANCE';
   }
   return null;
 }
 
-function renderLine(candidate: { type: string; effectiveScope: string; statement: string }): string {
-  return `- [${candidate.type}; ${candidate.effectiveScope}] ${candidate.statement}\n`;
+function renderLine(candidate: CurrentCognitionRevision): string {
+  return `- [${candidate.type}; ${candidate.applicability.summary}] ${candidate.statement}\n`;
 }
 
 function contextRequestIdentity(
@@ -376,7 +349,6 @@ function contextRequestIdentity(
   return [
     request.runId,
     request.nativeTurnId,
-    request.projectId,
     request.contextPermissionGeneration,
     request.deletionGenerationObserved,
     cognitionWatermark,

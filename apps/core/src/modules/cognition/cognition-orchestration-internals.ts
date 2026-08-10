@@ -6,7 +6,6 @@ import {
   type CognitionCommandKind,
   type CognitionOperationState,
   type CognitionTargetSpanRef,
-  type EffectiveCognitionScope,
   type ExplicitCommandResult,
 } from './cognition-contract.js';
 import type { AllowedInfluence } from './cognition-model-port.js';
@@ -14,7 +13,6 @@ import type {
   CognitionInterpretationRecord,
   CognitionProposalRecord,
   CognitionRevisionHeadRecord,
-  ScopeAuthorizationProvenance,
 } from './cognition-persistence-contract.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import type {
@@ -38,7 +36,7 @@ export interface CognitionOrchestrationOwnerPort {
 export const USER_CONFIRMATION_REQUIRED_TYPES = [
   'UserPreference',
   'UserDirective',
-  'ProjectDecision',
+  'UserDecision',
   'UserBelief',
 ] as const;
 
@@ -47,10 +45,6 @@ export interface AdmittedInterpretation {
   readonly citedSpanIds: readonly string[];
   readonly citedRevisionIds: readonly string[];
   readonly influence: readonly AllowedInfluence[];
-  readonly effectiveScope: EffectiveCognitionScope;
-  readonly scopeAgentRegistrationId: string | null;
-  readonly scopeAuthorization?: ScopeAuthorizationProvenance | null;
-  readonly narrowed: boolean;
 }
 
 export type ProposalCommitOutcome =
@@ -68,22 +62,19 @@ export class ClaimLostDuringModelCall extends Error {}
 
 export function isDirectCognitionCommand(
   kind: CognitionCommandKind,
-): kind is 'CORRECT' | 'FORGET' | 'CHANGE_SCOPE' {
-  return kind === 'CORRECT' || kind === 'FORGET' || kind === 'CHANGE_SCOPE';
+): kind is 'CORRECT' | 'FORGET' {
+  return kind === 'CORRECT' || kind === 'FORGET';
 }
 
 export function proposalIdentityOf(
   admitted: AdmittedInterpretation,
-  scopeProjectId: string,
 ): string {
   return cognitionProposalIdentity({
     sourceRevisionIds: admitted.citedRevisionIds,
     evidenceSpanIds: admitted.citedSpanIds,
     statement: admitted.interpretation.statement,
     type: admitted.interpretation.proposedType,
-    effectiveScope: admitted.effectiveScope,
-    scopeProjectId,
-    scopeAgentRegistrationId: admitted.scopeAgentRegistrationId,
+    applicability: admitted.interpretation.applicability,
     temporalValidity: admitted.interpretation.temporalValidity,
   });
 }
@@ -100,7 +91,6 @@ export interface ProposalDecisionNew {
   readonly revisionId: string;
   readonly existingProposal: CognitionProposalRecord | null;
   readonly admitted: AdmittedInterpretation;
-  readonly scopeProjectId: string;
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
   readonly basisRefs: Map<string, CognitionTargetSpanRef>;
   readonly citedRevisionIds: Set<string>;
@@ -117,7 +107,6 @@ export interface ProposalDecisionReinforced {
   readonly identity: string;
   readonly existingProposal: CognitionProposalRecord | null;
   readonly admitted: AdmittedInterpretation;
-  readonly scopeProjectId: string;
   readonly head: CognitionRevisionHeadRecord;
   readonly mergedBasisRefs: readonly CognitionTargetSpanRef[];
   readonly inputAssertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';

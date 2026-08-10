@@ -48,10 +48,6 @@
   font-size: 0.88rem;
 }
 
-.emptyHint {
-  color: var(--muted);
-}
-
 .resultCard {
   border: 1px solid var(--line);
   border-radius: 16px;

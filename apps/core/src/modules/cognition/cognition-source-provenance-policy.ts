@@ -7,13 +7,11 @@ export class CognitionSourceProvenancePolicy {
   constructor(private readonly dependencies: CognitionDependencies) {}
 
   resolve(
-    projectId: string,
     links: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[],
   ): readonly CognitionTargetSpanRef[] {
     if (links.length === 0) return [];
     const bundle = this.dependencies.sourceEvidence.read({
       mode: 'EXACT_SPANS',
-      projectId,
       purpose: 'AUTOMATIC_COVERAGE',
       evidenceSpanIds: links.map((link) => link.evidenceSpanId),
     });
@@ -33,7 +31,7 @@ export class CognitionSourceProvenancePolicy {
       if (target === null) return true;
       const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
         'source',
-        sourceDeletionBarrierKey(target),
+        sourceDeletionBarrierKey(target.sourceId),
       );
       if (barrier !== null && barrier.generation > observedDeletionGeneration) return true;
     }

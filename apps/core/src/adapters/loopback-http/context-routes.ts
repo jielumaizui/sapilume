@@ -2,25 +2,20 @@ import { z } from 'zod';
 import { ContextPackExplanationResponseSchema } from './contracts/context.js';
 import type { VerticalRouteContext } from './route-context.js';
 
-type ContextRouteContext = VerticalRouteContext<'context', 'requireWebSession' | 'requireProject'>;
+type ContextRouteContext = VerticalRouteContext<'context', 'requireWebSession'>;
 
 export function registerContextRoutes(context: ContextRouteContext): void {
-  const { app, options, requireWebSession, requireProject, sendError } = context;
+  const { app, options, requireWebSession, sendError } = context;
 
   app.get('/api/v1/context-packs/:packId/explanation', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     const params = z.object({ packId: z.string().min(1) }).strict().safeParse(request.params);
-    const query = z.object({
-      projectId: z.string().min(1),
-      cognitionId: z.string().min(1).optional(),
-    }).strict().safeParse(request.query);
+    const query = z.object({ cognitionId: z.string().min(1).optional() }).strict().safeParse(request.query);
     if (!params.success || !query.success) {
       return sendError(reply, 400, 'CONTEXT_EXPLANATION_QUERY_INVALID');
     }
-    if (!requireProject(query.data.projectId, reply)) return;
     const explanation = options.context.explain({
       packId: params.data.packId,
-      projectId: query.data.projectId,
       cognitionId: query.data.cognitionId,
     });
     if (explanation === null) return sendError(reply, 404, 'CONTEXT_EXPLANATION_NOT_FOUND');
@@ -29,7 +24,6 @@ export function registerContextRoutes(context: ContextRouteContext): void {
       packIdentity: explanation.packIdentity,
       runId: explanation.runId,
       nativeTurnId: explanation.nativeTurnId,
-      projectId: explanation.projectId,
       evaluatedAtMs: explanation.evaluatedAtMs,
       status: explanation.status,
       truncated: explanation.truncated,
@@ -43,11 +37,13 @@ export function registerContextRoutes(context: ContextRouteContext): void {
           cognitiveRevisionId: decision.item.revisionId,
           statement: decision.item.statement,
           type: decision.item.type,
-          effectiveScope: decision.item.effectiveScope,
+          applicabilitySummary: decision.item.applicabilitySummary,
           allowedInfluence: [...decision.item.allowedInfluence],
+          temporalSummary: decision.item.temporalSummary,
+          uncertainty: decision.item.uncertainty,
+          provenanceHealth: decision.item.provenanceHealth,
         },
       })),
     });
   });
-
 }

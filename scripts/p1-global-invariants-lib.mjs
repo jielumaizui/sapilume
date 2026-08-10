@@ -2,7 +2,11 @@ import { createHash } from 'node:crypto';
 import { extname, posix } from 'node:path';
 import ts from 'typescript';
 
-const PROJECT_TOKEN = /\b(?:Project[A-Za-z0-9_]*|projects?|project(?:_[A-Za-z0-9_]+|[A-Z][A-Za-z0-9_]*)?|PROJECT(?:_[A-Z0-9_]+)*)\b/g;
+// Match the retired Project domain authority, not ordinary projection vocabulary.
+// The negative lookaheads keep the gate usable in Support/read-model code while
+// the remaining branches still catch Project, projects, project_id, projectId,
+// ProjectDecision and their SCREAMING_SNAKE_CASE forms.
+const PROJECT_TOKEN = /\b(?:Project(?!ion|ing|ed|able)(?:s|[A-Z0-9_][A-Za-z0-9_]*)?|project(?!ion|ing|ed|able)(?:s|_[A-Za-z0-9_]+|[A-Z][A-Za-z0-9_]*)?|PROJECT(?:S|_[A-Z0-9_]+)?)\b/g;
 const SOURCE_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.mts', '.ts', '.tsx']);
 const TEXT_EXTENSIONS = new Set([...SOURCE_EXTENSIONS, '.css', '.json']);
 
@@ -98,6 +102,25 @@ function ownerFor(path) {
   if (path.includes('/adapters/sqlite/')) return 'SqliteAdapters';
   if (path.includes('/composition/') || path.endsWith('/main.ts')) return 'CompositionPlatform';
   return 'OtherProduction';
+}
+
+function projectOccurrences(path, source) {
+  if (!SOURCE_EXTENSIONS.has(extname(path))) return [...source.matchAll(PROJECT_TOKEN)].length;
+  const kind = path.endsWith('.tsx') || path.endsWith('.jsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sourceFile = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, kind);
+  let occurrences = 0;
+  const count = (text) => {
+    occurrences += [...text.matchAll(PROJECT_TOKEN)].length;
+  };
+  const visit = (node) => {
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isJsxText(node)) count(node.text);
+    // Comments and regular-expression literals are deliberately excluded: they
+    // cannot carry runtime authority. Identifiers, object keys, routes, SQL and
+    // user-visible strings remain in the denominator.
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return occurrences;
 }
 
 export function moduleSpecifiers(source) {
@@ -205,7 +228,7 @@ function projectInventory(files, productionPaths) {
   const byOwner = {};
   const paths = [];
   for (const path of productionPaths) {
-    const occurrences = [...files[path].matchAll(PROJECT_TOKEN)].length;
+    const occurrences = projectOccurrences(path, files[path]);
     if (occurrences === 0) continue;
     const owner = ownerFor(path);
     const entry = byOwner[owner] ?? { files: 0, occurrences: 0 };
@@ -260,7 +283,7 @@ function getWriteInventory(files, productionPaths) {
 }
 
 function liveLegacyInventory(files, productionPaths) {
-  const pattern = /LEGACY_(?:PROJECT|UNSCOPED)|legacy.{0,80}Project|Project.{0,80}legacy/i;
+  const pattern = /LEGACY_(?:PROJECT|UNSCOPED)|legacy.{0,80}Project|Project.{0,80}legacy|legacyInstallationAccount|clearLegacyBootstrapCredential|migrateBindingCredentialOwnership|legacyMarkerId|ensureBootstrapCredential/i;
   return productionPaths.filter((path) => pattern.test(files[path])).sort();
 }
 

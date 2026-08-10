@@ -366,7 +366,7 @@ export async function evaluateUserPrompt(
           nativeSessionId: event.sessionId,
           eventKind: event.kind,
           nativeTurnId: event.turnId,
-          projectHint: { cwd: event.cwd },
+          cwdHint: event.cwd,
         },
         bindingSecret,
       );
@@ -398,7 +398,7 @@ export async function evaluateUserPrompt(
               nativeSessionId: event.sessionId,
               nativeTurnId: event.turnId,
               taskText: payload as string,
-              projectHint: { cwd: event.cwd },
+              cwdHint: event.cwd,
             },
             bindingSecret,
           );
@@ -427,7 +427,7 @@ export async function evaluateUserPrompt(
             eventKind: event.kind,
             bridgeRequestId: environment.bridgeRequestId,
             stopHookActive: event.kind === 'ASSISTANT_STOP_OBSERVED' ? event.stopHookActive : null,
-            projectHint: { cwd: event.cwd },
+            cwdHint: event.cwd,
             payload,
             occurredAtMs: null,
             capturedAtMs: Date.now(),

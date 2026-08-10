@@ -20,11 +20,7 @@ export default function DataPrivacyPage({ eyebrow, title, displayTitle }: PageEn
         description={t('dataPrivacyDescription', locale)}
       />
       <DataUsePanel dataUses={session.dataUses} locale={locale} />
-      <FileImportPanel
-        locale={locale}
-        projects={session.projects}
-        currentProjectId={session.userControl.defaultProjectId}
-      />
+      <FileImportPanel locale={locale} />
       <BackupRestorePanel locale={locale} />
     </div>
   );

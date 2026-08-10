@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import {
-  agentBindingCredentialAccount,
   bootstrapCredentialAccount,
 } from '@sapilume/contracts/credential-account';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import {
   checkpointTruncate,
-  restorableDatabaseIssue,
+  restorableDatabaseLogicalIssue,
 } from '../adapters/sqlite/backup-restore-support.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
@@ -21,19 +20,20 @@ import type {
   CodexInstallationProbe,
   CodexPluginProbe,
 } from '../gateway/local-agent-gateway/local-agent-gateway.js';
-import { MacosProcessStartMarkerProbe } from '../platform/macos-process-identity.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
-import { projectGapMarkers } from '../support/gap-projection.js';
+import { materializeGapMarkers } from '../support/gap-projection.js';
 import { cleanupAndRethrow } from '../support/resource-cleanup.js';
+import { supportErrorCode } from '../support/error-code.js';
 import { rotateCoreLogs } from './installer.js';
 import {
   RestoreSwitchFailed,
   BackupOperationInProgress,
-  adoptStagedDatabaseAsync,
-  applyCurrentSafetyStateOrDefaultDeny,
+  adoptStagedDatabase,
+  assertCurrentRestoreFence,
   cleanupStagedRestore,
   createBackup,
+  reconcileStagedRestore,
   recoverInterruptedSwitch,
   sealStagedDatabase,
   stageRestoredDatabase,
@@ -53,7 +53,6 @@ import {
 } from './core-stack.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { RequestQuiescenceGate } from '../support/request-quiescence.js';
-import { SessionEndWatcher } from '../support/session-end-watcher.js';
 import {
   CONTROL_CENTER_BOOTSTRAP_SERVICE,
   CONNECTOR_BOOTSTRAP_SERVICE,
@@ -64,29 +63,17 @@ import {
 } from './control-center-launcher.js';
 import { WebSessionBootstrap } from './web-session-bootstrap.js';
 import { RegisteredSecureCredentialStore } from './registered-credentials.js';
+import { ensureOwnedBootstrapCredential } from './credential-ownership.js';
+import { bindCoreStackToServerOptions } from './control-center-stack-binding.js';
+import { buildSessionEndWatcher } from './session-end-observation.js';
+import { BackupProgressTracker } from './backup-progress.js';
 import {
-  ensureOwnedBootstrapCredential,
-  migrateBindingCredentialOwnership,
-} from './credential-ownership.js';
+  ControlCenterPortConflict,
+  controlCenterCandidatePorts,
+} from './control-center-port-selection.js';
 
 const AUTO_OPEN_SETTING_KEY = 'control_center.auto_opened_at_ms';
 const AGENT_CATALOG_SYNC_SETTING_KEY = 'agent_catalog.initial_sync_completed_at_ms';
-
-export class ControlCenterPortConflict extends Error {
-  readonly code = 'CONTROL_CENTER_PORT_CONFLICT';
-  constructor(readonly ports: number[]) {
-    super(`Control Center port unavailable: ${ports.join(', ')}`);
-    this.name = 'ControlCenterPortConflict';
-  }
-}
-
-export class ControlCenterPortInvalid extends Error {
-  readonly code = 'CONTROL_CENTER_PORT_INVALID';
-  constructor(port: number) {
-    super(`Control Center port must be an integer in 1-65535, got: ${port}`);
-    this.name = 'ControlCenterPortInvalid';
-  }
-}
 
 export interface StartCoreOptions {
   dataDir?: string | undefined;
@@ -104,11 +91,6 @@ export interface RunningCore {
   port: number;
   dataDir: string;
   close(): Promise<void>;
-}
-
-function supportErrorCode(error: unknown): string {
-  const candidate = error instanceof Error ? error.name : 'UnknownError';
-  return /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(candidate) ? candidate : 'UnknownError';
 }
 
 /**
@@ -204,8 +186,8 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     // the other two lanes begin only after the HTTP surface is bound below.
     live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value, ['CAPTURE']);
     startedJobRunner = live.stack.durableWorkRunner;
-    // Project any bridge GapMarkers recorded while the core was down.
-    projectGapMarkers(
+    // Materialize any bridge GapMarkers recorded while the core was down.
+    materializeGapMarkers(
       dataDir,
       live.stack.db,
       live.stack.needsAttention,
@@ -222,19 +204,11 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     if (initialCatalogSync) {
       live.stack.settings.set(AGENT_CATALOG_SYNC_SETTING_KEY, String(Date.now()));
     }
-    await migrateBindingCredentialOwnership({
-      credentials: registeredCredentials,
-      registry: runtimeFiles,
-      owner: live.stack.userControl,
-      accountForAgent: (agentType) =>
-        agentBindingCredentialAccount(requestedDataDir, agentType),
-    });
     const ensuredCredential = await ensureOwnedBootstrapCredential({
       credentials: registeredCredentials,
       registry: runtimeFiles,
       service: CONTROL_CENTER_BOOTSTRAP_SERVICE,
       scopedAccount: scopedBootstrapAccount,
-      legacyInstallationAccount: installationId,
     });
     if (ensuredCredential.created) {
       createdCredentialAccounts.push({
@@ -242,14 +216,12 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         account: scopedBootstrapAccount,
       });
     }
-    runtimeFiles.clearLegacyBootstrapCredential();
     const bootstrapCredential = ensuredCredential.secret;
     const ensuredConnectorCredential = await ensureOwnedBootstrapCredential({
       credentials: registeredCredentials,
       registry: runtimeFiles,
       service: CONNECTOR_BOOTSTRAP_SERVICE,
       scopedAccount: scopedBootstrapAccount,
-      legacyInstallationAccount: installationId,
     });
     if (ensuredConnectorCredential.created) {
       createdCredentialAccounts.push({
@@ -264,25 +236,12 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
 
     const envPort = process.env['SAPILUME_PORT'];
     const explicitPort = options.port ?? (envPort ? Number(envPort) : undefined);
-    if (
-      explicitPort !== undefined &&
-      (!Number.isInteger(explicitPort) || explicitPort < 1 || explicitPort > 65535)
-    ) {
-      throw new ControlCenterPortInvalid(explicitPort);
-    }
-
-    let candidatePorts: number[];
-    if (explicitPort !== undefined) {
-      candidatePorts = [explicitPort];
-    } else if (existing) {
-      candidatePorts = [existing.controlCenterPort];
-    } else {
-      const first = config.controlCenterDefaultPort.value;
-      candidatePorts = Array.from(
-        { length: config.controlCenterPortProbeLimit.value },
-        (_unused, index) => first + index,
-      );
-    }
+    const candidatePorts = controlCenterCandidatePorts({
+      explicitPort,
+      existingPort: existing?.controlCenterPort,
+      defaultPort: config.controlCenterDefaultPort.value,
+      probeLimit: config.controlCenterPortProbeLimit.value,
+    });
 
     const backupDeps: BackupCreateDeps = {
       dataDir,
@@ -292,50 +251,36 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       migrationsDir,
       sqliteBusyTimeoutMs: config.sqliteBusyTimeoutMs.value,
     };
+    let activeControlCenterPort = existing?.controlCenterPort ?? candidatePorts[0]!;
 
     // Handlers read module instances through this object per request, so a
     // restore rebinds it to the post-switch stack in place.
     const liveServerOptions: { current: ControlCenterServerOptions | null } = { current: null };
     const rewireServerStack = (stack: CoreStack): void => {
       const target = liveServerOptions.current;
-      if (target === null) {
-        return;
-      }
-      target.sessions = stack.sessions;
-      target.userControl = stack.userControl;
-      target.dataLifecycle = stack.dataLifecycle;
-      target.agentRuntime = stack.agentRuntime;
-      target.agentGateway = stack.agentGateway;
-      target.needsAttention = stack.needsAttention;
-      target.activityLog = stack.activityLog;
-      target.diagnosticsReadModel = stack.diagnosticsReadModel;
-      target.sourceIngestion = stack.sourceIngestion;
-      target.sourceDeletionCommands = stack.sourceDeletionCommands;
-      target.sourceEvidence = stack.sourceEvidence;
-      target.cognition = stack.cognition;
-      target.context = stack.context;
-      target.sourceLibraryReadModel = stack.sourceLibraryReadModel;
-      target.cognitionWorkshopReadModel = stack.cognitionWorkshopReadModel;
-      target.cognitionHiveReadModel = stack.cognitionHiveReadModel;
-      target.readModelStore = stack.readModelStore;
-      target.readModelMaintenance = stack.readModelMaintenance;
-      target.configurationCatalog = stack.configurationCatalog;
-      target.modelProfiles = stack.modelProfiles;
-      target.commandRouter = stack.commandRouter;
+      if (target !== null) bindCoreStackToServerOptions(target, stack);
     };
 
     // Backup create/restore serialize on a process-local flag: a restore
     // swaps the database file, so a concurrent create would snapshot a
     // closing handle (and vice versa).
     let backupOperationInFlight = false;
+    const backupProgress = new BackupProgressTracker();
     const backupRestore: BackupRestoreRoutes = {
+      status: () => backupProgress.status(),
       create: async (input) => {
         if (backupOperationInFlight) {
           throw new BackupOperationInProgress();
         }
         backupOperationInFlight = true;
+        backupProgress.begin('CREATE');
         try {
-          const result = await createBackup(backupDeps, live.stack.db, input.destinationPath);
+          const result = await createBackup(
+            backupDeps,
+            live.stack.db,
+            input.destinationPath,
+            (progress) => backupProgress.update(progress),
+          );
           const activity = recordActivityWithAttention(
             {
               transact: <T>(operation: () => T): T => live.stack.db.transaction(operation),
@@ -350,6 +295,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
           return { ...result, supportWarning: activity.warning };
         } finally {
           backupOperationInFlight = false;
+          backupProgress.end();
         }
       },
       restore: async (input, runExclusive) => {
@@ -357,18 +303,17 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
           throw new BackupOperationInProgress();
         }
         backupOperationInFlight = true;
+        backupProgress.begin('RESTORE');
         try {
           return await restorePrepared(input, runExclusive);
         } finally {
           backupOperationInFlight = false;
+          backupProgress.end();
         }
       },
     };
     const restorePrepared = async (
-      input: {
-        path: string;
-        confirmReintroduceOldData?: boolean | undefined;
-      },
+      input: { path: string },
       runExclusive: <T>(operation: () => Promise<T>) => Promise<T>,
     ): Promise<{ restored: true; backup: BackupRestorePreview }> => {
       return runExclusive(async () => {
@@ -379,7 +324,11 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         await live.stack.durableWorkRunner.stop();
         let staged: Awaited<ReturnType<typeof stageRestoredDatabase>>;
         try {
-          staged = await stageRestoredDatabase(backupDeps, input.path);
+          staged = await stageRestoredDatabase(
+            backupDeps,
+            input.path,
+            (progress) => backupProgress.update(progress),
+          );
         } catch (error) {
           live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
           throw error;
@@ -392,30 +341,33 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         let switchAttempted = false;
         const adopted: { stack: CoreStack | null } = { stack: null };
         try {
-          outcome = applyCurrentSafetyStateOrDefaultDeny(
-            staged.stagingDb,
-            { db: previousDb, exists: true },
-            { confirmReintroduceOldData: input.confirmReintroduceOldData, preview: staged.preview },
-            {
-              requestedDataDir,
-              installationId,
-              credentials: registeredCredentials,
-              codexProbe: options.codexProbe,
-              codexPluginProbe: options.codexPluginProbe,
-            },
-          );
-          const stagedIssue = restorableDatabaseIssue(staged.stagingDb, installationId);
+          const reconciliation = reconcileStagedRestore({
+            staged,
+            currentDb: previousDb,
+            installationId,
+            controlCenterPort: activeControlCenterPort,
+          });
+          outcome = reconciliation.outcome;
+          const stagedIssue = restorableDatabaseLogicalIssue(staged.stagingDb, installationId);
           if (stagedIssue !== null) {
             throw new Error(`RESTORED_DATABASE_STATE_CORRUPT: ${stagedIssue}`);
           }
-          sealStagedDatabase(staged);
+          if (reconciliation.snapshot !== null) {
+            assertCurrentRestoreFence(previousDb, reconciliation.snapshot);
+          }
+          await sealStagedDatabase(staged);
           // With every request quiesced and durable work stopped, failure to
           // checkpoint or close is a real switch failure. Do not rename an
           // open database and do not discard a WAL to make restore look green.
           checkpointTruncate(previousDb);
           previousDb.close();
           switchAttempted = true;
-          await adoptStagedDatabaseAsync(
+          backupProgress.update({
+            phase: 'PUBLISH',
+            processedBytes: 0,
+            totalBytes: null,
+          });
+          await adoptStagedDatabase(
             backupDeps.dbPath,
             staged.stagingPath,
             async (adoptedPath) => {
@@ -429,7 +381,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
                 onCommit: () => candidate.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex'),
               });
               await candidate.durableWorkRunner.runDueNow();
-              const issue = restorableDatabaseIssue(opened, installationId);
+              const issue = restorableDatabaseLogicalIssue(opened, installationId);
               if (issue !== null) {
                 throw new Error(`RESTORED_DATABASE_STATE_CORRUPT: ${issue}`);
               }
@@ -544,8 +496,10 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
           );
         }
         const next = adopted.stack;
+        backupProgress.update({ phase: 'PUBLISH', processedBytes: 1, totalBytes: 1 });
         live.stack = next;
         rewireServerStack(next);
+        sessionBootstrap.invalidateTickets();
         next.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
         return { restored: true as const, backup: staged.preview };
       });
@@ -555,67 +509,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       const runtimeId = randomUUID();
       const canonicalHostname = `sapilume-${installationId}-${port}.localhost`;
       const requestGate = new RequestQuiescenceGate();
-      const reportedWatcherErrors = new Set<string>();
-      const sessionEndWatcher = new SessionEndWatcher(
-        new MacosProcessStartMarkerProbe(config.codexHostProcessProbeTimeoutMs.value),
-        config.codexHostProcessPollIntervalMs.value,
-        config.codexHostProcessMaxWatches.value,
-        async (request) => {
-          const leaseId = `session-end-watch:${randomUUID()}`;
-          await requestGate.enter(leaseId);
-          try {
-            live.stack.agentGateway.handleSessionEnded(request);
-          } finally {
-            requestGate.leave(leaseId);
-          }
-        },
-        async (error) => {
-          const errorCode = supportErrorCode(error);
-          if (reportedWatcherErrors.has(errorCode)) return;
-          const leaseId = `session-end-watch-error:${randomUUID()}`;
-          await requestGate.enter(leaseId);
-          try {
-            const detail = `Codex host-exit observation failed (${errorCode})`;
-            live.stack.db.transaction(() => {
-              live.stack.activityLog.record(
-                'SESSION_END_WATCH_FAILED',
-                'agent',
-                'codex',
-                detail,
-              );
-              live.stack.needsAttention.open('CONNECTOR_GAP', 'session-end-watcher', detail);
-            });
-            // Deduplicate only after the durable projection succeeds. A failed
-            // projection must be retried on the next poll, not silenced.
-            reportedWatcherErrors.add(errorCode);
-          } catch (reportingError) {
-            process.stderr.write(
-              `[sapilume] session-end watcher failure could not be persisted (${supportErrorCode(reportingError)})\n`,
-            );
-          } finally {
-            requestGate.leave(leaseId);
-          }
-        },
-        async () => {
-          if (reportedWatcherErrors.size === 0) return;
-          const leaseId = `session-end-watch-recovery:${randomUUID()}`;
-          await requestGate.enter(leaseId);
-          try {
-            live.stack.db.transaction(() => {
-              live.stack.needsAttention.resolveFor('CONNECTOR_GAP', 'session-end-watcher');
-              live.stack.activityLog.record(
-                'SESSION_END_WATCH_RECOVERED',
-                'agent',
-                'codex',
-                'Codex host-exit observation recovered',
-              );
-            });
-            reportedWatcherErrors.clear();
-          } finally {
-            requestGate.leave(leaseId);
-          }
-        },
-      );
+      const sessionEndWatcher = buildSessionEndWatcher(() => live.stack, requestGate);
       const serverOptions: ControlCenterServerOptions = {
         host: '127.0.0.1',
         port,
@@ -654,6 +548,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       const app = buildControlCenterServer(serverOptions);
       try {
         await app.listen({ host: '127.0.0.1', port });
+        activeControlCenterPort = port;
       } catch (error) {
         const cleanupErrors: unknown[] = [];
         try {

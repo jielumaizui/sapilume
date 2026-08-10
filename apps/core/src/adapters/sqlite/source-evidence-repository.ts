@@ -1,681 +1,604 @@
 import { randomUUID } from 'node:crypto';
 import {
-  EvidenceContentJoinSchema,
-  EvidenceRecordSchema,
-  EvidenceSpanJoinSchema,
-  EvidenceSpanRecordSchema,
-  FileSourceRecordSchema,
-  ImportOperationRecordSchema,
-  SourceRecordSchema,
-  SourceRevisionRecordSchema,
   type EvidenceContentJoin,
   type EvidenceRecord,
   type EvidenceSpanJoin,
   type EvidenceSpanRecord,
-  type FileImportTransformCode,
-  type FileSourceRecord,
-  type ImportOperationRecord,
+  type FileImportReceipt,
+  type ImportFileMode,
+  type ConnectorEventIdentity,
+  type SourceConnectorAcceptanceInput,
+  type SourceConnectorInboxClaim,
+  type SourceConnectorInboxRecord,
+  type SourceConnectorTurnRecord,
+  type SourceConnectorFailureSummary,
+  type SourceKind,
   type SourceRecord,
   type SourceRevisionRecord,
 } from '../../modules/source-evidence/source-evidence-contract.js';
-import {
-  SourceEvidenceStateCorrupt,
-  type SourceEvidenceRepository,
-} from '../../modules/source-evidence/source-evidence.js';
+import type {
+  ConnectorTurnSourceFacts,
+  SourceEvidenceRepository,
+} from '../../modules/source-evidence/source-evidence-persistence-contract.js';
+import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
+import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { SqliteDatabase, SqliteValue } from './database.js';
-
-interface SourceRow {
-  source_id: string;
-  source_kind: string;
-  source_key: string;
-  project_id: string | null;
-  project_status: string;
-  source_generation: number;
-  turn_id: string | null;
-  agent_registration_id: string | null;
-  connector_installation_id: string | null;
-  native_session_id: string | null;
-  native_turn_id: string | null;
-}
-
-interface FileSourceRow {
-  source_id: string;
-  import_operation_id: string;
-  original_sha256: string;
-  original_byte_length: number;
-  canonical_sha256: string;
-  canonical_byte_length: number;
-  transform_code: string;
-}
-
-interface ImportOperationRow {
-  import_operation_id: string;
-  import_request_id: string;
-  permission_id: string;
-  mode: string;
-  project_id: string;
-  user_id: string;
-  source_id: string;
-  original_sha256: string;
-  created_at_ms: number;
-}
-
-interface DeletedFileImportRequestRow {
-  import_request_id: string;
-  project_id: string;
-  user_id: string;
-  original_sha256: string;
-}
-
-interface RevisionRow {
-  source_revision_id: string;
-  source_id: string;
-  parent_source_revision_id: string | null;
-  revision_seq: number;
-  project_id: string | null;
-  revision_kind: string;
-  completeness: string;
-  turn_id: string | null;
-  event_identity_key: string;
-  acceptance_seq: number;
-  native_turn_id: string | null;
-  stop_cycle: number | null;
-  stop_hook_active: number | null;
-  content_id: string;
-  agent_session_generation: number | null;
-  permission_generation: number | null;
-  deletion_generation_observed: number | null;
-  occurred_at_ms: number | null;
-  captured_at_ms: number | null;
-  received_at_ms: number;
-}
-
-interface EvidenceRow {
-  evidence_id: string;
-  source_revision_id: string;
-  role: string;
-  fragment_ordinal: number;
-  project_id: string | null;
-  agent_registration_id: string | null;
-}
-
-interface SpanRow {
-  evidence_span_id: string;
-  evidence_id: string;
-  start_utf8_byte: number;
-  end_utf8_byte: number;
-  quote_sha256: string;
-  line_start: number | null;
-  line_end: number | null;
-}
-
-interface SpanJoinRow {
-  evidence_span_id: string;
-  evidence_id: string;
-  source_revision_id: string;
-  source_id: string;
-  revision_seq: number;
-  fragment_ordinal: number;
-  role: string;
-  revision_project_id: string | null;
-  content_id: string;
-  occurred_at_ms: number | null;
-  captured_at_ms: number | null;
-  received_at_ms: number;
-  start_utf8_byte: number;
-  end_utf8_byte: number;
-  quote_sha256: string;
-  line_start: number | null;
-  line_end: number | null;
-}
-
-interface ContentJoinRow {
-  evidence_id: string;
-  source_revision_id: string;
-  source_id: string;
-  revision_seq: number;
-  fragment_ordinal: number;
-  role: string;
-  revision_project_id: string | null;
-  occurred_at_ms: number | null;
-  captured_at_ms: number | null;
-  received_at_ms: number;
-  content_id: string;
-}
-
-const SOURCE_SELECT = `SELECT source.source_id, source.source_kind, source.source_key,
-       source.project_id, source.project_status, source.source_generation,
-       conversation.turn_id, conversation.agent_registration_id,
-       conversation.connector_installation_id, conversation.native_session_id,
-       conversation.native_turn_id
-  FROM se_sources AS source
-  LEFT JOIN se_conversation_sources AS conversation
-    ON conversation.source_id = source.source_id`;
-
-const REVISION_SELECT = `SELECT source_revision_id, source_id, parent_source_revision_id,
-       revision_seq, project_id, revision_kind, completeness, turn_id,
-       event_identity_key, acceptance_seq, native_turn_id, stop_cycle,
-       stop_hook_active, content_id, agent_session_generation,
-       permission_generation, deletion_generation_observed, occurred_at_ms,
-       captured_at_ms, received_at_ms
-  FROM se_source_revisions`;
-
-const SPAN_JOIN_SELECT = `SELECT span.evidence_span_id, span.evidence_id,
-       evidence.source_revision_id, revision.source_id, revision.revision_seq,
-       evidence.fragment_ordinal, evidence.role,
-       revision.project_id AS revision_project_id, revision.content_id,
-       revision.occurred_at_ms, revision.captured_at_ms, revision.received_at_ms,
-       span.start_utf8_byte, span.end_utf8_byte, span.quote_sha256,
-       span.line_start, span.line_end
-  FROM se_evidence_spans AS span
-  JOIN se_evidence AS evidence ON evidence.evidence_id = span.evidence_id
-  JOIN se_source_revisions AS revision
-    ON revision.source_revision_id = evidence.source_revision_id`;
-
-/** SQLite adapter for SourceEvidence; it only touches se_* tables. */
+import {
+  connectorInboxFromRow,
+  connectorTurnFromRow,
+  evidenceFromRow,
+  importReceiptFromRow,
+  requireContentJoinRow,
+  requireRevisionRow,
+  requireSpanJoinRow,
+  requireSpanRow,
+  revisionFromRow,
+  sourceFromRow,
+  type ConnectorInboxRow,
+  type ConnectorTurnRow,
+  type ContentJoinRow,
+  type EvidenceRow,
+  type ImportRow,
+  type RevisionRow,
+  type SourceRow,
+  type SpanJoinRow,
+  type SpanRow,
+} from './source-evidence-row-codec.js';
+import {
+  CONNECTOR_INBOX_SELECT,
+  CONNECTOR_HAS_EARLIER_SUFFIX,
+  DUE_CONNECTOR_INBOX_SQL,
+  CONNECTOR_PENDING_VOLUME_SQL,
+  CLAIM_CONNECTOR_INBOX_SQL,
+  COMPLETE_CONNECTOR_INBOX_SQL,
+  EVIDENCE_COLUMNS,
+  EXACT_QUOTE_CONTENT_JOINS_SQL,
+  REVISION_COLUMNS,
+  SOURCE_COLUMNS,
+  SPAN_COLUMNS,
+  FINISH_CONNECTOR_INBOX_SQL,
+  IMPORT_RECEIPT_SELECT,
+  LATEST_FAILED_CONNECTOR_SQL,
+  RETRY_CONNECTOR_INBOX_SQL,
+  RENEW_CONNECTOR_INBOX_SQL,
+  RELEASE_CONNECTOR_INBOX_SQL,
+  RECOVER_EXPIRED_CONNECTOR_INBOX_SQL,
+  rawSha256 as withoutPrefix,
+  bindImportTerminalResult,
+  insertImportReceiptRow,
+  removeSourceOwnedContent,
+  sqlitePlaceholders as placeholders,
+  spanJoinSql,
+} from './source-evidence-sql.js';
+/** SQLite SourceEvidence adapter. Every statement is confined to se_* tables. */
 export class SqliteSourceEvidenceRepository implements SourceEvidenceRepository {
-  constructor(private readonly db: SqliteDatabase) {}
+  constructor(private readonly db: SqliteDatabase, private readonly readModels: ReadModelStore) {}
 
   transact<T>(operation: () => T): T {
     return this.db.transaction(operation);
   }
-
-  findConversationSource(sourceKey: string): SourceRecord | null {
-    const row = this.db.get<SourceRow>(
-      `${SOURCE_SELECT}
-       WHERE source.source_kind = 'AGENT_CONVERSATION' AND source.source_key = ?
-       ORDER BY source.source_generation DESC LIMIT 1`,
-      sourceKey,
+  findSourceByStableOrigin(input: {
+    userId: string;
+    sourceKind: SourceKind;
+    stableOriginKey: Buffer;
+  }): SourceRecord | null {
+    return sourceFromRow(
+      this.db.get<SourceRow>(
+        `SELECT ${SOURCE_COLUMNS} FROM se_sources
+         WHERE user_id = ? AND source_kind = ? AND stable_origin_key = ?`,
+        input.userId,
+        input.sourceKind,
+        input.stableOriginKey,
+      ),
     );
-    return row === undefined ? null : this.toSource(row);
   }
-
   findSourceById(sourceId: string): SourceRecord | null {
-    const row = this.db.get<SourceRow>(`${SOURCE_SELECT} WHERE source.source_id = ?`, sourceId);
-    return row === undefined ? null : this.toSource(row);
+    return sourceFromRow(
+      this.db.get<SourceRow>(`SELECT ${SOURCE_COLUMNS} FROM se_sources WHERE source_id = ?`, sourceId),
+    );
   }
 
-  insertConversationSource(input: {
-    sourceKey: string;
-    turnId: string | null;
-    agentRegistrationId: string;
-    connectorInstallationId: string;
-    nativeSessionId: string;
-    nativeTurnId: string | null;
-    projectId: string | null;
-    projectStatus: 'RESOLVED' | 'LEGACY_PROJECT_UNRESOLVED';
-    sourceGeneration: number;
+  insertSource(input: {
+    userId: string;
+    sourceKind: SourceKind;
+    stableOriginKey: Buffer;
+    originAgentId: string | null;
+    connectorInstallationId: string | null;
+    nativeSessionId: string | null;
   }): SourceRecord {
     const sourceId = randomUUID();
-    this.requireOne(
-      this.db.run(
-        `INSERT INTO se_sources (
-           source_id, source_kind, source_key, project_id, project_status,
-           source_generation, created_at_ms
-         ) VALUES (?, 'AGENT_CONVERSATION', ?, ?, ?, ?, ?)`,
-        sourceId,
-        input.sourceKey,
-        input.projectId,
-        input.projectStatus,
-        input.sourceGeneration,
-        Date.now(),
-      ),
-    );
-    this.requireOne(
-      this.db.run(
-        `INSERT INTO se_conversation_sources (
-           source_id, turn_id, agent_registration_id, connector_installation_id,
-           native_session_id, native_turn_id, created_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        sourceId,
-        input.turnId,
-        input.agentRegistrationId,
-        input.connectorInstallationId,
-        input.nativeSessionId,
-        input.nativeTurnId,
-        Date.now(),
-      ),
+    this.db.run(
+      `INSERT INTO se_sources (
+         source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
+         connector_installation_id, native_session_id, source_generation,
+         lifecycle_state, created_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'ACTIVE', ?)`,
+      sourceId,
+      input.userId,
+      input.sourceKind,
+      input.stableOriginKey,
+      input.originAgentId,
+      input.connectorInstallationId,
+      input.nativeSessionId,
+      Date.now(),
     );
     const created = this.findSourceById(sourceId);
-    if (created === null) {
-      throw new SourceEvidenceStateCorrupt();
-    }
+    if (created === null) throw new SourceEvidenceStateCorrupt();
+    return created;
+  }
+  upsertSourceOrganization(input: {
+    sourceId: string;
+    displayName: string | null;
+    observedPathHint: string | null;
+  }): void {
+    const now = Date.now();
+    this.db.run(
+      `INSERT INTO se_source_organizations (
+         source_id, display_name, observed_path_hint, organization_revision, updated_at_ms
+       ) VALUES (?, ?, ?, 1, ?)
+       ON CONFLICT(source_id) DO UPDATE SET
+         display_name = excluded.display_name,
+         observed_path_hint = excluded.observed_path_hint,
+         organization_revision = se_source_organizations.organization_revision + 1,
+         updated_at_ms = excluded.updated_at_ms`,
+      input.sourceId,
+      input.displayName,
+      input.observedPathHint,
+      now,
+    );
+    this.recordSourceChange(input.sourceId, now);
+  }
+  findConnectorTurn(connectorTurnId: string): ConnectorTurnSourceFacts | null {
+    return this.db.get<ConnectorTurnSourceFacts>(
+      `SELECT connector_turn_id AS connectorTurnId,
+              acceptance_seq AS acceptanceSeq,
+              stop_cycle AS stopCycle,
+              source_revision_id AS sourceRevisionId
+       FROM se_connector_turns AS turn
+       JOIN se_connector_inbox AS inbox USING (connector_turn_id)
+       WHERE connector_turn_id = ?`,
+      connectorTurnId,
+    ) ?? null;
+  }
+
+  findConnectorTurnByIdentity(identity: ConnectorEventIdentity): SourceConnectorTurnRecord | null {
+    return connectorTurnFromRow(this.db.get<ConnectorTurnRow>(
+      `SELECT turn.connector_turn_id, inbox.inbox_id,
+              turn.agent_registration_id, turn.connector_installation_id,
+              turn.native_session_id, turn.native_turn_id, turn.event_kind,
+              turn.agent_session_generation_observed, turn.permission_generation_observed,
+              turn.deletion_generation_observed, turn.stop_cycle, turn.stop_hook_active,
+              turn.payload_sha256, turn.cwd_hint, turn.occurred_at_ms,
+              turn.captured_at_ms, turn.source_revision_id
+       FROM se_connector_turns AS turn
+       LEFT JOIN se_connector_inbox AS inbox USING (connector_turn_id)
+       WHERE turn.agent_registration_id = ? AND turn.connector_installation_id = ?
+         AND turn.native_session_id = ? AND turn.native_turn_id = ? AND turn.event_kind = ?`,
+      identity.agentRegistrationId,
+      identity.connectorInstallationId,
+      identity.nativeSessionId,
+      identity.nativeTurnId,
+      identity.eventKind,
+    ));
+  }
+
+  findConnectorInboxByIdentity(identity: ConnectorEventIdentity): SourceConnectorInboxRecord | null {
+    return connectorInboxFromRow(this.db.get<ConnectorInboxRow>(
+      `${CONNECTOR_INBOX_SELECT}
+       WHERE turn.agent_registration_id = ? AND turn.connector_installation_id = ?
+         AND turn.native_session_id = ? AND turn.native_turn_id = ? AND turn.event_kind = ?`,
+      identity.agentRegistrationId,
+      identity.connectorInstallationId,
+      identity.nativeSessionId,
+      identity.nativeTurnId,
+      identity.eventKind,
+    ));
+  }
+
+  insertConnectorAcceptance(input: SourceConnectorAcceptanceInput): SourceConnectorInboxRecord {
+    const connectorTurnId = randomUUID();
+    const inboxId = randomUUID();
+    const now = Date.now();
+    this.db.run(
+      `INSERT INTO se_connector_turns
+         (connector_turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, event_kind,
+          agent_session_generation_observed, permission_generation_observed,
+          deletion_generation_observed, stop_cycle, payload_sha256, cwd_hint,
+          stop_hook_active, occurred_at_ms, captured_at_ms, accepted_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      connectorTurnId,
+      input.agentRegistrationId,
+      input.connectorInstallationId,
+      input.nativeSessionId,
+      input.nativeTurnId,
+      input.eventKind,
+      input.agentSessionGeneration,
+      input.permissionGeneration,
+      input.deletionGenerationObserved,
+      input.stopCycle,
+      input.payloadSha256.replace(/^sha256:/, ''),
+      input.cwdHint,
+      input.stopHookActive === null ? null : input.stopHookActive ? 1 : 0,
+      input.occurredAtMs,
+      input.capturedAtMs,
+      now,
+    );
+    this.db.run(
+      `INSERT INTO se_connector_inbox
+         (inbox_id, connector_turn_id, bridge_request_id, payload_sha256, payload,
+          status, due_at_ms, received_at_ms)
+       VALUES (?, ?, ?, ?, ?, 'accepted', ?, ?)`,
+      inboxId,
+      connectorTurnId,
+      input.bridgeRequestId,
+      input.payloadSha256.replace(/^sha256:/, ''),
+      Buffer.from(input.payload, 'utf8'),
+      now,
+      now,
+    );
+    const created = this.getConnectorInbox(inboxId);
+    if (created === null) throw new SourceEvidenceStateCorrupt();
     return created;
   }
 
-  findImportByRequestId(importRequestId: string): ImportOperationRecord | null {
-    const row = this.db.get<ImportOperationRow>(
-      `SELECT import_operation_id, import_request_id, permission_id, mode,
-              project_id, user_id, source_id, original_sha256, created_at_ms
-       FROM se_import_operations WHERE import_request_id = ?`,
-      importRequestId,
-    );
-    if (row === undefined) {
-      return null;
-    }
-    const parsed = ImportOperationRecordSchema.safeParse({
-      importOperationId: row.import_operation_id,
-      importRequestId: row.import_request_id,
-      permissionId: row.permission_id,
-      mode: row.mode,
-      projectId: row.project_id,
-      userId: row.user_id,
-      sourceId: row.source_id,
-      originalSha256: row.original_sha256,
-      createdAtMs: row.created_at_ms,
-    });
-    if (!parsed.success) {
-      throw new SourceEvidenceStateCorrupt();
-    }
-    return parsed.data;
+  getConnectorInbox(inboxId: string): SourceConnectorInboxRecord | null {
+    return connectorInboxFromRow(this.db.get<ConnectorInboxRow>(
+      `${CONNECTOR_INBOX_SELECT} WHERE inbox.inbox_id = ?`,
+      inboxId,
+    ));
   }
 
-  findDeletedFileImportRequest(importRequestId: string): {
-    importRequestId: string;
-    projectId: string;
-    userId: string;
-    originalSha256: string;
-  } | null {
-    const row = this.db.get<DeletedFileImportRequestRow>(
-      `SELECT import_request_id, project_id, user_id, original_sha256
-       FROM se_deleted_file_import_requests WHERE import_request_id = ?`,
-      importRequestId,
+  connectorInboxPendingVolume(): { rows: number; payloadBytes: number } {
+    const row = this.db.get<{ rows: number; bytes: number }>(
+      CONNECTOR_PENDING_VOLUME_SQL,
     );
-    if (row === undefined) return null;
-    if (
-      row.import_request_id.length === 0 ||
-      row.project_id.length === 0 ||
-      row.user_id.length === 0 ||
-      row.original_sha256.length === 0
-    ) {
-      throw new SourceEvidenceStateCorrupt();
-    }
+    return { rows: row?.rows ?? 0, payloadBytes: row?.bytes ?? 0 };
+  }
+
+  hasEarlierConnectorInboxEvent(inboxId: string): boolean {
+    return this.db.get<{ present: number }>(
+      `${CONNECTOR_INBOX_SELECT}${CONNECTOR_HAS_EARLIER_SUFFIX}`,
+      inboxId,
+    ) !== undefined;
+  }
+
+  claimDueConnectorInbox(nowMs: number, limit: number, leaseMs: number): SourceConnectorInboxClaim[] {
+    const due = this.db.all<{ inbox_id: string }>(
+      DUE_CONNECTOR_INBOX_SQL,
+      nowMs,
+      limit,
+    );
+    return due.flatMap(({ inbox_id: inboxId }) => {
+      const claim = this.claimConnectorInbox(inboxId, leaseMs);
+      return claim === null ? [] : [claim];
+    });
+  }
+
+  claimConnectorInbox(inboxId: string, leaseMs: number): SourceConnectorInboxClaim | null {
+    if (this.hasEarlierConnectorInboxEvent(inboxId)) return null;
+    const claimToken = randomUUID();
+    const claimedAtMs = Date.now();
+    const leaseUntilMs = claimedAtMs + leaseMs;
+    const claimed = this.db.run(
+      CLAIM_CONNECTOR_INBOX_SQL,
+      claimToken,
+      claimedAtMs,
+      leaseUntilMs,
+      inboxId,
+    );
+    if (claimed.changes !== 1) return null;
+    const record = this.getConnectorInbox(inboxId);
+    if (record === null) throw new SourceEvidenceStateCorrupt();
+    return { record, claimToken, claimedAtMs, leaseUntilMs };
+  }
+
+  renewConnectorInboxClaim(inboxId: string, claimToken: string, leaseUntilMs: number): boolean {
+    return this.db.run(
+      RENEW_CONNECTOR_INBOX_SQL,
+      leaseUntilMs,
+      inboxId,
+      claimToken,
+    ).changes === 1;
+  }
+
+  releaseConnectorInboxClaim(
+    inboxId: string,
+    claimToken: string,
+    restoreStatus: 'accepted' | 'retry_wait',
+  ): void {
+    this.requireConnectorInboxTransition(this.db.run(
+      RELEASE_CONNECTOR_INBOX_SQL,
+      restoreStatus,
+      inboxId,
+      claimToken,
+    ).changes);
+  }
+
+  completeConnectorInboxClaim(inboxId: string, claimToken: string, sourceRevisionId: string): void {
+    this.requireConnectorInboxTransition(this.db.run(
+      COMPLETE_CONNECTOR_INBOX_SQL,
+      Date.now(),
+      inboxId,
+      claimToken,
+      sourceRevisionId,
+    ).changes);
+  }
+
+  discardConnectorInboxClaim(inboxId: string, claimToken: string, errorCode: string): void {
+    this.finishConnectorInbox(inboxId, claimToken, 'discarded', errorCode, false);
+  }
+
+  retryConnectorInboxClaim(
+    inboxId: string,
+    claimToken: string,
+    dueAtMs: number,
+    errorCode: string,
+  ): void {
+    this.requireConnectorInboxTransition(this.db.run(
+      RETRY_CONNECTOR_INBOX_SQL,
+      dueAtMs,
+      errorCode,
+      inboxId,
+      claimToken,
+    ).changes);
+  }
+
+  failConnectorInboxClaim(inboxId: string, claimToken: string, errorCode: string): void {
+    this.finishConnectorInbox(inboxId, claimToken, 'failed', errorCode, true);
+  }
+
+  recoverExpiredConnectorInboxClaims(nowMs: number): number {
+    return this.db.run(
+      RECOVER_EXPIRED_CONNECTOR_INBOX_SQL,
+      nowMs,
+      nowMs,
+    ).changes;
+  }
+
+  purgeTerminalConnectorInbox(beforeMs: number, limit: number): number {
+    return this.db.run(
+      `DELETE FROM se_connector_inbox
+       WHERE inbox_id IN (
+         SELECT inbox_id FROM se_connector_inbox
+         WHERE status IN ('committed', 'discarded', 'failed') AND processed_at_ms < ?
+         ORDER BY processed_at_ms, acceptance_seq LIMIT ?
+       )`,
+      beforeMs,
+      limit,
+    ).changes;
+  }
+
+  connectorInboxFailureSummary(): SourceConnectorFailureSummary | null {
+    const latest = this.db.get<{
+      inbox_id: string;
+      event_kind: SourceConnectorFailureSummary['latestEventKind'];
+      last_error_code: string;
+      retry_count: number;
+    }>(
+      LATEST_FAILED_CONNECTOR_SQL,
+    );
+    if (latest === undefined) return null;
+    const count = this.db.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM se_connector_inbox WHERE status = 'failed'`,
+    )?.count ?? 0;
     return {
-      importRequestId: row.import_request_id,
-      projectId: row.project_id,
-      userId: row.user_id,
-      originalSha256: row.original_sha256,
+      count,
+      latestInboxId: latest.inbox_id,
+      latestEventKind: latest.event_kind,
+      latestErrorCode: latest.last_error_code,
+      latestAttempts: latest.retry_count,
     };
   }
 
-  findFileSource(sourceId: string): FileSourceRecord | null {
-    const row = this.db.get<FileSourceRow>(
-      `SELECT source_id, import_operation_id, original_sha256,
-              original_byte_length, canonical_sha256, canonical_byte_length,
-              transform_code
-       FROM se_file_sources WHERE source_id = ?`,
-      sourceId,
-    );
-    if (row === undefined) {
-      return null;
-    }
-    const parsed = FileSourceRecordSchema.safeParse({
-      sourceId: row.source_id,
-      importOperationId: row.import_operation_id,
-      originalSha256: row.original_sha256,
-      originalByteLength: row.original_byte_length,
-      canonicalSha256: row.canonical_sha256,
-      canonicalByteLength: row.canonical_byte_length,
-      transformCode: row.transform_code,
-    });
-    if (!parsed.success) {
-      throw new SourceEvidenceStateCorrupt();
-    }
-    return parsed.data;
+  bindConnectorTurnRevision(connectorTurnId: string, sourceRevisionId: string, committedAtMs: number): boolean {
+    return this.db.run(
+      `UPDATE se_connector_turns
+       SET source_revision_id = ?, committed_at_ms = ?
+       WHERE connector_turn_id = ? AND source_revision_id IS NULL`,
+      sourceRevisionId,
+      committedAtMs,
+      connectorTurnId,
+    ).changes === 1;
   }
 
-  insertManualFileSource(input: {
-    sourceKey: string;
-    projectId: string;
-    importOperationId: string;
-    importRequestId: string;
-    permissionId: string;
-    mode: 'IMPORT_ONLY' | 'IMPORT_AND_DISTILL';
-    userId: string;
-    originalSha256: string;
-    originalByteLength: number;
-    canonicalSha256: string;
-    canonicalByteLength: number;
-    transformCode: FileImportTransformCode;
-  }): SourceRecord {
-    const sourceId = randomUUID();
-    const now = Date.now();
-    this.requireOne(
-      this.db.run(
-        `INSERT INTO se_sources (
-           source_id, source_kind, source_key, project_id, project_status,
-           source_generation, created_at_ms
-         ) VALUES (?, 'MANUAL_FILE', ?, ?, 'RESOLVED', 1, ?)`,
-        sourceId,
-        input.sourceKey,
-        input.projectId,
-        now,
+  findRevisionById(sourceRevisionId: string): SourceRevisionRecord | null {
+    return revisionFromRow(
+      this.db.get<RevisionRow>(
+        `SELECT ${REVISION_COLUMNS} FROM se_source_revisions WHERE source_revision_id = ?`,
+        sourceRevisionId,
       ),
-    );
-    this.requireOne(
-      this.db.run(
-        `INSERT INTO se_import_operations (
-           import_operation_id, import_request_id, permission_id, mode,
-           project_id, user_id, source_id, original_sha256, created_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        input.importOperationId,
-        input.importRequestId,
-        input.permissionId,
-        input.mode,
-        input.projectId,
-        input.userId,
-        sourceId,
-        input.originalSha256,
-        now,
-      ),
-    );
-    this.requireOne(
-      this.db.run(
-        `INSERT INTO se_file_sources (
-           source_id, import_operation_id, original_sha256,
-           original_byte_length, canonical_sha256, canonical_byte_length,
-           transform_code, created_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        sourceId,
-        input.importOperationId,
-        input.originalSha256,
-        input.originalByteLength,
-        input.canonicalSha256,
-        input.canonicalByteLength,
-        input.transformCode,
-        now,
-      ),
-    );
-    const created = this.findSourceById(sourceId);
-    if (created === null) {
-      throw new SourceEvidenceStateCorrupt();
-    }
-    return created;
-  }
-
-  hasUserFragment(sourceId: string): boolean {
-    return (
-      this.db.get<{ present: number }>(
-        `SELECT 1 AS present FROM se_source_revisions
-         WHERE source_id = ? AND revision_kind = 'USER_PROMPT_SUBMITTED' LIMIT 1`,
-        sourceId,
-      ) !== undefined
     );
   }
 
-  sourceHasStopRevision(sourceId: string): boolean {
-    return (
-      this.db.get<{ present: number }>(
-        `SELECT 1 AS present FROM se_source_revisions
-         WHERE source_id = ? AND revision_kind = 'ASSISTANT_STOP_OBSERVED' LIMIT 1`,
+  findLatestRevision(sourceId: string): SourceRevisionRecord | null {
+    return revisionFromRow(
+      this.db.get<RevisionRow>(
+        `SELECT ${REVISION_COLUMNS} FROM se_source_revisions
+         WHERE source_id = ? ORDER BY revision_seq DESC LIMIT 1`,
         sourceId,
-      ) !== undefined
+      ),
     );
+  }
+
+  findRevisionsInSeqRange(sourceId: string, minRevisionSeq: number, maxRevisionSeq: number): SourceRevisionRecord[] {
+    return this.db
+      .all<RevisionRow>(
+        `SELECT ${REVISION_COLUMNS} FROM se_source_revisions
+         WHERE source_id = ? AND revision_seq BETWEEN ? AND ? ORDER BY revision_seq`,
+        sourceId,
+        minRevisionSeq,
+        maxRevisionSeq,
+      )
+      .map(requireRevisionRow);
+  }
+
+  findRevisionsAfter(sourceId: string, afterRevisionSeq: number, limit: number): SourceRevisionRecord[] {
+    return this.db
+      .all<RevisionRow>(
+        `SELECT ${REVISION_COLUMNS} FROM se_source_revisions
+         WHERE source_id = ? AND revision_seq > ? ORDER BY revision_seq LIMIT ?`,
+        sourceId,
+        afterRevisionSeq,
+        limit,
+      )
+      .map(requireRevisionRow);
   }
 
   findStreamRevisionsAfter(input: {
     agentRegistrationId: string;
     connectorInstallationId: string;
     nativeSessionId: string;
-    projectId: string;
     afterAcceptanceSeq: number;
     limit: number;
-  }): SourceRevisionRecord[] {
-    return this.db
-      .all<RevisionRow>(
-        `SELECT revision.* FROM se_source_revisions AS revision
-         JOIN se_conversation_sources AS conversation
-           ON conversation.source_id = revision.source_id
-         WHERE conversation.agent_registration_id = ?
-           AND conversation.connector_installation_id = ?
-           AND conversation.native_session_id = ?
-           AND revision.project_id = ?
-           AND revision.acceptance_seq > ?
-         ORDER BY revision.acceptance_seq, revision.source_revision_id
-         LIMIT ?`,
-        input.agentRegistrationId,
-        input.connectorInstallationId,
-        input.nativeSessionId,
-        input.projectId,
-        input.afterAcceptanceSeq,
-        input.limit,
-      )
-      .map((row) => this.toRevision(row));
+  }): Array<SourceRevisionRecord & { acceptanceSeq: number; stopCycle: number | null }> {
+    return this.streamRows(input, false);
   }
 
   findLatestStreamRevision(input: {
     agentRegistrationId: string;
     connectorInstallationId: string;
     nativeSessionId: string;
-    projectId: string;
-  }): SourceRevisionRecord | null {
-    const row = this.db.get<RevisionRow>(
-      `SELECT revision.* FROM se_source_revisions AS revision
-       JOIN se_conversation_sources AS conversation
-         ON conversation.source_id = revision.source_id
-       WHERE conversation.agent_registration_id = ?
-         AND conversation.connector_installation_id = ?
-         AND conversation.native_session_id = ?
-         AND revision.project_id = ?
-       ORDER BY revision.acceptance_seq DESC, revision.source_revision_id DESC
-       LIMIT 1`,
+  }): (SourceRevisionRecord & { acceptanceSeq: number; stopCycle: number | null }) | null {
+    return this.streamRows({ ...input, afterAcceptanceSeq: -1, limit: 1 }, true)[0] ?? null;
+  }
+
+  private streamRows(
+    input: {
+      agentRegistrationId: string;
+      connectorInstallationId: string;
+      nativeSessionId: string;
+      afterAcceptanceSeq: number;
+      limit: number;
+    },
+    descending: boolean,
+  ): Array<SourceRevisionRecord & { acceptanceSeq: number; stopCycle: number | null }> {
+    const rows = this.db.all<RevisionRow & { acceptance_seq: number; stop_cycle: number | null }>(
+      `SELECT ${REVISION_COLUMNS.split(',').map((column) => `revision.${column.trim()}`).join(', ')},
+              inbox.acceptance_seq, turn.stop_cycle
+       FROM se_connector_turns AS turn
+       JOIN se_connector_inbox AS inbox USING (connector_turn_id)
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = turn.source_revision_id
+       WHERE turn.agent_registration_id = ?
+         AND turn.connector_installation_id = ?
+         AND turn.native_session_id = ?
+         AND inbox.acceptance_seq > ?
+       ORDER BY inbox.acceptance_seq ${descending ? 'DESC' : 'ASC'}
+       LIMIT ?`,
       input.agentRegistrationId,
       input.connectorInstallationId,
       input.nativeSessionId,
-      input.projectId,
+      input.afterAcceptanceSeq,
+      input.limit,
     );
-    return row === undefined ? null : this.toRevision(row);
-  }
-
-  findRevisionByIdentity(eventIdentityKey: string): SourceRevisionRecord | null {
-    const row = this.db.get<RevisionRow>(
-      `${REVISION_SELECT} WHERE event_identity_key = ?`,
-      eventIdentityKey,
-    );
-    return row === undefined ? null : this.toRevision(row);
-  }
-
-  findRevisionById(sourceRevisionId: string): SourceRevisionRecord | null {
-    const row = this.db.get<RevisionRow>(
-      `${REVISION_SELECT} WHERE source_revision_id = ?`,
-      sourceRevisionId,
-    );
-    return row === undefined ? null : this.toRevision(row);
-  }
-
-  findStopRevisionByCycle(sourceId: string, stopCycle: number): SourceRevisionRecord | null {
-    const row = this.db.get<RevisionRow>(
-      `${REVISION_SELECT}
-       WHERE source_id = ? AND revision_kind = 'ASSISTANT_STOP_OBSERVED' AND stop_cycle = ?`,
-      sourceId,
-      stopCycle,
-    );
-    return row === undefined ? null : this.toRevision(row);
-  }
-
-  findLatestRevision(sourceId: string): SourceRevisionRecord | null {
-    const row = this.db.get<RevisionRow>(
-      `${REVISION_SELECT} WHERE source_id = ? ORDER BY revision_seq DESC LIMIT 1`,
-      sourceId,
-    );
-    return row === undefined ? null : this.toRevision(row);
-  }
-
-  findRevisionsInSeqRange(
-    sourceId: string,
-    minRevisionSeq: number,
-    maxRevisionSeq: number,
-  ): SourceRevisionRecord[] {
-    return this.db
-      .all<RevisionRow>(
-        `${REVISION_SELECT}
-         WHERE source_id = ? AND revision_seq >= ? AND revision_seq <= ?
-         ORDER BY revision_seq`,
-        sourceId,
-        minRevisionSeq,
-        maxRevisionSeq,
-      )
-      .map((row) => this.toRevision(row));
-  }
-
-  findRevisionsAfter(
-    sourceId: string,
-    afterRevisionSeq: number,
-    limit: number,
-  ): SourceRevisionRecord[] {
-    return this.db
-      .all<RevisionRow>(
-        `${REVISION_SELECT}
-         WHERE source_id = ? AND revision_seq > ? ORDER BY revision_seq LIMIT ?`,
-        sourceId,
-        afterRevisionSeq,
-        limit,
-      )
-      .map((row) => this.toRevision(row));
-  }
-
-  findContentObjectByHash(sha256: string): { contentId: string } | null {
-    const row = this.db.get<{ content_id: string }>(
-      'SELECT content_id FROM se_content_objects WHERE sha256 = ?',
-      sha256,
-    );
-    return row === undefined ? null : { contentId: row.content_id };
-  }
-
-  insertContentObject(sha256: string, payload: string): string {
-    const contentId = randomUUID();
-    this.requireOne(
-      this.db.run(
-        'INSERT INTO se_content_objects (content_id, sha256, payload, created_at_ms) VALUES (?, ?, ?, ?)',
-        contentId,
-        sha256,
-        payload,
-        Date.now(),
-      ),
-    );
-    return contentId;
-  }
-
-  readContentObject(contentId: string): { sha256: string; payload: string } | null {
-    const row = this.db.get<{ sha256: string; payload: string }>(
-      'SELECT sha256, payload FROM se_content_objects WHERE content_id = ?',
-      contentId,
-    );
-    return row ?? null;
+    return rows.map((row) => ({
+      ...requireRevisionRow(row),
+      acceptanceSeq: row.acceptance_seq,
+      stopCycle: row.stop_cycle,
+    }));
   }
 
   insertRevision(input: {
     sourceId: string;
     parentSourceRevisionId: string | null;
     revisionSeq: number;
-    projectId: string | null;
-    revisionKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED';
-    turnId: string | null;
-    eventIdentityKey: string;
-    acceptanceSeq: number;
-    nativeTurnId: string;
-    stopCycle: number | null;
-    stopHookActive: boolean | null;
-    contentId: string;
-    agentSessionGeneration: number | null;
-    permissionGeneration: number | null;
-    deletionGenerationObserved: number | null;
+    revisionKind: SourceRevisionRecord['revisionKind'];
+    completeness: SourceRevisionRecord['completeness'];
+    contentId: string | null;
+    cwdHint: string | null;
+    nativeTurnId: string | null;
+    permissionGeneration: number;
+    deletionGenerationObserved: number;
     occurredAtMs: number | null;
     capturedAtMs: number | null;
-    receivedAtMs: number;
+    committedAtMs: number;
   }): SourceRevisionRecord {
     const sourceRevisionId = randomUUID();
-    this.requireOne(
-      this.db.run(
-        `INSERT INTO se_source_revisions (
-           source_revision_id, source_id, parent_source_revision_id,
-           revision_seq, project_id, revision_kind, completeness, turn_id,
-           event_identity_key, acceptance_seq, native_turn_id, stop_cycle,
-           stop_hook_active, content_id, agent_session_generation,
-           permission_generation, deletion_generation_observed, occurred_at_ms,
-           captured_at_ms, received_at_ms, committed_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, 'COMPLETE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        sourceRevisionId,
-        input.sourceId,
-        input.parentSourceRevisionId,
-        input.revisionSeq,
-        input.projectId,
-        input.revisionKind,
-        input.turnId,
-        input.eventIdentityKey,
-        input.acceptanceSeq,
-        input.nativeTurnId,
-        input.stopCycle,
-        input.stopHookActive === null ? null : input.stopHookActive ? 1 : 0,
-        input.contentId,
-        input.agentSessionGeneration,
-        input.permissionGeneration,
-        input.deletionGenerationObserved,
-        input.occurredAtMs,
-        input.capturedAtMs,
-        input.receivedAtMs,
-        Date.now(),
-      ),
+    this.db.run(
+      `INSERT INTO se_source_revisions (
+         source_revision_id, source_id, parent_source_revision_id, revision_seq,
+         revision_kind, completeness, content_id, cwd_hint, native_turn_id,
+         permission_generation_observed, deletion_generation_observed,
+         occurred_at_ms, captured_at_ms, committed_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      sourceRevisionId,
+      input.sourceId,
+      input.parentSourceRevisionId,
+      input.revisionSeq,
+      input.revisionKind,
+      input.completeness,
+      input.contentId,
+      input.cwdHint,
+      input.nativeTurnId,
+      input.permissionGeneration,
+      input.deletionGenerationObserved,
+      input.occurredAtMs,
+      input.capturedAtMs,
+      input.committedAtMs,
     );
     const created = this.findRevisionById(sourceRevisionId);
-    if (created === null) {
-      throw new SourceEvidenceStateCorrupt();
-    }
+    if (created === null) throw new SourceEvidenceStateCorrupt();
+    this.recordSourceChange(input.sourceId, input.committedAtMs);
     return created;
+  }
+
+  insertContentObject(sha256: string, payload: Buffer): string {
+    const contentId = randomUUID();
+    this.db.run(
+      `INSERT INTO se_content_objects
+         (content_id, sha256, byte_length, payload, created_at_ms, removed_at_ms)
+       VALUES (?, ?, ?, ?, ?, NULL)`,
+      contentId,
+      withoutPrefix(sha256),
+      payload.byteLength,
+      payload,
+      Date.now(),
+    );
+    return contentId;
+  }
+
+  readContentObject(contentId: string): { sha256: string; payload: Buffer } | null {
+    return this.db.get<{ sha256: string; payload: Buffer }>(
+      `SELECT sha256, payload FROM se_content_objects WHERE content_id = ? AND payload IS NOT NULL`,
+      contentId,
+    ) ?? null;
+  }
+
+  removeSourceContent(sourceId: string, removedAtMs: number): void {
+    removeSourceOwnedContent(this.db, sourceId, removedAtMs);
   }
 
   insertEvidence(input: {
     sourceRevisionId: string;
-    role: 'USER' | 'AGENT_GENERATED';
+    role: EvidenceRecord['role'];
     fragmentOrdinal: number;
-    projectId: string | null;
     agentRegistrationId: string | null;
+    createdAtMs: number;
   }): EvidenceRecord {
     const evidenceId = randomUUID();
-    this.requireOne(
-      this.db.run(
-        `INSERT INTO se_evidence (
-           evidence_id, source_revision_id, role, fragment_ordinal, project_id,
-           agent_registration_id, created_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        evidenceId,
-        input.sourceRevisionId,
-        input.role,
-        input.fragmentOrdinal,
-        input.projectId,
-        input.agentRegistrationId,
-        Date.now(),
-      ),
+    this.db.run(
+      `INSERT INTO se_evidence
+         (evidence_id, source_revision_id, role, fragment_ordinal, agent_registration_id, created_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      evidenceId,
+      input.sourceRevisionId,
+      input.role,
+      input.fragmentOrdinal,
+      input.agentRegistrationId,
+      input.createdAtMs,
     );
     const created = this.findEvidenceByRevision(input.sourceRevisionId);
-    if (created === null) {
-      throw new SourceEvidenceStateCorrupt();
-    }
+    if (created === null) throw new SourceEvidenceStateCorrupt();
     return created;
   }
 
   findEvidenceByRevision(sourceRevisionId: string): EvidenceRecord | null {
-    const row = this.db.get<EvidenceRow>(
-      `SELECT evidence_id, source_revision_id, role, fragment_ordinal, project_id,
-              agent_registration_id
-       FROM se_evidence WHERE source_revision_id = ? ORDER BY fragment_ordinal LIMIT 1`,
-      sourceRevisionId,
+    return evidenceFromRow(
+      this.db.get<EvidenceRow>(
+        `SELECT ${EVIDENCE_COLUMNS} FROM se_evidence WHERE source_revision_id = ?`,
+        sourceRevisionId,
+      ),
     );
-    if (row === undefined) {
-      return null;
-    }
-    const parsed = EvidenceRecordSchema.safeParse({
-      evidenceId: row.evidence_id,
-      sourceRevisionId: row.source_revision_id,
-      role: row.role,
-      fragmentOrdinal: row.fragment_ordinal,
-      projectId: row.project_id,
-      agentRegistrationId: row.agent_registration_id,
-    });
-    if (!parsed.success) {
-      throw new SourceEvidenceStateCorrupt();
-    }
-    return parsed.data;
   }
 
   insertEvidenceSpan(input: {
@@ -685,325 +608,190 @@ export class SqliteSourceEvidenceRepository implements SourceEvidenceRepository 
     quoteSha256: string;
     lineStart: number | null;
     lineEnd: number | null;
+    createdAtMs: number;
   }): EvidenceSpanRecord {
     const evidenceSpanId = randomUUID();
-    this.requireOne(
-      this.db.run(
-        `INSERT INTO se_evidence_spans (
-           evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte,
-           quote_sha256, line_start, line_end, created_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        evidenceSpanId,
-        input.evidenceId,
-        input.startUtf8Byte,
-        input.endUtf8Byte,
-        input.quoteSha256,
-        input.lineStart,
-        input.lineEnd,
-        Date.now(),
-      ),
+    this.db.run(
+      `INSERT INTO se_evidence_spans (
+         evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte,
+         quote_sha256, line_start, line_end, created_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      evidenceSpanId,
+      input.evidenceId,
+      input.startUtf8Byte,
+      input.endUtf8Byte,
+      withoutPrefix(input.quoteSha256),
+      input.lineStart,
+      input.lineEnd,
+      input.createdAtMs,
     );
-    const created = this.findSpansByEvidence(input.evidenceId).find(
-      (span) => span.evidenceSpanId === evidenceSpanId,
+    const created = this.db.get<SpanRow>(
+      `SELECT ${SPAN_COLUMNS} FROM se_evidence_spans WHERE evidence_span_id = ?`,
+      evidenceSpanId,
     );
-    if (created === undefined) {
-      throw new SourceEvidenceStateCorrupt();
-    }
-    return created;
+    return requireSpanRow(created);
   }
 
   findSpansByEvidence(evidenceId: string): EvidenceSpanRecord[] {
     return this.db
       .all<SpanRow>(
-        `SELECT evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte,
-                quote_sha256, line_start, line_end
-         FROM se_evidence_spans WHERE evidence_id = ?
-         ORDER BY start_utf8_byte, evidence_span_id`,
+        `SELECT ${SPAN_COLUMNS} FROM se_evidence_spans
+         WHERE evidence_id = ? ORDER BY start_utf8_byte, end_utf8_byte, evidence_span_id`,
         evidenceId,
       )
-      .map((row) => this.toSpan(row));
+      .map(requireSpanRow);
   }
 
   findSpanJoinsByIds(evidenceSpanIds: readonly string[]): EvidenceSpanJoin[] {
-    if (evidenceSpanIds.length === 0) {
-      return [];
-    }
-    const placeholders = evidenceSpanIds.map(() => '?').join(', ');
-    return this.db
-      .all<SpanJoinRow>(
-        `${SPAN_JOIN_SELECT} WHERE span.evidence_span_id IN (${placeholders})`,
-        ...evidenceSpanIds,
-      )
-      .map((row) => this.toSpanJoin(row));
-  }
-
-  findLatestSpanJoinByRole(projectId: string, role: 'AGENT_GENERATED'): EvidenceSpanJoin | null {
-    const row = this.db.get<SpanJoinRow>(
-      `${SPAN_JOIN_SELECT}
-       WHERE revision.project_id = ? AND evidence.role = ?
-       ORDER BY revision.acceptance_seq DESC, span.evidence_span_id DESC
-       LIMIT 1`,
-      projectId,
-      role,
+    if (evidenceSpanIds.length === 0) return [];
+    return this.spanJoins(
+      `span.evidence_span_id IN (${placeholders(evidenceSpanIds.length)})`,
+      [...evidenceSpanIds],
     );
-    return row === undefined ? null : this.toSpanJoin(row);
   }
 
   findSpanJoinsByRevisionIds(sourceRevisionIds: readonly string[]): EvidenceSpanJoin[] {
-    if (sourceRevisionIds.length === 0) {
-      return [];
-    }
-    const placeholders = sourceRevisionIds.map(() => '?').join(', ');
-    return this.db
-      .all<SpanJoinRow>(
-        `${SPAN_JOIN_SELECT}
-         WHERE evidence.source_revision_id IN (${placeholders})
-         ORDER BY revision.revision_seq, evidence.fragment_ordinal, span.start_utf8_byte`,
-        ...sourceRevisionIds,
-      )
-      .map((row) => this.toSpanJoin(row));
+    if (sourceRevisionIds.length === 0) return [];
+    return this.spanJoins(
+      `revision.source_revision_id IN (${placeholders(sourceRevisionIds.length)})`,
+      [...sourceRevisionIds],
+    );
   }
 
+  findLatestSpanJoinByRole(role: 'AGENT_GENERATED'): EvidenceSpanJoin | null {
+    return this.spanJoins('evidence.role = ?', [role], 'inbox.acceptance_seq DESC, span.start_utf8_byte DESC', 1)[0] ?? null;
+  }
+
+  findEvidenceJoinsContainingText(quote: string): EvidenceContentJoin[] {
+    const rows = this.db.all<ContentJoinRow>(
+      EXACT_QUOTE_CONTENT_JOINS_SQL,
+      Buffer.from(quote, 'utf8'),
+    );
+    return rows.map(requireContentJoinRow);
+  }
+
+  findImportByRequestId(importRequestId: string): FileImportReceipt | null {
+    return importReceiptFromRow(
+      this.db.get<ImportRow>(IMPORT_RECEIPT_SELECT, importRequestId),
+    );
+  }
+
+  insertImportReceipt(input: {
+    importRequestId: string;
+    userId: string;
+    sourceId: string;
+    fileOriginId: string;
+    mode: ImportFileMode;
+    originalSha256: string;
+    canonicalSha256: string;
+    distillationOperationId: string | null;
+    createdAtMs: number;
+  }): FileImportReceipt {
+    insertImportReceiptRow(this.db, input);
+    const created = this.findImportByRequestId(input.importRequestId);
+    if (created === null) throw new SourceEvidenceStateCorrupt();
+    return created;
+  }
+
+  bindImportDistillationOperation(importRequestId: string, operationId: string): boolean {
+    return this.db.run(
+      `UPDATE se_import_receipts SET distillation_operation_id = ?
+       WHERE import_request_id = ? AND distillation_operation_id IS NULL`,
+      operationId,
+      importRequestId,
+    ).changes === 1;
+  }
+
+  bindImportDistillationTerminalResult(
+    importRequestId: string,
+    operationId: string,
+    terminalResult: string,
+    completedAtMs: number,
+  ): boolean {
+    return bindImportTerminalResult(
+      this.db,
+      importRequestId,
+      operationId,
+      terminalResult,
+      completedAtMs,
+    );
+  }
+
+  markSourceDeletePending(sourceId: string, expectedGeneration: number): boolean {
+    const changed = this.db.run(
+      `UPDATE se_sources
+       SET lifecycle_state = 'DELETE_PENDING', source_generation = source_generation + 1
+       WHERE source_id = ? AND source_generation = ? AND lifecycle_state = 'ACTIVE'`,
+      sourceId,
+      expectedGeneration,
+    ).changes === 1;
+    if (changed) this.recordSourceChange(sourceId, Date.now());
+    return changed;
+  }
+
+  markSourceContentRemoved(sourceId: string, expectedGeneration: number): boolean {
+    const changed = this.db.run(
+      `UPDATE se_sources SET lifecycle_state = 'CONTENT_REMOVED'
+       WHERE source_id = ? AND source_generation = ? AND lifecycle_state = 'DELETE_PENDING'`,
+      sourceId,
+      expectedGeneration,
+    ).changes === 1;
+    if (changed) this.recordSourceChange(sourceId, Date.now());
+    return changed;
+  }
   listSourceRevisionIds(sourceId: string): readonly string[] {
     return this.db
       .all<{ source_revision_id: string }>(
         `SELECT source_revision_id FROM se_source_revisions
-         WHERE source_id = ? ORDER BY revision_seq, source_revision_id`,
+         WHERE source_id = ? ORDER BY revision_seq`,
         sourceId,
       )
       .map((row) => row.source_revision_id);
   }
 
-  findEvidenceJoinsContainingText(projectId: string, quote: string): EvidenceContentJoin[] {
-    // Two rows are enough to distinguish zero / exactly one / ambiguous; the
-    // owner re-verifies every candidate byte-for-byte before resolving.
-    return this.db
-      .all<ContentJoinRow>(
-        `SELECT evidence.evidence_id, evidence.source_revision_id, revision.source_id,
-                revision.revision_seq, evidence.fragment_ordinal, evidence.role,
-                revision.project_id AS revision_project_id,
-                revision.occurred_at_ms, revision.captured_at_ms, revision.received_at_ms,
-                revision.content_id
-         FROM se_evidence AS evidence
-         JOIN se_source_revisions AS revision
-           ON revision.source_revision_id = evidence.source_revision_id
-         JOIN se_content_objects AS content ON content.content_id = revision.content_id
-         WHERE revision.project_id = ? AND instr(content.payload, ?) > 0
-         ORDER BY evidence.evidence_id
-         LIMIT 2`,
-        projectId,
-        quote,
-      )
-      .map((row) => {
-        const parsed = EvidenceContentJoinSchema.safeParse({
-          evidenceId: row.evidence_id,
-          sourceRevisionId: row.source_revision_id,
-          sourceId: row.source_id,
-          revisionSeq: row.revision_seq,
-          fragmentOrdinal: row.fragment_ordinal,
-          role: row.role,
-          revisionProjectId: row.revision_project_id,
-          occurredAtMs: row.occurred_at_ms,
-          capturedAtMs: row.captured_at_ms,
-          receivedAtMs: row.received_at_ms,
-          contentId: row.content_id,
-        });
-        if (!parsed.success) {
-          throw new SourceEvidenceStateCorrupt();
-        }
-        return parsed.data;
-      });
-  }
-
-  deleteSourcesByKeyUpToGeneration(sourceKey: string, maxSourceGeneration: number): void {
-    this.deleteSourceRows(
-      `SELECT source_id FROM se_sources
-       WHERE source_key = ? AND source_generation <= ?`,
-      [sourceKey, maxSourceGeneration],
+  private spanJoins(
+    predicate: string,
+    parameters: SqliteValue[],
+    order = 'revision.revision_seq, evidence.fragment_ordinal, span.start_utf8_byte',
+    limit?: number,
+  ): EvidenceSpanJoin[] {
+    const rows = this.db.all<SpanJoinRow>(
+      spanJoinSql(predicate, order, limit !== undefined),
+      ...parameters,
+      ...(limit === undefined ? [] : [limit]),
     );
+    return rows.map(requireSpanJoinRow);
   }
 
-  recordDeletedFileImportRequestsForSource(input: {
-    sourceId: string;
-    deletionGeneration: number;
-    deletedAtMs: number;
-  }): void {
-    this.db.run(
-      `INSERT OR IGNORE INTO se_deleted_file_import_requests
-         (import_request_id, source_id, project_id, user_id, original_sha256,
-          deletion_generation, deleted_at_ms)
-       SELECT operation.import_request_id, operation.source_id, operation.project_id,
-              operation.user_id, operation.original_sha256, ?, ?
-       FROM se_import_operations AS operation
-       WHERE operation.source_id = ?`,
-      input.deletionGeneration,
-      input.deletedAtMs,
-      input.sourceId,
-    );
-  }
-
-  deleteSourceByIdUpToGeneration(sourceId: string, maxSourceGeneration: number): void {
-    this.deleteSourceRows(
-      `SELECT source_id FROM se_sources
-       WHERE source_id = ? AND source_generation <= ?`,
-      [sourceId, maxSourceGeneration],
-    );
-  }
-
-  deleteLegacySourcesUpToGeneration(
-    agentRegistrationId: string,
-    nativeSessionId: string,
-    maxSourceGeneration: number,
+  private finishConnectorInbox(
+    inboxId: string,
+    claimToken: string,
+    status: 'discarded' | 'failed',
+    errorCode: string,
+    incrementRetryCount: boolean,
   ): void {
-    this.deleteSourceRows(
-      `SELECT source.source_id FROM se_sources AS source
-       JOIN se_conversation_sources AS conversation
-         ON conversation.source_id = source.source_id
-       WHERE conversation.turn_id IS NULL
-         AND conversation.agent_registration_id = ?
-         AND conversation.native_session_id = ?
-         AND source.source_generation <= ?`,
-      [agentRegistrationId, nativeSessionId, maxSourceGeneration],
-    );
+    this.requireConnectorInboxTransition(this.db.run(
+      FINISH_CONNECTOR_INBOX_SQL,
+      status,
+      Date.now(),
+      errorCode,
+      incrementRetryCount ? 1 : 0,
+      inboxId,
+      claimToken,
+    ).changes);
   }
 
-  private deleteSourceRows(sql: string, parameters: readonly SqliteValue[]): void {
-    const sources = this.db.all<{ source_id: string }>(sql, ...parameters);
-    for (const source of sources) {
-      const contents = this.db.all<{ content_id: string }>(
-        'SELECT DISTINCT content_id FROM se_source_revisions WHERE source_id = ?',
-        source.source_id,
-      );
-      this.db.run(
-        `DELETE FROM se_evidence_spans WHERE evidence_id IN (
-           SELECT evidence_id FROM se_evidence WHERE source_revision_id IN (
-             SELECT source_revision_id FROM se_source_revisions WHERE source_id = ?))`,
-        source.source_id,
-      );
-      this.db.run(
-        `DELETE FROM se_evidence WHERE source_revision_id IN (
-           SELECT source_revision_id FROM se_source_revisions WHERE source_id = ?)`,
-        source.source_id,
-      );
-      this.db.run('DELETE FROM se_source_revisions WHERE source_id = ?', source.source_id);
-      for (const content of contents) {
-        const stillUsed = this.db.get<{ n: number }>(
-          'SELECT COUNT(*) AS n FROM se_source_revisions WHERE content_id = ?',
-          content.content_id,
-        );
-        if ((stillUsed?.n ?? 0) === 0) {
-          this.db.run('DELETE FROM se_content_objects WHERE content_id = ?', content.content_id);
-        }
-      }
-      this.db.run('DELETE FROM se_conversation_sources WHERE source_id = ?', source.source_id);
-      this.db.run('DELETE FROM se_file_sources WHERE source_id = ?', source.source_id);
-      this.db.run('DELETE FROM se_import_operations WHERE source_id = ?', source.source_id);
-      this.db.run('DELETE FROM se_source_aliases WHERE source_id = ?', source.source_id);
-      this.db.run('DELETE FROM se_sources WHERE source_id = ?', source.source_id);
-    }
+  private requireConnectorInboxTransition(changes: number): void {
+    if (changes !== 1) throw new SourceEvidenceStateCorrupt();
   }
 
-  private requireOne(result: { changes: number }): void {
-    if (result.changes !== 1) {
-      throw new SourceEvidenceStateCorrupt();
-    }
-  }
-
-  private toSource(row: SourceRow): SourceRecord {
-    const parsed = SourceRecordSchema.safeParse({
-      sourceId: row.source_id,
-      sourceKind: row.source_kind,
-      sourceKey: row.source_key,
-      projectId: row.project_id,
-      projectStatus: row.project_status,
-      sourceGeneration: row.source_generation,
-      turnId: row.turn_id,
-      agentRegistrationId: row.agent_registration_id,
-      connectorInstallationId: row.connector_installation_id,
-      nativeSessionId: row.native_session_id,
-      nativeTurnId: row.native_turn_id,
+  private recordSourceChange(sourceId: string, createdAtMs: number): void {
+    this.readModels.recordOwnerChange({
+      space: 'sources',
+      ownerKind: 'SOURCE',
+      ownerObjectId: sourceId,
+      dueAtMs: createdAtMs,
+      createdAtMs,
     });
-    if (!parsed.success) {
-      throw new SourceEvidenceStateCorrupt();
-    }
-    return parsed.data;
-  }
-
-  private toRevision(row: RevisionRow): SourceRevisionRecord {
-    const parsed = SourceRevisionRecordSchema.safeParse({
-      sourceRevisionId: row.source_revision_id,
-      sourceId: row.source_id,
-      parentSourceRevisionId: row.parent_source_revision_id,
-      revisionSeq: row.revision_seq,
-      projectId: row.project_id,
-      revisionKind: row.revision_kind,
-      completeness: row.completeness,
-      turnId: row.turn_id,
-      eventIdentityKey: row.event_identity_key,
-      acceptanceSeq: row.acceptance_seq,
-      nativeTurnId: row.native_turn_id,
-      stopCycle: row.stop_cycle,
-      stopHookActive:
-        row.stop_hook_active === null
-          ? null
-          : row.stop_hook_active === 1
-            ? true
-            : row.stop_hook_active === 0
-              ? false
-              : row.stop_hook_active,
-      contentId: row.content_id,
-      agentSessionGeneration: row.agent_session_generation,
-      permissionGeneration: row.permission_generation,
-      deletionGenerationObserved: row.deletion_generation_observed,
-      occurredAtMs: row.occurred_at_ms,
-      capturedAtMs: row.captured_at_ms,
-      receivedAtMs: row.received_at_ms,
-    });
-    if (!parsed.success) {
-      throw new SourceEvidenceStateCorrupt();
-    }
-    return parsed.data;
-  }
-
-  private toSpan(row: SpanRow): EvidenceSpanRecord {
-    const parsed = EvidenceSpanRecordSchema.safeParse({
-      evidenceSpanId: row.evidence_span_id,
-      evidenceId: row.evidence_id,
-      startUtf8Byte: row.start_utf8_byte,
-      endUtf8Byte: row.end_utf8_byte,
-      quoteSha256: row.quote_sha256,
-      lineStart: row.line_start,
-      lineEnd: row.line_end,
-    });
-    if (!parsed.success) {
-      throw new SourceEvidenceStateCorrupt();
-    }
-    return parsed.data;
-  }
-
-  private toSpanJoin(row: SpanJoinRow): EvidenceSpanJoin {
-    const parsed = EvidenceSpanJoinSchema.safeParse({
-      evidenceSpanId: row.evidence_span_id,
-      evidenceId: row.evidence_id,
-      sourceRevisionId: row.source_revision_id,
-      sourceId: row.source_id,
-      revisionSeq: row.revision_seq,
-      fragmentOrdinal: row.fragment_ordinal,
-      role: row.role,
-      revisionProjectId: row.revision_project_id,
-      contentId: row.content_id,
-      occurredAtMs: row.occurred_at_ms,
-      capturedAtMs: row.captured_at_ms,
-      receivedAtMs: row.received_at_ms,
-      startUtf8Byte: row.start_utf8_byte,
-      endUtf8Byte: row.end_utf8_byte,
-      quoteSha256: row.quote_sha256,
-      lineStart: row.line_start,
-      lineEnd: row.line_end,
-    });
-    if (!parsed.success) {
-      throw new SourceEvidenceStateCorrupt();
-    }
-    return parsed.data;
   }
 }

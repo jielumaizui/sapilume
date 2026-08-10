@@ -34,23 +34,13 @@ import {
   AgentRegistrationUnknown,
   ModelProfileEndpointInvalid,
   ModelProfileUnknown,
-  ProjectNameConflict,
-  ProjectNameInvalid,
-  ProjectUnknown,
   UserControlStateCorrupt,
   UserControlTransitionInvalid,
   type UserControlState,
 } from '../../modules/user-control/user-control.js';
 import {
-  AgentDefaultProjectCommandSchema,
   AgentPreferenceCommandSchema,
-  AgentProjectMappingCommandSchema,
-  AgentProjectMappingRemoveCommandSchema,
   AgentRebindCommandSchema,
-  ProjectCommandResponseSchema,
-  ProjectCreateCommandSchema,
-  ProjectRenameCommandSchema,
-  ProjectSelectCommandSchema,
   UserControlCommandResponseSchema,
   UserControlEmptyCommandSchema,
   UserControlLocaleCommandSchema,
@@ -76,23 +66,6 @@ type UserControlRouteContext = VerticalRouteContext<
   | 'userControl',
   'requireWebSession'
 >;
-
-function projectCommandResponse(context: UserControlRouteContext, reply: FastifyReply, operation: () => unknown) {
-  const { options, sendError } = context;
-  try {
-    operation();
-    return ProjectCommandResponseSchema.parse({
-      userControl: options.userControl.getState(),
-      projects: options.userControl.listProjects(),
-    });
-  } catch (error) {
-    if (error instanceof ProjectNameInvalid) return sendError(reply, 400, error.code);
-    if (error instanceof ProjectNameConflict) return sendError(reply, 409, error.code);
-    if (error instanceof ProjectUnknown) return sendError(reply, 404, error.code);
-    if (error instanceof UserControlStateCorrupt) return sendError(reply, 500, error.code);
-    throw error;
-  }
-}
 
 export function registerUserControlRoutes(context: UserControlRouteContext): void {
   const { app, options, requireWebSession, sendError } = context;
@@ -137,36 +110,6 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
     return userControlResponse(reply, () => options.userControl.restartOnboarding(), sendError);
   });
 
-  app.post('/api/v1/user-control/projects', async (request, reply) => {
-    const parsed = ProjectCreateCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'PROJECT_COMMAND_INVALID');
-    return projectCommandResponse(
-      context,
-      reply,
-      () => options.userControl.createProject(parsed.data.name)
-    );
-  });
-
-  app.post('/api/v1/user-control/projects/rename', async (request, reply) => {
-    const parsed = ProjectRenameCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'PROJECT_COMMAND_INVALID');
-    return projectCommandResponse(
-      context,
-      reply,
-      () => options.userControl.renameProject(parsed.data.projectId, parsed.data.name)
-    );
-  });
-
-  app.post('/api/v1/user-control/projects/select', async (request, reply) => {
-    const parsed = ProjectSelectCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'PROJECT_COMMAND_INVALID');
-    return projectCommandResponse(
-      context,
-      reply,
-      () => options.userControl.selectProject(parsed.data.projectId)
-    );
-  });
-
   app.post('/api/v1/user-control/agents/preference', async (request, reply) => {
     const parsed = AgentPreferenceCommandSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
@@ -191,58 +134,6 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
       if (error instanceof UserControlStateCorrupt) return sendError(reply, 500, error.code);
       throw error;
     }
-    return AgentsCommandResponseSchema.parse({
-      agents: options.agentGateway.listAgents(),
-      needsAttention: options.needsAttention.listOpen(),
-      diagnostics: options.diagnosticsReadModel.summary(),
-    });
-  });
-
-  app.post('/api/v1/user-control/agents/default-project', async (request, reply) => {
-    const parsed = AgentDefaultProjectCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
-    try {
-      options.userControl.setAgentDefaultProject(
-        parsed.data.agentRegistrationId,
-        parsed.data.projectId,
-      );
-    } catch (error) {
-      if (error instanceof AgentRegistrationUnknown || error instanceof ProjectUnknown) {
-        return sendError(reply, 404, error.code);
-      }
-      if (error instanceof UserControlStateCorrupt) return sendError(reply, 500, error.code);
-      throw error;
-    }
-    return AgentsCommandResponseSchema.parse({
-      agents: options.agentGateway.listAgents(),
-      needsAttention: options.needsAttention.listOpen(),
-      diagnostics: options.diagnosticsReadModel.summary(),
-    });
-  });
-
-  app.post('/api/v1/user-control/agents/project-mappings', async (request, reply) => {
-    const parsed = AgentProjectMappingCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
-    try {
-      options.userControl.upsertAgentProjectMapping(parsed.data);
-    } catch (error) {
-      if (error instanceof AgentRegistrationUnknown || error instanceof ProjectUnknown) {
-        return sendError(reply, 404, error.code);
-      }
-      if (error instanceof UserControlStateCorrupt) return sendError(reply, 500, error.code);
-      throw error;
-    }
-    return AgentsCommandResponseSchema.parse({
-      agents: options.agentGateway.listAgents(),
-      needsAttention: options.needsAttention.listOpen(),
-      diagnostics: options.diagnosticsReadModel.summary(),
-    });
-  });
-
-  app.post('/api/v1/user-control/agents/project-mappings/remove', async (request, reply) => {
-    const parsed = AgentProjectMappingRemoveCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
-    options.userControl.removeAgentProjectMapping(parsed.data.mappingId);
     return AgentsCommandResponseSchema.parse({
       agents: options.agentGateway.listAgents(),
       needsAttention: options.needsAttention.listOpen(),

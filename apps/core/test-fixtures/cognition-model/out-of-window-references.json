@@ -5,10 +5,12 @@
       "type": "OperationalLearning",
       "targetSpanIds": ["user-span-999"],
       "sourceRevisionIds": ["user-revision-999"],
-      "uncertainty": "MEDIUM",
-      "scope": "PROJECT",
+      "applicability": { "summary": "synthetic", "activities": [], "objects": [], "toolsTechnologies": [], "environments": [], "audiences": [] },
       "allowedInfluence": ["RETRIEVAL"],
-      "persistence": "DURABLE",
+      "temporalValidity": { "kind": "STANDING" },
+      "assertionStatus": "AUTO_DERIVED",
+      "confidence": 0.5,
+      "rationaleSummary": "Synthetic reference test.",
       "relation": null
     }
   ]

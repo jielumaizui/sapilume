@@ -5,20 +5,18 @@ import {
   COGNITION_COMMAND_TARGET_REFS_MAX,
   COGNITION_COMMAND_TEXT_MAX_CHARS,
   CognitionCommandKindSchema,
-  CognitionCommandScopeSchema,
   refineCognitionCommandIntent,
   type CognitionCommandKind,
-  type CognitionCommandScope,
 } from '@sapilume/contracts/cognition-command-contract';
 import {
   canonicalTemporalValidity,
+  type ApplicabilityProfile,
   type AllowedInfluence,
   type CognitionType,
+  type ProposedCognitionType,
   type TemporalValidity,
 } from './cognition-model-port.js';
 import type { EvidenceRole } from '../source-evidence/source-evidence-contract.js';
-export const EffectiveCognitionScopeSchema = CognitionCommandScopeSchema;
-export type EffectiveCognitionScope = CognitionCommandScope;
 export { TYPE_ALLOWED_INFLUENCE } from './cognition-model-port.js';
 
 /**
@@ -34,7 +32,7 @@ export type CognitionChannel = z.infer<typeof CognitionChannelSchema>;
 
 export { CognitionCommandKindSchema, type CognitionCommandKind };
 
-/** The fixed operation state machine (implementation plan §11 F1-05). */
+/** The global cognition operation state machine. */
 export const CognitionOperationStateSchema = z.enum([
   'received',
   'waiting_for_evidence',
@@ -44,7 +42,6 @@ export const CognitionOperationStateSchema = z.enum([
   'applying',
   'completed',
   'needs_target',
-  'needs_scope',
   'blocked_model_setup',
   'blocked_permission',
   'conflict',
@@ -56,7 +53,6 @@ export type CognitionOperationState = z.infer<typeof CognitionOperationStateSche
 export const COGNITION_TERMINAL_STATES = [
   'completed',
   'needs_target',
-  'needs_scope',
   'blocked_model_setup',
   'blocked_permission',
   'conflict',
@@ -71,7 +67,6 @@ export const ExplicitCommandResultSchema = z.enum([
   'SAVED_WITH_LIMITS',
   'NO_CHANGE',
   'NEEDS_TARGET',
-  'NEEDS_SCOPE',
   'MODEL_SETUP_REQUIRED',
   'MODEL_PERMISSION_REQUIRED',
   'CONFLICT_RETRY_REQUIRED',
@@ -83,7 +78,6 @@ export type ExplicitCommandResult = z.infer<typeof ExplicitCommandResultSchema>;
 /** Terminal operation state → final result; none of these is a success. */
 export const TERMINAL_STATE_TO_FINAL_RESULT = {
   needs_target: 'NEEDS_TARGET',
-  needs_scope: 'NEEDS_SCOPE',
   blocked_model_setup: 'MODEL_SETUP_REQUIRED',
   blocked_permission: 'MODEL_PERMISSION_REQUIRED',
   conflict: 'CONFLICT_RETRY_REQUIRED',
@@ -92,10 +86,10 @@ export const TERMINAL_STATE_TO_FINAL_RESULT = {
 } as const satisfies Record<Exclude<CognitionTerminalState, 'completed'>, ExplicitCommandResult>;
 
 /** The version stamped on every trigger this processor produces. */
-export const COGNITION_PROCESSOR_VERSION = 'f1-explicit-cognition-v1';
+export const COGNITION_PROCESSOR_VERSION = 'global-explicit-cognition-v1';
 
 /** The version stamped on automatic coverage work (F1-06). */
-export const COGNITION_AUTOMATIC_PROCESSOR_VERSION = 'f1-automatic-coverage-v1';
+export const COGNITION_AUTOMATIC_PROCESSOR_VERSION = 'global-automatic-coverage-v1';
 
 /** Explicit commands outrank every later lane user (F1-06 file/automatic). */
 export const COGNITION_EXPLICIT_COMMAND_PRIORITY = 100;
@@ -138,11 +132,11 @@ export type CognitionAssertion = z.infer<typeof CognitionAssertionSchema>;
  * become a UserDirective, and F1 has no verified-observation chain, so
  * OperationalLearning is unreachable.
  */
-export const SOURCE_ROLE_ALLOWED_TYPES: Readonly<Record<EvidenceRole, readonly CognitionType[]>> = {
+export const SOURCE_ROLE_ALLOWED_TYPES: Readonly<Record<EvidenceRole, readonly ProposedCognitionType[]>> = {
   USER: [
     'UserPreference',
     'UserDirective',
-    'ProjectDecision',
+    'UserDecision',
     'UserBelief',
     'WorldClaim',
     'ProcedureHypothesis',
@@ -150,13 +144,22 @@ export const SOURCE_ROLE_ALLOWED_TYPES: Readonly<Record<EvidenceRole, readonly C
   AGENT_GENERATED: [
     'UserPreference',
     'UserDirective',
-    'ProjectDecision',
+    'UserDecision',
     'UserBelief',
     'WorldClaim',
     'ProcedureHypothesis',
   ],
   DOCUMENT: ['WorldClaim', 'ProcedureHypothesis'],
-  VERIFIED_OBSERVATION: ['OperationalLearning'],
+  OBSERVATION: ['OperationalLearning'],
+  COMMAND: [
+    'UserPreference',
+    'UserDirective',
+    'UserDecision',
+    'UserBelief',
+    'WorldClaim',
+    'OperationalLearning',
+    'ProcedureHypothesis',
+  ],
 };
 
 /** The target of one explicit command, in the fixed priority order. */
@@ -183,10 +186,6 @@ export const CognitionTargetHintSchema = z.discriminatedUnion('kind', [
        */
       kind: z.literal('COGNITION_ID'),
       cognitionId: z.string().min(1),
-      requestedScope: EffectiveCognitionScopeSchema.optional(),
-      scopeAgentRegistrationId: z.string().min(1).nullable().optional(),
-      /** Minted only by the browser's confirmed scope dialog. */
-      scopeAuthorizationBasis: z.enum(['BROWSER_SCOPE_DIALOG']).optional(),
       expectedRevisionId: z.string().min(1).optional(),
     })
     .strict(),
@@ -209,12 +208,6 @@ function refineCognitionSubmitRequest(
       evidenceRefs: target?.kind === 'EVIDENCE_REFS' ? target.evidenceSpanIds : null,
       exactQuote: target?.kind === 'EXACT_QUOTE' ? target.quote : null,
       cognitionId: target?.kind === 'COGNITION_ID' ? target.cognitionId : null,
-      requestedScope: target?.kind === 'COGNITION_ID' ? (target.requestedScope ?? null) : null,
-      scopeAgentRegistrationId:
-        target?.kind === 'COGNITION_ID' ? (target.scopeAgentRegistrationId ?? null) : null,
-      browserUserGlobalConfirmed:
-        target?.kind === 'COGNITION_ID' &&
-        target.scopeAuthorizationBasis === 'BROWSER_SCOPE_DIALOG',
     },
     context,
   );
@@ -225,43 +218,17 @@ function refineCognitionSubmitRequest(
       message: 'browser commands carry no agent identity; connector commands require one',
     });
   }
-  if (
-    request.kind !== 'CHANGE_SCOPE' &&
-    target?.kind === 'COGNITION_ID' &&
-    (target.requestedScope !== undefined ||
-      target.scopeAgentRegistrationId !== undefined ||
-      target.scopeAuthorizationBasis !== undefined)
-  ) {
-    context.addIssue({
-      code: 'custom',
-      path: ['targetHint', 'requestedScope'],
-      message: 'only a scope change carries an effective scope',
-    });
-  }
-  if (
-    target?.kind === 'COGNITION_ID' &&
-    target.scopeAuthorizationBasis !== undefined &&
-    (request.channel !== 'BROWSER' || target.requestedScope !== 'USER_GLOBAL')
-  ) {
-    context.addIssue({
-      code: 'custom',
-      path: ['targetHint', 'scopeAuthorizationBasis'],
-      message: 'only a browser-confirmed user-global scope may carry a scope authorization basis',
-    });
-  }
 }
 
 /**
- * The one domain submit input. The project is already resolved by the
- * caller (browser body or the Core-resolved cwd hint); a null project can
- * only terminate as NEEDS_SCOPE.
+ * The one global domain submit input. Applicability is interpreted by
+ * Cognition and cannot create a permission or a second cognition space.
  */
 export const CognitionSubmitRequestSchema = z
   .object({
     kind: CognitionCommandKindSchema,
     channel: CognitionChannelSchema,
     commandText: z.string().min(1).max(COGNITION_COMMAND_TEXT_MAX_CHARS),
-    projectId: z.string().min(1).nullable(),
     callerIdempotencyKey: z.string().min(1).max(COGNITION_CALLER_IDEMPOTENCY_KEY_MAX_CHARS),
     agentRegistrationId: z.string().min(1).nullable(),
     targetHint: CognitionTargetHintSchema.nullable(),
@@ -284,7 +251,6 @@ export interface CognitionCommandView {
   readonly channel: CognitionChannel;
   readonly kind: CognitionCommandKind;
   readonly state: CognitionOperationState;
-  readonly projectId: string | null;
   readonly finalResult: ExplicitCommandResult | null;
   readonly finalCognitionId: string | null;
   readonly finalDetailCode: string | null;
@@ -316,17 +282,15 @@ export function normalizeStatementText(statement: string): string {
 
 /**
  * The channel-independent Proposal identity (detailed design §13.2): source
- * revision + normalized span set + statement digest + type + effective scope
+ * revision + normalized span set + statement digest + type + applicability
  * + temporal validity. Never a channel, request id or model call id.
  */
 export function cognitionProposalIdentity(input: {
   readonly sourceRevisionIds: readonly string[];
   readonly evidenceSpanIds: readonly string[];
   readonly statement: string;
-  readonly type: CognitionType;
-  readonly effectiveScope: EffectiveCognitionScope;
-  readonly scopeProjectId: string;
-  readonly scopeAgentRegistrationId: string | null;
+  readonly type: ProposedCognitionType;
+  readonly applicability: ApplicabilityProfile;
   readonly temporalValidity: TemporalValidity;
 }): string {
   const canonical = {
@@ -336,9 +300,7 @@ export function cognitionProposalIdentity(input: {
       .update(normalizeStatementText(input.statement), 'utf8')
       .digest('hex')}`,
     type: input.type,
-    effectiveScope: input.effectiveScope,
-    scopeProjectId: input.scopeProjectId,
-    scopeAgentRegistrationId: input.scopeAgentRegistrationId,
+    applicability: input.applicability,
     temporalValidity: canonicalTemporalValidity(input.temporalValidity),
   };
   return `sha256:${createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex')}`;
@@ -351,7 +313,7 @@ export function cognitionProposalIdentity(input: {
 
 /**
  * The durable subject identity of automatic coverage. A conversation stream
- * is exactly agent + installation + native session + Project — any member
+ * is exactly agent + installation + native session — any member
  * change opens a new stream; a file subject is exactly one source revision.
  */
 export interface ConversationStreamRef {
@@ -359,13 +321,11 @@ export interface ConversationStreamRef {
   readonly agentRegistrationId: string;
   readonly connectorInstallationId: string;
   readonly nativeSessionId: string;
-  readonly projectId: string;
 }
 
 export interface FileDistillationRef {
   readonly kind: 'FILE_DISTILLATION';
   readonly sourceRevisionId: string;
-  readonly projectId: string;
 }
 
 export type DistillationSubjectRef = ConversationStreamRef | FileDistillationRef;
@@ -378,7 +338,6 @@ export function distillationSubjectKey(ref: DistillationSubjectRef): string {
         ref.agentRegistrationId,
         ref.connectorInstallationId,
         ref.nativeSessionId,
-        ref.projectId,
       ].join('\u0000')
     : ['file', ref.sourceRevisionId].join('\u0000');
 }
@@ -389,25 +348,16 @@ export const COGNITION_RELATION_CANDIDATE_LIMIT = 8;
 /**
  * One candidate query: the owner prefilter facts plus the match text.
  *
- * Two fixed modes (implementation plan §11 F1-07):
- * - the dedupe close (`scopeMatch: 'EXACT'`, concrete type): an Agent-scoped
- *   query sees only that Agent's rows, so a reinforcement target is always
- *   scope-exact at the FTS layer too;
- * - the request-time recall (`scopeMatch: 'COMPATIBLE'`, `type: null` because
- *   the model has not judged one yet): an Agent-scoped query sees that
- *   Agent's rows plus the project-wide rows, so a scoped variant (NARROWS)
- *   target is discoverable. Every recalled candidate is re-judged against
- *   the owner truth before it enters the model request.
- * A null query Agent only ever sees project-wide rows in both modes.
+ * Global lexical recall has no visibility scope. Concrete type narrows the
+ * dedupe close; a null type supports request-time recall before the model has
+ * judged one. Every candidate is re-judged against owner truth before it
+ * enters the model request.
  * Temporal compatibility is structural equality: a candidate with a
  * different validity interval is never a semantic-reinforcement target.
  */
 export interface CognitionRelationCandidateQuery {
   readonly statement: string;
   readonly type: CognitionType | null;
-  readonly scopeProjectId: string;
-  readonly scopeAgentRegistrationId: string | null;
-  readonly scopeMatch: 'EXACT' | 'COMPATIBLE';
   readonly limit: number;
 }
 
@@ -446,9 +396,7 @@ export interface CognitionLexicalProjection {
   readonly cognitionId: string;
   readonly statement: string;
   readonly type: CognitionType;
-  readonly effectiveScope: EffectiveCognitionScope;
-  readonly scopeProjectId: string;
-  readonly scopeAgentRegistrationId: string | null;
+  readonly applicability: ApplicabilityProfile;
   readonly temporalValidity: TemporalValidity;
 }
 
@@ -499,13 +447,12 @@ export interface CurrentCognitionRevision {
   readonly cognitionId: string;
   readonly statement: string;
   readonly type: CognitionType;
-  readonly effectiveScope: EffectiveCognitionScope;
-  readonly scopeProjectId: string;
-  readonly scopeAgentRegistrationId: string | null;
+  readonly applicability: ApplicabilityProfile;
   readonly allowedInfluence: readonly AllowedInfluence[];
   readonly temporalValidity: TemporalValidity;
-  readonly uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
+  readonly uncertainty: number;
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+  readonly provenanceHealth: 'HEALTHY' | 'DEGRADED' | 'MISSING';
   /** Immutable revision timestamp; Context uses it only as a stable rank tie-breaker. */
   readonly revisionCreatedAtMs: number;
   /** Source ids are Context invalidation facts, not a second provenance store. */

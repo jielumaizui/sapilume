@@ -9,6 +9,7 @@ import type { CognitionDependencies } from './cognition-dependencies.js';
 import {
   temporalValidityEquals,
   canonicalTemporalValidity,
+  type ApplicabilityProfile,
   type CognitionModelCandidateRevision,
   type CognitionType,
   type TemporalValidity,
@@ -31,6 +32,38 @@ import type {
 } from './cognition-persistence-contract.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 
+const APPLICABILITY_DIMENSIONS = [
+  'activities',
+  'objects',
+  'toolsTechnologies',
+  'environments',
+  'audiences',
+] as const satisfies readonly (keyof ApplicabilityProfile)[];
+
+/** True only when every constraint is within the parent and at least one is stricter. */
+export function isStrictApplicabilityNarrowing(
+  candidate: ApplicabilityProfile,
+  parent: ApplicabilityProfile,
+): boolean {
+  let stricter = false;
+  for (const dimension of APPLICABILITY_DIMENSIONS) {
+    const candidateValues = new Set(candidate[dimension]);
+    const parentValues = new Set(parent[dimension]);
+    if (parentValues.size === 0) {
+      if (candidateValues.size > 0) stricter = true;
+      continue;
+    }
+    if (
+      candidateValues.size === 0 ||
+      [...candidateValues].some((value) => !parentValues.has(value))
+    ) {
+      return false;
+    }
+    if (candidateValues.size < parentValues.size) stricter = true;
+  }
+  return stricter;
+}
+
 /** Bounded relation recall plus owner-truth revalidation; FTS never becomes truth. */
 export class CognitionRelationPolicy {
   constructor(
@@ -42,10 +75,7 @@ export class CognitionRelationPolicy {
   verifiedCandidateHead(
     revisionId: string,
     type: CognitionType,
-    scopeProjectId: string,
-    scopeAgentRegistrationId: string | null,
     temporalValidity: TemporalValidity,
-    scopeAgentExact: boolean,
   ): {
     readonly head: CognitionRevisionHeadRecord;
     readonly basisRefs: readonly CognitionTargetSpanRef[];
@@ -57,20 +87,12 @@ export class CognitionRelationPolicy {
       head.lifecycle !== 'ACTIVE' ||
       head.deleted ||
       head.type !== type ||
-      head.scopeProjectId !== scopeProjectId ||
       !temporalValidityEquals(head.temporalValidity, temporalValidity)
     ) {
       return null;
     }
-    if (scopeAgentExact && head.scopeAgentRegistrationId !== scopeAgentRegistrationId) return null;
-    if (
-      scopeAgentRegistrationId !== null &&
-      head.scopeAgentRegistrationId !== scopeAgentRegistrationId
-    ) {
-      return null;
-    }
     const basis = this.dependencies.repository.listRevisionBasisRefs(head.revisionId);
-    const refs = this.provenance.resolve(scopeProjectId, basis);
+    const refs = this.provenance.resolve(basis);
     if (refs.length !== basis.length || this.provenance.barrierTripped(refs, 0)) return null;
     return { head, basisRefs: refs };
   }
@@ -79,14 +101,13 @@ export class CognitionRelationPolicy {
     input: {
       readonly operation: CognitionOperationRecord;
       readonly admitted: AdmittedInterpretation;
-      readonly scopeProjectId: string;
       readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
       readonly refsById: ReadonlyMap<string, CognitionTargetSpanRef>;
     },
     batch: ProposalDecisionBatch,
   ): ProposalDecision {
-    const { admitted, scopeProjectId } = input;
-    const identity = proposalIdentityOf(admitted, scopeProjectId);
+    const { admitted } = input;
+    const identity = proposalIdentityOf(admitted);
     const batched = batch.byIdentity.get(identity);
     if (batched !== undefined) return { outcome: 'NO_CHANGE', cognitionId: batched };
     const existing = this.dependencies.repository.findProposalByIdentity(identity);
@@ -96,9 +117,8 @@ export class CognitionRelationPolicy {
     const statementDigest = digestOfStatement(admitted.interpretation.statement);
     const digestKey = [
       admitted.interpretation.proposedType,
-      scopeProjectId,
-      admitted.scopeAgentRegistrationId ?? '',
       statementDigest,
+      JSON.stringify(admitted.interpretation.applicability),
       JSON.stringify(canonicalTemporalValidity(admitted.interpretation.temporalValidity)),
     ].join(' ');
     const batchedNew = batch.byDigest.get(digestKey);
@@ -111,21 +131,18 @@ export class CognitionRelationPolicy {
       for (const revisionId of admitted.citedRevisionIds) batchedNew.citedRevisionIds.add(revisionId);
       return { outcome: 'NO_CHANGE', cognitionId: batchedNew.cognitionId };
     }
+    if (admitted.interpretation.proposedType === 'ProcedureHypothesis') {
+      throw new CognitionStateCorrupt();
+    }
     for (const candidate of this.dependencies.relationCandidates.relationCandidates({
       statement: admitted.interpretation.statement,
       type: admitted.interpretation.proposedType,
-      scopeProjectId,
-      scopeAgentRegistrationId: admitted.scopeAgentRegistrationId,
-      scopeMatch: 'EXACT',
       limit: COGNITION_RELATION_CANDIDATE_LIMIT,
     })) {
       const verified = this.verifiedCandidateHead(
         candidate.revisionId,
         admitted.interpretation.proposedType,
-        scopeProjectId,
-        admitted.scopeAgentRegistrationId,
         admitted.interpretation.temporalValidity,
-        true,
       );
       if (verified === null || digestOfStatement(verified.head.statement) !== statementDigest) continue;
       const decision = this.planReinforcement(verified.head, verified.basisRefs, input, identity, existing);
@@ -145,15 +162,11 @@ export class CognitionRelationPolicy {
       const verified = this.verifiedCandidateHead(
         claim.revisionId,
         admitted.interpretation.proposedType,
-        scopeProjectId,
-        null,
         admitted.interpretation.temporalValidity,
-        false,
       );
       if (verified !== null) {
         if (
-          claim.kind === 'SAME' &&
-          verified.head.scopeAgentRegistrationId === admitted.scopeAgentRegistrationId
+          claim.kind === 'SAME'
         ) {
           const decision = this.planReinforcement(
             verified.head,
@@ -167,15 +180,16 @@ export class CognitionRelationPolicy {
         }
         if (
           claim.kind === 'NARROWS' &&
-          verified.head.scopeAgentRegistrationId === null &&
-          admitted.scopeAgentRegistrationId !== null
+          isStrictApplicabilityNarrowing(
+            admitted.interpretation.applicability,
+            verified.head.applicability,
+          )
         ) {
           relation = { kind: 'NARROWS', relatedRevisionId: verified.head.revisionId };
         }
         if (
           claim.kind === 'CONTRADICTS' &&
-          admitted.interpretation.proposedType === 'WorldClaim' &&
-          verified.head.scopeAgentRegistrationId === admitted.scopeAgentRegistrationId
+          admitted.interpretation.proposedType === 'WorldClaim'
         ) {
           relation = { kind: 'CONTRADICTS', relatedRevisionId: verified.head.revisionId };
         }
@@ -193,7 +207,6 @@ export class CognitionRelationPolicy {
       revisionId: randomUUID(),
       existingProposal: existing,
       admitted,
-      scopeProjectId,
       assertion: input.assertion,
       basisRefs,
       citedRevisionIds: new Set(admitted.citedRevisionIds),
@@ -209,7 +222,6 @@ export class CognitionRelationPolicy {
     headBasisRefs: readonly CognitionTargetSpanRef[],
     input: {
       readonly admitted: AdmittedInterpretation;
-      readonly scopeProjectId: string;
       readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
       readonly refsById: ReadonlyMap<string, CognitionTargetSpanRef>;
     },
@@ -229,7 +241,6 @@ export class CognitionRelationPolicy {
       identity,
       existingProposal,
       admitted: input.admitted,
-      scopeProjectId: input.scopeProjectId,
       head,
       mergedBasisRefs: [...merged.values()],
       inputAssertion: input.assertion,
@@ -240,10 +251,9 @@ export class CognitionRelationPolicy {
     command: CognitionCommandRecord | null,
     operation: CognitionOperationRecord,
     bundle: EvidenceBundle,
-    projectId: string,
   ): CognitionModelCandidateRevision[] {
-    const agentRegistrationId =
-      command === null ? this.subjectAgentRegistrationId(operation) : command.agentRegistrationId;
+    void command;
+    void operation;
     const targetSpanIds = new Set(operation.targetSpanRefs.map((ref) => ref.evidenceSpanId));
     const seen = new Set<string>();
     const candidates: CognitionModelCandidateRevision[] = [];
@@ -253,29 +263,13 @@ export class CognitionRelationPolicy {
       for (const candidate of this.dependencies.relationCandidates.relationCandidates({
         statement: span.quote,
         type: null,
-        scopeProjectId: projectId,
-        scopeAgentRegistrationId: agentRegistrationId,
-        scopeMatch: 'COMPATIBLE',
         limit: COGNITION_RELATION_CANDIDATE_LIMIT,
       })) {
         if (seen.has(candidate.revisionId)) continue;
         seen.add(candidate.revisionId);
         if (candidates.length >= COGNITION_RELATION_CANDIDATE_LIMIT) break;
         const projection = this.owner.readLexicalProjection(candidate.revisionId);
-        if (
-          projection === null ||
-          (projection.effectiveScope !== 'USER_GLOBAL' && projection.scopeProjectId !== projectId)
-        ) {
-          continue;
-        }
-        if (
-          agentRegistrationId === null
-            ? projection.scopeAgentRegistrationId !== null
-            : projection.scopeAgentRegistrationId !== null &&
-              projection.scopeAgentRegistrationId !== agentRegistrationId
-        ) {
-          continue;
-        }
+        if (projection === null) continue;
         candidates.push({
           revisionId: candidate.revisionId,
           statement: projection.statement,
@@ -284,12 +278,5 @@ export class CognitionRelationPolicy {
       }
     }
     return candidates;
-  }
-
-  private subjectAgentRegistrationId(operation: CognitionOperationRecord): string | null {
-    if (operation.subjectKey === null) throw new CognitionStateCorrupt();
-    const subject = this.dependencies.repository.getDistillationState(operation.subjectKey);
-    if (subject === null) throw new CognitionStateCorrupt();
-    return subject.agentRegistrationId;
   }
 }

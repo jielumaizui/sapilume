@@ -1,7 +1,7 @@
 import type { AllowedInfluence, CognitionType } from '../cognition/cognition-model-port.js';
 import type { CognitionReadPort } from '../cognition/cognition-contract.js';
 
-export const CONTEXT_RENDERER_VERSION = 'f1-context-v1';
+export const CONTEXT_RENDERER_VERSION = 'global-context-v1';
 export const CONTEXT_HARD_TIMEOUT_MS_DEFAULT = 1500;
 export const CONTEXT_OUTPUT_BUDGET_CHARS_DEFAULT = 2200;
 export const CONTEXT_MAX_ITEMS_DEFAULT = 20;
@@ -13,11 +13,11 @@ export const CONTEXT_MAX_ITEMS_KEY = 'context.max_items';
 export const CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY = 'context.pack_receipt_retention_days';
 
 export type ContextReasonCode =
-  | 'INCLUDED_SCOPE_MATCH'
+  | 'INCLUDED_APPLICABILITY_MATCH'
   | 'INCLUDED_TEMPORAL_MATCH'
   | 'INCLUDED_TASK_RELEVANT'
   | 'INCLUDED_USER_DIRECTIVE_PRIORITY'
-  | 'EXCLUDED_SCOPE_MISMATCH'
+  | 'EXCLUDED_APPLICABILITY_MISMATCH'
   | 'EXCLUDED_NOT_YET_EFFECTIVE'
   | 'EXCLUDED_TEMPORALLY_EXPIRED'
   | 'EXCLUDED_RETRACTED'
@@ -27,7 +27,6 @@ export type ContextReasonCode =
   | 'EXCLUDED_LOW_RELEVANCE'
   | 'EXCLUDED_TRUNCATED_BY_BUDGET'
   | 'TYPE_CAP_APPLIED'
-  | 'SCOPE_CEILING_APPLIED'
   | 'DUPLICATE_REINFORCED'
   | 'SOURCE_ROLE_LIMIT_APPLIED'
   | 'QUERY_TRUNCATED';
@@ -35,13 +34,12 @@ export type ContextReasonCode =
 export interface ContextRequest {
   readonly runId: string;
   readonly userId: string;
-  readonly projectId: string;
   readonly agentRegistrationId: string;
   readonly connectorInstallationId: string;
   readonly agentSessionGeneration: number;
   readonly nativeSessionId: string;
   readonly nativeTurnId: string;
-  /** Project resolution input, transient like taskText and never persisted. */
+  /** Transient working-directory hint; never persisted. */
   readonly currentCwd: string | null;
   /** Exists only while prepare is running; never enters PreparedContextPack. */
   readonly taskText: string;
@@ -54,7 +52,6 @@ export interface ContextRequest {
 export interface ContextLexicalCandidatePort {
   contextCandidates(input: {
     readonly terms: readonly string[];
-    readonly projectId: string;
     readonly agentRegistrationId: string;
     readonly limit: number;
   }): readonly { readonly revisionId: string; readonly cognitionId: string }[];
@@ -75,10 +72,13 @@ export interface ContextPackItem {
   readonly cognitionId: string;
   readonly revisionId: string;
   readonly type: CognitionType;
-  readonly effectiveScope: string;
+  readonly applicabilitySummary: string;
   readonly statement: string;
   readonly allowedInfluence: readonly AllowedInfluence[];
-  readonly sourceIds: readonly string[];
+  readonly temporalSummary: string;
+  readonly uncertainty: number;
+  readonly conflictNotice: string | null;
+  readonly provenanceHealth: 'HEALTHY' | 'DEGRADED' | 'MISSING';
   readonly inclusionCodes: readonly ContextReasonCode[];
 }
 
@@ -96,6 +96,8 @@ export interface PreparedContextPack {
   readonly cognitionWatermark: string;
   readonly rendererVersion: string;
   readonly items: readonly ContextPackItem[];
+  /** Pack-level Source refs used only for invalidation and provenance health. */
+  readonly sourceIds: readonly string[];
   readonly decisions: readonly {
     readonly cognitionId: string | null;
     readonly revisionId: string | null;
@@ -120,7 +122,7 @@ export interface ContextExplanationSummary {
 }
 
 /** Full, local-browser explanation of a frozen Context decision. This stays
- * inside Context; the v11 connector surface remains a bounded summary. */
+ * inside Context; the v13 connector surface remains a bounded summary. */
 export interface ContextExplanationDecision {
   readonly cognitionId: string | null;
   readonly revisionId: string | null;
@@ -134,7 +136,6 @@ export interface ContextPackExplanation {
   readonly packIdentity: string;
   readonly runId: string;
   readonly nativeTurnId: string;
-  readonly projectId: string;
   readonly evaluatedAtMs: number;
   readonly status: 'FROZEN' | 'HISTORICAL_DECISION_UNAVAILABLE';
   readonly truncated: boolean;
@@ -146,8 +147,8 @@ export interface ContextRepository {
   persist(prepared: PreparedContextPack): void;
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null;
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
-  readExplanation(input: { packId: string; projectId: string }): ContextPackExplanation | null;
-  findLatestPackForCognition(input: { projectId: string; cognitionId: string }): string | null;
+  readExplanation(packId: string): ContextPackExplanation | null;
+  findLatestPackForCognition(cognitionId: string): string | null;
   invalidateSource(sourceId: string, nowMs: number): number;
   purgeExpired(cutoffMs: number): number;
 }
@@ -161,10 +162,9 @@ export interface ContextPort {
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
   explain(input: {
     packId: string;
-    projectId: string;
     cognitionId?: string | undefined;
   }): ContextPackExplanation | null;
-  latestPackForCognition(input: { projectId: string; cognitionId: string }): string | null;
+  latestPackForCognition(cognitionId: string): string | null;
 }
 
 export interface ContextDependencies {

@@ -5,7 +5,6 @@ import type {
   CaptureConversationCommand,
   SourceCommitResult,
 } from '../modules/source-evidence/source-evidence-contract.js';
-import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 
 /** The extension/MIME contract: UTF-8 .txt/.md only (detailed design §7.4). */
@@ -17,7 +16,6 @@ const EXTENSION_MIME_WHITELIST: Readonly<Record<string, readonly string[]>> = {
 export const ImportManualFileCommandSchema = z
   .object({
     importRequestId: z.string().min(1).max(200),
-    projectId: z.string().min(1),
     userId: z.string().min(1),
     mode: z.enum(['IMPORT_ONLY', 'IMPORT_AND_DISTILL']),
     fileName: z.string().min(1).max(512),
@@ -34,7 +32,6 @@ export interface SourceFileImportResult {
   readonly sourceRevisionId: string;
   readonly evidenceId: string;
   readonly evidenceSpanId: string;
-  readonly projectId: string;
   readonly mode: 'IMPORT_ONLY' | 'IMPORT_AND_DISTILL';
   /** IMPORT_AND_DISTILL: the real MODEL operation; acceptance never waits for it. */
   readonly distillationOperationId: string | null;
@@ -71,8 +68,11 @@ function sha256Hex(bytes: Buffer): string {
 
 /** The file import coordination the composition root wires in. */
 export interface FileImportDependencies {
-  dataLifecycle: DataLifecycle;
   transact<T>(operation: () => T): T;
+  grantFileImportUse(input: {
+    readonly userId: string;
+    readonly operationId: string;
+  }): { readonly generation: number };
   /**
    * F1-06: IMPORT_AND_DISTILL enqueues the real chunked DISTILL operation on
    * the Cognition owner (same transaction as the Source commit); the file
@@ -80,8 +80,9 @@ export interface FileImportDependencies {
    */
   enqueueDistillation: (input: {
     readonly sourceRevisionId: string;
-    readonly projectId: string;
   }) => string;
+  /** Content-free terminal state read; SourceEvidence freezes it on replay. */
+  readDistillationTerminalResult: (operationId: string) => string | null;
 }
 
 /**
@@ -99,7 +100,7 @@ export class SourceIngestion {
   ) {}
 
   /**
-   * One accepted connector event becomes a Project-safe SourceRevision,
+   * One accepted connector event becomes a global SourceRevision,
    * Evidence and exact UTF-8 EvidenceSpan. Replay returns the same Evidence
    * identity; a tombstoned turn is rejected by the owner.
    */
@@ -108,8 +109,8 @@ export class SourceIngestion {
   }
 
   /**
-   * One user-selected file becomes a MANUAL_FILE Source. The click itself is
-   * the authorization: an operation-scoped MANUAL_FILE_IMPORT grant is
+   * One user-selected file becomes a FILE Source. The click itself is
+   * the authorization: an operation-scoped NEW_FILE_IMPORT grant is
    * created in the same transaction as the Source commit. Only the UTF-8
    * BOM is stripped; every other byte is preserved. The path is neither an
    * input nor an output of this command.
@@ -145,11 +146,17 @@ export class SourceIngestion {
     if (!isUtf8(input.bytes)) {
       throw new SourceFileImportInvalid('the file is not valid UTF-8');
     }
+    if (input.bytes.length === 0) {
+      throw new SourceFileImportInvalid('the file is empty');
+    }
 
     const hasBom =
       input.bytes.length >= UTF8_BOM.length &&
       UTF8_BOM.every((byte, index) => input.bytes[index] === byte);
     const canonical = hasBom ? input.bytes.subarray(UTF8_BOM.length) : input.bytes;
+    if (canonical.length === 0) {
+      throw new SourceFileImportInvalid('the file is empty after removing the UTF-8 BOM');
+    }
     // Content facts only; the canonical text itself is never a result field.
     const facts = {
       originalSha256: sha256Hex(input.bytes),
@@ -164,78 +171,78 @@ export class SourceIngestion {
 
     const fileImport = this.fileImport;
     return fileImport.transact(() => {
-      this.sourceEvidence.assertManualFileImportRequestAvailable({
-        importRequestId: input.importRequestId,
-        projectId: input.projectId,
-        userId: input.userId,
-        originalSha256: facts.originalSha256,
-      });
       const existing = this.sourceEvidence.findImportByRequestId(input.importRequestId);
       if (existing !== null) {
-        const replay = this.sourceEvidence.replayManualFileImport({
+        const replay = this.sourceEvidence.ingestFile({
           importRequestId: input.importRequestId,
-          projectId: input.projectId,
+          fileOriginId: existing.fileOriginId,
           userId: input.userId,
           mode: input.mode,
+          displayName: baseName,
+          permissionGeneration: 0,
           originalSha256: facts.originalSha256,
+          canonicalSha256: facts.canonicalSha256,
+          canonicalText,
+          receivedAtMs: Date.now(),
         });
+        if (replay.distillationOperationId !== null && existing.terminalResult === null) {
+          const terminalResult = fileImport.readDistillationTerminalResult(
+            replay.distillationOperationId,
+          );
+          if (terminalResult !== null) {
+            this.sourceEvidence.bindImportDistillationTerminalResult(
+              input.importRequestId,
+              replay.distillationOperationId,
+              terminalResult,
+            );
+          }
+        }
         return {
           outcome: replay.outcome,
           sourceId: replay.sourceId,
           sourceRevisionId: replay.sourceRevisionId,
           evidenceId: replay.evidenceId,
           evidenceSpanId: replay.evidenceSpanId,
-          projectId: input.projectId,
           mode: input.mode,
-          // A replayed request owns the original operation; it never enqueues another.
-          distillationOperationId:
-            input.mode === 'IMPORT_AND_DISTILL'
-              ? fileImport.enqueueDistillation({
-                  sourceRevisionId: replay.sourceRevisionId,
-                  projectId: input.projectId,
-                })
-              : null,
+          distillationOperationId: replay.distillationOperationId,
           ...facts,
         };
       }
-      const importOperationId = randomUUID();
-      const grant = fileImport.dataLifecycle.grantScopedUse({
-        useKind: 'MANUAL_FILE_IMPORT',
+      const fileOriginId = randomUUID();
+      const grant = fileImport.grantFileImportUse({
         userId: input.userId,
-        projectId: input.projectId,
-        operationId: importOperationId,
+        operationId: input.importRequestId,
       });
-      const committed = this.sourceEvidence.ingestManualFile({
-        importOperationId,
+      const committed = this.sourceEvidence.ingestFile({
         importRequestId: input.importRequestId,
-        permissionId: grant.permissionId,
+        fileOriginId,
         permissionGeneration: grant.generation,
         mode: input.mode,
-        projectId: input.projectId,
         userId: input.userId,
+        displayName: baseName,
         originalSha256: facts.originalSha256,
-        originalByteLength: facts.originalByteLength,
         canonicalSha256: facts.canonicalSha256,
-        canonicalByteLength: facts.canonicalByteLength,
-        transformCode: facts.transformCode,
         canonicalText,
         receivedAtMs: Date.now(),
       });
+      const distillationOperationId =
+        input.mode === 'IMPORT_AND_DISTILL'
+          ? fileImport.enqueueDistillation({ sourceRevisionId: committed.sourceRevisionId })
+          : null;
+      if (distillationOperationId !== null) {
+        this.sourceEvidence.bindImportDistillationOperation(
+          input.importRequestId,
+          distillationOperationId,
+        );
+      }
       return {
         outcome: committed.outcome,
         sourceId: committed.sourceId,
         sourceRevisionId: committed.sourceRevisionId,
         evidenceId: committed.evidenceId,
         evidenceSpanId: committed.evidenceSpanId,
-        projectId: input.projectId,
         mode: input.mode,
-        distillationOperationId:
-          input.mode === 'IMPORT_AND_DISTILL'
-            ? fileImport.enqueueDistillation({
-                sourceRevisionId: committed.sourceRevisionId,
-                projectId: input.projectId,
-              })
-            : null,
+        distillationOperationId,
         ...facts,
       };
     });

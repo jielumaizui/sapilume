@@ -106,6 +106,30 @@ test('rejects new Project authority while allowing the frozen baseline to shrink
   assert.match(failures(files).join('\n'), /Project|project/);
 });
 
+test('distinguishes retired Project authority from projection implementation terms', () => {
+  const files = fixture();
+  files['apps/core/src/a.ts'] += [
+    'export const projection = "projection";',
+    'export const projections = "projections";',
+    'export const projecting = "projecting";',
+    'export const projected = "projected";',
+    'export const ProjectableMarker = class {};',
+    'export const ProjectionReceipt = class {};',
+  ].join('\n');
+  assert.deepEqual(failures(files), []);
+
+  const detector = fixture();
+  detector['apps/core/src/a.ts'] += '\nexport const retiredColumnPattern = /(^|_)projects?($|_)/i;\n';
+  assert.deepEqual(failures(detector), []);
+
+  for (const authority of ['Project', 'projects', 'project_id', 'projectId', 'ProjectDecision', 'PROJECT_ID']) {
+    const mutated = fixture();
+    mutated['apps/core/src/a.ts'] += `\nexport const authority = '${authority}';\n`;
+    const analysis = analyzeRepository(mutated);
+    assert.equal(analysis.projects.occurrenceCount, 1, authority);
+  }
+});
+
 test('parses static, type-only, export and dynamic imports and rejects a new SCC', () => {
   const files = fixture();
   files['apps/core/src/b.ts'] = "export type { A } from './a.js';\nexport const b = import('./a.js');\n";
@@ -122,10 +146,19 @@ test('rejects a new request-side read repair call', () => {
   assert.match(failures(files).join('\n'), /read repair/);
 });
 
-test('rejects a new live legacy Project path', () => {
-  const files = fixture();
-  files['apps/core/src/a.ts'] += "export const state = 'LEGACY_PROJECT';\n";
-  assert.match(failures(files).join('\n'), /legacy/);
+test('rejects retired Project and pre-global compatibility paths', () => {
+  for (const source of [
+    "export const state = 'LEGACY_PROJECT';\n",
+    'export function clearLegacyBootstrapCredential() {}\n',
+    'export const legacyInstallationAccount = "old";\n',
+    'export function migrateBindingCredentialOwnership() {}\n',
+    'export function legacyMarkerId() {}\n',
+    'export function ensureBootstrapCredential() {}\n',
+  ]) {
+    const files = fixture();
+    files['apps/core/src/a.ts'] += source;
+    assert.match(failures(files).join('\n'), /legacy/);
+  }
 });
 
 test('rejects new Cognition orchestration inheritance', () => {

@@ -1,41 +1,44 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { open, stat } from 'node:fs/promises';
 import { z } from 'zod';
 import {
   SecureCredentialAlreadyExists,
   type SecureCredentialStore,
 } from '../platform/platform-adapter.js';
+import {
+  GLOBAL_SCHEMA_FAMILY,
+  GLOBAL_SCHEMA_PAYLOAD_KIND,
+} from '../adapters/sqlite/migrations.js';
 
-/**
- * Encrypted same-machine backup archive (F0-10). Layout:
- *
- *   [magic "SAPBK01"][12B nonce][16B GCM tag][AES-256-GCM ciphertext]
- *
- * The plaintext is `[4B big-endian manifest length][manifest JSON][SQLite
- * snapshot bytes]`. The 256-bit key lives only in the OS credential store
- * (Keychain) under a fixed same-user account: the archive is a same-machine
- * artifact, and a fixed account keeps restore possible even when the live
- * database (which records the installation id) is unreadable.
- */
 export const BACKUP_KEY_SERVICE = 'com.sapilume.backup';
-export const BACKUP_KEY_ACCOUNT = 'local-backup-key';
+export const BACKUP_KEY_ACCOUNT = 'local-backup-key/v1';
 export const BACKUP_ARCHIVE_EXTENSION = '.sapbk';
-export const BACKUP_FORMAT_VERSION = 1;
+export const BACKUP_FORMAT_VERSION = 2;
+export const BACKUP_MAGIC = Buffer.from('SAPBK02\0', 'ascii');
+export const BACKUP_SCHEMA_FAMILY = GLOBAL_SCHEMA_FAMILY;
+export const BACKUP_PAYLOAD_KIND = GLOBAL_SCHEMA_PAYLOAD_KIND;
+export const BACKUP_CHUNK_SIZE_BYTES = 1_048_576;
+export const MAX_BACKUP_DATABASE_BYTES = 8 * 1024 * 1024 * 1024;
 
-const MAGIC = Buffer.from('SAPBK01', 'ascii');
-const NONCE_BYTES = 12;
+const LEGACY_MAGIC = Buffer.from('SAPBK01', 'ascii');
+const HEADER_BYTES = 40;
+const RECORD_HEADER_BYTES = 44;
+const RECORD_METADATA_BYTES = 16;
+const FINAL_MANIFEST_MAX_BYTES = 65_536;
 const KEY_BYTES = 32;
-const MANIFEST_LENGTH_BYTES = 4;
-const MAX_MANIFEST_BYTES = 1024 * 1024;
+const CIPHER_SUITE = 1;
+const KEY_SLOT = 1;
+const DATABASE_CHUNK = 0x01;
+const FINAL_MANIFEST = 0x7f;
 
 export const BackupInventorySchema = z
   .object({
-    projects: z.number().int().nonnegative(),
     sources: z.number().int().nonnegative(),
     sourceRevisions: z.number().int().nonnegative(),
-    pendingInboxEvents: z.number().int().nonnegative(),
+    cognitions: z.number().int().nonnegative(),
+    pendingOwnerWork: z.number().int().nonnegative(),
     deletionTombstones: z.number().int().nonnegative(),
-    /** F1-02+ archives record the scoped grant count; older manifests read as null. */
-    dataUseGrants: z.number().int().nonnegative().nullable().default(null),
+    dataUseGrants: z.number().int().nonnegative(),
   })
   .strict();
 export type BackupInventory = z.infer<typeof BackupInventorySchema>;
@@ -43,178 +46,429 @@ export type BackupInventory = z.infer<typeof BackupInventorySchema>;
 export const BackupManifestSchema = z
   .object({
     formatVersion: z.literal(BACKUP_FORMAT_VERSION),
+    payloadKind: z.string().min(1),
+    schemaFamily: z.string().min(1),
+    schemaVersion: z.number().int().positive(),
     createdAtMs: z.number().int().positive(),
     installationId: z.string().min(1),
-    maxMigrationVersion: z.number().int().nonnegative(),
+    cipherKeySlot: z.literal(KEY_SLOT),
+    cipherSuite: z.literal('AES-256-GCM-CHUNKED'),
+    chunkSizeBytes: z.literal(BACKUP_CHUNK_SIZE_BYTES),
+    chunkCount: z.number().int().nonnegative(),
+    databaseByteLength: z.number().int().positive().max(MAX_BACKUP_DATABASE_BYTES),
+    databaseSha256: z.string().regex(/^[a-f0-9]{64}$/),
     inventory: BackupInventorySchema,
   })
   .strict();
 export type BackupManifest = z.infer<typeof BackupManifestSchema>;
 
-/** No backup key exists in the credential store; restore is impossible. */
+export type BackupManifestInput = Omit<
+  BackupManifest,
+  | 'formatVersion'
+  | 'payloadKind'
+  | 'schemaFamily'
+  | 'cipherKeySlot'
+  | 'cipherSuite'
+  | 'chunkSizeBytes'
+  | 'chunkCount'
+  | 'databaseByteLength'
+  | 'databaseSha256'
+>;
+
 export class BackupKeyMissing extends Error {
   readonly code = 'BACKUP_KEY_MISSING';
-
   constructor() {
     super('no Sapilume backup key exists in the OS credential store');
     this.name = 'BackupKeyMissing';
   }
 }
 
-/** The stored backup key is corrupt; it is never silently rotated. */
 export class BackupKeyInvalid extends Error {
   readonly code = 'BACKUP_KEY_INVALID';
-
   constructor() {
-    super(
-      'the stored Sapilume backup key is corrupt; to reset it, delete the "com.sapilume.backup" ' +
-        'item in Keychain Access (existing backups stay unrestorable)',
-    );
+    super('the stored Sapilume backup key is corrupt');
     this.name = 'BackupKeyInvalid';
   }
 }
 
-/** Wrong key, tampering, truncation or structural corruption. */
 export class BackupArchiveInvalid extends Error {
   readonly code = 'BACKUP_ARCHIVE_INVALID';
-
   constructor(detail: string) {
     super(`backup archive is invalid: ${detail}`);
     this.name = 'BackupArchiveInvalid';
   }
 }
 
-/** The archive is intact but this core version cannot consume it. */
-export class BackupArchiveIncompatible extends Error {
-  readonly code = 'BACKUP_ARCHIVE_INCOMPATIBLE';
+export class BackupAuthenticationFailed extends Error {
+  readonly code = 'BACKUP_AUTHENTICATION_FAILED';
+  constructor() {
+    super('backup archive authentication failed');
+    this.name = 'BackupAuthenticationFailed';
+  }
+}
 
-  constructor(detail: string) {
+export type BackupArchiveIncompatibleCode =
+  | 'BACKUP_SCHEMA_FAMILY_UNSUPPORTED'
+  | 'BACKUP_SCHEMA_VERSION_UNSUPPORTED';
+
+export class BackupArchiveIncompatible extends Error {
+  constructor(
+    readonly code: BackupArchiveIncompatibleCode,
+    detail: string,
+  ) {
     super(`backup archive is incompatible: ${detail}`);
     this.name = 'BackupArchiveIncompatible';
   }
 }
 
+export class BackupResourceLimitExceeded extends Error {
+  readonly code = 'BACKUP_RESOURCE_LIMIT_EXCEEDED';
+  constructor(detail: string) {
+    super(`backup resource limit exceeded: ${detail}`);
+    this.name = 'BackupResourceLimitExceeded';
+  }
+}
+
 function decodeKey(secret: string): Buffer {
   const key = Buffer.from(secret, 'base64url');
-  if (key.length !== KEY_BYTES) {
-    throw new BackupKeyInvalid();
-  }
+  if (key.length !== KEY_BYTES) throw new BackupKeyInvalid();
   return key;
 }
 
-/**
- * Reads the backup key, creating it on first use. A concurrent creator wins
- * the race; both sides end up with the same stored key.
- */
 export async function ensureBackupKey(store: SecureCredentialStore): Promise<Buffer> {
   const existing = await store.read(BACKUP_KEY_SERVICE, BACKUP_KEY_ACCOUNT);
-  if (existing !== null) {
-    return decodeKey(existing);
-  }
+  if (existing !== null) return decodeKey(existing);
   const key = randomBytes(KEY_BYTES);
   try {
     await store.create(BACKUP_KEY_SERVICE, BACKUP_KEY_ACCOUNT, key.toString('base64url'));
     return key;
   } catch (error) {
-    if (!(error instanceof SecureCredentialAlreadyExists)) {
-      throw error;
-    }
+    if (!(error instanceof SecureCredentialAlreadyExists)) throw error;
   }
   const raced = await store.read(BACKUP_KEY_SERVICE, BACKUP_KEY_ACCOUNT);
-  if (raced === null) {
-    throw new BackupKeyMissing();
-  }
+  if (raced === null) throw new BackupKeyMissing();
   return decodeKey(raced);
 }
 
-/** Reads the backup key for restore; never creates one. */
 export async function readBackupKey(store: SecureCredentialStore): Promise<Buffer> {
   const existing = await store.read(BACKUP_KEY_SERVICE, BACKUP_KEY_ACCOUNT);
-  if (existing === null) {
-    throw new BackupKeyMissing();
-  }
+  if (existing === null) throw new BackupKeyMissing();
   return decodeKey(existing);
 }
 
-export function encodeBackupArchive(
-  key: Buffer,
-  manifest: BackupManifest,
-  databaseBytes: Buffer,
-): Buffer {
-  const manifestBytes = Buffer.from(JSON.stringify(manifest), 'utf8');
-  const length = Buffer.alloc(MANIFEST_LENGTH_BYTES);
-  length.writeUInt32BE(manifestBytes.byteLength, 0);
-  const plaintext = Buffer.concat([length, manifestBytes, databaseBytes]);
-  const nonce = randomBytes(NONCE_BYTES);
-  const cipher = createCipheriv('aes-256-gcm', key, nonce);
-  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  return Buffer.concat([MAGIC, nonce, cipher.getAuthTag(), ciphertext]);
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+    return JSON.stringify(value);
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new BackupArchiveInvalid('manifest contains a non-finite number');
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (typeof value === 'object') {
+    const object = value as Record<string, unknown>;
+    return `{${Object.keys(object)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key])}`)
+      .join(',')}}`;
+  }
+  throw new BackupArchiveInvalid('manifest contains an unsupported value');
 }
 
-/**
- * Authenticates and decodes an archive. Any authentication or structural
- * failure is BACKUP_ARCHIVE_INVALID; a well-formed archive this core cannot
- * consume is BACKUP_ARCHIVE_INCOMPATIBLE. Callers pass the highest migration
- * version this build can apply.
- */
-export function decodeBackupArchive(
-  key: Buffer,
-  archive: Buffer,
-  maxAvailableMigrationVersion: number,
-): { manifest: BackupManifest; databaseBytes: Buffer } {
-  const headerBytes = MAGIC.length + NONCE_BYTES + 16 + MANIFEST_LENGTH_BYTES;
-  if (archive.length < headerBytes || !archive.subarray(0, MAGIC.length).equals(MAGIC)) {
-    throw new BackupArchiveInvalid('not a Sapilume backup archive');
+function buildHeader(archiveId = randomBytes(16)): Buffer {
+  const header = Buffer.alloc(HEADER_BYTES);
+  BACKUP_MAGIC.copy(header, 0);
+  header.writeUInt8(BACKUP_FORMAT_VERSION, 8);
+  header.writeUInt8(CIPHER_SUITE, 9);
+  header.writeUInt16BE(HEADER_BYTES, 10);
+  header.writeUInt32BE(KEY_SLOT, 12);
+  archiveId.copy(header, 16);
+  header.writeUInt32BE(BACKUP_CHUNK_SIZE_BYTES, 32);
+  return header;
+}
+
+function parseHeader(header: Buffer): void {
+  if (header.subarray(0, LEGACY_MAGIC.length).equals(LEGACY_MAGIC)) {
+    throw new BackupArchiveIncompatible(
+      'BACKUP_SCHEMA_FAMILY_UNSUPPORTED',
+      'SAPBK01 archives are not runtime-restorable',
+    );
   }
-  const nonce = archive.subarray(MAGIC.length, MAGIC.length + NONCE_BYTES);
-  const tag = archive.subarray(MAGIC.length + NONCE_BYTES, MAGIC.length + NONCE_BYTES + 16);
-  const ciphertext = archive.subarray(MAGIC.length + NONCE_BYTES + 16);
-  let plaintext: Buffer;
-  try {
-    const decipher = createDecipheriv('aes-256-gcm', key, nonce);
-    decipher.setAuthTag(tag);
-    plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-  } catch {
-    throw new BackupArchiveInvalid('decryption failed (wrong key or corrupted archive)');
-  }
-  if (plaintext.length < MANIFEST_LENGTH_BYTES) {
-    throw new BackupArchiveInvalid('manifest missing');
-  }
-  const manifestLength = plaintext.readUInt32BE(0);
   if (
-    manifestLength > MAX_MANIFEST_BYTES ||
-    plaintext.length < MANIFEST_LENGTH_BYTES + manifestLength
+    header.length !== HEADER_BYTES ||
+    !header.subarray(0, BACKUP_MAGIC.length).equals(BACKUP_MAGIC) ||
+    header.readUInt8(8) !== BACKUP_FORMAT_VERSION ||
+    header.readUInt8(9) !== CIPHER_SUITE ||
+    header.readUInt16BE(10) !== HEADER_BYTES ||
+    header.readUInt32BE(12) !== KEY_SLOT ||
+    header.readUInt32BE(32) !== BACKUP_CHUNK_SIZE_BYTES ||
+    header.readUInt32BE(36) !== 0
   ) {
-    throw new BackupArchiveInvalid('manifest length is implausible');
+    throw new BackupArchiveInvalid('header is not canonical SAPBK02');
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(
-      plaintext.subarray(MANIFEST_LENGTH_BYTES, MANIFEST_LENGTH_BYTES + manifestLength).toString('utf8'),
-    );
-  } catch {
-    throw new BackupArchiveInvalid('manifest is not valid JSON');
+}
+
+function recordMetadata(kind: number, index: bigint, ciphertextLength: number): Buffer {
+  const metadata = Buffer.alloc(RECORD_METADATA_BYTES);
+  metadata.writeUInt8(kind, 0);
+  metadata.writeBigUInt64BE(index, 4);
+  metadata.writeUInt32BE(ciphertextLength, 12);
+  return metadata;
+}
+
+function encryptRecord(
+  key: Buffer,
+  header: Buffer,
+  kind: number,
+  index: bigint,
+  plaintext: Buffer,
+  nonce: Buffer,
+): readonly Buffer[] {
+  const metadata = recordMetadata(kind, index, plaintext.length);
+  const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  cipher.setAAD(Buffer.concat([header, metadata]));
+  const ciphertext = cipher.update(plaintext);
+  const final = cipher.final();
+  if (ciphertext.length + final.length !== plaintext.length) {
+    throw new BackupArchiveInvalid('ciphertext length is not canonical');
   }
-  const coarse = z.object({ formatVersion: z.number().int() }).safeParse(parsed);
-  if (!coarse.success) {
-    throw new BackupArchiveInvalid('manifest has no format version');
+  return final.length === 0
+    ? [metadata, nonce, cipher.getAuthTag(), ciphertext]
+    : [metadata, nonce, cipher.getAuthTag(), ciphertext, final];
+}
+
+async function writeExactly(
+  handle: Awaited<ReturnType<typeof open>>,
+  buffer: Buffer,
+): Promise<void> {
+  let offset = 0;
+  while (offset < buffer.length) {
+    const { bytesWritten } = await handle.write(buffer, offset, buffer.length - offset);
+    if (bytesWritten === 0) throw new BackupArchiveInvalid('archive write made no progress');
+    offset += bytesWritten;
   }
-  if (coarse.data.formatVersion !== BACKUP_FORMAT_VERSION) {
-    throw new BackupArchiveIncompatible(
-      `format version ${coarse.data.formatVersion} is not supported by this build`,
-    );
+}
+
+async function writeRecord(
+  handle: Awaited<ReturnType<typeof open>>,
+  buffers: readonly Buffer[],
+): Promise<void> {
+  for (const buffer of buffers) await writeExactly(handle, buffer);
+}
+
+async function readExactly(
+  handle: Awaited<ReturnType<typeof open>>,
+  buffer: Buffer,
+  position: number,
+  allowEof = false,
+): Promise<boolean> {
+  let offset = 0;
+  while (offset < buffer.length) {
+    const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, position + offset);
+    if (bytesRead === 0) {
+      if (allowEof && offset === 0) return false;
+      throw new BackupArchiveInvalid('archive is truncated');
+    }
+    offset += bytesRead;
   }
-  const manifest = BackupManifestSchema.safeParse(parsed);
-  if (!manifest.success) {
-    throw new BackupArchiveInvalid('manifest failed validation');
+  return true;
+}
+
+export async function writeBackupArchive(input: {
+  key: Buffer;
+  databasePath: string;
+  archivePath: string;
+  manifest: BackupManifestInput;
+  onProgress?: ((processedBytes: number, totalBytes: number) => void) | undefined;
+}): Promise<BackupManifest> {
+  if (input.key.length !== KEY_BYTES) throw new BackupKeyInvalid();
+  const databaseStat = await stat(input.databasePath);
+  if (!databaseStat.isFile() || databaseStat.size <= 0) {
+    throw new BackupArchiveInvalid('SQLite snapshot is missing or empty');
   }
-  if (manifest.data.maxMigrationVersion > maxAvailableMigrationVersion) {
-    throw new BackupArchiveIncompatible(
-      `backup schema v${manifest.data.maxMigrationVersion} is newer than this build (v${maxAvailableMigrationVersion})`,
-    );
+  if (databaseStat.size > MAX_BACKUP_DATABASE_BYTES) {
+    throw new BackupResourceLimitExceeded(`database exceeds ${MAX_BACKUP_DATABASE_BYTES} bytes`);
   }
-  return {
-    manifest: manifest.data,
-    databaseBytes: plaintext.subarray(MANIFEST_LENGTH_BYTES + manifestLength),
+  const header = buildHeader();
+  const source = await open(input.databasePath, 'r');
+  const destination = await open(input.archivePath, 'wx', 0o600);
+  const hash = createHash('sha256');
+  const usedNonces = new Set<string>();
+  const nextNonce = (): Buffer => {
+    for (;;) {
+      const nonce = randomBytes(12);
+      const key = nonce.toString('hex');
+      if (usedNonces.has(key)) continue;
+      usedNonces.add(key);
+      return nonce;
+    }
   };
+  let databaseByteLength = 0;
+  let chunkCount = 0;
+  try {
+    input.onProgress?.(0, databaseStat.size);
+    await writeExactly(destination, header);
+    const chunk = Buffer.allocUnsafe(BACKUP_CHUNK_SIZE_BYTES);
+    for (;;) {
+      const { bytesRead } = await source.read(chunk, 0, chunk.length, databaseByteLength);
+      if (bytesRead === 0) break;
+      const plaintext = chunk.subarray(0, bytesRead);
+      hash.update(plaintext);
+      await writeRecord(
+        destination,
+        encryptRecord(input.key, header, DATABASE_CHUNK, BigInt(chunkCount), plaintext, nextNonce()),
+      );
+      databaseByteLength += bytesRead;
+      chunkCount += 1;
+      input.onProgress?.(databaseByteLength, databaseStat.size);
+    }
+    const manifest = BackupManifestSchema.parse({
+      ...input.manifest,
+      formatVersion: BACKUP_FORMAT_VERSION,
+      payloadKind: GLOBAL_SCHEMA_PAYLOAD_KIND,
+      schemaFamily: GLOBAL_SCHEMA_FAMILY,
+      cipherKeySlot: KEY_SLOT,
+      cipherSuite: 'AES-256-GCM-CHUNKED',
+      chunkSizeBytes: BACKUP_CHUNK_SIZE_BYTES,
+      chunkCount,
+      databaseByteLength,
+      databaseSha256: hash.digest('hex'),
+    });
+    const manifestBytes = Buffer.from(canonicalJson(manifest), 'utf8');
+    if (manifestBytes.length === 0 || manifestBytes.length > FINAL_MANIFEST_MAX_BYTES) {
+      throw new BackupArchiveInvalid('manifest exceeds the fixed record budget');
+    }
+    await writeRecord(
+      destination,
+      encryptRecord(input.key, header, FINAL_MANIFEST, BigInt(chunkCount), manifestBytes, nextNonce()),
+    );
+    await destination.sync();
+    return manifest;
+  } finally {
+    await Promise.allSettled([source.close(), destination.close()]);
+  }
+}
+
+export async function restoreBackupArchiveToFile(input: {
+  key: Buffer;
+  archivePath: string;
+  databasePath: string;
+  maxSchemaVersion: number;
+  onProgress?: ((processedBytes: number, totalBytes: number) => void) | undefined;
+}): Promise<BackupManifest> {
+  if (input.key.length !== KEY_BYTES) throw new BackupKeyInvalid();
+  const archiveStat = await stat(input.archivePath);
+  const maxArchiveBytes = MAX_BACKUP_DATABASE_BYTES + 16 * 1024 * 1024;
+  if (!archiveStat.isFile() || archiveStat.size > maxArchiveBytes) {
+    throw new BackupResourceLimitExceeded(`archive exceeds ${maxArchiveBytes} bytes`);
+  }
+  const source = await open(input.archivePath, 'r');
+  const destination = await open(input.databasePath, 'wx', 0o600);
+  const hash = createHash('sha256');
+  let position = 0;
+  let databaseByteLength = 0;
+  let expectedIndex = 0;
+  let sawShortChunk = false;
+  const seenNonces = new Set<string>();
+  try {
+    input.onProgress?.(0, archiveStat.size);
+    const header = Buffer.alloc(HEADER_BYTES);
+    await readExactly(source, header, position);
+    parseHeader(header);
+    position += HEADER_BYTES;
+    for (;;) {
+      const recordHeader = Buffer.alloc(RECORD_HEADER_BYTES);
+      await readExactly(source, recordHeader, position);
+      position += RECORD_HEADER_BYTES;
+      const metadata = recordHeader.subarray(0, RECORD_METADATA_BYTES);
+      const kind = metadata.readUInt8(0);
+      const flags = metadata.readUInt8(1);
+      const reserved = metadata.readUInt16BE(2);
+      const index = metadata.readBigUInt64BE(4);
+      const ciphertextLength = metadata.readUInt32BE(12);
+      if (flags !== 0 || reserved !== 0 || index !== BigInt(expectedIndex)) {
+        throw new BackupArchiveInvalid('record metadata is not canonical or sequential');
+      }
+      const limit = kind === DATABASE_CHUNK ? BACKUP_CHUNK_SIZE_BYTES : FINAL_MANIFEST_MAX_BYTES;
+      if (ciphertextLength === 0 || ciphertextLength > limit) {
+        throw new BackupArchiveInvalid('record length exceeds its fixed budget');
+      }
+      const ciphertext = Buffer.allocUnsafe(ciphertextLength);
+      await readExactly(source, ciphertext, position);
+      position += ciphertextLength;
+      let plaintext: Buffer;
+      try {
+        const nonce = recordHeader.subarray(16, 28);
+        const nonceKey = nonce.toString('hex');
+        if (seenNonces.has(nonceKey)) throw new BackupAuthenticationFailed();
+        seenNonces.add(nonceKey);
+        const decipher = createDecipheriv('aes-256-gcm', input.key, nonce);
+        decipher.setAAD(Buffer.concat([header, metadata]));
+        decipher.setAuthTag(recordHeader.subarray(28, 44));
+        plaintext = decipher.update(ciphertext);
+        const final = decipher.final();
+        if (final.length !== 0 || plaintext.length !== ciphertextLength) {
+          throw new BackupAuthenticationFailed();
+        }
+      } catch (error) {
+        if (error instanceof BackupAuthenticationFailed) throw error;
+        throw new BackupAuthenticationFailed();
+      }
+      if (kind === DATABASE_CHUNK) {
+        if (sawShortChunk) throw new BackupArchiveInvalid('only the last database chunk may be short');
+        sawShortChunk = plaintext.length < BACKUP_CHUNK_SIZE_BYTES;
+        databaseByteLength += plaintext.length;
+        if (databaseByteLength > MAX_BACKUP_DATABASE_BYTES) {
+          throw new BackupResourceLimitExceeded('decrypted database exceeds the product cap');
+        }
+        hash.update(plaintext);
+        await writeExactly(destination, plaintext);
+        input.onProgress?.(position, archiveStat.size);
+        expectedIndex += 1;
+        continue;
+      }
+      if (kind !== FINAL_MANIFEST) throw new BackupArchiveInvalid('unknown record kind');
+      let parsed: unknown;
+      const rawManifest = plaintext.toString('utf8');
+      try {
+        parsed = JSON.parse(rawManifest);
+      } catch {
+        throw new BackupArchiveInvalid('manifest is not valid JSON');
+      }
+      if (canonicalJson(parsed) !== rawManifest) {
+        throw new BackupArchiveInvalid('manifest is not canonical JCS JSON');
+      }
+      const result = BackupManifestSchema.safeParse(parsed);
+      if (!result.success) throw new BackupArchiveInvalid('manifest failed validation');
+      const manifest = result.data;
+      if (manifest.schemaFamily !== GLOBAL_SCHEMA_FAMILY || manifest.payloadKind !== GLOBAL_SCHEMA_PAYLOAD_KIND) {
+        throw new BackupArchiveIncompatible(
+          'BACKUP_SCHEMA_FAMILY_UNSUPPORTED',
+          `${manifest.schemaFamily}/${manifest.payloadKind} is not runtime-restorable`,
+        );
+      }
+      if (manifest.schemaVersion > input.maxSchemaVersion) {
+        throw new BackupArchiveIncompatible(
+          'BACKUP_SCHEMA_VERSION_UNSUPPORTED',
+          `schema v${manifest.schemaVersion} is newer than this build`,
+        );
+      }
+      if (
+        manifest.chunkCount !== expectedIndex ||
+        manifest.databaseByteLength !== databaseByteLength ||
+        manifest.databaseSha256 !== hash.digest('hex')
+      ) {
+        throw new BackupAuthenticationFailed();
+      }
+      const trailing = Buffer.alloc(1);
+      if (await readExactly(source, trailing, position, true)) {
+        throw new BackupArchiveInvalid('trailing bytes after the final manifest');
+      }
+      await destination.sync();
+      input.onProgress?.(archiveStat.size, archiveStat.size);
+      return manifest;
+    }
+  } finally {
+    await Promise.allSettled([source.close(), destination.close()]);
+  }
 }

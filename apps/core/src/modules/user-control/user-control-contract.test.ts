@@ -23,7 +23,6 @@ describe('UserControl runtime contract', () => {
           userId: 'user-1',
           locale: 'en',
           onboardingStep: 'done',
-          defaultProjectId: null,
         },
       }).success,
     ).toBe(true);
@@ -33,7 +32,6 @@ describe('UserControl runtime contract', () => {
           userId: 'user-1',
           locale: null,
           onboardingStep: 'done',
-          defaultProjectId: null,
         },
       }).success,
     ).toBe(false);

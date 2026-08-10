@@ -57,9 +57,7 @@
 }
 
 .agentHeader,
-.agentTitleRow,
-.routingHeader,
-.mappingList li {
+.agentTitleRow {
   display: flex;
   min-width: 0;
   align-items: center;
@@ -108,51 +106,6 @@
   margin: 0;
 }
 
-.routing {
-  margin-top: 24px;
-  border-top: 1px solid var(--line);
-  padding-top: 24px;
-}
-
-.routingHeader {
-  align-items: end;
-}
-
-.routingHeader p {
-  max-width: 650px;
-  margin-bottom: 0;
-}
-
-.routingHeader label {
-  display: grid;
-  min-width: 220px;
-  gap: 7px;
-  color: var(--muted);
-  font-size: 0.78rem;
-}
-
-.mappingList {
-  display: grid;
-  gap: 8px;
-  margin: 18px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.mappingList li {
-  border: 1px solid var(--line);
-  border-radius: 15px;
-  padding: 9px 10px 9px 14px;
-  background: color-mix(in srgb, var(--surface-soft) 72%, transparent);
-}
-
-.mappingForm {
-  display: grid;
-  grid-template-columns: minmax(220px, 1.4fr) minmax(170px, 0.8fr) auto;
-  gap: 10px;
-  margin-top: 16px;
-}
-
 .boundaryNote {
   margin: 0;
   border-left: 3px solid var(--sun);
@@ -162,17 +115,7 @@
 }
 
 @media (max-width: 1199px) {
-  .connectionGrid,
-  .mappingForm {
+  .connectionGrid {
     grid-template-columns: 1fr;
-  }
-
-  .routingHeader {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .routingHeader label {
-    min-width: 0;
   }
 }

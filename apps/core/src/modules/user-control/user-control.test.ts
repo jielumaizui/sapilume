@@ -11,14 +11,6 @@ function repositoryFor(state: UserControlState): UserControlRepository {
     chooseLocale: vi.fn(() => false),
     transitionOnboarding: vi.fn(() => false),
     completeOnboarding: vi.fn(() => false),
-    listProjects: vi.fn(() => []),
-    findProjectByName: vi.fn(() => null),
-    getProject: vi.fn(() => null),
-    insertProject: vi.fn(() => {
-      throw new Error('unexpected insertProject');
-    }),
-    renameProject: vi.fn(() => false),
-    setDefaultProject: vi.fn(() => false),
     listAgentConnections: vi.fn(() => []),
     findAgentConnection: vi.fn(() => null),
     getAgentConnection: vi.fn(() => null),
@@ -34,13 +26,6 @@ function repositoryFor(state: UserControlState): UserControlRepository {
     revokeLocalAgentBinding: vi.fn(() => false),
     replaceLocalAgentBindingCredential: vi.fn(() => false),
     observeLocalAgentBindingPluginDefinition: vi.fn(() => false),
-    setAgentDefaultProject: vi.fn(() => false),
-    findAgentProjectMapping: vi.fn(() => null),
-    upsertAgentProjectMapping: vi.fn(() => {
-      throw new Error('unexpected upsertAgentProjectMapping');
-    }),
-    removeAgentProjectMapping: vi.fn(() => false),
-    listAgentProjectMappings: vi.fn(() => []),
   };
 }
 
@@ -59,7 +44,6 @@ describe('UserControl transition invariants', () => {
       userId: 'user-1',
       locale: 'en',
       onboardingStep: 'done',
-      defaultProjectId: null,
     });
     expect(
       thrownBy(() => new UserControl(completedRepository).acknowledgeBookmark()),
@@ -70,7 +54,6 @@ describe('UserControl transition invariants', () => {
       userId: 'user-1',
       locale: null,
       onboardingStep: 'bookmark',
-      defaultProjectId: null,
     });
     expect(
       thrownBy(() => new UserControl(initialRepository).completeOnboarding('en')),
@@ -83,7 +66,6 @@ describe('UserControl transition invariants', () => {
       userId: 'user-1',
       locale: null,
       onboardingStep: 'language',
-      defaultProjectId: null,
     });
     expect(new UserControl(languageRepository).acknowledgeBookmark()).toMatchObject({
       onboardingStep: 'language',
@@ -94,7 +76,6 @@ describe('UserControl transition invariants', () => {
       userId: 'user-1',
       locale: 'en',
       onboardingStep: 'done',
-      defaultProjectId: null,
     });
     expect(new UserControl(completedRepository).completeOnboarding('en')).toMatchObject({
       onboardingStep: 'done',
@@ -105,7 +86,6 @@ describe('UserControl transition invariants', () => {
       userId: 'user-1',
       locale: null,
       onboardingStep: 'bookmark',
-      defaultProjectId: null,
     });
     expect(new UserControl(initialRepository).restartOnboarding()).toMatchObject({
       onboardingStep: 'bookmark',
@@ -117,22 +97,22 @@ describe('UserControl transition invariants', () => {
     const failures = [
       thrownBy(() =>
         new UserControl(
-          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'bookmark', defaultProjectId: null }),
+          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'bookmark' }),
         ).chooseLocale('en'),
       ),
       thrownBy(() =>
         new UserControl(
-          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'bookmark', defaultProjectId: null }),
+          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'bookmark' }),
         ).acknowledgeBookmark(),
       ),
       thrownBy(() =>
         new UserControl(
-          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'language', defaultProjectId: null }),
+          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'language' }),
         ).completeOnboarding('en'),
       ),
       thrownBy(() =>
         new UserControl(
-          repositoryFor({ userId: 'user-1', locale: 'en', onboardingStep: 'done', defaultProjectId: null }),
+          repositoryFor({ userId: 'user-1', locale: 'en', onboardingStep: 'done' }),
         ).restartOnboarding(),
       ),
     ];

@@ -95,7 +95,7 @@
   line-height: 1.5;
 }
 
-.projectPicker {
+.spaceLabel {
   display: grid;
   gap: 6px;
   margin-bottom: 22px;
@@ -103,7 +103,7 @@
   font-size: 11px;
 }
 
-.projectPicker select { width: 100%; }
+.spaceLabel strong { color: var(--ink); font-size: 13px; }
 
 .navigation {
   display: grid;
@@ -351,7 +351,7 @@
   }
 
   .brand { margin-bottom: 12px; }
-  .projectPicker { width: min(320px, 100%); margin-bottom: 12px; }
+  .spaceLabel { width: min(320px, 100%); margin-bottom: 12px; }
   .navigation { display: flex; overflow-x: auto; }
   .navigationGroup { display: contents; }
   .navigationGroup > p, .localStatus { display: none; }

@@ -1,0 +1,61 @@
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
+import {
+  codexPluginTemplatesDir,
+  corePackageDir,
+  defaultCodexBridgeMainPath,
+} from './paths.js';
+
+export interface InstallLayout {
+  readonly homeDir: string;
+  readonly dataDir: string;
+  readonly codexHome: string;
+  readonly nodePath: string;
+  readonly coreMainPath: string;
+  readonly bridgeMainPath: string;
+  readonly templatesDir: string;
+  readonly launcherLabel: string;
+  readonly launcherPlistPath: string;
+}
+
+export const CORE_LAUNCHER_LABEL = CORE_LAUNCH_AGENT_LABEL;
+
+export class InstallLayoutInvalid extends Error {
+  readonly code = 'INSTALL_LAYOUT_INVALID';
+
+  constructor(readonly field: string) {
+    super(`Sapilume install layout requires a non-empty ${field} path`);
+    this.name = 'InstallLayoutInvalid';
+  }
+}
+
+function absoluteLayoutPath(value: string, field: string): string {
+  if (value.trim().length === 0) throw new InstallLayoutInvalid(field);
+  return resolve(value);
+}
+
+/** Resolves the reference macOS install layout; env overrides keep tests isolated. */
+export function resolveInstallLayout(
+  env: NodeJS.ProcessEnv = process.env,
+  dataDirOverride?: string,
+): InstallLayout {
+  const homeDir = absoluteLayoutPath(env['HOME'] ?? homedir(), 'HOME');
+  const dataDir = absoluteLayoutPath(
+    dataDirOverride ?? env['SAPILUME_DATA_DIR'] ??
+      join(homeDir, 'Library', 'Application Support', 'Sapilume'),
+    'data directory',
+  );
+  const codexHome = absoluteLayoutPath(env['CODEX_HOME'] ?? join(homeDir, '.codex'), 'CODEX_HOME');
+  return {
+    homeDir,
+    dataDir,
+    codexHome,
+    nodePath: process.execPath,
+    coreMainPath: join(corePackageDir, 'dist', 'main.js'),
+    bridgeMainPath: defaultCodexBridgeMainPath,
+    templatesDir: codexPluginTemplatesDir,
+    launcherLabel: CORE_LAUNCHER_LABEL,
+    launcherPlistPath: join(homeDir, 'Library', 'LaunchAgents', `${CORE_LAUNCHER_LABEL}.plist`),
+  };
+}

@@ -1,10 +1,10 @@
 # Sapilume P1 全局认知空间局部重构执行记录
 
 > 日期：2026-08-10
-> 当前切片：`P1R-03`
-> 当前事实：`G3_PRODUCT_IMPLEMENTATION_AUTHORIZED / P1R_03_PRODUCT_VERIFIED / PROJECT_RUNTIME_BASELINE / GLOBAL_COGNITION_SPACE_NOT_IMPLEMENTED`
-> 产品基线：`main@ba5a9af03a7159ff13df4b89079170f8781b9e82`
-> 蓝图基线：`main@a8dfead8a3b56ce283881b085228a47544674a06`
+> 当前切片：`P1R-04`
+> 当前事实：`P1R_04_COMPLETE / GLOBAL_RUNTIME_CONTRACT_REPLACED / ISOLATED_COMPOSITION_VERIFIED`
+> 产品基线：`main@6647341fffad7bd341fa6ea38e5f20569b7e786a`
+> 蓝图基线：`main@a65996941a851f6ba5689181d425c789a0d3c26b`
 
 本文件只记录产品实施事实、命令、分母和限制。设计真值是桌面蓝图仓库的 G1 详细设计与 G2 实施计划；完整问题证据仍在桌面 `Sapilume-P1全量问题与根因审核报告-2026-08-10.md`，不在产品仓库复制第二份设计真值。
 
@@ -27,6 +27,11 @@
 | 2026-08-10-P1R01-final-review | 2（P1R-01 周期） | 当前 G2 P1R-01/02、产品执行记录、完整工作树 diff、owner/consumer/test、旧路径删除与回归证据 | P1R-01 只做等价结构重构；Project/schema/wire不变；被替代路径与重复MCP语义已在同切片清零 |
 | 2026-08-10-P1R02-reread | 2（跨 P1R-01/02 checkpoint） | v2.2 全文、当前 G1 全文、当前 G2 全文、产品执行记录、双仓库 HEAD/status；产品 `886dd632747a27d0c5a116dd981c7719aa92c032`、蓝图 `7d91c483c11fe7928823daa151bcb2884d2aa406` 均 clean | 继续 P1R-02 等价去耦；不提前改变 Project/schema/wire；先冻结 Gateway、跨 owner SQL、HTTP/Web vertical、SCC 与 focused runtime 分母 |
 | 2026-08-10-P1R03-reread | 3（跨 P1R-02/03 checkpoint） | v2.2 全文、当前 G1 全文、当前 G2 全文、产品执行记录、根 README/AGENTS/CONTEXT/退役裁决、双仓库 HEAD/status；产品 `ba5a9af03a7159ff13df4b89079170f8781b9e82`、蓝图 `a8dfead8a3b56ce283881b085228a47544674a06` 均 clean | 只关闭 P1-35/P1-36；P1-34 等待 P1R-04 global schema；不提前修改 Project/schema/wire，且被替代读取路径与旧 E2E 安全假设必须同切片删除 |
+| 2026-08-10-P1R04-reread | 1（P1R-04 周期） | v2.2 全文、当前 G1 全文、当前 G2 全文、产品执行记录、双仓库 HEAD/status；产品 `6647341fffad7bd341fa6ea38e5f20569b7e786a`、蓝图 `a65996941a851f6ba5689181d425c789a0d3c26b` 均 clean | 按 A→H 在一个未提交工作树内原子替换；旧数据不迁移，旧 family/backup 在写前拒绝；不实际 reset；被替代入口、第二 owner、兼容分支、临时 wrapper 随批次删除 |
+| 2026-08-10-P1R04-reread-2 | 2（P1R-04 周期） | README、v2.2 全文、当前 G1 全文、当前 G2 全文、产品执行记录、完整 staged/unstaged/untracked inventory、global 0001 与当前目标合同；产品仍为 `6647341fffad7bd341fa6ea38e5f20569b7e786a`，蓝图仍为 clean `a65996941a851f6ba5689181d425c789a0d3c26b` | 继续 R04-D；当前工作树仅含 A—D 已冻结变更，无陌生 diff、双 runtime、兼容 selector 或临时 wrapper；同批删除规则继续生效 |
+| 2026-08-10-P1R04-reread-3 | 2（自上次完整复读） | 蓝图 README、v2.2 全文、CONTEXT、当前 G1/G2 全文、产品 README/AGENTS/本执行记录、双仓库 HEAD/status、完整 staged/unstaged/untracked inventory 与 `git diff --check`；产品仍为 `6647341fffad7bd341fa6ea38e5f20569b7e786a`，蓝图 clean `a65996941a851f6ba5689181d425c789a0d3c26b` | 继续 R04-D 的 Cognition canonical owner 重写；当前 diff 仍只覆盖 A—D 冻结面，旧 migration 仅移入历史目录且无新旧 runtime selector；发现 `needs_scope`、scope authorization port 和旧 Project 注释仍是必须同批删除的活动残留，先清 owner/contract 再接下游 consumer |
+| 2026-08-10-P1R04-reread-4 | 2（自上次完整复读） | 蓝图 README、v2.2 全文、CONTEXT、当前 G1/G2 全文、产品 README/AGENTS/本执行记录、双仓库 HEAD/status、完整 staged/unstaged/untracked inventory 与 `git diff HEAD --check`；产品仍为 `6647341fffad7bd341fa6ea38e5f20569b7e786a`，蓝图 clean `a65996941a851f6ba5689181d425c789a0d3c26b` | 继续 R04-E；SourceEvidence 已开始接管 ConnectorTurn/Inbox，但在稳定终态 replay、真实 v13 composition 和旧 `lag_*` owner/module/repository/session/capture 路径全部同批删除前，R04-E 仍不完成；不得把任何残留积压到 F/G/H 或 P1R-09 |
+| 2026-08-10-P1R04-reread-5 | 2（自上次完整复读） | 蓝图 README、退役裁决、v2.2 全文、全局空间/Web 增补、CONTEXT、当前 G1/G2 全文、Lumen Garden 修正、产品 README/AGENTS/本执行记录、双仓库 HEAD/status、完整 staged/unstaged/untracked inventory、`git diff HEAD --check` 与活动 Project/legacy/GET-write 扫描；产品仍为 `6647341fffad7bd341fa6ea38e5f20569b7e786a`，蓝图 clean `a65996941a851f6ba5689181d425c789a0d3c26b` | 继续 R04-F/G；新发现旧 Support 仍以 Project/read-side repair 为活动实现，已按 global `app_projection_*` canonical support schema 开始原地重写。必须先用 owner receipt→projection/readiness focused proof 闭合，再替换 HTTP/Web；旧 Project routes/contracts/selection、`synchronizeForRead`、旧 backup `lag_*`/Project restore 分支和临时 fixture 必须在各自 F/G/H 批次立即删除，不得留债 |
 
 后续每 2—3 次上下文压缩完整复读；单次压缩只复核当前 checkpoint、授权、双仓 HEAD/status、完整 diff、当前切片 owner/consumer/test 和最近证据。出现 owner 漂移、两次不同修复仍失败、连续三个 blocker、第二 owner/fallback 或 diff 超出 ledger 时立即复读并重新判断 repair/refactor/rewrite。
 
@@ -124,7 +129,7 @@ Action/Evolution 本轮只消费 Project-free typed refs，不新增 P2—P4 能
 | P1R-01 | PRODUCT_VERIFIED | Cognition组合化、配置中性owner、命令单一语义owner；旧路径同切片清零 |
 | P1R-02 | PRODUCT_VERIFIED | Gateway/HTTP/Web client/跨 owner 等价去耦；SCC=0；focused 自包含 |
 | P1R-03 | PRODUCT_VERIFIED | LLM transport cap + browser security headers；旧无界读取与跨端口页面 fetch 假设同切片删除 |
-| P1R-04 | NOT_STARTED | `sapilume-global-v1` 原子替换；无实际 reset |
+| P1R-04 | PRODUCT_VERIFIED | `sapilume-global-v1` 原子替换；无实际 reset；平台实测/视觉/cutover/release不在本切片完成声明内 |
 | P1R-05 | NOT_STARTED | SourceEvidence/DataLifecycle 目标合同 |
 | P1R-06 | NOT_STARTED | Cognition/Workshop/Context/AgentRuntime 目标合同 |
 | P1R-07 | NOT_STARTED | Projection/query/Hive/cache/真实性能 |
@@ -388,3 +393,173 @@ HTTP inventory 逐项比较为旧 `54`、新 `54`，method+path 差异为 0；�
 第二轮复审未发现未处置 finding：模型 HTTP 成功响应只有一个受限读取路径；错误响应不消费 body；choices/content 结构限额、共享 deadline 和总 attempt budget 同时成立；浏览器响应安全头只有一个 owner 并覆盖 document/asset/API/error；被替代的无界读取、旧安全假设、第二 owner、兼容分支和临时 wrapper 均未留到 P1R-04。
 
 当前仍是 Project runtime 和 Connector v11。下一切片是 P1R-04 `sapilume-global-v1` 原子替换；实际 reset、真实用户数据、macOS-real、当前 Codex profile/LaunchAgent/Keychain、cutover、release 和 push 均未授权、未开始。
+
+## 14. P1R-04 clean global runtime 原子替换
+
+本节在 R04-A 冻结，状态为 `IN_PROGRESS`。A→H 只是一项未提交工作的内部依赖 DAG；任何中间绿色、局部启动或单包通过都不构成切片完成。旧 Project runtime 与新 global runtime 不得同时注册、双读、双写或通过 feature flag/兼容 wrapper 选择。
+
+### 14.1 R04-A 冻结分母
+
+发现基线为活动 Project migration `0001—0039`、72 张显式/虚拟业务表族、112 个生产文件、1,685 个 Project 业务引用；Connector contract 为 v11。`pnpm check:p1-global-invariants` 的 BASELINE 模式通过 13 项 mutation，但它明确不宣称 global 完成。旧 `check:f1-standing` 已从 package scripts 退役，实际调用稳定返回“command not found”；不得恢复该历史 verifier。
+
+| requirement | canonical owner / 最终合同 | 当前生产路径与分母 | R04 内唯一目标路径 | 必须随批次删除/归零 | 最低 proof | 状态 |
+|---|---|---|---|---|---|---|
+| P0-01 / 全链 Project 退出 | v2.2 八 Module 各自 owner；没有 singleton global entity | Project 分布：AgentRuntime 2/17、Cognition 13/135、Composition 6/13、ConnectorBridge 3/7、Gateway 9/83、Context 2/21、ControlCenter 27/361、DataLifecycle 2/43、HTTP 15/190、SharedContracts 2/23、SourceEvidence 4/134、SQLite 11/264、Support 9/242、UserControl 3/123、其他 4/29 | `sapilume-global-v1`；Source/permission/delete/Cognition/Context/Projection 各自拥有 Project-free truth | 活动 schema、contracts、HTTP、Web、cache、fixture 的 Project 业务引用=0；default/nullable/global Project、mapping/resolution、hidden selection、双轨=0 | fresh schema+FK/checksum；owner repository；Core/bridge/HTTP/Chromium production composition；global invariant GLOBAL mode | FROZEN |
+| P0-02 / family 与 ledger | Core Schema composition | `db/migrations/0001—0039` + `app_schema_migrations(version,time)` 被 startup、restore、performance/tests直接注册 | `db/global-migrations/0001_global_baseline.sql` + `sl_schema_metadata` + checksum/name ledger；只允许 fresh 或同族 forward | 旧目录只移动到 `db/legacy-project-history/migrations/`；startup/restore/bundle/runtime引用=0；不存在 legacy importer | fresh/idempotent/gap/name/checksum/unknown/Project DB before-write refusal、foreign_key_check | FROZEN |
+| P1-16 / Connector durable owner | SourceEvidence | `modules/connector-turn/*`、两个 `SqliteConnector*Repository`、`lag_agent_sessions/turns/inbox`、CaptureLifecycle/Work 与 Gateway composition | v13 `ConnectorIngress → SourceEvidenceAcceptancePort`；`se_connector_turns/inbox` 是唯一 durable acceptance/inbox | v11、protocol downgrade、`lag_*` 表/SQL/module/composition、LEGACY_UNSCOPED=0 | 两个真实 bridge child process→Core→SQLite replay/order/backpressure/restart；v11拒绝 | FROZEN |
+| P0-04 default mode | DataLifecycle屏障 + SourceEvidence readability；Cognition 默认零写 | 旧删除物理移除 Source identity并经 suspension/retraction改变 Cognition | `DELETE_SOURCE_KEEP_COGNITION`：保留 content-free identity，正文立即不可读，Cognition head不变；P1R-05再加入完整显式 cascade | `cg_source_change_suspensions` 与等价 flag/cache/filter=0；默认删除 Cognition write=0 | default delete/tombstone/restart/late event/current-head unchanged/provenance health | FROZEN |
+| P1-31—33 / backup | Core Backup composition | SAPBK01 整包 Buffer、词法路径检查、publication/switch 缺目录 fsync | SAPBK02 chunked AEAD、authenticated final manifest、same-family staging、restore fence/epoch、realpath/filesystem identity、parent fsync | SAPBK01 create/restore、Project inventory/merge、whole-archive/snapshot Buffer、in-place legacy migration=0 | tamper/truncate/oversize/wrong-key/disk-full/symlink/swap/fsync fault/kill+restart；2/8GiB resource gate | FROZEN |
+| P1-34 / model credential | UserControl profile + owner cleanup operation | 固定 account 原地 delete/create，SQLite CAS 失败可丢旧 secret | versioned account：create new→SQLite CAS→post-commit cleanup；clear先取消引用再记录cleanup | fixed-account destructive replacement、catch中删除权威旧secret、无记录 orphan=0 | create/CAS/cleanup/clear每点故障、并发、restart；只有完整旧组合或新组合 | FROZEN |
+| Project-free `/api/v1` 与 Web | 各 vertical HTTP owner + Browser transport/session | 54 条旧 endpoint；27 个 Web生产文件持有Project/selection/cache key；ProjectWorkspace 是交互 selector owner | 同路径原地替换严格 DTO；不可交互“认知空间 / 全局”；readiness判别联合；无 selection state | Project CRUD/mapping/routes/client/feature、projectId query/body/session/cache、临时DTO与兼容 `/v2`=0 | schema/property/Fastify/vertical clients/session reload/Chromium三阅读面 | FROZEN |
+| reset/reseed capability | Core dev command composition | 无受控 reset；普通 startup面向旧 family | 只读 plan + digest-bound execute；精确测试 data-dir、可恢复同级隔离目录、fresh global DB | startup自动reset、默认生产路径、home/root/symlink/non-test family execute=0 | 只在新建临时 fixture跑 plan/drift/lock/symlink/refusal/execute/recovery；现有 data-dir 不执行 | FROZEN |
+
+### 14.2 R04 内部批次与即时删除账
+
+| batch | 新 owner/consumer 同批完成 | 同批必须删除的旧路径 | checkpoint |
+|---|---|---|---|
+| A | target schema/wire/HTTP/backup/reset 合同测试与本 change ledger | 无生产删除；只允许目标测试红 | owner→consumer→test 与全部删除分母冻结 |
+| B | global registry 名称与入口 | startup/restore/runtime 对 `db/migrations`、Project composition、v11 注册 | full build 因缺目标实现显式红；无 fallback |
+| C | family probe/checksum ledger/global 0001/各 owner SQLite repository | `app_schema_migrations` 线性 family、旧表名/Project列/legacy sentinel SQL | fresh/incompatible/FK/repository tests绿；composition仍红 |
+| D | UserControl/DataLifecycle/SourceEvidence/Cognition/Context/AgentRuntime typed owner + versioned credential refs | Project CRUD/default/mapping/scope，default-delete suspension/retraction，fixed credential replace | owner transaction/permission/delete/revision/Context/credential fault tests绿 |
+| E | Core+两个bridge v13，SourceEvidence acceptance/inbox | `modules/connector-turn/*`、`SqliteConnector*Repository`、`ConnectorCaptureWork/Lifecycle` durable实现、`lag_*` wiring、v11 | child-process handshake/capture/replay/Context response；v11稳定拒绝 |
+| F | final Project-free `/api/v1`、vertical clients/session/Web global label/readiness | Project routes/DTO/client/session/cache key、`features/projects/ProjectWorkspace.tsx`、hidden selector/临时DTO | Fastify/property/Chromium合同绿 |
+| G | SAPBK02/fence/epoch/fsync、credential cleanup recovery、reset plan/execute | SAPBK01、Project restore merge、whole-buffer codec、词法-only destination、安全性不真实的 publication、无owner cleanup | fault/kill/restart/large resource gates；只用临时 fixture |
+| H | 无新能力；只闭合分母与证据 | ledger 中所有剩余活动 Project/legacy/fallback/GET repair/runtime fixture；只保留历史 migration、Git和失败归档 | 全适用门、fresh reader、diff/change ledger；此处之前不提交 |
+
+### 14.3 R04-A 证据与限制
+
+- 双仓库在产品 `6647341fffad7bd341fa6ea38e5f20569b7e786a`、蓝图 `a65996941a851f6ba5689181d425c789a0d3c26b` 起点均 clean。
+- v2.2、G1、G2、当前执行记录已完整复读；整体八 Module/单 Core/单 SQLite/双无状态 bridge/Lumen Garden 不变。
+- 当前 schema 隔离创建实测含 39 个 migration，`foreign_key_check=[]`；旧 Project 是多 owner 横切权威，不能通过删一个 selector 或把列改 nullable 完成。
+- `pnpm check:p1-global-invariants` 为 BASELINE PASS：112 files/1,685 Project references、6 个 GET-write、10 个 live legacy、0 SCC、0 Cognition inheritance；这些是 R04-H 必须归零的冻结下界，不是完成证据。
+- 本切片不迁移旧数据、不恢复 SAPBK01；实际 reset、真实 Keychain/Agent/provider、cutover、release、push仍未授权。
+
+### 14.4 R04-C/D 当前未提交检查点
+
+- global `0001` 已直接 seed 四类 DataUse generation，并以 `granted/revoked`、Project-free scope、Source-ID tombstone、`DELETE_SOURCE_KEEP_COGNITION` operation/participant receipt 作为唯一 DataLifecycle schema；`dl_display_cache_versions`、TURN_SCOPED、LEGACY_UNSCOPED 和 Project grant 代数未进入新 family。
+- DataLifecycle canonical owner 与 SQLite repository 已原地替换；grant/revoke 使用一个 permission epoch，默认删除由 application composition 在一个 SQLite transaction 中写 `dl_*` 屏障并把 `se_sources` 置为不可读，随后 SourceEvidence 自己的 receipt 删除正文并保留 Source/Revision/Span identity。
+- Cognition suspension/retraction、Context/AgentRuntime/FTS/三阅读面旧 delete participant 与 lifecycle registry 已从生产组合删除；默认删除不再向 Cognition 写任何 lifecycle 状态。旧 DataLifecycle Project/legacy tests 已由 global owner/composition tests替代，不保留兼容 fixture。
+- 当前聚焦证据：`global-schema`、`global-source-evidence`、`global-data-lifecycle`、`global-agent-runtime`、`global-context` 共 10 项通过；覆盖 fresh family/FK、Connector/File Source identity、永久 import receipt、Project-free grant/revoke、默认删除 Cognition 零写、tombstone 故障下 Source unreadability 整体回滚、AgentRuntime 只消费 SourceEvidence ConnectorTurn，以及 Context normalized Source invalidation。
+- 这只是 R04-C/D 中间检查点，HTTP/Gateway/Cognition/Context/Support/backup/Web 尚未同义，full typecheck 仍按设计为红；不得据此提交或声明 P1R-04 完成。
+
+### 14.5 2026-08-10 P1R-04 完整复读检查点 6
+
+- 本轮发生第二次上下文压缩后，按 G2 的“每 2—3 次压缩完整复读”规则重新读取蓝图 README 活动顺序、退役裁决、v2.2、全局空间/Web 增补、`CONTEXT.md`、G1、G2、Lumen Garden 修正，以及产品 README、AGENTS、本执行记录和当前完整 diff/status；产品 HEAD 仍为 `6647341fffad7bd341fa6ea38e5f20569b7e786a`，蓝图 HEAD 仍为 `a65996941a851f6ba5689181d425c789a0d3c26b`。
+- 目标和授权未漂移：八 Module、单 Core/SQLite、两个无业务状态 bridge 与 Lumen Garden 不变；当前继续 R04-F→G→H，实际 reset、真实用户数据、当前 Codex profile/LaunchAgent/Keychain、cutover、release、push仍未授权。
+- 当前 diff 仍只属于一个未提交的 P1R-04 原子切片；旧 migration 只移动到 `db/legacy-project-history/migrations/`，活动 runtime 没有新旧 registry selector、双读、双写或 fallback。被替代路径、第二 owner、兼容分支和临时 wrapper 继续要求在对应 R04 batch 内归零。
+- 回读发现 `CONTEXT.md` 的 `ConnectorInbox` 定义仍误写成 LocalAgentGateway 的 durable owner；G1 §5、G2 §1.3/§8 与本切片冻结 ledger 均一致规定 SourceEvidence 是 `ConnectorTurn/ConnectorInbox` 的唯一持久 owner，Gateway/ConnectorIngress 无状态。产品实现继续采用后者；该领域语言文字漂移登记为蓝图同步项，不允许据此恢复 Gateway durable owner。
+
+### 14.6 2026-08-10 P1R-04 完整复读检查点 7
+
+- 本轮距检查点 6 又发生两次上下文压缩，已按 G2 重新核对蓝图 README 活动阅读顺序、退役裁决、v2.2 修订、全局空间/Web 增补、`CONTEXT.md`、G1、G2、Lumen Garden 修正，以及产品 README、AGENTS、本执行记录、完整 staged/unstaged/untracked inventory、schema family 与 Connector version。未从压缩摘要直接继续编辑。
+- 产品 HEAD 仍为 `6647341fffad7bd341fa6ea38e5f20569b7e786a`，蓝图 HEAD 仍为 `a65996941a851f6ba5689181d425c789a0d3c26b`；蓝图工作树 clean。产品仍是同一个未提交 P1R-04 原子替换工作树，活动目标为 `sapilume-global-v1 / schemaVersion=1 / Connector v13`，旧 `0001—0039` 只 staged 移入 `db/legacy-project-history/migrations/`。
+- 目标、执行顺序和授权未漂移：继续 R04-H 的 denominator/真实能力回归/残留删除；八 Module、单 Core/SQLite、两个无业务状态 bridge 与 Lumen Garden 不变。实际 reset、真实用户内容、当前 Codex profile/LaunchAgent/Keychain、Obsidian、cutover、release、push和失败归档删除仍未授权。
+- 当前差异包含大规模旧 Project 测试删除；这些删除在完成提交前必须逐项绑定 global owner 或 production-composition 的等价/更强测试。删掉旧 contract 场景本身不算完成，也不得以减少测试数换绿。`source-evidence-repository.ts` 超过生产文件尺寸门必须拆出纯 codec/mapper 等单一职责，不能提高阈值或引入 forwarding owner。
+- `CONTEXT.md` 中 ConnectorInbox owner 的文字漂移仍登记为产品提交后的蓝图同步项；实现继续严格采用 SourceEvidence 唯一持久 owner，禁止恢复 Gateway receipt、兼容分支或临时 wrapper。
+
+### 14.7 2026-08-10 P1R-04 完整复读检查点 8
+
+- 本轮距检查点 7 又发生两次上下文压缩，已暂停编辑并完整复读蓝图 README 活动顺序、退役裁决、v2.2、全局空间/Web 增补、`CONTEXT.md`、G1、G2、Lumen Garden 修正，以及产品 README、AGENTS、本执行记录；同时重新核对完整 staged/unstaged/untracked inventory、`git diff --check`、schema family、Connector version和中断的隔离性能临时目录。
+- 产品 HEAD 仍为 `6647341fffad7bd341fa6ea38e5f20569b7e786a`，蓝图 HEAD 仍为 clean `a65996941a851f6ba5689181d425c789a0d3c26b`；产品仍是同一个未提交 P1R-04 原子替换工作树。活动目标仍为 `sapilume-global-v1 / schemaVersion=1 / Connector v13`，没有新旧 runtime selector、兼容分支、双写或 fallback。
+- 目标和授权未漂移：继续 R04-H 的真实能力回归、残留删除和性能根因修复；八 Module、单 Core/SQLite、两个无业务状态 bridge 与 Lumen Garden 不变。实际 reset、真实用户内容、当前 Codex profile/LaunchAgent/Keychain、Obsidian、cutover、release、push和失败归档删除仍未授权。
+- 首次精确 `pnpm test:performance:p1-global:backup-large` 在 2 GiB corpus 的第一轮在线 SQLite snapshot 阶段运行超过 182 秒且 snapshot 仍为 0 bytes，已经超过 backup `max≤55s` 硬门；该样本真实为红，已中止后续不可挽回的重复运行，没有放宽门槛或改写证据。隔离目录精确为 `/private/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-backup-large-5PyNI3`，大小约 2.0 GiB，只包含本次生成的 synthetic fixture，待按精确路径清理。
+- 下一步先读取已安装 `better-sqlite3` 官方 API/实现，确认 online backup progress callback 的页批语义，再修复 `SqliteDatabase.backup` canonical adapter并加入内容正确性与回调批量证明；不得改成 live DB 原始文件复制、整包 Buffer 或降低 corpus/阈值。性能 runner 同时应对每轮 hard max fail-fast，避免已确定失败后继续浪费四轮，但五次 green denominator不变。
+- `CONTEXT.md` 的 ConnectorInbox owner 文字漂移仍只登记为产品提交后的蓝图同步项；实现继续遵守 G1/G2：SourceEvidence 是 ConnectorTurn/ConnectorInbox 唯一持久 owner，Gateway/ConnectorIngress 无状态。
+
+### 14.8 R04-G 大备份真实门根因闭合
+
+- 用户再次明确：被替代的生产路径、第二 owner、兼容分支和临时 wrapper 必须随切片删除，不能积压到最后。本约束是 R04 每个内部批次的退出条件，不只是 R04-H 的总清单；任何 consumer 已切换但旧入口仍活动的批次都保持未完成。
+- 首次 2 GiB 在线 snapshot 卡死的根因不是 SQLite 或磁盘吞吐，而是 `better-sqlite3` progress callback 的返回值语义被误解：返回 `0` 会让下一次 `sqlite3_backup_step` 复制零页。canonical SQLite adapter 改为按 page size 返回约 8 MiB 的正页批，并以真实可读 snapshot 与 callback 断言锁定；没有增加 raw-file copy、fallback 或第二 backup owner。
+- 随后真实门依次暴露并直接修复两项根因：SAPBK02 codec 对每个 chunk 做多次整块 `Buffer.concat`，导致 2 GiB create RSS 超过 256 MiB；改为 metadata/nonce/tag/ciphertext 分段精确写入，decrypt 也不再合并 plaintext。restore 在 Core event loop 同步执行 2 GiB `PRAGMA quick_check`，造成约 710 ms 卡顿；完整文件检查改由无 network/credential/write port 的短生命周期只读子进程承担，Core 只同步校验当前授权 owner 行的 schema/FK 合同。snapshot 与最终 staging 的完整文件校验仍保留，没有把安全门删掉或降级为假绿。
+- 精确命令 `pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p1-global-backup-large.test.ts --reporter=verbose` 最终 PASS。5×2 GiB：backup p95/p99/max `4263.68/4263.68/4263.68 ms`，restore p95/p99/max `2881.10/2881.10/2881.10 ms`；最大单样本 RSS delta `147,947,520 bytes`。8 GiB max-only：DB `8,565,788,672 bytes`，archive `8,566,148,698 bytes`，backup `20,955.68 ms`，restore `13,682.70 ms`。每轮同时硬断言 elapsed、RSS≤256 MiB、event-loop lag p99≤50 ms、首个进度帧≤200 ms、最大进度帧间隔≤500 ms和archive膨胀≤2%+1 MiB；任何单轮失败立即停止，五次分母与8 GiB上限均未缩减。
+- 本节只关闭大备份资源/响应性根因，不宣称 P1R-04 完成。R04-H 仍需补齐被删除旧测试所对应的 global owner→production consumer→真实责任链证据，归零所有活动 Project/legacy/compat/GET-repair残留，完成全量门、两轮审核和提交前守护检查。
+
+### 14.9 2026-08-10 P1R-04 完整复读检查点 9
+
+- 本轮距检查点 8 又发生两次上下文压缩，已按用户确认的 2—3 次节奏暂停编辑并完整复核蓝图 README 活动顺序、退役裁决、v2.2、全局空间/Web 增补、`CONTEXT.md`、当前 G1/G2，以及产品 README、本执行记录和 F1 历史能力/授权记录；同时重新盘点产品完整 staged/unstaged/untracked inventory 与 diff 规模。产品 HEAD 仍为 `6647341fffad7bd341fa6ea38e5f20569b7e786a`，蓝图 HEAD 仍为 `a65996941a851f6ba5689181d425c789a0d3c26b`。
+- 目标、owner 和授权未漂移：v2.2 八 Module、一个有状态 Core/SQLite、两个无业务状态 bridge 与 Lumen Garden 保持；当前继续 R04-H 的真实能力回归、残留删除与测试 consumer 同义化。实际 reset、真实用户内容、当前 Codex profile/LaunchAgent/Keychain、Obsidian、cutover、release、push和失败归档删除仍未授权。
+- 大备份门已经按 canonical SQLite/backup owner闭合；当前 `pnpm test:e2e` 的真实分母为 36 项，33 项通过。剩余 3 项分别是两个 zoom/viewport 循环仍把首页旧 heading `Lumen Garden` 当目标，以及模型 profile E2E 的本地确定性 provider 仍输出旧 Project-scoped Cognition schema。根因是测试 consumer 未跟随已经冻结的 final global DTO，不是生产功能缺陷；只更新这些 consumer到现有 `data-garden-hero` 与最终 Cognition schema，禁止给生产代码增加兼容 parser、旧字段 fallback 或 wrapper。
+- 用户新增的同切片删除规则继续是硬退出门：任何已被 v13/global owner/vertical DTO替代的生产路径、第二 owner、兼容分支或临时 wrapper必须在 P1R-04提交前归零；P1R-09不接收这些已知清理债务。大规模旧测试删除仍须以 global owner或production-composition的等价/更强证据逐项补齐，不能只凭当前较少测试数或一次全绿完成切片。
+
+### 14.10 R04-H production-composition 与 HTTP 责任链
+
+- 新增的隔离 production-composition 不是 Module fake：测试分别启动真实 Hook bridge 与真实 MCP bridge 两个子进程，二者只注入临时 data-dir、临时 credential broker、隔离 Codex installation ID 和本地确定性 OpenAI-compatible server；事件经 v13 wire、Core、SourceEvidence-owned Inbox、单 SQLite、Cognition MODEL owner、Support FTS、Context 与 AgentRuntime 后回到 Hook。链路同时验证 MCP command replay 复用同一 Cognition、RunStop 的浏览器真实命令/unsupported边界、Core重启后的瞬时 run reconciliation，以及同一 Source事件重放不产生新revision。
+- 此链首次暴露两个真实 owner 根因并在原 owner 修正。其一，显式 target 的空Context窗口仍向 `NOT NULL context_span_refs_json` 写 `NULL`；Cognition repository contract改为只接收数组并持久化`[]`，没有放宽schema。其二，AgentRuntime自己的Context `turnId` 被错误建模为 `se_connector_turns` 外键，但Hook必须在当前prompt capture前请求Context且Context/Capture可独立授权；global baseline与AgentRuntime repository现使用自己唯一、非空的 `turn_id`，不再伪造SourceEvidence turn、调整Hook顺序或建立第二ConnectorTurn owner。两项均有聚焦SQLite回归，完整双bridge链最终PASS。
+- 新增Loopback HTTP真实Core集成门，覆盖non-loopback bind拒绝、Host/DNS rebinding、session ticket、exact Origin、web session、CSRF、静态realpath与symlink containment、重复编码traversal、reserved namespace、document/asset/API/error的CSP/anti-frame/nosniff/referrer，以及带旧`projectId`的真实HTTP命令被strict schema拒绝。安全头仍只有现有全局`onSend` owner；未新增route middleware、兼容parser或测试专用生产入口。
+- `pnpm check:p1-global-invariants` 当前GLOBAL PASS：Project authority=0、production SCC=0、GET repair=0、live legacy=0、Cognition inheritance=0、超尺寸生产文件=0、focused workspace-dist依赖=0；活动migration只有`db/global-migrations/0001_global_baseline.sql`且family metadata/checksum ledger成立。`pnpm test`在上述owner修复和HTTP回归后PASS；这只记录当前全量结果，不以较少测试数关闭能力分母。
+
+当前按G2 §1.3逐能力对照的R04证据归属如下；`后续目标门`表示P1R-04保留当前能力合同，但G2明确规定的新增规模、完整cascade、hard-timeout、projection性能或视觉证据由其首consumer切片闭合，R04不得预建脚本或宣称完成该后续门。
+
+| 能力分母 | 当前R04 owner→production consumer证据 | 当前状态 |
+|---|---|---|
+| 首次引导/稳定地址/locale；Agent catalog/preference；binding/session/rebind | `control-center.spec.ts`、Gateway handshake/catalog、`root.test.ts` | R04证据已存在；macOS-real仍L3 |
+| ConnectorTurn/Inbox order/idempotency/backpressure/gap/replay | `global-connector-v13.test.ts`、`source-connector-capture-work.test.ts`、双bridge child-process E2E | R04证据已存在 |
+| DataUse prospective revoke；RunStop；默认delete/tombstone | `global-data-lifecycle.test.ts`、`f1-data-use.spec.ts`、双bridge RunStop、default-delete E2E | default mode证据已存在；完整cascade属P1R-05 |
+| 对话/文件Source、Revision、EvidenceSpan；显式/自动Cognition | 双bridge capture+MCP、真实HTTP file import/distill、direct actions E2E、global owner tests | R04证据已存在；10MiB/occurrence quote属P1R-05 |
+| immutable revision/time/influence；六final/七relation/Applicability | shared command/model schema、`global-cognition.test.ts`、Hive/direct action E2E | R04 contract/owner证据已存在；完整Context corpus属P1R-06 |
+| receiving-Agent grant/exception；Context rank/deadline；Pack+Run frozen replay | Context/AgentRuntime repository、双bridge Context delivery/restart | R04 composition证据已存在；完整授权矩阵与可抢占hard deadline属P1R-06 |
+| model profile/settings/history；Activity/Diagnostics/NeedsAttention | model profile owner/fault tests、configuration catalog、三个对应E2E | R04隔离证据已存在；真实Keychain/provider仍L3/L4 |
+| Sources/Workshop/Hive/readiness；DisplayCache | `global-read-models.test.ts`、三阅读面/IndexedDB/default-delete E2E | R04合同与最小producer/consumer证据已存在；规模与完整cache生命周期属P1R-07 |
+| backup/restore/restart/recovery | SAPBK02 unit/fault/root tests、真实2/8GiB门、Backup UI E2E | R04隔离证据已存在；真实系统Keychain仍L3 |
+| zh/en/theme/reduced motion/keyboard/reader；HTTP安全 | Control Center完整E2E、`server-security.test.ts` | 自动证据已存在；用户视觉签收仍L4 |
+| owner-local三lane recovery；Action/Evolution refs | owner-work/runner/claim tests、global invariant/compile graph | R04证据已存在；不新增P2—P4能力 |
+
+旧Project测试文件仍在删除分母中，但其能力不能用“文件对文件”机械恢复：Project selection/scope/legacy migration/suspension/retraction是已废弃合同，必须删除；仍有效的Source/Cognition/Context/权限/恢复责任必须绑定上表global owner或production composition。R04提交前还要完成一次按旧测试标题归类的residual审阅、全量E2E、适用性能门与双轴复审，当前不声明切片完成。
+
+### 14.11 2026-08-10 P1R-04 完整复读检查点 10
+
+- 本轮距检查点 9 又发生第三次上下文压缩，已先暂停编辑并完整复读蓝图 README 活动顺序、退役裁决、v2.2、全局空间/Web 增补、`CONTEXT.md`、完整系统设计/路线图、F0/F1 详细设计与实施计划、F1-11 时间修正、旧失败 GCS 计划、Lumen Garden 设计/历史 Web 计划、当前 G1/G2、桌面完整交接，以及产品 README、AGENTS、F1 历史执行记录和本执行记录；未把压缩摘要当作权威文档替代品。
+- 产品 HEAD 仍为 `6647341fffad7bd341fa6ea38e5f20569b7e786a`，蓝图 HEAD 仍为 clean `a65996941a851f6ba5689181d425c789a0d3c26b`；产品仍是同一个未提交 P1R-04 原子替换工作树，`git diff HEAD --check` 通过。活动目标仍为 `sapilume-global-v1 / schemaVersion=1 / Connector v13`，旧 `0001—0039` 只作为历史文件移动，不存在运行时 family selector、双读、双写或 fallback。
+- 目标、owner 和授权没有漂移：v2.2 八 Module、一个有状态 Core/SQLite、两个无业务状态 bridge 与 Lumen Garden 保持；SourceEvidence 是 ConnectorTurn/ConnectorInbox 唯一持久 owner。实际 reset、真实用户内容、当前 Codex profile/LaunchAgent/Keychain、Obsidian、cutover、release、push和失败归档删除仍未授权。
+- 用户再次确认的即时删除规则继续作为 R04 硬退出门：任何已由 global/v13 owner 接管的生产路径、第二 owner、兼容分支或临时 wrapper 必须在本切片提交前归零，不能留给 P1R-09。下一步只补齐旧测试删除后仍有效的 SourceIngestion/AgentRuntime 等真实 owner 责任证据，再做全量残留扫描、双轴复审和完整门禁；不会恢复 Project/suspension/legacy migration 测试来虚增数量。
+
+### 14.12 R04-H 分母归零、根因修复与退出证据
+
+本轮先按旧测试标题和 G2 §1.3 能力矩阵完成删除分母归类，再修复同一组根因，未采用“发现一个修一个”的补丁堆叠方式。废弃的 Project selection/scope、旧 migration、Source-delete suspension/retraction 合同不恢复；仍有效的责任分别由 global owner、真实 SQLite、真实 HTTP/Chromium 或 Hook/MCP child-process composition 接管。
+
+一次性发现并闭合的 Source/import 根因如下：
+
+1. `importRequestId` replay 原先没有冻结 import mode/canonical digest，首个 `IMPORT_ONLY` 可被重放成 `IMPORT_AND_DISTILL` 的假响应；receipt 现持久绑定 mode、file origin、原始/canonical digest与唯一 distillation operation，冲突稳定拒绝。
+2. distillation operation 终态后 replay 仍可能创建新的 MODEL work；receipt 现永久返回原 operation，终态结果按原 operation冻结，跨终态/重启不重新 enqueue。
+3. Source 删除后同一 import request 会返回指向不可读 Source 的成功 replay；现以 `SOURCE_FILE_IMPORT_DELETED` 稳定拒绝，并在删除事务清除正文、path hint与内容 hash，只保留防重放所需的 content-free receipt和可识别 tombstone display name。
+4. UTF-8 BOM-only 文件可穿过空文件检查；现先完成 canonical bytes检查再 grant/write。真实 CRLF/CJK/emoji/combining corpus逐字节验证 span offset/hash/line range，文件名变化的 replay 不修改独立的 `SourceOrganization`。
+5. 新字段使 SourceEvidence 两个生产文件越过800行门；没有提高阈值或压缩成不可读单行，而是把纯 row codec、SQL statement group和 import-receipt invariant拆到无状态 leaf。当前 repository 797 行、domain owner 795 行，仍各自只有一个 truth owner。
+
+Context 回归使用真实 global SQLite/Context repository，覆盖 typed Applicability、AllowedInfluence、TemporalValidity、冻结 explanation、stale lexical watermark fail-closed、deadline 在 atomic commit 中回滚、Run写失败不留孤儿 Pack，以及 Source invalidation。Cognition 的最小 owner/SQLite测试锁定六类 final、ProcedureHypothesis 只进 Workshop、七关系的 canonical admission和strict applicability；真实 v13 Hook+MCP child-process E2E继续证明 REMEMBER replay、模型 adapter、Cognition→Context消费，不恢复 Project 时代的大型 harness。
+
+Chromium 首轮 36/37 精确暴露一次真实体验回归：删除 participant 把 `SourceOrganization.displayName` 与正文一起清空，使墓碑只能显示泛化 `FILE`。G1 规定正文/附件/path hint/hash/索引删除，但 SourceEvidence 仍拥有非正文 display name；最终直接修正 Source owner保留可识别墓碑，原断言不放宽，复跑37/37。
+
+最终 residual review 还发现四组非 Project 兼容路径：旧明文 bootstrap 文件清理、installation-id Keychain account搬运、随机 Binding account迁移、无 `markerId` 的旧 gap格式与 UUID marketplace publication residue。系统未发布且用户明确不要求旧内部数据迁移，因此这些生产分支、对应 fixture和未使用 `ensureBootstrapCredential` wrapper同切片删除；current gap格式缺字段按损坏事实处理，插件只保留当前固定 `.rendering/.previous` crash state machine，uninstall只删除可由path-derived account证明的凭据，未知 account fail-closed且不猜测删除。静态门新增这些退役符号的 mutation，防止以后以兼容名义恢复。
+
+最终验证：
+
+| gate | result | exact denominator / evidence |
+|---|---|---|
+| `pnpm typecheck` | PASS | Contracts、Connector、Core、Control Center与test/E2E/performance strict config |
+| `pnpm test` | PASS | 最终聚合门重新构建全部 workspace 后通过：Connector 72、Core 430、Control Center 57；包含 unrecognized-account fail-closed 与 backup publication/reset fault 测试，不依赖单独 focused 结果补足计数 |
+| `pnpm test:e2e` | PASS | Chromium 37/37；包含双v13 bridge、Source/import/distill、直接Cognition、默认删除/DisplayCache、Context、backup/restore、restart、安全、a11y、layout/zoom |
+| `pnpm test:performance:p1-global:backup-large` | PASS | 5×2GiB backup p95/p99/max `4806.51ms`，restore `3214.66ms`，最大RSS delta `153,960,448 bytes`；8GiB backup `20903.47ms`、restore `14768.35ms`；字节、RSS、event-loop、progress和publication硬门未放宽 |
+| `pnpm check:p1-global-invariants` | PASS | 14/14 mutation；global family=1，Project=0、SCC=0、GET repair=0、live legacy/compat=0、Cognition inheritance=0、生产文件>800=0、focused dist依赖=0 |
+| `git diff --check` + residual scans | PASS | active Project/selector/lag owner/v11/v12 downgrade/第二owner/兼容branch/temp wrapper/`.only`/`.skip`新增均为0；只保留明确历史 migrations、历史 verifier、Git与失败归档 |
+
+Standards 轴复审结果：schema family、owner表前缀、single Core/SQLite、v13 bridge、vertical HTTP/Web、credential/backup/reset边界和同切片删除清单同义；没有新双写、fallback selector或跨owner truth。Goals 轴复审结果：v2.2八Module、一个UserCognitionSpace的Sources/Workshop/Hive三阅读面、Lumen Garden、默认删除保留Cognition、性能/体验与授权边界均未偏离。P1R-04只可声明 `GLOBAL_RUNTIME_CONTRACT_REPLACED / ISOLATED_COMPOSITION_VERIFIED`；macOS-real、当前用户Keychain/Agent/provider、用户视觉签收、实际reset、cutover、release与push仍保持未授权或独立pending。
+
+### 14.13 2026-08-11 P1R-04 完整复读检查点 11
+
+- 本轮距检查点 10 发生两次上下文压缩，已按用户确认的 2—3 次节奏暂停提交并重新复读蓝图 README 活动顺序、退役裁决、v2.2、全局空间/Web 增补、`CONTEXT.md`、当前 G1/G2、完整系统设计/路线图与全局重构设计、F0/F1/F1-11 能力和实施边界、旧失败 GCS 计划、Lumen Garden 视觉合同、桌面完整交接，以及产品 README、AGENTS、F1 历史执行记录和本执行记录；同时重新核对完整 staged/unstaged/untracked inventory、当前 diff、schema/wire、测试变化和最近证据，没有仅凭压缩摘要继续。
+- 产品 HEAD 仍为 `6647341fffad7bd341fa6ea38e5f20569b7e786a`，蓝图 HEAD 仍为 clean `a65996941a851f6ba5689181d425c789a0d3c26b`；产品仍是同一个未提交 P1R-04 原子替换工作树，`git diff --check` 通过。活动目标仍为 `sapilume-global-v1 / schemaVersion=1 / Connector v13`，旧 `0001—0039` 只移入明确历史目录，活动 runtime 没有 family selector、双读、双写或 downgrade fallback。
+- 目标、owner 和授权未漂移：v2.2 八 Module、一个有状态 Core/SQLite、两个无业务状态 bridge 与 Lumen Garden 保持；SourceEvidence 是 ConnectorTurn/ConnectorInbox 唯一持久 owner。`CONTEXT.md` 中 ConnectorInbox 仍误写为 Gateway owner，继续登记为产品提交后的蓝图 standing 同步项，不能据此恢复第二 owner。
+- 同切片删除规则继续是 R04 的硬退出门：被 global/v13/vertical owner 替代的生产路径、第二 owner、兼容分支和临时 wrapper 必须在提交前归零；当前 static invariant 已覆盖 Project、live legacy/compat、GET repair、Cognition inheritance、SCC、超尺寸文件与 focused dist 依赖。实际 reset、真实用户内容、当前 Codex profile/LaunchAgent/Keychain、Obsidian、cutover、release、push和失败归档删除仍未授权。
+
+### 14.14 R04 最终普通 review 根因批次
+
+按用户要求，最终 review 先完成 backup/restore、filesystem publication、reset、credential cleanup、Source/delete、wire/HTTP/Web 与 enum consumer 的全量候选收敛，再统一修复；没有发现一项修一项。P1R-05 已冻结的 exact-quote occurrence、10MiB import、cascade preview 与 Source query performance 保持下一首 consumer 切片，不在 R04 偷跑。
+
+本轮确认四项同属 R04-G 基础设施根因：
+
+1. SAPBK02 解密每个 chunk 只调用一次 `FileHandle.write`，没有闭合允许短写的 Node I/O 合同；极端短写会形成不完整 staging。现复用 codec 自己的 `writeExactly` 直到整段完成，不增加第二 restore owner或临时重试 wrapper。
+2. custom destination 在 `link` 前被竞争者抢占时，旧 finally 会按路径删除未由 Sapilume 创建的文件；publication 对父目录和目标 inode也只做单点复核。现以 `destinationLinked` 和 hard-link inode identity约束清理，只删除本次链接的 inode，并在link后、fsync后复核父目录与文件身份。真实 progress fault在destination probe后创建竞争文件，backup稳定失败且对方字节保持不变；symlink parent指回data-dir稳定拒绝。
+3. test-data reset 把旧目录移到恢复副本后过早释放原锁，再创建fresh目录；失败回滚还递归删除目标路径，存在与新Core竞争及误删新对象的窗口。现先在同级随机 staging完整建立、迁移并fsync global DB，持有旧锁完成`old→recovery`与`staging→target`两次rename；碰到外来target只保留精确recovery并失败，不删除竞争者目录。无效migration测试证明fresh构建失败时旧目录尚未移动。
+4. restore以当前model profile替换archive profile，却丢弃当前`uc_credential_cleanup_operations`；一个已取消引用但尚未删除的secret会失去唯一durable receipt。当前安全快照现包含cleanup ledger；archive owner-work先被退休，再原样恢复当前ledger，`CLAIMED`只回收到`PENDING`并清claim/lease。集成测试同时放入archive pending与current claimed，只保留并回收current receipt，防止archive外部副作用复活或current orphan。
+
+修复后证据：聚焦backup/reset 7/7、完整Core 73 files/430 tests、strict typecheck、14/14 global mutation invariant与`git diff --check`通过。重新运行真实large gate：5×2GiB backup p95/p99/max `4811.62ms`，restore `3286.49ms`，最大RSS delta `154,402,816 bytes`；8GiB backup `22006.83ms`、restore `13309.87ms`，原字节/RSS/event-loop/progress/publication硬门均未放宽。review复核未发现残留第二backup/reset/credential owner、兼容branch或临时wrapper。

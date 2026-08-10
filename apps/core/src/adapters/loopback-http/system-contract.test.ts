@@ -11,9 +11,7 @@ describe('Control Center runtime contract', () => {
           userId: 'user-1',
           locale: 'en',
           onboardingStep: 'done',
-          defaultProjectId: null,
         },
-        projects: [{ projectId: 'project-1', name: 'Alpha' }],
         dataUses: [
           {
             useKind: 'NEW_CONVERSATION_CAPTURE',
@@ -28,13 +26,12 @@ describe('Control Center runtime contract', () => {
                 permissionId: 'grant-1',
                 useKind: 'CONTEXT_DELIVERY',
                 agentRegistrationId: null,
-                projectId: null,
                 sourceId: null,
                 operationId: null,
                 processingLocation: null,
                 providerId: null,
                 profileGeneration: null,
-                state: 'active',
+                state: 'granted',
                 generation: 4,
                 retentionPolicy: 'KEEP_UNTIL_USER_DELETES',
                 createdAtMs: 1,
@@ -49,8 +46,6 @@ describe('Control Center runtime contract', () => {
             agentType: 'codex',
             displayName: 'Codex',
             preference: 'enabled',
-            defaultProjectId: null,
-            projectMappings: [],
             observed: {
               state: 'CONNECTING',
               reasonCode: 'CODEX_PLUGIN_NOT_INSTALLED',

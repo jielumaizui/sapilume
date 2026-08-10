@@ -2,7 +2,7 @@ import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyMultipart from '@fastify/multipart';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
 import {
   ControlCenterSessionSchema,
@@ -111,31 +111,6 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   const canonicalHost = `${options.canonicalHostname}:${options.port}`.toLowerCase();
   const canonicalOrigin = `http://${canonicalHost}`;
   const canonicalAddress = `${canonicalOrigin}/`;
-  const restoreReceiptLifetimeMs = 5 * 60 * 1000;
-  const restoreReceipts = new Map<string, { sessionId: string; expiresAtMs: number }>();
-
-  const createRestoreReceipt = (): string => randomBytes(24).toString('base64url');
-
-  const registerRestoreReceipt = (sessionId: string, receipt: string): void => {
-    const now = Date.now();
-    for (const [storedReceipt, record] of restoreReceipts) {
-      if (record.expiresAtMs <= now) restoreReceipts.delete(storedReceipt);
-    }
-    restoreReceipts.set(receipt, { sessionId, expiresAtMs: now + restoreReceiptLifetimeMs });
-  };
-
-  const consumeRestoreReceipt = (sessionId: string, receipt: string): boolean => {
-    const record = restoreReceipts.get(receipt);
-    if (record === undefined) return false;
-    if (record.expiresAtMs <= Date.now()) {
-      restoreReceipts.delete(receipt);
-      return false;
-    }
-    if (record.sessionId !== sessionId) return false;
-    restoreReceipts.delete(receipt);
-    return true;
-  };
-
   const directLoopbackHosts = new Set([
     `127.0.0.1:${options.port}`,
     `localhost:${options.port}`,
@@ -179,6 +154,9 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   };
 
   app.addHook('onRequest', async (request) => {
+    // Progress is in-memory composition state and must remain observable while
+    // restore has quiesced every database-backed request.
+    if (requestPath(request) === '/api/v1/backup/status') return;
     const controller = new AbortController();
     const onAborted = (): void => {
       // Abort only cancels a request that is still waiting to enter. Fastify
@@ -268,7 +246,6 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       sessionId: session.sessionId,
       csrfToken: session.csrfToken,
       userControl: options.userControl.getState(),
-      projects: options.userControl.listProjects(),
       dataUses: dataUseOverviews(options.dataLifecycle),
       agents: options.agentGateway.listAgents(),
       needsAttention: options.needsAttention.listOpen(),
@@ -279,14 +256,6 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   const requireWebSession = (request: FastifyRequest, reply: FastifyReply): boolean => {
     if (options.sessions.verify(webSessionToken(request)) === null) {
       sendError(reply, 401, 'WEB_SESSION_INVALID');
-      return false;
-    }
-    return true;
-  };
-
-  const requireProject = (projectId: string, reply: FastifyReply): boolean => {
-    if (!options.userControl.listProjects().some((project) => project.projectId === projectId)) {
-      sendError(reply, 404, 'PROJECT_UNKNOWN');
       return false;
     }
     return true;
@@ -332,12 +301,8 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     webSessionToken,
     sessionPayload,
     requireWebSession,
-    requireProject,
     runRestoreExclusive: (requestId, operation) =>
       requestGate.runExclusive(requestId, operation),
-    createRestoreReceipt,
-    registerRestoreReceipt,
-    consumeRestoreReceipt,
     sendError,
   };
 

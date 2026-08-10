@@ -31,6 +31,7 @@ export class DeterministicContextPort implements ContextPort {
       cognitionWatermark: 'test',
       rendererVersion: 'test',
       items: [],
+      sourceIds: [],
       decisions: [],
       renderedContent: this.content,
       truncated: false,

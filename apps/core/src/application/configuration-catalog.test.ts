@@ -17,6 +17,7 @@ import {
 } from '../modules/cognition/distillation-configuration.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { ConfigurationCatalog } from './configuration-catalog.js';
 
 describe('ConfigurationCatalog typed facade (F1-02)', () => {
@@ -33,7 +34,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
     const configurationStore = new SqliteConfigurationRepository(db);
     sourceEvidence = new SourceEvidence(
-      new SqliteSourceEvidenceRepository(db),
+      new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
       dataLifecycle,
       configurationStore,
     );
@@ -207,7 +208,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     const reloadedLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
     const reloadedStore = new SqliteConfigurationRepository(db);
     const reloadedEvidence = new SourceEvidence(
-      new SqliteSourceEvidenceRepository(db),
+      new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
       reloadedLifecycle,
       reloadedStore,
     );

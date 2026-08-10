@@ -7,7 +7,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 export const corePackageDir = resolve(here, '..', '..');
 export const repoRootDir = resolve(corePackageDir, '..', '..');
-export const defaultMigrationsDir = join(repoRootDir, 'db', 'migrations');
+export const defaultMigrationsDir = join(repoRootDir, 'db', 'global-migrations');
 export const defaultControlCenterUiDir = join(repoRootDir, 'apps', 'control-center', 'dist');
 export const codexPluginTemplatesDir = join(repoRootDir, 'integrations', 'codex-marketplace');
 export const defaultCodexBridgeMainPath = join(

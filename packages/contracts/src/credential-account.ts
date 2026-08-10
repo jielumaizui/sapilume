@@ -35,7 +35,10 @@ export function agentBindingCredentialAccount(dataDir: string, agentType: string
  */
 export const LLM_PROFILE_CREDENTIAL_SERVICE = 'com.sapilume.cognition-model.llm';
 
-/** Deterministic per-profile account inside the LLM credential service. */
-export function llmProfileCredentialAccount(profileId: string): string {
-  return `llm-${profileId}`;
+/** Immutable credential version inside one profile namespace. */
+export function llmProfileCredentialAccount(profileId: string, credentialVersionId: string): string {
+  if (profileId.length === 0 || !/^[a-zA-Z0-9-]+$/.test(credentialVersionId)) {
+    throw new Error('Sapilume model credential account requires canonical profile and version ids');
+  }
+  return `llm-${profileId}-${credentialVersionId}`;
 }

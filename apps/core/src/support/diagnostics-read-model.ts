@@ -42,7 +42,13 @@ export interface DiagnosticsSummary {
 export interface F1DiagnosticsSummary extends DiagnosticsSummary {
   readonly readModels: Record<
     'sources' | 'workshop' | 'hive',
-    { readonly schemaVersion: number; readonly watermark: number; readonly pendingReceipts: number; readonly failedReceipts: number }
+    {
+      readonly schemaVersion: number;
+      readonly ownerWatermark: number;
+      readonly readiness: 'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED';
+      readonly backlogCount: number;
+      readonly lastErrorCode: string | null;
+    }
   >;
 }
 
@@ -130,15 +136,16 @@ export class DiagnosticsReadModel {
       pendingJobs:
         this.db.get<{ n: number }>(
           `SELECT
-             (SELECT COUNT(*) FROM lag_connector_inbox
+             (SELECT COUNT(*) FROM se_connector_inbox
               WHERE status IN ('accepted', 'running', 'retry_wait')) +
-             (SELECT COUNT(*) FROM dl_lifecycle_operations WHERE status = 'pending') AS n`,
+             (SELECT COUNT(*) FROM dl_lifecycle_operations
+              WHERE status IN ('WAITING', 'PARTIAL')) AS n`,
         )?.n ?? 0,
       failedJobs:
         this.db.get<{ n: number }>(
           `SELECT
-             (SELECT COUNT(*) FROM lag_connector_inbox WHERE status = 'failed') +
-             (SELECT COUNT(*) FROM dl_lifecycle_operations WHERE status = 'failed') AS n`,
+             (SELECT COUNT(*) FROM se_connector_inbox WHERE status = 'failed') +
+             (SELECT COUNT(*) FROM dl_lifecycle_operations WHERE status = 'FAILED') AS n`,
         )?.n ?? 0,
       cognition: {
         pendingOperations: operationCounts.pending,
@@ -169,11 +176,11 @@ export class DiagnosticsReadModel {
             )?.n ?? 0,
           lexicalWatermarkSeq:
             this.db.get<{ n: number }>(
-              'SELECT applied_receipt_seq AS n FROM app_cognition_fts_watermark WHERE watermark_id = 1',
+              'SELECT owner_watermark AS n FROM app_cognition_fts_watermark WHERE metadata_id = 1',
             )?.n ?? 0,
           semanticRelations:
             this.db.get<{ n: number }>(
-              'SELECT COUNT(*) AS n FROM cg_semantic_relations',
+              'SELECT COUNT(*) AS n FROM cg_relations',
             )?.n ?? 0,
         },
       },
@@ -215,9 +222,9 @@ export class DiagnosticsReadModel {
       ...this.summary(),
       readModels: this.readModelStore === undefined
         ? {
-            sources: { schemaVersion: READ_MODEL_SCHEMA_VERSION, watermark: 0, pendingReceipts: 0, failedReceipts: 0 },
-            workshop: { schemaVersion: READ_MODEL_SCHEMA_VERSION, watermark: 0, pendingReceipts: 0, failedReceipts: 0 },
-            hive: { schemaVersion: READ_MODEL_SCHEMA_VERSION, watermark: 0, pendingReceipts: 0, failedReceipts: 0 },
+            sources: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
+            workshop: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
+            hive: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
           }
         : {
             sources: this.readModelStore.status('sources'),

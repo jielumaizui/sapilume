@@ -1,18 +1,13 @@
 import {
   BackupCreateResponseSchema,
-  BackupPreviewSchema,
-  BackupRestoreReceiptResponseSchema,
+  BackupOperationProgressSchema,
   BackupRestoreResponseSchema,
   DiagnosticsRecheckResponseSchema,
   F1DiagnosticsResponseSchema,
   type ControlCenterSession,
   type DiagnosticsRecheckResponse,
 } from '@sapilume/core/control-center/system-contract';
-import {
-  ApiCommandError,
-  BrowserSessionTransport,
-  browserSessionTransport,
-} from './transport';
+import { BrowserSessionTransport, browserSessionTransport } from './transport';
 
 export class SystemClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
@@ -21,7 +16,6 @@ export class SystemClient {
     generation: number;
     request: Promise<ControlCenterSession>;
   } | null = null;
-  private restoreReceiptCheckInFlight: Promise<'none' | 'verified' | 'unverified'> | null = null;
 
   loadSession(): Promise<ControlCenterSession> {
     const generation = this.transport.commandGeneration;
@@ -57,44 +51,29 @@ export class SystemClient {
     );
   }
 
-  restoreBackup(path: string, confirmReintroduceOldData: boolean) {
+  restoreBackup(path: string) {
     return this.transport.enqueueCommand(async () => {
       const result = BackupRestoreResponseSchema.parse(
         await this.transport.command('/api/v1/backup/restore', {
           path,
-          confirmReintroduceOldData,
         }),
       );
-      this.transport.rememberRestoreReceipt(result.receipt);
+      this.transport.adoptRestoredSession(result.session);
       return result;
     });
   }
 
-  consumePendingRestoreReceipt(): Promise<'none' | 'verified' | 'unverified'> {
-    if (this.restoreReceiptCheckInFlight !== null) return this.restoreReceiptCheckInFlight;
-    const receipt = this.transport.restoreReceipt();
-    if (receipt === null) return Promise.resolve('none');
-    const request = this.transport.enqueueCommand(async () => {
-      const result = BackupRestoreReceiptResponseSchema.parse(
-        await this.transport.command('/api/v1/backup/restore/receipt', { receipt }),
-      );
-      this.transport.forgetRestoreReceipt();
-      return result.verified ? 'verified' : 'unverified';
-    });
-    this.restoreReceiptCheckInFlight = request;
-    request.then(
-      () => this.clearRestoreReceiptCheck(request),
-      () => this.clearRestoreReceiptCheck(request),
+  backupProgress(signal?: AbortSignal) {
+    return this.transport.read(
+      BackupOperationProgressSchema,
+      '/api/v1/backup/status',
+      undefined,
+      signal,
     );
-    return request;
   }
 
-  backupPreviewOf(error: unknown) {
-    if (error instanceof ApiCommandError && error.code === 'RESTORE_MAY_REINTRODUCE_OLD_DATA') {
-      const parsed = BackupPreviewSchema.safeParse(error.details?.['backup']);
-      return parsed.success ? parsed.data : null;
-    }
-    return null;
+  consumeRestoreCompleted(): 'none' | 'verified' {
+    return this.transport.consumeRestoreCompleted() ? 'verified' : 'none';
   }
 
   f1Diagnostics(signal?: AbortSignal) {
@@ -112,12 +91,6 @@ export class SystemClient {
     request: Promise<ControlCenterSession>;
   }): void {
     if (this.sessionLoadInFlight === inFlight) this.sessionLoadInFlight = null;
-  }
-
-  private clearRestoreReceiptCheck(
-    request: Promise<'none' | 'verified' | 'unverified'>,
-  ): void {
-    if (this.restoreReceiptCheckInFlight === request) this.restoreReceiptCheckInFlight = null;
   }
 }
 

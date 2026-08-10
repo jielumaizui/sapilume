@@ -86,7 +86,6 @@ export class CognitionAutomaticWorker {
       throw new CognitionStateCorrupt();
     }
     const window = this.dependencies.sourceEvidence.readConversationStreamWindow({
-      projectId: state.projectId,
       agentRegistrationId: state.agentRegistrationId,
       connectorInstallationId: state.connectorInstallationId,
       nativeSessionId: state.nativeSessionId,
@@ -162,10 +161,7 @@ export class CognitionAutomaticWorker {
     if (state.sourceRevisionId === null) {
       throw new CognitionStateCorrupt();
     }
-    const file = this.dependencies.sourceEvidence.readFileDistillationWindow({
-      projectId: state.projectId,
-      sourceRevisionId: state.sourceRevisionId,
-    });
+    const file = this.dependencies.sourceEvidence.readFileDistillationWindow(state.sourceRevisionId);
     if (file === null) {
       this.admission.terminate(operation, claimToken, {
         state: 'failed',
@@ -248,17 +244,15 @@ export class CognitionAutomaticWorker {
       this.dependencies.sourceEvidence
         .read({
           mode: 'EXACT_SPANS',
-          projectId: state.projectId,
           purpose: 'AUTOMATIC_COVERAGE',
           evidenceSpanIds: [...refsById.keys()],
         })
         .spans.map((span) => [span.evidenceSpanId, span.role] as const),
     );
-    const { admitted, skipped } = this.admission.admitAutomaticInterpretations(
+    const { admitted, workshop } = this.admission.admitAutomaticInterpretations(
       interpretations,
       refsById,
       spanRoles,
-      state,
     );
     const now = Date.now();
     let finalized: 'LOST' | 'DONE';
@@ -291,7 +285,6 @@ export class CognitionAutomaticWorker {
             {
               operation,
               admitted: candidate,
-              scopeProjectId: state.projectId,
               assertion:
                 candidate.interpretation.proposedType === 'WorldClaim'
                   ? 'SOURCE_ASSERTED_UNVERIFIED'
@@ -317,6 +310,9 @@ export class CognitionAutomaticWorker {
             committedIds.push(decision.cognitionId);
           }
         }
+        for (const candidate of workshop) {
+          this.admission.deferWorkshopProposal(operation, candidate, now);
+        }
         // The window result, the WindowContentResult and the coverage cursor
         // commit in this one Cognition transaction.
         this.repository.insertCoverageSegment({
@@ -333,14 +329,14 @@ export class CognitionAutomaticWorker {
               ? null
               : [...new Set(operation.contextSpanRefs.map((ref) => ref.sourceRevisionId))],
           windowStatus:
-            committedIds.length + reinforcedIds.length + noChangeCount > 0
+            committedIds.length + reinforcedIds.length + noChangeCount + workshop.length > 0
               ? 'COVERED'
               : 'COVERED_NO_ADMISSIBLE',
           windowResult: {
             committedCognitionIds: committedIds,
             reinforcedCognitionIds: reinforcedIds,
             noChangeCount,
-            deferredCount: skipped,
+            deferredCount: workshop.length,
           },
           operationId: operation.operationId,
           createdAtMs: now,
@@ -401,13 +397,13 @@ export class CognitionAutomaticWorker {
    * Automatic-window admission (design §13.1): the explicit command's user
    * confirmation does not exist here, so user-typed cognition requires at
    * least one cited USER span; WorldClaim stays SOURCE_ASSERTED_UNVERIFIED
-   * and the automatic path never creates USER_GLOBAL.
+   * and the automatic path never expands authorization or applicability.
    */
   private canonicalUnitOf(revision: {
     readonly sourceRevisionId: string;
     readonly sourceId: string;
     readonly acceptanceSeq: number;
-    readonly revisionKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED' | 'MANUAL_FILE_IMPORTED';
+    readonly revisionKind: string;
     readonly spans: readonly EvidenceSpanView[];
   }): CoverageUnitFacts {
     const canonical = revision.spans
@@ -467,7 +463,6 @@ export class CognitionAutomaticWorker {
     }
     const bundle = this.dependencies.sourceEvidence.read({
       mode: 'AFTER_COVERAGE',
-      projectId: state.projectId,
       purpose: 'AUTOMATIC_COVERAGE',
       sourceId: state.lastCoveredTurnSourceId,
       afterRevisionSeq: 0,
@@ -608,10 +603,7 @@ export class CognitionAutomaticWorker {
       if (state.sourceRevisionId === null) {
         throw new CognitionStateCorrupt();
       }
-      const file = this.dependencies.sourceEvidence.readFileDistillationWindow({
-        projectId: state.projectId,
-        sourceRevisionId: state.sourceRevisionId,
-      });
+      const file = this.dependencies.sourceEvidence.readFileDistillationWindow(state.sourceRevisionId);
       return file !== null && plan.coveredThroughSeq < this.fileUnitsOf(file).length;
     }
     if (
@@ -622,7 +614,6 @@ export class CognitionAutomaticWorker {
       throw new CognitionStateCorrupt();
     }
     const window = this.dependencies.sourceEvidence.readConversationStreamWindow({
-      projectId: state.projectId,
       agentRegistrationId: state.agentRegistrationId,
       connectorInstallationId: state.connectorInstallationId,
       nativeSessionId: state.nativeSessionId,
@@ -666,5 +657,5 @@ export class CognitionAutomaticWorker {
 
   // ---- shared helpers ----
 
-  /** A USER_GLOBAL head keeps its provenance Project but is visible to every Project. */
+  /** Current global heads retain exact provenance without a separate visibility scope. */
 }

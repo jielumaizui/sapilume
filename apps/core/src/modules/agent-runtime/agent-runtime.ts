@@ -12,11 +12,6 @@ import {
   type PreparedContextPack,
 } from '../context/context-contract.js';
 import type { ContextExplanationSummary } from '../context/context-contract.js';
-import type {
-  LegacySourceDeletion,
-  LifecycleOperation,
-  ParticipantResult,
-} from '../data-lifecycle/data-lifecycle.js';
 
 export class AgentRuntimeStateCorrupt extends Error {
   readonly code = 'AGENT_RUNTIME_STATE_CORRUPT';
@@ -44,7 +39,7 @@ export class AgentRuntimeCommitRejected extends Error {
   }
 }
 
-/** The opaque run id is unknown to this Project (including another Project's run). */
+/** The opaque run id is unknown to the one global runtime. */
 export class AgentRuntimeRunUnknown extends Error {
   readonly code = 'AGENT_RUNTIME_RUN_UNKNOWN';
 
@@ -78,7 +73,13 @@ export interface AgentRuntimeRepository {
   ): TurnDelivery;
   findRunByTurnId(turnId: string): RunCoordinationRecord | null;
   findRunById(runId: string): RunCoordinationRecord | null;
-  listRunsForProject(projectId: string, limit: number): readonly RunCoordinationRecord[];
+  findLatestOpenRunForSession(input: {
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    agentSessionGeneration: number;
+    nativeSessionId: string;
+  }): RunCoordinationRecord | null;
+  listOpenRuns(limit: number): readonly RunCoordinationRecord[];
   insertDeliveryResult(input: {
     runId: string;
     outcome: ContextDeliveryOutcome;
@@ -87,24 +88,13 @@ export interface AgentRuntimeRepository {
   }): ContextDeliveryResult;
   latestDeliveryResult(runId: string): ContextDeliveryResult | null;
   recordRunStopResult(runId: string, result: string): boolean;
-  /** LifecycleParticipant: remove only runs older than the exact tombstone. */
-  deleteRunsForConversation(input: {
-    turnId: string;
+  deleteAllRuns(): number;
+  deleteRunsForAgentOutsideSession(input: {
     agentRegistrationId: string;
     connectorInstallationId: string;
-    nativeSessionId: string;
-    nativeTurnId: string;
-    projectId: string;
-    deletionGeneration: number;
-  }): void;
-  /** Restore-only deletion of rows migrated from the pre-ConnectorTurn schema. */
-  deleteLegacyRunsForConversation(input: LegacySourceDeletion): void;
-  /** Content-free turn references used by composition to reconcile owner lifecycles. */
-  listCoordinatedTurnIds(): readonly string[];
-  /** Removes pre-ConnectorTurn coordination rows that have no canonical turn identity. */
-  deleteUnlinkedRuns(): number;
-  /** Removes only AgentRuntime state for the exact turn identities selected by composition. */
-  deleteRunsForTurnIds(turnIds: readonly string[]): number;
+    agentSessionGeneration: number;
+    activeNativeSessionIds: readonly string[];
+  }): number;
 }
 
 export interface BeginTurnInput {
@@ -113,7 +103,6 @@ export interface BeginTurnInput {
   readonly agentRegistrationId: string;
   readonly connectorInstallationId: string;
   readonly agentSessionGeneration: number;
-  readonly projectId: string;
   readonly nativeSessionId: string;
   readonly nativeTurnId: string;
   readonly contextPermissionGeneration: number;
@@ -140,8 +129,6 @@ export interface RunStopResult {
  * content and never pretends to control the Codex internal loop.
  */
 export class AgentRuntime {
-  readonly participantId = 'agent-runtime';
-
   constructor(
     private readonly repository: AgentRuntimeRepository,
     private readonly context: ContextPort,
@@ -167,7 +154,7 @@ export class AgentRuntime {
             packIdentity: delivery.contextPackIdentity,
           })?.content ?? null;
     if (
-      (delivery.outcome === 'DELIVERED' || delivery.outcome === 'TRUNCATED' || delivery.outcome === 'DELIVERED_EMPTY') &&
+      (delivery.outcome === 'PREPARED' || delivery.outcome === 'EMPTY') &&
       content === null
     ) {
       throw new AgentRuntimeStateCorrupt();
@@ -175,29 +162,35 @@ export class AgentRuntime {
     return { record, delivery, content };
   }
 
-  /**
-   * Run coordination is only needed while Context can replay for an open
-   * turn. ConnectorTurn keeps the durable identity barrier; ar_* must not
-   * grow as an unbounded second turn history.
-   */
-  listCoordinatedTurnIds(): readonly string[] {
-    return this.repository.listCoordinatedTurnIds();
+  /** AgentRuntime is current-session coordination, never a second turn history. */
+  purgeAllCoordination(): number {
+    return this.repository.deleteAllRuns();
   }
 
-  purgeUnlinkedRuns(): number {
-    return this.repository.deleteUnlinkedRuns();
+  reconcileSession(input: {
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    agentSessionGeneration: number;
+    activeNativeSessionIds: readonly string[];
+  }): number {
+    return this.repository.deleteRunsForAgentOutsideSession(input);
   }
 
-  purgeTurnIds(turnIds: readonly string[]): number {
-    return this.repository.deleteRunsForTurnIds(turnIds);
+  findLatestOpenRunForSession(input: {
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    agentSessionGeneration: number;
+    nativeSessionId: string;
+  }): RunCoordinationRecord | null {
+    return this.repository.findLatestOpenRunForSession(input);
   }
 
-  /** Bounded, content-free Control Center view of current Project runs. */
-  listRunsForProject(projectId: string, limit: number): readonly RunCoordinationRecord[] {
+  /** Bounded, content-free Control Center view of current open runs. */
+  listOpenRuns(limit: number): readonly RunCoordinationRecord[] {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
       throw new AgentRuntimeStateCorrupt();
     }
-    return this.repository.listRunsForProject(projectId, limit);
+    return this.repository.listOpenRuns(limit);
   }
 
   explanationSummary(record: RunCoordinationRecord, delivery: ContextDeliveryResult): ContextExplanationSummary | null {
@@ -278,7 +271,6 @@ export class AgentRuntime {
     const request = {
       runId,
       userId: input.userId,
-      projectId: input.projectId,
       agentRegistrationId: input.agentRegistrationId,
       nativeSessionId: input.nativeSessionId,
       nativeTurnId: input.nativeTurnId,
@@ -302,11 +294,7 @@ export class AgentRuntime {
         prepared,
         delivery: {
           outcome:
-            prepared.items.length === 0
-              ? 'DELIVERED_EMPTY'
-              : prepared.truncated
-                ? 'TRUNCATED'
-                : 'DELIVERED',
+            prepared.items.length === 0 ? 'EMPTY' : 'PREPARED',
           contextPackIdentity: prepared.packIdentity,
           durationMs: Date.now() - startedAt,
           content: prepared.renderedContent,
@@ -317,7 +305,7 @@ export class AgentRuntime {
         return this.noPackDelivery(startedAt, 'TIMEOUT');
       }
       if (error instanceof ContextIndexStale) {
-        return this.noPackDelivery(startedAt, 'TIMEOUT');
+        return this.noPackDelivery(startedAt, 'INDEX_STALE');
       }
       throw new AgentRuntimeStateCorrupt(error);
     }
@@ -325,7 +313,7 @@ export class AgentRuntime {
 
   private noPackDelivery(
     startedAt: number,
-    outcome: 'TIMEOUT',
+    outcome: 'TIMEOUT' | 'INDEX_STALE' | 'UNAVAILABLE' | 'REJECTED',
   ): { prepared: null; delivery: { outcome: ContextDeliveryOutcome; contextPackIdentity: null; durationMs: number; content: null } } {
     return { prepared: null, delivery: { outcome, contextPackIdentity: null, durationMs: Date.now() - startedAt, content: null } };
   }
@@ -346,7 +334,6 @@ export class AgentRuntime {
       agentRegistrationId: input.agentRegistrationId,
       connectorInstallationId: input.connectorInstallationId,
       agentSessionGeneration: input.agentSessionGeneration,
-      projectId: input.projectId,
       nativeSessionId: input.nativeSessionId,
       nativeTurnId: input.nativeTurnId,
       contextPermissionGeneration: input.contextPermissionGeneration,
@@ -372,37 +359,6 @@ export class AgentRuntime {
     });
   }
 
-  /** LifecycleParticipant: deletion of a source removes its coordination records. */
-  supports(operation: LifecycleOperation): boolean {
-    return (
-      operation.operationKind === 'DELETE_SOURCE' &&
-      (operation.targetIdentityKind !== 'SOURCE_ID' || operation.conversation !== null)
-    );
-  }
-
-  apply(operation: LifecycleOperation): ParticipantResult {
-    if (operation.operationKind !== 'DELETE_SOURCE' || !this.supports(operation)) {
-      throw new AgentRuntimeStateCorrupt();
-    }
-    if (operation.targetIdentityKind === 'LEGACY_UNSCOPED') {
-      this.repository.deleteLegacyRunsForConversation({
-        ...operation.legacy,
-        deletionGeneration: operation.deletionGeneration,
-        sourceGeneration: operation.sourceGeneration,
-      });
-      return { outcome: 'APPLIED' };
-    }
-    const conversation = operation.conversation;
-    if (conversation === null) {
-      throw new AgentRuntimeStateCorrupt();
-    }
-    this.repository.deleteRunsForConversation({
-      ...conversation,
-      deletionGeneration: operation.deletionGeneration,
-    });
-    return { outcome: 'APPLIED' };
-  }
-
   /**
    * RunStop for a Codex turn: the Codex connector cannot interrupt an
    * in-flight turn (RUN_BOUNDARY only), so the result is the honest
@@ -414,20 +370,10 @@ export class AgentRuntime {
       detail:
         'The Codex connector observes turns but cannot interrupt an in-flight turn (RUN_BOUNDARY). To stop work, interrupt it in Codex directly.',
     };
-    if (!this.repository.recordRunStopResult(runId, result.outcome)) {
-      throw new AgentRuntimeStateCorrupt();
-    }
+    if (!this.repository.recordRunStopResult(runId, result.outcome)) throw new AgentRuntimeRunUnknown(runId);
     return result;
   }
 
-  /** Project boundary check stays in the AgentRuntime owner, not the HTTP facade. */
-  requestRunStopForProject(runId: string, projectId: string): RunStopResult {
-    const run = this.repository.findRunById(runId);
-    if (run === null || run.projectId !== projectId) {
-      throw new AgentRuntimeRunUnknown(runId);
-    }
-    return this.requestRunStop(runId);
-  }
 }
 
 class ContextBuildTimeout extends Error {

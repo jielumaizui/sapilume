@@ -1,0 +1,239 @@
+import type { ImportFileMode } from '../../modules/source-evidence/source-evidence-contract.js';
+import type { SqliteDatabase } from './database.js';
+
+export const SOURCE_COLUMNS = `
+  source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
+  connector_installation_id, native_session_id, source_generation,
+  lifecycle_state, created_at_ms
+`;
+
+export const REVISION_COLUMNS = `
+  source_revision_id, source_id, parent_source_revision_id, revision_seq,
+  revision_kind, completeness, content_id, cwd_hint, native_turn_id,
+  permission_generation_observed, deletion_generation_observed,
+  occurred_at_ms, captured_at_ms, committed_at_ms
+`;
+
+export const EVIDENCE_COLUMNS = `
+  evidence_id, source_revision_id, role, fragment_ordinal,
+  agent_registration_id, created_at_ms
+`;
+
+export const SPAN_COLUMNS = `
+  evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte,
+  quote_sha256, line_start, line_end, created_at_ms
+`;
+
+export const IMPORT_RECEIPT_SELECT = `SELECT import_request_id, user_id, source_id,
+  file_origin_id, import_mode, original_sha256, canonical_sha256,
+  distillation_operation_id, terminal_result, created_at_ms, completed_at_ms,
+  source_deleted_at_ms
+  FROM se_import_receipts WHERE import_request_id = ?`;
+
+export const IMPORT_RECEIPT_INSERT = `INSERT INTO se_import_receipts (
+  import_request_id, user_id, source_id, file_origin_id, import_mode,
+  original_sha256, canonical_sha256, distillation_operation_id, terminal_result,
+  created_at_ms, completed_at_ms, source_deleted_at_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL)`;
+
+export function insertImportReceiptRow(db: SqliteDatabase, input: {
+  importRequestId: string;
+  userId: string;
+  sourceId: string;
+  fileOriginId: string;
+  mode: ImportFileMode;
+  originalSha256: string;
+  canonicalSha256: string;
+  distillationOperationId: string | null;
+  createdAtMs: number;
+}): void {
+  db.run(
+    IMPORT_RECEIPT_INSERT,
+    input.importRequestId,
+    input.userId,
+    input.sourceId,
+    input.fileOriginId,
+    input.mode,
+    rawSha256(input.originalSha256),
+    rawSha256(input.canonicalSha256),
+    input.distillationOperationId,
+    input.createdAtMs,
+  );
+}
+
+export const CONNECTOR_INBOX_SELECT = `SELECT inbox.acceptance_seq, inbox.inbox_id,
+       inbox.connector_turn_id, inbox.bridge_request_id,
+       turn.agent_registration_id, turn.connector_installation_id,
+       turn.native_session_id, turn.native_turn_id, turn.event_kind,
+       turn.agent_session_generation_observed, turn.permission_generation_observed,
+       turn.deletion_generation_observed, turn.stop_cycle, turn.stop_hook_active,
+       turn.payload_sha256, inbox.payload, turn.cwd_hint, turn.occurred_at_ms,
+       turn.captured_at_ms, turn.source_revision_id, inbox.received_at_ms,
+       inbox.status, inbox.retry_count, inbox.due_at_ms, inbox.last_error_code,
+       inbox.claim_token, inbox.claimed_at_ms, inbox.lease_until_ms
+  FROM se_connector_inbox AS inbox
+  JOIN se_connector_turns AS turn USING (connector_turn_id)`;
+
+export const CONNECTOR_HAS_EARLIER_SUFFIX = `
+  JOIN se_connector_inbox AS earlier_inbox
+  JOIN se_connector_turns AS earlier_turn
+    ON earlier_turn.connector_turn_id = earlier_inbox.connector_turn_id
+  WHERE inbox.inbox_id = ?
+    AND earlier_turn.agent_registration_id = turn.agent_registration_id
+    AND earlier_turn.connector_installation_id = turn.connector_installation_id
+    AND earlier_turn.native_session_id = turn.native_session_id
+    AND earlier_inbox.acceptance_seq < inbox.acceptance_seq
+    AND earlier_inbox.status IN ('accepted', 'running', 'retry_wait')
+  LIMIT 1`;
+
+export const DUE_CONNECTOR_INBOX_SQL = `SELECT inbox.inbox_id
+  FROM se_connector_inbox AS inbox
+  WHERE inbox.status IN ('accepted', 'retry_wait') AND inbox.due_at_ms <= ?
+    AND inbox.claim_token IS NULL
+    AND NOT EXISTS (
+      SELECT 1
+      FROM se_connector_inbox AS earlier_inbox
+      JOIN se_connector_turns AS earlier_turn USING (connector_turn_id)
+      JOIN se_connector_turns AS candidate_turn
+        ON candidate_turn.connector_turn_id = inbox.connector_turn_id
+      WHERE earlier_turn.agent_registration_id = candidate_turn.agent_registration_id
+        AND earlier_turn.connector_installation_id = candidate_turn.connector_installation_id
+        AND earlier_turn.native_session_id = candidate_turn.native_session_id
+        AND earlier_inbox.acceptance_seq < inbox.acceptance_seq
+        AND earlier_inbox.status IN ('accepted', 'running', 'retry_wait')
+    )
+  ORDER BY inbox.acceptance_seq
+  LIMIT ?`;
+
+export const CONNECTOR_PENDING_VOLUME_SQL = `SELECT COUNT(*) AS rows,
+  COALESCE(SUM(LENGTH(payload)), 0) AS bytes
+  FROM se_connector_inbox
+  WHERE status IN ('accepted', 'running', 'retry_wait')`;
+
+export const LATEST_FAILED_CONNECTOR_SQL = `SELECT inbox.inbox_id, turn.event_kind,
+  inbox.last_error_code, inbox.retry_count
+  FROM se_connector_inbox AS inbox
+  JOIN se_connector_turns AS turn USING (connector_turn_id)
+  WHERE inbox.status = 'failed' AND inbox.last_error_code IS NOT NULL
+  ORDER BY inbox.processed_at_ms DESC, inbox.acceptance_seq DESC LIMIT 1`;
+
+export const FINISH_CONNECTOR_INBOX_SQL = `UPDATE se_connector_inbox
+  SET status = ?, payload = NULL, processed_at_ms = ?, last_error_code = ?,
+      retry_count = retry_count + ?,
+      claim_token = NULL, claimed_at_ms = NULL, lease_until_ms = NULL
+  WHERE inbox_id = ? AND status = 'running' AND claim_token = ?`;
+
+export const CLAIM_CONNECTOR_INBOX_SQL = `UPDATE se_connector_inbox
+  SET status = 'running', claim_token = ?, claimed_at_ms = ?, lease_until_ms = ?
+  WHERE inbox_id = ? AND status IN ('accepted', 'retry_wait') AND claim_token IS NULL`;
+
+export const COMPLETE_CONNECTOR_INBOX_SQL = `UPDATE se_connector_inbox
+  SET status = 'committed', payload = NULL, processed_at_ms = ?, last_error_code = NULL,
+      claim_token = NULL, claimed_at_ms = NULL, lease_until_ms = NULL
+  WHERE inbox_id = ? AND status = 'running' AND claim_token = ?
+    AND EXISTS (
+      SELECT 1 FROM se_connector_turns AS turn
+      WHERE turn.connector_turn_id = se_connector_inbox.connector_turn_id
+        AND turn.source_revision_id = ?
+    )`;
+
+export const RETRY_CONNECTOR_INBOX_SQL = `UPDATE se_connector_inbox
+  SET status = 'retry_wait', retry_count = retry_count + 1, due_at_ms = ?,
+      last_error_code = ?, claim_token = NULL, claimed_at_ms = NULL, lease_until_ms = NULL
+  WHERE inbox_id = ? AND status = 'running' AND claim_token = ?`;
+
+export const RENEW_CONNECTOR_INBOX_SQL = `UPDATE se_connector_inbox SET lease_until_ms = ?
+  WHERE inbox_id = ? AND status = 'running' AND claim_token = ?`;
+
+export const RELEASE_CONNECTOR_INBOX_SQL = `UPDATE se_connector_inbox
+  SET status = ?, claim_token = NULL, claimed_at_ms = NULL, lease_until_ms = NULL
+  WHERE inbox_id = ? AND status = 'running' AND claim_token = ?`;
+
+export const RECOVER_EXPIRED_CONNECTOR_INBOX_SQL = `UPDATE se_connector_inbox
+  SET status = 'retry_wait', retry_count = retry_count + 1, due_at_ms = ?,
+      last_error_code = 'CLAIM_EXPIRED', claim_token = NULL,
+      claimed_at_ms = NULL, lease_until_ms = NULL
+  WHERE status = 'running' AND lease_until_ms < ?`;
+
+export const EXACT_QUOTE_CONTENT_JOINS_SQL = `SELECT
+    evidence.evidence_id, evidence.source_revision_id, evidence.role,
+    evidence.fragment_ordinal, evidence.agent_registration_id, evidence.created_at_ms,
+    revision.*, source.lifecycle_state
+  FROM se_evidence AS evidence
+  JOIN se_source_revisions AS revision USING (source_revision_id)
+  JOIN se_sources AS source USING (source_id)
+  JOIN se_content_objects AS content USING (content_id)
+  WHERE source.lifecycle_state = 'ACTIVE' AND content.payload IS NOT NULL
+    AND instr(content.payload, CAST(? AS BLOB)) > 0
+  ORDER BY revision.committed_at_ms, evidence.evidence_id
+  LIMIT 2`;
+
+export function spanJoinSql(predicate: string, order: string, limited: boolean): string {
+  return `SELECT
+      span.*, evidence.role, evidence.fragment_ordinal,
+      evidence.agent_registration_id, evidence.created_at_ms,
+      revision.*, source.lifecycle_state
+    FROM se_evidence_spans AS span
+    JOIN se_evidence AS evidence USING (evidence_id)
+    JOIN se_source_revisions AS revision USING (source_revision_id)
+    JOIN se_sources AS source USING (source_id)
+    LEFT JOIN se_connector_turns AS turn ON turn.source_revision_id = revision.source_revision_id
+    LEFT JOIN se_connector_inbox AS inbox USING (connector_turn_id)
+    WHERE ${predicate}
+    ORDER BY ${order}${limited ? ' LIMIT ?' : ''}`;
+}
+
+export function sqlitePlaceholders(count: number): string {
+  return Array.from({ length: count }, () => '?').join(', ');
+}
+
+export function rawSha256(value: string): string {
+  return value.startsWith('sha256:') ? value.slice(7) : value;
+}
+
+export function bindImportTerminalResult(
+  db: SqliteDatabase,
+  importRequestId: string,
+  operationId: string,
+  terminalResult: string,
+  completedAtMs: number,
+): boolean {
+  return db.run(
+    `UPDATE se_import_receipts SET terminal_result = ?, completed_at_ms = ?
+     WHERE import_request_id = ? AND distillation_operation_id = ? AND terminal_result IS NULL`,
+    terminalResult,
+    completedAtMs,
+    importRequestId,
+    operationId,
+  ).changes === 1;
+}
+
+export function removeSourceOwnedContent(
+  db: SqliteDatabase,
+  sourceId: string,
+  removedAtMs: number,
+): void {
+  db.run(
+    `UPDATE se_content_objects SET payload = NULL, removed_at_ms = ?
+     WHERE content_id IN (
+       SELECT content_id FROM se_source_revisions WHERE source_id = ? AND content_id IS NOT NULL
+     ) AND payload IS NOT NULL`,
+    removedAtMs,
+    sourceId,
+  );
+  db.run(
+    `UPDATE se_source_organizations
+     SET observed_path_hint = NULL,
+         organization_revision = organization_revision + 1, updated_at_ms = ?
+     WHERE source_id = ?`,
+    removedAtMs,
+    sourceId,
+  );
+  db.run(
+    `UPDATE se_import_receipts
+     SET original_sha256 = NULL, canonical_sha256 = NULL, source_deleted_at_ms = ?
+     WHERE source_id = ? AND source_deleted_at_ms IS NULL`,
+    removedAtMs,
+    sourceId,
+  );
+}

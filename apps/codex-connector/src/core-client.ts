@@ -302,7 +302,7 @@ export class CoreClient {
   }
 
   /**
-   * The explicit cognition command surface (v11): a content route that only
+   * The explicit cognition command surface (v13): a content route that only
    * the Binding credential may call.
    */
   async cognitionCommand(

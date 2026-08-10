@@ -77,11 +77,9 @@ describe('Control Center API client', () => {
           JSON.stringify({
             userControl: {
               userId: 'user-1',
-              locale: 'zh',
-              onboardingStep: 'done',
-              defaultProjectId: 'project-1',
+              locale: null,
+              onboardingStep: 'bookmark',
             },
-            projects: [{ projectId: 'project-1', name: 'Alpha' }],
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         ),
@@ -90,7 +88,7 @@ describe('Control Center API client', () => {
     const clients = makeClients();
 
     const localeCommand = clients.userControl.chooseLocale('zh');
-    const projectCommand = clients.userControl.selectProject('project-1');
+    const restartCommand = clients.userControl.restartOnboarding();
     await Promise.resolve();
 
     expect(request).toHaveBeenCalledTimes(1);
@@ -101,7 +99,6 @@ describe('Control Center API client', () => {
             userId: 'user-1',
             locale: 'zh',
             onboardingStep: 'done',
-            defaultProjectId: null,
           },
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
@@ -109,9 +106,7 @@ describe('Control Center API client', () => {
     );
 
     await expect(localeCommand).resolves.toMatchObject({ locale: 'zh' });
-    await expect(projectCommand).resolves.toMatchObject({
-      userControl: { locale: 'zh', defaultProjectId: 'project-1' },
-    });
+    await expect(restartCommand).resolves.toMatchObject({ onboardingStep: 'bookmark' });
     expect(request).toHaveBeenCalledTimes(2);
     expect(request).toHaveBeenNthCalledWith(
       1,
@@ -120,16 +115,16 @@ describe('Control Center API client', () => {
     );
     expect(request).toHaveBeenNthCalledWith(
       2,
-      '/api/v1/user-control/projects/select',
+      '/api/v1/user-control/onboarding/restart',
       expect.objectContaining({ method: 'POST' }),
     );
   });
 
-  it('preserves the server reason code on failed project commands', async () => {
+  it('preserves the server reason code on failed user-control commands', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ error: { code: 'PROJECT_NAME_CONFLICT' } }), {
+        new Response(JSON.stringify({ error: { code: 'USER_CONTROL_TRANSITION_INVALID' } }), {
           status: 409,
           headers: { 'content-type': 'application/json' },
         }),
@@ -137,54 +132,19 @@ describe('Control Center API client', () => {
     );
 
     const failure = await makeClients().userControl
-      .createProject('Alpha')
+      .restartOnboarding()
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ApiCommandError);
-    expect((failure as ApiCommandError).code).toBe('PROJECT_NAME_CONFLICT');
+    expect((failure as ApiCommandError).code).toBe('USER_CONTROL_TRANSITION_INVALID');
   });
 
-  it('rejects a malformed project command response before it can become React state', async () => {
+  it('preserves the stable SAPBK02 authentication error', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
         new Response(
           JSON.stringify({
-            userControl: {
-              userId: 'user-1',
-              locale: 'en',
-              onboardingStep: 'done',
-              defaultProjectId: null,
-            },
-            projects: [{ projectId: '', name: 'Alpha' }],
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
-      ),
-    );
-
-    await expect(makeClients().userControl.createProject('Alpha')).rejects.toThrow();
-  });
-
-  it('exposes the backup preview on the old-data confirmation error', async () => {
-    const preview = {
-      createdAtMs: 1_760_000_000_000,
-      maxMigrationVersion: 10,
-      installationId: 'installation-1',
-      inventory: {
-        projects: 1,
-        sources: 2,
-        sourceRevisions: 5,
-        pendingInboxEvents: 0,
-        deletionTombstones: 1,
-        dataUseGrants: null,
-      },
-    };
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            error: { code: 'RESTORE_MAY_REINTRODUCE_OLD_DATA', details: { backup: preview } },
+            error: { code: 'BACKUP_AUTHENTICATION_FAILED' },
           }),
           { status: 409, headers: { 'content-type': 'application/json' } },
         ),
@@ -193,34 +153,32 @@ describe('Control Center API client', () => {
 
     const client = makeClients().system;
     const failure = await client
-      .restoreBackup('/tmp/a.sapbk', false)
+      .restoreBackup('/tmp/a.sapbk')
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ApiCommandError);
-    expect(client.backupPreviewOf(failure)).toEqual(preview);
-    expect(client.backupPreviewOf(new Error('other'))).toBeNull();
+    expect((failure as ApiCommandError).code).toBe('BACKUP_AUTHENTICATION_FAILED');
   });
 
-  it('drops a malformed preview instead of trusting it', async () => {
+  it('preserves the backup resource-limit error', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
         new Response(
           JSON.stringify({
             error: {
-              code: 'RESTORE_MAY_REINTRODUCE_OLD_DATA',
-              details: { backup: { createdAtMs: 'not-a-number' } },
+              code: 'BACKUP_RESOURCE_LIMIT_EXCEEDED',
             },
           }),
-          { status: 409, headers: { 'content-type': 'application/json' } },
+          { status: 413, headers: { 'content-type': 'application/json' } },
         ),
       ),
     );
 
     const client = makeClients().system;
     const failure = await client
-      .restoreBackup('/tmp/a.sapbk', false)
+      .restoreBackup('/tmp/a.sapbk')
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ApiCommandError);
-    expect(client.backupPreviewOf(failure)).toBeNull();
+    expect((failure as ApiCommandError).code).toBe('BACKUP_RESOURCE_LIMIT_EXCEEDED');
   });
 });

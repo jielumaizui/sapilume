@@ -4,10 +4,8 @@ import {
   COGNITION_COMMAND_TARGET_REFS_MAX,
   COGNITION_COMMAND_TEXT_MAX_CHARS,
   CognitionCommandKindSchema,
-  CognitionCommandScopeSchema,
   refineCognitionCommandIntent,
   type CognitionCommandKind,
-  type CognitionCommandScope,
 } from './cognition-command-contract.js';
 
 /**
@@ -17,7 +15,10 @@ import {
  * browser-safe subpath exports.
  */
 
-export const CONNECTOR_CONTRACT_VERSION = 11;
+// v12 was consumed by the retired scoped-exit experiment and is never a
+// supported wire. The clean global runtime upgrades both bridges and Core
+// atomically to v13; there is no downgrade or dual-protocol selector.
+export const CONNECTOR_CONTRACT_VERSION = 13;
 
 /**
  * Keychain service name of the InstallationBootstrapCredential, shared by the
@@ -122,8 +123,8 @@ export const AGENT_BINDING_CREDENTIAL_SERVICE = 'com.sapilume.agent-binding';
 /**
  * POST /internal/v1/bootstrap/handshake — content-free: it carries only
  * installation identity and lifecycle facts, never prompts or content.
- * v9: scoped DataUse eligibility is decided per preflight/exchange by the
- * core; the handshake no longer projects a global `dataUses` copy.
+ * Data-use eligibility is decided per preflight/exchange by the
+ * core; the handshake no longer mirrors a global `dataUses` copy.
  */
 export const BootstrapHandshakeRequestSchema = z
   .object({
@@ -265,8 +266,8 @@ export type ConnectorEventKind = z.infer<typeof ConnectorEventKindSchema>;
 
 /**
  * POST /internal/v1/exchange/preflight — the default-deny boundary. It is
- * content-free by construction: the bridge asks with identity and project
- * hints only, before any prompt/content is extracted, normalized, hashed or
+ * content-free by construction: the bridge asks with identity and an optional
+ * relevance-only CWD hint before any prompt/content is extracted, normalized, hashed or
  * persisted. A denied answer leaves no trace of the turn.
  */
 export const ExchangePreflightRequestSchema = z
@@ -277,7 +278,7 @@ export const ExchangePreflightRequestSchema = z
     eventKind: ConnectorEventKindSchema,
     /** Required for content events; lifecycle events omit it. */
     nativeTurnId: z.string().min(1).nullable(),
-    projectHint: z.object({ cwd: z.string().min(1) }).strict().nullable(),
+    cwdHint: z.string().min(1).nullable(),
   })
   .strict();
 export type ExchangePreflightRequest = z.infer<typeof ExchangePreflightRequestSchema>;
@@ -285,8 +286,6 @@ export type ExchangePreflightRequest = z.infer<typeof ExchangePreflightRequestSc
 export const ExchangePreflightOutcomeSchema = z.enum([
   'ELIGIBLE',
   'DATA_USE_DENIED',
-  'PROJECT_AMBIGUOUS',
-  'PROJECT_UNBOUND',
   'AGENT_DISABLED',
   'STALE_AGENT_SESSION',
   'CODEX_NATIVE_TURN_ID_MISSING',
@@ -296,15 +295,14 @@ export const ExchangePreflightResponseSchema = z
   .object({
     contractVersion: z.literal(CONNECTOR_CONTRACT_VERSION),
     outcome: ExchangePreflightOutcomeSchema,
-    projectResolution: z.enum(['EXACT', 'AUTHORIZED_DEFAULT', 'AMBIGUOUS', 'UNBOUND']).nullable(),
-    projectId: z.string().min(1).nullable(),
     captureEligible: z.boolean(),
     contextEligible: z.boolean(),
     captureGeneration: z.number().int().min(1).nullable(),
     contextGeneration: z.number().int().min(1).nullable(),
+    deletionGeneration: z.number().int().nonnegative(),
     /**
      * A bilingual user action from the core's reason registry, present only
-     * when the outcome needs one (e.g. an unbound Project). The bridge may
+     * when the outcome needs one. The bridge may
      * surface it through the Hook's systemMessage channel.
      */
     userAction: z.object({ zh: z.string().min(1), en: z.string().min(1) }).strict().nullable(),
@@ -327,7 +325,7 @@ export const ConnectorEventEnvelopeSchema = z
     eventKind: z.enum(['USER_PROMPT_SUBMITTED', 'ASSISTANT_STOP_OBSERVED']),
     /** One per bridge process; internal retries reuse it (stop-cycle dedupe). */
     bridgeRequestId: z.string().min(1),
-    projectHint: z.object({ cwd: z.string().min(1) }).strict().nullable(),
+    cwdHint: z.string().min(1).nullable(),
     stopHookActive: z.boolean().nullable(),
     payload: z.string().min(1),
     occurredAtMs: z.number().int().nonnegative().nullable(),
@@ -357,8 +355,6 @@ export const ConnectorAcceptanceOutcomeSchema = z.enum([
   'NO_CHANGE_IDEMPOTENT',
   'SOURCE_EVENT_CONFLICT',
   'DATA_USE_DENIED',
-  'PROJECT_AMBIGUOUS',
-  'PROJECT_UNBOUND',
   'AGENT_DISABLED',
   'CAPTURE_BACKPRESSURE',
   'DISCARDED_DELETED_GENERATION',
@@ -384,22 +380,19 @@ export const ContextDeliveryRequestSchema = z
     nativeSessionId: z.string().min(1),
     nativeTurnId: z.string().min(1),
     taskText: z.string().min(1),
-    projectHint: z.object({ cwd: z.string().min(1) }).strict().nullable(),
+    cwdHint: z.string().min(1).nullable(),
   })
   .strict();
 export type ContextDeliveryRequest = z.infer<typeof ContextDeliveryRequestSchema>;
 
 export const ContextDeliveryOutcomeSchema = z.enum([
-  'DELIVERED',
-  'TRUNCATED',
-  'DELIVERED_EMPTY',
-  'NOT_ELIGIBLE',
+  'PREPARED',
+  'EMPTY',
   'TIMEOUT',
-  'DENIED',
-  'LIMIT_EXCEEDED',
+  'INDEX_STALE',
+  'UNAVAILABLE',
+  'REJECTED',
   'AGENT_DISABLED',
-  'PROJECT_AMBIGUOUS',
-  'PROJECT_UNBOUND',
   'DISCARDED_DELETED_GENERATION',
   'STALE_AGENT_SESSION',
 ]);
@@ -412,7 +405,7 @@ export const ContextDeliveryResponseSchema = z
     contextText: z.string().nullable(),
     contextPackIdentity: z.string().min(1).nullable(),
     runId: z.string().min(1).nullable(),
-    /** v11's bounded wire explanation; detailed decisions stay in Core. */
+    /** The bounded v13 wire explanation; detailed decisions stay in Core. */
     explanationSummary: z
       .object({
         includedCount: z.number().int().nonnegative(),
@@ -426,9 +419,7 @@ export const ContextDeliveryResponseSchema = z
   .strict()
   .superRefine((response, context) => {
     const carriesFrozenPack =
-      response.outcome === 'DELIVERED' ||
-      response.outcome === 'TRUNCATED' ||
-      response.outcome === 'DELIVERED_EMPTY';
+      response.outcome === 'PREPARED' || response.outcome === 'EMPTY';
     const carriesCompletePack =
       response.contextText !== null &&
       response.contextPackIdentity !== null &&
@@ -446,17 +437,13 @@ export const ContextDeliveryResponseSchema = z
 export type ContextDeliveryResponse = z.infer<typeof ContextDeliveryResponseSchema>;
 
 /**
- * The explicit cognition command surface (v11): a content route guarded only
+ * The explicit cognition command surface (v13): a content route guarded only
  * by the Binding credential. Evidence commands use an explicit EvidenceRef or
  * unique quote; direct commands address a current cognition id. The Core,
- * never the connector, resolves the cwd Project hint and captures the head
- * used for the direct command's CAS.
+ * never the connector, captures the head used for the direct command's CAS.
  */
 export const ConnectorCognitionOperationSchema = CognitionCommandKindSchema;
 export type ConnectorCognitionOperation = CognitionCommandKind;
-
-export const ConnectorCognitionScopeSchema = CognitionCommandScopeSchema;
-export type ConnectorCognitionScope = CognitionCommandScope;
 
 export const ConnectorCognitionCommandRequestSchema = z
   .object({
@@ -470,11 +457,7 @@ export const ConnectorCognitionCommandRequestSchema = z
     exactQuote: z.string().min(1).max(COGNITION_COMMAND_TEXT_MAX_CHARS).nullable(),
     /** Direct command target; evidence commands leave this null. */
     cognitionId: z.string().min(1).nullable().default(null),
-    /** CHANGE_SCOPE's requested durable scope; otherwise null. */
-    requestedScope: ConnectorCognitionScopeSchema.nullable().default(null),
-    /** Only PROJECT_AGENT carries this named Agent registration. */
-    scopeAgentRegistrationId: z.string().min(1).nullable().default(null),
-    projectHint: z.object({ cwd: z.string().min(1) }).strict().nullable(),
+    cwdHint: z.string().min(1).nullable(),
     /** The caller's idempotency key: a replay returns the same operation. */
     idempotencyKey: z.string().min(1).max(COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS),
     /** Transport trace only; never part of the proposal identity. */
@@ -483,7 +466,7 @@ export const ConnectorCognitionCommandRequestSchema = z
   .strict()
   .superRefine((request, context) =>
     refineCognitionCommandIntent(
-      { ...request, browserUserGlobalConfirmed: false },
+      request,
       context,
     ),
   );
@@ -497,7 +480,6 @@ export const ConnectorCognitionFinalResultSchema = z.enum([
   'SAVED_WITH_LIMITS',
   'NO_CHANGE',
   'NEEDS_TARGET',
-  'NEEDS_SCOPE',
   'MODEL_SETUP_REQUIRED',
   'MODEL_PERMISSION_REQUIRED',
   'CONFLICT_RETRY_REQUIRED',

@@ -1,156 +1,130 @@
-import { createCipheriv, randomBytes } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import {
+  BACKUP_CHUNK_SIZE_BYTES,
   BACKUP_FORMAT_VERSION,
   BACKUP_KEY_ACCOUNT,
   BACKUP_KEY_SERVICE,
   BackupArchiveIncompatible,
-  BackupArchiveInvalid,
+  BackupAuthenticationFailed,
   BackupKeyInvalid,
   BackupKeyMissing,
-  decodeBackupArchive,
-  encodeBackupArchive,
   ensureBackupKey,
   readBackupKey,
-  type BackupManifest,
+  restoreBackupArchiveToFile,
+  writeBackupArchive,
 } from './backup-archive.js';
 
-function makeManifest(overrides: Partial<BackupManifest> = {}): BackupManifest {
-  return {
-    formatVersion: BACKUP_FORMAT_VERSION,
-    createdAtMs: 1_760_000_000_000,
-    installationId: 'installation-1',
-    maxMigrationVersion: 10,
-    inventory: {
-      projects: 2,
-      sources: 3,
-      sourceRevisions: 9,
-      pendingInboxEvents: 1,
-      deletionTombstones: 4,
-      dataUseGrants: 2,
-    },
-    ...overrides,
-  };
+const directories: string[] = [];
+
+function temporaryDirectory(): string {
+  const directory = mkdtempSync(join(tmpdir(), 'sapilume-sapbk02-'));
+  directories.push(directory);
+  return directory;
 }
 
-describe('backup archive format', () => {
-  it('round-trips manifest and database bytes', () => {
-    const key = randomBytes(32);
-    const manifest = makeManifest();
-    const databaseBytes = randomBytes(4096);
-    const archive = encodeBackupArchive(key, manifest, databaseBytes);
-    const decoded = decodeBackupArchive(key, archive, 10);
-    expect(decoded.manifest).toEqual(manifest);
-    expect(Buffer.compare(decoded.databaseBytes, databaseBytes)).toBe(0);
-  });
+afterEach(() => {
+  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+});
 
-  it('produces a fresh nonce per archive (same input encrypts differently)', () => {
-    const key = randomBytes(32);
-    const databaseBytes = randomBytes(128);
-    const first = encodeBackupArchive(key, makeManifest(), databaseBytes);
-    const second = encodeBackupArchive(key, makeManifest(), databaseBytes);
-    expect(Buffer.compare(first, second)).not.toBe(0);
-  });
+function manifest() {
+  return {
+    schemaVersion: 1,
+    createdAtMs: 1_760_000_000_000,
+    installationId: 'installation-1',
+    inventory: {
+      sources: 2,
+      sourceRevisions: 3,
+      cognitions: 4,
+      pendingOwnerWork: 5,
+      deletionTombstones: 6,
+      dataUseGrants: 7,
+    },
+  } as const;
+}
 
-  it('rejects a wrong key as an invalid archive', () => {
-    const archive = encodeBackupArchive(randomBytes(32), makeManifest(), randomBytes(64));
-    expect(() => decodeBackupArchive(randomBytes(32), archive, 10)).toThrow(BackupArchiveInvalid);
-  });
-
-  it('rejects a tampered ciphertext byte', () => {
+describe('SAPBK02 chunked archive', () => {
+  it('streams multiple authenticated chunks and validates the final manifest', async () => {
+    const directory = temporaryDirectory();
+    const databasePath = join(directory, 'source.db');
+    const archivePath = join(directory, 'backup.sapbk');
+    const restoredPath = join(directory, 'restored.db');
+    const database = randomBytes(BACKUP_CHUNK_SIZE_BYTES + 19_337);
     const key = randomBytes(32);
-    const archive = encodeBackupArchive(key, makeManifest(), randomBytes(64));
-    archive[archive.length - 1] = (archive[archive.length - 1] as number) ^ 0xff;
-    expect(() => decodeBackupArchive(key, archive, 10)).toThrow(BackupArchiveInvalid);
-  });
+    const writeProgress: number[] = [];
+    const restoreProgress: number[] = [];
+    writeFileSync(databasePath, database);
 
-  it('rejects a foreign file and a truncated archive', () => {
-    const key = randomBytes(32);
-    expect(() => decodeBackupArchive(key, Buffer.from('not a backup'), 10)).toThrow(
-      BackupArchiveInvalid,
-    );
-    const archive = encodeBackupArchive(key, makeManifest(), randomBytes(64));
-    expect(() => decodeBackupArchive(key, archive.subarray(0, 20), 10)).toThrow(
-      BackupArchiveInvalid,
-    );
-  });
-
-  it('rejects a forged manifest length prefix', () => {
-    const key = randomBytes(32);
-    const manifest = makeManifest();
-    // Hand-build a plaintext whose manifest length runs past the payload.
-    const manifestBytes = Buffer.from(JSON.stringify(manifest), 'utf8');
-    const length = Buffer.alloc(4);
-    length.writeUInt32BE(manifestBytes.length + 65_536);
-    const plaintext = Buffer.concat([length, manifestBytes, randomBytes(32)]);
-    const nonce = randomBytes(12);
-    // Encrypt through the public encoder path is not possible for a forged
-    // plaintext, so craft the archive manually with the same layout.
-    const cipher = createCipheriv('aes-256-gcm', key, nonce);
-    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-    const archive = Buffer.concat([Buffer.from('SAPBK01', 'ascii'), nonce, cipher.getAuthTag(), ciphertext]);
-    expect(() => decodeBackupArchive(key, archive, 10)).toThrow(BackupArchiveInvalid);
-  });
-
-  it('rejects an unknown format version as incompatible, not invalid', () => {
-    const key = randomBytes(32);
-    const future = makeManifest();
-    const archive = encodeBackupArchive(
+    const written = await writeBackupArchive({
       key,
-      { ...future, formatVersion: 2 } as unknown as BackupManifest,
-      randomBytes(64),
-    );
-    expect(() => decodeBackupArchive(key, archive, 10)).toThrow(BackupArchiveIncompatible);
+      databasePath,
+      archivePath,
+      manifest: manifest(),
+      onProgress: (processed) => writeProgress.push(processed),
+    });
+    expect(written).toMatchObject({ formatVersion: BACKUP_FORMAT_VERSION, chunkCount: 2 });
+    const restored = await restoreBackupArchiveToFile({
+      key,
+      archivePath,
+      databasePath: restoredPath,
+      maxSchemaVersion: 1,
+      onProgress: (processed) => restoreProgress.push(processed),
+    });
+    expect(restored).toEqual(written);
+    expect(readFileSync(restoredPath)).toEqual(database);
+    expect(writeProgress).toEqual([0, BACKUP_CHUNK_SIZE_BYTES, database.byteLength]);
+    expect(restoreProgress[0]).toBe(0);
+    expect(restoreProgress.at(-1)).toBeGreaterThan(database.byteLength);
   });
 
-  it('rejects a backup from a newer schema as incompatible', () => {
+  it('returns one authentication error for a wrong key or tampered record', async () => {
+    const directory = temporaryDirectory();
+    const source = join(directory, 'source.db');
+    const archive = join(directory, 'backup.sapbk');
+    writeFileSync(source, randomBytes(512));
     const key = randomBytes(32);
-    const archive = encodeBackupArchive(key, makeManifest({ maxMigrationVersion: 99 }), randomBytes(64));
-    expect(() => decodeBackupArchive(key, archive, 10)).toThrow(BackupArchiveIncompatible);
+    await writeBackupArchive({ key, databasePath: source, archivePath: archive, manifest: manifest() });
+
+    await expect(restoreBackupArchiveToFile({
+      key: randomBytes(32), archivePath: archive, databasePath: join(directory, 'wrong.db'), maxSchemaVersion: 1,
+    })).rejects.toBeInstanceOf(BackupAuthenticationFailed);
+
+    const bytes = readFileSync(archive);
+    bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 0xff;
+    writeFileSync(archive, bytes);
+    await expect(restoreBackupArchiveToFile({
+      key, archivePath: archive, databasePath: join(directory, 'tampered.db'), maxSchemaVersion: 1,
+    })).rejects.toBeInstanceOf(BackupAuthenticationFailed);
   });
 
-  it('rejects a structurally corrupt manifest', () => {
-    const key = randomBytes(32);
-    const manifest = makeManifest();
-    const tampered = { ...manifest, inventory: { projects: 'many' } };
-    const archive = encodeBackupArchive(key, tampered as unknown as BackupManifest, randomBytes(64));
-    expect(() => decodeBackupArchive(key, archive, 10)).toThrow(BackupArchiveInvalid);
-  });
-
-  it('never leaks the manifest or database bytes into the ciphertext', () => {
-    const key = randomBytes(32);
-    const databaseBytes = Buffer.from('SOURCE-OF-TRUTH-CONTENT-MARKER'.repeat(16), 'utf8');
-    const archive = encodeBackupArchive(key, makeManifest(), databaseBytes);
-    expect(archive.includes('SOURCE-OF-TRUTH-CONTENT-MARKER')).toBe(false);
-    expect(archive.includes('installation-1')).toBe(false);
+  it('rejects SAPBK01 as an unsupported family without a compatibility reader', async () => {
+    const directory = temporaryDirectory();
+    const legacy = join(directory, 'legacy.sapbk');
+    writeFileSync(legacy, Buffer.concat([Buffer.from('SAPBK01', 'ascii'), Buffer.alloc(64)]));
+    await expect(restoreBackupArchiveToFile({
+      key: randomBytes(32), archivePath: legacy, databasePath: join(directory, 'legacy.db'), maxSchemaVersion: 1,
+    })).rejects.toMatchObject({
+      code: 'BACKUP_SCHEMA_FAMILY_UNSUPPORTED',
+    } satisfies Partial<BackupArchiveIncompatible>);
   });
 });
 
-describe('backup key in the secure credential store', () => {
-  it('creates the key once and reuses it', async () => {
+describe('backup key ownership', () => {
+  it('creates slot-1 once and reuses it', async () => {
     const store = new InMemorySecureCredentialStore();
     const first = await ensureBackupKey(store);
-    const second = await ensureBackupKey(store);
-    expect(Buffer.compare(first, second)).toBe(0);
-    expect(first.length).toBe(32);
+    expect(await ensureBackupKey(store)).toEqual(first);
     expect(await store.read(BACKUP_KEY_SERVICE, BACKUP_KEY_ACCOUNT)).not.toBeNull();
   });
 
-  it('readBackupKey fails closed when the key is missing', async () => {
-    const store = new InMemorySecureCredentialStore();
-    await expect(readBackupKey(store)).rejects.toThrow(BackupKeyMissing);
-  });
-
-  it('readBackupKey rejects a corrupt stored value', async () => {
-    const store = new InMemorySecureCredentialStore();
-    await store.create(BACKUP_KEY_SERVICE, BACKUP_KEY_ACCOUNT, 'too-short');
-    await expect(readBackupKey(store)).rejects.toThrow(BackupKeyInvalid);
-  });
-
-  it('ensureBackupKey rejects a corrupt stored value instead of rotating it', async () => {
-    const store = new InMemorySecureCredentialStore();
-    await store.create(BACKUP_KEY_SERVICE, BACKUP_KEY_ACCOUNT, 'not-a-key');
-    await expect(ensureBackupKey(store)).rejects.toThrow(BackupKeyInvalid);
+  it('fails closed for a missing or corrupt key', async () => {
+    const missing = new InMemorySecureCredentialStore();
+    await expect(readBackupKey(missing)).rejects.toBeInstanceOf(BackupKeyMissing);
+    await missing.create(BACKUP_KEY_SERVICE, BACKUP_KEY_ACCOUNT, 'invalid');
+    await expect(readBackupKey(missing)).rejects.toBeInstanceOf(BackupKeyInvalid);
   });
 });

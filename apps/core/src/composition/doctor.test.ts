@@ -93,7 +93,7 @@ describe('sapilume doctor', () => {
       JSON.stringify({ atMs: 1785000000000, eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_UNREACHABLE' }) + '\n',
     );
     const output = await executeDoctorCommand(
-      { dataDir: dir, noOpen: true, confirmReintroduceOldData: false },
+      { dataDir: dir, noOpen: true },
       new FakePlatformAdapter(dir),
     );
     expect(output).toContain('core: not running');

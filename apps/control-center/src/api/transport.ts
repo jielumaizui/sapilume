@@ -4,10 +4,11 @@ import {
   ControlCenterSessionSchema,
   WEB_SESSION_HEADER,
   type ControlCenterSession,
+  type ControlCenterSessionBootstrap,
 } from '@sapilume/core/control-center/system-contract';
 
 const WEB_SESSION_STORAGE_KEY = 'sapilume.web-session.v1';
-const RESTORE_RECEIPT_STORAGE_KEY = 'sapilume.restore-receipt.v1';
+const RESTORE_COMPLETED_STORAGE_KEY = 'sapilume.restore-completed.v2';
 
 export type ApiPath = `/api/v1/${string}`;
 
@@ -82,7 +83,6 @@ export class BrowserSessionTransport {
   private operationTail: Promise<void> = Promise.resolve();
   private generation = 0;
   private pendingBootstrapTicket: string | null | undefined;
-  private pendingRestoreReceipt: string | null | undefined;
   private csrfToken: string | null = null;
   private webSessionToken: string | null = null;
 
@@ -180,7 +180,8 @@ export class BrowserSessionTransport {
   }
 
   async get(path: ApiPath, query?: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
-    const url = query === undefined ? path : `${path}?${new URLSearchParams(query).toString()}`;
+    const parameters = query === undefined ? '' : new URLSearchParams(query).toString();
+    const url = parameters.length === 0 ? path : `${path}?${parameters}`;
     const response = await fetch(url, {
       headers: { [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '' },
       ...(signal === undefined ? {} : { signal }),
@@ -201,36 +202,26 @@ export class BrowserSessionTransport {
     return this.get(path, query, signal).then((body) => schema.parse(body));
   }
 
-  rememberRestoreReceipt(receipt: string): void {
-    this.pendingRestoreReceipt = receipt;
+  adoptRestoredSession(input: ControlCenterSessionBootstrap): void {
+    const session = ControlCenterSessionBootstrapSchema.parse(input);
+    this.storeWebSessionToken(session.sessionToken);
+    this.csrfToken = session.csrfToken;
     if (typeof window === 'undefined') return;
     try {
-      window.sessionStorage?.setItem(RESTORE_RECEIPT_STORAGE_KEY, receipt);
+      window.sessionStorage?.setItem(RESTORE_COMPLETED_STORAGE_KEY, '1');
     } catch {
-      // The restore remains complete; only its post-reload notice is unavailable.
+      // The committed restore and new session remain valid without a notice.
     }
   }
 
-  restoreReceipt(): string | null {
-    if (this.pendingRestoreReceipt !== undefined) return this.pendingRestoreReceipt;
+  consumeRestoreCompleted(): boolean {
+    if (typeof window === 'undefined') return false;
     try {
-      this.pendingRestoreReceipt =
-        typeof window === 'undefined'
-          ? null
-          : (window.sessionStorage?.getItem(RESTORE_RECEIPT_STORAGE_KEY) ?? null);
+      const completed = window.sessionStorage?.getItem(RESTORE_COMPLETED_STORAGE_KEY) === '1';
+      window.sessionStorage?.removeItem(RESTORE_COMPLETED_STORAGE_KEY);
+      return completed;
     } catch {
-      this.pendingRestoreReceipt = null;
-    }
-    return this.pendingRestoreReceipt;
-  }
-
-  forgetRestoreReceipt(): void {
-    this.pendingRestoreReceipt = null;
-    if (typeof window === 'undefined') return;
-    try {
-      window.sessionStorage?.removeItem(RESTORE_RECEIPT_STORAGE_KEY);
-    } catch {
-      // The in-memory owner is already cleared; stale storage cannot prove success.
+      return false;
     }
   }
 
@@ -238,16 +229,7 @@ export class BrowserSessionTransport {
     if (this.webSessionToken !== null) return this.webSessionToken;
     try {
       const originStorage = typeof window === 'undefined' ? undefined : window.localStorage;
-      const legacyTabStorage = typeof window === 'undefined' ? undefined : window.sessionStorage;
       this.webSessionToken = originStorage?.getItem(WEB_SESSION_STORAGE_KEY) ?? null;
-      if (this.webSessionToken === null) {
-        const legacyToken = legacyTabStorage?.getItem(WEB_SESSION_STORAGE_KEY) ?? null;
-        if (legacyToken !== null) {
-          this.webSessionToken = legacyToken;
-          originStorage?.setItem(WEB_SESSION_STORAGE_KEY, legacyToken);
-          legacyTabStorage?.removeItem(WEB_SESSION_STORAGE_KEY);
-        }
-      }
     } catch {
       // The current page can still authenticate with an in-memory token.
     }
@@ -261,11 +243,6 @@ export class BrowserSessionTransport {
       window.localStorage?.setItem(WEB_SESSION_STORAGE_KEY, token);
     } catch {
       // The current page remains authenticated through the in-memory token.
-    }
-    try {
-      window.sessionStorage?.removeItem(WEB_SESSION_STORAGE_KEY);
-    } catch {
-      // Legacy cleanup is best-effort when tab storage is unavailable.
     }
   }
 

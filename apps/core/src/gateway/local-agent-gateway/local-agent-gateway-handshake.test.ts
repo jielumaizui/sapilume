@@ -6,16 +6,11 @@ import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtime-repository.js';
-import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-session-repository.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
-import { SqliteConnectorInboxRepository } from '../../adapters/sqlite/connector-inbox-repository.js';
-import { SqliteConnectorTurnRepository } from '../../adapters/sqlite/connector-turn-repository.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
-import { SourceIngestion } from '../../application/source-ingestion.js';
-import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
@@ -29,6 +24,8 @@ import {
   type CodexProbeResult,
   type CodexPluginStatus,
 } from './local-agent-gateway.js';
+import { InMemoryAgentSessionStore } from './agent-session-store.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 
 
 const DETECTED: CodexProbeResult = {
@@ -80,6 +77,7 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
   let credentials: ControllableCredentialStore;
   let gateway: LocalAgentGateway;
   let currentPluginStatus: CodexPluginStatus;
+  let sessions: InMemoryAgentSessionStore;
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-handshake-'));
@@ -87,9 +85,13 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
     runMigrations(db, defaultMigrationsDir);
     userControl = new UserControl(new SqliteUserControlRepository(db));
     credentials = new ControllableCredentialStore();
+    sessions = new InMemoryAgentSessionStore();
     currentPluginStatus = PLUGIN_INSTALLED;
     const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
-    const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle);
+    const sourceEvidence = new SourceEvidence(
+      new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
+      dataLifecycle,
+    );
     gateway = new LocalAgentGateway({
       userControl,
       probes: {
@@ -98,13 +100,10 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
           plugin: { probeCodexPlugin: () => Promise.resolve(currentPluginStatus) },
         },
       },
-      sessions: new SqliteAgentSessionRepository(db),
+      sessions,
       credentials,
       bindingCredentialAccount: () => 'binding-test-codex',
-    inbox: new SqliteConnectorInboxRepository(db),
-    turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
     sourceEvidence,
-    sourceIngestion: new SourceIngestion(sourceEvidence),
     dataLifecycle,
     limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
     claimLeaseMs: 30_000,
@@ -172,11 +171,7 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
         `SELECT agent_registration_id FROM uc_local_agent_bindings ORDER BY agent_registration_id`,
       ),
     ).toEqual([{ agent_registration_id: primary?.agentRegistrationId }]);
-    expect(
-      db.all<{ agent_registration_id: string }>(
-        `SELECT agent_registration_id FROM lag_agent_sessions ORDER BY agent_registration_id`,
-      ),
-    ).toEqual([{ agent_registration_id: primary?.agentRegistrationId }]);
+    expect(sessions.findOpen(primary!.agentRegistrationId)).not.toBeNull();
     expect(
       db.get<{ n: number }>(
         `SELECT COUNT(*) AS n FROM uc_local_agent_bindings
@@ -184,13 +179,9 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
         ...fixtureIds.map((fixtureId) => `agent-${fixtureId}`),
       )?.n,
     ).toBe(0);
-    expect(
-      db.get<{ n: number }>(
-        `SELECT COUNT(*) AS n FROM lag_agent_sessions
-         WHERE agent_registration_id IN (${fixtureIds.map(() => '?').join(', ')})`,
-        ...fixtureIds.map((fixtureId) => `agent-${fixtureId}`),
-      )?.n,
-    ).toBe(0);
+    for (const fixtureId of fixtureIds) {
+      expect(sessions.findOpen(`agent-${fixtureId}`)).toBeNull();
+    }
   });
 
   it('reuses the binding and generation across restarts of a conversation', async () => {
@@ -552,7 +543,11 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
       delete: (service, account) => inner.delete(service, account),
     };
     const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
-    const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle);
+    const sourceEvidence = new SourceEvidence(
+      new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
+      dataLifecycle,
+    );
+    const raceSessions = new InMemoryAgentSessionStore();
     gateway = new LocalAgentGateway({
       userControl,
       probes: {
@@ -561,13 +556,10 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
           plugin: { probeCodexPlugin: () => Promise.resolve(PLUGIN_INSTALLED) },
         },
       },
-      sessions: new SqliteAgentSessionRepository(db),
+      sessions: raceSessions,
       credentials: gated,
       bindingCredentialAccount: () => 'binding-test-codex',
-      inbox: new SqliteConnectorInboxRepository(db),
-      turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
       sourceEvidence,
-      sourceIngestion: new SourceIngestion(sourceEvidence),
       dataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
       claimLeaseMs: 30_000,
@@ -587,10 +579,6 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
     const response = await pending;
     expect(response.outcome).toBe('AGENT_DISABLED');
     expect(response.sessionGeneration).toBeNull();
-    const sessions = db.all<{ generation: number; closed_at_ms: number | null }>(
-      'SELECT generation, closed_at_ms FROM lag_agent_sessions',
-    );
-    expect(sessions).toHaveLength(1);
-    expect(sessions[0]?.closed_at_ms).not.toBeNull();
+    expect(raceSessions.findOpen(registrationId)).toBeNull();
   });
 });

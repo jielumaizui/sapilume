@@ -22,12 +22,12 @@ const DATA_USE_PRESENTATION = {
     description: 'dataUseContextDescription',
     canToggle: true,
   },
-  MANUAL_FILE_IMPORT: {
+  NEW_FILE_IMPORT: {
     label: 'dataUseManualFile',
     description: 'dataUseManualFileDescription',
     canToggle: false,
   },
-  COGNITION_MODEL_PROCESSING: {
+  MODEL_PROCESSING: {
     label: 'dataUseModelProcessing',
     description: 'dataUseModelProcessingDescription',
     canToggle: false,
@@ -44,7 +44,6 @@ const BOUNDARIES = [
 function userWideGrant(overview: DataUseOverview) {
   return overview.grants.find(
     (grant) =>
-      grant.projectId === null &&
       grant.agentRegistrationId === null &&
       grant.sourceId === null &&
       grant.operationId === null &&
@@ -55,25 +54,20 @@ function userWideGrant(overview: DataUseOverview) {
 }
 
 function isActive(overview: DataUseOverview): boolean {
-  return overview.grants.some((grant) => grant.state === 'active');
+  return overview.grants.some((grant) => grant.state === 'granted');
 }
 
 function grantScope(
   overview: DataUseOverview,
   grant: DataUseOverview['grants'][number],
   locale: Locale,
-  projects: readonly ControlCenterSession['projects'][number][],
   agents: readonly ControlCenterSession['agents'][number][],
 ): string {
-  const projectName = grant.projectId === null
-    ? null
-    : projects.find((project) => project.projectId === grant.projectId)?.name ?? grant.projectId;
   const agentName = grant.agentRegistrationId === null
     ? null
     : agents.find((agent) => agent.agentRegistrationId === grant.agentRegistrationId)?.displayName
       ?? grant.agentRegistrationId;
   const parts = [
-    projectName === null ? null : `${t('dataUseGrantProject', locale)} ${projectName}`,
     agentName === null ? null : `${t('dataUseGrantAgent', locale)} ${agentName}`,
     grant.sourceId === null ? null : `${t('dataUseGrantSource', locale)} ${grant.sourceId}`,
     grant.operationId === null ? null : `${t('dataUseGrantOperation', locale)} ${grant.operationId}`,
@@ -106,26 +100,19 @@ export function DataUsePanel({
   const [runs, setRuns] = useState<Awaited<ReturnType<typeof dataLifecycleClient.agentRuns>>['runs']>([]);
   const [runError, setRunError] = useState<unknown | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
-  const projectId = session?.userControl.defaultProjectId ?? null;
-  const projects = session?.projects ?? [];
   const agents = session?.agents ?? [];
 
   useEffect(() => {
-    if (projectId === null) {
-      setRuns([]);
-      setRunError(null);
-      return;
-    }
     let active = true;
     setRunError(null);
-    void dataLifecycleClient.agentRuns(projectId).then(
+    void dataLifecycleClient.agentRuns().then(
       (response) => active && setRuns(response.runs),
       (failure) => active && setRunError(failure),
     );
     return () => {
       active = false;
     };
-  }, [projectId]);
+  }, []);
 
   const run = async (operation: () => Promise<readonly DataUseOverview[]>, useKind: string) => {
     setBusyKind(useKind);
@@ -157,7 +144,7 @@ export function DataUsePanel({
             const presentation = DATA_USE_PRESENTATION[overview.useKind];
             const wide = userWideGrant(overview);
             const active = isActive(overview);
-            const wideActive = wide?.state === 'active';
+            const wideActive = wide?.state === 'granted';
             const toggleLabel = wideActive
               ? t('dataUseTurnOff', locale)
               : active
@@ -165,9 +152,8 @@ export function DataUsePanel({
                 : t('dataUseTurnOn', locale);
             const scopedCount = overview.grants.filter(
               (grant) =>
-                grant.state === 'active' &&
-                (grant.projectId !== null ||
-                  grant.agentRegistrationId !== null ||
+                grant.state === 'granted' &&
+                (grant.agentRegistrationId !== null ||
                   grant.sourceId !== null ||
                   grant.operationId !== null ||
                   grant.providerId !== null ||
@@ -191,13 +177,13 @@ export function DataUsePanel({
                         <li key={grant.permissionId}>
                           <div>
                             <strong>{t(
-                              grant.state === 'active' ? 'dataUseGrantActive' : 'dataUseGrantRevoked',
+                              grant.state === 'granted' ? 'dataUseGrantActive' : 'dataUseGrantRevoked',
                               locale,
                             )}</strong>
-                            <span>{grantScope(overview, grant, locale, projects, agents)}</span>
+                            <span>{grantScope(overview, grant, locale, agents)}</span>
                             <small>{t('dataUseGrantUpdated', locale)} {formattedGrantUpdate(grant.updatedAtMs, locale)}</small>
                           </div>
-                          {grant.state !== 'active' ? null : (
+                          {grant.state !== 'granted' ? null : (
                             <button
                               type="button"
                               disabled={busyKind !== null}
@@ -232,7 +218,7 @@ export function DataUsePanel({
                   </div>
                 ) : (
                   <p className={styles.permissionHint}>
-                    {overview.useKind === 'MANUAL_FILE_IMPORT'
+                    {overview.useKind === 'NEW_FILE_IMPORT'
                       ? t('dataUseManualFileHint', locale)
                       : t('dataUseModelProcessingHint', locale)}
                   </p>
@@ -264,7 +250,7 @@ export function DataUsePanel({
           </div>
           <StatusBadge tone="neutral">{t('runStopBoundary', locale)}</StatusBadge>
         </div>
-        {projectId === null ? <p>{t('cognitionProjectRequired', locale)}</p> : runs.length === 0 ? (
+        {runs.length === 0 ? (
           <p className={styles.permissionHint}>{t('runStopEmpty', locale)}</p>
         ) : (
           <ul className={styles.technicalDetails}>
@@ -275,10 +261,9 @@ export function DataUsePanel({
                   type="button"
                   disabled={stoppingRunId !== null}
                   onClick={() => {
-                    if (projectId === null) return;
                     setStoppingRunId(run.runId);
                     setRunError(null);
-                    void dataLifecycleClient.stopAgentRun(run.runId, projectId).then(
+                    void dataLifecycleClient.stopAgentRun(run.runId).then(
                       (result) => setRuns((current) => current.map((entry) =>
                         entry.runId === run.runId
                           ? { ...entry, runStopResult: result.outcome }

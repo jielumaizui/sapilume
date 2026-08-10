@@ -9,31 +9,30 @@ import {
   agentBindingCredentialAccount,
   bootstrapCredentialAccount,
 } from '@sapilume/contracts/credential-account';
-import { openDatabase } from '../adapters/sqlite/database.js';
-import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
-import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { CodexPluginInstaller, ProcessCodexCliRunner } from '../gateway/local-agent-gateway/codex-plugin-installer.js';
 import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
 import {
   ExternalChangeInventory,
-  InstallLayoutInvalid,
   InstallerRuntimeInvalid,
   InstallerStepFailed,
   InstallerUninstallIncomplete,
   RuntimeFileCoreSupervision,
   SapilumeInstaller,
-  resolveInstallLayout,
   rotateCoreLogs,
   type CoreSupervision,
-  type InstallLayout,
   type InstallerPorts,
   type PluginInstallPort,
 } from './installer.js';
+import {
+  InstallLayoutInvalid,
+  resolveInstallLayout,
+  type InstallLayout,
+} from './install-layout.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { InstallerOperationInProgress } from './installer-operation-lock.js';
-import { codexPluginTemplatesDir, defaultMigrationsDir } from './paths.js';
+import { codexPluginTemplatesDir } from './paths.js';
 
 const tempDirs: string[] = [];
 
@@ -494,7 +493,7 @@ describe('SapilumeInstaller (fake ports)', () => {
     new ControlCenterRuntimeFiles(layout.dataDir).ensureInstallationIdentity(
       'installation-user-data',
     );
-    // User data marker: SourceEvidence/Projects live in this file family.
+    // User data marker: the global SourceEvidence/Cognition family lives here.
     writeFileSync(join(layout.dataDir, 'sapilume.db'), 'user-data');
 
     await installer.uninstall();
@@ -505,39 +504,6 @@ describe('SapilumeInstaller (fake ports)', () => {
     expect(ports.supervision.downPids).toEqual([4242]);
     expect(existsSync(join(layout.dataDir, 'external-change-inventory.json'))).toBe(false);
     expect(readFileSync(join(layout.dataDir, 'sapilume.db'), 'utf8')).toBe('user-data');
-  });
-
-  it('uninstall removes this installation’s bootstrap credentials from the Keychain', async () => {
-    const homeDir = makeDir();
-    const layout = makeLayout(homeDir);
-    mkdirSync(layout.dataDir, { recursive: true });
-    // A real database carrying this installation's identity.
-    const db = openDatabase(join(layout.dataDir, 'sapilume.db'), 1000);
-    runMigrations(db, defaultMigrationsDir);
-    new SqliteInstallationRepository(db).create(23117, 'installation-to-remove');
-    db.close();
-    const ports = makePorts(homeDir);
-    await ports.credentials.create(
-      'com.sapilume.control-center.bootstrap',
-      'installation-to-remove',
-      'x'.repeat(43),
-    );
-    await ports.credentials.create(
-      'com.sapilume.connector.bootstrap',
-      'installation-to-remove',
-      'y'.repeat(43),
-    );
-
-    await new SapilumeInstaller(layout, ports).uninstall();
-
-    await expect(
-      ports.credentials.read('com.sapilume.control-center.bootstrap', 'installation-to-remove'),
-    ).resolves.toBeNull();
-    await expect(
-      ports.credentials.read('com.sapilume.connector.bootstrap', 'installation-to-remove'),
-    ).resolves.toBeNull();
-    // User data still untouched.
-    expect(existsSync(join(layout.dataDir, 'sapilume.db'))).toBe(true);
   });
 
   it('removes every deterministic credential after the whole data directory was deleted', async () => {
@@ -605,16 +571,18 @@ describe('SapilumeInstaller (fake ports)', () => {
     expect(existsSync(join(layout.dataDir, 'uninstall.in-progress'))).toBe(false);
   });
 
-  it('uses the retained account registry to clean every Keychain item when SQLite is corrupt', async () => {
+  it('uses the retained deterministic account registry when SQLite is corrupt', async () => {
     const homeDir = makeDir();
     const layout = makeLayout(homeDir);
     const ports = makePorts(homeDir);
     const runtimeFiles = new ControlCenterRuntimeFiles(layout.dataDir);
     runtimeFiles.ensureInstallationIdentity('installation-corrupt-db');
+    const scopedAccount = bootstrapCredentialAccount(layout.dataDir);
+    const bindingAccount = agentBindingCredentialAccount(layout.dataDir, 'codex');
     const accounts = [
-      ['com.sapilume.control-center.bootstrap', 'installation-corrupt-db'],
-      ['com.sapilume.connector.bootstrap', 'installation-corrupt-db'],
-      [AGENT_BINDING_CREDENTIAL_SERVICE, 'binding-registration-1'],
+      ['com.sapilume.control-center.bootstrap', scopedAccount],
+      ['com.sapilume.connector.bootstrap', scopedAccount],
+      [AGENT_BINDING_CREDENTIAL_SERVICE, bindingAccount],
     ] as const;
     for (const [service, account] of accounts) {
       runtimeFiles.recordCredentialAccount(service, account);
@@ -631,6 +599,27 @@ describe('SapilumeInstaller (fake ports)', () => {
     expect(readFileSync(join(layout.dataDir, 'sapilume.db'), 'utf8')).toBe(
       'not a sqlite database',
     );
+  });
+
+  it('refuses an unrecognized credential account without deleting it', async () => {
+    const homeDir = makeDir();
+    const layout = makeLayout(homeDir);
+    const ports = makePorts(homeDir);
+    const runtimeFiles = new ControlCenterRuntimeFiles(layout.dataDir);
+    runtimeFiles.ensureInstallationIdentity('installation-unrecognized-account');
+    runtimeFiles.recordCredentialAccount(AGENT_BINDING_CREDENTIAL_SERVICE, 'binding-old-shape');
+    await ports.credentials.create(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      'binding-old-shape',
+      'secret-that-must-not-be-guessed-away',
+    );
+
+    await expect(new SapilumeInstaller(layout, ports).uninstall())
+      .rejects.toBeInstanceOf(InstallerUninstallIncomplete);
+    await expect(ports.credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      'binding-old-shape',
+    )).resolves.toBe('secret-that-must-not-be-guessed-away');
   });
 
   it('reports an unverifiable credential cleanup instead of silently succeeding', async () => {
@@ -894,7 +883,7 @@ describe('SapilumeInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
     expect((await probe.probeCodexPlugin()).pluginInstalled).toBe(true);
 
     writeFileSync(join(layout.dataDir, 'sapilume.db'), 'user-data');
-    for (const suffix of ['.previous', '.rendering', '.previous-legacy', '.render-legacy']) {
+    for (const suffix of ['.previous', '.rendering']) {
       mkdirSync(join(layout.dataDir, `codex-marketplace${suffix}`), { recursive: true });
     }
     new ControlCenterRuntimeFiles(layout.dataDir).ensureInstallationIdentity(

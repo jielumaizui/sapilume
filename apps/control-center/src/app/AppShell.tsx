@@ -31,10 +31,8 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const searchRef = useRef<HTMLInputElement>(null);
-  const { session, replaceProjectCommand, replaceUserControl } = useSession();
+  const { session, replaceUserControl } = useSession();
   const { resolvedTheme, setThemePreference } = useUiPreferences();
-  const [projectBusy, setProjectBusy] = useState(false);
-  const [projectError, setProjectError] = useState<unknown | null>(null);
   const [localeBusy, setLocaleBusy] = useState(false);
   const [localeError, setLocaleError] = useState<unknown | null>(null);
   const [query, setQuery] = useState('');
@@ -78,18 +76,6 @@ export function AppShell() {
 
   if (session === null) return null;
 
-  const chooseProject = async (projectId: string) => {
-    setProjectBusy(true);
-    setProjectError(null);
-    try {
-      replaceProjectCommand(await userControlClient.selectProject(projectId));
-    } catch (error) {
-      setProjectError(() => error);
-    } finally {
-      setProjectBusy(false);
-    }
-  };
-
   const toggleLocale = async () => {
     setLocaleBusy(true);
     setLocaleError(null);
@@ -121,24 +107,10 @@ export function AppShell() {
           </span>
         </Link>
 
-        <label className={styles.projectPicker}>
-          <span>{t('sidebarProjectLabel', locale)}</span>
-          <select
-            value={session.userControl.defaultProjectId ?? ''}
-            disabled={projectBusy || session.projects.length === 0}
-            onChange={(event) => {
-              if (event.target.value !== '') void chooseProject(event.target.value);
-            }}
-          >
-            <option value="">{t('sidebarNoProject', locale)}</option>
-            {session.projects.map((project) => (
-              <option key={project.projectId} value={project.projectId}>{project.name}</option>
-            ))}
-          </select>
-          {projectError === null ? null : (
-            <span role="alert">{commandErrorText(projectError, locale)}</span>
-          )}
-        </label>
+        <div className={styles.spaceLabel}>
+          <span>{locale === 'zh' ? '认知空间' : 'Cognition space'}</span>
+          <strong>{locale === 'zh' ? '全局' : 'Global'}</strong>
+        </div>
 
         <nav className={styles.navigation} aria-label={t('appName', locale)}>
           {GROUP_ORDER.map((group) => (
@@ -167,8 +139,8 @@ export function AppShell() {
           <strong><span className={styles.statusDot} aria-hidden="true" />{t('localCoreLabel', locale)} · {t('localCoreConnected', locale)}</strong>
           <small>
             {locale === 'zh'
-              ? '真实数据与操作均受 Project、权限和生命周期边界约束。'
-              : 'Real data and actions remain bounded by project, permission, and lifecycle.'}
+              ? '真实数据与操作均受权限和生命周期边界约束。'
+              : 'Real data and actions remain bounded by permission and lifecycle.'}
           </small>
           <Link to={pathForRoute('settings')}>
             {locale === 'zh' ? '查看视觉与动效设置' : 'View visual & motion settings'}

@@ -16,8 +16,8 @@ import { PLATFORM_DIAGNOSTICS_FILENAME } from '@sapilume/contracts/runtime-descr
  * PlatformDiagnostics GapMarker (plan §4.2): a bounded, content-free marker
  * the stateless bridge writes when core cannot accept or evaluate an event.
  * It records time, event kind, error type and contract version only — never
- * prompts, native identities, digests or reversible summaries. Core projects
- * these into Needs Attention when it recovers (F0-09).
+ * prompts, native identities, digests or reversible summaries. Core
+ * materializes these in Needs Attention when it recovers (F0-09).
  */
 export interface GapMarker {
   readonly atMs: number;

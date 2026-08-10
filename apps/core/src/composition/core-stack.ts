@@ -5,9 +5,6 @@ import {
 } from '@sapilume/contracts/credential-account';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { SqliteAgentRuntimeRepository } from '../adapters/sqlite/agent-runtime-repository.js';
-import { SqliteAgentSessionRepository } from '../adapters/sqlite/agent-session-repository.js';
-import { SqliteConnectorInboxRepository } from '../adapters/sqlite/connector-inbox-repository.js';
-import { SqliteConnectorTurnRepository } from '../adapters/sqlite/connector-turn-repository.js';
 import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
 import {
@@ -26,11 +23,10 @@ import {
   type CodexInstallationProbe,
   type CodexPluginProbe,
 } from '../gateway/local-agent-gateway/local-agent-gateway.js';
-import { ConnectorCaptureLifecycle } from '../gateway/local-agent-gateway/connector-capture-lifecycle.js';
-import { ConnectorCaptureWork } from '../gateway/local-agent-gateway/connector-capture-work.js';
+import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
+import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
 import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
 import { MacosCodexProbe } from '../platform/macos-codex-probe.js';
-import { canonicalizeCwdIdentity } from '../platform/cwd-identity.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
@@ -39,7 +35,6 @@ import { ContextConfiguration } from '../modules/context/context-configuration.j
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
 import { Cognition } from '../modules/cognition/cognition.js';
-import { CognitionSourceChangeSuspender } from '../modules/cognition/cognition-source-change-suspender.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition-configuration.js';
 import type { CognitionModelResolution } from '../modules/cognition/cognition-persistence-contract.js';
 import {
@@ -57,7 +52,7 @@ import { SourceIngestion } from '../application/source-ingestion.js';
 import { SourceDeletionCommandCoordinator } from '../application/source-deletion-command.js';
 import { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import { ModelProfileService } from '../application/model-profiles.js';
-import { ConnectorTurns } from '../modules/connector-turn/connector-turn.js';
+import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 import { ActivityLog } from '../support/activity-log.js';
 import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
@@ -67,15 +62,14 @@ import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.j
 import { NeedsAttention } from '../support/needs-attention.js';
 import {
   recordActivityWithAttention,
-  supportErrorCode,
   type ActivitySupportProjection,
 } from '../support/activity-log-support.js';
+import { supportErrorCode } from '../support/error-code.js';
 import { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
 import { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
 import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
-import { LifecycleParticipantRegistry } from './lifecycle-participant-registry.js';
 import { defaultCodexBridgeMainPath } from './paths.js';
 
 /** Every database-bound object, rebuilt atomically when a restore swaps the file. */
@@ -103,11 +97,8 @@ export interface CoreStack {
   readModelStore: ReadModelStore;
   readModelMaintenance: ReadModelMaintenance;
   commandRouter: ApplicationCommandRouter;
-  connectorInbox: SqliteConnectorInboxRepository;
-  connectorTurns: ConnectorTurns;
   agentGateway: LocalAgentGateway;
   agentRuntime: AgentRuntime;
-  lifecycleRegistry: LifecycleParticipantRegistry;
   ownerWorkRegistry: OwnerWorkRegistry;
   durableWorkRunner: DurableWorkRunner;
   activityLog: ActivityLog;
@@ -143,10 +134,10 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const installations = new SqliteInstallationRepository(database);
   const settings = new SqliteSettingsRepository(database);
   const sessions = new SqliteWebSessionRepository(database, config.webSessionTtlMs.value);
+  const modelProfileRepository = new SqliteModelProfileRepository(database);
   const userControl = new UserControl(
     new SqliteUserControlRepository(database),
-    new SqliteModelProfileRepository(database),
-    canonicalizeCwdIdentity,
+    modelProfileRepository,
   );
   // S-5 (F1-04): the model-processing eligibility check now has its real
   // consumer; a grant's providerId is the exact profile identity and resolves
@@ -159,17 +150,24 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
         .find((profile) => profile.profileId === providerId)?.credentialFingerprint ?? null,
   );
   const configurationStore = new SqliteConfigurationRepository(database);
+  const readModelStore = new ReadModelStore(database);
   const sourceEvidence = new SourceEvidence(
-    new SqliteSourceEvidenceRepository(database),
+    new SqliteSourceEvidenceRepository(database, readModelStore),
     dataLifecycle,
     configurationStore,
   );
   const sourceIngestion = new SourceIngestion(sourceEvidence, {
-    dataLifecycle,
     transact: <T>(operation: () => T): T => database.transaction(operation),
+    grantFileImportUse: ({ userId, operationId }) => dataLifecycle.grantUse({
+      useKind: 'NEW_FILE_IMPORT',
+      userId,
+      operationId,
+    }),
     // Late-bound: Cognition is constructed below; the enqueue only ever runs
     // after the whole stack is built.
     enqueueDistillation: (input) => cognition.enqueueFileDistillation(input),
+    readDistillationTerminalResult: (operationId) =>
+      cognition.distillationTerminalResult(operationId),
   });
   const durableRetryPolicy = new BoundedRetryPolicy({
     maxAttempts: config.durableWorkMaxAttempts.value,
@@ -184,7 +182,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     needsAttention,
   };
   const sourceDeletionCommands = new SourceDeletionCommandCoordinator({
+    transact: <T>(operation: () => T): T => database.transaction(operation),
     dataLifecycle,
+    sourceEvidence,
     activitySupport: supportProjection,
   });
 
@@ -238,6 +238,19 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     distillationReserves: () => configurationCatalog.effectiveDistillationReserves(),
     adapterFactory,
   });
+  const modelCredentialCleanup = new ModelCredentialCleanup({
+    repository: modelProfileRepository,
+    credentials: deps.credentials,
+    retryPolicy: durableRetryPolicy,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    onTerminalFailure: (failure) => {
+      needsAttention.open(
+        'BACKGROUND_WORK_FAILED',
+        `model-credential-cleanup:${failure.cleanupId}`,
+        `credential cleanup exhausted ${failure.attempts} attempts (${failure.errorCode})`,
+      );
+    },
+  });
   // F1-06: the Support lexical projection (rebuildable FTS, never a second
   // Cognition truth). The Cognition owner is its projection source; the
   // closure is only evaluated after both exist.
@@ -257,7 +270,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
         supportProjection,
         'LEXICAL_PROJECTION_FAILED',
         'cognition-lexical-index',
-        String(failure.receiptSeq),
+        failure.receiptId,
         `lexical projection receipt exhausted bounded retries (${failure.errorCode})`,
       );
     },
@@ -266,10 +279,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   // resolver reads the active profile and its Keychain-held secret per
   // interpretation round; no profile means MODEL_SETUP_REQUIRED downstream.
   const cognition: Cognition = new Cognition({
-    repository: new SqliteCognitionRepository(database),
+    repository: new SqliteCognitionRepository(database, readModelStore),
     sourceEvidence,
     dataLifecycle,
-    scopeAuthorization: userControl,
     modelResolver: async (): Promise<CognitionModelResolution | null> => {
       const active = userControl
         .listCognitionModelProfiles()
@@ -318,11 +330,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const commandRouter = new ApplicationCommandRouter({
     cognition,
-    userControl,
     interactiveBudgetMs: config.cognitionCommandInteractiveBudgetMs.value,
   });
-  const connectorInbox = new SqliteConnectorInboxRepository(database);
-  const connectorTurns = new ConnectorTurns(new SqliteConnectorTurnRepository(database));
   const context = new Context({
     repository: new SqliteContextRepository(database),
     lexicalCandidates: lexicalIndex,
@@ -355,14 +364,11 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
           }),
       },
     },
-    sessions: new SqliteAgentSessionRepository(database),
+    sessions: new InMemoryAgentSessionStore(),
     credentials: deps.credentials,
     bindingCredentialAccount: (agentType) =>
       agentBindingCredentialAccount(deps.requestedDataDir, agentType),
-    inbox: connectorInbox,
-    turns: connectorTurns,
     sourceEvidence,
-    sourceIngestion,
     dataLifecycle,
     limits: {
       inboxMaxPendingEvents: config.inboxMaxPendingEvents.value,
@@ -383,7 +389,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
             kind: intent.kind,
             channel: 'HOOK',
             commandText: input.promptText.slice(0, COGNITION_COMMAND_TEXT_MAX_CHARS),
-            projectId: input.projectId,
             callerIdempotencyKey: `hook-intent ${input.eventIdentityKey}`,
             agentRegistrationId: input.agentRegistrationId,
             targetHint: null,
@@ -395,9 +400,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
 
   // F1-09: the three Control Center spaces read only these rebuildable Support
   // projections. Detail routes still ask SourceEvidence/Cognition owners again.
-  const readModelStore = new ReadModelStore(database);
-  const sourceLibraryReadModel = new SourceLibraryReadModel(database, readModelStore);
-  const cognitionWorkshopReadModel = new CognitionWorkshopReadModel(database, readModelStore);
+  const sourceLibraryReadModel = new SourceLibraryReadModel(database);
+  const cognitionWorkshopReadModel = new CognitionWorkshopReadModel(database);
   const cognitionHiveReadModel = new CognitionHiveReadModel(database, readModelStore);
   const readModelMaintenance = new ReadModelMaintenance({
     store: readModelStore,
@@ -408,32 +412,11 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
   });
 
-  // The same lifecycle registry for boot, restore switch and staging
-  // reconciliation. Propagation order is durable work contract.
-  const lifecycleRegistry = new LifecycleParticipantRegistry();
-  lifecycleRegistry.register(context);
-  // Every external read path fails closed while the source identity is still
-  // available: FTS first, then the three visible rebuildable projections.
-  lifecycleRegistry.register(lexicalIndex);
-  lifecycleRegistry.register(sourceLibraryReadModel);
-  lifecycleRegistry.register(cognitionWorkshopReadModel);
-  lifecycleRegistry.register(cognitionHiveReadModel);
-  // Only after all read paths exclude the deleted source can Cognition first
-  // persist the effective SUSPENDED_SOURCE_CHANGE state. A distinct later
-  // receipt then writes successor/retraction, so a failed re-evaluation never
-  // rolls the suspension back.
-  lifecycleRegistry.register(new CognitionSourceChangeSuspender(cognition));
-  lifecycleRegistry.register(cognition);
-  // Gateway-owned refs are removed only after Cognition has committed the
-  // successor or retraction that makes the source's semantic effect absent.
-  lifecycleRegistry.register(new ConnectorCaptureLifecycle(connectorInbox, connectorTurns));
-  lifecycleRegistry.register(agentRuntime);
-  // The Source owner is deliberately last: downstream owners must detach
-  // from a stable Source identity before physical source rows disappear.
-  lifecycleRegistry.register(sourceEvidence);
-  dataLifecycle.attachLifecycle({
-    participants: lifecycleRegistry.ordered(),
-    sourceResolution: sourceEvidence,
+  // Default deletion has one business cleanup owner: SourceEvidence removes
+  // content while preserving Source/Revision/Span identity. Cognition is not
+  // a participant; provenance health is calculated from Source readability.
+  dataLifecycle.attachSourceDeletion({
+    participants: [context, sourceEvidence],
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
     onTerminalFailure: (failure) => {
@@ -449,17 +432,18 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
 
   // Restart recovery recycles only expired owner-work leases; nothing else
   // reconstructs scheduling state at boot or after a restore switch.
-  connectorInbox.recoverExpiredClaims(Date.now());
+  sourceEvidence.recoverExpiredConnectorInboxClaims(Date.now());
   dataLifecycle.recoverExpiredClaims(Date.now());
   cognition.recoverExpiredClaims(Date.now());
   lexicalIndex.recoverExpiredClaims(Date.now());
   readModelMaintenance.recoverExpiredClaims(Date.now());
+  modelCredentialCleanup.recoverExpiredClaims(Date.now());
   // A terminally failed projection receipt fails every candidate read closed;
   // boot self-heals by rebuilding the index from the owner truth.
   lexicalIndex.rebuildIfFailed(Date.now());
 
   const synchronizeFailureProjection = (): void => {
-    const inboxSummary = connectorInbox.terminalFailureSummary();
+    const inboxSummary = sourceEvidence.connectorInboxFailureSummary();
     const deletionFailures = dataLifecycle.failedDeletionOperations();
     const latestDeletion = deletionFailures.at(-1);
     needsAttention.synchronize(
@@ -478,8 +462,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     );
   };
 
-  const captureWork = new ConnectorCaptureWork({
-    inbox: connectorInbox,
+  const captureWork = new SourceConnectorCaptureWork({
+    sourceEvidence,
     drain: (input) => agentGateway.drainClaimedInboxEvent(input),
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
@@ -500,6 +484,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   ownerWorkRegistry.register(dataLifecycle);
   ownerWorkRegistry.register(lexicalIndex);
   ownerWorkRegistry.register(readModelMaintenance);
+  ownerWorkRegistry.register(modelCredentialCleanup);
   const durableWorkRunner = new DurableWorkRunner({
     registry: ownerWorkRegistry,
     lanes: {
@@ -557,8 +542,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceDeletionCommands,
     configurationCatalog,
     modelProfiles,
-    connectorInbox,
-    connectorTurns,
     agentGateway,
     agentRuntime,
     cognition,
@@ -572,7 +555,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     readModelStore,
     readModelMaintenance,
     commandRouter,
-    lifecycleRegistry,
     ownerWorkRegistry,
     durableWorkRunner,
     activityLog,

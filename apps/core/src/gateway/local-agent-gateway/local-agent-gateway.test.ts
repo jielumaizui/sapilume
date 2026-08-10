@@ -8,20 +8,17 @@ import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtime-repository.js';
-import { SqliteAgentSessionRepository } from '../../adapters/sqlite/agent-session-repository.js';
-import { SqliteConnectorInboxRepository } from '../../adapters/sqlite/connector-inbox-repository.js';
-import { SqliteConnectorTurnRepository } from '../../adapters/sqlite/connector-turn-repository.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
-import { SourceIngestion } from '../../application/source-ingestion.js';
-import { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
 import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
 import { SUPPORTED_AGENT_CATALOG } from './catalog.js';
+import { InMemoryAgentSessionStore } from './agent-session-store.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import {
   compareVersions,
   LocalAgentGateway,
@@ -136,17 +133,17 @@ describe('LocalAgentGateway catalog sync', () => {
     pluginProbe: CodexPluginProbe = pluginProbeReturning(PLUGIN_NOT_INSTALLED),
   ): LocalAgentGateway {
     const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
-    const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db), dataLifecycle);
+    const sourceEvidence = new SourceEvidence(
+      new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
+      dataLifecycle,
+    );
     return new LocalAgentGateway({
       userControl,
       probes: { codex: { installation: probe, plugin: pluginProbe } },
-      sessions: new SqliteAgentSessionRepository(db),
+      sessions: new InMemoryAgentSessionStore(),
       credentials: new InMemorySecureCredentialStore(),
       bindingCredentialAccount: () => 'binding-test-codex',
-    inbox: new SqliteConnectorInboxRepository(db),
-    turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
     sourceEvidence,
-    sourceIngestion: new SourceIngestion(sourceEvidence),
     dataLifecycle,
     limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
     claimLeaseMs: 30_000,
@@ -313,7 +310,7 @@ describe('LocalAgentGateway catalog sync', () => {
     };
     const secondDataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
     const secondEvidence = new SourceEvidence(
-      new SqliteSourceEvidenceRepository(db),
+      new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
       secondDataLifecycle,
     );
     const second = new LocalAgentGateway({
@@ -324,13 +321,10 @@ describe('LocalAgentGateway catalog sync', () => {
           plugin: pluginProbeReturning(PLUGIN_NOT_INSTALLED),
         },
       },
-      sessions: new SqliteAgentSessionRepository(db),
+      sessions: new InMemoryAgentSessionStore(),
       credentials: new InMemorySecureCredentialStore(),
       bindingCredentialAccount: () => 'binding-test-codex',
-      inbox: new SqliteConnectorInboxRepository(db),
-      turns: new ConnectorTurns(new SqliteConnectorTurnRepository(db)),
       sourceEvidence: secondEvidence,
-      sourceIngestion: new SourceIngestion(secondEvidence),
       dataLifecycle: secondDataLifecycle,
       limits: { inboxMaxPendingEvents: 1000, inboxMaxPendingPayloadBytes: 32 * 1024 * 1024 },
       claimLeaseMs: 30_000,

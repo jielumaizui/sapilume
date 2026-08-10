@@ -16,9 +16,6 @@ import {
 } from '../../modules/context/context-contract.js';
 import type {
   DeletionRetryPolicy,
-  LifecycleOperation,
-  LifecycleParticipant,
-  ParticipantResult,
 } from '../../modules/data-lifecycle/data-lifecycle.js';
 import {
   SqliteCognitionLexicalStore,
@@ -37,7 +34,7 @@ export class CognitionLexicalWorkInvariantViolation extends Error {
 }
 
 export interface LexicalTerminalFailure {
-  readonly receiptSeq: number;
+  readonly receiptId: string;
   readonly errorCode: string;
   readonly attempts: number;
 }
@@ -53,7 +50,7 @@ export interface LexicalTerminalFailure {
  * a rebuild never resurrects deleted content.
  */
 export class CognitionLexicalIndex
-  implements OwnerWorkParticipant, LifecycleParticipant, CognitionRelationCandidatePort, ContextLexicalCandidatePort
+  implements OwnerWorkParticipant, CognitionRelationCandidatePort, ContextLexicalCandidatePort
 {
   readonly participantId = 'cognition-lexical-index';
   readonly lane = 'MAINTENANCE' as const;
@@ -83,7 +80,6 @@ export class CognitionLexicalIndex
 
   contextCandidates(input: {
     readonly terms: readonly string[];
-    readonly projectId: string;
     readonly agentRegistrationId: string;
     readonly limit: number;
   }): readonly CognitionRelationCandidate[] {
@@ -95,7 +91,7 @@ export class CognitionLexicalIndex
   }
 
   appliedWatermark(): string {
-    return String(this.dependencies.store.projectionStatus().appliedReceiptSeq);
+    return String(this.dependencies.store.projectionStatus().appliedOwnerWatermark);
   }
 
   /** The projection lag facts for Diagnostics (read-only, never a truth). */
@@ -125,7 +121,7 @@ export class CognitionLexicalIndex
       .claimDue(nowMs, limit, this.dependencies.claimLeaseMs)
       .map((claimed) => ({
         ownerId: this.participantId,
-        workId: String(claimed.receiptSeq),
+        workId: claimed.receiptId,
         claimToken: claimed.claimToken,
         leaseUntilMs: claimed.leaseUntilMs,
         deadlineMs: claimed.leaseUntilMs,
@@ -134,7 +130,7 @@ export class CognitionLexicalIndex
 
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean {
     return this.dependencies.store.renewClaim(
-      this.receiptSeqOf(claim),
+      claim.workId,
       claim.claimToken,
       leaseUntilMs,
     );
@@ -150,9 +146,7 @@ export class CognitionLexicalIndex
         : {
             statement: projection.statement,
             type: projection.type,
-            effectiveScope: projection.effectiveScope,
-            scopeProjectId: projection.scopeProjectId,
-            scopeAgentRegistrationId: projection.scopeAgentRegistrationId,
+            cognitionId: projection.cognitionId,
           },
       Date.now(),
     );
@@ -163,15 +157,15 @@ export class CognitionLexicalIndex
     const receipt = this.heldReceipt(claim);
     const attempts = receipt.attemptCount + 1;
     if (attempts >= this.dependencies.retryPolicy.maxAttempts) {
-      this.dependencies.store.failClaimTerminal(receipt.receiptSeq, claim.claimToken, failure.errorCode);
+      this.dependencies.store.failClaimTerminal(receipt.receiptId, claim.claimToken, failure.errorCode);
       this.dependencies.onTerminalFailure?.({
-        receiptSeq: receipt.receiptSeq,
+        receiptId: receipt.receiptId,
         errorCode: failure.errorCode,
         attempts,
       });
       return;
     }
-    this.dependencies.store.failClaimRetry(receipt.receiptSeq, claim.claimToken, {
+    this.dependencies.store.failClaimRetry(receipt.receiptId, claim.claimToken, {
       errorCode: failure.errorCode,
       nextRunAtMs: Date.now() + this.dependencies.retryPolicy.delayMs(attempts, claim.workId),
       attemptCount: attempts,
@@ -183,36 +177,9 @@ export class CognitionLexicalIndex
     return this.dependencies.store.recoverExpiredClaims(nowMs, 'LEXICAL_PROJECTION_LEASE_EXPIRED');
   }
 
-  // ---- LifecycleParticipant (delete barrier: immediate exclusion) ----
-
-  supports(operation: LifecycleOperation): boolean {
-    return (
-      operation.operationKind === 'DELETE_SOURCE' && operation.targetIdentityKind === 'SOURCE_ID'
-    );
-  }
-
-  apply(operation: LifecycleOperation): ParticipantResult {
-    if (!this.supports(operation) || operation.targetIdentityKind !== 'SOURCE_ID') {
-      throw new CognitionLexicalWorkInvariantViolation(operation.operationId);
-    }
-    const affected = this.dependencies
-      .projectionSource()
-      .revisionIdsWithEvidenceInSource(operation.sourceId);
-    this.dependencies.store.deleteEntriesForRevisions(affected);
-    return { outcome: 'APPLIED' };
-  }
-
-  private receiptSeqOf(claim: OwnerWorkClaim): number {
-    const receiptSeq = Number(claim.workId);
-    if (!Number.isSafeInteger(receiptSeq) || receiptSeq < 1) {
-      throw new CognitionLexicalWorkInvariantViolation(claim.workId);
-    }
-    return receiptSeq;
-  }
-
   /** The owner row behind one held claim; a lost or foreign token is an invariant failure. */
   private heldReceipt(claim: OwnerWorkClaim): LexicalReceiptClaim {
-    const receipt = this.dependencies.store.claimedReceipt(this.receiptSeqOf(claim));
+    const receipt = this.dependencies.store.claimedReceipt(claim.workId);
     if (receipt === null || receipt.claimToken !== claim.claimToken) {
       throw new CognitionLexicalWorkInvariantViolation(claim.workId);
     }

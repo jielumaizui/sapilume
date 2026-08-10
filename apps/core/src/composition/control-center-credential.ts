@@ -1,6 +1,4 @@
-import { randomBytes } from 'node:crypto';
 import { CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
-import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 
 export const CONTROL_CENTER_BOOTSTRAP_SERVICE = 'com.sapilume.control-center.bootstrap';
 
@@ -12,26 +10,3 @@ export const CONTROL_CENTER_BOOTSTRAP_SERVICE = 'com.sapilume.control-center.boo
  * cross-process naming contract owned by @sapilume/contracts.
  */
 export const CONNECTOR_BOOTSTRAP_SERVICE = CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE;
-
-export interface EnsuredBootstrapCredential {
-  secret: string;
-  created: boolean;
-}
-
-export async function ensureBootstrapCredential(
-  store: SecureCredentialStore,
-  service: string,
-  installationId: string,
-): Promise<EnsuredBootstrapCredential> {
-  const existing = await store.read(service, installationId);
-  if (existing !== null) {
-    if (existing.length < 32) {
-      throw new Error('BOOTSTRAP_CREDENTIAL_INVALID');
-    }
-    return { secret: existing, created: false };
-  }
-
-  const secret = randomBytes(32).toString('base64url');
-  await store.create(service, installationId, secret);
-  return { secret, created: true };
-}

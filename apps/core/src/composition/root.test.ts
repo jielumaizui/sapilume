@@ -4,10 +4,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   renameSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,11 +32,13 @@ import { openControlCenter } from './control-center-launcher.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { defaultMigrationsDir } from './paths.js';
 import {
-  ControlCenterPortConflict,
-  ControlCenterPortInvalid,
   startCore,
   type RunningCore,
 } from './root.js';
+import {
+  ControlCenterPortConflict,
+  ControlCenterPortInvalid,
+} from './control-center-port-selection.js';
 
 const NOT_DETECTED_PROBE = {
   probeCodex: () =>
@@ -209,6 +209,9 @@ async function bootstrapBrowserSession(
     },
     JSON.stringify({ ticket }),
   );
+  if (bootstrap.status !== 200) {
+    throw new Error(`browser bootstrap failed (${bootstrap.status}): ${bootstrap.body}`);
+  }
   const bootstrapBody = JSON.parse(bootstrap.body) as {
     sessionToken: string;
     csrfToken: string;
@@ -448,7 +451,7 @@ describe('core lifecycle', () => {
     try {
       // The initial owner pass has completed before syncCatalog. Breaking its
       // queue now forces the interval reporter to run while the probe awaits.
-      observer.run('DROP TABLE lag_connector_inbox');
+      observer.run('DROP TABLE se_connector_inbox');
       const deadline = Date.now() + 2_000;
       while (Date.now() < deadline) {
         issue = observer.get<{ code: string; object_key: string; detail: string }>(
@@ -481,14 +484,15 @@ describe('core lifecycle', () => {
       const databasePath = join(dataDir, 'sapilume.db');
       const seed = openDatabase(databasePath, 5000);
       runMigrations(seed, defaultMigrationsDir);
-      const targetKey = [
-        'turn-terminal-owner',
-        'registration-terminal-owner',
-        'installation-terminal-owner',
-        'session-terminal-owner',
-        'native-turn-terminal-owner',
-        'project-terminal-owner',
-      ].join('\u0000');
+      const targetKey = 'source-terminal-owner';
+      seed.exec(`
+        INSERT INTO uc_users VALUES ('user-terminal-owner', 'en', 'done', 1, 1);
+        INSERT INTO se_sources (
+          source_id, user_id, source_kind, stable_origin_key, source_generation,
+          lifecycle_state, created_at_ms
+        ) VALUES ('source-terminal-owner', 'user-terminal-owner', 'FILE', X'01', 1,
+          'CONTENT_REMOVED', 1);
+      `);
       seed.run(
         `INSERT INTO dl_deletion_generations
            (target_type, target_key, generation, updated_at_ms)
@@ -497,27 +501,22 @@ describe('core lifecycle', () => {
       );
       seed.run(
         `INSERT INTO dl_deletion_tombstones
-           (tombstone_id, target_type, target_key, generation, source_generation, created_at_ms)
-         VALUES ('tombstone-terminal-owner', 'source', ?, 1, 0, 1)`,
+           (tombstone_id, target_type, target_key, generation, source_generation, source_id, created_at_ms)
+         VALUES ('tombstone-terminal-owner', 'source', ?, 1, 1, 'source-terminal-owner', 1)`,
         targetKey,
       );
       seed.run(
         `INSERT INTO dl_lifecycle_operations
-           (operation_id, operation_kind, target_identity_kind, target_type, target_key,
-            source_id, turn_id, agent_registration_id,
-            connector_installation_id, native_session_id, native_turn_id, project_id,
+           (operation_id, operation_kind, target_type, target_key, source_id,
             deletion_generation, source_generation, status, created_at_ms)
-         VALUES ('operation-terminal-owner', 'DELETE_SOURCE', 'TURN_SCOPED', 'source', ?,
-                 NULL, 'turn-terminal-owner',
-                 'registration-terminal-owner', 'installation-terminal-owner',
-                 'session-terminal-owner', 'native-turn-terminal-owner',
-                 'project-terminal-owner', 1, 0, 'pending', 1)`,
+         VALUES ('operation-terminal-owner', 'DELETE_SOURCE_KEEP_COGNITION', 'source', ?,
+                 'source-terminal-owner', 1, 1, 'WAITING', 1)`,
         targetKey,
       );
       seed.run(
         `INSERT INTO dl_lifecycle_participant_results
            (operation_id, participant_name, participant_order, status,
-            attempts, next_retry_at_ms)
+            attempts, due_at_ms)
          VALUES ('operation-terminal-owner', 'retired-owner', 0, 'pending', 0, 1)`,
       );
       seed.close();
@@ -538,20 +537,20 @@ describe('core lifecycle', () => {
         operation = observer.get<{ status: string }>(
           "SELECT status FROM dl_lifecycle_operations WHERE operation_id = 'operation-terminal-owner'",
         );
-        if (operation?.status === 'failed') {
+        if (operation?.status === 'FAILED') {
           break;
         }
         await new Promise<void>((resolveWait) => setTimeout(resolveWait, 25));
       }
 
-      expect(operation).toEqual({ status: 'failed' });
+      expect(operation).toEqual({ status: 'FAILED' });
       expect(
-        observer.get<{ status: string; attempts: number; next_retry_at_ms: number | null }>(
-          `SELECT status, attempts, next_retry_at_ms
+        observer.get<{ status: string; attempts: number; due_at_ms: number }>(
+          `SELECT status, attempts, due_at_ms
            FROM dl_lifecycle_participant_results
            WHERE operation_id = 'operation-terminal-owner' AND participant_name = 'retired-owner'`,
         ),
-      ).toEqual({ status: 'failed', attempts: 5, next_retry_at_ms: null });
+      ).toMatchObject({ status: 'failed', attempts: 5 });
       expect(
         observer.get<{ code: string; object_key: string }>(
           `SELECT code, object_key FROM app_needs_attention
@@ -640,89 +639,6 @@ describe('core lifecycle', () => {
     ).toEqual(expect.any(String));
   });
 
-  it('deletes an exact legacy plaintext credential without importing its value', async () => {
-    const dataDir = makeDataDir();
-    const platform = new FakePlatformAdapter(dataDir);
-    const legacyCredentialPath = join(dataDir, 'control-center.bootstrap');
-    const legacySecret = 'legacy-secret-that-must-never-be-imported';
-    writeFileSync(legacyCredentialPath, legacySecret, { mode: 0o600 });
-
-    const core = await startCore({
-      codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
-      dataDir,
-      platform,
-      port: await freePort(),
-      autoOpen: false,
-    });
-    running.push(core);
-    const runtime = new ControlCenterRuntimeFiles(dataDir).read();
-
-    expect(existsSync(legacyCredentialPath)).toBe(false);
-    expect(
-      await platform.credentials.read(
-        CONTROL_CENTER_BOOTSTRAP_SERVICE,
-        (runtime as { bootstrapCredentialAccount: string }).bootstrapCredentialAccount,
-      ),
-    ).not.toBe(legacySecret);
-  });
-
-  it('unlinks an exact legacy symlink without touching its target', async () => {
-    const dataDir = makeDataDir();
-    const platform = new FakePlatformAdapter(dataDir);
-    const target = join(dataDir, 'protected-target');
-    const legacyCredentialPath = join(dataDir, 'control-center.bootstrap');
-    writeFileSync(target, 'keep-me');
-    symlinkSync(target, legacyCredentialPath);
-
-    const core = await startCore({
-      codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
-      dataDir,
-      platform,
-      port: await freePort(),
-      autoOpen: false,
-    });
-    running.push(core);
-
-    expect(existsSync(legacyCredentialPath)).toBe(false);
-    expect(readFileSync(target, 'utf8')).toBe('keep-me');
-  });
-
-  it('fails on an abnormal legacy path and removes a newly-created credential', async () => {
-    const dataDir = makeDataDir();
-    mkdirSync(join(dataDir, 'control-center.bootstrap'));
-    const memory = new InMemorySecureCredentialStore();
-    let createdAccount: string | null = null;
-    let deletedAccount: string | null = null;
-    const credentials: SecureCredentialStore = {
-      read: (service, account) => memory.read(service, account),
-      create: async (service, account, secret) => {
-        createdAccount = account;
-        await memory.create(service, account, secret);
-      },
-      delete: async (service, account) => {
-        deletedAccount = account;
-        await memory.delete(service, account);
-      },
-    };
-    const platform = new FakePlatformAdapter(dataDir, credentials);
-
-    await expect(
-      startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, port: await freePort(), autoOpen: false }),
-    ).rejects.toThrow('LEGACY_BOOTSTRAP_CREDENTIAL_UNSAFE_TYPE');
-
-    expect(createdAccount).not.toBeNull();
-    expect(deletedAccount).toBe(createdAccount);
-    if (createdAccount === null) {
-      throw new Error('credential was not created');
-    }
-    expect(
-      await memory.read(
-        CONTROL_CENTER_BOOTSTRAP_SERVICE,
-        createdAccount,
-      ),
-    ).toBeNull();
-  });
-
   it('attempts cleanup of every newly-created credential before reporting startup failure', async () => {
     const dataDir = makeDataDir();
     const memory = new InMemorySecureCredentialStore();
@@ -782,7 +698,14 @@ describe('core lifecycle', () => {
       'content-type': 'application/json',
       'x-sapilume-csrf': browser.csrf,
     };
-    const backupPath = join(dataDir, 'before-online-restore.sapbk');
+    expect((await http(
+      'POST',
+      `${base}/api/v1/user-control/locale`,
+      writeHeaders,
+      JSON.stringify({ locale: 'en' }),
+    )).status).toBe(200);
+    const backupDestination = makeDataDir();
+    const backupPath = join(backupDestination, 'before-online-restore.sapbk');
     const backup = await http(
       'POST',
       `${base}/api/v1/backup/create`,
@@ -803,9 +726,9 @@ describe('core lifecycle', () => {
     let lateMutationSettled = false;
     const lateMutation = http(
       'POST',
-      `${base}/api/v1/user-control/projects`,
+      `${base}/api/v1/user-control/locale`,
       writeHeaders,
-      JSON.stringify({ name: 'After restore started' }),
+      JSON.stringify({ locale: 'zh' }),
     ).then((response) => {
       lateMutationSettled = true;
       return response;
@@ -814,20 +737,33 @@ describe('core lifecycle', () => {
     expect(lateMutationSettled).toBe(false);
 
     pause.release();
-    expect((await restoring).status).toBe(200);
-    expect((await lateMutation).status).toBe(200);
+    const restored = await restoring;
+    expect(restored.status).toBe(200);
+    // Publication rotates the browser authority. The queued request is
+    // admitted only after restore and therefore cannot mutate with the stale
+    // bearer/CSRF pair it presented before publication.
+    expect((await lateMutation).status).toBe(401);
+    const restoredSession = (JSON.parse(restored.body) as {
+      session: { sessionToken: string; csrfToken: string };
+    }).session;
     const session = await http('GET', `${base}/api/v1/session`, {
       host: canonical.host,
-      'x-sapilume-web-session': browser.sessionToken,
+      'x-sapilume-web-session': restoredSession.sessionToken,
     });
     expect(session.status).toBe(200);
-    expect(
-      (JSON.parse(session.body) as { projects: Array<{ name: string }> }).projects,
-    ).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: 'After restore started' }),
-      ]),
+    expect((JSON.parse(session.body) as { userControl: { locale: string } }).userControl.locale)
+      .toBe('en');
+    const currentMutation = await http(
+      'POST',
+      `${base}/api/v1/user-control/locale`,
+      {
+        ...writeHeaders,
+        'x-sapilume-web-session': restoredSession.sessionToken,
+        'x-sapilume-csrf': restoredSession.csrfToken,
+      },
+      JSON.stringify({ locale: 'zh' }),
     );
+    expect(currentMutation.status).toBe(200);
   });
 
   it('recovers explicit browser sessions and UserControl state across core restarts', async () => {
@@ -904,7 +840,7 @@ describe('core lifecycle', () => {
 
     renameSync(join(dataDir, 'sapilume.db'), join(dataDir, 'sapilume.db.held-by-core'));
     const opened = await executeOpenCommand(
-      { dataDir, noOpen: false, confirmReintroduceOldData: false },
+      { dataDir, noOpen: false },
       launcherPlatform,
     );
 
@@ -937,7 +873,7 @@ describe('core lifecycle', () => {
     const launcherPlatform = new FakePlatformAdapter(dataDir, wrongCredentials);
 
     await expect(
-      executeOpenCommand({ dataDir, noOpen: false, confirmReintroduceOldData: false }, launcherPlatform),
+      executeOpenCommand({ dataDir, noOpen: false }, launcherPlatform),
     ).rejects.toMatchObject({ code: 'CONTROL_CENTER_BOOTSTRAP_CREDENTIAL_REJECTED' });
   });
 

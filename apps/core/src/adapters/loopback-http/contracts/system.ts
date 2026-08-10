@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { AgentListEntrySchema } from '../../../gateway/local-agent-gateway/agent-connection-contract.js';
-import { ProjectStateSchema, UserControlStateSchema } from '../../../modules/user-control/user-control-contract.js';
+import { UserControlStateSchema } from '../../../modules/user-control/user-control-contract.js';
 import { DataUseOverviewSchema } from './data-lifecycle.js';
-import { ReadModelMetaSchema } from './sources.js';
+import { ReadModelMetaSchema } from './read-model.js';
 
 export const NeedsAttentionIssueSchema = z
   .object({
@@ -82,7 +82,6 @@ export const ControlCenterSessionSchema = z
     sessionId: z.string().min(1),
     csrfToken: z.string().min(1),
     userControl: UserControlStateSchema,
-    projects: z.array(ProjectStateSchema),
     dataUses: z.array(DataUseOverviewSchema),
     agents: z.array(AgentListEntrySchema),
     needsAttention: z.array(NeedsAttentionIssueSchema),
@@ -124,20 +123,20 @@ export type ControlCenterOpenTicketResponse = z.infer<
 /** Browser-facing backup/restore commands and previews (F0-10). */
 export const BackupInventoryPreviewSchema = z
   .object({
-    projects: z.number().int().nonnegative(),
     sources: z.number().int().nonnegative(),
     sourceRevisions: z.number().int().nonnegative(),
-    pendingInboxEvents: z.number().int().nonnegative(),
+    cognitions: z.number().int().nonnegative(),
+    pendingOwnerWork: z.number().int().nonnegative(),
     deletionTombstones: z.number().int().nonnegative(),
-    /** Null on archives written before F1-02 scoped grants existed. */
-    dataUseGrants: z.number().int().nonnegative().nullable(),
+    dataUseGrants: z.number().int().nonnegative(),
   })
   .strict();
 
 export const BackupPreviewSchema = z
   .object({
     createdAtMs: z.number().int().positive(),
-    maxMigrationVersion: z.number().int().nonnegative(),
+    schemaFamily: z.literal('sapilume-global-v1'),
+    schemaVersion: z.number().int().positive(),
     installationId: z.string().min(1),
     inventory: BackupInventoryPreviewSchema,
   })
@@ -159,11 +158,22 @@ export const BackupCreateResponseSchema = z
   .strict();
 export type BackupCreateResponse = z.infer<typeof BackupCreateResponseSchema>;
 
+export const BackupOperationProgressSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('IDLE') }).strict(),
+  z.object({
+    state: z.literal('RUNNING'),
+    operation: z.enum(['CREATE', 'RESTORE']),
+    phase: z.enum(['PREFLIGHT', 'SNAPSHOT', 'ENCRYPT', 'DECRYPT', 'VALIDATE', 'PUBLISH']),
+    processedBytes: z.number().int().nonnegative(),
+    totalBytes: z.number().int().positive().nullable(),
+    startedAtMs: z.number().int().positive(),
+    updatedAtMs: z.number().int().positive(),
+  }).strict(),
+]);
+export type BackupOperationProgress = z.infer<typeof BackupOperationProgressSchema>;
+
 export const BackupRestoreCommandSchema = z
-  .object({
-    path: z.string().min(1),
-    confirmReintroduceOldData: z.boolean().optional(),
-  })
+  .object({ path: z.string().min(1) })
   .strict();
 export type BackupRestoreCommand = z.infer<typeof BackupRestoreCommandSchema>;
 
@@ -171,25 +181,10 @@ export const BackupRestoreResponseSchema = z
   .object({
     restored: z.literal(true),
     backup: BackupPreviewSchema,
-    /**
-     * Short-lived, same-Web-session proof that Core completed the restore.
-     * The browser keeps it only across the mandatory reload and must ask Core
-     * to consume it before rendering a success state.
-     */
-    receipt: z.string().min(32),
+    session: ControlCenterSessionBootstrapSchema,
   })
   .strict();
 export type BackupRestoreResponse = z.infer<typeof BackupRestoreResponseSchema>;
-
-export const BackupRestoreReceiptCommandSchema = z
-  .object({ receipt: z.string().min(32) })
-  .strict();
-export type BackupRestoreReceiptCommand = z.infer<typeof BackupRestoreReceiptCommandSchema>;
-
-export const BackupRestoreReceiptResponseSchema = z
-  .object({ verified: z.boolean() })
-  .strict();
-export type BackupRestoreReceiptResponse = z.infer<typeof BackupRestoreReceiptResponseSchema>;
 
 /** Error envelope produced by the loopback API's sendError helper. */
 export const ControlCenterErrorSchema = z

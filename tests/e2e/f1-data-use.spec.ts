@@ -188,10 +188,7 @@ async function openReadyControlCenter(page: Page, locale: 'en' | 'zh' = 'en'): P
     name: '我知道了，继续 / Got it, continue',
     exact: true,
   });
-  const readyHeading = page.getByRole('heading', {
-    name: locale === 'en' ? 'Projects' : '项目',
-    exact: true,
-  });
+  const readyHeading = page.locator('[data-garden-hero]');
   await expect(bookmarkContinue).toBeVisible();
   await page.getByRole('button', { name: locale === 'en' ? 'English' : '中文', exact: true }).click();
   await bookmarkContinue.click();
@@ -207,18 +204,6 @@ async function openReadyControlCenter(page: Page, locale: 'en' | 'zh' = 'en'): P
 async function navigateTo(page: Page, path: string) {
   await page.locator(`nav a[href="${path}"]`).click();
   await expect(page).toHaveURL(new URL(path, canonicalUrl).href);
-}
-
-async function createProjectThroughUi(page: Page, name: string): Promise<void> {
-  await navigateTo(page, '/');
-  const chinese = (await page.locator('html').getAttribute('lang')) === 'zh';
-  const regionName = chinese ? '项目' : 'Projects';
-  const inputName = chinese ? '新项目名称' : 'New project name';
-  const createName = chinese ? '创建' : 'Create';
-  await page.getByRole('textbox', { name: inputName, exact: true }).fill(name);
-  await page.getByRole('button', { name: createName, exact: true }).click();
-  const region = page.getByRole('region', { name: regionName });
-  await expect(region.getByText(name, { exact: true })).toBeVisible();
 }
 
 test.beforeEach(async () => {
@@ -251,13 +236,9 @@ test('a real markdown file imports through Data & privacy with honest facts', as
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
-  await createProjectThroughUi(page, 'Import Project');
 
   await navigateTo(page, '/data-privacy');
   await expect(page.getByRole('heading', { name: 'Import a file', exact: true })).toBeVisible();
-  await page
-    .getByRole('combobox', { name: 'Target project', exact: true })
-    .selectOption({ label: 'Import Project' });
 
   const text = '# F1 import\n\nfirst paragraph 世界\n\nsecond paragraph\n';
   const filePath = join(dataDir, 'synthetic-import.md');

@@ -77,7 +77,7 @@ function http(
   method: string,
   url: string,
   headers: Record<string, string> = {},
-  body?: string,
+  body?: string | Buffer,
 ): Promise<HttpResult> {
   return new Promise((resolve, reject) => {
     const req = httpRequest(url, { method, headers, agent: false }, (res) => {
@@ -125,6 +125,9 @@ async function bootstrapBrowserSession(
     },
     JSON.stringify({ ticket }),
   );
+  if (bootstrap.status !== 200) {
+    throw new Error(`browser bootstrap failed (${bootstrap.status}): ${bootstrap.body}`);
+  }
   const bootstrapBody = JSON.parse(bootstrap.body) as {
     sessionToken: string;
     csrfToken: string;
@@ -162,43 +165,78 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
-async function createProjectViaApi(session: BrowserSession, name: string): Promise<void> {
+function restoredBrowserSession(session: BrowserSession, body: unknown): BrowserSession {
+  const restored = body as { session: { sessionToken: string; csrfToken: string } };
+  return {
+    base: session.base,
+    headers: {
+      ...session.headers,
+      'x-sapilume-web-session': restored.session.sessionToken,
+      'x-sapilume-csrf': restored.session.csrfToken,
+    },
+  };
+}
+
+async function importFileViaApi(
+  session: BrowserSession,
+  importRequestId: string,
+  fileName: string,
+  content: string,
+): Promise<string> {
+  const boundary = `sapilume-${importRequestId}`;
+  const body = Buffer.from(
+    `--${boundary}\r\n`
+      + 'Content-Disposition: form-data; name="importRequestId"\r\n\r\n'
+      + `${importRequestId}\r\n`
+      + `--${boundary}\r\n`
+      + 'Content-Disposition: form-data; name="mode"\r\n\r\n'
+      + 'IMPORT_ONLY\r\n'
+      + `--${boundary}\r\n`
+      + `Content-Disposition: form-data; name="file"; filename="${fileName}"\r\n`
+      + 'Content-Type: text/plain\r\n\r\n'
+      + `${content}\r\n`
+      + `--${boundary}--\r\n`,
+    'utf8',
+  );
   const response = await http(
     'POST',
-    `${session.base}/api/v1/user-control/projects`,
-    session.headers,
-    JSON.stringify({ name }),
+    `${session.base}/api/v1/sources/files`,
+    {
+      ...session.headers,
+      'content-type': `multipart/form-data; boundary=${boundary}`,
+      'content-length': String(body.length),
+    },
+    body,
   );
   expect(response.status).toBe(200);
+  return (JSON.parse(response.body) as { sourceId: string }).sourceId;
 }
 
-async function projectNamesViaApi(session: BrowserSession): Promise<string[]> {
-  const response = await http('GET', `${session.base}/api/v1/session`, session.headers);
-  expect(response.status).toBe(200);
-  const body = JSON.parse(response.body) as { projects: Array<{ name: string }> };
-  return body.projects.map((project) => project.name).sort();
-}
-
-async function projectIdViaApi(session: BrowserSession, name: string): Promise<string> {
-  const response = await http('GET', `${session.base}/api/v1/session`, session.headers);
-  expect(response.status).toBe(200);
-  const project = (JSON.parse(response.body) as {
-    projects: Array<{ projectId: string; name: string }>;
-  }).projects.find((entry) => entry.name === name);
-  if (project === undefined) {
-    throw new Error(`project is missing from the authoritative session state: ${name}`);
-  }
-  return project.projectId;
+async function sourceStatus(session: BrowserSession, sourceId: string): Promise<number> {
+  return (await http('GET', `${session.base}/api/v1/sources/${sourceId}`, session.headers)).status;
 }
 
 describe('online backup/restore through the loopback API', () => {
-  it('restores state under a running core; the driving browser session survives', async () => {
+  it('restores global Source state under a running core and rotates the browser session', async () => {
     const dataDir = makeDataDir();
     const platform = new FakePlatformAdapter(dataDir);
     await startTestCore(dataDir, platform);
     const session = await bootstrapBrowserSession(dataDir, platform);
 
-    await createProjectViaApi(session, 'before-backup');
+    const initialProgress = await http(
+      'GET',
+      `${session.base}/api/v1/backup/status`,
+      session.headers,
+    );
+    expect(initialProgress.status).toBe(200);
+    expect(JSON.parse(initialProgress.body)).toEqual({ state: 'IDLE' });
+
+    const beforeBackup = await importFileViaApi(
+      session,
+      'before-backup-import',
+      'before.txt',
+      'This source belongs to the authenticated global backup.',
+    );
     const created = await http(
       'POST',
       `${session.base}/api/v1/backup/create`,
@@ -210,9 +248,15 @@ describe('online backup/restore through the loopback API', () => {
     expect(backup.path.endsWith('.sapbk')).toBe(true);
     expect(JSON.parse(created.body)).toMatchObject({ supportWarning: null });
 
-    // State diverges after the backup: a new project exists only in the live db.
-    await createProjectViaApi(session, 'after-backup');
-    expect(await projectNamesViaApi(session)).toEqual(['after-backup', 'before-backup']);
+    // State diverges after the backup: this Source exists only in the live DB.
+    const afterBackup = await importFileViaApi(
+      session,
+      'after-backup-import',
+      'after.txt',
+      'This source must disappear when the older archive is restored.',
+    );
+    expect(await sourceStatus(session, beforeBackup)).toBe(200);
+    expect(await sourceStatus(session, afterBackup)).toBe(200);
 
     const restored = await http(
       'POST',
@@ -223,35 +267,41 @@ describe('online backup/restore through the loopback API', () => {
     expect(restored.status).toBe(200);
     const restoreBody = JSON.parse(restored.body) as {
       restored: true;
-      backup: { inventory: { projects: number } };
+      backup: { inventory: { sources: number } };
+      session: { sessionToken: string; csrfToken: string };
     };
-    expect(restoreBody.backup.inventory.projects).toBe(1);
+    expect(restoreBody.backup.inventory.sources).toBe(1);
 
-    // The same explicit session/CSRF pair still works against the restored database,
-    // and the post-backup project is gone.
-    expect(await projectNamesViaApi(session)).toEqual(['before-backup']);
+    // Archive session credentials never become current authority. Publication
+    // invalidates the old session and returns a fresh explicit bearer/CSRF pair.
+    expect((await http('GET', `${session.base}/api/v1/session`, session.headers)).status).toBe(401);
+    const restoredSession = restoredBrowserSession(session, restoreBody);
+    expect(await sourceStatus(restoredSession, beforeBackup)).toBe(200);
+    expect(await sourceStatus(restoredSession, afterBackup)).toBe(404);
 
     // Restore closes the old SQLite handle. Every browser-owned read port
     // must be rebound to the adopted stack, not only the session/project
     // owners that this test exercised above.
-    const restoredProjectId = await projectIdViaApi(session, 'before-backup');
     const cognitionList = await http(
       'GET',
-      `${session.base}/api/v1/cognitions?projectId=${encodeURIComponent(restoredProjectId)}&limit=1`,
-      session.headers,
+      `${session.base}/api/v1/cognitions?limit=1`,
+      restoredSession.headers,
     );
     expect(cognitionList.status).toBe(200);
-    expect(JSON.parse(cognitionList.body)).toMatchObject({
-      projectId: restoredProjectId,
-      rows: [],
-    });
+    expect(JSON.parse(cognitionList.body)).toMatchObject({ rows: [] });
 
-    // The previous database file is kept once, bounded.
-    expect(readFileSync(join(dataDir, 'sapilume.db.pre-restore'))).not.toBeNull();
+    // The rollback copy is removed only after the adopted stack is validated;
+    // a successful publication does not leave a second live database behind.
+    expect(existsSync(join(dataDir, 'sapilume.db.pre-restore'))).toBe(false);
 
     // The core keeps serving: a new command lands in the restored database.
-    await createProjectViaApi(session, 'post-restore');
-    expect(await projectNamesViaApi(session)).toEqual(['before-backup', 'post-restore']);
+    const postRestore = await importFileViaApi(
+      restoredSession,
+      'post-restore-import',
+      'post.txt',
+      'The adopted owner stack remains writable after publication.',
+    );
+    expect(await sourceStatus(restoredSession, postRestore)).toBe(200);
   });
 
   it('a failed restore keeps the current state fully intact', async () => {
@@ -259,7 +309,12 @@ describe('online backup/restore through the loopback API', () => {
     const platform = new FakePlatformAdapter(dataDir);
     await startTestCore(dataDir, platform);
     const session = await bootstrapBrowserSession(dataDir, platform);
-    await createProjectViaApi(session, 'stable');
+    const stableSource = await importFileViaApi(
+      session,
+      'stable-import',
+      'stable.txt',
+      'A failed restore must not change this current Source.',
+    );
     // Create a backup first so the machine holds a backup key at all.
     await http('POST', `${session.base}/api/v1/backup/create`, session.headers, '{}');
 
@@ -276,7 +331,7 @@ describe('online backup/restore through the loopback API', () => {
     expect(JSON.parse(response.body)).toMatchObject({
       error: { code: 'BACKUP_ARCHIVE_INVALID' },
     });
-    expect(await projectNamesViaApi(session)).toEqual(['stable']);
+    expect(await sourceStatus(session, stableSource)).toBe(200);
   });
 
   it('reports a completed backup plus a durable warning when its support log fails', async () => {
@@ -296,7 +351,8 @@ describe('online backup/restore through the loopback API', () => {
       database.close();
     }
 
-    const firstPath = join(dataDir, 'warning-first.sapbk');
+    const destinationDir = makeDataDir();
+    const firstPath = join(destinationDir, 'warning-first.sapbk');
     const created = await http(
       'POST',
       `${session.base}/api/v1/backup/create`,
@@ -327,7 +383,7 @@ describe('online backup/restore through the loopback API', () => {
       'POST',
       `${session.base}/api/v1/backup/create`,
       session.headers,
-      JSON.stringify({ destinationPath: join(dataDir, 'warning-second.sapbk') }),
+      JSON.stringify({ destinationPath: join(destinationDir, 'warning-second.sapbk') }),
     );
     expect(second.status).toBe(200);
     expect(JSON.parse(second.body)).toMatchObject({ supportWarning: null });
@@ -369,7 +425,12 @@ describe('online backup/restore through the loopback API', () => {
     });
     running.push(core);
     const session = await bootstrapBrowserSession(dataDir, platform);
-    await createProjectViaApi(session, 'stable');
+    const stableSource = await importFileViaApi(
+      session,
+      'quiescence-import',
+      'stable.txt',
+      'Restore must wait for the active probe before publishing this Source.',
+    );
     const created = await http(
       'POST',
       `${session.base}/api/v1/backup/create`,
@@ -403,9 +464,13 @@ describe('online backup/restore through the loopback API', () => {
     blockProbe = false;
     releaseProbe.resolve();
     expect((await reprobe).status).toBe(200);
-    expect((await restore).status).toBe(200);
-    expect((await queuedRead).status).toBe(200);
-    expect(await projectNamesViaApi(session)).toEqual(['stable']);
+    const restored = await restore;
+    expect(restored.status).toBe(200);
+    // The read entered after the restore request. It resumes only after
+    // publication, at which point the old browser session is intentionally stale.
+    expect((await queuedRead).status).toBe(401);
+    const restoredSession = restoredBrowserSession(session, JSON.parse(restored.body));
+    expect(await sourceStatus(restoredSession, stableSource)).toBe(200);
   });
 
   it('maps typed failures to safe error codes', async () => {

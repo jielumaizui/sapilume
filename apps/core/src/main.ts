@@ -12,13 +12,11 @@ import {
   type OfflineRestoreResult,
 } from './composition/offline-restore.js';
 import { CoreAlreadyRunning } from './composition/core-instance-lock.js';
-import { RestoreMayReintroduceOldData } from './composition/backup-restore.js';
 import {
-  resolveInstallLayout,
   SapilumeInstaller,
   RuntimeFileCoreSupervision,
-  type InstallLayout,
 } from './composition/installer.js';
+import { resolveInstallLayout, type InstallLayout } from './composition/install-layout.js';
 import {
   CodexPluginInstaller,
   ProcessCodexCliRunner,
@@ -47,6 +45,8 @@ import {
   CONTROL_CENTER_BOOTSTRAP_SERVICE,
 } from './composition/control-center-credential.js';
 import { BACKUP_KEY_ACCOUNT, BACKUP_KEY_SERVICE } from './composition/backup-archive.js';
+import { executeTestDataReset, planTestDataReset } from './composition/test-data-reset.js';
+import { defaultMigrationsDir } from './composition/paths.js';
 
 export { openControlCenter } from './composition/control-center-launcher.js';
 
@@ -55,11 +55,12 @@ export interface CliFlags {
   port?: number | undefined;
   noOpen: boolean;
   backupPath?: string | undefined;
-  confirmReintroduceOldData: boolean;
+  resetMode?: 'plan' | 'execute' | undefined;
+  planDigest?: string | undefined;
 }
 
 export interface CliInvocation {
-  command: 'serve' | 'open' | 'doctor' | 'restore' | 'install' | 'repair' | 'uninstall';
+  command: 'serve' | 'open' | 'doctor' | 'restore' | 'install' | 'repair' | 'uninstall' | 'reset-test-data';
   flags: CliFlags;
 }
 
@@ -72,7 +73,7 @@ function requiredValue(args: string[], index: number, flag: string): string {
 }
 
 function parseFlags(args: string[], command: CliInvocation['command']): CliFlags {
-  const flags: CliFlags = { noOpen: false, confirmReintroduceOldData: false };
+  const flags: CliFlags = { noOpen: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--data-dir') {
@@ -100,17 +101,34 @@ function parseFlags(args: string[], command: CliInvocation['command']): CliFlags
       }
       flags.backupPath = requiredValue(args, index, '--backup');
       index += 1;
-    } else if (arg === '--confirm-reintroduce-old-data') {
-      if (command !== 'restore') {
-        throw new Error('--confirm-reintroduce-old-data is only valid with restore');
+    } else if (arg === '--plan' || arg === '--execute') {
+      if (command !== 'reset-test-data' || flags.resetMode !== undefined) {
+        throw new Error(`${arg} is only valid once with dev reset-test-data`);
       }
-      flags.confirmReintroduceOldData = true;
+      flags.resetMode = arg === '--plan' ? 'plan' : 'execute';
+    } else if (arg === '--plan-digest') {
+      if (command !== 'reset-test-data') {
+        throw new Error('--plan-digest is only valid with dev reset-test-data');
+      }
+      flags.planDigest = requiredValue(args, index, '--plan-digest');
+      index += 1;
     } else {
       throw new Error(`unknown argument: ${arg ?? ''}`);
     }
   }
   if (command === 'restore' && flags.backupPath === undefined) {
     throw new Error('restore requires --backup FILE');
+  }
+  if (command === 'reset-test-data') {
+    if (flags.dataDir === undefined || flags.resetMode === undefined) {
+      throw new Error('dev reset-test-data requires --data-dir and exactly one of --plan/--execute');
+    }
+    if (flags.resetMode === 'execute' && flags.planDigest === undefined) {
+      throw new Error('dev reset-test-data --execute requires --plan-digest');
+    }
+    if (flags.resetMode === 'plan' && flags.planDigest !== undefined) {
+      throw new Error('--plan-digest is not valid with --plan');
+    }
   }
   return flags;
 }
@@ -119,14 +137,19 @@ export function parseCliArguments(args: string[]): CliInvocation {
   const first = args[0];
   const commands = ['serve', 'open', 'doctor', 'restore', 'install', 'repair', 'uninstall'] as const;
   let command: CliInvocation['command'];
-  if (first === undefined || first.startsWith('-')) {
+  let flagArgs: string[];
+  if (first === 'dev' && args[1] === 'reset-test-data') {
+    command = 'reset-test-data';
+    flagArgs = args.slice(2);
+  } else if (first === undefined || first.startsWith('-')) {
     command = 'serve';
+    flagArgs = args;
   } else if ((commands as readonly string[]).includes(first)) {
     command = first as CliInvocation['command'];
+    flagArgs = args.slice(1);
   } else {
     throw new Error(`unknown command: ${first}`);
   }
-  const flagArgs = (commands as readonly string[]).includes(first ?? '') ? args.slice(1) : args;
   return { command, flags: parseFlags(flagArgs, command) };
 }
 
@@ -150,10 +173,12 @@ function usage(): string {
     '  sapilume serve  [--data-dir DIR] [--port N] [--no-open]',
     '  sapilume open   [--data-dir DIR]',
     '  sapilume doctor [--data-dir DIR]',
-    '  sapilume restore --backup FILE [--confirm-reintroduce-old-data] [--data-dir DIR]',
+    '  sapilume restore --backup FILE [--data-dir DIR]',
     '  sapilume install [--data-dir DIR]',
     '  sapilume repair [--data-dir DIR]',
     '  sapilume uninstall [--data-dir DIR]',
+    '  sapilume dev reset-test-data --data-dir DIR --plan',
+    '  sapilume dev reset-test-data --data-dir DIR --execute --plan-digest SHA256',
   ].join('\n');
 }
 
@@ -246,7 +271,6 @@ export function executeRestoreCommand(
   return restoreOfflineBackup({
     dataDir: flags.dataDir,
     backupPath: flags.backupPath,
-    confirmReintroduceOldData: flags.confirmReintroduceOldData,
     platform,
   });
 }
@@ -303,7 +327,7 @@ async function commandRestore(flags: CliFlags): Promise<void> {
     const when = new Date(result.backup.createdAtMs).toISOString();
     const inventory = result.backup.inventory;
     console.log(
-      `Restored backup from ${when} (projects: ${inventory.projects}, sources: ${inventory.sources}, revisions: ${inventory.sourceRevisions}).`,
+      `Restored global backup from ${when} (sources: ${inventory.sources}, revisions: ${inventory.sourceRevisions}, cognitions: ${inventory.cognitions}).`,
     );
     if (!result.mergedCurrentState) {
       console.log(
@@ -314,19 +338,6 @@ async function commandRestore(flags: CliFlags): Promise<void> {
     if (error instanceof CoreAlreadyRunning) {
       console.error(
         'Sapilume core is running. Restore from the Control Center (Data & privacy → Backup & restore), or stop the core first.',
-      );
-      process.exit(1);
-    }
-    if (error instanceof RestoreMayReintroduceOldData) {
-      const preview = error.backup;
-      console.error(
-        [
-          'The current database is unreadable, so deletions made after the backup cannot be honored.',
-          `Backup from ${new Date(preview.createdAtMs).toISOString()} ` +
-            `(projects: ${preview.inventory.projects}, sources: ${preview.inventory.sources}, revisions: ${preview.inventory.sourceRevisions}).`,
-          'Restoring may reintroduce deleted old data and keeps all data uses off.',
-          'Run again with --confirm-reintroduce-old-data to proceed.',
-        ].join('\n'),
       );
       process.exit(1);
     }
@@ -344,12 +355,36 @@ async function main(): Promise<void> {
     await commandDoctor(flags);
   } else if (command === 'restore') {
     await commandRestore(flags);
+  } else if (command === 'reset-test-data') {
+    commandResetTestData(flags);
   } else if (command === 'install' || command === 'repair' || command === 'uninstall') {
     await commandInstallLifecycle(command, flags);
   } else {
     console.error(usage());
     process.exit(1);
   }
+}
+
+function commandResetTestData(flags: CliFlags): void {
+  const dataDir = flags.dataDir;
+  if (dataDir === undefined || flags.resetMode === undefined) {
+    throw new Error('reset-test-data flags were not validated');
+  }
+  const platform = new MacosPlatformAdapter();
+  if (flags.resetMode === 'plan') {
+    console.log(JSON.stringify(planTestDataReset({
+      dataDir,
+      defaultProductionDataDir: platform.defaultDataDir(),
+    }), null, 2));
+    return;
+  }
+  const result = executeTestDataReset({
+    dataDir,
+    planDigest: flags.planDigest!,
+    defaultProductionDataDir: platform.defaultDataDir(),
+    migrationsDir: defaultMigrationsDir,
+  });
+  console.log(JSON.stringify(result, null, 2));
 }
 
 async function commandInstallLifecycle(

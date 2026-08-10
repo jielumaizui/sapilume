@@ -190,7 +190,7 @@ async function openReadyControlCenter(page: Page): Promise<void> {
     name: '我知道了，继续 / Got it, continue',
     exact: true,
   });
-  const readyHeading = page.getByRole('heading', { name: 'Projects', exact: true });
+  const readyHeading = page.locator('[data-garden-hero]');
   await expect(bookmarkContinue).toBeVisible();
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await bookmarkContinue.click();
@@ -250,11 +250,19 @@ class ModelContractServer {
                         type: 'OperationalLearning',
                         targetSpanIds: [firstSpan?.spanId ?? 'missing'],
                         sourceRevisionIds: [firstSpan?.sourceRevisionId ?? 'missing'],
-                        uncertainty: 'LOW',
-                        scope: 'PROJECT',
-                        allowedInfluence: ['RETRIEVAL', 'REASONING'],
-                        persistence: 'DURABLE',
+                        applicability: {
+                          summary: 'synthetic model smoke',
+                          activities: ['model verification'],
+                          objects: ['synthetic evidence'],
+                          toolsTechnologies: [],
+                          environments: [],
+                          audiences: [],
+                        },
+                        allowedInfluence: ['RETRIEVAL'],
                         temporalValidity: { kind: 'STANDING' },
+                        assertionStatus: 'AUTO_DERIVED',
+                        confidence: 0.9,
+                        rationaleSummary: 'Directly supported by the synthetic span.',
                         relation: null,
                       },
                     ],

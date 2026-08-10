@@ -16,7 +16,6 @@ const STATE_LABELS = {
   applying: 'workshopStateApplying',
   completed: 'workshopStateCompleted',
   needs_target: 'workshopStateNeedsTarget',
-  needs_scope: 'workshopStateNeedsScope',
   blocked_model_setup: 'workshopStateModelSetup',
   blocked_permission: 'workshopStatePermission',
   conflict: 'workshopStateConflict',
@@ -28,14 +27,12 @@ export function WorkshopInspectorContent({ operationId }: { operationId: string 
   const { openInspector } = useInspector();
   const { session } = useSession();
   const locale = session?.userControl.locale ?? 'en';
-  const projectId = session?.userControl.defaultProjectId ?? null;
   const [detail, setDetail] = useState<Awaited<ReturnType<typeof workshopClient.cognitionOperationDetail>> | null>(null);
   const [error, setError] = useState<unknown | null>(null);
   useEffect(() => {
-    if (projectId === null) return;
     let active = true;
     const controller = new AbortController();
-    void workshopClient.cognitionOperationDetail(operationId, projectId, controller.signal).then(
+    void workshopClient.cognitionOperationDetail(operationId, controller.signal).then(
       (next) => active && setDetail(next),
       (failure) => active && !controller.signal.aborted && setError(failure),
     );
@@ -43,8 +40,7 @@ export function WorkshopInspectorContent({ operationId }: { operationId: string 
       active = false;
       controller.abort();
     };
-  }, [operationId, projectId]);
-  if (projectId === null) return <p>{t('cognitionProjectRequired', locale)}</p>;
+  }, [operationId]);
   if (error !== null) return <p role="alert">{commandErrorText(error, locale)}</p>;
   if (detail === null) return <p>{t('cognitionLoading', locale)}</p>;
   return (
@@ -77,7 +73,7 @@ export function WorkshopInspectorContent({ operationId }: { operationId: string 
       <section>
         <h3>{t('workshopInterpretation', locale)}</h3>
         {detail.interpretations.length === 0 ? <p>{t('workshopNoInterpretation', locale)}</p> : detail.interpretations.map((item, index) => (
-          <p key={index}>{item.proposedType} · {item.proposedScope} · {item.allowedInfluence.join(', ')}</p>
+          <p key={index}>{item.proposedType} · {item.applicabilitySummary} · {item.allowedInfluence.join(', ')}</p>
         ))}
       </section>
       <section>

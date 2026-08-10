@@ -1,35 +1,22 @@
 import { useEffect, useState } from 'react';
-import type { BackupPreview } from '@sapilume/core/control-center/system-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
+import type { BackupOperationProgress } from '@sapilume/core/control-center/system-contract';
 import { ApiCommandError } from '../../api/transport';
 import { systemClient } from '../../api/system-client';
 import { commandErrorText } from '../../api/command-error';
 import { Dialog } from '../../components/Dialog';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
-import { translate as t, type StringKey } from '../../i18n';
+import { translate as t } from '../../i18n';
 import styles from './backup-restore.module.css';
-
-const BACKUP_INVENTORY_LABELS = {
-  projects: 'backupInventoryProjects',
-  sources: 'backupInventorySources',
-  sourceRevisions: 'backupInventorySourceRevisions',
-  pendingInboxEvents: 'backupInventoryPendingInboxEvents',
-  deletionTombstones: 'backupInventoryDeletionTombstones',
-  dataUseGrants: 'backupInventoryDataUseGrants',
-} as const satisfies Record<keyof BackupPreview['inventory'], StringKey>;
-
-// Archives written before F1-02 carry no grant count; it is shown only when
-// the manifest recorded one.
-const BACKUP_INVENTORY_KEYS = (
-  Object.keys(BACKUP_INVENTORY_LABELS) as Array<keyof BackupPreview['inventory']>
-).filter((key) => key !== 'dataUseGrants');
 
 type BackupFailureKey =
   | 'backupFailedKeyMissing'
   | 'backupFailedKeyInvalid'
   | 'backupFailedArchiveInvalid'
   | 'backupFailedIncompatible'
+  | 'backupFailedResourceLimit'
+  | 'backupFailedReconciliation'
   | 'backupFailedPath'
   | 'backupBusy';
 
@@ -42,7 +29,11 @@ function backupFailureKeyOf(error: unknown): BackupFailureKey | null {
     BACKUP_KEY_INVALID: 'backupFailedKeyInvalid',
     BACKUP_OPERATION_IN_PROGRESS: 'backupBusy',
     BACKUP_ARCHIVE_INVALID: 'backupFailedArchiveInvalid',
-    BACKUP_ARCHIVE_INCOMPATIBLE: 'backupFailedIncompatible',
+    BACKUP_AUTHENTICATION_FAILED: 'backupFailedArchiveInvalid',
+    BACKUP_SCHEMA_FAMILY_UNSUPPORTED: 'backupFailedIncompatible',
+    BACKUP_SCHEMA_VERSION_UNSUPPORTED: 'backupFailedIncompatible',
+    BACKUP_RESOURCE_LIMIT_EXCEEDED: 'backupFailedResourceLimit',
+    BACKUP_SECURITY_RECONCILIATION_FAILED: 'backupFailedReconciliation',
     BACKUP_PATH_INVALID: 'backupFailedPath',
   };
   return mapped[error.code] ?? null;
@@ -55,33 +46,44 @@ function backupFailureText(error: unknown, locale: Locale): string {
 
 export function BackupRestorePanel({ locale }: { locale: Locale }) {
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<BackupOperationProgress>({ state: 'IDLE' });
   const [createdPath, setCreatedPath] = useState<string | null>(null);
   const [createSupportWarning, setCreateSupportWarning] = useState(false);
   const [restorePath, setRestorePath] = useState('');
   const [confirming, setConfirming] = useState(false);
-  const [oldDataPreview, setOldDataPreview] = useState<BackupPreview | null>(null);
   const [failure, setFailure] = useState<BackupFailure | null>(null);
-  const [restoreNotice, setRestoreNotice] = useState<'none' | 'verified' | 'unverified'>('none');
+  const [restoreNotice, setRestoreNotice] = useState<'none' | 'verified'>('none');
 
   useEffect(() => {
-    let active = true;
-    void systemClient.consumePendingRestoreReceipt().then(
-      (result) => {
-        if (active && result !== 'none') setRestoreNotice(result);
-      },
-      () => {
-        if (active) setRestoreNotice('unverified');
-      },
-    );
-    return () => {
-      active = false;
-    };
+    setRestoreNotice(systemClient.consumeRestoreCompleted());
   }, []);
+
+  useEffect(() => {
+    if (!busy) {
+      setProgress({ state: 'IDLE' });
+      return;
+    }
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const poll = async (): Promise<void> => {
+      try {
+        setProgress(await systemClient.backupProgress(controller.signal));
+      } catch {
+        // Restore publication rotates the browser session. The command
+        // response remains authoritative and the page reload adopts it.
+      }
+      if (!controller.signal.aborted) timer = setTimeout(() => void poll(), 250);
+    };
+    void poll();
+    return () => {
+      controller.abort();
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [busy]);
 
   const closeConfirmation = () => {
     if (busy) return;
     setConfirming(false);
-    setOldDataPreview(null);
   };
 
   const runCreate = async () => {
@@ -99,20 +101,14 @@ export function BackupRestorePanel({ locale }: { locale: Locale }) {
     }
   };
 
-  const runRestore = async (confirmOldData: boolean) => {
+  const runRestore = async () => {
     setBusy(true);
     setFailure(null);
     try {
-      await systemClient.restoreBackup(restorePath.trim(), confirmOldData);
+      await systemClient.restoreBackup(restorePath.trim());
     } catch (error) {
-      const preview = systemClient.backupPreviewOf(error);
-      if (preview !== null && !confirmOldData) {
-        setOldDataPreview(preview);
-      } else {
-        setFailure({ kind: 'command', error });
-        setConfirming(false);
-        setOldDataPreview(null);
-      }
+      setFailure({ kind: 'command', error });
+      setConfirming(false);
       setBusy(false);
       return;
     }
@@ -121,7 +117,6 @@ export function BackupRestorePanel({ locale }: { locale: Locale }) {
     } catch {
       setFailure({ kind: 'reload' });
       setConfirming(false);
-      setOldDataPreview(null);
       setBusy(false);
     }
   };
@@ -145,11 +140,17 @@ export function BackupRestorePanel({ locale }: { locale: Locale }) {
         </p>
       )}
       {createSupportWarning ? <p role="alert">{t('backupActivityLogWarning', locale)}</p> : null}
+      {busy ? (
+        <div className={styles.progress} role="status" aria-live="polite">
+          <span>{t('backupWorking', locale)}</span>
+          <progress
+            max={progress.state === 'RUNNING' && progress.totalBytes !== null ? progress.totalBytes : undefined}
+            value={progress.state === 'RUNNING' && progress.totalBytes !== null ? progress.processedBytes : undefined}
+          />
+        </div>
+      ) : null}
       {restoreNotice === 'verified' ? (
         <p className={styles.success}>{t('backupRestored', locale)}</p>
-      ) : null}
-      {restoreNotice === 'unverified' ? (
-        <p role="alert">{t('backupRestoreReceiptUnverified', locale)}</p>
       ) : null}
 
       <form
@@ -192,38 +193,15 @@ export function BackupRestorePanel({ locale }: { locale: Locale }) {
         closeLabel={t('dialogClose', locale)}
         onClose={closeConfirmation}
       >
-        {oldDataPreview === null ? (
-          <p role="alert">{t('backupRestoreConfirm', locale)}</p>
-        ) : (
-          <div className={styles.oldDataWarning}>
-            <p role="alert">{t('backupRestoreOldDataWarning', locale)}</p>
-            <p>{new Date(oldDataPreview.createdAtMs).toLocaleString(locale)}</p>
-            <dl>
-              {BACKUP_INVENTORY_KEYS.map((key) => (
-                <div key={key}>
-                  <dt>{t(BACKUP_INVENTORY_LABELS[key], locale)}</dt>
-                  <dd>{oldDataPreview.inventory[key]}</dd>
-                </div>
-              ))}
-              {oldDataPreview.inventory.dataUseGrants === null ? null : (
-                <div>
-                  <dt>{t('backupInventoryDataUseGrants', locale)}</dt>
-                  <dd>{oldDataPreview.inventory.dataUseGrants}</dd>
-                </div>
-              )}
-            </dl>
-          </div>
-        )}
+        <p role="alert">{t('backupRestoreConfirm', locale)}</p>
         <div className={styles.dialogActions}>
           <button
             type="button"
             className="primary"
             disabled={busy}
-            onClick={() => void runRestore(oldDataPreview !== null)}
+            onClick={() => void runRestore()}
           >
-            {oldDataPreview === null
-              ? t('backupRestoreConfirmButton', locale)
-              : t('backupRestoreOldDataButton', locale)}
+            {t('backupRestoreConfirmButton', locale)}
           </button>
           <button type="button" disabled={busy} onClick={closeConfirmation}>
             {t('backupRestoreCancel', locale)}

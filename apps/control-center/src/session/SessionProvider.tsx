@@ -14,10 +14,7 @@ import type {
   DiagnosticsRecheckResponse,
 } from '@sapilume/core/control-center/system-contract';
 import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
-import type {
-  ProjectCommandResponse,
-  UserControlState,
-} from '@sapilume/core/user-control-contract';
+import type { UserControlState } from '@sapilume/core/user-control-contract';
 import {
   classifySessionLoadFailure,
   type SessionLoadFailure,
@@ -26,7 +23,6 @@ import { systemClient } from '../api/system-client';
 import {
   replaceAgents as withAgents,
   replaceDataUses as withDataUses,
-  replaceProjectCommand as withProjectCommand,
   replaceUserControl as withUserControl,
 } from './session-state';
 
@@ -42,7 +38,6 @@ interface SessionContextValue {
   refresh(): Promise<void>;
   runDiagnosticsChecks(): Promise<DiagnosticsRecheckResponse>;
   replaceUserControl(next: UserControlState): void;
-  replaceProjectCommand(result: ProjectCommandResponse): void;
   replaceAgents(result: AgentsCommandResponse): void;
   replaceDataUses(next: readonly DataUseOverview[]): void;
 }
@@ -84,9 +79,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const replaceUserControl = useCallback((next: UserControlState) => {
     setSession((current) => (current === null ? current : withUserControl(current, next)));
   }, []);
-  const replaceProjectCommand = useCallback((result: ProjectCommandResponse) => {
-    setSession((current) => (current === null ? current : withProjectCommand(current, result)));
-  }, []);
   const replaceAgents = useCallback((result: AgentsCommandResponse) => {
     setSession((current) => (current === null ? current : withAgents(current, result)));
   }, []);
@@ -112,7 +104,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       refresh,
       runDiagnosticsChecks,
       replaceUserControl,
-      replaceProjectCommand,
       replaceAgents,
       replaceDataUses,
       refreshedAtMs,
@@ -125,7 +116,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       refreshFailed,
       refreshedAtMs,
       replaceAgents,
-      replaceProjectCommand,
       replaceUserControl,
       session,
     ],

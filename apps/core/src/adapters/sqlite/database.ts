@@ -4,6 +4,15 @@ import { dirname } from 'node:path';
 
 export type SqliteValue = string | number | bigint | Buffer | null;
 
+const BACKUP_COPY_BATCH_BYTES = 8 * 1024 * 1024;
+
+function backupPageBatch(pageSizeBytes: number): number {
+  if (!Number.isSafeInteger(pageSizeBytes) || pageSizeBytes <= 0) {
+    throw new Error('SQLITE_PAGE_SIZE_INVALID');
+  }
+  return Math.max(1, Math.min(0x7fffffff, Math.floor(BACKUP_COPY_BATCH_BYTES / pageSizeBytes)));
+}
+
 export interface SqliteRunResult {
   changes: number;
   lastInsertRowid: number | bigint;
@@ -46,8 +55,24 @@ export class SqliteDatabase {
     return this.driver.pragma(source, { simple: true }) as T;
   }
 
-  async backup(filePath: string): Promise<void> {
-    await this.driver.backup(filePath);
+  /** Called only after the schema-family probe has accepted the database. */
+  enableWriteAheadLog(): void {
+    this.driver.pragma('journal_mode = WAL');
+  }
+
+  async backup(
+    filePath: string,
+    onProgress?: (progress: { totalPages: number; remainingPages: number }) => void,
+  ): Promise<void> {
+    const pagesPerStep = backupPageBatch(this.pragmaValue<number>('page_size'));
+    await this.driver.backup(filePath, onProgress === undefined ? undefined : {
+      progress: (progress) => {
+        onProgress(progress);
+        // better-sqlite3 interprets this return value as the number of pages
+        // copied by its next sqlite3_backup_step(), not as a delay or status.
+        return pagesPerStep;
+      },
+    });
   }
 
   close(): void {
@@ -63,7 +88,6 @@ export function openDatabase(filePath: string, busyTimeoutMs: number): SqliteDat
   mkdirSync(dirname(filePath), { recursive: true });
   const driver = new Database(filePath);
   try {
-    driver.pragma('journal_mode = WAL');
     driver.pragma('foreign_keys = ON');
     driver.pragma(`busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
     return new SqliteDatabase(driver);

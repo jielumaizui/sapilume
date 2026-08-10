@@ -10,11 +10,10 @@ import {
   type SessionEndedResponse,
 } from '@sapilume/contracts/connector-contract';
 import type { LocalAgentBinding, SupportedAgentType } from '../../modules/user-control/user-control-contract.js';
-import type { ConnectorTurns } from '../../modules/connector-turn/connector-turn.js';
 import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
-import type { AgentSessionRecord } from '../../adapters/sqlite/agent-session-repository.js';
+import type { AgentSessionRecord } from './agent-session-store.js';
 import type { AgentSessionStore } from './gateway-ports.js';
 import { AgentBindingInvalid, LocalAgentGatewayNotSynced } from './local-agent-gateway-contract.js';
 import type { AgentCatalogService } from './agent-catalog-service.js';
@@ -30,10 +29,9 @@ export class AgentBindingSessionService {
       readonly sessions: AgentSessionStore;
       readonly credentials: SecureCredentialStore;
       readonly bindingCredentialAccount: (agentType: SupportedAgentType) => string;
-      readonly turns: ConnectorTurns;
       readonly database: SqliteDatabase;
       readonly catalog: Pick<AgentCatalogService, 'pluginDefinitionDigest'>;
-      readonly purgeClosedTurnRuntimeState: () => void;
+      readonly purgeClosedTurnRuntimeState: (agentRegistrationId?: string) => void;
     },
   ) {}
 
@@ -55,7 +53,6 @@ export class AgentBindingSessionService {
   /** Core restart bumps the epoch: all open generations close. */
   beginCoreEpoch(): void {
     this.dependencies.sessions.closeAllOpen();
-    this.dependencies.turns.closeAllOpen();
     this.purgeClosedTurnRuntimeState();
   }
 
@@ -72,7 +69,7 @@ export class AgentBindingSessionService {
     if (connection === null) {
       throw new LocalAgentGatewayNotSynced();
     }
-    // v9: no global dataUses projection crosses this wire. Scoped eligibility
+    // No global data-use projection crosses this wire. Eligibility
     // is decided per preflight/exchange by the core, never cached here.
     const base = {
       contractVersion: CONNECTOR_CONTRACT_VERSION,
@@ -232,7 +229,7 @@ export class AgentBindingSessionService {
     };
   }
 
-  /** SessionEnd closes this native lifecycle and its canonical open turn; it never opens one. */
+  /** SessionEnd closes only the process-epoch native-session observation. */
   handleSessionEnded(request: SessionEndedRequest): SessionEndedResponse {
     const connection = this.dependencies.userControl.getPrimaryAgentConnection(request.agentType);
     if (connection === null) {
@@ -251,22 +248,10 @@ export class AgentBindingSessionService {
       connection.agentRegistrationId,
       request.nativeSessionId,
     );
-    const openTurn = this.dependencies.turns.findLatestOpenForNativeSession({
-      agentRegistrationId: connection.agentRegistrationId,
-      connectorInstallationId: request.codexInstallationId,
-      nativeSessionId: request.nativeSessionId,
-    });
-    if (!sessionEnded && openTurn === null) {
+    if (!sessionEnded) {
       return { contractVersion: CONNECTOR_CONTRACT_VERSION, outcome: 'NO_OPEN_TURN' };
     }
-    if (openTurn !== null) {
-      this.dependencies.turns.closeOpenForNativeSession({
-        agentRegistrationId: connection.agentRegistrationId,
-        connectorInstallationId: request.codexInstallationId,
-        nativeSessionId: request.nativeSessionId,
-      });
-    }
-    this.purgeClosedTurnRuntimeState();
+    this.purgeClosedTurnRuntimeState(connection.agentRegistrationId);
     return { contractVersion: CONNECTOR_CONTRACT_VERSION, outcome: 'ENDED' };
   }
 
@@ -304,7 +289,7 @@ export class AgentBindingSessionService {
   }
 
   /**
-   * The Binding-credential gate of the v11 cognition content routes (F1-10).
+   * The Binding-credential gate of the v13 cognition content routes.
    * Only the Binding secret is accepted: the bootstrap credential and
    * browser session headers both fail closed here.
    */
@@ -380,11 +365,10 @@ export class AgentBindingSessionService {
           if (binding !== null) {
             this.dependencies.userControl.revokeLocalAgentBinding(binding.bindingId);
           }
-          this.dependencies.sessions.closeOpen(agentRegistrationId);
-          this.dependencies.turns.closeOpenForRegistration(agentRegistrationId);
-          this.purgeClosedTurnRuntimeState();
           onCommit?.();
         });
+        this.dependencies.sessions.closeOpen(agentRegistrationId);
+        this.purgeClosedTurnRuntimeState(agentRegistrationId);
       } catch (error) {
         if (binding !== null && existingSecret !== null) {
           try {
@@ -408,12 +392,11 @@ export class AgentBindingSessionService {
   /** Closing the switch terminates open generations; the binding is kept. */
   handlePreferenceDisabled(agentRegistrationId: string): void {
     this.dependencies.sessions.closeOpen(agentRegistrationId);
-    this.dependencies.turns.closeOpenForRegistration(agentRegistrationId);
-    this.purgeClosedTurnRuntimeState();
+    this.purgeClosedTurnRuntimeState(agentRegistrationId);
   }
 
-  private purgeClosedTurnRuntimeState(): void {
-    this.dependencies.purgeClosedTurnRuntimeState();
+  private purgeClosedTurnRuntimeState(agentRegistrationId?: string): void {
+    this.dependencies.purgeClosedTurnRuntimeState(agentRegistrationId);
   }
 
   ensureOpenSession(

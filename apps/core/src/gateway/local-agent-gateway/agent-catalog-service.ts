@@ -88,10 +88,6 @@ export class AgentCatalogService {
         agentType: descriptor.agentType,
         displayName: descriptor.displayName,
         preference: connection.preference,
-        defaultProjectId: connection.defaultProjectId,
-        projectMappings: this.dependencies.userControl.listAgentProjectMappings(
-          connection.agentRegistrationId,
-        ),
         observed: observedStateOf(detection, pluginStatus, descriptor, {
           binding: this.dependencies.userControl.getActiveLocalAgentBinding(
             connection.agentRegistrationId,

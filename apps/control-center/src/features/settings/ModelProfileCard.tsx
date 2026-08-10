@@ -107,7 +107,7 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
   const grantProcessing = () =>
     run('grant', async () => {
       if (profile === null || profile === undefined) return;
-      await dataLifecycleClient.grantDataUse('COGNITION_MODEL_PROCESSING', {
+      await dataLifecycleClient.grantDataUse('MODEL_PROCESSING', {
         processingLocation: profile.processingLocation,
         providerId: profile.profileId,
         profileGeneration: profile.generation,

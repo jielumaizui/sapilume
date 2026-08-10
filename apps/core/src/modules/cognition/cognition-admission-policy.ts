@@ -57,19 +57,11 @@ export class CognitionAdmissionPolicy {
     interpretations: readonly CognitionInterpretationRecord[],
     refsById: ReadonlyMap<string, CognitionTargetSpanRef>,
     spanRoles: ReadonlyMap<string, keyof typeof SOURCE_ROLE_ALLOWED_TYPES>,
-    state: DistillationStateRecord,
-  ): { admitted: AdmittedInterpretation[]; skipped: number } {
+  ): { admitted: AdmittedInterpretation[]; workshop: AdmittedInterpretation[]; skipped: number } {
     const admitted: AdmittedInterpretation[] = [];
+    const workshop: AdmittedInterpretation[] = [];
     let skipped = 0;
     for (const interpretation of interpretations) {
-      if (interpretation.persistence !== 'DURABLE' || interpretation.proposedScope === 'TASK_LOCAL') {
-        skipped += 1;
-        continue;
-      }
-      if (interpretation.uncertainty !== 'LOW') {
-        skipped += 1;
-        continue;
-      }
       const cited = interpretation.targetSpanIds.filter((spanId) => refsById.has(spanId));
       if (cited.length !== interpretation.targetSpanIds.length) {
         throw new CognitionStateCorrupt();
@@ -98,6 +90,22 @@ export class CognitionAdmissionPolicy {
         skipped += 1;
         continue;
       }
+      const candidate = {
+        interpretation,
+        citedSpanIds: cited,
+        citedRevisionIds: [
+          ...new Set(cited.map((spanId) => refsById.get(spanId)?.sourceRevisionId ?? '')),
+        ],
+        influence,
+      } satisfies AdmittedInterpretation;
+      if (interpretation.proposedType === 'ProcedureHypothesis') {
+        workshop.push(candidate);
+        continue;
+      }
+      if (interpretation.uncertainty > 0.25) {
+        skipped += 1;
+        continue;
+      }
       if (
         USER_CONFIRMATION_REQUIRED_TYPES.includes(interpretation.proposedType as never) &&
         ![...citedRoles].includes('USER')
@@ -107,21 +115,62 @@ export class CognitionAdmissionPolicy {
         skipped += 1;
         continue;
       }
-      const scopeAgent =
-        interpretation.proposedScope === 'PROJECT_AGENT' ? state.agentRegistrationId : null;
-      admitted.push({
-        interpretation,
-        citedSpanIds: cited,
-        citedRevisionIds: [
-          ...new Set(cited.map((spanId) => refsById.get(spanId)?.sourceRevisionId ?? '')),
-        ],
-        influence,
-        effectiveScope: scopeAgent === null ? 'PROJECT' : 'PROJECT_AGENT',
-        scopeAgentRegistrationId: scopeAgent,
-        narrowed: interpretation.proposedScope !== 'PROJECT' && scopeAgent === null,
+      admitted.push(candidate);
+    }
+    return { admitted, workshop, skipped };
+  }
+
+  /** Persist a Workshop-only proposal and its terminal admission trace. */
+  deferWorkshopProposal(
+    operation: CognitionOperationRecord,
+    candidate: AdmittedInterpretation,
+    nowMs: number,
+    reasonCode = 'WORKSHOP_REVIEW_REQUIRED',
+  ): string {
+    const identity = cognitionProposalIdentity({
+      sourceRevisionIds: candidate.citedRevisionIds,
+      evidenceSpanIds: candidate.citedSpanIds,
+      statement: candidate.interpretation.statement,
+      type: candidate.interpretation.proposedType,
+      applicability: candidate.interpretation.applicability,
+      temporalValidity: candidate.interpretation.temporalValidity,
+    });
+    const existing = this.repository.findProposalByIdentity(identity);
+    const proposalId = existing?.proposalId ?? randomUUID();
+    if (existing === null) {
+      this.repository.insertProposal({
+        proposalId,
+        proposalIdentity: identity,
+        operationId: operation.operationId,
+        canonicalStatement: candidate.interpretation.statement,
+        statementDigest: digestOfStatement(candidate.interpretation.statement),
+        type: candidate.interpretation.proposedType,
+        applicability: candidate.interpretation.applicability,
+        effectiveAllowedInfluence: [...candidate.influence],
+        temporalValidity: candidate.interpretation.temporalValidity,
+        uncertainty: candidate.interpretation.uncertainty,
+        assertionStatus: candidate.interpretation.assertionStatus,
+        disposition: 'DEFERRED',
+        cognitionId: null,
+        createdAtMs: nowMs,
       });
     }
-    return { admitted, skipped };
+    const admissionDecisionId = randomUUID();
+    this.repository.insertAdmissionDecision({
+      admissionDecisionId,
+      operationId: operation.operationId,
+      proposalId,
+      decision: existing === null ? 'DEFERRED' : 'DUPLICATE',
+      reasonCode: existing === null ? reasonCode : 'DUPLICATE_PROPOSAL_IDENTITY',
+      explanation: null,
+      resultCognitionId: existing?.cognitionId ?? null,
+      resultRevisionId: null,
+      createdAtMs: nowMs,
+    });
+    if (existing === null) {
+      this.repository.attachProposalAdmissionDecision(proposalId, admissionDecisionId);
+    }
+    return proposalId;
   }
 
   /**
@@ -142,45 +191,61 @@ export class CognitionAdmissionPolicy {
     if (decision.outcome === 'REINFORCED') {
       return this.applyReinforcementDecision(operation, decision, nowMs, rebaseBudget);
     }
+    const finalType = decision.admitted.interpretation.proposedType;
+    if (finalType === 'ProcedureHypothesis') throw new CognitionStateCorrupt();
     const basisRefs = [...decision.basisRefs.values()];
     const identity = cognitionProposalIdentity({
       sourceRevisionIds: [...decision.citedRevisionIds],
       evidenceSpanIds: basisRefs.map((ref) => ref.evidenceSpanId),
       statement: decision.admitted.interpretation.statement,
-      type: decision.admitted.interpretation.proposedType,
-      effectiveScope: decision.admitted.effectiveScope,
-      scopeProjectId: decision.scopeProjectId,
-      scopeAgentRegistrationId: decision.admitted.scopeAgentRegistrationId,
+      type: finalType,
+      applicability: decision.admitted.interpretation.applicability,
       temporalValidity: decision.admitted.interpretation.temporalValidity,
     });
     this.dependencies.repository.insertCognitionWithFirstRevision({
       cognitionId: decision.cognitionId,
       revisionId: decision.revisionId,
       statement: decision.admitted.interpretation.statement,
-      type: decision.admitted.interpretation.proposedType,
-      effectiveScope: decision.admitted.effectiveScope,
-      scopeProjectId: decision.scopeProjectId,
-      scopeAgentRegistrationId: decision.admitted.scopeAgentRegistrationId,
+      type: finalType,
+      applicability: decision.admitted.interpretation.applicability,
       allowedInfluence: [...decision.admitted.influence],
       temporalValidity: decision.admitted.interpretation.temporalValidity,
       uncertainty: decision.admitted.interpretation.uncertainty,
       assertion: decision.assertion,
       createdByOperationId: operation.operationId,
-      scopeAuthorization: decision.admitted.effectiveScope === 'USER_GLOBAL'
-        ? (decision.admitted.scopeAuthorization ?? null)
-        : null,
       basisSpanRefs: basisRefs.map((ref, ordinal) => ({ ...ref, ordinal })),
       createdAtMs: nowMs,
     });
-    this.insertCommittedProposalRow(identity, decision.existingProposal, decision.admitted, decision.scopeProjectId, operation.operationId, decision.cognitionId, nowMs);
+    const proposalId = this.insertCommittedProposalRow(
+      identity,
+      decision.existingProposal,
+      decision.admitted,
+      operation.operationId,
+      decision.cognitionId,
+      nowMs,
+    );
+    const admissionDecisionId = randomUUID();
+    this.dependencies.repository.insertAdmissionDecision({
+      admissionDecisionId,
+      operationId: operation.operationId,
+      proposalId,
+      decision: 'ACCEPT',
+      reasonCode: 'ADMITTED_NEW_COGNITION',
+      explanation: null,
+      resultCognitionId: decision.cognitionId,
+      resultRevisionId: decision.revisionId,
+      createdAtMs: nowMs,
+    });
+    this.dependencies.repository.attachProposalAdmissionDecision(proposalId, admissionDecisionId);
     // F1-07: a verified scoped variant or obvious WorldClaim contradiction
     // lands as a relation row alongside the new cognition — never a merge.
     if (decision.relation !== null) {
       this.dependencies.repository.insertSemanticRelation({
         relationId: randomUUID(),
-        revisionId: decision.revisionId,
-        relatedRevisionId: decision.relation.relatedRevisionId,
+        fromRevisionId: decision.revisionId,
+        toRevisionId: decision.relation.relatedRevisionId,
         relation: decision.relation.kind,
+        admissionDecisionId,
         createdByOperationId: operation.operationId,
         createdAtMs: nowMs,
       });
@@ -223,10 +288,7 @@ export class CognitionAdmissionPolicy {
           revisionNo: head.revisionNo + 1,
           statement: head.statement,
           type: head.type,
-          effectiveScope: head.effectiveScope,
-          scopeProjectId: head.scopeProjectId,
-          scopeAgentRegistrationId: head.scopeAgentRegistrationId,
-          scopeAuthorization: head.scopeAuthorization,
+          applicability: head.applicability,
           allowedInfluence: head.allowedInfluence,
           temporalValidity: head.temporalValidity,
           uncertainty: head.uncertainty,
@@ -239,6 +301,8 @@ export class CognitionAdmissionPolicy {
               : head.assertion,
           createdByOperationId: operation.operationId,
           parentRevisionId: head.revisionId,
+          parentRelation: 'REVISES',
+          revisionLifecycle: 'ACTIVE',
           basisSpanRefs: mergedBasisRefs.map((ref, ordinal) => ({ ...ref, ordinal })),
           createdAtMs: nowMs,
         });
@@ -253,7 +317,27 @@ export class CognitionAdmissionPolicy {
           // head); kept as the honest guard against a moved head.
           throw new CognitionHeadConflict();
         }
-        this.insertCommittedProposalRow(decision.identity, decision.existingProposal, decision.admitted, decision.scopeProjectId, operation.operationId, decision.cognitionId, nowMs);
+        const proposalId = this.insertCommittedProposalRow(
+          decision.identity,
+          decision.existingProposal,
+          decision.admitted,
+          operation.operationId,
+          decision.cognitionId,
+          nowMs,
+        );
+        const admissionDecisionId = randomUUID();
+        this.dependencies.repository.insertAdmissionDecision({
+          admissionDecisionId,
+          operationId: operation.operationId,
+          proposalId,
+          decision: 'MERGE',
+          reasonCode: 'REINFORCED_CURRENT_HEAD',
+          explanation: null,
+          resultCognitionId: decision.cognitionId,
+          resultRevisionId: successorRevisionId,
+          createdAtMs: nowMs,
+        });
+        this.dependencies.repository.attachProposalAdmissionDecision(proposalId, admissionDecisionId);
         this.dependencies.lexicalReceipts.recordProjectionWork({
           revisionId: successorRevisionId,
           cognitionId: decision.cognitionId,
@@ -282,7 +366,7 @@ export class CognitionAdmissionPolicy {
       const currentBasis = this.dependencies.repository.listRevisionBasisRefs(
         current.revisionId,
       );
-      const currentRefs = this.provenance.resolve(decision.scopeProjectId, currentBasis);
+      const currentRefs = this.provenance.resolve(currentBasis);
       if (
         currentRefs.length !== currentBasis.length ||
         this.provenance.barrierTripped(currentRefs, 0)
@@ -316,32 +400,33 @@ export class CognitionAdmissionPolicy {
     identity: string,
     existing: CognitionProposalRecord | null,
     admitted: AdmittedInterpretation,
-    scopeProjectId: string,
     operationId: string,
     cognitionId: string,
     nowMs: number,
-  ): void {
+  ): string {
     if (existing !== null) {
       // The identity is durably owned already; converge it to the commit.
       this.dependencies.repository.commitExistingProposal(existing.proposalId, cognitionId);
-      return;
+      return existing.proposalId;
     }
+    const proposalId = randomUUID();
     this.dependencies.repository.insertProposal({
-      proposalId: randomUUID(),
+      proposalId,
       proposalIdentity: identity,
       operationId,
       canonicalStatement: admitted.interpretation.statement,
-      statementDigest: identity,
+      statementDigest: digestOfStatement(admitted.interpretation.statement),
       type: admitted.interpretation.proposedType,
-      effectiveScope: admitted.effectiveScope,
-      scopeProjectId,
-      scopeAgentRegistrationId: admitted.scopeAgentRegistrationId,
+      applicability: admitted.interpretation.applicability,
       effectiveAllowedInfluence: [...admitted.influence],
       temporalValidity: admitted.interpretation.temporalValidity,
+      uncertainty: admitted.interpretation.uncertainty,
+      assertionStatus: admitted.interpretation.assertionStatus,
       disposition: 'COMMITTED',
       cognitionId,
       createdAtMs: nowMs,
     });
+    return proposalId;
   }
 
 
@@ -376,12 +461,10 @@ export class CognitionAdmissionPolicy {
               agentRegistrationId: context.agentRegistrationId,
               connectorInstallationId: context.connectorInstallationId,
               nativeSessionId: context.nativeSessionId,
-              projectId: context.projectId,
             }
           : {
               kind: 'FILE_DISTILLATION',
               sourceRevisionId: ref.sourceRevisionId,
-              projectId: context.projectId,
             };
       const key = distillationSubjectKey(subjectRef);
       const group = groups.get(key) ?? {
@@ -418,14 +501,8 @@ export class CognitionAdmissionPolicy {
   // ---- F1-06: window planning helpers ----
 
   /** The canonical full-body unit of one stream revision. */
-  headVisibleInProject(
-    head: CognitionRevisionHeadRecord,
-    projectId: string,
-  ): boolean {
-    return (
-      !this.dependencies.repository.isSourceChangeSuspended(head.cognitionId) &&
-      (head.effectiveScope === 'USER_GLOBAL' || head.scopeProjectId === projectId)
-    );
+  headVisible(head: CognitionRevisionHeadRecord): boolean {
+    return head.lifecycle === 'ACTIVE' && head.isCurrentHead;
   }
 
   /** Stale lexical index before the model call: bounded retry, no burned round. */
@@ -568,8 +645,8 @@ export class CognitionAdmissionPolicy {
     return state;
   }
 
-  modelRoleFor(role: keyof typeof SOURCE_ROLE_ALLOWED_TYPES): CognitionModelSpanRole | null {
-    return role === 'VERIFIED_OBSERVATION' ? null : role;
+  modelRoleFor(role: keyof typeof SOURCE_ROLE_ALLOWED_TYPES): CognitionModelSpanRole {
+    return role;
   }
 
   requireCommand(operationId: string): CognitionCommandRecord {

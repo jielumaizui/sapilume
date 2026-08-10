@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   CognitionModelProfileSchema,
   type CognitionModelProfile,
@@ -86,29 +87,33 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
     inputBudgetTokens: number;
     outputBudgetTokens: number;
     expectedGeneration: number;
+    credentialCleanup: import('../../modules/user-control/user-control.js').CredentialCleanupRequest | null;
   }): number | null {
-    const result = this.db.run(
-      `UPDATE uc_cognition_model_profiles
-       SET endpoint_url = ?, model_id = ?, processing_location = ?,
-           credential_ref = ?, credential_fingerprint = ?,
-           input_budget_tokens = ?, output_budget_tokens = ?,
-           state = 'candidate', generation = generation + 1, updated_at_ms = ?
-       WHERE profile_id = ? AND state IN ('candidate', 'verified', 'active') AND generation = ?`,
-      input.endpointUrl,
-      input.modelId,
-      input.processingLocation,
-      input.credentialRef,
-      input.credentialFingerprint,
-      input.inputBudgetTokens,
-      input.outputBudgetTokens,
-      Date.now(),
-      input.profileId,
-      input.expectedGeneration,
-    );
-    if (result.changes === 0) {
-      return null;
-    }
-    return this.findProfileById(input.profileId)?.generation ?? null;
+    return this.db.transaction(() => {
+      const result = this.db.run(
+        `UPDATE uc_cognition_model_profiles
+         SET endpoint_url = ?, model_id = ?, processing_location = ?,
+             credential_ref = ?, credential_fingerprint = ?,
+             input_budget_tokens = ?, output_budget_tokens = ?,
+             state = 'candidate', generation = generation + 1, updated_at_ms = ?
+         WHERE profile_id = ? AND state IN ('candidate', 'verified', 'active') AND generation = ?`,
+        input.endpointUrl,
+        input.modelId,
+        input.processingLocation,
+        input.credentialRef,
+        input.credentialFingerprint,
+        input.inputBudgetTokens,
+        input.outputBudgetTokens,
+        Date.now(),
+        input.profileId,
+        input.expectedGeneration,
+      );
+      if (result.changes === 0) return null;
+      if (input.credentialCleanup !== null) {
+        this.enqueueCredentialCleanup(input.credentialCleanup);
+      }
+      return this.findProfileById(input.profileId)?.generation ?? null;
+    });
   }
 
   /**
@@ -156,6 +161,150 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
       );
       return result.changes === 1;
     });
+  }
+
+  enqueueCredentialCleanup(input: import('../../modules/user-control/user-control.js').CredentialCleanupRequest): void {
+    this.db.run(
+      `INSERT INTO uc_credential_cleanup_operations (
+         cleanup_id, service, account, owner_kind, owner_id, status, due_at_ms, created_at_ms
+       ) VALUES (?, ?, ?, 'MODEL_PROFILE', ?, 'PENDING', ?, ?)
+       ON CONFLICT(service, account) DO NOTHING`,
+      input.cleanupId,
+      input.service,
+      input.account,
+      input.ownerId,
+      input.createdAtMs,
+      input.createdAtMs,
+    );
+  }
+
+  completeCredentialCleanup(cleanupId: string, completedAtMs: number): boolean {
+    return this.db.run(
+      `UPDATE uc_credential_cleanup_operations
+       SET status = 'COMPLETED', completed_at_ms = ?, claim_token = NULL, lease_until_ms = NULL
+       WHERE cleanup_id = ? AND status IN ('PENDING', 'CLAIMED')`,
+      completedAtMs,
+      cleanupId,
+    ).changes === 1;
+  }
+
+  claimCredentialCleanups(nowMs: number, limit: number, leaseMs: number): import('../../modules/user-control/user-control.js').CredentialCleanupClaim[] {
+    if (!Number.isSafeInteger(limit) || limit < 0 || !Number.isSafeInteger(leaseMs) || leaseMs < 1) {
+      throw new UserControlStateCorrupt();
+    }
+    return this.db.transaction(() => this.db.all<{
+      cleanup_id: string;
+      service: string;
+      account: string;
+      owner_id: string;
+      attempt_count: number;
+      created_at_ms: number;
+    }>(
+      `SELECT cleanup_id, service, account, owner_id, attempt_count, created_at_ms
+       FROM uc_credential_cleanup_operations
+       WHERE status = 'PENDING' AND due_at_ms <= ?
+       ORDER BY due_at_ms, cleanup_id LIMIT ?`,
+      nowMs,
+      limit,
+    ).flatMap((row) => {
+      const claimToken = randomUUID();
+      const leaseUntilMs = nowMs + leaseMs;
+      const changed = this.db.run(
+        `UPDATE uc_credential_cleanup_operations
+         SET status = 'CLAIMED', claim_token = ?, lease_until_ms = ?
+         WHERE cleanup_id = ? AND status = 'PENDING' AND due_at_ms <= ?`,
+        claimToken,
+        leaseUntilMs,
+        row.cleanup_id,
+        nowMs,
+      ).changes;
+      return changed === 1 ? [{
+        cleanupId: row.cleanup_id,
+        service: row.service,
+        account: row.account,
+        ownerId: row.owner_id,
+        createdAtMs: row.created_at_ms,
+        attemptCount: row.attempt_count,
+        claimToken,
+        leaseUntilMs,
+      }] : [];
+    }));
+  }
+
+  findClaimedCredentialCleanup(claimToken: string): import('../../modules/user-control/user-control.js').CredentialCleanupClaim | null {
+    const row = this.db.get<{
+      cleanup_id: string;
+      service: string;
+      account: string;
+      owner_id: string;
+      attempt_count: number;
+      created_at_ms: number;
+      lease_until_ms: number;
+    }>(
+      `SELECT cleanup_id, service, account, owner_id, attempt_count, created_at_ms, lease_until_ms
+       FROM uc_credential_cleanup_operations
+       WHERE status = 'CLAIMED' AND claim_token = ?`,
+      claimToken,
+    );
+    return row === undefined ? null : {
+      cleanupId: row.cleanup_id,
+      service: row.service,
+      account: row.account,
+      ownerId: row.owner_id,
+      createdAtMs: row.created_at_ms,
+      attemptCount: row.attempt_count,
+      claimToken,
+      leaseUntilMs: row.lease_until_ms,
+    };
+  }
+
+  renewCredentialCleanupClaim(claimToken: string, leaseUntilMs: number): boolean {
+    return this.db.run(
+      `UPDATE uc_credential_cleanup_operations SET lease_until_ms = ?
+       WHERE status = 'CLAIMED' AND claim_token = ?`,
+      leaseUntilMs,
+      claimToken,
+    ).changes === 1;
+  }
+
+  completeCredentialCleanupClaim(claimToken: string, completedAtMs: number): boolean {
+    return this.db.run(
+      `UPDATE uc_credential_cleanup_operations
+       SET status = 'COMPLETED', completed_at_ms = ?, claim_token = NULL,
+           lease_until_ms = NULL, last_error_code = NULL
+       WHERE status = 'CLAIMED' AND claim_token = ?`,
+      completedAtMs,
+      claimToken,
+    ).changes === 1;
+  }
+
+  failCredentialCleanupClaim(input: {
+    claimToken: string;
+    failedAtMs: number;
+    errorCode: string;
+    nextDueAtMs: number | null;
+  }): boolean {
+    return this.db.run(
+      `UPDATE uc_credential_cleanup_operations
+       SET status = ?, attempt_count = attempt_count + 1, due_at_ms = ?,
+           claim_token = NULL, lease_until_ms = NULL, last_error_code = ?
+       WHERE status = 'CLAIMED' AND claim_token = ?`,
+      input.nextDueAtMs === null ? 'FAILED' : 'PENDING',
+      input.nextDueAtMs ?? input.failedAtMs,
+      input.errorCode,
+      input.claimToken,
+    ).changes === 1;
+  }
+
+  recoverExpiredCredentialCleanupClaims(nowMs: number): number {
+    return this.db.run(
+      `UPDATE uc_credential_cleanup_operations
+       SET status = 'PENDING', due_at_ms = ?, claim_token = NULL,
+           lease_until_ms = NULL, last_error_code = 'CREDENTIAL_CLEANUP_LEASE_EXPIRED'
+       WHERE status = 'CLAIMED' AND lease_until_ms <= ?`,
+      nowMs,
+      nowMs,
+    ).changes;
   }
 
   private toProfile(row: ProfileRow): CognitionModelProfile {

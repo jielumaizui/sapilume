@@ -63,7 +63,8 @@ describe('P1R-02 architecture boundaries', () => {
     const gateway = read(
       'apps/core/src/gateway/local-agent-gateway/local-agent-gateway.ts',
     );
-    expect(runtimeRepository).not.toMatch(/lag_connector_(?:turns|inbox)/);
+    expect(runtimeRepository).not.toMatch(/(?:lag|se)_connector_(?:turns|inbox)/);
+    expect(runtimeRepository).not.toContain('connector_turn_id');
     expect(gateway.split('\n').length).toBeLessThanOrEqual(600);
   });
 });

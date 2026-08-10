@@ -3,10 +3,8 @@ import type { HiveCell, HiveEdge } from './read-model-contract.js';
 export interface HiveLayoutInput {
   readonly cognitionId: string;
   readonly cognitiveRevisionId: string;
-  readonly projectId: string;
   readonly title: string;
   readonly cognitionType: string;
-  readonly effectiveScope: string;
 }
 
 interface AxialCoordinate {
@@ -114,7 +112,7 @@ export function layoutHive(
   layoutVersion: number,
   options: HiveLayoutOptions = {},
 ): { readonly cells: readonly HiveCell[]; readonly edges: readonly HiveEdge[] } {
-  // Only graph participants need adjacency/component state. A Project may
+  // Only graph participants need adjacency/component state. A global space may
   // contain hundreds of thousands of isolated cells; retaining every one in
   // five Maps/Sets merely to assign its deterministic spiral coordinate is a
   // memory amplification bug, not a layout requirement.

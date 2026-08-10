@@ -45,8 +45,6 @@ function sessionWith(input: {
         agentType: 'codex',
         displayName: 'Codex',
         preference: 'enabled',
-        defaultProjectId: null,
-        projectMappings: [],
         observed: {
           state: agentState,
           reasonCode: agentState === 'INCOMPATIBLE' ? 'CODEX_VERSION_UNSUPPORTED' : null,

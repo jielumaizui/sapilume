@@ -11,7 +11,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { join } from 'node:path';
 import type { CodexPluginStatus } from './local-agent-gateway.js';
 import { MacosCodexPluginProbe } from '../../platform/macos-codex-plugin-probe.js';
 import { cleanupAndRethrow } from '../../support/resource-cleanup.js';
@@ -85,26 +85,9 @@ const PLACEHOLDERS = {
 const RENDERING_SUFFIX = '.rendering';
 const PREVIOUS_SUFFIX = '.previous';
 
-/** Exact render-owned paths, including legacy UUID residues from older builds. */
+/** Exact render-owned paths of the current atomic publication protocol. */
 export function marketplaceRenderArtifactPaths(targetDir: string): string[] {
-  const parent = dirname(targetDir);
-  const targetName = basename(targetDir);
-  const paths = [targetDir, `${targetDir}${RENDERING_SUFFIX}`, `${targetDir}${PREVIOUS_SUFFIX}`];
-  try {
-    for (const entry of readdirSync(parent)) {
-      if (
-        entry.startsWith(`${targetName}.render-`) ||
-        entry.startsWith(`${targetName}.previous-`)
-      ) {
-        paths.push(join(parent, entry));
-      }
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw error;
-    }
-  }
-  return [...new Set(paths)];
+  return [targetDir, `${targetDir}${RENDERING_SUFFIX}`, `${targetDir}${PREVIOUS_SUFFIX}`];
 }
 
 /**
@@ -163,25 +146,6 @@ export class CodexPluginInstaller {
     stagingDir: string,
     previousDir: string,
   ): void {
-    const artifacts = marketplaceRenderArtifactPaths(targetDir);
-    const legacyPrevious = artifacts.filter((artifact) =>
-      artifact.startsWith(`${targetDir}.previous-`),
-    );
-    // An old build may have crashed after moving the only published target
-    // into its UUID predecessor. Recover the newest predecessor before sweep.
-    if (!existsSync(targetDir) && !existsSync(previousDir) && legacyPrevious.length > 0) {
-      const recoverable = [...legacyPrevious].sort(
-        (left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs,
-      )[0] as string;
-      renameSync(recoverable, targetDir);
-    }
-    // Older builds used UUID suffixes. Once any last published tree is back,
-    // the remaining UUID artifacts are non-authoritative and bounded away.
-    for (const artifact of artifacts) {
-      if (artifact !== targetDir && artifact !== stagingDir && artifact !== previousDir) {
-        rmSync(artifact, { recursive: true, force: true });
-      }
-    }
     // Crash between target -> previous and staging -> target: restore the
     // last published tree first, then discard the incomplete staging tree.
     if (!existsSync(targetDir) && existsSync(previousDir)) {

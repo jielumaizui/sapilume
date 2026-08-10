@@ -1,81 +1,46 @@
 import { z } from 'zod';
 
-/** SourceEvidence domain records (internal; browser read models arrive later). */
-
-export const SourceKindSchema = z.enum(['AGENT_CONVERSATION', 'MANUAL_FILE']);
+export const SourceKindSchema = z.enum([
+  'AGENT_CONVERSATION',
+  'FILE',
+  'VERIFIED_OBSERVATION',
+  'USER_COMMAND',
+]);
 export type SourceKind = z.infer<typeof SourceKindSchema>;
 
-/**
- * The capture-time Project of a Source. LEGACY_PROJECT_UNRESOLVED rows keep
- * their evidence readable for user repair but can never enter Cognition or
- * Context; no default Project is ever guessed for them.
- */
-export const SourceProjectStatusSchema = z.enum(['RESOLVED', 'LEGACY_PROJECT_UNRESOLVED']);
-export type SourceProjectStatus = z.infer<typeof SourceProjectStatusSchema>;
-
-const sourceProjectRefinement = (
-  source: { projectStatus: SourceProjectStatus; projectId: string | null },
-  context: z.RefinementCtx,
-): void => {
-  if ((source.projectStatus === 'RESOLVED') !== (source.projectId !== null)) {
-    context.addIssue({
-      code: 'custom',
-      path: ['projectStatus'],
-      message: 'project status and project id disagree',
-    });
-  }
-};
-
-/**
- * One Source lineage. Conversation facts live only on AGENT_CONVERSATION
- * sources; a MANUAL_FILE source never carries a turn or Agent identity.
- */
-export const SourceRecordSchema = z.discriminatedUnion('sourceKind', [
-  z
-    .object({
-      sourceId: z.string().min(1),
-      sourceKind: z.literal('AGENT_CONVERSATION'),
-      /** Stable, opaque lineage key (conversation identity tuple). */
-      sourceKey: z.string().min(1),
-      projectId: z.string().min(1).nullable(),
-      projectStatus: SourceProjectStatusSchema,
-      sourceGeneration: z.number().int().min(1),
-      turnId: z.string().min(1).nullable(),
-      agentRegistrationId: z.string().min(1),
-      connectorInstallationId: z.string().min(1),
-      nativeSessionId: z.string().min(1),
-      nativeTurnId: z.string().min(1).nullable(),
-    })
-    .strict()
-    .superRefine(sourceProjectRefinement),
-  z
-    .object({
-      sourceId: z.string().min(1),
-      sourceKind: z.literal('MANUAL_FILE'),
-      /** Stable, opaque lineage key (the import operation identity). */
-      sourceKey: z.string().min(1),
-      projectId: z.string().min(1).nullable(),
-      projectStatus: SourceProjectStatusSchema,
-      sourceGeneration: z.number().int().min(1),
-      turnId: z.null(),
-      agentRegistrationId: z.null(),
-      connectorInstallationId: z.null(),
-      nativeSessionId: z.null(),
-      nativeTurnId: z.null(),
-    })
-    .strict()
-    .superRefine(sourceProjectRefinement),
+export const SourceLifecycleStateSchema = z.enum([
+  'ACTIVE',
+  'DELETE_PENDING',
+  'CONTENT_REMOVED',
 ]);
+export type SourceLifecycleState = z.infer<typeof SourceLifecycleStateSchema>;
+
+export const SourceRecordSchema = z
+  .object({
+    sourceId: z.string().min(1),
+    userId: z.string().min(1),
+    sourceKind: SourceKindSchema,
+    stableOriginKey: z.instanceof(Buffer),
+    originAgentId: z.string().min(1).nullable(),
+    connectorInstallationId: z.string().min(1).nullable(),
+    nativeSessionId: z.string().min(1).nullable(),
+    sourceGeneration: z.number().int().min(1),
+    lifecycleState: SourceLifecycleStateSchema,
+    createdAtMs: z.number().int().nonnegative(),
+  })
+  .strict();
 export type SourceRecord = z.infer<typeof SourceRecordSchema>;
 
 export const RevisionKindSchema = z.enum([
   'USER_PROMPT_SUBMITTED',
   'ASSISTANT_STOP_OBSERVED',
-  'MANUAL_FILE_IMPORTED',
+  'FILE_IMPORTED',
+  'VERIFIED_OBSERVATION_RECORDED',
+  'USER_COMMAND_RECORDED',
 ]);
 export type RevisionKind = z.infer<typeof RevisionKindSchema>;
 
-export const CompletenessSchema = z.enum(['COMPLETE']);
+export const CompletenessSchema = z.enum(['COMPLETE', 'PARTIAL']);
 export type Completeness = z.infer<typeof CompletenessSchema>;
 
 export const SourceRevisionRecordSchema = z
@@ -84,51 +49,26 @@ export const SourceRevisionRecordSchema = z
     sourceId: z.string().min(1),
     parentSourceRevisionId: z.string().min(1).nullable(),
     revisionSeq: z.number().int().min(1),
-    projectId: z.string().min(1).nullable(),
     revisionKind: RevisionKindSchema,
     completeness: CompletenessSchema,
-    turnId: z.string().min(1).nullable(),
-    eventIdentityKey: z.string().min(1),
-    acceptanceSeq: z.number().int().min(1),
+    contentId: z.string().min(1).nullable(),
+    cwdHint: z.string().min(1).nullable(),
     nativeTurnId: z.string().min(1).nullable(),
-    stopCycle: z.number().int().min(1).nullable(),
-    stopHookActive: z.boolean().nullable(),
-    contentId: z.string().min(1),
-    agentSessionGeneration: z.number().int().min(1).nullable(),
-    permissionGeneration: z.number().int().min(1).nullable(),
-    deletionGenerationObserved: z.number().int().nonnegative().nullable(),
+    permissionGeneration: z.number().int().nonnegative(),
+    deletionGenerationObserved: z.number().int().nonnegative(),
     occurredAtMs: z.number().int().nonnegative().nullable(),
     capturedAtMs: z.number().int().nonnegative().nullable(),
-    receivedAtMs: z.number().int().nonnegative(),
+    committedAtMs: z.number().int().nonnegative(),
   })
-  .strict()
-  .superRefine((revision, context) => {
-    const validKindState =
-      revision.revisionKind === 'USER_PROMPT_SUBMITTED'
-        ? revision.stopCycle === null && revision.stopHookActive === null
-        : revision.revisionKind === 'ASSISTANT_STOP_OBSERVED'
-          ? revision.stopCycle !== null && revision.stopHookActive !== null
-          : revision.turnId === null &&
-            revision.nativeTurnId === null &&
-            revision.stopCycle === null &&
-            revision.stopHookActive === null &&
-            revision.agentSessionGeneration === null;
-    if (!validKindState) {
-      context.addIssue({
-        code: 'custom',
-        path: ['revisionKind'],
-        message: 'revision kind and its kind-specific fields disagree',
-      });
-    }
-  });
+  .strict();
 export type SourceRevisionRecord = z.infer<typeof SourceRevisionRecordSchema>;
 
-/** An assistant Stop is AGENT_GENERATED and never becomes a user statement. */
 export const EvidenceRoleSchema = z.enum([
   'USER',
   'AGENT_GENERATED',
   'DOCUMENT',
-  'VERIFIED_OBSERVATION',
+  'OBSERVATION',
+  'COMMAND',
 ]);
 export type EvidenceRole = z.infer<typeof EvidenceRoleSchema>;
 
@@ -137,9 +77,9 @@ export const EvidenceRecordSchema = z
     evidenceId: z.string().min(1),
     sourceRevisionId: z.string().min(1),
     role: EvidenceRoleSchema,
-    fragmentOrdinal: z.number().int().min(1),
-    projectId: z.string().min(1).nullable(),
+    fragmentOrdinal: z.number().int().nonnegative(),
     agentRegistrationId: z.string().min(1).nullable(),
+    createdAtMs: z.number().int().nonnegative(),
   })
   .strict();
 export type EvidenceRecord = z.infer<typeof EvidenceRecordSchema>;
@@ -149,24 +89,31 @@ export const EvidenceSpanRecordSchema = z
     evidenceSpanId: z.string().min(1),
     evidenceId: z.string().min(1),
     startUtf8Byte: z.number().int().nonnegative(),
-    endUtf8Byte: z.number().int().nonnegative(),
-    quoteSha256: z.string().min(1),
+    endUtf8Byte: z.number().int().positive(),
+    quoteSha256: z.string().regex(/^[a-f0-9]{64}$/),
     lineStart: z.number().int().min(1).nullable(),
     lineEnd: z.number().int().min(1).nullable(),
+    createdAtMs: z.number().int().nonnegative(),
   })
   .strict()
   .superRefine((span, context) => {
-    if (span.endUtf8Byte < span.startUtf8Byte) {
+    if (span.endUtf8Byte <= span.startUtf8Byte) {
       context.addIssue({
         code: 'custom',
         path: ['endUtf8Byte'],
-        message: 'span end precedes its start',
+        message: 'span must contain at least one byte',
+      });
+    }
+    if (span.lineStart !== null && span.lineEnd !== null && span.lineEnd < span.lineStart) {
+      context.addIssue({
+        code: 'custom',
+        path: ['lineEnd'],
+        message: 'line end precedes line start',
       });
     }
   });
 export type EvidenceSpanRecord = z.infer<typeof EvidenceSpanRecordSchema>;
 
-/** Joined read row: one span with its evidence, revision and lineage facts. */
 export const EvidenceSpanJoinSchema = z
   .object({
     evidenceSpanId: z.string().min(1),
@@ -174,118 +121,149 @@ export const EvidenceSpanJoinSchema = z
     sourceRevisionId: z.string().min(1),
     sourceId: z.string().min(1),
     revisionSeq: z.number().int().min(1),
-    fragmentOrdinal: z.number().int().min(1),
+    fragmentOrdinal: z.number().int().nonnegative(),
     role: EvidenceRoleSchema,
-    revisionProjectId: z.string().min(1).nullable(),
     contentId: z.string().min(1),
+    lifecycleState: SourceLifecycleStateSchema,
     occurredAtMs: z.number().int().nonnegative().nullable(),
     capturedAtMs: z.number().int().nonnegative().nullable(),
-    receivedAtMs: z.number().int().nonnegative(),
+    committedAtMs: z.number().int().nonnegative(),
     startUtf8Byte: z.number().int().nonnegative(),
-    endUtf8Byte: z.number().int().nonnegative(),
-    quoteSha256: z.string().min(1),
+    endUtf8Byte: z.number().int().positive(),
+    quoteSha256: z.string().regex(/^[a-f0-9]{64}$/),
     lineStart: z.number().int().min(1).nullable(),
     lineEnd: z.number().int().min(1).nullable(),
   })
   .strict();
 export type EvidenceSpanJoin = z.infer<typeof EvidenceSpanJoinSchema>;
 
-/**
- * Evidence-level join of one content-containing row (F1-05 exact-quote
- * prefilter): no span fields — byte verification and sub-span resolution
- * happen in the owner. Revision timestamps travel with the evidence so a
- * newly cut exact-quote span retains the same temporal facts as every other
- * SourceEvidence read path.
- */
 export const EvidenceContentJoinSchema = z
   .object({
     evidenceId: z.string().min(1),
     sourceRevisionId: z.string().min(1),
     sourceId: z.string().min(1),
     revisionSeq: z.number().int().min(1),
-    fragmentOrdinal: z.number().int().min(1),
+    fragmentOrdinal: z.number().int().nonnegative(),
     role: EvidenceRoleSchema,
-    revisionProjectId: z.string().min(1).nullable(),
+    contentId: z.string().min(1),
+    lifecycleState: SourceLifecycleStateSchema,
     occurredAtMs: z.number().int().nonnegative().nullable(),
     capturedAtMs: z.number().int().nonnegative().nullable(),
-    receivedAtMs: z.number().int().nonnegative(),
-    contentId: z.string().min(1),
+    committedAtMs: z.number().int().nonnegative(),
   })
   .strict();
 export type EvidenceContentJoin = z.infer<typeof EvidenceContentJoinSchema>;
 
-/**
- * The public capture command: one accepted connector event. Project is a
- * capture-time fact supplied by the ConnectorTurn, never inferred later.
- */
 export const CaptureConversationCommandSchema = z
   .object({
-    turnId: z.string().min(1),
+    connectorTurnId: z.string().min(1),
+    userId: z.string().min(1),
     agentRegistrationId: z.string().min(1),
     connectorInstallationId: z.string().min(1),
     nativeSessionId: z.string().min(1),
     nativeTurnId: z.string().min(1),
-    projectId: z.string().min(1),
-    eventIdentityKey: z.string().min(1),
-    acceptanceSeq: z.number().int().min(1),
-    agentSessionGeneration: z.number().int().min(1),
-    eventKind: RevisionKindSchema,
+    eventKind: z.enum(['USER_PROMPT_SUBMITTED', 'ASSISTANT_STOP_OBSERVED']),
     payload: z.string().min(1),
-    payloadSha256: z.string().min(1),
-    stopCycle: z.number().int().min(1).nullable(),
-    stopHookActive: z.boolean().nullable(),
-    permissionGeneration: z.number().int().min(1),
+    payloadSha256: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    cwdHint: z.string().min(1).nullable(),
+    permissionGeneration: z.number().int().nonnegative(),
     deletionGenerationObserved: z.number().int().nonnegative(),
     occurredAtMs: z.number().int().nonnegative().nullable(),
     capturedAtMs: z.number().int().nonnegative(),
     receivedAtMs: z.number().int().nonnegative(),
   })
-  .strict()
-  .superRefine((command, context) => {
-    const validKindState =
-      command.eventKind === 'USER_PROMPT_SUBMITTED'
-        ? command.stopCycle === null && command.stopHookActive === null
-        : command.stopCycle !== null && command.stopHookActive !== null;
-    if (!validKindState) {
-      context.addIssue({
-        code: 'custom',
-        path: ['eventKind'],
-        message: 'event kind and Stop fields disagree',
-      });
-    }
-  });
+  .strict();
 export type CaptureConversationCommand = z.infer<typeof CaptureConversationCommandSchema>;
 
-export type SourceCommitResult =
-  | {
-      readonly outcome: 'COMMITTED';
-      readonly sourceRevisionId: string;
-      readonly evidenceId: string;
-      readonly evidenceSpanId: string;
-      readonly sourceGeneration: number;
-    }
-  | {
-      readonly outcome: 'REPLAYED';
-      readonly sourceRevisionId: string;
-      readonly evidenceId: string;
-      readonly evidenceSpanId: string;
-      readonly sourceGeneration: number;
-    };
+export type SourceCommitResult = {
+  readonly outcome: 'COMMITTED' | 'REPLAYED';
+  readonly sourceRevisionId: string;
+  readonly evidenceId: string;
+  readonly evidenceSpanId: string;
+  readonly sourceGeneration: number;
+};
 
-/** Read-window bounds of the public read port (contract invariants, not tunables). */
+export interface ConnectorEventIdentity {
+  readonly agentRegistrationId: string;
+  readonly connectorInstallationId: string;
+  readonly nativeSessionId: string;
+  readonly nativeTurnId: string;
+  readonly eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED';
+}
+
+export interface SourceConnectorAcceptanceInput extends ConnectorEventIdentity {
+  readonly bridgeRequestId: string;
+  readonly agentSessionGeneration: number;
+  readonly permissionGeneration: number;
+  readonly deletionGenerationObserved: number;
+  readonly stopCycle: number | null;
+  readonly stopHookActive: boolean | null;
+  readonly payloadSha256: string;
+  readonly payload: string;
+  readonly cwdHint: string | null;
+  readonly occurredAtMs: number | null;
+  readonly capturedAtMs: number;
+}
+
+export interface SourceConnectorTurnRecord extends ConnectorEventIdentity {
+  readonly connectorTurnId: string;
+  readonly inboxId: string | null;
+  readonly agentSessionGeneration: number;
+  readonly permissionGeneration: number;
+  readonly deletionGenerationObserved: number;
+  readonly stopCycle: number | null;
+  readonly stopHookActive: boolean | null;
+  readonly payloadSha256: string;
+  readonly cwdHint: string | null;
+  readonly occurredAtMs: number | null;
+  readonly capturedAtMs: number;
+  readonly sourceRevisionId: string | null;
+}
+
+export interface SourceConnectorInboxRecord extends SourceConnectorTurnRecord {
+  readonly acceptanceSeq: number;
+  readonly inboxId: string;
+  readonly bridgeRequestId: string;
+  readonly receivedAtMs: number;
+  readonly payload: string | null;
+  readonly status: 'accepted' | 'running' | 'retry_wait' | 'committed' | 'discarded' | 'failed';
+  readonly retryCount: number;
+  readonly dueAtMs: number;
+  readonly lastErrorCode: string | null;
+  readonly claimToken: string | null;
+  readonly claimedAtMs: number | null;
+  readonly leaseUntilMs: number | null;
+}
+
+export interface SourceConnectorInboxClaim {
+  readonly record: SourceConnectorInboxRecord;
+  readonly claimToken: string;
+  readonly claimedAtMs: number;
+  readonly leaseUntilMs: number;
+}
+
+export interface SourceConnectorFailureSummary {
+  readonly count: number;
+  readonly latestInboxId: string;
+  readonly latestEventKind: SourceConnectorInboxRecord['eventKind'];
+  readonly latestErrorCode: string;
+  readonly latestAttempts: number;
+}
+
+export type SourceConnectorAcceptance = {
+  readonly outcome: 'ACCEPTED' | 'NO_CHANGE_IDEMPOTENT';
+  readonly inboxId: string | null;
+  readonly connectorTurnId: string;
+  readonly stopCycle: number | null;
+};
+
 export const EVIDENCE_READ_MAX_WINDOW = 5;
 export const EVIDENCE_READ_MAX_SPANS = 100;
 
-/**
- * The three real read modes. Every read carries its Project and purpose;
- * evidence from another Project is never returned, and unresolved legacy
- * evidence comes back flagged ineligible for Cognition/Context.
- */
 export const EvidenceReadRequestSchema = z.discriminatedUnion('mode', [
   z
     .object({
       mode: z.literal('EXACT_SPANS'),
-      projectId: z.string().min(1),
       purpose: z.enum(['EXPLICIT_COMMAND', 'USER_INSPECTION', 'AUTOMATIC_COVERAGE']),
       evidenceSpanIds: z.array(z.string().min(1)).min(1).max(EVIDENCE_READ_MAX_SPANS),
     })
@@ -293,7 +271,6 @@ export const EvidenceReadRequestSchema = z.discriminatedUnion('mode', [
   z
     .object({
       mode: z.literal('AROUND_REVISION'),
-      projectId: z.string().min(1),
       purpose: z.literal('LOCAL_CONTEXT'),
       sourceRevisionId: z.string().min(1),
       window: z.number().int().min(0).max(EVIDENCE_READ_MAX_WINDOW),
@@ -302,7 +279,6 @@ export const EvidenceReadRequestSchema = z.discriminatedUnion('mode', [
   z
     .object({
       mode: z.literal('AFTER_COVERAGE'),
-      projectId: z.string().min(1),
       purpose: z.literal('AUTOMATIC_COVERAGE'),
       sourceId: z.string().min(1),
       afterRevisionSeq: z.number().int().min(0),
@@ -320,8 +296,6 @@ export interface EvidenceSpanView {
   readonly revisionSeq: number;
   readonly fragmentOrdinal: number;
   readonly role: EvidenceRole;
-  readonly projectId: string | null;
-  /** Source revision timing facts; carried to Cognition without reinterpretation. */
   readonly occurredAtMs: number | null;
   readonly capturedAtMs: number | null;
   readonly receivedAtMs: number;
@@ -330,7 +304,6 @@ export interface EvidenceSpanView {
   readonly quoteSha256: string;
   readonly lineStart: number | null;
   readonly lineEnd: number | null;
-  /** The exact bytes the span addresses, re-verified against quoteSha256. */
   readonly quote: string;
   readonly eligibleForCognition: boolean;
   readonly eligibleForContext: boolean;
@@ -340,7 +313,6 @@ export interface EvidenceBundle {
   readonly spans: readonly EvidenceSpanView[];
 }
 
-/** Narrow read port: DataLifecycle's current deletion barrier for a target. */
 export interface DeletionBarrier {
   readonly generation: number;
   readonly sourceGeneration: number;
@@ -350,13 +322,6 @@ export interface DeletionBarrierPort {
   deletionBarrierFor(targetType: 'source', targetKey: string): DeletionBarrier | null;
 }
 
-// ---------------------------------------------------------------------------
-// F1-06: the read-only windows Cognition's automatic coverage consumes
-// (implementation plan §11 F1-06: SourceEvidence provides the Project/session/
-// sequence windows; it never learns what Cognition does with them).
-// ---------------------------------------------------------------------------
-
-/** One revision inside a stream window, with every byte-verified span. */
 export interface StreamWindowRevision {
   readonly sourceRevisionId: string;
   readonly sourceId: string;
@@ -365,12 +330,6 @@ export interface StreamWindowRevision {
   readonly spans: readonly EvidenceSpanView[];
 }
 
-/**
- * One ConnectorTurn of a conversation stream (the primary coverage unit). A
- * turn is complete once any Stop revision exists for it; a turn cut off by
- * the read bound before its Stop is reported separately, never as an open
- * tail.
- */
 export interface ConversationStreamWindowTurn {
   readonly sourceId: string;
   readonly complete: boolean;
@@ -381,7 +340,6 @@ export interface ConversationStreamWindowTurn {
 
 export interface ConversationStreamWindow {
   readonly turns: readonly ConversationStreamWindowTurn[];
-  /** The stream's latest revision fact, regardless of the cursor (tail detection). */
   readonly latestRevision: {
     readonly sourceRevisionId: string;
     readonly acceptanceSeq: number;
@@ -389,7 +347,6 @@ export interface ConversationStreamWindow {
   } | null;
 }
 
-/** Every byte-verified span of one file revision, in canonical byte order. */
 export interface FileDistillationWindow {
   readonly sourceRevisionId: string;
   readonly sourceId: string;
@@ -397,96 +354,63 @@ export interface FileDistillationWindow {
   readonly spans: readonly EvidenceSpanView[];
 }
 
-/**
- * The durable-subject facts of one revision (Cognition maps them onto its
- * tagged union; this module never names Cognition types). Null when the
- * revision is unknown or its Project is unresolved.
- */
 export type SourceDistillationContext =
   | {
       readonly sourceKind: 'AGENT_CONVERSATION';
       readonly agentRegistrationId: string;
       readonly connectorInstallationId: string;
       readonly nativeSessionId: string;
-      readonly projectId: string;
       readonly acceptanceSeq: number;
     }
   | {
-      readonly sourceKind: 'MANUAL_FILE';
-      readonly projectId: string;
+      readonly sourceKind: 'FILE';
       readonly acceptanceSeq: number;
     };
 
-/**
- * The one user-adjustable file bound SourceEvidence owns (F1-02
- * ConfigurationCatalog): the single-file import ceiling. The default, range
- * and hard boundary have exactly this one declaration site.
- */
 export const FILE_MAX_SIZE_MIB_KEY = 'file.max_size_mib';
 export const FILE_MAX_SIZE_MIB_DEFAULT = 10;
 export const FILE_MAX_SIZE_MIB_MIN = 1;
 export const FILE_MAX_SIZE_MIB_MAX = 10;
 
-/** Raw bytes are never rewritten except stripping one leading UTF-8 BOM. */
 export const FileImportTransformCodeSchema = z.enum(['IDENTITY', 'UTF8_BOM_STRIPPED']);
 export type FileImportTransformCode = z.infer<typeof FileImportTransformCodeSchema>;
 
 export const ImportFileModeSchema = z.enum(['IMPORT_ONLY', 'IMPORT_AND_DISTILL']);
 export type ImportFileMode = z.infer<typeof ImportFileModeSchema>;
 
-/** File-specific facts of one MANUAL_FILE Source (se_file_sources). */
-export const FileSourceRecordSchema = z
+export const FileImportReceiptSchema = z
   .object({
-    sourceId: z.string().min(1),
-    importOperationId: z.string().min(1),
-    originalSha256: z.string().min(1),
-    originalByteLength: z.number().int().nonnegative(),
-    canonicalSha256: z.string().min(1),
-    canonicalByteLength: z.number().int().nonnegative(),
-    transformCode: FileImportTransformCodeSchema,
-  })
-  .strict();
-export type FileSourceRecord = z.infer<typeof FileSourceRecordSchema>;
-
-/** One committed import action (se_import_operations); its id answers replay. */
-export const ImportOperationRecordSchema = z
-  .object({
-    importOperationId: z.string().min(1),
     importRequestId: z.string().min(1),
-    permissionId: z.string().min(1),
-    mode: ImportFileModeSchema,
-    projectId: z.string().min(1),
     userId: z.string().min(1),
     sourceId: z.string().min(1),
-    originalSha256: z.string().min(1),
+    fileOriginId: z.string().min(1),
+    mode: ImportFileModeSchema,
+    originalSha256: z.string().regex(/^sha256:[a-f0-9]{64}$/).nullable(),
+    canonicalSha256: z.string().regex(/^sha256:[a-f0-9]{64}$/).nullable(),
+    distillationOperationId: z.string().min(1).nullable(),
+    terminalResult: z.string().min(1).nullable(),
     createdAtMs: z.number().int().nonnegative(),
+    completedAtMs: z.number().int().nonnegative().nullable(),
+    sourceDeletedAtMs: z.number().int().nonnegative().nullable(),
   })
   .strict();
-export type ImportOperationRecord = z.infer<typeof ImportOperationRecordSchema>;
+export type FileImportReceipt = z.infer<typeof FileImportReceiptSchema>;
 
-/**
- * The file-import commit command: digests and byte lengths are supplied by
- * the application layer and re-verified against canonicalText by the owner.
- */
-export const IngestManualFileCommandSchema = z
+export const IngestFileCommandSchema = z
   .object({
-    importOperationId: z.string().min(1),
     importRequestId: z.string().min(1),
-    permissionId: z.string().min(1),
-    permissionGeneration: z.number().int().min(1),
-    mode: ImportFileModeSchema,
-    projectId: z.string().min(1),
+    fileOriginId: z.string().min(1),
     userId: z.string().min(1),
-    originalSha256: z.string().min(1),
-    originalByteLength: z.number().int().nonnegative(),
-    canonicalSha256: z.string().min(1),
-    canonicalByteLength: z.number().int().nonnegative(),
-    transformCode: FileImportTransformCodeSchema,
+    mode: ImportFileModeSchema,
+    displayName: z.string().min(1).max(512),
+    permissionGeneration: z.number().int().nonnegative(),
+    originalSha256: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    canonicalSha256: z.string().regex(/^sha256:[a-f0-9]{64}$/),
     canonicalText: z.string(),
     receivedAtMs: z.number().int().nonnegative(),
   })
   .strict();
-export type IngestManualFileCommand = z.infer<typeof IngestManualFileCommandSchema>;
+export type IngestFileCommand = z.infer<typeof IngestFileCommandSchema>;
 
 export type SourceFileImportCommit = {
   readonly outcome: 'COMMITTED' | 'REPLAYED';
@@ -494,4 +418,5 @@ export type SourceFileImportCommit = {
   readonly sourceRevisionId: string;
   readonly evidenceId: string;
   readonly evidenceSpanId: string;
+  readonly distillationOperationId: string | null;
 };

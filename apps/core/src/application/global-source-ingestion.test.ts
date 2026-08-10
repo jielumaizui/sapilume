@@ -1,0 +1,228 @@
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
+import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
+import { runMigrations } from '../adapters/sqlite/migrations.js';
+import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
+import { defaultMigrationsDir } from '../composition/paths.js';
+import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import { ReadModelStore } from '../support/read-models/read-model-store.js';
+import { SourceIngestion, type ImportManualFileCommand } from './source-ingestion.js';
+
+const directories: string[] = [];
+const databases: SqliteDatabase[] = [];
+
+function harness() {
+  const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-ingestion-'));
+  directories.push(directory);
+  const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+  databases.push(database);
+  runMigrations(database, defaultMigrationsDir);
+  database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
+  const sourceEvidence = new SourceEvidence(
+    new SqliteSourceEvidenceRepository(database, new ReadModelStore(database)),
+    dataLifecycle,
+  );
+  let enqueueCount = 0;
+  let distillationTerminalResult: string | null = null;
+  const ingestion = new SourceIngestion(sourceEvidence, {
+    transact: <T>(operation: () => T) => database.transaction(operation),
+    grantFileImportUse: ({ userId, operationId }) => dataLifecycle.grantUse({
+      useKind: 'NEW_FILE_IMPORT',
+      userId,
+      operationId,
+    }),
+    enqueueDistillation: ({ sourceRevisionId }) => {
+      enqueueCount += 1;
+      const operationId = `distillation-${enqueueCount}`;
+      const triggerId = `distillation-trigger-${enqueueCount}`;
+      database.run(
+        `INSERT INTO cg_triggers (
+           trigger_id, kind, source_revision_id, target_span_refs_json,
+           context_span_refs_json, observed_deletion_generation, processor_version,
+           priority, subject_key, created_at_ms
+         ) VALUES (?, 'AUTOMATIC_WINDOW', ?, '[]', '[]', 0, 'test', 50, ?, 1)`,
+        triggerId,
+        sourceRevisionId,
+        `file:${sourceRevisionId}`,
+      );
+      database.run(
+        `INSERT INTO cg_operations (
+           operation_id, trigger_id, state, input_digest, due_at_ms, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, 'received', 'digest', 1, 1, 1)`,
+        operationId,
+        triggerId,
+      );
+      return operationId;
+    },
+    readDistillationTerminalResult: () => distillationTerminalResult,
+  });
+  return {
+    database,
+    ingestion,
+    enqueueCount: () => enqueueCount,
+    setDistillationTerminalResult: (value: string | null) => { distillationTerminalResult = value; },
+  };
+}
+
+function command(overrides: Partial<ImportManualFileCommand> = {}): ImportManualFileCommand {
+  return {
+    importRequestId: 'import-1',
+    userId: 'user-1',
+    mode: 'IMPORT_ONLY' as const,
+    fileName: '/untrusted/path/notes.md',
+    declaredContentType: 'text/markdown',
+    bytes: Buffer.from('same bytes', 'utf8'),
+    maxSizeBytes: 10 * 1024 * 1024,
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  while (databases.length > 0) databases.pop()?.close();
+  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+});
+
+describe('global SourceIngestion composition', () => {
+  it('preserves every canonical UTF-8 byte except the BOM and stores exact paragraph spans', () => {
+    const { database, ingestion } = harness();
+    const canonicalText = 'A\u0301\r\n\r\n中文🙂\n\nlast\r\n';
+    const canonical = Buffer.from(canonicalText, 'utf8');
+    const original = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), canonical]);
+
+    const result = ingestion.importManualFile(command({
+      fileName: 'C:\\untrusted\\nested\\evidence.md',
+      bytes: original,
+    }));
+
+    expect(result).toMatchObject({
+      outcome: 'COMMITTED',
+      originalByteLength: original.byteLength,
+      canonicalByteLength: canonical.byteLength,
+      transformCode: 'UTF8_BOM_STRIPPED',
+    });
+    expect(database.get<{ display_name: string }>(
+      'SELECT display_name FROM se_source_organizations WHERE source_id = ?',
+      result.sourceId,
+    )?.display_name).toBe('evidence.md');
+    expect(database.get<{ payload: Buffer }>(
+      `SELECT content.payload
+       FROM se_content_objects AS content
+       JOIN se_source_revisions AS revision ON revision.content_id = content.content_id
+       WHERE revision.source_revision_id = ?`,
+      result.sourceRevisionId,
+    )?.payload).toEqual(canonical);
+
+    const parts = ['A\u0301', '中文🙂', 'last\r\n'];
+    const firstEnd = Buffer.byteLength(parts[0]!, 'utf8');
+    const secondStart = firstEnd + Buffer.byteLength('\r\n\r\n', 'utf8');
+    const secondEnd = secondStart + Buffer.byteLength(parts[1]!, 'utf8');
+    const thirdStart = secondEnd + Buffer.byteLength('\n\n', 'utf8');
+    expect(database.all<{
+      start_utf8_byte: number;
+      end_utf8_byte: number;
+      quote_sha256: string;
+      line_start: number;
+      line_end: number;
+    }>(
+      `SELECT start_utf8_byte, end_utf8_byte, quote_sha256, line_start, line_end
+       FROM se_evidence_spans WHERE evidence_id = ? ORDER BY start_utf8_byte`,
+      result.evidenceId,
+    )).toEqual([
+      {
+        start_utf8_byte: 0,
+        end_utf8_byte: firstEnd,
+        quote_sha256: createHash('sha256').update(parts[0]!, 'utf8').digest('hex'),
+        line_start: 1,
+        line_end: 1,
+      },
+      {
+        start_utf8_byte: secondStart,
+        end_utf8_byte: secondEnd,
+        quote_sha256: createHash('sha256').update(parts[1]!, 'utf8').digest('hex'),
+        line_start: 3,
+        line_end: 3,
+      },
+      {
+        start_utf8_byte: thirdStart,
+        end_utf8_byte: canonical.byteLength,
+        quote_sha256: createHash('sha256').update(parts[2]!, 'utf8').digest('hex'),
+        line_start: 5,
+        line_end: 6,
+      },
+    ]);
+  });
+
+  it('rejects invalid files before committing Source, receipt, or authorization state', () => {
+    const { database, ingestion } = harness();
+    const cases: Array<{ input: ImportManualFileCommand; code: string }> = [
+      { input: command({ importRequestId: 'bad-utf8', bytes: Buffer.from([0xff]) }), code: 'SOURCE_FILE_IMPORT_INVALID' },
+      { input: command({ importRequestId: 'empty', bytes: Buffer.alloc(0) }), code: 'SOURCE_FILE_IMPORT_INVALID' },
+      { input: command({ importRequestId: 'bom-only', bytes: Buffer.from([0xef, 0xbb, 0xbf]) }), code: 'SOURCE_FILE_IMPORT_INVALID' },
+      { input: command({ importRequestId: 'large', bytes: Buffer.from('xx'), maxSizeBytes: 1 }), code: 'FILE_TOO_LARGE' },
+      { input: command({ importRequestId: 'extension', fileName: 'image.png', declaredContentType: 'image/png' }), code: 'SOURCE_FILE_IMPORT_INVALID' },
+      { input: command({ importRequestId: 'mime', declaredContentType: 'image/png' }), code: 'SOURCE_FILE_IMPORT_INVALID' },
+    ];
+    for (const testCase of cases) {
+      expect(() => ingestion.importManualFile(testCase.input)).toThrowError(
+        expect.objectContaining({ code: testCase.code }),
+      );
+    }
+    for (const table of ['se_sources', 'se_import_receipts', 'dl_data_use_grants'] as const) {
+      expect(database.get<{ count: number }>(`SELECT count(*) AS count FROM ${table}`)?.count).toBe(0);
+    }
+  });
+
+  it('rejects a replay whose durable request facts changed without creating side effects', () => {
+    const { database, ingestion, enqueueCount } = harness();
+    const first = ingestion.importManualFile(command());
+
+    expect(() => ingestion.importManualFile(command({ mode: 'IMPORT_AND_DISTILL' }))).toThrowError(
+      expect.objectContaining({ code: 'IMPORT_REQUEST_CONFLICT' }),
+    );
+
+    // A changed upload name does not redefine request identity or silently
+    // mutate SourceOrganization; rename is a separate SourceEvidence command.
+    expect(ingestion.importManualFile(command({ fileName: '/other/location/renamed.md' })))
+      .toMatchObject({ outcome: 'REPLAYED', sourceId: first.sourceId });
+    expect(database.get<{ display_name: string }>(
+      'SELECT display_name FROM se_source_organizations WHERE source_id = ?',
+      first.sourceId,
+    )?.display_name).toBe('notes.md');
+
+    expect(ingestion.importManualFile(command())).toMatchObject({
+      outcome: 'REPLAYED',
+      sourceId: first.sourceId,
+      mode: 'IMPORT_ONLY',
+      distillationOperationId: null,
+    });
+    expect(enqueueCount()).toBe(0);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM se_sources')?.count).toBe(1);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM se_import_receipts')?.count).toBe(1);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM dl_data_use_grants')?.count).toBe(1);
+  });
+
+  it('freezes the original distillation terminal result on replay without enqueuing again', () => {
+    const { database, ingestion, enqueueCount, setDistillationTerminalResult } = harness();
+    const input = command({ mode: 'IMPORT_AND_DISTILL' });
+    const first = ingestion.importManualFile(input);
+    expect(first.distillationOperationId).toBe('distillation-1');
+    expect(enqueueCount()).toBe(1);
+
+    setDistillationTerminalResult('completed');
+    expect(ingestion.importManualFile(input)).toMatchObject({
+      outcome: 'REPLAYED',
+      distillationOperationId: 'distillation-1',
+    });
+    expect(enqueueCount()).toBe(1);
+    expect(database.get<{ terminal_result: string }>(
+      'SELECT terminal_result FROM se_import_receipts WHERE import_request_id = ?',
+      input.importRequestId,
+    )?.terminal_result).toBe('completed');
+  });
+});

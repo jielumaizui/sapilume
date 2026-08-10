@@ -9,14 +9,13 @@ export class ContextClient {
 
   contextPackExplanation(
     packId: string,
-    projectId: string,
     cognitionId?: string,
     signal?: AbortSignal,
   ): Promise<ContextPackExplanationResponse> {
     return this.transport.read(
       ContextPackExplanationResponseSchema,
       `/api/v1/context-packs/${encodeURIComponent(packId)}/explanation`,
-      { projectId, ...(cognitionId === undefined ? {} : { cognitionId }) },
+      cognitionId === undefined ? undefined : { cognitionId },
       signal,
     );
   }

@@ -15,11 +15,9 @@ export class HiveClient {
 
   cognitions(
     input: {
-      projectId: string;
       cursor?: string | undefined;
       limit?: number | undefined;
       type?: string | undefined;
-      scope?: string | undefined;
     },
     signal?: AbortSignal,
   ): Promise<CognitionListResponse> {
@@ -33,25 +31,24 @@ export class HiveClient {
 
   cognitionDetail(
     cognitionId: string,
-    projectId: string,
     signal?: AbortSignal,
   ): Promise<CognitionDetailResponse> {
     return this.transport.read(
       CognitionDetailResponseSchema,
       `/api/v1/cognitions/${encodeURIComponent(cognitionId)}`,
-      { projectId },
+      undefined,
       signal,
     );
   }
 
   hiveTiles(
     input: {
-      projectId: string;
       minTileQ: number;
       maxTileQ: number;
       minTileR: number;
       maxTileR: number;
       limit?: number | undefined;
+      edgeLimit?: number | undefined;
     },
     signal?: AbortSignal,
   ): Promise<HiveTileResponse> {
@@ -64,14 +61,13 @@ export class HiveClient {
   }
 
   hiveChanges(
-    projectId: string,
     watermark: number,
     signal?: AbortSignal,
   ): Promise<HiveChangesResponse> {
     return this.transport.read(
       HiveChangesResponseSchema,
       '/api/v1/cognition-hive/changes',
-      { projectId, watermark: String(watermark) },
+      { watermark: String(watermark) },
       signal,
     );
   }

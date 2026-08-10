@@ -1,5 +1,6 @@
 import type { ActivityLog } from './activity-log.js';
 import type { NeedsAttention } from './needs-attention.js';
+import { supportErrorCode } from './error-code.js';
 
 export type ActivitySupportWarning = 'ACTIVITY_LOG_WRITE_FAILED';
 
@@ -13,11 +14,6 @@ export interface ActivitySupportProjection {
   transact<T>(operation: () => T): T;
   activityLog: ActivityLog;
   needsAttention: NeedsAttention;
-}
-
-export function supportErrorCode(error: unknown): string {
-  const candidate = error instanceof Error ? error.name : 'UnknownError';
-  return /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(candidate) ? candidate : 'UnknownError';
 }
 
 /**

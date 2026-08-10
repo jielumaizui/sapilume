@@ -1,18 +1,15 @@
 /**
- * Versioned, disposable browser display cache. It never decides permission or
- * deletion eligibility: callers must replace it when the server's current
- * watermark/version facts disagree.
+ * Disposable browser display cache for the one global cognition space.
+ * Records are never permission, deletion, revision, or readiness truth: a
+ * caller may render them only after Core has revalidated the exact key.
  */
 export interface DisplayCacheKey {
   readonly installation: string;
-  readonly projectId: string;
+  readonly userId: string;
   readonly space: 'sources' | 'workshop' | 'hive';
   readonly schemaVersion: number;
   readonly watermark: number;
-  readonly permissionGeneration: number;
-  readonly deletionGeneration: number;
   readonly layoutVersion: number | null;
-  /** Bounded view/filter identity; a cached Hive tile is not a universal map. */
   readonly queryKey: string | null;
 }
 
@@ -24,9 +21,8 @@ export interface DisplayCacheRecord<T> {
 
 export interface DisplayCacheScope {
   readonly installation: string;
-  readonly projectId: string;
+  readonly userId: string;
   readonly space: DisplayCacheKey['space'];
-  /** Required for a bounded view such as a Hive tile. */
   readonly queryKey?: string | null;
 }
 
@@ -39,12 +35,10 @@ export interface DisplayCacheBackend {
 export function displayCacheKey(key: DisplayCacheKey): string {
   return [
     key.installation,
-    key.projectId,
+    key.userId,
     key.space,
     key.schemaVersion,
     key.watermark,
-    key.permissionGeneration,
-    key.deletionGeneration,
     key.layoutVersion ?? 'none',
     key.queryKey ?? 'none',
   ].join('\u0000');
@@ -54,13 +48,12 @@ function latestDisplayCacheKey(scope: DisplayCacheScope): string {
   return [
     'latest',
     scope.installation,
-    scope.projectId,
+    scope.userId,
     scope.space,
     scope.queryKey ?? 'none',
   ].join('\u0000');
 }
 
-/** Node-test backend. Browser integration tests use IndexedDB itself. */
 export class InMemoryDisplayCacheBackend implements DisplayCacheBackend {
   private readonly entries = new Map<string, DisplayCacheRecord<unknown>>();
 
@@ -134,19 +127,16 @@ export class IndexedDisplayCache {
     return this.backend.get<T>(displayCacheKey(key));
   }
 
-  /** Restores only a concrete, versioned record; callers still revalidate it with Core. */
   async readLatest<T>(scope: DisplayCacheScope): Promise<DisplayCacheRecord<T> | null> {
     const pointer = await this.backend.get<DisplayCacheKey>(latestDisplayCacheKey(scope));
     if (pointer === null) return null;
     const key = pointer.value;
     if (
       key.installation !== scope.installation ||
-      key.projectId !== scope.projectId ||
+      key.userId !== scope.userId ||
       key.space !== scope.space ||
       key.queryKey !== (scope.queryKey ?? null)
-    ) {
-      return null;
-    }
+    ) return null;
     return this.read<T>(key);
   }
 
@@ -156,7 +146,7 @@ export class IndexedDisplayCache {
     await this.backend.put(
       latestDisplayCacheKey({
         installation: key.installation,
-        projectId: key.projectId,
+        userId: key.userId,
         space: key.space,
         queryKey: key.queryKey,
       }),
@@ -168,7 +158,7 @@ export class IndexedDisplayCache {
     await this.backend.delete(displayCacheKey(key));
     const latestKey = latestDisplayCacheKey({
       installation: key.installation,
-      projectId: key.projectId,
+      userId: key.userId,
       space: key.space,
       queryKey: key.queryKey,
     });

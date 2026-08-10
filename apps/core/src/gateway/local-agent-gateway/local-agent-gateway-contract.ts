@@ -3,11 +3,7 @@ import type {
   AgentConnectionState,
   AgentObservedState,
 } from '@sapilume/contracts/connector-contract';
-import type { AgentSessionRecord } from '../../adapters/sqlite/agent-session-repository.js';
-import type {
-  ConnectorInboxClaim,
-  ConnectorInboxRecord,
-} from '../../adapters/sqlite/connector-inbox-repository.js';
+import type { AgentSessionRecord } from './agent-session-store.js';
 import type { LocalAgentBinding } from '../../modules/user-control/user-control-contract.js';
 import type { SupportedAgentDescriptor } from './catalog.js';
 
@@ -62,52 +58,6 @@ export interface CodexPluginProbe {
 export interface CodexProbes {
   readonly installation: CodexInstallationProbe;
   readonly plugin: CodexPluginProbe;
-}
-
-/** Narrow store port for the ConnectorInbox (lag_*). */
-export interface ConnectorInboxStore {
-  insertAccepted(input: {
-    identityKey: string;
-    turnId: string;
-    agentRegistrationId: string;
-    connectorInstallationId: string;
-    agentSessionGeneration: number;
-    projectId: string;
-    projectResolution: 'EXACT' | 'AUTHORIZED_DEFAULT';
-    eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED';
-    nativeSessionId: string;
-    nativeTurnId: string;
-    stopCycle: number | null;
-    stopHookActive: boolean | null;
-    bridgeRequestId: string;
-    payloadSha256: string;
-    payload: string;
-    permissionGeneration: number;
-    deletionGenerationObserved: number;
-    occurredAtMs: number | null;
-    capturedAtMs: number;
-  }): ConnectorInboxRecord;
-  get(inboxId: string): ConnectorInboxRecord | null;
-  findByIdentityKey(identityKey: string): ConnectorInboxRecord | null;
-  findStopByBridgeRequest(
-    agentRegistrationId: string,
-    connectorInstallationId: string,
-    nativeSessionId: string,
-    nativeTurnId: string,
-    bridgeRequestId: string,
-  ): ConnectorInboxRecord | null;
-  pendingVolume(): { rows: number; payloadBytes: number };
-  hasEarlierPending(turnId: string, acceptanceSeq: number): boolean;
-  claimSpecific(inboxId: string, leaseMs: number): ConnectorInboxClaim | null;
-  releaseClaim(inboxId: string, claimToken: string, restoreStatus: 'accepted' | 'retry_wait'): void;
-  completeClaimCommitted(
-    inboxId: string,
-    claimToken: string,
-    sourceRevisionId: string | null,
-    sourceGeneration: number | null,
-  ): void;
-  completeClaimDiscarded(inboxId: string, claimToken: string, errorCode: string): void;
-  failClaimTerminal(inboxId: string, claimToken: string, errorCode: string): void;
 }
 
 export class LocalAgentGatewayNotSynced extends Error {
@@ -179,18 +129,6 @@ export function classifyDetection(
     usable: cli.kind === 'usable' || desktop.kind === 'usable',
   };
 }
-
-/** Bilingual user actions for preflight outcomes that need one. */
-export const PREFLIGHT_USER_ACTIONS = {
-  PROJECT_AMBIGUOUS: {
-    zh: 'Sapilume 无法确定当前对话属于哪个项目：请在 Agents 页调整目录/会话映射或默认项目。',
-    en: 'Sapilume cannot tell which project this conversation belongs to: adjust the directory/session mapping or default project on the Agents page.',
-  },
-  PROJECT_UNBOUND: {
-    zh: '当前对话未绑定项目：请在 Agents 页为 Codex 选择默认项目或添加目录映射。',
-    en: 'This conversation is not bound to a project: set a default project for Codex or add a directory mapping on the Agents page.',
-  },
-} as const;
 
 export const PLUGIN_NOT_PROBED: CodexPluginStatus = {
   marketplaceRegistered: false,

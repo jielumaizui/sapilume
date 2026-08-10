@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import {
   replaceAgents,
-  replaceProjectCommand,
+  replaceDataUses,
   replaceUserControl,
 } from './session-state';
 
@@ -14,14 +14,12 @@ function sessionFixture(): ControlCenterSession {
       userId: 'user-1',
       locale: 'en',
       onboardingStep: 'done',
-      defaultProjectId: 'project-1',
     },
-    projects: [{ projectId: 'project-1', name: 'Alpha' }],
     dataUses: [
       { useKind: 'NEW_CONVERSATION_CAPTURE', generation: 1, grants: [] },
       { useKind: 'CONTEXT_DELIVERY', generation: 1, grants: [] },
-      { useKind: 'MANUAL_FILE_IMPORT', generation: 1, grants: [] },
-      { useKind: 'COGNITION_MODEL_PROCESSING', generation: 1, grants: [] },
+      { useKind: 'NEW_FILE_IMPORT', generation: 1, grants: [] },
+      { useKind: 'MODEL_PROCESSING', generation: 1, grants: [] },
     ],
     agents: [],
     needsAttention: [],
@@ -60,24 +58,22 @@ describe('session slice replacement', () => {
     });
 
     expect(next.userControl.locale).toBe('zh');
-    expect(next.projects).toBe(current.projects);
+    expect(next.dataUses).toBe(current.dataUses);
     expect(next.agents).toBe(current.agents);
     expect(next.diagnostics).toBe(current.diagnostics);
   });
 
-  it('replaces UserControl and Projects atomically for a project command', () => {
+  it('replaces only DataUse overviews for a lifecycle command', () => {
     const current = sessionFixture();
-    const next = replaceProjectCommand(current, {
-      userControl: { ...current.userControl, defaultProjectId: 'project-2' },
-      projects: [
-        ...current.projects,
-        { projectId: 'project-2', name: 'Beta' },
-      ],
-    });
+    const nextDataUses = current.dataUses.map((entry) =>
+      entry.useKind === 'CONTEXT_DELIVERY'
+        ? { ...entry, generation: entry.generation + 1 }
+        : entry);
+    const next = replaceDataUses(current, nextDataUses);
 
-    expect(next.userControl.defaultProjectId).toBe('project-2');
-    expect(next.projects.map((project) => project.name)).toEqual(['Alpha', 'Beta']);
-    expect(next.dataUses).toBe(current.dataUses);
+    expect(next.dataUses).toEqual(nextDataUses);
+    expect(next.dataUses).not.toBe(nextDataUses);
+    expect(next.userControl).toBe(current.userControl);
     expect(next.agents).toBe(current.agents);
   });
 
@@ -106,7 +102,7 @@ describe('session slice replacement', () => {
 
     expect(next.agents).toBe(result.agents);
     expect(next.userControl).toBe(current.userControl);
-    expect(next.projects).toBe(current.projects);
+    expect(next.dataUses).toBe(current.dataUses);
     expect(next.needsAttention).toBe(result.needsAttention);
     expect(next.diagnostics).toBe(result.diagnostics);
   });
