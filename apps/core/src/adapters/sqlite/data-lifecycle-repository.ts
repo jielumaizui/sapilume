@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   DataLifecycleStateCorrupt,
+  type DataLifecycleOwnerGenerations,
   type DataLifecycleRepository,
   type SourceDeletionOperation,
   type DeletionBarrier,
@@ -92,6 +93,27 @@ export class SqliteDataLifecycleRepository
     )?.generation ?? 0;
   }
 
+  ownerGenerations(): DataLifecycleOwnerGenerations {
+    const row = this.db.get<{
+      permission_generation: number;
+      deletion_generation: number;
+    }>(
+      `SELECT permission_generation, deletion_generation
+       FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
+    );
+    if (
+      row === undefined
+      || !Number.isSafeInteger(row.permission_generation)
+      || row.permission_generation < 0
+      || !Number.isSafeInteger(row.deletion_generation)
+      || row.deletion_generation < 0
+    ) throw new DataLifecycleStateCorrupt();
+    return {
+      permissionGeneration: row.permission_generation,
+      deletionGeneration: row.deletion_generation,
+    };
+  }
+
   bumpDeletionGeneration(sourceId: string, nowMs: number): number {
     this.db.run(
       `INSERT INTO dl_deletion_generations (target_type, target_key, generation, updated_at_ms)
@@ -102,6 +124,12 @@ export class SqliteDataLifecycleRepository
       sourceId,
       nowMs,
     );
+    if (this.db.run(
+      `UPDATE dl_owner_generation_watermarks
+       SET deletion_generation = deletion_generation + 1, updated_at_ms = ?
+       WHERE metadata_id = 1`,
+      nowMs,
+    ).changes !== 1) throw new DataLifecycleStateCorrupt();
     const generation = this.getDeletionGeneration(sourceId);
     if (generation < 1) throw new DataLifecycleStateCorrupt();
     return generation;

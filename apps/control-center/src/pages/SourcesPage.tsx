@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { SourceFolder, SourceLibraryResponse } from '@sapilume/core/control-center/sources-contract';
+import {
+  SourceLibraryResponseSchema,
+  type SourceFolder,
+  type SourceLibraryResponse,
+} from '@sapilume/core/control-center/sources-contract';
 import { sourcesClient } from '../api/sources-client';
 import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
@@ -9,12 +13,17 @@ import space from '../features/cognition-space/cognition-space.module.css';
 import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
 import { useSession } from '../session/SessionProvider';
-import { displayCache } from '../display-cache/indexed-display-cache';
+import {
+  cacheResponse,
+  purgeSessionCacheSpace,
+  readCachedResponse,
+  sessionCacheRevision,
+} from '../display-cache/read-model-cache';
 import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
 
 export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryProps) {
-  const { session } = useSession();
+  const { refresh, session } = useSession();
   const { openInspector } = useInspector();
   const locale = session?.userControl.locale ?? 'en';
   const [kind, setKind] = useState<'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | ''>('');
@@ -27,14 +36,32 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   const [data, setData] = useState<SourceLibraryResponse | null>(null);
   const [queryError, setQueryError] = useState<unknown | null>(null);
   const [commandError, setCommandError] = useState<unknown | null>(null);
+  const [cacheError, setCacheError] = useState<unknown | null>(null);
   const [busy, setBusy] = useState(false);
   const requestEpoch = useRef(0);
+  const cacheRevision = sessionCacheRevision(session, 'sources');
+  const invalidateSourcesCache = async () => {
+    if (session === null) return;
+    try {
+      await purgeSessionCacheSpace(session, 'sources');
+      setCacheError(null);
+    } catch (failure) {
+      setCacheError(failure);
+    }
+    await refresh().catch(() => undefined);
+  };
 
   const load = async (cursor?: string, signal?: AbortSignal) => {
     const epoch = requestEpoch.current;
+    const queryKey = `${kind || 'all'}:${coverage || 'all'}:${folderId || 'all'}`;
     setBusy(true);
     setQueryError(null);
     try {
+      if (cursor === undefined && session !== null) {
+        const cached = await readCachedResponse(SourceLibraryResponseSchema, 'sources', queryKey)
+          .catch(() => null);
+        if (cached !== null && epoch === requestEpoch.current) setData(cached.value);
+      }
       const next = await sourcesClient.sources({
         cursor,
         sourceKind: kind || undefined,
@@ -43,15 +70,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
       }, signal);
       if (epoch !== requestEpoch.current) return;
       if (cursor === undefined && session !== null) {
-        void displayCache.write({
-          installation: session.controlCenterAddress,
-          userId: session.userControl.userId,
-          space: 'sources',
-          schemaVersion: next.readModel.schemaVersion,
-          watermark: next.readModel.ownerWatermark,
-          layoutVersion: null,
-          queryKey: `${kind || 'all'}:${coverage || 'all'}:${folderId || 'all'}`,
-        }, next).catch(() => undefined);
+        void cacheResponse(session, 'sources', queryKey, next).catch(() => undefined);
       }
       setData((current) => cursor === undefined
         ? next
@@ -69,7 +88,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
     const controller = new AbortController();
     void load(undefined, controller.signal);
     return () => controller.abort();
-  }, [kind, coverage, folderId]);
+  }, [kind, coverage, folderId, cacheRevision]);
   useEffect(() => {
     const controller = new AbortController();
     void sourcesClient.sourceFolders(controller.signal)
@@ -148,6 +167,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
         expectedFolderRevision: selectedFolder.folderRevision,
       });
       setFolders((current) => current.map((folder) => folder.folderId === updated.folderId ? updated : folder));
+      await invalidateSourcesCache();
     } catch (failure) { setCommandError(failure); } finally { setBusy(false); }
   };
   const deleteFolder = async () => {
@@ -171,6 +191,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
           ? { ...row, folderId: parentFolderId }
           : row),
       });
+      await invalidateSourcesCache();
       selectFolder(parentFolderId ?? '');
     } catch (failure) { setCommandError(failure); } finally { setBusy(false); }
   };
@@ -178,6 +199,10 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   const readModel = data?.readModel ?? {
     schemaVersion: 1 as const,
     ownerWatermark: 0,
+    latestWrittenOwnerWatermark: 0,
+    displayCacheGeneration: 0,
+    permissionGeneration: 0,
+    deletionGeneration: 0,
     readiness: 'UPDATING' as const,
     backlogCount: 0,
     lastErrorCode: null,
@@ -251,6 +276,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
         <div className={space.stage}>
           {queryError !== null ? <p role="alert">{commandErrorText(queryError, locale)}</p> : null}
           {commandError !== null ? <p role="alert">{commandErrorText(commandError, locale)}</p> : null}
+          {cacheError !== null ? <p role="alert">{t('displayCacheCleanupFailed', locale)}</p> : null}
           {readModel.readiness === 'FAILED' ? <p role="alert">{readModel.lastErrorCode}</p> : null}
           {data?.exactQuoteReadiness === 'UPDATING' ? (
             <p role="status">{locale === 'zh' ? '原文定位索引正在更新。' : 'Exact-quote targeting is updating.'}</p>
@@ -258,7 +284,9 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
           {data?.exactQuoteReadiness === 'FAILED' ? (
             <p role="alert">{locale === 'zh' ? '原文定位暂不可用。' : 'Exact-quote targeting is unavailable.'}</p>
           ) : null}
-          {rows.length === 0 && !busy ? <p>{t('cognitionEmptySources', locale)}</p> : null}
+          {readModel.readiness === 'CURRENT' && rows.length === 0 && !busy
+            ? <p>{t('cognitionEmptySources', locale)}</p>
+            : null}
           <VirtualWindow
             items={rows}
             rowHeight={92}

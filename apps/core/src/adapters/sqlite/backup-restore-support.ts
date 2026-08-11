@@ -359,7 +359,6 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
 
   db.run('DELETE FROM app_projection_work_receipts');
   db.run('DELETE FROM app_gap_marker_projection_receipts');
-  db.run('DELETE FROM app_projection_changes');
   db.run('DELETE FROM app_source_library_rows');
   db.run('DELETE FROM app_cognition_workshop_rows');
   db.run('DELETE FROM app_cognition_hive_edges');
@@ -372,12 +371,20 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
            row_number() OVER (ORDER BY source_id), 'pending', ?, ? FROM se_sources`, now, now);
   db.run(`INSERT INTO app_projection_work_receipts
     (projection_kind, receipt_id, owner_kind, owner_object_id, owner_watermark, status, due_at_ms, created_at_ms)
-    SELECT 'WORKSHOP', 'restore-operation:' || operation_id, 'COGNITION_OPERATION', operation_id,
+    SELECT 'WORKSHOP', 'restore-operation:' || operation_id, 'OPERATION', operation_id,
            row_number() OVER (ORDER BY operation_id), 'pending', ?, ? FROM cg_operations`, now, now);
   db.run(`INSERT INTO app_projection_work_receipts
     (projection_kind, receipt_id, owner_kind, owner_object_id, owner_watermark, status, due_at_ms, created_at_ms)
     SELECT 'HIVE', 'restore-cognition:' || cognition_id, 'COGNITION', cognition_id,
-           row_number() OVER (ORDER BY cognition_id), 'pending', ?, ? FROM cg_cognitions`, now, now);
+           row_number() OVER (ORDER BY cognition_id), 'pending', ?, ? FROM cg_cognitions
+    WHERE lifecycle_state='ACTIVE'`, now, now);
+  db.run(`INSERT INTO app_projection_work_receipts
+    (projection_kind, receipt_id, owner_kind, owner_object_id, owner_watermark, status, due_at_ms, created_at_ms)
+    SELECT 'HIVE', 'restore-relation:' || relation_id, 'RELATION', relation_id,
+           (SELECT count(*) FROM cg_cognitions WHERE lifecycle_state='ACTIVE')
+             + row_number() OVER (ORDER BY relation_id),
+           'pending', ?, ? FROM cg_relations
+    WHERE lifecycle_state='ACTIVE'`, now, now);
   db.run(`INSERT INTO app_cognition_fts_work_receipts
     (receipt_id, owner_kind, owner_object_id, owner_watermark, supersedes_revision_id, status, due_at_ms, created_at_ms)
     SELECT 'restore-revision:' || r.cognitive_revision_id, 'COGNITION_REVISION', r.cognitive_revision_id,
@@ -389,6 +396,12 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
       WHERE w.projection_kind=app_projection_watermarks.projection_kind)=0 THEN 'CURRENT' ELSE 'UPDATING' END,
     backlog_count=(SELECT count(*) FROM app_projection_work_receipts w
       WHERE w.projection_kind=app_projection_watermarks.projection_kind),
+    pending_count=(SELECT count(*) FROM app_projection_work_receipts w
+      WHERE w.projection_kind=app_projection_watermarks.projection_kind),
+    processing_count=0, failed_count=0,
+    latest_written_owner_watermark=(SELECT COALESCE(MAX(owner_watermark), 0)
+      FROM app_projection_work_receipts w
+      WHERE w.projection_kind=app_projection_watermarks.projection_kind),
     last_error_code=NULL, updated_at_ms=?`, now);
   db.run(`UPDATE app_cognition_fts_watermark SET owner_watermark=0,
     readiness=CASE WHEN (SELECT count(*) FROM app_cognition_fts_work_receipts)=0 THEN 'CURRENT' ELSE 'UPDATING' END,
@@ -398,7 +411,8 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
     latest_written_owner_watermark=(SELECT COALESCE(MAX(owner_watermark), 0)
       FROM app_cognition_fts_work_receipts),
     updated_at_ms=?`, now);
-  db.run(`UPDATE app_cognition_hive_layout_meta SET layout_version=layout_version+1, updated_at_ms=?`, now);
+  db.run(`UPDATE app_cognition_hive_layout_meta
+    SET layout_version=layout_version+1, next_position_seq=0, updated_at_ms=?`, now);
   db.run(`UPDATE app_display_cache_epochs SET epoch=epoch+1, updated_at_ms=?`, now);
 }
 
@@ -421,6 +435,18 @@ export function reconcileRestoredDatabase(input: {
       now,
     );
     reconcileDeletionState(input.staging, input.current, now);
+    if (input.staging.run(
+      `UPDATE dl_owner_generation_watermarks
+       SET permission_generation = (
+             SELECT COALESCE(SUM(current_generation), 0) FROM dl_data_use_generations
+           ),
+           deletion_generation = (
+             SELECT COALESCE(SUM(generation), 0) FROM dl_deletion_generations
+           ),
+           updated_at_ms = ?
+       WHERE metadata_id = 1`,
+      now,
+    ).changes !== 1) throw new Error('staging owner generation metadata missing');
     discardRestoredWorkAndProjections(input.staging, now);
     // Archive owner-work is never current external authority. Restore the
     // verified live cleanup ledger only after archive work has been retired,

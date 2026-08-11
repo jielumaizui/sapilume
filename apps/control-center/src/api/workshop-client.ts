@@ -1,12 +1,10 @@
 import {
   BrowserCognitionCommandResponseSchema,
   CognitionOrganizationResponseSchema,
-  WorkshopChangesResponseSchema,
   WorkshopDetailResponseSchema,
   WorkshopResponseSchema,
   type BrowserCognitionCommandResponse,
   type CognitionOrganizationResponse,
-  type WorkshopChangesResponse,
   type WorkshopDetailResponse,
   type WorkshopResponse,
 } from '@sapilume/core/control-center/workshop-contract';
@@ -61,18 +59,6 @@ export class WorkshopClient {
       WorkshopResponseSchema,
       '/api/v1/cognition-operations',
       queryOf(input),
-      signal,
-    );
-  }
-
-  workshopChanges(
-    watermark: number,
-    signal?: AbortSignal,
-  ): Promise<WorkshopChangesResponse> {
-    return this.transport.read(
-      WorkshopChangesResponseSchema,
-      '/api/v1/cognition-operations/changes',
-      { watermark: String(watermark) },
       signal,
     );
   }

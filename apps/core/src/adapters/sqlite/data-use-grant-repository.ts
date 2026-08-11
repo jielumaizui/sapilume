@@ -52,6 +52,12 @@ export abstract class SqliteDataUseGrantRepository {
       nowMs,
       useKind,
     ).changes !== 1) throw new DataLifecycleStateCorrupt();
+    if (this.db.run(
+      `UPDATE dl_owner_generation_watermarks
+       SET permission_generation = permission_generation + 1, updated_at_ms = ?
+       WHERE metadata_id = 1`,
+      nowMs,
+    ).changes !== 1) throw new DataLifecycleStateCorrupt();
     const generation = this.getUseGeneration(useKind);
     if (generation === null || generation < 1) throw new DataLifecycleStateCorrupt();
     return generation;

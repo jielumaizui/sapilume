@@ -11,7 +11,6 @@ import {
   SourceFolderSchema,
   SourceFoldersResponseSchema,
   SourceOrganizationResponseSchema,
-  SourceLibraryChangesResponseSchema,
   SourceLibraryResponseSchema,
   type SourceDeleteOperationResponse,
   type SourceDeletePreviewResponse,
@@ -22,7 +21,6 @@ import {
   type SourceFolder,
   type SourceFoldersResponse,
   type SourceOrganizationResponse,
-  type SourceLibraryChangesResponse,
   type SourceLibraryResponse,
 } from '@sapilume/core/control-center/sources-contract';
 import {
@@ -134,18 +132,6 @@ export class SourcesClient {
       SourceDetailResponseSchema,
       `/api/v1/sources/${encodeURIComponent(sourceId)}`,
       queryOf(input),
-      signal,
-    );
-  }
-
-  sourceChanges(
-    watermark: number,
-    signal?: AbortSignal,
-  ): Promise<SourceLibraryChangesResponse> {
-    return this.transport.read(
-      SourceLibraryChangesResponseSchema,
-      '/api/v1/sources/changes',
-      { watermark: String(watermark) },
       signal,
     );
   }

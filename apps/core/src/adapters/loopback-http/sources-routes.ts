@@ -18,7 +18,6 @@ import {
   UpdateSourceFolderCommandSchema,
   SourceDetailResponseSchema,
   SourceFileImportResponseSchema,
-  SourceLibraryChangesResponseSchema,
   SourceLibraryResponseSchema,
 } from './contracts/sources.js';
 import type { VerticalRouteContext } from './route-context.js';
@@ -94,7 +93,7 @@ type SourcesRouteContext = VerticalRouteContext<
   | 'activityLog'
   | 'configurationCatalog'
   | 'dataLifecycle'
-  | 'readModelStore'
+  | 'readModelStatus'
   | 'sourceDeletionCommands'
   | 'sourceEvidence'
   | 'sourceIngestion'
@@ -221,7 +220,7 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
         ? encodeCursor({ receivedAtMs: last.receivedAtMs, sourceId: last.sourceId })
         : null,
       exactQuoteReadiness: options.sourceEvidence.exactQuoteIndexReadiness(),
-      readModel: options.readModelStore.status('sources'),
+      readModel: options.readModelStatus.status('sources'),
     });
   });
 
@@ -290,24 +289,6 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
       }
       throw error;
     }
-  });
-
-  app.get('/api/v1/sources/changes', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({
-      watermark: z.coerce.number().int().min(0).default(0),
-      limit: z.coerce.number().int().min(1).max(500).default(200),
-    }).strict().safeParse(request.query);
-    if (!parsed.success) return sendError(reply, 400, 'SOURCE_CHANGE_INVALID');
-    const changes = options.readModelStore.receiptChanges('sources', parsed.data.watermark, parsed.data.limit);
-    return SourceLibraryChangesResponseSchema.parse({
-      watermark: changes.watermark,
-      changes: changes.changes.map((change) => {
-        const row = options.sourceLibraryReadModel.row(change.entityId);
-        return { kind: row === null ? 'delete' : 'upsert', sourceId: change.entityId, row };
-      }),
-      readModel: options.readModelStore.status('sources'),
-    });
   });
 
   app.get('/api/v1/sources/:sourceId/delete-status', async (request, reply) => {

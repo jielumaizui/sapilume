@@ -1,322 +1,217 @@
 import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
-import { layoutHive, type HiveLayoutInput } from './hive-layout.js';
-import type { HiveCell, HiveChange, HiveEdge, HiveTile } from './read-model-contract.js';
-import type { ReadModelProjectionChange, ReadModelStore } from './read-model-store.js';
-
-interface CellRow {
-  cognition_id: string;
-  cognitive_revision_id: string;
-  title: string;
-  cognition_type: string;
-  axial_q: number;
-  axial_r: number;
-  tile_q: number;
-  tile_r: number;
-  layout_version: number;
-}
-
-interface EdgeRow {
-  relation_id: string;
-  cognition_id: string;
-  related_cognition_id: string;
-  relation_type: string;
-  related_axial_q?: number;
-  related_axial_r?: number;
-}
-
-interface PersistedEdgeRow {
-  relation_id: string;
-  cognition_id: string;
-  related_cognition_id: string;
-  relation_type: string;
-}
+import type {
+  CognitionRelationType,
+  CognitionType,
+} from '../../modules/cognition/cognition-domain-contract.js';
+import { hiveCoordinateForPosition, shortestHivePath } from './hive-layout.js';
+import type {
+  HiveCell,
+  HiveEdge,
+  HiveEdgeOmissionReason,
+  HiveTile,
+} from './read-model-contract.js';
 
 interface CurrentCognitionRow {
   cognition_id: string;
   cognitive_revision_id: string;
   statement: string;
-  cognition_type: string;
+  cognition_type: CognitionType;
+  position_seq: number | null;
 }
+
+interface EdgeViewportRow {
+  relation_id: string;
+  cognition_id: string;
+  related_cognition_id: string;
+  relation_type: CognitionRelationType;
+  source_q: number;
+  source_r: number;
+  target_q: number;
+  target_r: number;
+}
+
+const TILE_SIZE = 8;
+const HIVE_CELL_LIMIT = 1_200;
+const HIVE_EDGE_LIMIT = 2_400;
+const HIVE_EXTERNAL_LIMIT = 600;
+const HIVE_EDGE_PATH_LIMIT = 256;
+const HIVE_TOTAL_PATH_LIMIT = 8_192;
+const HIVE_WRITE_BATCH_SIZE = 1_000;
+export const HIVE_VIEWPORT_EDGES_SQL = `WITH
+  selected(cognition_id) AS MATERIALIZED (
+    SELECT CAST(value AS TEXT) FROM json_each(?)
+  ),
+  forward AS (
+    SELECT edge.relation_id, edge.cognition_id, edge.related_cognition_id, edge.relation_type
+    FROM selected
+    CROSS JOIN app_cognition_hive_edges AS edge INDEXED BY app_cognition_hive_edges_from
+      ON edge.cognition_id = selected.cognition_id
+    ORDER BY edge.relation_id
+    LIMIT ?
+  ),
+  reverse AS (
+    SELECT edge.relation_id, edge.cognition_id, edge.related_cognition_id, edge.relation_type
+    FROM selected
+    CROSS JOIN app_cognition_hive_edges AS edge INDEXED BY app_cognition_hive_edges_to
+      ON edge.related_cognition_id = selected.cognition_id
+    WHERE NOT EXISTS (
+      SELECT 1 FROM selected AS source WHERE source.cognition_id = edge.cognition_id
+    )
+    ORDER BY edge.relation_id
+    LIMIT ?
+  ),
+  viewport_edges AS (
+    SELECT * FROM forward
+    UNION ALL
+    SELECT * FROM reverse
+  )
+  SELECT edge.relation_id, edge.cognition_id, edge.related_cognition_id, edge.relation_type,
+         source.axial_q AS source_q, source.axial_r AS source_r,
+         target.axial_q AS target_q, target.axial_r AS target_r
+  FROM viewport_edges AS edge
+  JOIN app_cognition_hive_cells AS source ON source.cognition_id = edge.cognition_id
+  JOIN app_cognition_hive_cells AS target ON target.cognition_id = edge.related_cognition_id
+  ORDER BY edge.relation_id LIMIT ?`;
 
 function shortTitle(statement: string): string {
   const compact = statement.normalize('NFC').trim().replaceAll(/\s+/gu, ' ');
-  return compact.length <= 120 ? compact : `${compact.slice(0, 117)}…`;
+  if (compact.length === 0) throw new Error('HIVE_CELL_TITLE_EMPTY');
+  const scalars = [...compact];
+  return scalars.length <= 120 ? compact : `${scalars.slice(0, 117).join('')}…`;
 }
 
-function toCell(row: CellRow): HiveCell {
-  return {
-    cognitionId: row.cognition_id,
-    cognitiveRevisionId: row.cognitive_revision_id,
-    title: row.title,
-    cognitionType: row.cognition_type,
-    axialQ: row.axial_q,
-    axialR: row.axial_r,
-    tileQ: row.tile_q,
-    tileR: row.tile_r,
-    layoutVersion: row.layout_version,
-  };
-}
-
-function cellIsCurrent(alias: string): string {
-  return `EXISTS (
-    SELECT 1 FROM cg_cognitions AS cognition
-    JOIN cg_revisions AS revision
-      ON revision.cognitive_revision_id = cognition.current_revision_id
-    WHERE cognition.cognition_id = ${alias}.cognition_id
-      AND cognition.current_revision_id = ${alias}.cognitive_revision_id
-      AND cognition.lifecycle_state = 'ACTIVE'
-      AND revision.lifecycle_state = 'ACTIVE'
-  )`;
-}
-
-/** Rebuildable global Hive display cache; Cognition remains graph truth. */
+/** Rebuildable global Hive display projection; Cognition remains graph truth. */
 export class CognitionHiveReadModel {
-  constructor(
-    private readonly db: SqliteDatabase,
-    private readonly store: ReadModelStore,
-  ) {}
+  constructor(private readonly db: SqliteDatabase) {}
 
-  applyCognition(cognitionId: string, nowMs = Date.now()): readonly ReadModelProjectionChange[] {
-    const persisted = this.db.get<CellRow>(
-      `SELECT cognition_id, cognitive_revision_id, title, cognition_type,
-              axial_q, axial_r, tile_q, tile_r, layout_version
-       FROM app_cognition_hive_cells WHERE cognition_id = ?`,
-      cognitionId,
-    );
-    const current = this.db.get<CurrentCognitionRow>(
+  applyCognitions(cognitionIds: readonly string[], nowMs = Date.now()): void {
+    const ids = [...new Set(cognitionIds)];
+    if (ids.length === 0) return;
+    const payload = JSON.stringify(ids);
+    const current = this.db.all<CurrentCognitionRow>(
       `SELECT cognition.cognition_id, revision.cognitive_revision_id,
-              revision.statement, revision.cognition_type
-       FROM cg_cognitions AS cognition
-       JOIN cg_revisions AS revision
-         ON revision.cognitive_revision_id = cognition.current_revision_id
-       WHERE cognition.cognition_id = ?
-         AND cognition.lifecycle_state = 'ACTIVE'
-         AND revision.lifecycle_state = 'ACTIVE'`,
-      cognitionId,
+              revision.statement, revision.cognition_type, cell.position_seq
+       FROM json_each(?) AS selected
+       JOIN cg_cognitions AS cognition ON cognition.cognition_id = CAST(selected.value AS TEXT)
+       JOIN cg_revisions AS revision ON revision.cognitive_revision_id = cognition.current_revision_id
+       LEFT JOIN app_cognition_hive_cells AS cell ON cell.cognition_id = cognition.cognition_id
+       WHERE cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'`,
+      payload,
     );
-    if (current === undefined) {
-      if (persisted === undefined) return [];
-      this.db.run('DELETE FROM app_cognition_hive_cells WHERE cognition_id = ?', cognitionId);
-      this.advanceLayoutVersion(nowMs);
-      return [{ entityId: cognitionId, kind: 'delete' }];
+    const currentById = new Map(current.map((row) => [row.cognition_id, row]));
+    const missing = ids.filter((id) => !currentById.has(id));
+    if (missing.length > 0) {
+      this.db.run(
+        `DELETE FROM app_cognition_hive_cells
+         WHERE cognition_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`,
+        JSON.stringify(missing),
+      );
     }
 
-    const title = shortTitle(current.statement);
-    const desiredEdges = this.currentIncidentEdges(cognitionId);
-    const existingEdges = this.persistedIncidentEdges(cognitionId);
-    const cellChanged = persisted === undefined
-      || persisted.cognitive_revision_id !== current.cognitive_revision_id
-      || persisted.title !== title
-      || persisted.cognition_type !== current.cognition_type;
-    const edgesChanged = JSON.stringify(existingEdges) !== JSON.stringify(desiredEdges);
-    if (!cellChanged && !edgesChanged) return [];
+    const persisted = new Map(current.flatMap((row) =>
+      row.position_seq === null ? [] : [[row.cognition_id, row.position_seq] as const],
+    ));
+    // Receipt watermark order, not the current scheduler batch size, owns the
+    // stable append order. Full rebuilds reset the layout epoch in migration/
+    // restore; incremental projection never moves an existing cell.
+    const newIds = ids.filter((id) => currentById.has(id) && !persisted.has(id));
+    const layout = newIds.length > 0
+      ? this.db.get<{ layout_version: number; first_position: number }>(
+        `UPDATE app_cognition_hive_layout_meta
+         SET next_position_seq = next_position_seq + ?, updated_at_ms = ?
+         WHERE metadata_id = 1
+         RETURNING layout_version, next_position_seq - ? AS first_position`,
+        newIds.length,
+        nowMs,
+        newIds.length,
+      )
+      : this.db.get<{ layout_version: number; first_position: number }>(
+        `SELECT layout_version, next_position_seq AS first_position
+         FROM app_cognition_hive_layout_meta WHERE metadata_id = 1`,
+      );
+    if (layout === undefined) throw new Error('HIVE_LAYOUT_STATE_CORRUPT');
+    for (const [index, id] of newIds.entries()) persisted.set(id, layout.first_position + index);
 
-    const layoutVersion = this.advanceLayoutVersion(nowMs);
-    if (persisted === undefined) {
-      const input: HiveLayoutInput = {
-        cognitionId,
-        cognitiveRevisionId: current.cognitive_revision_id,
-        title,
-        cognitionType: current.cognition_type,
+    const rows = current.map((row) => {
+      const position = persisted.get(row.cognition_id);
+      if (position === undefined) throw new Error('HIVE_LAYOUT_STATE_CORRUPT');
+      const coordinate = hiveCoordinateForPosition(position);
+      return {
+        cognitionId: row.cognition_id,
+        revisionId: row.cognitive_revision_id,
+        title: shortTitle(row.statement),
+        cognitionType: row.cognition_type,
+        q: coordinate.q,
+        r: coordinate.r,
+        tileQ: Math.floor(coordinate.q / TILE_SIZE),
+        tileR: Math.floor(coordinate.r / TILE_SIZE),
+        layoutVersion: layout.layout_version,
+        position,
       };
-      const cell = layoutHive([input], [], layoutVersion, {
-        isExternallyOccupied: ({ q, r }) => this.db.get(
-          'SELECT 1 FROM app_cognition_hive_cells WHERE axial_q = ? AND axial_r = ?',
-          q,
-          r,
-        ) !== undefined,
-      }).cells[0]!;
+    });
+    for (let offset = 0; offset < rows.length; offset += HIVE_WRITE_BATCH_SIZE) {
       this.db.run(
         `INSERT INTO app_cognition_hive_cells (
            cognition_id, cognitive_revision_id, title, cognition_type,
-           axial_q, axial_r, tile_q, tile_r, layout_version, row_updated_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        cell.cognitionId,
-        cell.cognitiveRevisionId,
-        cell.title,
-        cell.cognitionType,
-        cell.axialQ,
-        cell.axialR,
-        cell.tileQ,
-        cell.tileR,
-        cell.layoutVersion,
+           axial_q, axial_r, tile_q, tile_r, layout_version, row_updated_at_ms, position_seq
+         )
+         SELECT json_extract(value, '$.cognitionId'), json_extract(value, '$.revisionId'),
+                json_extract(value, '$.title'), json_extract(value, '$.cognitionType'),
+                json_extract(value, '$.q'), json_extract(value, '$.r'),
+                json_extract(value, '$.tileQ'), json_extract(value, '$.tileR'),
+                json_extract(value, '$.layoutVersion'), ?, json_extract(value, '$.position')
+         FROM json_each(?) WHERE 1
+         ON CONFLICT(cognition_id) DO UPDATE SET
+           cognitive_revision_id=excluded.cognitive_revision_id, title=excluded.title,
+           cognition_type=excluded.cognition_type, layout_version=excluded.layout_version,
+           row_updated_at_ms=excluded.row_updated_at_ms`,
         nowMs,
-      );
-    } else {
-      this.db.run(
-        `UPDATE app_cognition_hive_cells
-         SET cognitive_revision_id = ?, title = ?, cognition_type = ?,
-             layout_version = ?, row_updated_at_ms = ?
-         WHERE cognition_id = ?`,
-        current.cognitive_revision_id,
-        title,
-        current.cognition_type,
-        layoutVersion,
-        nowMs,
-        cognitionId,
+        JSON.stringify(rows.slice(offset, offset + HIVE_WRITE_BATCH_SIZE)),
       );
     }
+
+  }
+
+  /** Project accepted revision relations independently from cell changes. */
+  applyRelations(relationIds: readonly string[]): void {
+    const ids = [...new Set(relationIds)];
+    if (ids.length === 0) return;
+    const payload = JSON.stringify(ids);
     this.db.run(
-      'DELETE FROM app_cognition_hive_edges WHERE cognition_id = ? OR related_cognition_id = ?',
-      cognitionId,
-      cognitionId,
+      `DELETE FROM app_cognition_hive_edges
+       WHERE relation_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`,
+      payload,
     );
-    for (const edge of this.currentIncidentEdges(cognitionId)) {
-      this.db.run(
-        `INSERT INTO app_cognition_hive_edges (
-           relation_id, cognition_id, related_cognition_id, relation_type
-         ) VALUES (?, ?, ?, ?)`,
-        edge.relation_id,
-        edge.cognition_id,
-        edge.related_cognition_id,
-        edge.relation_type,
-      );
-    }
-    return [{ entityId: cognitionId, kind: 'upsert' }];
-  }
-
-  private advanceLayoutVersion(nowMs: number): number {
-    const version = (this.db.get<{ layout_version: number }>(
-      'SELECT layout_version FROM app_cognition_hive_layout_meta WHERE metadata_id = 1',
-    )?.layout_version ?? 1) + 1;
     this.db.run(
-      `UPDATE app_cognition_hive_layout_meta
-       SET layout_version = ?, updated_at_ms = ? WHERE metadata_id = 1`,
-      version,
-      nowMs,
+      `INSERT INTO app_cognition_hive_edges (
+         relation_id, cognition_id, related_cognition_id, relation_type
+       )
+       SELECT relation.relation_id, source.cognition_id,
+              target.cognition_id, relation.relation_type
+       FROM json_each(?) AS selected
+       JOIN cg_relations AS relation
+         ON relation.relation_id = CAST(selected.value AS TEXT)
+        AND relation.lifecycle_state = 'ACTIVE'
+       JOIN cg_revisions AS source
+         ON source.cognitive_revision_id = relation.from_revision_id
+        AND source.lifecycle_state = 'ACTIVE'
+       JOIN cg_revisions AS target
+         ON target.cognitive_revision_id = relation.to_revision_id
+        AND target.lifecycle_state = 'ACTIVE'
+       JOIN cg_cognitions AS source_owner
+         ON source_owner.cognition_id = source.cognition_id
+        AND source_owner.current_revision_id = source.cognitive_revision_id
+        AND source_owner.lifecycle_state = 'ACTIVE'
+       JOIN cg_cognitions AS target_owner
+         ON target_owner.cognition_id = target.cognition_id
+        AND target_owner.current_revision_id = target.cognitive_revision_id
+        AND target_owner.lifecycle_state = 'ACTIVE'
+       JOIN app_cognition_hive_cells AS source_cell
+         ON source_cell.cognition_id = source.cognition_id
+       JOIN app_cognition_hive_cells AS target_cell
+         ON target_cell.cognition_id = target.cognition_id`,
+      payload,
     );
-    return version;
-  }
-
-  private persistedIncidentEdges(cognitionId: string): readonly PersistedEdgeRow[] {
-    return this.db.all<PersistedEdgeRow>(
-      `SELECT relation_id, cognition_id, related_cognition_id, relation_type
-       FROM app_cognition_hive_edges
-       WHERE cognition_id = ? OR related_cognition_id = ?
-       ORDER BY relation_id`,
-      cognitionId,
-      cognitionId,
-    );
-  }
-
-  private currentIncidentEdges(cognitionId: string): readonly PersistedEdgeRow[] {
-    return this.db.all<PersistedEdgeRow>(
-      `SELECT relation.relation_id,
-              source.cognition_id AS cognition_id,
-              target.cognition_id AS related_cognition_id,
-              relation.relation_type
-       FROM cg_relations AS relation
-       JOIN cg_revisions AS source ON source.cognitive_revision_id = relation.from_revision_id
-       JOIN cg_revisions AS target ON target.cognitive_revision_id = relation.to_revision_id
-       JOIN cg_cognitions AS source_cognition
-         ON source_cognition.cognition_id = source.cognition_id
-        AND source_cognition.current_revision_id = source.cognitive_revision_id
-       JOIN cg_cognitions AS target_cognition
-         ON target_cognition.cognition_id = target.cognition_id
-        AND target_cognition.current_revision_id = target.cognitive_revision_id
-       JOIN app_cognition_hive_cells AS source_cell ON source_cell.cognition_id = source.cognition_id
-       JOIN app_cognition_hive_cells AS target_cell ON target_cell.cognition_id = target.cognition_id
-       WHERE relation.lifecycle_state = 'ACTIVE'
-         AND source_cognition.lifecycle_state = 'ACTIVE'
-         AND target_cognition.lifecycle_state = 'ACTIVE'
-         AND (source.cognition_id = ? OR target.cognition_id = ?)
-       ORDER BY relation.relation_id`,
-      cognitionId,
-      cognitionId,
-    );
-  }
-
-  rebuild(nowMs = Date.now()): number {
-    const inputs = this.db.all<{
-      cognition_id: string;
-      cognitive_revision_id: string;
-      statement: string;
-      cognition_type: string;
-    }>(
-      `SELECT cognition.cognition_id, revision.cognitive_revision_id,
-              revision.statement, revision.cognition_type
-       FROM cg_cognitions AS cognition
-       JOIN cg_revisions AS revision
-         ON revision.cognitive_revision_id = cognition.current_revision_id
-       WHERE cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'
-       ORDER BY cognition.cognition_id`,
-    ).map((row): HiveLayoutInput => ({
-      cognitionId: row.cognition_id,
-      cognitiveRevisionId: row.cognitive_revision_id,
-      title: shortTitle(row.statement),
-      cognitionType: row.cognition_type,
-    }));
-    const edges = this.db.all<{
-      relation_id: string;
-      from_cognition_id: string;
-      to_cognition_id: string;
-      relation_type: string;
-    }>(
-      `SELECT relation.relation_id,
-              source.cognition_id AS from_cognition_id,
-              target.cognition_id AS to_cognition_id,
-              relation.relation_type
-       FROM cg_relations AS relation
-       JOIN cg_revisions AS source ON source.cognitive_revision_id = relation.from_revision_id
-       JOIN cg_revisions AS target ON target.cognitive_revision_id = relation.to_revision_id
-       JOIN cg_cognitions AS source_cognition
-         ON source_cognition.cognition_id = source.cognition_id
-        AND source_cognition.current_revision_id = source.cognitive_revision_id
-       JOIN cg_cognitions AS target_cognition
-         ON target_cognition.cognition_id = target.cognition_id
-        AND target_cognition.current_revision_id = target.cognitive_revision_id
-       WHERE relation.lifecycle_state = 'ACTIVE'
-         AND source_cognition.lifecycle_state = 'ACTIVE'
-         AND target_cognition.lifecycle_state = 'ACTIVE'
-       ORDER BY relation.relation_id`,
-    ).map((row): HiveEdge => ({
-      relationId: row.relation_id,
-      cognitionId: row.from_cognition_id,
-      relatedCognitionId: row.to_cognition_id,
-      relation: row.relation_type,
-    }));
-    const currentVersion = this.db.get<{ layout_version: number }>(
-      'SELECT layout_version FROM app_cognition_hive_layout_meta WHERE metadata_id = 1',
-    )?.layout_version ?? 1;
-    const layout = layoutHive(inputs, edges, currentVersion + 1);
-    this.db.run('DELETE FROM app_cognition_hive_edges');
-    this.db.run('DELETE FROM app_cognition_hive_cells');
-    for (const cell of layout.cells) {
-      this.db.run(
-        `INSERT INTO app_cognition_hive_cells (
-           cognition_id, cognitive_revision_id, title, cognition_type,
-           axial_q, axial_r, tile_q, tile_r, layout_version, row_updated_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        cell.cognitionId,
-        cell.cognitiveRevisionId,
-        cell.title,
-        cell.cognitionType,
-        cell.axialQ,
-        cell.axialR,
-        cell.tileQ,
-        cell.tileR,
-        cell.layoutVersion,
-        nowMs,
-      );
-    }
-    for (const edge of layout.edges) {
-      this.db.run(
-        `INSERT INTO app_cognition_hive_edges (
-           relation_id, cognition_id, related_cognition_id, relation_type
-         ) VALUES (?, ?, ?, ?)`,
-        edge.relationId,
-        edge.cognitionId,
-        edge.relatedCognitionId,
-        edge.relation,
-      );
-    }
-    this.db.run(
-      `UPDATE app_cognition_hive_layout_meta
-       SET layout_version = ?, updated_at_ms = ? WHERE metadata_id = 1`,
-      currentVersion + 1,
-      nowMs,
-    );
-    return layout.cells.length;
   }
 
   tile(input: {
@@ -330,55 +225,117 @@ export class CognitionHiveReadModel {
     const layoutVersion = this.db.get<{ layout_version: number }>(
       'SELECT layout_version FROM app_cognition_hive_layout_meta WHERE metadata_id = 1',
     )?.layout_version ?? 1;
-    const cells = this.db.all<CellRow>(
-      `SELECT cognition_id, cognitive_revision_id, title, cognition_type,
-              axial_q, axial_r, tile_q, tile_r, layout_version
-       FROM app_cognition_hive_cells AS cell
+    const cells = this.db.all<HiveCell>(
+      `SELECT cognition_id AS cognitionId,
+              cognitive_revision_id AS cognitiveRevisionId,
+              title, cognition_type AS cognitionType,
+              axial_q AS axialQ, axial_r AS axialR,
+              tile_q AS tileQ, tile_r AS tileR,
+              layout_version AS layoutVersion
+       FROM app_cognition_hive_cells
        WHERE tile_q BETWEEN ? AND ? AND tile_r BETWEEN ? AND ?
-         AND ${cellIsCurrent('cell')}
-       ORDER BY cognition_id LIMIT ?`,
+       ORDER BY tile_q, tile_r, cognition_id LIMIT ?`,
       input.minTileQ,
       input.maxTileQ,
       input.minTileR,
       input.maxTileR,
-      input.limit,
-    ).map(toCell);
-    if (cells.length === 0) return { layoutVersion, cells, edges: [] };
-    const ids = cells.map((cell) => cell.cognitionId);
-    const placeholders = ids.map(() => '?').join(', ');
-    const edges = this.db.all<EdgeRow>(
-      `SELECT edge.relation_id, edge.cognition_id, edge.related_cognition_id,
-              edge.relation_type, related.axial_q AS related_axial_q,
-              related.axial_r AS related_axial_r
-       FROM app_cognition_hive_edges AS edge
-       JOIN app_cognition_hive_cells AS related
-         ON related.cognition_id = CASE
-           WHEN edge.cognition_id IN (${placeholders})
-             THEN edge.related_cognition_id ELSE edge.cognition_id END
-       WHERE edge.cognition_id IN (${placeholders})
-          OR edge.related_cognition_id IN (${placeholders})
-       ORDER BY edge.relation_id LIMIT ?`,
-      ...ids,
-      ...ids,
-      ...ids,
-      input.edgeLimit ?? 2_400,
-    ).map((row): HiveEdge => ({
-      relationId: row.relation_id,
-      cognitionId: row.cognition_id,
-      relatedCognitionId: row.related_cognition_id,
-      relation: row.relation_type,
-      ...(row.related_axial_q === undefined ? {} : { relatedAxialQ: row.related_axial_q }),
-      ...(row.related_axial_r === undefined ? {} : { relatedAxialR: row.related_axial_r }),
-    }));
-    return { layoutVersion, cells, edges };
+      Math.min(input.limit, HIVE_CELL_LIMIT),
+    );
+    const requestedEdgeLimit = Math.min(input.edgeLimit ?? HIVE_EDGE_LIMIT, HIVE_EDGE_LIMIT);
+    if (cells.length === 0) return {
+      layoutVersion,
+      cells,
+      edges: [],
+      edgeWindow: {
+        requestedLimit: requestedEdgeLimit,
+        returnedCount: 0,
+        hasMore: false,
+        pathsOmitted: false,
+        omissionReasons: [],
+      },
+    };
+    const selected = new Set(cells.map((cell) => cell.cognitionId));
+    const payload = JSON.stringify([...selected]);
+    const probeEdgeLimit = requestedEdgeLimit + 1;
+    const rows = this.db.all<EdgeViewportRow>(
+      HIVE_VIEWPORT_EDGES_SQL,
+      payload,
+      probeEdgeLimit,
+      probeEdgeLimit,
+      probeEdgeLimit,
+    );
+    const externalIds = new Set<string>();
+    const edges: HiveEdge[] = [];
+    const omissionReasons = new Set<HiveEdgeOmissionReason>();
+    let pathPoints = 0;
+    let hasMore = rows.length > requestedEdgeLimit;
+    let pathsOmitted = false;
+    const endpointCounts = new Map<string, number>();
+    for (const row of rows) {
+      endpointCounts.set(row.cognition_id, (endpointCounts.get(row.cognition_id) ?? 0) + 1);
+      endpointCounts.set(
+        row.related_cognition_id,
+        (endpointCounts.get(row.related_cognition_id) ?? 0) + 1,
+      );
+    }
+    const highFanout = hasMore && [...endpointCounts.values()].some((count) => count > requestedEdgeLimit);
+    if (hasMore) omissionReasons.add(highFanout ? 'HIGH_FANOUT_SUMMARY' : 'EDGE_LIMIT');
+    const includePaths = !highFanout;
+    if (!includePaths) pathsOmitted = true;
+    const visibleRows = rows.slice(0, requestedEdgeLimit);
+    for (const row of visibleRows) {
+      const external = selected.has(row.cognition_id) ? row.related_cognition_id : row.cognition_id;
+      if (!selected.has(external) && !externalIds.has(external) && externalIds.size >= HIVE_EXTERNAL_LIMIT) {
+        hasMore = true;
+        omissionReasons.add('EXTERNAL_ENDPOINT_BUDGET');
+        continue;
+      }
+      const candidatePath = includePaths
+        ? shortestHivePath(
+          { q: row.source_q, r: row.source_r },
+          { q: row.target_q, r: row.target_r },
+          HIVE_EDGE_PATH_LIMIT,
+        )
+        : undefined;
+      const path = candidatePath !== undefined && pathPoints + candidatePath.length <= HIVE_TOTAL_PATH_LIMIT
+        ? candidatePath
+        : undefined;
+      if (candidatePath !== undefined && path === undefined) {
+        pathsOmitted = true;
+        omissionReasons.add('PATH_POINT_BUDGET');
+      }
+      pathPoints += path?.length ?? 0;
+      if (!selected.has(external)) externalIds.add(external);
+      edges.push({
+        relationId: row.relation_id,
+        cognitionId: row.cognition_id,
+        relatedCognitionId: row.related_cognition_id,
+        relation: row.relation_type,
+        axialQ: row.source_q,
+        axialR: row.source_r,
+        relatedAxialQ: row.target_q,
+        relatedAxialR: row.target_r,
+        ...(path === undefined ? {} : {
+          path: path.map((point) => ({ axialQ: point.q, axialR: point.r })),
+        }),
+      });
+    }
+    return {
+      layoutVersion,
+      cells,
+      edges,
+      edgeWindow: {
+        requestedLimit: requestedEdgeLimit,
+        returnedCount: edges.length,
+        hasMore,
+        pathsOmitted,
+        omissionReasons: [...omissionReasons],
+      },
+    };
   }
 
-  list(input: {
-    limit: number;
-    cursor: string | null;
-    cognitionType: string | null;
-  }): HiveCell[] {
-    const predicates = [cellIsCurrent('cell')];
+  list(input: { limit: number; cursor: string | null; cognitionType: string | null }): HiveCell[] {
+    const predicates: string[] = [];
     const parameters: Array<string | number> = [];
     if (input.cognitionType !== null) {
       predicates.push('cognition_type = ?');
@@ -389,41 +346,37 @@ export class CognitionHiveReadModel {
       parameters.push(input.cursor);
     }
     parameters.push(input.limit);
-    return this.db.all<CellRow>(
-      `SELECT cognition_id, cognitive_revision_id, title, cognition_type,
-              axial_q, axial_r, tile_q, tile_r, layout_version
-       FROM app_cognition_hive_cells AS cell
-       WHERE ${predicates.join(' AND ')}
+    return this.db.all<HiveCell>(
+      `SELECT cognition_id AS cognitionId,
+              cognitive_revision_id AS cognitiveRevisionId,
+              title, cognition_type AS cognitionType,
+              axial_q AS axialQ, axial_r AS axialR,
+              tile_q AS tileQ, tile_r AS tileR,
+              layout_version AS layoutVersion
+       FROM app_cognition_hive_cells
+       ${predicates.length === 0 ? '' : `WHERE ${predicates.join(' AND ')}`}
        ORDER BY cognition_id LIMIT ?`,
       ...parameters,
-    ).map(toCell);
-  }
-
-  changes(afterWatermark: number): { readonly watermark: number; readonly changes: readonly HiveChange[] } {
-    const receiptChanges = this.store.receiptChanges('hive', afterWatermark);
-    const ids = [...new Set(receiptChanges.changes.map((change) => change.entityId))];
-    const current = new Map(ids.flatMap((cognitionId) => {
-      const cell = this.cell(cognitionId);
-      return cell === null ? [] : [[cognitionId, cell] as const];
-    }));
-    return {
-      watermark: receiptChanges.watermark,
-      changes: ids.map((cognitionId) => ({
-        kind: current.has(cognitionId) ? 'upsert' : 'delete',
-        cognitionId,
-        cell: current.get(cognitionId) ?? null,
-      })),
-    };
+    );
   }
 
   cell(cognitionId: string): HiveCell | null {
-    const row = this.db.get<CellRow>(
-      `SELECT cognition_id, cognitive_revision_id, title, cognition_type,
-              axial_q, axial_r, tile_q, tile_r, layout_version
-       FROM app_cognition_hive_cells AS cell
-       WHERE cognition_id = ? AND ${cellIsCurrent('cell')}`,
-      cognitionId,
+    return this.cellsByIds([cognitionId])[0] ?? null;
+  }
+
+  private cellsByIds(ids: readonly string[]): HiveCell[] {
+    if (ids.length === 0) return [];
+    return this.db.all<HiveCell>(
+      `SELECT cognition_id AS cognitionId,
+              cognitive_revision_id AS cognitiveRevisionId,
+              title, cognition_type AS cognitionType,
+              axial_q AS axialQ, axial_r AS axialR,
+              tile_q AS tileQ, tile_r AS tileR,
+              layout_version AS layoutVersion
+       FROM app_cognition_hive_cells
+       WHERE cognition_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+       ORDER BY cognition_id`,
+      JSON.stringify(ids),
     );
-    return row === undefined ? null : toCell(row);
   }
 }

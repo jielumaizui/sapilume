@@ -2,15 +2,70 @@ import { z } from 'zod';
 import {
   CognitionDetailResponseSchema,
   CognitionListResponseSchema,
-  HiveChangesResponseSchema,
   HiveTileResponseSchema,
+  type HiveTileResponse,
 } from './contracts/hive.js';
 import type { VerticalRouteContext } from './route-context.js';
+import type { ReadModelStatus, HiveTile } from '../../support/read-models/read-model-contract.js';
 
 type HiveRouteContext = VerticalRouteContext<
-  'cognition' | 'cognitionHiveReadModel' | 'context' | 'readModelStore',
+  'cognition' | 'cognitionHiveReadModel' | 'context' | 'readModelStatus',
   'requireWebSession'
 >;
+
+const HIVE_RESPONSE_BYTE_LIMIT = 2 * 1024 * 1024;
+
+/** The wire owner serializes once so the byte budget is the actual HTTP body. */
+export function encodeHiveTileResponse(
+  tile: HiveTile,
+  readModel: ReadModelStatus,
+  byteLimit = HIVE_RESPONSE_BYTE_LIMIT,
+): string | null {
+  const responseFor = (edgeCount: number, byteTrimmed: boolean): HiveTileResponse => {
+    const edges = tile.edges.slice(0, edgeCount);
+    const omissionReasons = byteTrimmed
+      ? [...new Set([...tile.edgeWindow.omissionReasons, 'RESPONSE_BYTE_BUDGET' as const])]
+      : [...tile.edgeWindow.omissionReasons];
+    return {
+      layoutVersion: tile.layoutVersion,
+      cells: [...tile.cells],
+      edges: edges.map(({ path, ...edge }) => ({
+        ...edge,
+        ...(path === undefined ? {} : { path: path.map((point) => ({ ...point })) }),
+      })),
+      edgeWindow: {
+        ...tile.edgeWindow,
+        returnedCount: edges.length,
+        hasMore: tile.edgeWindow.hasMore || edges.length < tile.edges.length,
+        omissionReasons,
+      },
+      readModel,
+    };
+  };
+  const encodeUnchecked = (edgeCount: number, byteTrimmed: boolean) =>
+    JSON.stringify(responseFor(edgeCount, byteTrimmed));
+  const encodeValidated = (edgeCount: number, byteTrimmed: boolean) =>
+    JSON.stringify(HiveTileResponseSchema.parse(responseFor(edgeCount, byteTrimmed)));
+  const complete = encodeValidated(tile.edges.length, false);
+  if (Buffer.byteLength(complete) <= byteLimit) return complete;
+
+  let low = 0;
+  let high = tile.edges.length - 1;
+  let fittedEdgeCount: number | null = null;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const candidate = encodeUnchecked(middle, true);
+    if (Buffer.byteLength(candidate) <= byteLimit) {
+      fittedEdgeCount = middle;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  if (fittedEdgeCount === null) return null;
+  const fitted = encodeValidated(fittedEdgeCount, true);
+  return Buffer.byteLength(fitted) <= byteLimit ? fitted : null;
+}
 
 export function registerHiveRoutes(context: HiveRouteContext): void {
   const { app, options, requireWebSession, sendError } = context;
@@ -32,7 +87,7 @@ export function registerHiveRoutes(context: HiveRouteContext): void {
     return CognitionListResponseSchema.parse({
       rows,
       nextCursor: projectedRows.length > parsed.data.limit ? rows.at(-1)?.cognitionId ?? null : null,
-      readModel: options.readModelStore.status('hive'),
+      readModel: options.readModelStatus.status('hive'),
     });
   });
 
@@ -75,21 +130,12 @@ export function registerHiveRoutes(context: HiveRouteContext): void {
       }
     }).safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'HIVE_TILE_INVALID');
-    return HiveTileResponseSchema.parse({
-      ...options.cognitionHiveReadModel.tile(parsed.data),
-      readModel: options.readModelStore.status('hive'),
-    });
+    const encoded = encodeHiveTileResponse(
+      options.cognitionHiveReadModel.tile(parsed.data),
+      options.readModelStatus.status('hive'),
+    );
+    if (encoded === null) return sendError(reply, 503, 'HIVE_TILE_RESPONSE_BUDGET_EXHAUSTED');
+    return reply.type('application/json; charset=utf-8').send(encoded);
   });
 
-  app.get('/api/v1/cognition-hive/changes', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({
-      watermark: z.coerce.number().int().min(0).default(0),
-    }).strict().safeParse(request.query);
-    if (!parsed.success) return sendError(reply, 400, 'HIVE_CHANGE_INVALID');
-    return HiveChangesResponseSchema.parse({
-      ...options.cognitionHiveReadModel.changes(parsed.data.watermark),
-      readModel: options.readModelStore.status('hive'),
-    });
-  });
 }

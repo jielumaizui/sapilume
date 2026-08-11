@@ -1,8 +1,8 @@
 # Sapilume P1 全局认知空间局部重构执行记录
 
-> 日期：2026-08-11
-> 当前切片：`P1R-07`（完整复读与问题分母冻结中，尚未修改生产代码）
-> 当前事实：`P1R_06_PRODUCT_VERIFIED / COGNITION_CONTEXT_CONTRACT_REPLACED / P1R_07_NEXT`
+> 日期：2026-08-12
+> 当前切片：`P1R-08`（P1R-07 产品与自动化已闭合；下一切片尚未开始生产修改）
+> 当前事实：`P1R_07_PRODUCT_VERIFIED / BOUNDED_PROJECTIONS_AND_CACHE_REPLACED / P1R_08_NEXT`
 > P1R-06 实施起点：产品 `main@a4e6b0b65ed705ef61a9baf04e54f07ba6d02acf`
 > P1R-06 蓝图起点：`main@9f9c0f418e717a840af4bc7700454db82e0d4fc1`
 
@@ -40,6 +40,10 @@
 | 2026-08-11-P1R06-reread-3 | 3（自上次完整复读）→0 | 产品 README、蓝图 README、退役裁决、v2.2 全文、全局空间增补、CONTEXT 全文、当前 G1/G2 全文、产品执行记录、双仓 HEAD/status、完整 tracked/untracked inventory、tracked diff stat 与 `git diff --check` | 已在审核结论和生产修改前暂停并完成第三次压缩复读；产品仍基于 `a4e6b0b65ed705ef61a9baf04e54f07ba6d02acf`，蓝图仍 clean `9f9c0f418e717a840af4bc7700454db82e0d4fc1`。目标、owner、P1R-06 退出条件和授权未漂移：继续先冻结完整 review 分母，再按共同根因修复；不得恢复同步/worker-thread fallback、第二 Admission/permission owner、user-wide Context grant、旧 GCS/legacy/compat 路径。当前 tracked diff 为 60 files、`+3227/-580`，另有已逐项列入审核分母的 P1R-06 untracked migration/owner/worker/performance/test 文件；`git diff --check` 通过。压缩计数从本检查点重置为 0 |
 | 2026-08-11-P1R06-reread-4 | 3（自上次完整复读）→0 | 产品 README、蓝图 README/v2.2、CONTEXT 全文、当前 G1/G2 全文、产品执行记录 §16、双仓 HEAD/status、完整 tracked/untracked inventory、tracked diff stat、刚中断的 Workshop ReadModel/wire contract 与 `git diff --check` | 已在继续编辑前暂停并完成第三次压缩复读；产品仍基于 `a4e6b0b65ed705ef61a9baf04e54f07ba6d02acf`，蓝图仍 clean `9f9c0f418e717a840af4bc7700454db82e0d4fc1`。目标、owner、P1R-06 A→E 退出条件和授权未漂移。当前 tracked diff 为 67 files、`+3730/-948`，另有全部已登记的 P1R-06 untracked migration/owner/worker/performance/test 文件；中断前的 Workshop typed ReadModel patch 已真实落盘，`git diff --check` 通过。继续按 Workshop→Organization→Context/AgentRuntime 根因批次完成并随批删除旧路径，不启用兼容 wrapper、末端过滤、timeout 伪装或测试缩分母。压缩计数从本检查点重置为 0 |
 | 2026-08-11-P1R07-reread-1 | 3（自上次完整复读）→0 | 产品 README/AGENTS/执行记录，蓝图 README/AGENTS、退役裁决、v2.2、全局空间/Web增补、CONTEXT、当前G1/G2全文，双仓HEAD/status与P1R-06最终证据 | 已在P1R-07任何生产修改前暂停并完成第三次压缩复读；复读起点为已提交的P1R-06产品树与clean蓝图`457d58a2d032c8ed2820c1b46c7e5caa07519c93`。目标、owner、严格顺序和授权未漂移：先一次冻结P1R-07全部Projection/query/Hive/DisplayCache/性能问题，再按共同根因实施。复读同时发现P1R-06代码闭合但产品/蓝图若干活动standing头部未同步，先在原文档owner一次性归零并amend既有双仓提交，不叠加补丁提交。压缩计数从本检查点重置为0 |
+| 2026-08-11-P1R07-reread-2 | 3（自上次完整复读）→0 | 产品 README/AGENTS/执行记录全文，蓝图 README/AGENTS、退役裁决、v2.2、全局空间/Web增补、CONTEXT、当前G1/G2全文，双仓HEAD/status、完整tracked/untracked inventory、diff stat/`git diff --check`与R07-A—D当前owner实现 | 已在继续生产编辑前暂停并完成第三次压缩复读；产品仍基于`45d6619b402b096d50eab36b0927f9f4aa311ea4`，蓝图clean `d78ddf2f7c2b4a8dd70ad5e5efcc70cd7fb3c6c9`。目标、严格顺序和授权未漂移。复读确认当前未提交实现有两项同根目标漂移：0004未按合同清空并后台重建纯派生状态，Hive按随机ID顺序分配连续螺旋虽快但丢失强关联优先邻接的DisplayAffinity。冻结继续补丁，回到R07-B/C原owner重构为relation-prioritized确定性连续布局、真实rebuild receipts和有界viewport；旧错误简化必须同批删除。压缩计数从本检查点重置为0 |
+| 2026-08-11-P1R07-reread-3 | 3（自上次完整复读）→0 | 产品 README/AGENTS/执行记录，蓝图 README/AGENTS、退役裁决、v2.2全文、全局空间/Web增补、CONTEXT全文、当前G1/G2全文、Hive/DisplayCache/Lumen Garden相关设计，双仓HEAD/status、完整tracked/untracked inventory、diff stat、schema/wire与`git diff --check` | 已在继续生产编辑前暂停并完成第三次压缩复读；产品仍基于`45d6619b402b096d50eab36b0927f9f4aa311ea4`，蓝图仍clean `d78ddf2f7c2b4a8dd70ad5e5efcc70cd7fb3c6c9`。目标、P1R-07 owner/退出条件和授权未漂移。用户补充的Embedding/Reranker属于P2首个真实检索consumer约束：必须在permission/access/scope/deletion/TemporalValidity过滤后的有界候选上工作，向量索引只作可重建派生物；P1R-07不得提前创建空ModelPort、索引owner或设置控件。继续先跑正式Hive门，再按已冻结共同根因整批修复review findings并删除旧路径。压缩计数从本检查点重置为0 |
+| 2026-08-11-P1R07-reread-4 | 3（自上次完整复读）→0 | 产品 README/AGENTS/执行记录全文，蓝图 README/AGENTS、退役裁决、v2.2全文、全局空间/Web增补、CONTEXT全文、当前G1/G2全文、Hive/DisplayCache/Embedding/Reranker与Lumen Garden相关合同，双仓HEAD/status、完整tracked/untracked inventory、diff stat与`git diff --check` | 已在继续生产编辑前暂停并完成第三次压缩复读；产品仍基于`45d6619b402b096d50eab36b0927f9f4aa311ea4`，蓝图仍clean `d78ddf2f7c2b4a8dd70ad5e5efcc70cd7fb3c6c9`。当前57个tracked文件与8个P1R-07 untracked文件均已纳入冻结分母，目标、owner、严格切片顺序和授权未漂移。复读确认应删除无真实consumer的projection changes第二链、批次相关Hive布局和浏览器自推generation，改由单一receipt convergence、稳定增量布局与服务端canonical descriptor承担；未来Embedding/Reranker仍只在P2首个真实consumer中对完整硬过滤后的有界候选工作。本轮继续按已冻结共同根因整批重构并随批删除旧路径，不恢复关系批次排序、空ModelPort、兼容wrapper或测试假绿。压缩计数从本检查点重置为0 |
+| 2026-08-12-P1R07-reread-5 | 3（自上次完整复读）→0 | 产品 README/AGENTS/执行记录全文，蓝图 README/AGENTS、退役裁决、v2.2全文、全局空间/Web增补、CONTEXT全文、当前G1/G2全文、Hive/DisplayCache/Embedding/Reranker与Lumen Garden相关合同，双仓HEAD/status、完整tracked/untracked inventory、diff stat与`git diff --check` | 已在第三次压缩后暂停编辑并完成权威复读；产品仍基于`45d6619b402b096d50eab36b0927f9f4aa311ea4`，蓝图仍clean `d78ddf2f7c2b4a8dd70ad5e5efcc70cd7fb3c6c9`。当前57个tracked文件与7个P1R-07 untracked文件均继续纳入冻结分母，目标、owner、P1R-07退出条件和授权未漂移。未来Embedding/Reranker仍只在P2首个真实consumer中对permission/access/deletion/Applicability/TemporalValidity等硬过滤后的有界候选工作，向量索引只作可重建派生物；P1R-07不预建空ModelPort、索引owner或设置控件。继续先冻结剩余review问题，再按共同根因整批修复并随批删除旧路径、第二owner、兼容branch、临时wrapper和假绿测试。压缩计数从本检查点重置为0 |
 
 后续每 2—3 次上下文压缩完整复读；单次压缩只复核当前 checkpoint、授权、双仓 HEAD/status、完整 diff、当前切片 owner/consumer/test 和最近证据。出现 owner 漂移、两次不同修复仍失败、连续三个 blocker、第二 owner/fallback 或 diff 超出 ledger 时立即复读并重新判断 repair/refactor/rewrite。
 
@@ -140,7 +144,7 @@ Action/Evolution 本轮只消费 Project-free typed refs，不新增 P2—P4 能
 | P1R-04 | PRODUCT_VERIFIED | `sapilume-global-v1` 原子替换；无实际 reset；平台实测/视觉/cutover/release不在本切片完成声明内 |
 | P1R-05 | PRODUCT_VERIFIED | SourceEvidence/DataLifecycle 目标合同；默认保留 Cognition、显式 cascade、稳定文件身份/组织、永久 import receipt、byte-occurrence exact quote 与真实规模门 |
 | P1R-06 | PRODUCT_VERIFIED | Cognition/Workshop/Context/AgentRuntime目标合同；六类final、七类relation、content-safe Workshop、Topic/Collection/receiving-Agent exception、readonly child与deadline后零提交 |
-| P1R-07 | NOT_STARTED | Projection/query/Hive/cache/真实性能 |
+| P1R-07 | PRODUCT_VERIFIED | 单一receipt convergence、确定性有界Hive、CURRENT-only物理DisplayCache、0004与真实规模门；旧changes/读时修复/假绿同切片清零 |
 | P1R-08 | NOT_STARTED | Lumen Garden 全局空间与诚实交互 |
 | P1R-09 | NOT_STARTED | 全量审计、根因批量修复、集成闭合 |
 
@@ -696,3 +700,50 @@ Standards 轴复审：八 Module、一个有状态 Core/SQLite、两个无业务
 | `git diff --check` + residual/child scan | PASS | TODO/FIXME、only/skip、旧selector、sync/worker-thread fallback、第二Admission/permission owner、废弃route/client/i18n、残留Context child均为0 |
 
 测试完整性复审发现旧 E2E 仍用全局精确名称 `Turn on` 查找 receiving-Agent 按钮，而生产 UI 的真实可访问名称为 `Codex · Turn on`；只把 locator 收窄为已有 Agent-scoped模式，没有改生产标签、增加等待、重试或放宽行为断言。修复后的双轴审核确认 Standards 轴仍是八Module、一个有状态Core/SQLite、两个无业务状态bridge与owner表族边界；Goals轴仍是一个UserCognitionSpace、Workshop/Hive/Context真实consumer、性能/体验与明确授权边界。已知被替代生产路径、第二owner、兼容分支、临时wrapper、废弃注释、公共API岛和测试补丁债为0；P1R-06没有cutover、release、push、真实用户数据、当前Codex profile/LaunchAgent/Keychain、Obsidian、actual reset或macOS-real动作。下一切片严格为P1R-07。
+
+## 17. P1R-07 Projection / Hive / DisplayCache 有界重构
+
+### 17.1 冻结分母与重构裁决
+
+- 冻结起点为产品 `45d6619b402b096d50eab36b0927f9f4aa311ea4`、蓝图 `d78ddf2f7c2b4a8dd70ad5e5efcc70cd7fb3c6c9`，双仓工作树 clean。已在任何 P1R-07 生产修改前完整复读当前 G1/G2、v2.2、全局空间/Web 增补、`CONTEXT.md` 与本记录；授权仍不包含真实用户内容、actual reset、当前 Codex profile/LaunchAgent/Keychain、Obsidian、cutover、release 或 push。
+- 当前 `ReadModelStore` 虽已把 owner 变更写成 content-free receipt，但 `recordOwnerChanges` 仍用 receipt 表 `MAX(owner_watermark)` 分配序号；`claimDue` 对每条候选逐个 `UPDATE` 再逐个 `SELECT`；每个完成 receipt 都单独更新状态并通过“查最早 unfinished + 查 MAX”推进 applied watermark。`ReadModelMaintenance` 又把每条 receipt 映射成一次 Source/Workshop/Hive 对象投影。这个状态机在 10k claim、250k backlog 与 300k owner 收敛分母下必然形成 N+1 和反复索引探测，不能靠再加一层 runner、批量 wrapper 或放宽预算修补。
+- Sources 当前每个 receipt 分别执行 owner/folder 递归查询和 evidence/operation 统计；Workshop 每个 receipt 单独投影一个 operation；Hive 每个 receipt 单独读取 cell、owner head、incident edges，并逐边删除/插入。三者没有以 receipt owner-watermark 区间为输入的 set-based/chunked convergence owner；冷 rebuild 又逐 cell/edge 写入。继续保留单对象 apply 再外挂批处理会形成第二投影 owner，因此裁决为原 owner 内重构，不做补丁叠加。
+- Hive 当前 cold layout 全局排序并构造 connected component 状态，incremental 新 cell 逐坐标查库；`shortestHivePath` 是矩形范围 BFS，不是 axial/cube O(distance) 插值；tile 只返回相关端坐标，没有闭合 external endpoint、单边/总 path points 与 2 MiB response 预算；`changes` 逐 cognition 调 `cell`。这些问题共享“布局、增量和 viewport 没有一个有界 query/response contract”的根因，必须一起重构，不能逐项加 limiter 掩盖。
+- 服务端 `app_display_cache_epochs` 只在 restore 时递增，未进入 HTTP readiness/meta；浏览器 key 不含 server generation/epoch，IndexedDB 只有 `get/put/delete`，无 installation/space/query/generation 枚举、size/TTL/LRU/high-water、QuotaExceeded/versionchange/blocked recovery。三个页面仅在网络成功后写缓存，从不读缓存，属于无真实 consumer 的生产孤岛。默认删除 E2E 还明确允许旧 derived records 留存，现有 IndexedDB E2E 只断言数据库/store/record 存在，均是假绿分母，必须替换而非继续保留。
+- 活动 migration 只有 `0001—0003`，尚无只包含 projection/Connector claim、Workshop page、Hive viewport 与 cache lifecycle/generation metadata 的 `0004`；Context反向与retention合同已经由0003拥有。根 `package.json` 也没有正式 projection/Hive 性能命令。P1R-07 不重复创建 `0001` 已有 due/readiness/projection 表，不改变 canonical owner 数据，不恢复 request-side synchronize/rebuild，也不恢复通用 `app_durable_jobs` 第二状态机。
+
+### 17.2 共同根因批次、必须删除项与退出门
+
+| 批次 | 唯一 owner 与目标 | 同批次必须删除 | 真实证明 |
+|---|---|---|---|
+| R07-A | Support `ReadModelStore`：以持久的 next/applied watermark、一次有界 claim transaction 和闭合 `CURRENT/UPDATING/DEGRADED/FAILED` 状态机承接全部三空间 receipt | `MAX(owner_watermark)` 分配、逐条 claim `UPDATE+SELECT`、每 receipt 的 unfinished/MAX 推进扫描、任何第二 queue/runner | 250k backlog/10k claims；claim p95≤5ms/p99≤10ms/max≤25ms、≥2000/s、RSS delta≤128MiB、lag p99≤25ms；真实 EXPLAIN 无receipt全表scan，唯一temp sort只处理最多3个space head；GET `total_changes` 与表快照不变 |
+| R07-B | MAINTENANCE 内一个 bounded convergence owner：按 receipt watermark 区间 set-based/chunked 投影 Sources/Workshop/Hive，boot/restore/owner commit 只调这一入口 | 单对象 N+1 apply 路径、request-side synchronize/rebuild、读时修复、纯 derived rebuild 的逐行 SQL loop 或转发 wrapper | 300k Source bind p95≤45s/p99/max≤60s、首次响应≤1s、RSS≤512MiB、lag p99≤50ms；readiness/watermark/backlog/error 与实际收敛一致；canonical owner 行 hash/数量不变 |
+| R07-C | `CognitionHiveReadModel`/`hive-layout`：确定性 cold bulk layout、只更新受影响单元/边的 bounded incremental、axial/cube O(distance) path 和完整 viewport response budget | BFS path、逐 cognition `cell` changes N+1、逐坐标 DB occupancy、无 external endpoint/path/bytes 合同的旧 tile、全表逐行 rebuild writer | 200k cold p95≤5s/p99≤8s/max≤10s；incremental p95≤100ms/p99≤200ms/max≤350ms；tile/pan/star p95≤150ms/p99≤300ms/max≤500ms；cells≤1200、edges≤2400、external endpoints≤600、每 edge path≤256、total path≤8192、response≤2MiB |
+| R07-D | Support 只拥有 content-free DisplayCache descriptor/epoch；浏览器 IndexedDB 是唯一物理 display cache，以 installation/space/query/generation 精确校验并负责枚举、TTL、容量、LRU 与故障恢复 | 当前不含 generation 的 key/latest pointer、三个页面 write-only 调用、restore-only server epoch 岛、允许旧记录残留的 E2E 与仅测“存在”的假绿断言 | ≤2048 records/≤64MiB/TTL 7d，75%→50% LRU；Sources/Workshop entry≤512KiB、Hive tile≤2MiB；QuotaExceeded/versionchange/blocked 可恢复；delete/revoke/restore 后物理枚举无旧 generation/content；真实 browser cache hit 后仍按 server descriptor 验证 |
+| R07-E | 正式 `projection`/`hive` 性能 runner 与 invariant/HTTP/Chromium 证据只经 canonical owner→receipt→真实 MAINTENANCE→projection→HTTP/browser | 直接 seed 最终 projection/cache 表、mock-only 性能、缩小 corpus/轮次/预算、重试或吞错换绿 | 新 migration 从 v1—v3 原子升级且 owner truth 不变；全部 query-shape EXPLAIN；正式两条性能命令；build/typecheck/test/invariants/E2E 全绿；双轴审核与技术债归零 |
+
+本切片退出条件是上述旧路径和假绿测试在各自批次随替代删除，且搜索确认无 `synchronizeForRead`/request-side rebuild、第二 projection owner、兼容分支、临时 wrapper、write-only DisplayCache、BFS path、逐条 claim N+1、废弃注释或公共 API 岛。性能门若揭示共同 owner 缺陷，回到对应批次重构；不得用缓存、额外索引、重试、fixture 直写或阈值调整掩盖。每批完成前先做技术债检查，全部批次验证完成后才形成 P1R-07 产品本地提交并同步蓝图本地提交。
+
+### 17.3 实施结果与随切片删除
+
+- R07-A/B：`ReadModelStore` 以watermark行原子预留range，一条`WITH heads → due_space → UPDATE ... RETURNING` claim SQL选择一个space并领取有界批次；Source/Workshop/Hive各自按唯一owner identity进行set-based/chunked apply。完成水位只查询第一个unfinished watermark，不恢复逐条claim/apply或第二queue。服务端公开status由无状态`ReadModelStatusReader`一次组合Support状态和DataLifecycle generation窄口；`ReadModelStore`不再跨owner直读`dl_*`。
+- R07-C：Hive cell按owner receipt顺序分配持久`position_seq`，增量不移动既有cell；accepted relation独立投影。viewport双向edge分支在各自limit前按`relation_id`确定排序，再闭合cell≤1,200、edge≤2,400、external endpoint≤600、单edge path≤256、总path≤8,192与实际HTTP body≤2MiB。旧connected-component/batch-order布局、矩形BFS、逐坐标占位和无预算edge response均已删除；空白title使receipt失败，不发布无效wire。
+- R07-D：Browser IndexedDB以稳定installationId、user、space、query、Support epoch、DataLifecycle permission/deletion generation、schema、owner watermark与layout version形成唯一key/latest pointer；record自证embedded key与两个持久identity一致。实现7天TTL、2,048条/64MiB、75%→50% LRU、entry cap、QuotaExceeded两阶段恢复、VersionError重建、blocked/timeout fail-closed到网络。删除/撤权/restore物理purge失败作为独立observation显示，不改写已提交command；mounted页面随descriptor代际重新读取。只有`CURRENT`响应可落盘，`UPDATING/DEGRADED/FAILED`不再缓存旧投影。
+- R07-E：新增0004，只修改schema/query shape与可重建Support数据；迁移前后canonical `uc_/dl_/se_/cg_/ct_/ar_` authority通过行快照/digest保持。正式projection/Hive runner从canonical owner→content-free receipt→真实MAINTENANCE→projection→HTTP，不直接seed最终projection。新增P1R-07 invariant同时对title filter、缩corpus/轮次、放宽预算、删除index、移除增量owner digest、Support跨owner SQL与缓存非CURRENT快照做单点mutation转红。
+- 删除清单归零：`app_projection_changes`及其route/client/schema/test链、Source/Workshop changes API、GET-side synchronize/rebuild、逐条claim SQL、批次关系布局、BFS path、write-only cache、地址充当cache identity、浏览器自推generation、旧代残留E2E与相关废弃注释均为0。0001创建/0004删除是forward migration事实，不是活动兼容分支。
+
+### 17.4 验证、审核与技术债退出
+
+| gate | 结果 | 真实分母/关键指标 |
+|---|---|---|
+| `pnpm test` | PASS | Connector 73 / Core 500（79 files）/ Control Center 68；四package build与production Vite bundle先行 |
+| `pnpm typecheck` | PASS | 四package strict source/test/performance与E2E类型 |
+| `pnpm check:p1-global-invariants` | PASS | 17/17 self-test；global production Project/SCC/GET-write/live legacy/inheritance/超800行/focused-dist均为0；P1R-05/06/07合同全真 |
+| `pnpm test:performance:p1-global:projection` | PASS | 300k Source五轮p95/p99/max 43,933.89ms，peak RSS 291,700,736B，lag p99 45.84ms，response 824B；250k mixed/4协作loop/10k claim p95 3.64ms、p99/max 5.69ms、186,546.57/s、RSS delta 2,523,136B、lag p99 9.93ms |
+| `pnpm test:performance:p1-global:hive` | PASS | 200k cold p95/p99/max 4,364.13ms，peak RSS 227,688,448B；pan/remote/star p95 19.35/15.93/18.74ms；30次增量p95 14.14ms、p99/max 14.61ms；cold/star/增量后canonical owner digest均不变 |
+| `pnpm test:e2e` | PASS | Chromium 41/41；真HTTP/readiness/IndexedDB，含cache hit、future version、blocked upgrade、malformed record、删除后物理旧代清除与CURRENT-only重建、exact Source span路径 |
+| `git diff --check` + residual scan | PASS | TODO/FIXME、only/skip、旧changes API、request repair、BFS/逐条claim、第二owner、兼容branch、临时wrapper、公共API岛与废弃注释为0 |
+
+全量Chromium第一次运行在默认删除用例发现：mounted页面随新descriptor立即读取时，会把尚未收敛的`UPDATING`旧`ACTIVE`projection写进新代cache。没有改断言或等待换绿；根修复为DisplayCache只接收`CURRENT`快照，并把该条件加入static mutation gate。目标用例先由红转绿，之后完整41/41重新运行通过。双轴复审确认 Standards 轴仍是一个有状态Core/SQLite、owner表族与无状态bridge边界，Goals轴仍是可重建且诚实的全局Sources/Workshop/Hive读取体验；未来Embedding/Reranker继续属于P2首个真实检索consumer，必须位于permission/access/deletion/Applicability/TemporalValidity硬过滤后的有界候选上，P1R-07未预建空ModelPort、向量索引owner或设置控件。
+
+完成前技术债审查还消除了session/diagnostics对DataLifecycle generation的三次重复读取，以单次snapshot组合三空间status；cache maintenance失败现在独立可见。没有cutover、release、push、真实用户内容、actual reset、当前Codex profile/LaunchAgent/Keychain、Obsidian或macOS-real动作。P1R-07产品验证闭合；下一切片严格为P1R-08。

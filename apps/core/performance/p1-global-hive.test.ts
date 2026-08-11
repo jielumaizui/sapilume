@@ -1,0 +1,381 @@
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, it } from 'vitest';
+import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
+import { CognitionHiveReadModel, HIVE_VIEWPORT_EDGES_SQL } from '../src/support/read-models/cognition-hive-read-model.js';
+import { CognitionWorkshopReadModel } from '../src/support/read-models/cognition-workshop-read-model.js';
+import { hiveCoordinateForPosition } from '../src/support/read-models/hive-layout.js';
+import { ReadModelMaintenance } from '../src/support/read-models/read-model-maintenance.js';
+import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
+import { SourceLibraryReadModel } from '../src/support/read-models/source-library-read-model.js';
+import {
+  expectLatency,
+  measureConcurrentHttp,
+  percentile,
+  reportLatency,
+  residentBytes,
+  startIsolatedCore,
+  type IsolatedCore,
+  type Metrics,
+} from './read-model-performance-harness.js';
+import {
+  appendCanonicalHiveComponent,
+  buildCanonicalHiveCorpus,
+  canonicalHiveOwnerDigest,
+} from './hive-performance-fixture.js';
+
+const roots: string[] = [];
+const databases: SqliteDatabase[] = [];
+const INCREMENTAL_SAMPLES = 30;
+const INCREMENTAL_COMPONENT_SIZE = 64;
+let hotCore: IsolatedCore | null = null;
+let starCore: IsolatedCore | null = null;
+let executed = false;
+
+function appendIncrementalComponent(
+  database: SqliteDatabase,
+  store: ReadModelStore,
+  sample: number,
+): void {
+  appendCanonicalHiveComponent({
+    database,
+    store,
+    prefix: `incremental-${sample.toString().padStart(2, '0')}`,
+    startOrdinal: 300_000 + sample * INCREMENTAL_COMPONENT_SIZE,
+    count: INCREMENTAL_COMPONENT_SIZE,
+    relationKind: 'chain',
+  });
+}
+
+afterAll(async () => {
+  await hotCore?.close();
+  await starCore?.close();
+  while (databases.length > 0) databases.pop()?.close();
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  if (!executed) throw new Error('P1R-07 Hive performance denominator did not execute');
+});
+
+async function cognitionReadiness(core: IsolatedCore): Promise<{
+  readonly bytes: number;
+  readonly readiness: 'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED';
+}> {
+  const response = await fetch(`${core.origin}/api/v1/cognitions?limit=1`, {
+    headers: { origin: core.origin, 'x-sapilume-web-session': core.sessionToken },
+  });
+  const bytes = Buffer.from(await response.arrayBuffer());
+  expect(response.status, bytes.toString('utf8')).toBe(200);
+  const body = JSON.parse(bytes.toString('utf8')) as { readModel?: { readiness?: unknown } };
+  const readiness = body.readModel?.readiness;
+  if (!['CURRENT', 'UPDATING', 'DEGRADED', 'FAILED'].includes(String(readiness))) {
+    throw new Error('Hive readiness response is invalid');
+  }
+  return { bytes: bytes.byteLength, readiness: readiness as 'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED' };
+}
+
+async function waitForHiveProjection(core: IsolatedCore, run: number) {
+  expect(core.bindMs, '200k Hive Core HTTP bind').toBeLessThanOrEqual(1_000);
+  const pid = core.child.pid;
+  if (pid === undefined) throw new Error('isolated Core has no process id');
+  let peakRssBytes = await residentBytes(pid);
+  let maxResponseBytes = 0;
+  let sampling = true;
+  const samplingLoop = (async () => {
+    while (sampling) {
+      peakRssBytes = Math.max(peakRssBytes, await residentBytes(pid));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  })();
+  try {
+    for (;;) {
+      const status = await cognitionReadiness(core);
+      maxResponseBytes = Math.max(maxResponseBytes, status.bytes);
+      if (status.readiness === 'FAILED') throw new Error('Hive projection convergence failed');
+      if (status.readiness === 'CURRENT') break;
+      if (performance.now() - core.startedAtMs > 10_000) {
+        throw new Error(`Hive projection convergence run ${run} exceeded 10 seconds`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  } finally {
+    sampling = false;
+    await samplingLoop;
+  }
+  return {
+    elapsedMs: performance.now() - core.startedAtMs,
+    peakRssBytes,
+    lagP99Ms: await core.readLagP99Ms(),
+    maxResponseBytes,
+  };
+}
+
+interface TileBody {
+  readonly cells: readonly { readonly cognitionId: string }[];
+  readonly edges: readonly {
+    readonly cognitionId: string;
+    readonly relatedCognitionId: string;
+    readonly path?: readonly unknown[];
+  }[];
+  readonly edgeWindow: {
+    readonly requestedLimit: number;
+    readonly returnedCount: number;
+    readonly hasMore: boolean;
+    readonly pathsOmitted: boolean;
+    readonly omissionReasons: readonly string[];
+  };
+}
+
+async function hiveTile(core: IsolatedCore, viewport: {
+  minTileQ: number;
+  maxTileQ: number;
+  minTileR: number;
+  maxTileR: number;
+}, expectOmittedPaths = false): Promise<number> {
+  const query = new URLSearchParams({
+    ...Object.fromEntries(Object.entries(viewport).map(([key, value]) => [key, String(value)])),
+    limit: '1200',
+    edgeLimit: '2400',
+  });
+  const response = await fetch(`${core.origin}/api/v1/cognition-hive/tiles?${query}`, {
+    headers: { origin: core.origin, 'x-sapilume-web-session': core.sessionToken },
+  });
+  const bytes = Buffer.from(await response.arrayBuffer());
+  expect(response.status, bytes.toString('utf8')).toBe(200);
+  const body = JSON.parse(bytes.toString('utf8')) as TileBody;
+  expect(body.cells.length).toBeLessThanOrEqual(1_200);
+  expect(body.edges.length).toBeLessThanOrEqual(2_400);
+  const selected = new Set(body.cells.map((cell) => cell.cognitionId));
+  const external = new Set(body.edges.flatMap((edge) => [edge.cognitionId, edge.relatedCognitionId])
+    .filter((cognitionId) => !selected.has(cognitionId)));
+  expect(external.size).toBeLessThanOrEqual(600);
+  expect(Math.max(0, ...body.edges.map((edge) => edge.path?.length ?? 0))).toBeLessThanOrEqual(256);
+  expect(body.edges.reduce((sum, edge) => sum + (edge.path?.length ?? 0), 0)).toBeLessThanOrEqual(8_192);
+  expect(body.edgeWindow.returnedCount).toBe(body.edges.length);
+  if (expectOmittedPaths) {
+    expect(body.edges.length).toBeGreaterThan(0);
+    expect(body.edges.every((edge) => edge.path === undefined)).toBe(true);
+    expect(body.edgeWindow).toMatchObject({ hasMore: true, pathsOmitted: true });
+    expect(body.edgeWindow.omissionReasons).toContain('HIGH_FANOUT_SUMMARY');
+  }
+  expect(bytes.byteLength).toBeLessThanOrEqual(2 * 1024 * 1024);
+  return bytes.byteLength;
+}
+
+it('meets 200k Hive convergence, incremental and bounded viewport budgets', { timeout: 10 * 60_000 }, async () => {
+  executed = true;
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-hive-performance-'));
+  roots.push(root);
+  const corpusDataDir = join(root, 'corpus');
+  mkdirSync(corpusDataDir);
+  const corpusOwnerDigest = buildCanonicalHiveCorpus(corpusDataDir, 200_000, 'none');
+
+  const convergence = [];
+  const observedOwnerDigests: string[] = [];
+  let hotDataDir = '';
+  for (let run = 1; run <= 5; run += 1) {
+    const dataDir = join(root, `cold-${run}`);
+    mkdirSync(dataDir);
+    copyFileSync(join(corpusDataDir, 'sapilume.db'), join(dataDir, 'sapilume.db'));
+    const core = await startIsolatedCore(dataDir);
+    try {
+      const metric = await waitForHiveProjection(core, run);
+      convergence.push(metric);
+      console.info(`200k Hive cold run ${run}: ${JSON.stringify(metric)}`);
+      if (run === 5) {
+        hotCore = core;
+        hotDataDir = dataDir;
+      } else {
+        await core.close();
+      }
+    } catch (error) {
+      await core.close().catch(() => undefined);
+      throw error;
+    }
+    if (run !== 5) {
+      const verified = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
+      try {
+        observedOwnerDigests.push(canonicalHiveOwnerDigest(verified));
+      } finally {
+        verified.close();
+      }
+    }
+  }
+  const cold = {
+    p95: percentile(convergence.map((metric) => metric.elapsedMs), 0.95),
+    p99: percentile(convergence.map((metric) => metric.elapsedMs), 0.99),
+    max: Math.max(...convergence.map((metric) => metric.elapsedMs)),
+    peakRssBytes: Math.max(...convergence.map((metric) => metric.peakRssBytes)),
+    lagP99Ms: Math.max(...convergence.map((metric) => metric.lagP99Ms)),
+  };
+  console.info(`200k Hive cold: ${JSON.stringify(cold)}`);
+
+  const central = { minTileQ: -2, maxTileQ: 2, minTileR: -2, maxTileR: 2 };
+  const pan = { minTileQ: 10, maxTileQ: 12, minTileR: -12, maxTileR: -10 };
+  const remoteCoordinate = hiveCoordinateForPosition(199_999);
+  const remote = {
+    minTileQ: Math.floor(remoteCoordinate.q / 8),
+    maxTileQ: Math.floor(remoteCoordinate.q / 8),
+    minTileR: Math.floor(remoteCoordinate.r / 8),
+    maxTileR: Math.floor(remoteCoordinate.r / 8),
+  };
+  const activeHotCore = hotCore;
+  if (activeHotCore === null) throw new Error('fifth Hive Core did not remain available');
+  const tileMeasurements: Array<{ label: string; metrics: Metrics }> = [];
+  for (const [label, viewport] of [['pan', pan], ['remote', remote]] as const) {
+    const metrics = await measureConcurrentHttp(
+      activeHotCore,
+      3,
+      30,
+      1,
+      () => hiveTile(activeHotCore, viewport),
+    );
+    const measurement = { label: `Hive ${label} tile`, metrics };
+    tileMeasurements.push(measurement);
+    reportLatency(measurement.label, measurement.metrics);
+  }
+
+  const starCorpusDataDir = join(root, 'star-corpus');
+  mkdirSync(starCorpusDataDir);
+  const starOwnerDigest = buildCanonicalHiveCorpus(starCorpusDataDir, 100_001, 'star');
+  const starDataDir = join(root, 'star-hot');
+  mkdirSync(starDataDir);
+  copyFileSync(join(starCorpusDataDir, 'sapilume.db'), join(starDataDir, 'sapilume.db'));
+  starCore = await startIsolatedCore(starDataDir);
+  const starConvergence = await waitForHiveProjection(starCore, 6);
+  const activeStarCore = starCore;
+  const starMetrics = await measureConcurrentHttp(
+    activeStarCore,
+    3,
+    30,
+    1,
+    () => hiveTile(activeStarCore, central, true),
+  );
+  reportLatency('Hive 1-to-100k star tile', starMetrics);
+  await activeStarCore.close();
+  starCore = null;
+  const starVerified = openDatabase(join(starDataDir, 'sapilume.db'), 5_000);
+  try {
+    observedOwnerDigests.push(canonicalHiveOwnerDigest(starVerified));
+  } finally {
+    starVerified.close();
+  }
+  await activeHotCore.close();
+  hotCore = null;
+
+  const database = openDatabase(join(hotDataDir, 'sapilume.db'), 5_000);
+  databases.push(database);
+  observedOwnerDigests.push(canonicalHiveOwnerDigest(database));
+  expect(database.get('SELECT COUNT(*) AS count FROM app_cognition_hive_cells'))
+    .toEqual({ count: 200_000 });
+  expect(database.get('SELECT COUNT(*) AS count FROM app_cognition_hive_edges'))
+    .toEqual({ count: 0 });
+  const planParameters = ['["cold-cognition-000000"]', 2_400, 2_400, 2_400] as const;
+  const edgePlan = database.all<{ detail: string }>(
+    `EXPLAIN QUERY PLAN ${HIVE_VIEWPORT_EDGES_SQL}`,
+    ...planParameters,
+  ).map((step) => step.detail);
+  expect(edgePlan).toContain('SEARCH edge USING INDEX app_cognition_hive_edges_from (cognition_id=?)');
+  expect(edgePlan).toContain('SEARCH edge USING INDEX app_cognition_hive_edges_to (related_cognition_id=?)');
+  expect(edgePlan.some((step) => step.startsWith('SCAN edge'))).toBe(false);
+  database.exec('SAVEPOINT hive_index_mutation');
+  database.exec('DROP INDEX app_cognition_hive_edges_from');
+  expect(() => database.all(`EXPLAIN QUERY PLAN ${HIVE_VIEWPORT_EDGES_SQL}`, ...planParameters))
+    .toThrow();
+  database.exec('ROLLBACK TO hive_index_mutation');
+  database.exec('RELEASE hive_index_mutation');
+  expect(() => database.all(`EXPLAIN QUERY PLAN ${HIVE_VIEWPORT_EDGES_SQL}`, ...planParameters))
+    .not.toThrow();
+
+  const store = new ReadModelStore(database);
+  const hive = new CognitionHiveReadModel(database);
+  const maintenance = new ReadModelMaintenance({
+    store,
+    sources: new SourceLibraryReadModel(database),
+    workshop: new CognitionWorkshopReadModel(database),
+    hive,
+    retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+    claimLeaseMs: 60_000,
+  });
+  const stableHub = hive.cell('cold-cognition-000000')!;
+  const referencePath = join(root, 'incremental-owner-reference.db');
+  copyFileSync(join(hotDataDir, 'sapilume.db'), referencePath);
+  const reference = openDatabase(referencePath, 5_000);
+  let expectedIncrementalOwnerDigest: string;
+  try {
+    const referenceStore = new ReadModelStore(reference);
+    for (let sample = 0; sample < INCREMENTAL_SAMPLES; sample += 1) {
+      appendIncrementalComponent(reference, referenceStore, sample);
+    }
+    expectedIncrementalOwnerDigest = canonicalHiveOwnerDigest(reference);
+  } finally {
+    reference.close();
+  }
+  const incrementalSamples: number[] = [];
+  const lag = monitorEventLoopDelay({ resolution: 1 });
+  lag.enable();
+  for (let sample = 0; sample < INCREMENTAL_SAMPLES; sample += 1) {
+    const started = performance.now();
+    appendIncrementalComponent(database, store, sample);
+    const claim = maintenance.claimDue(Number.MAX_SAFE_INTEGER, 1)[0];
+    if (claim === undefined) throw new Error('incremental Hive receipt was not claimable');
+    await maintenance.executeClaim(claim, new AbortController().signal);
+    incrementalSamples.push(performance.now() - started);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  lag.disable();
+  const incremental = {
+    p95: percentile(incrementalSamples, 0.95),
+    p99: percentile(incrementalSamples, 0.99),
+    max: Math.max(...incrementalSamples),
+    rssBytes: process.memoryUsage.rss(),
+    lagP99Ms: lag.percentile(99) / 1_000_000,
+  };
+  console.info(`Hive incremental component: ${JSON.stringify(incremental)}`);
+  expect(observedOwnerDigests).toEqual([
+    corpusOwnerDigest,
+    corpusOwnerDigest,
+    corpusOwnerDigest,
+    corpusOwnerDigest,
+    starOwnerDigest,
+    corpusOwnerDigest,
+  ]);
+  expect(
+    canonicalHiveOwnerDigest(database),
+    'incremental Hive projection must not mutate canonical Cognition owners',
+  ).toBe(expectedIncrementalOwnerDigest);
+  expect(cold.p95).toBeLessThanOrEqual(5_000);
+  expect(cold.p99).toBeLessThanOrEqual(8_000);
+  expect(cold.max).toBeLessThanOrEqual(10_000);
+  expect(cold.peakRssBytes).toBeLessThanOrEqual(512 * 1024 * 1024);
+  expect(cold.lagP99Ms).toBeLessThanOrEqual(50);
+  for (const measurement of tileMeasurements) {
+    expectLatency(measurement.label, measurement.metrics, {
+      p95: 150,
+      p99: 300,
+      max: 500,
+      rss: 64 * 1024 * 1024,
+      lag: 30,
+      response: 2 * 1024 * 1024,
+    });
+  }
+  expect(starConvergence.elapsedMs).toBeLessThanOrEqual(10_000);
+  expect(starConvergence.peakRssBytes).toBeLessThanOrEqual(512 * 1024 * 1024);
+  expectLatency('Hive 1-to-100k star tile', starMetrics, {
+    p95: 150,
+    p99: 300,
+    max: 500,
+    rss: 64 * 1024 * 1024,
+    lag: 30,
+    response: 2 * 1024 * 1024,
+  });
+  expect(incremental.p95).toBeLessThanOrEqual(100);
+  expect(incremental.p99).toBeLessThanOrEqual(200);
+  expect(incremental.max).toBeLessThanOrEqual(350);
+  expect(incremental.rssBytes).toBeLessThanOrEqual(512 * 1024 * 1024);
+  expect(incremental.lagP99Ms).toBeLessThanOrEqual(50);
+  expect(hive.cell('cold-cognition-000000')).toMatchObject({
+    axialQ: stableHub.axialQ,
+    axialR: stableHub.axialR,
+  });
+});

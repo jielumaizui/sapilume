@@ -17,7 +17,6 @@ import {
   type ConnectorTurnRow,
 } from './source-evidence-row-codec.js';
 import {
-  CLAIM_CONNECTOR_INBOX_SQL,
   COMPLETE_CONNECTOR_INBOX_SQL,
   CONNECTOR_HAS_EARLIER_SUFFIX,
   CONNECTOR_INBOX_SELECT,
@@ -144,28 +143,77 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceOrgani
   }
 
   claimDueConnectorInbox(nowMs: number, limit: number, leaseMs: number): SourceConnectorInboxClaim[] {
-    return this.db.all<{ inbox_id: string }>(DUE_CONNECTOR_INBOX_SQL, nowMs, limit)
-      .flatMap(({ inbox_id: inboxId }) => {
-        const claim = this.claimConnectorInbox(inboxId, leaseMs);
-        return claim === null ? [] : [claim];
-      });
+    return this.db.transaction(() => this.claimConnectorInboxIds(
+      this.db.all<{ inbox_id: string }>(DUE_CONNECTOR_INBOX_SQL, nowMs, limit)
+        .map((row) => row.inbox_id),
+      leaseMs,
+    ));
   }
 
   claimConnectorInbox(inboxId: string, leaseMs: number): SourceConnectorInboxClaim | null {
-    if (this.hasEarlierConnectorInboxEvent(inboxId)) return null;
-    const claimToken = randomUUID();
+    return this.db.transaction(() => this.claimConnectorInboxIds([inboxId], leaseMs)[0] ?? null);
+  }
+
+  private claimConnectorInboxIds(
+    inboxIds: readonly string[],
+    leaseMs: number,
+  ): SourceConnectorInboxClaim[] {
+    const assignments = [...new Set(inboxIds)].map((inboxId) => ({ inboxId, claimToken: randomUUID() }));
+    if (assignments.length === 0) return [];
+    const payload = JSON.stringify(assignments);
     const claimedAtMs = Date.now();
     const leaseUntilMs = claimedAtMs + leaseMs;
-    if (this.db.run(
-      CLAIM_CONNECTOR_INBOX_SQL,
-      claimToken,
+    const claimed = this.db.all<{ inbox_id: string; claim_token: string }>(
+      `UPDATE se_connector_inbox
+       SET status = 'running',
+           claim_token = (
+             SELECT json_extract(value, '$.claimToken') FROM json_each(?)
+             WHERE json_extract(value, '$.inboxId') = se_connector_inbox.inbox_id
+           ),
+           claimed_at_ms = ?, lease_until_ms = ?
+       WHERE inbox_id IN (
+         SELECT json_extract(value, '$.inboxId') FROM json_each(?)
+       )
+         AND status IN ('accepted', 'retry_wait') AND claim_token IS NULL
+         AND NOT EXISTS (
+           SELECT 1
+           FROM se_connector_inbox AS earlier_inbox
+           JOIN se_connector_turns AS earlier_turn USING (connector_turn_id)
+           JOIN se_connector_turns AS candidate_turn
+             ON candidate_turn.connector_turn_id = se_connector_inbox.connector_turn_id
+           WHERE earlier_turn.agent_registration_id = candidate_turn.agent_registration_id
+             AND earlier_turn.connector_installation_id = candidate_turn.connector_installation_id
+             AND earlier_turn.native_session_id = candidate_turn.native_session_id
+             AND earlier_inbox.acceptance_seq < se_connector_inbox.acceptance_seq
+             AND earlier_inbox.status IN ('accepted', 'running', 'retry_wait')
+         )
+       RETURNING inbox_id, claim_token`,
+      payload,
       claimedAtMs,
       leaseUntilMs,
-      inboxId,
-    ).changes !== 1) return null;
-    const record = this.getConnectorInbox(inboxId);
-    if (record === null) throw new SourceEvidenceStateCorrupt();
-    return { record, claimToken, claimedAtMs, leaseUntilMs };
+      payload,
+    );
+    if (claimed.length === 0) return [];
+    const records = new Map<string, SourceConnectorInboxRecord>();
+    for (const row of this.db.all<ConnectorInboxRow>(
+      `${CONNECTOR_INBOX_SELECT}
+       WHERE inbox.inbox_id IN (
+         SELECT json_extract(value, '$.inboxId') FROM json_each(?)
+       )`,
+      payload,
+    )) {
+      const record = connectorInboxFromRow(row);
+      if (record === null) throw new SourceEvidenceStateCorrupt();
+      records.set(row.inbox_id, record);
+    }
+    const claimedById = new Map(claimed.map((row) => [row.inbox_id, row.claim_token]));
+    if (claimed.some((row) => !records.has(row.inbox_id))) throw new SourceEvidenceStateCorrupt();
+    return inboxIds.flatMap((inboxId) => {
+      const record = records.get(inboxId);
+      const claimToken = claimedById.get(inboxId);
+      if (record === undefined || claimToken === undefined) return [];
+      return [{ record, claimToken, claimedAtMs, leaseUntilMs }];
+    });
   }
 
   renewConnectorInboxClaim(inboxId: string, claimToken: string, leaseUntilMs: number): boolean {

@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CognitionListResponse, HiveTileResponse } from '@sapilume/core/control-center/hive-contract';
+import {
+  HiveTileResponseSchema,
+  type CognitionListResponse,
+  type HiveTileResponse,
+} from '@sapilume/core/control-center/hive-contract';
 import { hiveClient } from '../api/hive-client';
 import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
@@ -11,7 +15,11 @@ import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
 import { useSession } from '../session/SessionProvider';
 import { useUiPreferences } from '../preferences/UiPreferencesProvider';
-import { displayCache } from '../display-cache/indexed-display-cache';
+import {
+  cacheResponse,
+  readCachedResponse,
+  sessionCacheRevision,
+} from '../display-cache/read-model-cache';
 import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
 
@@ -34,6 +42,7 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [listBusy, setListBusy] = useState(false);
   const listEpoch = useRef(0);
+  const cacheRevision = sessionCacheRevision(session, 'hive');
   const tileWindow = useMemo(
     () => viewport === null ? null : visibleHiveTileWindow(viewport, scale, pan),
     [viewport, scale, pan],
@@ -45,29 +54,29 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
     const controller = new AbortController();
     let active = true;
     setError(null);
-    void hiveClient.hiveTiles({ ...tileWindow, limit: 1200, edgeLimit: 2400 }, controller.signal).then(
-      (next) => {
+    void (async () => {
+      try {
+        if (session !== null) {
+          const cached = await readCachedResponse(HiveTileResponseSchema, 'hive', tileKey)
+            .catch(() => null);
+          if (active && cached !== null) setTile(cached.value);
+        }
+        const next = await hiveClient.hiveTiles(
+          { ...tileWindow, limit: 1200, edgeLimit: 2400 },
+          controller.signal,
+        );
         if (!active) return;
         setTile(next);
-        if (session !== null) {
-          void displayCache.write({
-            installation: session.controlCenterAddress,
-            userId: session.userControl.userId,
-            space: 'hive',
-            schemaVersion: next.readModel.schemaVersion,
-            watermark: next.readModel.ownerWatermark,
-            layoutVersion: next.layoutVersion,
-            queryKey: tileKey,
-          }, next).catch(() => undefined);
-        }
-      },
-      (failure) => active && !controller.signal.aborted && setError(failure),
-    );
+        if (session !== null) void cacheResponse(session, 'hive', tileKey, next).catch(() => undefined);
+      } catch (failure) {
+        if (active && !controller.signal.aborted) setError(failure);
+      }
+    })();
     return () => {
       active = false;
       controller.abort();
     };
-  }, [tileKey]);
+  }, [tileKey, cacheRevision]);
 
   const loadList = async (cursor?: string, signal?: AbortSignal) => {
     const epoch = listEpoch.current;
@@ -89,12 +98,16 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
     const controller = new AbortController();
     void loadList(undefined, controller.signal);
     return () => controller.abort();
-  }, []);
+  }, [cacheRevision]);
 
   const cells = useMemo(() => tile?.cells ?? [], [tile]);
   const readModel = tile?.readModel ?? list?.readModel ?? {
     schemaVersion: 1 as const,
     ownerWatermark: 0,
+    latestWrittenOwnerWatermark: 0,
+    displayCacheGeneration: 0,
+    permissionGeneration: 0,
+    deletionGeneration: 0,
     readiness: 'UPDATING' as const,
     backlogCount: 0,
     lastErrorCode: null,
@@ -139,7 +152,14 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
           onViewportChange={setViewport}
           theme={resolvedTheme}
         />
-        {tile === null ? <p>{t('cognitionLoading', locale)}</p> : cells.length === 0 ? <p>{t('cognitionEmptyHive', locale)}</p> : null}
+        {(tile?.edgeWindow.omissionReasons.length ?? 0) > 0
+          ? <p className={space.muted} role="status">{t('hiveRelationshipSummary', locale)}</p>
+          : null}
+        {tile === null
+          ? <p>{t('cognitionLoading', locale)}</p>
+          : readModel.readiness === 'CURRENT' && cells.length === 0
+            ? <p>{t('cognitionEmptyHive', locale)}</p>
+            : null}
         <section aria-label={t('hiveAccessibleList', locale)}>
           <h2>{t('hiveAccessibleList', locale)}</h2>
           <ul className={space.accessibleList}>

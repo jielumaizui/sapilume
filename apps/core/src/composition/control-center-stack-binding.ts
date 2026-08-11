@@ -23,6 +23,7 @@ export function bindCoreStackToServerOptions(
   target.cognitionWorkshopReadModel = stack.cognitionWorkshopReadModel;
   target.cognitionHiveReadModel = stack.cognitionHiveReadModel;
   target.readModelStore = stack.readModelStore;
+  target.readModelStatus = stack.readModelStatus;
   target.readModelMaintenance = stack.readModelMaintenance;
   target.configurationCatalog = stack.configurationCatalog;
   target.modelProfiles = stack.modelProfiles;

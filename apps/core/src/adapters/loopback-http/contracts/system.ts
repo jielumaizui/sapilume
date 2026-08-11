@@ -77,15 +77,23 @@ export const F1DiagnosticsResponseSchema = z.object({
 }).strict();
 export type F1DiagnosticsResponse = z.infer<typeof F1DiagnosticsResponseSchema>;
 
+export const ReadModelDescriptorsSchema = z.object({
+  sources: ReadModelMetaSchema,
+  workshop: ReadModelMetaSchema,
+  hive: ReadModelMetaSchema,
+}).strict();
+
 export const ControlCenterSessionSchema = z
   .object({
     sessionId: z.string().min(1),
     csrfToken: z.string().min(1),
+    installationId: z.string().min(1),
     userControl: UserControlStateSchema,
     dataUses: z.array(DataUseOverviewSchema),
     agents: z.array(AgentListEntrySchema),
     needsAttention: z.array(NeedsAttentionIssueSchema),
     diagnostics: DiagnosticsSummarySchema,
+    readModels: ReadModelDescriptorsSchema,
     controlCenterAddress: z.url(),
   })
   .strict();

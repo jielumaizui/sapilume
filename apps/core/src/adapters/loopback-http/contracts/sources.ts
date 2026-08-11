@@ -53,17 +53,6 @@ export const SourceLibraryResponseSchema = z.object({
 }).strict();
 export type SourceLibraryResponse = z.infer<typeof SourceLibraryResponseSchema>;
 
-export const SourceLibraryChangesResponseSchema = z.object({
-  watermark: z.number().int().nonnegative(),
-  changes: z.array(z.object({
-    kind: z.enum(['upsert', 'delete']),
-    sourceId: z.string().min(1),
-    row: SourceLibraryRowSchema.nullable(),
-  }).strict()).max(500),
-  readModel: ReadModelMetaSchema,
-}).strict();
-export type SourceLibraryChangesResponse = z.infer<typeof SourceLibraryChangesResponseSchema>;
-
 export const EvidenceCoordinatesSchema = z.object({
   evidenceSpanId: z.string().min(1),
   sourceRevisionId: z.string().min(1),

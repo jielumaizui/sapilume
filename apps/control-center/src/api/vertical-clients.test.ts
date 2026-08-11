@@ -33,6 +33,7 @@ function sessionFixture(): ControlCenterSession {
   return {
     sessionId: 'session-1',
     csrfToken: 'csrf-1',
+    installationId: 'installation-1',
     userControl: {
       userId: 'user-1',
       locale: 'en',
@@ -67,6 +68,11 @@ function sessionFixture(): ControlCenterSession {
         },
       },
       recentActivity: [],
+    },
+    readModels: {
+      sources: { schemaVersion: 1, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 4, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
+      workshop: { schemaVersion: 1, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 4, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
+      hive: { schemaVersion: 1, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 4, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
     },
     controlCenterAddress: 'http://sapilume-test.localhost:23117/',
   };

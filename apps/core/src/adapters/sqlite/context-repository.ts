@@ -299,33 +299,29 @@ export class SqliteContextRepository implements ContextRepository {
 
   invalidateSource(sourceId: string, nowMs: number): number {
     return this.db.transaction(() => {
-      const packIds = this.db.all<{ pack_id: string }>(
-        `SELECT pack.pack_id FROM ct_context_packs AS pack
-         JOIN ct_context_pack_sources AS source ON source.pack_id = pack.pack_id
-         WHERE source.source_id = ? AND pack.invalidated_at_ms IS NULL
-         ORDER BY pack.pack_id`,
+      this.db.run(
+        `INSERT INTO ct_work_receipts (
+           receipt_id, receipt_kind, pack_id, state, due_at_ms, created_at_ms, completed_at_ms
+         )
+         SELECT 'source-invalidation:' || pack.pack_id, 'SOURCE_INVALIDATION',
+                pack.pack_id, 'completed', ?, ?, ?
+         FROM ct_context_pack_sources AS source
+         JOIN ct_context_packs AS pack ON pack.pack_id = source.pack_id
+         WHERE source.source_id = ? AND pack.invalidated_at_ms IS NULL`,
+        nowMs,
+        nowMs,
+        nowMs,
         sourceId,
       );
-      for (const { pack_id: packId } of packIds) {
-        this.db.run(
-          `UPDATE ct_context_packs
-           SET invalidated_at_ms = ?, invalidation_reason = 'SOURCE_DELETED'
-           WHERE pack_id = ? AND invalidated_at_ms IS NULL`,
-          nowMs,
-          packId,
-        );
-        this.db.run(
-          `INSERT INTO ct_work_receipts (
-             receipt_id, receipt_kind, pack_id, state, due_at_ms, created_at_ms, completed_at_ms
-           ) VALUES (?, 'SOURCE_INVALIDATION', ?, 'completed', ?, ?, ?)`,
-          randomUUID(),
-          packId,
-          nowMs,
-          nowMs,
-          nowMs,
-        );
-      }
-      return packIds.length;
+      return this.db.run(
+        `UPDATE ct_context_packs
+         SET invalidated_at_ms = ?, invalidation_reason = 'SOURCE_DELETED'
+         WHERE invalidated_at_ms IS NULL AND pack_id IN (
+           SELECT pack_id FROM ct_context_pack_sources WHERE source_id = ?
+         )`,
+        nowMs,
+        sourceId,
+      ).changes;
     });
   }
 

@@ -1,0 +1,220 @@
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
+import { runMigrations } from '../src/adapters/sqlite/migrations.js';
+import { defaultMigrationsDir } from '../src/composition/paths.js';
+import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
+
+const INSERT_BATCH_SIZE = 1_000;
+const APPLICABILITY = JSON.stringify({
+  summary: 'Hive performance',
+  activities: [],
+  objects: [],
+  toolsTechnologies: ['Sapilume'],
+  environments: [],
+  audiences: [],
+});
+
+const HIVE_OWNER_TABLES = [
+  ['cg_triggers', 'trigger_id'],
+  ['cg_operations', 'operation_id'],
+  ['cg_cognitions', 'cognition_id'],
+  ['cg_revisions', 'cognitive_revision_id'],
+  ['cg_admission_decisions', 'admission_decision_id'],
+  ['cg_relations', 'relation_id'],
+  ['cg_owner_state', 'owner_id'],
+] as const;
+
+export function canonicalHiveOwnerDigest(database: SqliteDatabase): string {
+  const digest = createHash('sha256');
+  for (const [table, orderBy] of HIVE_OWNER_TABLES) {
+    digest.update(`${table}\n`);
+    for (const row of database.iterate<Record<string, unknown>>(
+      `SELECT * FROM ${table} ORDER BY ${orderBy}`,
+    )) {
+      digest.update(JSON.stringify(row));
+      digest.update('\n');
+    }
+  }
+  return `sha256:${digest.digest('hex')}`;
+}
+
+interface HiveFixtureNode {
+  readonly cognitionId: string;
+  readonly revisionId: string;
+  readonly ordinal: number;
+}
+
+interface HiveFixtureRelation {
+  readonly relationId: string;
+  readonly decisionId: string;
+  readonly fromRevisionId: string;
+  readonly toRevisionId: string;
+  readonly ordinal: number;
+}
+
+function insertNodes(database: SqliteDatabase, nodes: readonly HiveFixtureNode[]): void {
+  for (let offset = 0; offset < nodes.length; offset += INSERT_BATCH_SIZE) {
+    const payload = JSON.stringify(nodes.slice(offset, offset + INSERT_BATCH_SIZE));
+    database.run(
+      `INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle_state, created_at_ms)
+       SELECT json_extract(value, '$.cognitionId'), NULL, 'ACTIVE', json_extract(value, '$.ordinal')
+       FROM json_each(?)`,
+      payload,
+    );
+    database.run(
+      `INSERT INTO cg_revisions (
+         cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
+         applicability_json, allowed_influence_json, temporal_validity, uncertainty,
+         assertion_status, created_by_operation_id, lifecycle_state, created_at_ms
+       )
+       SELECT json_extract(value, '$.revisionId'), json_extract(value, '$.cognitionId'),
+              1, 'Hive cognition ' || json_extract(value, '$.ordinal'), 'WorldClaim',
+              ?, '["RETRIEVAL"]', 'STANDING', 0.1,
+              'AUTO_DERIVED', 'hive-performance-operation', 'ACTIVE', json_extract(value, '$.ordinal')
+       FROM json_each(?)`,
+      APPLICABILITY,
+      payload,
+    );
+    database.run(
+      `UPDATE cg_cognitions
+       SET current_revision_id = (
+         SELECT json_extract(value, '$.revisionId') FROM json_each(?)
+         WHERE json_extract(value, '$.cognitionId') = cg_cognitions.cognition_id
+       )
+       WHERE cognition_id IN (
+         SELECT json_extract(value, '$.cognitionId') FROM json_each(?)
+       )`,
+      payload,
+      payload,
+    );
+  }
+}
+
+function insertRelations(database: SqliteDatabase, relations: readonly HiveFixtureRelation[]): void {
+  for (let offset = 0; offset < relations.length; offset += INSERT_BATCH_SIZE) {
+    const payload = JSON.stringify(relations.slice(offset, offset + INSERT_BATCH_SIZE));
+    database.run(
+      `INSERT INTO cg_admission_decisions (
+         admission_decision_id, operation_id, proposal_id, decision, reason_code,
+         explanation, result_cognition_id, result_revision_id, created_at_ms
+       )
+       SELECT json_extract(value, '$.decisionId'), 'hive-performance-operation', NULL,
+              'ACCEPT', 'PERFORMANCE_FIXTURE', NULL, NULL, NULL, json_extract(value, '$.ordinal')
+       FROM json_each(?)`,
+      payload,
+    );
+    database.run(
+      `INSERT INTO cg_relations (
+         relation_id, from_revision_id, to_revision_id, relation_type,
+         admission_decision_id, created_by_operation_id, explanation,
+         lifecycle_state, created_at_ms
+       )
+       SELECT json_extract(value, '$.relationId'), json_extract(value, '$.fromRevisionId'),
+              json_extract(value, '$.toRevisionId'), 'SUPPORTS',
+              json_extract(value, '$.decisionId'), 'hive-performance-operation', NULL,
+              'ACTIVE', json_extract(value, '$.ordinal')
+       FROM json_each(?)`,
+      payload,
+    );
+  }
+}
+
+export function appendCanonicalHiveComponent(input: {
+  readonly database: SqliteDatabase;
+  readonly store: ReadModelStore;
+  readonly prefix: string;
+  readonly startOrdinal: number;
+  readonly count: number;
+  readonly relationKind: 'none' | 'chain' | 'star';
+}): readonly string[] {
+  const nodes = Array.from({ length: input.count }, (_, index) => ({
+    cognitionId: `${input.prefix}-cognition-${index.toString().padStart(6, '0')}`,
+    revisionId: `${input.prefix}-revision-${index.toString().padStart(6, '0')}`,
+    ordinal: input.startOrdinal + index,
+  }));
+  const relations = (input.relationKind === 'none' ? [] : nodes.slice(1)).map((node, index) => {
+    const from = input.relationKind === 'star' ? nodes[0]! : nodes[index]!;
+    return {
+      relationId: `${input.prefix}-relation-${index.toString().padStart(6, '0')}`,
+      decisionId: `${input.prefix}-decision-${index.toString().padStart(6, '0')}`,
+      fromRevisionId: from.revisionId,
+      toRevisionId: node.revisionId,
+      ordinal: input.startOrdinal + index,
+    };
+  });
+  input.database.transaction(() => {
+    insertNodes(input.database, nodes);
+    insertRelations(input.database, relations);
+    for (let offset = 0; offset < nodes.length; offset += 10_000) {
+      input.store.recordOwnerChanges(nodes.slice(offset, offset + 10_000).map((node) => ({
+        space: 'hive',
+        ownerKind: 'COGNITION',
+        ownerObjectId: node.cognitionId,
+        dueAtMs: 0,
+        createdAtMs: node.ordinal,
+      })));
+    }
+    for (let offset = 0; offset < relations.length; offset += 10_000) {
+      input.store.recordOwnerChanges(relations.slice(offset, offset + 10_000).map((relation) => ({
+        space: 'hive',
+        ownerKind: 'RELATION',
+        ownerObjectId: relation.relationId,
+        dueAtMs: 0,
+        createdAtMs: relation.ordinal,
+      })));
+    }
+    input.database.run(
+      `UPDATE cg_owner_state
+       SET watermark = watermark + ?, context_watermark = context_watermark + ?
+       WHERE owner_id = 1`,
+      nodes.length,
+      relations.length,
+    );
+  });
+  return nodes.map((node) => node.cognitionId);
+}
+
+export function buildCanonicalHiveCorpus(
+  dataDir: string,
+  count: number,
+  relationKind: 'none' | 'chain' | 'star',
+): string {
+  const database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
+  try {
+    runMigrations(database, defaultMigrationsDir);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(
+      `INSERT INTO cg_triggers (
+         trigger_id, kind, observed_deletion_generation, processor_version, priority, created_at_ms
+       ) VALUES ('hive-performance-trigger', 'EXPLICIT_COMMAND', 0, 'p1r07-hive-performance-v1', 1, 1)`,
+    );
+    database.run(
+      `INSERT INTO cg_operations (
+         operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms, terminal_at_ms
+       ) VALUES (
+         'hive-performance-operation', 'hive-performance-trigger', 'completed',
+         'hive-performance', 1, 1, 1
+       )`,
+    );
+    const store = new ReadModelStore(database);
+    appendCanonicalHiveComponent({
+      database,
+      store,
+      prefix: 'cold',
+      startOrdinal: 2,
+      count,
+      relationKind,
+    });
+    if (database.get<{ count: number }>('SELECT COUNT(*) AS count FROM cg_cognitions')?.count !== count) {
+      throw new Error('canonical Hive performance corpus is incomplete');
+    }
+    const expectedRelations = relationKind === 'none' ? 0 : count - 1;
+    if (database.get<{ count: number }>('SELECT COUNT(*) AS count FROM cg_relations')?.count !== expectedRelations) {
+      throw new Error('canonical Hive relation performance corpus is incomplete');
+    }
+    return canonicalHiveOwnerDigest(database);
+  } finally {
+    database.close();
+  }
+}

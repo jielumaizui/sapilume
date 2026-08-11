@@ -20,6 +20,7 @@ import {
   type SessionLoadFailure,
 } from '../api/transport';
 import { systemClient } from '../api/system-client';
+import { reconcileSessionCache } from '../display-cache/read-model-cache';
 import {
   replaceAgents as withAgents,
   replaceDataUses as withDataUses,
@@ -33,6 +34,7 @@ interface SessionContextValue {
   loadState: SessionLoadState;
   loadFailure: SessionLoadFailure | null;
   refreshFailed: boolean;
+  cacheMaintenanceFailed: boolean;
   /** Browser receipt time for the latest Core-confirmed snapshot. */
   refreshedAtMs: number | null;
   refresh(): Promise<void>;
@@ -49,12 +51,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [loadState, setLoadState] = useState<SessionLoadState>('loading');
   const [loadFailure, setLoadFailure] = useState<SessionLoadFailure | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [cacheMaintenanceFailed, setCacheMaintenanceFailed] = useState(false);
   const [refreshedAtMs, setRefreshedAtMs] = useState<number | null>(null);
   const hasStableSession = useRef(false);
 
   const refresh = useCallback(async () => {
     try {
       const next = await systemClient.loadSession();
+      try {
+        await reconcileSessionCache(next);
+        setCacheMaintenanceFailed(false);
+      } catch {
+        setCacheMaintenanceFailed(true);
+      }
       setSession(next);
       hasStableSession.current = true;
       setLoadState('ready');
@@ -101,6 +110,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       loadState,
       loadFailure,
       refreshFailed,
+      cacheMaintenanceFailed,
       refresh,
       runDiagnosticsChecks,
       replaceUserControl,
@@ -114,8 +124,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       refresh,
       runDiagnosticsChecks,
       refreshFailed,
+      cacheMaintenanceFailed,
       refreshedAtMs,
       replaceAgents,
+      replaceDataUses,
       replaceUserControl,
       session,
     ],

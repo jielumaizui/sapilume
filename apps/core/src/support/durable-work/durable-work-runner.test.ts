@@ -93,6 +93,25 @@ describe('DurableWorkRunner scheduling only', () => {
     expect(trace).toEqual(['one', 'loopback', 'two']);
   });
 
+  it('yields between maintenance claim and apply transactions', async () => {
+    const trace: string[] = [];
+    const maintenance = participant({
+      id: 'maintenance',
+      lane: 'MAINTENANCE',
+      work: ['one'],
+      execute: async () => { trace.push('apply'); },
+    });
+    const claimDue = maintenance.claimDue.bind(maintenance);
+    maintenance.claimDue = (...args) => {
+      const claims = claimDue(...args);
+      setImmediate(() => trace.push('loopback'));
+      return claims;
+    };
+
+    expect(await runner([maintenance]).runDueNow()).toBe(1);
+    expect(trace).toEqual(['loopback', 'apply']);
+  });
+
   it('keeps draining full timer batches without paying the polling interval between them', async () => {
     let next = 0;
     let executed = 0;

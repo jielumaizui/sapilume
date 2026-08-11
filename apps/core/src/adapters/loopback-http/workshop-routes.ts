@@ -5,7 +5,6 @@ import {
   CognitionDeliveryExceptionRequestSchema,
   CognitionOrganizationCreateRequestSchema,
   CognitionOrganizationResponseSchema,
-  WorkshopChangesResponseSchema,
   WorkshopDetailResponseSchema,
   WorkshopResponseSchema,
 } from './contracts/workshop.js';
@@ -59,7 +58,7 @@ function decodeCursor(cursor: string | undefined) {
 }
 
 type WorkshopRouteContext = VerticalRouteContext<
-  'cognition' | 'cognitionWorkshopReadModel' | 'commandRouter' | 'readModelStore',
+  'cognition' | 'cognitionWorkshopReadModel' | 'commandRouter' | 'readModelStatus',
   'requireWebSession'
 >;
 
@@ -160,25 +159,7 @@ export function registerWorkshopRoutes(context: WorkshopRouteContext): void {
             operationId: last.operationId,
           })
         : null,
-      readModel: options.readModelStore.status('workshop'),
-    });
-  });
-
-  app.get('/api/v1/cognition-operations/changes', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({
-      watermark: z.coerce.number().int().min(0).default(0),
-      limit: z.coerce.number().int().min(1).max(500).default(200),
-    }).strict().safeParse(request.query);
-    if (!parsed.success) return sendError(reply, 400, 'WORKSHOP_CHANGE_INVALID');
-    const changes = options.readModelStore.receiptChanges('workshop', parsed.data.watermark, parsed.data.limit);
-    return WorkshopChangesResponseSchema.parse({
-      watermark: changes.watermark,
-      changes: changes.changes.map((change) => {
-        const row = options.cognitionWorkshopReadModel.row(change.entityId);
-        return { kind: row === null ? 'delete' : 'upsert', operationId: change.entityId, row };
-      }),
-      readModel: options.readModelStore.status('workshop'),
+      readModel: options.readModelStatus.status('workshop'),
     });
   });
 

@@ -4,9 +4,15 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
-import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import {
+  READ_MODEL_CLAIM_DUE_SQL,
+  READ_MODEL_FIRST_UNFINISHED_SQL,
+  ReadModelStore,
+} from '../../support/read-models/read-model-store.js';
+import { HIVE_VIEWPORT_EDGES_SQL } from '../../support/read-models/cognition-hive-read-model.js';
 import { SqliteCognitionRepository } from './cognition-repository.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
+import { DUE_CONNECTOR_INBOX_SQL } from './source-evidence-sql.js';
 import {
   GLOBAL_SCHEMA_FAMILY,
   GLOBAL_SCHEMA_PAYLOAD_KIND,
@@ -36,6 +42,20 @@ function databaseAtVersion2(): SqliteDatabase {
   }
   const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
   expect(runMigrations(database, migrationDirectory)).toEqual([1, 2]);
+  return database;
+}
+
+function databaseAtVersion3(): SqliteDatabase {
+  const migrationDirectory = temporaryDirectory();
+  for (const name of [
+    '0001_global_baseline.sql',
+    '0002_source_contract.sql',
+    '0003_cognition_context_contract.sql',
+  ]) {
+    copyFileSync(join(defaultMigrationsDir, name), join(migrationDirectory, name));
+  }
+  const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
+  expect(runMigrations(database, migrationDirectory)).toEqual([1, 2, 3]);
   return database;
 }
 
@@ -69,13 +89,13 @@ describe('sapilume-global-v1 migration family', () => {
     expect(basename(defaultMigrationsDir)).toBe('global-migrations');
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 3,
+      schema_version: 4,
     });
 
     const ledger = database.all<{
@@ -83,8 +103,12 @@ describe('sapilume-global-v1 migration family', () => {
       name: string;
       sha256: string;
     }>('SELECT version, name, sha256 FROM sl_schema_migrations ORDER BY version');
-    expect(ledger).toEqual([1, 2, 3].map((version) => {
-      const name = `000${version}_${version === 1 ? 'global_baseline' : version === 2 ? 'source_contract' : 'cognition_context_contract'}.sql`;
+    expect(ledger).toEqual([1, 2, 3, 4].map((version) => {
+      const suffix = version === 1 ? 'global_baseline'
+        : version === 2 ? 'source_contract'
+          : version === 3 ? 'cognition_context_contract'
+            : 'projection_hive_cache_contract';
+      const name = `000${version}_${suffix}.sql`;
       return {
         version,
         name,
@@ -92,6 +116,17 @@ describe('sapilume-global-v1 migration family', () => {
       };
     }));
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+    expect(database.get(
+      `SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'app_projection_changes'`,
+    )).toBeUndefined();
+    expect(database.get(
+      `SELECT name FROM sqlite_schema WHERE type = 'index'
+       AND name = 'app_projection_work_space_due'`,
+    )).toEqual({ name: 'app_projection_work_space_due' });
+    expect(database.all(
+      `SELECT name FROM sqlite_schema WHERE type = 'index'
+       AND name IN ('app_projection_work_due', 'app_projection_work_incomplete_owner')`,
+    )).toEqual([]);
 
     const projectAuthority = database.get<{ count: number }>(`
       SELECT COUNT(*) AS count
@@ -115,21 +150,48 @@ describe('sapilume-global-v1 migration family', () => {
        AND name = 'ar_context_delivery_results'`,
     )?.sql).not.toContain("'TIMEOUT'");
 
-    const projectionClaimPlan = database.all<{ detail: string }>(
-      `EXPLAIN QUERY PLAN
-       SELECT projection_kind, receipt_id
-       FROM app_projection_work_receipts
-       WHERE status = 'pending' AND due_at_ms <= ?
-       ORDER BY due_at_ms, owner_watermark, receipt_id
-       LIMIT ?`,
+    const projectionClaimPlan = () => database.all<{ detail: string }>(
+      `EXPLAIN QUERY PLAN ${READ_MODEL_CLAIM_DUE_SQL}`,
+      1,
+      1,
+      1,
+      'claim-token',
+      1_001,
       1,
       100,
+      100,
+      100,
     ).map((row) => row.detail).join('\n');
-    expect(projectionClaimPlan).toContain('app_projection_work_due');
-    expect(projectionClaimPlan).not.toContain('USE TEMP B-TREE');
-    expect(projectionClaimPlan).not.toMatch(/SCAN app_projection_work_receipts/);
+    const projectionClaimPlanIsBounded = () => {
+      const plan = projectionClaimPlan();
+      return (plan.match(/app_projection_work_space_due/g)?.length ?? 0) >= 4
+        && !/SCAN app_projection_work_receipts/u.test(plan);
+    };
+    expect(projectionClaimPlanIsBounded()).toBe(true);
+    database.exec('SAVEPOINT projection_claim_index_mutation');
+    database.exec('DROP INDEX app_projection_work_space_due');
+    expect(() => projectionClaimPlan()).toThrow(/no such index/u);
+    database.exec('ROLLBACK TO projection_claim_index_mutation');
+    database.exec('RELEASE projection_claim_index_mutation');
+    expect(projectionClaimPlanIsBounded()).toBe(true);
 
-    const indexedPlans = [
+    const projectionWatermarkPlan = () => database.all<{ detail: string }>(
+      `EXPLAIN QUERY PLAN ${READ_MODEL_FIRST_UNFINISHED_SQL}`,
+      'SOURCES', 0,
+    ).map((row) => row.detail).join('\n');
+    expect(projectionWatermarkPlan()).toContain('app_projection_work_watermark');
+    expect(projectionWatermarkPlan()).not.toContain('USE TEMP B-TREE');
+    database.exec('SAVEPOINT projection_watermark_index_mutation');
+    database.exec('DROP INDEX app_projection_work_watermark');
+    expect(() => projectionWatermarkPlan()).toThrow(/no such index/u);
+    database.exec('ROLLBACK TO projection_watermark_index_mutation');
+    database.exec('RELEASE projection_watermark_index_mutation');
+
+    const indexedPlans: Array<{
+      index: string;
+      sql: string;
+      parameters?: readonly (string | number)[];
+    }> = [
       {
         index: 'app_cognition_fts_work_incomplete_owner',
         sql: `SELECT MIN(owner_watermark) FROM app_cognition_fts_work_receipts
@@ -210,15 +272,97 @@ describe('sapilume-global-v1 migration family', () => {
         index: 'sqlite_autoindex_ar_context_delivery_results_2',
         sql: `SELECT delivery_id FROM ar_context_delivery_results WHERE run_id = ?`,
       },
+      {
+        index: 'app_source_library_rows_received',
+        sql: `SELECT source_id FROM app_source_library_rows
+              ORDER BY received_at_ms DESC, source_id DESC LIMIT ?`,
+        parameters: [50],
+      },
+      {
+        index: 'app_source_library_rows_kind',
+        sql: `SELECT source_id FROM app_source_library_rows WHERE source_kind = ?
+              ORDER BY received_at_ms DESC, source_id DESC LIMIT ?`,
+        parameters: ['FILE', 50],
+      },
+      {
+        index: 'app_source_library_rows_coverage',
+        sql: `SELECT source_id FROM app_source_library_rows WHERE coverage_state = ?
+              ORDER BY received_at_ms DESC, source_id DESC LIMIT ?`,
+        parameters: ['WAITING', 50],
+      },
+      {
+        index: 'app_source_library_rows_folder',
+        sql: `SELECT source_id FROM app_source_library_rows WHERE folder_id = ?
+              ORDER BY received_at_ms DESC, source_id DESC LIMIT ?`,
+        parameters: ['folder-1', 50],
+      },
+      {
+        index: 'app_cognition_workshop_rows_created',
+        sql: `SELECT operation_id FROM app_cognition_workshop_rows
+              WHERE rowid <= CAST(? AS INTEGER)
+              ORDER BY created_at_ms DESC, operation_id DESC LIMIT ?`,
+        parameters: ['100000', 50],
+      },
+      {
+        index: 'app_cognition_workshop_rows_state_created',
+        sql: `SELECT operation_id FROM app_cognition_workshop_rows
+              WHERE rowid <= CAST(? AS INTEGER) AND state = ?
+              ORDER BY created_at_ms DESC, operation_id DESC LIMIT ?`,
+        parameters: ['100000', 'completed', 50],
+      },
+      {
+        index: 'se_connector_inbox_claim_order',
+        sql: DUE_CONNECTOR_INBOX_SQL,
+        parameters: [100, 50],
+      },
     ];
-    for (const { index, sql } of indexedPlans) {
-      const parameters = sql.includes('?') ? ['fixture'] : [];
+    const plans = new Map<string, string>();
+    for (const { index, sql, parameters = sql.includes('?') ? ['fixture'] : [] } of indexedPlans) {
       const plan = database.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ...parameters)
         .map((row) => row.detail)
         .join('\n');
+      plans.set(index, plan);
       expect(plan, sql).toContain(index);
       expect(plan, sql).not.toContain('USE TEMP B-TREE');
     }
+    for (const index of [
+      'app_cognition_workshop_rows_created',
+      'app_cognition_workshop_rows_state_created',
+      'se_connector_inbox_claim_order',
+    ]) {
+      const fixture = indexedPlans.find((candidate) => candidate.index === index)!;
+      database.exec('SAVEPOINT query_index_mutation');
+      database.exec(`DROP INDEX ${index}`);
+      if (index === 'se_connector_inbox_claim_order') {
+        expect(() => database.all(
+          `EXPLAIN QUERY PLAN ${fixture.sql}`,
+          ...(fixture.parameters ?? []),
+        )).toThrow(/no such index/u);
+      } else {
+        const mutated = database.all<{ detail: string }>(
+          `EXPLAIN QUERY PLAN ${fixture.sql}`,
+          ...(fixture.parameters ?? []),
+        ).map((row) => row.detail).join('\n');
+        expect(mutated).not.toContain(index);
+        expect(mutated).not.toBe(plans.get(index));
+      }
+      database.exec('ROLLBACK TO query_index_mutation');
+      database.exec('RELEASE query_index_mutation');
+    }
+
+    const hiveEdgePlan = database.all<{ detail: string }>(
+      `EXPLAIN QUERY PLAN ${HIVE_VIEWPORT_EDGES_SQL}`,
+      '["cognition-1"]',
+      2_400,
+      2_400,
+      2_400,
+    ).map((row) => row.detail).join('\n');
+    expect(hiveEdgePlan).toContain('app_cognition_hive_edges_from');
+    expect(hiveEdgePlan).toContain('app_cognition_hive_edges_to');
+    expect(hiveEdgePlan).not.toMatch(/SCAN app_cognition_hive_edges/);
+    // The only temp sort merges two direction-indexed branches after each is
+    // capped at 2,400 rows; it cannot grow with the full relation corpus.
+    expect(hiveEdgePlan).toContain('USE TEMP B-TREE FOR ORDER BY');
   });
 
   it('stores exactly one internally consistent Context delivery fact per run', () => {
@@ -426,12 +570,13 @@ describe('sapilume-global-v1 migration family', () => {
       ),
     };
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 3 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 4 });
     expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
       { version: 1 },
       { version: 2 },
       { version: 3 },
+      { version: 4 },
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'se_source_folders'"))
@@ -466,6 +611,60 @@ describe('sapilume-global-v1 migration family', () => {
       `SELECT COUNT(*) AS count FROM ar_run_coordination_records
        WHERE run_id = 'legacy-timeout-run'`,
     )).toEqual({ count: 0 });
+    expect(database.all(
+      `SELECT projection_kind, owner_kind, owner_object_id, owner_watermark, status
+       FROM app_projection_work_receipts
+       ORDER BY projection_kind, owner_watermark`,
+    )).toEqual([
+      {
+        projection_kind: 'HIVE', owner_kind: 'COGNITION',
+        owner_object_id: 'cognition-1', owner_watermark: 1, status: 'pending',
+      },
+      {
+        projection_kind: 'HIVE', owner_kind: 'COGNITION',
+        owner_object_id: 'cognition-2', owner_watermark: 2, status: 'pending',
+      },
+      {
+        projection_kind: 'HIVE', owner_kind: 'RELATION',
+        owner_object_id: 'relation-1', owner_watermark: 3, status: 'pending',
+      },
+      {
+        projection_kind: 'SOURCES', owner_kind: 'SOURCE',
+        owner_object_id: 'source-1', owner_watermark: 1, status: 'pending',
+      },
+      {
+        projection_kind: 'WORKSHOP', owner_kind: 'OPERATION',
+        owner_object_id: 'operation-1', owner_watermark: 1, status: 'pending',
+      },
+    ]);
+    expect(database.all(
+      `SELECT projection_kind, owner_watermark, latest_written_owner_watermark,
+              pending_count, processing_count, failed_count, backlog_count, readiness
+       FROM app_projection_watermarks ORDER BY projection_kind`,
+    )).toEqual([
+      {
+        projection_kind: 'HIVE', owner_watermark: 0, latest_written_owner_watermark: 3,
+        pending_count: 3, processing_count: 0, failed_count: 0, backlog_count: 3,
+        readiness: 'UPDATING',
+      },
+      {
+        projection_kind: 'SOURCES', owner_watermark: 0, latest_written_owner_watermark: 1,
+        pending_count: 1, processing_count: 0, failed_count: 0, backlog_count: 1,
+        readiness: 'UPDATING',
+      },
+      {
+        projection_kind: 'WORKSHOP', owner_watermark: 0, latest_written_owner_watermark: 1,
+        pending_count: 1, processing_count: 0, failed_count: 0, backlog_count: 1,
+        readiness: 'UPDATING',
+      },
+    ]);
+    expect(database.get(
+      `SELECT layout_version, next_position_seq FROM app_cognition_hive_layout_meta`,
+    )).toEqual({ layout_version: 2, next_position_seq: 0 });
+    expect(database.get(
+      `SELECT permission_generation, deletion_generation
+       FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
+    )).toEqual({ permission_generation: 4, deletion_generation: 7 });
     expect(database.get<{ sql: string }>(
       `SELECT sql FROM sqlite_schema WHERE type = 'table'
        AND name = 'ar_context_delivery_results'`,
@@ -612,6 +811,53 @@ describe('sapilume-global-v1 migration family', () => {
       `SELECT outcome FROM ar_context_delivery_results WHERE delivery_id = 'timeout-delivery'`,
     )).toEqual({ outcome: 'TIMEOUT' });
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'cg_topics'")).toBeUndefined();
+  });
+
+  it('rolls back the v4 derived rebuild and leaves the v3 projection intact on failure', () => {
+    const database = databaseAtVersion3();
+    database.run(
+      `INSERT INTO app_cognition_hive_cells (
+         cognition_id, cognitive_revision_id, title, cognition_type,
+         axial_q, axial_r, tile_q, tile_r, layout_version, row_updated_at_ms
+       ) VALUES ('old-cell', 'old-revision', 'old title', 'WorldClaim', 7, -3, 0, -1, 1, 9)`,
+    );
+    database.run(
+      `INSERT INTO app_projection_work_receipts (
+         projection_kind, receipt_id, owner_kind, owner_object_id, owner_watermark,
+         status, due_at_ms, created_at_ms
+       ) VALUES ('HIVE', 'old-receipt', 'COGNITION', 'old-cell', 1, 'done', 0, 0)`,
+    );
+    const brokenDirectory = temporaryDirectory();
+    for (const name of [
+      '0001_global_baseline.sql',
+      '0002_source_contract.sql',
+      '0003_cognition_context_contract.sql',
+      '0004_projection_hive_cache_contract.sql',
+    ]) {
+      copyFileSync(join(defaultMigrationsDir, name), join(brokenDirectory, name));
+    }
+    writeFileSync(
+      join(brokenDirectory, '0004_projection_hive_cache_contract.sql'),
+      `${readFileSync(join(defaultMigrationsDir, '0004_projection_hive_cache_contract.sql'), 'utf8')}\nSELECT * FROM missing_fault_table;\n`,
+    );
+
+    expect(() => runMigrations(database, brokenDirectory)).toThrow();
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 3 });
+    expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
+      { version: 1 }, { version: 2 }, { version: 3 },
+    ]);
+    expect(database.get(
+      `SELECT cognition_id, cognitive_revision_id, axial_q, axial_r
+       FROM app_cognition_hive_cells WHERE cognition_id = 'old-cell'`,
+    )).toEqual({ cognition_id: 'old-cell', cognitive_revision_id: 'old-revision', axial_q: 7, axial_r: -3 });
+    expect(database.get(
+      `SELECT receipt_id, status FROM app_projection_work_receipts WHERE receipt_id = 'old-receipt'`,
+    )).toEqual({ receipt_id: 'old-receipt', status: 'done' });
+    expect(database.all<{ name: string }>('PRAGMA table_info(app_cognition_hive_cells)')
+      .some((column) => column.name === 'position_seq')).toBe(false);
+    expect(database.get(
+      `SELECT name FROM sqlite_schema WHERE name = 'dl_owner_generation_watermarks'`,
+    )).toBeUndefined();
   });
 
   it('refuses a Project family before writing global metadata', () => {

@@ -10,6 +10,7 @@ function sessionFixture(): ControlCenterSession {
   return {
     sessionId: 'session-1',
     csrfToken: 'csrf-1',
+    installationId: 'installation-1',
     userControl: {
       userId: 'user-1',
       locale: 'en',
@@ -45,6 +46,11 @@ function sessionFixture(): ControlCenterSession {
       },
       recentActivity: [],
     },
+    readModels: {
+      sources: { schemaVersion: 1, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 4, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
+      workshop: { schemaVersion: 1, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 4, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
+      hive: { schemaVersion: 1, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 4, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
+    },
     controlCenterAddress: 'http://sapilume-test.localhost:23117/',
   };
 }
@@ -63,7 +69,7 @@ describe('session slice replacement', () => {
     expect(next.diagnostics).toBe(current.diagnostics);
   });
 
-  it('replaces only DataUse overviews for a lifecycle command', () => {
+  it('replaces only the server-returned DataUse overviews', () => {
     const current = sessionFixture();
     const nextDataUses = current.dataUses.map((entry) =>
       entry.useKind === 'CONTEXT_DELIVERY'
@@ -73,6 +79,7 @@ describe('session slice replacement', () => {
 
     expect(next.dataUses).toEqual(nextDataUses);
     expect(next.dataUses).not.toBe(nextDataUses);
+    expect(next.readModels).toBe(current.readModels);
     expect(next.userControl).toBe(current.userControl);
     expect(next.agents).toBe(current.agents);
   });

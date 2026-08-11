@@ -5,6 +5,7 @@ import { Dialog } from '../../components/Dialog';
 import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
+import { purgeSessionCacheSpace } from '../../display-cache/read-model-cache';
 
 type DeletePreview = Awaited<ReturnType<typeof sourcesClient.sourceDeletePreview>>;
 type DeletePreviewPage = Awaited<ReturnType<typeof sourcesClient.sourceDeletePreviewItems>>;
@@ -25,7 +26,7 @@ export function SourceInspectorContent({
   sourceId: string;
   evidenceSpanId?: string;
 }) {
-  const { session } = useSession();
+  const { refresh, session } = useSession();
   const locale = session?.userControl.locale ?? 'en';
   const [detail, setDetail] = useState<Awaited<ReturnType<typeof sourcesClient.sourceDetail>> | null>(null);
   const [error, setError] = useState<unknown | null>(null);
@@ -34,6 +35,16 @@ export function SourceInspectorContent({
   const [commandError, setCommandError] = useState<unknown | null>(null);
   const [observationError, setObservationError] = useState<unknown | null>(null);
   const [updateCommitted, setUpdateCommitted] = useState(false);
+  const invalidateCache = async (...spaces: readonly ('sources' | 'hive')[]) => {
+    if (session === null) return;
+    try {
+      await Promise.all(spaces.map((space) => purgeSessionCacheSpace(session, space)));
+      setObservationError(null);
+    } catch (failure) {
+      setObservationError(failure);
+    }
+    await refresh().catch(() => undefined);
+  };
   const [deleteWarning, setDeleteWarning] = useState<'ACTIVITY_LOG_WRITE_FAILED' | null>(null);
   const [deleteOperation, setDeleteOperation] = useState<Awaited<ReturnType<typeof sourcesClient.sourceDeleteStatus>>>(null);
   const [folders, setFolders] = useState<Awaited<ReturnType<typeof sourcesClient.sourceFolders>>['folders']>([]);
@@ -166,6 +177,9 @@ export function SourceInspectorContent({
       const result = await sourcesClient.deleteSource(preview.mode === 'DELETE_SOURCE_KEEP_COGNITION'
         ? { sourceId, mode: preview.mode, expectedSourceGeneration: preview.sourceGeneration }
         : { sourceId, mode: preview.mode, previewId: preview.previewId });
+      await invalidateCache('sources', ...(preview.mode === 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS'
+        ? ['hive' as const]
+        : []));
       setDeleteWarning(result.warningCode);
       setDeleteOperation({
         ...result,
@@ -196,6 +210,7 @@ export function SourceInspectorContent({
         operationId: deleteOperation.operationId,
         expectedDeletionGeneration: deleteOperation.deletionGeneration,
       }));
+      await invalidateCache('sources', 'hive');
     } catch (failure) {
       setCommandError(() => failure);
     } finally {
@@ -215,6 +230,7 @@ export function SourceInspectorContent({
         expectedOrganizationRevision: detail.organization.organizationRevision,
       });
       setDetail({ ...detail, organization });
+      await invalidateCache('sources');
     } catch (failure) {
       setCommandError(() => failure);
     } finally {
@@ -237,6 +253,7 @@ export function SourceInspectorContent({
           expectedSourceRevisionId: detail.latestRevision.sourceRevisionId,
         },
       });
+      await invalidateCache('sources');
       setUpdateCommitted(true);
       setSpanCursor(null);
       setSpanCursorHistory([]);

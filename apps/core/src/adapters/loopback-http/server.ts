@@ -241,17 +241,21 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     done();
   });
 
-  const sessionPayload = (session: { sessionId: string; csrfToken: string }) =>
-    ControlCenterSessionSchema.parse({
+  const sessionPayload = (session: { sessionId: string; csrfToken: string }) => {
+    const readModels = options.readModelStatus.all();
+    return ControlCenterSessionSchema.parse({
       sessionId: session.sessionId,
       csrfToken: session.csrfToken,
+      installationId: options.installationId,
       userControl: options.userControl.getState(),
       dataUses: dataUseOverviews(options.dataLifecycle),
       agents: options.agentGateway.listAgents(),
       needsAttention: options.needsAttention.listOpen(),
       diagnostics: options.diagnosticsReadModel.summary(),
+      readModels,
       controlCenterAddress: canonicalAddress,
     });
+  };
 
   const requireWebSession = (request: FastifyRequest, reply: FastifyReply): boolean => {
     if (options.sessions.verify(webSessionToken(request)) === null) {

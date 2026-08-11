@@ -11,7 +11,13 @@ import type { PageEntryProps } from './page-entry';
 import styles from './system-page.module.css';
 
 export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: PageEntryProps) {
-  const { session, runDiagnosticsChecks, refreshFailed, refreshedAtMs } = useSession();
+  const {
+    session,
+    runDiagnosticsChecks,
+    refreshFailed,
+    cacheMaintenanceFailed,
+    refreshedAtMs,
+  } = useSession();
   const [checking, setChecking] = useState(false);
   const [checkOutcome, setCheckOutcome] = useState<'idle' | 'complete' | 'failed'>('idle');
   if (session === null) return null;
@@ -52,6 +58,9 @@ export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: P
         </p>
       )}
       {refreshFailed ? <p role="alert">{t('refreshFailed', locale)}</p> : null}
+      {cacheMaintenanceFailed
+        ? <p role="alert">{t('displayCacheCleanupFailed', locale)}</p>
+        : null}
       <DiagnosticsSummary session={session} locale={locale} observedAtMs={refreshedAtMs} />
       <NeedsAttentionPanel issues={session.needsAttention} locale={locale} />
       <RecentActivityPanel activity={session.diagnostics.recentActivity} locale={locale} />

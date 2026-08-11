@@ -1,11 +1,9 @@
 import {
   CognitionDetailResponseSchema,
   CognitionListResponseSchema,
-  HiveChangesResponseSchema,
   HiveTileResponseSchema,
   type CognitionDetailResponse,
   type CognitionListResponse,
-  type HiveChangesResponse,
   type HiveTileResponse,
 } from '@sapilume/core/control-center/hive-contract';
 import { BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
@@ -60,17 +58,6 @@ export class HiveClient {
     );
   }
 
-  hiveChanges(
-    watermark: number,
-    signal?: AbortSignal,
-  ): Promise<HiveChangesResponse> {
-    return this.transport.read(
-      HiveChangesResponseSchema,
-      '/api/v1/cognition-hive/changes',
-      { watermark: String(watermark) },
-      signal,
-    );
-  }
 }
 
 export const hiveClient = new HiveClient();

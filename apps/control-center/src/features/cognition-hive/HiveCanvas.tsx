@@ -107,18 +107,24 @@ export function HiveCanvas({
     context.strokeStyle = palette.honeyLight;
     context.lineWidth = Math.max(2.2, 3.4 * scale);
     for (const edge of edges) {
-      const from = byId.get(edge.cognitionId);
-      if (from === undefined) continue;
-      const fallback = edge.relatedAxialQ === undefined || edge.relatedAxialR === undefined
-        ? []
-        : [{ axialQ: from.axialQ, axialR: from.axialR }, { axialQ: edge.relatedAxialQ, axialR: edge.relatedAxialR }];
+      const from = byId.get(edge.cognitionId) ?? { axialQ: edge.axialQ, axialR: edge.axialR };
+      const fallback = [
+        { axialQ: from.axialQ, axialR: from.axialR },
+        { axialQ: edge.relatedAxialQ, axialR: edge.relatedAxialR },
+      ];
       const path = edge.path ?? fallback;
       for (let index = 1; index < path.length; index += 1) {
         const boundary = sharedBoundary(path[index - 1]!, path[index]!, scale, pan);
-        if (boundary === null) continue;
         context.beginPath();
-        context.moveTo(boundary[0]!.x, boundary[0]!.y);
-        context.lineTo(boundary[1]!.x, boundary[1]!.y);
+        if (boundary === null) {
+          const fromPoint = hivePosition(path[index - 1]!, scale, pan);
+          const toPoint = hivePosition(path[index]!, scale, pan);
+          context.moveTo(fromPoint.x, fromPoint.y);
+          context.lineTo(toPoint.x, toPoint.y);
+        } else {
+          context.moveTo(boundary[0]!.x, boundary[0]!.y);
+          context.lineTo(boundary[1]!.x, boundary[1]!.y);
+        }
         context.stroke();
       }
     }

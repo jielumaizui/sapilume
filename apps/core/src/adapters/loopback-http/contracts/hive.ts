@@ -3,6 +3,7 @@ import {
   CognitionRelationTypeSchema,
   CognitionTypeSchema,
 } from '../../../modules/cognition/cognition-domain-contract.js';
+import { HIVE_EDGE_OMISSION_REASONS } from '../../../support/read-models/read-model-contract.js';
 import { EvidenceCoordinatesSchema } from './sources.js';
 import { ReadModelMetaSchema } from './read-model.js';
 
@@ -23,9 +24,11 @@ export const HiveEdgeSchema = z.object({
   cognitionId: z.string().min(1),
   relatedCognitionId: z.string().min(1),
   relation: CognitionRelationTypeSchema,
-  relatedAxialQ: z.number().int().optional(),
-  relatedAxialR: z.number().int().optional(),
-  path: z.array(z.object({ axialQ: z.number().int(), axialR: z.number().int() }).strict()).min(2).max(512).optional(),
+  axialQ: z.number().int(),
+  axialR: z.number().int(),
+  relatedAxialQ: z.number().int(),
+  relatedAxialR: z.number().int(),
+  path: z.array(z.object({ axialQ: z.number().int(), axialR: z.number().int() }).strict()).min(2).max(256).optional(),
 }).strict();
 export type HiveEdge = z.infer<typeof HiveEdgeSchema>;
 
@@ -33,19 +36,23 @@ export const HiveTileResponseSchema = z.object({
   layoutVersion: z.number().int().min(1),
   cells: z.array(HiveCellSchema).max(1200),
   edges: z.array(HiveEdgeSchema).max(2400),
+  edgeWindow: z.object({
+    requestedLimit: z.number().int().min(1).max(2400),
+    returnedCount: z.number().int().min(0).max(2400),
+    hasMore: z.boolean(),
+    pathsOmitted: z.boolean(),
+    omissionReasons: z.array(z.enum(HIVE_EDGE_OMISSION_REASONS)).max(HIVE_EDGE_OMISSION_REASONS.length),
+  }).strict(),
   readModel: ReadModelMetaSchema,
-}).strict();
+}).strict().superRefine((response, refinement) => {
+  if (response.edgeWindow.returnedCount !== response.edges.length) {
+    refinement.addIssue({ code: 'custom', message: 'edge window count does not match response edges' });
+  }
+  if (response.edgeWindow.hasMore && response.edgeWindow.omissionReasons.length === 0) {
+    refinement.addIssue({ code: 'custom', message: 'truncated edge window requires an omission reason' });
+  }
+});
 export type HiveTileResponse = z.infer<typeof HiveTileResponseSchema>;
-export const HiveChangesResponseSchema = z.object({
-  watermark: z.number().int().nonnegative(),
-  changes: z.array(z.object({
-    kind: z.enum(['upsert', 'delete']),
-    cognitionId: z.string().min(1),
-    cell: HiveCellSchema.nullable(),
-  }).strict()).max(500),
-  readModel: ReadModelMetaSchema,
-}).strict();
-export type HiveChangesResponse = z.infer<typeof HiveChangesResponseSchema>;
 export const CognitionListResponseSchema = z.object({
   rows: z.array(HiveCellSchema).max(100),
   nextCursor: z.string().min(1).nullable(),

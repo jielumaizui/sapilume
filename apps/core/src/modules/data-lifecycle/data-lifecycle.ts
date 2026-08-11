@@ -133,6 +133,11 @@ export interface MaintenanceClaim {
 
 export type ProfileFingerprintPort = (providerId: string) => string | null;
 
+export interface DataLifecycleOwnerGenerations {
+  readonly permissionGeneration: number;
+  readonly deletionGeneration: number;
+}
+
 /** DataLifecycle persistence seam; implementations may touch only dl_* tables. */
 export interface DataLifecycleRepository {
   transact<T>(operation: () => T): T;
@@ -153,6 +158,7 @@ export interface DataLifecycleRepository {
   }): void;
   getDeletionGeneration(sourceId: string): number;
   bumpDeletionGeneration(sourceId: string, nowMs: number): number;
+  ownerGenerations(): DataLifecycleOwnerGenerations;
   latestSourceTombstone(sourceId: string): DeletionBarrier | null;
   insertSourceTombstone(input: {
     sourceId: string;
@@ -322,6 +328,10 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
       generation: this.currentUseGeneration(useKind),
       grants: grants.filter((grant) => grant.useKind === useKind),
     }));
+  }
+
+  ownerGenerations(): DataLifecycleOwnerGenerations {
+    return this.repository.ownerGenerations();
   }
 
   grantUse(rawCommand: GrantDataUseCommand): DataUseGrant {

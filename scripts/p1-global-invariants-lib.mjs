@@ -435,6 +435,21 @@ function performanceInventory(files) {
     ))
     .map(([, text]) => text)
     .join('\n');
+  const projectionRunner = definition.scripts?.['test:performance:p1-global:projection'] ?? '';
+  const hiveRunner = definition.scripts?.['test:performance:p1-global:hive'] ?? '';
+  const projectionPerformance = files['apps/core/performance/p1-global-projection.test.ts'] ?? '';
+  const hivePerformance = files['apps/core/performance/p1-global-hive.test.ts'] ?? '';
+  const readModelStore = files['apps/core/src/support/read-models/read-model-store.ts'] ?? '';
+  const hiveProjection = files[
+    'apps/core/src/support/read-models/cognition-hive-read-model.ts'
+  ] ?? '';
+  const hiveRoutes = files['apps/core/src/adapters/loopback-http/hive-routes.ts'] ?? '';
+  const displayCache = files[
+    'apps/control-center/src/display-cache/indexed-display-cache.ts'
+  ] ?? '';
+  const readModelCache = files[
+    'apps/control-center/src/display-cache/read-model-cache.ts'
+  ] ?? '';
   return {
     mode: 'BASELINE',
     coreFiles: core.length,
@@ -560,6 +575,56 @@ function performanceInventory(files) {
         ) &&
         /no request ever falls back to the main thread/.test(contextPool),
     },
+    p1r07Contract: {
+      runners:
+        /pnpm --filter @sapilume\/core build/.test(projectionRunner) &&
+        /performance\/p1-global-projection\.test\.ts/.test(projectionRunner) &&
+        (projectionRunner.match(/performance\/p1-global-projection\.test\.ts/g)?.length ?? 0) === 1 &&
+        /pnpm --filter @sapilume\/core build/.test(hiveRunner) &&
+        /performance\/p1-global-hive\.test\.ts/.test(hiveRunner) &&
+        (hiveRunner.match(/performance\/p1-global-hive\.test\.ts/g)?.length ?? 0) === 1 &&
+        !/(?:^|\s)(?:-t|--testNamePattern)(?:\s|=)/.test(`${projectionRunner}\n${hiveRunner}`),
+      denominator:
+        /300_000/.test(projectionPerformance) &&
+        /run <= 5/.test(projectionPerformance) &&
+        /250_000/.test(projectionPerformance) &&
+        /Array\.from\(\{ length: 4 \}/.test(projectionPerformance) &&
+        /runClaimLoop\(store, 2_500\)/.test(projectionPerformance) &&
+        /!projectionExecuted \|\| !claimExecuted/.test(projectionPerformance) &&
+        /200_000/.test(hivePerformance) &&
+        /100_001/.test(hivePerformance) &&
+        /run <= 5/.test(hivePerformance) &&
+        /const INCREMENTAL_SAMPLES = 30;/.test(hivePerformance) &&
+        /if \(!executed\)/.test(hivePerformance),
+      budgets:
+        /projectionResult\.p95\)\.toBeLessThanOrEqual\(45_000\)/.test(projectionPerformance) &&
+        /claimResult\.p95\)\.toBeLessThanOrEqual\(5\)/.test(projectionPerformance) &&
+        /claimResult\.p99\)\.toBeLessThanOrEqual\(10\)/.test(projectionPerformance) &&
+        /cold\.p95\)\.toBeLessThanOrEqual\(5_000\)/.test(hivePerformance) &&
+        /incremental\.p95\)\.toBeLessThanOrEqual\(100\)/.test(hivePerformance) &&
+        /response: 2 \* 1024 \* 1024/.test(hivePerformance),
+      mutationProof:
+        /DROP INDEX app_projection_work_space_due/.test(projectionPerformance) &&
+        /canonicalSourceOwnerDigest/.test(projectionPerformance) &&
+        /DROP INDEX app_cognition_hive_edges_from/.test(hivePerformance) &&
+        /canonicalHiveOwnerDigest\(database\)[\s\S]{0,240}expectedIncrementalOwnerDigest/.test(
+          hivePerformance,
+        ),
+      production:
+        /export const READ_MODEL_CLAIM_DUE_SQL = `[\s\S]*UPDATE app_projection_work_receipts/.test(
+          readModelStore,
+        ) &&
+        /INDEXED BY app_projection_work_space_due/.test(readModelStore) &&
+        !/\bdl_[a-z0-9_]+\b/.test(readModelStore) &&
+        /forward AS \([\s\S]*ORDER BY edge\.relation_id[\s\S]*reverse AS \([\s\S]*ORDER BY edge\.relation_id/.test(
+          hiveProjection,
+        ) &&
+        /HiveTileResponseSchema\.parse/.test(hiveRoutes) &&
+        /permissionGeneration/.test(displayCache) &&
+        /deletionGeneration/.test(displayCache) &&
+        /sessionCacheRevision/.test(readModelCache) &&
+        /response\.readModel\.readiness !== 'CURRENT'/.test(readModelCache),
+    },
   };
 }
 
@@ -680,6 +745,15 @@ export function validateAnalysis(analysis) {
     if (!context.atomicOwner) failures.push('context: P1R-06 atomic final recheck owner regressed');
     if (!context.timeoutZeroWrites) failures.push('context: P1R-06 TIMEOUT persistence path returned');
     if (!context.noFallback) failures.push('context: P1R-06 sync fallback or worker_threads path returned');
+  }
+  if (global && entries.some((entry) => entry.version >= 4)) {
+    const p1r07 = analysis.performance.p1r07Contract;
+    if (!p1r07.runners || !p1r07.denominator) {
+      failures.push('performance: P1R-07 projection/Hive runner denominator changed');
+    }
+    if (!p1r07.budgets) failures.push('performance: P1R-07 projection/Hive budgets changed');
+    if (!p1r07.mutationProof) failures.push('performance: P1R-07 mutation or owner-integrity proof is incomplete');
+    if (!p1r07.production) failures.push('projection: P1R-07 bounded owner/cache production path regressed');
   }
   if (!global) {
     if (analysis.performance.coreFiles !== 2 || analysis.performance.browserFiles !== 1 ||

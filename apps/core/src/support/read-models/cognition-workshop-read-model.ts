@@ -9,7 +9,6 @@ import {
   cognitionWorkshopOperationReasonCode,
 } from '../../modules/cognition/cognition-workshop-contract.js';
 import type { WorkshopRow } from './read-model-contract.js';
-import type { ReadModelProjectionChange } from './read-model-store.js';
 
 interface WorkshopProjectionRow {
   operation_id: string;
@@ -25,46 +24,39 @@ interface WorkshopProjectionRow {
 export class CognitionWorkshopReadModel {
   constructor(private readonly db: SqliteDatabase) {}
 
-  applyOperation(operationId: string, nowMs = Date.now()): readonly ReadModelProjectionChange[] {
-    const row = this.db.get<WorkshopProjectionRow>(
-      `SELECT operation.operation_id, operation.state, command.final_result,
-              COALESCE(command.final_detail_code, operation.failure_code, operation.last_error_code) AS detail_code,
-              operation.result_revision_id, operation.created_at_ms, operation.updated_at_ms
-       FROM cg_operations AS operation
-       LEFT JOIN cg_explicit_commands AS command ON command.operation_id = operation.operation_id
-       WHERE operation.operation_id = ?`,
-      operationId,
+  applyOperations(operationIds: readonly string[], nowMs = Date.now()): void {
+    const ids = [...new Set(operationIds)];
+    if (ids.length === 0) return;
+    const payload = JSON.stringify(ids);
+    this.db.run(
+      `DELETE FROM app_cognition_workshop_rows
+       WHERE operation_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+         AND NOT EXISTS (
+           SELECT 1 FROM cg_operations AS operation
+           WHERE operation.operation_id = app_cognition_workshop_rows.operation_id
+         )`,
+      payload,
     );
-    if (row === undefined) {
-      const deleted = this.db.run(
-        'DELETE FROM app_cognition_workshop_rows WHERE operation_id = ?',
-        operationId,
-      );
-      return deleted.changes === 0 ? [] : [{ entityId: operationId, kind: 'delete' }];
-    }
     this.db.run(
       `INSERT INTO app_cognition_workshop_rows (
          operation_id, state, final_result, detail_code, result_revision_id,
          created_at_ms, updated_at_ms, row_updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       )
+       SELECT operation.operation_id, operation.state, command.final_result,
+              COALESCE(command.final_detail_code, operation.failure_code, operation.last_error_code),
+              operation.result_revision_id, operation.created_at_ms, operation.updated_at_ms, ?
+       FROM json_each(?) AS selected
+       JOIN cg_operations AS operation ON operation.operation_id = CAST(selected.value AS TEXT)
+       LEFT JOIN cg_explicit_commands AS command ON command.operation_id = operation.operation_id
+       WHERE 1
        ON CONFLICT(operation_id) DO UPDATE SET
-         state = excluded.state,
-         final_result = excluded.final_result,
-         detail_code = excluded.detail_code,
-         result_revision_id = excluded.result_revision_id,
-         created_at_ms = excluded.created_at_ms,
-         updated_at_ms = excluded.updated_at_ms,
-         row_updated_at_ms = excluded.row_updated_at_ms`,
-      row.operation_id,
-      row.state,
-      row.final_result,
-      row.detail_code,
-      row.result_revision_id,
-      row.created_at_ms,
-      row.updated_at_ms,
+         state=excluded.state, final_result=excluded.final_result,
+         detail_code=excluded.detail_code, result_revision_id=excluded.result_revision_id,
+         created_at_ms=excluded.created_at_ms, updated_at_ms=excluded.updated_at_ms,
+         row_updated_at_ms=excluded.row_updated_at_ms`,
       nowMs,
+      payload,
     );
-    return [{ entityId: operationId, kind: 'upsert' }];
   }
 
   list(input: {

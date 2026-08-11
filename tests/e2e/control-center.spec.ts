@@ -536,9 +536,232 @@ test('the three reading surfaces of the cognition space use real routes and nati
     const request = indexedDB.open('sapilume-display-cache');
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
-      const exists = request.result.objectStoreNames.contains('records');
+      const database = request.result;
+      if (!database.objectStoreNames.contains('records')) {
+        database.close();
+        resolve(false);
+        return;
+      }
+      const records = database.transaction('records', 'readonly').objectStore('records').getAll();
+      records.onerror = () => reject(records.error);
+      records.onsuccess = () => {
+        database.close();
+        resolve(records.result.length >= 3 && records.result.every((record) =>
+          typeof record.cacheKey === 'string' &&
+          Number.isInteger(record.key?.generation) &&
+          Number.isInteger(record.byteSize) &&
+          record.expiresAtMs > record.storedAtMs &&
+          !('projectId' in record.key),
+        ));
+      };
+    };
+  }))).toBe(true);
+  await context.close();
+});
+
+test('the display cache recovers after a future external version without using old records', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await navigateTo(page, '/sources');
+  await expect(page.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
+
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const blockerRequest = indexedDB.open('sapilume-display-cache');
+    blockerRequest.onerror = () => reject(blockerRequest.error);
+    blockerRequest.onsuccess = () => {
+      const blocker = blockerRequest.result;
+      blocker.onversionchange = () => undefined;
+      const upgrade = indexedDB.open('sapilume-display-cache', blocker.version + 1);
+      upgrade.onerror = () => reject(upgrade.error);
+      upgrade.onblocked = () => window.setTimeout(() => blocker.close(), 50);
+      upgrade.onsuccess = () => {
+        blocker.close();
+        upgrade.result.close();
+        resolve();
+      };
+    };
+  }));
+
+  await navigateTo(page, '/');
+  await navigateTo(page, '/sources');
+  await expect(page.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => new Promise<boolean>((resolve, reject) => {
+    const request = indexedDB.open('sapilume-display-cache');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const database = request.result;
+      const recovered = database.version === 3
+        && database.objectStoreNames.contains('records')
+        && database.objectStoreNames.contains('latest');
+      database.close();
+      resolve(recovered);
+    };
+  }))).toBe(true);
+  await context.close();
+});
+
+test('a blocked display-cache upgrade falls through to the network and later recovers', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await navigateTo(page, '/sources');
+  await expect(page.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
+  await navigateTo(page, '/');
+
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const deletion = indexedDB.deleteDatabase('sapilume-display-cache');
+    deletion.onerror = () => reject(deletion.error);
+    deletion.onblocked = () => reject(new Error('display cache deletion was blocked'));
+    deletion.onsuccess = () => {
+      const request = indexedDB.open('sapilume-display-cache', 2);
+      request.onerror = () => reject(request.error);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('records', { keyPath: 'cacheKey' });
+        request.result.createObjectStore('latest', { keyPath: 'lookupKey' });
+      };
+      request.onsuccess = () => {
+        const blocker = request.result;
+        blocker.onversionchange = () => undefined;
+        (window as typeof window & { sapilumeCacheBlocker?: IDBDatabase }).sapilumeCacheBlocker = blocker;
+        resolve();
+      };
+    };
+  }));
+
+  await navigateTo(page, '/sources');
+  await expect(page.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    const owner = window as typeof window & { sapilumeCacheBlocker?: IDBDatabase };
+    owner.sapilumeCacheBlocker?.close();
+    delete owner.sapilumeCacheBlocker;
+  });
+  await navigateTo(page, '/');
+  await navigateTo(page, '/sources');
+  await expect(page.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => new Promise<number>((resolve, reject) => {
+    const request = indexedDB.open('sapilume-display-cache');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const version = request.result.version;
       request.result.close();
-      resolve(exists);
+      resolve(version);
+    };
+  }))).toBe(3);
+  await context.close();
+});
+
+test('the display cache validates the live descriptor and rejects a malformed cached value', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  const pageErrors: string[] = [];
+  const responses: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  page.on('response', (response) => responses.push(new URL(response.url()).pathname));
+  await openReadyControlCenter(page);
+  await navigateTo(page, '/sources');
+  await expect(page.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
+
+  const replaceSourceCacheValue = (mode: 'valid' | 'malformed') => page.evaluate(
+    ({ mode }) => new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open('sapilume-display-cache');
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const database = request.result;
+        const transaction = database.transaction('records', 'readwrite');
+        const store = transaction.objectStore('records');
+        const records = store.getAll();
+        records.onerror = () => reject(records.error);
+        records.onsuccess = () => {
+          const record = records.result.find((candidate) => candidate.key?.space === 'sources');
+          if (record === undefined) {
+            transaction.abort();
+            reject(new Error('Sources display cache record was not created'));
+            return;
+          }
+          record.value = mode === 'malformed'
+            ? { ...record.value, rows: 'CACHE_POISON' }
+            : {
+              ...record.value,
+              rows: [{
+                sourceId: 'cached-source',
+                sourceKind: 'FILE',
+                latestRevisionId: 'cached-revision',
+                latestRevisionSeq: 1,
+                latestRevisionKind: 'FILE_IMPORTED',
+                displayName: 'Cached proof',
+                folderId: null,
+                folderPath: null,
+                organizationRevision: 1,
+                receivedAtMs: 1,
+                sourceGeneration: 1,
+                lifecycleState: 'ACTIVE',
+                evidenceSpanCount: 0,
+                referencedOperationCount: 0,
+                coverageState: 'WAITING',
+              }],
+            };
+          store.put(record);
+        };
+        transaction.oncomplete = () => {
+          database.close();
+          resolve();
+        };
+        transaction.onerror = () => reject(transaction.error);
+        transaction.onabort = () => reject(transaction.error);
+      };
+    }),
+    { mode },
+  );
+  const delayNextSourceRead = () => page.route(
+    (url) => url.pathname === '/api/v1/sources',
+    async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await route.continue();
+    },
+    { times: 1 },
+  );
+
+  await navigateTo(page, '/');
+  await replaceSourceCacheValue('valid');
+  responses.length = 0;
+  await delayNextSourceRead();
+  await navigateTo(page, '/sources');
+  await expect(page.getByText('Cached proof', { exact: true })).toBeVisible();
+  expect(responses).toContain('/api/v1/session');
+  await expect(page.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
+
+  await navigateTo(page, '/');
+  await replaceSourceCacheValue('malformed');
+  await delayNextSourceRead();
+  await navigateTo(page, '/sources');
+  await expect(page.getByText('Reading local projection…', { exact: true })).toBeVisible();
+  await expect(page.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
+  expect(pageErrors).toEqual([]);
+  await expect.poll(() => page.evaluate(() => new Promise<boolean>((resolve, reject) => {
+    const request = indexedDB.open('sapilume-display-cache');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const database = request.result;
+      const records = database.transaction('records', 'readonly').objectStore('records').getAll();
+      records.onerror = () => reject(records.error);
+      records.onsuccess = () => {
+        database.close();
+        const source = records.result.find((record) => record.key?.space === 'sources');
+        resolve(Array.isArray(source?.value?.rows));
+      };
     };
   }))).toBe(true);
   await context.close();

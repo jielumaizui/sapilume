@@ -9,6 +9,7 @@ import type { SourceLibraryReadModel } from '../../support/read-models/source-li
 import type { CognitionWorkshopReadModel } from '../../support/read-models/cognition-workshop-read-model.js';
 import type { CognitionHiveReadModel } from '../../support/read-models/cognition-hive-read-model.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import type { ReadModelStatusReader } from '../../support/read-models/read-model-status.js';
 import type { ReadModelMaintenance } from '../../support/read-models/read-model-maintenance.js';
 import type { ContextPort } from '../../modules/context/context-contract.js';
 import type { RequestQuiescenceGate } from '../../support/request-quiescence.js';
@@ -46,6 +47,7 @@ export interface ControlCenterServerOptions {
   host: string;
   port: number;
   runtimeId: string;
+  installationId: string;
   sessions: WebSessions;
   userControl: UserControl;
   dataLifecycle: DataLifecycle;
@@ -68,6 +70,7 @@ export interface ControlCenterServerOptions {
   cognitionWorkshopReadModel: CognitionWorkshopReadModel;
   cognitionHiveReadModel: CognitionHiveReadModel;
   readModelStore: ReadModelStore;
+  readModelStatus: ReadModelStatusReader;
   readModelMaintenance: ReadModelMaintenance;
   configurationCatalog: ConfigurationCatalog;
   modelProfiles: ModelProfileService;

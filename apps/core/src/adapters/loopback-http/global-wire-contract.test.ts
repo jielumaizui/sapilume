@@ -8,6 +8,7 @@ import {
 import { ContextPackExplanationResponseSchema } from './contracts/context.js';
 import { DataUseGrantCommandSchema } from './contracts/data-lifecycle.js';
 import { HiveTileResponseSchema } from './contracts/hive.js';
+import { encodeHiveTileResponse } from './hive-routes.js';
 import { ReadModelMetaSchema } from './contracts/read-model.js';
 import {
   CreateSourceFolderCommandSchema,
@@ -27,6 +28,10 @@ import {
 const currentReadModel = {
   schemaVersion: 1,
   ownerWatermark: 0,
+  latestWrittenOwnerWatermark: 0,
+  displayCacheGeneration: 0,
+  permissionGeneration: 0,
+  deletionGeneration: 0,
   readiness: 'CURRENT',
   backlogCount: 0,
   lastErrorCode: null,
@@ -212,8 +217,25 @@ describe('Project-free connector v13 wire', () => {
       expectedOrganizationRevision: 1,
     }).success).toBe(false);
 
-    const tile = { layoutVersion: 1, cells: [], edges: [], readModel: currentReadModel } as const;
+    const tile = {
+      layoutVersion: 1,
+      cells: [],
+      edges: [],
+      edgeWindow: {
+        requestedLimit: 1200,
+        returnedCount: 0,
+        hasMore: false,
+        pathsOmitted: false,
+        omissionReasons: [],
+      },
+      readModel: currentReadModel,
+    } as const;
     expect(HiveTileResponseSchema.safeParse(tile).success).toBe(true);
+    expect(HiveTileResponseSchema.safeParse({ ...tile, edgeWindow: undefined }).success).toBe(false);
+    expect(HiveTileResponseSchema.safeParse({
+      ...tile,
+      edgeWindow: { ...tile.edgeWindow, returnedCount: 1 },
+    }).success).toBe(false);
     expect(HiveTileResponseSchema.safeParse({ ...tile, projectId: 'legacy' }).success).toBe(false);
     expect(HiveTileResponseSchema.safeParse({
       ...tile,
@@ -229,6 +251,56 @@ describe('Project-free connector v13 wire', () => {
         layoutVersion: 1,
       }],
     }).success).toBe(false);
+
+    const ownerTile = {
+      layoutVersion: 1,
+      cells: [],
+      edges: [{
+        relationId: 'relation-1',
+        cognitionId: 'cognition-1',
+        relatedCognitionId: 'cognition-2',
+        relation: 'RELATED' as const,
+        axialQ: 0,
+        axialR: 0,
+        relatedAxialQ: 1,
+        relatedAxialR: 0,
+      }],
+      edgeWindow: {
+        requestedLimit: 1200,
+        returnedCount: 1,
+        hasMore: false,
+        pathsOmitted: false,
+        omissionReasons: [],
+      },
+    } as const;
+    const completeTile = encodeHiveTileResponse(ownerTile, currentReadModel);
+    expect(completeTile).not.toBeNull();
+    const byteLimit = Buffer.byteLength(completeTile!) - 1;
+    const byteBoundTile = encodeHiveTileResponse(ownerTile, currentReadModel, byteLimit);
+    expect(byteBoundTile).not.toBeNull();
+    expect(Buffer.byteLength(byteBoundTile!)).toBeLessThanOrEqual(byteLimit);
+    expect(JSON.parse(byteBoundTile!)).toMatchObject({
+      edges: [],
+      edgeWindow: {
+        returnedCount: 0,
+        hasMore: true,
+        omissionReasons: ['RESPONSE_BYTE_BUDGET'],
+      },
+    });
+    expect(() => encodeHiveTileResponse({
+      ...ownerTile,
+      cells: [{
+        cognitionId: 'cognition-1',
+        cognitiveRevisionId: 'revision-1',
+        title: '',
+        cognitionType: 'WorldClaim',
+        axialQ: 0,
+        axialR: 0,
+        tileQ: 0,
+        tileR: 0,
+        layoutVersion: 1,
+      }],
+    }, currentReadModel)).toThrow();
 
     const explanation = {
       packId: 'pack-1',

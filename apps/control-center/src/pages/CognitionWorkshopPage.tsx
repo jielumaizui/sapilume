@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { WorkshopResponse } from '@sapilume/core/control-center/workshop-contract';
+import {
+  WorkshopResponseSchema,
+  type WorkshopResponse,
+} from '@sapilume/core/control-center/workshop-contract';
 import { workshopClient } from '../api/workshop-client';
 import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
@@ -9,7 +12,11 @@ import space from '../features/cognition-space/cognition-space.module.css';
 import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
 import { useSession } from '../session/SessionProvider';
-import { displayCache } from '../display-cache/indexed-display-cache';
+import {
+  cacheResponse,
+  readCachedResponse,
+  sessionCacheRevision,
+} from '../display-cache/read-model-cache';
 import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
 
@@ -42,23 +49,22 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
   const [error, setError] = useState<unknown | null>(null);
   const [busy, setBusy] = useState(false);
   const requestEpoch = useRef(0);
+  const cacheRevision = sessionCacheRevision(session, 'workshop');
   const load = async (cursor?: string, signal?: AbortSignal) => {
     const epoch = requestEpoch.current;
+    const queryKey = state || 'all';
     setBusy(true);
     setError(null);
     try {
+      if (cursor === undefined && session !== null) {
+        const cached = await readCachedResponse(WorkshopResponseSchema, 'workshop', queryKey)
+          .catch(() => null);
+        if (cached !== null && epoch === requestEpoch.current) setData(cached.value);
+      }
       const next = await workshopClient.cognitionOperations({ cursor, states: state || undefined }, signal);
       if (epoch !== requestEpoch.current) return;
       if (cursor === undefined && session !== null) {
-        void displayCache.write({
-          installation: session.controlCenterAddress,
-          userId: session.userControl.userId,
-          space: 'workshop',
-          schemaVersion: next.readModel.schemaVersion,
-          watermark: next.readModel.ownerWatermark,
-          layoutVersion: null,
-          queryKey: state || 'all',
-        }, next).catch(() => undefined);
+        void cacheResponse(session, 'workshop', queryKey, next).catch(() => undefined);
       }
       setData((current) => cursor === undefined
         ? next
@@ -75,11 +81,15 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
     const controller = new AbortController();
     void load(undefined, controller.signal);
     return () => controller.abort();
-  }, [state]);
+  }, [state, cacheRevision]);
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const readModel = data?.readModel ?? {
     schemaVersion: 1 as const,
     ownerWatermark: 0,
+    latestWrittenOwnerWatermark: 0,
+    displayCacheGeneration: 0,
+    permissionGeneration: 0,
+    deletionGeneration: 0,
     readiness: 'UPDATING' as const,
     backlogCount: 0,
     lastErrorCode: null,
@@ -103,7 +113,9 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
         <div className={space.stage}>
           {error !== null ? <p role="alert">{commandErrorText(error, locale)}</p> : null}
           {readModel.readiness === 'FAILED' ? <p role="alert">{readModel.lastErrorCode}</p> : null}
-          {rows.length === 0 && !busy ? <p>{t('cognitionEmptyWorkshop', locale)}</p> : null}
+          {readModel.readiness === 'CURRENT' && rows.length === 0 && !busy
+            ? <p>{t('cognitionEmptyWorkshop', locale)}</p>
+            : null}
           <VirtualWindow
             items={rows}
             rowHeight={84}

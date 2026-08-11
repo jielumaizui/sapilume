@@ -181,6 +181,56 @@ function p1r06Fixture() {
   return files;
 }
 
+function p1r07Fixture() {
+  const files = p1r06Fixture();
+  files['db/global-migrations/0004_projection_hive_cache_contract.sql'] = 'SELECT 4;\n';
+  const definition = JSON.parse(files['package.json']);
+  definition.scripts['test:performance:p1-global:projection'] =
+    'pnpm --filter @sapilume/core build && pnpm --filter @sapilume/core exec vitest run performance/p1-global-projection.test.ts';
+  definition.scripts['test:performance:p1-global:hive'] =
+    'pnpm --filter @sapilume/core build && pnpm --filter @sapilume/core exec vitest run performance/p1-global-hive.test.ts';
+  files['package.json'] = JSON.stringify(definition);
+  files['apps/core/performance/p1-global-projection.test.ts'] = [
+    'let projectionExecuted = false; let claimExecuted = false;',
+    "afterAll(() => { if (!projectionExecuted || !claimExecuted) throw new Error('missing'); });",
+    'const sourceCount = 300_000; const backlog = 250_000;',
+    'for (let run = 1; run <= 5; run += 1) {}',
+    'await Promise.all(Array.from({ length: 4 }, () => runClaimLoop(store, 2_500)));',
+    'expect(projectionResult.p95).toBeLessThanOrEqual(45_000);',
+    'expect(claimResult.p95).toBeLessThanOrEqual(5);',
+    'expect(claimResult.p99).toBeLessThanOrEqual(10);',
+    'database.exec("DROP INDEX app_projection_work_space_due");',
+    'canonicalSourceOwnerDigest(database);',
+  ].join('\n');
+  files['apps/core/performance/p1-global-hive.test.ts'] = [
+    'let executed = false; const INCREMENTAL_SAMPLES = 30;',
+    "afterAll(() => { if (!executed) throw new Error('missing'); });",
+    'const coldCount = 200_000; const starCount = 100_001;',
+    'for (let run = 1; run <= 5; run += 1) {}',
+    'expect(cold.p95).toBeLessThanOrEqual(5_000);',
+    'expect(incremental.p95).toBeLessThanOrEqual(100);',
+    'const limits = { response: 2 * 1024 * 1024 };',
+    'database.exec("DROP INDEX app_cognition_hive_edges_from");',
+    "expect(canonicalHiveOwnerDigest(database), 'owner').toBe(expectedIncrementalOwnerDigest);",
+  ].join('\n');
+  files['apps/core/src/support/read-models/read-model-store.ts'] = [
+    'export const READ_MODEL_CLAIM_DUE_SQL = `WITH heads AS (SELECT 1)',
+    'UPDATE app_projection_work_receipts SET status = 1',
+    'WHERE rowid IN (SELECT rowid FROM app_projection_work_receipts INDEXED BY app_projection_work_space_due)`;',
+  ].join('\n');
+  files['apps/core/src/support/read-models/cognition-hive-read-model.ts'] = [
+    'const sql = `forward AS (SELECT relation_id FROM edge ORDER BY edge.relation_id LIMIT 1),',
+    'reverse AS (SELECT relation_id FROM edge ORDER BY edge.relation_id LIMIT 1)`;',
+  ].join('\n');
+  files['apps/core/src/adapters/loopback-http/hive-routes.ts'] =
+    'const response = HiveTileResponseSchema.parse(value);\n';
+  files['apps/control-center/src/display-cache/indexed-display-cache.ts'] =
+    'const key = { permissionGeneration, deletionGeneration };\n';
+  files['apps/control-center/src/display-cache/read-model-cache.ts'] =
+    "export function sessionCacheRevision() {}\nif (response.readModel.readiness !== 'CURRENT') return;\n";
+  return files;
+}
+
 test('accepts a continuous Project baseline without inventing global completion', () => {
   const analysis = analyzeRepository(fixture());
   assert.equal(analysis.migrations.mode, 'BASELINE');
@@ -437,6 +487,45 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
     'apps/core/src/modules/context/context.ts'
   ].replace('committer(prepared);', 'setImmediate(() => committer(prepared));');
   assert.match(failures(splitCommit).join('\n'), /atomic final recheck/);
+});
+
+test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner proof and unbounded paths', () => {
+  assert.deepEqual(failures(p1r07Fixture()), []);
+
+  const filtered = p1r07Fixture();
+  const definition = JSON.parse(filtered['package.json']);
+  definition.scripts['test:performance:p1-global:hive'] += ' -t missing';
+  filtered['package.json'] = JSON.stringify(definition);
+  assert.match(failures(filtered).join('\n'), /runner denominator/);
+
+  const smaller = p1r07Fixture();
+  smaller['apps/core/performance/p1-global-hive.test.ts'] = smaller[
+    'apps/core/performance/p1-global-hive.test.ts'
+  ].replace('200_000', '20_000');
+  assert.match(failures(smaller).join('\n'), /runner denominator/);
+
+  const wider = p1r07Fixture();
+  wider['apps/core/performance/p1-global-projection.test.ts'] = wider[
+    'apps/core/performance/p1-global-projection.test.ts'
+  ].replace('toBeLessThanOrEqual(5)', 'toBeLessThanOrEqual(50)');
+  assert.match(failures(wider).join('\n'), /budgets/);
+
+  const ownerFalseGreen = p1r07Fixture();
+  ownerFalseGreen['apps/core/performance/p1-global-hive.test.ts'] = ownerFalseGreen[
+    'apps/core/performance/p1-global-hive.test.ts'
+  ].replace('canonicalHiveOwnerDigest(database)', 'canonicalHiveProjectionDigest(database)');
+  assert.match(failures(ownerFalseGreen).join('\n'), /owner-integrity proof/);
+
+  const crossOwner = p1r07Fixture();
+  crossOwner['apps/core/src/support/read-models/read-model-store.ts'] +=
+    '\nconst generation = db.get("SELECT * FROM dl_owner_generation_watermarks");\n';
+  assert.match(failures(crossOwner).join('\n'), /bounded owner\/cache production path/);
+
+  const cachesUpdating = p1r07Fixture();
+  cachesUpdating['apps/control-center/src/display-cache/read-model-cache.ts'] = cachesUpdating[
+    'apps/control-center/src/display-cache/read-model-cache.ts'
+  ].replace("!== 'CURRENT'", "!== 'FAILED'");
+  assert.match(failures(cachesUpdating).join('\n'), /bounded owner\/cache production path/);
 });
 
 test('global mode requires zero Project, SCC, GET repair, legacy, inheritance, large files and dist dependencies', () => {

@@ -28,7 +28,7 @@ import {
   type CognitionRevisionHeadRow,
 } from './cognition-row-codec.js';
 
-
+const HIVE_RELATION_RECEIPT_BATCH_SIZE = 1_000;
 const DistillationStateSchema = z
   .object({
     subjectKey: z.string().min(1),
@@ -566,8 +566,7 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
         record.createdAtMs,
       ),
     );
-    this.recordHiveRevisionChange(fromRevisionId, record.createdAtMs);
-    this.recordHiveRevisionChange(toRevisionId, record.createdAtMs);
+    this.recordHiveRelationChanges([record.relationId], record.createdAtMs);
     advanceCognitionContextWatermark(this.db);
   }
 
@@ -645,15 +644,7 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
       nowMs,
       payload,
     );
-  }
-
-  private recordHiveRevisionChange(revisionId: string, createdAtMs: number): void {
-    const row = this.db.get<{ cognition_id: string }>(
-      'SELECT cognition_id FROM cg_revisions WHERE cognitive_revision_id = ?',
-      revisionId,
-    );
-    if (row === undefined) throw new CognitionStateCorrupt();
-    this.recordHiveChange(row.cognition_id, createdAtMs);
+    this.recordHiveRelationChanges(relationIds, nowMs);
   }
 
   private recordHiveChange(cognitionId: string, createdAtMs: number): void {
@@ -664,6 +655,20 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
       dueAtMs: createdAtMs,
       createdAtMs,
     });
+  }
+
+  private recordHiveRelationChanges(relationIds: readonly string[], createdAtMs: number): void {
+    for (let offset = 0; offset < relationIds.length; offset += HIVE_RELATION_RECEIPT_BATCH_SIZE) {
+      this.readModels.recordOwnerChanges(
+        relationIds.slice(offset, offset + HIVE_RELATION_RECEIPT_BATCH_SIZE).map((relationId) => ({
+          space: 'hive',
+          ownerKind: 'RELATION',
+          ownerObjectId: relationId,
+          dueAtMs: createdAtMs,
+          createdAtMs,
+        })),
+      );
+    }
   }
 
   /** A DEFERRED-held identity converges to the commit that produced it. */

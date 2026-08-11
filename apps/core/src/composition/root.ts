@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import {
-  bootstrapCredentialAccount,
-} from '@sapilume/contracts/credential-account';
+import { bootstrapCredentialAccount } from '@sapilume/contracts/credential-account';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import {
   checkpointTruncate,
@@ -529,6 +527,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         host: '127.0.0.1',
         port,
         runtimeId,
+        installationId,
         canonicalHostname,
         sessions: live.stack.sessions,
         userControl: live.stack.userControl,
@@ -551,6 +550,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         cognitionWorkshopReadModel: live.stack.cognitionWorkshopReadModel,
         cognitionHiveReadModel: live.stack.cognitionHiveReadModel,
         readModelStore: live.stack.readModelStore,
+        readModelStatus: live.stack.readModelStatus,
         readModelMaintenance: live.stack.readModelMaintenance,
         configurationCatalog: live.stack.configurationCatalog,
         modelProfiles: live.stack.modelProfiles,

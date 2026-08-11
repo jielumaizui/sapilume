@@ -84,6 +84,10 @@ export const STRINGS = {
   hiveAccessibleList: { zh: '认知列表（键盘与读屏等价入口）', en: 'Cognition list (keyboard and screen-reader equivalent)' },
   hiveSelected: { zh: '已选中', en: 'Selected' },
   hiveCanvasLabel: { zh: '认知蜂巢画布', en: 'Cognition Hive canvas' },
+  hiveRelationshipSummary: {
+    zh: '当前视口关系过密，已显示有界摘要；缩放或平移可查看其他区域。',
+    en: 'Relations are dense in this viewport, so a bounded summary is shown. Zoom or pan to inspect another area.',
+  },
   readModelUpdating: { zh: '本机展示投影正在同步。', en: 'The local display projection is syncing.' },
   detailRevision: { zh: '版本', en: 'Revision' },
   detailSourceSpans: { zh: '来源片段', en: 'Source spans' },
@@ -554,6 +558,10 @@ export const STRINGS = {
   refreshFailed: {
     zh: '状态刷新失败；页面保留上一次由 Core 确认的快照。',
     en: 'State refresh failed; the page keeps the last snapshot confirmed by Core.',
+  },
+  displayCacheCleanupFailed: {
+    zh: '操作已由 Core 提交，但浏览器缓存清理失败；后续读取仍会先向 Core 核对。',
+    en: 'Core committed the action, but browser cache cleanup failed; later reads still confirm with Core first.',
   },
   systemDescription: {
     zh: '状态词固定为 Healthy、In progress、Needs attention、Limited、Failed，并始终配有文字。',

@@ -625,6 +625,12 @@ describe('global Cognition owner and schema', () => {
       createdByOperationId: 'operation-1',
       createdAtMs: 3,
     });
+    expect(database.all(
+      `SELECT owner_kind, owner_object_id
+       FROM app_projection_work_receipts
+       WHERE projection_kind = 'HIVE' AND owner_kind = 'RELATION'
+       ORDER BY owner_watermark`,
+    )).toEqual([{ owner_kind: 'RELATION', owner_object_id: 'relation-1' }]);
     repository.acceptRelationCandidate({
       candidateId: 'candidate-1',
       fromProposalId: 'proposal-1',
@@ -652,6 +658,15 @@ describe('global Cognition owner and schema', () => {
     expect(database.get(
       `SELECT lifecycle_state FROM cg_relations WHERE relation_id = 'relation-1'`,
     )).toEqual({ lifecycle_state: 'HISTORICAL' });
+    expect(database.all(
+      `SELECT owner_kind, owner_object_id
+       FROM app_projection_work_receipts
+       WHERE projection_kind = 'HIVE' AND owner_kind = 'RELATION'
+       ORDER BY owner_watermark`,
+    )).toEqual([
+      { owner_kind: 'RELATION', owner_object_id: 'relation-1' },
+      { owner_kind: 'RELATION', owner_object_id: 'relation-1' },
+    ]);
     expect(database.get(
       `SELECT state, accepted_relation_id FROM cg_relation_candidates
        WHERE candidate_id = 'candidate-1'`,

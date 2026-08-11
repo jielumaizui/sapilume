@@ -45,17 +45,6 @@ export const WorkshopResponseSchema = z.object({
   readModel: ReadModelMetaSchema,
 }).strict();
 export type WorkshopResponse = z.infer<typeof WorkshopResponseSchema>;
-export const WorkshopChangesResponseSchema = z.object({
-  watermark: z.number().int().nonnegative(),
-  changes: z.array(z.object({
-    kind: z.enum(['upsert', 'delete']),
-    operationId: z.string().min(1),
-    row: WorkshopRowSchema.nullable(),
-  }).strict()).max(500),
-  readModel: ReadModelMetaSchema,
-}).strict();
-export type WorkshopChangesResponse = z.infer<typeof WorkshopChangesResponseSchema>;
-
 const WorkshopIdSchema = z.string().min(1).max(COGNITION_WORKSHOP_ID_MAX_CHARS);
 const UTF8_ENCODER = new TextEncoder();
 const utf8Bytes = (value: string): number => UTF8_ENCODER.encode(value).byteLength;

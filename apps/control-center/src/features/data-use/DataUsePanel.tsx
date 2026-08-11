@@ -9,6 +9,7 @@ import primitives from '../../components/primitives.module.css';
 import { StatusBadge } from '../../components/StatusBadge';
 import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
+import { purgeSessionCacheSpace } from '../../display-cache/read-model-cache';
 import styles from './data-use.module.css';
 
 const DATA_USE_PRESENTATION = {
@@ -93,9 +94,10 @@ export function DataUsePanel({
   dataUses: ControlCenterSession['dataUses'];
   locale: Locale;
 }) {
-  const { replaceDataUses, session } = useSession();
+  const { refresh, replaceDataUses, session } = useSession();
   const [busyKind, setBusyKind] = useState<string | null>(null);
   const [error, setError] = useState<unknown | null>(null);
+  const [cacheError, setCacheError] = useState<unknown | null>(null);
   const [runs, setRuns] = useState<Awaited<ReturnType<typeof dataLifecycleClient.agentRuns>>['runs']>([]);
   const [runError, setRunError] = useState<unknown | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
@@ -113,11 +115,25 @@ export function DataUsePanel({
     };
   }, []);
 
-  const run = async (operation: () => Promise<readonly DataUseOverview[]>, useKind: string) => {
+  const run = async (
+    operation: () => Promise<readonly DataUseOverview[]>,
+    useKind: string,
+  ) => {
     setBusyKind(useKind);
     setError(null);
     try {
-      replaceDataUses(await operation());
+      const next = await operation();
+      if (session !== null) {
+        try {
+          await Promise.all((['sources', 'workshop', 'hive'] as const)
+            .map((space) => purgeSessionCacheSpace(session, space)));
+          setCacheError(null);
+        } catch (failure) {
+          setCacheError(failure);
+        }
+      }
+      replaceDataUses(next);
+      await refresh().catch(() => undefined);
     } catch (failure) {
       setError(() => failure);
     } finally {
@@ -131,6 +147,7 @@ export function DataUsePanel({
         className={`${management.card} ${styles.permissionSection}`}
         aria-labelledby="data-uses-heading"
       >
+        {cacheError === null ? null : <p role="alert">{t('displayCacheCleanupFailed', locale)}</p>}
         <div className={styles.sectionHeading}>
           <div>
             <p className={primitives.eyebrow}>F1</p>
@@ -186,7 +203,10 @@ export function DataUsePanel({
                             <button
                               type="button"
                               disabled={busyKind !== null}
-                              onClick={() => void run(() => dataLifecycleClient.revokeDataUse(grant.permissionId), grant.permissionId)}
+                              onClick={() => void run(
+                                () => dataLifecycleClient.revokeDataUse(grant.permissionId),
+                                grant.permissionId,
+                              )}
                             >{t('dataUseRevokeGrant', locale)}</button>
                           )}
                         </li>

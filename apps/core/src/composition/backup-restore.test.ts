@@ -120,6 +120,16 @@ describe('global backup restore reconciliation', () => {
     expect(staged.stagingDb.get('SELECT state,generation FROM dl_data_use_grants')).toEqual({
       state: 'revoked', generation: 2,
     });
+    expect(staged.stagingDb.get(
+      `SELECT permission_generation, deletion_generation
+       FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
+    )).toEqual(staged.stagingDb.get(
+      `SELECT
+         (SELECT COALESCE(SUM(current_generation), 0) FROM dl_data_use_generations)
+           AS permission_generation,
+         (SELECT COALESCE(SUM(generation), 0) FROM dl_deletion_generations)
+           AS deletion_generation`,
+    ));
     expect(staged.stagingDb.get('SELECT lifecycle_state FROM se_sources')).toEqual({
       lifecycle_state: 'CONTENT_REMOVED',
     });

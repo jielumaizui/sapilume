@@ -97,7 +97,7 @@ export const CONNECTOR_HAS_EARLIER_SUFFIX = `
   LIMIT 1`;
 
 export const DUE_CONNECTOR_INBOX_SQL = `SELECT inbox.inbox_id
-  FROM se_connector_inbox AS inbox
+  FROM se_connector_inbox AS inbox INDEXED BY se_connector_inbox_claim_order
   WHERE inbox.status IN ('accepted', 'retry_wait') AND inbox.due_at_ms <= ?
     AND inbox.claim_token IS NULL
     AND NOT EXISTS (
@@ -112,7 +112,7 @@ export const DUE_CONNECTOR_INBOX_SQL = `SELECT inbox.inbox_id
         AND earlier_inbox.acceptance_seq < inbox.acceptance_seq
         AND earlier_inbox.status IN ('accepted', 'running', 'retry_wait')
     )
-  ORDER BY inbox.acceptance_seq
+  ORDER BY inbox.due_at_ms, inbox.acceptance_seq
   LIMIT ?`;
 
 export const CONNECTOR_PENDING_VOLUME_SQL = `SELECT COUNT(*) AS rows,
@@ -132,10 +132,6 @@ export const FINISH_CONNECTOR_INBOX_SQL = `UPDATE se_connector_inbox
       retry_count = retry_count + ?,
       claim_token = NULL, claimed_at_ms = NULL, lease_until_ms = NULL
   WHERE inbox_id = ? AND status = 'running' AND claim_token = ?`;
-
-export const CLAIM_CONNECTOR_INBOX_SQL = `UPDATE se_connector_inbox
-  SET status = 'running', claim_token = ?, claimed_at_ms = ?, lease_until_ms = ?
-  WHERE inbox_id = ? AND status IN ('accepted', 'retry_wait') AND claim_token IS NULL`;
 
 export const COMPLETE_CONNECTOR_INBOX_SQL = `UPDATE se_connector_inbox
   SET status = 'committed', payload = NULL, processed_at_ms = ?, last_error_code = NULL,

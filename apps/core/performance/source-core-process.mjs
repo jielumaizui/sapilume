@@ -37,8 +37,10 @@ const emptyProbes = {
   },
 };
 
-const core = await startCore({ dataDir, port, platform, autoOpen: false, ...emptyProbes });
 const eventLoopLag = monitorEventLoopDelay({ resolution: 10 });
+eventLoopLag.enable();
+await new Promise((resolve) => setImmediate(resolve));
+const core = await startCore({ dataDir, port, platform, autoOpen: false, ...emptyProbes });
 const opened = await openControlCenter({ dataDir }, platform);
 process.send?.({
   kind: 'ready',

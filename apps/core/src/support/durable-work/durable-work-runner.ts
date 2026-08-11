@@ -159,6 +159,9 @@ export class DurableWorkRunner {
       }
       try {
         const claims = participant.claimDue(Date.now(), config.claimLimit);
+        if (lane === 'MAINTENANCE' && claims.length > 0 && !signal.aborted) {
+          await new Promise<void>((resolveYield) => setImmediate(resolveYield));
+        }
         attempted += await this.executeClaims(participant, claims, signal, config.concurrency);
       } catch (error) {
         // A structurally broken participant is contained to its own claim

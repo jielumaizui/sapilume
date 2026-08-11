@@ -4,16 +4,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SqliteCognitionRepository } from '../../adapters/sqlite/cognition-repository.js';
+import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
-import { CognitionHiveReadModel } from './cognition-hive-read-model.js';
+import {
+  CognitionHiveReadModel,
+  HIVE_VIEWPORT_EDGES_SQL,
+} from './cognition-hive-read-model.js';
 import { CognitionWorkshopReadModel } from './cognition-workshop-read-model.js';
-import { ReadModelMaintenance } from './read-model-maintenance.js';
+import {
+  READ_MODEL_RECEIPT_BATCH_LIMITS,
+  ReadModelMaintenance,
+} from './read-model-maintenance.js';
 import { ReadModelStore } from './read-model-store.js';
+import { ReadModelStatusReader } from './read-model-status.js';
 import { SourceLibraryReadModel } from './source-library-read-model.js';
 
 const directories: string[] = [];
@@ -32,6 +40,10 @@ async function setup() {
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   const store = new ReadModelStore(database);
+  const readModelStatus = new ReadModelStatusReader(
+    store,
+    () => new SqliteDataLifecycleRepository(database).ownerGenerations(),
+  );
 
   const sourceEvidence = new SourceEvidence(
     new SqliteSourceEvidenceRepository(database, store),
@@ -111,7 +123,7 @@ async function setup() {
 
   const sources = new SourceLibraryReadModel(database);
   const workshop = new CognitionWorkshopReadModel(database);
-  const hive = new CognitionHiveReadModel(database, store);
+  const hive = new CognitionHiveReadModel(database);
   const maintenance = new ReadModelMaintenance({
     store,
     sources,
@@ -120,12 +132,26 @@ async function setup() {
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 1_000,
   });
-  return { database, imported, cognition, sourceEvidence, store, sources, workshop, hive, maintenance };
+  return {
+    database, imported, cognition, sourceEvidence, store, readModelStatus,
+    sources, workshop, hive, maintenance,
+  };
+}
+
+async function drainReadModels(
+  maintenance: ReadModelMaintenance,
+  nowMs = Number.MAX_SAFE_INTEGER,
+): Promise<void> {
+  for (;;) {
+    const claim = maintenance.claimDue(nowMs, 1)[0];
+    if (claim === undefined) return;
+    await maintenance.executeClaim(claim, new AbortController().signal);
+  }
 }
 
 describe('global Support read models', () => {
   it('records a six-figure owner batch atomically without an unbounded SQL payload', async () => {
-    const { database, store } = await setup();
+    const { database, store, readModelStatus } = await setup();
     const batchSize = 150_001;
     const receiptIds = store.recordOwnerChanges(Array.from({ length: batchSize }, (_, index) => ({
       space: 'sources' as const,
@@ -141,10 +167,32 @@ describe('global Support read models', () => {
       `SELECT COUNT(*) AS count, MAX(owner_watermark) AS maximum
        FROM app_projection_work_receipts WHERE projection_kind = 'SOURCES'`,
     )).toEqual({ count: batchSize + 1, maximum: batchSize + 1 });
-    expect(store.status('sources')).toMatchObject({
+    expect(readModelStatus.status('sources')).toMatchObject({
       readiness: 'UPDATING',
       backlogCount: batchSize + 1,
     });
+  });
+
+  it('claims one bounded projection kind per scheduler turn', async () => {
+    const { database, store, maintenance } = await setup();
+    store.recordOwnerChanges(Array.from({ length: 800 }, (_, index) => ({
+      space: 'sources' as const,
+      ownerKind: 'SOURCE',
+      ownerObjectId: `bounded-source-${index}`,
+      dueAtMs: 20,
+      createdAtMs: 20,
+    })));
+
+    store.recordOwnerChange({
+      space: 'workshop', ownerKind: 'OPERATION', ownerObjectId: 'bounded-operation',
+      dueAtMs: 20, createdAtMs: 20,
+    });
+
+    expect(maintenance.claimDue(20, 20)).toHaveLength(1);
+    expect(database.get(
+      `SELECT COUNT(*) AS count, COUNT(DISTINCT projection_kind) AS spaces
+       FROM app_projection_work_receipts WHERE status = 'processing'`,
+    )).toEqual({ count: READ_MODEL_RECEIPT_BATCH_LIMITS.sources, spaces: 1 });
   });
 
   it('projects all three global surfaces from owner identities without request-side writes', async () => {
@@ -153,10 +201,7 @@ describe('global Support read models', () => {
     expect(store.status('workshop')).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
     expect(store.status('hive')).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
 
-    const claims = maintenance.claimDue(Date.now() + 1_000, 10);
-    expect(claims).toHaveLength(3);
-    expect(new Set(claims.map((claim) => claim.workId)).size).toBe(3);
-    for (const claim of claims) await maintenance.executeClaim(claim, new AbortController().signal);
+    await drainReadModels(maintenance, Date.now() + 1_000);
 
     expect(sources.row(imported.sourceId)).toMatchObject({
       sourceId: imported.sourceId,
@@ -187,10 +232,6 @@ describe('global Support read models', () => {
         backlogCount: 0,
         lastErrorCode: null,
       });
-      expect(store.receiptChanges(receipt.space, 0)).toMatchObject({
-        watermark: receipt.ownerWatermark,
-        changes: [{ entityId: receipt.ownerObjectId, kind: 'upsert' }],
-      });
     }
 
     const beforeReads = database.get<{ changes: number }>('SELECT total_changes() AS changes')!.changes;
@@ -204,16 +245,48 @@ describe('global Support read models', () => {
     });
     hive.list({ limit: 10, cursor: null, cognitionType: null });
     hive.tile({ minTileQ: -1, maxTileQ: 1, minTileR: -1, maxTileR: 1, limit: 10 });
-    store.receiptChanges('hive', 0);
     expect(database.get<{ changes: number }>('SELECT total_changes() AS changes')!.changes)
       .toBe(beforeReads);
   });
 
+  it('composes cache descriptors from Support and live DataLifecycle generations', async () => {
+    const { database, readModelStatus } = await setup();
+    expect(readModelStatus.status('sources')).toMatchObject({
+      displayCacheGeneration: 2,
+      permissionGeneration: 0,
+      deletionGeneration: 0,
+    });
+
+    const lifecycle = new SqliteDataLifecycleRepository(database);
+    lifecycle.bumpUseGeneration('CONTEXT_DELIVERY', 20);
+    lifecycle.bumpDeletionGeneration('source-1', 20);
+    for (const space of ['sources', 'workshop', 'hive'] as const) {
+      expect(readModelStatus.status(space)).toMatchObject({
+        permissionGeneration: 1,
+        deletionGeneration: 1,
+      });
+    }
+  });
+
+  it('reads the DataLifecycle generation fence once for a three-space session snapshot', async () => {
+    const { store } = await setup();
+    let reads = 0;
+    const status = new ReadModelStatusReader(store, () => {
+      reads += 1;
+      return { permissionGeneration: 4, deletionGeneration: 7 };
+    });
+
+    expect(status.all()).toMatchObject({
+      sources: { permissionGeneration: 4, deletionGeneration: 7 },
+      workshop: { permissionGeneration: 4, deletionGeneration: 7 },
+      hive: { permissionGeneration: 4, deletionGeneration: 7 },
+    });
+    expect(reads).toBe(1);
+  });
+
   it('freezes Workshop list pagination to the first-page projection snapshot', async () => {
     const { cognition, workshop, maintenance } = await setup();
-    for (const claim of maintenance.claimDue(Number.MAX_SAFE_INTEGER, 100)) {
-      await maintenance.executeClaim(claim, new AbortController().signal);
-    }
+    await drainReadModels(maintenance);
     const snapshotHighRowId = workshop.snapshotHighRowId();
 
     cognition.insertOperation({
@@ -236,7 +309,7 @@ describe('global Support read models', () => {
       updatedAtMs: 13,
       terminalAtMs: 13,
     });
-    workshop.applyOperation('operation-after-snapshot', 13);
+    workshop.applyOperations(['operation-after-snapshot'], 13);
 
     expect(workshop.list({
       limit: 10,
@@ -254,9 +327,7 @@ describe('global Support read models', () => {
 
   it('keeps terminal projection failure distinct from an empty result', async () => {
     const { store, maintenance } = await setup();
-    for (const ownerClaim of maintenance.claimDue(Number.MAX_SAFE_INTEGER, 100)) {
-      await maintenance.executeClaim(ownerClaim, new AbortController().signal);
-    }
+    await drainReadModels(maintenance);
     store.recordOwnerChange({
       space: 'sources',
       ownerKind: 'SOURCE',
@@ -273,16 +344,41 @@ describe('global Support read models', () => {
 
     expect(store.status('sources')).toMatchObject({
       readiness: 'FAILED',
-      backlogCount: 0,
+      backlogCount: 1,
       lastErrorCode: 'BROKEN_PROJECTION',
     });
   });
 
+  it('terminates repeatedly expired projection claims at the retry boundary', async () => {
+    const { database, store, maintenance } = await setup();
+    await drainReadModels(maintenance);
+    store.recordOwnerChange({
+      space: 'sources', ownerKind: 'SOURCE', ownerObjectId: 'crashing-source',
+      dueAtMs: 20, createdAtMs: 20,
+    });
+
+    let nowMs = 20;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const claim = maintenance.claimDue(nowMs, 1)[0];
+      expect(claim).toBeDefined();
+      nowMs = claim!.leaseUntilMs + 1;
+      expect(maintenance.recoverExpiredClaims(nowMs)).toBe(1);
+      expect(database.get(
+        `SELECT status, attempt_count FROM app_projection_work_receipts
+         WHERE owner_object_id = 'crashing-source'`,
+      )).toEqual({
+        status: attempt === 3 ? 'failed' : 'pending',
+        attempt_count: attempt,
+      });
+    }
+
+    expect(maintenance.claimDue(Number.MAX_SAFE_INTEGER, 1)).toEqual([]);
+    expect(store.status('sources')).toMatchObject({ readiness: 'FAILED', backlogCount: 1 });
+  });
+
   it('does not advance a projection cursor across an unfinished lower watermark', async () => {
     const { store, maintenance } = await setup();
-    for (const claim of maintenance.claimDue(Number.MAX_SAFE_INTEGER, 100)) {
-      await maintenance.executeClaim(claim, new AbortController().signal);
-    }
+    await drainReadModels(maintenance);
     expect(store.status('sources').ownerWatermark).toBe(1);
     store.recordOwnerChange({
       space: 'sources', ownerKind: 'SOURCE', ownerObjectId: 'source-a', dueAtMs: 20, createdAtMs: 20,
@@ -290,25 +386,14 @@ describe('global Support read models', () => {
     store.recordOwnerChange({
       space: 'sources', ownerKind: 'SOURCE', ownerObjectId: 'source-b', dueAtMs: 20, createdAtMs: 20,
     });
-    const [lower, higher] = store.claimDue(20, 2, 1_000);
-    store.completeClaimWithProjection(higher!, 21, () => [
-      { entityId: 'source-b', kind: 'upsert' },
-    ]);
+    const singleReceiptLimits = { sources: 1, workshop: 1, hive: 1 } as const;
+    const lower = store.claimDue(20, singleReceiptLimits, 1_000)!;
+    const higher = store.claimDue(20, singleReceiptLimits, 1_000)!;
+    store.completeBatch(higher, 21, () => undefined);
 
     expect(store.status('sources')).toMatchObject({ ownerWatermark: 1, backlogCount: 1 });
-    expect(store.receiptChanges('sources', 1)).toEqual({ watermark: 1, changes: [] });
-
-    store.completeClaimWithProjection(lower!, 22, () => [
-      { entityId: 'source-a', kind: 'upsert' },
-    ]);
+    store.completeBatch(lower, 22, () => undefined);
     expect(store.status('sources')).toMatchObject({ ownerWatermark: 3, backlogCount: 0 });
-    expect(store.receiptChanges('sources', 1)).toEqual({
-      watermark: 3,
-      changes: [
-        { entityId: 'source-a', kind: 'upsert' },
-        { entityId: 'source-b', kind: 'upsert' },
-      ],
-    });
   });
 
   it('rebuilds nested folder paths after ancestor rename and delete-reparent', async () => {
@@ -322,9 +407,7 @@ describe('global Support read models', () => {
       expectedOrganizationRevision: 1,
     });
     const drain = async () => {
-      for (const claim of maintenance.claimDue(Date.now() + 1_000, 100)) {
-        await maintenance.executeClaim(claim, new AbortController().signal);
-      }
+      await drainReadModels(maintenance, Date.now() + 1_000);
     };
     await drain();
     expect(sources.row(imported.sourceId)?.folderPath).toBe('Root / Child');
@@ -348,10 +431,9 @@ describe('global Support read models', () => {
 
   it('projects one Hive cognition without moving an unrelated persisted cell', async () => {
     const { imported, cognition, hive, maintenance } = await setup();
-    for (const ownerClaim of maintenance.claimDue(Number.MAX_SAFE_INTEGER, 100)) {
-      await maintenance.executeClaim(ownerClaim, new AbortController().signal);
-    }
+    await drainReadModels(maintenance);
     const original = hive.cell('cognition-1')!;
+    const longUnicodeStatement = `${'a'.repeat(116)}😀😀😀😀😀`;
 
     cognition.insertTrigger({
       triggerId: 'trigger-0',
@@ -387,7 +469,7 @@ describe('global Support read models', () => {
     cognition.insertCognitionWithFirstRevision({
       cognitionId: 'cognition-0',
       revisionId: 'revision-0',
-      statement: 'A lexically earlier cognition must not reorder the existing Hive.',
+      statement: longUnicodeStatement,
       type: 'UserDecision',
       applicability: {
         summary: 'Hive stability',
@@ -410,16 +492,216 @@ describe('global Support read models', () => {
       }],
       createdAtMs: 22,
     });
-    for (const ownerClaim of maintenance.claimDue(Number.MAX_SAFE_INTEGER, 100)) {
-      await maintenance.executeClaim(ownerClaim, new AbortController().signal);
-    }
+    await drainReadModels(maintenance);
 
-    expect(hive.cell('cognition-0')).not.toBeNull();
+    expect(hive.cell('cognition-0')).toMatchObject({
+      title: `${'a'.repeat(116)}😀…`,
+    });
     expect(hive.cell('cognition-1')).toMatchObject({
       axialQ: original.axialQ,
       axialR: original.axialR,
       cognitiveRevisionId: original.cognitiveRevisionId,
       layoutVersion: original.layoutVersion,
     });
+  });
+
+  it('keeps cell positions stable while accepted relations project independently', async () => {
+    const { database, imported, cognition, hive, maintenance } = await setup();
+    await drainReadModels(maintenance);
+    const insertCognition = (cognitionId: string, revisionId: string) => {
+      cognition.insertCognitionWithFirstRevision({
+        cognitionId,
+        revisionId,
+        statement: cognitionId,
+        type: 'WorldClaim',
+        applicability: {
+          summary: 'Hive relation layout',
+          activities: [],
+          objects: [],
+          toolsTechnologies: ['Sapilume'],
+          environments: [],
+          audiences: [],
+        },
+        allowedInfluence: ['RETRIEVAL'],
+        temporalValidity: { kind: 'STANDING' },
+        uncertainty: 0,
+        assertion: 'AUTO_DERIVED',
+        createdByOperationId: 'operation-1',
+        basisSpanRefs: [{
+          evidenceSpanId: imported.evidenceSpanId,
+          sourceRevisionId: imported.sourceRevisionId,
+          sourceId: imported.sourceId,
+          ordinal: 0,
+        }],
+        createdAtMs: 30,
+      });
+    };
+    insertCognition('z-hub', 'revision-hub');
+    insertCognition('a-isolated', 'revision-isolated');
+    insertCognition('m-leaf', 'revision-leaf');
+    database.run(
+      `INSERT INTO cg_admission_decisions (
+         admission_decision_id, operation_id, proposal_id, decision, reason_code,
+         explanation, result_cognition_id, result_revision_id, created_at_ms
+       ) VALUES (
+         'decision-layout', 'operation-1', NULL, 'ACCEPT', 'TEST_LAYOUT',
+         NULL, 'z-hub', 'revision-hub', 30
+       )`,
+    );
+    cognition.insertSemanticRelation({
+      relationId: 'relation-layout',
+      fromRevisionId: 'revision-hub',
+      toRevisionId: 'revision-leaf',
+      relation: 'RELATED',
+      admissionDecisionId: 'decision-layout',
+      createdByOperationId: 'operation-1',
+      explanation: null,
+      createdAtMs: 30,
+    });
+    expect(database.all(
+      `SELECT owner_kind, COUNT(*) AS count
+       FROM app_projection_work_receipts
+       WHERE projection_kind = 'HIVE' AND status = 'pending'
+       GROUP BY owner_kind ORDER BY owner_kind`,
+    )).toEqual([
+      { owner_kind: 'COGNITION', count: 3 },
+      { owner_kind: 'RELATION', count: 1 },
+    ]);
+    await drainReadModels(maintenance);
+
+    const hub = hive.cell('z-hub')!;
+    expect(database.all(
+      `SELECT cognition_id FROM app_cognition_hive_cells
+       WHERE cognition_id IN ('z-hub', 'a-isolated', 'm-leaf')
+       ORDER BY position_seq`,
+    )).toEqual([
+      { cognition_id: 'z-hub' },
+      { cognition_id: 'a-isolated' },
+      { cognition_id: 'm-leaf' },
+    ]);
+    expect(database.get(
+      `SELECT relation_id, cognition_id, related_cognition_id
+       FROM app_cognition_hive_edges WHERE relation_id = 'relation-layout'`,
+    )).toEqual({
+      relation_id: 'relation-layout',
+      cognition_id: 'z-hub',
+      related_cognition_id: 'm-leaf',
+    });
+
+    cognition.insertRevisionSuccessor({
+      revisionId: 'revision-hub-2',
+      cognitionId: 'z-hub',
+      revisionNo: 2,
+      statement: 'updated hub',
+      type: 'WorldClaim',
+      applicability: {
+        summary: 'Hive relation layout',
+        activities: [],
+        objects: [],
+        toolsTechnologies: ['Sapilume'],
+        environments: [],
+        audiences: [],
+      },
+      allowedInfluence: ['RETRIEVAL'],
+      temporalValidity: { kind: 'STANDING' },
+      uncertainty: 0,
+      assertion: 'AUTO_DERIVED',
+      createdByOperationId: 'operation-1',
+      parentRevisionId: 'revision-hub',
+      parentRelation: 'REVISES',
+      revisionLifecycle: 'ACTIVE',
+      basisSpanRefs: [{
+        evidenceSpanId: imported.evidenceSpanId,
+        sourceRevisionId: imported.sourceRevisionId,
+        ordinal: 0,
+      }],
+      createdAtMs: 31,
+    });
+    expect(cognition.compareAndSwapHead('z-hub', 'revision-hub', 'revision-hub-2')).toBe(true);
+    await drainReadModels(maintenance);
+    expect(hive.cell('z-hub')).toMatchObject({ axialQ: hub.axialQ, axialR: hub.axialR });
+    expect(database.get(
+      `SELECT relation_id FROM app_cognition_hive_edges WHERE relation_id = 'relation-layout'`,
+    )).toBeUndefined();
+  });
+
+  it('keeps the 600 external-endpoint budget separate from the 2,400 edge budget', async () => {
+    const { database, hive } = await setup();
+    const cells = Array.from({ length: 701 }, (_, index) => ({
+      id: `dense-${index.toString().padStart(4, '0')}`,
+      revision: `dense-revision-${index.toString().padStart(4, '0')}`,
+      q: 1_000 + index,
+      tileQ: Math.floor((1_000 + index) / 8),
+      position: 10_000 + index,
+    }));
+    database.run(
+      `INSERT INTO app_cognition_hive_cells (
+         cognition_id, cognitive_revision_id, title, cognition_type,
+         axial_q, axial_r, tile_q, tile_r, layout_version, row_updated_at_ms, position_seq
+       )
+       SELECT json_extract(value, '$.id'), json_extract(value, '$.revision'),
+              json_extract(value, '$.id'), 'WorldClaim', json_extract(value, '$.q'), 0,
+              json_extract(value, '$.tileQ'), 0, 1, 1, json_extract(value, '$.position')
+       FROM json_each(?)`,
+      JSON.stringify(cells),
+    );
+    database.run(
+      `INSERT INTO app_cognition_hive_edges (
+         relation_id, cognition_id, related_cognition_id, relation_type
+       )
+       SELECT 'dense-relation-' || key,
+              json_extract(value, '$.id'),
+              json_extract(json_extract(?, '$[' || (CAST(key AS INTEGER) + 1) || ']'), '$.id'),
+              'RELATED'
+       FROM json_each(?) WHERE CAST(key AS INTEGER) < 700`,
+      JSON.stringify(cells),
+      JSON.stringify(cells),
+    );
+
+    const tile = hive.tile({
+      minTileQ: 125, maxTileQ: 213, minTileR: 0, maxTileR: 0,
+      limit: 1_200, edgeLimit: 2_400,
+    });
+    expect(tile.edges).toHaveLength(700);
+    expect(tile.edgeWindow).toMatchObject({ hasMore: false, returnedCount: 700 });
+  });
+
+  it('chooses the same bounded relation window regardless of selected-cell input order', async () => {
+    const { database } = await setup();
+    const cells = ['a', 'b', 'x1', 'x2', 'x3', 'x4'];
+    database.run(
+      `INSERT INTO app_cognition_hive_cells (
+         cognition_id, cognitive_revision_id, title, cognition_type,
+         axial_q, axial_r, tile_q, tile_r, layout_version, row_updated_at_ms, position_seq
+       ) SELECT value, 'revision-' || value, value, 'WorldClaim', key, 0, 0, 0, 1, 1, 100 + key
+         FROM json_each(?)`,
+      JSON.stringify(cells),
+    );
+    database.run(
+      `INSERT INTO app_cognition_hive_edges (
+         relation_id, cognition_id, related_cognition_id, relation_type
+       ) VALUES
+         ('relation-10', 'a', 'x1', 'RELATED'),
+         ('relation-30', 'a', 'x2', 'RELATED'),
+         ('relation-20', 'b', 'x3', 'RELATED'),
+         ('relation-40', 'b', 'x4', 'RELATED')`,
+    );
+    const relationIds = (selected: readonly string[]) => database.all<{ relation_id: string }>(
+      HIVE_VIEWPORT_EDGES_SQL,
+      JSON.stringify(selected),
+      2,
+      2,
+      2,
+    ).map((row) => row.relation_id);
+    expect(relationIds(['a', 'b'])).toEqual(['relation-10', 'relation-20']);
+    expect(relationIds(['b', 'a'])).toEqual(['relation-10', 'relation-20']);
+  });
+
+  it('fails a Hive projection instead of publishing an empty normalized title', async () => {
+    const { database, hive } = await setup();
+    database.run(
+      `UPDATE cg_revisions SET statement = ' \n\t ' WHERE cognitive_revision_id = 'revision-1'`,
+    );
+    expect(() => hive.applyCognitions(['cognition-1'], 20)).toThrow('HIVE_CELL_TITLE_EMPTY');
   });
 });

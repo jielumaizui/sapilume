@@ -3,6 +3,10 @@ import type {
   ExplicitCommandResult,
 } from '../../modules/cognition/cognition-contract.js';
 import type {
+  CognitionRelationType,
+  CognitionType,
+} from '../../modules/cognition/cognition-domain-contract.js';
+import type {
   CognitionWorkshopOperationReasonCode,
 } from '../../modules/cognition/cognition-workshop-contract.js';
 
@@ -13,22 +17,33 @@ export const READ_MODEL_SPACES = ['sources', 'workshop', 'hive'] as const;
 export type ReadModelSpace = (typeof READ_MODEL_SPACES)[number];
 export type ReadModelReadiness = 'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED';
 
-export interface ReadModelReceiptClaim {
+export interface ReadModelClaimedReceipt {
   readonly receiptId: string;
   readonly space: ReadModelSpace;
   readonly ownerKind: string;
   readonly ownerObjectId: string;
   readonly ownerWatermark: number;
-  readonly claimToken: string;
   readonly attemptCount: number;
 }
 
-export interface ReadModelStatus {
-  readonly schemaVersion: number;
+export interface ReadModelBatchClaim {
+  readonly claimToken: string;
+  readonly receipts: readonly ReadModelClaimedReceipt[];
+}
+
+export interface ReadModelProjectionStatus {
+  readonly schemaVersion: typeof READ_MODEL_SCHEMA_VERSION;
   readonly ownerWatermark: number;
+  readonly latestWrittenOwnerWatermark: number;
+  readonly displayCacheGeneration: number;
   readonly readiness: ReadModelReadiness;
   readonly backlogCount: number;
   readonly lastErrorCode: string | null;
+}
+
+export interface ReadModelStatus extends ReadModelProjectionStatus {
+  readonly permissionGeneration: number;
+  readonly deletionGeneration: number;
 }
 
 export interface SourceLibraryRow {
@@ -63,7 +78,7 @@ export interface HiveCell {
   readonly cognitionId: string;
   readonly cognitiveRevisionId: string;
   readonly title: string;
-  readonly cognitionType: string;
+  readonly cognitionType: CognitionType;
   readonly axialQ: number;
   readonly axialR: number;
   readonly tileQ: number;
@@ -75,20 +90,34 @@ export interface HiveEdge {
   readonly relationId: string;
   readonly cognitionId: string;
   readonly relatedCognitionId: string;
-  readonly relation: string;
-  readonly relatedAxialQ?: number;
-  readonly relatedAxialR?: number;
+  readonly relation: CognitionRelationType;
+  readonly axialQ: number;
+  readonly axialR: number;
+  readonly relatedAxialQ: number;
+  readonly relatedAxialR: number;
   readonly path?: readonly { readonly axialQ: number; readonly axialR: number }[];
 }
 
-export interface HiveChange {
-  readonly kind: 'upsert' | 'delete';
-  readonly cognitionId: string;
-  readonly cell: HiveCell | null;
+export const HIVE_EDGE_OMISSION_REASONS = [
+  'EDGE_LIMIT',
+  'HIGH_FANOUT_SUMMARY',
+  'EXTERNAL_ENDPOINT_BUDGET',
+  'PATH_POINT_BUDGET',
+  'RESPONSE_BYTE_BUDGET',
+] as const;
+export type HiveEdgeOmissionReason = (typeof HIVE_EDGE_OMISSION_REASONS)[number];
+
+export interface HiveEdgeWindow {
+  readonly requestedLimit: number;
+  readonly returnedCount: number;
+  readonly hasMore: boolean;
+  readonly pathsOmitted: boolean;
+  readonly omissionReasons: readonly HiveEdgeOmissionReason[];
 }
 
 export interface HiveTile {
   readonly layoutVersion: number;
   readonly cells: readonly HiveCell[];
   readonly edges: readonly HiveEdge[];
+  readonly edgeWindow: HiveEdgeWindow;
 }

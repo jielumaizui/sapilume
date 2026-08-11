@@ -843,6 +843,11 @@ test('default source deletion preserves cognition and never paints a stale cache
     };
   }))).toBeGreaterThan(0);
 
+  await page.route('**/api/v1/sources?**', (route) => route.abort());
+  await page.reload();
+  await expect(sourceButton).toBeVisible();
+  await page.unroute('**/api/v1/sources?**');
+
   await sourceButton.click();
   const inspector = page.getByRole('dialog', { name: 'Sources' });
   await inspector.getByRole('button', { name: 'Delete source', exact: true }).click();
@@ -859,10 +864,22 @@ test('default source deletion preserves cognition and never paints a stale cache
   ).toBeVisible();
   await inspector.getByRole('button', { name: 'Close details', exact: true }).click();
 
-  // The browser database may still contain derived records, but the page
-  // renders only after the authoritative Core read and cannot resurrect the
-  // deleted Source as active content. The content-free tombstone identity is
-  // intentionally still visible.
+  await expect.poll(() => page.evaluate(async () => new Promise<number>((resolve, reject) => {
+    const request = indexedDB.open('sapilume-display-cache');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const database = request.result;
+      const records = database.transaction('records', 'readonly').objectStore('records').getAll();
+      records.onerror = () => reject(records.error);
+      records.onsuccess = () => {
+        database.close();
+        resolve(records.result.filter((record) => record.key?.space === 'sources').length);
+      };
+    };
+  }))).toBe(0);
+
+  // A fresh authoritative read may cache the content-free tombstone identity,
+  // but no pre-delete Source record survives the physical purge.
   await page.reload();
   const tombstone = page.getByRole('button', { name: /live-delete-cache\.md/ });
   await expect(tombstone).toBeVisible();

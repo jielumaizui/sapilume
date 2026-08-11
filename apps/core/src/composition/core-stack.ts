@@ -73,6 +73,7 @@ import { SourceLibraryReadModel } from '../support/read-models/source-library-re
 import { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
 import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
+import { ReadModelStatusReader } from '../support/read-models/read-model-status.js';
 import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
 import { defaultCodexBridgeMainPath } from './paths.js';
 
@@ -99,6 +100,7 @@ export interface CoreStack {
   cognitionWorkshopReadModel: CognitionWorkshopReadModel;
   cognitionHiveReadModel: CognitionHiveReadModel;
   readModelStore: ReadModelStore;
+  readModelStatus: ReadModelStatusReader;
   readModelMaintenance: ReadModelMaintenance;
   commandRouter: ApplicationCommandRouter;
   agentGateway: LocalAgentGateway;
@@ -159,6 +161,10 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   );
   const configurationStore = new SqliteConfigurationRepository(database);
   const readModelStore = new ReadModelStore(database);
+  const readModelStatus = new ReadModelStatusReader(
+    readModelStore,
+    () => dataLifecycle.ownerGenerations(),
+  );
   const sourceEvidenceRepository = new SqliteSourceEvidenceRepository(database, readModelStore);
   const sourceEvidence = new SourceEvidence(
     sourceEvidenceRepository,
@@ -427,7 +433,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   // projections. Detail routes still ask SourceEvidence/Cognition owners again.
   const sourceLibraryReadModel = new SourceLibraryReadModel(database);
   const cognitionWorkshopReadModel = new CognitionWorkshopReadModel(database);
-  const cognitionHiveReadModel = new CognitionHiveReadModel(database, readModelStore);
+  const cognitionHiveReadModel = new CognitionHiveReadModel(database);
   const readModelMaintenance = new ReadModelMaintenance({
     store: readModelStore,
     sources: sourceLibraryReadModel,
@@ -528,7 +534,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       // F1-05 (plan §9.5): cognition.model.concurrency is a real value (F1
       // allows exactly 1); the runner independently refuses anything else.
       MODEL: { claimLimit: 1, concurrency: configurationCatalog.effectiveModelConcurrency() },
-      MAINTENANCE: { claimLimit: 100, concurrency: 1 },
+      MAINTENANCE: { claimLimit: 1, concurrency: 1 },
     },
     afterLanePass: (lane) => {
       if (lane === 'MODEL') {
@@ -565,7 +571,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     },
   });
 
-  const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModelStore);
+  const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModelStatus);
   const stack: CoreStack = {
     db: database,
     installations,
@@ -589,6 +595,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     cognitionWorkshopReadModel,
     cognitionHiveReadModel,
     readModelStore,
+    readModelStatus,
     readModelMaintenance,
     commandRouter,
     ownerWorkRegistry,

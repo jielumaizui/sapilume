@@ -2,8 +2,11 @@ import { readFileSync } from 'node:fs';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { COGNITION_AUTOMATIC_PROCESSOR_VERSION } from '../modules/cognition/cognition-contract.js';
 import type { ActivityLog } from './activity-log.js';
-import type { ReadModelStore } from './read-models/read-model-store.js';
-import { READ_MODEL_SCHEMA_VERSION } from './read-models/read-model-contract.js';
+import type { ReadModelStatusReader } from './read-models/read-model-status.js';
+import {
+  READ_MODEL_SCHEMA_VERSION,
+  type ReadModelStatus,
+} from './read-models/read-model-contract.js';
 
 export interface DiagnosticsSummary {
   readonly coreVersion: string;
@@ -40,16 +43,7 @@ export interface DiagnosticsSummary {
 }
 
 export interface F1DiagnosticsSummary extends DiagnosticsSummary {
-  readonly readModels: Record<
-    'sources' | 'workshop' | 'hive',
-    {
-      readonly schemaVersion: number;
-      readonly ownerWatermark: number;
-      readonly readiness: 'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED';
-      readonly backlogCount: number;
-      readonly lastErrorCode: string | null;
-    }
-  >;
+  readonly readModels: Record<'sources' | 'workshop' | 'hive', ReadModelStatus>;
 }
 
 export interface DiagnosticsCheckReceipt {
@@ -104,7 +98,7 @@ export class DiagnosticsReadModel {
   constructor(
     private readonly db: SqliteDatabase,
     private readonly activityLog: ActivityLog,
-    private readonly readModelStore?: ReadModelStore,
+    private readonly readModelStatus?: ReadModelStatusReader,
   ) {
     this.coreVersion = readInstalledCoreVersion();
   }
@@ -219,17 +213,13 @@ export class DiagnosticsReadModel {
   f1Summary(): F1DiagnosticsSummary {
     return {
       ...this.summary(),
-      readModels: this.readModelStore === undefined
+      readModels: this.readModelStatus === undefined
         ? {
-            sources: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
-            workshop: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
-            hive: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
+            sources: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 0, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
+            workshop: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 0, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
+            hive: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 0, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
           }
-        : {
-            sources: this.readModelStore.status('sources'),
-            workshop: this.readModelStore.status('workshop'),
-            hive: this.readModelStore.status('hive'),
-          },
+        : this.readModelStatus.all(),
     };
   }
 }

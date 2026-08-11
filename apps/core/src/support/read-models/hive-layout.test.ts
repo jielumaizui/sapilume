@@ -1,49 +1,40 @@
 import { describe, expect, it } from 'vitest';
-import { layoutHive, shortestHivePath, type HiveLayoutInput } from './hive-layout.js';
-import type { HiveEdge } from './read-model-contract.js';
+import {
+  hiveCoordinateForPosition,
+  shortestHivePath,
+} from './hive-layout.js';
 
-const inputs: HiveLayoutInput[] = [
-  { cognitionId: 'c1', cognitiveRevisionId: 'r1', title: 'One', cognitionType: 'UserDecision' },
-  { cognitionId: 'c2', cognitiveRevisionId: 'r2', title: 'Two', cognitionType: 'UserDecision' },
-  { cognitionId: 'c3', cognitiveRevisionId: 'r3', title: 'Three', cognitionType: 'UserDecision' },
-  { cognitionId: 'c4', cognitiveRevisionId: 'r4', title: 'Four', cognitionType: 'UserDecision' },
-];
+function axialDistance(left: { q: number; r: number }, right: { q: number; r: number }): number {
+  return Math.max(
+    Math.abs(left.q - right.q),
+    Math.abs(left.r - right.r),
+    Math.abs(left.q + left.r - right.q - right.r),
+  );
+}
 
-const edges: HiveEdge[] = [
-  { relationId: 'edge-1', cognitionId: 'c1', relatedCognitionId: 'c2', relation: 'NARROWS' },
-  { relationId: 'edge-2', cognitionId: 'c2', relatedCognitionId: 'c3', relation: 'CONTRADICTS' },
-];
-
-describe('deterministic Hive axial layout', () => {
-  it('uses a deterministic shortest axial path for a remote relation display', () => {
-    expect(shortestHivePath({ q: 0, r: 0 }, { q: 2, r: -1 })).toEqual([
-      { q: 0, r: 0 },
-      { q: 1, r: 0 },
-      { q: 2, r: -1 },
-    ]);
+describe('bounded deterministic Hive geometry', () => {
+  it('assigns every stable position one deterministic axial coordinate', () => {
+    const first = Array.from({ length: 20_000 }, (_, position) => hiveCoordinateForPosition(position));
+    const repeated = Array.from({ length: 20_000 }, (_, position) => hiveCoordinateForPosition(position));
+    expect(repeated).toEqual(first);
+    expect(new Set(first.map(({ q, r }) => `${q},${r}`)).size).toBe(first.length);
+    expect(first[0]).toEqual({ q: 0, r: 0 });
+    for (let position = 1; position < first.length; position += 1) {
+      expect(axialDistance(first[position - 1]!, first[position]!)).toBe(1);
+    }
   });
 
-  it('is independent of owner-query order and gives every cognition one axial cell', () => {
-    const first = layoutHive(inputs, edges, 1);
-    const reordered = layoutHive([...inputs].reverse(), [...edges].reverse(), 1);
-
-    expect(reordered).toEqual(first);
-    expect(new Set(first.cells.map((cell) => `${cell.axialQ},${cell.axialR}`)).size).toBe(inputs.length);
+  it('interpolates a shortest local axial path without BFS state', () => {
+    const path = shortestHivePath({ q: 0, r: 0 }, { q: 2, r: -1 });
+    expect(path).toHaveLength(3);
+    expect(path[0]).toEqual({ q: 0, r: 0 });
+    expect(path.at(-1)).toEqual({ q: 2, r: -1 });
   });
 
-  it('places connected neighbours adjacent while packing disconnected components separately', () => {
-    const layout = layoutHive(inputs, edges, 1);
-    const byId = new Map(layout.cells.map((cell) => [cell.cognitionId, cell]));
-    const distance = (left: string, right: string) => {
-      const a = byId.get(left)!;
-      const b = byId.get(right)!;
-      const dq = a.axialQ - b.axialQ;
-      const dr = a.axialR - b.axialR;
-      return Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr));
-    };
-
-    expect(distance('c1', 'c2')).toBe(1);
-    expect(distance('c2', 'c3')).toBe(1);
-    expect(byId.get('c4')).toBeDefined();
+  it('samples remote paths within the published 256-point budget', () => {
+    const path = shortestHivePath({ q: -100_000, r: 50_000 }, { q: 100_000, r: -50_000 });
+    expect(path).toHaveLength(256);
+    expect(path[0]).toEqual({ q: -100_000, r: 50_000 });
+    expect(path.at(-1)).toEqual({ q: 100_000, r: -50_000 });
   });
 });

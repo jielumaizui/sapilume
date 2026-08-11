@@ -7,6 +7,7 @@ describe('Control Center runtime contract', () => {
       ControlCenterSessionSchema.safeParse({
         sessionId: 'session-1',
         csrfToken: 'csrf-1',
+        installationId: 'installation-1',
         userControl: {
           userId: 'user-1',
           locale: 'en',
@@ -81,6 +82,17 @@ describe('Control Center runtime contract', () => {
           },
           recentActivity: [],
         },
+        readModels: Object.fromEntries(['sources', 'workshop', 'hive'].map((space) => [space, {
+          schemaVersion: 1,
+          ownerWatermark: 0,
+          latestWrittenOwnerWatermark: 0,
+          displayCacheGeneration: 0,
+          permissionGeneration: 0,
+          deletionGeneration: 0,
+          readiness: 'CURRENT',
+          backlogCount: 0,
+          lastErrorCode: null,
+        }])),
         controlCenterAddress: 'http://sapilume-test.localhost:23117/',
       }).success,
     ).toBe(true);
