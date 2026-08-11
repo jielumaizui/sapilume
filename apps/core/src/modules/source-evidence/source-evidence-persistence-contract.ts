@@ -1,5 +1,4 @@
 import type {
-  EvidenceContentJoin,
   EvidenceRecord,
   EvidenceSpanJoin,
   EvidenceSpanRecord,
@@ -11,6 +10,8 @@ import type {
   SourceConnectorTurnRecord,
   SourceConnectorFailureSummary,
   SourceKind,
+  SourceFolderRecord,
+  SourceOrganizationRecord,
   SourceRecord,
   SourceRevisionRecord,
 } from './source-evidence-contract.js';
@@ -22,8 +23,68 @@ export interface ConnectorTurnSourceFacts {
   readonly sourceRevisionId: string | null;
 }
 
+export interface ExactQuoteIndexClaim {
+  readonly receiptId: string;
+  readonly evidenceId: string;
+  readonly sourceRevisionId: string;
+  readonly claimToken: string;
+  readonly leaseUntilMs: number;
+  readonly nextUtf8ByteOffset: number;
+  readonly nextChunkOrdinal: number;
+  readonly attemptCount: number;
+}
+
+export type ExactQuoteIndexReadiness = 'CURRENT' | 'UPDATING' | 'FAILED';
+
+export interface SourceSpanCursor {
+  readonly revisionSeq: number;
+  readonly fragmentOrdinal: number;
+  readonly startUtf8Byte: number;
+  readonly endUtf8Byte: number;
+  readonly evidenceSpanId: string;
+}
+
+export interface ExactQuoteCandidate {
+  readonly evidenceId: string;
+  readonly sourceId: string;
+  readonly payload: Buffer;
+}
+
+export interface SourceExactQuoteIndexRepository {
+  recordWork(input: {
+    evidenceId: string;
+    sourceRevisionId: string;
+    createdAtMs: number;
+  }): void;
+  readiness(): ExactQuoteIndexReadiness;
+  claimDue(nowMs: number, limit: number, leaseMs: number): ExactQuoteIndexClaim[];
+  findClaimed(receiptId: string): ExactQuoteIndexClaim | null;
+  renewClaim(receiptId: string, claimToken: string, leaseUntilMs: number): boolean;
+  readContent(claim: ExactQuoteIndexClaim): Buffer | null;
+  indexSmallDueBatch(input: {
+    anchor: ExactQuoteIndexClaim;
+    nowMs: number;
+    receiptLimit: number;
+    payloadByteLimit: number;
+    contentByteLimit: number;
+  }): boolean;
+  appendChunk(
+    claim: ExactQuoteIndexClaim,
+    chunk: string,
+    nextUtf8ByteOffset: number,
+    finalChunk: boolean,
+  ): boolean;
+  completeClaim(claim: ExactQuoteIndexClaim): void;
+  retryClaim(claim: ExactQuoteIndexClaim, errorCode: string, dueAtMs: number): void;
+  failClaim(claim: ExactQuoteIndexClaim, errorCode: string): void;
+  recoverExpiredClaims(nowMs: number): number;
+  rebuildFailed(nowMs: number): number;
+  findCandidates(quote: string): ExactQuoteCandidate[];
+}
+
 /** SourceEvidence persistence seam; implementations may only access se_* tables. */
 export interface SourceEvidenceRepository {
+  readonly exactQuoteIndex: SourceExactQuoteIndexRepository;
   transact<T>(operation: () => T): T;
   findSourceByStableOrigin(input: {
     userId: string;
@@ -38,12 +99,39 @@ export interface SourceEvidenceRepository {
     originAgentId: string | null;
     connectorInstallationId: string | null;
     nativeSessionId: string | null;
+    organization: {
+      displayName: string | null;
+      observedPathHint: string | null;
+    };
   }): SourceRecord;
-  upsertSourceOrganization(input: {
+  findSourceOrganization(sourceId: string): SourceOrganizationRecord | null;
+  saveSourceOrganization(input: {
     sourceId: string;
     displayName: string | null;
+    folderId: string | null;
     observedPathHint: string | null;
-  }): void;
+    expectedOrganizationRevision: number;
+  }): SourceOrganizationRecord | null;
+  findSourceFolder(folderId: string): SourceFolderRecord | null;
+  listSourceFolders(): SourceFolderRecord[];
+  insertSourceFolder(input: {
+    parentFolderId: string | null;
+    displayName: string;
+    createdAtMs: number;
+  }): SourceFolderRecord;
+  updateSourceFolder(input: {
+    folderId: string;
+    parentFolderId: string | null;
+    displayName: string;
+    expectedFolderRevision: number;
+    updatedAtMs: number;
+  }): SourceFolderRecord | null;
+  deleteSourceFolder(input: {
+    folderId: string;
+    expectedFolderRevision: number;
+    parentFolderId: string | null;
+    updatedAtMs: number;
+  }): boolean;
 
   findConnectorTurn(connectorTurnId: string): ConnectorTurnSourceFacts | null;
   findConnectorTurnByIdentity(identity: ConnectorEventIdentity): SourceConnectorTurnRecord | null;
@@ -122,7 +210,7 @@ export interface SourceEvidenceRepository {
     createdAtMs: number;
   }): EvidenceRecord;
   findEvidenceByRevision(sourceRevisionId: string): EvidenceRecord | null;
-  insertEvidenceSpan(input: {
+  insertEvidenceSpans(inputs: readonly {
     evidenceId: string;
     startUtf8Byte: number;
     endUtf8Byte: number;
@@ -130,18 +218,33 @@ export interface SourceEvidenceRepository {
     lineStart: number | null;
     lineEnd: number | null;
     createdAtMs: number;
-  }): EvidenceSpanRecord;
+  }[]): EvidenceSpanRecord[];
   findSpansByEvidence(evidenceId: string): EvidenceSpanRecord[];
+  findSpanJoinAt(input: {
+    evidenceId: string;
+    startUtf8Byte: number;
+    endUtf8Byte: number;
+    quoteSha256: string;
+  }): EvidenceSpanJoin | null;
   findSpanJoinsByIds(evidenceSpanIds: readonly string[]): EvidenceSpanJoin[];
   findSpanJoinsByRevisionIds(sourceRevisionIds: readonly string[]): EvidenceSpanJoin[];
+  findSpanJoinsForSource(input: {
+    sourceId: string;
+    after: SourceSpanCursor | null;
+    limit: number;
+  }): EvidenceSpanJoin[];
+  countSpansForSource(sourceId: string): number;
   findLatestSpanJoinByRole(role: 'AGENT_GENERATED'): EvidenceSpanJoin | null;
-  findEvidenceJoinsContainingText(quote: string): EvidenceContentJoin[];
-
   findImportByRequestId(importRequestId: string): FileImportReceipt | null;
+  findFileOriginId(sourceId: string): string | null;
   insertImportReceipt(input: {
     importRequestId: string;
     userId: string;
     sourceId: string;
+    sourceRevisionId: string;
+    expectedSourceRevisionId: string | null;
+    evidenceId: string;
+    primaryEvidenceSpanId: string;
     fileOriginId: string;
     mode: import('./source-evidence-contract.js').ImportFileMode;
     originalSha256: string;

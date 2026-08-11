@@ -79,7 +79,9 @@ export function WorkshopInspectorContent({ operationId }: { operationId: string 
       <section>
         <h3>{t('workshopBoundary', locale)}</h3>
         <p>{t('detailOperationState', locale)}: {t(STATE_LABELS[detail.state as keyof typeof STATE_LABELS] ?? 'workshopAllStates', locale)}</p>
-        <p>{detail.detailCode ?? '—'}</p>
+        <p>{detail.detailCode === 'TARGET_QUOTE_TOO_SHORT'
+          ? (locale === 'zh' ? '请提供至少包含 3 个 Unicode 标量值的更长原文。' : 'Provide a longer exact quote with at least 3 Unicode scalar values.')
+          : detail.detailCode ?? '—'}</p>
       </section>
       <section>
         <h3>{t('workshopResult', locale)}</h3>

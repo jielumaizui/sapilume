@@ -702,6 +702,96 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
   await contract.stop();
 });
 
+test('Source folders, organization, file update and empty explicit cascade survive the real browser path', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+
+  await navigateTo(page, '/data-privacy');
+  const originalPath = join(dataDir, 'organized-source.md');
+  writeFileSync(originalPath, '# Original\n\nfirst revision evidence');
+  await page.getByLabel('File (.txt / .md)', { exact: true }).setInputFiles(originalPath);
+  await page.getByRole('button', { name: 'Import this file', exact: true }).click();
+  await expect(page.getByTestId('file-import-result')).toBeVisible();
+
+  await navigateTo(page, '/sources');
+  const sourceButton = page.getByRole('button', { name: /organized-source\.md/u });
+  await expect.poll(async () => {
+    await page.reload();
+    await expect(page.getByText('Opening page…', { exact: true })).toHaveCount(0);
+    return sourceButton.count();
+  }, { timeout: 30_000 }).toBe(1);
+
+  await page.getByLabel('New folder name', { exact: true }).fill('Research');
+  await page.getByRole('button', { name: 'New folder', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).toContainText('Research');
+  await sourceButton.click();
+
+  const inspector = page.getByRole('dialog', { name: 'Sources' });
+  await inspector.getByLabel('Display name', { exact: true }).fill('Organized evidence');
+  await inspector.getByRole('combobox', { name: 'Folder', exact: true }).selectOption({ label: 'Research' });
+  await inspector.getByRole('button', { name: 'Save organization', exact: true }).click();
+
+  const updatedPath = join(dataDir, 'organized-source-update.md');
+  writeFileSync(updatedPath, Array.from(
+    { length: 105 },
+    (_, index) => `second revision evidence ${String(index).padStart(3, '0')}`,
+  ).join('\n\n'));
+  await inspector.getByLabel('Update this file Source', { exact: true }).setInputFiles(updatedPath);
+  await expect(inspector.getByText('second revision evidence 000', { exact: true })).toBeVisible();
+  await expect(inspector.locator('dd').first()).toHaveText('2');
+  await inspector.getByRole('button', { name: 'Next evidence page', exact: true }).click();
+  await expect(inspector.getByText('second revision evidence 100', { exact: true })).toBeVisible();
+
+  const finalPath = join(dataDir, 'organized-source-final.md');
+  writeFileSync(finalPath, 'final revision evidence');
+  await inspector.getByLabel('Update this file Source', { exact: true }).setInputFiles(finalPath);
+  await expect(inspector.locator('dd').first()).toHaveText('3');
+  await expect(inspector.getByRole('button', { name: 'Previous evidence page', exact: true })).toBeDisabled();
+  await inspector.getByRole('button', { name: 'Next evidence page', exact: true }).click();
+  await expect(inspector.getByText('final revision evidence', { exact: true })).toBeVisible();
+
+  await inspector.getByRole('button', { name: 'Close details', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Folder', exact: true }).selectOption({ label: 'Research' });
+  await page.getByLabel('Name', { exact: true }).fill('Research renamed');
+  await page.getByRole('button', { name: 'Save name and location', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).toContainText('Research renamed');
+  await page.getByRole('button', { name: 'Delete folder', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).not.toContainText('Research renamed');
+
+  await page.getByRole('combobox', { name: 'Folder', exact: true }).selectOption('');
+  await page.getByRole('button', { name: /organized-source\.md|Organized evidence/u }).click();
+  const reopenedInspector = page.getByRole('dialog', { name: 'Sources' });
+
+  await reopenedInspector.getByRole('button', { name: 'Delete source', exact: true }).click();
+  const deleteDialog = page.getByRole('dialog', { name: 'Confirm source deletion' });
+  const cascadeMode = deleteDialog.getByLabel(
+    'Also retract exclusively based Cognitions',
+    { exact: true },
+  );
+  await cascadeMode.click();
+  await expect(cascadeMode).toBeChecked();
+  await expect(deleteDialog.getByText('No Cognition depends exclusively on this Source.', { exact: true }))
+    .toBeVisible();
+  let postCommitStatusReads = 0;
+  await page.route('**/api/v1/sources/*/deletion-status', async (route) => {
+    postCommitStatusReads += 1;
+    await route.fulfill({ status: 500, contentType: 'application/json', body: '{}' });
+  });
+  await deleteDialog.getByRole('button', { name: 'Confirm deletion', exact: true }).click();
+  await expect(reopenedInspector.getByText(
+    'Cognitions exclusively based on this Source were retracted.',
+    { exact: true },
+  )).toBeVisible();
+  expect(postCommitStatusReads).toBe(0);
+
+  await context.close();
+});
+
 test('default source deletion preserves cognition and never paints a stale cached source', async ({
   browser,
 }: {

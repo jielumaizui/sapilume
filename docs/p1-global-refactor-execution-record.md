@@ -1,10 +1,10 @@
 # Sapilume P1 全局认知空间局部重构执行记录
 
-> 日期：2026-08-10
-> 当前切片：`P1R-04`
-> 当前事实：`P1R_04_COMPLETE / GLOBAL_RUNTIME_CONTRACT_REPLACED / ISOLATED_COMPOSITION_VERIFIED`
-> 产品基线：`main@6647341fffad7bd341fa6ea38e5f20569b7e786a`
-> 蓝图基线：`main@a65996941a851f6ba5689181d425c789a0d3c26b`
+> 日期：2026-08-11
+> 当前切片：`P1R-05`（产品验证完成；下一切片 `P1R-06`）
+> 当前事实：`P1R_05_PRODUCT_VERIFIED / SOURCE_CONTRACT_REPLACED / NEXT_P1R_06`
+> 产品基线：`main@80f07bd2d53af2649bbfd181c747374ebcb80ee3`
+> 蓝图基线：`main@19121800860aeb3e2fe455739da40bba493f9677`
 
 本文件只记录产品实施事实、命令、分母和限制。设计真值是桌面蓝图仓库的 G1 详细设计与 G2 实施计划；完整问题证据仍在桌面 `Sapilume-P1全量问题与根因审核报告-2026-08-10.md`，不在产品仓库复制第二份设计真值。
 
@@ -32,6 +32,8 @@
 | 2026-08-10-P1R04-reread-3 | 2（自上次完整复读） | 蓝图 README、v2.2 全文、CONTEXT、当前 G1/G2 全文、产品 README/AGENTS/本执行记录、双仓库 HEAD/status、完整 staged/unstaged/untracked inventory 与 `git diff --check`；产品仍为 `6647341fffad7bd341fa6ea38e5f20569b7e786a`，蓝图 clean `a65996941a851f6ba5689181d425c789a0d3c26b` | 继续 R04-D 的 Cognition canonical owner 重写；当前 diff 仍只覆盖 A—D 冻结面，旧 migration 仅移入历史目录且无新旧 runtime selector；发现 `needs_scope`、scope authorization port 和旧 Project 注释仍是必须同批删除的活动残留，先清 owner/contract 再接下游 consumer |
 | 2026-08-10-P1R04-reread-4 | 2（自上次完整复读） | 蓝图 README、v2.2 全文、CONTEXT、当前 G1/G2 全文、产品 README/AGENTS/本执行记录、双仓库 HEAD/status、完整 staged/unstaged/untracked inventory 与 `git diff HEAD --check`；产品仍为 `6647341fffad7bd341fa6ea38e5f20569b7e786a`，蓝图 clean `a65996941a851f6ba5689181d425c789a0d3c26b` | 继续 R04-E；SourceEvidence 已开始接管 ConnectorTurn/Inbox，但在稳定终态 replay、真实 v13 composition 和旧 `lag_*` owner/module/repository/session/capture 路径全部同批删除前，R04-E 仍不完成；不得把任何残留积压到 F/G/H 或 P1R-09 |
 | 2026-08-10-P1R04-reread-5 | 2（自上次完整复读） | 蓝图 README、退役裁决、v2.2 全文、全局空间/Web 增补、CONTEXT、当前 G1/G2 全文、Lumen Garden 修正、产品 README/AGENTS/本执行记录、双仓库 HEAD/status、完整 staged/unstaged/untracked inventory、`git diff HEAD --check` 与活动 Project/legacy/GET-write 扫描；产品仍为 `6647341fffad7bd341fa6ea38e5f20569b7e786a`，蓝图 clean `a65996941a851f6ba5689181d425c789a0d3c26b` | 继续 R04-F/G；新发现旧 Support 仍以 Project/read-side repair 为活动实现，已按 global `app_projection_*` canonical support schema 开始原地重写。必须先用 owner receipt→projection/readiness focused proof 闭合，再替换 HTTP/Web；旧 Project routes/contracts/selection、`synchronizeForRead`、旧 backup `lag_*`/Project restore 分支和临时 fixture 必须在各自 F/G/H 批次立即删除，不得留债 |
+| 2026-08-11-P1R05-reread | 3（自上次完整复读） | 蓝图 README/AGENTS、退役与状态裁决、v2.2 全文、全局空间/Web 增补、CONTEXT、当前 G1/G2 全文；产品 README/AGENTS/执行记录；桌面 P1R-05 交接全文；双仓 HEAD/status与完整工作树 inventory | 继续 P1R-05，但冻结已出现的 digest近似实现、性能边缘调参和职责重复；必须先完成 bounded-exhaustive audit，再按共同根因重构并删除旧 digest/scan/yield路径，禁止继续叠补丁或把债务推到 P1R-09 |
+| 2026-08-11-P1R05-final-review | 2（自上次完整复读） | 当前 checkpoint、授权、双仓 HEAD/status、完整 diff/stat/residual、P1R-05 owner→consumer→test、正式性能/全量/invariant/E2E证据与技术债清单 | 目标未漂移；P1R-05已完成产品验证，旧路径和第二owner归零。只更新产品/蓝图事实并形成两个本地提交；不实际reset、不触碰真实用户环境、不cutover/release/push；随后严格进入P1R-06 |
 
 后续每 2—3 次上下文压缩完整复读；单次压缩只复核当前 checkpoint、授权、双仓 HEAD/status、完整 diff、当前切片 owner/consumer/test 和最近证据。出现 owner 漂移、两次不同修复仍失败、连续三个 blocker、第二 owner/fallback 或 diff 超出 ledger 时立即复读并重新判断 repair/refactor/rewrite。
 
@@ -130,7 +132,7 @@ Action/Evolution 本轮只消费 Project-free typed refs，不新增 P2—P4 能
 | P1R-02 | PRODUCT_VERIFIED | Gateway/HTTP/Web client/跨 owner 等价去耦；SCC=0；focused 自包含 |
 | P1R-03 | PRODUCT_VERIFIED | LLM transport cap + browser security headers；旧无界读取与跨端口页面 fetch 假设同切片删除 |
 | P1R-04 | PRODUCT_VERIFIED | `sapilume-global-v1` 原子替换；无实际 reset；平台实测/视觉/cutover/release不在本切片完成声明内 |
-| P1R-05 | NOT_STARTED | SourceEvidence/DataLifecycle 目标合同 |
+| P1R-05 | PRODUCT_VERIFIED | SourceEvidence/DataLifecycle 目标合同；默认保留 Cognition、显式 cascade、稳定文件身份/组织、永久 import receipt、byte-occurrence exact quote 与真实规模门 |
 | P1R-06 | NOT_STARTED | Cognition/Workshop/Context/AgentRuntime 目标合同 |
 | P1R-07 | NOT_STARTED | Projection/query/Hive/cache/真实性能 |
 | P1R-08 | NOT_STARTED | Lumen Garden 全局空间与诚实交互 |
@@ -563,3 +565,65 @@ Standards 轴复审结果：schema family、owner表前缀、single Core/SQLite�
 4. restore以当前model profile替换archive profile，却丢弃当前`uc_credential_cleanup_operations`；一个已取消引用但尚未删除的secret会失去唯一durable receipt。当前安全快照现包含cleanup ledger；archive owner-work先被退休，再原样恢复当前ledger，`CLAIMED`只回收到`PENDING`并清claim/lease。集成测试同时放入archive pending与current claimed，只保留并回收current receipt，防止archive外部副作用复活或current orphan。
 
 修复后证据：聚焦backup/reset 7/7、完整Core 73 files/430 tests、strict typecheck、14/14 global mutation invariant与`git diff --check`通过。重新运行真实large gate：5×2GiB backup p95/p99/max `4811.62ms`，restore `3286.49ms`，最大RSS delta `154,402,816 bytes`；8GiB backup `22006.83ms`、restore `13309.87ms`，原字节/RSS/event-loop/progress/publication硬门均未放宽。review复核未发现残留第二backup/reset/credential owner、兼容branch或临时wrapper。
+
+## 15. P1R-05 SourceEvidence / DataLifecycle 目标合同
+
+本切片以桌面 `Sapilume-P1R-05实施交接-2026-08-11.md` 的 A→F 依赖图为实施入口，但任务终点仍是完整 P1R；P1R-05 只关闭 SourceEvidence/DataLifecycle 及其第一个真实 consumer，不提前实现 P1R-06 的 Cognition/Workshop/Context/AgentRuntime 目标模型。实施前先冻结完整问题分母，审核中发现堆叠、漂移、重复或循环风险后停止继续补丁，统一收敛根因再修改。
+
+### 15.1 冻结分母与重构裁决
+
+一次性审核冻结了以下同根问题，未采用发现一项修一项的方式：
+
+1. Source 文件身份、文件夹组织、update/replay、import terminal result 分散在中央 repository/domain owner，存在重复 identity 判断和后续继续堆字段的风险。
+2. 初版 Cognition current-head digest 使用可组合 leaf-sum 与 SQLite 自定义函数近似设计要求，且把派生 digest 存入 `cg_owner_state`，形成第二事实与错误算法；preview receipt 中的永久 digest 与 owner 当前集合 digest没有清晰分层。
+3. exact quote 仍可能退回 canonical text/全量扫描语义；同一 Evidence 内两次出现必须是 `AMBIGUOUS`，且最短目标按用户确认固定为三个 Unicode scalar values，不得按 UTF-16 code unit 或字符展示宽度判断。
+4. 10 MiB import、300k Source convergence、32 并发 exact quote 与 50k cascade 的正式门可被 title filter、零执行 case、缩小 corpus、替换 byte owner或逐 span insert 伪造绿色。
+5. Source 删除的 Web command 与随后 status observation 混成一个错误面；命令已经提交后，观察失败仍会被 UI 说成“删除失败”。
+6. 导入、exact-quote read 与 cascade 同步阶段之间使用 count-based 或 `scheduler.yield()` 让步，不能保证新的 timer turn；在真实负载下会把相邻 SQLite 阶段合并成一次 event-loop 阻塞，导致阈值边缘波动和继续调常量的循环风险。
+
+裁决是原 owner 重构，不建立兼容 reader、第二 digest owner、临时 wrapper或测试专用生产入口。`cg_owner_state` 只保留 watermark 与 active-head count；永久 preview receipt 单独冻结当时 exact digest。SourceEvidence 的大 owner按职责拆成 row codec、SQL、file commit、connector capture、organization、exact-quote index leaf，入口仍只有一个 `SourceEvidence` façade 和同一 SQLite truth。
+
+### 15.2 目标合同与删除 ledger
+
+- `db/global-migrations/0002_source_contract.sql` 在同一 global family 前向建立稳定 `file_origin_id`、SourceOrganization/folder、永久 import terminal receipt、exact-quote FTS/work receipt、Source deletion preview/item snapshot及所需反向/维护索引；v1→v2 migration 会从现有 global Source事实回填，不读取真实用户库、不执行实际 reset。
+- file update 以 `fileOriginId + expectedSourceRevisionId` 做显式 CAS；同 request replay 永久返回首个 terminal 事实，冲突稳定拒绝，终态 MODEL operation 不会重新 enqueue。组织显示名与文件夹名按 trim 后 UTF-8 1—512 bytes 校验，空白名和超限名在 HTTP seam 拒绝。
+- 默认 `DELETE_SOURCE_KEEP_COGNITION` 继续只让 Source 正文不可读并保留 content-free identity，Cognition head 零写；显式 cascade 只选择当前 ACTIVE head、BASIS-only 且全部 BASIS 指向目标 Source 的 Cognition。preview/confirm 同时绑定 Source generation、DeletionGeneration、Cognition watermark、设计规定的 exact sorted current-head digest、完整 candidate digest/bytes/count、50k/32MiB 上限和 expiry。
+- current-head digest 现严格按排序后的 `(cognitionId,currentRevisionId)`，逐字段写入 4-byte big-endian UTF-8 byte length 后做 SHA-256；process-local cache只以 owner watermark/count失效，cache miss 必须重建精确集合。被替代的 `sapilume_head_digest`、`head_digest_change`、stored owner digest和 leaf-sum实现已删除为 0。
+- exact quote 由 SourceEvidence-owned durable trigram index缩小候选，再对 canonical bytes 做 occurrence 复核；同 Evidence 的第二次 byte occurrence立即 `AMBIGUOUS`。生产 `canonicalText` owner、旧 exact scan和逐 span insert路径为 0。
+- Control Center 的 delete command receipt先按提交事实落 UI，再单独观察 durable status；观察失败不会覆盖已提交命令。默认删除后 IndexedDB display cache不再绘制陈旧 Source。
+- Source/Cognition/DataLifecycle/ReadModel 的中央实现已直接替换为职责 leaf；没有 old/new selector、双读、双写、fallback、兼容 branch、废弃注释或孤岛 wrapper。新增生产文件均不超过 800 行。
+
+### 15.3 性能门根因与最终证据
+
+正式性能脚本只显式运行 `source` 与 `cascade` 两个 case且没有 `-t/--testNamePattern`。静态 invariant 同时验证 runner case、执行 sentinel、300k corpus、mutation proof、canonical byte/batched span owner与旧 scan归零；对 title filter、case缺失、300k缩小、`canonicalText`、逐 span insert和旧 exact scan的单点 mutation均能转红。
+
+第一次完整门暴露 hot import / exact-quote event-loop lag只差不到 1 ms 的边缘失败。没有放宽 75/25 ms 阈值，也没有多跑取最好值：先冻结调参并量化同步阶段，确认 multipart/prepare/commit 各自低于硬门，但 `scheduler.yield()` 不保证 timer turn。最终把导入 validation→prepare→atomic commit 和 cascade count→materialize→receipt transaction 的旧 yield边界直接替换为 `scheduler.wait(0)`；exact-quote burst则用实际 elapsed-time budget替代机器相关的固定请求计数。业务事务、原子 cascade和唯一 owner均未拆散。
+
+最终从同一工作树执行 `pnpm test:performance:p1-global:source` 一次通过：
+
+| workload | p95 / p99 / max | RSS delta | event-loop lag p99 | 结论 |
+|---|---:|---:|---:|---|
+| 10 MiB HTTP import cold | `106.48 / 107.39 / 107.39 ms` | `67,452,928 B` | `44.66 ms` | PASS |
+| 10 MiB HTTP import hot | `102.62 / 103.65 / 103.65 ms` | `13,074,432 B` | `73.66 ms` | PASS，75 ms硬门未改 |
+| 300k Source exact-quote owner convergence | `37.64 / 37.64 / 37.64 s` | `152,715,264 B` | `45.32 ms` | PASS |
+| 300k Source / 32 concurrent exact-quote HTTP | `92.24 / 104.04 / 120.47 ms` | `12,271,616 B` | `23.63 ms` | PASS，100/25 ms硬门未改 |
+| four-corpus cascade preview | `101.55 / 105.43 / 105.43 ms` | `29,376,512 B` | `56.82 ms` | PASS |
+| 10k atomic cascade confirm observation | `1761.24 / 1785.51 / 1785.51 ms` | `158,072,832 B` | `1415.58 ms` | report-only |
+
+G2 只冻结 preview→durable snapshot 的延迟/资源硬门；confirm 必须在一个 SQLite transaction内原子撤回 10k current heads并写齐 revision/evidence/read-model receipts，因此其同步 lag如实保留为观测值，不伪装为响应性达标，也不通过异步第二状态机破坏原子性。若后续产品要求 confirm响应门，应在新的明确合同中重构事务模型，不能在本切片加 wrapper掩盖。
+
+### 15.4 全量验证、双轴审核与技术债退出
+
+| gate | result | exact denominator / evidence |
+|---|---|---|
+| `pnpm typecheck` | PASS | Contracts、Connector、Core、Control Center、test/E2E/performance strict config |
+| `pnpm test` | PASS | Core `452/452`、Connector `73/73`、Control Center `58/58`；真实 Codex CLI只使用隔离 CODEX_HOME |
+| `pnpm test:e2e` | PASS | Chromium `38/38`；包含Source folder/organization/update、空级联、默认删除保留Cognition/清DisplayCache、双v13 bridge、restart/a11y/layout/zoom |
+| `pnpm test:performance:p1-global:source` | PASS | 官方 source+cascade runner；真实 production HTTP/Core/SQLite；无 title filter |
+| `pnpm check:p1-global-invariants` | PASS | `15/15` mutation；GLOBAL 下 Project、SCC、GET write、live legacy、inheritance、超限生产文件、focused dist依赖全部为0；P1R-05 source contract全真 |
+| `git diff --check` + residual scans | PASS | old digest/scan、production canonicalText、TODO/FIXME、only/skip、新compat/wrapper/fallback、第二owner、废弃注释均为0 |
+| Mnemos guard | PASS | pre-commit high-impact guard未触发循环、漂移或阻断风险；无force-open recap |
+
+Standards 轴复审：八 Module、一个有状态 Core/SQLite、两个无业务状态 v13 bridge、owner表前缀、DataLifecycle屏障、SourceEvidence内容/receipt owner和Support派生投影边界同义；没有新持久状态机、跨owner truth或运行时兼容选择器。Goals 轴复审：默认删除保留Cognition、显式级联、稳定文件身份/组织、永久 replay、byte-occurrence exact quote、性能与诚实 UI均闭合；Lumen Garden与P1R-06以后合同未被偷跑。
+
+完成前技术债检查没有发现必须带入下一切片的已知债务。性能硬门的窄余量未通过调阈值隐藏，confirm report-only特征已登记为明确合同边界。实际test-data reset、真实用户内容、当前Codex profile/LaunchAgent/login Keychain、Obsidian、macOS-real、cutover、release与push仍未授权、未执行。下一切片严格进入 P1R-06。

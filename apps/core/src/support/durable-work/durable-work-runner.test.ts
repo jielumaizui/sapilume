@@ -93,6 +93,48 @@ describe('DurableWorkRunner scheduling only', () => {
     expect(trace).toEqual(['one', 'loopback', 'two']);
   });
 
+  it('keeps draining full timer batches without paying the polling interval between them', async () => {
+    let next = 0;
+    let executed = 0;
+    const reported: number[] = [];
+    let finish!: () => void;
+    const completed = new Promise<void>((resolve) => { finish = resolve; });
+    const backlog: OwnerWorkParticipant = {
+      participantId: 'backlog',
+      lane: 'MAINTENANCE',
+      claimDue: (_nowMs, limit) => Array.from(
+        { length: Math.min(limit, 201 - next) },
+        () => claim('backlog', String(next++)),
+      ),
+      renewClaim: () => true,
+      executeClaim: async () => {
+        executed += 1;
+        if (executed === 201) finish();
+      },
+      failClaim: () => undefined,
+    };
+    const registry = new OwnerWorkRegistry();
+    registry.register(backlog);
+    const work = new DurableWorkRunner({
+      registry,
+      lanes,
+      onUnexpectedFailure: () => undefined,
+      afterLanePass: (_lane, attempted) => reported.push(attempted),
+    });
+    work.start(1, ['MAINTENANCE']);
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('backlog did not drain')), 1_000);
+      void completed.then(() => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    });
+    await work.stop();
+    expect(next).toBe(201);
+    expect(executed).toBe(201);
+    expect(reported).toEqual([100, 100, 1]);
+  });
+
   it('returns the original owner claim to failClaim without mutating owner state itself', async () => {
     const failures: Array<{ workId: string; errorCode: string }> = [];
     const failing = participant({

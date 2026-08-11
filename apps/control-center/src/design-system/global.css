@@ -90,6 +90,7 @@ code {
   font-family: var(--font-mono);
 }
 
+input:not([type]),
 input[type='text'],
 input[type='number'],
 input[type='password'],

@@ -1,3 +1,4 @@
+import { scheduler } from 'node:timers/promises';
 import type { Cognition } from '../modules/cognition/cognition.js';
 import {
   CognitionCommandInvalid,
@@ -69,6 +70,8 @@ const FINAL_RESULT_USER_ACTIONS: Partial<
 };
 
 export class ApplicationCommandRouter {
+  private admissionTail: Promise<void> = Promise.resolve();
+
   constructor(
     private readonly dependencies: {
       cognition: Cognition;
@@ -86,14 +89,14 @@ export class ApplicationCommandRouter {
 
   /** Browser entry into the one UserCognitionSpace. */
   async submitBrowserCommand(input: BrowserCognitionCommandInput): Promise<CognitionCommandOutcome> {
-    const receipt = this.dependencies.cognition.submit({
+    const receipt = await this.admit(() => this.dependencies.cognition.submit({
       kind: input.kind,
       channel: 'BROWSER',
       commandText: input.commandText,
       callerIdempotencyKey: input.callerIdempotencyKey,
       agentRegistrationId: null,
       targetHint: input.targetHint,
-    });
+    }));
     return this.driveAndProject(receipt.operationId);
   }
 
@@ -104,14 +107,14 @@ export class ApplicationCommandRouter {
   async submitConnectorCommand(
     input: ConnectorCognitionCommandInput,
   ): Promise<CognitionCommandOutcome> {
-    const receipt = this.dependencies.cognition.submit({
+    const receipt = await this.admit(() => this.dependencies.cognition.submit({
       kind: input.kind,
       channel: 'MCP',
       commandText: input.commandText,
       callerIdempotencyKey: input.callerIdempotencyKey,
       agentRegistrationId: input.agentRegistrationId,
       targetHint: input.targetHint,
-    });
+    }));
     return this.driveAndProject(receipt.operationId);
   }
 
@@ -146,6 +149,14 @@ export class ApplicationCommandRouter {
 
   private commandAgentRegistrationId(commandId: string): string | null {
     return this.dependencies.cognition.commandAgentRegistrationId(commandId);
+  }
+
+  private admit<T>(operation: () => T): Promise<T> {
+    const admitted = this.admissionTail
+      .then(() => scheduler.yield())
+      .then(operation);
+    this.admissionTail = admitted.then(() => undefined, () => undefined);
+    return admitted;
   }
 
   private async driveAndProject(operationId: string): Promise<CognitionCommandOutcome> {

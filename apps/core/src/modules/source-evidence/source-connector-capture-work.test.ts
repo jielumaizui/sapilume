@@ -46,7 +46,7 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
 
   function accept(label: string) {
     const payload = `payload-${label}`;
-    const accepted = sourceEvidence.acceptConnectorEvent({
+    const accepted = sourceEvidence.connectorCapture.accept({
       agentRegistrationId,
       connectorInstallationId: 'installation-1',
       nativeSessionId: 'session-1',
@@ -74,7 +74,7 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
     onTerminalFailure: (failure: SourceConnectorTerminalFailure) => void = () => undefined,
   ): SourceConnectorCaptureWork {
     return new SourceConnectorCaptureWork({
-      sourceEvidence,
+      capture: sourceEvidence.connectorCapture,
       drain,
       retryPolicy: new BoundedRetryPolicy({ maxAttempts: 2, baseDelayMs: 10, jitterRatio: 0 }),
       claimLeaseMs: 30_000,
@@ -94,15 +94,15 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
       ['claimToken', 'deadlineMs', 'leaseUntilMs', 'ownerId', 'workId'].sort(),
     );
     expect(claims[0]).toMatchObject({ ownerId: 'source-connector-capture', workId: row.inboxId });
-    expect(sourceEvidence.connectorInbox(row.inboxId)?.status).toBe('running');
+    expect(sourceEvidence.connectorCapture.inbox(row.inboxId)?.status).toBe('running');
   });
 
   it('requires the drain to finish the held owner transition', async () => {
     const row = accept('two');
     let observedStatus: string | null = null;
     const work = participant(({ inboxId, claimToken }) => {
-      observedStatus = sourceEvidence.connectorInbox(inboxId)?.status ?? null;
-      sourceEvidence.discardConnectorInboxClaim(inboxId, claimToken, 'DELETED_GENERATION');
+      observedStatus = sourceEvidence.connectorCapture.inbox(inboxId)?.status ?? null;
+      sourceEvidence.connectorCapture.discard(inboxId, claimToken, 'DELETED_GENERATION');
       return 'discarded';
     });
     const [claim] = work.claimDue(Date.now(), 10);
@@ -110,7 +110,7 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
     await work.executeClaim(claim as OwnerWorkClaim, new AbortController().signal);
 
     expect(observedStatus).toBe('running');
-    expect(sourceEvidence.connectorInbox(row.inboxId)).toMatchObject({
+    expect(sourceEvidence.connectorCapture.inbox(row.inboxId)).toMatchObject({
       status: 'discarded',
       payload: null,
     });
@@ -138,7 +138,7 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
     const [first] = work.claimDue(Date.now(), 10);
     await expect(work.executeClaim(first as OwnerWorkClaim, signal)).rejects.toThrow();
     work.failClaim(first as OwnerWorkClaim, { errorCode: 'Error' });
-    expect(sourceEvidence.connectorInbox(row.inboxId)).toMatchObject({
+    expect(sourceEvidence.connectorCapture.inbox(row.inboxId)).toMatchObject({
       status: 'retry_wait',
       retryCount: 1,
       payload: row.payload,
@@ -147,7 +147,7 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
     const [second] = work.claimDue(Date.now() + 20, 10);
     await expect(work.executeClaim(second as OwnerWorkClaim, signal)).rejects.toThrow();
     work.failClaim(second as OwnerWorkClaim, { errorCode: 'Error' });
-    expect(sourceEvidence.connectorInbox(row.inboxId)).toMatchObject({
+    expect(sourceEvidence.connectorCapture.inbox(row.inboxId)).toMatchObject({
       status: 'failed',
       retryCount: 2,
       payload: null,
@@ -165,14 +165,14 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
     const row = accept('five');
     const work = participant(() => 'committed');
     const [claim] = work.claimDue(Date.now(), 10);
-    sourceEvidence.discardConnectorInboxClaim(
+    sourceEvidence.connectorCapture.discard(
       row.inboxId,
       (claim as OwnerWorkClaim).claimToken,
       'DELETED_GENERATION',
     );
 
     expect(() => work.failClaim(claim as OwnerWorkClaim, { errorCode: 'Error' })).not.toThrow();
-    expect(sourceEvidence.connectorInbox(row.inboxId)).toMatchObject({
+    expect(sourceEvidence.connectorCapture.inbox(row.inboxId)).toMatchObject({
       status: 'discarded',
       lastErrorCode: 'DELETED_GENERATION',
     });

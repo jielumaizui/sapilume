@@ -64,6 +64,46 @@ export class SourceFileImportDeleted extends Error {
   }
 }
 
+export class SourceFileRevisionConflict extends Error {
+  readonly code = 'SOURCE_FILE_REVISION_CONFLICT';
+  constructor() {
+    super('The FILE Source changed or is no longer active');
+    this.name = 'SourceFileRevisionConflict';
+  }
+}
+
+export class SourceOrganizationConflict extends Error {
+  readonly code = 'SOURCE_ORGANIZATION_CONFLICT';
+  constructor() {
+    super('The Source organization changed before this command committed');
+    this.name = 'SourceOrganizationConflict';
+  }
+}
+
+export class SourceFolderConflict extends Error {
+  readonly code = 'SOURCE_FOLDER_CONFLICT';
+  constructor(detail = 'The SourceFolder changed or the requested hierarchy is invalid') {
+    super(detail);
+    this.name = 'SourceFolderConflict';
+  }
+}
+
+export class ExactQuoteTooShort extends Error {
+  readonly code = 'EXACT_QUOTE_TOO_SHORT';
+  constructor() {
+    super('Exact quote targeting requires at least three Unicode scalar values');
+    this.name = 'ExactQuoteTooShort';
+  }
+}
+
+export class ExactQuoteIndexUnavailable extends Error {
+  readonly code = 'EXACT_QUOTE_INDEX_UNAVAILABLE';
+  constructor(readonly readiness: 'UPDATING' | 'FAILED') {
+    super(`The exact quote index is ${readiness.toLowerCase()}`);
+    this.name = 'ExactQuoteIndexUnavailable';
+  }
+}
+
 export class ConfigurationStoreMissing extends Error {
   readonly code = 'CONFIGURATION_STORE_MISSING';
   constructor() {
@@ -83,6 +123,22 @@ export function sourceDigest(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
+export function unicodeScalarLength(value: string): number | null {
+  let scalars = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const unit = value.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const low = value.charCodeAt(index + 1);
+      if (low < 0xdc00 || low > 0xdfff) return null;
+      index += 1;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return null;
+    }
+    scalars += 1;
+  }
+  return scalars;
+}
+
 export function stableOriginKey(kind: string, values: readonly string[]): Buffer {
   const fields = [kind, ...values].map((value) => Buffer.from(value, 'utf8'));
   const parts: Buffer[] = [];
@@ -94,27 +150,34 @@ export function stableOriginKey(kind: string, values: readonly string[]): Buffer
   return Buffer.concat(parts);
 }
 
-export function paragraphBoundaries(text: string, canonical: Buffer): ParagraphBoundary[] {
+export function paragraphBoundaries(canonical: Buffer): ParagraphBoundary[] {
   if (canonical.byteLength === 0) return [];
   const boundaries: ParagraphBoundary[] = [];
-  const separator = /\r\n\r\n|\n\n/g;
-  let charStart = 0;
   let byteStart = 0;
   let lineStart = 1;
-  let match: RegExpExecArray | null;
-  const append = (charEnd: number, separatorText: string | null): void => {
-    const segment = text.slice(charStart, charEnd);
-    const segmentBytes = Buffer.byteLength(segment, 'utf8');
-    const byteEnd = byteStart + segmentBytes;
-    const lineEnd = lineStart + (segment.match(/\n/g)?.length ?? 0);
+  let lineBreaks = 0;
+  const append = (byteEnd: number, separatorBytes: number): void => {
+    const lineEnd = lineStart + lineBreaks;
     if (byteEnd > byteStart) boundaries.push({ startByte: byteStart, endByte: byteEnd, lineStart, lineEnd });
-    if (separatorText !== null) {
-      charStart = charEnd + separatorText.length;
-      byteStart = byteEnd + Buffer.byteLength(separatorText, 'utf8');
-      lineStart = lineEnd + (separatorText.match(/\n/g)?.length ?? 0);
+    if (separatorBytes > 0) {
+      byteStart = byteEnd + separatorBytes;
+      lineStart = lineEnd + 2;
+      lineBreaks = 0;
     }
   };
-  while ((match = separator.exec(text)) !== null) append(match.index, match[0]);
-  append(text.length, null);
+  for (let index = 0; index < canonical.length;) {
+    const crlf = canonical[index] === 0x0d && canonical[index + 1] === 0x0a &&
+      canonical[index + 2] === 0x0d && canonical[index + 3] === 0x0a;
+    const lf = canonical[index] === 0x0a && canonical[index + 1] === 0x0a;
+    if (crlf || lf) {
+      const separatorBytes = crlf ? 4 : 2;
+      append(index, separatorBytes);
+      index += separatorBytes;
+      continue;
+    }
+    if (canonical[index] === 0x0a) lineBreaks += 1;
+    index += 1;
+  }
+  append(canonical.length, 0);
   return boundaries;
 }

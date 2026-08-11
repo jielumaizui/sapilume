@@ -145,7 +145,7 @@ export class ContextExchangeCoordinator {
     nativeSessionId: string,
   ) {
     const userId = this.dependencies.userControl.getState().userId;
-    const sourceId = this.dependencies.sourceEvidence.findConversationSourceId({
+    const sourceId = this.dependencies.sourceEvidence.connectorCapture.findConversationSourceId({
       userId,
       agentRegistrationId,
       connectorInstallationId,

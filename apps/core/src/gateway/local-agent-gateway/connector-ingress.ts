@@ -73,7 +73,7 @@ export class ConnectorIngress {
       request.nativeSessionId,
     );
     const replay = contentEvent
-      ? this.dependencies.sourceEvidence.findConnectorEvent({
+      ? this.dependencies.sourceEvidence.connectorCapture.findEvent({
           agentRegistrationId: connection.agentRegistrationId,
           connectorInstallationId: request.codexInstallationId,
           nativeSessionId: request.nativeSessionId,
@@ -146,7 +146,7 @@ export class ConnectorIngress {
         envelope.nativeSessionId,
       );
     }
-    const replay = this.dependencies.sourceEvidence.findConnectorEvent({
+    const replay = this.dependencies.sourceEvidence.connectorCapture.findEvent({
       agentRegistrationId: connection.agentRegistrationId,
       connectorInstallationId: envelope.codexInstallationId,
       nativeSessionId: envelope.nativeSessionId,
@@ -216,7 +216,7 @@ export class ConnectorIngress {
       stopCycle: acceptedStopCycle,
     });
     try {
-      const accepted = this.dependencies.sourceEvidence.acceptConnectorEvent({
+      const accepted = this.dependencies.sourceEvidence.connectorCapture.accept({
         agentRegistrationId,
         connectorInstallationId: envelope.codexInstallationId,
         nativeSessionId: envelope.nativeSessionId,
@@ -266,7 +266,7 @@ export class ConnectorIngress {
     nativeSessionId: string,
   ) {
     const userId = this.dependencies.userControl.getState().userId;
-    const sourceId = this.dependencies.sourceEvidence.findConversationSourceId({
+    const sourceId = this.dependencies.sourceEvidence.connectorCapture.findConversationSourceId({
       userId,
       agentRegistrationId,
       connectorInstallationId,
@@ -303,7 +303,7 @@ export class ConnectorIngress {
     nativeSessionId: string,
     nativeTurnId: string,
   ): SourceConnectorTurnRecord | null {
-    return this.dependencies.sourceEvidence.findConnectorEvent({
+    return this.dependencies.sourceEvidence.connectorCapture.findEvent({
       agentRegistrationId,
       connectorInstallationId,
       nativeSessionId,

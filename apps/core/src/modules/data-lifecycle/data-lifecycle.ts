@@ -50,6 +50,7 @@ export type DeletionOperationStatus = 'pending' | 'completed' | 'failed';
 
 export interface SourceDeletionOperationView {
   readonly operationId: string;
+  readonly operationKind: SourceDeletionOperation['operationKind'];
   readonly sourceId: string;
   readonly deletionGeneration: number;
   readonly sourceGeneration: number;
@@ -62,18 +63,52 @@ export interface SourceDeletionOperationView {
   } | null;
 }
 
-export interface DeleteSourceKeepCognitionOperation {
+export interface SourceDeletionOperation {
   readonly operationId: string;
-  readonly operationKind: 'DELETE_SOURCE_KEEP_COGNITION';
+  readonly operationKind: 'DELETE_SOURCE_KEEP_COGNITION' | 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS';
   readonly sourceId: string;
   readonly deletionGeneration: number;
   readonly sourceGeneration: number;
 }
 
+export interface SourceDeletionPreviewItem {
+  readonly ordinal: number;
+  readonly cognitionId: string;
+  readonly currentRevisionId: string;
+  readonly cognitionType: string;
+  readonly statementExcerpt: string;
+  readonly action: 'RETRACT';
+  readonly provenanceHealth: 'HEALTHY' | 'DEGRADED' | 'MISSING';
+  readonly basisCount: number;
+}
+
+export interface SourceDeletionPreview {
+  readonly previewId: string;
+  readonly requestId: string;
+  readonly userId: string;
+  readonly sourceId: string;
+  readonly sourceDisplayName: string | null;
+  readonly sourceGeneration: number;
+  readonly deletionGeneration: number;
+  readonly cognitionWatermark: number;
+  readonly currentHeadDigest: string;
+  readonly candidateDigest: string;
+  readonly candidateCount: number;
+  readonly candidateBytes: number;
+  readonly deleteCount: number;
+  readonly degradeCount: number;
+  readonly keepCount: number;
+  readonly status: 'ACTIVE' | 'CONFIRMED' | 'EXPIRED';
+  readonly createdAtMs: number;
+  readonly expiresAtMs: number;
+  readonly confirmedAtMs: number | null;
+  readonly lifecycleOperationId: string | null;
+}
+
 /** A participant owns only its own physical/derived cleanup effect. */
 export interface SourceDeletionParticipant {
   readonly participantName: string;
-  applySourceDeletion(operation: DeleteSourceKeepCognitionOperation): void;
+  applySourceDeletion(operation: SourceDeletionOperation): void;
 }
 
 export interface DeletionRetryPolicy {
@@ -125,14 +160,26 @@ export interface DataLifecycleRepository {
     sourceGeneration: number;
     nowMs: number;
   }): void;
-  createSourceDeletion(input: DeleteSourceKeepCognitionOperation & {
+  createSourceDeletion(input: SourceDeletionOperation & {
     participantNames: readonly string[];
     nowMs: number;
   }): void;
+  insertSourceDeletionPreview(
+    preview: SourceDeletionPreview,
+    items: readonly SourceDeletionPreviewItem[],
+  ): void;
+  findSourceDeletionPreview(previewId: string): SourceDeletionPreview | null;
+  findSourceDeletionPreviewByRequest(userId: string, requestId: string): SourceDeletionPreview | null;
+  listSourceDeletionPreviewItems(
+    previewId: string,
+    afterOrdinal: number,
+    limit: number,
+  ): readonly SourceDeletionPreviewItem[];
+  confirmSourceDeletionPreview(previewId: string, operationId: string, nowMs: number): boolean;
   claimDue(nowMs: number, limit: number, leaseMs: number): MaintenanceClaim[];
   claimOneForOperation(operationId: string, nowMs: number, leaseMs: number): MaintenanceClaim | null;
   claimedWork(claimToken: string): {
-    operation: DeleteSourceKeepCognitionOperation;
+    operation: SourceDeletionOperation;
     participantName: string;
     attempts: number;
   } | null;
@@ -149,6 +196,7 @@ export interface DataLifecycleRepository {
   latestSourceDeletionView(sourceId: string): SourceDeletionOperationView | null;
   retrySourceDeletion(operationId: string, expectedGeneration: number, nowMs: number): boolean;
   failedDeletionOperations(): DeletionTerminalFailure[];
+  maintainSourceDeletionPreviews(nowMs: number, deleteBeforeMs: number, limit: number): number;
   purgeCompletedOperations(limit: number, completedBeforeMs: number): number;
 }
 
@@ -347,7 +395,12 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
   }
 
   /** Called inside the application composition transaction after Source generation validation. */
-  beginSourceDeletion(sourceId: string, sourceGeneration: number): DeleteSourceKeepCognitionOperation {
+  beginSourceDeletion(
+    sourceId: string,
+    sourceGeneration: number,
+    operationKind: SourceDeletionOperation['operationKind'] = 'DELETE_SOURCE_KEEP_COGNITION',
+    operationId: string = randomUUID(),
+  ): SourceDeletionOperation {
     this.requireAttached();
     const targetKey = sourceDeletionBarrierKey(sourceId);
     const current = this.repository.latestSourceTombstone(targetKey);
@@ -356,9 +409,9 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     }
     const nowMs = Date.now();
     const deletionGeneration = this.repository.bumpDeletionGeneration(targetKey, nowMs);
-    const operation: DeleteSourceKeepCognitionOperation = {
-      operationId: randomUUID(),
-      operationKind: 'DELETE_SOURCE_KEEP_COGNITION',
+    const operation: SourceDeletionOperation = {
+      operationId,
+      operationKind,
       sourceId,
       deletionGeneration,
       sourceGeneration,
@@ -370,6 +423,42 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
       nowMs,
     });
     return operation;
+  }
+
+  currentSourceDeletionGeneration(sourceId: string): number {
+    return this.repository.getDeletionGeneration(sourceDeletionBarrierKey(sourceId));
+  }
+
+  createSourceDeletionPreview(
+    preview: SourceDeletionPreview,
+    items: readonly SourceDeletionPreviewItem[],
+  ): SourceDeletionPreview {
+    const existing = this.repository.findSourceDeletionPreviewByRequest(preview.userId, preview.requestId);
+    if (existing !== null) return existing;
+    this.repository.insertSourceDeletionPreview(preview, items);
+    return preview;
+  }
+
+  sourceDeletionPreview(previewId: string): SourceDeletionPreview | null {
+    return this.repository.findSourceDeletionPreview(previewId);
+  }
+
+  sourceDeletionPreviewByRequest(userId: string, requestId: string): SourceDeletionPreview | null {
+    return this.repository.findSourceDeletionPreviewByRequest(userId, requestId);
+  }
+
+  sourceDeletionPreviewItems(
+    previewId: string,
+    afterOrdinal: number,
+    limit: number,
+  ): readonly SourceDeletionPreviewItem[] {
+    return this.repository.listSourceDeletionPreviewItems(previewId, afterOrdinal, limit);
+  }
+
+  confirmSourceDeletionPreview(previewId: string, operationId: string, nowMs: number): void {
+    if (!this.repository.confirmSourceDeletionPreview(previewId, operationId, nowMs)) {
+      throw new DataLifecycleStateCorrupt();
+    }
   }
 
   driveSourceDeletion(operationId: string): SourceDeletionOperationView {
@@ -410,6 +499,11 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
     this.requireAttached();
+    this.repository.maintainSourceDeletionPreviews(
+      nowMs,
+      nowMs - COMPLETED_OPERATION_RETENTION_MS,
+      100,
+    );
     this.repository.purgeCompletedOperations(100, nowMs - COMPLETED_OPERATION_RETENTION_MS);
     return this.repository.claimDue(nowMs, limit, this.claimLeaseMs).map((claim) => ({
       ownerId: this.participantId,

@@ -4,7 +4,7 @@ import type {
   OwnerWorkParticipant,
 } from '../../support/durable-work/owner-work-contract.js';
 import type { SourceConnectorInboxRecord } from './source-evidence-contract.js';
-import type { SourceEvidence } from './source-evidence.js';
+import type { SourceConnectorCapture } from './source-connector-capture.js';
 
 export class SourceConnectorWorkInvariantViolation extends Error {
   readonly code = 'SOURCE_CONNECTOR_WORK_INVARIANT_VIOLATION';
@@ -34,7 +34,7 @@ export class SourceConnectorCaptureWork implements OwnerWorkParticipant {
 
   constructor(
     private readonly dependencies: {
-      sourceEvidence: SourceEvidence;
+      capture: SourceConnectorCapture;
       drain: (input: {
         inboxId: string;
         claimToken: string;
@@ -58,12 +58,12 @@ export class SourceConnectorCaptureWork implements OwnerWorkParticipant {
   }
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
-    this.dependencies.sourceEvidence.purgeTerminalConnectorInbox(
+    this.dependencies.capture.purgeTerminal(
       Math.max(0, nowMs - this.dependencies.terminalReceiptRetentionMs),
       100,
     );
-    return this.dependencies.sourceEvidence
-      .claimDueConnectorInbox(nowMs, limit, this.dependencies.claimLeaseMs)
+    return this.dependencies.capture
+      .claimDue(nowMs, limit, this.dependencies.claimLeaseMs)
       .map((claimed) => ({
         ownerId: this.participantId,
         workId: claimed.record.inboxId,
@@ -74,7 +74,7 @@ export class SourceConnectorCaptureWork implements OwnerWorkParticipant {
   }
 
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean {
-    return this.dependencies.sourceEvidence.renewConnectorInboxClaim(
+    return this.dependencies.capture.renew(
       claim.workId,
       claim.claimToken,
       leaseUntilMs,
@@ -87,7 +87,7 @@ export class SourceConnectorCaptureWork implements OwnerWorkParticipant {
       inboxId: claim.workId,
       claimToken: claim.claimToken,
     });
-    const completed = this.dependencies.sourceEvidence.connectorInbox(claim.workId);
+    const completed = this.dependencies.capture.inbox(claim.workId);
     if (completed === null || completed.status === 'running') {
       throw new SourceConnectorWorkInvariantViolation(claim.workId);
     }
@@ -102,7 +102,7 @@ export class SourceConnectorCaptureWork implements OwnerWorkParticipant {
   }
 
   failClaim(claim: OwnerWorkClaim, failure: OwnerWorkFailure): void {
-    const row = this.dependencies.sourceEvidence.connectorInbox(claim.workId);
+    const row = this.dependencies.capture.inbox(claim.workId);
     if (row === null) throw new SourceConnectorWorkInvariantViolation(claim.workId);
     if (row.status !== 'running' || row.claimToken !== claim.claimToken) {
       if (row.status !== 'accepted' && row.status !== 'retry_wait') return;
@@ -110,7 +110,7 @@ export class SourceConnectorCaptureWork implements OwnerWorkParticipant {
     }
     const attempts = row.retryCount + 1;
     if (attempts >= this.dependencies.retryPolicy.maxAttempts) {
-      this.dependencies.sourceEvidence.failConnectorInboxClaim(
+      this.dependencies.capture.fail(
         claim.workId,
         claim.claimToken,
         failure.errorCode,
@@ -123,7 +123,7 @@ export class SourceConnectorCaptureWork implements OwnerWorkParticipant {
       });
       return;
     }
-    this.dependencies.sourceEvidence.retryConnectorInboxClaim(
+    this.dependencies.capture.retry(
       claim.workId,
       claim.claimToken,
       Date.now() + this.dependencies.retryPolicy.delayMs(attempts, claim.workId),
@@ -132,7 +132,7 @@ export class SourceConnectorCaptureWork implements OwnerWorkParticipant {
   }
 
   private heldClaim(claim: OwnerWorkClaim): SourceConnectorInboxRecord {
-    const row = this.dependencies.sourceEvidence.connectorInbox(claim.workId);
+    const row = this.dependencies.capture.inbox(claim.workId);
     if (row === null || row.status !== 'running' || row.claimToken !== claim.claimToken) {
       throw new SourceConnectorWorkInvariantViolation(claim.workId);
     }

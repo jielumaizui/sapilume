@@ -1,0 +1,178 @@
+import {
+  IngestFileCommandSchema,
+  type FileImportReceipt,
+  type IngestFileCommand,
+  type PreparedFileIngestion,
+  type SourceFileImportCommit,
+} from './source-evidence-contract.js';
+import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
+import {
+  SourceEvidenceSequenceInvalid,
+  SourceEvidenceStateCorrupt,
+  SourceFileImportConflict,
+  SourceFileImportDeleted,
+  SourceFileRevisionConflict,
+  paragraphBoundaries,
+  sourceDigest,
+  stableOriginKey,
+} from './source-evidence-values.js';
+
+/** One transactional policy for FILE create, explicit update and durable replay. */
+export class SourceFileCommitService {
+  constructor(private readonly repository: SourceEvidenceRepository) {}
+
+  prepare(rawCommand: IngestFileCommand): PreparedFileIngestion {
+    const input = IngestFileCommandSchema.parse(rawCommand);
+    const canonical = input.canonicalBytes;
+    if (`sha256:${sourceDigest(canonical)}` !== input.canonicalSha256) {
+      throw new SourceFileImportConflict();
+    }
+    return {
+      command: input,
+      spans: paragraphBoundaries(canonical).map((boundary) => ({
+        startUtf8Byte: boundary.startByte,
+        endUtf8Byte: boundary.endByte,
+        quoteSha256: sourceDigest(canonical.subarray(boundary.startByte, boundary.endByte)),
+        lineStart: boundary.lineStart,
+        lineEnd: boundary.lineEnd,
+      })),
+    };
+  }
+
+  commit(prepared: PreparedFileIngestion): SourceFileImportCommit {
+    const input = prepared.command;
+    const canonical = input.canonicalBytes;
+    return this.repository.transact(() => {
+      const existing = this.repository.findImportByRequestId(input.importRequestId);
+      if (existing !== null) return this.replay(existing, input);
+
+      const target = input.target;
+      let source;
+      let parentSourceRevisionId: string | null;
+      let revisionSeq: number;
+      let fileOriginId: string;
+      if (target === null) {
+        fileOriginId = input.fileOriginId!;
+        const origin = stableOriginKey('FILE', [fileOriginId]);
+        if (this.repository.findSourceByStableOrigin({
+          userId: input.userId,
+          sourceKind: 'FILE',
+          stableOriginKey: origin,
+        }) !== null) throw new SourceFileImportConflict();
+        source = this.repository.insertSource({
+          userId: input.userId,
+          sourceKind: 'FILE',
+          stableOriginKey: origin,
+          originAgentId: null,
+          connectorInstallationId: null,
+          nativeSessionId: null,
+          organization: {
+            displayName: input.displayName,
+            observedPathHint: null,
+          },
+        });
+        parentSourceRevisionId = null;
+        revisionSeq = 1;
+      } else {
+        source = this.repository.findSourceById(target.sourceId);
+        const latest = source === null ? null : this.repository.findLatestRevision(source.sourceId);
+        if (
+          source === null || source.userId !== input.userId || source.sourceKind !== 'FILE' ||
+          source.lifecycleState !== 'ACTIVE' || latest?.sourceRevisionId !== target.expectedSourceRevisionId
+        ) throw new SourceFileRevisionConflict();
+        fileOriginId = this.repository.findFileOriginId(source.sourceId) ?? '';
+        if (fileOriginId.length === 0) throw new SourceEvidenceStateCorrupt();
+        parentSourceRevisionId = latest.sourceRevisionId;
+        revisionSeq = latest.revisionSeq + 1;
+      }
+
+      const contentId = this.repository.insertContentObject(input.canonicalSha256, canonical);
+      const revision = this.repository.insertRevision({
+        sourceId: source.sourceId,
+        parentSourceRevisionId,
+        revisionSeq,
+        revisionKind: 'FILE_IMPORTED',
+        completeness: 'COMPLETE',
+        contentId,
+        cwdHint: null,
+        nativeTurnId: null,
+        permissionGeneration: input.permissionGeneration,
+        deletionGenerationObserved: 0,
+        occurredAtMs: null,
+        capturedAtMs: input.receivedAtMs,
+        committedAtMs: input.receivedAtMs,
+      });
+      const evidence = this.repository.insertEvidence({
+        sourceRevisionId: revision.sourceRevisionId,
+        role: 'DOCUMENT',
+        fragmentOrdinal: 0,
+        agentRegistrationId: null,
+        createdAtMs: input.receivedAtMs,
+      });
+      const spans = this.repository.insertEvidenceSpans(
+        prepared.spans.map((span) => ({
+          evidenceId: evidence.evidenceId,
+          ...span,
+          createdAtMs: input.receivedAtMs,
+        })),
+      );
+      const primary = spans[0];
+      if (primary === undefined) {
+        throw new SourceEvidenceSequenceInvalid('empty files cannot create EvidenceSpan');
+      }
+      this.repository.exactQuoteIndex.recordWork({
+        evidenceId: evidence.evidenceId,
+        sourceRevisionId: revision.sourceRevisionId,
+        createdAtMs: input.receivedAtMs,
+      });
+      this.repository.insertImportReceipt({
+        importRequestId: input.importRequestId,
+        userId: input.userId,
+        sourceId: source.sourceId,
+        sourceRevisionId: revision.sourceRevisionId,
+        expectedSourceRevisionId: target?.expectedSourceRevisionId ?? null,
+        evidenceId: evidence.evidenceId,
+        primaryEvidenceSpanId: primary.evidenceSpanId,
+        fileOriginId,
+        mode: input.mode,
+        originalSha256: input.originalSha256,
+        canonicalSha256: input.canonicalSha256,
+        distillationOperationId: null,
+        createdAtMs: input.receivedAtMs,
+      });
+      return {
+        outcome: 'COMMITTED',
+        sourceId: source.sourceId,
+        sourceRevisionId: revision.sourceRevisionId,
+        evidenceId: evidence.evidenceId,
+        evidenceSpanId: primary.evidenceSpanId,
+        distillationOperationId: null,
+      };
+    });
+  }
+
+  private replay(receipt: FileImportReceipt, input: IngestFileCommand): SourceFileImportCommit {
+    const source = this.repository.findSourceById(receipt.sourceId);
+    if (source === null) throw new SourceEvidenceStateCorrupt();
+    if (source.lifecycleState !== 'ACTIVE' || receipt.sourceDeletedAtMs !== null) {
+      throw new SourceFileImportDeleted();
+    }
+    const expectedSourceRevisionId = input.target?.expectedSourceRevisionId ?? null;
+    if (
+      receipt.userId !== input.userId || receipt.mode !== input.mode ||
+      receipt.originalSha256 !== input.originalSha256 ||
+      receipt.canonicalSha256 !== input.canonicalSha256 ||
+      receipt.expectedSourceRevisionId !== expectedSourceRevisionId ||
+      (input.target === null && receipt.fileOriginId !== input.fileOriginId) ||
+      (input.target !== null && receipt.sourceId !== input.target.sourceId)
+    ) throw new SourceFileImportConflict();
+    return {
+      outcome: 'REPLAYED',
+      sourceId: receipt.sourceId,
+      sourceRevisionId: receipt.sourceRevisionId,
+      evidenceId: receipt.evidenceId,
+      evidenceSpanId: receipt.primaryEvidenceSpanId,
+      distillationOperationId: receipt.distillationOperationId,
+    };
+  }
+}

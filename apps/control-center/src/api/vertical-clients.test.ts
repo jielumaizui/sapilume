@@ -575,6 +575,7 @@ describe('vertical clients F1-02 commands', () => {
     const result = await client.importSourceFile({
       importRequestId: 'req-1',
       file,
+      target: { sourceId: 'source-1', expectedSourceRevisionId: 'revision-0' },
     });
     expect(result.outcome).toBe('COMMITTED');
     const [, init] = request.mock.calls[0] as [string, RequestInit];
@@ -585,11 +586,98 @@ describe('vertical clients F1-02 commands', () => {
     expect(form.has('projectId')).toBe(false);
     expect(form.get('importRequestId')).toBe('req-1');
     expect(form.get('mode')).toBe('IMPORT_ONLY');
+    expect(form.get('sourceId')).toBe('source-1');
+    expect(form.get('expectedSourceRevisionId')).toBe('revision-0');
     expect((form.get('file') as File | null)?.name).toBe('notes.md');
     // No manual content-type header: the browser owns the multipart boundary.
     const headers = init.headers as Record<string, string>;
     expect(headers['content-type']).toBeUndefined();
     expect(headers['x-sapilume-web-session']).toBe('session-token-abc');
+  });
+
+  it('keeps path identities out of strict Source command bodies', async () => {
+    stubWindow();
+    const json = (body: unknown) => new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+    const request = vi.fn()
+      .mockResolvedValueOnce(json({
+        folderId: 'folder-1',
+        parentFolderId: null,
+        displayName: 'Research',
+        folderRevision: 2,
+      }))
+      .mockResolvedValueOnce(json({
+        sourceId: 'source-1',
+        displayName: 'Evidence',
+        folderId: 'folder-1',
+        organizationRevision: 2,
+      }))
+      .mockResolvedValueOnce(json({
+        mode: 'DELETE_SOURCE_KEEP_COGNITION',
+        sourceId: 'source-1',
+        sourceGeneration: 1,
+        cognitionPolicy: 'KEEP_COGNITION',
+        provenanceAfterDeletion: 'DEGRADED_OR_MISSING',
+        physicalCleanup: 'BACKGROUND',
+      }))
+      .mockResolvedValueOnce(json({
+        sourceId: 'source-1',
+        operationId: 'delete-1',
+        deletionGeneration: 1,
+        sourceGeneration: 1,
+        status: 'completed',
+        completed: true,
+        warningCode: null,
+      }));
+    vi.stubGlobal('fetch', request);
+    const client = makeClients().sources;
+
+    await client.updateSourceFolder({
+      folderId: 'folder-1',
+      parentFolderId: null,
+      displayName: 'Research',
+      expectedFolderRevision: 1,
+    });
+    await client.organizeSource({
+      sourceId: 'source-1',
+      displayName: 'Evidence',
+      folderId: 'folder-1',
+      expectedOrganizationRevision: 1,
+    });
+    await client.sourceDeletePreview({
+      sourceId: 'source-1',
+      expectedSourceGeneration: 1,
+      mode: 'DELETE_SOURCE_KEEP_COGNITION',
+    });
+    await client.deleteSource({
+      sourceId: 'source-1',
+      expectedSourceGeneration: 1,
+      mode: 'DELETE_SOURCE_KEEP_COGNITION',
+    });
+
+    expect(request.mock.calls.map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([
+      ['/api/v1/source-folders/folder-1', {
+        parentFolderId: null,
+        displayName: 'Research',
+        expectedFolderRevision: 1,
+      }],
+      ['/api/v1/sources/source-1/organization', {
+        displayName: 'Evidence',
+        folderId: 'folder-1',
+        expectedOrganizationRevision: 1,
+      }],
+      ['/api/v1/sources/source-1/deletion-previews', {
+        expectedSourceGeneration: 1,
+        mode: 'DELETE_SOURCE_KEEP_COGNITION',
+      }],
+      ['/api/v1/sources/source-1', {
+        expectedSourceGeneration: 1,
+        mode: 'DELETE_SOURCE_KEEP_COGNITION',
+        confirm: true,
+      }],
+    ]);
   });
 
   it('saves configuration with expected revisions and parses refreshed entries', async () => {

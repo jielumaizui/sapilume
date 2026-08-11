@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { SourceLibraryResponse } from '@sapilume/core/control-center/sources-contract';
+import type { SourceFolder, SourceLibraryResponse } from '@sapilume/core/control-center/sources-contract';
 import { sourcesClient } from '../api/sources-client';
 import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
@@ -19,20 +19,27 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   const locale = session?.userControl.locale ?? 'en';
   const [kind, setKind] = useState<'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | ''>('');
   const [coverage, setCoverage] = useState<'WAITING' | 'PROCESSED' | 'FAILED' | ''>('');
+  const [folderId, setFolderId] = useState('');
+  const [folders, setFolders] = useState<readonly SourceFolder[]>([]);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [editFolderName, setEditFolderName] = useState('');
+  const [folderParentId, setFolderParentId] = useState('');
   const [data, setData] = useState<SourceLibraryResponse | null>(null);
-  const [error, setError] = useState<unknown | null>(null);
+  const [queryError, setQueryError] = useState<unknown | null>(null);
+  const [commandError, setCommandError] = useState<unknown | null>(null);
   const [busy, setBusy] = useState(false);
   const requestEpoch = useRef(0);
 
   const load = async (cursor?: string, signal?: AbortSignal) => {
     const epoch = requestEpoch.current;
     setBusy(true);
-    setError(null);
+    setQueryError(null);
     try {
       const next = await sourcesClient.sources({
         cursor,
         sourceKind: kind || undefined,
         coverageState: coverage || undefined,
+        folderId: folderId || undefined,
       }, signal);
       if (epoch !== requestEpoch.current) return;
       if (cursor === undefined && session !== null) {
@@ -43,14 +50,14 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
           schemaVersion: next.readModel.schemaVersion,
           watermark: next.readModel.ownerWatermark,
           layoutVersion: null,
-          queryKey: `${kind || 'all'}:${coverage || 'all'}`,
+          queryKey: `${kind || 'all'}:${coverage || 'all'}:${folderId || 'all'}`,
         }, next).catch(() => undefined);
       }
       setData((current) => cursor === undefined
         ? next
         : { ...next, rows: [...(current?.rows ?? []), ...next.rows] });
     } catch (failure) {
-      if (!signal?.aborted && epoch === requestEpoch.current) setError(failure);
+      if (!signal?.aborted && epoch === requestEpoch.current) setQueryError(failure);
     } finally {
       if (epoch === requestEpoch.current) setBusy(false);
     }
@@ -62,7 +69,111 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
     const controller = new AbortController();
     void load(undefined, controller.signal);
     return () => controller.abort();
-  }, [kind, coverage]);
+  }, [kind, coverage, folderId]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void sourcesClient.sourceFolders(controller.signal)
+      .then((response) => setFolders(response.folders))
+      .catch((failure) => !controller.signal.aborted && setQueryError(failure));
+    return () => controller.abort();
+  }, []);
+  const folderOptions = useMemo(() => {
+    const children = new Map<string | null, SourceFolder[]>();
+    for (const folder of folders) {
+      const siblings = children.get(folder.parentFolderId) ?? [];
+      siblings.push(folder);
+      children.set(folder.parentFolderId, siblings);
+    }
+    const result: Array<{ folder: SourceFolder; depth: number }> = [];
+    const visit = (parent: string | null, depth: number) => {
+      for (const folder of (children.get(parent) ?? []).sort((left, right) => left.displayName.localeCompare(right.displayName))) {
+        result.push({ folder, depth });
+        visit(folder.folderId, depth + 1);
+      }
+    };
+    visit(null, 0);
+    return result;
+  }, [folders]);
+  const folderPaths = useMemo(() => {
+    const paths = new Map<string, string>();
+    for (const { folder } of folderOptions) {
+      const parentPath = folder.parentFolderId === null ? null : paths.get(folder.parentFolderId);
+      paths.set(folder.folderId, parentPath === undefined || parentPath === null
+        ? folder.displayName
+        : `${parentPath} / ${folder.displayName}`);
+    }
+    return paths;
+  }, [folderOptions]);
+  const selectedFolder = folders.find((folder) => folder.folderId === folderId);
+  const validParentFolders = useMemo(() => {
+    if (selectedFolder === undefined) return folderOptions;
+    const byId = new Map(folders.map((folder) => [folder.folderId, folder]));
+    return folderOptions.filter(({ folder }) => {
+      let cursor: SourceFolder | undefined = folder;
+      while (cursor !== undefined) {
+        if (cursor.folderId === selectedFolder.folderId) return false;
+        cursor = cursor.parentFolderId === null ? undefined : byId.get(cursor.parentFolderId);
+      }
+      return true;
+    });
+  }, [folderOptions, folders, selectedFolder]);
+  const selectFolder = (nextFolderId: string) => {
+    const selected = folders.find((folder) => folder.folderId === nextFolderId);
+    setFolderId(nextFolderId);
+    setEditFolderName(selected?.displayName ?? '');
+    setFolderParentId(selected?.parentFolderId ?? '');
+  };
+  const createFolder = async () => {
+    if (newFolderName.trim().length === 0) return;
+    setBusy(true);
+    setCommandError(null);
+    try {
+      const created = await sourcesClient.createSourceFolder({
+        parentFolderId: folderId || null,
+        displayName: newFolderName.trim(),
+      });
+      setFolders((current) => [...current, created]);
+      setNewFolderName('');
+    } catch (failure) { setCommandError(failure); } finally { setBusy(false); }
+  };
+  const updateFolder = async () => {
+    if (selectedFolder === undefined || editFolderName.trim().length === 0) return;
+    setBusy(true);
+    setCommandError(null);
+    try {
+      const updated = await sourcesClient.updateSourceFolder({
+        folderId: selectedFolder.folderId,
+        parentFolderId: folderParentId || null,
+        displayName: editFolderName.trim(),
+        expectedFolderRevision: selectedFolder.folderRevision,
+      });
+      setFolders((current) => current.map((folder) => folder.folderId === updated.folderId ? updated : folder));
+    } catch (failure) { setCommandError(failure); } finally { setBusy(false); }
+  };
+  const deleteFolder = async () => {
+    if (selectedFolder === undefined) return;
+    setBusy(true);
+    setCommandError(null);
+    try {
+      await sourcesClient.deleteSourceFolder({
+        folderId: selectedFolder.folderId,
+        expectedFolderRevision: selectedFolder.folderRevision,
+      });
+      const parentFolderId = selectedFolder.parentFolderId;
+      setFolders((current) => current
+        .filter((folder) => folder.folderId !== selectedFolder.folderId)
+        .map((folder) => folder.parentFolderId === selectedFolder.folderId
+          ? { ...folder, parentFolderId }
+          : folder));
+      setData((current) => current === null ? null : {
+        ...current,
+        rows: current.rows.map((row) => row.folderId === selectedFolder.folderId
+          ? { ...row, folderId: parentFolderId }
+          : row),
+      });
+      selectFolder(parentFolderId ?? '');
+    } catch (failure) { setCommandError(failure); } finally { setBusy(false); }
+  };
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const readModel = data?.readModel ?? {
     schemaVersion: 1 as const,
@@ -96,11 +207,57 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
                 <option value="FAILED">{t('sourceFailed', locale)}</option>
               </select>
             </label>
+            <label><span className={space.muted}>{locale === 'zh' ? '文件夹' : 'Folder'}</span>
+              <select value={folderId} onChange={(event) => selectFolder(event.target.value)}>
+                <option value="">{locale === 'zh' ? '全部来源' : 'All Sources'}</option>
+                {folderOptions.map(({ folder, depth }) => (
+                  <option key={folder.folderId} value={folder.folderId}>
+                    {'— '.repeat(depth)}{folder.displayName}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label><span className={space.muted}>{locale === 'zh' ? '新文件夹名称' : 'New folder name'}</span>
+              <input value={newFolderName} maxLength={512} onChange={(event) => setNewFolderName(event.target.value)} />
+            </label>
+            <button type="button" disabled={busy || newFolderName.trim().length === 0} onClick={() => void createFolder()}>
+              {locale === 'zh' ? (folderId ? '新建子文件夹' : '新建文件夹') : (folderId ? 'New child' : 'New folder')}
+            </button>
+            {selectedFolder === undefined ? null : (
+              <>
+                <label><span className={space.muted}>{locale === 'zh' ? '名称' : 'Name'}</span>
+                  <input value={editFolderName} maxLength={512} onChange={(event) => setEditFolderName(event.target.value)} />
+                </label>
+                <label><span className={space.muted}>{locale === 'zh' ? '上级文件夹' : 'Parent folder'}</span>
+                  <select value={folderParentId} onChange={(event) => setFolderParentId(event.target.value)}>
+                    <option value="">{locale === 'zh' ? '顶层' : 'Top level'}</option>
+                    {validParentFolders.map(({ folder, depth }) => (
+                      <option key={folder.folderId} value={folder.folderId}>
+                        {'— '.repeat(depth)}{folder.displayName}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button type="button" disabled={busy || editFolderName.trim().length === 0} onClick={() => void updateFolder()}>
+                  {locale === 'zh' ? '保存名称和位置' : 'Save name and location'}
+                </button>
+                <button type="button" disabled={busy} onClick={() => void deleteFolder()}>
+                  {locale === 'zh' ? '删除文件夹' : 'Delete folder'}
+                </button>
+              </>
+            )}
           </div>
         </aside>
         <div className={space.stage}>
-          {error !== null ? <p role="alert">{commandErrorText(error, locale)}</p> : null}
+          {queryError !== null ? <p role="alert">{commandErrorText(queryError, locale)}</p> : null}
+          {commandError !== null ? <p role="alert">{commandErrorText(commandError, locale)}</p> : null}
           {readModel.readiness === 'FAILED' ? <p role="alert">{readModel.lastErrorCode}</p> : null}
+          {data?.exactQuoteReadiness === 'UPDATING' ? (
+            <p role="status">{locale === 'zh' ? '原文定位索引正在更新。' : 'Exact-quote targeting is updating.'}</p>
+          ) : null}
+          {data?.exactQuoteReadiness === 'FAILED' ? (
+            <p role="alert">{locale === 'zh' ? '原文定位暂不可用。' : 'Exact-quote targeting is unavailable.'}</p>
+          ) : null}
           {rows.length === 0 && !busy ? <p>{t('cognitionEmptySources', locale)}</p> : null}
           <VirtualWindow
             items={rows}
@@ -111,7 +268,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
               <button type="button" className={space.rowButton} onClick={(event) => openInspector({ kind: 'source', id: row.sourceId }, event.currentTarget)}>
                 <strong>{row.displayName ?? row.sourceKind}</strong>
                 <span className={space.rowMeta}>{new Date(row.receivedAtMs).toLocaleString(locale)} · {row.latestRevisionKind}</span>
-                <span className={space.rowMeta}>{row.lifecycleState} · {row.coverageState} · {row.evidenceSpanCount} spans</span>
+                <span className={space.rowMeta}>{(row.folderId === null ? null : folderPaths.get(row.folderId)) ?? (locale === 'zh' ? '未归档' : 'Unfiled')} · {row.lifecycleState} · {row.coverageState} · {row.evidenceSpanCount} spans</span>
               </button>
             )}
           />

@@ -53,6 +53,51 @@ function failures(files) {
   return validateAnalysis(analyzeRepository(files));
 }
 
+function p1r05Fixture() {
+  const files = fixture();
+  for (const path of Object.keys(files)) if (path.startsWith('db/migrations/')) delete files[path];
+  files['db/global-migrations/0001_global.sql'] = [
+    '-- sapilume-global-v1',
+    'CREATE TABLE sl_schema_metadata (schema_family TEXT);',
+    'CREATE TABLE sl_schema_migrations (version INTEGER);',
+  ].join('\n');
+  files['db/global-migrations/0002_source_contract.sql'] = 'SELECT 2;\n';
+  const definition = JSON.parse(files['package.json']);
+  definition.scripts['test:performance:p1-global:source'] = [
+    'SAPILUME_SOURCE_PERFORMANCE_CASE=source vitest run performance/p1-global-source.test.ts',
+    'SAPILUME_SOURCE_PERFORMANCE_CASE=cascade vitest run performance/p1-global-source.test.ts',
+  ].join(' && ');
+  files['package.json'] = JSON.stringify(definition);
+  files['apps/core/performance/p1-global-source.test.ts'] = [
+    "import { afterAll, it } from 'vitest';",
+    "const expectedPerformanceCase = process.env['SAPILUME_SOURCE_PERFORMANCE_CASE'];",
+    "const executedPerformanceCases = new Set();",
+    "afterAll(() => { if (executedPerformanceCases.size !== 1) throw new Error('missing'); });",
+    'const importBytes = 10 * 1024 * 1024;',
+    'const sourceCount = 300_000;',
+    'const overCap = 50_001;',
+    "const receiptBytes = '界'.repeat(171);",
+    "it.runIf(expectedPerformanceCase === 'source')('source', async () => {",
+    "  executedPerformanceCases.add('source');",
+    '  await measureConcurrentHttp(core, 3, 30, 32, operation);',
+    "  database.run('DELETE FROM se_exact_quote_index');",
+    '});',
+    "it.runIf(expectedPerformanceCase === 'cascade')('cascade', async () => {",
+    "  executedPerformanceCases.add('cascade');",
+    "  database.exec('DROP INDEX cg_revision_evidence_source_basis');",
+    '});',
+  ].join('\n');
+  files['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] = [
+    'export function commit(input, prepared) {',
+    '  const canonical = input.canonicalBytes;',
+    '  return this.repository.insertEvidenceSpans(',
+    '    prepared.spans.map((span) => ({ ...span })),',
+    '  );',
+    '}',
+  ].join('\n');
+  return files;
+}
+
 test('accepts a continuous Project baseline without inventing global completion', () => {
   const analysis = analyzeRepository(fixture());
   assert.equal(analysis.migrations.mode, 'BASELINE');
@@ -199,6 +244,47 @@ test('performance metadata mutations fail for skip, missing corpus and zero deno
   const missingRunner = fixture();
   delete missingRunner['tests/performance/f1-control-center-benchmark.spec.ts'];
   assert.match(failures(missingRunner).join('\n'), /runner denominator/);
+});
+
+test('P1R-05 source mutations fail for zero-case runners, corpus drift and replaced byte owners', () => {
+  assert.deepEqual(failures(p1r05Fixture()), []);
+
+  const titleFiltered = p1r05Fixture();
+  const filteredDefinition = JSON.parse(titleFiltered['package.json']);
+  filteredDefinition.scripts['test:performance:p1-global:source'] += ' -t missing';
+  titleFiltered['package.json'] = JSON.stringify(filteredDefinition);
+  assert.match(failures(titleFiltered).join('\n'), /skip or select zero cases/);
+
+  const missingCase = p1r05Fixture();
+  missingCase['apps/core/performance/p1-global-source.test.ts'] = missingCase[
+    'apps/core/performance/p1-global-source.test.ts'
+  ].replace("it.runIf(expectedPerformanceCase === 'cascade')", 'it');
+  assert.match(failures(missingCase).join('\n'), /skip or select zero cases/);
+
+  const smallerCorpus = p1r05Fixture();
+  smallerCorpus['apps/core/performance/p1-global-source.test.ts'] = smallerCorpus[
+    'apps/core/performance/p1-global-source.test.ts'
+  ].replace('300_000', '299_999');
+  assert.match(failures(smallerCorpus).join('\n'), /corpus denominator/);
+
+  const textOwner = p1r05Fixture();
+  textOwner['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] +=
+    '\nconst canonicalText = input.canonicalBytes.toString();\n';
+  assert.match(failures(textOwner).join('\n'), /byte owner/);
+
+  const perSpan = p1r05Fixture();
+  perSpan['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] = [
+    'export function commit(input, prepared) {',
+    '  const canonical = input.canonicalBytes;',
+    '  return prepared.spans.map((span) => this.repository.insertEvidenceSpans([{ ...span }]));',
+    '}',
+  ].join('\n');
+  assert.match(failures(perSpan).join('\n'), /batched import/);
+
+  const scanOwner = p1r05Fixture();
+  scanOwner['apps/core/src/modules/source-evidence/source-evidence.ts'] =
+    'export const resolveExactQuoteScan = () => [];\n';
+  assert.match(failures(scanOwner).join('\n'), /scan path/);
 });
 
 test('global mode requires zero Project, SCC, GET repair, legacy, inheritance, large files and dist dependencies', () => {

@@ -1,17 +1,14 @@
+import { scheduler } from 'node:timers/promises';
 import {
   ConfigurationValueInvalid,
   type ConfigurationStore,
 } from '../../application/configuration-store.js';
 import {
-  CaptureConversationCommandSchema,
   EvidenceReadRequestSchema,
   FILE_MAX_SIZE_MIB_DEFAULT,
   FILE_MAX_SIZE_MIB_KEY,
   FILE_MAX_SIZE_MIB_MAX,
   FILE_MAX_SIZE_MIB_MIN,
-  IngestFileCommandSchema,
-  type CaptureConversationCommand,
-  type ConnectorEventIdentity,
   type ConversationStreamWindow,
   type ConversationStreamWindowTurn,
   type DeletionBarrierPort,
@@ -22,38 +19,38 @@ import {
   type FileDistillationWindow,
   type FileImportReceipt,
   type IngestFileCommand,
-  type SourceCommitResult,
-  type SourceConnectorAcceptance,
-  type SourceConnectorAcceptanceInput,
-  type SourceConnectorInboxClaim,
-  type SourceConnectorInboxRecord,
-  type SourceConnectorTurnRecord,
-  type SourceConnectorFailureSummary,
+  type PreparedFileIngestion,
   type SourceDistillationContext,
   type SourceFileImportCommit,
+  type SourceFolderRecord,
+  type SourceOrganizationRecord,
   type SourceRecord,
   type SourceRevisionRecord,
   type StreamWindowRevision,
 } from './source-evidence-contract.js';
+import type { SourceSpanCursor } from './source-evidence-persistence-contract.js';
 import type {
   ExactQuoteResolution,
   SourceEvidenceRepository,
 } from './source-evidence-persistence-contract.js';
 import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
+import { SourceConnectorCapture } from './source-connector-capture.js';
+import { SourceFileCommitService } from './source-file-commit-service.js';
 import {
   ConfigurationStoreMissing,
-  SourceEvidenceCaptureBackpressure,
-  SourceEvidenceEventConflict,
+  ExactQuoteIndexUnavailable,
+  ExactQuoteTooShort,
   SourceEvidenceReadInvalid,
-  SourceEvidenceSequenceInvalid,
   SourceEvidenceStateCorrupt,
-  SourceEvidenceTurnDeleted,
   SourceFileImportConflict,
-  SourceFileImportDeleted,
+  SourceFolderConflict,
+  SourceOrganizationConflict,
   paragraphBoundaries,
   sourceDigest as digest,
-  stableOriginKey as originKey,
+  unicodeScalarLength,
 } from './source-evidence-values.js';
+
+const EXACT_QUOTE_TIMER_TURN_BUDGET_MS = 8;
 
 export interface FileMaxSizeMiBView {
   readonly savedValue: number | null;
@@ -65,6 +62,7 @@ export interface FileMaxSizeMiBView {
 export interface SourceDeletionIdentity {
   readonly sourceId: string;
   readonly sourceGeneration: number;
+  readonly displayName: string | null;
 }
 
 
@@ -72,12 +70,19 @@ export interface SourceDeletionIdentity {
 export class SourceEvidence {
   readonly participantName = 'SOURCE_CONTENT';
   readonly participantId = 'source-evidence';
+  readonly connectorCapture: SourceConnectorCapture;
+  private readonly fileCommits: SourceFileCommitService;
+  private exactQuoteReadTail: Promise<void> = Promise.resolve();
+  private exactQuoteTimerTurnDeadlineMs = performance.now() + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;
 
   constructor(
     private readonly repository: SourceEvidenceRepository,
     private readonly deletionBarriers: DeletionBarrierPort,
     private readonly configurationStore: ConfigurationStore | null = null,
-  ) {}
+  ) {
+    this.connectorCapture = new SourceConnectorCapture(repository);
+    this.fileCommits = new SourceFileCommitService(repository);
+  }
 
   transact<T>(operation: () => T): T {
     return this.repository.transact(operation);
@@ -145,311 +150,112 @@ export class SourceEvidence {
     });
   }
 
-  acceptConnectorEvent(
-    input: SourceConnectorAcceptanceInput,
-    limits: { readonly maxPendingEvents: number; readonly maxPendingPayloadBytes: number },
-  ): SourceConnectorAcceptance {
-    const payload = Buffer.from(input.payload, 'utf8');
-    if (`sha256:${digest(payload)}` !== input.payloadSha256) throw new SourceEvidenceEventConflict();
-    if (
-      !Number.isSafeInteger(input.agentSessionGeneration) || input.agentSessionGeneration < 1 ||
-      !Number.isSafeInteger(input.permissionGeneration) || input.permissionGeneration < 0 ||
-      !Number.isSafeInteger(input.deletionGenerationObserved) || input.deletionGenerationObserved < 0 ||
-      !Number.isSafeInteger(input.capturedAtMs) || input.capturedAtMs < 0 ||
-      (input.eventKind === 'USER_PROMPT_SUBMITTED'
-        ? input.stopCycle !== null || input.stopHookActive !== null
-        : input.stopCycle === null || input.stopCycle < 1 || input.stopHookActive === null)
-    ) {
-      throw new SourceEvidenceStateCorrupt();
-    }
-    return this.repository.transact(() => {
-      const existing = this.repository.findConnectorTurnByIdentity(input);
-      if (existing !== null) {
-        if (existing.payloadSha256 !== input.payloadSha256) throw new SourceEvidenceEventConflict();
-        return {
-          outcome: 'NO_CHANGE_IDEMPOTENT',
-          inboxId: existing.inboxId,
-          connectorTurnId: existing.connectorTurnId,
-          stopCycle: existing.stopCycle,
-        };
-      }
-      const volume = this.repository.connectorInboxPendingVolume();
-      if (
-        volume.rows >= limits.maxPendingEvents ||
-        volume.payloadBytes + payload.byteLength > limits.maxPendingPayloadBytes
-      ) {
-        throw new SourceEvidenceCaptureBackpressure();
-      }
-      const accepted = this.repository.insertConnectorAcceptance(input);
-      return {
-        outcome: 'ACCEPTED',
-        inboxId: accepted.inboxId,
-        connectorTurnId: accepted.connectorTurnId,
-        stopCycle: accepted.stopCycle,
-      };
-    });
+  async prepareFileIngestion(rawCommand: IngestFileCommand): Promise<PreparedFileIngestion> {
+    const prepared = this.fileCommits.prepare(rawCommand);
+    // Boundary/hash preparation is intentionally outside the owner commit;
+    // enter a timer turn before the bounded SQLite transaction begins.
+    await scheduler.wait(0);
+    return prepared;
   }
 
-  connectorInbox(inboxId: string): SourceConnectorInboxRecord | null {
-    return this.repository.getConnectorInbox(inboxId);
-  }
-
-  findConnectorEvent(
-    identity: ConnectorEventIdentity,
-  ): SourceConnectorTurnRecord | null {
-    return this.repository.findConnectorTurnByIdentity(identity);
-  }
-
-  hasEarlierConnectorInboxEvent(inboxId: string): boolean {
-    return this.repository.hasEarlierConnectorInboxEvent(inboxId);
-  }
-
-  claimDueConnectorInbox(nowMs: number, limit: number, leaseMs: number): SourceConnectorInboxClaim[] {
-    return this.repository.transact(() =>
-      this.repository.claimDueConnectorInbox(nowMs, limit, leaseMs));
-  }
-
-  claimConnectorInbox(inboxId: string, leaseMs: number): SourceConnectorInboxClaim | null {
-    return this.repository.transact(() => this.repository.claimConnectorInbox(inboxId, leaseMs));
-  }
-
-  renewConnectorInboxClaim(inboxId: string, claimToken: string, leaseUntilMs: number): boolean {
-    return this.repository.renewConnectorInboxClaim(inboxId, claimToken, leaseUntilMs);
-  }
-
-  releaseConnectorInboxClaim(
-    inboxId: string,
-    claimToken: string,
-    restoreStatus: 'accepted' | 'retry_wait',
-  ): void {
-    this.repository.releaseConnectorInboxClaim(inboxId, claimToken, restoreStatus);
-  }
-
-  completeConnectorInboxClaim(inboxId: string, claimToken: string, sourceRevisionId: string): void {
-    this.repository.completeConnectorInboxClaim(inboxId, claimToken, sourceRevisionId);
-  }
-
-  discardConnectorInboxClaim(inboxId: string, claimToken: string, errorCode: string): void {
-    this.repository.discardConnectorInboxClaim(inboxId, claimToken, errorCode);
-  }
-
-  retryConnectorInboxClaim(
-    inboxId: string,
-    claimToken: string,
-    dueAtMs: number,
-    errorCode: string,
-  ): void {
-    this.repository.retryConnectorInboxClaim(inboxId, claimToken, dueAtMs, errorCode);
-  }
-
-  failConnectorInboxClaim(inboxId: string, claimToken: string, errorCode: string): void {
-    this.repository.failConnectorInboxClaim(inboxId, claimToken, errorCode);
-  }
-
-  recoverExpiredConnectorInboxClaims(nowMs: number): number {
-    return this.repository.recoverExpiredConnectorInboxClaims(nowMs);
-  }
-
-  purgeTerminalConnectorInbox(beforeMs: number, limit: number): number {
-    return this.repository.purgeTerminalConnectorInbox(beforeMs, limit);
-  }
-
-  connectorInboxFailureSummary(): SourceConnectorFailureSummary | null {
-    return this.repository.connectorInboxFailureSummary();
-  }
-
-  findConversationSourceId(input: {
-    userId: string;
-    agentRegistrationId: string;
-    connectorInstallationId: string;
-    nativeSessionId: string;
-  }): string | null {
-    return this.repository.findSourceByStableOrigin({
-      userId: input.userId,
-      sourceKind: 'AGENT_CONVERSATION',
-      stableOriginKey: originKey('AGENT_CONVERSATION', [
-        input.agentRegistrationId,
-        input.connectorInstallationId,
-        input.nativeSessionId,
-      ]),
-    })?.sourceId ?? null;
-  }
-
-  captureConversation(rawCommand: CaptureConversationCommand): SourceCommitResult {
-    const input = CaptureConversationCommandSchema.parse(rawCommand);
-    const payload = Buffer.from(input.payload, 'utf8');
-    if (`sha256:${digest(payload)}` !== input.payloadSha256) throw new SourceEvidenceEventConflict();
-
-    return this.repository.transact(() => {
-      const turn = this.repository.findConnectorTurn(input.connectorTurnId);
-      if (turn === null) throw new SourceEvidenceSequenceInvalid('unknown connector turn');
-      if (turn.sourceRevisionId !== null) {
-        return this.replayConversation(turn.sourceRevisionId, input.payloadSha256);
-      }
-
-      const stableOriginKey = originKey('AGENT_CONVERSATION', [
-        input.agentRegistrationId,
-        input.connectorInstallationId,
-        input.nativeSessionId,
-      ]);
-      const source =
-        this.repository.findSourceByStableOrigin({
-          userId: input.userId,
-          sourceKind: 'AGENT_CONVERSATION',
-          stableOriginKey,
-        }) ??
-        this.repository.insertSource({
-          userId: input.userId,
-          sourceKind: 'AGENT_CONVERSATION',
-          stableOriginKey,
-          originAgentId: input.agentRegistrationId,
-          connectorInstallationId: input.connectorInstallationId,
-          nativeSessionId: input.nativeSessionId,
-        });
-      if (source.lifecycleState !== 'ACTIVE') throw new SourceEvidenceTurnDeleted();
-
-      const latest = this.repository.findLatestRevision(source.sourceId);
-      const contentId = this.repository.insertContentObject(input.payloadSha256, payload);
-      const committedAtMs = Date.now();
-      const revision = this.repository.insertRevision({
-        sourceId: source.sourceId,
-        parentSourceRevisionId: latest?.sourceRevisionId ?? null,
-        revisionSeq: (latest?.revisionSeq ?? 0) + 1,
-        revisionKind: input.eventKind,
-        completeness: 'COMPLETE',
-        contentId,
-        cwdHint: input.cwdHint,
-        nativeTurnId: input.nativeTurnId,
-        permissionGeneration: input.permissionGeneration,
-        deletionGenerationObserved: input.deletionGenerationObserved,
-        occurredAtMs: input.occurredAtMs,
-        capturedAtMs: input.capturedAtMs,
-        committedAtMs,
-      });
-      const evidence = this.repository.insertEvidence({
-        sourceRevisionId: revision.sourceRevisionId,
-        role: input.eventKind === 'USER_PROMPT_SUBMITTED' ? 'USER' : 'AGENT_GENERATED',
-        fragmentOrdinal: 0,
-        agentRegistrationId: input.agentRegistrationId,
-        createdAtMs: committedAtMs,
-      });
-      const span = this.repository.insertEvidenceSpan({
-        evidenceId: evidence.evidenceId,
-        startUtf8Byte: 0,
-        endUtf8Byte: payload.byteLength,
-        quoteSha256: digest(payload),
-        lineStart: 1,
-        lineEnd: input.payload.split('\n').length,
-        createdAtMs: committedAtMs,
-      });
-      if (!this.repository.bindConnectorTurnRevision(input.connectorTurnId, revision.sourceRevisionId, committedAtMs)) {
-        throw new SourceEvidenceEventConflict();
-      }
-      return {
-        outcome: 'COMMITTED',
-        sourceRevisionId: revision.sourceRevisionId,
-        evidenceId: evidence.evidenceId,
-        evidenceSpanId: span.evidenceSpanId,
-        sourceGeneration: source.sourceGeneration,
-      };
-    });
-  }
-
-  ingestFile(rawCommand: IngestFileCommand): SourceFileImportCommit {
-    const input = IngestFileCommandSchema.parse(rawCommand);
-    const canonical = Buffer.from(input.canonicalText, 'utf8');
-    if (`sha256:${digest(canonical)}` !== input.canonicalSha256) throw new SourceFileImportConflict();
-
-    return this.repository.transact(() => {
-      const existing = this.repository.findImportByRequestId(input.importRequestId);
-      if (existing !== null) return this.replayFileImport(existing, input);
-
-      const stableOriginKey = originKey('FILE', [input.fileOriginId]);
-      if (
-        this.repository.findSourceByStableOrigin({
-          userId: input.userId,
-          sourceKind: 'FILE',
-          stableOriginKey,
-        }) !== null
-      ) {
-        throw new SourceFileImportConflict();
-      }
-      const source = this.repository.insertSource({
-        userId: input.userId,
-        sourceKind: 'FILE',
-        stableOriginKey,
-        originAgentId: null,
-        connectorInstallationId: null,
-        nativeSessionId: null,
-      });
-      this.repository.upsertSourceOrganization({
-        sourceId: source.sourceId,
-        displayName: input.displayName,
-        observedPathHint: null,
-      });
-      const contentId = this.repository.insertContentObject(input.canonicalSha256, canonical);
-      const revision = this.repository.insertRevision({
-        sourceId: source.sourceId,
-        parentSourceRevisionId: null,
-        revisionSeq: 1,
-        revisionKind: 'FILE_IMPORTED',
-        completeness: 'COMPLETE',
-        contentId,
-        cwdHint: null,
-        nativeTurnId: null,
-        permissionGeneration: input.permissionGeneration,
-        deletionGenerationObserved: 0,
-        occurredAtMs: null,
-        capturedAtMs: input.receivedAtMs,
-        committedAtMs: input.receivedAtMs,
-      });
-      const evidence = this.repository.insertEvidence({
-        sourceRevisionId: revision.sourceRevisionId,
-        role: 'DOCUMENT',
-        fragmentOrdinal: 0,
-        agentRegistrationId: null,
-        createdAtMs: input.receivedAtMs,
-      });
-      let firstSpanId: string | null = null;
-      for (const boundary of paragraphBoundaries(input.canonicalText, canonical)) {
-        const span = this.repository.insertEvidenceSpan({
-          evidenceId: evidence.evidenceId,
-          startUtf8Byte: boundary.startByte,
-          endUtf8Byte: boundary.endByte,
-          quoteSha256: digest(canonical.subarray(boundary.startByte, boundary.endByte)),
-          lineStart: boundary.lineStart,
-          lineEnd: boundary.lineEnd,
-          createdAtMs: input.receivedAtMs,
-        });
-        firstSpanId ??= span.evidenceSpanId;
-      }
-      if (firstSpanId === null) {
-        throw new SourceEvidenceSequenceInvalid('empty files cannot create EvidenceSpan');
-      }
-      this.repository.insertImportReceipt({
-        importRequestId: input.importRequestId,
-        userId: input.userId,
-        sourceId: source.sourceId,
-        fileOriginId: input.fileOriginId,
-        mode: input.mode,
-        originalSha256: input.originalSha256,
-        canonicalSha256: input.canonicalSha256,
-        distillationOperationId: null,
-        createdAtMs: input.receivedAtMs,
-      });
-      return {
-        outcome: 'COMMITTED',
-        sourceId: source.sourceId,
-        sourceRevisionId: revision.sourceRevisionId,
-        evidenceId: evidence.evidenceId,
-        evidenceSpanId: firstSpanId,
-        distillationOperationId: null,
-      };
-    });
+  commitPreparedFile(prepared: PreparedFileIngestion): SourceFileImportCommit {
+    return this.fileCommits.commit(prepared);
   }
 
   findImportByRequestId(importRequestId: string): FileImportReceipt | null {
     return this.repository.findImportByRequestId(importRequestId);
+  }
+
+  listSourceFolders(): readonly SourceFolderRecord[] {
+    return this.repository.listSourceFolders();
+  }
+
+  createSourceFolder(input: {
+    parentFolderId: string | null;
+    displayName: string;
+  }): SourceFolderRecord {
+    const displayName = this.folderName(input.displayName);
+    return this.repository.transact(() => {
+      if (input.parentFolderId !== null && this.repository.findSourceFolder(input.parentFolderId) === null) {
+        throw new SourceFolderConflict('The parent SourceFolder does not exist');
+      }
+      return this.repository.insertSourceFolder({
+        parentFolderId: input.parentFolderId,
+        displayName,
+        createdAtMs: Date.now(),
+      });
+    });
+  }
+
+  updateSourceFolder(input: {
+    folderId: string;
+    parentFolderId: string | null;
+    displayName: string;
+    expectedFolderRevision: number;
+  }): SourceFolderRecord {
+    const displayName = this.folderName(input.displayName);
+    return this.repository.transact(() => {
+      const current = this.repository.findSourceFolder(input.folderId);
+      if (current?.folderRevision !== input.expectedFolderRevision) throw new SourceFolderConflict();
+      if (input.parentFolderId !== null) {
+        const folders = new Map(this.repository.listSourceFolders().map((folder) => [folder.folderId, folder]));
+        let cursor: string | null = input.parentFolderId;
+        while (cursor !== null) {
+          if (cursor === input.folderId) throw new SourceFolderConflict('SourceFolder hierarchy cannot cycle');
+          const parent: SourceFolderRecord | undefined = folders.get(cursor);
+          if (parent === undefined) throw new SourceFolderConflict('The parent SourceFolder does not exist');
+          cursor = parent.parentFolderId;
+        }
+      }
+      const updated = this.repository.updateSourceFolder({ ...input, displayName, updatedAtMs: Date.now() });
+      if (updated === null) throw new SourceFolderConflict();
+      return updated;
+    });
+  }
+
+  deleteSourceFolder(input: { folderId: string; expectedFolderRevision: number }): void {
+    this.repository.transact(() => {
+      const current = this.repository.findSourceFolder(input.folderId);
+      if (current?.folderRevision !== input.expectedFolderRevision) throw new SourceFolderConflict();
+      if (!this.repository.deleteSourceFolder({
+        ...input,
+        parentFolderId: current.parentFolderId,
+        updatedAtMs: Date.now(),
+      })) throw new SourceFolderConflict();
+    });
+  }
+
+  organizeSource(input: {
+    sourceId: string;
+    displayName: string | null;
+    folderId: string | null;
+    expectedOrganizationRevision: number;
+  }): SourceOrganizationRecord {
+    return this.repository.transact(() => {
+      const source = this.repository.findSourceById(input.sourceId);
+      if (source === null || source.lifecycleState !== 'ACTIVE') throw new SourceOrganizationConflict();
+      if (input.folderId !== null && this.repository.findSourceFolder(input.folderId) === null) {
+        throw new SourceFolderConflict('The target SourceFolder does not exist');
+      }
+      const current = this.repository.findSourceOrganization(input.sourceId);
+      const updated = this.repository.saveSourceOrganization({
+        sourceId: input.sourceId,
+        displayName: input.displayName === null ? null : this.folderName(input.displayName),
+        folderId: input.folderId,
+        observedPathHint: current?.observedPathHint ?? null,
+        expectedOrganizationRevision: input.expectedOrganizationRevision,
+      });
+      if (updated === null) throw new SourceOrganizationConflict();
+      return updated;
+    });
+  }
+
+  sourceOrganization(sourceId: string): SourceOrganizationRecord | null {
+    return this.repository.findSourceOrganization(sourceId);
+  }
+
+  exactQuoteIndexReadiness(): 'CURRENT' | 'UPDATING' | 'FAILED' {
+    return this.repository.exactQuoteIndex.readiness();
   }
 
   bindImportDistillationOperation(importRequestId: string, operationId: string): void {
@@ -470,26 +276,54 @@ export class SourceEvidence {
     bindFileImportTerminalResult(this.repository, importRequestId, operationId, terminalResult);
   }
 
-  inspectSource(sourceId: string, focusEvidenceSpanId?: string): {
+  inspectSource(sourceId: string, input: {
+    readonly focusEvidenceSpanId?: string;
+    readonly after?: SourceSpanCursor;
+    readonly limit?: number;
+  } = {}): {
     source: SourceRecord;
-    revisions: readonly SourceRevisionRecord[];
+    latestRevision: SourceRevisionRecord | null;
     spans: readonly EvidenceSpanView[];
+    evidenceSpanCount: number;
+    nextSpanCursor: SourceSpanCursor | null;
     focusEvidenceSpanId: string | null;
   } | null {
     const source = this.repository.findSourceById(sourceId);
     if (source === null) return null;
-    const revisionIds = this.repository.listSourceRevisionIds(sourceId);
-    const spans = this.views(this.repository.findSpanJoinsByRevisionIds(revisionIds));
+    const latestRevision = this.repository.findLatestRevision(sourceId);
+    const limit = input.limit ?? 100;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new SourceEvidenceReadInvalid('Source detail span limit must be 1—100');
+    }
+    const page = this.repository.findSpanJoinsForSource({
+      sourceId,
+      after: input.after ?? null,
+      limit: limit + 1,
+    });
+    const selected = page.slice(0, limit);
+    const last = selected.at(-1);
+    const nextSpanCursor = page.length > limit && last !== undefined ? {
+      revisionSeq: last.revisionSeq,
+      fragmentOrdinal: last.fragmentOrdinal,
+      startUtf8Byte: last.startUtf8Byte,
+      endUtf8Byte: last.endUtf8Byte,
+      evidenceSpanId: last.evidenceSpanId,
+    } : null;
+    const focused = input.focusEvidenceSpanId === undefined
+      ? null
+      : this.repository.findSpanJoinsByIds([input.focusEvidenceSpanId])[0] ?? null;
+    const focusEvidenceSpanId = focused?.sourceId === sourceId ? focused.evidenceSpanId : null;
+    const joins = focused !== null && focusEvidenceSpanId !== null &&
+      !selected.some((span) => span.evidenceSpanId === focusEvidenceSpanId)
+      ? [focused, ...selected]
+      : selected;
     return {
       source,
-      revisions: revisionIds
-        .map((revisionId) => this.repository.findRevisionById(revisionId))
-        .filter((revision): revision is SourceRevisionRecord => revision !== null),
-      spans,
-      focusEvidenceSpanId:
-        focusEvidenceSpanId !== undefined && spans.some((span) => span.evidenceSpanId === focusEvidenceSpanId)
-          ? focusEvidenceSpanId
-          : null,
+      latestRevision,
+      spans: this.views(joins),
+      evidenceSpanCount: this.repository.countSpansForSource(sourceId),
+      nextSpanCursor,
+      focusEvidenceSpanId,
     };
   }
 
@@ -595,20 +429,32 @@ export class SourceEvidence {
         this.repository.findSpansByEvidence(evidence.evidenceId)
           .map((span) => [`${span.startUtf8Byte}:${span.endUtf8Byte}`, span] as const),
       );
-      const text = content.payload.toString('utf8');
-      for (const boundary of paragraphBoundaries(text, content.payload)) {
+      const missing: Array<{
+        evidenceId: string;
+        startUtf8Byte: number;
+        endUtf8Byte: number;
+        quoteSha256: string;
+        lineStart: number;
+        lineEnd: number;
+        createdAtMs: number;
+      }> = [];
+      const createdAtMs = Date.now();
+      for (const boundary of paragraphBoundaries(content.payload)) {
         const key = `${boundary.startByte}:${boundary.endByte}`;
         if (existing.has(key)) continue;
         const bytes = content.payload.subarray(boundary.startByte, boundary.endByte);
-        existing.set(key, this.repository.insertEvidenceSpan({
+        missing.push({
           evidenceId: evidence.evidenceId,
           startUtf8Byte: boundary.startByte,
           endUtf8Byte: boundary.endByte,
           quoteSha256: digest(bytes),
           lineStart: boundary.lineStart,
           lineEnd: boundary.lineEnd,
-          createdAtMs: Date.now(),
-        }));
+          createdAtMs,
+        });
+      }
+      for (const span of this.repository.insertEvidenceSpans(missing)) {
+        existing.set(`${span.startUtf8Byte}:${span.endUtf8Byte}`, span);
       }
       const spanIds = [...existing.values()]
         .sort((left, right) =>
@@ -639,33 +485,64 @@ export class SourceEvidence {
     };
   }
 
-  resolveExactQuote(input: { quote: string }): ExactQuoteResolution {
-    if (input.quote.length === 0) throw new SourceEvidenceReadInvalid('exact quote is empty');
-    const matches = this.repository.findEvidenceJoinsContainingText(input.quote);
-    if (matches.length === 0) return { outcome: 'NOT_FOUND' };
-    if (matches.length > 1) return { outcome: 'AMBIGUOUS' };
-    const match = matches[0]!;
-    const content = this.repository.readContentObject(match.contentId);
-    if (content === null) return { outcome: 'NOT_FOUND' };
-    const quote = Buffer.from(input.quote, 'utf8');
-    const offset = content.payload.indexOf(quote);
-    if (offset < 0) throw new SourceEvidenceStateCorrupt();
-    const existing = this.repository
-      .findSpansByEvidence(match.evidenceId)
-      .find((span) => span.startUtf8Byte === offset && span.endUtf8Byte === offset + quote.byteLength);
-    const span = existing ?? this.repository.insertEvidenceSpan({
-      evidenceId: match.evidenceId,
-      startUtf8Byte: offset,
-      endUtf8Byte: offset + quote.byteLength,
-      quoteSha256: digest(quote),
-      lineStart: null,
-      lineEnd: null,
-      createdAtMs: Date.now(),
+  async resolveExactQuote(input: { quote: string }): Promise<ExactQuoteResolution> {
+    const scalarLength = unicodeScalarLength(input.quote);
+    if (scalarLength === null || scalarLength < 3) throw new ExactQuoteTooShort();
+    const resolution = this.exactQuoteReadTail
+      .then(() => {
+        const nowMs = performance.now();
+        if (nowMs < this.exactQuoteTimerTurnDeadlineMs) return scheduler.yield();
+        // better-sqlite3 is synchronous. A bounded timer turn keeps a burst of
+        // exact-quote reads responsive to actual query cost rather than a
+        // machine-dependent request count, while preserving owner order.
+        this.exactQuoteTimerTurnDeadlineMs = nowMs + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;
+        return scheduler.wait(0);
+      })
+      .then(() => this.resolveExactQuoteNow(input.quote));
+    this.exactQuoteReadTail = resolution.then(() => undefined, () => undefined);
+    return resolution;
+  }
+
+  private resolveExactQuoteNow(quote: string): ExactQuoteResolution {
+    const readiness = this.repository.exactQuoteIndex.readiness();
+    if (readiness !== 'CURRENT') throw new ExactQuoteIndexUnavailable(readiness);
+    return this.repository.transact(() => {
+      const needle = Buffer.from(quote, 'utf8');
+      const quoteSha256 = digest(needle);
+      const occurrences: Array<{ evidenceId: string; offset: number }> = [];
+      for (const candidate of this.repository.exactQuoteIndex.findCandidates(quote)) {
+        if (this.deletionBarriers.deletionBarrierFor('source', candidate.sourceId) !== null) continue;
+        let offset = candidate.payload.indexOf(needle);
+        while (offset >= 0 && occurrences.length < 2) {
+          occurrences.push({ evidenceId: candidate.evidenceId, offset });
+          offset = candidate.payload.indexOf(needle, offset + 1);
+        }
+        if (occurrences.length > 1) return { outcome: 'AMBIGUOUS' };
+      }
+      const occurrence = occurrences[0];
+      if (occurrence === undefined) return { outcome: 'NOT_FOUND' };
+      const spanLocation = {
+        evidenceId: occurrence.evidenceId,
+        startUtf8Byte: occurrence.offset,
+        endUtf8Byte: occurrence.offset + needle.byteLength,
+        quoteSha256,
+      };
+      let join = this.repository.findSpanJoinAt(spanLocation);
+      if (join === null) {
+        const span = this.repository.insertEvidenceSpans([{
+          ...spanLocation,
+          lineStart: null,
+          lineEnd: null,
+          createdAtMs: Date.now(),
+        }])[0]!;
+        join = this.repository.findSpanJoinsByIds([span.evidenceSpanId])[0] ?? null;
+      }
+      const view = join === null ? undefined : this.view(join);
+      if (view === undefined || !view.eligibleForCognition || view.quote !== quote) {
+        throw new SourceEvidenceStateCorrupt();
+      }
+      return { outcome: 'UNIQUE', span: view };
     });
-    return {
-      outcome: 'UNIQUE',
-      span: this.views(this.repository.findSpanJoinsByIds([span.evidenceSpanId]))[0]!,
-    };
   }
 
   findLatestRoleSpan(role: 'AGENT_GENERATED'): EvidenceSpanView | null {
@@ -675,7 +552,13 @@ export class SourceEvidence {
 
   findSourceDeletionTarget(sourceId: string): SourceDeletionIdentity | null {
     const source = this.repository.findSourceById(sourceId);
-    return source === null ? null : { sourceId: source.sourceId, sourceGeneration: source.sourceGeneration };
+    return source?.lifecycleState === 'ACTIVE'
+      ? {
+          sourceId: source.sourceId,
+          sourceGeneration: source.sourceGeneration,
+          displayName: this.repository.findSourceOrganization(sourceId)?.displayName ?? null,
+        }
+      : null;
   }
 
   markSourceDeletePending(sourceId: string, expectedGeneration: number): SourceDeletionIdentity {
@@ -684,7 +567,11 @@ export class SourceEvidence {
     }
     const source = this.repository.findSourceById(sourceId);
     if (source === null) throw new SourceEvidenceStateCorrupt();
-    return { sourceId, sourceGeneration: source.sourceGeneration };
+    return {
+      sourceId,
+      sourceGeneration: source.sourceGeneration,
+      displayName: this.repository.findSourceOrganization(sourceId)?.displayName ?? null,
+    };
   }
 
   removeSourceContent(sourceId: string, expectedGeneration: number): void {
@@ -704,61 +591,26 @@ export class SourceEvidence {
     return this.repository.listSourceRevisionIds(sourceId);
   }
 
-  private replayConversation(sourceRevisionId: string, payloadSha256: string): SourceCommitResult {
-    const revision = this.repository.findRevisionById(sourceRevisionId);
-    const evidence = revision === null ? null : this.repository.findEvidenceByRevision(sourceRevisionId);
-    const span = evidence === null ? null : this.repository.findSpansByEvidence(evidence.evidenceId)[0] ?? null;
-    const source = revision === null ? null : this.repository.findSourceById(revision.sourceId);
-    const content = revision?.contentId === null || revision?.contentId === undefined
-      ? null
-      : this.repository.readContentObject(revision.contentId);
-    if (
-      revision === null || evidence === null || span === null || source === null || content === null ||
-      `sha256:${content.sha256}` !== payloadSha256
-    ) throw new SourceEvidenceEventConflict();
-    return {
-      outcome: 'REPLAYED',
-      sourceRevisionId,
-      evidenceId: evidence.evidenceId,
-      evidenceSpanId: span.evidenceSpanId,
-      sourceGeneration: source.sourceGeneration,
-    };
-  }
-
-  private replayFileImport(receipt: FileImportReceipt, input: IngestFileCommand): SourceFileImportCommit {
-    const source = this.repository.findSourceById(receipt.sourceId);
-    if (source === null) throw new SourceEvidenceStateCorrupt();
-    if (source.lifecycleState !== 'ACTIVE' || receipt.sourceDeletedAtMs !== null) {
-      throw new SourceFileImportDeleted();
-    }
-    if (
-      receipt.userId !== input.userId || receipt.fileOriginId !== input.fileOriginId ||
-      receipt.mode !== input.mode ||
-      receipt.originalSha256 !== input.originalSha256 ||
-      receipt.canonicalSha256 !== input.canonicalSha256
-    ) throw new SourceFileImportConflict();
-    const revision = this.repository.findLatestRevision(receipt.sourceId);
-    const evidence = revision === null ? null : this.repository.findEvidenceByRevision(revision.sourceRevisionId);
-    const span = evidence === null ? null : this.repository.findSpansByEvidence(evidence.evidenceId)[0] ?? null;
-    if (revision === null || evidence === null || span === null) throw new SourceEvidenceStateCorrupt();
-    return {
-      outcome: 'REPLAYED',
-      sourceId: receipt.sourceId,
-      sourceRevisionId: revision.sourceRevisionId,
-      evidenceId: evidence.evidenceId,
-      evidenceSpanId: span.evidenceSpanId,
-      distillationOperationId: receipt.distillationOperationId,
-    };
-  }
-
   private views(joins: readonly EvidenceSpanJoin[]): EvidenceSpanView[] {
-    return joins.map((join) => this.view(join));
+    const contents = new Map<string, { sha256: string; payload: Buffer } | null>();
+    const barriers = new Map<string, ReturnType<DeletionBarrierPort['deletionBarrierFor']>>();
+    return joins.map((join) => {
+      if (!contents.has(join.contentId)) {
+        contents.set(join.contentId, this.repository.readContentObject(join.contentId));
+      }
+      if (!barriers.has(join.sourceId)) {
+        barriers.set(join.sourceId, this.deletionBarriers.deletionBarrierFor('source', join.sourceId));
+      }
+      return this.view(join, contents.get(join.contentId) ?? null, barriers.get(join.sourceId) ?? null);
+    });
   }
 
-  private view(join: EvidenceSpanJoin): EvidenceSpanView {
-    const content = this.repository.readContentObject(join.contentId);
+  private view(
+    join: EvidenceSpanJoin,
+    content = this.repository.readContentObject(join.contentId),
+    barrier = this.deletionBarriers.deletionBarrierFor('source', join.sourceId),
+  ): EvidenceSpanView {
     const readable = join.lifecycleState === 'ACTIVE' && content !== null;
-    const barrier = this.deletionBarriers.deletionBarrierFor('source', join.sourceId);
     const eligible = readable && barrier === null;
     let quote = '';
     if (content !== null) {
@@ -786,6 +638,14 @@ export class SourceEvidence {
       eligibleForCognition: eligible,
       eligibleForContext: eligible,
     };
+  }
+
+  private folderName(value: string): string {
+    const name = value.trim();
+    if (name.length === 0 || Buffer.byteLength(name, 'utf8') > 512) {
+      throw new SourceFolderConflict('Source folder and display names must be 1—512 UTF-8 bytes');
+    }
+    return name;
   }
 
   private requireConfigurationStore(): ConfigurationStore {

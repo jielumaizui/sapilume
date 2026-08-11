@@ -126,9 +126,16 @@ export class DurableWorkRunner {
     }
     this.laneBusy.add(lane);
     try {
-      const attempted = await this.runLanePass(lane, signal);
-      this.laneFailureActive.delete(lane);
-      this.reportPass(lane, attempted);
+      while (!signal.aborted) {
+        const passAttempted = await this.runLanePass(lane, signal);
+        this.laneFailureActive.delete(lane);
+        this.reportPass(lane, passAttempted);
+        if (passAttempted === 0 || signal.aborted) break;
+        // A busy lane keeps draining without the fixed polling delay, but a
+        // batch boundary always gives HTTP and the independently timed lanes
+        // a chance to run.
+        await new Promise<void>((resolveYield) => setImmediate(resolveYield));
+      }
     } catch (error) {
       // One persistent diagnostic per failure streak; the lane retries on its
       // next tick and the other lanes are never touched.

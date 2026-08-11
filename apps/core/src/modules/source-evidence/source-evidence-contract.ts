@@ -31,6 +31,26 @@ export const SourceRecordSchema = z
   .strict();
 export type SourceRecord = z.infer<typeof SourceRecordSchema>;
 
+export const SourceOrganizationRecordSchema = z.object({
+  sourceId: z.string().min(1),
+  displayName: z.string().min(1).max(512).nullable(),
+  folderId: z.string().min(1).nullable(),
+  observedPathHint: z.string().min(1).nullable(),
+  organizationRevision: z.number().int().min(1),
+  updatedAtMs: z.number().int().nonnegative(),
+}).strict();
+export type SourceOrganizationRecord = z.infer<typeof SourceOrganizationRecordSchema>;
+
+export const SourceFolderRecordSchema = z.object({
+  folderId: z.string().min(1),
+  parentFolderId: z.string().min(1).nullable(),
+  displayName: z.string().min(1).max(512),
+  folderRevision: z.number().int().min(1),
+  createdAtMs: z.number().int().nonnegative(),
+  updatedAtMs: z.number().int().nonnegative(),
+}).strict();
+export type SourceFolderRecord = z.infer<typeof SourceFolderRecordSchema>;
+
 export const RevisionKindSchema = z.enum([
   'USER_PROMPT_SUBMITTED',
   'ASSISTANT_STOP_OBSERVED',
@@ -136,23 +156,6 @@ export const EvidenceSpanJoinSchema = z
   })
   .strict();
 export type EvidenceSpanJoin = z.infer<typeof EvidenceSpanJoinSchema>;
-
-export const EvidenceContentJoinSchema = z
-  .object({
-    evidenceId: z.string().min(1),
-    sourceRevisionId: z.string().min(1),
-    sourceId: z.string().min(1),
-    revisionSeq: z.number().int().min(1),
-    fragmentOrdinal: z.number().int().nonnegative(),
-    role: EvidenceRoleSchema,
-    contentId: z.string().min(1),
-    lifecycleState: SourceLifecycleStateSchema,
-    occurredAtMs: z.number().int().nonnegative().nullable(),
-    capturedAtMs: z.number().int().nonnegative().nullable(),
-    committedAtMs: z.number().int().nonnegative(),
-  })
-  .strict();
-export type EvidenceContentJoin = z.infer<typeof EvidenceContentJoinSchema>;
 
 export const CaptureConversationCommandSchema = z
   .object({
@@ -383,6 +386,10 @@ export const FileImportReceiptSchema = z
     importRequestId: z.string().min(1),
     userId: z.string().min(1),
     sourceId: z.string().min(1),
+    sourceRevisionId: z.string().min(1),
+    expectedSourceRevisionId: z.string().min(1).nullable(),
+    evidenceId: z.string().min(1),
+    primaryEvidenceSpanId: z.string().min(1),
     fileOriginId: z.string().min(1),
     mode: ImportFileModeSchema,
     originalSha256: z.string().regex(/^sha256:[a-f0-9]{64}$/).nullable(),
@@ -399,18 +406,42 @@ export type FileImportReceipt = z.infer<typeof FileImportReceiptSchema>;
 export const IngestFileCommandSchema = z
   .object({
     importRequestId: z.string().min(1),
-    fileOriginId: z.string().min(1),
+    fileOriginId: z.string().min(1).nullable(),
     userId: z.string().min(1),
     mode: ImportFileModeSchema,
     displayName: z.string().min(1).max(512),
     permissionGeneration: z.number().int().nonnegative(),
     originalSha256: z.string().regex(/^sha256:[a-f0-9]{64}$/),
     canonicalSha256: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-    canonicalText: z.string(),
+    canonicalBytes: z.instanceof(Buffer),
+    target: z.object({
+      sourceId: z.string().min(1),
+      expectedSourceRevisionId: z.string().min(1),
+    }).strict().nullable(),
     receivedAtMs: z.number().int().nonnegative(),
   })
-  .strict();
+  .strict()
+  .superRefine((command, context) => {
+    if (command.target === null && command.fileOriginId === null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['fileOriginId'],
+        message: 'new FILE Source requires an opaque file origin',
+      });
+    }
+  });
 export type IngestFileCommand = z.infer<typeof IngestFileCommandSchema>;
+
+export interface PreparedFileIngestion {
+  readonly command: IngestFileCommand;
+  readonly spans: readonly {
+    readonly startUtf8Byte: number;
+    readonly endUtf8Byte: number;
+    readonly quoteSha256: string;
+    readonly lineStart: number;
+    readonly lineEnd: number;
+  }[];
+}
 
 export type SourceFileImportCommit = {
   readonly outcome: 'COMMITTED' | 'REPLAYED';

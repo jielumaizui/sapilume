@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
+import { scheduler } from 'node:timers/promises';
 import { z } from 'zod';
 import type {
   CaptureConversationCommand,
@@ -22,6 +23,10 @@ export const ImportManualFileCommandSchema = z
     declaredContentType: z.string().min(1).max(200),
     bytes: z.instanceof(Buffer),
     maxSizeBytes: z.number().int().min(1),
+    target: z.object({
+      sourceId: z.string().min(1),
+      expectedSourceRevisionId: z.string().min(1),
+    }).strict().nullable().default(null),
   })
   .strict();
 export type ImportManualFileCommand = z.infer<typeof ImportManualFileCommandSchema>;
@@ -105,7 +110,7 @@ export class SourceIngestion {
    * identity; a tombstoned turn is rejected by the owner.
    */
   captureAcceptedConversationEvent(command: CaptureConversationCommand): SourceCommitResult {
-    return this.sourceEvidence.captureConversation(command);
+    return this.sourceEvidence.connectorCapture.capture(command);
   }
 
   /**
@@ -115,7 +120,7 @@ export class SourceIngestion {
    * BOM is stripped; every other byte is preserved. The path is neither an
    * input nor an output of this command.
    */
-  importManualFile(rawCommand: unknown): SourceFileImportResult {
+  async importManualFile(rawCommand: unknown): Promise<SourceFileImportResult> {
     if (this.fileImport === null) {
       throw new Error('file import is not wired for this SourceIngestion');
     }
@@ -132,6 +137,9 @@ export class SourceIngestion {
     // The basename's extension and the declared MIME must agree; anything
     // else (including a mismatched pair) is rejected before any byte read.
     const baseName = input.fileName.replaceAll('\\', '/').split('/').pop() ?? '';
+    if (Buffer.byteLength(baseName, 'utf8') > 512) {
+      throw new SourceFileImportInvalid('the file name exceeds 512 UTF-8 bytes');
+    }
     const extension = /\.([a-z0-9]+)$/i.exec(baseName)?.[1]?.toLowerCase();
     const declaredMime = input.declaredContentType.split(';', 1)[0]?.trim().toLowerCase();
     const allowedMimes = extension === undefined ? undefined : EXTENSION_MIME_WHITELIST[extension];
@@ -167,68 +175,61 @@ export class SourceIngestion {
         | 'UTF8_BOM_STRIPPED'
         | 'IDENTITY',
     };
-    const canonicalText = canonical.toString('utf8');
-
+    // Multipart collection, validation and hashing are one bounded CPU phase.
+    // Yield before SourceEvidence performs its independent owner validation so
+    // a 10 MiB import does not monopolize the loopback Core event loop.
+    await scheduler.wait(0);
     const fileImport = this.fileImport;
+    const generatedFileOriginId = input.target === null ? randomUUID() : null;
+    const prepared = await this.sourceEvidence.prepareFileIngestion({
+      importRequestId: input.importRequestId,
+      fileOriginId: generatedFileOriginId,
+      permissionGeneration: 0,
+      mode: input.mode,
+      userId: input.userId,
+      displayName: baseName,
+      originalSha256: facts.originalSha256,
+      canonicalSha256: facts.canonicalSha256,
+      canonicalBytes: canonical,
+      target: input.target,
+      receivedAtMs: Date.now(),
+    });
     return fileImport.transact(() => {
       const existing = this.sourceEvidence.findImportByRequestId(input.importRequestId);
-      if (existing !== null) {
-        const replay = this.sourceEvidence.ingestFile({
-          importRequestId: input.importRequestId,
-          fileOriginId: existing.fileOriginId,
-          userId: input.userId,
-          mode: input.mode,
-          displayName: baseName,
-          permissionGeneration: 0,
-          originalSha256: facts.originalSha256,
-          canonicalSha256: facts.canonicalSha256,
-          canonicalText,
-          receivedAtMs: Date.now(),
-        });
-        if (replay.distillationOperationId !== null && existing.terminalResult === null) {
+      const permissionGeneration = existing === null
+        ? fileImport.grantFileImportUse({
+            userId: input.userId,
+            operationId: input.importRequestId,
+          }).generation
+        : 0;
+      const committed = this.sourceEvidence.commitPreparedFile({
+        ...prepared,
+        command: {
+          ...prepared.command,
+          fileOriginId: input.target === null
+            ? existing?.fileOriginId ?? generatedFileOriginId
+            : null,
+          permissionGeneration,
+        },
+      });
+      if (committed.outcome === 'REPLAYED') {
+        if (committed.distillationOperationId !== null && existing?.terminalResult === null) {
           const terminalResult = fileImport.readDistillationTerminalResult(
-            replay.distillationOperationId,
+            committed.distillationOperationId,
           );
           if (terminalResult !== null) {
             this.sourceEvidence.bindImportDistillationTerminalResult(
               input.importRequestId,
-              replay.distillationOperationId,
+              committed.distillationOperationId,
               terminalResult,
             );
           }
         }
-        return {
-          outcome: replay.outcome,
-          sourceId: replay.sourceId,
-          sourceRevisionId: replay.sourceRevisionId,
-          evidenceId: replay.evidenceId,
-          evidenceSpanId: replay.evidenceSpanId,
-          mode: input.mode,
-          distillationOperationId: replay.distillationOperationId,
-          ...facts,
-        };
       }
-      const fileOriginId = randomUUID();
-      const grant = fileImport.grantFileImportUse({
-        userId: input.userId,
-        operationId: input.importRequestId,
-      });
-      const committed = this.sourceEvidence.ingestFile({
-        importRequestId: input.importRequestId,
-        fileOriginId,
-        permissionGeneration: grant.generation,
-        mode: input.mode,
-        userId: input.userId,
-        displayName: baseName,
-        originalSha256: facts.originalSha256,
-        canonicalSha256: facts.canonicalSha256,
-        canonicalText,
-        receivedAtMs: Date.now(),
-      });
       const distillationOperationId =
-        input.mode === 'IMPORT_AND_DISTILL'
+        committed.outcome === 'COMMITTED' && input.mode === 'IMPORT_AND_DISTILL'
           ? fileImport.enqueueDistillation({ sourceRevisionId: committed.sourceRevisionId })
-          : null;
+          : committed.distillationOperationId;
       if (distillationOperationId !== null) {
         this.sourceEvidence.bindImportDistillationOperation(
           input.importRequestId,

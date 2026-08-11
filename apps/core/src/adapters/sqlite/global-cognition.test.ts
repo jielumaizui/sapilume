@@ -108,6 +108,21 @@ function setup(): {
   return { database, repository };
 }
 
+function sourceDeletionSnapshot(
+  repository: SqliteCognitionRepository,
+  sourceRevisionIds: readonly string[],
+) {
+  const candidates = repository.countExclusiveSourceDeletionCandidates(sourceRevisionIds);
+  if (candidates.overflow) return { watermark: candidates.watermark, overflow: true, items: [] } as const;
+  const snapshot = repository.materializeExclusiveSourceDeletionSnapshot({
+    sourceRevisionIds,
+    expectedWatermark: candidates.watermark,
+    expectedCount: candidates.count,
+  });
+  if (snapshot === null) throw new Error('test snapshot drifted without a concurrent writer');
+  return snapshot;
+}
+
 function insertFinalRevision(
   repository: SqliteCognitionRepository,
   cognitionId: string,
@@ -136,6 +151,59 @@ function insertFinalRevision(
 }
 
 describe('global Cognition owner and schema', () => {
+  it('advances the owner watermark once per committed head mutation', () => {
+    const { repository } = setup();
+    expect(repository.cognitionHeadIdentity()).toEqual({
+      watermark: 0,
+      currentHeadDigest: createHash('sha256').digest('hex'),
+      activeHeadCount: 0,
+    });
+    insertFinalRevision(repository, 'watermark-cognition', 'watermark-r1', 'WorldClaim');
+    expect(repository.cognitionHeadIdentity().watermark).toBe(1);
+    const firstHead = repository.cognitionHeadIdentity();
+    expect(firstHead).toMatchObject({ watermark: 1, activeHeadCount: 1 });
+    expect(firstHead.currentHeadDigest).toMatch(/^[0-9a-f]{64}$/u);
+    expect(firstHead.currentHeadDigest).not.toBe(createHash('sha256').digest('hex'));
+
+    repository.insertRevisionSuccessor({
+      revisionId: 'watermark-r2',
+      cognitionId: 'watermark-cognition',
+      revisionNo: 2,
+      statement: 'revised statement',
+      type: 'WorldClaim',
+      applicability: broadApplicability,
+      allowedInfluence: ['RETRIEVAL'],
+      temporalValidity: { kind: 'STANDING' },
+      uncertainty: 0.1,
+      assertion: 'AUTO_DERIVED',
+      createdByOperationId: 'operation-1',
+      parentRevisionId: 'watermark-r1',
+      parentRelation: 'REVISES',
+      revisionLifecycle: 'ACTIVE',
+      basisSpanRefs: [{
+        evidenceSpanId: 'span-1',
+        sourceRevisionId: 'source-revision-1',
+        ordinal: 0,
+      }],
+      createdAtMs: 3,
+    });
+    expect(repository.cognitionHeadIdentity().watermark).toBe(1);
+    expect(repository.compareAndSwapHead(
+      'watermark-cognition',
+      'not-the-current-head',
+      'watermark-r2',
+    )).toBe(false);
+    expect(repository.cognitionHeadIdentity()).toEqual(firstHead);
+    expect(repository.compareAndSwapHead(
+      'watermark-cognition',
+      'watermark-r1',
+      'watermark-r2',
+    )).toBe(true);
+    const secondHead = repository.cognitionHeadIdentity();
+    expect(secondHead).toMatchObject({ watermark: 2, activeHeadCount: 1 });
+    expect(secondHead.currentHeadDigest).not.toBe(firstHead.currentHeadDigest);
+  });
+
   it('persists an explicit resolved target with an empty context window', () => {
     const { database, repository } = setup();
     repository.updateTriggerTargetRefs(
@@ -276,6 +344,199 @@ describe('global Cognition owner and schema', () => {
       createdByOperationId: 'operation-1',
       createdAtMs: 4,
     })).toThrow();
+  });
+
+  it('selects only exclusive BASIS heads and retracts the frozen set in batches', () => {
+    const { database, repository } = setup();
+    database.run(
+      `INSERT INTO se_sources
+         (source_id, user_id, source_kind, stable_origin_key, source_generation,
+          lifecycle_state, created_at_ms)
+       VALUES ('source-2', 'user-1', 'FILE', ?, 1, 'ACTIVE', 1)`,
+      Buffer.from('source-origin-2'),
+    );
+    database.run(
+      `INSERT INTO se_source_revisions
+         (source_revision_id, source_id, revision_seq, revision_kind, completeness,
+          permission_generation_observed, deletion_generation_observed, committed_at_ms)
+       VALUES ('source-revision-2', 'source-2', 1, 'FILE_IMPORTED', 'COMPLETE', 0, 0, 1)`,
+    );
+    database.run(
+      `INSERT INTO se_evidence
+         (evidence_id, source_revision_id, role, fragment_ordinal, created_at_ms)
+       VALUES ('evidence-2', 'source-revision-2', 'DOCUMENT', 0, 1)`,
+    );
+    database.run(
+      `INSERT INTO se_evidence_spans
+         (evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte, quote_sha256, created_at_ms)
+       VALUES ('span-2', 'evidence-2', 0, 4, ?, 1)`,
+      createHash('sha256').update('test').digest('hex'),
+    );
+    insertFinalRevision(repository, 'exclusive', 'exclusive-r1', 'WorldClaim');
+    insertFinalRevision(repository, 'mixed', 'mixed-r1', 'WorldClaim');
+    database.run(
+      `INSERT INTO se_evidence_spans
+         (evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte, quote_sha256, created_at_ms)
+       VALUES ('span-1-second', 'evidence-1', 1, 4, ?, 1)`,
+      createHash('sha256').update('est').digest('hex'),
+    );
+    database.run(
+      `INSERT INTO cg_revision_evidence
+         (cognitive_revision_id, evidence_span_id, source_revision_id, link_role, ordinal)
+       VALUES ('exclusive-r1', 'span-1-second', 'source-revision-1', 'BASIS', 1)`,
+    );
+    database.run(
+      `INSERT INTO cg_revision_evidence
+         (cognitive_revision_id, evidence_span_id, source_revision_id, link_role, ordinal)
+       VALUES ('mixed-r1', 'span-2', 'source-revision-2', 'BASIS', 1)`,
+    );
+
+    const canonicalStatement = '界'.repeat(1_365);
+    database.run(
+      `UPDATE cg_revisions SET statement = ? WHERE cognitive_revision_id = 'exclusive-r1'`,
+      canonicalStatement,
+    );
+
+    const snapshot = sourceDeletionSnapshot(repository, ['source-revision-1']);
+    expect(snapshot.items).toEqual([expect.objectContaining({
+      cognitionId: 'exclusive',
+      currentRevisionId: 'exclusive-r1',
+      cognitionType: 'WorldClaim',
+      basisCount: 2,
+    })]);
+    expect(Buffer.byteLength(snapshot.items[0]!.statementExcerpt, 'utf8')).toBeLessThanOrEqual(512);
+    expect(snapshot.items[0]).not.toHaveProperty('head');
+    expect(snapshot.items[0]).not.toHaveProperty('evidenceRefs');
+
+    repository.insertTrigger({
+      triggerId: 'cascade-trigger',
+      kind: 'USER_REVISION',
+      sourceRevisionId: null,
+      observedDeletionGeneration: 0,
+      processorVersion: 'global-source-cascade-v1',
+      priority: 100,
+      createdAtMs: 4,
+    });
+    repository.insertOperation({
+      operationId: 'cascade-operation',
+      triggerId: 'cascade-trigger',
+      state: 'completed',
+      inputDigest: 'sha256:test',
+      permissionSnapshot: null,
+      interpretationRounds: 0,
+      retryCount: 0,
+      nextRunAtMs: null,
+      waitingDeadlineMs: null,
+      lastErrorCode: null,
+      claimToken: null,
+      claimedAtMs: null,
+      leaseUntilMs: null,
+      resultRevisionId: null,
+      failureCode: null,
+      createdAtMs: 4,
+      updatedAtMs: 4,
+      terminalAtMs: 4,
+    });
+    repository.retractExclusiveSourceCognitions({
+      operationId: 'cascade-operation',
+      items: snapshot.items,
+      createdAtMs: 4,
+    });
+
+    expect(database.get(
+      `SELECT cognition.lifecycle_state, cognition.current_revision_id, revision.statement
+       FROM cg_cognitions AS cognition
+       JOIN cg_revisions AS revision ON revision.cognitive_revision_id = cognition.current_revision_id
+       WHERE cognition.cognition_id = 'exclusive'`,
+    )).toMatchObject({ lifecycle_state: 'WITHDRAWN', statement: canonicalStatement });
+    expect(database.get(
+      `SELECT lifecycle_state, current_revision_id FROM cg_cognitions WHERE cognition_id = 'mixed'`,
+    )).toEqual({ lifecycle_state: 'ACTIVE', current_revision_id: 'mixed-r1' });
+    expect(database.get(
+      `SELECT relation FROM cg_revision_parents WHERE parent_revision_id = 'exclusive-r1'`,
+    )).toEqual({ relation: 'RETRACTS' });
+    expect(database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM cg_revision_evidence
+       WHERE cognitive_revision_id <> 'exclusive-r1'
+         AND cognitive_revision_id IN (
+           SELECT current_revision_id FROM cg_cognitions WHERE cognition_id = 'exclusive'
+         )`,
+    )?.count).toBe(2);
+  });
+
+  it('retracts a multi-batch cascade atomically from canonical heads', () => {
+    const { database, repository } = setup();
+    database.exec(`
+      WITH RECURSIVE seq(value) AS (
+        SELECT 1 UNION ALL SELECT value + 1 FROM seq WHERE value < 1001
+      )
+      INSERT INTO cg_cognitions (cognition_id, lifecycle_state, current_revision_id, created_at_ms)
+      SELECT 'batch-cognition-' || value, 'ACTIVE', NULL, 3 FROM seq;
+
+      WITH RECURSIVE seq(value) AS (
+        SELECT 1 UNION ALL SELECT value + 1 FROM seq WHERE value < 1001
+      )
+      INSERT INTO cg_revisions (
+        cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
+        applicability_json, allowed_influence_json, temporal_validity, uncertainty,
+        assertion_status, created_by_operation_id, lifecycle_state, created_at_ms
+      )
+      SELECT 'batch-revision-' || value, 'batch-cognition-' || value, 1,
+             'canonical statement ' || value, 'WorldClaim',
+             '{"summary":"batch","activities":[],"objects":[],"toolsTechnologies":[],"environments":[],"audiences":[]}',
+             '["RETRIEVAL"]', 'STANDING', 0.1, 'AUTO_DERIVED', 'operation-1', 'ACTIVE', 3
+      FROM seq;
+
+      WITH RECURSIVE seq(value) AS (
+        SELECT 1 UNION ALL SELECT value + 1 FROM seq WHERE value < 1001
+      )
+      INSERT INTO cg_revision_evidence (
+        cognitive_revision_id, evidence_span_id, source_revision_id, link_role, ordinal
+      )
+      SELECT 'batch-revision-' || value, 'span-1', 'source-revision-1', 'BASIS', 0 FROM seq;
+
+      UPDATE cg_cognitions
+      SET current_revision_id = 'batch-revision-' || substr(cognition_id, length('batch-cognition-') + 1)
+      WHERE cognition_id LIKE 'batch-cognition-%';
+    `);
+    const snapshot = sourceDeletionSnapshot(repository, ['source-revision-1']);
+    const items = snapshot.items.filter(({ cognitionId }) => cognitionId.startsWith('batch-cognition-'));
+    expect(items).toHaveLength(1_001);
+    const watermarkBeforeRetraction = repository.cognitionHeadIdentity().watermark;
+
+    repository.insertTrigger({
+      triggerId: 'batch-cascade-trigger', kind: 'USER_REVISION', sourceRevisionId: null,
+      observedDeletionGeneration: 0, processorVersion: 'global-source-cascade-v1',
+      priority: 100, createdAtMs: 4,
+    });
+    repository.insertOperation({
+      operationId: 'batch-cascade-operation', triggerId: 'batch-cascade-trigger', state: 'completed',
+      inputDigest: 'sha256:batch', permissionSnapshot: null, interpretationRounds: 0,
+      retryCount: 0, nextRunAtMs: null, waitingDeadlineMs: null, lastErrorCode: null,
+      claimToken: null, claimedAtMs: null, leaseUntilMs: null, resultRevisionId: null,
+      failureCode: null, createdAtMs: 4, updatedAtMs: 4, terminalAtMs: 4,
+    });
+    repository.retractExclusiveSourceCognitions({
+      operationId: 'batch-cascade-operation', items, createdAtMs: 4,
+    });
+
+    expect(repository.cognitionHeadIdentity().watermark).toBe(watermarkBeforeRetraction + 1);
+    expect(database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM cg_cognitions
+       WHERE cognition_id LIKE 'batch-cognition-%' AND lifecycle_state = 'WITHDRAWN'`,
+    )?.count).toBe(1_001);
+    expect(database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM cg_revision_parents
+       WHERE cognitive_revision_id IN (
+         SELECT current_revision_id FROM cg_cognitions WHERE cognition_id LIKE 'batch-cognition-%'
+       )`,
+    )?.count).toBe(1_001);
+    expect(database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM cg_revision_evidence
+       WHERE cognitive_revision_id IN (
+         SELECT current_revision_id FROM cg_cognitions WHERE cognition_id LIKE 'batch-cognition-%'
+       )`,
+    )?.count).toBe(1_001);
   });
 
   it('accepts NARROWS only for a strict typed applicability subset', () => {

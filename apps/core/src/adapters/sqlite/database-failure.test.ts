@@ -9,6 +9,14 @@ vi.mock('better-sqlite3', () => ({
   default: class FailingDatabase {
     readonly open = true;
 
+    function(): this {
+      return this;
+    }
+
+    aggregate(): this {
+      return this;
+    }
+
     pragma(source: string): string {
       if (source === 'foreign_keys = ON') {
         throw new Error('pragma initialization failed');

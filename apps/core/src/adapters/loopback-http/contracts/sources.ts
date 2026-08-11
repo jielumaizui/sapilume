@@ -2,6 +2,14 @@ import { z } from 'zod';
 import { DataUseOverviewSchema } from './data-lifecycle.js';
 import { ReadModelMetaSchema } from './read-model.js';
 
+const SourceOrganizationNameCommandSchema = z.string().max(512).refine(
+  (value) => {
+    const bytes = new TextEncoder().encode(value.trim()).byteLength;
+    return bytes >= 1 && bytes <= 512;
+  },
+  'the normalized name must be 1-512 UTF-8 bytes',
+);
+
 export const SourceFileImportResponseSchema = z.object({
   outcome: z.enum(['COMMITTED', 'REPLAYED']),
   sourceId: z.string().min(1),
@@ -26,6 +34,9 @@ export const SourceLibraryRowSchema = z.object({
   latestRevisionSeq: z.number().int().min(1),
   latestRevisionKind: z.string().min(1),
   displayName: z.string().min(1).nullable(),
+  folderId: z.string().min(1).nullable(),
+  folderPath: z.string().min(1).nullable(),
+  organizationRevision: z.number().int().min(1),
   receivedAtMs: z.number().int().nonnegative(),
   sourceGeneration: z.number().int().min(1),
   lifecycleState: z.enum(['ACTIVE', 'DELETE_PENDING', 'CONTENT_REMOVED']),
@@ -37,6 +48,7 @@ export const SourceLibraryRowSchema = z.object({
 export const SourceLibraryResponseSchema = z.object({
   rows: z.array(SourceLibraryRowSchema).max(120),
   nextCursor: z.string().min(1).nullable(),
+  exactQuoteReadiness: z.enum(['CURRENT', 'UPDATING', 'FAILED']),
   readModel: ReadModelMetaSchema,
 }).strict();
 export type SourceLibraryResponse = z.infer<typeof SourceLibraryResponseSchema>;
@@ -67,6 +79,11 @@ export const SourceDetailResponseSchema = z.object({
   sourceKind: z.enum(['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND']),
   sourceGeneration: z.number().int().min(1),
   lifecycleState: z.enum(['ACTIVE', 'DELETE_PENDING', 'CONTENT_REMOVED']),
+  organization: z.object({
+    displayName: z.string().min(1).max(512).nullable(),
+    folderId: z.string().min(1).nullable(),
+    organizationRevision: z.number().int().min(1),
+  }).strict().nullable(),
   latestRevision: z.object({
     sourceRevisionId: z.string().min(1),
     revisionSeq: z.number().int().min(1),
@@ -76,24 +93,117 @@ export const SourceDetailResponseSchema = z.object({
   spans: z.array(EvidenceCoordinatesSchema.extend({
     role: z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT', 'OBSERVATION', 'COMMAND']),
     quote: z.string(),
-  }).strict()).max(10_000),
+  }).strict()).max(101),
+  evidenceSpanCount: z.number().int().nonnegative(),
+  nextSpanCursor: z.string().min(1).nullable(),
   focusedSpanId: z.string().min(1).nullable(),
 }).strict();
 export type SourceDetailResponse = z.infer<typeof SourceDetailResponseSchema>;
 
-export const SourceDeletePreviewResponseSchema = z.object({
+export const SourceFolderSchema = z.object({
+  folderId: z.string().min(1),
+  parentFolderId: z.string().min(1).nullable(),
+  displayName: z.string().min(1).max(512),
+  folderRevision: z.number().int().min(1),
+}).strict();
+export type SourceFolder = z.infer<typeof SourceFolderSchema>;
+export const SourceFoldersResponseSchema = z.object({ folders: z.array(SourceFolderSchema) }).strict();
+export type SourceFoldersResponse = z.infer<typeof SourceFoldersResponseSchema>;
+export const CreateSourceFolderCommandSchema = z.object({
+  parentFolderId: z.string().min(1).nullable(),
+  displayName: SourceOrganizationNameCommandSchema,
+}).strict();
+export const UpdateSourceFolderCommandSchema = CreateSourceFolderCommandSchema.extend({
+  expectedFolderRevision: z.number().int().min(1),
+}).strict();
+export const DeleteSourceFolderCommandSchema = z.object({
+  expectedFolderRevision: z.number().int().min(1),
+}).strict();
+export const OrganizeSourceCommandSchema = z.object({
+  displayName: SourceOrganizationNameCommandSchema.nullable(),
+  folderId: z.string().min(1).nullable(),
+  expectedOrganizationRevision: z.number().int().min(1),
+}).strict();
+export const SourceOrganizationResponseSchema = z.object({
   sourceId: z.string().min(1),
-  operationKind: z.literal('DELETE_SOURCE_KEEP_COGNITION'),
-  sourceGeneration: z.number().int().min(1),
-  cognitionPolicy: z.literal('KEEP_COGNITION'),
-  provenanceAfterDeletion: z.literal('DEGRADED_OR_MISSING'),
-  physicalCleanup: z.literal('BACKGROUND'),
+  displayName: z.string().min(1).max(512).nullable(),
+  folderId: z.string().min(1).nullable(),
+  organizationRevision: z.number().int().min(1),
 }).strict();
+export type SourceOrganizationResponse = z.infer<typeof SourceOrganizationResponseSchema>;
+export const SourceFolderDeleteResponseSchema = z.object({ deleted: z.literal(true) }).strict();
+
+export const SourceDeletePreviewItemSchema = z.object({
+  ordinal: z.number().int().nonnegative(),
+  cognitionId: z.string().min(1),
+  currentRevisionId: z.string().min(1),
+  cognitionType: z.string().min(1),
+  statementExcerpt: z.string().max(512),
+  action: z.literal('RETRACT'),
+  provenanceHealth: z.enum(['HEALTHY', 'DEGRADED', 'MISSING']),
+  basisCount: z.number().int().positive(),
+}).strict();
+export type SourceDeletePreviewItem = z.infer<typeof SourceDeletePreviewItemSchema>;
+
+export const SourceDeletePreviewCommandSchema = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('DELETE_SOURCE_KEEP_COGNITION'),
+    expectedSourceGeneration: z.number().int().min(1),
+  }).strict(),
+  z.object({
+    mode: z.literal('DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS'),
+    requestId: z.string().min(1).max(256),
+    expectedSourceGeneration: z.number().int().min(1),
+  }).strict(),
+]);
+export const SourceDeletePreviewResponseSchema = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('DELETE_SOURCE_KEEP_COGNITION'),
+    sourceId: z.string().min(1),
+    sourceGeneration: z.number().int().min(1),
+    cognitionPolicy: z.literal('KEEP_COGNITION'),
+    provenanceAfterDeletion: z.literal('DEGRADED_OR_MISSING'),
+    physicalCleanup: z.literal('BACKGROUND'),
+  }).strict(),
+  z.object({
+    mode: z.literal('DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS'),
+    previewId: z.string().min(1),
+    sourceId: z.string().min(1),
+    sourceDisplayName: z.string().min(1).max(512).nullable(),
+    sourceGeneration: z.number().int().min(1),
+    deletionGeneration: z.number().int().nonnegative(),
+    cognitionWatermark: z.number().int().nonnegative(),
+    currentHeadDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+    candidateDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+    candidateCount: z.number().int().nonnegative().max(50_000),
+    candidateBytes: z.number().int().nonnegative().max(32 * 1024 * 1024),
+    deleteCount: z.number().int().nonnegative().max(50_000),
+    degradeCount: z.number().int().nonnegative(),
+    keepCount: z.number().int().nonnegative(),
+    createdAtMs: z.number().int().nonnegative(),
+    expiresAtMs: z.number().int().positive(),
+    items: z.array(SourceDeletePreviewItemSchema).max(100),
+    nextOrdinal: z.number().int().nonnegative().nullable(),
+  }).strict(),
+]);
 export type SourceDeletePreviewResponse = z.infer<typeof SourceDeletePreviewResponseSchema>;
-export const SourceDeleteCommandSchema = z.object({
-  expectedSourceGeneration: z.number().int().min(1),
-  confirm: z.literal(true),
+export const SourceDeletePreviewItemsResponseSchema = z.object({
+  items: z.array(SourceDeletePreviewItemSchema).max(100),
+  nextOrdinal: z.number().int().nonnegative().nullable(),
 }).strict();
+export type SourceDeletePreviewItemsResponse = z.infer<typeof SourceDeletePreviewItemsResponseSchema>;
+export const SourceDeleteCommandSchema = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('DELETE_SOURCE_KEEP_COGNITION'),
+    expectedSourceGeneration: z.number().int().min(1),
+    confirm: z.literal(true),
+  }).strict(),
+  z.object({
+    mode: z.literal('DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS'),
+    previewId: z.string().min(1),
+    confirm: z.literal(true),
+  }).strict(),
+]);
 export const SourceDeleteResponseSchema = z.object({
   sourceId: z.string().min(1),
   operationId: z.string().min(1),
@@ -107,6 +217,7 @@ export type SourceDeleteResponse = z.infer<typeof SourceDeleteResponseSchema>;
 export const SourceDeleteOperationResponseSchema = z.object({
   sourceId: z.string().min(1),
   operationId: z.string().min(1),
+  operationKind: z.enum(['DELETE_SOURCE_KEEP_COGNITION', 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS']),
   deletionGeneration: z.number().int().min(1),
   sourceGeneration: z.number().int().min(1),
   status: z.enum(['pending', 'completed', 'failed']),

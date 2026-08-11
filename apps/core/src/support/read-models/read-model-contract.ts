@@ -30,6 +30,9 @@ export interface SourceLibraryRow {
   readonly latestRevisionSeq: number;
   readonly latestRevisionKind: string;
   readonly displayName: string | null;
+  readonly folderId: string | null;
+  readonly folderPath: string | null;
+  readonly organizationRevision: number;
   readonly receivedAtMs: number;
   readonly sourceGeneration: number;
   readonly lifecycleState: 'ACTIVE' | 'DELETE_PENDING' | 'CONTENT_REMOVED';

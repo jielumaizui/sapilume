@@ -25,21 +25,27 @@ export const SPAN_COLUMNS = `
 `;
 
 export const IMPORT_RECEIPT_SELECT = `SELECT import_request_id, user_id, source_id,
+  source_revision_id, expected_source_revision_id, evidence_id, primary_evidence_span_id,
   file_origin_id, import_mode, original_sha256, canonical_sha256,
   distillation_operation_id, terminal_result, created_at_ms, completed_at_ms,
   source_deleted_at_ms
   FROM se_import_receipts WHERE import_request_id = ?`;
 
 export const IMPORT_RECEIPT_INSERT = `INSERT INTO se_import_receipts (
-  import_request_id, user_id, source_id, file_origin_id, import_mode,
+  import_request_id, user_id, source_id, source_revision_id, expected_source_revision_id, evidence_id,
+  primary_evidence_span_id, file_origin_id, import_mode,
   original_sha256, canonical_sha256, distillation_operation_id, terminal_result,
   created_at_ms, completed_at_ms, source_deleted_at_ms
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL)`;
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL)`;
 
 export function insertImportReceiptRow(db: SqliteDatabase, input: {
   importRequestId: string;
   userId: string;
   sourceId: string;
+  sourceRevisionId: string;
+  expectedSourceRevisionId: string | null;
+  evidenceId: string;
+  primaryEvidenceSpanId: string;
   fileOriginId: string;
   mode: ImportFileMode;
   originalSha256: string;
@@ -52,6 +58,10 @@ export function insertImportReceiptRow(db: SqliteDatabase, input: {
     input.importRequestId,
     input.userId,
     input.sourceId,
+    input.sourceRevisionId,
+    input.expectedSourceRevisionId,
+    input.evidenceId,
+    input.primaryEvidenceSpanId,
     input.fileOriginId,
     input.mode,
     rawSha256(input.originalSha256),
@@ -155,18 +165,28 @@ export const RECOVER_EXPIRED_CONNECTOR_INBOX_SQL = `UPDATE se_connector_inbox
       claimed_at_ms = NULL, lease_until_ms = NULL
   WHERE status = 'running' AND lease_until_ms < ?`;
 
-export const EXACT_QUOTE_CONTENT_JOINS_SQL = `SELECT
-    evidence.evidence_id, evidence.source_revision_id, evidence.role,
-    evidence.fragment_ordinal, evidence.agent_registration_id, evidence.created_at_ms,
-    revision.*, source.lifecycle_state
-  FROM se_evidence AS evidence
-  JOIN se_source_revisions AS revision USING (source_revision_id)
-  JOIN se_sources AS source USING (source_id)
-  JOIN se_content_objects AS content USING (content_id)
-  WHERE source.lifecycle_state = 'ACTIVE' AND content.payload IS NOT NULL
-    AND instr(content.payload, CAST(? AS BLOB)) > 0
-  ORDER BY revision.committed_at_ms, evidence.evidence_id
-  LIMIT 2`;
+export const EXACT_QUOTE_CANDIDATES_SQL = `WITH candidates AS MATERIALIZED (
+    SELECT DISTINCT evidence.evidence_id, revision.source_id, revision.content_id
+    FROM se_evidence AS evidence
+    JOIN se_source_revisions AS revision USING (source_revision_id)
+    JOIN se_sources AS source USING (source_id)
+    JOIN se_content_objects AS content USING (content_id)
+    JOIN se_exact_quote_documents AS document USING (evidence_id, source_revision_id)
+    JOIN se_exact_quote_index_work AS work USING (evidence_id, source_revision_id)
+    JOIN se_exact_quote_index AS search ON search.rowid = document.document_id
+    WHERE se_exact_quote_index MATCH ?
+      AND work.status = 'done'
+      AND source.lifecycle_state = 'ACTIVE' AND content.payload IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM se_source_revisions AS newer
+        WHERE newer.source_id = revision.source_id
+          AND newer.revision_seq > revision.revision_seq
+      )
+    LIMIT 2
+  )
+  SELECT candidates.evidence_id, candidates.source_id, content.payload
+  FROM candidates
+  JOIN se_content_objects AS content USING (content_id)`;
 
 export function spanJoinSql(predicate: string, order: string, limited: boolean): string {
   return `SELECT
@@ -213,6 +233,32 @@ export function removeSourceOwnedContent(
   sourceId: string,
   removedAtMs: number,
 ): void {
+  db.run(
+    `UPDATE se_exact_quote_index_work
+     SET status = 'done', claim_token = NULL, lease_until_ms = NULL,
+         last_error_code = NULL, completed_at_ms = ?
+     WHERE status <> 'done' AND source_revision_id IN (
+       SELECT source_revision_id FROM se_source_revisions WHERE source_id = ?
+     )`,
+    removedAtMs,
+    sourceId,
+  );
+  db.run(
+    `DELETE FROM se_exact_quote_index WHERE rowid IN (
+       SELECT document.document_id
+       FROM se_exact_quote_documents AS document
+       JOIN se_source_revisions AS revision USING (source_revision_id)
+       WHERE revision.source_id = ?
+     )`,
+    sourceId,
+  );
+  db.run(
+    `DELETE FROM se_exact_quote_documents
+     WHERE source_revision_id IN (
+       SELECT source_revision_id FROM se_source_revisions WHERE source_id = ?
+     )`,
+    sourceId,
+  );
   db.run(
     `UPDATE se_content_objects SET payload = NULL, removed_at_ms = ?
      WHERE content_id IN (

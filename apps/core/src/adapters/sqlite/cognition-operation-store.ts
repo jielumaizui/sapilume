@@ -716,4 +716,10 @@ export class CognitionOperationStore {
       throw new CognitionStateCorrupt();
     }
   }
+
+  protected advanceOwnerWatermark(): void {
+    this.requireOne(this.db.run(
+      'UPDATE cg_owner_state SET watermark = watermark + 1 WHERE owner_id = 1',
+    ));
+  }
 }

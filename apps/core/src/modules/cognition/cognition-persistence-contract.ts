@@ -363,6 +363,42 @@ export interface CognitionRevisionHeadRecord {
   readonly deleted: boolean;
 }
 
+export interface ExclusiveSourceCognition {
+  readonly cognitionId: string;
+  readonly currentRevisionId: string;
+  readonly cognitionType: CognitionType;
+  readonly statementExcerpt: string;
+  readonly basisCount: number;
+}
+
+export type ExclusiveSourceCognitionSnapshot =
+  | {
+      readonly watermark: number;
+      readonly overflow: true;
+      readonly items: readonly [];
+    }
+  | {
+      readonly watermark: number;
+      readonly overflow: false;
+      readonly currentHeadDigest: string;
+      readonly deleteCount: number;
+      readonly degradeCount: number;
+      readonly keepCount: number;
+      readonly items: readonly ExclusiveSourceCognition[];
+    };
+
+export interface ExclusiveSourceCognitionCandidates {
+  readonly watermark: number;
+  readonly count: number;
+  readonly overflow: boolean;
+}
+
+export interface CognitionHeadIdentity {
+  readonly watermark: number;
+  readonly currentHeadDigest: string;
+  readonly activeHeadCount: number;
+}
+
 /** F1-07: one verified cross-cognition relation between two revisions. */
 export interface CognitionSemanticRelationInsert {
   readonly relationId: string;
@@ -377,8 +413,25 @@ export interface CognitionSemanticRelationInsert {
 export interface CognitionRepository {
   /** Runs the callback inside one database transaction. */
   transact<T>(operation: () => T): T;
+  /** Complete incrementally maintained identity used for Source cascade CAS. */
+  cognitionHeadIdentity(): CognitionHeadIdentity;
   insertTrigger(record: CognitionTriggerInsert): void;
   insertOperation(record: CognitionOperationInsert): void;
+  /** First bounded phase of the Cognition-only Source cascade snapshot. */
+  countExclusiveSourceDeletionCandidates(
+    sourceRevisionIds: readonly string[],
+  ): ExclusiveSourceCognitionCandidates;
+  /** Second bounded phase; null means the monotonic head watermark moved. */
+  materializeExclusiveSourceDeletionSnapshot(input: {
+    readonly sourceRevisionIds: readonly string[];
+    readonly expectedWatermark: number;
+    readonly expectedCount: number;
+  }): ExclusiveSourceCognitionSnapshot | null;
+  retractExclusiveSourceCognitions(input: {
+    readonly operationId: string;
+    readonly items: readonly ExclusiveSourceCognition[];
+    readonly createdAtMs: number;
+  }): void;
   insertExplicitCommand(record: CognitionExplicitCommandInsert): void;
   getOperation(operationId: string): CognitionOperationRecord | null;
   findCommandByIdempotency(
@@ -512,7 +565,7 @@ export interface CognitionRepository {
 /** The narrow Evidence read the Cognition owner may use. */
 export interface CognitionEvidencePort {
   read(request: EvidenceReadRequest): EvidenceBundle;
-  resolveExactQuote(input: { quote: string }): ExactQuoteResolution;
+  resolveExactQuote(input: { quote: string }): Promise<ExactQuoteResolution>;
   findSourceDeletionTarget(sourceId: string): {
     readonly sourceId: string;
     readonly sourceGeneration: number;

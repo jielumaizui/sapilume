@@ -1,37 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import {
-  DataUseGrantSchema,
-  type DataUseGrant,
-  type DataUseKind,
-  type ParsedGrantDataUseCommand,
-} from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import {
   DataLifecycleStateCorrupt,
   type DataLifecycleRepository,
-  type DeleteSourceKeepCognitionOperation,
+  type SourceDeletionOperation,
   type DeletionBarrier,
   type DeletionTerminalFailure,
   type MaintenanceClaim,
+  type SourceDeletionPreview,
+  type SourceDeletionPreviewItem,
   type SourceDeletionOperationView,
 } from '../../modules/data-lifecycle/data-lifecycle.js';
-import type { SqliteDatabase } from './database.js';
-
-interface GrantRow {
-  permission_id: string;
-  use_kind: string;
-  user_id: string;
-  agent_registration_id: string | null;
-  source_id: string | null;
-  operation_id: string | null;
-  processing_location: string | null;
-  provider_id: string | null;
-  profile_generation: number | null;
-  state: string;
-  generation: number;
-  retention_policy: string;
-  created_at_ms: number;
-  updated_at_ms: number;
-}
+import { SqliteDataUseGrantRepository } from './data-use-grant-repository.js';
 
 interface WorkRow {
   operation_id: string;
@@ -45,6 +24,7 @@ interface WorkRow {
 
 interface OperationViewRow {
   operation_id: string;
+  operation_kind: string;
   source_id: string | null;
   deletion_generation: number | null;
   source_generation: number | null;
@@ -54,10 +34,28 @@ interface OperationViewRow {
   attempts: number | null;
 }
 
-const GRANT_SELECT = `SELECT permission_id, use_kind, user_id, agent_registration_id,
-       source_id, operation_id, processing_location, provider_id, profile_generation,
-       state, generation, retention_policy, created_at_ms, updated_at_ms
-  FROM dl_data_use_grants`;
+interface PreviewRow {
+  preview_id: string;
+  request_id: string;
+  user_id: string;
+  source_id: string;
+  source_display_name: string | null;
+  source_generation: number;
+  deletion_generation: number;
+  cognition_watermark: number;
+  current_head_digest: string;
+  candidate_digest: string;
+  candidate_count: number;
+  candidate_bytes: number;
+  delete_count: number;
+  degrade_count: number;
+  keep_count: number;
+  status: string;
+  created_at_ms: number;
+  expires_at_ms: number;
+  confirmed_at_ms: number | null;
+  lifecycle_operation_id: string | null;
+}
 
 const WORK_SELECT = `SELECT operation.operation_id, participant.participant_name,
        participant.attempts, operation.operation_kind, operation.source_id,
@@ -65,134 +63,26 @@ const WORK_SELECT = `SELECT operation.operation_id, participant.participant_name
   FROM dl_lifecycle_participant_results AS participant
   JOIN dl_lifecycle_operations AS operation ON operation.operation_id = participant.operation_id`;
 
-const VIEW_SELECT = `SELECT operation.operation_id, operation.source_id,
+const VIEW_SELECT = `SELECT operation.operation_id, operation.operation_kind, operation.source_id,
        operation.deletion_generation, operation.source_generation, operation.status,
        failed.participant_name, failed.last_error_code, failed.attempts
   FROM dl_lifecycle_operations AS operation
   LEFT JOIN dl_lifecycle_participant_results AS failed
     ON failed.operation_id = operation.operation_id AND failed.status = 'failed'`;
 
+const PREVIEW_SELECT = `SELECT preview_id, request_id, user_id, source_id, source_display_name,
+       source_generation, deletion_generation, cognition_watermark,
+       current_head_digest, candidate_digest, candidate_count, candidate_bytes,
+       delete_count, degrade_count, keep_count,
+       status, created_at_ms, expires_at_ms, confirmed_at_ms, lifecycle_operation_id
+  FROM dl_source_deletion_previews`;
+
+const PREVIEW_ITEM_INSERT_BATCH_SIZE = 1_000;
+
 /** SQLite adapter for the global DataLifecycle owner; it only accesses dl_* tables. */
-export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
-  constructor(private readonly db: SqliteDatabase) {}
-
-  transact<T>(operation: () => T): T {
-    return this.db.transaction(operation);
-  }
-
-  getUseGeneration(useKind: DataUseKind): number | null {
-    return this.db.get<{ current_generation: number }>(
-      'SELECT current_generation FROM dl_data_use_generations WHERE use_kind = ?',
-      useKind,
-    )?.current_generation ?? null;
-  }
-
-  bumpUseGeneration(useKind: DataUseKind, nowMs: number): number {
-    if (this.db.run(
-      `UPDATE dl_data_use_generations
-       SET current_generation = current_generation + 1, updated_at_ms = ?
-       WHERE use_kind = ?`,
-      nowMs,
-      useKind,
-    ).changes !== 1) throw new DataLifecycleStateCorrupt();
-    const generation = this.getUseGeneration(useKind);
-    if (generation === null || generation < 1) throw new DataLifecycleStateCorrupt();
-    return generation;
-  }
-
-  listGrants(): DataUseGrant[] {
-    return this.db.all<GrantRow>(`${GRANT_SELECT} ORDER BY created_at_ms, permission_id`).map(toGrant);
-  }
-
-  findGrantById(permissionId: string): DataUseGrant | null {
-    const row = this.db.get<GrantRow>(`${GRANT_SELECT} WHERE permission_id = ?`, permissionId);
-    return row === undefined ? null : toGrant(row);
-  }
-
-  findIdenticalGrantedGrant(command: ParsedGrantDataUseCommand): DataUseGrant | null {
-    const row = this.db.get<GrantRow>(
-      `${GRANT_SELECT}
-       WHERE use_kind = ? AND user_id = ? AND state = 'granted'
-         AND agent_registration_id IS ? AND source_id IS ? AND operation_id IS ?
-         AND processing_location IS ? AND provider_id IS ? AND profile_generation IS ?`,
-      command.useKind,
-      command.userId,
-      command.agentRegistrationId,
-      command.sourceId,
-      command.operationId,
-      command.processingLocation,
-      command.providerId,
-      command.profileGeneration,
-    );
-    return row === undefined ? null : toGrant(row);
-  }
-
-  listGrantedGrants(useKind: DataUseKind, userId: string): DataUseGrant[] {
-    return this.db.all<GrantRow>(
-      `${GRANT_SELECT}
-       WHERE use_kind = ? AND user_id = ? AND state = 'granted'
-       ORDER BY created_at_ms, permission_id`,
-      useKind,
-      userId,
-    ).map(toGrant);
-  }
-
-  insertGrant(grant: DataUseGrant): void {
-    const result = this.db.run(
-      `INSERT INTO dl_data_use_grants (
-         permission_id, use_kind, user_id, agent_registration_id, source_id,
-         operation_id, processing_location, provider_id, profile_generation,
-         state, generation, retention_policy, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      grant.permissionId,
-      grant.useKind,
-      grant.userId,
-      grant.agentRegistrationId,
-      grant.sourceId,
-      grant.operationId,
-      grant.processingLocation,
-      grant.providerId,
-      grant.profileGeneration,
-      grant.state,
-      grant.generation,
-      grant.retentionPolicy,
-      grant.createdAtMs,
-      grant.updatedAtMs,
-    );
-    if (result.changes !== 1) throw new DataLifecycleStateCorrupt();
-  }
-
-  revokeGrant(permissionId: string, generation: number, nowMs: number): boolean {
-    return this.db.run(
-      `UPDATE dl_data_use_grants
-       SET state = 'revoked', generation = ?, updated_at_ms = ?
-       WHERE permission_id = ? AND state = 'granted'`,
-      generation,
-      nowMs,
-      permissionId,
-    ).changes === 1;
-  }
-
-  createCompletedRevocation(input: {
-    operationId: string;
-    targetKey: string;
-    useKind: DataUseKind;
-    permissionGeneration: number;
-    nowMs: number;
-  }): void {
-    if (this.db.run(
-      `INSERT INTO dl_lifecycle_operations (
-         operation_id, operation_kind, target_type, target_key, data_use_kind,
-         permission_generation, status, created_at_ms, completed_at_ms
-       ) VALUES (?, 'REVOKE_DATA_USE', 'data_use_scope', ?, ?, ?, 'COMPLETED', ?, ?)`,
-      input.operationId,
-      input.targetKey,
-      input.useKind,
-      input.permissionGeneration,
-      input.nowMs,
-      input.nowMs,
-    ).changes !== 1) throw new DataLifecycleStateCorrupt();
-  }
+export class SqliteDataLifecycleRepository
+  extends SqliteDataUseGrantRepository
+  implements DataLifecycleRepository {
 
   getDeletionGeneration(sourceId: string): number {
     return this.db.get<{ generation: number }>(
@@ -247,7 +137,7 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     ).changes !== 1) throw new DataLifecycleStateCorrupt();
   }
 
-  createSourceDeletion(input: DeleteSourceKeepCognitionOperation & {
+  createSourceDeletion(input: SourceDeletionOperation & {
     participantNames: readonly string[];
     nowMs: number;
   }): void {
@@ -256,8 +146,9 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
       `INSERT INTO dl_lifecycle_operations (
          operation_id, operation_kind, target_type, target_key, source_id,
          deletion_generation, source_generation, status, created_at_ms
-       ) VALUES (?, 'DELETE_SOURCE_KEEP_COGNITION', 'source', ?, ?, ?, ?, 'WAITING', ?)`,
+       ) VALUES (?, ?, 'source', ?, ?, ?, ?, 'WAITING', ?)`,
       input.operationId,
+      input.operationKind,
       input.sourceId,
       input.sourceId,
       input.deletionGeneration,
@@ -277,6 +168,127 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     });
   }
 
+  insertSourceDeletionPreview(
+    preview: SourceDeletionPreview,
+    items: readonly SourceDeletionPreviewItem[],
+  ): void {
+    if (items.length !== preview.candidateCount) throw new DataLifecycleStateCorrupt();
+    this.db.transaction(() => {
+      if (this.db.run(
+        `INSERT INTO dl_source_deletion_previews (
+           preview_id, request_id, user_id, source_id, source_display_name, mode, source_generation,
+           deletion_generation, cognition_watermark, current_head_digest, candidate_digest,
+           candidate_count, candidate_bytes, delete_count, degrade_count, keep_count,
+           status, created_at_ms, expires_at_ms,
+           confirmed_at_ms, lifecycle_operation_id
+         ) VALUES (?, ?, ?, ?, ?, 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        preview.previewId,
+        preview.requestId,
+        preview.userId,
+        preview.sourceId,
+        preview.sourceDisplayName,
+        preview.sourceGeneration,
+        preview.deletionGeneration,
+        preview.cognitionWatermark,
+        preview.currentHeadDigest,
+        preview.candidateDigest,
+        preview.candidateCount,
+        preview.candidateBytes,
+        preview.deleteCount,
+        preview.degradeCount,
+        preview.keepCount,
+        preview.status,
+        preview.createdAtMs,
+        preview.expiresAtMs,
+        preview.confirmedAtMs,
+        preview.lifecycleOperationId,
+      ).changes !== 1) throw new DataLifecycleStateCorrupt();
+      for (let offset = 0; offset < items.length; offset += PREVIEW_ITEM_INSERT_BATCH_SIZE) {
+        const batch = items.slice(offset, offset + PREVIEW_ITEM_INSERT_BATCH_SIZE);
+        const changed = this.db.run(
+          `INSERT INTO dl_source_deletion_preview_items (
+             preview_id, ordinal, cognition_id, current_revision_id, cognition_type,
+             statement_excerpt, action, provenance_health, basis_count
+           )
+           SELECT ?, json_extract(value, '$.ordinal'), json_extract(value, '$.cognitionId'),
+                  json_extract(value, '$.currentRevisionId'), json_extract(value, '$.cognitionType'),
+                  json_extract(value, '$.statementExcerpt'), 'RETRACT',
+                  json_extract(value, '$.provenanceHealth'), json_extract(value, '$.basisCount')
+           FROM json_each(?)`,
+          preview.previewId,
+          JSON.stringify(batch),
+        ).changes;
+        if (changed !== batch.length) throw new DataLifecycleStateCorrupt();
+      }
+    });
+  }
+
+  findSourceDeletionPreview(previewId: string): SourceDeletionPreview | null {
+    const row = this.db.get<PreviewRow>(
+      `${PREVIEW_SELECT} WHERE preview_id = ?`,
+      previewId,
+    );
+    return row === undefined ? null : toPreview(row);
+  }
+
+  findSourceDeletionPreviewByRequest(userId: string, requestId: string): SourceDeletionPreview | null {
+    const row = this.db.get<PreviewRow>(
+      `${PREVIEW_SELECT} WHERE user_id = ? AND request_id = ?`,
+      userId,
+      requestId,
+    );
+    return row === undefined ? null : toPreview(row);
+  }
+
+  listSourceDeletionPreviewItems(
+    previewId: string,
+    afterOrdinal: number,
+    limit: number,
+  ): readonly SourceDeletionPreviewItem[] {
+    if (!Number.isSafeInteger(afterOrdinal) || afterOrdinal < -1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 101) {
+      throw new DataLifecycleStateCorrupt();
+    }
+    return this.db.all<{
+      ordinal: number;
+      cognition_id: string;
+      current_revision_id: string;
+      cognition_type: string;
+      statement_excerpt: string;
+      action: 'RETRACT';
+      provenance_health: 'HEALTHY' | 'DEGRADED' | 'MISSING';
+      basis_count: number;
+    }>(
+      `SELECT ordinal, cognition_id, current_revision_id, cognition_type, statement_excerpt,
+              action, provenance_health, basis_count
+       FROM dl_source_deletion_preview_items
+       WHERE preview_id = ? AND ordinal > ? ORDER BY ordinal LIMIT ?`,
+      previewId,
+      afterOrdinal,
+      limit,
+    ).map((row) => ({
+      ordinal: row.ordinal,
+      cognitionId: row.cognition_id,
+      currentRevisionId: row.current_revision_id,
+      cognitionType: row.cognition_type,
+      statementExcerpt: row.statement_excerpt,
+      action: row.action,
+      provenanceHealth: row.provenance_health,
+      basisCount: row.basis_count,
+    }));
+  }
+
+  confirmSourceDeletionPreview(previewId: string, operationId: string, nowMs: number): boolean {
+    return this.db.run(
+      `UPDATE dl_source_deletion_previews
+       SET status = 'CONFIRMED', confirmed_at_ms = ?, lifecycle_operation_id = ?
+       WHERE preview_id = ? AND status = 'ACTIVE' AND expires_at_ms > ?`,
+      nowMs,
+      operationId,
+      previewId,
+      nowMs,
+    ).changes === 1;
+  }
+
   claimDue(nowMs: number, limit: number, leaseMs: number): MaintenanceClaim[] {
     if (!Number.isSafeInteger(limit) || limit < 0) throw new DataLifecycleStateCorrupt();
     return this.db.transaction(() => {
@@ -285,7 +297,7 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
          FROM dl_lifecycle_participant_results AS candidate
          JOIN dl_lifecycle_operations AS operation ON operation.operation_id = candidate.operation_id
          WHERE candidate.status = 'pending' AND candidate.due_at_ms <= ?
-           AND operation.operation_kind = 'DELETE_SOURCE_KEEP_COGNITION'
+           AND operation.operation_kind IN ('DELETE_SOURCE_KEEP_COGNITION', 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS')
            AND operation.status IN ('WAITING', 'PARTIAL')
            AND NOT EXISTS (
              SELECT 1 FROM dl_lifecycle_participant_results AS earlier
@@ -353,7 +365,7 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
   }
 
   claimedWork(claimToken: string): {
-    operation: DeleteSourceKeepCognitionOperation;
+    operation: SourceDeletionOperation;
     participantName: string;
     attempts: number;
   } | null {
@@ -463,7 +475,7 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     const row = this.db.get<OperationViewRow>(
       `${VIEW_SELECT}
        WHERE operation.operation_id = ?
-         AND operation.operation_kind = 'DELETE_SOURCE_KEEP_COGNITION'
+         AND operation.operation_kind IN ('DELETE_SOURCE_KEEP_COGNITION', 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS')
        ORDER BY failed.participant_order LIMIT 1`,
       operationId,
     );
@@ -474,7 +486,7 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     const row = this.db.get<OperationViewRow>(
       `${VIEW_SELECT}
        WHERE operation.source_id = ?
-         AND operation.operation_kind = 'DELETE_SOURCE_KEEP_COGNITION'
+         AND operation.operation_kind IN ('DELETE_SOURCE_KEEP_COGNITION', 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS')
        ORDER BY operation.created_at_ms DESC, operation.operation_id DESC, failed.participant_order
        LIMIT 1`,
       sourceId,
@@ -486,7 +498,7 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     return this.db.transaction(() => {
       const operation = this.db.get<{ status: string; deletion_generation: number | null }>(
         `SELECT status, deletion_generation FROM dl_lifecycle_operations
-         WHERE operation_id = ? AND operation_kind = 'DELETE_SOURCE_KEEP_COGNITION'`,
+         WHERE operation_id = ? AND operation_kind IN ('DELETE_SOURCE_KEEP_COGNITION', 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS')`,
         operationId,
       );
       if (operation?.status !== 'FAILED' || operation.deletion_generation !== expectedGeneration) return false;
@@ -526,7 +538,7 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
               participant.last_error_code, participant.attempts
        FROM dl_lifecycle_operations AS operation
        JOIN dl_lifecycle_participant_results AS participant ON participant.operation_id = operation.operation_id
-       WHERE operation.operation_kind = 'DELETE_SOURCE_KEEP_COGNITION' AND participant.status = 'failed'
+       WHERE operation.operation_kind IN ('DELETE_SOURCE_KEEP_COGNITION', 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS') AND participant.status = 'failed'
        ORDER BY operation.created_at_ms, operation.operation_id, participant.participant_order`,
     ).map((row) => ({
       operationId: row.operation_id,
@@ -537,46 +549,67 @@ export class SqliteDataLifecycleRepository implements DataLifecycleRepository {
     }));
   }
 
+  maintainSourceDeletionPreviews(nowMs: number, deleteBeforeMs: number, limit: number): number {
+    if (!Number.isSafeInteger(limit) || limit < 0) throw new DataLifecycleStateCorrupt();
+    return this.db.transaction(() => {
+      this.db.run(
+        `UPDATE dl_source_deletion_previews SET status = 'EXPIRED'
+         WHERE preview_id IN (
+           SELECT preview_id FROM dl_source_deletion_previews
+           WHERE status = 'ACTIVE' AND expires_at_ms <= ?
+           ORDER BY expires_at_ms, preview_id LIMIT ?
+         )`,
+        nowMs,
+        limit,
+      );
+      return this.db.run(
+        `DELETE FROM dl_source_deletion_previews WHERE preview_id IN (
+           SELECT preview_id FROM dl_source_deletion_previews
+           WHERE status = 'EXPIRED' AND expires_at_ms <= ?
+           ORDER BY expires_at_ms, preview_id LIMIT ?
+         )`,
+        deleteBeforeMs,
+        limit,
+      ).changes;
+    });
+  }
+
   purgeCompletedOperations(limit: number, completedBeforeMs: number): number {
-    return this.db.run(
-      `DELETE FROM dl_lifecycle_operations WHERE operation_id IN (
-         SELECT operation_id FROM dl_lifecycle_operations
+    if (!Number.isSafeInteger(limit) || limit < 0) throw new DataLifecycleStateCorrupt();
+    return this.db.transaction(() => {
+      const operationIds = this.db.all<{ operation_id: string }>(
+        `SELECT operation_id FROM dl_lifecycle_operations
          WHERE status = 'COMPLETED' AND completed_at_ms <= ?
-         ORDER BY completed_at_ms, operation_id LIMIT ?
-       )`,
-      completedBeforeMs,
-      limit,
-    ).changes;
+         ORDER BY completed_at_ms, operation_id LIMIT ?`,
+        completedBeforeMs,
+        limit,
+      ).map((row) => row.operation_id);
+      if (operationIds.length === 0) return 0;
+      const placeholders = operationIds.map(() => '?').join(', ');
+      this.db.run(
+        `DELETE FROM dl_source_deletion_previews
+         WHERE lifecycle_operation_id IN (${placeholders})`,
+        ...operationIds,
+      );
+      const deleted = this.db.run(
+        `DELETE FROM dl_lifecycle_operations
+         WHERE operation_id IN (${placeholders})`,
+        ...operationIds,
+      ).changes;
+      if (deleted !== operationIds.length) throw new DataLifecycleStateCorrupt();
+      return deleted;
+    });
   }
 }
 
-function toGrant(row: GrantRow): DataUseGrant {
-  return DataUseGrantSchema.parse({
-    permissionId: row.permission_id,
-    useKind: row.use_kind,
-    userId: row.user_id,
-    agentRegistrationId: row.agent_registration_id,
-    sourceId: row.source_id,
-    operationId: row.operation_id,
-    processingLocation: row.processing_location,
-    providerId: row.provider_id,
-    profileGeneration: row.profile_generation,
-    state: row.state,
-    generation: row.generation,
-    retentionPolicy: row.retention_policy,
-    createdAtMs: row.created_at_ms,
-    updatedAtMs: row.updated_at_ms,
-  });
-}
-
-function toDeleteOperation(row: WorkRow): DeleteSourceKeepCognitionOperation {
+function toDeleteOperation(row: WorkRow): SourceDeletionOperation {
   if (
-    row.operation_kind !== 'DELETE_SOURCE_KEEP_COGNITION' || row.source_id === null ||
+    !['DELETE_SOURCE_KEEP_COGNITION', 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS'].includes(row.operation_kind) || row.source_id === null ||
     row.deletion_generation === null || row.source_generation === null
   ) throw new DataLifecycleStateCorrupt();
   return {
     operationId: row.operation_id,
-    operationKind: 'DELETE_SOURCE_KEEP_COGNITION',
+    operationKind: row.operation_kind as SourceDeletionOperation['operationKind'],
     sourceId: row.source_id,
     deletionGeneration: row.deletion_generation,
     sourceGeneration: row.source_generation,
@@ -584,12 +617,16 @@ function toDeleteOperation(row: WorkRow): DeleteSourceKeepCognitionOperation {
 }
 
 function toView(row: OperationViewRow): SourceDeletionOperationView {
-  if (row.source_id === null || row.deletion_generation === null || row.source_generation === null) {
+  if (
+    !['DELETE_SOURCE_KEEP_COGNITION', 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS'].includes(row.operation_kind) ||
+    row.source_id === null || row.deletion_generation === null || row.source_generation === null
+  ) {
     throw new DataLifecycleStateCorrupt();
   }
   const status = row.status === 'COMPLETED' ? 'completed' : row.status === 'FAILED' ? 'failed' : 'pending';
   return {
     operationId: row.operation_id,
+    operationKind: row.operation_kind as SourceDeletionOperation['operationKind'],
     sourceId: row.source_id,
     deletionGeneration: row.deletion_generation,
     sourceGeneration: row.source_generation,
@@ -598,5 +635,31 @@ function toView(row: OperationViewRow): SourceDeletionOperationView {
     failure: row.participant_name === null || row.last_error_code === null || row.attempts === null
       ? null
       : { participantName: row.participant_name, errorCode: row.last_error_code, attempts: row.attempts },
+  };
+}
+
+function toPreview(row: PreviewRow): SourceDeletionPreview {
+  if (!['ACTIVE', 'CONFIRMED', 'EXPIRED'].includes(row.status)) throw new DataLifecycleStateCorrupt();
+  return {
+    previewId: row.preview_id,
+    requestId: row.request_id,
+    userId: row.user_id,
+    sourceId: row.source_id,
+    sourceDisplayName: row.source_display_name,
+    sourceGeneration: row.source_generation,
+    deletionGeneration: row.deletion_generation,
+    cognitionWatermark: row.cognition_watermark,
+    currentHeadDigest: row.current_head_digest,
+    candidateDigest: row.candidate_digest,
+    candidateCount: row.candidate_count,
+    candidateBytes: row.candidate_bytes,
+    deleteCount: row.delete_count,
+    degradeCount: row.degrade_count,
+    keepCount: row.keep_count,
+    status: row.status as SourceDeletionPreview['status'],
+    createdAtMs: row.created_at_ms,
+    expiresAtMs: row.expires_at_ms,
+    confirmedAtMs: row.confirmed_at_ms,
+    lifecycleOperationId: row.lifecycle_operation_id,
   };
 }

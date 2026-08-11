@@ -47,6 +47,10 @@ export class SqliteDatabase {
     return this.driver.prepare(sql).all(...parameters) as T[];
   }
 
+  iterate<T>(sql: string, ...parameters: SqliteValue[]): IterableIterator<T> {
+    return this.driver.prepare(sql).iterate(...parameters) as IterableIterator<T>;
+  }
+
   transaction<T>(operation: () => T): T {
     return this.driver.transaction(operation)();
   }

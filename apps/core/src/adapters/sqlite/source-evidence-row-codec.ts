@@ -1,12 +1,12 @@
 import {
-  EvidenceContentJoinSchema,
   EvidenceRecordSchema,
   EvidenceSpanJoinSchema,
   EvidenceSpanRecordSchema,
   FileImportReceiptSchema,
   SourceRecordSchema,
+  SourceFolderRecordSchema,
+  SourceOrganizationRecordSchema,
   SourceRevisionRecordSchema,
-  type EvidenceContentJoin,
   type EvidenceRecord,
   type EvidenceSpanJoin,
   type EvidenceSpanRecord,
@@ -14,6 +14,8 @@ import {
   type SourceConnectorInboxRecord,
   type SourceConnectorTurnRecord,
   type SourceRecord,
+  type SourceFolderRecord,
+  type SourceOrganizationRecord,
   type SourceRevisionRecord,
 } from '../../modules/source-evidence/source-evidence-contract.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
@@ -72,14 +74,14 @@ export interface SpanJoinRow extends SpanRow, EvidenceRow, RevisionRow {
   lifecycle_state: string;
 }
 
-export interface ContentJoinRow extends EvidenceRow, RevisionRow {
-  lifecycle_state: string;
-}
-
 export interface ImportRow {
   import_request_id: string;
   user_id: string;
   source_id: string;
+  source_revision_id: string;
+  expected_source_revision_id: string | null;
+  evidence_id: string;
+  primary_evidence_span_id: string;
   file_origin_id: string;
   import_mode: string;
   original_sha256: string | null;
@@ -89,6 +91,24 @@ export interface ImportRow {
   created_at_ms: number;
   completed_at_ms: number | null;
   source_deleted_at_ms: number | null;
+}
+
+export interface SourceOrganizationRow {
+  source_id: string;
+  display_name: string | null;
+  folder_id: string | null;
+  observed_path_hint: string | null;
+  organization_revision: number;
+  updated_at_ms: number;
+}
+
+export interface SourceFolderRow {
+  folder_id: string;
+  parent_folder_id: string | null;
+  display_name: string;
+  folder_revision: number;
+  created_at_ms: number;
+  updated_at_ms: number;
 }
 
 export interface ConnectorInboxRow {
@@ -155,6 +175,36 @@ export function sourceFromRow(row: SourceRow | undefined): SourceRecord | null {
     sourceGeneration: row.source_generation,
     lifecycleState: row.lifecycle_state,
     createdAtMs: row.created_at_ms,
+  });
+  if (!parsed.success) throw new SourceEvidenceStateCorrupt();
+  return parsed.data;
+}
+
+export function sourceOrganizationFromRow(
+  row: SourceOrganizationRow | undefined,
+): SourceOrganizationRecord | null {
+  if (row === undefined) return null;
+  const parsed = SourceOrganizationRecordSchema.safeParse({
+    sourceId: row.source_id,
+    displayName: row.display_name,
+    folderId: row.folder_id,
+    observedPathHint: row.observed_path_hint,
+    organizationRevision: row.organization_revision,
+    updatedAtMs: row.updated_at_ms,
+  });
+  if (!parsed.success) throw new SourceEvidenceStateCorrupt();
+  return parsed.data;
+}
+
+export function sourceFolderFromRow(row: SourceFolderRow | undefined): SourceFolderRecord | null {
+  if (row === undefined) return null;
+  const parsed = SourceFolderRecordSchema.safeParse({
+    folderId: row.folder_id,
+    parentFolderId: row.parent_folder_id,
+    displayName: row.display_name,
+    folderRevision: row.folder_revision,
+    createdAtMs: row.created_at_ms,
+    updatedAtMs: row.updated_at_ms,
   });
   if (!parsed.success) throw new SourceEvidenceStateCorrupt();
   return parsed.data;
@@ -239,31 +289,16 @@ export function requireSpanJoinRow(row: SpanJoinRow): EvidenceSpanJoin {
   return parsed.data;
 }
 
-export function requireContentJoinRow(row: ContentJoinRow): EvidenceContentJoin {
-  const revision = requireRevisionRow(row);
-  const parsed = EvidenceContentJoinSchema.safeParse({
-    evidenceId: row.evidence_id,
-    sourceRevisionId: revision.sourceRevisionId,
-    sourceId: revision.sourceId,
-    revisionSeq: revision.revisionSeq,
-    fragmentOrdinal: row.fragment_ordinal,
-    role: row.role,
-    contentId: revision.contentId,
-    lifecycleState: row.lifecycle_state,
-    occurredAtMs: revision.occurredAtMs,
-    capturedAtMs: revision.capturedAtMs,
-    committedAtMs: revision.committedAtMs,
-  });
-  if (!parsed.success) throw new SourceEvidenceStateCorrupt();
-  return parsed.data;
-}
-
 export function importReceiptFromRow(row: ImportRow | undefined): FileImportReceipt | null {
   if (row === undefined) return null;
   const parsed = FileImportReceiptSchema.safeParse({
     importRequestId: row.import_request_id,
     userId: row.user_id,
     sourceId: row.source_id,
+    sourceRevisionId: row.source_revision_id,
+    expectedSourceRevisionId: row.expected_source_revision_id,
+    evidenceId: row.evidence_id,
+    primaryEvidenceSpanId: row.primary_evidence_span_id,
     fileOriginId: row.file_origin_id,
     mode: row.import_mode,
     originalSha256: row.original_sha256 === null ? null : `sha256:${row.original_sha256}`,

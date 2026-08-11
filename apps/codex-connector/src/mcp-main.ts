@@ -84,6 +84,15 @@ function toolErrorPayload(error: unknown): {
   };
 }
 
+function cognitionResponseText(
+  response: ConnectorCognitionCommandResponse | ConnectorCognitionCommandStatusResponse,
+): string {
+  const receipt = JSON.stringify(response, null, 2);
+  return response.detailCode === 'TARGET_QUOTE_TOO_SHORT'
+    ? `${receipt}\n\nProvide an exact quote containing at least 3 Unicode scalar values.`
+    : receipt;
+}
+
 /**
  * The F1-10 MCP surface: `connector_status` (content-free) plus the explicit
  * cognition command tools. The cognition tools are a content surface: they
@@ -131,7 +140,7 @@ export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServ
           idempotencyKey: input.idempotencyKey,
         });
         return {
-          content: [{ type: 'text' as const, text: JSON.stringify(response, null, 2) }],
+          content: [{ type: 'text' as const, text: cognitionResponseText(response) }],
           structuredContent: response as unknown as Record<string, unknown>,
         };
       } catch (error) {
@@ -152,7 +161,7 @@ export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServ
       try {
         const response = await handlers.cognitionCommandStatus(input.operationId);
         return {
-          content: [{ type: 'text' as const, text: JSON.stringify(response, null, 2) }],
+          content: [{ type: 'text' as const, text: cognitionResponseText(response) }],
           structuredContent: response as unknown as Record<string, unknown>,
         };
       } catch (error) {

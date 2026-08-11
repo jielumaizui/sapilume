@@ -179,7 +179,14 @@ describe('global Connector v13 owner composition', () => {
     expect(database.get<{ count: number }>(
       `SELECT count(*) AS count FROM se_connector_turns`,
     )?.count).toBe(2);
-    expect(sourceEvidence.connectorInbox(accepted.inboxId!)).toMatchObject({
+    expect(database.get<{ count: number }>(
+      `SELECT count(*) AS count
+       FROM se_source_organizations AS organization
+       JOIN se_sources AS source USING (source_id)
+       WHERE source.source_kind = 'AGENT_CONVERSATION'
+         AND organization.organization_revision = 1`,
+    )?.count).toBe(1);
+    expect(sourceEvidence.connectorCapture.inbox(accepted.inboxId!)).toMatchObject({
       status: 'committed',
       payload: null,
     });

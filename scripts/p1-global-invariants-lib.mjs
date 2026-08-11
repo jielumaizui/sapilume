@@ -385,7 +385,23 @@ function performanceInventory(files) {
   const all = [...core, ...browser];
   const source = Object.keys(files).filter((path) => path.startsWith('apps/core/performance/') || path.startsWith('tests/performance/'))
     .map((path) => files[path]).join('\n');
-  const declaredCases = all.map((path) => files[path]).join('\n').match(/\b(?:it|test)\s*\(/g)?.length ?? 0;
+  const performanceCases = all.map((path) => files[path]).join('\n');
+  const declaredCases =
+    (performanceCases.match(/\b(?:it|test)\s*\(/g)?.length ?? 0) +
+    (performanceCases.match(/\b(?:it|test)\.runIf\s*\(/g)?.length ?? 0);
+  let definition = {};
+  try {
+    definition = JSON.parse(files['package.json'] ?? '{}');
+  } catch {
+    // Governance reports the malformed package definition separately.
+  }
+  const sourceRunner = definition.scripts?.['test:performance:p1-global:source'] ?? '';
+  const sourcePerformance = files['apps/core/performance/p1-global-source.test.ts'] ?? '';
+  const fileCommit = files['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] ?? '';
+  const sourceProduction = Object.entries(files)
+    .filter(([path]) => isProductionPath(path) && path.includes('/source-evidence/'))
+    .map(([, text]) => text)
+    .join('\n');
   return {
     mode: 'BASELINE',
     coreFiles: core.length,
@@ -404,6 +420,35 @@ function performanceInventory(files) {
       hiveHasNoLatencyAssertion: /initialMs:\s*expect\.any\(Number\)/.test(source),
       contextBypassesDeadline: source.includes('Number.MAX_SAFE_INTEGER'),
       seedsFinalTables: /INSERT INTO (?:se_sources|se_evidence_spans|cg_operations|cg_revisions|rm_|cg_hive_|fts_)/.test(source),
+    },
+    sourceContract: {
+      runnerCases:
+        /SAPILUME_SOURCE_PERFORMANCE_CASE=source\b/.test(sourceRunner) &&
+        /SAPILUME_SOURCE_PERFORMANCE_CASE=cascade\b/.test(sourceRunner) &&
+        (sourceRunner.match(/performance\/p1-global-source\.test\.ts/g)?.length ?? 0) === 2,
+      runnerTitleFilter: /(?:^|\s)(?:-t|--testNamePattern)(?:\s|=)/.test(sourceRunner),
+      executableCases:
+        /it\.runIf\([^\n]*'source'\)/.test(sourcePerformance) &&
+        /it\.runIf\([^\n]*'cascade'\)/.test(sourcePerformance) &&
+        /executedPerformanceCases\.add\('source'\)/.test(sourcePerformance) &&
+        /executedPerformanceCases\.add\('cascade'\)/.test(sourcePerformance) &&
+        /afterAll\([\s\S]*executedPerformanceCases/.test(sourcePerformance),
+      corpus:
+        /10 \* 1024 \* 1024/.test(sourcePerformance) &&
+        /300_000/.test(sourcePerformance) &&
+        /50_001/.test(sourcePerformance) &&
+        /'界'\.repeat\(171\)/.test(sourcePerformance) &&
+        /measureConcurrentHttp\([\s\S]{0,300}\b32\b/.test(sourcePerformance),
+      mutationProof:
+        /DELETE FROM se_exact_quote_index/.test(sourcePerformance) &&
+        /DROP INDEX cg_revision_evidence_source_basis/.test(sourcePerformance),
+      byteOwner:
+        !/\bcanonicalText\b/.test(sourceProduction) &&
+        /const canonical = input\.canonicalBytes;/.test(fileCommit) &&
+        /this\.repository\.insertEvidenceSpans\(\s*prepared\.spans\.map/.test(fileCommit) &&
+        !/prepared\.spans\.(?:map|forEach)\([^\n]*insertEvidenceSpans\(\[/.test(fileCommit),
+      exactQuoteOwner:
+        !/resolveExactQuoteScan|scanExactQuote|findExactQuoteCandidatesByScan/.test(sourceProduction),
     },
   };
 }
@@ -502,6 +547,16 @@ export function validateAnalysis(analysis) {
     }
   }
   if (analysis.performance.forbiddenFocus) failures.push('performance: only/skip is forbidden');
+  if (global && entries.some((entry) => entry.version >= 2)) {
+    const source = analysis.performance.sourceContract;
+    if (!source.runnerCases || source.runnerTitleFilter || !source.executableCases) {
+      failures.push('performance: P1R-05 Source runner can skip or select zero cases');
+    }
+    if (!source.corpus) failures.push('performance: P1R-05 Source corpus denominator changed');
+    if (!source.mutationProof) failures.push('performance: P1R-05 Source mutation proof is incomplete');
+    if (!source.byteOwner) failures.push('source: P1R-05 byte owner or batched import path regressed');
+    if (!source.exactQuoteOwner) failures.push('source: P1R-05 exact-quote scan path returned');
+  }
   if (!global) {
     if (analysis.performance.coreFiles !== 2 || analysis.performance.browserFiles !== 1 ||
       analysis.performance.declaredCases !== 3 || analysis.performance.contextBatches !== 10 ||

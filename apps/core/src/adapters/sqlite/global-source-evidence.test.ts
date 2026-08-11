@@ -4,18 +4,37 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { SourceExactQuoteIndexWork } from '../../modules/source-evidence/source-exact-quote-index-work.js';
 import { SourceFileImportDeleted } from '../../modules/source-evidence/source-evidence-values.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
 
 function sha256(value: string): string {
   return `sha256:${createHash('sha256').update(value, 'utf8').digest('hex')}`;
+}
+
+function fileCommand(text: string, overrides: Record<string, unknown> = {}) {
+  return {
+    importRequestId: 'import-1',
+    fileOriginId: 'file-origin-1',
+    userId: 'user-1',
+    mode: 'IMPORT_ONLY' as const,
+    displayName: 'notes.md',
+    permissionGeneration: 1,
+    originalSha256: sha256(text),
+    canonicalSha256: sha256(text),
+    canonicalBytes: Buffer.from(text),
+    target: null,
+    receivedAtMs: 1,
+    ...overrides,
+  };
 }
 
 function harness() {
@@ -33,11 +52,25 @@ function harness() {
     'agent-1',
   );
   const repository = new SqliteSourceEvidenceRepository(database, new ReadModelStore(database));
+  const exactQuoteIndex = new SourceExactQuoteIndexWork({
+    repository: repository.exactQuoteIndex,
+    retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+    claimLeaseMs: 1_000,
+  });
   return {
     database,
     repository,
     sourceEvidence: new SourceEvidence(repository, { deletionBarrierFor: () => null }),
+    exactQuoteIndex,
   };
+}
+
+async function convergeExactQuoteIndex(work: SourceExactQuoteIndexWork): Promise<void> {
+  for (;;) {
+    const claims = work.claimDue(Date.now(), 100);
+    if (claims.length === 0) return;
+    for (const claim of claims) await work.executeClaim(claim, new AbortController().signal);
+  }
 }
 
 afterEach(() => {
@@ -50,7 +83,7 @@ describe('global SourceEvidence owner', () => {
     const { database, sourceEvidence } = harness();
     const payload = 'hello global cognition';
     const payloadHash = sha256(payload);
-    const accepted = sourceEvidence.acceptConnectorEvent({
+    const accepted = sourceEvidence.connectorCapture.accept({
       agentRegistrationId: 'agent-1',
       connectorInstallationId: 'installation-1',
       nativeSessionId: 'session-1',
@@ -68,7 +101,7 @@ describe('global SourceEvidence owner', () => {
       occurredAtMs: 1,
       capturedAtMs: 2,
     }, { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
-    const replayAcceptance = sourceEvidence.acceptConnectorEvent({
+    const replayAcceptance = sourceEvidence.connectorCapture.accept({
       agentRegistrationId: 'agent-1',
       connectorInstallationId: 'installation-1',
       nativeSessionId: 'session-1',
@@ -105,21 +138,21 @@ describe('global SourceEvidence owner', () => {
       capturedAtMs: 2,
       receivedAtMs: 3,
     };
-    const committed = sourceEvidence.captureConversation(command);
-    const replayed = sourceEvidence.captureConversation(command);
+    const committed = sourceEvidence.connectorCapture.capture(command);
+    const replayed = sourceEvidence.connectorCapture.capture(command);
 
-    const claim = sourceEvidence.claimConnectorInbox(accepted.inboxId!, 30_000)!;
-    sourceEvidence.completeConnectorInboxClaim(
+    const claim = sourceEvidence.connectorCapture.claim(accepted.inboxId!, 30_000)!;
+    sourceEvidence.connectorCapture.complete(
       accepted.inboxId!,
       claim.claimToken,
       committed.sourceRevisionId,
     );
-    expect(sourceEvidence.connectorInbox(accepted.inboxId!)).toMatchObject({
+    expect(sourceEvidence.connectorCapture.inbox(accepted.inboxId!)).toMatchObject({
       status: 'committed',
       payload: null,
     });
-    expect(sourceEvidence.purgeTerminalConnectorInbox(Date.now() + 1, 10)).toBe(1);
-    const replayAfterReceiptPurge = sourceEvidence.acceptConnectorEvent({
+    expect(sourceEvidence.connectorCapture.purgeTerminal(Date.now() + 1, 10)).toBe(1);
+    const replayAfterReceiptPurge = sourceEvidence.connectorCapture.accept({
       agentRegistrationId: 'agent-1',
       connectorInstallationId: 'installation-1',
       nativeSessionId: 'session-1',
@@ -171,7 +204,7 @@ describe('global SourceEvidence owner', () => {
       occurredAtMs: null,
       capturedAtMs: 1,
     } as const;
-    const prompt = sourceEvidence.acceptConnectorEvent({
+    const prompt = sourceEvidence.connectorCapture.accept({
       ...common,
       eventKind: 'USER_PROMPT_SUBMITTED',
       bridgeRequestId: 'request-user',
@@ -180,7 +213,7 @@ describe('global SourceEvidence owner', () => {
       payloadSha256: sha256('prompt'),
       payload: 'prompt',
     }, { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
-    const stop = sourceEvidence.acceptConnectorEvent({
+    const stop = sourceEvidence.connectorCapture.accept({
       ...common,
       eventKind: 'ASSISTANT_STOP_OBSERVED',
       bridgeRequestId: 'request-stop',
@@ -190,19 +223,19 @@ describe('global SourceEvidence owner', () => {
       payload: 'answer',
     }, { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
 
-    expect(sourceEvidence.hasEarlierConnectorInboxEvent(stop.inboxId!)).toBe(true);
-    expect(sourceEvidence.claimConnectorInbox(stop.inboxId!, 30_000)).toBeNull();
-    const promptClaim = sourceEvidence.claimConnectorInbox(prompt.inboxId!, 1)!;
+    expect(sourceEvidence.connectorCapture.hasEarlierEvent(stop.inboxId!)).toBe(true);
+    expect(sourceEvidence.connectorCapture.claim(stop.inboxId!, 30_000)).toBeNull();
+    const promptClaim = sourceEvidence.connectorCapture.claim(prompt.inboxId!, 1)!;
     expect(promptClaim.record.status).toBe('running');
-    expect(sourceEvidence.recoverExpiredConnectorInboxClaims(promptClaim.leaseUntilMs + 1)).toBe(1);
-    expect(sourceEvidence.connectorInbox(prompt.inboxId!)).toMatchObject({
+    expect(sourceEvidence.connectorCapture.recoverExpired(promptClaim.leaseUntilMs + 1)).toBe(1);
+    expect(sourceEvidence.connectorCapture.inbox(prompt.inboxId!)).toMatchObject({
       status: 'retry_wait',
       lastErrorCode: 'CLAIM_EXPIRED',
     });
   });
 
-  it('permanently binds file replay and removes content without erasing identity', () => {
-    const { database, sourceEvidence } = harness();
+  it('permanently binds file replay and removes content without erasing identity', async () => {
+    const { database, sourceEvidence, exactQuoteIndex } = harness();
     const canonicalText = 'alpha\n\nbeta';
     const command = {
       importRequestId: 'import-1',
@@ -213,10 +246,11 @@ describe('global SourceEvidence owner', () => {
       permissionGeneration: 1,
       originalSha256: sha256(canonicalText),
       canonicalSha256: sha256(canonicalText),
-      canonicalText,
+      canonicalBytes: Buffer.from(canonicalText),
+      target: null,
       receivedAtMs: 1,
     };
-    const committed = sourceEvidence.ingestFile(command);
+    const committed = await commitFileFixture(sourceEvidence, command);
     database.run(
       `INSERT INTO cg_triggers (
          trigger_id, kind, source_id, source_revision_id,
@@ -233,23 +267,68 @@ describe('global SourceEvidence owner', () => {
        ) VALUES ('operation-1', 'trigger-1', 'received', 'digest', '{}', 1, 1, 1)`,
     );
     sourceEvidence.bindImportDistillationOperation('import-1', 'operation-1');
-    const replayed = sourceEvidence.ingestFile(command);
+    const replayed = await commitFileFixture(sourceEvidence, command);
     expect(replayed).toMatchObject({
       outcome: 'REPLAYED',
       sourceId: committed.sourceId,
       distillationOperationId: 'operation-1',
     });
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const claim = exactQuoteIndex.claimDue(Number.MAX_SAFE_INTEGER, 1)[0]!;
+      exactQuoteIndex.failClaim(claim, { errorCode: 'SYNTHETIC_INDEX_FAILURE' });
+    }
+    expect(sourceEvidence.exactQuoteIndexReadiness()).toBe('FAILED');
 
     const target = sourceEvidence.findSourceDeletionTarget(committed.sourceId)!;
     const pending = sourceEvidence.markSourceDeletePending(target.sourceId, target.sourceGeneration);
     sourceEvidence.removeSourceContent(target.sourceId, pending.sourceGeneration);
+    expect(sourceEvidence.exactQuoteIndexReadiness()).toBe('CURRENT');
 
     const detail = sourceEvidence.inspectSource(committed.sourceId)!;
     expect(detail.source.lifecycleState).toBe('CONTENT_REMOVED');
-    expect(detail.revisions).toHaveLength(1);
+    expect(detail.latestRevision?.sourceRevisionId).toBe(committed.sourceRevisionId);
     expect(detail.spans).toHaveLength(2);
     expect(detail.spans.every((span) => span.quote === '' && !span.eligibleForCognition)).toBe(true);
-    expect(() => sourceEvidence.ingestFile(command)).toThrow(SourceFileImportDeleted);
+    const firstPage = sourceEvidence.inspectSource(committed.sourceId, { limit: 1 })!;
+    expect(firstPage).toMatchObject({ evidenceSpanCount: 2 });
+    expect(firstPage.spans).toHaveLength(1);
+    expect(firstPage.nextSpanCursor).not.toBeNull();
+    const secondPage = sourceEvidence.inspectSource(committed.sourceId, {
+      after: firstPage.nextSpanCursor!,
+      limit: 1,
+    })!;
+    expect(secondPage.spans).toHaveLength(1);
+    expect(secondPage.spans[0]?.evidenceSpanId).not.toBe(firstPage.spans[0]?.evidenceSpanId);
+    expect(secondPage.nextSpanCursor).toBeNull();
+    const focusedPage = sourceEvidence.inspectSource(committed.sourceId, {
+      focusEvidenceSpanId: secondPage.spans[0]!.evidenceSpanId,
+      limit: 1,
+    })!;
+    expect(focusedPage.focusEvidenceSpanId).toBe(secondPage.spans[0]!.evidenceSpanId);
+    expect(focusedPage.spans.map((span) => span.evidenceSpanId)).toEqual([
+      secondPage.spans[0]!.evidenceSpanId,
+      firstPage.spans[0]!.evidenceSpanId,
+    ]);
+    expect(database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM se_exact_quote_documents AS document
+       JOIN se_source_revisions AS revision
+         ON revision.source_revision_id = document.source_revision_id
+       WHERE revision.source_id = ?`,
+      committed.sourceId,
+    )?.count).toBe(0);
+    expect(database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM se_exact_quote_index
+       WHERE se_exact_quote_index MATCH '"alpha"'`,
+    )?.count).toBe(0);
+    await expect(commitFileFixture(sourceEvidence, command)).rejects.toThrow(SourceFileImportDeleted);
+    const recreated = await commitFileFixture(sourceEvidence, {
+      ...command,
+      importRequestId: 'import-2',
+      fileOriginId: 'file-origin-2',
+      receivedAtMs: 2,
+    });
+    expect(recreated.sourceId).not.toBe(committed.sourceId);
+    expect(recreated.sourceRevisionId).not.toBe(committed.sourceRevisionId);
     expect(sourceEvidence.findImportByRequestId('import-1')).toMatchObject({
       originalSha256: null,
       canonicalSha256: null,
@@ -259,5 +338,192 @@ describe('global SourceEvidence owner', () => {
       'SELECT display_name, observed_path_hint FROM se_source_organizations WHERE source_id = ?',
       committed.sourceId,
     )).toEqual({ display_name: 'notes.md', observed_path_hint: null });
+  });
+
+  it('updates a FILE only through explicit revision CAS and replays every request to its original commit', async () => {
+    const { database, sourceEvidence } = harness();
+    const firstCommand = fileCommand('first');
+    const first = await commitFileFixture(sourceEvidence, firstCommand);
+    const secondCommand = fileCommand('second', {
+      importRequestId: 'import-2',
+      fileOriginId: null,
+      target: { sourceId: first.sourceId, expectedSourceRevisionId: first.sourceRevisionId },
+      receivedAtMs: 2,
+    });
+    const second = await commitFileFixture(sourceEvidence, secondCommand);
+
+    expect(second.sourceId).toBe(first.sourceId);
+    expect(second.sourceRevisionId).not.toBe(first.sourceRevisionId);
+    expect(database.all(
+      `SELECT source_revision_id AS id, parent_source_revision_id AS parent, revision_seq AS seq
+       FROM se_source_revisions WHERE source_id = ? ORDER BY revision_seq`,
+      first.sourceId,
+    )).toEqual([
+      { id: first.sourceRevisionId, parent: null, seq: 1 },
+      { id: second.sourceRevisionId, parent: first.sourceRevisionId, seq: 2 },
+    ]);
+    expect(sourceEvidence.inspectSource(first.sourceId)?.latestRevision?.sourceRevisionId)
+      .toBe(second.sourceRevisionId);
+    await expect(commitFileFixture(sourceEvidence, firstCommand)).resolves.toMatchObject({
+      outcome: 'REPLAYED',
+      sourceRevisionId: first.sourceRevisionId,
+      evidenceId: first.evidenceId,
+      evidenceSpanId: first.evidenceSpanId,
+    });
+    await expect(commitFileFixture(sourceEvidence, secondCommand)).resolves.toMatchObject({
+      outcome: 'REPLAYED',
+      sourceRevisionId: second.sourceRevisionId,
+      evidenceId: second.evidenceId,
+      evidenceSpanId: second.evidenceSpanId,
+    });
+    await expect(commitFileFixture(sourceEvidence, fileCommand('stale', {
+      importRequestId: 'import-stale',
+      fileOriginId: null,
+      target: { sourceId: first.sourceId, expectedSourceRevisionId: first.sourceRevisionId },
+    }))).rejects.toThrowError(expect.objectContaining({ code: 'SOURCE_FILE_REVISION_CONFLICT' }));
+  });
+
+  it('uses folder and organization CAS without changing Source or content revision identity', async () => {
+    const { sourceEvidence } = harness();
+    const imported = await commitFileFixture(sourceEvidence, fileCommand('folder content'));
+    const root = sourceEvidence.createSourceFolder({ parentFolderId: null, displayName: ' Root ' });
+    const child = sourceEvidence.createSourceFolder({ parentFolderId: root.folderId, displayName: 'Child' });
+    expect(() => sourceEvidence.updateSourceFolder({
+      folderId: root.folderId,
+      parentFolderId: child.folderId,
+      displayName: root.displayName,
+      expectedFolderRevision: root.folderRevision,
+    })).toThrowError(expect.objectContaining({ code: 'SOURCE_FOLDER_CONFLICT' }));
+
+    const organized = sourceEvidence.organizeSource({
+      sourceId: imported.sourceId,
+      displayName: 'Renamed.md',
+      folderId: root.folderId,
+      expectedOrganizationRevision: 1,
+    });
+    expect(organized).toMatchObject({ organizationRevision: 2, folderId: root.folderId });
+    expect(() => sourceEvidence.organizeSource({
+      sourceId: imported.sourceId,
+      displayName: 'stale.md',
+      folderId: null,
+      expectedOrganizationRevision: 1,
+    })).toThrowError(expect.objectContaining({ code: 'SOURCE_ORGANIZATION_CONFLICT' }));
+
+    sourceEvidence.deleteSourceFolder({
+      folderId: root.folderId,
+      expectedFolderRevision: root.folderRevision,
+    });
+    expect(sourceEvidence.listSourceFolders()).toEqual([
+      expect.objectContaining({ folderId: child.folderId, parentFolderId: null, folderRevision: 2 }),
+    ]);
+    expect(sourceEvidence.sourceOrganization(imported.sourceId)).toMatchObject({
+      displayName: 'Renamed.md',
+      folderId: null,
+      organizationRevision: 3,
+    });
+    expect(sourceEvidence.inspectSource(imported.sourceId)?.latestRevision?.revisionSeq).toBe(1);
+  });
+
+  it('resolves exact quote by bounded byte occurrence and rejects undersized targets', async () => {
+    const { sourceEvidence, exactQuoteIndex } = harness();
+    await commitFileFixture(sourceEvidence, fileCommand('prefix target suffix'));
+    await commitFileFixture(sourceEvidence, fileCommand('emoji 🙂🙃🙂 boundary', {
+      importRequestId: 'import-emoji',
+      fileOriginId: 'file-origin-emoji',
+    }));
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'ab' }))
+      .rejects.toMatchObject({ code: 'EXACT_QUOTE_TOO_SHORT' });
+    await expect(sourceEvidence.resolveExactQuote({ quote: '\ud800\ud801\ud802' }))
+      .rejects.toMatchObject({ code: 'EXACT_QUOTE_TOO_SHORT' });
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'target' }))
+      .rejects.toMatchObject({ code: 'EXACT_QUOTE_INDEX_UNAVAILABLE' });
+    await convergeExactQuoteIndex(exactQuoteIndex);
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'target' })).resolves.toMatchObject({
+      outcome: 'UNIQUE',
+      span: { quote: 'target', startUtf8Byte: 7, endUtf8Byte: 13 },
+    });
+    await expect(sourceEvidence.resolveExactQuote({ quote: '🙂🙃🙂' })).resolves.toMatchObject({
+      outcome: 'UNIQUE',
+      span: { quote: '🙂🙃🙂', startUtf8Byte: 6, endUtf8Byte: 18 },
+    });
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'missing' }))
+      .resolves.toEqual({ outcome: 'NOT_FOUND' });
+
+    await commitFileFixture(sourceEvidence, fileCommand('aaaa', {
+      importRequestId: 'import-overlap',
+      fileOriginId: 'file-origin-overlap',
+    }));
+    await convergeExactQuoteIndex(exactQuoteIndex);
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'aaa' }))
+      .resolves.toEqual({ outcome: 'AMBIGUOUS' });
+    await commitFileFixture(sourceEvidence, fileCommand('target target', {
+      importRequestId: 'import-duplicate',
+      fileOriginId: 'file-origin-duplicate',
+    }));
+    await convergeExactQuoteIndex(exactQuoteIndex);
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'target' }))
+      .resolves.toEqual({ outcome: 'AMBIGUOUS' });
+  });
+
+  it('resolves a maximum-length Unicode quote across the 64 KiB index boundary', async () => {
+    const { sourceEvidence, exactQuoteIndex } = harness();
+    const quote = '界'.repeat(2_000);
+    const prefix = 'x'.repeat(64 * 1024 - 1_000);
+    const content = `${prefix}${quote}tail`;
+    await commitFileFixture(sourceEvidence, fileCommand(content));
+    await convergeExactQuoteIndex(exactQuoteIndex);
+
+    await expect(sourceEvidence.resolveExactQuote({ quote })).resolves.toMatchObject({
+      outcome: 'UNIQUE',
+      span: {
+        startUtf8Byte: Buffer.byteLength(prefix, 'utf8'),
+        endUtf8Byte: Buffer.byteLength(prefix + quote, 'utf8'),
+        quote,
+      },
+    });
+  });
+
+  it('does not let case-folded or reordered trigram candidates hide the exact byte match', async () => {
+    const { sourceEvidence, exactQuoteIndex } = harness();
+    await commitFileFixture(sourceEvidence, fileCommand('abc cba a-b'));
+    await commitFileFixture(sourceEvidence, fileCommand('ABC and a"b', {
+      importRequestId: 'import-case-target',
+      fileOriginId: 'file-origin-case-target',
+    }));
+    await convergeExactQuoteIndex(exactQuoteIndex);
+
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'ABC' })).resolves.toMatchObject({
+      outcome: 'UNIQUE',
+      span: { quote: 'ABC' },
+    });
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'a"b' })).resolves.toMatchObject({
+      outcome: 'UNIQUE',
+      span: { quote: 'a"b' },
+    });
+  });
+
+  it('coalesces bounded due small-document receipts without creating batch truth', async () => {
+    const { database, sourceEvidence, exactQuoteIndex } = harness();
+    for (let index = 0; index < 160; index += 1) {
+      await commitFileFixture(sourceEvidence, fileCommand(`small corpus ${index}`, {
+        importRequestId: `small-import-${index}`,
+        fileOriginId: `small-origin-${index}`,
+      }));
+    }
+    const claim = exactQuoteIndex.claimDue(Date.now(), 1)[0]!;
+    await exactQuoteIndex.executeClaim(claim, new AbortController().signal);
+
+    expect(database.get<{ pending: number; done: number }>(
+      `SELECT COUNT(*) FILTER (WHERE status <> 'done') AS pending,
+              COUNT(*) FILTER (WHERE status = 'done') AS done
+       FROM se_exact_quote_index_work`,
+    )).toEqual({ pending: 64, done: 96 });
+    expect(database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM se_exact_quote_documents`,
+    )?.count).toBe(96);
+    await convergeExactQuoteIndex(exactQuoteIndex);
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'corpus 159' })).resolves.toMatchObject({
+      outcome: 'UNIQUE',
+    });
   });
 });

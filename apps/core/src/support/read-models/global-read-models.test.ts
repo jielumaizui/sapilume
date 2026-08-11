@@ -9,6 +9,7 @@ import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
 import { CognitionHiveReadModel } from './cognition-hive-read-model.js';
 import { CognitionWorkshopReadModel } from './cognition-workshop-read-model.js';
 import { ReadModelMaintenance } from './read-model-maintenance.js';
@@ -23,7 +24,7 @@ afterEach(() => {
   while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
 });
 
-function setup() {
+async function setup() {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-read-models-'));
   directories.push(directory);
   const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
@@ -36,7 +37,7 @@ function setup() {
     new SqliteSourceEvidenceRepository(database, store),
     { deletionBarrierFor: () => null },
   );
-  const imported = sourceEvidence.ingestFile({
+  const imported = await commitFileFixture(sourceEvidence, {
     importRequestId: 'import-1',
     fileOriginId: 'file-origin-1',
     userId: 'user-1',
@@ -45,7 +46,8 @@ function setup() {
     permissionGeneration: 1,
     originalSha256: `sha256:${createHash('sha256').update('global knowledge').digest('hex')}`,
     canonicalSha256: `sha256:${createHash('sha256').update('global knowledge').digest('hex')}`,
-    canonicalText: 'global knowledge',
+    canonicalBytes: Buffer.from('global knowledge'),
+    target: null,
     receivedAtMs: 10,
   });
   const cognition = new SqliteCognitionRepository(database, store);
@@ -117,19 +119,42 @@ function setup() {
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 1_000,
   });
-  return { database, imported, cognition, store, sources, workshop, hive, maintenance };
+  return { database, imported, cognition, sourceEvidence, store, sources, workshop, hive, maintenance };
 }
 
 describe('global Support read models', () => {
+  it('records a six-figure owner batch atomically without an unbounded SQL payload', async () => {
+    const { database, store } = await setup();
+    const batchSize = 150_001;
+    const receiptIds = store.recordOwnerChanges(Array.from({ length: batchSize }, (_, index) => ({
+      space: 'sources' as const,
+      ownerKind: 'SOURCE',
+      ownerObjectId: `source-batch-${index}`,
+      dueAtMs: 20,
+      createdAtMs: 20 + index,
+    })));
+
+    expect(receiptIds).toHaveLength(batchSize);
+    expect(new Set(receiptIds).size).toBe(batchSize);
+    expect(database.get<{ count: number; maximum: number }>(
+      `SELECT COUNT(*) AS count, MAX(owner_watermark) AS maximum
+       FROM app_projection_work_receipts WHERE projection_kind = 'SOURCES'`,
+    )).toEqual({ count: batchSize + 1, maximum: batchSize + 1 });
+    expect(store.status('sources')).toMatchObject({
+      readiness: 'UPDATING',
+      backlogCount: batchSize + 1,
+    });
+  });
+
   it('projects all three global surfaces from owner identities without request-side writes', async () => {
-    const { database, imported, store, sources, workshop, hive, maintenance } = setup();
-    expect(store.status('sources')).toMatchObject({ readiness: 'UPDATING', backlogCount: 2 });
+    const { database, imported, store, sources, workshop, hive, maintenance } = await setup();
+    expect(store.status('sources')).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
     expect(store.status('workshop')).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
     expect(store.status('hive')).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
 
     const claims = maintenance.claimDue(Date.now() + 1_000, 10);
-    expect(claims).toHaveLength(4);
-    expect(new Set(claims.map((claim) => claim.workId)).size).toBe(4);
+    expect(claims).toHaveLength(3);
+    expect(new Set(claims.map((claim) => claim.workId)).size).toBe(3);
     for (const claim of claims) await maintenance.executeClaim(claim, new AbortController().signal);
 
     expect(sources.row(imported.sourceId)).toMatchObject({
@@ -151,7 +176,7 @@ describe('global Support read models', () => {
       cognitionType: 'UserDecision',
     });
     for (const receipt of [
-      { space: 'sources' as const, ownerObjectId: imported.sourceId, ownerWatermark: 2 },
+      { space: 'sources' as const, ownerObjectId: imported.sourceId, ownerWatermark: 1 },
       { space: 'workshop' as const, ownerObjectId: 'operation-1', ownerWatermark: 1 },
       { space: 'hive' as const, ownerObjectId: 'cognition-1', ownerWatermark: 1 },
     ]) {
@@ -169,7 +194,7 @@ describe('global Support read models', () => {
 
     const beforeReads = database.get<{ changes: number }>('SELECT total_changes() AS changes')!.changes;
     store.status('sources');
-    sources.list({ limit: 10, cursor: null, sourceKind: null, coverageState: null });
+    sources.list({ limit: 10, cursor: null, sourceKind: null, coverageState: null, folderId: null });
     workshop.list({ limit: 10, cursor: null, states: [] });
     hive.list({ limit: 10, cursor: null, cognitionType: null });
     hive.tile({ minTileQ: -1, maxTileQ: 1, minTileR: -1, maxTileR: 1, limit: 10 });
@@ -179,7 +204,7 @@ describe('global Support read models', () => {
   });
 
   it('keeps terminal projection failure distinct from an empty result', async () => {
-    const { store, maintenance } = setup();
+    const { store, maintenance } = await setup();
     for (const ownerClaim of maintenance.claimDue(Number.MAX_SAFE_INTEGER, 100)) {
       await maintenance.executeClaim(ownerClaim, new AbortController().signal);
     }
@@ -204,8 +229,76 @@ describe('global Support read models', () => {
     });
   });
 
+  it('does not advance a projection cursor across an unfinished lower watermark', async () => {
+    const { store, maintenance } = await setup();
+    for (const claim of maintenance.claimDue(Number.MAX_SAFE_INTEGER, 100)) {
+      await maintenance.executeClaim(claim, new AbortController().signal);
+    }
+    expect(store.status('sources').ownerWatermark).toBe(1);
+    store.recordOwnerChange({
+      space: 'sources', ownerKind: 'SOURCE', ownerObjectId: 'source-a', dueAtMs: 20, createdAtMs: 20,
+    });
+    store.recordOwnerChange({
+      space: 'sources', ownerKind: 'SOURCE', ownerObjectId: 'source-b', dueAtMs: 20, createdAtMs: 20,
+    });
+    const [lower, higher] = store.claimDue(20, 2, 1_000);
+    store.completeClaimWithProjection(higher!, 21, () => [
+      { entityId: 'source-b', kind: 'upsert' },
+    ]);
+
+    expect(store.status('sources')).toMatchObject({ ownerWatermark: 1, backlogCount: 1 });
+    expect(store.receiptChanges('sources', 1)).toEqual({ watermark: 1, changes: [] });
+
+    store.completeClaimWithProjection(lower!, 22, () => [
+      { entityId: 'source-a', kind: 'upsert' },
+    ]);
+    expect(store.status('sources')).toMatchObject({ ownerWatermark: 3, backlogCount: 0 });
+    expect(store.receiptChanges('sources', 1)).toEqual({
+      watermark: 3,
+      changes: [
+        { entityId: 'source-a', kind: 'upsert' },
+        { entityId: 'source-b', kind: 'upsert' },
+      ],
+    });
+  });
+
+  it('rebuilds nested folder paths after ancestor rename and delete-reparent', async () => {
+    const { imported, sourceEvidence, sources, maintenance } = await setup();
+    const root = sourceEvidence.createSourceFolder({ parentFolderId: null, displayName: 'Root' });
+    const child = sourceEvidence.createSourceFolder({ parentFolderId: root.folderId, displayName: 'Child' });
+    sourceEvidence.organizeSource({
+      sourceId: imported.sourceId,
+      displayName: 'global.md',
+      folderId: child.folderId,
+      expectedOrganizationRevision: 1,
+    });
+    const drain = async () => {
+      for (const claim of maintenance.claimDue(Date.now() + 1_000, 100)) {
+        await maintenance.executeClaim(claim, new AbortController().signal);
+      }
+    };
+    await drain();
+    expect(sources.row(imported.sourceId)?.folderPath).toBe('Root / Child');
+
+    const renamed = sourceEvidence.updateSourceFolder({
+      folderId: root.folderId,
+      parentFolderId: null,
+      displayName: 'Renamed',
+      expectedFolderRevision: root.folderRevision,
+    });
+    await drain();
+    expect(sources.row(imported.sourceId)?.folderPath).toBe('Renamed / Child');
+
+    sourceEvidence.deleteSourceFolder({
+      folderId: renamed.folderId,
+      expectedFolderRevision: renamed.folderRevision,
+    });
+    await drain();
+    expect(sources.row(imported.sourceId)?.folderPath).toBe('Child');
+  });
+
   it('projects one Hive cognition without moving an unrelated persisted cell', async () => {
-    const { imported, cognition, hive, maintenance } = setup();
+    const { imported, cognition, hive, maintenance } = await setup();
     for (const ownerClaim of maintenance.claimDue(Number.MAX_SAFE_INTEGER, 100)) {
       await maintenance.executeClaim(ownerClaim, new AbortController().signal);
     }

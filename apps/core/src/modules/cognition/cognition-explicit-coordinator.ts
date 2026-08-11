@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { scheduler } from 'node:timers/promises';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import {
   CognitionModelCallAborted,
@@ -27,6 +28,10 @@ import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import type { CognitionRelationPolicy } from './cognition-relation-policy.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 import {
+  ExactQuoteIndexUnavailable,
+  ExactQuoteTooShort,
+} from '../source-evidence/source-evidence-values.js';
+import {
   ClaimLostDuringModelCall,
   CognitionHeadConflict,
   type CognitionOrchestrationOwnerPort,
@@ -50,6 +55,7 @@ export class CognitionExplicitCoordinator {
 
   async driveClaimed(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
     for (let guard = 0; guard < DRIVE_PASS_STATE_GUARD; guard += 1) {
+      if (guard > 0) await scheduler.yield();
       const current = this.dependencies.repository.getOperation(claim.workId);
       if (current === null || current.claimToken !== claim.claimToken) {
         return;
@@ -66,7 +72,7 @@ export class CognitionExplicitCoordinator {
           } else if (command !== null && isDirectCognitionCommand(command.kind)) {
             this.direct.applyDirectCommandPhase(claim.claimToken, current);
           } else {
-            this.resolveTargetPhase(claim.claimToken, current);
+            await this.resolveTargetPhase(claim.claimToken, current);
           }
           continue;
         case 'target_resolved':
@@ -88,10 +94,10 @@ export class CognitionExplicitCoordinator {
   }
 
     /** received / waiting_for_evidence → target_resolved | waiting | needs_target. */
-  private resolveTargetPhase(
+  private async resolveTargetPhase(
     claimToken: string,
     operation: CognitionOperationRecord,
-  ): void {
+  ): Promise<void> {
     const command = this.admission.requireCommand(operation.operationId);
     const terminateAs = (
       state: 'needs_target' | 'discarded_deleted_generation',
@@ -193,9 +199,20 @@ export class CognitionExplicitCoordinator {
       // this branch means a non-direct command carried an invalid target.
       throw new CognitionStateCorrupt();
     }
-    const resolution = this.dependencies.sourceEvidence.resolveExactQuote({
-      quote: hint.quote,
-    });
+    let resolution: Awaited<ReturnType<CognitionDependencies['sourceEvidence']['resolveExactQuote']>>;
+    try {
+      resolution = await this.dependencies.sourceEvidence.resolveExactQuote({ quote: hint.quote });
+    } catch (error) {
+      if (error instanceof ExactQuoteTooShort) {
+        terminateAs('needs_target', 'TARGET_QUOTE_TOO_SHORT');
+        return;
+      }
+      if (error instanceof ExactQuoteIndexUnavailable && error.readiness === 'UPDATING') {
+        waitOrTimeout('TARGET_QUOTE_INDEX_UPDATING');
+        return;
+      }
+      throw error;
+    }
     if (resolution.outcome === 'NOT_FOUND') {
       waitOrTimeout('TARGET_QUOTE_NOT_FOUND');
       return;

@@ -1,0 +1,244 @@
+import {
+  CaptureConversationCommandSchema,
+  type CaptureConversationCommand,
+  type ConnectorEventIdentity,
+  type SourceCommitResult,
+  type SourceConnectorAcceptance,
+  type SourceConnectorAcceptanceInput,
+  type SourceConnectorFailureSummary,
+  type SourceConnectorInboxClaim,
+  type SourceConnectorInboxRecord,
+  type SourceConnectorTurnRecord,
+} from './source-evidence-contract.js';
+import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
+import {
+  SourceEvidenceCaptureBackpressure,
+  SourceEvidenceEventConflict,
+  SourceEvidenceSequenceInvalid,
+  SourceEvidenceStateCorrupt,
+  SourceEvidenceTurnDeleted,
+  sourceDigest,
+  stableOriginKey,
+} from './source-evidence-values.js';
+
+/** Stateless SourceEvidence leaf for Connector acceptance, durable inbox work, and conversation commits. */
+export class SourceConnectorCapture {
+  constructor(private readonly repository: SourceEvidenceRepository) {}
+
+  accept(
+    input: SourceConnectorAcceptanceInput,
+    limits: { readonly maxPendingEvents: number; readonly maxPendingPayloadBytes: number },
+  ): SourceConnectorAcceptance {
+    const payload = Buffer.from(input.payload, 'utf8');
+    if (`sha256:${sourceDigest(payload)}` !== input.payloadSha256) throw new SourceEvidenceEventConflict();
+    if (
+      !Number.isSafeInteger(input.agentSessionGeneration) || input.agentSessionGeneration < 1 ||
+      !Number.isSafeInteger(input.permissionGeneration) || input.permissionGeneration < 0 ||
+      !Number.isSafeInteger(input.deletionGenerationObserved) || input.deletionGenerationObserved < 0 ||
+      !Number.isSafeInteger(input.capturedAtMs) || input.capturedAtMs < 0 ||
+      (input.eventKind === 'USER_PROMPT_SUBMITTED'
+        ? input.stopCycle !== null || input.stopHookActive !== null
+        : input.stopCycle === null || input.stopCycle < 1 || input.stopHookActive === null)
+    ) throw new SourceEvidenceStateCorrupt();
+    return this.repository.transact(() => {
+      const existing = this.repository.findConnectorTurnByIdentity(input);
+      if (existing !== null) {
+        if (existing.payloadSha256 !== input.payloadSha256) throw new SourceEvidenceEventConflict();
+        return {
+          outcome: 'NO_CHANGE_IDEMPOTENT',
+          inboxId: existing.inboxId,
+          connectorTurnId: existing.connectorTurnId,
+          stopCycle: existing.stopCycle,
+        };
+      }
+      const volume = this.repository.connectorInboxPendingVolume();
+      if (
+        volume.rows >= limits.maxPendingEvents ||
+        volume.payloadBytes + payload.byteLength > limits.maxPendingPayloadBytes
+      ) throw new SourceEvidenceCaptureBackpressure();
+      const accepted = this.repository.insertConnectorAcceptance(input);
+      return {
+        outcome: 'ACCEPTED',
+        inboxId: accepted.inboxId,
+        connectorTurnId: accepted.connectorTurnId,
+        stopCycle: accepted.stopCycle,
+      };
+    });
+  }
+
+  inbox(inboxId: string): SourceConnectorInboxRecord | null {
+    return this.repository.getConnectorInbox(inboxId);
+  }
+
+  findEvent(identity: ConnectorEventIdentity): SourceConnectorTurnRecord | null {
+    return this.repository.findConnectorTurnByIdentity(identity);
+  }
+
+  hasEarlierEvent(inboxId: string): boolean {
+    return this.repository.hasEarlierConnectorInboxEvent(inboxId);
+  }
+
+  claimDue(nowMs: number, limit: number, leaseMs: number): SourceConnectorInboxClaim[] {
+    return this.repository.transact(() => this.repository.claimDueConnectorInbox(nowMs, limit, leaseMs));
+  }
+
+  claim(inboxId: string, leaseMs: number): SourceConnectorInboxClaim | null {
+    return this.repository.transact(() => this.repository.claimConnectorInbox(inboxId, leaseMs));
+  }
+
+  renew(inboxId: string, claimToken: string, leaseUntilMs: number): boolean {
+    return this.repository.renewConnectorInboxClaim(inboxId, claimToken, leaseUntilMs);
+  }
+
+  release(inboxId: string, claimToken: string, restoreStatus: 'accepted' | 'retry_wait'): void {
+    this.repository.releaseConnectorInboxClaim(inboxId, claimToken, restoreStatus);
+  }
+
+  complete(inboxId: string, claimToken: string, sourceRevisionId: string): void {
+    this.repository.completeConnectorInboxClaim(inboxId, claimToken, sourceRevisionId);
+  }
+
+  discard(inboxId: string, claimToken: string, errorCode: string): void {
+    this.repository.discardConnectorInboxClaim(inboxId, claimToken, errorCode);
+  }
+
+  retry(inboxId: string, claimToken: string, dueAtMs: number, errorCode: string): void {
+    this.repository.retryConnectorInboxClaim(inboxId, claimToken, dueAtMs, errorCode);
+  }
+
+  fail(inboxId: string, claimToken: string, errorCode: string): void {
+    this.repository.failConnectorInboxClaim(inboxId, claimToken, errorCode);
+  }
+
+  recoverExpired(nowMs: number): number {
+    return this.repository.recoverExpiredConnectorInboxClaims(nowMs);
+  }
+
+  purgeTerminal(beforeMs: number, limit: number): number {
+    return this.repository.purgeTerminalConnectorInbox(beforeMs, limit);
+  }
+
+  failureSummary(): SourceConnectorFailureSummary | null {
+    return this.repository.connectorInboxFailureSummary();
+  }
+
+  findConversationSourceId(input: {
+    userId: string;
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    nativeSessionId: string;
+  }): string | null {
+    return this.repository.findSourceByStableOrigin({
+      userId: input.userId,
+      sourceKind: 'AGENT_CONVERSATION',
+      stableOriginKey: stableOriginKey('AGENT_CONVERSATION', [
+        input.agentRegistrationId,
+        input.connectorInstallationId,
+        input.nativeSessionId,
+      ]),
+    })?.sourceId ?? null;
+  }
+
+  capture(rawCommand: CaptureConversationCommand): SourceCommitResult {
+    const input = CaptureConversationCommandSchema.parse(rawCommand);
+    const payload = Buffer.from(input.payload, 'utf8');
+    if (`sha256:${sourceDigest(payload)}` !== input.payloadSha256) throw new SourceEvidenceEventConflict();
+    return this.repository.transact(() => {
+      const turn = this.repository.findConnectorTurn(input.connectorTurnId);
+      if (turn === null) throw new SourceEvidenceSequenceInvalid('unknown connector turn');
+      if (turn.sourceRevisionId !== null) return this.replay(turn.sourceRevisionId, input.payloadSha256);
+      const origin = stableOriginKey('AGENT_CONVERSATION', [
+        input.agentRegistrationId,
+        input.connectorInstallationId,
+        input.nativeSessionId,
+      ]);
+      const source = this.repository.findSourceByStableOrigin({
+        userId: input.userId,
+        sourceKind: 'AGENT_CONVERSATION',
+        stableOriginKey: origin,
+      }) ?? this.repository.insertSource({
+        userId: input.userId,
+        sourceKind: 'AGENT_CONVERSATION',
+        stableOriginKey: origin,
+        originAgentId: input.agentRegistrationId,
+        connectorInstallationId: input.connectorInstallationId,
+        nativeSessionId: input.nativeSessionId,
+        organization: {
+          displayName: null,
+          observedPathHint: null,
+        },
+      });
+      if (source.lifecycleState !== 'ACTIVE') throw new SourceEvidenceTurnDeleted();
+      const latest = this.repository.findLatestRevision(source.sourceId);
+      const contentId = this.repository.insertContentObject(input.payloadSha256, payload);
+      const committedAtMs = Date.now();
+      const revision = this.repository.insertRevision({
+        sourceId: source.sourceId,
+        parentSourceRevisionId: latest?.sourceRevisionId ?? null,
+        revisionSeq: (latest?.revisionSeq ?? 0) + 1,
+        revisionKind: input.eventKind,
+        completeness: 'COMPLETE',
+        contentId,
+        cwdHint: input.cwdHint,
+        nativeTurnId: input.nativeTurnId,
+        permissionGeneration: input.permissionGeneration,
+        deletionGenerationObserved: input.deletionGenerationObserved,
+        occurredAtMs: input.occurredAtMs,
+        capturedAtMs: input.capturedAtMs,
+        committedAtMs,
+      });
+      const evidence = this.repository.insertEvidence({
+        sourceRevisionId: revision.sourceRevisionId,
+        role: input.eventKind === 'USER_PROMPT_SUBMITTED' ? 'USER' : 'AGENT_GENERATED',
+        fragmentOrdinal: 0,
+        agentRegistrationId: input.agentRegistrationId,
+        createdAtMs: committedAtMs,
+      });
+      this.repository.exactQuoteIndex.recordWork({
+        evidenceId: evidence.evidenceId,
+        sourceRevisionId: revision.sourceRevisionId,
+        createdAtMs: committedAtMs,
+      });
+      const span = this.repository.insertEvidenceSpans([{
+        evidenceId: evidence.evidenceId,
+        startUtf8Byte: 0,
+        endUtf8Byte: payload.byteLength,
+        quoteSha256: sourceDigest(payload),
+        lineStart: 1,
+        lineEnd: input.payload.split('\n').length,
+        createdAtMs: committedAtMs,
+      }])[0]!;
+      if (!this.repository.bindConnectorTurnRevision(input.connectorTurnId, revision.sourceRevisionId, committedAtMs)) {
+        throw new SourceEvidenceEventConflict();
+      }
+      return {
+        outcome: 'COMMITTED',
+        sourceRevisionId: revision.sourceRevisionId,
+        evidenceId: evidence.evidenceId,
+        evidenceSpanId: span.evidenceSpanId,
+        sourceGeneration: source.sourceGeneration,
+      };
+    });
+  }
+
+  private replay(sourceRevisionId: string, payloadSha256: string): SourceCommitResult {
+    const revision = this.repository.findRevisionById(sourceRevisionId);
+    const evidence = revision === null ? null : this.repository.findEvidenceByRevision(sourceRevisionId);
+    const span = evidence === null ? null : this.repository.findSpansByEvidence(evidence.evidenceId)[0] ?? null;
+    const source = revision === null ? null : this.repository.findSourceById(revision.sourceId);
+    const content = revision?.contentId === null || revision?.contentId === undefined
+      ? null
+      : this.repository.readContentObject(revision.contentId);
+    if (
+      revision === null || evidence === null || span === null || source === null || content === null ||
+      `sha256:${content.sha256}` !== payloadSha256
+    ) throw new SourceEvidenceEventConflict();
+    return {
+      outcome: 'REPLAYED',
+      sourceRevisionId,
+      evidenceId: evidence.evidenceId,
+      evidenceSpanId: span.evidenceSpanId,
+      sourceGeneration: source.sourceGeneration,
+    };
+  }
+}

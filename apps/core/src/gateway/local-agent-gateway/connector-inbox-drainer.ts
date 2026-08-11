@@ -31,7 +31,7 @@ export class ConnectorInboxDrainer {
     | 'already-terminal'
     | 'failed-corrupt'
     | 'deferred-order' {
-    const row = this.dependencies.sourceEvidence.connectorInbox(inboxId);
+    const row = this.dependencies.sourceEvidence.connectorCapture.inbox(inboxId);
     if (row === null) {
       return 'not-found';
     }
@@ -39,14 +39,14 @@ export class ConnectorInboxDrainer {
       return 'already-terminal';
     }
     if (
-      this.dependencies.sourceEvidence.hasEarlierConnectorInboxEvent(inboxId)
+      this.dependencies.sourceEvidence.connectorCapture.hasEarlierEvent(inboxId)
     ) {
       // The public drain seam obeys the same canonical turn ordering as the
       // durable runner; callers cannot create an assistant-only aggregate by
       // manually overtaking the user fragment.
       return 'deferred-order';
     }
-    const claim = this.dependencies.sourceEvidence.claimConnectorInbox(
+    const claim = this.dependencies.sourceEvidence.connectorCapture.claim(
       inboxId,
       this.dependencies.claimLeaseMs,
     );
@@ -56,7 +56,7 @@ export class ConnectorInboxDrainer {
     try {
       return this.drainClaimedRow(inboxId, claim.claimToken);
     } catch (error) {
-      this.dependencies.sourceEvidence.releaseConnectorInboxClaim(
+      this.dependencies.sourceEvidence.connectorCapture.release(
         inboxId,
         claim.claimToken,
         row.status,
@@ -81,21 +81,21 @@ export class ConnectorInboxDrainer {
     inboxId: string,
     claimToken: string,
   ): 'committed' | 'discarded' | 'failed-corrupt' {
-    const row = this.dependencies.sourceEvidence.connectorInbox(inboxId);
+    const row = this.dependencies.sourceEvidence.connectorCapture.inbox(inboxId);
     if (row === null || row.status !== 'running' || row.claimToken !== claimToken) {
       throw new SourceEvidenceStateCorrupt();
     }
     return this.dependencies.sourceEvidence.transact(() => {
       if (row.payload === null) {
         // An unfinished row without payload is corrupt; fail terminally.
-        this.dependencies.sourceEvidence.failConnectorInboxClaim(
+        this.dependencies.sourceEvidence.connectorCapture.fail(
           inboxId,
           claimToken,
           'CONNECTOR_INBOX_STATE_CORRUPT',
         );
         return 'failed-corrupt' as const;
       }
-      const sourceId = this.dependencies.sourceEvidence.findConversationSourceId({
+      const sourceId = this.dependencies.sourceEvidence.connectorCapture.findConversationSourceId({
         userId: this.dependencies.userId(),
         agentRegistrationId: row.agentRegistrationId,
         connectorInstallationId: row.connectorInstallationId,
@@ -105,14 +105,14 @@ export class ConnectorInboxDrainer {
         ? null
         : this.dependencies.dataLifecycle.deletionBarrierFor('source', sourceId);
       if (barrier !== null && barrier.generation > row.deletionGenerationObserved) {
-        this.dependencies.sourceEvidence.discardConnectorInboxClaim(
+        this.dependencies.sourceEvidence.connectorCapture.discard(
           inboxId,
           claimToken,
           'DELETED_GENERATION',
         );
         return 'discarded' as const;
       }
-      const result = this.dependencies.sourceEvidence.captureConversation({
+      const result = this.dependencies.sourceEvidence.connectorCapture.capture({
         connectorTurnId: row.connectorTurnId,
         userId: this.dependencies.userId(),
         agentRegistrationId: row.agentRegistrationId,
@@ -141,7 +141,7 @@ export class ConnectorInboxDrainer {
           promptText: row.eventKind === 'USER_PROMPT_SUBMITTED' ? row.payload : null,
         });
       }
-      this.dependencies.sourceEvidence.completeConnectorInboxClaim(
+      this.dependencies.sourceEvidence.connectorCapture.complete(
         inboxId,
         claimToken,
         result.sourceRevisionId,

@@ -14,6 +14,7 @@ import { runMigrations } from './migrations.js';
 import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
 import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -22,26 +23,53 @@ function sha256(value: string): string {
   return `sha256:${createHash('sha256').update(value).digest('hex')}`;
 }
 
-function harness() {
+function harness(options: { failFirstSourceCleanup?: boolean } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-lifecycle-'));
   directories.push(directory);
   const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
   databases.push(database);
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
-  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
+  const dataLifecycleRepository = new SqliteDataLifecycleRepository(database);
+  const dataLifecycle = new DataLifecycle(dataLifecycleRepository);
   const sourceEvidence = new SourceEvidence(
     new SqliteSourceEvidenceRepository(database, new ReadModelStore(database)),
     dataLifecycle,
   );
+  let cleanupAttempts = 0;
+  const sourceDeletionParticipant = options.failFirstSourceCleanup === true ? {
+    participantName: sourceEvidence.participantName,
+    applySourceDeletion: (operation: Parameters<SourceEvidence['applySourceDeletion']>[0]) => {
+      cleanupAttempts += 1;
+      if (cleanupAttempts === 1) throw new Error('synthetic source cleanup failure');
+      sourceEvidence.applySourceDeletion(operation);
+    },
+  } : sourceEvidence;
   dataLifecycle.attachSourceDeletion({
-    participants: [sourceEvidence],
+    participants: [sourceDeletionParticipant],
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 1_000,
   });
   const coordinator = new SourceDeletionCommandCoordinator({
     transact: <T>(operation: () => T) => database.transaction(operation),
     dataLifecycle,
+    cognition: {
+      cognitionHeadIdentity: () => ({
+        watermark: 0,
+        currentHeadDigest: '0'.repeat(64),
+        activeHeadCount: 0,
+      }),
+      exclusiveSourceDeletionSnapshot: () => Promise.resolve({
+        watermark: 0,
+        overflow: false,
+        currentHeadDigest: '0'.repeat(64),
+        deleteCount: 0,
+        degradeCount: 0,
+        keepCount: 0,
+        items: [],
+      }),
+      retractExclusiveSourceCognitions: () => undefined,
+    },
     sourceEvidence,
     activitySupport: {
       transact: <T>(operation: () => T) => database.transaction(operation),
@@ -49,7 +77,14 @@ function harness() {
       needsAttention: new NeedsAttention(database),
     },
   });
-  return { database, dataLifecycle, sourceEvidence, coordinator };
+  return {
+    database,
+    dataLifecycle,
+    dataLifecycleRepository,
+    sourceEvidence,
+    coordinator,
+    cleanupAttempts: () => cleanupAttempts,
+  };
 }
 
 afterEach(() => {
@@ -148,10 +183,10 @@ describe('global DataLifecycle owner', () => {
     });
   });
 
-  it('atomically makes Source content unreadable and keeps Cognition untouched', () => {
+  it('atomically makes Source content unreadable and keeps Cognition untouched', async () => {
     const { database, sourceEvidence, coordinator } = harness();
     const text = 'durable source';
-    const imported = sourceEvidence.ingestFile({
+    const imported = await commitFileFixture(sourceEvidence, {
       importRequestId: 'import-1',
       fileOriginId: 'origin-1',
       userId: 'user-1',
@@ -160,7 +195,8 @@ describe('global DataLifecycle owner', () => {
       permissionGeneration: 1,
       originalSha256: sha256(text),
       canonicalSha256: sha256(text),
-      canonicalText: text,
+      canonicalBytes: Buffer.from(text),
+      target: null,
       receivedAtMs: 1,
     });
     database.run(`INSERT INTO cg_cognitions VALUES ('cognition-1', NULL, 'ACTIVE', 1)`);
@@ -189,10 +225,10 @@ describe('global DataLifecycle owner', () => {
     )).toEqual({ target_key: imported.sourceId, generation: 1, source_generation: 2 });
   });
 
-  it('rolls Source unreadability back when the deletion barrier cannot commit', () => {
+  it('rolls Source unreadability back when the deletion barrier cannot commit', async () => {
     const { database, sourceEvidence, coordinator } = harness();
     const text = 'rollback source';
-    const imported = sourceEvidence.ingestFile({
+    const imported = await commitFileFixture(sourceEvidence, {
       importRequestId: 'import-rollback',
       fileOriginId: 'origin-rollback',
       userId: 'user-1',
@@ -201,7 +237,8 @@ describe('global DataLifecycle owner', () => {
       permissionGeneration: 1,
       originalSha256: sha256(text),
       canonicalSha256: sha256(text),
-      canonicalText: text,
+      canonicalBytes: Buffer.from(text),
+      target: null,
       receivedAtMs: 1,
     });
     database.exec(`
@@ -218,6 +255,193 @@ describe('global DataLifecycle owner', () => {
     });
     expect(database.get<{ count: number }>(
       `SELECT count(*) AS count FROM dl_deletion_tombstones`,
+    )?.count).toBe(0);
+  });
+
+  it('expires then removes abandoned cascade previews through bounded maintenance', async () => {
+    const { database, dataLifecycleRepository, sourceEvidence, coordinator } = harness();
+    const text = 'abandoned preview';
+    const imported = await commitFileFixture(sourceEvidence, {
+      importRequestId: 'import-preview',
+      fileOriginId: 'origin-preview',
+      userId: 'user-1',
+      mode: 'IMPORT_ONLY',
+      displayName: 'preview.md',
+      permissionGeneration: 1,
+      originalSha256: sha256(text),
+      canonicalSha256: sha256(text),
+      canonicalBytes: Buffer.from(text),
+      target: null,
+      receivedAtMs: 1,
+    });
+    const preview = await coordinator.previewCascade({
+      requestId: 'abandoned-preview',
+      userId: 'user-1',
+      sourceId: imported.sourceId,
+      expectedSourceGeneration: 1,
+    });
+
+    expect(dataLifecycleRepository.maintainSourceDeletionPreviews(
+      preview.expiresAtMs,
+      preview.expiresAtMs - 1,
+      100,
+    )).toBe(0);
+    expect(database.get<{ status: string }>(
+      `SELECT status FROM dl_source_deletion_previews WHERE preview_id = ?`,
+      preview.previewId,
+    )).toEqual({ status: 'EXPIRED' });
+    expect(dataLifecycleRepository.maintainSourceDeletionPreviews(
+      preview.expiresAtMs,
+      preview.expiresAtMs,
+      100,
+    )).toBe(1);
+    expect(dataLifecycleRepository.findSourceDeletionPreview(preview.previewId)).toBeNull();
+  });
+
+  it('persists large cascade previews in atomic bounded batches', async () => {
+    const { database, dataLifecycleRepository, sourceEvidence } = harness();
+    const text = 'batched preview source';
+    const imported = await commitFileFixture(sourceEvidence, {
+      importRequestId: 'import-batched-preview',
+      fileOriginId: 'origin-batched-preview',
+      userId: 'user-1',
+      mode: 'IMPORT_ONLY',
+      displayName: 'batched-preview.md',
+      permissionGeneration: 1,
+      originalSha256: sha256(text),
+      canonicalSha256: sha256(text),
+      canonicalBytes: Buffer.from(text),
+      target: null,
+      receivedAtMs: 1,
+    });
+    database.run(
+      `INSERT INTO cg_triggers (
+         trigger_id, kind, source_id, source_revision_id,
+         observed_deletion_generation, processor_version, priority, created_at_ms
+       ) VALUES ('preview-trigger', 'AUTOMATIC_WINDOW', ?, ?, 0, 'test', 1, 1)`,
+      imported.sourceId,
+      imported.sourceRevisionId,
+    );
+    database.run(
+      `INSERT INTO cg_operations (
+         operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms
+       ) VALUES ('preview-operation', 'preview-trigger', 'received', 'digest', 1, 1)`,
+    );
+    database.exec(`
+      WITH RECURSIVE sequence(value) AS (
+        SELECT 0 UNION ALL SELECT value + 1 FROM sequence WHERE value < 1000
+      )
+      INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle_state, created_at_ms)
+      SELECT printf('preview-cognition-%04d', value), NULL, 'ACTIVE', 1 FROM sequence;
+      WITH RECURSIVE sequence(value) AS (
+        SELECT 0 UNION ALL SELECT value + 1 FROM sequence WHERE value < 1000
+      )
+      INSERT INTO cg_revisions (
+        cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
+        applicability_json, allowed_influence_json, temporal_validity, uncertainty,
+        assertion_status, created_by_operation_id, lifecycle_state, created_at_ms
+      )
+      SELECT printf('preview-revision-%04d', value), printf('preview-cognition-%04d', value),
+             1, 'statement', 'WorldClaim', '{}', '[]', 'CURRENT', 0,
+             'ASSERTED', 'preview-operation', 'ACTIVE', 1
+      FROM sequence;
+      UPDATE cg_cognitions
+      SET current_revision_id = replace(cognition_id, 'cognition', 'revision');
+    `);
+    const items = Array.from({ length: 1_001 }, (_, ordinal) => ({
+      ordinal,
+      cognitionId: `preview-cognition-${String(ordinal).padStart(4, '0')}`,
+      currentRevisionId: `preview-revision-${String(ordinal).padStart(4, '0')}`,
+      cognitionType: 'WorldClaim',
+      statementExcerpt: 'statement',
+      action: 'RETRACT' as const,
+      provenanceHealth: 'HEALTHY' as const,
+      basisCount: 1,
+    }));
+    const preview = {
+      previewId: 'batched-preview',
+      requestId: 'batched-preview-request',
+      userId: 'user-1',
+      sourceId: imported.sourceId,
+      sourceDisplayName: 'preview source',
+      sourceGeneration: 1,
+      deletionGeneration: 0,
+      cognitionWatermark: 1,
+      currentHeadDigest: 'a'.repeat(64),
+      candidateDigest: 'b'.repeat(64),
+      candidateCount: items.length,
+      candidateBytes: items.length,
+      deleteCount: items.length,
+      degradeCount: 0,
+      keepCount: 0,
+      status: 'ACTIVE' as const,
+      createdAtMs: 1,
+      expiresAtMs: 2,
+      confirmedAtMs: null,
+      lifecycleOperationId: null,
+    };
+
+    dataLifecycleRepository.insertSourceDeletionPreview(preview, items);
+    expect(database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM dl_source_deletion_preview_items WHERE preview_id = ?`,
+      preview.previewId,
+    )?.count).toBe(items.length);
+
+    const invalidItems = [...items];
+    invalidItems[1_000] = { ...invalidItems[1_000]!, cognitionId: items[0]!.cognitionId };
+    expect(() => dataLifecycleRepository.insertSourceDeletionPreview({
+      ...preview,
+      previewId: 'rolled-back-preview',
+      requestId: 'rolled-back-preview-request',
+    }, invalidItems)).toThrow();
+    expect(database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM dl_source_deletion_previews WHERE preview_id = 'rolled-back-preview'`,
+    )?.count).toBe(0);
+    expect(database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM dl_source_deletion_preview_items WHERE preview_id = 'rolled-back-preview'`,
+    )?.count).toBe(0);
+  });
+
+  it('resumes durable physical Source cleanup after an owner restart', async () => {
+    const { database, sourceEvidence, coordinator, cleanupAttempts } = harness({ failFirstSourceCleanup: true });
+    const text = 'retryable physical source';
+    const imported = await commitFileFixture(sourceEvidence, {
+      importRequestId: 'import-retry',
+      fileOriginId: 'origin-retry',
+      userId: 'user-1',
+      mode: 'IMPORT_ONLY',
+      displayName: 'retry.md',
+      permissionGeneration: 1,
+      originalSha256: sha256(text),
+      canonicalSha256: sha256(text),
+      canonicalBytes: Buffer.from(text),
+      target: null,
+      receivedAtMs: 1,
+    });
+    const first = coordinator.request({
+      sourceId: imported.sourceId,
+      expectedSourceGeneration: 1,
+    });
+    expect(first).toMatchObject({ completed: false, status: 'pending' });
+    expect(cleanupAttempts()).toBe(1);
+
+    const restartedLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
+    const restartedSourceEvidence = new SourceEvidence(
+      new SqliteSourceEvidenceRepository(database, new ReadModelStore(database)),
+      restartedLifecycle,
+    );
+    restartedLifecycle.attachSourceDeletion({
+      participants: [restartedSourceEvidence],
+      retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+      claimLeaseMs: 1_000,
+    });
+    const [claim] = restartedLifecycle.claimDue(Number.MAX_SAFE_INTEGER, 1);
+    expect(claim).toBeDefined();
+    await restartedLifecycle.executeClaim(claim!, new AbortController().signal);
+    expect(restartedLifecycle.sourceDeletionOperationView(first.operationId))
+      .toMatchObject({ completed: true, status: 'completed' });
+    expect(database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM se_content_objects WHERE payload IS NOT NULL`,
     )?.count).toBe(0);
   });
 });

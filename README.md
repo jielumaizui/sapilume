@@ -1,6 +1,6 @@
 # Sapilume 代码仓库
 
-> 当前活动状态：P1 全局认知空间局部重构已获 G3 产品实施授权，从 P1R-00 开始。当前运行时代码仍是 Project-scoped 基线；单一全局认知空间尚未实现，cutover、release、push 均未开始。
+> 当前活动状态：P1 全局认知空间局部重构已获 G3 产品实施授权；P1R-00—05 已完成产品验证，下一切片为 P1R-06。当前代码是 `sapilume-global-v1` / Connector v13 的隔离验证实现；实际 data reset、当前用户环境 cutover、release、push 均未开始。
 > 当前设计与计划位于桌面蓝图仓库；产品侧执行事实、46 项问题分母、7 个根因和门禁见 `docs/p1-global-refactor-execution-record.md`。旧 F0/F1 记录只作能力与回归分母。
 
 ## 普通使用说明
@@ -16,12 +16,13 @@
 
 `/Users/zhuwei/Desktop/sapilume系统蓝图`
 
-当前仓库内容（下列 Project-scoped 形状是 P1R-00 的旧运行时基线，不是 global 目标合同）：
+当前仓库内容：
 
-- `apps/core`：唯一常驻有状态进程（Fastify loopback、SQLite 私有 Adapter、UserControl 模块与 DataLifecycle 模块、LocalAgentGateway 应用网关、浏览器 session/CSRF/Host-Origin、持久端口、SecureCredentialStore/macOS Keychain 与公共 launcher composition）；
-- `apps/control-center`：React + Vite 的总控；单一 Session snapshot owner、统一 typed client、晨光/月光与 Reduce Motion、诚实 Garden、Project/Agents/Data & Privacy/Settings/System，以及 Sources/Workshop/Hive 三空间、统一 Inspector、双语与可访问性均由可维护的 page/feature/design-system 边界承载；
-- `db/migrations`：forward-only raw SQL migration；损坏的旧 UserControl 关联或完成态会整笔拒绝，不生成默认状态；F0-02 迁移建立 `uc_projects`、`uc_users.default_project_id` 与默认拒绝的 `dl_data_use_permissions`；F0-03 迁移建立 `uc_agent_registrations` 与 `uc_agent_connection_preferences`（同事务创建，缺半 fail-closed）；
-- `tests/e2e`：Playwright 通过彼此独立的 Core、launcher 与 credential broker 进程，沿 CLI 的真实命令处理路径覆盖首次建议语言落库、重跑、稳定地址、Core 重启、Project 与 Agents 关键路径；浏览器只消费 Fake OS Adapter 发出的打开动作，不读取私有 credential。
+- `apps/core`：唯一常驻有状态进程；八 Module 通过窄 port 组合，只有 Core 打开一个 global SQLite，Fastify loopback、DataLifecycle、SourceEvidence、Cognition、Context、AgentRuntime、Support 与 launcher/platform adapter 均不建立第二业务状态 owner；
+- `apps/control-center`：React + Vite 总控；单一 Session snapshot owner、vertical typed client、诚实 Lumen Garden、Agents/Data & Privacy/Settings/System，以及 Sources/Workshop/Hive 三阅读面、统一 Inspector、双语、主题、可访问性和 IndexedDB DisplayCache；
+- `db/global-migrations`：活动 `sapilume-global-v1` forward-only schema family与 checksum ledger；`0001` 是 clean global baseline，`0002` 是 SourceEvidence/DataLifecycle 目标合同。旧 Project migration只在 `db/legacy-project-history` 作历史证据，运行时不注册、不读取、不迁移；
+- `apps/codex-connector`：Hook/MCP 两个无业务状态 v13 bridge，不打开 SQLite；ConnectorTurn/Inbox 的唯一持久 owner是 SourceEvidence；
+- `tests/e2e` 与 `apps/core/performance`：分别沿临时 Core/SQLite/credential broker/真实 Chromium 验证产品路径，并以 10 MiB、300k Source、32并发 exact quote、50k cascade 固定真实责任分母；默认门不触碰当前用户数据或真实 Keychain/LaunchAgent。
 
 F0-01 的长期 bootstrap credential 只由 Platform Adapter 的 `SecureCredentialStore` 持有；浏览器通过一次性 open ticket 换取显式 Web session Header，凭据保存在包含端口的同源 `localStorage`，可供稳定书签和同源多标签页使用，但不会像 Cookie 一样被浏览器自动发送到同主机的其他端口。产品路径不创建或读取旧 `control-center.bootstrap`。Core 在成功取得安全凭据后只精确 unlink 该旧目录项，异常文件类型 fail-closed。自动测试使用临时 data-dir 与内存 SecureCredentialStore，不触碰当前用户默认 Sapilume data-dir 或真实 Keychain。
 

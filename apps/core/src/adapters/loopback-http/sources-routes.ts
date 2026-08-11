@@ -2,10 +2,20 @@ import { z } from 'zod';
 import { dataUseOverviews } from './browser-view-mappers.js';
 import {
   SourceDeleteCommandSchema,
+  SourceDeletePreviewCommandSchema,
+  SourceDeletePreviewItemsResponseSchema,
   SourceDeleteOperationResponseSchema,
   SourceDeletePreviewResponseSchema,
   SourceDeleteResponseSchema,
   SourceDeleteRetryCommandSchema,
+  CreateSourceFolderCommandSchema,
+  DeleteSourceFolderCommandSchema,
+  OrganizeSourceCommandSchema,
+  SourceFolderSchema,
+  SourceFolderDeleteResponseSchema,
+  SourceFoldersResponseSchema,
+  SourceOrganizationResponseSchema,
+  UpdateSourceFolderCommandSchema,
   SourceDetailResponseSchema,
   SourceFileImportResponseSchema,
   SourceLibraryChangesResponseSchema,
@@ -21,24 +31,64 @@ import {
 import {
   SourceFileImportConflict,
   SourceFileImportDeleted,
+  SourceFileRevisionConflict,
+  SourceFolderConflict,
+  SourceOrganizationConflict,
 } from '../../modules/source-evidence/source-evidence-values.js';
 import { SourceFileImportInvalid, SourceFileTooLarge } from '../../application/source-ingestion.js';
+import {
+  SourceDeletionPreviewInvalid,
+  SourceDeletionPreviewTooLarge,
+} from '../../application/source-deletion-command.js';
 
-const encodeCursor = (value: Record<string, string | number>): string =>
+const encodeCursor = (value: object): string =>
   Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
 const sourceCursorSchema = z.object({
   receivedAtMs: z.number().int().nonnegative(),
   sourceId: z.string().min(1),
 }).strict();
-function decodeCursor(cursor: string | undefined) {
+const sourceSpanCursorSchema = z.object({
+  revisionSeq: z.number().int().min(1),
+  fragmentOrdinal: z.number().int().nonnegative(),
+  startUtf8Byte: z.number().int().nonnegative(),
+  endUtf8Byte: z.number().int().positive(),
+  evidenceSpanId: z.string().min(1),
+}).strict();
+const previewErrorStatus = (error: SourceDeletionPreviewInvalid): 404 | 409 =>
+  error.reason === 'NOT_FOUND' ? 404 : 409;
+function decodeCursor<T>(cursor: string | undefined, schema: z.ZodType<T>): T | null {
   if (cursor === undefined) return null;
   try {
-    const parsed = sourceCursorSchema.safeParse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
+    const parsed = schema.safeParse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
 }
+
+const sourceFolderResponse = (folder: {
+  folderId: string;
+  parentFolderId: string | null;
+  displayName: string;
+  folderRevision: number;
+}) => SourceFolderSchema.parse({
+  folderId: folder.folderId,
+  parentFolderId: folder.parentFolderId,
+  displayName: folder.displayName,
+  folderRevision: folder.folderRevision,
+});
+
+const sourceOrganizationResponse = (organization: {
+  sourceId: string;
+  displayName: string | null;
+  folderId: string | null;
+  organizationRevision: number;
+}) => SourceOrganizationResponseSchema.parse({
+  sourceId: organization.sourceId,
+  displayName: organization.displayName,
+  folderId: organization.folderId,
+  organizationRevision: organization.organizationRevision,
+});
 
 type SourcesRouteContext = VerticalRouteContext<
   | 'activityLog'
@@ -82,7 +132,7 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
           else if (fileCount === 1 && !fileTooLarge) fileBytes = Buffer.concat(chunks);
         } else if (
           part.type !== 'field'
-          || (part.fieldname !== 'importRequestId' && part.fieldname !== 'mode')
+          || !['importRequestId', 'mode', 'sourceId', 'expectedSourceRevisionId'].includes(part.fieldname)
           || typeof part.value !== 'string'
           || fields.has(part.fieldname)
         ) {
@@ -101,17 +151,20 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
     if (fileTooLarge) return sendError(reply, 413, 'FILE_TOO_LARGE');
     const importRequestId = fields.get('importRequestId');
     const mode = fields.get('mode');
+    const sourceId = fields.get('sourceId');
+    const expectedSourceRevisionId = fields.get('expectedSourceRevisionId');
     if (
       fieldsInvalid
       || fileCount !== 1
       || fileBytes === null
       || importRequestId === undefined
       || (mode !== 'IMPORT_ONLY' && mode !== 'IMPORT_AND_DISTILL')
+      || ((sourceId === undefined) !== (expectedSourceRevisionId === undefined))
     ) {
       return sendError(reply, 400, 'SOURCE_FILE_IMPORT_INVALID');
     }
     try {
-      const result = options.sourceIngestion.importManualFile({
+      const result = await options.sourceIngestion.importManualFile({
         importRequestId,
         userId: options.userControl.getState().userId,
         mode,
@@ -119,6 +172,7 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
         declaredContentType: declaredContentType ?? '',
         bytes: fileBytes,
         maxSizeBytes: effectiveBytes,
+        target: sourceId === undefined ? null : { sourceId, expectedSourceRevisionId: expectedSourceRevisionId! },
       });
       options.activityLog.record(
         'SOURCE_FILE_IMPORTED',
@@ -135,6 +189,7 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
       if (error instanceof SourceFileImportInvalid) return sendError(reply, 400, error.code);
       if (error instanceof SourceFileImportConflict) return sendError(reply, 409, error.code);
       if (error instanceof SourceFileImportDeleted) return sendError(reply, 409, error.code);
+      if (error instanceof SourceFileRevisionConflict) return sendError(reply, 409, error.code);
       throw error;
     }
   });
@@ -146,15 +201,17 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
       limit: z.coerce.number().int().min(1).max(120).default(80),
       sourceKind: z.enum(['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND']).optional(),
       coverageState: z.enum(['WAITING', 'PROCESSED', 'FAILED']).optional(),
+      folderId: z.string().min(1).optional(),
     }).strict().safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'SOURCE_QUERY_INVALID');
-    const cursor = decodeCursor(parsed.data.cursor);
+    const cursor = decodeCursor(parsed.data.cursor, sourceCursorSchema);
     if (parsed.data.cursor !== undefined && cursor === null) return sendError(reply, 400, 'SOURCE_CURSOR_INVALID');
     const projectedRows = options.sourceLibraryReadModel.list({
       limit: parsed.data.limit + 1,
       cursor,
       sourceKind: parsed.data.sourceKind ?? null,
       coverageState: parsed.data.coverageState ?? null,
+      folderId: parsed.data.folderId ?? null,
     });
     const rows = projectedRows.slice(0, parsed.data.limit);
     const last = rows.at(-1);
@@ -163,8 +220,76 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
       nextCursor: projectedRows.length > parsed.data.limit && last !== undefined
         ? encodeCursor({ receivedAtMs: last.receivedAtMs, sourceId: last.sourceId })
         : null,
+      exactQuoteReadiness: options.sourceEvidence.exactQuoteIndexReadiness(),
       readModel: options.readModelStore.status('sources'),
     });
+  });
+
+  app.get('/api/v1/source-folders', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    return SourceFoldersResponseSchema.parse({
+      folders: options.sourceEvidence.listSourceFolders().map(sourceFolderResponse),
+    });
+  });
+
+  app.post('/api/v1/source-folders', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = CreateSourceFolderCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'SOURCE_FOLDER_COMMAND_INVALID');
+    try {
+      return sourceFolderResponse(options.sourceEvidence.createSourceFolder(parsed.data));
+    } catch (error) {
+      if (error instanceof SourceFolderConflict) return sendError(reply, 409, error.code);
+      throw error;
+    }
+  });
+
+  app.patch('/api/v1/source-folders/:folderId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z.object({ folderId: z.string().min(1) }).strict().safeParse(request.params);
+    const parsed = UpdateSourceFolderCommandSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) return sendError(reply, 400, 'SOURCE_FOLDER_COMMAND_INVALID');
+    try {
+      return sourceFolderResponse(options.sourceEvidence.updateSourceFolder({
+        folderId: params.data.folderId,
+        ...parsed.data,
+      }));
+    } catch (error) {
+      if (error instanceof SourceFolderConflict) return sendError(reply, 409, error.code);
+      throw error;
+    }
+  });
+
+  app.delete('/api/v1/source-folders/:folderId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z.object({ folderId: z.string().min(1) }).strict().safeParse(request.params);
+    const parsed = DeleteSourceFolderCommandSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) return sendError(reply, 400, 'SOURCE_FOLDER_COMMAND_INVALID');
+    try {
+      options.sourceEvidence.deleteSourceFolder({ folderId: params.data.folderId, ...parsed.data });
+      return SourceFolderDeleteResponseSchema.parse({ deleted: true });
+    } catch (error) {
+      if (error instanceof SourceFolderConflict) return sendError(reply, 409, error.code);
+      throw error;
+    }
+  });
+
+  app.patch('/api/v1/sources/:sourceId/organization', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z.object({ sourceId: z.string().min(1) }).strict().safeParse(request.params);
+    const parsed = OrganizeSourceCommandSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) return sendError(reply, 400, 'SOURCE_ORGANIZATION_COMMAND_INVALID');
+    try {
+      return sourceOrganizationResponse(options.sourceEvidence.organizeSource({
+        sourceId: params.data.sourceId,
+        ...parsed.data,
+      }));
+    } catch (error) {
+      if (error instanceof SourceOrganizationConflict || error instanceof SourceFolderConflict) {
+        return sendError(reply, 409, error.code);
+      }
+      throw error;
+    }
   });
 
   app.get('/api/v1/sources/changes', async (request, reply) => {
@@ -198,16 +323,36 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
   app.get('/api/v1/sources/:sourceId', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     const params = z.object({ sourceId: z.string().min(1) }).strict().safeParse(request.params);
-    const query = z.object({ evidenceSpanId: z.string().min(1).optional() }).strict().safeParse(request.query);
+    const query = z.object({
+      evidenceSpanId: z.string().min(1).optional(),
+      spanCursor: z.string().min(1).optional(),
+      limit: z.coerce.number().int().min(1).max(100).default(100),
+    }).strict().safeParse(request.query);
     if (!params.success || !query.success) return sendError(reply, 400, 'SOURCE_QUERY_INVALID');
-    const detail = options.sourceEvidence.inspectSource(params.data.sourceId, query.data.evidenceSpanId);
+    const spanCursor = decodeCursor(query.data.spanCursor, sourceSpanCursorSchema);
+    if (query.data.spanCursor !== undefined && spanCursor === null) {
+      return sendError(reply, 400, 'SOURCE_SPAN_CURSOR_INVALID');
+    }
+    const detail = options.sourceEvidence.inspectSource(params.data.sourceId, {
+      ...(query.data.evidenceSpanId === undefined ? {} : { focusEvidenceSpanId: query.data.evidenceSpanId }),
+      ...(spanCursor === null ? {} : { after: spanCursor }),
+      limit: query.data.limit,
+    });
     if (detail === null) return sendError(reply, 404, 'SOURCE_NOT_FOUND');
-    const latest = detail.revisions.at(-1) ?? null;
+    const latest = detail.latestRevision;
     return SourceDetailResponseSchema.parse({
       sourceId: detail.source.sourceId,
       sourceKind: detail.source.sourceKind,
       sourceGeneration: detail.source.sourceGeneration,
       lifecycleState: detail.source.lifecycleState,
+      organization: (() => {
+        const organization = options.sourceEvidence.sourceOrganization(detail.source.sourceId);
+        return organization === null ? null : {
+          displayName: organization.displayName,
+          folderId: organization.folderId,
+          organizationRevision: organization.organizationRevision,
+        };
+      })(),
       latestRevision: latest === null ? null : {
         sourceRevisionId: latest.sourceRevisionId,
         revisionSeq: latest.revisionSeq,
@@ -225,35 +370,121 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
         lineEnd: span.lineEnd,
         quote: span.quote,
       })),
+      evidenceSpanCount: detail.evidenceSpanCount,
+      nextSpanCursor: detail.nextSpanCursor === null ? null : encodeCursor(detail.nextSpanCursor),
       focusedSpanId: detail.focusEvidenceSpanId,
     });
   });
 
-  app.get('/api/v1/sources/:sourceId/delete-preview', async (request, reply) => {
+  app.post('/api/v1/sources/:sourceId/deletion-previews', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     const params = z.object({ sourceId: z.string().min(1) }).strict().safeParse(request.params);
-    if (!params.success) return sendError(reply, 400, 'SOURCE_QUERY_INVALID');
-    const target = options.sourceEvidence.findSourceDeletionTarget(params.data.sourceId);
-    if (target === null) return sendError(reply, 404, 'SOURCE_NOT_FOUND');
-    return SourceDeletePreviewResponseSchema.parse({
-      sourceId: target.sourceId,
-      operationKind: 'DELETE_SOURCE_KEEP_COGNITION',
-      sourceGeneration: target.sourceGeneration,
-      cognitionPolicy: 'KEEP_COGNITION',
-      provenanceAfterDeletion: 'DEGRADED_OR_MISSING',
-      physicalCleanup: 'BACKGROUND',
-    });
+    const parsed = SourceDeletePreviewCommandSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) return sendError(reply, 400, 'SOURCE_DELETE_PREVIEW_INVALID');
+    if (parsed.data.mode === 'DELETE_SOURCE_KEEP_COGNITION') {
+      const target = options.sourceEvidence.findSourceDeletionTarget(params.data.sourceId);
+      if (target === null) return sendError(reply, 404, 'SOURCE_DELETION_TARGET_UNKNOWN');
+      if (target.sourceGeneration !== parsed.data.expectedSourceGeneration) {
+        return sendError(reply, 409, 'SOURCE_DELETION_TARGET_STALE');
+      }
+      return SourceDeletePreviewResponseSchema.parse({
+        mode: parsed.data.mode,
+        sourceId: target.sourceId,
+        sourceGeneration: target.sourceGeneration,
+        cognitionPolicy: 'KEEP_COGNITION',
+        provenanceAfterDeletion: 'DEGRADED_OR_MISSING',
+        physicalCleanup: 'BACKGROUND',
+      });
+    }
+    try {
+      const preview = await options.sourceDeletionCommands.previewCascade({
+        requestId: parsed.data.requestId,
+        userId: options.userControl.getState().userId,
+        sourceId: params.data.sourceId,
+        expectedSourceGeneration: parsed.data.expectedSourceGeneration,
+      });
+      const page = options.sourceDeletionCommands.cascadePreviewItems({
+        previewId: preview.previewId,
+        userId: options.userControl.getState().userId,
+        afterOrdinal: -1,
+        limit: 101,
+      });
+      const items = page.slice(0, 100);
+      return SourceDeletePreviewResponseSchema.parse({
+        mode: parsed.data.mode,
+        previewId: preview.previewId,
+        sourceId: preview.sourceId,
+        sourceDisplayName: preview.sourceDisplayName,
+        sourceGeneration: preview.sourceGeneration,
+        deletionGeneration: preview.deletionGeneration,
+        cognitionWatermark: preview.cognitionWatermark,
+        currentHeadDigest: preview.currentHeadDigest,
+        candidateDigest: preview.candidateDigest,
+        candidateCount: preview.candidateCount,
+        candidateBytes: preview.candidateBytes,
+        deleteCount: preview.deleteCount,
+        degradeCount: preview.degradeCount,
+        keepCount: preview.keepCount,
+        createdAtMs: preview.createdAtMs,
+        expiresAtMs: preview.expiresAtMs,
+        items,
+        nextOrdinal: page.length > 100 ? items.at(-1)!.ordinal : null,
+      });
+    } catch (error) {
+      if (error instanceof SourceDeletionTargetUnknown) return sendError(reply, 404, error.code);
+      if (error instanceof SourceDeletionTargetStale) return sendError(reply, 409, error.code);
+      if (error instanceof SourceDeletionPreviewInvalid) {
+        return sendError(reply, previewErrorStatus(error), error.code);
+      }
+      if (error instanceof SourceDeletionPreviewTooLarge) return sendError(reply, 413, error.code);
+      throw error;
+    }
+  });
+
+  app.get('/api/v1/source-deletion-previews/:previewId/items', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z.object({ previewId: z.string().min(1) }).strict().safeParse(request.params);
+    const query = z.object({
+      afterOrdinal: z.coerce.number().int().min(-1).default(-1),
+      limit: z.coerce.number().int().min(1).max(100).default(100),
+    }).strict().safeParse(request.query);
+    if (!params.success || !query.success) return sendError(reply, 400, 'SOURCE_DELETE_PREVIEW_ITEMS_INVALID');
+    try {
+      const page = options.sourceDeletionCommands.cascadePreviewItems({
+        previewId: params.data.previewId,
+        userId: options.userControl.getState().userId,
+        afterOrdinal: query.data.afterOrdinal,
+        limit: query.data.limit + 1,
+      });
+      const items = page.slice(0, query.data.limit);
+      return SourceDeletePreviewItemsResponseSchema.parse({
+        items,
+        nextOrdinal: page.length > query.data.limit ? items.at(-1)!.ordinal : null,
+      });
+    } catch (error) {
+      if (error instanceof SourceDeletionPreviewInvalid) {
+        return sendError(reply, previewErrorStatus(error), error.code);
+      }
+      throw error;
+    }
   });
 
   app.delete('/api/v1/sources/:sourceId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
     const params = z.object({ sourceId: z.string().min(1) }).strict().safeParse(request.params);
     const parsed = SourceDeleteCommandSchema.safeParse(request.body);
     if (!params.success || !parsed.success) return sendError(reply, 400, 'SOURCE_DELETE_COMMAND_INVALID');
     try {
-      const deletion = options.sourceDeletionCommands.request({
-        sourceId: params.data.sourceId,
-        expectedSourceGeneration: parsed.data.expectedSourceGeneration,
-      });
+      const deletion = parsed.data.mode === 'DELETE_SOURCE_KEEP_COGNITION'
+        ? options.sourceDeletionCommands.request({
+            sourceId: params.data.sourceId,
+            expectedSourceGeneration: parsed.data.expectedSourceGeneration,
+          })
+        : await options.sourceDeletionCommands.confirmCascade({
+            sourceId: params.data.sourceId,
+            previewId: parsed.data.previewId,
+            userId: options.userControl.getState().userId,
+          });
       return SourceDeleteResponseSchema.parse({ sourceId: params.data.sourceId, ...deletion });
     } catch (error) {
       if (error instanceof SourceDeletionTargetUnknown) return sendError(reply, 404, error.code);
@@ -262,6 +493,9 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
           expectedSourceGeneration: error.expectedSourceGeneration,
           actualSourceGeneration: error.actualSourceGeneration,
         });
+      }
+      if (error instanceof SourceDeletionPreviewInvalid) {
+        return sendError(reply, previewErrorStatus(error), error.code);
       }
       throw error;
     }

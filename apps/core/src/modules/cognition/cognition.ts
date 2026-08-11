@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { scheduler } from 'node:timers/promises';
 import type {
   OwnerWorkClaim,
   OwnerWorkFailure,
@@ -41,9 +42,12 @@ import {
 
 export type { CognitionDependencies } from './cognition-dependencies.js';
 import type {
+  CognitionHeadIdentity,
   CognitionOperationRecord,
   CognitionInterpretationRecord,
   DistillationStateRecord,
+  ExclusiveSourceCognition,
+  ExclusiveSourceCognitionSnapshot,
 } from './cognition-persistence-contract.js';
 
 export type {
@@ -164,6 +168,65 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       repository: dependencies.repository,
       sourceEvidence: dependencies.sourceEvidence,
     });
+  }
+
+  async exclusiveSourceDeletionSnapshot(sourceId: string): Promise<ExclusiveSourceCognitionSnapshot | null> {
+    const sourceRevisionIds = this.dependencies.sourceEvidence.listSourceRevisionIds(sourceId);
+    const candidates = this.dependencies.repository.countExclusiveSourceDeletionCandidates(sourceRevisionIds);
+    if (candidates.overflow) {
+      return { watermark: candidates.watermark, overflow: true, items: [] };
+    }
+    await scheduler.wait(0);
+    return this.dependencies.repository.materializeExclusiveSourceDeletionSnapshot({
+      sourceRevisionIds,
+      expectedWatermark: candidates.watermark,
+      expectedCount: candidates.count,
+    });
+  }
+
+  cognitionHeadIdentity(): CognitionHeadIdentity {
+    return this.dependencies.repository.cognitionHeadIdentity();
+  }
+
+  retractExclusiveSourceCognitions(input: {
+    readonly operationId: string;
+    readonly items: readonly ExclusiveSourceCognition[];
+    readonly sourceRevisionId: string | null;
+    readonly observedDeletionGeneration: number;
+    readonly inputDigest: string;
+    readonly createdAtMs: number;
+  }): void {
+    const triggerId = randomUUID();
+    this.dependencies.repository.insertTrigger({
+      triggerId,
+      kind: 'USER_REVISION',
+      sourceRevisionId: input.sourceRevisionId,
+      observedDeletionGeneration: input.observedDeletionGeneration,
+      processorVersion: 'global-source-cascade-v1',
+      priority: COGNITION_EXPLICIT_COMMAND_PRIORITY,
+      createdAtMs: input.createdAtMs,
+    });
+    this.dependencies.repository.insertOperation({
+      operationId: input.operationId,
+      triggerId,
+      state: 'completed',
+      inputDigest: `sha256:${input.inputDigest}`,
+      permissionSnapshot: null,
+      interpretationRounds: 0,
+      retryCount: 0,
+      nextRunAtMs: null,
+      waitingDeadlineMs: null,
+      lastErrorCode: null,
+      claimToken: null,
+      claimedAtMs: null,
+      leaseUntilMs: null,
+      resultRevisionId: null,
+      failureCode: null,
+      createdAtMs: input.createdAtMs,
+      updatedAtMs: input.createdAtMs,
+      terminalAtMs: input.createdAtMs,
+    });
+    this.dependencies.repository.retractExclusiveSourceCognitions(input);
   }
 
   private get repository() {

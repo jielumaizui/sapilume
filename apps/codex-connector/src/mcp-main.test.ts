@@ -255,4 +255,26 @@ describe('connector MCP bridge', () => {
     expect(result.isError).toBeUndefined();
     expect(result.structuredContent).toMatchObject({ outcome: 'FINAL', finalResult: 'SAVED' });
   });
+
+  it('tells the Agent how to recover from an exact quote below the owner minimum', async () => {
+    const server = buildConnectorMcpServer(handlers({
+      cognitionCommandStatus: () => Promise.resolve({
+        contractVersion: CONNECTOR_CONTRACT_VERSION,
+        outcome: 'FINAL',
+        operationId: 'operation-short',
+        commandId: 'command-short',
+        finalResult: 'NEEDS_TARGET',
+        cognitionId: null,
+        detailCode: 'TARGET_QUOTE_TOO_SHORT',
+        userAction: null,
+      }),
+    }));
+    const client = await connectClient(server);
+    const result = await client.callTool({
+      name: 'cognition_command_status',
+      arguments: { operationId: 'operation-short' },
+    });
+    expect((result.content as Array<{ text: string }>)[0]?.text)
+      .toContain('at least 3 Unicode scalar values');
+  });
 });

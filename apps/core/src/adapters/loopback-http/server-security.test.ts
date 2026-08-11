@@ -291,4 +291,127 @@ describe('Control Center loopback HTTP boundary', () => {
     });
     expectBrowserIsolationHeaders(legacyProjectCommand);
   });
+
+  it('returns complete cascade receipts and stable conflict reasons through the real HTTP seam', async () => {
+    const fixture = makeFixture();
+    const core = await startCore({
+      dataDir: fixture.dataDir,
+      uiDir: fixture.uiDir,
+      platform: fixture.platform,
+      port: await freePort(),
+      autoOpen: false,
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+    });
+    runningCores.push(core);
+    const canonical = new URL(core.url);
+    const session = await bootstrapSession({
+      dataDir: fixture.dataDir,
+      platform: fixture.platform,
+      port: core.port,
+      canonicalHost: canonical.host,
+      canonicalOrigin: canonical.origin,
+    });
+    const authorizedHeaders = {
+      host: canonical.host,
+      origin: canonical.origin,
+      'x-sapilume-web-session': session.sessionToken,
+      'x-sapilume-csrf': session.csrfToken,
+    };
+    const boundary = 'sapilume-source-cascade-boundary';
+    const multipart = [
+      `--${boundary}\r\nContent-Disposition: form-data; name="importRequestId"\r\n\r\nimport-http-cascade`,
+      `--${boundary}\r\nContent-Disposition: form-data; name="mode"\r\n\r\nIMPORT_ONLY`,
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="cascade.md"\r\nContent-Type: text/markdown\r\n\r\nHTTP cascade evidence`,
+      `--${boundary}--`,
+      '',
+    ].join('\r\n');
+    const imported = await http({
+      port: core.port,
+      path: '/api/v1/sources/files',
+      method: 'POST',
+      headers: {
+        ...authorizedHeaders,
+        'content-type': `multipart/form-data; boundary=${boundary}`,
+      },
+      body: multipart,
+    });
+    expect(imported.status).toBe(200);
+    const sourceId = (JSON.parse(imported.body) as { sourceId: string }).sourceId;
+
+    const previewed = await http({
+      port: core.port,
+      path: `/api/v1/sources/${sourceId}/deletion-previews`,
+      method: 'POST',
+      headers: { ...authorizedHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS',
+        requestId: 'http-cascade-preview',
+        expectedSourceGeneration: 1,
+      }),
+    });
+    expect(previewed.status).toBe(200);
+    const preview = JSON.parse(previewed.body) as {
+      previewId: string;
+      sourceDisplayName: string | null;
+      currentHeadDigest: string;
+      deleteCount: number;
+      degradeCount: number;
+      keepCount: number;
+      items: unknown[];
+      nextOrdinal: number | null;
+    };
+    expect(preview).toMatchObject({
+      sourceDisplayName: 'cascade.md',
+      deleteCount: 0,
+      degradeCount: 0,
+      keepCount: 0,
+      items: [],
+      nextOrdinal: null,
+    });
+    expect(preview.currentHeadDigest).toMatch(/^[0-9a-f]{64}$/u);
+
+    const confirmBody = JSON.stringify({
+      mode: 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS',
+      previewId: preview.previewId,
+      confirm: true,
+    });
+    const confirmed = await http({
+      port: core.port,
+      path: `/api/v1/sources/${sourceId}`,
+      method: 'DELETE',
+      headers: {
+        ...authorizedHeaders,
+        'content-type': 'application/json',
+        'content-length': String(Buffer.byteLength(confirmBody)),
+      },
+      body: confirmBody,
+    });
+    expect(confirmed.status, confirmed.body).toBe(200);
+
+    const consumed = await http({
+      port: core.port,
+      path: `/api/v1/source-deletion-previews/${preview.previewId}/items`,
+      headers: {
+        host: canonical.host,
+        'x-sapilume-web-session': session.sessionToken,
+      },
+    });
+    expect(consumed.status).toBe(409);
+    expect(JSON.parse(consumed.body)).toEqual({ error: { code: 'SOURCE_DELETION_PREVIEW_CONSUMED' } });
+
+    const repeated = await http({
+      port: core.port,
+      path: `/api/v1/sources/${sourceId}/deletion-previews`,
+      method: 'POST',
+      headers: { ...authorizedHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS',
+        requestId: 'http-cascade-preview-after-delete',
+        expectedSourceGeneration: 2,
+      }),
+    });
+    expect(repeated.status).toBe(404);
+    expect(JSON.parse(repeated.body)).toEqual({ error: { code: 'SOURCE_DELETION_TARGET_UNKNOWN' } });
+  });
 });

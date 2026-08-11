@@ -24,6 +24,7 @@ import {
   type CodexPluginProbe,
 } from '../gateway/local-agent-gateway/local-agent-gateway.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
+import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
 import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
 import { MacosCodexProbe } from '../platform/macos-codex-probe.js';
@@ -151,8 +152,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   );
   const configurationStore = new SqliteConfigurationRepository(database);
   const readModelStore = new ReadModelStore(database);
+  const sourceEvidenceRepository = new SqliteSourceEvidenceRepository(database, readModelStore);
   const sourceEvidence = new SourceEvidence(
-    new SqliteSourceEvidenceRepository(database, readModelStore),
+    sourceEvidenceRepository,
     dataLifecycle,
     configurationStore,
   );
@@ -181,13 +183,18 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     activityLog,
     needsAttention,
   };
-  const sourceDeletionCommands = new SourceDeletionCommandCoordinator({
-    transact: <T>(operation: () => T): T => database.transaction(operation),
-    dataLifecycle,
-    sourceEvidence,
-    activitySupport: supportProjection,
+  const sourceExactQuoteIndex = new SourceExactQuoteIndexWork({
+    repository: sourceEvidenceRepository.exactQuoteIndex,
+    retryPolicy: durableRetryPolicy,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    onTerminalFailure: (failure) => recordActivityWithAttention(
+      supportProjection,
+      'BACKGROUND_WORK_FAILED',
+      'source-exact-quote-index',
+      failure.receiptId,
+      `Exact quote indexing exhausted ${failure.attempts} attempts (${failure.errorCode})`,
+    ),
   });
-
   const cognitionModelConfiguration = new CognitionModelConfiguration(configurationStore);
   const cognitionConfiguration = new CognitionConfiguration(configurationStore);
   const contextConfiguration = new ContextConfiguration(configurationStore);
@@ -328,6 +335,13 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       );
     },
   });
+  const sourceDeletionCommands = new SourceDeletionCommandCoordinator({
+    transact: <T>(operation: () => T): T => database.transaction(operation),
+    dataLifecycle,
+    cognition,
+    sourceEvidence,
+    activitySupport: supportProjection,
+  });
   const commandRouter = new ApplicationCommandRouter({
     cognition,
     interactiveBudgetMs: config.cognitionCommandInteractiveBudgetMs.value,
@@ -432,7 +446,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
 
   // Restart recovery recycles only expired owner-work leases; nothing else
   // reconstructs scheduling state at boot or after a restore switch.
-  sourceEvidence.recoverExpiredConnectorInboxClaims(Date.now());
+  sourceEvidence.connectorCapture.recoverExpired(Date.now());
+  sourceExactQuoteIndex.recoverExpiredClaims(Date.now());
   dataLifecycle.recoverExpiredClaims(Date.now());
   cognition.recoverExpiredClaims(Date.now());
   lexicalIndex.recoverExpiredClaims(Date.now());
@@ -441,9 +456,11 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   // A terminally failed projection receipt fails every candidate read closed;
   // boot self-heals by rebuilding the index from the owner truth.
   lexicalIndex.rebuildIfFailed(Date.now());
+  sourceExactQuoteIndex.rebuildIfFailed(Date.now());
 
   const synchronizeFailureProjection = (): void => {
-    const inboxSummary = sourceEvidence.connectorInboxFailureSummary();
+    const inboxSummary = sourceEvidence.connectorCapture.failureSummary();
+    const exactQuoteReadiness = sourceEvidenceRepository.exactQuoteIndex.readiness();
     const deletionFailures = dataLifecycle.failedDeletionOperations();
     const latestDeletion = deletionFailures.at(-1);
     needsAttention.synchronize(
@@ -460,10 +477,17 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
         ? null
         : `${inboxSummary.count} accepted event(s) failed; latest ${inboxSummary.latestEventKind} exhausted ${inboxSummary.latestAttempts} attempts (${inboxSummary.latestErrorCode})`,
     );
+    needsAttention.synchronize(
+      'BACKGROUND_WORK_FAILED',
+      'source-exact-quote-index',
+      exactQuoteReadiness === 'FAILED'
+        ? 'Source exact quote indexing has terminally failed and exact targeting is unavailable'
+        : null,
+    );
   };
 
   const captureWork = new SourceConnectorCaptureWork({
-    sourceEvidence,
+    capture: sourceEvidence.connectorCapture,
     drain: (input) => agentGateway.drainClaimedInboxEvent(input),
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
@@ -480,6 +504,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const ownerWorkRegistry = new OwnerWorkRegistry();
   ownerWorkRegistry.register(captureWork);
+  ownerWorkRegistry.register(sourceExactQuoteIndex);
   ownerWorkRegistry.register(cognition);
   ownerWorkRegistry.register(dataLifecycle);
   ownerWorkRegistry.register(lexicalIndex);

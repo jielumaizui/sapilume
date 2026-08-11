@@ -144,7 +144,7 @@ export class BrowserSessionTransport {
   async command(
     path: ApiPath,
     body?: unknown,
-    method: 'POST' | 'PUT' | 'DELETE' = 'POST',
+    method: 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'POST',
   ): Promise<unknown> {
     const response = await fetch(path, {
       method,

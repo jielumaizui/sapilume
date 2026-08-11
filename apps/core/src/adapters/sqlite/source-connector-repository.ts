@@ -1,0 +1,284 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  ConnectorEventIdentity,
+  SourceConnectorAcceptanceInput,
+  SourceConnectorFailureSummary,
+  SourceConnectorInboxClaim,
+  SourceConnectorInboxRecord,
+  SourceConnectorTurnRecord,
+} from '../../modules/source-evidence/source-evidence-contract.js';
+import type { ConnectorTurnSourceFacts } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
+import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
+import { SqliteSourceOrganizationRepository } from './source-organization-repository.js';
+import {
+  connectorInboxFromRow,
+  connectorTurnFromRow,
+  type ConnectorInboxRow,
+  type ConnectorTurnRow,
+} from './source-evidence-row-codec.js';
+import {
+  CLAIM_CONNECTOR_INBOX_SQL,
+  COMPLETE_CONNECTOR_INBOX_SQL,
+  CONNECTOR_HAS_EARLIER_SUFFIX,
+  CONNECTOR_INBOX_SELECT,
+  CONNECTOR_PENDING_VOLUME_SQL,
+  DUE_CONNECTOR_INBOX_SQL,
+  FINISH_CONNECTOR_INBOX_SQL,
+  LATEST_FAILED_CONNECTOR_SQL,
+  RECOVER_EXPIRED_CONNECTOR_INBOX_SQL,
+  RELEASE_CONNECTOR_INBOX_SQL,
+  RENEW_CONNECTOR_INBOX_SQL,
+  RETRY_CONNECTOR_INBOX_SQL,
+} from './source-evidence-sql.js';
+
+/** SQLite SourceEvidence leaf for ConnectorTurn and durable inbox state. */
+export abstract class SqliteSourceConnectorRepository extends SqliteSourceOrganizationRepository {
+  findConnectorTurn(connectorTurnId: string): ConnectorTurnSourceFacts | null {
+    return this.db.get<ConnectorTurnSourceFacts>(
+      `SELECT connector_turn_id AS connectorTurnId,
+              acceptance_seq AS acceptanceSeq,
+              stop_cycle AS stopCycle,
+              source_revision_id AS sourceRevisionId
+       FROM se_connector_turns AS turn
+       JOIN se_connector_inbox AS inbox USING (connector_turn_id)
+       WHERE connector_turn_id = ?`,
+      connectorTurnId,
+    ) ?? null;
+  }
+
+  findConnectorTurnByIdentity(identity: ConnectorEventIdentity): SourceConnectorTurnRecord | null {
+    return connectorTurnFromRow(this.db.get<ConnectorTurnRow>(
+      `SELECT turn.connector_turn_id, inbox.inbox_id,
+              turn.agent_registration_id, turn.connector_installation_id,
+              turn.native_session_id, turn.native_turn_id, turn.event_kind,
+              turn.agent_session_generation_observed, turn.permission_generation_observed,
+              turn.deletion_generation_observed, turn.stop_cycle, turn.stop_hook_active,
+              turn.payload_sha256, turn.cwd_hint, turn.occurred_at_ms,
+              turn.captured_at_ms, turn.source_revision_id
+       FROM se_connector_turns AS turn
+       LEFT JOIN se_connector_inbox AS inbox USING (connector_turn_id)
+       WHERE turn.agent_registration_id = ? AND turn.connector_installation_id = ?
+         AND turn.native_session_id = ? AND turn.native_turn_id = ? AND turn.event_kind = ?`,
+      identity.agentRegistrationId,
+      identity.connectorInstallationId,
+      identity.nativeSessionId,
+      identity.nativeTurnId,
+      identity.eventKind,
+    ));
+  }
+
+  findConnectorInboxByIdentity(identity: ConnectorEventIdentity): SourceConnectorInboxRecord | null {
+    return connectorInboxFromRow(this.db.get<ConnectorInboxRow>(
+      `${CONNECTOR_INBOX_SELECT}
+       WHERE turn.agent_registration_id = ? AND turn.connector_installation_id = ?
+         AND turn.native_session_id = ? AND turn.native_turn_id = ? AND turn.event_kind = ?`,
+      identity.agentRegistrationId,
+      identity.connectorInstallationId,
+      identity.nativeSessionId,
+      identity.nativeTurnId,
+      identity.eventKind,
+    ));
+  }
+
+  insertConnectorAcceptance(input: SourceConnectorAcceptanceInput): SourceConnectorInboxRecord {
+    const connectorTurnId = randomUUID();
+    const inboxId = randomUUID();
+    const now = Date.now();
+    this.db.run(
+      `INSERT INTO se_connector_turns
+         (connector_turn_id, agent_registration_id, connector_installation_id,
+          native_session_id, native_turn_id, event_kind,
+          agent_session_generation_observed, permission_generation_observed,
+          deletion_generation_observed, stop_cycle, payload_sha256, cwd_hint,
+          stop_hook_active, occurred_at_ms, captured_at_ms, accepted_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      connectorTurnId,
+      input.agentRegistrationId,
+      input.connectorInstallationId,
+      input.nativeSessionId,
+      input.nativeTurnId,
+      input.eventKind,
+      input.agentSessionGeneration,
+      input.permissionGeneration,
+      input.deletionGenerationObserved,
+      input.stopCycle,
+      input.payloadSha256.replace(/^sha256:/, ''),
+      input.cwdHint,
+      input.stopHookActive === null ? null : input.stopHookActive ? 1 : 0,
+      input.occurredAtMs,
+      input.capturedAtMs,
+      now,
+    );
+    this.db.run(
+      `INSERT INTO se_connector_inbox
+         (inbox_id, connector_turn_id, bridge_request_id, payload_sha256, payload,
+          status, due_at_ms, received_at_ms)
+       VALUES (?, ?, ?, ?, ?, 'accepted', ?, ?)`,
+      inboxId,
+      connectorTurnId,
+      input.bridgeRequestId,
+      input.payloadSha256.replace(/^sha256:/, ''),
+      Buffer.from(input.payload, 'utf8'),
+      now,
+      now,
+    );
+    const created = this.getConnectorInbox(inboxId);
+    if (created === null) throw new SourceEvidenceStateCorrupt();
+    return created;
+  }
+
+  getConnectorInbox(inboxId: string): SourceConnectorInboxRecord | null {
+    return connectorInboxFromRow(this.db.get<ConnectorInboxRow>(
+      `${CONNECTOR_INBOX_SELECT} WHERE inbox.inbox_id = ?`,
+      inboxId,
+    ));
+  }
+
+  connectorInboxPendingVolume(): { rows: number; payloadBytes: number } {
+    const row = this.db.get<{ rows: number; bytes: number }>(CONNECTOR_PENDING_VOLUME_SQL);
+    return { rows: row?.rows ?? 0, payloadBytes: row?.bytes ?? 0 };
+  }
+
+  hasEarlierConnectorInboxEvent(inboxId: string): boolean {
+    return this.db.get(`${CONNECTOR_INBOX_SELECT}${CONNECTOR_HAS_EARLIER_SUFFIX}`, inboxId) !== undefined;
+  }
+
+  claimDueConnectorInbox(nowMs: number, limit: number, leaseMs: number): SourceConnectorInboxClaim[] {
+    return this.db.all<{ inbox_id: string }>(DUE_CONNECTOR_INBOX_SQL, nowMs, limit)
+      .flatMap(({ inbox_id: inboxId }) => {
+        const claim = this.claimConnectorInbox(inboxId, leaseMs);
+        return claim === null ? [] : [claim];
+      });
+  }
+
+  claimConnectorInbox(inboxId: string, leaseMs: number): SourceConnectorInboxClaim | null {
+    if (this.hasEarlierConnectorInboxEvent(inboxId)) return null;
+    const claimToken = randomUUID();
+    const claimedAtMs = Date.now();
+    const leaseUntilMs = claimedAtMs + leaseMs;
+    if (this.db.run(
+      CLAIM_CONNECTOR_INBOX_SQL,
+      claimToken,
+      claimedAtMs,
+      leaseUntilMs,
+      inboxId,
+    ).changes !== 1) return null;
+    const record = this.getConnectorInbox(inboxId);
+    if (record === null) throw new SourceEvidenceStateCorrupt();
+    return { record, claimToken, claimedAtMs, leaseUntilMs };
+  }
+
+  renewConnectorInboxClaim(inboxId: string, claimToken: string, leaseUntilMs: number): boolean {
+    return this.db.run(RENEW_CONNECTOR_INBOX_SQL, leaseUntilMs, inboxId, claimToken).changes === 1;
+  }
+
+  releaseConnectorInboxClaim(
+    inboxId: string,
+    claimToken: string,
+    restoreStatus: 'accepted' | 'retry_wait',
+  ): void {
+    this.requireTransition(this.db.run(
+      RELEASE_CONNECTOR_INBOX_SQL,
+      restoreStatus,
+      inboxId,
+      claimToken,
+    ).changes);
+  }
+
+  completeConnectorInboxClaim(inboxId: string, claimToken: string, sourceRevisionId: string): void {
+    this.requireTransition(this.db.run(
+      COMPLETE_CONNECTOR_INBOX_SQL,
+      Date.now(),
+      inboxId,
+      claimToken,
+      sourceRevisionId,
+    ).changes);
+  }
+
+  discardConnectorInboxClaim(inboxId: string, claimToken: string, errorCode: string): void {
+    this.finish(inboxId, claimToken, 'discarded', errorCode, false);
+  }
+
+  retryConnectorInboxClaim(inboxId: string, claimToken: string, dueAtMs: number, errorCode: string): void {
+    this.requireTransition(this.db.run(
+      RETRY_CONNECTOR_INBOX_SQL,
+      dueAtMs,
+      errorCode,
+      inboxId,
+      claimToken,
+    ).changes);
+  }
+
+  failConnectorInboxClaim(inboxId: string, claimToken: string, errorCode: string): void {
+    this.finish(inboxId, claimToken, 'failed', errorCode, true);
+  }
+
+  recoverExpiredConnectorInboxClaims(nowMs: number): number {
+    return this.db.run(RECOVER_EXPIRED_CONNECTOR_INBOX_SQL, nowMs, nowMs).changes;
+  }
+
+  purgeTerminalConnectorInbox(beforeMs: number, limit: number): number {
+    return this.db.run(
+      `DELETE FROM se_connector_inbox
+       WHERE inbox_id IN (
+         SELECT inbox_id FROM se_connector_inbox
+         WHERE status IN ('committed', 'discarded', 'failed') AND processed_at_ms < ?
+         ORDER BY processed_at_ms, acceptance_seq LIMIT ?
+       )`,
+      beforeMs,
+      limit,
+    ).changes;
+  }
+
+  connectorInboxFailureSummary(): SourceConnectorFailureSummary | null {
+    const latest = this.db.get<{
+      inbox_id: string;
+      event_kind: SourceConnectorFailureSummary['latestEventKind'];
+      last_error_code: string;
+      retry_count: number;
+    }>(LATEST_FAILED_CONNECTOR_SQL);
+    if (latest === undefined) return null;
+    return {
+      count: this.db.get<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM se_connector_inbox WHERE status = 'failed'`,
+      )?.count ?? 0,
+      latestInboxId: latest.inbox_id,
+      latestEventKind: latest.event_kind,
+      latestErrorCode: latest.last_error_code,
+      latestAttempts: latest.retry_count,
+    };
+  }
+
+  bindConnectorTurnRevision(connectorTurnId: string, sourceRevisionId: string, committedAtMs: number): boolean {
+    return this.db.run(
+      `UPDATE se_connector_turns
+       SET source_revision_id = ?, committed_at_ms = ?
+       WHERE connector_turn_id = ? AND source_revision_id IS NULL`,
+      sourceRevisionId,
+      committedAtMs,
+      connectorTurnId,
+    ).changes === 1;
+  }
+
+  private finish(
+    inboxId: string,
+    claimToken: string,
+    status: 'discarded' | 'failed',
+    errorCode: string,
+    incrementRetryCount: boolean,
+  ): void {
+    this.requireTransition(this.db.run(
+      FINISH_CONNECTOR_INBOX_SQL,
+      status,
+      Date.now(),
+      errorCode,
+      incrementRetryCount ? 1 : 0,
+      inboxId,
+      claimToken,
+    ).changes);
+  }
+
+  private requireTransition(changes: number): void {
+    if (changes !== 1) throw new SourceEvidenceStateCorrupt();
+  }
+}

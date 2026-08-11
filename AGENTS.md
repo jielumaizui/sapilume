@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动任务：Sapilume P1 全局认知空间局部重构。用户已授权 G3 产品实施；当前从 P1R-00 开始。活动 runtime 仍是 Project-scoped 基线，`GLOBAL_COGNITION_SPACE_NOT_IMPLEMENTED`，不得提前写成 global 已完成。
+> 当前活动任务：Sapilume P1 全局认知空间局部重构。用户已授权 G3 产品实施；P1R-00—05 已完成产品验证，下一切片是 P1R-06。活动代码已是 `sapilume-global-v1` / Connector v13 的隔离验证实现，但实际 reset、当前用户环境 cutover、release 与 push 仍未开始。
 
 ## 权威输入
 
@@ -52,5 +52,5 @@
 - `pnpm test`：先 `pnpm -r build`（contracts 的 dist 是运行时解析目标），再跑各包 Vitest。core 的部分集成测试（codex-plugin-installer）会调用真实 Codex CLI，但全部使用隔离临时 CODEX_HOME；默认测试不写 login Keychain，也不调用当前 `gui/$UID` launchd domain 的 bootstrap/bootout。
 - `pnpm check:p1-global-invariants`：活动 P1 小门；直接解析工作树代码/schema/import graph，不读取聊天、回执或信任账本。旧 Project runtime 时为 BASELINE 债务上限，global family 启用后自动切为零容忍。
 - `pnpm test:macos-real`：真实 macOS Keychain/launchd 集成门，默认拒绝；仅在另行报告精确临时 keychain、launchd label/plist/process/domain 并取得明确授权后，以 `SAPILUME_ALLOW_MACOS_REAL_TESTS=1 pnpm test:macos-real` 运行。Keychain 使用不加入 search list 的专用临时 keychain；launchd 只用唯一测试 label；runner 在正常退出、失败、SIGINT/SIGTERM 时清理。
-- `pnpm test:e2e`：Playwright 浏览器关键路径（首次引导双语收藏建议、语言切换持久化、重启后地址与语言保持、Project 关键路径、Agents 默认开启与开关持久化），使用临时数据目录与 `SAPILUME_NO_AUTO_OPEN=1`；首次运行前需执行一次 `pnpm exec playwright install chromium`。其中 Agents E2E 断言本机真实探测结果，要求执行机 PATH 上存在 ≥0.142.0 的 Codex CLI。
+- `pnpm test:e2e`：Playwright 浏览器关键路径（首次引导、语言/地址/重启、Agents、global Sources/Workshop/Hive、文件组织/update/delete、Cognition/Context、备份、安全、a11y、layout/zoom），使用临时数据目录与 `SAPILUME_NO_AUTO_OPEN=1`；首次运行前需执行一次 `pnpm exec playwright install chromium`。其中 Agents E2E 断言本机真实探测结果，要求执行机 PATH 上存在 ≥0.142.0 的 Codex CLI。
 - 运行：`node apps/core/dist/main.js serve [--data-dir DIR] [--port N] [--no-open]`；`... open` 重新打开稳定地址。

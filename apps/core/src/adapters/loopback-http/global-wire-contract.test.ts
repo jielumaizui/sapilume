@@ -9,7 +9,13 @@ import { ContextPackExplanationResponseSchema } from './contracts/context.js';
 import { DataUseGrantCommandSchema } from './contracts/data-lifecycle.js';
 import { HiveTileResponseSchema } from './contracts/hive.js';
 import { ReadModelMetaSchema } from './contracts/read-model.js';
-import { SourceDeleteCommandSchema, SourceLibraryResponseSchema } from './contracts/sources.js';
+import {
+  CreateSourceFolderCommandSchema,
+  OrganizeSourceCommandSchema,
+  SourceDeleteCommandSchema,
+  SourceDeletePreviewResponseSchema,
+  SourceLibraryResponseSchema,
+} from './contracts/sources.js';
 import { ControlCenterSessionSchema } from './contracts/system.js';
 import { BrowserCognitionCommandRequestSchema } from './contracts/workshop.js';
 
@@ -107,13 +113,74 @@ describe('Project-free connector v13 wire', () => {
     expect(DataUseGrantCommandSchema.safeParse(grant).success).toBe(true);
     expect(DataUseGrantCommandSchema.safeParse({ ...grant, projectId: null }).success).toBe(false);
 
-    const deleteCommand = { expectedSourceGeneration: 1, confirm: true } as const;
+    const deleteCommand = {
+      mode: 'DELETE_SOURCE_KEEP_COGNITION',
+      expectedSourceGeneration: 1,
+      confirm: true,
+    } as const;
     expect(SourceDeleteCommandSchema.safeParse(deleteCommand).success).toBe(true);
     expect(SourceDeleteCommandSchema.safeParse({ ...deleteCommand, projectId: 'legacy' }).success).toBe(false);
 
-    const sources = { rows: [], nextCursor: null, readModel: currentReadModel } as const;
+    const cascadePreview = {
+      mode: 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS',
+      previewId: 'preview-1',
+      sourceId: 'source-1',
+      sourceDisplayName: 'Evidence',
+      sourceGeneration: 1,
+      deletionGeneration: 0,
+      cognitionWatermark: 7,
+      currentHeadDigest: 'a'.repeat(64),
+      candidateDigest: 'b'.repeat(64),
+      candidateCount: 1,
+      candidateBytes: 128,
+      deleteCount: 1,
+      degradeCount: 2,
+      keepCount: 3,
+      createdAtMs: 1,
+      expiresAtMs: 2,
+      items: [{
+        ordinal: 0,
+        cognitionId: 'cognition-1',
+        currentRevisionId: 'revision-1',
+        cognitionType: 'WorldClaim',
+        statementExcerpt: 'A content-safe statement.',
+        action: 'RETRACT',
+        provenanceHealth: 'HEALTHY',
+        basisCount: 1,
+      }],
+      nextOrdinal: null,
+    } as const;
+    expect(SourceDeletePreviewResponseSchema.safeParse(cascadePreview).success).toBe(true);
+    expect(SourceDeletePreviewResponseSchema.safeParse({
+      ...cascadePreview,
+      currentHeadDigest: undefined,
+    }).success).toBe(false);
+
+    const sources = {
+      rows: [],
+      nextCursor: null,
+      exactQuoteReadiness: 'CURRENT',
+      readModel: currentReadModel,
+    } as const;
     expect(SourceLibraryResponseSchema.safeParse(sources).success).toBe(true);
     expect(SourceLibraryResponseSchema.safeParse({ ...sources, projectId: 'legacy' }).success).toBe(false);
+    expect(CreateSourceFolderCommandSchema.safeParse({
+      parentFolderId: null,
+      displayName: '界'.repeat(170),
+    }).success).toBe(true);
+    expect(CreateSourceFolderCommandSchema.safeParse({
+      parentFolderId: null,
+      displayName: '界'.repeat(171),
+    }).success).toBe(false);
+    expect(CreateSourceFolderCommandSchema.safeParse({
+      parentFolderId: null,
+      displayName: '   ',
+    }).success).toBe(false);
+    expect(OrganizeSourceCommandSchema.safeParse({
+      displayName: '🙂'.repeat(129),
+      folderId: null,
+      expectedOrganizationRevision: 1,
+    }).success).toBe(false);
 
     const tile = { layoutVersion: 1, cells: [], edges: [], readModel: currentReadModel } as const;
     expect(HiveTileResponseSchema.safeParse(tile).success).toBe(true);
