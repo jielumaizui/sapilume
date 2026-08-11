@@ -60,5 +60,6 @@ describe('UI preferences', () => {
     expect(resolveMotion('system', true)).toBe('reduced');
     expect(resolveMotion('system', false)).toBe('full');
     expect(resolveMotion('reduced', false)).toBe('reduced');
+    expect(resolveMotion('full', true)).toBe('full');
   });
 });

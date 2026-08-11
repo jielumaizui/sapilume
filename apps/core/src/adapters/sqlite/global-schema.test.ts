@@ -59,6 +59,21 @@ function databaseAtVersion3(): SqliteDatabase {
   return database;
 }
 
+function databaseAtVersion4(): SqliteDatabase {
+  const migrationDirectory = temporaryDirectory();
+  for (const name of [
+    '0001_global_baseline.sql',
+    '0002_source_contract.sql',
+    '0003_cognition_context_contract.sql',
+    '0004_projection_hive_cache_contract.sql',
+  ]) {
+    copyFileSync(join(defaultMigrationsDir, name), join(migrationDirectory, name));
+  }
+  const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
+  expect(runMigrations(database, migrationDirectory)).toEqual([1, 2, 3, 4]);
+  return database;
+}
+
 function seedRun(database: SqliteDatabase, runId: string, turnId: string): void {
   database.run(`INSERT OR IGNORE INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   database.run(`INSERT OR IGNORE INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
@@ -89,13 +104,13 @@ describe('sapilume-global-v1 migration family', () => {
     expect(basename(defaultMigrationsDir)).toBe('global-migrations');
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 4,
+      schema_version: 5,
     });
 
     const ledger = database.all<{
@@ -103,11 +118,12 @@ describe('sapilume-global-v1 migration family', () => {
       name: string;
       sha256: string;
     }>('SELECT version, name, sha256 FROM sl_schema_migrations ORDER BY version');
-    expect(ledger).toEqual([1, 2, 3, 4].map((version) => {
+    expect(ledger).toEqual([1, 2, 3, 4, 5].map((version) => {
       const suffix = version === 1 ? 'global_baseline'
         : version === 2 ? 'source_contract'
           : version === 3 ? 'cognition_context_contract'
-            : 'projection_hive_cache_contract';
+            : version === 4 ? 'projection_hive_cache_contract'
+              : 'web_discovery_contract';
       const name = `000${version}_${suffix}.sql`;
       return {
         version,
@@ -127,6 +143,16 @@ describe('sapilume-global-v1 migration family', () => {
       `SELECT name FROM sqlite_schema WHERE type = 'index'
        AND name IN ('app_projection_work_due', 'app_projection_work_incomplete_owner')`,
     )).toEqual([]);
+    expect(database.get(
+      `SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'app_source_metadata_fts'`,
+    )).toEqual({ name: 'app_source_metadata_fts' });
+    expect(database.get(
+      `SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'app_workshop_fts'`,
+    )).toEqual({ name: 'app_workshop_fts' });
+    expect(database.get(
+      `SELECT name FROM sqlite_schema WHERE type = 'index'
+       AND name = 'cg_explicit_commands_active_target'`,
+    )).toEqual({ name: 'cg_explicit_commands_active_target' });
 
     const projectAuthority = database.get<{ count: number }>(`
       SELECT COUNT(*) AS count
@@ -192,6 +218,20 @@ describe('sapilume-global-v1 migration family', () => {
       sql: string;
       parameters?: readonly (string | number)[];
     }> = [
+      {
+        index: 'app_source_library_rows_agent_kind',
+        sql: `SELECT source_id FROM app_source_library_rows
+              WHERE origin_agent_id = ? AND source_kind = ?
+              ORDER BY received_at_ms DESC, source_id DESC LIMIT ?`,
+        parameters: ['agent-1', 'FILE', 50],
+      },
+      {
+        index: 'app_source_library_rows_agent_received',
+        sql: `SELECT source_id FROM app_source_library_rows
+              WHERE origin_agent_id = ?
+              ORDER BY received_at_ms DESC, source_id DESC LIMIT ?`,
+        parameters: ['agent-1', 50],
+      },
       {
         index: 'app_cognition_fts_work_incomplete_owner',
         sql: `SELECT MIN(owner_watermark) FROM app_cognition_fts_work_receipts
@@ -394,6 +434,108 @@ describe('sapilume-global-v1 migration family', () => {
     )).toThrow(/CHECK/);
   });
 
+  it('converges duplicate active direct commands before enforcing one active target', () => {
+    const database = databaseAtVersion4();
+    database.run(
+      `INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle_state, created_at_ms)
+       VALUES ('cognition-1', NULL, 'ACTIVE', 1)`,
+    );
+    for (const suffix of ['a', 'b', 'c']) {
+      database.run(
+        `INSERT INTO cg_triggers (
+           trigger_id, kind, observed_deletion_generation, processor_version, priority, created_at_ms
+         ) VALUES (?, 'EXPLICIT_COMMAND', 0, 'migration-test', 1, 10)`,
+        `trigger-${suffix}`,
+      );
+      database.run(
+        `INSERT INTO cg_operations (
+           operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, 'received', 'sha256:migration', 10, 10)`,
+        `operation-${suffix}`,
+        `trigger-${suffix}`,
+      );
+    }
+    database.run(
+      `INSERT INTO cg_explicit_commands (
+         command_id, operation_id, channel, command_kind, command_text,
+         caller_idempotency_key, target_hint_json, created_at_ms
+       ) VALUES
+         ('command-a', 'operation-a', 'BROWSER', 'CORRECT', 'first', 'key-a',
+          '{"kind":"COGNITION_ID","cognitionId":"cognition-1"}', 10),
+         ('command-b', 'operation-b', 'BROWSER', 'FORGET', 'second', 'key-b',
+          '{"kind":"COGNITION_ID","cognitionId":"cognition-1"}', 10)`,
+    );
+    database.run(
+      `INSERT INTO app_cognition_workshop_rows (
+         operation_id, state, created_at_ms, updated_at_ms, row_updated_at_ms
+       ) VALUES
+         ('operation-a', 'received', 10, 10, 10),
+         ('operation-b', 'received', 10, 10, 10)`,
+    );
+
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5]);
+    expect(database.all(
+      `SELECT command_id, target_cognition_id, final_result, final_detail_code,
+              finalized_at_ms IS NOT NULL AS finalized
+       FROM cg_explicit_commands ORDER BY command_id`,
+    )).toEqual([
+      {
+        command_id: 'command-a',
+        target_cognition_id: 'cognition-1',
+        final_result: null,
+        final_detail_code: null,
+        finalized: 0,
+      },
+      {
+        command_id: 'command-b',
+        target_cognition_id: 'cognition-1',
+        final_result: 'CONFLICT_RETRY_REQUIRED',
+        final_detail_code: 'COGNITION_TARGET_BUSY',
+        finalized: 1,
+      },
+    ]);
+    expect(database.get(
+      `SELECT state, due_at_ms, waiting_deadline_ms, last_error_code, failure_code,
+              claim_token, claimed_at_ms, lease_until_ms,
+              finished_at_ms IS NOT NULL AS finished, terminal_at_ms IS NOT NULL AS terminal
+       FROM cg_operations WHERE operation_id = 'operation-b'`,
+    )).toEqual({
+      state: 'conflict',
+      due_at_ms: null,
+      waiting_deadline_ms: null,
+      last_error_code: 'COGNITION_TARGET_BUSY',
+      failure_code: 'COGNITION_TARGET_BUSY',
+      claim_token: null,
+      claimed_at_ms: null,
+      lease_until_ms: null,
+      finished: 1,
+      terminal: 1,
+    });
+    expect(database.get(
+      `SELECT state, final_result, detail_code
+       FROM app_cognition_workshop_rows WHERE operation_id = 'operation-b'`,
+    )).toEqual({
+      state: 'conflict',
+      final_result: 'CONFLICT_RETRY_REQUIRED',
+      detail_code: 'COGNITION_TARGET_BUSY',
+    });
+    expect(database.get(
+      `SELECT text FROM app_workshop_fts
+       WHERE operation_id = 'operation-b' AND artifact_kind = 'OPERATION'`,
+    )).toEqual({
+      text: 'conflict CONFLICT_RETRY_REQUIRED COGNITION_TARGET_BUSY COGNITION_TARGET_BUSY',
+    });
+    expect(() => database.run(
+      `INSERT INTO cg_explicit_commands (
+         command_id, operation_id, channel, command_kind, command_text,
+         caller_idempotency_key, target_hint_json, target_cognition_id, created_at_ms
+       ) VALUES (
+         'command-c', 'operation-c', 'BROWSER', 'CORRECT', 'third', 'key-c',
+         '{"kind":"COGNITION_ID","cognitionId":"cognition-1"}', 'cognition-1', 11
+       )`,
+    )).toThrow(/UNIQUE/);
+  });
+
   it('upgrades an existing v1 database atomically without changing the published v1 migration', () => {
     const v1Directory = temporaryDirectory();
     copyFileSync(
@@ -570,13 +712,14 @@ describe('sapilume-global-v1 migration family', () => {
       ),
     };
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 4 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 5 });
     expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
       { version: 1 },
       { version: 2 },
       { version: 3 },
       { version: 4 },
+      { version: 5 },
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'se_source_folders'"))

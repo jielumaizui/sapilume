@@ -465,6 +465,15 @@ export class CognitionCommandInvalid extends Error {
   }
 }
 
+export class CognitionTargetBusy extends Error {
+  readonly code = 'COGNITION_TARGET_BUSY';
+
+  constructor(readonly cognitionId: string) {
+    super(`Cognition ${cognitionId} already has a non-terminal direct command`);
+    this.name = 'CognitionTargetBusy';
+  }
+}
+
 export class CognitionOperationUnknown extends Error {
   readonly code = 'COGNITION_OPERATION_UNKNOWN';
 

@@ -181,6 +181,53 @@ function insertFinalRevision(
 }
 
 describe('global Cognition owner and schema', () => {
+  it('admits only one non-terminal direct command per cognition target', () => {
+    const { repository } = setup();
+    insertFinalRevision(repository, 'target-cognition', 'target-r1', 'UserDirective');
+    const command = (commandId: string, operationId: string) => ({
+      commandId,
+      operationId,
+      channel: 'BROWSER' as const,
+      kind: 'CORRECT' as const,
+      commandText: 'correct this',
+      callerIdempotencyKey: commandId,
+      agentRegistrationId: null,
+      targetHint: {
+        kind: 'COGNITION_ID' as const,
+        cognitionId: 'target-cognition',
+        expectedRevisionId: 'target-r1',
+      },
+      targetCognitionId: 'target-cognition',
+      finalResult: null,
+      finalCognitionId: null,
+      finalDetailCode: null,
+      notificationDeliveredAtMs: null,
+      createdAtMs: 3,
+      finalizedAtMs: null,
+    });
+    repository.insertExplicitCommand(command('command-1', 'operation-1'));
+    expect(repository.findActiveCommandByTarget('target-cognition')?.commandId).toBe('command-1');
+    repository.insertTrigger({
+      triggerId: 'trigger-2', kind: 'EXPLICIT_COMMAND', sourceRevisionId: null,
+      observedDeletionGeneration: 0, processorVersion: 'test', priority: 1,
+      createdAtMs: 4, requestIdFingerprint: null, subjectKey: null,
+    });
+    repository.insertOperation({
+      operationId: 'operation-2', triggerId: 'trigger-2', state: 'received',
+      inputDigest: 'second', permissionSnapshot: null, interpretationRounds: 0,
+      retryCount: 0, nextRunAtMs: 4, waitingDeadlineMs: null, lastErrorCode: null,
+      claimToken: null, claimedAtMs: null, leaseUntilMs: null, resultRevisionId: null,
+      failureCode: null, createdAtMs: 4, updatedAtMs: 4, terminalAtMs: null,
+    });
+    expect(() => repository.insertExplicitCommand(command('command-2', 'operation-2')))
+      .toThrow(/UNIQUE constraint failed/u);
+    expect(repository.finalizeCommand('command-1', {
+      finalResult: 'NO_CHANGE', finalCognitionId: 'target-cognition',
+      finalDetailCode: null, finalizedAtMs: 5,
+    })).toBe(true);
+    expect(() => repository.insertExplicitCommand(command('command-2', 'operation-2'))).not.toThrow();
+  });
+
   it('advances the owner watermark once per committed head mutation', () => {
     const { repository } = setup();
     expect(repository.cognitionHeadIdentity()).toEqual({

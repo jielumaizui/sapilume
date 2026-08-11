@@ -119,6 +119,7 @@ export default function SettingsPage({
               }
             >
               <option value="system">{t('settingsMotionSystem', locale)}</option>
+              <option value="full">{t('settingsMotionFull', locale)}</option>
               <option value="reduced">{t('settingsMotionReduced', locale)}</option>
             </select>
           </label>

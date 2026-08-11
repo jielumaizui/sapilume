@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { GardenSummaryResponse } from '@sapilume/core/control-center/discovery-contract';
 import { Link } from 'react-router';
 import { translate as t } from '../../i18n';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
@@ -6,6 +7,8 @@ import { useSession } from '../../session/SessionProvider';
 import { deriveSystemHealth, SYSTEM_HEALTH_LABELS, SYSTEM_HEALTH_TONES } from '../../session/system-health';
 import { pathForRoute } from '../../app/route-paths';
 import { StatusBadge } from '../../components/StatusBadge';
+import { discoveryClient } from '../../api/discovery-client';
+import { commandErrorText } from '../../api/command-error';
 import { GardenIllustration, type GardenGrowthKey } from './GardenIllustration';
 import styles from './garden.module.css';
 
@@ -24,56 +27,73 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
   const { session } = useSession();
   const { resolvedTheme, resolvedMotion } = useUiPreferences();
   const [selected, setSelected] = useState<GardenGrowthKey>('source');
-  const [manualPause, setManualPause] = useState(false);
+  const [manualPause, setManualPause] = useState(() => {
+    try { return window.localStorage.getItem('sapilume.garden.manual-pause.v1') === '1'; }
+    catch { return false; }
+  });
+  const [summary, setSummary] = useState<GardenSummaryResponse | null>(null);
+  const [summaryError, setSummaryError] = useState<unknown | null>(null);
   const locale = session?.userControl.locale ?? 'en';
 
+  useEffect(() => {
+    const controller = new AbortController();
+    setSummaryError(null);
+    void discoveryClient.gardenSummary(controller.signal).then(
+      setSummary,
+      (failure) => !controller.signal.aborted && setSummaryError(failure),
+    );
+    return () => controller.abort();
+  }, []);
+  useEffect(() => {
+    try { window.localStorage.setItem('sapilume.garden.manual-pause.v1', manualPause ? '1' : '0'); }
+    catch { /* Manual pause remains active for this page lifetime. */ }
+  }, [manualPause]);
+
   if (session === null) return null;
+  if (summaryError !== null) return <p role="alert">{commandErrorText(summaryError, locale)}</p>;
+  if (summary === null) return <p role="status">{t('loading', locale)}</p>;
 
   const spaceName = locale === 'zh' ? '全局认知空间' : 'the global cognition space';
   const cognition = session.diagnostics.cognition;
-  const formingCount = cognition.pendingOperations + cognition.processingOperations;
+  const formingCount = summary.formingOperations;
   const activeAgents = session.agents.filter((agent) => agent.observed.state === 'CONNECTED').length;
   const attentionCount = session.needsAttention.length;
-  const activeUses = session.dataUses.reduce(
-    (count, dataUse) => count + dataUse.grants.filter((grant) => grant.state === 'granted').length,
-    0,
-  );
   const health = deriveSystemHealth(session);
   const heroKeys = resolvedTheme === 'moon'
     ? (['gardenMoonLine1', 'gardenMoonLine2'] as const)
     : (['gardenDawnLine1', 'gardenDawnLine2'] as const);
   const paused = manualPause || resolvedMotion === 'reduced';
 
-  const nodes = useMemo(() => [
+  const nodes = [
     {
       key: 'source' as const,
       step: '01 · ROOTS',
       title: locale === 'zh' ? '授权来源' : 'Allowed sources',
-      detail: locale === 'zh' ? `${activeUses} 项有效用途` : `${activeUses} active data uses`,
-      value: activeUses,
+      detail: locale === 'zh' ? `${summary.allowedSources} 个可用来源` : `${summary.allowedSources} allowed sources`,
+      value: summary.allowedSources,
     },
     {
       key: 'candidate' as const,
       step: '02 · BUDS',
       title: locale === 'zh' ? '候选认知' : 'Candidate cognition',
-      detail: locale === 'zh' ? '等待证据与确认' : 'Awaiting evidence & review',
-      value: formingCount,
+      detail: locale === 'zh' ? `${summary.formingProposals} 个待形成提案` : `${summary.formingProposals} forming proposals`,
+      value: summary.formingProposals,
     },
     {
       key: 'active' as const,
       step: '03 · BLOOM',
       title: locale === 'zh' ? '活跃认知' : 'Active cognition',
       detail: locale === 'zh' ? '可追溯、可撤销' : 'Traceable & reversible',
-      value: cognition.technical.coveredSegments,
+      value: summary.activeCognitions,
     },
     {
       key: 'influence' as const,
       step: '04 · LIGHT',
       title: 'AllowedInfluence',
       detail: locale === 'zh' ? '仅在批准范围内' : 'Approved scope only',
-      value: activeUses,
+      value: summary.deliverableInfluences,
     },
-  ], [activeUses, cognition.technical.coveredSegments, formingCount, locale]);
+  ];
 
   const growth: Readonly<Record<GardenGrowthKey, GrowthDetail>> = {
     source: {
@@ -82,7 +102,7 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
       description: locale === 'zh' ? '只有仍在授权范围内的本地来源，才会进入新的 Run。' : 'Only local sources inside an active permission may enter a new Run.',
       state: t(SYSTEM_HEALTH_LABELS[health], locale),
       scope: spaceName,
-      evidence: locale === 'zh' ? `${activeUses} 项有效 DataUse` : `${activeUses} active DataUse grants`,
+      evidence: locale === 'zh' ? `${summary.allowedSources} 个当前来源` : `${summary.allowedSources} current sources`,
       next: locale === 'zh' ? 'Agent 可按许可读取与摘要' : 'Agent may read and summarize when allowed',
       boundary: locale === 'zh' ? '来源存在不等于任何 Agent 都可使用；DataUsePermission 仍需单独判断。' : 'A source existing never means every Agent may use it; DataUsePermission is evaluated separately.',
     },
@@ -92,7 +112,7 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
       description: locale === 'zh' ? '证据、目标、解释和权限均可见，尚未完成的认知不会伪装成结论。' : 'Evidence, target, interpretation and permission remain visible; incomplete cognition is never presented as settled.',
       state: formingCount === 0 ? t('statusHealthy', locale) : t('statusInProgress', locale),
       scope: spaceName,
-      evidence: locale === 'zh' ? `${formingCount} 项正在形成` : `${formingCount} forming operations`,
+      evidence: locale === 'zh' ? `${formingCount} 个操作 · ${summary.formingProposals} 个提案` : `${formingCount} operations · ${summary.formingProposals} proposals`,
       next: locale === 'zh' ? '在认知工坊检查形成过程' : 'Inspect formation in Cognition Workshop',
       boundary: locale === 'zh' ? '失败、冲突与等待证据会保留原状态，不会被界面合并为成功。' : 'Failures, conflicts and evidence waits retain their actual state and never collapse into success.',
     },
@@ -102,7 +122,7 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
       description: locale === 'zh' ? '认知蜂巢只是 Cognition owner 的阅读投影；点击可回到形成操作与精确证据。' : 'The Hive is only a reading projection of the Cognition owner; each item traces back to its operation and exact evidence.',
       state: t('statusHealthy', locale),
       scope: spaceName,
-      evidence: locale === 'zh' ? `${cognition.technical.coveredSegments} 个已覆盖片段` : `${cognition.technical.coveredSegments} covered segments`,
+      evidence: locale === 'zh' ? `${summary.activeCognitions} 个当前认知` : `${summary.activeCognitions} current cognition items`,
       next: locale === 'zh' ? '进入蜂巢检查关系' : 'Inspect relations in the Hive',
       boundary: locale === 'zh' ? '蜂巢、全文索引和阅读模型都不是权限、删除或修订真值。' : 'Hive, full-text index and read models are never permission, deletion or revision truth.',
     },
@@ -110,9 +130,9 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
       eyebrow: 'ALLOWED INFLUENCE',
       title: 'AllowedInfluence',
       description: locale === 'zh' ? '影响只在批准的 Agent、目的与时间边界内发生。' : 'Influence occurs only inside the approved Agent, purpose and temporal boundaries.',
-      state: activeUses === 0 ? t('statusLimited', locale) : t('statusHealthy', locale),
+      state: summary.deliverableInfluences === 0 ? t('statusLimited', locale) : t('statusHealthy', locale),
       scope: spaceName,
-      evidence: locale === 'zh' ? `${activeUses} 项有效用途` : `${activeUses} active data uses`,
+      evidence: locale === 'zh' ? `${summary.deliverableInfluences} 个可交付影响` : `${summary.deliverableInfluences} deliverable influences`,
       next: locale === 'zh' ? '在数据与隐私中管理许可' : 'Manage permission in Data & Privacy',
       boundary: locale === 'zh' ? '连接、授权、RunStop 与 Delete 是四个不同动作。' : 'Connection, permission, RunStop and Delete are four distinct actions.',
     },
@@ -152,7 +172,9 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
       <section className={styles.ecosystemCard} aria-labelledby="cognition-growth-heading">
         <header className={styles.ecosystemHead}>
           <div><p>COGNITION GARDEN ECOLOGY</p><h2 id="cognition-growth-heading">{t('cognitionFlowTitle', locale)}</h2><span>{locale === 'zh' ? '花朵是认知节点；蜜蜂代表 Agent / Run，蝴蝶代表获准影响。路径不画线，只由飞行方向轻轻暗示。' : 'Flowers are cognition nodes. Bees represent Agent / Run, butterflies represent approved influence; flight direction supplies a gentle cue without connector lines.'}</span></div>
-          <button type="button" className={styles.motionToggle} aria-pressed={manualPause} disabled={resolvedMotion === 'reduced'} onClick={() => setManualPause((value) => !value)}>{paused ? (locale === 'zh' ? '继续动效' : 'Resume motion') : (locale === 'zh' ? '暂停动效' : 'Pause motion')}</button>
+          {resolvedMotion === 'reduced'
+            ? <span role="status">{locale === 'zh' ? '已按动效偏好静止显示' : 'Motion is reduced by preference'}</span>
+            : <button type="button" className={styles.motionToggle} aria-pressed={manualPause} onClick={() => setManualPause((value) => !value)}>{manualPause ? (locale === 'zh' ? '继续动效' : 'Resume motion') : (locale === 'zh' ? '暂停动效' : 'Pause motion')}</button>}
         </header>
         <div className={styles.ecosystemLayout}>
           <GardenIllustration locale={locale} nodes={nodes} selected={selected} paused={paused} attentionCount={attentionCount} theme={resolvedTheme} onSelect={setSelected} />

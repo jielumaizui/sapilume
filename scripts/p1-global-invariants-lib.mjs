@@ -450,6 +450,31 @@ function performanceInventory(files) {
   const readModelCache = files[
     'apps/control-center/src/display-cache/read-model-cache.ts'
   ] ?? '';
+  const webRunner = definition.scripts?.['test:performance:p1-global:web'] ?? '';
+  const webPerformance = files['tests/performance/p1-global-web.spec.ts'] ?? '';
+  const webPerformanceConfig = files['playwright.performance.config.ts'] ?? '';
+  const performanceRuntime = files[
+    'apps/core/performance/read-model-performance-runtime.ts'
+  ] ?? '';
+  const browserTransport = files['apps/control-center/src/api/transport.ts'] ?? '';
+  const globalReadState = files[
+    'apps/control-center/src/display-cache/global-read-state.ts'
+  ] ?? '';
+  const virtualWindow = files['apps/control-center/src/components/VirtualWindow.tsx'] ?? '';
+  const commandResume = files[
+    'apps/control-center/src/api/cognition-command-resume.ts'
+  ] ?? '';
+  const commandError = files['apps/control-center/src/api/command-error.ts'] ?? '';
+  const workshopClient = files['apps/control-center/src/api/workshop-client.ts'] ?? '';
+  const cognitionInspector = files[
+    'apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx'
+  ] ?? '';
+  const workshopRoutes = files['apps/core/src/adapters/loopback-http/workshop-routes.ts'] ?? '';
+  const commandRouter = files['apps/core/src/application/application-command-router.ts'] ?? '';
+  const appShell = files['apps/control-center/src/app/AppShell.tsx'] ?? '';
+  const hiveCanvas = files[
+    'apps/control-center/src/features/cognition-hive/HiveCanvas.tsx'
+  ] ?? '';
   return {
     mode: 'BASELINE',
     coreFiles: core.length,
@@ -625,6 +650,69 @@ function performanceInventory(files) {
         /sessionCacheRevision/.test(readModelCache) &&
         /response\.readModel\.readiness !== 'CURRENT'/.test(readModelCache),
     },
+    p1r08Contract: {
+      runner:
+        webRunner === 'pnpm build && playwright test --config playwright.performance.config.ts' &&
+        /testDir: '\.\/tests\/performance'/.test(webPerformanceConfig) &&
+        /workers: 1/.test(webPerformanceConfig),
+      denominator:
+        /const CORPUS_SIZE = 1_000;/.test(webPerformance) &&
+        /const WARMUPS = 3;/.test(webPerformance) &&
+        /const SAMPLES = 30;/.test(webPerformance) &&
+        /kind: 'sources'/.test(webPerformance) &&
+        /kind: 'workshop'/.test(webPerformance) &&
+        /kind: 'hive'/.test(webPerformance) &&
+        /sampleHivePan/.test(webPerformance) &&
+        /virtual lists navigate all 1000 items/.test(webPerformance),
+      budgets:
+        /sources'[^\n]*p95: 1_500[^\n]*p99: 2_200[^\n]*max: 3_000/.test(webPerformance) &&
+        /workshop'[^\n]*p95: 1_500[^\n]*p99: 2_200[^\n]*max: 3_000/.test(webPerformance) &&
+        /hive'[^\n]*p95: 2_000[^\n]*p99: 3_000[^\n]*max: 4_000/.test(webPerformance) &&
+        /p95: 1_200,[\s\S]{0,80}p99: 1_800,[\s\S]{0,80}max: 2_500/.test(webPerformance) &&
+        /p95: 250,[\s\S]{0,80}p99: 500,[\s\S]{0,80}max: 750/.test(webPerformance) &&
+        /toBeLessThanOrEqual\(100\)/.test(webPerformance) &&
+        /toBeLessThanOrEqual\(2_500\)/.test(webPerformance),
+      realPath:
+        /buildCanonicalWebCorpus/.test(webPerformance) &&
+        /copyFileSync\(baseDatabase/.test(webPerformance) &&
+        /startIsolatedCore/.test(webPerformance) &&
+        /waitForDisplayCache/.test(webPerformance) &&
+        /new AxeBuilder/.test(webPerformance) &&
+        /data-hive-requested-tile/.test(webPerformance) &&
+        /data-hive-rendered-tile/.test(webPerformance) &&
+        /httpRequest/.test(performanceRuntime) &&
+        /hostname: '127\.0\.0\.1'/.test(performanceRuntime) &&
+        /host: canonicalHost/.test(performanceRuntime) &&
+        /catch \(error\) \{[\s\S]{0,120}terminateFailedStartup\(child\)/.test(performanceRuntime) &&
+        !/fetch\(`\$\{origin\}/.test(performanceRuntime),
+      production:
+        /commandTails = new Map<string, Promise<void>>/.test(browserTransport) &&
+        !/\boperationTail\b/.test(browserTransport) &&
+        /outcomeMayBeCommitted \? 60_000 : 15_000/.test(browserTransport) &&
+        /kind: 'loading'/.test(globalReadState) &&
+        /kind: 'ready-data'/.test(globalReadState) &&
+        /kind: 'ready-empty'/.test(globalReadState) &&
+        /kind: 'updating'/.test(globalReadState) &&
+        /kind: 'degraded'/.test(globalReadState) &&
+        /kind: 'failed'/.test(globalReadState) &&
+        /totalCount/.test(virtualWindow) &&
+        /loadToIndex/.test(virtualWindow) &&
+        /aria-setsize=\{totalCount\}/.test(virtualWindow) &&
+        /sapilume\.cognition-command-resume\.v1/.test(commandResume) &&
+        /cognitionCommandReceipt/.test(cognitionInspector) &&
+        /for \(let attempt = 0; !controller\.signal\.aborted; attempt \+= 1\)/.test(cognitionInspector) &&
+        /commandWasDefinitelyRejected/.test(cognitionInspector) &&
+        /RETRYABLE_COMMAND_STATUS/.test(commandError) &&
+        /cognitionCommandReceipt/.test(workshopClient) &&
+        /cognition-command-receipts\/:idempotencyKey/.test(workshopRoutes) &&
+        /browserCommandReceipt/.test(commandRouter) &&
+        !/cognitionCommandStatus/.test(workshopClient) &&
+        !/cognition-commands\/:operationId/.test(workshopRoutes) &&
+        !/browserCommandStatus/.test(commandRouter) &&
+        !/edge\.path\s*\?\?/.test(hiveCanvas) &&
+        /writeInspectorDescriptor/.test(appShell) &&
+        /discoveryClient\.search/.test(appShell),
+    },
   };
 }
 
@@ -754,6 +842,15 @@ export function validateAnalysis(analysis) {
     if (!p1r07.budgets) failures.push('performance: P1R-07 projection/Hive budgets changed');
     if (!p1r07.mutationProof) failures.push('performance: P1R-07 mutation or owner-integrity proof is incomplete');
     if (!p1r07.production) failures.push('projection: P1R-07 bounded owner/cache production path regressed');
+  }
+  if (global && entries.some((entry) => entry.version >= 5)) {
+    const p1r08 = analysis.performance.p1r08Contract;
+    if (!p1r08.runner || !p1r08.denominator) {
+      failures.push('performance: P1R-08 Web runner or denominator changed');
+    }
+    if (!p1r08.budgets) failures.push('performance: P1R-08 Web budgets changed');
+    if (!p1r08.realPath) failures.push('performance: P1R-08 canonical browser proof is incomplete');
+    if (!p1r08.production) failures.push('web: P1R-08 honest state, recovery or navigation owner regressed');
   }
   if (!global) {
     if (analysis.performance.coreFiles !== 2 || analysis.performance.browserFiles !== 1 ||

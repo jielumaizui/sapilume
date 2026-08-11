@@ -63,7 +63,6 @@ export function mountGardenCanvas(
   const context = canvas.getContext('2d');
   if (context === null) return null;
 
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let width = 0;
   let height = 0;
   let frameId = 0;
@@ -214,7 +213,7 @@ export function mountGardenCanvas(
       influence: { petals: 6, layers: 2, length: 43, width: 20, colors: palette.influence },
     };
     const style = flowerStyles[kind];
-    const breathing = reduceMotion.matches || readState().paused
+    const breathing = readState().paused
       ? 1
       : 1 + Math.sin(time * 0.00115 + point.x * 0.01) * 0.018;
     context.save();
@@ -409,9 +408,7 @@ export function mountGardenCanvas(
     }
   };
 
-  const isStatic = (): boolean => readState().paused
-    || reduceMotion.matches
-    || document.visibilityState !== 'visible';
+  const isStatic = (): boolean => readState().paused || document.visibilityState !== 'visible';
 
   const drawScene = (time = performance.now()): void => {
     if (!enhanced || width === 0 || height === 0 || destroyed) return;
@@ -520,7 +517,6 @@ export function mountGardenCanvas(
   resizeObserver?.observe(map);
   window.addEventListener('resize', refresh, { passive: true });
   document.addEventListener('visibilitychange', refresh);
-  reduceMotion.addEventListener('change', refresh);
   refresh();
 
   return {
@@ -532,7 +528,6 @@ export function mountGardenCanvas(
       resizeObserver?.disconnect();
       window.removeEventListener('resize', refresh);
       document.removeEventListener('visibilitychange', refresh);
-      reduceMotion.removeEventListener('change', refresh);
       delete map.dataset.canvasEnhanced;
     },
   };

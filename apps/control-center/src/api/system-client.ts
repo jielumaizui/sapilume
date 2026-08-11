@@ -22,7 +22,7 @@ export class SystemClient {
     if (this.sessionLoadInFlight?.generation === generation) {
       return this.sessionLoadInFlight.request;
     }
-    const request = this.transport.enqueue(() => this.transport.loadSession());
+    const request = this.transport.loadSession();
     const inFlight = { generation, request };
     this.sessionLoadInFlight = inFlight;
     request.then(
@@ -33,7 +33,7 @@ export class SystemClient {
   }
 
   recheckDiagnostics(): Promise<DiagnosticsRecheckResponse> {
-    return this.transport.enqueueCommand(async () =>
+    return this.transport.enqueueCommand('diagnostics', async () =>
       DiagnosticsRecheckResponseSchema.parse(
         await this.transport.command('/api/v1/diagnostics/recheck'),
       ),
@@ -41,7 +41,7 @@ export class SystemClient {
   }
 
   createBackup(destinationPath?: string) {
-    return this.transport.enqueueCommand(async () =>
+    return this.transport.enqueueCommand('backup', async () =>
       BackupCreateResponseSchema.parse(
         await this.transport.command(
           '/api/v1/backup/create',
@@ -52,7 +52,7 @@ export class SystemClient {
   }
 
   restoreBackup(path: string) {
-    return this.transport.enqueueCommand(async () => {
+    return this.transport.enqueueCommand('backup', async () => {
       const result = BackupRestoreResponseSchema.parse(
         await this.transport.command('/api/v1/backup/restore', {
           path,
@@ -81,7 +81,7 @@ export class SystemClient {
   }
 
   async dismissNeedsAttention(issueId: string): Promise<void> {
-    await this.transport.enqueueCommand(() =>
+    await this.transport.enqueueCommand(`needs-attention:${issueId}`, () =>
       this.transport.command('/api/v1/needs-attention/dismiss', { issueId }),
     );
   }

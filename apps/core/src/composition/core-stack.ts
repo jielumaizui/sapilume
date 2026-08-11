@@ -75,6 +75,7 @@ import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-re
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { ReadModelStatusReader } from '../support/read-models/read-model-status.js';
 import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
+import { GlobalDiscoveryReadModel } from '../support/read-models/global-discovery-read-model.js';
 import { defaultCodexBridgeMainPath } from './paths.js';
 
 /** Every database-bound object, rebuilt atomically when a restore swaps the file. */
@@ -99,6 +100,7 @@ export interface CoreStack {
   sourceLibraryReadModel: SourceLibraryReadModel;
   cognitionWorkshopReadModel: CognitionWorkshopReadModel;
   cognitionHiveReadModel: CognitionHiveReadModel;
+  globalDiscoveryReadModel: GlobalDiscoveryReadModel;
   readModelStore: ReadModelStore;
   readModelStatus: ReadModelStatusReader;
   readModelMaintenance: ReadModelMaintenance;
@@ -434,6 +436,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const sourceLibraryReadModel = new SourceLibraryReadModel(database);
   const cognitionWorkshopReadModel = new CognitionWorkshopReadModel(database);
   const cognitionHiveReadModel = new CognitionHiveReadModel(database);
+  const globalDiscoveryReadModel = new GlobalDiscoveryReadModel(database);
   const readModelMaintenance = new ReadModelMaintenance({
     store: readModelStore,
     sources: sourceLibraryReadModel,
@@ -594,6 +597,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceLibraryReadModel,
     cognitionWorkshopReadModel,
     cognitionHiveReadModel,
+    globalDiscoveryReadModel,
     readModelStore,
     readModelStatus,
     readModelMaintenance,

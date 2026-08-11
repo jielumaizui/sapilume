@@ -598,6 +598,7 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
 }: {
   browser: Browser;
 }) => {
+  test.setTimeout(120_000);
   const contract = new ModelContractServer();
   await contract.start();
   const context = await browser.newContext({ locale: 'en-US' });
@@ -633,7 +634,15 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
       { timeout: 30_000 },
     )
     .toBe(1);
-  await cognitionButton.click();
+  const globalSearch = page.getByRole('search').getByRole('searchbox', { name: 'Global search' });
+  await globalSearch.fill('direct');
+  await expect(page.getByRole('region', { name: 'Sources', exact: true })).toContainText('direct-actions.md');
+  await globalSearch.fill('Synthetic E2E');
+  await expect(page.getByRole('region', { name: 'Formation', exact: true })).toBeVisible();
+  const cognitionResults = page.getByRole('region', { name: 'Cognition', exact: true });
+  await expect(cognitionResults).toContainText('Synthetic E2E distill statement.');
+  await cognitionResults.getByRole('option').first().click();
+  await expect(page).toHaveURL(/\/hive\?[^#]*inspect=cognition/u);
   const inspector = page.getByRole('dialog', { name: 'Cognition Hive' });
   await expect(inspector.getByText('Synthetic E2E distill statement.', { exact: true })).toBeVisible();
   const modelRequestsBeforeDirectActions = contract.recordedSpanCounts.length;
@@ -667,7 +676,72 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
   await correctionDialog.getByRole('textbox', { name: 'Corrected statement', exact: true }).fill(
     'Corrected direct-action cognition.',
   );
+  let processingReceipt: Record<string, unknown> | null = null;
+  await page.route(
+    (url) => url.pathname === '/api/v1/cognition-commands',
+    async (route) => {
+      const response = await route.fetch();
+      const body = await response.json() as Record<string, unknown>;
+      processingReceipt = { ...body, outcome: 'PROCESSING', finalResult: null };
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(processingReceipt),
+      });
+    },
+    { times: 1 },
+  );
+  let failObservation!: () => void;
+  const observationFailed = new Promise<void>((resolve) => { failObservation = resolve; });
+  let receiptReads = 0;
+  await page.route(
+    (url) => url.pathname.startsWith('/api/v1/cognition-command-receipts/'),
+    async (route) => {
+      receiptReads += 1;
+      if (receiptReads === 1) {
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { code: 'OBSERVATION_TEMPORARILY_FAILED' } }),
+        });
+        failObservation();
+        return;
+      }
+      if (receiptReads <= 22) {
+        if (processingReceipt === null) throw new Error('the command response was not observed');
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(processingReceipt),
+        });
+        return;
+      }
+      await route.continue();
+    },
+  );
   await correctionDialog.getByRole('button', { name: 'Confirm action', exact: true }).click();
+  await observationFailed;
+  expect(await page.evaluate(() => localStorage.getItem('sapilume.cognition-command-resume.v1')))
+    .toContain('CORRECT');
+  await page.reload();
+  await expect.poll(() => receiptReads, { timeout: 80_000 }).toBeGreaterThan(22);
+  await expect.poll(
+    () => page.evaluate(() => localStorage.getItem('sapilume.cognition-command-resume.v1')),
+    { timeout: 10_000 },
+  ).toBeNull();
+  await expect(correctionDialog).toHaveCount(0);
+  await expect(inspector.getByRole('paragraph').filter({ hasText: 'Corrected direct-action cognition.' }))
+    .toHaveText('Corrected direct-action cognition.');
+
+  await page.getByRole('button', { name: 'Close details', exact: true }).click();
+  await navigateTo(page, '/');
+  await expect(page.getByRole('button', { name: 'Allowed sources: 1. 1 allowed sources' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Candidate cognition: 0. 0 forming proposals' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Active cognition: 1. Traceable & reversible' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'AllowedInfluence: 0. Approved scope only' })).toBeVisible();
+
+  await navigateTo(page, '/hive');
+  await page.getByRole('button', { name: /Corrected direct-action cognition\./ }).click();
   await expect(inspector.getByText('Corrected direct-action cognition.', { exact: true })).toBeVisible();
 
   await inspector.getByRole('button', { name: 'Forget', exact: true }).click();

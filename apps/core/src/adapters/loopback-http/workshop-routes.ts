@@ -11,6 +11,7 @@ import {
 import type { VerticalRouteContext } from './route-context.js';
 import {
   CognitionCommandInvalid,
+  CognitionTargetBusy,
   CognitionOperationStateSchema,
 } from '../../modules/cognition/cognition-contract.js';
 import {
@@ -102,20 +103,21 @@ export function registerWorkshopRoutes(context: WorkshopRouteContext): void {
       return BrowserCognitionCommandResponseSchema.parse(outcome);
     } catch (error) {
       if (error instanceof CognitionCommandInvalid) return sendError(reply, 400, error.code);
+      if (error instanceof CognitionTargetBusy) return sendError(reply, 409, error.code);
       throw error;
     }
   });
 
-  app.get('/api/v1/cognition-commands/:operationId', async (request, reply) => {
+  app.get('/api/v1/cognition-command-receipts/:idempotencyKey', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     const params = z.object({
-      operationId: z.string().min(1).max(COGNITION_WORKSHOP_ID_MAX_CHARS),
+      idempotencyKey: z.string().min(1).max(512),
     }).strict().safeParse(request.params);
     if (!params.success) return sendError(reply, 400, 'COGNITION_STATUS_INVALID');
-    const status = options.commandRouter.browserCommandStatus(params.data.operationId);
-    return status === null
+    const receipt = options.commandRouter.browserCommandReceipt(params.data.idempotencyKey);
+    return receipt === null
       ? sendError(reply, 404, 'COGNITION_STATUS_NOT_FOUND')
-      : BrowserCognitionCommandResponseSchema.parse(status);
+      : BrowserCognitionCommandResponseSchema.parse(receipt);
   });
 
   app.get('/api/v1/cognition-operations', async (request, reply) => {
@@ -150,6 +152,7 @@ export function registerWorkshopRoutes(context: WorkshopRouteContext): void {
     const last = rows.at(-1);
     return WorkshopResponseSchema.parse({
       rows,
+      totalCount: options.cognitionWorkshopReadModel.count({ snapshotHighRowId, states }),
       nextCursor: projectedRows.length > parsed.data.limit && last !== undefined
         ? encodeCursor({
             version: 1,

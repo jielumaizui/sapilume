@@ -80,12 +80,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .focusedEvidence {
-    animation: none;
-  }
-}
-
 .dialogForm {
   display: grid;
   gap: 12px;

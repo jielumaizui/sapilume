@@ -309,10 +309,21 @@
 
 .searchResults p { margin: 0; padding: 10px; color: var(--muted); font-size: 12px; }
 
+.searchResults section { display: grid; gap: 2px; }
+
+.searchResults section > p {
+  padding: 8px 10px 3px;
+  color: var(--forest);
+  font-size: 9px;
+  font-weight: 760;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
 .searchResults button {
   display: grid;
   width: 100%;
-  grid-template-columns: 28px minmax(0, 1fr);
+  grid-template-columns: 34px minmax(0, 1fr);
   justify-content: stretch;
   border-color: transparent;
   background: transparent;
@@ -320,6 +331,10 @@
 }
 
 .searchResults button span { color: var(--leaf); font-size: 9px; }
+.searchResults button strong,
+.searchResults button small { grid-column: 2; overflow: hidden; text-overflow: ellipsis; }
+.searchResults button strong { white-space: nowrap; }
+.searchResults button small { color: var(--muted); white-space: nowrap; }
 
 .topError {
   margin: 0;

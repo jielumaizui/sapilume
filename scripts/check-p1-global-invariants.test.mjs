@@ -231,6 +231,69 @@ function p1r07Fixture() {
   return files;
 }
 
+function p1r08Fixture() {
+  const files = p1r07Fixture();
+  files['db/global-migrations/0005_web_discovery_contract.sql'] = 'SELECT 5;\n';
+  const definition = JSON.parse(files['package.json']);
+  definition.scripts['test:performance:p1-global:web'] =
+    'pnpm build && playwright test --config playwright.performance.config.ts';
+  files['package.json'] = JSON.stringify(definition);
+  files['playwright.performance.config.ts'] =
+    "export default { testDir: './tests/performance', workers: 1 };\n";
+  files['apps/core/performance/read-model-performance-runtime.ts'] = [
+    "httpRequest({ hostname: '127.0.0.1', host: canonicalHost });",
+    'try { await start(); } catch (error) { await terminateFailedStartup(child); }',
+  ].join('\n');
+  files['tests/performance/p1-global-web.spec.ts'] = [
+    'const CORPUS_SIZE = 1_000;',
+    'const WARMUPS = 3;',
+    'const SAMPLES = 30;',
+    "const routes = [{ kind: 'sources', p95: 1_500, p99: 2_200, max: 3_000 },",
+    "{ kind: 'workshop', p95: 1_500, p99: 2_200, max: 3_000 },",
+    "{ kind: 'hive', p95: 2_000, p99: 3_000, max: 4_000 }];",
+    'const hot = { p95: 1_200, p99: 1_800, max: 2_500 };',
+    'const pan = { p95: 250, p99: 500, max: 750 };',
+    'await buildCanonicalWebCorpus(corpusDir, CORPUS_SIZE);',
+    'copyFileSync(baseDatabase, sampleDatabase);',
+    'await startIsolatedCore(sampleDir);',
+    'await waitForDisplayCache(page);',
+    'await sampleHivePan(browser);',
+    "test('virtual lists navigate all 1000 items', async () => new AxeBuilder({ page }).analyze());",
+    "const requested = 'data-hive-requested-tile'; const rendered = 'data-hive-rendered-tile';",
+    'expect(longTask).toBeLessThanOrEqual(100);',
+    'expect(domNodes).toBeLessThanOrEqual(2_500);',
+  ].join('\n');
+  files['apps/control-center/src/api/transport.ts'] = [
+    'private readonly commandTails = new Map<string, Promise<void>>();',
+    'const timeout = outcomeMayBeCommitted ? 60_000 : 15_000;',
+  ].join('\n');
+  files['apps/control-center/src/display-cache/global-read-state.ts'] =
+    "type State = { kind: 'loading' } | { kind: 'ready-data' } | { kind: 'ready-empty' } | { kind: 'updating' } | { kind: 'degraded' } | { kind: 'failed' };\n";
+  files['apps/control-center/src/components/VirtualWindow.tsx'] =
+    'const list = { totalCount, loadToIndex, row: <div aria-setsize={totalCount} /> };\n';
+  files['apps/control-center/src/api/cognition-command-resume.ts'] =
+    "const key = 'sapilume.cognition-command-resume.v1';\n";
+  files['apps/control-center/src/api/command-error.ts'] =
+    'const RETRYABLE_COMMAND_STATUS = new Set([401, 403, 404, 408, 425, 429]);\n';
+  files['apps/control-center/src/api/workshop-client.ts'] =
+    'async cognitionCommandReceipt(idempotencyKey) {}\n';
+  files['apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx'] = [
+    'for (let attempt = 0; !controller.signal.aborted; attempt += 1) {',
+    '  await cognitionCommandReceipt(idempotencyKey);',
+    '}',
+    'if (commandWasDefinitelyRejected(failure)) forget();',
+  ].join('\n');
+  files['apps/core/src/adapters/loopback-http/workshop-routes.ts'] =
+    "app.get('/api/v1/cognition-command-receipts/:idempotencyKey', browserCommandReceipt);\n";
+  files['apps/core/src/application/application-command-router.ts'] =
+    'browserCommandReceipt(callerIdempotencyKey) {}\n';
+  files['apps/control-center/src/app/AppShell.tsx'] =
+    'writeInspectorDescriptor(search, descriptor); discoveryClient.search(query);\n';
+  files['apps/control-center/src/features/cognition-hive/HiveCanvas.tsx'] =
+    'if (edge.path === undefined) continue; const path = edge.path;\n';
+  return files;
+}
+
 test('accepts a continuous Project baseline without inventing global completion', () => {
   const analysis = analyzeRepository(fixture());
   assert.equal(analysis.migrations.mode, 'BASELINE');
@@ -526,6 +589,79 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
     'apps/control-center/src/display-cache/read-model-cache.ts'
   ].replace("!== 'CURRENT'", "!== 'FAILED'");
   assert.match(failures(cachesUpdating).join('\n'), /bounded owner\/cache production path/);
+});
+
+test('P1R-08 mutations fail for false browser denominators, wider budgets and duplicate owners', () => {
+  assert.deepEqual(failures(p1r08Fixture()), []);
+
+  const filtered = p1r08Fixture();
+  const definition = JSON.parse(filtered['package.json']);
+  definition.scripts['test:performance:p1-global:web'] += ' --grep smoke';
+  filtered['package.json'] = JSON.stringify(definition);
+  assert.match(failures(filtered).join('\n'), /Web runner or denominator/);
+
+  const smaller = p1r08Fixture();
+  smaller['tests/performance/p1-global-web.spec.ts'] = smaller[
+    'tests/performance/p1-global-web.spec.ts'
+  ].replace('const CORPUS_SIZE = 1_000;', 'const CORPUS_SIZE = 100;');
+  assert.match(failures(smaller).join('\n'), /Web runner or denominator/);
+
+  const wider = p1r08Fixture();
+  wider['tests/performance/p1-global-web.spec.ts'] = wider[
+    'tests/performance/p1-global-web.spec.ts'
+  ].replace('p95: 1_500', 'p95: 15_000');
+  assert.match(failures(wider).join('\n'), /Web budgets/);
+
+  const seeded = p1r08Fixture();
+  seeded['tests/performance/p1-global-web.spec.ts'] = seeded[
+    'tests/performance/p1-global-web.spec.ts'
+  ].replace('buildCanonicalWebCorpus', 'seedFinalBrowserRows');
+  assert.match(failures(seeded).join('\n'), /canonical browser proof/);
+
+  const wildcardDns = p1r08Fixture();
+  wildcardDns['apps/core/performance/read-model-performance-runtime.ts'] =
+    'await fetch(`${origin}/api/v1/session/bootstrap`);\n';
+  assert.match(failures(wildcardDns).join('\n'), /canonical browser proof/);
+
+  const leakingStartup = p1r08Fixture();
+  leakingStartup['apps/core/performance/read-model-performance-runtime.ts'] =
+    leakingStartup['apps/core/performance/read-model-performance-runtime.ts']
+      .replace('await terminateFailedStartup(child);', 'throw error;');
+  assert.match(failures(leakingStartup).join('\n'), /canonical browser proof/);
+
+  const globalTail = p1r08Fixture();
+  globalTail['apps/control-center/src/api/transport.ts'] += '\nconst operationTail = Promise.resolve();\n';
+  assert.match(failures(globalTail).join('\n'), /honest state, recovery or navigation owner/);
+
+  const genericInspectorId = p1r08Fixture();
+  genericInspectorId['apps/control-center/src/app/AppShell.tsx'] =
+    'new URLSearchParams({ inspect: descriptor.kind, id: descriptor.id }); discoveryClient.search(query);\n';
+  assert.match(failures(genericInspectorId).join('\n'), /navigation owner/);
+
+  const loadedOnly = p1r08Fixture();
+  loadedOnly['apps/control-center/src/components/VirtualWindow.tsx'] =
+    'const list = { itemCount: items.length, row: <div aria-setsize={items.length} /> };\n';
+  assert.match(failures(loadedOnly).join('\n'), /honest state, recovery or navigation owner/);
+
+  const oldBrowserStatus = p1r08Fixture();
+  oldBrowserStatus['apps/control-center/src/api/workshop-client.ts'] +=
+    '\ncognitionCommandStatus(operationId) {}\n';
+  oldBrowserStatus['apps/core/src/adapters/loopback-http/workshop-routes.ts'] +=
+    "\napp.get('/api/v1/cognition-commands/:operationId', browserCommandStatus);\n";
+  oldBrowserStatus['apps/core/src/application/application-command-router.ts'] +=
+    '\nbrowserCommandStatus(operationId) {}\n';
+  assert.match(failures(oldBrowserStatus).join('\n'), /honest state, recovery or navigation owner/);
+
+  const every4xxTerminal = p1r08Fixture();
+  every4xxTerminal['apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx'] =
+    every4xxTerminal['apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx']
+      .replace('commandWasDefinitelyRejected(failure)', 'failure.status < 500');
+  assert.match(failures(every4xxTerminal).join('\n'), /honest state, recovery or navigation owner/);
+
+  const inventedHivePath = p1r08Fixture();
+  inventedHivePath['apps/control-center/src/features/cognition-hive/HiveCanvas.tsx'] =
+    'const path = edge.path ?? [from, to];\n';
+  assert.match(failures(inventedHivePath).join('\n'), /honest state, recovery or navigation owner/);
 });
 
 test('global mode requires zero Project, SCC, GET repair, legacy, inheritance, large files and dist dependencies', () => {

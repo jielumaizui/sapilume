@@ -4,6 +4,7 @@ import type { SourceLibraryRow } from './read-model-contract.js';
 interface SourceRow {
   source_id: string;
   source_kind: SourceLibraryRow['sourceKind'];
+  origin_agent_id: string | null;
   latest_revision_id: string;
   latest_revision_seq: number;
   latest_revision_kind: string;
@@ -17,6 +18,40 @@ interface SourceRow {
   evidence_span_count: number;
   referenced_operation_count: number;
   coverage_state: SourceLibraryRow['coverageState'];
+}
+
+type SourceListFilters = {
+  sourceKind: SourceLibraryRow['sourceKind'] | null;
+  coverageState: SourceLibraryRow['coverageState'] | null;
+  folderId: string | null;
+  originAgentId: string | null;
+  receivedAfterMs: number | null;
+  receivedBeforeMs: number | null;
+};
+
+function sourceFilters(input: SourceListFilters): { sql: string; parameters: Array<string | number> } {
+  const predicates: string[] = [];
+  const parameters: Array<string | number> = [];
+  for (const [column, value] of [
+    ['source_kind', input.sourceKind],
+    ['coverage_state', input.coverageState],
+    ['folder_id', input.folderId],
+    ['origin_agent_id', input.originAgentId],
+  ] as const) {
+    if (value !== null) {
+      predicates.push(`${column} = ?`);
+      parameters.push(value);
+    }
+  }
+  if (input.receivedAfterMs !== null) {
+    predicates.push('received_at_ms >= ?');
+    parameters.push(input.receivedAfterMs);
+  }
+  if (input.receivedBeforeMs !== null) {
+    predicates.push('received_at_ms < ?');
+    parameters.push(input.receivedBeforeMs);
+  }
+  return { sql: predicates.length === 0 ? '' : `WHERE ${predicates.join(' AND ')}`, parameters };
 }
 
 /** Rebuildable global Sources projection; SourceEvidence remains truth. */
@@ -80,12 +115,13 @@ export class SourceLibraryReadModel {
          GROUP BY revision.source_id
        )
        INSERT INTO app_source_library_rows (
-         source_id, source_kind, latest_revision_id, latest_revision_seq,
+         source_id, source_kind, origin_agent_id, latest_revision_id, latest_revision_seq,
          latest_revision_kind, display_name, received_at_ms, source_generation,
          folder_id, folder_path, organization_revision, lifecycle_state,
          evidence_span_count, referenced_operation_count, coverage_state, row_updated_at_ms
        )
-       SELECT source.source_id, source.source_kind, latest.source_revision_id,
+       SELECT source.source_id, source.source_kind, source.origin_agent_id,
+              latest.source_revision_id,
               latest.revision_seq, latest.revision_kind, owner.display_name,
               latest.committed_at_ms, source.source_generation, owner.folder_id,
               (SELECT path FROM folder_chain
@@ -105,7 +141,8 @@ export class SourceLibraryReadModel {
        LEFT JOIN operation_counts ON operation_counts.source_id = source.source_id
        WHERE 1
        ON CONFLICT(source_id) DO UPDATE SET
-         source_kind=excluded.source_kind, latest_revision_id=excluded.latest_revision_id,
+         source_kind=excluded.source_kind, origin_agent_id=excluded.origin_agent_id,
+         latest_revision_id=excluded.latest_revision_id,
          latest_revision_seq=excluded.latest_revision_seq, latest_revision_kind=excluded.latest_revision_kind,
          display_name=excluded.display_name, folder_id=excluded.folder_id,
          folder_path=excluded.folder_path, organization_revision=excluded.organization_revision,
@@ -116,49 +153,59 @@ export class SourceLibraryReadModel {
       payload,
       nowMs,
     );
+    this.db.run(
+      `DELETE FROM app_source_metadata_fts
+       WHERE source_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`,
+      payload,
+    );
+    this.db.run(
+      `INSERT INTO app_source_metadata_fts (text, source_id)
+       SELECT trim(
+                COALESCE(display_name, '') || ' ' || COALESCE(folder_path, '') || ' ' ||
+                source_kind || ' ' || latest_revision_kind
+              ), source_id
+       FROM app_source_library_rows
+       WHERE source_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`,
+      payload,
+    );
   }
 
   list(input: {
     limit: number;
     cursor: { receivedAtMs: number; sourceId: string } | null;
-    sourceKind: SourceLibraryRow['sourceKind'] | null;
-    coverageState: SourceLibraryRow['coverageState'] | null;
-    folderId: string | null;
-  }): SourceLibraryRow[] {
-    const predicates: string[] = [];
-    const parameters: Array<string | number> = [];
-    if (input.sourceKind !== null) {
-      predicates.push('source_kind = ?');
-      parameters.push(input.sourceKind);
-    }
-    if (input.coverageState !== null) {
-      predicates.push('coverage_state = ?');
-      parameters.push(input.coverageState);
-    }
-    if (input.folderId !== null) {
-      predicates.push('folder_id = ?');
-      parameters.push(input.folderId);
-    }
+  } & SourceListFilters): SourceLibraryRow[] {
+    const filters = sourceFilters(input);
+    const parameters = [...filters.parameters];
+    const cursorPredicate = input.cursor === null
+      ? ''
+      : `${filters.sql === '' ? 'WHERE' : 'AND'} (received_at_ms < ? OR (received_at_ms = ? AND source_id < ?))`;
     if (input.cursor !== null) {
-      predicates.push('(received_at_ms < ? OR (received_at_ms = ? AND source_id < ?))');
       parameters.push(input.cursor.receivedAtMs, input.cursor.receivedAtMs, input.cursor.sourceId);
     }
     parameters.push(input.limit);
     return this.db.all<SourceRow>(
-      `SELECT source_id, source_kind, latest_revision_id, latest_revision_seq,
+      `SELECT source_id, source_kind, origin_agent_id, latest_revision_id, latest_revision_seq,
               latest_revision_kind, display_name, folder_id, folder_path,
               organization_revision, received_at_ms, source_generation,
               lifecycle_state, evidence_span_count, referenced_operation_count, coverage_state
        FROM app_source_library_rows
-       ${predicates.length === 0 ? '' : `WHERE ${predicates.join(' AND ')}`}
+       ${filters.sql} ${cursorPredicate}
        ORDER BY received_at_ms DESC, source_id DESC LIMIT ?`,
       ...parameters,
     ).map(toSourceRow);
   }
 
+  count(filters: SourceListFilters): number {
+    const query = sourceFilters(filters);
+    return this.db.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM app_source_library_rows ${query.sql}`,
+      ...query.parameters,
+    )?.count ?? 0;
+  }
+
   row(sourceId: string): SourceLibraryRow | null {
     const row = this.db.get<SourceRow>(
-      `SELECT source_id, source_kind, latest_revision_id, latest_revision_seq,
+      `SELECT source_id, source_kind, origin_agent_id, latest_revision_id, latest_revision_seq,
               latest_revision_kind, display_name, folder_id, folder_path,
               organization_revision, received_at_ms, source_generation,
               lifecycle_state, evidence_span_count, referenced_operation_count, coverage_state
@@ -173,6 +220,7 @@ function toSourceRow(row: SourceRow): SourceLibraryRow {
   return {
     sourceId: row.source_id,
     sourceKind: row.source_kind,
+    originAgentId: row.origin_agent_id,
     latestRevisionId: row.latest_revision_id,
     latestRevisionSeq: row.latest_revision_seq,
     latestRevisionKind: row.latest_revision_kind,

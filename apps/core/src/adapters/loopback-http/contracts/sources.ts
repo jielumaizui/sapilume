@@ -30,6 +30,7 @@ export type SourceFileImportResponse = z.infer<typeof SourceFileImportResponseSc
 export const SourceLibraryRowSchema = z.object({
   sourceId: z.string().min(1),
   sourceKind: z.enum(['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND']),
+  originAgentId: z.string().min(1).nullable(),
   latestRevisionId: z.string().min(1),
   latestRevisionSeq: z.number().int().min(1),
   latestRevisionKind: z.string().min(1),
@@ -47,6 +48,7 @@ export const SourceLibraryRowSchema = z.object({
 
 export const SourceLibraryResponseSchema = z.object({
   rows: z.array(SourceLibraryRowSchema).max(120),
+  totalCount: z.number().int().nonnegative(),
   nextCursor: z.string().min(1).nullable(),
   exactQuoteReadiness: z.enum(['CURRENT', 'UPDATING', 'FAILED']),
   readModel: ReadModelMetaSchema,

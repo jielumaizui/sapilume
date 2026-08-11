@@ -80,6 +80,7 @@ const CommandRecordSchema = z.object({
   callerIdempotencyKey: z.string().min(1),
   agentRegistrationId: z.string().min(1).nullable(),
   targetHint: CognitionTargetHintSchema.nullable(),
+  targetCognitionId: z.string().min(1).nullable(),
   finalResult: ExplicitCommandResultSchema.nullable(),
   finalCognitionId: z.string().min(1).nullable(),
   finalDetailCode: z.string().min(1).nullable(),
@@ -132,6 +133,7 @@ export interface CommandRow {
   caller_idempotency_key: string;
   agent_registration_id: string | null;
   target_hint_json: string | null;
+  target_cognition_id: string | null;
   final_result: string | null;
   final_cognition_id: string | null;
   final_detail_code: string | null;
@@ -211,6 +213,7 @@ export function commandFromRow(row: CommandRow): CognitionCommandRecord {
     callerIdempotencyKey: row.caller_idempotency_key,
     agentRegistrationId: row.agent_registration_id,
     targetHint: row.target_hint_json === null ? null : JSON.parse(row.target_hint_json),
+    targetCognitionId: row.target_cognition_id,
     finalResult: row.final_result,
     finalCognitionId: row.final_cognition_id,
     finalDetailCode: row.final_detail_code,

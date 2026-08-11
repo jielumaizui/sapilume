@@ -100,19 +100,14 @@ export function HiveCanvas({
     if (context === null) return;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, size.width, size.height);
-    const byId = new Map(cells.map((cell) => [cell.cognitionId, cell]));
     const palette = theme === 'moon'
       ? { surface: '#142630', surfaceFocus: '#24383c', line: '#435b66', ink: '#edf0e6', honey: '#c9963e', honeyLight: '#edce78' }
       : { surface: '#fbf8ef', surfaceFocus: '#f7edcf', line: '#b8af9a', ink: '#292d27', honey: '#d9a740', honeyLight: '#f4d884' };
     context.strokeStyle = palette.honeyLight;
     context.lineWidth = Math.max(2.2, 3.4 * scale);
     for (const edge of edges) {
-      const from = byId.get(edge.cognitionId) ?? { axialQ: edge.axialQ, axialR: edge.axialR };
-      const fallback = [
-        { axialQ: from.axialQ, axialR: from.axialR },
-        { axialQ: edge.relatedAxialQ, axialR: edge.relatedAxialR },
-      ];
-      const path = edge.path ?? fallback;
+      if (edge.path === undefined) continue;
+      const path = edge.path;
       for (let index = 1; index < path.length; index += 1) {
         const boundary = sharedBoundary(path[index - 1]!, path[index]!, scale, pan);
         context.beginPath();

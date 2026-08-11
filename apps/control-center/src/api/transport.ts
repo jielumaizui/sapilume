@@ -23,6 +23,15 @@ export class ApiCommandError extends Error {
   }
 }
 
+export class ApiRequestTimeout extends Error {
+  readonly code = 'REQUEST_TIMEOUT';
+
+  constructor(readonly path: ApiPath, readonly outcomeMayBeCommitted: boolean) {
+    super(`request timed out: ${path}`);
+    this.name = 'ApiRequestTimeout';
+  }
+}
+
 /** A failed initial session request with the Core-owned reason preserved. */
 export class SessionLoadError extends Error {
   constructor(
@@ -80,7 +89,7 @@ export function queryOf(input: Record<string, string | number | undefined>): Rec
 
 /** Owns browser credentials and never exposes a raw request interface. */
 export class BrowserSessionTransport {
-  private operationTail: Promise<void> = Promise.resolve();
+  private readonly commandTails = new Map<string, Promise<void>>();
   private generation = 0;
   private pendingBootstrapTicket: string | null | undefined;
   private csrfToken: string | null = null;
@@ -90,18 +99,19 @@ export class BrowserSessionTransport {
     return this.generation;
   }
 
-  enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    const scheduled = this.operationTail.then(operation);
-    this.operationTail = scheduled.then(
+  enqueueCommand<T>(resourceKey: string, operation: () => Promise<T>): Promise<T> {
+    this.generation += 1;
+    const previous = this.commandTails.get(resourceKey) ?? Promise.resolve();
+    const scheduled = previous.then(operation);
+    const tail = scheduled.then(
       () => undefined,
       () => undefined,
     );
+    this.commandTails.set(resourceKey, tail);
+    void tail.finally(() => {
+      if (this.commandTails.get(resourceKey) === tail) this.commandTails.delete(resourceKey);
+    });
     return scheduled;
-  }
-
-  enqueueCommand<T>(operation: () => Promise<T>): Promise<T> {
-    this.generation += 1;
-    return this.enqueue(operation);
   }
 
   async loadSession(): Promise<ControlCenterSession> {
@@ -109,14 +119,14 @@ export class BrowserSessionTransport {
     const existingToken = ticket === null ? this.loadWebSessionToken() : null;
     const response =
       ticket === null
-        ? await fetch('/api/v1/session', {
+        ? await this.fetchBounded('/api/v1/session', {
             headers: existingToken === null ? {} : { [WEB_SESSION_HEADER]: existingToken },
-          })
-        : await fetch('/api/v1/session/bootstrap', {
+          }, false)
+        : await this.fetchBounded('/api/v1/session/bootstrap', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ ticket }),
-          });
+          }, true);
     if (ticket !== null) {
       // An HTTP response proves Core saw the one-time ticket. A rejected fetch
       // leaves it pending so a user retry can resubmit it.
@@ -146,7 +156,7 @@ export class BrowserSessionTransport {
     body?: unknown,
     method: 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'POST',
   ): Promise<unknown> {
-    const response = await fetch(path, {
+    const response = await this.fetchBounded(path, {
       method,
       headers: {
         'content-type': 'application/json',
@@ -154,7 +164,7 @@ export class BrowserSessionTransport {
         'x-sapilume-csrf': this.csrfToken ?? '',
       },
       body: JSON.stringify(body ?? {}),
-    });
+    }, true);
     if (!response.ok) {
       const failure = await commandFailure(response);
       throw new ApiCommandError(failure.code, response.status, failure.details);
@@ -164,14 +174,14 @@ export class BrowserSessionTransport {
 
   async commandForm(path: '/api/v1/sources/files', body: FormData): Promise<unknown> {
     // The browser sets the multipart boundary; only credentials are explicit.
-    const response = await fetch(path, {
+    const response = await this.fetchBounded(path, {
       method: 'POST',
       headers: {
         [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '',
         'x-sapilume-csrf': this.csrfToken ?? '',
       },
       body,
-    });
+    }, true);
     if (!response.ok) {
       const failure = await commandFailure(response);
       throw new ApiCommandError(failure.code, response.status, failure.details);
@@ -182,10 +192,10 @@ export class BrowserSessionTransport {
   async get(path: ApiPath, query?: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
     const parameters = query === undefined ? '' : new URLSearchParams(query).toString();
     const url = parameters.length === 0 ? path : `${path}?${parameters}`;
-    const response = await fetch(url, {
+    const response = await this.fetchBounded(path, {
       headers: { [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '' },
       ...(signal === undefined ? {} : { signal }),
-    });
+    }, false, url);
     if (!response.ok) {
       const failure = await commandFailure(response);
       throw new ApiCommandError(failure.code, response.status, failure.details);
@@ -222,6 +232,33 @@ export class BrowserSessionTransport {
       return completed;
     } catch {
       return false;
+    }
+  }
+
+  private async fetchBounded(
+    path: ApiPath,
+    init: RequestInit,
+    outcomeMayBeCommitted: boolean,
+    url: string = path,
+  ): Promise<Response> {
+    const controller = new AbortController();
+    let timedOut = false;
+    const timeout = globalThis.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, outcomeMayBeCommitted ? 60_000 : 15_000);
+    const upstream = init.signal;
+    const abort = () => controller.abort(upstream?.reason);
+    if (upstream?.aborted) abort();
+    else upstream?.addEventListener('abort', abort, { once: true });
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } catch (error) {
+      if (timedOut) throw new ApiRequestTimeout(path, outcomeMayBeCommitted);
+      throw error;
+    } finally {
+      globalThis.clearTimeout(timeout);
+      upstream?.removeEventListener('abort', abort);
     }
   }
 

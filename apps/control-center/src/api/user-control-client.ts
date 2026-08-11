@@ -55,23 +55,22 @@ export class UserControlClient {
   }
 
   configurationCatalog() {
-    return this.transport.enqueueCommand(async () =>
-      ConfigurationCatalogResponseSchema.parse(
-        await this.transport.get('/api/v1/configuration/catalog'),
-      ).entries,
-    );
+    return this.transport.read(
+      ConfigurationCatalogResponseSchema,
+      '/api/v1/configuration/catalog',
+    ).then((response) => response.entries);
   }
 
   configurationHistory(key: string) {
-    return this.transport.enqueueCommand(async () =>
-      ConfigurationHistoryResponseSchema.parse(
-        await this.transport.get('/api/v1/configuration/history', { key }),
-      ).revisions,
-    );
+    return this.transport.read(
+      ConfigurationHistoryResponseSchema,
+      '/api/v1/configuration/history',
+      { key },
+    ).then((response) => response.revisions);
   }
 
   changeConfiguration(changes: Array<{ key: string; value: number; expectedRevision: number }>) {
-    return this.transport.enqueueCommand(async () =>
+    return this.transport.enqueueCommand('configuration', async () =>
       ConfigurationCatalogResponseSchema.parse(
         await this.transport.command('/api/v1/configuration/changes', { changes }),
       ).entries,
@@ -79,7 +78,7 @@ export class UserControlClient {
   }
 
   resetConfiguration(key: string, expectedRevision: number) {
-    return this.transport.enqueueCommand(async () =>
+    return this.transport.enqueueCommand('configuration', async () =>
       ConfigurationCatalogResponseSchema.parse(
         await this.transport.command('/api/v1/configuration/reset', {
           key,
@@ -90,11 +89,10 @@ export class UserControlClient {
   }
 
   llmModelProfile(): Promise<LlmModelProfileView | null> {
-    return this.transport.enqueueCommand(async () =>
-      LlmModelProfileResponseSchema.parse(
-        await this.transport.get('/api/v1/model-profiles/llm'),
-      ).profile,
-    );
+    return this.transport.read(
+      LlmModelProfileResponseSchema,
+      '/api/v1/model-profiles/llm',
+    ).then((response) => response.profile);
   }
 
   saveLlmModelProfile(input: {
@@ -120,7 +118,7 @@ export class UserControlClient {
   }
 
   private userControlCommand(path: ApiPath, body?: unknown) {
-    return this.transport.enqueueCommand(async () =>
+    return this.transport.enqueueCommand('user-control', async () =>
       UserControlCommandResponseSchema.parse(
         await this.transport.command(path, body),
       ).userControl,
@@ -128,7 +126,7 @@ export class UserControlClient {
   }
 
   private agentsCommand(path: ApiPath, body?: unknown) {
-    return this.transport.enqueueCommand(async () =>
+    return this.transport.enqueueCommand('agents', async () =>
       AgentsCommandResponseSchema.parse(await this.transport.command(path, body)),
     );
   }
@@ -139,7 +137,7 @@ export class UserControlClient {
     method: 'POST' | 'PUT',
     operation: 'SAVE' | 'SMOKE' | 'ACTIVATE',
   ): Promise<LlmModelProfileView> {
-    return this.transport.enqueueCommand(async () => {
+    return this.transport.enqueueCommand('model-profile', async () => {
       const { profile } = LlmModelProfileResponseSchema.parse(
         await this.transport.command(path, input, method),
       );

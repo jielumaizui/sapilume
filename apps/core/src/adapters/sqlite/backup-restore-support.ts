@@ -359,6 +359,8 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
 
   db.run('DELETE FROM app_projection_work_receipts');
   db.run('DELETE FROM app_gap_marker_projection_receipts');
+  db.run('DELETE FROM app_source_metadata_fts');
+  db.run('DELETE FROM app_workshop_fts');
   db.run('DELETE FROM app_source_library_rows');
   db.run('DELETE FROM app_cognition_workshop_rows');
   db.run('DELETE FROM app_cognition_hive_edges');

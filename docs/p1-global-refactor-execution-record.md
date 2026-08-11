@@ -747,3 +747,43 @@ Standards 轴复审：八 Module、一个有状态 Core/SQLite、两个无业务
 全量Chromium第一次运行在默认删除用例发现：mounted页面随新descriptor立即读取时，会把尚未收敛的`UPDATING`旧`ACTIVE`projection写进新代cache。没有改断言或等待换绿；根修复为DisplayCache只接收`CURRENT`快照，并把该条件加入static mutation gate。目标用例先由红转绿，之后完整41/41重新运行通过。双轴复审确认 Standards 轴仍是一个有状态Core/SQLite、owner表族与无状态bridge边界，Goals轴仍是可重建且诚实的全局Sources/Workshop/Hive读取体验；未来Embedding/Reranker继续属于P2首个真实检索consumer，必须位于permission/access/deletion/Applicability/TemporalValidity硬过滤后的有界候选上，P1R-07未预建空ModelPort、向量索引owner或设置控件。
 
 完成前技术债审查还消除了session/diagnostics对DataLifecycle generation的三次重复读取，以单次snapshot组合三空间status；cache maintenance失败现在独立可见。没有cutover、release、push、真实用户内容、actual reset、当前Codex profile/LaunchAgent/Keychain、Obsidian或macOS-real动作。P1R-07产品验证闭合；下一切片严格为P1R-08。
+
+## 18. P1R-08 Lumen Garden 全局空间与诚实交互状态
+
+### 18.1 上下文复读检查点与冻结边界
+
+- `2026-08-12-P1R08-reread-1`：长任务第3次上下文压缩后，完整复读产品README/AGENTS/本记录、当前G1详细设计、G2实施计划、全局认知空间与Web架构增补、Web统一设计及Lumen Garden一比一修正；压缩计数由3归零。复核结论为目标、owner、授权与P1R-08退出条件无漂移。
+- P1R-08只完成P1R-04已冻结的Project-free DTO在Sources/Workshop/Hive/Search/Garden中的真实consumer、诚实读取/命令状态、durable operation恢复、可访问虚拟列表和动效状态；不重新引入selector、空间合同、第二ReadModel/command owner或兼容分支。
+- 后续Embedding/Reranker仍属于P2首个真实检索consumer：只处理已经通过permission/access/deletion/Applicability/TemporalValidity硬过滤的有界候选；本切片不预建空ModelPort、向量索引owner、设置控件或检索fallback。
+- 授权仍不包含真实用户内容、actual reset、当前Codex profile/LaunchAgent/Keychain、Obsidian、macOS-real、cutover、release或push。
+
+### 18.2 全量E2E发现的冻结问题分母
+
+- 第一次全量Chromium为`41/43`：DisplayCache用例中的“valid”直接持久fixture缺失新增必填`originAgentId`，同时保留`totalCount=0`且不更新物理`byteSize`，因此被生产schema正确拒绝；根因是测试fixture未随wire合同保持自洽，不是缓存读取回归。修复只更新该测试事实，不放宽schema或绕过live descriptor复核。
+- Sources新增两个`datetime-local`时间筛选后实际高度为31.2px，违反既有42px最小控件合同；根因是全局表单控件owner未覆盖该合法输入类型。修复进入统一design-system selector，不在页面叠加局部补丁，也不修改布局审计阈值。
+- 完成前残留扫描发现Hive在服务端明确因高扇出/总path预算省略`edge.path`时，Browser仍用两端点直线补画。该兼容分支绕过owner omission语义并制造假关系路径；本切片删除补画，只绘制owner返回的闭合共边path，并以static mutation禁止恢复。
+
+### 18.3 根因批次、实施结果与随切片删除
+
+- R08-A（read/search owner）：migration 0005只增加首个真实Web consumer所需的Source Agent/time查询索引、Source/Workshop FTS、Workshop forming查询与同一target最多一个active直接命令约束。v4已有重复active命令在同一migration transaction内按确定顺序保留winner、把loser写成terminal conflict；失败保持schema version 4。Sources/Workshop keyset绑定全部筛选并限制cursor尺寸；Workshop继续使用稳定snapshot。全局搜索由一个content-safe discovery ReadModel按Cognition/Source/Workshop artifact分组，返回每个projection的真实readiness，不把命中缓存当eligibility。
+- R08-B（诚实读取与完整consumer）：Sources补齐Agent/kind/time/folder，Workshop呈现content-safe完整过程，Hive只消费六类final和七类accepted relation；Source span的Inspector参数沿真实Hive→Workshop→exact Source路径传递。三个页面共用闭合read-state代数，FAILED不再显示empty，UPDATING/DEGRADED可显示明确标旧rows；query error与command error分开。Garden summary分别读取获准Source、forming operation/proposal、current active Cognition和deliverable influence，不再使用grant/coverage代理。
+- R08-C（命令事实与恢复）：Browser transport删除全局tail，只有同owner/resource key串行并使用15s读取/60s可能已提交命令deadline；configuration bulk/reset共享`configuration` key，grant/revoke共享`data-use` key。直接Cognition command以idempotency receipt和本地durable pointer跨unmount、网络失败、轮询超时、reload恢复；401/403/404/408/425/429等不确定结果保留恢复pointer，只有确定terminal rejection才丢弃。服务端以target-scoped唯一约束/CAS阻止第二active命令。浏览器旧`GET /api/v1/cognition-commands/:operationId`、client method与router owner整链删除，只保留通用idempotency receipt；Agent-bound MCP/bridge status仍是独立真实consumer。
+- R08-D（体验、可访问性与性能）：VirtualWindow公开逻辑total/position、roving focus、Arrow/Page/Home/End与load-to-index，DOM窗口仍有界；Garden manual pause与system/explicit reduced/full motion分离并持久化，页面隐藏继续暂停。所有新增视觉button接真实导航/动作。正式Web runner通过canonical owner corpus启动隔离production Core/SQLite与真实Chromium；Node侧使用`http.request`连接127.0.0.1并发送canonical Host/Origin，避免macOS wildcard `.localhost` DNS不确定性而不绕过Host门。startup/close失败路径统一SIGTERM→有界SIGKILL，资源获取具异常原子性。
+- 随切片删除归零：global operation tail、浏览器operation-status第二owner、所有4xx都当terminal的错误分类、Hive省略path后的直线补画、静态搜索输入、代理Garden数字、不可达虚拟项、motion混态、局部31.2px时间控件补丁、废弃Inspector CSS/注释与无consumer API为0。P1R-08没有创建Embedding/Reranker空接口、向量索引或设置控件。
+
+### 18.4 验证、审核与技术债退出
+
+| gate | 结果 | 真实分母/关键指标 |
+|---|---|---|
+| `pnpm test` | PASS | Connector `73/73`、Core `505/505`（81 files）、Control Center `76/76`；四package生产build先行，真实Codex CLI只用隔离CODEX_HOME |
+| `pnpm typecheck` | PASS | 四package strict source/test/performance与E2E类型 |
+| `pnpm test:e2e` | PASS | Chromium `43/43`；含read-state网络/401/500/schema恢复、Search projection failure、valid/malformed/future/blocked DisplayCache、command200+observation500、>20次PROCESSING/reload、Source→Workshop→exact span、双bridge、delete、a11y、1024—1920/zh-en/dawn-moon/125%/150% |
+| `pnpm test:performance:p1-global:web` | PASS | 1000条canonical corpus、3 warmup+30 samples；Sources cold/hot p95 `864.61/836.86ms`，Workshop `861.87/834.01ms`，Hive `868.91/836.02ms`；Hive pan p95 `140.06ms`；long task `0ms`；最大response `36,098B`、DOM `315`；1000项keyboard+axe通过 |
+| `pnpm check:p1-global-invariants` | PASS | `18/18` mutation/static；P1R-08 runner/denominator/budget/real path/production全真；Project、SCC、GET write、live legacy、inheritance、超800行与focused-dist均为0 |
+| `git diff --check` + residual/process scan | PASS | only/skip、title filter、旧Browser status、global tail、read repair、第二owner、兼容branch、临时wrapper、废弃注释和残留性能Core child为0 |
+
+第一次正式Web性能运行在Node侧直接fetch canonical wildcard hostname时以`ENOTFOUND`失败；浏览器和生产Host合同没有失败。没有重试取最好值或改预算，根修复为测试runtime把网络连接地址与HTTP Host/Origin分离，并加入failed-start child清理和static mutation。最终正式门从同一工作树完整一次通过。
+
+全量E2E第一次的`41/43`按§18.2完整冻结后统一修复；没有逐红补等待、放宽42px、删断言或让生产schema接受失真cache。随后完整43/43通过。完成前技术债审查又删除了Hive对省略path的浏览器直线补画，修改后重新通过Control Center 76/76、strict typecheck、18/18 invariant及完整3.3分钟Web性能门。
+
+Standards轴保持八Module、一个有状态Core/SQLite、两个无业务状态v13 bridge和owner表族；Goals轴完成Project-free Sources/Workshop/Hive/Search/Garden的真实Lumen Garden consumer、命令事实恢复、性能与可访问性。当前最高standing仅为`WEB_GLOBAL_CODE_AND_AUTOMATION_VERIFIED / WEB_VISUAL_SIGNOFF_PENDING`；没有actual reset、真实用户内容、当前Codex profile/LaunchAgent/Keychain、Obsidian、macOS-real、cutover、release或push。P1R-08产品验证闭合；下一切片严格进入P1R-09全量审计与集成闭合。

@@ -82,6 +82,7 @@ export interface CognitionExplicitCommandInsert {
   readonly callerIdempotencyKey: string;
   readonly agentRegistrationId: string | null;
   readonly targetHint: CognitionTargetHint | null;
+  readonly targetCognitionId: string | null;
   readonly finalResult: ExplicitCommandResult | null;
   readonly finalCognitionId: string | null;
   readonly finalDetailCode: string | null;
@@ -137,6 +138,7 @@ export interface CognitionCommandRecord {
   readonly callerIdempotencyKey: string;
   readonly agentRegistrationId: string | null;
   readonly targetHint: CognitionTargetHint | null;
+  readonly targetCognitionId: string | null;
   readonly finalResult: ExplicitCommandResult | null;
   readonly finalCognitionId: string | null;
   readonly finalDetailCode: string | null;
@@ -487,6 +489,7 @@ export interface CognitionRepository {
     callerIdempotencyKey: string,
   ): CognitionCommandRecord | null;
   findCommandByOperationId(operationId: string): CognitionCommandRecord | null;
+  findActiveCommandByTarget(cognitionId: string): CognitionCommandRecord | null;
   findCommandById(commandId: string): CognitionCommandRecord | null;
   /** Persists the resolved target span refs and the barrier observation. */
   updateTriggerTargetRefs(

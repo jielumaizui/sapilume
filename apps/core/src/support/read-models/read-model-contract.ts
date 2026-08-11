@@ -49,6 +49,7 @@ export interface ReadModelStatus extends ReadModelProjectionStatus {
 export interface SourceLibraryRow {
   readonly sourceId: string;
   readonly sourceKind: 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND';
+  readonly originAgentId: string | null;
   readonly latestRevisionId: string;
   readonly latestRevisionSeq: number;
   readonly latestRevisionKind: string;

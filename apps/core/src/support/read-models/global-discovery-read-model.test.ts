@@ -1,0 +1,125 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { defaultMigrationsDir } from '../../composition/paths.js';
+import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
+import { runMigrations } from '../../adapters/sqlite/migrations.js';
+import { GlobalDiscoveryReadModel } from './global-discovery-read-model.js';
+
+const directories: string[] = [];
+const databases: SqliteDatabase[] = [];
+
+afterEach(() => {
+  while (databases.length > 0) databases.pop()?.close();
+  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+});
+
+function setup(): { db: SqliteDatabase; discovery: GlobalDiscoveryReadModel } {
+  const directory = mkdtempSync(join(tmpdir(), 'sapilume-discovery-'));
+  directories.push(directory);
+  const db = openDatabase(join(directory, 'sapilume.db'), 1_000);
+  databases.push(db);
+  runMigrations(db, defaultMigrationsDir);
+  db.exec(`
+    INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1);
+    INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1);
+    UPDATE dl_data_use_generations SET current_generation=1 WHERE use_kind='CONTEXT_DELIVERY';
+    INSERT INTO dl_data_use_grants (
+      permission_id, use_kind, user_id, agent_registration_id, source_id, operation_id,
+      processing_location, provider_id, profile_generation, state, generation,
+      retention_policy, created_at_ms, updated_at_ms
+    ) VALUES (
+      'grant-1', 'CONTEXT_DELIVERY', 'user-1', 'agent-1', NULL, NULL,
+      NULL, NULL, NULL, 'granted', 1, 'SESSION', 1, 1
+    );
+    INSERT INTO se_sources (
+      source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
+      source_generation, lifecycle_state, created_at_ms
+    ) VALUES ('source-1', 'user-1', 'FILE', x'01', 'agent-1', 1, 'ACTIVE', 10);
+    INSERT INTO app_source_library_rows (
+      source_id, source_kind, origin_agent_id, latest_revision_id, latest_revision_seq,
+      latest_revision_kind, display_name, folder_id, folder_path, organization_revision,
+      received_at_ms, source_generation, lifecycle_state, evidence_span_count,
+      referenced_operation_count, coverage_state, row_updated_at_ms
+    ) VALUES (
+      'source-1', 'FILE', 'agent-1', 'revision-source-1', 1, 'FILE_IMPORTED',
+      'Architecture notes', NULL, 'Research', 1, 10, 1, 'ACTIVE', 1, 1, 'PROCESSED', 10
+    );
+    INSERT INTO app_source_metadata_fts VALUES ('Architecture notes Research FILE', 'source-1');
+    INSERT INTO cg_triggers (
+      trigger_id, kind, observed_deletion_generation, processor_version, priority, created_at_ms
+    ) VALUES ('trigger-1', 'EXPLICIT_COMMAND', 0, 'test', 1, 20);
+    INSERT INTO cg_operations (
+      operation_id, trigger_id, state, input_digest, priority, interpretation_rounds,
+      retry_count, due_at_ms, created_at_ms, updated_at_ms
+    ) VALUES ('operation-1', 'trigger-1', 'interpreting', 'digest', 1, 1, 0, 20, 20, 21);
+    INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle_state, created_at_ms)
+    VALUES ('cognition-1', NULL, 'ACTIVE', 22);
+    INSERT INTO cg_revisions (
+      cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
+      applicability_json, allowed_influence_json, temporal_validity, effective_from_ms,
+      expires_at_ms, uncertainty, assertion_status, created_by_operation_id,
+      lifecycle_state, created_at_ms
+    ) VALUES (
+      'revision-1', 'cognition-1', 1, 'Architecture decisions stay canonical',
+      'UserDirective', '{"summary":"coding"}', '["RETRIEVAL","EXPRESSION"]',
+      'STANDING', NULL, NULL, 0.1, 'USER_CONFIRMED', 'operation-1', 'ACTIVE', 22
+    );
+    UPDATE cg_cognitions SET current_revision_id='revision-1' WHERE cognition_id='cognition-1';
+    INSERT INTO app_cognition_fts VALUES (
+      'Architecture decisions stay canonical', 'revision-1', 'cognition-1', 'UserDirective'
+    );
+    INSERT INTO cg_proposals (
+      proposal_id, proposal_identity, operation_id, canonical_statement, statement_digest,
+      cognition_type, applicability_json, allowed_influence_json, temporal_validity,
+      uncertainty, assertion_status, disposition, created_at_ms
+    ) VALUES (
+      'proposal-1', 'identity-1', 'operation-1', 'Architecture proposal', 'digest',
+      'UserDirective', '{"summary":"coding"}', '["RETRIEVAL"]', 'STANDING',
+      0.2, 'AUTO_DERIVED', 'DEFERRED', 23
+    );
+    INSERT INTO app_cognition_workshop_rows (
+      operation_id, state, created_at_ms, updated_at_ms, row_updated_at_ms
+    ) VALUES ('operation-1', 'interpreting', 20, 23, 23);
+    INSERT INTO app_workshop_fts VALUES (
+      'interpreting architecture proposal', 'operation-1', 'PROPOSAL', 'proposal-1'
+    );
+  `);
+  return { db, discovery: new GlobalDiscoveryReadModel(db) };
+}
+
+describe('global discovery read model', () => {
+  it('returns typed groups from three real indexed production paths', () => {
+    const { discovery } = setup();
+    expect(discovery.search('architect', 8)).toEqual({
+      cognitions: [{
+        id: 'cognition-1', title: 'Architecture decisions stay canonical',
+        detail: 'UserDirective', occurredAtMs: 22,
+      }],
+      sources: [{
+        id: 'source-1', title: 'Architecture notes', detail: 'FILE · Research', occurredAtMs: 10,
+      }],
+      workshopArtifacts: [{
+        id: 'proposal-1', operationId: 'operation-1', artifactKind: 'PROPOSAL',
+        title: 'interpreting architecture proposal', detail: 'interpreting', occurredAtMs: 23,
+      }],
+    });
+  });
+
+  it('counts canonical Garden facts and exact deliverable influence pairs', () => {
+    const { db, discovery } = setup();
+    expect(discovery.gardenSummary(30)).toEqual({
+      allowedSources: 1,
+      formingOperations: 1,
+      formingProposals: 1,
+      activeCognitions: 1,
+      deliverableInfluences: 2,
+    });
+    db.run(`INSERT INTO cg_delivery_exceptions (
+      cognition_id, agent_registration_id, decision, authorized_by_user_id,
+      created_at_ms, updated_at_ms
+    ) VALUES ('cognition-1', 'agent-1', 'DENY', 'user-1', 31, 31)`);
+    expect(discovery.gardenSummary(32).deliverableInfluences).toBe(0);
+  });
+});

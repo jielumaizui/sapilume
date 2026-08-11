@@ -35,8 +35,9 @@ export class DataLifecycleClient {
     if (useKind === 'CONTEXT_DELIVERY' && scope?.agentRegistrationId === undefined) {
       throw new Error('context delivery requires one receiving Agent registration');
     }
-    return this.transport.enqueueCommand(async () =>
-      DataUsesCommandResponseSchema.parse(
+    return this.transport.enqueueCommand(
+      'data-use',
+      async () => DataUsesCommandResponseSchema.parse(
         await this.transport.command('/api/v1/data-use-grants', {
           useKind,
           agentRegistrationId: scope?.agentRegistrationId ?? null,
@@ -49,7 +50,7 @@ export class DataLifecycleClient {
   }
 
   revokeDataUse(permissionId: string) {
-    return this.transport.enqueueCommand(async () =>
+    return this.transport.enqueueCommand('data-use', async () =>
       DataUsesCommandResponseSchema.parse(
         await this.transport.command('/api/v1/data-use-grants/revoke', { permissionId }),
       ).dataUses,
@@ -61,7 +62,7 @@ export class DataLifecycleClient {
   }
 
   stopAgentRun(runId: string) {
-    return this.transport.enqueueCommand(async () =>
+    return this.transport.enqueueCommand(`agent-run:${runId}`, async () =>
       AgentRunStopResponseSchema.parse(
         await this.transport.command(
           `/api/v1/agent-runs/${encodeURIComponent(runId)}/stop`,

@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { GlobalSearchResponse } from '@sapilume/core/control-center/discovery-contract';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { translate as t } from '../i18n';
 import { userControlClient } from '../api/user-control-client';
 import { commandErrorText } from '../api/command-error';
+import { discoveryClient } from '../api/discovery-client';
 import { useUiPreferences } from '../preferences/UiPreferencesProvider';
 import { useSession } from '../session/SessionProvider';
 import {
@@ -12,6 +14,7 @@ import {
   type NavigationGroup,
 } from './route-registry';
 import { pathForRoute } from './route-paths';
+import { writeInspectorDescriptor, type InspectorDescriptor } from '../inspector/inspector-model';
 import styles from './app-shell.module.css';
 
 const GROUP_ORDER: readonly NavigationGroup[] = ['today', 'cognition', 'run', 'system'];
@@ -27,6 +30,55 @@ const ROUTE_INDEX: Readonly<Record<(typeof CONTROL_CENTER_ROUTES)[number]['id'],
   settings: '08',
 };
 
+const SEARCH_GROUPS = [
+  { key: 'cognitions', index: 'COG', label: { zh: '认知', en: 'Cognition' } },
+  { key: 'sources', index: 'SRC', label: { zh: '来源', en: 'Sources' } },
+  { key: 'workshopArtifacts', index: 'WIP', label: { zh: '形成过程', en: 'Formation' } },
+] as const;
+
+type SearchSelection = {
+  readonly group: (typeof SEARCH_GROUPS)[number]['key'];
+  readonly result: GlobalSearchResponse['groups'][(typeof SEARCH_GROUPS)[number]['key']][number];
+};
+
+function firstSearchResult(response: GlobalSearchResponse | null): SearchSelection | undefined {
+  if (response === null) return undefined;
+  for (const group of SEARCH_GROUPS) {
+    const result = response.groups[group.key][0];
+    if (result !== undefined) return { group: group.key, result };
+  }
+  return undefined;
+}
+
+function searchResultPath(selection: SearchSelection): string {
+  const target = selection.group === 'cognitions'
+    ? { route: 'hive' as const, descriptor: { kind: 'cognition', id: selection.result.id } satisfies InspectorDescriptor }
+    : selection.group === 'sources'
+      ? { route: 'sources' as const, descriptor: { kind: 'source', id: selection.result.id } satisfies InspectorDescriptor }
+      : {
+          route: 'workshop' as const,
+          descriptor: {
+            kind: 'cognition-operation',
+            id: 'operationId' in selection.result ? selection.result.operationId : selection.result.id,
+          } satisfies InspectorDescriptor,
+        };
+  const parameters = writeInspectorDescriptor(new URLSearchParams(), target.descriptor);
+  return `${pathForRoute(target.route)}?${parameters.toString()}`;
+}
+
+function searchProjectionState(response: GlobalSearchResponse | null) {
+  if (response === null) return null;
+  const states = [
+    response.projections.cognitions,
+    response.projections.sources.readiness,
+    response.projections.workshop.readiness,
+  ];
+  if (states.includes('FAILED')) return 'FAILED';
+  if (states.includes('DEGRADED')) return 'DEGRADED';
+  if (states.includes('UPDATING')) return 'UPDATING';
+  return 'CURRENT';
+}
+
 export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -36,6 +88,9 @@ export function AppShell() {
   const [localeBusy, setLocaleBusy] = useState(false);
   const [localeError, setLocaleError] = useState<unknown | null>(null);
   const [query, setQuery] = useState('');
+  const [searchResponse, setSearchResponse] = useState<GlobalSearchResponse | null>(null);
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [searchError, setSearchError] = useState<unknown | null>(null);
   const locale = session?.userControl.locale ?? 'en';
   const currentRoute = routeForPath(location.pathname);
 
@@ -63,16 +118,29 @@ export function AppShell() {
     return () => window.removeEventListener('keydown', focusSearch);
   }, [locale]);
 
-  const searchResults = useMemo(() => {
-    const languageTag = locale === 'zh' ? 'zh-CN' : 'en-US';
-    const normalized = query.trim().toLocaleLowerCase(languageTag);
-    if (normalized === '') return [];
-    return CONTROL_CENTER_ROUTES.filter((route) =>
-      `${t(route.labelKey, locale)} ${t(route.titleKey, locale)}`
-        .toLocaleLowerCase(languageTag)
-        .includes(normalized),
-    ).slice(0, 5);
-  }, [locale, query]);
+  useEffect(() => {
+    const normalized = query.trim();
+    if (normalized === '') {
+      setSearchResponse(null);
+      setSearchError(null);
+      setSearchBusy(false);
+      return;
+    }
+    const controller = new AbortController();
+    setSearchResponse(null);
+    setSearchError(null);
+    const timeout = globalThis.setTimeout(() => {
+      setSearchBusy(true);
+      void discoveryClient.search(normalized, controller.signal).then(
+        (response) => setSearchResponse(response),
+        (failure) => !controller.signal.aborted && setSearchError(failure),
+      ).finally(() => !controller.signal.aborted && setSearchBusy(false));
+    }, 180);
+    return () => {
+      globalThis.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [query]);
 
   if (session === null) return null;
 
@@ -89,11 +157,19 @@ export function AppShell() {
   };
 
   const submitSearch = () => {
-    const first = searchResults[0];
+    const first = firstSearchResult(searchResponse);
     if (first === undefined) return;
-    void navigate(first.path);
+    void navigate(searchResultPath(first));
     setQuery('');
   };
+  const projectionState = searchProjectionState(searchResponse);
+  const projectionMessage = projectionState === 'FAILED'
+    ? t('searchProjectionFailed', locale)
+    : projectionState === 'DEGRADED'
+      ? t('searchProjectionDegraded', locale)
+      : projectionState === 'UPDATING'
+        ? t('searchProjectionUpdating', locale)
+        : null;
 
   return (
     <div className={styles.shell}>
@@ -166,7 +242,7 @@ export function AppShell() {
                 ref={searchRef}
                 type="search"
                 value={query}
-                aria-label={locale === 'zh' ? '全局导航搜索' : 'Global navigation search'}
+                aria-label={locale === 'zh' ? '全局搜索' : 'Global search'}
                 placeholder={locale === 'zh' ? '搜索聊天、处理过程、认知…' : 'Search chats, formation, cognition…'}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
@@ -179,23 +255,40 @@ export function AppShell() {
               <kbd>/</kbd>
               {query.trim() === '' ? null : (
                 <div className={styles.searchResults} role="listbox">
-                  {searchResults.length === 0 ? (
-                    <p>{locale === 'zh' ? '没有匹配的页面' : 'No matching page'}</p>
-                  ) : searchResults.map((route) => (
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected="false"
-                      key={route.id}
-                      onClick={() => {
-                        void navigate(route.path);
-                        setQuery('');
-                      }}
-                    >
-                      <span>{ROUTE_INDEX[route.id]}</span>
-                      <strong>{t(route.labelKey, locale)}</strong>
-                    </button>
-                  ))}
+                  {searchBusy ? <p>{locale === 'zh' ? '正在搜索…' : 'Searching…'}</p> : null}
+                  {searchError === null ? null : <p role="alert">{commandErrorText(searchError, locale)}</p>}
+                  {projectionMessage === null ? null : (
+                    <p role={projectionState === 'FAILED' ? 'alert' : 'status'}>{projectionMessage}</p>
+                  )}
+                  {!searchBusy && searchError === null && searchResponse !== null
+                    && firstSearchResult(searchResponse) === undefined
+                    ? <p>{locale === 'zh' ? '没有匹配的认知、来源或过程产物' : 'No matching cognition, source, or formation artifact'}</p>
+                    : null}
+                  {searchResponse === null ? null : SEARCH_GROUPS.map((group) => {
+                    const results = searchResponse.groups[group.key];
+                    if (results.length === 0) return null;
+                    return (
+                      <section key={group.key} aria-label={group.label[locale]}>
+                        <p>{group.label[locale]}</p>
+                        {results.map((result) => (
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected="false"
+                            key={`${group.key}:${result.id}`}
+                            onClick={() => {
+                              void navigate(searchResultPath({ group: group.key, result }));
+                              setQuery('');
+                            }}
+                          >
+                            <span>{group.index}</span>
+                            <strong>{result.title}</strong>
+                            <small>{result.detail}</small>
+                          </button>
+                        ))}
+                      </section>
+                    );
+                  })}
                 </div>
               )}
             </form>

@@ -22,6 +22,7 @@ import {
 } from '../display-cache/read-model-cache';
 import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
+import { globalReadState } from '../display-cache/global-read-state';
 
 const INITIAL_VIEWPORT: HiveViewport = { width: 760, height: 520 };
 function hiveQueryKey(input: { minTileQ: number; maxTileQ: number; minTileR: number; maxTileR: number }): string {
@@ -34,12 +35,14 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
   const { openInspector } = useInspector();
   const locale = session?.userControl.locale ?? 'en';
   const [tile, setTile] = useState<HiveTileResponse | null>(null);
+  const [renderedTileKey, setRenderedTileKey] = useState<string | null>(null);
   const [list, setList] = useState<CognitionListResponse | null>(null);
   const [error, setError] = useState<unknown | null>(null);
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: INITIAL_VIEWPORT.width / 2, y: INITIAL_VIEWPORT.height / 2 });
   const [viewport, setViewport] = useState<HiveViewport | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [tileBusy, setTileBusy] = useState(false);
   const [listBusy, setListBusy] = useState(false);
   const listEpoch = useRef(0);
   const cacheRevision = sessionCacheRevision(session, 'hive');
@@ -53,13 +56,17 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
     if (tileWindow === null || tileKey === null) return undefined;
     const controller = new AbortController();
     let active = true;
+    setTileBusy(true);
     setError(null);
     void (async () => {
       try {
         if (session !== null) {
           const cached = await readCachedResponse(HiveTileResponseSchema, 'hive', tileKey)
             .catch(() => null);
-          if (active && cached !== null) setTile(cached.value);
+          if (active && cached !== null) {
+            setTile(cached.value);
+            setRenderedTileKey(tileKey);
+          }
         }
         const next = await hiveClient.hiveTiles(
           { ...tileWindow, limit: 1200, edgeLimit: 2400 },
@@ -67,9 +74,12 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
         );
         if (!active) return;
         setTile(next);
+        setRenderedTileKey(tileKey);
         if (session !== null) void cacheResponse(session, 'hive', tileKey, next).catch(() => undefined);
       } catch (failure) {
         if (active && !controller.signal.aborted) setError(failure);
+      } finally {
+        if (active) setTileBusy(false);
       }
     })();
     return () => {
@@ -101,17 +111,16 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
   }, [cacheRevision]);
 
   const cells = useMemo(() => tile?.cells ?? [], [tile]);
-  const readModel = tile?.readModel ?? list?.readModel ?? {
-    schemaVersion: 1 as const,
-    ownerWatermark: 0,
-    latestWrittenOwnerWatermark: 0,
-    displayCacheGeneration: 0,
-    permissionGeneration: 0,
-    deletionGeneration: 0,
-    readiness: 'UPDATING' as const,
-    backlogCount: 0,
-    lastErrorCode: null,
-  };
+  const currentResponse = tile ?? list;
+  const readState = globalReadState({
+    data: currentResponse,
+    queryError: error,
+    rowCount: tile === null ? (list?.rows.length ?? 0) : cells.length,
+  });
+  const readModel = currentResponse?.readModel ?? null;
+  const rowsVisible = readState.kind === 'ready-data'
+    || readState.kind === 'updating'
+    || readState.kind === 'degraded';
   const select = (cognitionId: string, target: HTMLElement) => {
     setSelectedId(cognitionId);
     openInspector({ kind: 'cognition', id: cognitionId }, target);
@@ -125,8 +134,15 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
   return (
     <div className={primitives.pageStack} data-page-stack>
       <PageHeader eyebrow={eyebrow} title={title} displayTitle={displayTitle} description={t('hiveDescription', locale)} />
-      <SpaceDeliveryBanner kind="hive" locale={locale} visibleCount={cells.length} readiness={readModel.readiness} backlogCount={readModel.backlogCount} />
-      <section className={space.hivePage} aria-label={title}>
+      {readModel === null ? null : <SpaceDeliveryBanner kind="hive" locale={locale} visibleCount={cells.length} readiness={readModel.readiness} backlogCount={readModel.backlogCount} />}
+      <section
+        className={space.hivePage}
+        aria-label={title}
+        aria-busy={readState.kind === 'loading' || readState.kind === 'updating' || tileBusy || listBusy}
+        data-read-state={readState.kind}
+        data-hive-requested-tile={tileKey ?? ''}
+        data-hive-rendered-tile={renderedTileKey ?? ''}
+      >
         <div className={space.hiveTools}>
           <button type="button" onClick={() => setScale((value) => Math.max(0.8, value - 0.15))}>{t('hiveZoomOut', locale)}</button>
           <button type="button" onClick={() => setScale((value) => Math.min(2.4, value + 0.15))}>{t('hiveZoomIn', locale)}</button>
@@ -136,16 +152,15 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
             if (selected !== undefined) setPan(centerHiveCell(selected, viewport ?? INITIAL_VIEWPORT, scale));
           }}>{t('hiveReturnSelection', locale)}</button>}
         </div>
-        {error !== null ? <p role="alert">{commandErrorText(error, locale)}</p> : null}
-        {readModel.readiness === 'FAILED' ? <p role="alert">{readModel.lastErrorCode}</p> : null}
+        {readState.kind === 'failed' ? <p role="alert">{typeof readState.error === 'string' ? readState.error : commandErrorText(readState.error, locale)}</p> : null}
         <HiveCanvas
-          cells={cells}
-          edges={tile?.edges ?? []}
+          cells={rowsVisible ? cells : []}
+          edges={rowsVisible ? (tile?.edges ?? []) : []}
           scale={scale}
           pan={pan}
           selectedId={selectedId}
           ariaLabel={t('hiveCanvasLabel', locale)}
-          busy={tile === null}
+          busy={tileBusy}
           onPan={setPan}
           onZoom={(delta) => setScale((value) => Math.max(0.8, Math.min(2.4, value + delta)))}
           onSelect={select}
@@ -155,15 +170,12 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
         {(tile?.edgeWindow.omissionReasons.length ?? 0) > 0
           ? <p className={space.muted} role="status">{t('hiveRelationshipSummary', locale)}</p>
           : null}
-        {tile === null
-          ? <p>{t('cognitionLoading', locale)}</p>
-          : readModel.readiness === 'CURRENT' && cells.length === 0
-            ? <p>{t('cognitionEmptyHive', locale)}</p>
-            : null}
+        {readState.kind === 'loading' ? <p role="status">{t('cognitionLoading', locale)}</p> : null}
+        {readState.kind === 'ready-empty' ? <p>{t('cognitionEmptyHive', locale)}</p> : null}
         <section aria-label={t('hiveAccessibleList', locale)}>
           <h2>{t('hiveAccessibleList', locale)}</h2>
           <ul className={space.accessibleList}>
-            {(list?.rows ?? []).map((cell) => (
+            {(rowsVisible ? (list?.rows ?? []) : []).map((cell) => (
               <li key={cell.cognitionId}>
                 <button
                   type="button"

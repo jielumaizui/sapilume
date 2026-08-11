@@ -193,6 +193,7 @@ describe('Project-free connector v13 wire', () => {
 
     const sources = {
       rows: [],
+      totalCount: 0,
       nextCursor: null,
       exactQuoteReadiness: 'CURRENT',
       readModel: currentReadModel,

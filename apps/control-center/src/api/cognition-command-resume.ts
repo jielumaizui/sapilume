@@ -1,0 +1,57 @@
+const STORAGE_KEY = 'sapilume.cognition-command-resume.v1';
+
+export interface ResumableCognitionCommand {
+  readonly action: 'CORRECT' | 'FORGET';
+  readonly commandText: string;
+  readonly cognitionId: string;
+  readonly expectedRevisionId: string;
+  readonly idempotencyKey: string;
+}
+
+type StoredCommands = Record<string, ResumableCognitionCommand>;
+
+export function rememberCognitionCommand(command: ResumableCognitionCommand): void {
+  const commands = readCommands();
+  commands[command.cognitionId] = command;
+  writeCommands(commands);
+}
+
+export function resumableCognitionCommand(cognitionId: string): ResumableCognitionCommand | null {
+  return readCommands()[cognitionId] ?? null;
+}
+
+export function forgetCognitionCommand(cognitionId: string, idempotencyKey: string): void {
+  const commands = readCommands();
+  if (commands[cognitionId]?.idempotencyKey !== idempotencyKey) return;
+  delete commands[cognitionId];
+  writeCommands(commands);
+}
+
+function readCommands(): StoredCommands {
+  if (typeof window === 'undefined') return {};
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? '{}');
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, ResumableCognitionCommand] => {
+      const command: unknown = entry[1];
+      return command !== null && typeof command === 'object'
+        && (Reflect.get(command, 'action') === 'CORRECT' || Reflect.get(command, 'action') === 'FORGET')
+        && typeof Reflect.get(command, 'commandText') === 'string'
+        && Reflect.get(command, 'cognitionId') === entry[0]
+        && typeof Reflect.get(command, 'expectedRevisionId') === 'string'
+        && typeof Reflect.get(command, 'idempotencyKey') === 'string';
+    }));
+  } catch {
+    return {};
+  }
+}
+
+function writeCommands(commands: StoredCommands): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (Object.keys(commands).length === 0) window.localStorage.removeItem(STORAGE_KEY);
+    else window.localStorage.setItem(STORAGE_KEY, JSON.stringify(commands));
+  } catch {
+    // The live request remains valid; persistence availability is not business truth.
+  }
+}

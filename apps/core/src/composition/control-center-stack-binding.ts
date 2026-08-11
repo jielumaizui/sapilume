@@ -1,31 +1,67 @@
 import type { ControlCenterServerOptions } from '../adapters/loopback-http/server.js';
 import type { CoreStack } from './core-stack.js';
 
+type StackBoundServerOptions = Pick<ControlCenterServerOptions,
+  | 'sessions'
+  | 'userControl'
+  | 'dataLifecycle'
+  | 'agentRuntime'
+  | 'agentGateway'
+  | 'needsAttention'
+  | 'activityLog'
+  | 'diagnosticsReadModel'
+  | 'sourceIngestion'
+  | 'sourceDeletionCommands'
+  | 'sourceEvidence'
+  | 'cognition'
+  | 'cognitionLexicalIndex'
+  | 'context'
+  | 'sourceLibraryReadModel'
+  | 'cognitionWorkshopReadModel'
+  | 'cognitionHiveReadModel'
+  | 'globalDiscoveryReadModel'
+  | 'readModelStore'
+  | 'readModelStatus'
+  | 'readModelMaintenance'
+  | 'configurationCatalog'
+  | 'modelProfiles'
+  | 'commandRouter'
+>;
+
+/** The single stack-to-HTTP dependency projection used at startup and restore. */
+export function coreStackServerOptions(stack: CoreStack): StackBoundServerOptions {
+  return {
+    sessions: stack.sessions,
+    userControl: stack.userControl,
+    dataLifecycle: stack.dataLifecycle,
+    agentRuntime: stack.agentRuntime,
+    agentGateway: stack.agentGateway,
+    needsAttention: stack.needsAttention,
+    activityLog: stack.activityLog,
+    diagnosticsReadModel: stack.diagnosticsReadModel,
+    sourceIngestion: stack.sourceIngestion,
+    sourceDeletionCommands: stack.sourceDeletionCommands,
+    sourceEvidence: stack.sourceEvidence,
+    cognition: stack.cognition,
+    cognitionLexicalIndex: stack.cognitionLexicalIndex,
+    context: stack.context,
+    sourceLibraryReadModel: stack.sourceLibraryReadModel,
+    cognitionWorkshopReadModel: stack.cognitionWorkshopReadModel,
+    cognitionHiveReadModel: stack.cognitionHiveReadModel,
+    globalDiscoveryReadModel: stack.globalDiscoveryReadModel,
+    readModelStore: stack.readModelStore,
+    readModelStatus: stack.readModelStatus,
+    readModelMaintenance: stack.readModelMaintenance,
+    configurationCatalog: stack.configurationCatalog,
+    modelProfiles: stack.modelProfiles,
+    commandRouter: stack.commandRouter,
+  };
+}
+
 /** Rebinds every database-owned HTTP port after an online restore. */
 export function bindCoreStackToServerOptions(
   target: ControlCenterServerOptions,
   stack: CoreStack,
 ): void {
-  target.sessions = stack.sessions;
-  target.userControl = stack.userControl;
-  target.dataLifecycle = stack.dataLifecycle;
-  target.agentRuntime = stack.agentRuntime;
-  target.agentGateway = stack.agentGateway;
-  target.needsAttention = stack.needsAttention;
-  target.activityLog = stack.activityLog;
-  target.diagnosticsReadModel = stack.diagnosticsReadModel;
-  target.sourceIngestion = stack.sourceIngestion;
-  target.sourceDeletionCommands = stack.sourceDeletionCommands;
-  target.sourceEvidence = stack.sourceEvidence;
-  target.cognition = stack.cognition;
-  target.context = stack.context;
-  target.sourceLibraryReadModel = stack.sourceLibraryReadModel;
-  target.cognitionWorkshopReadModel = stack.cognitionWorkshopReadModel;
-  target.cognitionHiveReadModel = stack.cognitionHiveReadModel;
-  target.readModelStore = stack.readModelStore;
-  target.readModelStatus = stack.readModelStatus;
-  target.readModelMaintenance = stack.readModelMaintenance;
-  target.configurationCatalog = stack.configurationCatalog;
-  target.modelProfiles = stack.modelProfiles;
-  target.commandRouter = stack.commandRouter;
+  Object.assign(target, coreStackServerOptions(stack));
 }

@@ -7,6 +7,7 @@ import { SourcesClient } from './sources-client';
 import { SystemClient } from './system-client';
 import {
   BrowserSessionTransport,
+  ApiRequestTimeout,
   classifySessionLoadFailure,
   SessionLoadError,
 } from './transport';
@@ -26,6 +27,15 @@ class MemoryStorage {
 
   removeItem(key: string): void {
     this.values.delete(key);
+  }
+}
+
+class RecordingTransport extends BrowserSessionTransport {
+  readonly keys: string[] = [];
+
+  override enqueueCommand<T>(resourceKey: string, _operation: () => Promise<T>): Promise<T> {
+    this.keys.push(resourceKey);
+    return Promise.resolve(undefined as T);
   }
 }
 
@@ -93,6 +103,7 @@ function makeClients() {
 
 describe('vertical clients session authentication', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -132,11 +143,12 @@ describe('vertical clients session authentication', () => {
 
     await makeClients().system.loadSession();
 
-    expect(request).toHaveBeenCalledWith('/api/v1/session/bootstrap', {
+    expect(request).toHaveBeenCalledWith('/api/v1/session/bootstrap', expect.objectContaining({
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ticket: 'one-time-ticket' }),
-    });
+      signal: expect.any(AbortSignal),
+    }));
     expect(replaceState).toHaveBeenCalledWith(null, '', '/agents?inspect=agent');
     expect(localStorage.getItem('sapilume.web-session.v1')).toMatch(/session-token/);
     expect(sessionStorage.getItem('sapilume.web-session.v1')).toBeNull();
@@ -177,16 +189,18 @@ describe('vertical clients session authentication', () => {
     await expect(client.loadSession()).rejects.toThrow('network unavailable');
     await expect(client.loadSession()).resolves.toMatchObject({ sessionId: 'session-1' });
 
-    expect(request).toHaveBeenNthCalledWith(1, '/api/v1/session/bootstrap', {
+    expect(request).toHaveBeenNthCalledWith(1, '/api/v1/session/bootstrap', expect.objectContaining({
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ticket: 'one-time-ticket' }),
-    });
-    expect(request).toHaveBeenNthCalledWith(2, '/api/v1/session/bootstrap', {
+      signal: expect.any(AbortSignal),
+    }));
+    expect(request).toHaveBeenNthCalledWith(2, '/api/v1/session/bootstrap', expect.objectContaining({
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ticket: 'one-time-ticket' }),
-    });
+      signal: expect.any(AbortSignal),
+    }));
     expect(replaceState).toHaveBeenCalledTimes(1);
   });
 
@@ -239,7 +253,9 @@ describe('vertical clients session authentication', () => {
     const failure = await makeClients().system.loadSession().catch((error: unknown) => error);
 
     expect(failure).toMatchObject({ code: 'WEB_SESSION_BOOTSTRAP_REQUIRED', status: 401 });
-    expect(request).toHaveBeenCalledWith('/api/v1/session', { headers: {} });
+    expect(request).toHaveBeenCalledWith('/api/v1/session', expect.objectContaining({
+      headers: {}, signal: expect.any(AbortSignal),
+    }));
     expect(localStorage.getItem('sapilume.web-session.v1')).toBeNull();
   });
 
@@ -294,30 +310,20 @@ describe('vertical clients session authentication', () => {
     const initialLoad = new Promise<Response>((resolve) => {
       resolveInitialLoad = resolve;
     });
-    const request = vi
-      .fn()
-      .mockImplementationOnce(() => initialLoad)
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            userControl: {
-              userId: 'user-1',
-              locale: 'zh',
-              onboardingStep: 'done',
-            },
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ ...sessionFixture(), userControl: {
-          ...sessionFixture().userControl,
-          locale: 'zh',
-        } }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        }),
-      );
+    let sessionRequests = 0;
+    const request = vi.fn((url: string) => {
+      if (url === '/api/v1/user-control/locale') {
+        return Promise.resolve(new Response(JSON.stringify({
+          userControl: { userId: 'user-1', locale: 'zh', onboardingStep: 'done' },
+        }), { status: 200, headers: { 'content-type': 'application/json' } }));
+      }
+      sessionRequests += 1;
+      if (sessionRequests === 1) return initialLoad;
+      return Promise.resolve(new Response(JSON.stringify({ ...sessionFixture(), userControl: {
+        ...sessionFixture().userControl,
+        locale: 'zh',
+      } }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    });
     vi.stubGlobal('fetch', request);
     const clients = makeClients();
 
@@ -336,6 +342,63 @@ describe('vertical clients session authentication', () => {
     await expect(localeCommand).resolves.toMatchObject({ locale: 'zh' });
     await expect(afterCommand).resolves.toMatchObject({ userControl: { locale: 'zh' } });
     expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it('serializes only the same command resource and never freezes unrelated work', async () => {
+    const transport = new BrowserSessionTransport();
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const order: string[] = [];
+    const first = transport.enqueueCommand('source:one', async () => {
+      order.push('first-start');
+      await firstGate;
+      order.push('first-end');
+    });
+    const sameResource = transport.enqueueCommand('source:one', async () => {
+      order.push('same-start');
+    });
+    const unrelated = transport.enqueueCommand('source:two', async () => {
+      order.push('other-start');
+    });
+
+    await unrelated;
+    expect(order).toEqual(['first-start', 'other-start']);
+    releaseFirst();
+    await Promise.all([first, sameResource]);
+    expect(order).toEqual(['first-start', 'other-start', 'first-end', 'same-start']);
+  });
+
+  it('uses one owner key for configuration and DataUse commands that can touch the same fact', async () => {
+    const transport = new RecordingTransport();
+    const userControl = new UserControlClient(transport);
+    const dataLifecycle = new DataLifecycleClient(transport);
+
+    await Promise.all([
+      userControl.changeConfiguration([{ key: 'context.max_items', value: 4, expectedRevision: 1 }]),
+      userControl.resetConfiguration('context.max_items', 1),
+      dataLifecycle.grantDataUse('CONTEXT_DELIVERY', { agentRegistrationId: 'agent-1' }),
+      dataLifecycle.revokeDataUse('permission-1'),
+    ]);
+
+    expect(transport.keys).toEqual(['configuration', 'configuration', 'data-use', 'data-use']);
+  });
+
+  it('bounds a hung command and preserves the unknown commit outcome', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    })));
+    const pending = new BrowserSessionTransport().command('/api/v1/cognition-commands', {});
+    const observedFailure = pending.catch((error: unknown) => error);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    const failure = await observedFailure;
+    expect(failure).toBeInstanceOf(ApiRequestTimeout);
+    expect(failure).toMatchObject({
+      path: '/api/v1/cognition-commands',
+      outcomeMayBeCommitted: true,
+    });
   });
 
   it('bootstraps from the ticket when browser storage is unavailable', async () => {
@@ -464,10 +527,10 @@ describe('vertical clients F1-09 reads', () => {
 
     const pending = makeClients().sources.sources({}, controller.signal);
     await Promise.resolve();
-    expect(request).toHaveBeenCalledWith('/api/v1/sources', {
+    expect(request).toHaveBeenCalledWith('/api/v1/sources', expect.objectContaining({
       headers: { 'x-sapilume-web-session': 'session-token-abc' },
-      signal: controller.signal,
-    });
+      signal: expect.any(AbortSignal),
+    }));
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   });
@@ -825,7 +888,7 @@ describe('vertical clients F1-02 commands', () => {
     });
   });
 
-  it('reads a pending cognition command through the global status route', async () => {
+  it('recovers a pending cognition command through its idempotent receipt', async () => {
     const localStorage = new MemoryStorage();
     localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
     vi.stubGlobal('window', {
@@ -849,11 +912,11 @@ describe('vertical clients F1-02 commands', () => {
       ),
     );
     vi.stubGlobal('fetch', request);
-    const status = await makeClients().workshop.cognitionCommandStatus('operation-1');
+    const status = await makeClients().workshop.cognitionCommandReceipt('key-1');
 
     expect(status).toMatchObject({ outcome: 'PROCESSING', operationId: 'operation-1' });
     expect(request).toHaveBeenCalledWith(
-      '/api/v1/cognition-commands/operation-1',
+      '/api/v1/cognition-command-receipts/key-1',
       expect.objectContaining({
         headers: expect.objectContaining({
           'x-sapilume-web-session': 'session-token-more-than-thirty-two-chars',

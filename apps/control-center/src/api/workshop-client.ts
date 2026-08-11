@@ -22,8 +22,9 @@ export class WorkshopClient {
     expectedRevisionId?: string | undefined;
     idempotencyKey: string;
   }): Promise<BrowserCognitionCommandResponse> {
-    return this.transport.enqueueCommand(async () =>
-      BrowserCognitionCommandResponseSchema.parse(
+    return this.transport.enqueueCommand(
+      input.cognitionId === undefined ? `cognition-command:${input.idempotencyKey}` : `cognition:${input.cognitionId}`,
+      async () => BrowserCognitionCommandResponseSchema.parse(
         await this.transport.command('/api/v1/cognition-commands', {
           ...input,
           evidenceRefs: input.evidenceRefs ?? null,
@@ -35,13 +36,13 @@ export class WorkshopClient {
     );
   }
 
-  cognitionCommandStatus(
-    operationId: string,
+  cognitionCommandReceipt(
+    idempotencyKey: string,
     signal?: AbortSignal,
   ): Promise<BrowserCognitionCommandResponse> {
     return this.transport.read(
       BrowserCognitionCommandResponseSchema,
-      `/api/v1/cognition-commands/${encodeURIComponent(operationId)}`,
+      `/api/v1/cognition-command-receipts/${encodeURIComponent(idempotencyKey)}`,
       undefined,
       signal,
     );
@@ -94,7 +95,7 @@ export class WorkshopClient {
     displayName: string,
     idempotencyKey: string,
   ): Promise<CognitionOrganizationResponse> {
-    return this.transport.enqueueCommand(async () => CognitionOrganizationResponseSchema.parse(
+    return this.transport.enqueueCommand(`cognition:${cognitionId}`, async () => CognitionOrganizationResponseSchema.parse(
       await this.transport.command(
         `/api/v1/cognitions/${encodeURIComponent(cognitionId)}/topics`,
         { displayName, idempotencyKey },
@@ -103,7 +104,7 @@ export class WorkshopClient {
   }
 
   removeTopic(cognitionId: string, topicId: string): Promise<CognitionOrganizationResponse> {
-    return this.transport.enqueueCommand(async () => CognitionOrganizationResponseSchema.parse(
+    return this.transport.enqueueCommand(`cognition:${cognitionId}`, async () => CognitionOrganizationResponseSchema.parse(
       await this.transport.command(
         `/api/v1/cognitions/${encodeURIComponent(cognitionId)}/topics/${encodeURIComponent(topicId)}`,
         undefined,
@@ -117,7 +118,7 @@ export class WorkshopClient {
     displayName: string,
     idempotencyKey: string,
   ): Promise<CognitionOrganizationResponse> {
-    return this.transport.enqueueCommand(async () => CognitionOrganizationResponseSchema.parse(
+    return this.transport.enqueueCommand(`cognition:${cognitionId}`, async () => CognitionOrganizationResponseSchema.parse(
       await this.transport.command(
         `/api/v1/cognitions/${encodeURIComponent(cognitionId)}/collections`,
         { displayName, idempotencyKey },
@@ -126,7 +127,7 @@ export class WorkshopClient {
   }
 
   removeCollection(cognitionId: string, collectionId: string): Promise<CognitionOrganizationResponse> {
-    return this.transport.enqueueCommand(async () => CognitionOrganizationResponseSchema.parse(
+    return this.transport.enqueueCommand(`cognition:${cognitionId}`, async () => CognitionOrganizationResponseSchema.parse(
       await this.transport.command(
         `/api/v1/cognitions/${encodeURIComponent(cognitionId)}/collections/${encodeURIComponent(collectionId)}`,
         undefined,
@@ -140,7 +141,7 @@ export class WorkshopClient {
     agentRegistrationId: string,
     decision: 'INHERIT' | 'ALLOW' | 'DENY',
   ): Promise<CognitionOrganizationResponse> {
-    return this.transport.enqueueCommand(async () => CognitionOrganizationResponseSchema.parse(
+    return this.transport.enqueueCommand(`cognition:${cognitionId}`, async () => CognitionOrganizationResponseSchema.parse(
       await this.transport.command(
         `/api/v1/cognitions/${encodeURIComponent(cognitionId)}/delivery-exceptions/${encodeURIComponent(agentRegistrationId)}`,
         { decision },

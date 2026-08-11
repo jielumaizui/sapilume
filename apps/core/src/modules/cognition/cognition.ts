@@ -13,6 +13,7 @@ import {
   COGNITION_PROCESSOR_VERSION,
   COGNITION_TERMINAL_STATES,
   CognitionCommandInvalid,
+  CognitionTargetBusy,
   CognitionStateCorrupt,
   CognitionSubmitRequestSchema,
   CognitionWorkInvariantViolation,
@@ -50,6 +51,7 @@ import {
 
 export type { CognitionDependencies } from './cognition-dependencies.js';
 import type {
+  CognitionCommandRecord,
   CognitionHeadIdentity,
   DistillationStateRecord,
   ExclusiveSourceCognition,
@@ -306,6 +308,15 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         };
       }
       const targetHint = this.direct.captureDirectTargetHead(input);
+      const targetCognitionId = targetHint?.kind === 'COGNITION_ID'
+        ? targetHint.cognitionId
+        : null;
+      if (
+        targetCognitionId !== null
+        && this.dependencies.repository.findActiveCommandByTarget(targetCognitionId) !== null
+      ) {
+        throw new CognitionTargetBusy(targetCognitionId);
+      }
       const now = Date.now();
       const triggerId = randomUUID();
       const operationId = randomUUID();
@@ -360,6 +371,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         callerIdempotencyKey: input.callerIdempotencyKey,
         agentRegistrationId: input.agentRegistrationId,
         targetHint,
+        targetCognitionId,
         finalResult: null,
         finalCognitionId: null,
         finalDetailCode: null,
@@ -378,10 +390,22 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
    */
   commandView(operationId: string): CognitionCommandView | null {
     const command = this.dependencies.repository.findCommandByOperationId(operationId);
-    if (command === null) {
-      return null;
-    }
-    const operation = this.dependencies.repository.getOperation(operationId);
+    return command === null ? null : this.toCommandView(command);
+  }
+
+  commandViewByIdempotency(
+    channel: 'BROWSER' | 'MCP' | 'HOOK',
+    callerIdempotencyKey: string,
+  ): CognitionCommandView | null {
+    const command = this.dependencies.repository.findCommandByIdempotency(
+      channel,
+      callerIdempotencyKey,
+    );
+    return command === null ? null : this.toCommandView(command);
+  }
+
+  private toCommandView(command: CognitionCommandRecord): CognitionCommandView {
+    const operation = this.dependencies.repository.getOperation(command.operationId);
     if (operation === null) {
       throw new CognitionStateCorrupt();
     }

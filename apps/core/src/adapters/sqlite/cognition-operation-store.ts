@@ -143,10 +143,10 @@ export class CognitionOperationStore {
       this.db.run(
         `INSERT INTO cg_explicit_commands
            (command_id, operation_id, channel, command_kind, command_text,
-            caller_idempotency_key, agent_registration_id, target_hint_json, final_result,
+            caller_idempotency_key, agent_registration_id, target_hint_json, target_cognition_id, final_result,
             final_cognition_id, final_detail_code, notification_delivered_at_ms,
             created_at_ms, finalized_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.commandId,
         record.operationId,
         record.channel,
@@ -155,6 +155,7 @@ export class CognitionOperationStore {
         record.callerIdempotencyKey,
         record.agentRegistrationId,
         record.targetHint === null ? null : JSON.stringify(record.targetHint),
+        record.targetCognitionId,
         record.finalResult,
         record.finalCognitionId,
         record.finalDetailCode,
@@ -189,6 +190,15 @@ export class CognitionOperationStore {
     const row = this.db.get<CommandRow>(
       'SELECT * FROM cg_explicit_commands WHERE operation_id = ?',
       operationId,
+    );
+    return row === undefined ? null : commandFromRow(row);
+  }
+
+  findActiveCommandByTarget(cognitionId: string): CognitionCommandRecord | null {
+    const row = this.db.get<CommandRow>(
+      `SELECT * FROM cg_explicit_commands
+       WHERE target_cognition_id = ? AND finalized_at_ms IS NULL`,
+      cognitionId,
     );
     return row === undefined ? null : commandFromRow(row);
   }

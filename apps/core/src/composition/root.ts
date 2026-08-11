@@ -62,7 +62,10 @@ import {
 import { WebSessionBootstrap } from './web-session-bootstrap.js';
 import { RegisteredSecureCredentialStore } from './registered-credentials.js';
 import { ensureOwnedBootstrapCredential } from './credential-ownership.js';
-import { bindCoreStackToServerOptions } from './control-center-stack-binding.js';
+import {
+  bindCoreStackToServerOptions,
+  coreStackServerOptions,
+} from './control-center-stack-binding.js';
 import { buildSessionEndWatcher } from './session-end-observation.js';
 import { BackupProgressTracker } from './backup-progress.js';
 import {
@@ -529,32 +532,11 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         runtimeId,
         installationId,
         canonicalHostname,
-        sessions: live.stack.sessions,
-        userControl: live.stack.userControl,
-        dataLifecycle: live.stack.dataLifecycle,
-        agentRuntime: live.stack.agentRuntime,
-        agentGateway: live.stack.agentGateway,
+        ...coreStackServerOptions(live.stack),
         connectorBootstrapCredential: ensuredConnectorCredential.secret,
-        needsAttention: live.stack.needsAttention,
-        activityLog: live.stack.activityLog,
-        diagnosticsReadModel: live.stack.diagnosticsReadModel,
         uiDir: options.uiDir ?? process.env['SAPILUME_UI_DIR'] ?? defaultControlCenterUiDir,
         sessionBootstrap,
         backupRestore,
-        sourceIngestion: live.stack.sourceIngestion,
-        sourceDeletionCommands: live.stack.sourceDeletionCommands,
-        sourceEvidence: live.stack.sourceEvidence,
-        cognition: live.stack.cognition,
-        context: live.stack.context,
-        sourceLibraryReadModel: live.stack.sourceLibraryReadModel,
-        cognitionWorkshopReadModel: live.stack.cognitionWorkshopReadModel,
-        cognitionHiveReadModel: live.stack.cognitionHiveReadModel,
-        readModelStore: live.stack.readModelStore,
-        readModelStatus: live.stack.readModelStatus,
-        readModelMaintenance: live.stack.readModelMaintenance,
-        configurationCatalog: live.stack.configurationCatalog,
-        modelProfiles: live.stack.modelProfiles,
-        commandRouter: live.stack.commandRouter,
         sessionEndWatcher,
         transaction: <T>(operation: () => T): T => live.stack.db.transaction(operation),
         requestGate,

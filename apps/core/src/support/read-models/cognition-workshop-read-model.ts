@@ -57,6 +57,52 @@ export class CognitionWorkshopReadModel {
       nowMs,
       payload,
     );
+    this.db.run(
+      `DELETE FROM app_workshop_fts
+       WHERE operation_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`,
+      payload,
+    );
+    this.db.run(
+      `WITH selected(operation_id) AS (
+         SELECT CAST(value AS TEXT) FROM json_each(?)
+       )
+       INSERT INTO app_workshop_fts (text, operation_id, artifact_kind, artifact_id)
+       SELECT trim(operation.state || ' ' || COALESCE(command.final_result, '') || ' ' ||
+                   COALESCE(command.final_detail_code, '') || ' ' ||
+                   COALESCE(operation.failure_code, '') || ' ' ||
+                   COALESCE(operation.last_error_code, '')),
+              operation.operation_id, 'OPERATION', operation.operation_id
+       FROM selected
+       JOIN cg_operations AS operation USING (operation_id)
+       LEFT JOIN cg_explicit_commands AS command USING (operation_id)
+       UNION ALL
+       SELECT trim(call.model_role || ' ' || call.status || ' ' || COALESCE(call.error_code, '')),
+              call.operation_id, 'MODEL_CALL', call.model_call_id
+       FROM selected JOIN cg_model_calls AS call USING (operation_id)
+       UNION ALL
+       SELECT trim(interpretation.proposed_type || ' ' ||
+                   COALESCE(json_extract(interpretation.applicability_json, '$.summary'), '') || ' ' ||
+                   interpretation.rationale_summary || ' ' || interpretation.assertion_status),
+              interpretation.operation_id, 'INTERPRETATION', interpretation.interpretation_id
+       FROM selected JOIN cg_interpretations AS interpretation USING (operation_id)
+       UNION ALL
+       SELECT trim(proposal.canonical_statement || ' ' || proposal.cognition_type || ' ' ||
+                   COALESCE(json_extract(proposal.applicability_json, '$.summary'), '') || ' ' ||
+                   proposal.disposition),
+              proposal.operation_id, 'PROPOSAL', proposal.proposal_id
+       FROM selected JOIN cg_proposals AS proposal USING (operation_id)
+       UNION ALL
+       SELECT trim(candidate.relation_type || ' ' || candidate.state || ' ' ||
+                   COALESCE(candidate.explanation, '')),
+              candidate.operation_id, 'RELATION_CANDIDATE', candidate.candidate_id
+       FROM selected JOIN cg_relation_candidates AS candidate USING (operation_id)
+       UNION ALL
+       SELECT trim(admission.decision || ' ' || admission.reason_code || ' ' ||
+                   COALESCE(admission.explanation, '')),
+              admission.operation_id, 'ADMISSION', admission.admission_decision_id
+       FROM selected JOIN cg_admission_decisions AS admission USING (operation_id)`,
+      payload,
+    );
   }
 
   list(input: {
@@ -91,6 +137,16 @@ export class CognitionWorkshopReadModel {
       `SELECT CAST(COALESCE(MAX(rowid), 0) AS TEXT) AS high_row_id
        FROM app_cognition_workshop_rows`,
     )?.high_row_id ?? '0';
+  }
+
+  count(input: { snapshotHighRowId: string; states: readonly CognitionOperationState[] }): number {
+    return this.db.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM app_cognition_workshop_rows
+       WHERE rowid <= CAST(? AS INTEGER)
+         ${input.states.length === 0 ? '' : `AND state IN (${input.states.map(() => '?').join(', ')})`}`,
+      input.snapshotHighRowId,
+      ...input.states,
+    )?.count ?? 0;
   }
 
   row(operationId: string): WorkshopRow | null {

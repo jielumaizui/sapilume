@@ -19,6 +19,7 @@ import {
 } from '../display-cache/read-model-cache';
 import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
+import { globalReadState } from '../display-cache/global-read-state';
 
 const WORKSHOP_STATE_KEYS = {
   received: 'workshopStateReceived',
@@ -50,27 +51,52 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
   const [busy, setBusy] = useState(false);
   const requestEpoch = useRef(0);
   const cacheRevision = sessionCacheRevision(session, 'workshop');
-  const load = async (cursor?: string, signal?: AbortSignal) => {
+  const loadInitial = async (signal?: AbortSignal) => {
     const epoch = requestEpoch.current;
     const queryKey = state || 'all';
     setBusy(true);
     setError(null);
     try {
-      if (cursor === undefined && session !== null) {
+      if (session !== null) {
         const cached = await readCachedResponse(WorkshopResponseSchema, 'workshop', queryKey)
           .catch(() => null);
         if (cached !== null && epoch === requestEpoch.current) setData(cached.value);
       }
-      const next = await workshopClient.cognitionOperations({ cursor, states: state || undefined }, signal);
+      const next = await workshopClient.cognitionOperations({ states: state || undefined }, signal);
       if (epoch !== requestEpoch.current) return;
-      if (cursor === undefined && session !== null) {
+      if (session !== null) {
         void cacheResponse(session, 'workshop', queryKey, next).catch(() => undefined);
       }
-      setData((current) => cursor === undefined
-        ? next
-        : { ...next, rows: [...(current?.rows ?? []), ...next.rows] });
+      setData(next);
     } catch (failure) {
       if (!signal?.aborted && epoch === requestEpoch.current) setError(failure);
+    } finally {
+      if (epoch === requestEpoch.current) setBusy(false);
+    }
+  };
+  const loadToIndex = async (targetIndex: number): Promise<boolean> => {
+    const epoch = requestEpoch.current;
+    if (data === null || targetIndex < data.rows.length) return true;
+    setBusy(true);
+    setError(null);
+    let current = data;
+    const seenCursors = new Set<string>();
+    try {
+      while (targetIndex >= current.rows.length && current.nextCursor !== null) {
+        if (seenCursors.has(current.nextCursor)) throw new Error('WORKSHOP_CURSOR_LOOP');
+        seenCursors.add(current.nextCursor);
+        const next = await workshopClient.cognitionOperations({
+          cursor: current.nextCursor,
+          states: state || undefined,
+        });
+        if (epoch !== requestEpoch.current) return false;
+        current = { ...next, rows: [...current.rows, ...next.rows] };
+      }
+      setData(current);
+      return targetIndex < current.rows.length;
+    } catch (failure) {
+      if (epoch === requestEpoch.current) setError(failure);
+      return false;
     } finally {
       if (epoch === requestEpoch.current) setBusy(false);
     }
@@ -79,27 +105,26 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
     requestEpoch.current += 1;
     setData(null);
     const controller = new AbortController();
-    void load(undefined, controller.signal);
+    void loadInitial(controller.signal);
     return () => controller.abort();
   }, [state, cacheRevision]);
   const rows = useMemo(() => data?.rows ?? [], [data]);
-  const readModel = data?.readModel ?? {
-    schemaVersion: 1 as const,
-    ownerWatermark: 0,
-    latestWrittenOwnerWatermark: 0,
-    displayCacheGeneration: 0,
-    permissionGeneration: 0,
-    deletionGeneration: 0,
-    readiness: 'UPDATING' as const,
-    backlogCount: 0,
-    lastErrorCode: null,
-  };
+  const readState = globalReadState({ data, queryError: error, rowCount: rows.length });
+  const readModel = data?.readModel ?? null;
+  const rowsVisible = readState.kind === 'ready-data'
+    || readState.kind === 'updating'
+    || readState.kind === 'degraded';
   if (session === null) return null;
   return (
     <div className={primitives.pageStack} data-page-stack>
       <PageHeader eyebrow={eyebrow} title={title} displayTitle={displayTitle} description={t('workshopDescription', locale)} />
-      <SpaceDeliveryBanner kind="workshop" locale={locale} visibleCount={rows.length} readiness={readModel.readiness} backlogCount={readModel.backlogCount} />
-      <section className={space.layout} aria-label={title}>
+      {readModel === null ? null : <SpaceDeliveryBanner kind="workshop" locale={locale} visibleCount={rows.length} readiness={readModel.readiness} backlogCount={readModel.backlogCount} />}
+      <section
+        className={space.layout}
+        aria-label={title}
+        aria-busy={readState.kind === 'loading' || readState.kind === 'updating' || busy}
+        data-read-state={readState.kind}
+      >
         <aside className={space.rail}>
           <label className={space.filters}><span className={space.muted}>{t('workshopSelected', locale)}</span>
             <select value={state} onChange={(event) => setState(event.target.value)}>
@@ -111,25 +136,25 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
           </label>
         </aside>
         <div className={space.stage}>
-          {error !== null ? <p role="alert">{commandErrorText(error, locale)}</p> : null}
-          {readModel.readiness === 'FAILED' ? <p role="alert">{readModel.lastErrorCode}</p> : null}
-          {readModel.readiness === 'CURRENT' && rows.length === 0 && !busy
-            ? <p>{t('cognitionEmptyWorkshop', locale)}</p>
-            : null}
-          <VirtualWindow
+          {readState.kind === 'failed' ? <p role="alert">{typeof readState.error === 'string' ? readState.error : commandErrorText(readState.error, locale)}</p> : null}
+          {readState.kind === 'loading' ? <p role="status">{t('cognitionLoading', locale)}</p> : null}
+          {readState.kind === 'ready-empty' ? <p>{t('cognitionEmptyWorkshop', locale)}</p> : null}
+          {rowsVisible ? <VirtualWindow
             items={rows}
             rowHeight={84}
             viewportHeight={520}
+            ariaLabel={locale === 'zh' ? '认知操作列表' : 'Cognition operations'}
+            totalCount={data?.totalCount ?? rows.length}
+            loadToIndex={loadToIndex}
             itemKey={(row) => row.operationId}
-            renderRow={(row) => (
-              <button type="button" className={space.rowButton} onClick={(event) => openInspector({ kind: 'cognition-operation', id: row.operationId }, event.currentTarget)}>
+            renderRow={(row, _index, focus) => (
+              <button {...focus} type="button" className={space.rowButton} onClick={(event) => openInspector({ kind: 'cognition-operation', id: row.operationId }, event.currentTarget)}>
                 <strong>{stateLabel(row.state, locale)}</strong>
                 <span className={space.rowMeta}>{row.finalResult ?? row.detailCode ?? '—'}</span>
                 <span className={space.rowMeta}>{new Date(row.updatedAtMs).toLocaleString(locale)}</span>
               </button>
             )}
-          />
-          {data?.nextCursor ? <button className={space.loadMore} type="button" disabled={busy} onClick={() => void load(data.nextCursor ?? undefined)}>{t('cognitionLoadMore', locale)}</button> : null}
+          /> : null}
           {busy ? <p className={space.muted}>{t('cognitionLoading', locale)}</p> : null}
         </div>
       </section>

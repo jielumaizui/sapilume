@@ -2,7 +2,14 @@ import { useEffect, useState } from 'react';
 import { contextClient } from '../../api/context-client';
 import { hiveClient } from '../../api/hive-client';
 import { workshopClient } from '../../api/workshop-client';
-import { commandErrorText } from '../../api/command-error';
+import {
+  forgetCognitionCommand,
+  rememberCognitionCommand,
+  resumableCognitionCommand,
+  type ResumableCognitionCommand,
+} from '../../api/cognition-command-resume';
+import { ApiCommandError } from '../../api/transport';
+import { commandErrorText, commandWasDefinitelyRejected } from '../../api/command-error';
 import { Dialog } from '../../components/Dialog';
 import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
@@ -13,7 +20,6 @@ import { pathForRoute } from '../../app/route-paths';
 type DirectAction = 'CORRECT' | 'FORGET';
 type CognitionCommandReceipt = Awaited<ReturnType<typeof workshopClient.submitCognitionCommand>>;
 type ContextExplanation = Awaited<ReturnType<typeof contextClient.contextPackExplanation>>;
-const MAX_STATUS_POLLS = 20;
 
 const CONTEXT_REASON_LABELS = {
   INCLUDED_APPLICABILITY_MATCH: 'contextReasonIncludedScopeMatch',
@@ -63,11 +69,10 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
   const [contextExplanationError, setContextExplanationError] = useState<unknown | null>(null);
   const [contextExplanationLoading, setContextExplanationLoading] = useState(false);
   const [pendingCommand, setPendingCommand] = useState<{
-    readonly action: DirectAction;
-    readonly operationId: string;
+    readonly command: ResumableCognitionCommand;
   } | null>(null);
   const [withdrawn, setWithdrawn] = useState(false);
-  const processing = actionResult?.outcome === 'PROCESSING' && pendingCommand !== null;
+  const processing = pendingCommand !== null;
 
   useEffect(() => {
     let active = true;
@@ -89,45 +94,80 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
     if (actionBusy) return;
     setAction(null);
     setActionError(null);
-    setPendingCommand(null);
   };
-  const applyFinalResult = (result: CognitionCommandReceipt, completedAction: DirectAction) => {
+  const applyFinalResult = (
+    result: CognitionCommandReceipt,
+    completedCommand: ResumableCognitionCommand,
+  ) => {
     setActionResult(result);
+    setActionError(null);
+    forgetCognitionCommand(cognitionId, completedCommand.idempotencyKey);
     setPendingCommand(null);
     if (result.finalResult === 'SAVED' || result.finalResult === 'SAVED_WITH_LIMITS' || result.finalResult === 'NO_CHANGE') {
-      if (completedAction === 'FORGET') setWithdrawn(true);
+      if (completedCommand.action === 'FORGET') setWithdrawn(true);
       else setRefresh((value) => value + 1);
       setAction(null);
     }
   };
+  const applyDefiniteRejection = (
+    failure: unknown,
+    rejectedCommand: ResumableCognitionCommand,
+  ): boolean => {
+    if (!commandWasDefinitelyRejected(failure)) return false;
+    forgetCognitionCommand(cognitionId, rejectedCommand.idempotencyKey);
+    setPendingCommand(null);
+    return true;
+  };
 
   useEffect(() => {
-    if (pendingCommand === null || actionResult?.outcome !== 'PROCESSING') return undefined;
+    if (detail === null || pendingCommand !== null || actionBusy) return;
+    const command = resumableCognitionCommand(cognitionId);
+    if (command === null) return;
+    setAction(command.action);
+    if (command.action === 'CORRECT') setCorrection(command.commandText);
+    setPendingCommand({ command });
+  }, [actionBusy, cognitionId, detail, pendingCommand]);
+
+  useEffect(() => {
+    if (pendingCommand === null || actionBusy) return undefined;
     const controller = new AbortController();
     let active = true;
     void (async () => {
-      for (let attempt = 0; attempt < MAX_STATUS_POLLS && !controller.signal.aborted; attempt += 1) {
+      for (let attempt = 0; !controller.signal.aborted; attempt += 1) {
         await waitForStatusPoll(Math.min(250 * 2 ** Math.min(attempt, 3), 2_000), controller.signal);
         if (controller.signal.aborted) return;
         try {
-          const status = await workshopClient.cognitionCommandStatus(pendingCommand.operationId, controller.signal);
+          let status: CognitionCommandReceipt;
+          try {
+            status = await workshopClient.cognitionCommandReceipt(
+              pendingCommand.command.idempotencyKey,
+              controller.signal,
+            );
+          } catch (failure) {
+            if (!(failure instanceof ApiCommandError && failure.status === 404)) throw failure;
+            status = await workshopClient.submitCognitionCommand({
+              operation: pendingCommand.command.action,
+              commandText: pendingCommand.command.commandText,
+              cognitionId: pendingCommand.command.cognitionId,
+              expectedRevisionId: pendingCommand.command.expectedRevisionId,
+              idempotencyKey: pendingCommand.command.idempotencyKey,
+            });
+          }
           if (!active || status.outcome === 'PROCESSING') continue;
-          applyFinalResult(status, pendingCommand.action);
+          applyFinalResult(status, pendingCommand.command);
           return;
         } catch (failure) {
           if (!active || controller.signal.aborted) return;
           setActionError(failure);
-          setPendingCommand(null);
-          return;
+          if (applyDefiniteRejection(failure, pendingCommand.command)) return;
         }
       }
-      if (active) setPendingCommand(null);
     })();
     return () => {
       active = false;
       controller.abort();
     };
-  }, [actionResult?.outcome, pendingCommand]);
+  }, [actionBusy, pendingCommand]);
 
   const submitAction = async () => {
     if (action === null || detail === null) return;
@@ -135,22 +175,31 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
     if (commandText.length === 0) return;
     setActionBusy(true);
     setActionError(null);
+    const command: ResumableCognitionCommand = {
+      action,
+      commandText,
+      cognitionId,
+      expectedRevisionId: detail.cognitiveRevisionId,
+      idempotencyKey: `cognition-${crypto.randomUUID()}`,
+    };
+    rememberCognitionCommand(command);
+    setPendingCommand({ command });
     try {
       const result = await workshopClient.submitCognitionCommand({
-        operation: action,
-        commandText,
-        cognitionId,
-        expectedRevisionId: detail.cognitiveRevisionId,
-        idempotencyKey: `cognition-${crypto.randomUUID()}`,
+        operation: command.action,
+        commandText: command.commandText,
+        cognitionId: command.cognitionId,
+        expectedRevisionId: command.expectedRevisionId,
+        idempotencyKey: command.idempotencyKey,
       });
       if (result.outcome === 'PROCESSING') {
         setActionResult(result);
-        setPendingCommand({ action, operationId: result.operationId });
       } else {
-        applyFinalResult(result, action);
+        applyFinalResult(result, command);
       }
     } catch (failure) {
       setActionError(failure);
+      applyDefiniteRejection(failure, command);
     } finally {
       setActionBusy(false);
     }

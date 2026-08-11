@@ -45,7 +45,17 @@ const encodeCursor = (value: object): string =>
 const sourceCursorSchema = z.object({
   receivedAtMs: z.number().int().nonnegative(),
   sourceId: z.string().min(1),
+  filters: z.object({
+    sourceKind: z.enum(['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND']).nullable(),
+    coverageState: z.enum(['WAITING', 'PROCESSED', 'FAILED']).nullable(),
+    folderId: z.string().min(1).nullable(),
+    originAgentId: z.string().min(1).nullable(),
+    receivedAfterMs: z.number().int().nonnegative().nullable(),
+    receivedBeforeMs: z.number().int().nonnegative().nullable(),
+  }).strict(),
 }).strict();
+type SourceListCursor = z.infer<typeof sourceCursorSchema>;
+type SourceListFilters = SourceListCursor['filters'];
 const sourceSpanCursorSchema = z.object({
   revisionSeq: z.number().int().min(1),
   fragmentOrdinal: z.number().int().nonnegative(),
@@ -57,12 +67,24 @@ const previewErrorStatus = (error: SourceDeletionPreviewInvalid): 404 | 409 =>
   error.reason === 'NOT_FOUND' ? 404 : 409;
 function decodeCursor<T>(cursor: string | undefined, schema: z.ZodType<T>): T | null {
   if (cursor === undefined) return null;
+  if (Buffer.byteLength(cursor, 'utf8') > 4_096) return null;
   try {
     const parsed = schema.safeParse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
+}
+
+export function decodeSourceListCursor(cursor: string | undefined): SourceListCursor | null {
+  return decodeCursor(cursor, sourceCursorSchema);
+}
+
+export function sourceCursorMatchesFilters(
+  cursor: SourceListCursor,
+  filters: SourceListFilters,
+): boolean {
+  return JSON.stringify(cursor.filters) === JSON.stringify(filters);
 }
 
 const sourceFolderResponse = (folder: {
@@ -196,28 +218,48 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
   app.get('/api/v1/sources', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     const parsed = z.object({
-      cursor: z.string().min(1).optional(),
+      cursor: z.string().min(1).max(4_096).optional(),
       limit: z.coerce.number().int().min(1).max(120).default(80),
       sourceKind: z.enum(['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND']).optional(),
       coverageState: z.enum(['WAITING', 'PROCESSED', 'FAILED']).optional(),
       folderId: z.string().min(1).optional(),
+      originAgentId: z.string().min(1).optional(),
+      receivedAfterMs: z.coerce.number().int().nonnegative().optional(),
+      receivedBeforeMs: z.coerce.number().int().nonnegative().optional(),
     }).strict().safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'SOURCE_QUERY_INVALID');
-    const cursor = decodeCursor(parsed.data.cursor, sourceCursorSchema);
-    if (parsed.data.cursor !== undefined && cursor === null) return sendError(reply, 400, 'SOURCE_CURSOR_INVALID');
-    const projectedRows = options.sourceLibraryReadModel.list({
-      limit: parsed.data.limit + 1,
-      cursor,
+    if (
+      parsed.data.receivedAfterMs !== undefined
+      && parsed.data.receivedBeforeMs !== undefined
+      && parsed.data.receivedAfterMs >= parsed.data.receivedBeforeMs
+    ) return sendError(reply, 400, 'SOURCE_QUERY_INVALID');
+    const filters = {
       sourceKind: parsed.data.sourceKind ?? null,
       coverageState: parsed.data.coverageState ?? null,
       folderId: parsed.data.folderId ?? null,
+      originAgentId: parsed.data.originAgentId ?? null,
+      receivedAfterMs: parsed.data.receivedAfterMs ?? null,
+      receivedBeforeMs: parsed.data.receivedBeforeMs ?? null,
+    };
+    const cursor = decodeSourceListCursor(parsed.data.cursor);
+    if (
+      parsed.data.cursor !== undefined
+      && (cursor === null || !sourceCursorMatchesFilters(cursor, filters))
+    ) return sendError(reply, 400, 'SOURCE_CURSOR_INVALID');
+    const projectedRows = options.sourceLibraryReadModel.list({
+      limit: parsed.data.limit + 1,
+      cursor: cursor === null
+        ? null
+        : { receivedAtMs: cursor.receivedAtMs, sourceId: cursor.sourceId },
+      ...filters,
     });
     const rows = projectedRows.slice(0, parsed.data.limit);
     const last = rows.at(-1);
     return SourceLibraryResponseSchema.parse({
       rows,
+      totalCount: options.sourceLibraryReadModel.count(filters),
       nextCursor: projectedRows.length > parsed.data.limit && last !== undefined
-        ? encodeCursor({ receivedAtMs: last.receivedAtMs, sourceId: last.sourceId })
+        ? encodeCursor({ receivedAtMs: last.receivedAtMs, sourceId: last.sourceId, filters })
         : null,
       exactQuoteReadiness: options.sourceEvidence.exactQuoteIndexReadiness(),
       readModel: options.readModelStatus.status('sources'),

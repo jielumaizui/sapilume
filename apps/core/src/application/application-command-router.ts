@@ -137,14 +137,12 @@ export class ApplicationCommandRouter {
     return this.toOutcome(view);
   }
 
-  /**
-   * Browser status can observe only Browser-channel commands; connector
-   * operation ids remain indistinguishable from unknown.
-   */
-  browserCommandStatus(operationId: string): CognitionCommandOutcome | null {
-    const view = this.dependencies.cognition.commandView(operationId);
-    if (view === null || view.channel !== 'BROWSER') return null;
-    return this.toOutcome(view);
+  browserCommandReceipt(callerIdempotencyKey: string): CognitionCommandOutcome | null {
+    const view = this.dependencies.cognition.commandViewByIdempotency(
+      'BROWSER',
+      callerIdempotencyKey,
+    );
+    return view === null ? null : this.toOutcome(view);
   }
 
   private commandAgentRegistrationId(commandId: string): string | null {

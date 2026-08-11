@@ -87,7 +87,7 @@
 
 .rowButton strong { font-family: var(--font-display-mixed); font-size: 15px; font-weight: 600; }
 
-.rowMeta,
+.rowMeta { color: color-mix(in srgb, var(--ink) 32%, var(--muted)); font-size: 0.75rem; }
 .muted { color: var(--muted); font-size: 0.75rem; }
 
 .actions,

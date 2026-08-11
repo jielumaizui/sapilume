@@ -239,7 +239,7 @@ async function setInterfaceConfiguration(
   locale: 'en' | 'zh',
   theme: 'system' | 'dawn' | 'moon',
   textScale: '100' | '125',
-  motion: 'system' | 'reduced',
+  motion: 'system' | 'full' | 'reduced',
 ): Promise<void> {
   await navigateTo(page, '/settings');
   if ((await htmlLang(page)) !== locale) {
@@ -559,6 +559,73 @@ test('the three reading surfaces of the cognition space use real routes and nati
   await context.close();
 });
 
+test('Sources reports network, authorization, server and schema failures and recovers on a real reread', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+
+  const failures: Array<(route: import('@playwright/test').Route) => Promise<void>> = [
+    (route) => route.abort('failed'),
+    (route) => route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'WEB_SESSION_INVALID' } }),
+    }),
+    (route) => route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'SOURCE_READ_FAILED' } }),
+    }),
+    (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ rows: 'not-a-source-response' }),
+    }),
+  ];
+  for (const fail of failures) {
+    await page.route((url) => url.pathname === '/api/v1/sources', fail, { times: 1 });
+    await navigateTo(page, '/sources');
+    const surface = page.getByRole('region', { name: 'Sources', exact: true });
+    await expect(surface).toHaveAttribute('data-read-state', 'failed');
+    await expect(surface.getByRole('alert')).toBeVisible();
+    await navigateTo(page, '/');
+    await navigateTo(page, '/sources');
+    await expect(surface).toHaveAttribute('data-read-state', 'ready-empty');
+    await expect(page.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
+    await navigateTo(page, '/');
+  }
+  await context.close();
+});
+
+test('global search exposes projection failure instead of presenting stale results as current', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await page.route((url) => url.pathname === '/api/v1/search', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json() as {
+      projections: { workshop: { readiness: string; lastErrorCode: string | null } };
+    };
+    body.projections.workshop.readiness = 'FAILED';
+    body.projections.workshop.lastErrorCode = 'WORKSHOP_SEARCH_FAILED';
+    await route.fulfill({ response, json: body });
+  }, { times: 1 });
+
+  await page.getByRole('searchbox', { name: 'Global search' }).fill('missing');
+  await expect(page.getByRole('alert')).toContainText(
+    'Search indexes have failed and displayed results may be stale',
+  );
+  await context.close();
+});
+
 test('the display cache recovers after a future external version without using old records', async ({
   browser,
 }: {
@@ -695,9 +762,11 @@ test('the display cache validates the live descriptor and rejects a malformed ca
             ? { ...record.value, rows: 'CACHE_POISON' }
             : {
               ...record.value,
+              totalCount: 1,
               rows: [{
                 sourceId: 'cached-source',
                 sourceKind: 'FILE',
+                originAgentId: null,
                 latestRevisionId: 'cached-revision',
                 latestRevisionSeq: 1,
                 latestRevisionKind: 'FILE_IMPORTED',
@@ -713,6 +782,7 @@ test('the display cache validates the live descriptor and rejects a malformed ca
                 coverageState: 'WAITING',
               }],
             };
+          record.byteSize = new TextEncoder().encode(JSON.stringify(record.value)).byteLength;
           store.put(record);
         };
         transaction.oncomplete = () => {
@@ -1645,6 +1715,10 @@ test('125% text, system preferences and a 150% effective viewport survive reload
   expect(await page.evaluate(() => window.devicePixelRatio)).toBe(1.5);
   expect(await page.evaluate(() => window.innerWidth)).toBe(960);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'moon');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
+  await page.getByRole('combobox', { name: 'Motion', exact: true }).selectOption('full');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'full');
+  await page.getByRole('combobox', { name: 'Motion', exact: true }).selectOption('system');
   await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
   for (const route of LAYOUT_ROUTES) {
     await navigateTo(page, route.path);

@@ -1,4 +1,6 @@
 import { useRef } from 'react';
+import { Link } from 'react-router';
+import { pathForRoute } from '../../app/route-paths';
 import { GardenCanvas } from './GardenCanvas';
 import type { GardenGrowthKey } from './garden-growth';
 import styles from './garden.module.css';
@@ -55,6 +57,7 @@ export function GardenIllustration({
           type="button"
           data-growth={node.key}
           aria-pressed={selected === node.key}
+          aria-label={`${node.title}: ${node.value}. ${node.detail}`}
           onClick={() => onSelect(node.key)}
         >
           <Flower kind={node.key} value={node.value} />
@@ -78,13 +81,13 @@ export function GardenIllustration({
       <span className={styles.flyingButterfly} data-css-garden-pollinator aria-hidden="true"><span className={styles.butterflyIcon}><i /><i /></span></span>
 
       {attentionCount === 0 ? null : (
-        <button className={styles.permissionCreature} type="button">
+        <Link className={styles.permissionCreature} to={pathForRoute('dataPrivacy')}>
           <span className={styles.snail} aria-hidden="true"><i /><i /><i /></span>
           <span className={styles.cricket} aria-hidden="true"><i /><i /><i /></span>
           {locale === 'zh'
             ? `${attentionCount} 项需要确认`
             : `${attentionCount} ${attentionCount === 1 ? 'item' : 'items'} awaiting review`}
-        </button>
+        </Link>
       )}
     </div>
   );

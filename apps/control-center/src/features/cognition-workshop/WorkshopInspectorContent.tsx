@@ -89,7 +89,11 @@ export function WorkshopInspectorContent({ operationId }: { operationId: string 
           ? (locale === 'zh' ? '请提供至少包含 3 个 Unicode 标量值的更长原文。' : 'Provide a longer exact quote with at least 3 Unicode scalar values.')
           : detail.operation.terminalReasonCode ?? '—'}</p>
         {detail.failure === null ? null : (
-          <p role="alert">{detail.failure.errorCode} · {detail.failure.retryable ? 'retryable' : 'terminal'}</p>
+          <div role="alert">
+            <p>{detail.failure.errorCode} · {detail.failure.retryable ? 'retryable' : 'terminal'} · attempt {detail.failure.attempt}</p>
+            <p>{boundedValue(detail.failure.safeMessage)}</p>
+            <p>{boundedValue(detail.failure.userAction)}</p>
+          </div>
         )}
       </section>
       <section>
@@ -155,13 +159,21 @@ function WorkshopArtifactRow({
   const { openInspector } = useInspector();
   switch (artifact.kind) {
     case 'MODEL_CALL':
-      return <p>{locale === 'zh' ? '模型调用' : 'Model call'} · {artifact.outcome} · {artifact.durationMs}ms</p>;
+      return (
+        <p>
+          {locale === 'zh' ? '模型调用' : 'Model call'} · {artifact.outcome} · {artifact.durationMs}ms · {' '}
+          attempt {artifact.attempt} · {artifact.modelProfileFingerprint ?? '—'} · {' '}
+          tokens {artifact.inputTokenCount ?? '—'}/{artifact.outputTokenCount ?? '—'} · {' '}
+          cost {artifact.costMicrounits ?? '—'} μ
+        </p>
+      );
     case 'INTERPRETATION':
       return (
         <p>
           {locale === 'zh' ? '解释' : 'Interpretation'} · {artifact.proposedType} · {' '}
           {boundedValue(artifact.applicabilitySummary)} · {Math.round(artifact.confidence * 100)}% · {' '}
-          {boundedValue(artifact.rationaleSummary)}
+          {artifact.allowedInfluence.join(', ')} · {JSON.stringify(artifact.temporalValidity)} · {' '}
+          {artifact.assertionStatus} · {boundedValue(artifact.rationaleSummary)}
         </p>
       );
     case 'PROPOSAL':
@@ -169,7 +181,8 @@ function WorkshopArtifactRow({
         <div>
           <p>
             {locale === 'zh' ? '提案' : 'Proposal'} · {artifact.type} · {boundedValue(artifact.statement)} · {' '}
-            {artifact.disposition}
+            {boundedValue(artifact.applicabilitySummary)} · {artifact.allowedInfluence.join(', ')} · {' '}
+            {JSON.stringify(artifact.temporalValidity)} · uncertainty {artifact.uncertainty} · {artifact.disposition}
           </p>
           <div className={inspector.linkList}>
             {artifact.evidenceSpans.map((span, index) => {
@@ -202,6 +215,8 @@ function WorkshopArtifactRow({
       return (
         <p>
           {locale === 'zh' ? '关系候选' : 'Relation candidate'} · {artifact.relationType} · {' '}
+          {artifact.fromCognitionId ?? '—'}@{artifact.fromRevisionId ?? '—'} → {' '}
+          {artifact.toCognitionId}@{artifact.toRevisionId} · {artifact.state} · {' '}
           {Math.round(artifact.confidence * 100)}% · {boundedValue(artifact.explanation)}
         </p>
       );

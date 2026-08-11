@@ -43,6 +43,10 @@
       "types": "./src/adapters/loopback-http/contracts/context.ts",
       "import": "./dist/adapters/loopback-http/contracts/context.js"
     },
+    "./control-center/discovery-contract": {
+      "types": "./src/adapters/loopback-http/contracts/discovery.ts",
+      "import": "./dist/adapters/loopback-http/contracts/discovery.js"
+    },
     "./control-center/system-contract": {
       "types": "./src/adapters/loopback-http/contracts/system.ts",
       "import": "./dist/adapters/loopback-http/contracts/system.js"

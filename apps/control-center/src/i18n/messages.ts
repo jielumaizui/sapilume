@@ -210,6 +210,26 @@ export const STRINGS = {
     zh: '操作未保存，请重试。界面仍显示上一次已确认的状态。',
     en: 'The change was not saved. Try again; the screen still shows the last confirmed state.',
   },
+  commandTimedOut: {
+    zh: '请求已超时，但命令可能已经提交。Sapilume 会按幂等回执恢复真实结果，请勿把当前观察失败理解为未保存。',
+    en: 'The request timed out, but the command may already be committed. Sapilume will recover the real result from its idempotent receipt; this observation failure does not mean it was not saved.',
+  },
+  queryTimedOut: {
+    zh: '读取已超时。权威状态没有因此改变，请重试观察。',
+    en: 'The read timed out. Canonical state was not changed; retry the observation.',
+  },
+  searchProjectionUpdating: {
+    zh: '搜索索引正在更新，结果可能暂不完整。',
+    en: 'Search indexes are updating, so results may be temporarily incomplete.',
+  },
+  searchProjectionDegraded: {
+    zh: '部分搜索索引已降级，结果可能缺失；请到对应空间核对。',
+    en: 'Some search indexes are degraded and results may be missing; verify in the relevant space.',
+  },
+  searchProjectionFailed: {
+    zh: '搜索索引当前失败，显示结果可能已过时；请到对应空间核对。',
+    en: 'Search indexes have failed and displayed results may be stale; verify in the relevant space.',
+  },
   commandErrorReference: { zh: '错误参考：', en: 'Error reference:' },
   onboardingWelcomeTitle: { zh: '欢迎使用 Sapilume', en: 'Welcome to Sapilume' },
   bookmarkSuggestionZh: {
@@ -523,6 +543,7 @@ export const STRINGS = {
   settingsThemeMoon: { zh: '月光', en: 'Moon' },
   settingsMotionLabel: { zh: '动态效果', en: 'Motion' },
   settingsMotionSystem: { zh: '跟随系统', en: 'Follow system' },
+  settingsMotionFull: { zh: '完整动效', en: 'Full motion' },
   settingsMotionReduced: { zh: '减少动态效果', en: 'Reduce motion' },
   settingsTextScaleLabel: { zh: '界面字号', en: 'Text size' },
   settingsLanguageTitle: { zh: '界面语言', en: 'Interface language' },
@@ -532,8 +553,8 @@ export const STRINGS = {
     en: 'Follow macOS, or pin Dawn or Moon for this browser.',
   },
   settingsMotionDescription: {
-    zh: '系统“减少动态效果”始终优先；也可在此浏览器主动减少。',
-    en: 'macOS Reduce Motion always wins; this browser can also opt in explicitly.',
+    zh: '跟随系统，或为这个浏览器明确选择完整/减少动效。',
+    en: 'Follow macOS, or explicitly choose full or reduced motion for this browser.',
   },
   settingsTextScaleDescription: {
     zh: '放大界面文字与控件，不改变存储内容。',

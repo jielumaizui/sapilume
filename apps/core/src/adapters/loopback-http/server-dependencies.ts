@@ -11,6 +11,8 @@ import type { CognitionHiveReadModel } from '../../support/read-models/cognition
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { ReadModelStatusReader } from '../../support/read-models/read-model-status.js';
 import type { ReadModelMaintenance } from '../../support/read-models/read-model-maintenance.js';
+import type { GlobalDiscoveryReadModel } from '../../support/read-models/global-discovery-read-model.js';
+import type { CognitionLexicalIndex } from '../../support/lexical-index/cognition-lexical-index.js';
 import type { ContextPort } from '../../modules/context/context-contract.js';
 import type { RequestQuiescenceGate } from '../../support/request-quiescence.js';
 import type { SessionEndWatcher } from '../../support/session-end-watcher.js';
@@ -65,10 +67,12 @@ export interface ControlCenterServerOptions {
   sourceDeletionCommands: SourceDeletionCommandCoordinator;
   sourceEvidence: SourceEvidence;
   cognition: Cognition;
+  cognitionLexicalIndex: CognitionLexicalIndex;
   context: Pick<ContextPort, 'explain' | 'latestPackForCognition'>;
   sourceLibraryReadModel: SourceLibraryReadModel;
   cognitionWorkshopReadModel: CognitionWorkshopReadModel;
   cognitionHiveReadModel: CognitionHiveReadModel;
+  globalDiscoveryReadModel: GlobalDiscoveryReadModel;
   readModelStore: ReadModelStore;
   readModelStatus: ReadModelStatusReader;
   readModelMaintenance: ReadModelMaintenance;

@@ -41,6 +41,7 @@ export const WorkshopRowSchema = z.object({
 }).strict();
 export const WorkshopResponseSchema = z.object({
   rows: z.array(WorkshopRowSchema).max(100),
+  totalCount: z.number().int().nonnegative(),
   nextCursor: z.string().min(1).max(COGNITION_WORKSHOP_CURSOR_MAX_CHARS).nullable(),
   readModel: ReadModelMetaSchema,
 }).strict();

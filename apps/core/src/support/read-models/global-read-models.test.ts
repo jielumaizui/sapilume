@@ -211,6 +211,14 @@ describe('global Support read models', () => {
       referencedOperationCount: 1,
       coverageState: 'PROCESSED',
     });
+    expect(sources.count({
+      sourceKind: 'FILE',
+      coverageState: 'PROCESSED',
+      folderId: null,
+      originAgentId: null,
+      receivedAfterMs: 10,
+      receivedBeforeMs: 11,
+    })).toBe(1);
     expect(workshop.row('operation-1')).toMatchObject({
       operationId: 'operation-1',
       state: 'completed',
@@ -236,7 +244,16 @@ describe('global Support read models', () => {
 
     const beforeReads = database.get<{ changes: number }>('SELECT total_changes() AS changes')!.changes;
     store.status('sources');
-    sources.list({ limit: 10, cursor: null, sourceKind: null, coverageState: null, folderId: null });
+    sources.list({
+      limit: 10,
+      cursor: null,
+      sourceKind: null,
+      coverageState: null,
+      folderId: null,
+      originAgentId: null,
+      receivedAfterMs: null,
+      receivedBeforeMs: null,
+    });
     workshop.list({
       limit: 10,
       cursor: null,
@@ -317,12 +334,17 @@ describe('global Support read models', () => {
       snapshotHighRowId,
       states: [],
     }).map((row) => row.operationId)).toEqual(['operation-1']);
+    expect(workshop.count({ snapshotHighRowId, states: [] })).toBe(1);
     expect(workshop.list({
       limit: 10,
       cursor: null,
       snapshotHighRowId: workshop.snapshotHighRowId(),
       states: ['failed'],
     }).map((row) => row.operationId)).toEqual(['operation-after-snapshot']);
+    expect(workshop.count({
+      snapshotHighRowId: workshop.snapshotHighRowId(),
+      states: ['failed'],
+    })).toBe(1);
   });
 
   it('keeps terminal projection failure distinct from an empty result', async () => {

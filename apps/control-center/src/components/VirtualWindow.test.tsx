@@ -1,21 +1,34 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { VirtualWindow } from './VirtualWindow';
+import { VirtualWindow, virtualNavigationIndex } from './VirtualWindow';
 
 describe('VirtualWindow', () => {
   it('keeps the initial fixed-height DOM window bounded for a large projection', () => {
     const markup = renderToStaticMarkup(
       <VirtualWindow
-        items={Array.from({ length: 1_000 }, (_, index) => `row-${index}`)}
+        items={Array.from({ length: 100 }, (_, index) => `row-${index}`)}
+        totalCount={1_000}
         rowHeight={80}
         viewportHeight={480}
         itemKey={(row) => row}
-        renderRow={(row) => <button type="button">{row}</button>}
+        renderRow={(row, _index, focus) => <button {...focus} type="button">{row}</button>}
       />,
     );
 
     expect((markup.match(/<button/g) ?? []).length).toBeLessThanOrEqual(10);
     expect(markup).toContain('row-0');
-    expect(markup).not.toContain('row-999');
+    expect(markup).not.toContain('row-99');
+    expect(markup).toContain('aria-setsize="1000"');
+    expect(markup).toContain('aria-posinset="1"');
+    expect((markup.match(/tabindex="0"/g) ?? [])).toHaveLength(1);
+  });
+
+  it('maps roving-focus keys across a thousand-item window', () => {
+    expect(virtualNavigationIndex('ArrowDown', 0, 1_000, 6)).toBe(1);
+    expect(virtualNavigationIndex('PageDown', 1, 1_000, 6)).toBe(7);
+    expect(virtualNavigationIndex('End', 7, 1_000, 6)).toBe(999);
+    expect(virtualNavigationIndex('ArrowDown', 999, 1_000, 6)).toBe(999);
+    expect(virtualNavigationIndex('Home', 999, 1_000, 6)).toBe(0);
+    expect(virtualNavigationIndex('PageUp', 3, 1_000, 6)).toBe(0);
   });
 });

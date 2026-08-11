@@ -49,6 +49,10 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
       'apps/core/src/adapters/loopback-http/contracts/context.ts',
     ],
     [
+      '@sapilume/core/control-center/discovery-contract',
+      'apps/core/src/adapters/loopback-http/contracts/discovery.ts',
+    ],
+    [
       '@sapilume/core/control-center/system-contract',
       'apps/core/src/adapters/loopback-http/contracts/system.ts',
     ],
