@@ -7,6 +7,7 @@ import type {
   CognitionRepository,
   CognitionRevisionEvidenceRef,
   CognitionRevisionHeadRecord,
+  CognitionRelationCandidateInsert,
   CognitionSemanticRelationInsert,
   CognitionSuccessorInsert,
   CoverageSegmentInsert,
@@ -20,6 +21,7 @@ import type { SqliteDatabase } from './database.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { CognitionOperationStore } from './cognition-operation-store.js';
 import { CognitionSourceDeletionRepository } from './cognition-source-deletion-repository.js';
+import { advanceCognitionContextWatermark } from './cognition-owner-state.js';
 import { temporalColumns } from './cognition-temporal-columns.js';
 import {
   decodeCognitionRevisionHead,
@@ -341,6 +343,23 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
       .map((row) => this.toRevisionHead(row));
   }
 
+  listConflictedRevisionIds(revisionIds: readonly string[]): readonly string[] {
+    const uniqueRevisionIds = [...new Set(revisionIds)];
+    if (uniqueRevisionIds.length === 0) return [];
+    const placeholders = uniqueRevisionIds.map(() => '?').join(', ');
+    return this.db.all<{ revision_id: string }>(
+      `SELECT from_revision_id AS revision_id FROM cg_relations
+       WHERE lifecycle_state = 'ACTIVE' AND relation_type = 'CONTRADICTS'
+         AND from_revision_id IN (${placeholders})
+       UNION
+       SELECT to_revision_id AS revision_id FROM cg_relations
+       WHERE lifecycle_state = 'ACTIVE' AND relation_type = 'CONTRADICTS'
+         AND to_revision_id IN (${placeholders})`,
+      ...uniqueRevisionIds,
+      ...uniqueRevisionIds,
+    ).map((row) => row.revision_id);
+  }
+
   private toRevisionHead(row: CognitionRevisionHeadRow): CognitionRevisionHeadRecord {
     return decodeCognitionRevisionHead(row);
   }
@@ -505,8 +524,10 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
         expectedCurrentRevisionId,
       ).changes === 1;
     if (changed) {
+      const changedAtMs = Date.now();
+      this.historicizeRelations(expectedCurrentRevisionId, changedAtMs);
       this.advanceOwnerWatermark();
-      this.recordHiveChange(cognitionId, Date.now());
+      this.recordHiveChange(cognitionId, changedAtMs);
     }
     return changed;
   }
@@ -534,18 +555,96 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
            (relation_id, from_revision_id, to_revision_id, relation_type,
             admission_decision_id, created_by_operation_id, explanation,
             lifecycle_state, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, NULL, 'ACTIVE', ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)`,
         record.relationId,
         fromRevisionId,
         toRevisionId,
         record.relation,
         record.admissionDecisionId,
         record.createdByOperationId,
+        record.explanation,
         record.createdAtMs,
       ),
     );
     this.recordHiveRevisionChange(fromRevisionId, record.createdAtMs);
     this.recordHiveRevisionChange(toRevisionId, record.createdAtMs);
+    advanceCognitionContextWatermark(this.db);
+  }
+
+  insertRelationCandidate(record: CognitionRelationCandidateInsert): void {
+    this.requireOne(this.db.run(
+      `INSERT INTO cg_relation_candidates (
+         candidate_id, interpretation_id, operation_id, from_proposal_id,
+         from_cognition_id, from_revision_id, to_cognition_id, to_revision_id,
+         relation_type, confidence, explanation, state, decision_reason_code,
+         created_at_ms, updated_at_ms
+       )
+       SELECT ?, ?, ?, ?, ?, ?, revision.cognition_id, ?, ?, ?, ?, ?, ?, ?, ?
+       FROM cg_revisions AS revision WHERE revision.cognitive_revision_id = ?`,
+      record.candidateId,
+      record.interpretationId,
+      record.operationId,
+      record.fromProposalId,
+      record.fromCognitionId,
+      record.fromRevisionId,
+      record.toRevisionId,
+      record.relationType,
+      record.confidence,
+      record.explanation,
+      record.state,
+      record.decisionReasonCode,
+      record.createdAtMs,
+      record.createdAtMs,
+      record.toRevisionId,
+    ));
+  }
+
+  acceptRelationCandidate(input: {
+    readonly candidateId: string;
+    readonly fromProposalId: string;
+    readonly fromCognitionId: string;
+    readonly fromRevisionId: string;
+    readonly admissionDecisionId: string;
+    readonly relationId: string;
+    readonly updatedAtMs: number;
+  }): void {
+    this.requireOne(this.db.run(
+      `UPDATE cg_relation_candidates
+       SET from_proposal_id = ?, from_cognition_id = ?, from_revision_id = ?,
+           state = 'ACCEPTED', decision_reason_code = 'RELATION_ADMITTED',
+           admission_decision_id = ?, accepted_relation_id = ?, updated_at_ms = ?
+       WHERE candidate_id = ? AND state = 'PROPOSED'`,
+      input.fromProposalId,
+      input.fromCognitionId,
+      input.fromRevisionId,
+      input.admissionDecisionId,
+      input.relationId,
+      input.updatedAtMs,
+      input.candidateId,
+    ));
+  }
+
+  private historicizeRelations(revisionId: string, nowMs: number): void {
+    const relationIds = this.db.all<{ relation_id: string }>(
+      `SELECT relation_id FROM cg_relations
+       WHERE lifecycle_state = 'ACTIVE' AND (from_revision_id = ? OR to_revision_id = ?)`,
+      revisionId,
+      revisionId,
+    ).map((row) => row.relation_id);
+    if (relationIds.length === 0) return;
+    const payload = JSON.stringify(relationIds);
+    this.db.run(
+      `UPDATE cg_relations SET lifecycle_state = 'HISTORICAL'
+       WHERE relation_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`,
+      payload,
+    );
+    this.db.run(
+      `UPDATE cg_relation_candidates SET state = 'HISTORICAL', updated_at_ms = ?
+       WHERE state = 'ACCEPTED'
+         AND accepted_relation_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`,
+      nowMs,
+      payload,
+    );
   }
 
   private recordHiveRevisionChange(revisionId: string, createdAtMs: number): void {

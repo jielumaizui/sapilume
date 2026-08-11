@@ -15,6 +15,7 @@
     "test:performance": "pnpm test:performance:p1-global:backup-large",
     "test:performance:p1-global:backup-large": "pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p1-global-backup-large.test.ts",
     "test:performance:p1-global:source": "pnpm --filter @sapilume/core build && SAPILUME_SOURCE_PERFORMANCE_CASE=source pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p1-global-source.test.ts && SAPILUME_SOURCE_PERFORMANCE_CASE=cascade pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p1-global-source.test.ts",
+    "test:performance:p1-global:context": "pnpm --filter @sapilume/core build && pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p1-global-context.test.ts",
     "check:p1-global-invariants": "node --test scripts/check-p1-global-invariants.test.mjs && node scripts/check-p1-global-invariants.mjs",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.e2e.json"
   },

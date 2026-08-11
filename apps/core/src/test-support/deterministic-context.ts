@@ -13,7 +13,7 @@ export class DeterministicContextPort implements ContextPort {
 
   constructor(private readonly content = '') {}
 
-  prepare(request: ContextRequest): PreparedContextPack | Promise<PreparedContextPack> {
+  async prepare(request: ContextRequest): Promise<PreparedContextPack> {
     const {
       taskText: _taskText,
       currentCwd: _currentCwd,
@@ -29,6 +29,7 @@ export class DeterministicContextPort implements ContextPort {
       evaluatedAtMs: Date.now(),
       deadlineMs: request.deadlineMs,
       cognitionWatermark: 'test',
+      contextWatermark: 0,
       rendererVersion: 'test',
       items: [],
       sourceIds: [],
@@ -65,4 +66,6 @@ export class DeterministicContextPort implements ContextPort {
   latestPackForCognition(): null {
     return null;
   }
+
+  async close(): Promise<void> {}
 }

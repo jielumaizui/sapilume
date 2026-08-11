@@ -7,10 +7,11 @@ import {
   createCognitionInterpretationBatchJsonSchema,
 } from './model-output-schema.js';
 import {
+  COGNITION_RELATION_JUDGMENT_KINDS,
   COGNITION_TYPES,
   TYPE_ALLOWED_INFLUENCE,
-  buildProfileSmokeRequest,
-} from '../../modules/cognition/cognition-model-port.js';
+} from '../../modules/cognition/cognition-domain-contract.js';
+import { buildProfileSmokeRequest } from '../../modules/cognition/cognition-model-port.js';
 
 /**
  * F1-04: the structured-output contract. The Zod boundary is the validation
@@ -188,6 +189,33 @@ describe('cognition model output schema (F1-04)', () => {
       minLength: 1,
       enum: ['candidate-revision-1'],
     });
+    expect(relationObject['required']).toEqual([
+      'revisionId',
+      'kind',
+      'confidence',
+      'explanation',
+    ]);
+    expect(relationProperties['kind']).toEqual({
+      enum: [...COGNITION_RELATION_JUDGMENT_KINDS],
+    });
+    expect(relationProperties['confidence']).toEqual({
+      type: 'number',
+      minimum: 0,
+      maximum: 1,
+    });
     expect(relation.anyOf[1]).toEqual({ type: 'null' });
+  });
+
+  it('enforces relation explanation by UTF-8 bytes, not JavaScript characters', () => {
+    const batch = fixture('valid-batch.json') as {
+      interpretations: Array<Record<string, unknown>>;
+    };
+    batch.interpretations[0]!.relation = {
+      revisionId: 'candidate-revision-1',
+      kind: 'RELATED',
+      confidence: 0.5,
+      explanation: '界'.repeat(342),
+    };
+    expect(CognitionInterpretationBatchSchema.safeParse(batch).success).toBe(false);
   });
 });

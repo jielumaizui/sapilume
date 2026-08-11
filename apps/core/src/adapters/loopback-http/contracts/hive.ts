@@ -1,25 +1,10 @@
 import { z } from 'zod';
+import {
+  CognitionRelationTypeSchema,
+  CognitionTypeSchema,
+} from '../../../modules/cognition/cognition-domain-contract.js';
 import { EvidenceCoordinatesSchema } from './sources.js';
 import { ReadModelMetaSchema } from './read-model.js';
-
-const CognitionTypeSchema = z.enum([
-  'UserPreference',
-  'UserDirective',
-  'UserDecision',
-  'UserBelief',
-  'WorldClaim',
-  'OperationalLearning',
-  'ProcedureHypothesis',
-]);
-const RelationTypeSchema = z.enum([
-  'SUPPORTS',
-  'CONTRADICTS',
-  'REFINES',
-  'NARROWS',
-  'SUPERSEDES',
-  'APPLIES_TO',
-  'RELATED',
-]);
 
 export const HiveCellSchema = z.object({
   cognitionId: z.string().min(1),
@@ -37,7 +22,7 @@ export const HiveEdgeSchema = z.object({
   relationId: z.string().min(1),
   cognitionId: z.string().min(1),
   relatedCognitionId: z.string().min(1),
-  relation: RelationTypeSchema,
+  relation: CognitionRelationTypeSchema,
   relatedAxialQ: z.number().int().optional(),
   relatedAxialR: z.number().int().optional(),
   path: z.array(z.object({ axialQ: z.number().int(), axialR: z.number().int() }).strict()).min(2).max(512).optional(),

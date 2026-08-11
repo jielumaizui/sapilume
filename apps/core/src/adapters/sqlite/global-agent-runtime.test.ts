@@ -6,6 +6,13 @@ import { defaultMigrationsDir } from '../../composition/paths.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 import { SqliteAgentRuntimeRepository } from './agent-runtime-repository.js';
+import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
+import {
+  ContextDeadlineExceeded,
+  ContextSelectionUnavailable,
+  type ContextPort,
+} from '../../modules/context/context-contract.js';
+import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -43,7 +50,7 @@ describe('global AgentRuntime repository', () => {
       contextPackIdentity: null,
       durationMs: 7,
       content: null,
-    });
+    }, () => undefined);
 
     expect(delivered).toMatchObject({
       record: { runId: 'run-1', turnId: 'turn-1' },
@@ -68,7 +75,7 @@ describe('global AgentRuntime repository', () => {
         contextPackIdentity: null,
         durationMs: 1,
         content: null,
-      });
+      }, () => undefined);
     }
     expect(repository.findLatestOpenRunForSession({
       agentRegistrationId: 'agent-1',
@@ -118,7 +125,7 @@ describe('global AgentRuntime repository', () => {
       contextPackIdentity: null,
       durationMs: 1,
       content: null,
-    });
+    }, () => undefined);
 
     expect(repository.findRunByTurnId('context-turn-without-source-capture')).toMatchObject({
       runId: 'context-run-1',
@@ -128,5 +135,192 @@ describe('global AgentRuntime repository', () => {
       'SELECT count(*) AS count FROM se_connector_turns',
     )?.count).toBe(0);
     expect(database.all(`PRAGMA foreign_key_check`)).toEqual([]);
+  });
+
+  it('rolls back both the run and delivery when the final owner check rejects', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-guard-'));
+    directories.push(directory);
+    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+    databases.push(database);
+    runMigrations(database, defaultMigrationsDir);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    const repository = new SqliteAgentRuntimeRepository(database);
+
+    expect(() => repository.insertRunWithDelivery({
+      runId: 'rejected-run',
+      turnId: 'rejected-turn',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'native-turn-1',
+      contextPermissionGeneration: 1,
+      deletionGenerationObserved: 0,
+      observability: 'OBSERVABLE',
+      state: 'OPEN',
+    }, {
+      outcome: 'UNAVAILABLE',
+      contextPackIdentity: null,
+      durationMs: 1,
+      content: null,
+    }, () => {
+      throw new Error('SESSION_CLOSED');
+    })).toThrow('SESSION_CLOSED');
+
+    expect(database.get<{ count: number }>(
+      'SELECT count(*) AS count FROM ar_run_coordination_records',
+    )?.count).toBe(0);
+    expect(database.get<{ count: number }>(
+      'SELECT count(*) AS count FROM ar_context_delivery_results',
+    )?.count).toBe(0);
+  });
+
+  it('keeps worker failure as UNAVAILABLE and true deadline as transient TIMEOUT', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-timeout-'));
+    directories.push(directory);
+    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+    databases.push(database);
+    runMigrations(database, defaultMigrationsDir);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    const deterministic = new DeterministicContextPort('context');
+    const deadlineContext: ContextPort = {
+      prepare: (request) => deterministic.prepare(request),
+      commit: () => { throw new ContextDeadlineExceeded(); },
+      readFrozen: (input) => deterministic.readFrozen(input),
+      explanationSummary: (input) => deterministic.explanationSummary(input),
+      explain: () => null,
+      latestPackForCognition: () => null,
+      close: () => Promise.resolve(),
+    };
+    const runtime = new AgentRuntime(
+      new SqliteAgentRuntimeRepository(database),
+      deadlineContext,
+      1_500,
+    );
+
+    const result = await runtime.beginTurnAndDeliverContext({
+      turnId: 'timeout-turn',
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'native-turn-1',
+      contextPermissionGeneration: 1,
+      deletionGenerationObserved: 0,
+      taskText: 'deadline test',
+      currentCwd: null,
+    }, () => 'ALLOWED');
+
+    expect(result).toMatchObject({ transient: true, outcome: 'TIMEOUT' });
+    const unavailableContext: ContextPort = {
+      ...deadlineContext,
+      prepare: () => Promise.reject(new ContextSelectionUnavailable()),
+      commit: (prepared, committer) => committer(prepared),
+    };
+    const unavailableResult = await new AgentRuntime(
+      new SqliteAgentRuntimeRepository(database),
+      unavailableContext,
+      1_500,
+    ).beginTurnAndDeliverContext({
+      turnId: 'unavailable-turn',
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'native-turn-unavailable',
+      contextPermissionGeneration: 1,
+      deletionGenerationObserved: 0,
+      taskText: 'worker fault test',
+      currentCwd: null,
+    }, () => 'ALLOWED');
+    expect(unavailableResult).toMatchObject({
+      delivery: { outcome: 'UNAVAILABLE', contextPackIdentity: null },
+    });
+    const noPackResult = await new AgentRuntime(
+      new SqliteAgentRuntimeRepository(database),
+      unavailableContext,
+      0,
+    ).beginTurnAndDeliverContext({
+      turnId: 'timeout-no-pack-turn',
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'native-turn-2',
+      contextPermissionGeneration: 1,
+      deletionGenerationObserved: 0,
+      taskText: 'no-pack deadline test',
+      currentCwd: null,
+    }, () => 'ALLOWED');
+    expect(noPackResult).toMatchObject({ transient: true, outcome: 'TIMEOUT' });
+    for (const table of [
+      'ct_context_packs',
+    ]) {
+      expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)?.count)
+        .toBe(0);
+    }
+    expect(database.get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM ar_run_coordination_records',
+    )?.count).toBe(1);
+    expect(database.get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM ar_context_delivery_results',
+    )?.count).toBe(1);
+  });
+
+  it('shares one terminal resolution for concurrent requests of the same turn', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-concurrent-'));
+    directories.push(directory);
+    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+    databases.push(database);
+    runMigrations(database, defaultMigrationsDir);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    const deterministic = new DeterministicContextPort('shared context');
+    let releasePrepare!: () => void;
+    const gate = new Promise<void>((resolve) => { releasePrepare = resolve; });
+    let prepareCalls = 0;
+    const context: ContextPort = {
+      prepare: async (request) => {
+        prepareCalls += 1;
+        await gate;
+        return deterministic.prepare(request);
+      },
+      commit: (prepared, committer) => deterministic.commit(prepared, committer),
+      readFrozen: (input) => deterministic.readFrozen(input),
+      explanationSummary: (input) => deterministic.explanationSummary(input),
+      explain: () => null,
+      latestPackForCognition: () => null,
+      close: () => Promise.resolve(),
+    };
+    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, 1_500);
+    const input = {
+      turnId: 'concurrent-turn',
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'native-turn-1',
+      contextPermissionGeneration: 1,
+      deletionGenerationObserved: 0,
+      taskText: 'same turn',
+      currentCwd: null,
+    } as const;
+
+    const first = runtime.beginTurnAndDeliverContext(input, () => 'ALLOWED');
+    const duplicate = runtime.beginTurnAndDeliverContext(input, () => 'ALLOWED');
+    releasePrepare();
+    const [winner, replay] = await Promise.all([first, duplicate]);
+
+    expect(prepareCalls).toBe(1);
+    expect(replay).toEqual(winner);
+    expect(database.get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM ar_run_coordination_records',
+    )?.count).toBe(1);
   });
 });

@@ -260,9 +260,13 @@ export class SourceDeletionRetryUnavailable extends Error {
   }
 }
 
-function grantCovers(grant: DataUseGrant, scope: DataUseScope): boolean {
+function grantCovers(useKind: DataUseKind, grant: DataUseGrant, scope: DataUseScope): boolean {
   return (
     grant.userId === scope.userId &&
+    (useKind !== 'CONTEXT_DELIVERY' || (
+      scope.agentRegistrationId !== null &&
+      grant.agentRegistrationId === scope.agentRegistrationId
+    )) &&
     (grant.agentRegistrationId === null || grant.agentRegistrationId === scope.agentRegistrationId) &&
     (grant.sourceId === null || grant.sourceId === scope.sourceId) &&
     (grant.operationId === null || grant.operationId === scope.operationId) &&
@@ -377,7 +381,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     const scope = DataUseScopeSchema.parse(rawRequest.scope);
     const matches = this.repository
       .listGrantedGrants(rawRequest.useKind, scope.userId)
-      .filter((grant) => grantCovers(grant, scope));
+      .filter((grant) => grantCovers(rawRequest.useKind, grant, scope));
     return {
       eligible: matches.length > 0,
       generation: this.currentUseGeneration(rawRequest.useKind),

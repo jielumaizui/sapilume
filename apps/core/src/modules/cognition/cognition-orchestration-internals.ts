@@ -1,14 +1,20 @@
 import { createHash } from 'node:crypto';
 import {
   COGNITION_TERMINAL_STATES,
-  cognitionProposalIdentity,
   normalizeStatementText,
   type CognitionCommandKind,
   type CognitionOperationState,
   type CognitionTargetSpanRef,
   type ExplicitCommandResult,
 } from './cognition-contract.js';
-import type { AllowedInfluence } from './cognition-model-port.js';
+import {
+  canonicalTemporalValidity,
+  type AllowedInfluence,
+  type ApplicabilityProfile,
+  type CognitionRelationType,
+  type ProposedCognitionType,
+  type TemporalValidity,
+} from './cognition-domain-contract.js';
 import type {
   CognitionInterpretationRecord,
   CognitionProposalRecord,
@@ -79,6 +85,26 @@ export function proposalIdentityOf(
   });
 }
 
+/** Channel-independent Proposal identity; request and model-call ids never enter it. */
+export function cognitionProposalIdentity(input: {
+  readonly sourceRevisionIds: readonly string[];
+  readonly evidenceSpanIds: readonly string[];
+  readonly statement: string;
+  readonly type: ProposedCognitionType;
+  readonly applicability: ApplicabilityProfile;
+  readonly temporalValidity: TemporalValidity;
+}): string {
+  const canonical = {
+    evidenceSpanIds: [...new Set(input.evidenceSpanIds)].sort(),
+    sourceRevisionIds: [...new Set(input.sourceRevisionIds)].sort(),
+    statementDigest: digestOfStatement(input.statement),
+    type: input.type,
+    applicability: input.applicability,
+    temporalValidity: canonicalTemporalValidity(input.temporalValidity),
+  };
+  return `sha256:${createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex')}`;
+}
+
 export function digestOfStatement(statement: string): string {
   return `sha256:${createHash('sha256')
     .update(normalizeStatementText(statement), 'utf8')
@@ -94,9 +120,14 @@ export interface ProposalDecisionNew {
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
   readonly basisRefs: Map<string, CognitionTargetSpanRef>;
   readonly citedRevisionIds: Set<string>;
-  readonly relation: {
-    readonly kind: 'NARROWS' | 'CONTRADICTS';
+  readonly relationCandidate: {
+    readonly candidateId: string;
+    readonly kind: CognitionRelationType;
     readonly relatedRevisionId: string;
+    readonly explanation: string | null;
+    readonly confidence: number;
+    readonly admitted: boolean;
+    readonly rejectionReasonCode: string | null;
   } | null;
 }
 

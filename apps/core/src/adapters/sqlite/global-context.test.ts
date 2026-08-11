@@ -51,6 +51,7 @@ describe('global Context repository', () => {
       evaluatedAtMs: 1,
       deadlineMs: Number.MAX_SAFE_INTEGER,
       cognitionWatermark: '0',
+      contextWatermark: 0,
       rendererVersion: 'test-v1',
       items: [],
       sourceIds: ['source-1'],

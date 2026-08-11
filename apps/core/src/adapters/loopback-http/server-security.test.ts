@@ -290,6 +290,60 @@ describe('Control Center loopback HTTP boundary', () => {
       error: { code: 'DATA_USE_COMMAND_INVALID' },
     });
     expectBrowserIsolationHeaders(legacyProjectCommand);
+    const contextWithoutReceiver = await http({
+      port: core.port,
+      path: '/api/v1/data-use-grants',
+      method: 'POST',
+      headers: authorizedHeaders,
+      body: JSON.stringify({
+        useKind: 'CONTEXT_DELIVERY',
+        agentRegistrationId: null,
+        processingLocation: null,
+        providerId: null,
+        profileGeneration: null,
+      }),
+    });
+    expect(contextWithoutReceiver.status).toBe(400);
+    expect(JSON.parse(contextWithoutReceiver.body)).toEqual({
+      error: { code: 'DATA_USE_COMMAND_INVALID' },
+    });
+
+    const invalidWorkshopCursor = await http({
+      port: core.port,
+      path: '/api/v1/cognition-operations/missing?cursor=not-a-cursor',
+      headers: sessionHeaders,
+    });
+    expect(invalidWorkshopCursor.status).toBe(400);
+    expect(JSON.parse(invalidWorkshopCursor.body)).toEqual({
+      error: { code: 'WORKSHOP_CURSOR_INVALID' },
+    });
+
+    for (const path of [
+      '/api/v1/cognitions/missing/collections/missing',
+      '/api/v1/cognitions/missing/topics/missing',
+    ]) {
+      const missingOrganizationTarget = await http({
+        port: core.port,
+        path,
+        method: 'DELETE',
+        headers: { ...authorizedHeaders, 'content-length': '2' },
+        body: JSON.stringify({}),
+      });
+      expect(missingOrganizationTarget.status, `${path}: ${missingOrganizationTarget.body}`).toBe(409);
+      expect(JSON.parse(missingOrganizationTarget.body), path).toEqual({
+        error: { code: 'COGNITION_ORGANIZATION_CONFLICT' },
+      });
+    }
+
+    const invalidOrganizationCursor = await http({
+      port: core.port,
+      path: '/api/v1/cognitions/missing/organization?cursor=not-a-cursor',
+      headers: sessionHeaders,
+    });
+    expect(invalidOrganizationCursor.status).toBe(400);
+    expect(JSON.parse(invalidOrganizationCursor.body)).toEqual({
+      error: { code: 'COGNITION_ORGANIZATION_CURSOR_INVALID' },
+    });
   });
 
   it('returns complete cascade receipts and stable conflict reasons through the real HTTP seam', async () => {

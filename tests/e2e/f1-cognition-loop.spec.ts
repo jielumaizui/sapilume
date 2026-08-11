@@ -387,7 +387,7 @@ test('two stateless v13 bridge processes compose through Core, SQLite and Contex
     .getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: 'Context delivery', exact: true }) });
   await captureCard.getByRole('button', { name: 'Turn on', exact: true }).click();
-  await contextCard.getByRole('button', { name: 'Turn on', exact: true }).click();
+  await contextCard.getByRole('button', { name: / · Turn on$/ }).click();
   await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
   await expect(contextCard.getByText('On', { exact: true })).toBeVisible();
   await activateSyntheticModel(page, contract);

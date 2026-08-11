@@ -134,6 +134,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
   const createdCredentialAccounts: Array<{ service: string; account: string }> = [];
   let installationPersisted = false;
   let startedJobRunner: { stop(): Promise<void> } | null = null;
+  let builtStack: CoreStack | null = null;
 
   try {
     const migrationsDir = options.migrationsDir ?? defaultMigrationsDir;
@@ -159,6 +160,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     const buildStack = (database: SqliteDatabase): CoreStack =>
       buildCoreStack({
         database,
+        databasePath: dbPath,
         installationId,
         requestedDataDir,
         credentials: registeredCredentials,
@@ -167,6 +169,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       });
 
     const live: { stack: CoreStack } = { stack: buildStack(db) };
+    builtStack = live.stack;
     // beginCoreEpoch closes every open AgentSession generation left by a
     // previous core instance; the next handshake opens a fresh generation.
     live.stack.agentGateway.beginCoreEpoch();
@@ -338,7 +341,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         // state, seal the staging copy, swap files and reopen.
         const previousDb = live.stack.db;
         let outcome: 'merged' | 'default-deny';
-        let switchAttempted = false;
+        let liveStackRetired = false;
         const adopted: { stack: CoreStack | null } = { stack: null };
         try {
           const reconciliation = reconcileStagedRestore({
@@ -356,12 +359,11 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
             assertCurrentRestoreFence(previousDb, reconciliation.snapshot);
           }
           await sealStagedDatabase(staged);
-          // With every request quiesced and durable work stopped, failure to
-          // checkpoint or close is a real switch failure. Do not rename an
-          // open database and do not discard a WAL to make restore look green.
+          // Never rename an open database or discard its WAL to make restore look green.
+          await live.stack.closeDatabaseReaders();
+          liveStackRetired = true;
           checkpointTruncate(previousDb);
           previousDb.close();
-          switchAttempted = true;
           backupProgress.update({
             phase: 'PUBLISH',
             processedBytes: 0,
@@ -372,20 +374,22 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
             staged.stagingPath,
             async (adoptedPath) => {
             const opened = openDatabase(adoptedPath, config.sqliteBusyTimeoutMs.value);
+            let candidate: CoreStack | null = null;
             try {
               runMigrations(opened, migrationsDir);
-              const candidate = buildStack(opened);
-              candidate.agentGateway.beginCoreEpoch();
-              await candidate.agentGateway.syncCatalog({
+              const nextStack = buildStack(opened);
+              candidate = nextStack;
+              nextStack.agentGateway.beginCoreEpoch();
+              await nextStack.agentGateway.syncCatalog({
                 initialDeploymentSync: false,
-                onCommit: () => candidate.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex'),
+                onCommit: () => nextStack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex'),
               });
-              await candidate.durableWorkRunner.runDueNow();
+              await nextStack.durableWorkRunner.runDueNow();
               const issue = restorableDatabaseLogicalIssue(opened, installationId);
               if (issue !== null) {
                 throw new Error(`RESTORED_DATABASE_STATE_CORRUPT: ${issue}`);
               }
-              candidate.activityLog.record(
+              nextStack.activityLog.record(
                 'BACKUP_RESTORED',
                 'backup',
                 input.path,
@@ -393,8 +397,9 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
                   ? `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()}`
                   : `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()} with default-deny permissions (current database unreadable)`,
               );
-              adopted.stack = candidate;
+              adopted.stack = nextStack;
             } catch (error) {
+              await candidate?.closeDatabaseReaders();
               if (opened.isOpen) {
                 try {
                   opened.close();
@@ -433,37 +438,48 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
                   [error, ...cleanupFailures],
                   'restore failed and staging cleanup was incomplete',
                 );
-          if (!switchAttempted) {
+          if (!liveStackRetired) {
             // The current stack is fully intact; resume and report.
             live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
             throw restoreError;
           }
-          // The async adopter already put the previous file back; boot and
-          // synchronize it before publishing the fallback stack.
+          // Boot and synchronize the restored previous file before publishing the fallback.
+          if (previousDb.isOpen) {
+            try {
+              previousDb.close();
+            } catch (closeError) {
+              throw new RestoreSwitchFailed(
+                new AggregateError([restoreError, closeError], 'restore failed and the live database could not close'),
+              );
+            }
+          }
           let supportReportingFailure: AggregateError | null = null;
           try {
             const fallback = openDatabase(backupDeps.dbPath, config.sqliteBusyTimeoutMs.value);
+            let fallbackStack: CoreStack | null = null;
             try {
               runMigrations(fallback, migrationsDir);
-              const fallbackStack = buildStack(fallback);
-              fallbackStack.agentGateway.beginCoreEpoch();
-              await fallbackStack.agentGateway.syncCatalog({ initialDeploymentSync: false });
-              await fallbackStack.durableWorkRunner.runDueNow();
+              const recoveredStack = buildStack(fallback);
+              fallbackStack = recoveredStack;
+              recoveredStack.agentGateway.beginCoreEpoch();
+              await recoveredStack.agentGateway.syncCatalog({ initialDeploymentSync: false });
+              await recoveredStack.durableWorkRunner.runDueNow();
               supportReportingFailure = recordActivityWithAttention(
                 {
-                  transact: <T>(operation: () => T): T => fallbackStack.db.transaction(operation),
-                  activityLog: fallbackStack.activityLog,
-                  needsAttention: fallbackStack.needsAttention,
+                  transact: <T>(operation: () => T): T => recoveredStack.db.transaction(operation),
+                  activityLog: recoveredStack.activityLog,
+                  needsAttention: recoveredStack.needsAttention,
                 },
                 'BACKUP_RESTORE_FAILED',
                 'backup',
                 input.path,
                 `restore switch failed; the previous database is serving again (${restoreError instanceof Error ? restoreError.message : String(restoreError)})`,
               ).reportingFailure;
-              live.stack = fallbackStack;
-              rewireServerStack(fallbackStack);
-              fallbackStack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
+              live.stack = recoveredStack;
+              rewireServerStack(recoveredStack);
+              recoveredStack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
             } catch (rollbackBootError) {
+              await fallbackStack?.closeDatabaseReaders();
               if (fallback.isOpen) {
                 try {
                   fallback.close();
@@ -477,8 +493,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
               throw rollbackBootError;
             }
           } catch (rollbackError) {
-            // Catastrophic: even the previous file refused to boot again. The
-            // `.pre-restore` database remains on disk for the offline path.
+            // The `.pre-restore` database remains on disk for offline recovery.
             throw new RestoreSwitchFailed(
               new AggregateError(
                 [restoreError, rollbackError],
@@ -668,6 +683,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
               databaseClosed = true;
             } else {
               try {
+                await live.stack.closeDatabaseReaders();
                 live.stack.db.close();
                 databaseClosed = true;
               } catch (error) {
@@ -706,8 +722,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
                 fullyClosed = true;
               },
               (error: unknown) => {
-                // Successful resource steps stay committed; only failed
-                // steps are retried on the next close call.
+                // Retry only failed resource steps; successful cleanup remains committed.
                 closePromise = null;
                 throw error;
               },
@@ -754,6 +769,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     }
     if (db.isOpen) {
       try {
+        await builtStack?.closeDatabaseReaders();
         db.close();
       } catch (cleanupError) {
         cleanupErrors.push(cleanupError);

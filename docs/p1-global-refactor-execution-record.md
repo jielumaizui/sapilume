@@ -1,10 +1,10 @@
 # Sapilume P1 全局认知空间局部重构执行记录
 
 > 日期：2026-08-11
-> 当前切片：`P1R-05`（产品验证完成；下一切片 `P1R-06`）
-> 当前事实：`P1R_05_PRODUCT_VERIFIED / SOURCE_CONTRACT_REPLACED / NEXT_P1R_06`
-> 产品基线：`main@80f07bd2d53af2649bbfd181c747374ebcb80ee3`
-> 蓝图基线：`main@19121800860aeb3e2fe455739da40bba493f9677`
+> 当前切片：`P1R-07`（完整复读与问题分母冻结中，尚未修改生产代码）
+> 当前事实：`P1R_06_PRODUCT_VERIFIED / COGNITION_CONTEXT_CONTRACT_REPLACED / P1R_07_NEXT`
+> P1R-06 实施起点：产品 `main@a4e6b0b65ed705ef61a9baf04e54f07ba6d02acf`
+> P1R-06 蓝图起点：`main@9f9c0f418e717a840af4bc7700454db82e0d4fc1`
 
 本文件只记录产品实施事实、命令、分母和限制。设计真值是桌面蓝图仓库的 G1 详细设计与 G2 实施计划；完整问题证据仍在桌面 `Sapilume-P1全量问题与根因审核报告-2026-08-10.md`，不在产品仓库复制第二份设计真值。
 
@@ -34,6 +34,12 @@
 | 2026-08-10-P1R04-reread-5 | 2（自上次完整复读） | 蓝图 README、退役裁决、v2.2 全文、全局空间/Web 增补、CONTEXT、当前 G1/G2 全文、Lumen Garden 修正、产品 README/AGENTS/本执行记录、双仓库 HEAD/status、完整 staged/unstaged/untracked inventory、`git diff HEAD --check` 与活动 Project/legacy/GET-write 扫描；产品仍为 `6647341fffad7bd341fa6ea38e5f20569b7e786a`，蓝图 clean `a65996941a851f6ba5689181d425c789a0d3c26b` | 继续 R04-F/G；新发现旧 Support 仍以 Project/read-side repair 为活动实现，已按 global `app_projection_*` canonical support schema 开始原地重写。必须先用 owner receipt→projection/readiness focused proof 闭合，再替换 HTTP/Web；旧 Project routes/contracts/selection、`synchronizeForRead`、旧 backup `lag_*`/Project restore 分支和临时 fixture 必须在各自 F/G/H 批次立即删除，不得留债 |
 | 2026-08-11-P1R05-reread | 3（自上次完整复读） | 蓝图 README/AGENTS、退役与状态裁决、v2.2 全文、全局空间/Web 增补、CONTEXT、当前 G1/G2 全文；产品 README/AGENTS/执行记录；桌面 P1R-05 交接全文；双仓 HEAD/status与完整工作树 inventory | 继续 P1R-05，但冻结已出现的 digest近似实现、性能边缘调参和职责重复；必须先完成 bounded-exhaustive audit，再按共同根因重构并删除旧 digest/scan/yield路径，禁止继续叠补丁或把债务推到 P1R-09 |
 | 2026-08-11-P1R05-final-review | 2（自上次完整复读） | 当前 checkpoint、授权、双仓 HEAD/status、完整 diff/stat/residual、P1R-05 owner→consumer→test、正式性能/全量/invariant/E2E证据与技术债清单 | 目标未漂移；P1R-05已完成产品验证，旧路径和第二owner归零。只更新产品/蓝图事实并形成两个本地提交；不实际reset、不触碰真实用户环境、不cutover/release/push；随后严格进入P1R-06 |
+| 2026-08-11-P1R06-freeze | 1（P1R-06 周期） | 当前 G1 §8/§10/§16、G2 migration 0003/P1R-06/真实性门、产品 schema、Cognition/Workshop/Hive/Context/AgentRuntime/DataLifecycle/Gateway/composition/HTTP/Web/测试与性能入口、双仓 HEAD/status | 冻结问题不是零散缺字段，而是同步 Context、不可中断超时、过程/final 边界、组织/例外/关系语义和 consumer 同属一条未切换责任链；按共同根因重构，不在旧路径叠补丁 |
+| 2026-08-11-P1R06-reread-1 | 3（自 P1R-06 开始）→0 | 产品 README、蓝图 README/退役裁决/v2.2/全局空间增补/CONTEXT/G1/G2、产品执行记录、双仓 HEAD/status、完整 tracked/untracked inventory、当前 Context child-process 与 restore/shutdown lifecycle diff | 第三次压缩后已先暂停编辑并完成权威复读；目标、owner、切片和授权未漂移。继续按批次 C 重构 Context 责任链：子进程只读且只返回有界 ID/rank，主 Core 最终复核并原子提交；旧同步 lexical path、timer 假超时、fallback/第二 owner 必须同批删除。压缩计数从本检查点重置为 0 |
+| 2026-08-11-P1R06-reread-2 | 3（自上次完整复读）→0 | 产品 README、蓝图 README、退役裁决、v2.2 全文、全局空间增补、CONTEXT 全文、当前 G1/G2 全文、产品执行记录、双仓 HEAD/status、完整 tracked/untracked diff inventory 与 `git diff --check` | 已在继续编码前暂停并完成第三次压缩复读；目标、owner、P1R-06 退出条件和授权未漂移。第二轮全量审计新增的 RelationCandidate 真实模型/持久链、Workshop 严格 allowlist/UTF-8 byte cap/keyset、TIMEOUT 后 Run/Delivery 零写、receiving-Agent 撤权与组织命令幂等问题已冻结并并入 B/C/D 根因批次；当前半完成 relation/migration 改动保持未验证状态，先按 canonical owner 完成整批并删除错误 fallback/假绿断言，不以补丁继续叠加。压缩计数从本检查点重置为 0 |
+| 2026-08-11-P1R06-reread-3 | 3（自上次完整复读）→0 | 产品 README、蓝图 README、退役裁决、v2.2 全文、全局空间增补、CONTEXT 全文、当前 G1/G2 全文、产品执行记录、双仓 HEAD/status、完整 tracked/untracked inventory、tracked diff stat 与 `git diff --check` | 已在审核结论和生产修改前暂停并完成第三次压缩复读；产品仍基于 `a4e6b0b65ed705ef61a9baf04e54f07ba6d02acf`，蓝图仍 clean `9f9c0f418e717a840af4bc7700454db82e0d4fc1`。目标、owner、P1R-06 退出条件和授权未漂移：继续先冻结完整 review 分母，再按共同根因修复；不得恢复同步/worker-thread fallback、第二 Admission/permission owner、user-wide Context grant、旧 GCS/legacy/compat 路径。当前 tracked diff 为 60 files、`+3227/-580`，另有已逐项列入审核分母的 P1R-06 untracked migration/owner/worker/performance/test 文件；`git diff --check` 通过。压缩计数从本检查点重置为 0 |
+| 2026-08-11-P1R06-reread-4 | 3（自上次完整复读）→0 | 产品 README、蓝图 README/v2.2、CONTEXT 全文、当前 G1/G2 全文、产品执行记录 §16、双仓 HEAD/status、完整 tracked/untracked inventory、tracked diff stat、刚中断的 Workshop ReadModel/wire contract 与 `git diff --check` | 已在继续编辑前暂停并完成第三次压缩复读；产品仍基于 `a4e6b0b65ed705ef61a9baf04e54f07ba6d02acf`，蓝图仍 clean `9f9c0f418e717a840af4bc7700454db82e0d4fc1`。目标、owner、P1R-06 A→E 退出条件和授权未漂移。当前 tracked diff 为 67 files、`+3730/-948`，另有全部已登记的 P1R-06 untracked migration/owner/worker/performance/test 文件；中断前的 Workshop typed ReadModel patch 已真实落盘，`git diff --check` 通过。继续按 Workshop→Organization→Context/AgentRuntime 根因批次完成并随批删除旧路径，不启用兼容 wrapper、末端过滤、timeout 伪装或测试缩分母。压缩计数从本检查点重置为 0 |
+| 2026-08-11-P1R07-reread-1 | 3（自上次完整复读）→0 | 产品 README/AGENTS/执行记录，蓝图 README/AGENTS、退役裁决、v2.2、全局空间/Web增补、CONTEXT、当前G1/G2全文，双仓HEAD/status与P1R-06最终证据 | 已在P1R-07任何生产修改前暂停并完成第三次压缩复读；复读起点为已提交的P1R-06产品树与clean蓝图`457d58a2d032c8ed2820c1b46c7e5caa07519c93`。目标、owner、严格顺序和授权未漂移：先一次冻结P1R-07全部Projection/query/Hive/DisplayCache/性能问题，再按共同根因实施。复读同时发现P1R-06代码闭合但产品/蓝图若干活动standing头部未同步，先在原文档owner一次性归零并amend既有双仓提交，不叠加补丁提交。压缩计数从本检查点重置为0 |
 
 后续每 2—3 次上下文压缩完整复读；单次压缩只复核当前 checkpoint、授权、双仓 HEAD/status、完整 diff、当前切片 owner/consumer/test 和最近证据。出现 owner 漂移、两次不同修复仍失败、连续三个 blocker、第二 owner/fallback 或 diff 超出 ledger 时立即复读并重新判断 repair/refactor/rewrite。
 
@@ -133,7 +139,7 @@ Action/Evolution 本轮只消费 Project-free typed refs，不新增 P2—P4 能
 | P1R-03 | PRODUCT_VERIFIED | LLM transport cap + browser security headers；旧无界读取与跨端口页面 fetch 假设同切片删除 |
 | P1R-04 | PRODUCT_VERIFIED | `sapilume-global-v1` 原子替换；无实际 reset；平台实测/视觉/cutover/release不在本切片完成声明内 |
 | P1R-05 | PRODUCT_VERIFIED | SourceEvidence/DataLifecycle 目标合同；默认保留 Cognition、显式 cascade、稳定文件身份/组织、永久 import receipt、byte-occurrence exact quote 与真实规模门 |
-| P1R-06 | NOT_STARTED | Cognition/Workshop/Context/AgentRuntime 目标合同 |
+| P1R-06 | PRODUCT_VERIFIED | Cognition/Workshop/Context/AgentRuntime目标合同；六类final、七类relation、content-safe Workshop、Topic/Collection/receiving-Agent exception、readonly child与deadline后零提交 |
 | P1R-07 | NOT_STARTED | Projection/query/Hive/cache/真实性能 |
 | P1R-08 | NOT_STARTED | Lumen Garden 全局空间与诚实交互 |
 | P1R-09 | NOT_STARTED | 全量审计、根因批量修复、集成闭合 |
@@ -627,3 +633,66 @@ G2 只冻结 preview→durable snapshot 的延迟/资源硬门；confirm 必须�
 Standards 轴复审：八 Module、一个有状态 Core/SQLite、两个无业务状态 v13 bridge、owner表前缀、DataLifecycle屏障、SourceEvidence内容/receipt owner和Support派生投影边界同义；没有新持久状态机、跨owner truth或运行时兼容选择器。Goals 轴复审：默认删除保留Cognition、显式级联、稳定文件身份/组织、永久 replay、byte-occurrence exact quote、性能与诚实 UI均闭合；Lumen Garden与P1R-06以后合同未被偷跑。
 
 完成前技术债检查没有发现必须带入下一切片的已知债务。性能硬门的窄余量未通过调阈值隐藏，confirm report-only特征已登记为明确合同边界。实际test-data reset、真实用户内容、当前Codex profile/LaunchAgent/login Keychain、Obsidian、macOS-real、cutover、release与push仍未授权、未执行。下一切片严格进入 P1R-06。
+
+## 16. P1R-06 Cognition / Workshop / Context / AgentRuntime 目标合同
+
+### 16.1 冻结分母与重构裁决
+
+本切片在第一处生产修改前一次性冻结以下问题；后续发现同根症状并入对应批次，不采用发现一项修一项的补丁循环：
+
+1. `Context.prepare` 在主 Core 同步执行 FTS、Cognition/Source复核、排序和渲染；`AgentRuntime` 仅用 timer 与该同步调用竞速，native SQLite/CPU 无法被抢占，TIMEOUT 可能在阻塞结束后才返回。
+2. Context 当前只执行 current/TemporalValidity/RETRIEVAL/基础相关性与预算；receiving-Agent 精确 grant、per-Cognition exception、Topic/Collection/accepted relation/conflict和主 Core最终 generation/head复核没有形成完整生产链。
+3. Workshop projection/detail只保留 operation摘要和部分 interpretation；缺少 content-safe Trigger/Operation/ModelCall/Proposal/RelationCandidate/Admission/Failure 过程合同，HTTP handler仍自行拼装 owner 事实。
+4. `ProcedureHypothesis` 虽被 canonical admission挡在 final head之外，Hive wire schema仍错误允许它；末端宽 enum 会掩盖 producer 边界错误，必须直接收窄而非再加过滤器。
+5. 正式 relation schema已有七类和对称 canonical pair，但模型/owner只消费 SAME/NARROWS/CONTRADICTS，RelationCandidate没有独立 Workshop truth，head推进后旧 relation只靠查询隐式消失而未转为 `HISTORICAL`。
+6. 当前 `CognitionRelationCandidate` 名称实际表示 Support lexical recall ref，与目标 Workshop `RelationCandidate` 同名异义；继续沿用会形成概念重复和错误 owner。
+7. Topic、Collection、嵌套/多归属/循环约束与 per-Cognition delivery exception均无 canonical owner。当前 DataUse UI还能创建 `CONTEXT_DELIVERY` user-wide grant，不符合 `CONTEXT_DELIVERY(agent)` 默认拒绝语义。
+8. 没有 `test:performance:p1-global:context`，现有 cooperative deadline 单测可在真实同步阻塞下假绿；worker crash、pool exhausted、late IPC、timeout零提交、IPC/RSS/event-loop边界均无 production-path证据。
+
+裁决是重构而非局部修补：migration 0003只增加首个真实 consumer所需 canonical facts和read contracts；Cognition仍是唯一 `cg_*` owner，Admission继续唯一；Context昂贵读取切换为Core-managed readonly child process，main Core只信任子进程返回的有界ID/rank并从owner重读内容，在同一同步事务内完成permission/context watermark/current heads/deadline/session最终复核和Pack+Run提交。不得保留同步/worker-thread fallback、old/new selector、第二 Admission、第二 permission owner或测试专用生产捷径。
+
+### 16.2 change ledger 与退出分母
+
+| requirement/finding | canonical owner / invariant | 当前旧生产路径与 consumer | 目标生产路径 | 本切片必须删除/归零 | proof | 状态 |
+|---|---|---|---|---|---|---|
+| 六类 final / ProcedureHypothesis Workshop-only | Cognition type与Admission | canonical final为六类，但 Hive HTTP enum含第七类 | shared六类schema贯穿owner/Hive/Context；proposal仍可含ProcedureHypothesis | Hive末端ProcedureHypothesis、重复final enum=0 | schema/domain/HTTP/Web拒绝矩阵 | CLOSED |
+| RelationCandidate与七类accepted relation | Cognition过程/Admission/current revision edge | lexical recall候选与Workshop候选同名；owner只接受两类edge；旧edge lifecycle不推进 | lexical ref重命名；Workshop candidate独立记录；七类方向/对称pair；head变化原子历史化 | 同名歧义、两类窄union、靠查询隐藏ACTIVE旧edge=0 | 七类/canonical/head推进/candidate↔Admission tests | CLOSED |
+| Workshop content-safe过程 | Cognition owner DTO；Support只投影摘要 | HTTP handler拼装部分interpretation/target spans | owner返回严格allowlist、UTF-8 byte cap、keyset process DTO | raw通用metadata/provider/prompt/CoT/secret/Source正文旁路、handler二次事实拼装=0 | adversarial leak与cap/keyset tests | CLOSED |
+| Topic/Collection | Cognition组织aggregate | 不存在 | Topic建议/确认/修正；Collection嵌套、多归属、无环；删除仅入口 | Project式组织、级联Source/Cognition、revision/generation副作用=0 | cycle/multi/delete/head+permission unchanged | CLOSED |
+| receiving-Agent grant/exception | DataLifecycle channel grant + Cognition item exception；Context组合 | gateway只做入口grant；UI可创建user-wide Context grant；无exception | 精确agent grant；缺省INHERIT，DENY排除，ALLOW仅清除先前DENY且不扩权 | null-agent Context grant创建路径、ALLOW越权、第二permission state=0 | grant/INHERIT/DENY/ALLOW/delete/time/influence矩阵 | CLOSED |
+| fixed Context eligibility/rank/content | Context，owner reads fail closed | 主线程同步FTS+基础筛选；无组织/关系/conflict | child只返回有界candidate ID/rank；main从Cognition/Source重读content-safe final字段 | 主线程昂贵选择、Workshop/raw Source进入Pack、suspension谓词=0 | fixed corpus/conflict/provenance/budget tests | CLOSED |
+| wall-clock deadline/pool | Context child pool；Core唯一写owner | `Promise.race`无法抢占同步SQLite/CPU | readonly+fileMustExist+query_only child，1 warm/最多2，generation淘汰、kill、退出后补位 | `withTimeout`、sync/worker-thread fallback、late IPC接纳=0 | slow SQL/CPU/crash/exhausted/late IPC/RSS/lag | CLOSED |
+| final recheck与原子提交 | Context+AgentRuntime composition | commitAllowed在事务外；Context只复核cooperative clock | main事务内复核grant/context watermark/current heads/deadline/session，再写Pack+Run | Pack无Run、Run无Pack、deadline后Pack、外部异步间隙=0 | fault/concurrent loser/restart/timeout zero commit | CLOSED |
+| typed outcome真实性 | AgentRuntime | stale已有类型，但未知worker故障转STATE_CORRUPT | 仅真deadline=TIMEOUT；lag=INDEX_STALE；pool/crash=UNAVAILABLE；permission=REJECTED | stale→timeout、crash→timeout、笼统fallback=0 | typed outcome mutation matrix | CLOSED |
+| Context真实性能门 | production Context/AgentRuntime/SQLite/child | 不存在正式runner | 正常与timeout官方命令；8并发、IPC≤64KiB、pack≤20/2200、RSS≤256MiB、lag p99≤30ms | title filter、零case、缩corpus、fake child/final projection seed=0 | baseline绿/单mutation红/还原绿 | CLOSED |
+
+### 16.3 根因批次
+
+| batch | 同根目标 | 同批必须删除的旧路径 | checkpoint |
+|---|---|---|---|
+| A | migration 0003、shared domain contracts、owner repository与红测 | 重复final enum、lexical candidate同名、缺省全局 Context grant语义 | schema数据语义、已有head/grant/generation逐字不变 |
+| B | Workshop artifacts、relation lifecycle、Topic/Collection/exception与owner DTO | handler拼装、不完整relation union、ACTIVE历史edge、过程裁剪 | owner→HTTP contract与泄密/cycle/relation矩阵 |
+| C | readonly child protocol/reader/pool、Context prepare/final recheck、AgentRuntime outcome/atomic commit | 同步candidate path、`Promise.race`/`withTimeout`、sync/worker fallback | slow SQL/CPU/crash/exhausted/late IPC/zero commit |
+| D | Gateway/DataUse/Web consumers与官方Context性能/invariant | user-wide Context grant按钮、旧Deterministic接口形状、旧假绿deadline测试 | production composition、8并发与mutation proof |
+| E | 全量门、双轴复审、技术债归零、产品/蓝图证据与本地提交 | ledger全部残留、废弃注释、孤岛测试/fixture、临时wrapper | 完整diff/residual/性能/E2E/invariant；此处前不提交 |
+
+### 16.4 P1R-06 根因修复、验证与技术债退出
+
+- migration 0003把 Workshop/Organization/Context 首个真实 consumer 所需事实放回 Cognition、DataLifecycle、Context、AgentRuntime 各自 owner：RelationCandidate 与 accepted relation 分离；Topic/Collection/exception 由唯一组织 aggregate 持有；每 Run 唯一 Delivery 与 outcome/pack identity 配对由 SQLite 约束。迁移前 TIMEOUT 假 canonical 行只在同一 migration transaction 内删除，任何末端故障保持 schema version 2 和旧事实逐字不变。
+- Workshop detail 由 Cognition owner 一次形成严格 allowlist DTO；cursor绑定 operation并冻结五路 rowid high-watermark，之后按稳定 tuple keyset读取，不接受跨 operation token。Browser bundle 不再依赖 server model port、`node:crypto`、`Buffer`或 polyfill；Hive→Workshop→exact Source span 真实 Inspector 路径恢复并在 Chromium 全链通过。
+- Organization create使用 caller idempotency key、payload digest与永久 receipt；三个高 fanout集合按各自单调 sequence/high-watermark分页，不再静默 `LIMIT 100`。Web 对尚未加载的 Agent exception明确显示未知并禁止误改，不把缺页伪装为 `INHERIT`。Topic建议/确认/修正和Collection嵌套/多归属/删除保留在唯一 canonical aggregate及其约束测试内；没有提前暴露无真实 consumer 的匿名HTTP route/client/wrapper。
+- Context child使用 `readonly + fileMustExist + query_only` SQLite，默认1/最多2，无同步或worker-thread fallback；malformed/oversize/current-generation故障归 UNAVAILABLE并退休，真deadline归TIMEOUT且Pack/Run/Delivery零写。退出先补位；连续启动故障开启短路，backoff后每个请求最多一次half-open探测，既不永久失能也不进入fork循环。Core stack只在完整构造后启动pool，startup/restore/shutdown失败路径均先关闭reader。
+- 候选查询只读维护好的单行watermark/backlog元数据；lexical与三类continuous current-head各自先做grant/exception/influence/time硬筛选和受界limit，再合并评分。最终事务用提交时刻复核精确grant、generation、owner/context watermark、current head、exception、RETRIEVAL和TemporalValidity，然后原子写Pack+Run；same-turn共享Promise且所有timeout出口先解析canonical winner。
+
+验证证据：
+
+| gate | 结果 | 真实分母/关键指标 |
+|---|---|---|
+| `pnpm build` / `pnpm typecheck` | PASS | 四package生产build、Vite browser bundle、strict package与E2E类型；bundle残留扫描为0 |
+| `pnpm test` | PASS | Connector 73 / Core 490（79 files）/ Control Center 60；无skip/todo |
+| `pnpm test:performance:p1-global:context` | PASS | 5,000个owner-seeded Cognition；p50 6.65ms、p95 7.85ms、p99/max 8.13ms、event-loop lag p99 3.16ms；真SIGSTOP timeout 1499.80ms；replacement RSS 67,420,160 bytes |
+| `pnpm check:p1-global-invariants` | PASS | 16/16 mutation/static；Project/SCC/GET-write/live legacy/inheritance/超800行/focused dist均为0；P1R-06 contract全真 |
+| `pnpm test:e2e` | PASS | Chromium 38/38；含v13双bridge→Core/SQLite/Context、Hive→Workshop→exact Source span与receiving-Agent权限真实consumer；Organization HTTP/Web合同由focused strict client/server测试闭合 |
+| `git diff --check` + residual/child scan | PASS | TODO/FIXME、only/skip、旧selector、sync/worker-thread fallback、第二Admission/permission owner、废弃route/client/i18n、残留Context child均为0 |
+
+测试完整性复审发现旧 E2E 仍用全局精确名称 `Turn on` 查找 receiving-Agent 按钮，而生产 UI 的真实可访问名称为 `Codex · Turn on`；只把 locator 收窄为已有 Agent-scoped模式，没有改生产标签、增加等待、重试或放宽行为断言。修复后的双轴审核确认 Standards 轴仍是八Module、一个有状态Core/SQLite、两个无业务状态bridge与owner表族边界；Goals轴仍是一个UserCognitionSpace、Workshop/Hive/Context真实consumer、性能/体验与明确授权边界。已知被替代生产路径、第二owner、兼容分支、临时wrapper、废弃注释、公共API岛和测试补丁债为0；P1R-06没有cutover、release、push、真实用户数据、当前Codex profile/LaunchAgent/Keychain、Obsidian、actual reset或macOS-real动作。下一切片严格为P1R-07。

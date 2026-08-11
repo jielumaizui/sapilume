@@ -1,3 +1,11 @@
+import type {
+  CognitionOperationState,
+  ExplicitCommandResult,
+} from '../../modules/cognition/cognition-contract.js';
+import type {
+  CognitionWorkshopOperationReasonCode,
+} from '../../modules/cognition/cognition-workshop-contract.js';
+
 /** Support-owned contracts for the three rebuildable global reading surfaces. */
 
 export const READ_MODEL_SCHEMA_VERSION = 1;
@@ -43,9 +51,9 @@ export interface SourceLibraryRow {
 
 export interface WorkshopRow {
   readonly operationId: string;
-  readonly state: string;
-  readonly finalResult: string | null;
-  readonly detailCode: string | null;
+  readonly state: CognitionOperationState;
+  readonly finalResult: ExplicitCommandResult | null;
+  readonly detailCode: CognitionWorkshopOperationReasonCode | null;
   readonly resultRevisionId: string | null;
   readonly createdAtMs: number;
   readonly updatedAtMs: number;

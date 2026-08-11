@@ -301,6 +301,17 @@ test('the four data uses stay independent and grant/revoke persists across reloa
 
   await captureCard.getByRole('button', { name: 'Turn off', exact: true }).click();
   await expect(page.getByText('Off', { exact: true })).toHaveCount(4);
+
+  const contextToggle = contextCard.getByRole('button', { name: / · Turn on$/ });
+  await contextToggle.click();
+  await expect(contextCard.getByText('On', { exact: true })).toBeVisible();
+  await expect(contextCard.getByRole('button', { name: / · Turn off$/ })).toBeEnabled();
+  await page.reload();
+  await expect(contextCard.getByRole('button', { name: / · Turn off$/ })).toBeEnabled();
+  await contextCard.getByRole('button', { name: / · Turn off$/ }).click();
+  await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(contextCard.getByRole('button', { name: / · Turn on$/ })).toBeEnabled();
   await context.close();
 });
 

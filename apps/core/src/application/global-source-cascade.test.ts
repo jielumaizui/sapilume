@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
+import { CognitionOrganizationStore } from '../adapters/sqlite/cognition-organization-store.js';
+import { CognitionWorkshopStore } from '../adapters/sqlite/cognition-workshop-store.js';
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
@@ -73,6 +75,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   repository.insertTrigger({
     triggerId: 'seed-trigger', kind: 'EXPLICIT_COMMAND', sourceRevisionId: imported.sourceRevisionId,
     observedDeletionGeneration: 0, processorVersion: 'test-v1', priority: 1, createdAtMs: 2,
+    requestIdFingerprint: null,
   });
   repository.insertOperation({
     operationId: 'seed-operation', triggerId: 'seed-trigger', state: 'completed', inputDigest: 'seed',
@@ -103,6 +106,8 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   insertCognition('one');
   const cognition = new Cognition({
     repository,
+    organizationRepository: new CognitionOrganizationStore(database),
+    workshopRepository: new CognitionWorkshopStore(database, repository),
     sourceEvidence,
     dataLifecycle,
     modelResolver: async () => null,

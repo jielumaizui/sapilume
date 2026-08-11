@@ -1,9 +1,11 @@
 import {
   BrowserCognitionCommandResponseSchema,
+  CognitionOrganizationResponseSchema,
   WorkshopChangesResponseSchema,
   WorkshopDetailResponseSchema,
   WorkshopResponseSchema,
   type BrowserCognitionCommandResponse,
+  type CognitionOrganizationResponse,
   type WorkshopChangesResponse,
   type WorkshopDetailResponse,
   type WorkshopResponse,
@@ -77,14 +79,88 @@ export class WorkshopClient {
 
   cognitionOperationDetail(
     operationId: string,
+    input: { cursor?: string | undefined; limit?: number | undefined } = {},
     signal?: AbortSignal,
   ): Promise<WorkshopDetailResponse> {
     return this.transport.read(
       WorkshopDetailResponseSchema,
       `/api/v1/cognition-operations/${encodeURIComponent(operationId)}`,
-      undefined,
+      queryOf(input),
       signal,
     );
+  }
+
+  cognitionOrganization(
+    cognitionId: string,
+    input: { cursor?: string | undefined; limit?: number | undefined } = {},
+    signal?: AbortSignal,
+  ): Promise<CognitionOrganizationResponse> {
+    return this.transport.read(
+      CognitionOrganizationResponseSchema,
+      `/api/v1/cognitions/${encodeURIComponent(cognitionId)}/organization`,
+      queryOf(input),
+      signal,
+    );
+  }
+
+  createTopic(
+    cognitionId: string,
+    displayName: string,
+    idempotencyKey: string,
+  ): Promise<CognitionOrganizationResponse> {
+    return this.transport.enqueueCommand(async () => CognitionOrganizationResponseSchema.parse(
+      await this.transport.command(
+        `/api/v1/cognitions/${encodeURIComponent(cognitionId)}/topics`,
+        { displayName, idempotencyKey },
+      ),
+    ));
+  }
+
+  removeTopic(cognitionId: string, topicId: string): Promise<CognitionOrganizationResponse> {
+    return this.transport.enqueueCommand(async () => CognitionOrganizationResponseSchema.parse(
+      await this.transport.command(
+        `/api/v1/cognitions/${encodeURIComponent(cognitionId)}/topics/${encodeURIComponent(topicId)}`,
+        undefined,
+        'DELETE',
+      ),
+    ));
+  }
+
+  createCollection(
+    cognitionId: string,
+    displayName: string,
+    idempotencyKey: string,
+  ): Promise<CognitionOrganizationResponse> {
+    return this.transport.enqueueCommand(async () => CognitionOrganizationResponseSchema.parse(
+      await this.transport.command(
+        `/api/v1/cognitions/${encodeURIComponent(cognitionId)}/collections`,
+        { displayName, idempotencyKey },
+      ),
+    ));
+  }
+
+  removeCollection(cognitionId: string, collectionId: string): Promise<CognitionOrganizationResponse> {
+    return this.transport.enqueueCommand(async () => CognitionOrganizationResponseSchema.parse(
+      await this.transport.command(
+        `/api/v1/cognitions/${encodeURIComponent(cognitionId)}/collections/${encodeURIComponent(collectionId)}`,
+        undefined,
+        'DELETE',
+      ),
+    ));
+  }
+
+  setDeliveryException(
+    cognitionId: string,
+    agentRegistrationId: string,
+    decision: 'INHERIT' | 'ALLOW' | 'DENY',
+  ): Promise<CognitionOrganizationResponse> {
+    return this.transport.enqueueCommand(async () => CognitionOrganizationResponseSchema.parse(
+      await this.transport.command(
+        `/api/v1/cognitions/${encodeURIComponent(cognitionId)}/delivery-exceptions/${encodeURIComponent(agentRegistrationId)}`,
+        { decision },
+        'PATCH',
+      ),
+    ));
   }
 }
 

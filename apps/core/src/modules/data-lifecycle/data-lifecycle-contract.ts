@@ -66,7 +66,16 @@ export const GrantDataUseCommandSchema = z
     profileGeneration: z.number().int().min(1).nullable().default(null),
     retentionPolicy: DataUseRetentionPolicySchema.default('KEEP_UNTIL_USER_DELETES'),
   })
-  .strict();
+  .strict()
+  .superRefine((command, context) => {
+    if (command.useKind === 'CONTEXT_DELIVERY' && command.agentRegistrationId === null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['agentRegistrationId'],
+        message: 'context delivery requires one receiving Agent registration',
+      });
+    }
+  });
 export type GrantDataUseCommand = z.input<typeof GrantDataUseCommandSchema>;
 export type ParsedGrantDataUseCommand = z.output<typeof GrantDataUseCommandSchema>;
 

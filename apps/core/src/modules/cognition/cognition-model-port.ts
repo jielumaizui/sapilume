@@ -4,6 +4,21 @@ import {
   ConfigurationValueInvalid,
   type ConfigurationStore,
 } from '../../application/configuration-store.js';
+import {
+  ALLOWED_INFLUENCES,
+  COGNITION_TYPES,
+  CognitionAssertionStatusSchema,
+  CognitionRelationJudgmentSchema,
+  TYPE_ALLOWED_INFLUENCE,
+  UtcEpochMillisecondsSchema,
+  AllowedInfluenceSchema,
+  ApplicabilityProfileSchema,
+  ProposedCognitionTypeSchema,
+  TemporalValiditySchema,
+  type CognitionModelAllowedInfluenceCaps,
+  type ProposedCognitionType,
+  type TemporalValidity,
+} from './cognition-domain-contract.js';
 
 export { ConfigurationRevisionConflict };
 
@@ -15,125 +30,6 @@ export { ConfigurationRevisionConflict };
  * Settings synthetic structured-output smoke; MODEL operations join with
  * F1-05.
  */
-
-/** Final Hive types. ProcedureHypothesis is proposal-only Workshop state. */
-export const CognitionTypeSchema = z.enum([
-  'UserPreference',
-  'UserDirective',
-  'UserDecision',
-  'UserBelief',
-  'WorldClaim',
-  'OperationalLearning',
-]);
-export type CognitionType = z.infer<typeof CognitionTypeSchema>;
-export const COGNITION_TYPES = CognitionTypeSchema.options;
-
-export const ProposedCognitionTypeSchema = z.enum([
-  ...CognitionTypeSchema.options,
-  'ProcedureHypothesis',
-]);
-export type ProposedCognitionType = z.infer<typeof ProposedCognitionTypeSchema>;
-
-const ApplicabilityDimensionSchema = z.string().trim().min(1).max(128);
-export const ApplicabilityProfileSchema = z.object({
-  summary: z.string().trim().min(1).max(512),
-  activities: z.array(ApplicabilityDimensionSchema).max(16),
-  objects: z.array(ApplicabilityDimensionSchema).max(16),
-  toolsTechnologies: z.array(ApplicabilityDimensionSchema).max(16),
-  environments: z.array(ApplicabilityDimensionSchema).max(16),
-  audiences: z.array(ApplicabilityDimensionSchema).max(16),
-}).strict();
-export type ApplicabilityProfile = z.infer<typeof ApplicabilityProfileSchema>;
-
-/** AllowedInfluence ladder (detailed design §12.3); never a permission. */
-export const AllowedInfluenceSchema = z.enum([
-  'RETRIEVAL',
-  'EXPRESSION',
-  'REASONING',
-  'PLANNING',
-  'EVOLUTION_INPUT',
-]);
-export type AllowedInfluence = z.infer<typeof AllowedInfluenceSchema>;
-export const ALLOWED_INFLUENCES = AllowedInfluenceSchema.options;
-
-/**
- * The owner-enforced capability ceiling for each Cognition type.  This is
- * also part of the model request so a provider can make an informed proposal
- * instead of guessing what an otherwise-valid influence label means.
- */
-export const TYPE_ALLOWED_INFLUENCE: Readonly<
-  Record<ProposedCognitionType, readonly AllowedInfluence[]>
-> = {
-  UserPreference: ['RETRIEVAL', 'EXPRESSION'],
-  UserDirective: ['RETRIEVAL', 'EXPRESSION', 'PLANNING'],
-  UserDecision: ['RETRIEVAL', 'REASONING', 'PLANNING'],
-  UserBelief: ['RETRIEVAL', 'REASONING'],
-  WorldClaim: ['RETRIEVAL', 'REASONING'],
-  OperationalLearning: ['RETRIEVAL', 'REASONING', 'PLANNING', 'EVOLUTION_INPUT'],
-  ProcedureHypothesis: ['EVOLUTION_INPUT'],
-};
-export type CognitionModelAllowedInfluenceCaps = typeof TYPE_ALLOWED_INFLUENCE;
-
-/**
- * A JavaScript number can represent an SQLite INTEGER only exactly inside
- * this range.  Keeping epoch milliseconds here prevents a provider or an
- * alternate model port from silently rounding a temporal boundary before it
- * reaches Cognition truth.
- */
-const UtcEpochMillisecondsSchema = z
-  .number()
-  .int()
-  .nonnegative()
-  .refine(Number.isSafeInteger, 'UTC epoch milliseconds must be a safe integer');
-
-/**
- * Immutable validity of one Cognition fact. Timestamps are UTC epoch
- * milliseconds; EFFECTIVE_DURING is half-open [effectiveFromMs, expiresAtMs).
- */
-export const TemporalValiditySchema = z
-  .discriminatedUnion('kind', [
-    z.object({ kind: z.literal('STANDING') }).strict(),
-    z
-      .object({ kind: z.literal('EFFECTIVE_FROM'), effectiveFromMs: UtcEpochMillisecondsSchema })
-      .strict(),
-    z
-      .object({ kind: z.literal('EXPIRES_AT'), expiresAtMs: UtcEpochMillisecondsSchema })
-      .strict(),
-    z
-      .object({
-        kind: z.literal('EFFECTIVE_DURING'),
-        effectiveFromMs: UtcEpochMillisecondsSchema,
-        expiresAtMs: UtcEpochMillisecondsSchema,
-      })
-      .strict()
-      .refine((value) => value.effectiveFromMs < value.expiresAtMs, {
-        message: 'effectiveFromMs must precede expiresAtMs',
-        path: ['effectiveFromMs'],
-      }),
-  ]);
-export type TemporalValidity = z.infer<typeof TemporalValiditySchema>;
-
-/** Canonical form and structural equality used by proposal/relation ownership. */
-export function canonicalTemporalValidity(value: TemporalValidity): TemporalValidity {
-  switch (value.kind) {
-    case 'STANDING':
-      return { kind: 'STANDING' };
-    case 'EFFECTIVE_FROM':
-      return { kind: 'EFFECTIVE_FROM', effectiveFromMs: value.effectiveFromMs };
-    case 'EXPIRES_AT':
-      return { kind: 'EXPIRES_AT', expiresAtMs: value.expiresAtMs };
-    case 'EFFECTIVE_DURING':
-      return {
-        kind: 'EFFECTIVE_DURING',
-        effectiveFromMs: value.effectiveFromMs,
-        expiresAtMs: value.expiresAtMs,
-      };
-  }
-}
-
-export function temporalValidityEquals(left: TemporalValidity, right: TemporalValidity): boolean {
-  return JSON.stringify(canonicalTemporalValidity(left)) === JSON.stringify(canonicalTemporalValidity(right));
-}
 
 export const CognitionModelSpanRoleSchema = z.enum([
   'USER',
@@ -217,32 +113,6 @@ export interface CognitionModelCallOptions {
   readonly deadlineMs: number;
   readonly signal: AbortSignal;
 }
-
-export const CognitionAssertionStatusSchema = z.enum([
-  'AUTO_DERIVED',
-  'SOURCE_ASSERTED_UNVERIFIED',
-]);
-export type CognitionAssertionStatus = z.infer<typeof CognitionAssertionStatusSchema>;
-
-/**
- * The relation judgment the model may attach to one interpretation (F1-07,
- * design §13.3): SAME converges to a reinforcement of the referenced
- * candidate, NARROWS records a verified scoped variant, CONTRADICTS records
- * an obvious WorldClaim contradiction whose sides both stay active. The
- * referenced revision must be one of the request's candidateRevisions, and
- * the owner re-verifies every claim against the canonical head before any
- * write; an unverifiable claim is dropped, never written.
- */
-export const CognitionRelationJudgmentKindSchema = z.enum(['SAME', 'NARROWS', 'CONTRADICTS']);
-export type CognitionRelationJudgmentKind = z.infer<typeof CognitionRelationJudgmentKindSchema>;
-
-export const CognitionRelationJudgmentSchema = z
-  .object({
-    revisionId: z.string().min(1),
-    kind: CognitionRelationJudgmentKindSchema,
-  })
-  .strict();
-export type CognitionRelationJudgment = z.infer<typeof CognitionRelationJudgmentSchema>;
 
 /** The bounded structured contract every CognitionModelPort must return. */
 export const COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS = 8;

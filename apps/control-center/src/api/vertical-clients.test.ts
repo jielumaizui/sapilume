@@ -495,7 +495,7 @@ describe('vertical clients F1-02 commands', () => {
             {
               permissionId: 'grant-1',
               useKind: 'CONTEXT_DELIVERY',
-              agentRegistrationId: null,
+              agentRegistrationId: 'agent-1',
               sourceId: null,
               operationId: null,
               processingLocation: null,
@@ -522,7 +522,7 @@ describe('vertical clients F1-02 commands', () => {
     vi.stubGlobal('fetch', request);
     const client = makeClients().dataLifecycle;
 
-    const granted = await client.grantDataUse('CONTEXT_DELIVERY');
+    const granted = await client.grantDataUse('CONTEXT_DELIVERY', { agentRegistrationId: 'agent-1' });
     expect(granted[0]?.generation).toBe(2);
     expect(request).toHaveBeenCalledWith(
       '/api/v1/data-use-grants',
@@ -530,7 +530,7 @@ describe('vertical clients F1-02 commands', () => {
         method: 'POST',
         body: JSON.stringify({
           useKind: 'CONTEXT_DELIVERY',
-          agentRegistrationId: null,
+          agentRegistrationId: 'agent-1',
           processingLocation: null,
           providerId: null,
           profileGeneration: null,
@@ -854,6 +854,106 @@ describe('vertical clients F1-02 commands', () => {
         }),
       }),
     );
+  });
+
+  it('reads the next Workshop artifact page through the typed cursor route', async () => {
+    const localStorage = new MemoryStorage();
+    localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
+    vi.stubGlobal('window', {
+      location: { hash: '', pathname: '/', search: '' },
+      history: { replaceState: vi.fn() },
+      localStorage,
+      sessionStorage: new MemoryStorage(),
+    });
+    const request = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+      operationId: 'operation-1',
+      trigger: {
+        triggerId: 'trigger-1',
+        triggerKind: 'EXPLICIT_COMMAND',
+        sourceId: null,
+        sourceRevisionId: null,
+        createdAtMs: 1,
+        requestIdFingerprint: null,
+      },
+      operation: {
+        kind: 'EXPLICIT_COMMAND',
+        state: 'completed',
+        attempt: 1,
+        createdAtMs: 1,
+        startedAtMs: 1,
+        finishedAtMs: 2,
+        deadlineMs: null,
+        terminalReasonCode: null,
+      },
+      failure: null,
+      artifacts: [],
+      nextCursor: null,
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', request);
+
+    const detail = await makeClients().workshop.cognitionOperationDetail(
+      'operation-1',
+      { cursor: 'cursor-1', limit: 5 },
+    );
+
+    expect(detail.artifacts).toEqual([]);
+    expect(request).toHaveBeenCalledWith(
+      '/api/v1/cognition-operations/operation-1?cursor=cursor-1&limit=5',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          'x-sapilume-web-session': 'session-token-more-than-thirty-two-chars',
+        }),
+      }),
+    );
+  });
+
+  it('reads and mutates Cognition organization through bounded typed routes', async () => {
+    const localStorage = new MemoryStorage();
+    localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
+    vi.stubGlobal('window', {
+      location: { hash: '', pathname: '/', search: '' },
+      history: { replaceState: vi.fn() },
+      localStorage,
+      sessionStorage: new MemoryStorage(),
+    });
+    const organization = {
+      cognitionId: 'cognition-1',
+      topics: [],
+      collections: [],
+      deliveryExceptions: [],
+      nextCursor: null,
+    };
+    const request = vi.fn().mockImplementation(() => Promise.resolve(new Response(
+      JSON.stringify(organization),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )));
+    vi.stubGlobal('fetch', request);
+    const client = makeClients().workshop;
+
+    await client.cognitionOrganization('cognition-1');
+    await client.cognitionOrganization('cognition-1', { cursor: 'cursor-1', limit: 25 });
+    await client.createTopic('cognition-1', 'Systems', 'topic-request-1');
+    await client.removeCollection('cognition-1', 'collection-1');
+    await client.setDeliveryException('cognition-1', 'agent-1', 'DENY');
+
+    expect(request.mock.calls.map(([path, init]) => [
+      path,
+      (init as RequestInit).method ?? 'GET',
+      (init as RequestInit).body,
+    ])).toEqual([
+      ['/api/v1/cognitions/cognition-1/organization', 'GET', undefined],
+      ['/api/v1/cognitions/cognition-1/organization?cursor=cursor-1&limit=25', 'GET', undefined],
+      ['/api/v1/cognitions/cognition-1/topics', 'POST', JSON.stringify({
+        displayName: 'Systems',
+        idempotencyKey: 'topic-request-1',
+      })],
+      ['/api/v1/cognitions/cognition-1/collections/collection-1', 'DELETE', JSON.stringify({})],
+      [
+        '/api/v1/cognitions/cognition-1/delivery-exceptions/agent-1',
+        'PATCH',
+        JSON.stringify({ decision: 'DENY' }),
+      ],
+    ]);
   });
 
   it('surfaces a failed cognition command as a typed command error', async () => {

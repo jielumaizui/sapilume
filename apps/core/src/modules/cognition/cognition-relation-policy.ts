@@ -10,10 +10,10 @@ import {
   temporalValidityEquals,
   canonicalTemporalValidity,
   type ApplicabilityProfile,
-  type CognitionModelCandidateRevision,
   type CognitionType,
   type TemporalValidity,
-} from './cognition-model-port.js';
+} from './cognition-domain-contract.js';
+import type { CognitionModelCandidateRevision } from './cognition-model-port.js';
 import {
   digestOfStatement,
   proposalIdentityOf,
@@ -25,7 +25,6 @@ import {
   type ProposalDecisionReinforced,
 } from './cognition-orchestration-internals.js';
 import type {
-  CognitionCommandRecord,
   CognitionOperationRecord,
   CognitionProposalRecord,
   CognitionRevisionHeadRecord,
@@ -97,6 +96,21 @@ export class CognitionRelationPolicy {
     return { head, basisRefs: refs };
   }
 
+  private verifiedCurrentHead(revisionId: string): {
+    readonly head: CognitionRevisionHeadRecord;
+    readonly basisRefs: readonly CognitionTargetSpanRef[];
+  } | null {
+    const head = this.dependencies.repository.getRevisionHead(revisionId);
+    if (head === null || !head.isCurrentHead || head.lifecycle !== 'ACTIVE' || head.deleted) {
+      return null;
+    }
+    const basis = this.dependencies.repository.listRevisionBasisRefs(head.revisionId);
+    const refs = this.provenance.resolve(basis);
+    return refs.length === basis.length && !this.provenance.barrierTripped(refs, 0)
+      ? { head, basisRefs: refs }
+      : null;
+  }
+
   decideProposalCommit(
     input: {
       readonly operation: CognitionOperationRecord;
@@ -151,23 +165,23 @@ export class CognitionRelationPolicy {
     }
     const claim =
       admitted.interpretation.relationKind !== null &&
-      admitted.interpretation.relationRevisionId !== null
+      admitted.interpretation.relationRevisionId !== null &&
+      admitted.interpretation.relationConfidence !== null
         ? {
             kind: admitted.interpretation.relationKind,
             revisionId: admitted.interpretation.relationRevisionId,
+            confidence: admitted.interpretation.relationConfidence,
+            explanation: admitted.interpretation.relationExplanation,
           }
         : null;
-    let relation: ProposalDecisionNew['relation'] = null;
+    let relationCandidate: ProposalDecisionNew['relationCandidate'] = null;
     if (claim !== null) {
-      const verified = this.verifiedCandidateHead(
-        claim.revisionId,
-        admitted.interpretation.proposedType,
-        admitted.interpretation.temporalValidity,
-      );
+      const target = this.dependencies.repository.getRevisionHead(claim.revisionId);
+      const verified = this.verifiedCurrentHead(claim.revisionId);
       if (verified !== null) {
-        if (
-          claim.kind === 'SAME'
-        ) {
+        if (claim.kind === 'SAME' &&
+          verified.head.type === admitted.interpretation.proposedType &&
+          temporalValidityEquals(verified.head.temporalValidity, admitted.interpretation.temporalValidity)) {
           const decision = this.planReinforcement(
             verified.head,
             verified.basisRefs,
@@ -178,21 +192,22 @@ export class CognitionRelationPolicy {
           batch.byIdentity.set(identity, verified.head.cognitionId);
           return decision;
         }
-        if (
-          claim.kind === 'NARROWS' &&
-          isStrictApplicabilityNarrowing(
-            admitted.interpretation.applicability,
-            verified.head.applicability,
-          )
-        ) {
-          relation = { kind: 'NARROWS', relatedRevisionId: verified.head.revisionId };
-        }
-        if (
-          claim.kind === 'CONTRADICTS' &&
-          admitted.interpretation.proposedType === 'WorldClaim'
-        ) {
-          relation = { kind: 'CONTRADICTS', relatedRevisionId: verified.head.revisionId };
-        }
+      }
+      if (claim.kind !== 'SAME' && target !== null) {
+        const admissible = verified !== null && relationAdmissible(claim.kind, admitted, verified.head);
+        relationCandidate = {
+          candidateId: randomUUID(),
+          kind: claim.kind,
+          relatedRevisionId: target.revisionId,
+          explanation: claim.explanation,
+          confidence: claim.confidence,
+          admitted: admissible,
+          rejectionReasonCode: admissible
+            ? null
+            : verified === null
+              ? 'RELATION_TARGET_NOT_CURRENT_OR_READABLE'
+              : 'RELATION_TYPE_INADMISSIBLE',
+        };
       }
     }
     const basisRefs = new Map<string, CognitionTargetSpanRef>();
@@ -201,16 +216,18 @@ export class CognitionRelationPolicy {
       if (ref === undefined) throw new CognitionStateCorrupt();
       basisRefs.set(ref.evidenceSpanId, ref);
     }
+    const cognitionId = randomUUID();
+    const revisionId = randomUUID();
     const decision: ProposalDecisionNew = {
       outcome: 'COMMITTED_NEW',
-      cognitionId: randomUUID(),
-      revisionId: randomUUID(),
+      cognitionId,
+      revisionId,
       existingProposal: existing,
       admitted,
       assertion: input.assertion,
       basisRefs,
       citedRevisionIds: new Set(admitted.citedRevisionIds),
-      relation,
+      relationCandidate,
     };
     batch.byIdentity.set(identity, decision.cognitionId);
     batch.byDigest.set(digestKey, decision);
@@ -248,12 +265,9 @@ export class CognitionRelationPolicy {
   }
 
   recallRequestCandidates(
-    command: CognitionCommandRecord | null,
     operation: CognitionOperationRecord,
     bundle: EvidenceBundle,
   ): CognitionModelCandidateRevision[] {
-    void command;
-    void operation;
     const targetSpanIds = new Set(operation.targetSpanRefs.map((ref) => ref.evidenceSpanId));
     const seen = new Set<string>();
     const candidates: CognitionModelCandidateRevision[] = [];
@@ -279,4 +293,23 @@ export class CognitionRelationPolicy {
     }
     return candidates;
   }
+}
+
+function relationAdmissible(
+  relation: Exclude<AdmittedInterpretation['interpretation']['relationKind'], 'SAME' | null>,
+  admitted: AdmittedInterpretation,
+  target: CognitionRevisionHeadRecord,
+): boolean {
+  const sourceType = admitted.interpretation.proposedType;
+  if (sourceType === 'ProcedureHypothesis') return false;
+  if (relation === 'CONTRADICTS') return sourceType === 'WorldClaim' && target.type === 'WorldClaim';
+  if (relation === 'NARROWS') {
+    return sourceType === target.type && isStrictApplicabilityNarrowing(
+      admitted.interpretation.applicability,
+      target.applicability,
+    );
+  }
+  if (relation === 'REFINES' || relation === 'SUPERSEDES') return sourceType === target.type;
+  if (relation === 'APPLIES_TO') return sourceType === 'UserDirective' || sourceType === 'UserDecision';
+  return true;
 }

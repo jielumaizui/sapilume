@@ -12,9 +12,12 @@ import {
   SqliteSettingsRepository,
 } from '../adapters/sqlite/installation-repository.js';
 import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
+import { CognitionOrganizationStore } from '../adapters/sqlite/cognition-organization-store.js';
+import { CognitionWorkshopStore } from '../adapters/sqlite/cognition-workshop-store.js';
 import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { SqliteContextRepository } from '../adapters/sqlite/context-repository.js';
+import { ContextWorkerPool } from '../modules/context/context-worker-pool.js';
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
 import { config } from '../config.js';
@@ -107,6 +110,8 @@ export interface CoreStack {
   diagnosticsReadModel: DiagnosticsReadModel;
   /** Needs-Attention projection of owner terminal failures (boot and per pass). */
   synchronizeFailureProjection(): void;
+  /** Stops readonly Context children before the owning SQLite file closes or swaps. */
+  closeDatabaseReaders(): Promise<void>;
 }
 
 export interface CoreStackDeps {
@@ -114,6 +119,7 @@ export interface CoreStackDeps {
   /** Null only for staging reconciliation, where failure projection never runs. */
   installationId: string | null;
   requestedDataDir: string;
+  databasePath: string;
   credentials: SecureCredentialStore;
   codexProbe?: CodexInstallationProbe | undefined;
   codexPluginProbe?: CodexPluginProbe | undefined;
@@ -128,7 +134,8 @@ export { recordActivityWithAttention } from '../support/activity-log-support.js'
  * there is no second, hardcoded owner path. Building never activates the
  * stack: beginCoreEpoch, catalog sync and runner start stay with the live
  * caller. Construction only repairs expired owner-work leases (restart
- * recovery recycles expired leases, nothing else).
+ * recovery recycles expired leases, nothing else). The Context worker pool is
+ * warmed only after the complete owned stack has been constructed.
  */
 export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const database = deps.database;
@@ -285,8 +292,11 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   // The MODEL lane owner: cg_operations is its only durable truth. The model
   // resolver reads the active profile and its Keychain-held secret per
   // interpretation round; no profile means MODEL_SETUP_REQUIRED downstream.
+  const cognitionRepository = new SqliteCognitionRepository(database, readModelStore);
   const cognition: Cognition = new Cognition({
-    repository: new SqliteCognitionRepository(database, readModelStore),
+    repository: cognitionRepository,
+    organizationRepository: new CognitionOrganizationStore(database),
+    workshopRepository: new CognitionWorkshopStore(database, cognitionRepository),
     sourceEvidence,
     dataLifecycle,
     modelResolver: async (): Promise<CognitionModelResolution | null> => {
@@ -346,9 +356,10 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     cognition,
     interactiveBudgetMs: config.cognitionCommandInteractiveBudgetMs.value,
   });
+  const contextWorkerPool = new ContextWorkerPool({ databasePath: deps.databasePath });
   const context = new Context({
     repository: new SqliteContextRepository(database),
-    lexicalCandidates: lexicalIndex,
+    selector: contextWorkerPool,
     cognition,
     outputBudgetChars: () => configurationCatalog.effectiveContextOutputBudgetChars(),
     maxItems: () => configurationCatalog.effectiveContextMaxItems(),
@@ -555,7 +566,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
 
   const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModelStore);
-  return {
+  const stack: CoreStack = {
     db: database,
     installations,
     settings,
@@ -586,5 +597,13 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     needsAttention,
     diagnosticsReadModel,
     synchronizeFailureProjection,
+    closeDatabaseReaders: () => context.close(),
   };
+  try {
+    contextWorkerPool.start();
+    return stack;
+  } catch (error) {
+    contextWorkerPool.shutdown();
+    throw error;
+  }
 }

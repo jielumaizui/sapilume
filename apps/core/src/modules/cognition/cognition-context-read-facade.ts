@@ -33,10 +33,14 @@ export class CognitionContextReadFacade {
       [...linksByRevision.values()].flat().map((link) => link.evidenceSpanId),
     )];
     const refsBySpan = this.resolveRefs(allSpanIds);
+    const conflicted = new Set(this.dependencies.repository.listConflictedRevisionIds(
+      heads.map((head) => head.revisionId),
+    ));
     return heads.map((head) => this.toCurrentRevision(
       head,
       linksByRevision.get(head.revisionId) ?? [],
       refsBySpan,
+      conflicted.has(head.revisionId),
     ));
   }
 
@@ -53,7 +57,8 @@ export class CognitionContextReadFacade {
     }
     const links = this.dependencies.repository.listRevisionEvidenceRefs(revisionId);
     const refsBySpan = this.resolveRefs(links.map((link) => link.evidenceSpanId));
-    return { kind: 'CURRENT', revision: this.toCurrentRevision(head, links, refsBySpan) };
+    const conflicted = this.dependencies.repository.listConflictedRevisionIds([revisionId]).length > 0;
+    return { kind: 'CURRENT', revision: this.toCurrentRevision(head, links, refsBySpan, conflicted) };
   }
 
   private resolveRefs(spanIds: readonly string[]): ReadonlyMap<string, CognitionTargetSpanRef> {
@@ -74,6 +79,7 @@ export class CognitionContextReadFacade {
     head: CognitionContextHeadRecord,
     links: readonly CognitionContextEvidenceRef[],
     refsBySpan: ReadonlyMap<string, CognitionTargetSpanRef>,
+    conflicted: boolean,
   ): CurrentCognitionRevision {
     const validRefs = links.flatMap((link) => {
       const ref = refsBySpan.get(link.evidenceSpanId);
@@ -100,6 +106,7 @@ export class CognitionContextReadFacade {
       uncertainty: head.uncertainty,
       assertion: head.assertion,
       provenanceHealth,
+      conflictNotice: conflicted ? 'CONFLICTING_CURRENT_COGNITION' : null,
       revisionCreatedAtMs: head.revisionCreatedAtMs,
       sourceIds: [...new Set(validRefs.map((ref) => ref.sourceId))],
     };

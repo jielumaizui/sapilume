@@ -1,0 +1,244 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { openDatabase, type SqliteDatabase } from '../../../adapters/sqlite/database.js';
+import { runMigrations } from '../../../adapters/sqlite/migrations.js';
+import { defaultMigrationsDir } from '../../../composition/paths.js';
+import { ContextWorkerPool } from '../context-worker-pool.js';
+import type { ContextWorkerRequest } from './context-worker-protocol.js';
+import { selectContextCandidates } from './context-worker-selection.js';
+
+describe('readonly Context candidate selection', () => {
+  let directory: string;
+  let database: SqliteDatabase;
+  const pools: ContextWorkerPool[] = [];
+
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), 'sapilume-context-selection-'));
+    database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+    database.enableWriteAheadLog();
+    runMigrations(database, defaultMigrationsDir);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    database.run(`UPDATE dl_data_use_generations SET current_generation = 1, updated_at_ms = 1
+                  WHERE use_kind = 'CONTEXT_DELIVERY'`);
+  });
+
+  afterEach(async () => {
+    await Promise.all(pools.splice(0).map((pool) => pool.close()));
+    database.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const request = (overrides: Partial<ContextWorkerRequest> = {}): ContextWorkerRequest => ({
+    kind: 'SELECT',
+    requestId: 'request-1',
+    generation: 1,
+    userId: 'user-1',
+    agentRegistrationId: 'agent-1',
+    contextPermissionGeneration: 1,
+    terms: ['deployment'],
+    evaluatedAtMs: 100,
+    limit: 20,
+    ...overrides,
+  });
+
+  function grant(agentRegistrationId: string | null): void {
+    database.run(
+      `INSERT INTO dl_data_use_grants (
+         permission_id, use_kind, user_id, agent_registration_id, source_id, operation_id,
+         processing_location, provider_id, profile_generation, state, generation,
+         retention_policy, created_at_ms, updated_at_ms
+       ) VALUES (?, 'CONTEXT_DELIVERY', 'user-1', ?, NULL, NULL, NULL, NULL, NULL,
+                 'granted', 1, 'KEEP_UNTIL_USER_DELETES', 1, 1)`,
+      agentRegistrationId === null ? 'legacy-wide' : `grant-${agentRegistrationId}`,
+      agentRegistrationId,
+    );
+  }
+
+  function addRevision(input: {
+    id: string;
+    statement: string;
+    type?: string;
+    influence?: string[];
+    temporal?: 'STANDING' | 'EXPIRES_AT';
+    expiresAtMs?: number | null;
+  }): void {
+    const cognitionId = `cognition-${input.id}`;
+    const triggerId = `trigger-${input.id}`;
+    const operationId = `operation-${input.id}`;
+    database.run(
+      `INSERT INTO cg_triggers (
+         trigger_id, kind, target_span_refs_json, context_span_refs_json,
+         observed_deletion_generation, processor_version, priority, created_at_ms
+       ) VALUES (?, 'USER_REVISION', '[]', '[]', 0, 'selection-test', 1, 1)`,
+      triggerId,
+    );
+    database.run(
+      `INSERT INTO cg_operations (
+         operation_id, trigger_id, state, input_digest, due_at_ms,
+         created_at_ms, updated_at_ms, terminal_at_ms
+       ) VALUES (?, ?, 'completed', 'selection-test', 1, 1, 1, 1)`,
+      operationId,
+      triggerId,
+    );
+    database.run(
+      `INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle_state, created_at_ms)
+       VALUES (?, NULL, 'ACTIVE', 1)`,
+      cognitionId,
+    );
+    database.run(
+      `INSERT INTO cg_revisions (
+         cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
+         applicability_json, allowed_influence_json, temporal_validity,
+         effective_from_ms, expires_at_ms, uncertainty, assertion_status,
+         created_by_operation_id, lifecycle_state, created_at_ms
+       ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, NULL, ?, 0.1, 'USER_CONFIRMED', ?, 'ACTIVE', 1)`,
+      input.id,
+      cognitionId,
+      input.statement,
+      input.type ?? 'WorldClaim',
+      JSON.stringify({
+        summary: 'deployment work', activities: ['deployment'], objects: [],
+        toolsTechnologies: [], environments: [], audiences: [],
+      }),
+      JSON.stringify(input.influence ?? ['RETRIEVAL']),
+      input.temporal ?? 'STANDING',
+      input.expiresAtMs ?? null,
+      operationId,
+    );
+    database.run('UPDATE cg_cognitions SET current_revision_id = ? WHERE cognition_id = ?', input.id, cognitionId);
+    database.run(
+      `INSERT INTO app_cognition_fts (statement, revision_id, cognition_id, cognition_type)
+       VALUES (?, ?, ?, ?)`,
+      input.statement,
+      input.id,
+      cognitionId,
+      input.type ?? 'WorldClaim',
+    );
+  }
+
+  function markProjectionCurrent(watermark: number): void {
+    database.run(
+      `INSERT INTO app_cognition_fts_work_receipts (
+         receipt_id, owner_kind, owner_object_id, owner_watermark, status,
+         due_at_ms, created_at_ms, applied_at_ms
+       ) VALUES ('selection-receipt', 'COGNITION_REVISION', 'selection', ?, 'done', 1, 1, 1)`,
+      watermark,
+    );
+    database.run(
+      `UPDATE app_cognition_fts_watermark
+       SET owner_watermark = ?, latest_written_owner_watermark = ?,
+           backlog_count = 0, pending_count = 0, processing_count = 0, failed_count = 0,
+           readiness = 'CURRENT', updated_at_ms = 1 WHERE metadata_id = 1`,
+      watermark,
+      watermark,
+    );
+    database.run(
+      `UPDATE cg_owner_state SET watermark = ?, context_watermark = ? WHERE owner_id = 1`,
+      watermark,
+      watermark,
+    );
+  }
+
+  it('rejects legacy user-wide delivery permission and accepts only the exact receiving Agent', () => {
+    grant(null);
+    markProjectionCurrent(0);
+    expect(selectContextCandidates(database, request())).toMatchObject({ outcome: 'REJECTED' });
+    grant('agent-1');
+    expect(selectContextCandidates(database, request())).toMatchObject({ outcome: 'READY' });
+  });
+
+  it('never lets an item ALLOW create the receiving-Agent delivery channel', () => {
+    addRevision({ id: 'matched', statement: 'Deployment receipt.' });
+    database.run(
+      `INSERT INTO cg_delivery_exceptions (
+         cognition_id, agent_registration_id, decision, authorized_by_user_id, created_at_ms, updated_at_ms
+       ) VALUES ('cognition-matched', 'agent-1', 'ALLOW', 'user-1', 1, 1)`,
+    );
+    markProjectionCurrent(1);
+    expect(selectContextCandidates(database, request())).toMatchObject({ outcome: 'REJECTED' });
+    grant('agent-1');
+    expect(selectContextCandidates(database, request())).toMatchObject({
+      outcome: 'READY',
+      candidateRefs: [{ revisionId: 'matched', cognitionId: 'cognition-matched' }],
+    });
+  });
+
+  it('keeps standing directives while filtering DENY, influence and TemporalValidity', () => {
+    grant('agent-1');
+    addRevision({ id: 'directive', statement: 'Always verify the canonical owner.', type: 'UserDirective' });
+    addRevision({ id: 'matched', statement: 'Deployment requires a verified receipt.' });
+    addRevision({ id: 'expired', statement: 'Old deployment rule.', temporal: 'EXPIRES_AT', expiresAtMs: 100 });
+    addRevision({ id: 'no-influence', statement: 'Deployment archive.', influence: ['EXPRESSION'] });
+    database.run(
+      `INSERT INTO cg_delivery_exceptions (
+         cognition_id, agent_registration_id, decision, authorized_by_user_id, created_at_ms, updated_at_ms
+       ) VALUES ('cognition-matched', 'agent-1', 'DENY', 'user-1', 1, 1)`,
+    );
+    markProjectionCurrent(4);
+
+    const result = selectContextCandidates(database, request());
+    expect(result).toMatchObject({
+      outcome: 'READY',
+      candidateRefs: [{ revisionId: 'directive', cognitionId: 'cognition-directive' }],
+    });
+  });
+
+  it('applies hard eligibility before the candidate limit', () => {
+    grant('agent-1');
+    addRevision({ id: 'aaa-denied', statement: 'Deployment alpha.' });
+    addRevision({ id: 'zzz-eligible', statement: 'Deployment omega.' });
+    database.run(
+      `INSERT INTO cg_delivery_exceptions (
+         cognition_id, agent_registration_id, decision, authorized_by_user_id, created_at_ms, updated_at_ms
+       ) VALUES ('cognition-aaa-denied', 'agent-1', 'DENY', 'user-1', 1, 1)`,
+    );
+    markProjectionCurrent(2);
+
+    expect(selectContextCandidates(database, request({ limit: 1 }))).toMatchObject({
+      outcome: 'READY',
+      candidateRefs: [{ revisionId: 'zzz-eligible', cognitionId: 'cognition-zzz-eligible' }],
+    });
+  });
+
+  it('reports index lag as INDEX_STALE instead of timeout or empty', () => {
+    grant('agent-1');
+    addRevision({ id: 'matched', statement: 'Deployment receipt.' });
+    markProjectionCurrent(1);
+    database.run('UPDATE cg_owner_state SET watermark = 2 WHERE owner_id = 1');
+    expect(selectContextCandidates(database, request())).toMatchObject({ outcome: 'INDEX_STALE' });
+  });
+
+  it('runs the compiled production entry against the same WAL database in readonly mode', async () => {
+    grant('agent-1');
+    addRevision({ id: 'matched', statement: 'Deployment receipt.' });
+    markProjectionCurrent(1);
+    const pool = new ContextWorkerPool({
+      databasePath: join(directory, 'sapilume.db'),
+      workerEntryPath: fileURLToPath(new URL(
+        '../../../../dist/modules/context/worker/context-worker-entry.js',
+        import.meta.url,
+      )),
+      defaultSize: 1,
+      maxSize: 1,
+    });
+    pools.push(pool);
+
+    await expect(pool.select({
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      contextPermissionGeneration: 1,
+      terms: ['deployment'],
+      evaluatedAtMs: 100,
+      limit: 20,
+      deadlineMs: performance.now() + 1_500,
+    })).resolves.toMatchObject({
+      cognitionWatermark: '1',
+      contextWatermark: 1,
+      candidateRefs: [{ revisionId: 'matched', cognitionId: 'cognition-matched' }],
+    });
+  });
+});

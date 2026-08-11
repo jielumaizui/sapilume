@@ -334,6 +334,64 @@ describe('online backup/restore through the loopback API', () => {
     expect(await sourceStatus(session, stableSource)).toBe(200);
   });
 
+  it('rebuilds the previous owner stack when the final WAL checkpoint blocks the switch', async () => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    await startTestCore(dataDir, platform);
+    const session = await bootstrapBrowserSession(dataDir, platform);
+    const beforeBackup = await importFileViaApi(
+      session,
+      'checkpoint-stable-import',
+      'stable.txt',
+      'The current owner stack must survive a blocked restore switch.',
+    );
+    const created = await http('POST', `${session.base}/api/v1/backup/create`, session.headers, '{}');
+    const backup = JSON.parse(created.body) as { path: string };
+
+    const reader = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
+    try {
+      reader.exec('BEGIN');
+      reader.get('SELECT count(*) FROM se_sources');
+      const afterReader = await importFileViaApi(
+        session,
+        'checkpoint-late-import',
+        'late.txt',
+        'This write creates WAL frames after the external reader snapshot.',
+      );
+
+      const restored = await http(
+        'POST',
+        `${session.base}/api/v1/backup/restore`,
+        session.headers,
+        JSON.stringify({ path: backup.path }),
+      );
+      expect(restored.status).toBe(500);
+      expect(JSON.parse(restored.body)).toMatchObject({
+        error: { code: 'RESTORE_SWITCH_FAILED' },
+      });
+
+      reader.exec('ROLLBACK');
+      expect(await sourceStatus(session, beforeBackup)).toBe(200);
+      expect(await sourceStatus(session, afterReader)).toBe(200);
+      const postFailure = await importFileViaApi(
+        session,
+        'checkpoint-post-failure-import',
+        'post-failure.txt',
+        'The rebuilt owner stack accepts new work after the failed switch.',
+      );
+      expect(await sourceStatus(session, postFailure)).toBe(200);
+    } finally {
+      if (reader.isOpen) {
+        try {
+          reader.exec('ROLLBACK');
+        } catch {
+          // The transaction was already released after the expected failure.
+        }
+        reader.close();
+      }
+    }
+  }, 10_000);
+
   it('reports a completed backup plus a durable warning when its support log fails', async () => {
     const dataDir = makeDataDir();
     const platform = new FakePlatformAdapter(dataDir);

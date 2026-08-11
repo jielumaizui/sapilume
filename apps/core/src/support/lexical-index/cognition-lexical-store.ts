@@ -3,8 +3,8 @@ import { z } from 'zod';
 import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
 import type {
   CognitionLexicalReceiptSink,
-  CognitionRelationCandidate,
-  CognitionRelationCandidateQuery,
+  CognitionLexicalCandidateRef,
+  CognitionLexicalCandidateQuery,
 } from '../../modules/cognition/cognition-contract.js';
 
 /** Rebuildable global FTS projection. It never decides cognition eligibility. */
@@ -58,19 +58,25 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     readonly supersedesRevisionId: string | null;
     readonly createdAtMs: number;
   }): void {
-    const ownerWatermark = this.writtenWatermark() + 1;
-    this.db.run(
-      `INSERT OR IGNORE INTO app_cognition_fts_work_receipts (
-         receipt_id, owner_kind, owner_object_id, owner_watermark,
-         supersedes_revision_id, status, due_at_ms, created_at_ms
-       ) VALUES (?, 'COGNITION_REVISION', ?, ?, ?, 'pending', ?, ?)`,
-      `cognition-revision:${input.revisionId}`,
-      input.revisionId,
-      ownerWatermark,
-      input.supersedesRevisionId,
-      input.createdAtMs,
-      input.createdAtMs,
-    );
+    this.db.transaction(() => {
+      const inserted = this.db.run(
+        `INSERT OR IGNORE INTO app_cognition_fts_work_receipts (
+           receipt_id, owner_kind, owner_object_id, owner_watermark,
+           supersedes_revision_id, status, due_at_ms, created_at_ms
+         )
+         SELECT ?, 'COGNITION_REVISION', ?, latest_written_owner_watermark + 1,
+                ?, 'pending', ?, ?
+         FROM app_cognition_fts_watermark WHERE metadata_id = 1`,
+        `cognition-revision:${input.revisionId}`,
+        input.revisionId,
+        input.supersedesRevisionId,
+        input.createdAtMs,
+        input.createdAtMs,
+      ).changes;
+      if (inserted === 1) {
+        this.updateWatermark(input.createdAtMs, { pending: 1, latestWritten: 1 });
+      }
+    });
   }
 
   claimDue(nowMs: number, limit: number, leaseMs: number): LexicalReceiptClaim[] {
@@ -85,18 +91,19 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     for (const { receipt_id: receiptId } of due) {
       const claimToken = randomUUID();
       const leaseUntilMs = nowMs + leaseMs;
-      if (
-        this.db.run(
+      const claimed = this.db.transaction(() => {
+        const changed = this.db.run(
           `UPDATE app_cognition_fts_work_receipts
            SET status = 'processing', claim_token = ?, lease_until_ms = ?
            WHERE receipt_id = ? AND status = 'pending'`,
           claimToken,
           leaseUntilMs,
           receiptId,
-        ).changes !== 1
-      ) {
-        continue;
-      }
+        ).changes;
+        if (changed === 1) this.updateWatermark(nowMs, { pending: -1, processing: 1 });
+        return changed === 1;
+      });
+      if (!claimed) continue;
       const claim = this.claimedReceipt(receiptId);
       if (claim === null) throw new CognitionLexicalStoreCorrupt();
       claims.push(claim);
@@ -177,7 +184,7 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
       ) {
         throw new CognitionLexicalStoreCorrupt();
       }
-      this.refreshWatermark(appliedAtMs);
+      this.updateWatermark(appliedAtMs, { processing: -1 });
     });
   }
 
@@ -186,8 +193,8 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     claimToken: string,
     input: { readonly errorCode: string; readonly nextRunAtMs: number; readonly attemptCount: number },
   ): void {
-    if (
-      this.db.run(
+    this.db.transaction(() => {
+      if (this.db.run(
         `UPDATE app_cognition_fts_work_receipts
          SET status = 'pending', claim_token = NULL, lease_until_ms = NULL,
              attempt_count = ?, due_at_ms = ?, last_error_code = ?
@@ -197,16 +204,14 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
         input.errorCode,
         receiptId,
         claimToken,
-      ).changes !== 1
-    ) {
-      throw new CognitionLexicalStoreCorrupt();
-    }
-    this.refreshWatermark(Date.now());
+      ).changes !== 1) throw new CognitionLexicalStoreCorrupt();
+      this.updateWatermark(Date.now(), { pending: 1, processing: -1 });
+    });
   }
 
   failClaimTerminal(receiptId: string, claimToken: string, errorCode: string): void {
-    if (
-      this.db.run(
+    this.db.transaction(() => {
+      if (this.db.run(
         `UPDATE app_cognition_fts_work_receipts
          SET status = 'failed', claim_token = NULL, lease_until_ms = NULL,
              last_error_code = ?
@@ -214,50 +219,47 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
         errorCode,
         receiptId,
         claimToken,
-      ).changes !== 1
-    ) {
-      throw new CognitionLexicalStoreCorrupt();
-    }
-    this.refreshWatermark(Date.now());
+      ).changes !== 1) throw new CognitionLexicalStoreCorrupt();
+      this.updateWatermark(Date.now(), { processing: -1, failed: 1 }, true);
+    });
   }
 
   recoverExpiredClaims(nowMs: number, errorCode: string): number {
-    const recovered = this.db.run(
-      `UPDATE app_cognition_fts_work_receipts
-       SET status = 'pending', claim_token = NULL, lease_until_ms = NULL,
-           due_at_ms = ?, last_error_code = ?
-       WHERE status = 'processing' AND lease_until_ms <= ?`,
-      nowMs,
-      errorCode,
-      nowMs,
-    ).changes;
-    if (recovered > 0) this.refreshWatermark(nowMs);
-    return recovered;
+    return this.db.transaction(() => {
+      const recovered = this.db.run(
+        `UPDATE app_cognition_fts_work_receipts
+         SET status = 'pending', claim_token = NULL, lease_until_ms = NULL,
+             due_at_ms = ?, last_error_code = ?
+         WHERE status = 'processing' AND lease_until_ms <= ?`,
+        nowMs,
+        errorCode,
+        nowMs,
+      ).changes;
+      if (recovered > 0) {
+        this.updateWatermark(nowMs, { pending: recovered, processing: -recovered });
+      }
+      return recovered;
+    });
   }
 
   projectionStatus(): LexicalProjectionStatus {
-    const counts = this.db.get<{
-      pending: number;
-      processing: number;
-      failed: number;
-      latest_written: number;
+    const watermark = this.db.get<{
+      owner_watermark: number;
+      readiness: LexicalProjectionStatus['readiness'];
+      pending_count: number;
+      processing_count: number;
+      failed_count: number;
+      latest_written_owner_watermark: number;
     }>(
-      `SELECT
-         COALESCE(SUM(status = 'pending'), 0) AS pending,
-         COALESCE(SUM(status = 'processing'), 0) AS processing,
-         COALESCE(SUM(status = 'failed'), 0) AS failed,
-         COALESCE(MAX(owner_watermark), 0) AS latest_written
-       FROM app_cognition_fts_work_receipts`,
-    );
-    const watermark = this.db.get<{ owner_watermark: number; readiness: LexicalProjectionStatus['readiness'] }>(
-      `SELECT owner_watermark, readiness
+      `SELECT owner_watermark, readiness, pending_count, processing_count,
+              failed_count, latest_written_owner_watermark
        FROM app_cognition_fts_watermark WHERE metadata_id = 1`,
     );
     if (watermark === undefined) throw new CognitionLexicalStoreCorrupt();
-    const pendingReceipts = counts?.pending ?? 0;
-    const processingReceipts = counts?.processing ?? 0;
-    const failedReceipts = counts?.failed ?? 0;
-    const latestWrittenOwnerWatermark = counts?.latest_written ?? 0;
+    const pendingReceipts = watermark.pending_count;
+    const processingReceipts = watermark.processing_count;
+    const failedReceipts = watermark.failed_count;
+    const latestWrittenOwnerWatermark = watermark.latest_written_owner_watermark;
     return {
       pendingReceipts,
       processingReceipts,
@@ -274,7 +276,7 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     };
   }
 
-  searchCandidates(query: CognitionRelationCandidateQuery): readonly CognitionRelationCandidate[] {
+  searchCandidates(query: CognitionLexicalCandidateQuery): readonly CognitionLexicalCandidateRef[] {
     const statement = query.statement.trim();
     if (statement.length === 0 || query.limit < 1) return [];
     const conditions = ['app_cognition_fts MATCH ?'];
@@ -286,27 +288,13 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     return this.readCandidates(conditions, parameters, query.limit, true);
   }
 
-  searchContextCandidates(input: {
-    readonly terms: readonly string[];
-    readonly agentRegistrationId: string;
-    readonly limit: number;
-  }): readonly CognitionRelationCandidate[] {
-    if (input.limit < 1) return [];
-    const conditions: string[] = [];
-    const parameters: Array<string | number> = [];
-    if (input.terms.length > 0) {
-      conditions.push('app_cognition_fts MATCH ?');
-      parameters.push(input.terms.map(phraseQuery).join(' OR '));
-    } else {
-      conditions.push("cognition_type IN ('UserDirective', 'UserPreference', 'UserDecision')");
-    }
-    return this.readCandidates(conditions, parameters, input.limit, input.terms.length > 0);
-  }
-
   writtenWatermark(): number {
-    return this.db.get<{ watermark: number }>(
-      'SELECT COALESCE(MAX(owner_watermark), 0) AS watermark FROM app_cognition_fts_work_receipts',
-    )?.watermark ?? 0;
+    const metadata = this.db.get<{ watermark: number }>(
+      `SELECT latest_written_owner_watermark AS watermark
+       FROM app_cognition_fts_watermark WHERE metadata_id = 1`,
+    );
+    if (metadata === undefined) throw new CognitionLexicalStoreCorrupt();
+    return metadata.watermark;
   }
 
   deleteEntriesForRevisions(revisionIds: readonly string[]): void {
@@ -322,7 +310,9 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
       this.db.run('DELETE FROM app_cognition_fts_work_receipts');
       this.db.run(
         `UPDATE app_cognition_fts_watermark
-         SET owner_watermark = 0, readiness = 'CURRENT', updated_at_ms = ?
+         SET owner_watermark = 0, readiness = 'CURRENT', backlog_count = 0,
+             pending_count = 0, processing_count = 0, failed_count = 0,
+             latest_written_owner_watermark = 0, updated_at_ms = ?
          WHERE metadata_id = 1`,
         startedAtMs,
       );
@@ -334,7 +324,6 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
           createdAtMs: startedAtMs,
         });
       }
-      this.refreshWatermark(startedAtMs);
       return revisions.length;
     });
   }
@@ -344,7 +333,7 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     parameters: readonly (string | number)[],
     limit: number,
     ranked: boolean,
-  ): readonly CognitionRelationCandidate[] {
+  ): readonly CognitionLexicalCandidateRef[] {
     const rows = this.db.all<unknown>(
       `SELECT revision_id, cognition_id FROM app_cognition_fts
        WHERE ${conditions.join(' AND ')}
@@ -363,30 +352,52 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     this.db.run('DELETE FROM app_cognition_fts WHERE revision_id = ?', revisionId);
   }
 
-  private refreshWatermark(nowMs: number): void {
-    const counts = this.db.get<{ pending: number; processing: number; failed: number; latest: number }>(
-      `SELECT COALESCE(SUM(status = 'pending'), 0) AS pending,
-              COALESCE(SUM(status = 'processing'), 0) AS processing,
-              COALESCE(SUM(status = 'failed'), 0) AS failed,
-              COALESCE(MAX(owner_watermark), 0) AS latest
-       FROM app_cognition_fts_work_receipts`,
-    );
-    const firstIncomplete = this.db.get<{ watermark: number | null }>(
-      `SELECT MIN(owner_watermark) AS watermark
-       FROM app_cognition_fts_work_receipts WHERE status != 'done'`,
-    )?.watermark ?? null;
-    const applied = firstIncomplete === null ? (counts?.latest ?? 0) : Math.max(0, firstIncomplete - 1);
-    const readiness = (counts?.failed ?? 0) > 0
-      ? 'FAILED'
-      : (counts?.pending ?? 0) > 0 || (counts?.processing ?? 0) > 0
-        ? 'UPDATING'
-        : 'CURRENT';
-    this.db.run(
+  private updateWatermark(
+    nowMs: number,
+    deltas: {
+      readonly pending?: number;
+      readonly processing?: number;
+      readonly failed?: number;
+      readonly latestWritten?: number;
+    },
+    forceFailed = false,
+  ): void {
+    const pending = deltas.pending ?? 0;
+    const processing = deltas.processing ?? 0;
+    const failed = deltas.failed ?? 0;
+    const latestWritten = deltas.latestWritten ?? 0;
+    const backlog = pending + processing + failed;
+    if (this.db.run(
       `UPDATE app_cognition_fts_watermark
-       SET owner_watermark = ?, readiness = ?, updated_at_ms = ? WHERE metadata_id = 1`,
-      applied,
-      readiness,
+       SET pending_count = pending_count + ?,
+           processing_count = processing_count + ?,
+           failed_count = failed_count + ?,
+           backlog_count = backlog_count + ?,
+           latest_written_owner_watermark = latest_written_owner_watermark + ?,
+           owner_watermark = COALESCE(
+             (SELECT MAX(0, first_incomplete - 1) FROM (
+                SELECT MIN(owner_watermark) AS first_incomplete
+                FROM app_cognition_fts_work_receipts WHERE status != 'done'
+              ) WHERE first_incomplete IS NOT NULL),
+             latest_written_owner_watermark + ?
+           ),
+           readiness = CASE
+             WHEN ? = 1 OR failed_count + ? > 0 THEN 'FAILED'
+             WHEN backlog_count + ? = 0 THEN 'CURRENT'
+             ELSE 'UPDATING'
+           END,
+           updated_at_ms = ?
+       WHERE metadata_id = 1`,
+      pending,
+      processing,
+      failed,
+      backlog,
+      latestWritten,
+      latestWritten,
+      forceFailed ? 1 : 0,
+      failed,
+      backlog,
       nowMs,
-    );
+    ).changes !== 1) throw new CognitionLexicalStoreCorrupt();
   }
 }

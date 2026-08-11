@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动任务：Sapilume P1 全局认知空间局部重构。用户已授权 G3 产品实施；P1R-00—05 已完成产品验证，下一切片是 P1R-06。活动代码已是 `sapilume-global-v1` / Connector v13 的隔离验证实现，但实际 reset、当前用户环境 cutover、release 与 push 仍未开始。
+> 当前活动任务：Sapilume P1 全局认知空间局部重构。用户已授权 G3 产品实施；P1R-00—06 已完成产品验证，下一切片是 P1R-07。活动代码已是 `sapilume-global-v1` / Connector v13 的隔离验证实现，但实际 reset、当前用户环境 cutover、release 与 push 仍未开始。
 
 ## 权威输入
 

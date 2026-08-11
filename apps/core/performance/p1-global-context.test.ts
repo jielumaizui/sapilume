@@ -1,0 +1,344 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, expect, it } from 'vitest';
+import { SqliteAgentRuntimeRepository } from '../src/adapters/sqlite/agent-runtime-repository.js';
+import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
+import { SqliteContextRepository } from '../src/adapters/sqlite/context-repository.js';
+import { SqliteDataLifecycleRepository } from '../src/adapters/sqlite/data-lifecycle-repository.js';
+import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
+import { runMigrations } from '../src/adapters/sqlite/migrations.js';
+import { defaultMigrationsDir } from '../src/composition/paths.js';
+import {
+  AgentRuntime,
+  type TransientContextTimeout,
+  type TurnDelivery,
+} from '../src/modules/agent-runtime/agent-runtime.js';
+import { CognitionContextReadFacade } from '../src/modules/cognition/cognition-context-read-facade.js';
+import type { CognitionReadPort } from '../src/modules/cognition/cognition-contract.js';
+import { ContextWorkerPool } from '../src/modules/context/context-worker-pool.js';
+import { Context } from '../src/modules/context/context.js';
+import { DataLifecycle } from '../src/modules/data-lifecycle/data-lifecycle.js';
+import { CognitionLexicalIndex } from '../src/support/lexical-index/cognition-lexical-index.js';
+import { SqliteCognitionLexicalStore } from '../src/support/lexical-index/cognition-lexical-store.js';
+import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
+
+const NORMAL_WARMUPS = 3;
+const NORMAL_SAMPLES = 30;
+const CONCURRENCY = 8;
+const CONTEXT_DEADLINE_MS = 1_500;
+const CONTEXT_CORPUS_SIZE = 5_000;
+const roots: string[] = [];
+let database: SqliteDatabase | null = null;
+let context: Context | null = null;
+let executed = false;
+
+afterAll(async () => {
+  await context?.close();
+  if (database?.isOpen) database.close();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  if (!executed) throw new Error('P1R-06 Context performance denominator did not execute');
+});
+
+const percentile = (values: readonly number[], fraction: number): number => {
+  const sorted = [...values].sort((left, right) => left - right);
+  return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)]!;
+};
+
+const deliveryOutcome = (result: TurnDelivery | TransientContextTimeout) =>
+  'transient' in result ? result.outcome : result.delivery.outcome;
+
+function requireCommitted(result: TurnDelivery | TransientContextTimeout): TurnDelivery {
+  if ('transient' in result) throw new Error(`unexpected transient ${result.outcome}`);
+  return result;
+}
+
+function childProcesses(): Array<{ pid: number; rssBytes: number }> {
+  const result = spawnSync('/bin/ps', ['-axo', 'pid=,ppid=,rss=,command='], { encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(result.stderr || 'ps failed');
+  return result.stdout.split('\n').flatMap((line) => {
+    const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/u);
+    if (match === null || Number(match[2]) !== process.pid || !match[4]!.includes('context-worker-entry.js')) {
+      return [];
+    }
+    return [{ pid: Number(match[1]), rssBytes: Number(match[3]) * 1024 }];
+  });
+}
+
+async function waitForExit(pids: readonly number[]): Promise<void> {
+  const deadline = performance.now() + 1_000;
+  while (performance.now() < deadline) {
+    const live = new Set(childProcesses().map((child) => child.pid));
+    if (pids.every((pid) => !live.has(pid))) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`Context workers did not exit: ${pids.join(',')}`);
+}
+
+function startLagSampler(intervalMs = 5): { stop: () => number } {
+  const samples: number[] = [];
+  let expected = performance.now() + intervalMs;
+  const timer = setInterval(() => {
+    const now = performance.now();
+    samples.push(Math.max(0, now - expected));
+    expected = now + intervalMs;
+  }, intervalMs);
+  return {
+    stop: () => {
+      clearInterval(timer);
+      return samples.length === 0 ? 0 : percentile(samples, 0.99);
+    },
+  };
+}
+
+it('meets the production readonly Context pool, deadline and atomic commit budgets', async () => {
+  executed = true;
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-context-performance-'));
+  roots.push(root);
+  const dbPath = join(root, 'sapilume.db');
+  database = openDatabase(dbPath, 1_000);
+  database.enableWriteAheadLog();
+  runMigrations(database, defaultMigrationsDir);
+  database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+  database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+
+  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
+  const grant = dataLifecycle.grantUse({
+    useKind: 'CONTEXT_DELIVERY',
+    userId: 'user-1',
+    agentRegistrationId: 'agent-1',
+  });
+  const readModels = new ReadModelStore(database);
+  const cognitionRepository = new SqliteCognitionRepository(database, readModels);
+  const lexicalStore = new SqliteCognitionLexicalStore(database);
+  cognitionRepository.insertTrigger({
+    triggerId: 'performance-trigger',
+    kind: 'EXPLICIT_COMMAND',
+    sourceRevisionId: null,
+    observedDeletionGeneration: 0,
+    processorVersion: 'p1r06-context-performance-v1',
+    priority: 1,
+    createdAtMs: 1,
+    requestIdFingerprint: null,
+  });
+  cognitionRepository.insertOperation({
+    operationId: 'performance-operation',
+    triggerId: 'performance-trigger',
+    state: 'completed',
+    inputDigest: 'performance',
+    permissionSnapshot: null,
+    interpretationRounds: 0,
+    retryCount: 0,
+    nextRunAtMs: null,
+    waitingDeadlineMs: null,
+    lastErrorCode: null,
+    claimToken: null,
+    claimedAtMs: null,
+    leaseUntilMs: null,
+    resultRevisionId: null,
+    failureCode: null,
+    createdAtMs: 1,
+    updatedAtMs: 1,
+    terminalAtMs: 1,
+  });
+  for (let index = 0; index < CONTEXT_CORPUS_SIZE; index += 1) {
+    database.transaction(() => {
+      cognitionRepository.insertCognitionWithFirstRevision({
+        cognitionId: `cognition-${index}`,
+        revisionId: `revision-${index}`,
+        statement: `Deployment policy ${index}: preserve the canonical owner.`,
+        type: index % 10 === 0 ? 'UserDirective' : 'WorldClaim',
+        applicability: {
+          summary: 'deployment review',
+          activities: ['deployment', 'review'],
+          objects: [],
+          toolsTechnologies: [],
+          environments: [],
+          audiences: [],
+        },
+        allowedInfluence: ['RETRIEVAL'],
+        temporalValidity: { kind: 'STANDING' },
+        uncertainty: (index % 1_000) / 1_000,
+        assertion: 'USER_CONFIRMED',
+        createdByOperationId: 'performance-operation',
+        basisSpanRefs: [],
+        createdAtMs: index + 2,
+      });
+      lexicalStore.recordProjectionWork({
+        revisionId: `revision-${index}`,
+        cognitionId: `cognition-${index}`,
+        supersedesRevisionId: null,
+        createdAtMs: index + 2,
+      });
+    });
+  }
+  expect(database.get<{ count: number }>(
+    'SELECT COUNT(*) AS count FROM cg_cognitions',
+  )?.count).toBe(CONTEXT_CORPUS_SIZE);
+
+  const lexicalOwner = {
+    readLexicalProjection: (revisionId: string) => {
+      const head = cognitionRepository.getRevisionHead(revisionId);
+      return head === null || !head.isCurrentHead || head.lifecycle !== 'ACTIVE' || head.deleted
+        ? null
+        : {
+            revisionId: head.revisionId,
+            cognitionId: head.cognitionId,
+            statement: head.statement,
+            type: head.type,
+            applicability: head.applicability,
+            temporalValidity: head.temporalValidity,
+          };
+    },
+    listCurrentRevisionRefs: () => cognitionRepository.listCurrentRevisionRefs(),
+    revisionIdsWithEvidenceInSource: () => [],
+  };
+  const lexicalIndex = new CognitionLexicalIndex({
+    store: lexicalStore,
+    projectionSource: () => lexicalOwner,
+    retryPolicy: { maxAttempts: 1, delayMs: () => 0 },
+    claimLeaseMs: 10_000,
+  });
+  for (;;) {
+    const claims = lexicalIndex.claimDue(Date.now(), 100);
+    if (claims.length === 0) break;
+    for (const claim of claims) await lexicalIndex.executeClaim(claim, new AbortController().signal);
+  }
+  expect(lexicalIndex.projectionStatus().isCurrent).toBe(true);
+
+  const contextReads = new CognitionContextReadFacade({
+    repository: cognitionRepository,
+    sourceEvidence: { read: () => { throw new Error('performance Cognitions have no evidence refs'); } },
+  });
+  const cognition: CognitionReadPort = {
+    readCurrent: (revisionIds) => contextReads.readCurrent(revisionIds),
+    inspectContextCandidate: (revisionId) => contextReads.inspectCandidate(revisionId),
+  };
+  const pool = new ContextWorkerPool({
+    databasePath: dbPath,
+    workerEntryPath: fileURLToPath(new URL(
+      '../dist/modules/context/worker/context-worker-entry.js',
+      import.meta.url,
+    )),
+  });
+  const selectorProbe = await pool.select({
+    userId: 'user-1',
+    agentRegistrationId: 'agent-1',
+    contextPermissionGeneration: grant.generation,
+    terms: ['deployment'],
+    evaluatedAtMs: Date.now(),
+    limit: 80,
+    deadlineMs: performance.now() + CONTEXT_DEADLINE_MS,
+  });
+  expect(selectorProbe).toMatchObject({
+    cognitionWatermark: String(cognitionRepository.cognitionHeadIdentity().watermark),
+    candidateRefs: expect.any(Array),
+  });
+  context = new Context({
+    repository: new SqliteContextRepository(database),
+    selector: pool,
+    cognition,
+    outputBudgetChars: () => 2_200,
+    maxItems: () => 20,
+    retentionDays: () => 30,
+    nowMs: () => Date.now(),
+    deadlineNowMs: () => performance.now(),
+  });
+  const runtime = new AgentRuntime(
+    new SqliteAgentRuntimeRepository(database),
+    context,
+    CONTEXT_DEADLINE_MS,
+  );
+  let ordinal = 0;
+  const deliver = () => runtime.beginTurnAndDeliverContext({
+    turnId: `performance-turn-${ordinal}`,
+    userId: 'user-1',
+    agentRegistrationId: 'agent-1',
+    connectorInstallationId: 'installation-1',
+    agentSessionGeneration: 1,
+    nativeSessionId: 'session-1',
+    nativeTurnId: `native-turn-${ordinal++}`,
+    contextPermissionGeneration: grant.generation,
+    deletionGenerationObserved: 0,
+    taskText: 'Review the deployment policy and canonical owner.',
+    currentCwd: '/synthetic/performance',
+  }, () => 'ALLOWED');
+
+  for (let index = 0; index < NORMAL_WARMUPS; index += 1) {
+    expect(requireCommitted(await deliver()).delivery.outcome).toBe('PREPARED');
+  }
+  const lag = startLagSampler();
+  const normalMs: number[] = [];
+  for (let index = 0; index < NORMAL_SAMPLES; index += 1) {
+    const started = performance.now();
+    const delivered = requireCommitted(await deliver());
+    normalMs.push(performance.now() - started);
+    expect(delivered.delivery.outcome).toBe('PREPARED');
+    expect(delivered.content?.length).toBeLessThanOrEqual(2_200);
+  }
+  const lagP99Ms = lag.stop();
+  const normal = {
+    p50: percentile(normalMs, 0.5),
+    p95: percentile(normalMs, 0.95),
+    p99: percentile(normalMs, 0.99),
+    max: Math.max(...normalMs),
+    lagP99Ms,
+  };
+  console.info(`P1R-06 Context normal: ${JSON.stringify(normal)}`);
+  expect(normal.p95).toBeLessThanOrEqual(350);
+  expect(normal.p99).toBeLessThanOrEqual(1_000);
+  expect(normal.max).toBeLessThanOrEqual(1_500);
+  expect(normal.lagP99Ms).toBeLessThanOrEqual(30);
+  expect(database.get<{ maxItems: number; maxChars: number }>(
+    `SELECT COALESCE(MAX(item_count), 0) AS maxItems,
+            COALESCE(MAX(length(rendered_content)), 0) AS maxChars
+     FROM (SELECT pack.pack_id, pack.rendered_content, COUNT(item.ordinal) AS item_count
+           FROM ct_context_packs AS pack
+           LEFT JOIN ct_context_pack_items AS item ON item.pack_id = pack.pack_id
+           GROUP BY pack.pack_id)`,
+  )).toEqual({ maxItems: 20, maxChars: expect.any(Number) });
+  expect(database.get<{ maxChars: number }>(
+    'SELECT COALESCE(MAX(length(rendered_content)), 0) AS maxChars FROM ct_context_packs',
+  )!.maxChars).toBeLessThanOrEqual(2_200);
+
+  const burst = await Promise.all(Array.from({ length: CONCURRENCY }, () => deliver()));
+  expect(burst.filter((result) => deliveryOutcome(result) === 'PREPARED')).toHaveLength(2);
+  expect(burst.filter((result) => deliveryOutcome(result) === 'UNAVAILABLE')).toHaveLength(6);
+
+  const stoppedWorkers = childProcesses();
+  expect(stoppedWorkers).toHaveLength(2);
+  for (const worker of stoppedWorkers) process.kill(worker.pid, 'SIGSTOP');
+  const rowsBeforeTimeout = {
+    packs: database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')!.count,
+    runs: database.get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM ar_run_coordination_records',
+    )!.count,
+    deliveries: database.get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM ar_context_delivery_results',
+    )!.count,
+  };
+  const timeoutStarted = performance.now();
+  const timedOut = await Promise.all([deliver(), deliver()]);
+  const timeoutMs = performance.now() - timeoutStarted;
+  expect(timedOut.map(deliveryOutcome)).toEqual(['TIMEOUT', 'TIMEOUT']);
+  expect(timeoutMs).toBeLessThanOrEqual(1_750);
+  expect({
+    packs: database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')!.count,
+    runs: database.get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM ar_run_coordination_records',
+    )!.count,
+    deliveries: database.get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM ar_context_delivery_results',
+    )!.count,
+  }).toEqual(rowsBeforeTimeout);
+  await waitForExit(stoppedWorkers.map((worker) => worker.pid));
+
+  expect(requireCommitted(await deliver()).delivery.outcome).toBe('PREPARED');
+  const replacements = childProcesses();
+  expect(replacements.length).toBeGreaterThanOrEqual(1);
+  expect(replacements.every((worker) => worker.rssBytes <= 256 * 1024 * 1024)).toBe(true);
+  expect(replacements.some((worker) => !stoppedWorkers.some((old) => old.pid === worker.pid))).toBe(true);
+  console.info(`P1R-06 Context timeout: ${JSON.stringify({ timeoutMs, replacements })}`);
+}, 60_000);

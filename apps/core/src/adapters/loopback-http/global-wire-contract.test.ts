@@ -17,7 +17,12 @@ import {
   SourceLibraryResponseSchema,
 } from './contracts/sources.js';
 import { ControlCenterSessionSchema } from './contracts/system.js';
-import { BrowserCognitionCommandRequestSchema } from './contracts/workshop.js';
+import {
+  BrowserCognitionCommandRequestSchema,
+  CognitionDeliveryExceptionRequestSchema,
+  CognitionOrganizationCreateRequestSchema,
+  CognitionOrganizationResponseSchema,
+} from './contracts/workshop.js';
 
 const currentReadModel = {
   schemaVersion: 1,
@@ -102,6 +107,22 @@ describe('Project-free connector v13 wire', () => {
     expect(BrowserCognitionCommandRequestSchema.safeParse(command).success).toBe(true);
     expect(BrowserCognitionCommandRequestSchema.safeParse({ ...command, projectId: 'legacy' }).success).toBe(false);
     expect(BrowserCognitionCommandRequestSchema.safeParse({ ...command, requestedScope: 'USER_GLOBAL' }).success).toBe(false);
+    expect(CognitionOrganizationCreateRequestSchema.safeParse({
+      displayName: 'Systems', idempotencyKey: 'topic-create-1',
+    }).success).toBe(true);
+    expect(CognitionOrganizationCreateRequestSchema.safeParse({ displayName: 'Systems' }).success)
+      .toBe(false);
+    expect(CognitionOrganizationCreateRequestSchema.safeParse({
+      displayName: 'Systems', idempotencyKey: 'topic-create-1', projectId: 'legacy',
+    }).success).toBe(false);
+    expect(CognitionDeliveryExceptionRequestSchema.safeParse({ decision: 'INHERIT' }).success).toBe(true);
+    expect(CognitionOrganizationResponseSchema.safeParse({
+      cognitionId: 'cognition-1',
+      topics: [],
+      collections: [],
+      deliveryExceptions: [{ agentRegistrationId: 'agent-1', decision: 'DENY' }],
+      nextCursor: null,
+    }).success).toBe(true);
 
     const grant = {
       useKind: 'NEW_CONVERSATION_CAPTURE',
@@ -112,6 +133,15 @@ describe('Project-free connector v13 wire', () => {
     } as const;
     expect(DataUseGrantCommandSchema.safeParse(grant).success).toBe(true);
     expect(DataUseGrantCommandSchema.safeParse({ ...grant, projectId: null }).success).toBe(false);
+    expect(DataUseGrantCommandSchema.safeParse({
+      ...grant,
+      useKind: 'CONTEXT_DELIVERY',
+    }).success).toBe(false);
+    expect(DataUseGrantCommandSchema.safeParse({
+      ...grant,
+      useKind: 'CONTEXT_DELIVERY',
+      agentRegistrationId: 'agent-1',
+    }).success).toBe(true);
 
     const deleteCommand = {
       mode: 'DELETE_SOURCE_KEEP_COGNITION',
@@ -185,6 +215,20 @@ describe('Project-free connector v13 wire', () => {
     const tile = { layoutVersion: 1, cells: [], edges: [], readModel: currentReadModel } as const;
     expect(HiveTileResponseSchema.safeParse(tile).success).toBe(true);
     expect(HiveTileResponseSchema.safeParse({ ...tile, projectId: 'legacy' }).success).toBe(false);
+    expect(HiveTileResponseSchema.safeParse({
+      ...tile,
+      cells: [{
+        cognitionId: 'workshop-only',
+        cognitiveRevisionId: 'proposal-only',
+        title: 'not final truth',
+        cognitionType: 'ProcedureHypothesis',
+        axialQ: 0,
+        axialR: 0,
+        tileQ: 0,
+        tileR: 0,
+        layoutVersion: 1,
+      }],
+    }).success).toBe(false);
 
     const explanation = {
       packId: 'pack-1',

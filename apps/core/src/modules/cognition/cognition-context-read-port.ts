@@ -4,7 +4,7 @@ import type {
   ApplicabilityProfile,
   CognitionType,
   TemporalValidity,
-} from './cognition-model-port.js';
+} from './cognition-domain-contract.js';
 
 export interface CognitionContextHeadRecord {
   readonly revisionId: string;
@@ -35,6 +35,7 @@ export interface CognitionContextRepository {
   listRevisionEvidenceRefsForRevisions(revisionIds: readonly string[]): readonly (
     CognitionContextEvidenceRef & { readonly revisionId: string }
   )[];
+  listConflictedRevisionIds(revisionIds: readonly string[]): readonly string[];
 }
 
 export interface CognitionContextEvidencePort {

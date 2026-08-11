@@ -55,8 +55,13 @@ const OperationRecordSchema = z.object({
   createdAtMs: z.number().int(),
   updatedAtMs: z.number().int(),
   terminalAtMs: z.number().int().nullable(),
+  startedAtMs: z.number().int().nullable(),
+  finishedAtMs: z.number().int().nullable(),
   triggerKind: CognitionTriggerKindSchema,
+  sourceId: z.string().min(1).nullable(),
   sourceRevisionId: z.string().min(1).nullable(),
+  triggerCreatedAtMs: z.number().int(),
+  requestIdFingerprint: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
   targetSpanRefs: z.array(TargetSpanRefSchema),
   contextSpanRefs: z.array(TargetSpanRefSchema),
   observedDeletionGeneration: z.number().int().nonnegative(),
@@ -102,8 +107,13 @@ export interface OperationJoinRow {
   created_at_ms: number;
   updated_at_ms: number;
   terminal_at_ms: number | null;
+  started_at_ms: number | null;
+  finished_at_ms: number | null;
   kind: string;
+  source_id: string | null;
   source_revision_id: string | null;
+  trigger_created_at_ms: number;
+  request_id_fingerprint: string | null;
   target_span_refs_json: string | null;
   context_span_refs_json: string;
   observed_deletion_generation: number;
@@ -136,7 +146,9 @@ export const OPERATION_SELECT = `SELECT operation.operation_id, operation.trigge
        operation.waiting_deadline_ms, operation.last_error_code, operation.claim_token,
        operation.claimed_at_ms, operation.lease_until_ms, operation.result_revision_id,
        operation.failure_code, operation.created_at_ms, operation.updated_at_ms,
-       operation.terminal_at_ms, trigger.kind, trigger.source_revision_id,
+       operation.terminal_at_ms, operation.started_at_ms, operation.finished_at_ms,
+       trigger.kind, trigger.source_id, trigger.source_revision_id,
+       trigger.created_at_ms AS trigger_created_at_ms, trigger.request_id_fingerprint,
        trigger.target_span_refs_json, trigger.context_span_refs_json,
        trigger.observed_deletion_generation, trigger.processor_version, trigger.priority,
        trigger.subject_key, trigger.window_plan_json
@@ -170,8 +182,13 @@ export function operationFromRow(row: OperationJoinRow): CognitionOperationRecor
     createdAtMs: row.created_at_ms,
     updatedAtMs: row.updated_at_ms,
     terminalAtMs: row.terminal_at_ms,
+    startedAtMs: row.started_at_ms,
+    finishedAtMs: row.finished_at_ms,
     triggerKind: row.kind,
+    sourceId: row.source_id,
     sourceRevisionId: row.source_revision_id,
+    triggerCreatedAtMs: row.trigger_created_at_ms,
+    requestIdFingerprint: row.request_id_fingerprint,
     targetSpanRefs: parseCognitionTargetSpanRefs(row.target_span_refs_json),
     contextSpanRefs: parseCognitionTargetSpanRefs(row.context_span_refs_json),
     observedDeletionGeneration: row.observed_deletion_generation,

@@ -832,6 +832,7 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
     cognitionRepository.insertTrigger({
       triggerId: 'perf-trigger', kind: 'EXPLICIT_COMMAND', sourceRevisionId: cascadeSources[0]!.sourceRevisionId,
       observedDeletionGeneration: 0, processorVersion: 'perf-v1', priority: 1, createdAtMs: 1,
+      requestIdFingerprint: null,
     });
     cognitionRepository.insertOperation({
       operationId: 'perf-operation', triggerId: 'perf-trigger', state: 'completed', inputDigest: 'perf',

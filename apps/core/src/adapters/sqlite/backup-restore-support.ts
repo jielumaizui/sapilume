@@ -392,6 +392,11 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
     last_error_code=NULL, updated_at_ms=?`, now);
   db.run(`UPDATE app_cognition_fts_watermark SET owner_watermark=0,
     readiness=CASE WHEN (SELECT count(*) FROM app_cognition_fts_work_receipts)=0 THEN 'CURRENT' ELSE 'UPDATING' END,
+    backlog_count=(SELECT count(*) FROM app_cognition_fts_work_receipts),
+    pending_count=(SELECT count(*) FROM app_cognition_fts_work_receipts),
+    processing_count=0, failed_count=0,
+    latest_written_owner_watermark=(SELECT COALESCE(MAX(owner_watermark), 0)
+      FROM app_cognition_fts_work_receipts),
     updated_at_ms=?`, now);
   db.run(`UPDATE app_cognition_hive_layout_meta SET layout_version=layout_version+1, updated_at_ms=?`, now);
   db.run(`UPDATE app_display_cache_epochs SET epoch=epoch+1, updated_at_ms=?`, now);

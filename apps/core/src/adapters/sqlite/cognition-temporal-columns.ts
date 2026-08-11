@@ -2,7 +2,7 @@ import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contrac
 import {
   TemporalValiditySchema,
   type TemporalValidity,
-} from '../../modules/cognition/cognition-model-port.js';
+} from '../../modules/cognition/cognition-domain-contract.js';
 
 export function temporalColumns(value: TemporalValidity): {
   readonly kind: TemporalValidity['kind'];

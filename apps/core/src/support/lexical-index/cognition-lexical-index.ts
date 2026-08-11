@@ -6,14 +6,10 @@ import type {
 import {
   CognitionLexicalIndexStale,
   type CognitionLexicalProjectionPort,
-  type CognitionRelationCandidate,
-  type CognitionRelationCandidatePort,
-  type CognitionRelationCandidateQuery,
+  type CognitionLexicalCandidateRef,
+  type CognitionLexicalCandidatePort,
+  type CognitionLexicalCandidateQuery,
 } from '../../modules/cognition/cognition-contract.js';
-import {
-  ContextLexicalCandidateStale,
-  type ContextLexicalCandidatePort,
-} from '../../modules/context/context-contract.js';
 import type {
   DeletionRetryPolicy,
 } from '../../modules/data-lifecycle/data-lifecycle.js';
@@ -50,7 +46,7 @@ export interface LexicalTerminalFailure {
  * a rebuild never resurrects deleted content.
  */
 export class CognitionLexicalIndex
-  implements OwnerWorkParticipant, CognitionRelationCandidatePort, ContextLexicalCandidatePort
+  implements OwnerWorkParticipant, CognitionLexicalCandidatePort
 {
   readonly participantId = 'cognition-lexical-index';
   readonly lane = 'MAINTENANCE' as const;
@@ -66,32 +62,16 @@ export class CognitionLexicalIndex
     },
   ) {}
 
-  // ---- CognitionRelationCandidatePort (fail closed while the watermark lags) ----
+  // ---- CognitionLexicalCandidatePort (fail closed while the watermark lags) ----
 
   relationCandidates(
-    query: CognitionRelationCandidateQuery,
-  ): readonly CognitionRelationCandidate[] {
+    query: CognitionLexicalCandidateQuery,
+  ): readonly CognitionLexicalCandidateRef[] {
     const status = this.dependencies.store.projectionStatus();
     if (!status.isCurrent) {
       throw new CognitionLexicalIndexStale();
     }
     return this.dependencies.store.searchCandidates(query);
-  }
-
-  contextCandidates(input: {
-    readonly terms: readonly string[];
-    readonly agentRegistrationId: string;
-    readonly limit: number;
-  }): readonly CognitionRelationCandidate[] {
-    const status = this.dependencies.store.projectionStatus();
-    if (!status.isCurrent) {
-      throw new ContextLexicalCandidateStale();
-    }
-    return this.dependencies.store.searchContextCandidates(input);
-  }
-
-  appliedWatermark(): string {
-    return String(this.dependencies.store.projectionStatus().appliedOwnerWatermark);
   }
 
   /** The projection lag facts for Diagnostics (read-only, never a truth). */

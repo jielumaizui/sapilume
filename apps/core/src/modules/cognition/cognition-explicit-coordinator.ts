@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { scheduler } from 'node:timers/promises';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import {
@@ -329,7 +329,7 @@ export class CognitionExplicitCoordinator {
     // before the model call, so no round is burned on a stale index.
     let requestCandidates: CognitionModelCandidateRevision[];
     try {
-      requestCandidates = this.relations.recallRequestCandidates(command, operation, spansBundle);
+      requestCandidates = this.relations.recallRequestCandidates(operation, spansBundle);
     } catch (error) {
       if (error instanceof CognitionLexicalIndexStale) {
         this.admission.deferInterpretForStaleLexicalIndex(operation, claim.claimToken);
@@ -384,6 +384,11 @@ export class CognitionExplicitCoordinator {
           latencyMs,
           status: 'SUCCEEDED',
           errorCode: null,
+          modelRole: 'INTERPRETATION',
+          modelProfileFingerprint: modelProfileFingerprint(model.profileId, model.profileGeneration),
+          inputTokenCount: null,
+          outputTokenCount: null,
+          costMicrounits: null,
           createdAtMs: Date.now(),
         });
         for (const interpretation of batch.interpretations) {
@@ -404,6 +409,8 @@ export class CognitionExplicitCoordinator {
             sourceRevisionIds: [...interpretation.sourceRevisionIds],
             relationKind: interpretation.relation?.kind ?? null,
             relationRevisionId: interpretation.relation?.revisionId ?? null,
+            relationConfidence: interpretation.relation?.confidence ?? null,
+            relationExplanation: interpretation.relation?.explanation ?? null,
             createdAtMs: Date.now(),
           });
         }
@@ -425,6 +432,11 @@ export class CognitionExplicitCoordinator {
             latencyMs,
             status: aborted ? 'ABORTED' : 'TRANSIENT_FAILURE',
             errorCode: error.code,
+            modelRole: 'INTERPRETATION',
+            modelProfileFingerprint: modelProfileFingerprint(model.profileId, model.profileGeneration),
+            inputTokenCount: null,
+            outputTokenCount: null,
+            costMicrounits: null,
             createdAtMs: Date.now(),
           });
           this.dependencies.repository.transitionOperation(operation.operationId, claim.claimToken, {
@@ -448,6 +460,11 @@ export class CognitionExplicitCoordinator {
             latencyMs,
             status: 'PERMANENT_FAILURE',
             errorCode: error.code,
+            modelRole: 'INTERPRETATION',
+            modelProfileFingerprint: modelProfileFingerprint(model.profileId, model.profileGeneration),
+            inputTokenCount: null,
+            outputTokenCount: null,
+            costMicrounits: null,
             createdAtMs: Date.now(),
           });
         });
@@ -766,4 +783,8 @@ export class CognitionExplicitCoordinator {
       });
     });
   }
+}
+
+function modelProfileFingerprint(profileId: string, generation: number): string {
+  return createHash('sha256').update(`${profileId}\u0000${generation}`, 'utf8').digest('hex');
 }

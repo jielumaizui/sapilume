@@ -15,22 +15,18 @@ const DATA_USE_PRESENTATION = {
   NEW_CONVERSATION_CAPTURE: {
     label: 'dataUseCapture',
     description: 'dataUseCaptureDescription',
-    canToggle: true,
   },
   CONTEXT_DELIVERY: {
     label: 'dataUseContext',
     description: 'dataUseContextDescription',
-    canToggle: true,
   },
   NEW_FILE_IMPORT: {
     label: 'dataUseManualFile',
     description: 'dataUseManualFileDescription',
-    canToggle: false,
   },
   MODEL_PROCESSING: {
     label: 'dataUseModelProcessing',
     description: 'dataUseModelProcessingDescription',
-    canToggle: false,
   },
 } as const;
 
@@ -54,7 +50,10 @@ function userWideGrant(overview: DataUseOverview) {
 }
 
 function isActive(overview: DataUseOverview): boolean {
-  return overview.grants.some((grant) => grant.state === 'granted');
+  return overview.grants.some((grant) =>
+    grant.state === 'granted'
+    && (overview.useKind !== 'CONTEXT_DELIVERY' || grant.agentRegistrationId !== null),
+  );
 }
 
 function grantScope(
@@ -142,7 +141,7 @@ export function DataUsePanel({
         <ul className={styles.permissionGrid}>
           {dataUses.map((overview) => {
             const presentation = DATA_USE_PRESENTATION[overview.useKind];
-            const wide = userWideGrant(overview);
+            const wide = overview.useKind === 'CONTEXT_DELIVERY' ? undefined : userWideGrant(overview);
             const active = isActive(overview);
             const wideActive = wide?.state === 'granted';
             const toggleLabel = wideActive
@@ -195,7 +194,34 @@ export function DataUsePanel({
                     </ul>
                   )}
                 </div>
-                {presentation.canToggle ? (
+                {overview.useKind === 'CONTEXT_DELIVERY' ? (
+                  <div className={styles.grantSummary}>
+                    {agents.length === 0 ? <p>{t('dataUseNoGrants', locale)}</p> : agents.map((agent) => {
+                      const grant = overview.grants.find((candidate) =>
+                        candidate.state === 'granted'
+                        && candidate.agentRegistrationId === agent.agentRegistrationId,
+                      );
+                      return (
+                        <button
+                          type="button"
+                          key={agent.agentRegistrationId}
+                          disabled={busyKind !== null}
+                          onClick={() => void run(
+                            () => grant === undefined
+                              ? dataLifecycleClient.grantDataUse('CONTEXT_DELIVERY', {
+                                  agentRegistrationId: agent.agentRegistrationId,
+                                })
+                              : dataLifecycleClient.revokeDataUse(grant.permissionId),
+                            agent.agentRegistrationId,
+                          )}
+                        >
+                          {agent.displayName} · {t(grant === undefined ? 'dataUseTurnOn' : 'dataUseTurnOff', locale)}
+                        </button>
+                      );
+                    })}
+                    {error === null ? null : <p role="alert">{commandErrorText(error, locale)}</p>}
+                  </div>
+                ) : overview.useKind === 'NEW_CONVERSATION_CAPTURE' ? (
                   <div>
                     <button
                       type="button"
@@ -205,7 +231,7 @@ export function DataUsePanel({
                           () =>
                             wideActive && wide !== undefined
                               ? dataLifecycleClient.revokeDataUse(wide.permissionId)
-                              : dataLifecycleClient.grantDataUse(overview.useKind),
+                              : dataLifecycleClient.grantDataUse('NEW_CONVERSATION_CAPTURE'),
                           overview.useKind,
                         )
                       }

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
   COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS,
@@ -9,15 +8,14 @@ import {
   type CognitionCommandKind,
 } from '@sapilume/contracts/cognition-command-contract';
 import {
-  canonicalTemporalValidity,
   type ApplicabilityProfile,
   type AllowedInfluence,
   type CognitionType,
   type ProposedCognitionType,
   type TemporalValidity,
-} from './cognition-model-port.js';
+} from './cognition-domain-contract.js';
 import type { EvidenceRole } from '../source-evidence/source-evidence-contract.js';
-export { TYPE_ALLOWED_INFLUENCE } from './cognition-model-port.js';
+export { TYPE_ALLOWED_INFLUENCE } from './cognition-domain-contract.js';
 
 /**
  * Cognition domain contract (F1-05, detailed design §9/§10/§12/§13). The
@@ -280,32 +278,6 @@ export function normalizeStatementText(statement: string): string {
   return statement.normalize('NFC').trim().replaceAll(/\s+/gu, ' ');
 }
 
-/**
- * The channel-independent Proposal identity (detailed design §13.2): source
- * revision + normalized span set + statement digest + type + applicability
- * + temporal validity. Never a channel, request id or model call id.
- */
-export function cognitionProposalIdentity(input: {
-  readonly sourceRevisionIds: readonly string[];
-  readonly evidenceSpanIds: readonly string[];
-  readonly statement: string;
-  readonly type: ProposedCognitionType;
-  readonly applicability: ApplicabilityProfile;
-  readonly temporalValidity: TemporalValidity;
-}): string {
-  const canonical = {
-    evidenceSpanIds: [...new Set(input.evidenceSpanIds)].sort(),
-    sourceRevisionIds: [...new Set(input.sourceRevisionIds)].sort(),
-    statementDigest: `sha256:${createHash('sha256')
-      .update(normalizeStatementText(input.statement), 'utf8')
-      .digest('hex')}`,
-    type: input.type,
-    applicability: input.applicability,
-    temporalValidity: canonicalTemporalValidity(input.temporalValidity),
-  };
-  return `sha256:${createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex')}`;
-}
-
 // ---------------------------------------------------------------------------
 // F1-06: durable distillation subjects, the relation candidate port and the
 // lexical projection seam (implementation plan §11 F1-06, design §11/§13.3).
@@ -355,14 +327,14 @@ export const COGNITION_RELATION_CANDIDATE_LIMIT = 8;
  * Temporal compatibility is structural equality: a candidate with a
  * different validity interval is never a semantic-reinforcement target.
  */
-export interface CognitionRelationCandidateQuery {
+export interface CognitionLexicalCandidateQuery {
   readonly statement: string;
   readonly type: CognitionType | null;
   readonly limit: number;
 }
 
 /** A bounded lexical candidate ref; eligibility is re-judged by the owner. */
-export interface CognitionRelationCandidate {
+export interface CognitionLexicalCandidateRef {
   readonly revisionId: string;
   readonly cognitionId: string;
 }
@@ -374,10 +346,10 @@ export interface CognitionRelationCandidate {
  * candidates never read a stale index, and a statement digest is never used
  * to fake semantic dedupe.
  */
-export interface CognitionRelationCandidatePort {
+export interface CognitionLexicalCandidatePort {
   relationCandidates(
-    query: CognitionRelationCandidateQuery,
-  ): readonly CognitionRelationCandidate[];
+    query: CognitionLexicalCandidateQuery,
+  ): readonly CognitionLexicalCandidateRef[];
 }
 
 /** The lexical projection lags or is broken: retry or fail closed. */
@@ -453,6 +425,7 @@ export interface CurrentCognitionRevision {
   readonly uncertainty: number;
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
   readonly provenanceHealth: 'HEALTHY' | 'DEGRADED' | 'MISSING';
+  readonly conflictNotice: 'CONFLICTING_CURRENT_COGNITION' | null;
   /** Immutable revision timestamp; Context uses it only as a stable rank tie-breaker. */
   readonly revisionCreatedAtMs: number;
   /** Source ids are Context invalidation facts, not a second provenance store. */
@@ -481,8 +454,6 @@ export type ContextCandidateInspection =
 export interface CognitionReadPort {
   readCurrent(revisionIds: readonly string[]): readonly CurrentCognitionRevision[];
   inspectContextCandidate(revisionId: string): ContextCandidateInspection | null;
-  /** The owner's commit watermark (opaque; compared with the FTS watermark). */
-  currentWatermark(): string;
 }
 
 export class CognitionCommandInvalid extends Error {

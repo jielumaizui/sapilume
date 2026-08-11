@@ -59,6 +59,7 @@ async function setup() {
     processorVersion: 'test-v1',
     priority: 1,
     createdAtMs: 11,
+    requestIdFingerprint: null,
     subjectKey: null,
   });
   cognition.insertOperation({
@@ -195,12 +196,60 @@ describe('global Support read models', () => {
     const beforeReads = database.get<{ changes: number }>('SELECT total_changes() AS changes')!.changes;
     store.status('sources');
     sources.list({ limit: 10, cursor: null, sourceKind: null, coverageState: null, folderId: null });
-    workshop.list({ limit: 10, cursor: null, states: [] });
+    workshop.list({
+      limit: 10,
+      cursor: null,
+      snapshotHighRowId: workshop.snapshotHighRowId(),
+      states: [],
+    });
     hive.list({ limit: 10, cursor: null, cognitionType: null });
     hive.tile({ minTileQ: -1, maxTileQ: 1, minTileR: -1, maxTileR: 1, limit: 10 });
     store.receiptChanges('hive', 0);
     expect(database.get<{ changes: number }>('SELECT total_changes() AS changes')!.changes)
       .toBe(beforeReads);
+  });
+
+  it('freezes Workshop list pagination to the first-page projection snapshot', async () => {
+    const { cognition, workshop, maintenance } = await setup();
+    for (const claim of maintenance.claimDue(Number.MAX_SAFE_INTEGER, 100)) {
+      await maintenance.executeClaim(claim, new AbortController().signal);
+    }
+    const snapshotHighRowId = workshop.snapshotHighRowId();
+
+    cognition.insertOperation({
+      operationId: 'operation-after-snapshot',
+      triggerId: 'trigger-1',
+      state: 'failed',
+      inputDigest: 'later-input-digest',
+      permissionSnapshot: null,
+      interpretationRounds: 0,
+      retryCount: 0,
+      nextRunAtMs: null,
+      waitingDeadlineMs: null,
+      lastErrorCode: 'MODEL_OUTPUT_INVALID',
+      claimToken: null,
+      claimedAtMs: null,
+      leaseUntilMs: null,
+      resultRevisionId: null,
+      failureCode: 'MODEL_OUTPUT_INVALID',
+      createdAtMs: 13,
+      updatedAtMs: 13,
+      terminalAtMs: 13,
+    });
+    workshop.applyOperation('operation-after-snapshot', 13);
+
+    expect(workshop.list({
+      limit: 10,
+      cursor: null,
+      snapshotHighRowId,
+      states: [],
+    }).map((row) => row.operationId)).toEqual(['operation-1']);
+    expect(workshop.list({
+      limit: 10,
+      cursor: null,
+      snapshotHighRowId: workshop.snapshotHighRowId(),
+      states: ['failed'],
+    }).map((row) => row.operationId)).toEqual(['operation-after-snapshot']);
   });
 
   it('keeps terminal projection failure distinct from an empty result', async () => {
@@ -312,6 +361,7 @@ describe('global Support read models', () => {
       processorVersion: 'test-v1',
       priority: 1,
       createdAtMs: 21,
+      requestIdFingerprint: null,
       subjectKey: null,
     });
     cognition.insertOperation({

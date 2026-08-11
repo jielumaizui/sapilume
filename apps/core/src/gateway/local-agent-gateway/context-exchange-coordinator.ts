@@ -8,6 +8,7 @@ import {
 import {
   AgentRuntimeCommitRejected,
   type AgentRuntime,
+  type TurnDelivery,
 } from '../../modules/agent-runtime/agent-runtime.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
@@ -91,17 +92,20 @@ export class ContextExchangeCoordinator {
         deletionGenerationObserved: facts.deletionGeneration,
         taskText: request.taskText,
         currentCwd: request.cwdHint,
-      }, () => this.commitAllowed({
+      }, () => this.commitDisposition({
         agentRegistrationId: connection.agentRegistrationId,
         connectorInstallationId: request.codexInstallationId,
         nativeSessionId: request.nativeSessionId,
         sessionGeneration: session.generation,
         deletionGenerationObserved: facts.deletionGeneration,
       }));
+      if ('transient' in delivered) {
+        return { ...base, outcome: delivered.outcome };
+      }
       return this.responseOf(delivered);
     } catch (error) {
       if (error instanceof AgentRuntimeCommitRejected) {
-        return { ...base, outcome: 'STALE_AGENT_SESSION' };
+        return { ...base, outcome: error.outcome };
       }
       throw error;
     }
@@ -172,13 +176,13 @@ export class ContextExchangeCoordinator {
     };
   }
 
-  private commitAllowed(expected: {
+  private commitDisposition(expected: {
     readonly agentRegistrationId: string;
     readonly connectorInstallationId: string;
     readonly nativeSessionId: string;
     readonly sessionGeneration: number;
     readonly deletionGenerationObserved: number;
-  }): boolean {
+  }): 'ALLOWED' | 'REJECTED' | 'STALE_AGENT_SESSION' {
     const connection = this.dependencies.userControl.getPrimaryAgentConnection('codex');
     const session = this.dependencies.sessions.findOpen(expected.agentRegistrationId);
     if (
@@ -189,18 +193,18 @@ export class ContextExchangeCoordinator {
       session.generation !== expected.sessionGeneration ||
       !session.activeNativeSessionIds.includes(expected.nativeSessionId)
     ) {
-      return false;
+      return 'STALE_AGENT_SESSION';
     }
     const facts = this.contextEligibility(
       expected.agentRegistrationId,
       expected.connectorInstallationId,
       expected.nativeSessionId,
     );
-    return facts.context.eligible && facts.deletionGeneration === expected.deletionGenerationObserved;
+    return facts.deletionGeneration === expected.deletionGenerationObserved ? 'ALLOWED' : 'REJECTED';
   }
 
   private responseOf(
-    delivered: Awaited<ReturnType<AgentRuntime['beginTurnAndDeliverContext']>>,
+    delivered: TurnDelivery,
   ): ContextDeliveryResponse {
     return {
       contractVersion: CONNECTOR_CONTRACT_VERSION,

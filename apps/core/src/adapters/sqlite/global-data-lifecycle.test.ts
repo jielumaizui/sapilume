@@ -30,6 +30,7 @@ function harness(options: { failFirstSourceCleanup?: boolean } = {}) {
   databases.push(database);
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+  database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
   const dataLifecycleRepository = new SqliteDataLifecycleRepository(database);
   const dataLifecycle = new DataLifecycle(dataLifecycleRepository);
   const sourceEvidence = new SourceEvidence(
@@ -181,6 +182,54 @@ describe('global DataLifecycle owner', () => {
       status: 'COMPLETED',
       permission_generation: 2,
     });
+  });
+
+  it('requires an exact receiving Agent for CONTEXT_DELIVERY and ignores legacy user-wide grants', () => {
+    const { database, dataLifecycle } = harness();
+    expect(() => dataLifecycle.grantUse({
+      useKind: 'CONTEXT_DELIVERY',
+      userId: 'user-1',
+    })).toThrow();
+    database.run(
+      `UPDATE dl_data_use_generations SET current_generation = 1, updated_at_ms = 1
+       WHERE use_kind = 'CONTEXT_DELIVERY'`,
+    );
+    database.run(
+      `INSERT INTO dl_data_use_grants (
+         permission_id, use_kind, user_id, agent_registration_id, source_id, operation_id,
+         processing_location, provider_id, profile_generation, state, generation,
+         retention_policy, created_at_ms, updated_at_ms
+       ) VALUES (
+         'legacy-wide-context', 'CONTEXT_DELIVERY', 'user-1', NULL, NULL, NULL,
+         NULL, NULL, NULL, 'granted', 1, 'KEEP_UNTIL_USER_DELETES', 1, 1
+       )`,
+    );
+    expect(dataLifecycle.checkEligibility({
+      useKind: 'CONTEXT_DELIVERY',
+      scope: {
+        userId: 'user-1', agentRegistrationId: 'agent-1', sourceId: null, operationId: null,
+        processingLocation: null, providerId: null, profileGeneration: null,
+      },
+    })).toMatchObject({ eligible: false, matchedPermissionIds: [] });
+    const exact = dataLifecycle.grantUse({
+      useKind: 'CONTEXT_DELIVERY',
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+    });
+    expect(dataLifecycle.checkEligibility({
+      useKind: 'CONTEXT_DELIVERY',
+      scope: {
+        userId: 'user-1', agentRegistrationId: 'agent-1', sourceId: null, operationId: null,
+        processingLocation: null, providerId: null, profileGeneration: null,
+      },
+    })).toMatchObject({ eligible: true, matchedPermissionIds: [exact.permissionId] });
+    expect(dataLifecycle.checkEligibility({
+      useKind: 'CONTEXT_DELIVERY',
+      scope: {
+        userId: 'user-1', agentRegistrationId: 'agent-2', sourceId: null, operationId: null,
+        processingLocation: null, providerId: null, profileGeneration: null,
+      },
+    })).toMatchObject({ eligible: false, matchedPermissionIds: [] });
   });
 
   it('atomically makes Source content unreadable and keeps Cognition untouched', async () => {

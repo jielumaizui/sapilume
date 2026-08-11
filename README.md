@@ -1,6 +1,6 @@
 # Sapilume 代码仓库
 
-> 当前活动状态：P1 全局认知空间局部重构已获 G3 产品实施授权；P1R-00—05 已完成产品验证，下一切片为 P1R-06。当前代码是 `sapilume-global-v1` / Connector v13 的隔离验证实现；实际 data reset、当前用户环境 cutover、release、push 均未开始。
+> 当前活动状态：P1 全局认知空间局部重构已获 G3 产品实施授权；P1R-00—06 已完成产品验证，下一切片为 P1R-07。当前代码是 `sapilume-global-v1` / Connector v13 的隔离验证实现；实际 data reset、当前用户环境 cutover、release、push 均未开始。
 > 当前设计与计划位于桌面蓝图仓库；产品侧执行事实、46 项问题分母、7 个根因和门禁见 `docs/p1-global-refactor-execution-record.md`。旧 F0/F1 记录只作能力与回归分母。
 
 ## 普通使用说明
@@ -20,9 +20,9 @@
 
 - `apps/core`：唯一常驻有状态进程；八 Module 通过窄 port 组合，只有 Core 打开一个 global SQLite，Fastify loopback、DataLifecycle、SourceEvidence、Cognition、Context、AgentRuntime、Support 与 launcher/platform adapter 均不建立第二业务状态 owner；
 - `apps/control-center`：React + Vite 总控；单一 Session snapshot owner、vertical typed client、诚实 Lumen Garden、Agents/Data & Privacy/Settings/System，以及 Sources/Workshop/Hive 三阅读面、统一 Inspector、双语、主题、可访问性和 IndexedDB DisplayCache；
-- `db/global-migrations`：活动 `sapilume-global-v1` forward-only schema family与 checksum ledger；`0001` 是 clean global baseline，`0002` 是 SourceEvidence/DataLifecycle 目标合同。旧 Project migration只在 `db/legacy-project-history` 作历史证据，运行时不注册、不读取、不迁移；
+- `db/global-migrations`：活动 `sapilume-global-v1` forward-only schema family与 checksum ledger；`0001` 是 clean global baseline，`0002` 是 SourceEvidence/DataLifecycle、`0003` 是 Cognition/Workshop/Context/AgentRuntime 目标合同。旧 Project migration只在 `db/legacy-project-history` 作历史证据，运行时不注册、不读取、不迁移；
 - `apps/codex-connector`：Hook/MCP 两个无业务状态 v13 bridge，不打开 SQLite；ConnectorTurn/Inbox 的唯一持久 owner是 SourceEvidence；
-- `tests/e2e` 与 `apps/core/performance`：分别沿临时 Core/SQLite/credential broker/真实 Chromium 验证产品路径，并以 10 MiB、300k Source、32并发 exact quote、50k cascade 固定真实责任分母；默认门不触碰当前用户数据或真实 Keychain/LaunchAgent。
+- `tests/e2e` 与 `apps/core/performance`：分别沿临时 Core/SQLite/credential broker/真实 Chromium 验证产品路径，并以 10 MiB、300k Source、32 并发 exact quote、50k cascade、5,000 Cognition 与可杀只读 Context child 固定真实责任分母；默认门不触碰当前用户数据或真实 Keychain/LaunchAgent。
 
 F0-01 的长期 bootstrap credential 只由 Platform Adapter 的 `SecureCredentialStore` 持有；浏览器通过一次性 open ticket 换取显式 Web session Header，凭据保存在包含端口的同源 `localStorage`，可供稳定书签和同源多标签页使用，但不会像 Cookie 一样被浏览器自动发送到同主机的其他端口。产品路径不创建或读取旧 `control-center.bootstrap`。Core 在成功取得安全凭据后只精确 unlink 该旧目录项，异常文件类型 fail-closed。自动测试使用临时 data-dir 与内存 SecureCredentialStore，不触碰当前用户默认 Sapilume data-dir 或真实 Keychain。
 

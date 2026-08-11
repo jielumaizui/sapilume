@@ -5,7 +5,7 @@ import {
   ApplicabilityProfileSchema,
   CognitionTypeSchema,
   TemporalValiditySchema,
-} from '../../modules/cognition/cognition-model-port.js';
+} from '../../modules/cognition/cognition-domain-contract.js';
 import type { CognitionRevisionHeadRecord } from '../../modules/cognition/cognition-persistence-contract.js';
 import { temporalValidityFromRow } from './cognition-temporal-columns.js';
 

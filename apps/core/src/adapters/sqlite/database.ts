@@ -100,3 +100,17 @@ export function openDatabase(filePath: string, busyTimeoutMs: number): SqliteDat
     throw error;
   }
 }
+
+/** Context child-process connection: existing file, read-only and query-only. */
+export function openReadonlyDatabase(filePath: string, busyTimeoutMs: number): SqliteDatabase {
+  const driver = new Database(filePath, { readonly: true, fileMustExist: true });
+  try {
+    driver.pragma('foreign_keys = ON');
+    driver.pragma('query_only = ON');
+    driver.pragma(`busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
+    return new SqliteDatabase(driver);
+  } catch (error) {
+    driver.close();
+    throw error;
+  }
+}

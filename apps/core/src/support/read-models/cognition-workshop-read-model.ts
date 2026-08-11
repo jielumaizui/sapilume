@@ -1,4 +1,13 @@
 import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
+import {
+  CognitionOperationStateSchema,
+  CognitionStateCorrupt,
+  ExplicitCommandResultSchema,
+  type CognitionOperationState,
+} from '../../modules/cognition/cognition-contract.js';
+import {
+  cognitionWorkshopOperationReasonCode,
+} from '../../modules/cognition/cognition-workshop-contract.js';
 import type { WorkshopRow } from './read-model-contract.js';
 import type { ReadModelProjectionChange } from './read-model-store.js';
 
@@ -61,10 +70,11 @@ export class CognitionWorkshopReadModel {
   list(input: {
     limit: number;
     cursor: { createdAtMs: number; operationId: string } | null;
-    states: readonly string[];
+    snapshotHighRowId: string;
+    states: readonly CognitionOperationState[];
   }): WorkshopRow[] {
-    const predicates: string[] = [];
-    const parameters: Array<string | number> = [];
+    const predicates = ['rowid <= CAST(? AS INTEGER)'];
+    const parameters: Array<string | number> = [input.snapshotHighRowId];
     if (input.states.length > 0) {
       predicates.push(`state IN (${input.states.map(() => '?').join(', ')})`);
       parameters.push(...input.states);
@@ -84,6 +94,13 @@ export class CognitionWorkshopReadModel {
     ).map(toWorkshopRow);
   }
 
+  snapshotHighRowId(): string {
+    return this.db.get<{ high_row_id: string }>(
+      `SELECT CAST(COALESCE(MAX(rowid), 0) AS TEXT) AS high_row_id
+       FROM app_cognition_workshop_rows`,
+    )?.high_row_id ?? '0';
+  }
+
   row(operationId: string): WorkshopRow | null {
     const row = this.db.get<WorkshopProjectionRow>(
       `SELECT operation_id, state, final_result, detail_code, result_revision_id,
@@ -96,11 +113,18 @@ export class CognitionWorkshopReadModel {
 }
 
 function toWorkshopRow(row: WorkshopProjectionRow): WorkshopRow {
+  const state = CognitionOperationStateSchema.safeParse(row.state);
+  const finalResult = row.final_result === null
+    ? null
+    : ExplicitCommandResultSchema.safeParse(row.final_result);
+  if (!state.success || (finalResult !== null && !finalResult.success)) {
+    throw new CognitionStateCorrupt();
+  }
   return {
     operationId: row.operation_id,
-    state: row.state,
-    finalResult: row.final_result,
-    detailCode: row.detail_code,
+    state: state.data,
+    finalResult: finalResult?.data ?? null,
+    detailCode: cognitionWorkshopOperationReasonCode(row.detail_code),
     resultRevisionId: row.result_revision_id,
     createdAtMs: row.created_at_ms,
     updatedAtMs: row.updated_at_ms,

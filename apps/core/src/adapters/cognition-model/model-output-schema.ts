@@ -1,12 +1,15 @@
 import {
-  ALLOWED_INFLUENCES,
-  COGNITION_TYPES,
   COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS,
   COGNITION_MODEL_OUTPUT_MAX_REFERENCES,
   COGNITION_MODEL_OUTPUT_MAX_STATEMENT_CHARS,
   CognitionInterpretationBatchSchema as CognitionInterpretationBatchOwnerSchema,
   type CognitionModelRequest,
 } from '../../modules/cognition/cognition-model-port.js';
+import {
+  ALLOWED_INFLUENCES,
+  COGNITION_RELATION_JUDGMENT_KINDS,
+  COGNITION_TYPES,
+} from '../../modules/cognition/cognition-domain-contract.js';
 
 /**
  * The structured-output contract of the OpenAI-compatible adapter (F1-04,
@@ -137,11 +140,18 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
               {
                 type: 'object',
                 additionalProperties: false,
-                required: ['revisionId', 'kind'],
-                properties: {
-                  revisionId: { type: 'string', minLength: 1 },
-                  kind: { enum: ['SAME', 'NARROWS', 'CONTRADICTS'] },
-                },
+                  required: ['revisionId', 'kind', 'confidence', 'explanation'],
+                  properties: {
+                    revisionId: { type: 'string', minLength: 1 },
+                    kind: { enum: [...COGNITION_RELATION_JUDGMENT_KINDS] },
+                    confidence: { type: 'number', minimum: 0, maximum: 1 },
+                    explanation: {
+                      anyOf: [
+                        { type: 'string', maxLength: 1024 },
+                        { type: 'null' },
+                      ],
+                    },
+                  },
               },
               { type: 'null' },
             ],
@@ -216,10 +226,17 @@ export function createCognitionInterpretationBatchJsonSchema(
         {
           type: 'object',
           additionalProperties: false,
-          required: ['revisionId', 'kind'],
+          required: ['revisionId', 'kind', 'confidence', 'explanation'],
           properties: {
             revisionId: { type: 'string', minLength: 1, enum: candidateRevisionIds },
-            kind: { enum: ['SAME', 'NARROWS', 'CONTRADICTS'] },
+            kind: { enum: [...COGNITION_RELATION_JUDGMENT_KINDS] },
+            confidence: { type: 'number', minimum: 0, maximum: 1 },
+            explanation: {
+              anyOf: [
+                { type: 'string', maxLength: 1024 },
+                { type: 'null' },
+              ],
+            },
           },
         },
         { type: 'null' },

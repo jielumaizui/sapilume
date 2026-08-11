@@ -98,6 +98,89 @@ function p1r05Fixture() {
   return files;
 }
 
+function p1r06Fixture() {
+  const files = p1r05Fixture();
+  files['db/global-migrations/0003_cognition_context_contract.sql'] = [
+    'CREATE TABLE ar_context_delivery_results (',
+    "  outcome TEXT CHECK (outcome IN ('PREPARED', 'EMPTY', 'INDEX_STALE', 'UNAVAILABLE', 'REJECTED'))",
+    ');',
+  ].join('\n');
+  const definition = JSON.parse(files['package.json']);
+  definition.scripts['test:performance:p1-global:context'] =
+    'pnpm --filter @sapilume/core build && pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p1-global-context.test.ts';
+  files['package.json'] = JSON.stringify(definition);
+  files['apps/core/performance/p1-global-context.test.ts'] = [
+    "import { afterAll, it } from 'vitest';",
+    "import { ContextWorkerPool } from '../src/modules/context/context-worker-pool.js';",
+    'const NORMAL_WARMUPS = 3;',
+    'const NORMAL_SAMPLES = 30;',
+    'const CONCURRENCY = 8;',
+    'const CONTEXT_CORPUS_SIZE = 5_000;',
+    'let executed = false;',
+    "afterAll(() => { if (!executed) throw new Error('missing'); });",
+    "it('context', async () => {",
+    '  executed = true;',
+    '  expect(corpus).toBe(CONTEXT_CORPUS_SIZE);',
+    "  const pool = new ContextWorkerPool({ workerEntryPath: '../dist/modules/context/worker/context-worker-entry.js' });",
+    '  const context = { maxItems: () => 20, outputBudgetChars: () => 2_200 };',
+    '  expect(normal.p95).toBeLessThanOrEqual(350);',
+    '  expect(normal.p99).toBeLessThanOrEqual(1_000);',
+    '  expect(normal.max).toBeLessThanOrEqual(1_500);',
+    '  expect(normal.lagP99Ms).toBeLessThanOrEqual(30);',
+    '  expect(timeoutMs).toBeLessThanOrEqual(1_750);',
+    '  const healthy = worker.rssBytes <= 256 * 1024 * 1024;',
+    "  process.kill(worker.pid, 'SIGSTOP');",
+    "  expect(outcomes).toEqual(['TIMEOUT', 'TIMEOUT']);",
+    '  const rowsBeforeTimeout = { packs: 1, runs: database.get("SELECT COUNT(*) FROM ar_run_coordination_records"), deliveries: database.get("SELECT COUNT(*) FROM ar_context_delivery_results") };',
+    '  expect({ packs: 1, runs: 1, deliveries: 1 }).toEqual(rowsBeforeTimeout);',
+    '  await waitForExit(stoppedWorkers.map((worker) => worker.pid));',
+    '  expect(replacements.some((worker) => !stoppedWorkers.some((old) => old.pid === worker.pid))).toBe(true);',
+    '});',
+  ].join('\n');
+  files['apps/core/src/modules/context/worker/context-worker-protocol.ts'] = [
+    'export const CONTEXT_WORKER_IPC_MAX_BYTES = 64 * 1024;',
+    'export const CONTEXT_WORKER_POOL_DEFAULT_SIZE = 1;',
+    'export const CONTEXT_WORKER_POOL_MAX_SIZE = 2;',
+    'export const response = { candidateRefs: z.array(ContextCandidateRefSchema).max(100) };',
+  ].join('\n');
+  files['apps/core/src/modules/context/worker/context-worker-entry.ts'] =
+    'const db = openReadonlyDatabase(databasePath, 250);\n';
+  files['apps/core/src/modules/context/worker/context-worker-selection.ts'] =
+    'export const select = (db) => db.all("SELECT revision_id, cognition_id");\n';
+  files['apps/core/src/modules/context/worker/context-worker-selection.test.ts'] =
+    "describe('readonly Context candidate selection', () => {});\n";
+  files['apps/core/src/modules/context/context-worker-pool.ts'] = [
+    '/** Core-owned bounded child pool; no request ever falls back to the main thread. */',
+    'export class ContextWorkerPool {}',
+  ].join('\n');
+  files['apps/core/src/modules/context/context-worker-pool.test.ts'] =
+    "const modes = ['slow', 'stale-first', 'crash']; const unavailable = ContextSelectionUnavailable;\n";
+  files['apps/core/src/modules/context/context.ts'] = [
+    'repository.transact(() => {',
+    '  finalRecheck(prepared, this.dependencies.nowMs());',
+    '  repository.persist(prepared);',
+    '  committer(prepared);',
+    '});',
+  ].join('\n');
+  files['apps/core/src/adapters/sqlite/context-repository.ts'] = [
+    "const permission = \"use_kind = 'CONTEXT_DELIVERY'\";",
+    'if (owner.context_watermark !== prepared.contextWatermark) return;',
+  ].join('\n');
+  files['apps/core/src/modules/agent-runtime/agent-runtime.ts'] = [
+    'interface TransientContextTimeout { readonly transient: true; }',
+    "private async resolveTimeout(turnId) { const winner = await this.findRunForTurn(turnId); return winner ?? { transient: true, outcome: 'TIMEOUT' }; }",
+    'repository.insertRunWithDeliveryInContextTransaction(record);',
+  ].join('\n');
+  files['apps/core/src/modules/agent-runtime/agent-runtime-contract.ts'] = [
+    'export const CommittedContextDeliveryOutcomeSchema = z.enum([',
+    "  'PREPARED', 'EMPTY', 'INDEX_STALE', 'UNAVAILABLE', 'REJECTED',",
+    ']);',
+  ].join('\n');
+  files['apps/core/src/composition/core-stack.ts'] =
+    'const selector = new ContextWorkerPool({ databasePath: deps.databasePath });\n';
+  return files;
+}
+
 test('accepts a continuous Project baseline without inventing global completion', () => {
   const analysis = analyzeRepository(fixture());
   assert.equal(analysis.migrations.mode, 'BASELINE');
@@ -285,6 +368,75 @@ test('P1R-05 source mutations fail for zero-case runners, corpus drift and repla
   scanOwner['apps/core/src/modules/source-evidence/source-evidence.ts'] =
     'export const resolveExactQuoteScan = () => [];\n';
   assert.match(failures(scanOwner).join('\n'), /scan path/);
+});
+
+test('P1R-06 Context mutations fail for denominator, child boundary, budgets and fallback drift', () => {
+  assert.deepEqual(failures(p1r06Fixture()), []);
+
+  const filtered = p1r06Fixture();
+  const filteredDefinition = JSON.parse(filtered['package.json']);
+  filteredDefinition.scripts['test:performance:p1-global:context'] += ' -t missing';
+  filtered['package.json'] = JSON.stringify(filteredDefinition);
+  assert.match(failures(filtered).join('\n'), /runner can skip/);
+
+  const smallerDenominator = p1r06Fixture();
+  smallerDenominator['apps/core/performance/p1-global-context.test.ts'] = smallerDenominator[
+    'apps/core/performance/p1-global-context.test.ts'
+  ].replace('const NORMAL_SAMPLES = 30;', 'const NORMAL_SAMPLES = 29;');
+  assert.match(failures(smallerDenominator).join('\n'), /denominator/);
+
+  const smallerCorpus = p1r06Fixture();
+  smallerCorpus['apps/core/performance/p1-global-context.test.ts'] = smallerCorpus[
+    'apps/core/performance/p1-global-context.test.ts'
+  ].replace('const CONTEXT_CORPUS_SIZE = 5_000;', 'const CONTEXT_CORPUS_SIZE = 200;');
+  assert.match(failures(smallerCorpus).join('\n'), /denominator/);
+
+  const widerIpc = p1r06Fixture();
+  widerIpc['apps/core/src/modules/context/worker/context-worker-protocol.ts'] = widerIpc[
+    'apps/core/src/modules/context/worker/context-worker-protocol.ts'
+  ].replace('64 * 1024', '128 * 1024');
+  assert.match(failures(widerIpc).join('\n'), /budgets/);
+
+  const noKillProof = p1r06Fixture();
+  noKillProof['apps/core/performance/p1-global-context.test.ts'] = noKillProof[
+    'apps/core/performance/p1-global-context.test.ts'
+  ].replace("process.kill(worker.pid, 'SIGSTOP');", 'void worker.pid;');
+  assert.match(failures(noKillProof).join('\n'), /timeout or replacement proof/);
+
+  const packOnlyFalseGreen = p1r06Fixture();
+  packOnlyFalseGreen['apps/core/performance/p1-global-context.test.ts'] = packOnlyFalseGreen[
+    'apps/core/performance/p1-global-context.test.ts'
+  ].replace('ar_context_delivery_results', 'ct_context_packs');
+  assert.match(failures(packOnlyFalseGreen).join('\n'), /timeout or replacement proof/);
+
+  const persistedTimeout = p1r06Fixture();
+  persistedTimeout['db/global-migrations/0003_cognition_context_contract.sql'] = persistedTimeout[
+    'db/global-migrations/0003_cognition_context_contract.sql'
+  ].replace("'REJECTED'", "'REJECTED', 'TIMEOUT'");
+  assert.match(failures(persistedTimeout).join('\n'), /TIMEOUT persistence path/);
+
+  const committedTimeout = p1r06Fixture();
+  committedTimeout['apps/core/src/modules/agent-runtime/agent-runtime-contract.ts'] = committedTimeout[
+    'apps/core/src/modules/agent-runtime/agent-runtime-contract.ts'
+  ].replace("'REJECTED',", "'REJECTED', 'TIMEOUT',");
+  assert.match(failures(committedTimeout).join('\n'), /TIMEOUT persistence path/);
+
+  for (const forbidden of ['worker_threads', 'searchContextCandidates', 'ContextLexicalCandidatePort']) {
+    const fallback = p1r06Fixture();
+    fallback['apps/core/src/modules/context/context-worker-pool.ts'] += `\nconst fallback = '${forbidden}';\n`;
+    assert.match(failures(fallback).join('\n'), /fallback|worker_threads/, forbidden);
+  }
+
+  const contentReturningChild = p1r06Fixture();
+  contentReturningChild['apps/core/src/modules/context/worker/context-worker-protocol.ts'] +=
+    '\nconst leaked = { statement: z.string() };\n';
+  assert.match(failures(contentReturningChild).join('\n'), /reference-only/);
+
+  const splitCommit = p1r06Fixture();
+  splitCommit['apps/core/src/modules/context/context.ts'] = splitCommit[
+    'apps/core/src/modules/context/context.ts'
+  ].replace('committer(prepared);', 'setImmediate(() => committer(prepared));');
+  assert.match(failures(splitCommit).join('\n'), /atomic final recheck/);
 });
 
 test('global mode requires zero Project, SCC, GET repair, legacy, inheritance, large files and dist dependencies', () => {

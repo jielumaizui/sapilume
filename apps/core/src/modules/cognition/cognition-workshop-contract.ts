@@ -1,0 +1,267 @@
+import type {
+  ApplicabilityProfile,
+  AllowedInfluence,
+  CognitionAdmissionReasonCode,
+  CognitionRelationType,
+  ProposedCognitionType,
+  TemporalValidity,
+} from './cognition-domain-contract.js';
+import type {
+  CognitionInterpretationRecord,
+  CognitionOperationRecord,
+} from './cognition-persistence-contract.js';
+
+export const COGNITION_WORKSHOP_PAGE_DEFAULT = 32;
+export const COGNITION_WORKSHOP_PAGE_MAX = 100;
+export const COGNITION_WORKSHOP_ID_MAX_CHARS = 256;
+export const COGNITION_WORKSHOP_CURSOR_MAX_CHARS = 2048;
+export const COGNITION_WORKSHOP_CURSOR_MAX_DECODED_BYTES = 1536;
+
+export const COGNITION_WORKSHOP_OPERATION_REASON_CODES = [
+  'DISCARDED_DELETED_GENERATION',
+  'TARGET_HINT_MISSING',
+  'TARGET_EVIDENCE_REF_NOT_FOUND',
+  'TARGET_EVIDENCE_INELIGIBLE',
+  'TARGET_QUOTE_TOO_SHORT',
+  'TARGET_QUOTE_INDEX_UPDATING',
+  'TARGET_QUOTE_NOT_FOUND',
+  'TARGET_QUOTE_AMBIGUOUS',
+  'COGNITION_INTERPRETATION_ROUNDS_EXHAUSTED',
+  'COGNITION_NO_ADMISSIBLE_INTERPRETATION',
+  'COGNITION_EVIDENCE_VANISHED',
+  'NO_CHANGE_IDEMPOTENT',
+  'PROCEDURE_HYPOTHESIS_DEFERRED_TO_WORKSHOP',
+  'DISTILLATION_SUBJECT_MISSING',
+  'COGNITION_LEXICAL_INDEX_STALE',
+  'COGNITION_HEAD_UNRESOLVED',
+  'COGNITION_TARGET_UNAVAILABLE',
+  'COGNITION_HEAD_MOVED',
+  'COGNITION_ALREADY_WITHDRAWN',
+  'COGNITION_TARGET_WITHDRAWN',
+  'CORRECTION_MATCHES_CURRENT_HEAD',
+  'COGNITION_CORRECTED',
+  'COGNITION_WITHDRAWN',
+  'REINFORCED_EXISTING_COGNITION',
+  'MODEL_REQUEST_TIMEOUT',
+  'MODEL_NETWORK_TRANSIENT',
+  'MODEL_HTTP_TRANSIENT',
+  'MODEL_ENDPOINT_INVALID',
+  'MODEL_ENDPOINT_REDIRECT',
+  'MODEL_HTTP_PERMANENT',
+  'MODEL_RESPONSE_TOO_LARGE',
+  'MODEL_OUTPUT_INVALID',
+  'MODEL_CALL_ABORTED',
+  'COGNITION_OPERATION_LEASE_EXPIRED',
+  'DISCARDED_BY_RESTORE',
+  'OPERATION_FAILED_UNCLASSIFIED',
+] as const;
+export type CognitionWorkshopOperationReasonCode =
+  typeof COGNITION_WORKSHOP_OPERATION_REASON_CODES[number];
+
+export function cognitionWorkshopOperationReasonCode(
+  value: string | null,
+): CognitionWorkshopOperationReasonCode | null {
+  if (value === null) return null;
+  return COGNITION_WORKSHOP_OPERATION_REASON_CODES.find((code) => code === value)
+    ?? 'OPERATION_FAILED_UNCLASSIFIED';
+}
+
+export const COGNITION_WORKSHOP_ARTIFACT_KINDS = [
+  'MODEL_CALL',
+  'INTERPRETATION',
+  'PROPOSAL',
+  'RELATION_CANDIDATE',
+  'ADMISSION',
+] as const;
+export type CognitionWorkshopArtifactKind = typeof COGNITION_WORKSHOP_ARTIFACT_KINDS[number];
+
+export interface CognitionWorkshopSnapshot {
+  readonly modelCallHighRowId: string;
+  readonly interpretationHighRowId: string;
+  readonly proposalHighRowId: string;
+  readonly relationCandidateHighRowId: string;
+  readonly admissionHighRowId: string;
+}
+
+export interface CognitionWorkshopCursor {
+  readonly version: 1;
+  readonly operationId: string;
+  readonly snapshot: CognitionWorkshopSnapshot;
+  readonly createdAtMs: number;
+  readonly artifactKind: CognitionWorkshopArtifactKind;
+  readonly artifactId: string;
+}
+
+export interface CognitionWorkshopModelCallRecord {
+  readonly modelCallId: string;
+  readonly roundNo: number;
+  readonly httpAttempts: number;
+  readonly latencyMs: number;
+  readonly status: 'SUCCEEDED' | 'TRANSIENT_FAILURE' | 'PERMANENT_FAILURE' | 'ABORTED';
+  readonly modelRole: 'INTERPRETATION';
+  readonly modelProfileFingerprint: string | null;
+  readonly inputTokenCount: number | null;
+  readonly outputTokenCount: number | null;
+  readonly costMicrounits: number | null;
+  readonly createdAtMs: number;
+}
+
+export interface CognitionWorkshopProposalRecord {
+  readonly proposalId: string;
+  readonly statement: string;
+  readonly type: ProposedCognitionType;
+  readonly applicability: ApplicabilityProfile;
+  readonly allowedInfluence: readonly AllowedInfluence[];
+  readonly temporalValidity: TemporalValidity;
+  readonly uncertainty: number;
+  readonly assertionStatus: 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+  readonly evidenceSpans: readonly CognitionWorkshopEvidenceSpanRef[];
+  readonly disposition: 'COMMITTED' | 'NO_CHANGE_IDEMPOTENT' | 'DEFERRED';
+  readonly createdAtMs: number;
+}
+
+export interface CognitionWorkshopEvidenceSpanRef {
+  readonly evidenceSpanId: string;
+  readonly sourceId: string | null;
+}
+
+export interface CognitionWorkshopRelationCandidateRecord {
+  readonly candidateId: string;
+  readonly fromCognitionId: string | null;
+  readonly fromRevisionId: string | null;
+  readonly toCognitionId: string;
+  readonly toRevisionId: string;
+  readonly relationType: CognitionRelationType;
+  readonly confidence: number;
+  readonly explanation: string | null;
+  readonly state: 'PROPOSED' | 'ACCEPTED' | 'REJECTED' | 'HISTORICAL';
+  readonly createdAtMs: number;
+}
+
+export interface CognitionWorkshopAdmissionRecord {
+  readonly admissionId: string;
+  readonly decision: 'ACCEPT' | 'REJECT' | 'DUPLICATE' | 'MERGE' | 'DEFERRED';
+  readonly reasonCode: CognitionAdmissionReasonCode;
+  readonly explanation: string | null;
+  readonly resultCognitionId: string | null;
+  readonly resultRevisionId: string | null;
+  readonly createdAtMs: number;
+}
+
+export type CognitionWorkshopArtifactRecord =
+  | { readonly kind: 'MODEL_CALL'; readonly record: CognitionWorkshopModelCallRecord }
+  | { readonly kind: 'INTERPRETATION'; readonly record: CognitionInterpretationRecord }
+  | { readonly kind: 'PROPOSAL'; readonly record: CognitionWorkshopProposalRecord }
+  | { readonly kind: 'RELATION_CANDIDATE'; readonly record: CognitionWorkshopRelationCandidateRecord }
+  | { readonly kind: 'ADMISSION'; readonly record: CognitionWorkshopAdmissionRecord };
+
+export interface CognitionWorkshopProcessPage {
+  readonly operation: CognitionOperationRecord;
+  readonly finalDetailCode: string | null;
+  readonly artifacts: readonly CognitionWorkshopArtifactRecord[];
+  readonly nextCursor: CognitionWorkshopCursor | null;
+}
+
+export interface CognitionWorkshopRepository {
+  readWorkshopProcess(
+    operationId: string,
+    cursor: CognitionWorkshopCursor | null,
+    limit: number,
+  ): CognitionWorkshopProcessPage | null;
+}
+
+export interface BoundedWorkshopText {
+  readonly value: string | null;
+  readonly truncated: boolean;
+}
+
+export type CognitionWorkshopArtifact =
+  | {
+      readonly kind: 'MODEL_CALL';
+      readonly modelCallId: string;
+      readonly role: 'INTERPRETATION';
+      readonly modelProfileFingerprint: string | null;
+      readonly attempt: number;
+      readonly durationMs: number;
+      readonly outcome: CognitionWorkshopModelCallRecord['status'];
+      readonly inputTokenCount: number | null;
+      readonly outputTokenCount: number | null;
+      readonly costMicrounits: number | null;
+    }
+  | {
+      readonly kind: 'INTERPRETATION';
+      readonly interpretationId: string;
+      readonly proposedType: ProposedCognitionType;
+      readonly applicabilitySummary: BoundedWorkshopText;
+      readonly allowedInfluence: readonly AllowedInfluence[];
+      readonly temporalValidity: TemporalValidity;
+      readonly assertionStatus: 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+      readonly confidence: number;
+      readonly rationaleSummary: BoundedWorkshopText;
+    }
+  | {
+      readonly kind: 'PROPOSAL';
+      readonly proposalId: string;
+      readonly statement: BoundedWorkshopText;
+      readonly type: ProposedCognitionType;
+      readonly applicabilitySummary: BoundedWorkshopText;
+      readonly allowedInfluence: readonly AllowedInfluence[];
+      readonly temporalValidity: TemporalValidity;
+      readonly uncertainty: number;
+      readonly evidenceSpans: readonly CognitionWorkshopEvidenceSpanRef[];
+      readonly disposition: CognitionWorkshopProposalRecord['disposition'];
+    }
+  | {
+      readonly kind: 'RELATION_CANDIDATE';
+      readonly candidateId: string;
+      readonly fromCognitionId: string | null;
+      readonly fromRevisionId: string | null;
+      readonly toCognitionId: string;
+      readonly toRevisionId: string;
+      readonly relationType: CognitionRelationType;
+      readonly confidence: number;
+      readonly explanation: BoundedWorkshopText;
+      readonly state: CognitionWorkshopRelationCandidateRecord['state'];
+    }
+  | {
+      readonly kind: 'ADMISSION';
+      readonly admissionId: string;
+      readonly decision: CognitionWorkshopAdmissionRecord['decision'];
+      readonly reasonCode: CognitionAdmissionReasonCode;
+      readonly explanation: BoundedWorkshopText;
+      readonly resultCognitionId: string | null;
+      readonly resultRevisionId: string | null;
+      readonly createdAtMs: number;
+    };
+
+export interface CognitionWorkshopDetail {
+  readonly operationId: string;
+  readonly trigger: {
+    readonly triggerId: string;
+    readonly triggerKind: CognitionOperationRecord['triggerKind'];
+    readonly sourceId: string | null;
+    readonly sourceRevisionId: string | null;
+    readonly createdAtMs: number;
+    readonly requestIdFingerprint: string | null;
+  };
+  readonly operation: {
+    readonly kind: CognitionOperationRecord['triggerKind'];
+    readonly state: CognitionOperationRecord['state'];
+    readonly attempt: number;
+    readonly createdAtMs: number;
+    readonly startedAtMs: number | null;
+    readonly finishedAtMs: number | null;
+    readonly deadlineMs: number | null;
+    readonly terminalReasonCode: CognitionWorkshopOperationReasonCode | null;
+  };
+  readonly failure: {
+    readonly stage: 'OPERATION';
+    readonly errorCode: CognitionWorkshopOperationReasonCode;
+    readonly retryable: boolean;
+    readonly attempt: number;
+    readonly safeMessage: BoundedWorkshopText;
+    readonly userAction: BoundedWorkshopText;
+  } | null;
+  readonly artifacts: readonly CognitionWorkshopArtifact[];
+  readonly nextCursor: string | null;
+}

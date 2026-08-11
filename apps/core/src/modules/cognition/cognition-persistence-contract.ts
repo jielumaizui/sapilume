@@ -25,11 +25,14 @@ import type {
 import type {
   ApplicabilityProfile,
   AllowedInfluence,
-  CognitionModelPort,
+  CognitionAdmissionReasonCode,
+  CognitionRelationJudgmentKind,
+  CognitionRelationType,
   CognitionType,
   ProposedCognitionType,
   TemporalValidity,
-} from './cognition-model-port.js';
+} from './cognition-domain-contract.js';
+import type { CognitionModelPort } from './cognition-model-port.js';
 
 // ---------------------------------------------------------------------------
 // Cognition persistence seam: record shapes and the repository interface.
@@ -44,6 +47,7 @@ export interface CognitionTriggerInsert {
   readonly processorVersion: string;
   readonly priority: number;
   readonly createdAtMs: number;
+  readonly requestIdFingerprint: string | null;
   /** F1-06: the durable subject of an automatic/file trigger (null for explicit). */
   readonly subjectKey?: string | null;
 }
@@ -106,8 +110,13 @@ export interface CognitionOperationRecord {
   readonly createdAtMs: number;
   readonly updatedAtMs: number;
   readonly terminalAtMs: number | null;
+  readonly startedAtMs: number | null;
+  readonly finishedAtMs: number | null;
   readonly triggerKind: CognitionTriggerKind;
+  readonly sourceId: string | null;
   readonly sourceRevisionId: string | null;
+  readonly triggerCreatedAtMs: number;
+  readonly requestIdFingerprint: string | null;
   readonly targetSpanRefs: readonly CognitionTargetSpanRef[];
   readonly contextSpanRefs: readonly CognitionTargetSpanRef[];
   readonly observedDeletionGeneration: number;
@@ -174,6 +183,11 @@ export interface CognitionModelCallInsert {
   readonly latencyMs: number;
   readonly status: 'SUCCEEDED' | 'TRANSIENT_FAILURE' | 'PERMANENT_FAILURE' | 'ABORTED';
   readonly errorCode: string | null;
+  readonly modelRole: 'INTERPRETATION';
+  readonly modelProfileFingerprint: string | null;
+  readonly inputTokenCount: number | null;
+  readonly outputTokenCount: number | null;
+  readonly costMicrounits: number | null;
   readonly createdAtMs: number;
 }
 
@@ -193,17 +207,31 @@ export interface CognitionInterpretationInsert {
   readonly targetSpanIds: readonly string[];
   readonly sourceRevisionIds: readonly string[];
   /** F1-07: the model's relation claim (all-or-nothing pair, may both be null). */
-  readonly relationKind: 'SAME' | 'NARROWS' | 'CONTRADICTS' | null;
+  readonly relationKind: CognitionRelationJudgmentKind | null;
   readonly relationRevisionId: string | null;
+  readonly relationConfidence: number | null;
+  readonly relationExplanation: string | null;
   readonly createdAtMs: number;
 }
 
 export type CognitionInterpretationRecord = CognitionInterpretationInsert;
 
+export type CognitionInterpretationPageCursor =
+  | {
+      readonly mode: 'AFTER_ID';
+      readonly createdAtMs: number;
+      readonly interpretationId: string;
+    }
+  | {
+      readonly mode: 'AT_OR_AFTER_CREATED_AT' | 'AFTER_CREATED_AT';
+      readonly createdAtMs: number;
+    };
+
 export interface CognitionProposalInsert {
   readonly proposalId: string;
   readonly proposalIdentity: string;
   readonly operationId: string;
+  readonly interpretationId: string;
   readonly canonicalStatement: string;
   readonly statementDigest: string;
   readonly type: ProposedCognitionType;
@@ -217,14 +245,17 @@ export interface CognitionProposalInsert {
   readonly createdAtMs: number;
 }
 
-export type CognitionProposalRecord = CognitionProposalInsert;
+export interface CognitionProposalRecord extends Omit<CognitionProposalInsert, 'interpretationId'> {
+  /** Null only for proposals preserved from before the Workshop link existed. */
+  readonly interpretationId: string | null;
+}
 
 export interface CognitionAdmissionDecisionInsert {
   readonly admissionDecisionId: string;
   readonly operationId: string;
   readonly proposalId: string;
   readonly decision: 'ACCEPT' | 'REJECT' | 'DUPLICATE' | 'MERGE' | 'DEFERRED';
-  readonly reasonCode: string;
+  readonly reasonCode: CognitionAdmissionReasonCode;
   readonly explanation: string | null;
   readonly resultCognitionId: string | null;
   readonly resultRevisionId: string | null;
@@ -404,9 +435,26 @@ export interface CognitionSemanticRelationInsert {
   readonly relationId: string;
   readonly fromRevisionId: string;
   readonly toRevisionId: string;
-  readonly relation: 'SUPPORTS' | 'CONTRADICTS' | 'REFINES' | 'NARROWS' | 'SUPERSEDES' | 'APPLIES_TO' | 'RELATED';
+  readonly relation: CognitionRelationType;
+  readonly explanation: string | null;
   readonly admissionDecisionId: string;
   readonly createdByOperationId: string;
+  readonly createdAtMs: number;
+}
+
+export interface CognitionRelationCandidateInsert {
+  readonly candidateId: string;
+  readonly interpretationId: string;
+  readonly operationId: string;
+  readonly fromProposalId: string | null;
+  readonly fromCognitionId: string | null;
+  readonly fromRevisionId: string | null;
+  readonly toRevisionId: string;
+  readonly relationType: CognitionRelationType;
+  readonly confidence: number;
+  readonly explanation: string | null;
+  readonly state: 'PROPOSED' | 'REJECTED';
+  readonly decisionReasonCode: string | null;
   readonly createdAtMs: number;
 }
 
@@ -475,7 +523,11 @@ export interface CognitionRepository {
   discardOperationForDeletedSource(operationId: string, terminalAtMs: number): boolean;
   insertModelCall(record: CognitionModelCallInsert): void;
   insertInterpretation(record: CognitionInterpretationInsert): void;
-  listInterpretations(operationId: string): CognitionInterpretationRecord[];
+  listInterpretations(
+    operationId: string,
+    limit?: number,
+    cursor?: CognitionInterpretationPageCursor | null,
+  ): CognitionInterpretationRecord[];
   findProposalByIdentity(proposalIdentity: string): CognitionProposalRecord | null;
   insertProposal(record: CognitionProposalInsert): void;
   insertAdmissionDecision(record: CognitionAdmissionDecisionInsert): void;
@@ -538,6 +590,8 @@ export interface CognitionRepository {
   )[];
   /** Bounded Context reads batch candidate heads before SourceEvidence re-checks them. */
   listRevisionHeads(revisionIds: readonly string[]): readonly CognitionRevisionHeadRecord[];
+  /** Current accepted CONTRADICTS edges for bounded Context candidates. */
+  listConflictedRevisionIds(revisionIds: readonly string[]): readonly string[];
   /** Immutable successor + parent link + merged BASIS links, in one call. */
   insertRevisionSuccessor(record: CognitionSuccessorInsert): void;
   /** The current-head CAS: false means the head moved underneath us. */
@@ -547,8 +601,18 @@ export interface CognitionRepository {
     nextCurrentRevisionId: string,
     nextLifecycle?: 'ACTIVE' | 'WITHDRAWN',
   ): boolean;
-  /** F1-07: one verified semantic relation row (NARROWS / CONTRADICTS). */
+  /** One admitted revision-bound semantic relation row. */
   insertSemanticRelation(record: CognitionSemanticRelationInsert): void;
+  insertRelationCandidate(record: CognitionRelationCandidateInsert): void;
+  acceptRelationCandidate(input: {
+    readonly candidateId: string;
+    readonly fromProposalId: string;
+    readonly fromCognitionId: string;
+    readonly fromRevisionId: string;
+    readonly admissionDecisionId: string;
+    readonly relationId: string;
+    readonly updatedAtMs: number;
+  }): void;
   /** Every current-head revision of an ACTIVE, non-deleted cognition. */
   listCurrentRevisionRefs(): readonly {
     readonly revisionId: string;

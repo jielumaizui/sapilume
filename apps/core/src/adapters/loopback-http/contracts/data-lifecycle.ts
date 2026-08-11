@@ -38,6 +38,13 @@ export const DataUseGrantCommandSchema = z.object({
   profileGeneration: z.number().int().min(1).nullable().default(null),
 }).strict().superRefine((command, context) => {
   const isModel = command.useKind === 'MODEL_PROCESSING';
+  if (command.useKind === 'CONTEXT_DELIVERY' && command.agentRegistrationId === null) {
+    context.addIssue({
+      code: 'custom',
+      path: ['agentRegistrationId'],
+      message: 'context delivery requires one receiving Agent registration',
+    });
+  }
   const completeModelScope = command.processingLocation !== null
     && command.providerId !== null
     && command.profileGeneration !== null;

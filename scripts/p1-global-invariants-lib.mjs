@@ -402,6 +402,39 @@ function performanceInventory(files) {
     .filter(([path]) => isProductionPath(path) && path.includes('/source-evidence/'))
     .map(([, text]) => text)
     .join('\n');
+  const contextRunner = definition.scripts?.['test:performance:p1-global:context'] ?? '';
+  const contextPerformance = files['apps/core/performance/p1-global-context.test.ts'] ?? '';
+  const contextPool = files['apps/core/src/modules/context/context-worker-pool.ts'] ?? '';
+  const contextProtocol = files[
+    'apps/core/src/modules/context/worker/context-worker-protocol.ts'
+  ] ?? '';
+  const contextEntry = files['apps/core/src/modules/context/worker/context-worker-entry.ts'] ?? '';
+  const contextSelection = files[
+    'apps/core/src/modules/context/worker/context-worker-selection.ts'
+  ] ?? '';
+  const contextPoolTests = files['apps/core/src/modules/context/context-worker-pool.test.ts'] ?? '';
+  const contextRepository = files['apps/core/src/adapters/sqlite/context-repository.ts'] ?? '';
+  const contextOwner = files['apps/core/src/modules/context/context.ts'] ?? '';
+  const agentRuntime = files['apps/core/src/modules/agent-runtime/agent-runtime.ts'] ?? '';
+  const agentRuntimeContract = files[
+    'apps/core/src/modules/agent-runtime/agent-runtime-contract.ts'
+  ] ?? '';
+  const committedOutcomeBlock = agentRuntimeContract.match(
+    /export const CommittedContextDeliveryOutcomeSchema = z\.enum\(\[[\s\S]*?\]\);/,
+  )?.[0] ?? '';
+  const contextDeliveryTable = (files['db/global-migrations/0003_cognition_context_contract.sql'] ?? '').match(
+    /CREATE TABLE ar_context_delivery_results \([\s\S]*?\n\);/,
+  )?.[0] ?? '';
+  const coreStack = files['apps/core/src/composition/core-stack.ts'] ?? '';
+  const contextProduction = Object.entries(files)
+    .filter(([path]) => isProductionPath(path) && (
+      path.includes('/modules/context/') ||
+      path.endsWith('/adapters/sqlite/context-repository.ts') ||
+      path.endsWith('/modules/agent-runtime/agent-runtime.ts') ||
+      path.endsWith('/composition/core-stack.ts')
+    ))
+    .map(([, text]) => text)
+    .join('\n');
   return {
     mode: 'BASELINE',
     coreFiles: core.length,
@@ -449,6 +482,83 @@ function performanceInventory(files) {
         !/prepared\.spans\.(?:map|forEach)\([^\n]*insertEvidenceSpans\(\[/.test(fileCommit),
       exactQuoteOwner:
         !/resolveExactQuoteScan|scanExactQuote|findExactQuoteCandidatesByScan/.test(sourceProduction),
+    },
+    contextContract: {
+      runner:
+        /pnpm --filter @sapilume\/core build/.test(contextRunner) &&
+        (contextRunner.match(/performance\/p1-global-context\.test\.ts/g)?.length ?? 0) === 1 &&
+        !/(?:^|\s)(?:-t|--testNamePattern)(?:\s|=)/.test(contextRunner),
+      executableDenominator:
+        /const NORMAL_WARMUPS = 3;/.test(contextPerformance) &&
+        /const NORMAL_SAMPLES = 30;/.test(contextPerformance) &&
+        /const CONCURRENCY = 8;/.test(contextPerformance) &&
+        /const CONTEXT_CORPUS_SIZE = 5_000;/.test(contextPerformance) &&
+        /toBe\(CONTEXT_CORPUS_SIZE\)/.test(contextPerformance) &&
+        /let executed = false;/.test(contextPerformance) &&
+        /executed = true;/.test(contextPerformance) &&
+        /afterAll\([\s\S]*if \(!executed\)/.test(contextPerformance),
+      productionPool:
+        /new ContextWorkerPool\(\{ databasePath: deps\.databasePath \}\)/.test(coreStack) &&
+        /new ContextWorkerPool\(/.test(contextPerformance) &&
+        /dist\/modules\/context\/worker\/context-worker-entry\.js/.test(contextPerformance) &&
+        /CONTEXT_WORKER_POOL_DEFAULT_SIZE = 1/.test(contextProtocol) &&
+        /CONTEXT_WORKER_POOL_MAX_SIZE = 2/.test(contextProtocol) &&
+        /openReadonlyDatabase\(databasePath, 250\)/.test(contextEntry) &&
+        /readonly Context candidate selection/.test(files[
+          'apps/core/src/modules/context/worker/context-worker-selection.test.ts'
+        ] ?? ''),
+      referenceOnlyChild:
+        /candidateRefs: z\.array\(ContextCandidateRefSchema\)\.max\(100\)/.test(contextProtocol) &&
+        !/\b(?:statement|renderedContent|content)\s*:/.test(contextProtocol) &&
+        !/\b(?:fetch|https?|keychain)\s*\(/i.test(`${contextEntry}\n${contextSelection}`) &&
+        !/\bopenDatabase\s*\(/.test(`${contextEntry}\n${contextSelection}`),
+      budgets:
+        /expect\(normal\.p95\)\.toBeLessThanOrEqual\(350\)/.test(contextPerformance) &&
+        /expect\(normal\.p99\)\.toBeLessThanOrEqual\(1_000\)/.test(contextPerformance) &&
+        /expect\(normal\.max\)\.toBeLessThanOrEqual\(1_500\)/.test(contextPerformance) &&
+        /expect\(normal\.lagP99Ms\)\.toBeLessThanOrEqual\(30\)/.test(contextPerformance) &&
+        /expect\(timeoutMs\)\.toBeLessThanOrEqual\(1_750\)/.test(contextPerformance) &&
+        /rssBytes <= 256 \* 1024 \* 1024/.test(contextPerformance) &&
+        /maxItems: \(\) => 20/.test(contextPerformance) &&
+        /outputBudgetChars: \(\) => 2_200/.test(contextPerformance) &&
+        /CONTEXT_WORKER_IPC_MAX_BYTES = 64 \* 1024/.test(contextProtocol),
+      faultProof:
+        /process\.kill\(worker\.pid, 'SIGSTOP'\)/.test(contextPerformance) &&
+        /toEqual\(\['TIMEOUT', 'TIMEOUT'\]\)/.test(contextPerformance) &&
+        /const rowsBeforeTimeout = \{/.test(contextPerformance) &&
+        /runs:[\s\S]*ar_run_coordination_records/.test(contextPerformance) &&
+        /deliveries:[\s\S]*ar_context_delivery_results/.test(contextPerformance) &&
+        /toEqual\(rowsBeforeTimeout\)/.test(contextPerformance) &&
+        /waitForExit\(stoppedWorkers/.test(contextPerformance) &&
+        /old\.pid === worker\.pid/.test(contextPerformance) &&
+        /'slow'/.test(contextPoolTests) &&
+        /'stale-first'/.test(contextPoolTests) &&
+        /'crash'/.test(contextPoolTests) &&
+        /ContextSelectionUnavailable/.test(contextPoolTests),
+      atomicOwner:
+        /repository\.transact\(\(\) => \{[\s\S]*finalRecheck\(\s*prepared\s*,\s*this\.dependencies\.nowMs\(\)\s*,?\s*\)[\s\S]*repository\.persist\(prepared\)[\s\S]*committer\(prepared\)/.test(
+          contextOwner,
+        ) &&
+        !/\b(?:setImmediate|queueMicrotask)\s*\(/.test(contextOwner) &&
+        /insertRunWithDeliveryInContextTransaction/.test(agentRuntime) &&
+        /use_kind = 'CONTEXT_DELIVERY'/.test(contextRepository) &&
+        /owner\.context_watermark !== prepared\.contextWatermark/.test(contextRepository),
+      timeoutZeroWrites:
+        /readonly transient: true/.test(agentRuntime) &&
+        /private async resolveTimeout\([\s\S]*findRunForTurn\(turnId\)[\s\S]*return winner \?\? \{[\s\S]{0,160}transient: true,[\s\S]{0,80}outcome: 'TIMEOUT'/.test(agentRuntime) &&
+        !/'TIMEOUT'/.test(committedOutcomeBlock) &&
+        /'PREPARED'[\s\S]*'EMPTY'[\s\S]*'INDEX_STALE'[\s\S]*'UNAVAILABLE'[\s\S]*'REJECTED'/.test(
+          committedOutcomeBlock,
+        ) &&
+        !/'TIMEOUT'/.test(contextDeliveryTable) &&
+        /'PREPARED'[\s\S]*'EMPTY'[\s\S]*'INDEX_STALE'[\s\S]*'UNAVAILABLE'[\s\S]*'REJECTED'/.test(
+          contextDeliveryTable,
+        ),
+      noFallback:
+        !/\bworker_threads\b|\bsearchContextCandidates\b|\bContextLexicalCandidatePort\b/.test(
+          contextProduction,
+        ) &&
+        /no request ever falls back to the main thread/.test(contextPool),
     },
   };
 }
@@ -556,6 +666,20 @@ export function validateAnalysis(analysis) {
     if (!source.mutationProof) failures.push('performance: P1R-05 Source mutation proof is incomplete');
     if (!source.byteOwner) failures.push('source: P1R-05 byte owner or batched import path regressed');
     if (!source.exactQuoteOwner) failures.push('source: P1R-05 exact-quote scan path returned');
+  }
+  if (global && entries.some((entry) => entry.version >= 3)) {
+    const context = analysis.performance.contextContract;
+    if (!context.runner || !context.executableDenominator) {
+      failures.push('performance: P1R-06 Context runner can skip or change its denominator');
+    }
+    if (!context.productionPool || !context.referenceOnlyChild) {
+      failures.push('context: P1R-06 readonly reference-only production child path regressed');
+    }
+    if (!context.budgets) failures.push('performance: P1R-06 Context budgets changed');
+    if (!context.faultProof) failures.push('performance: P1R-06 Context timeout or replacement proof is incomplete');
+    if (!context.atomicOwner) failures.push('context: P1R-06 atomic final recheck owner regressed');
+    if (!context.timeoutZeroWrites) failures.push('context: P1R-06 TIMEOUT persistence path returned');
+    if (!context.noFallback) failures.push('context: P1R-06 sync fallback or worker_threads path returned');
   }
   if (!global) {
     if (analysis.performance.coreFiles !== 2 || analysis.performance.browserFiles !== 1 ||

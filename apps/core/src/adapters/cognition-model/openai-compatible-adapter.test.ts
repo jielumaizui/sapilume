@@ -426,7 +426,12 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
               assertionStatus: 'AUTO_DERIVED',
               confidence: 0.9,
               rationaleSummary: 'Synthetic relation test.',
-              relation: { revisionId: 'candidate-revision-1', kind: 'SAME' },
+              relation: {
+                revisionId: 'candidate-revision-1',
+                kind: 'SAME',
+                confidence: 0.98,
+                explanation: 'The statements are equivalent.',
+              },
             },
           ],
         }),
@@ -447,6 +452,8 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     expect(result.batch.interpretations[0]?.relation).toEqual({
       revisionId: 'candidate-revision-1',
       kind: 'SAME',
+      confidence: 0.98,
+      explanation: 'The statements are equivalent.',
     });
     expect(result.repairsUsed).toBe(0);
   });
@@ -466,7 +473,12 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
             assertionStatus: 'AUTO_DERIVED',
             confidence: 0.9,
             rationaleSummary: 'Synthetic invalid relation test.',
-            relation: { revisionId: 'never-listed-revision', kind: 'SAME' },
+            relation: {
+              revisionId: 'never-listed-revision',
+              kind: 'SAME',
+              confidence: 0.98,
+              explanation: null,
+            },
           },
         ],
       }),

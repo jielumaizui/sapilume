@@ -1,4 +1,4 @@
-import type { AllowedInfluence, CognitionType } from '../cognition/cognition-model-port.js';
+import type { AllowedInfluence, CognitionType } from '../cognition/cognition-domain-contract.js';
 import type { CognitionReadPort } from '../cognition/cognition-contract.js';
 
 export const CONTEXT_RENDERER_VERSION = 'global-context-v1';
@@ -49,23 +49,23 @@ export interface ContextRequest {
   readonly deletionGenerationObserved: number;
 }
 
-export interface ContextLexicalCandidatePort {
-  contextCandidates(input: {
-    readonly terms: readonly string[];
-    readonly agentRegistrationId: string;
-    readonly limit: number;
-  }): readonly { readonly revisionId: string; readonly cognitionId: string }[];
-  appliedWatermark(): string;
+export interface ContextCandidateSelection {
+  readonly cognitionWatermark: string;
+  readonly contextWatermark: number;
+  readonly candidateRefs: readonly { readonly revisionId: string; readonly cognitionId: string }[];
 }
 
-/** The Support FTS cannot safely serve a Context candidate read yet. */
-export class ContextLexicalCandidateStale extends Error {
-  readonly code = 'CONTEXT_LEXICAL_CANDIDATES_STALE';
-
-  constructor() {
-    super('The Context lexical candidate projection is not current');
-    this.name = 'ContextLexicalCandidateStale';
-  }
+export interface ContextCandidateSelectorPort {
+  select(input: {
+    readonly userId: string;
+    readonly agentRegistrationId: string;
+    readonly contextPermissionGeneration: number;
+    readonly terms: readonly string[];
+    readonly evaluatedAtMs: number;
+    readonly limit: number;
+    readonly deadlineMs: number;
+  }): Promise<ContextCandidateSelection>;
+  close(): Promise<void>;
 }
 
 export interface ContextPackItem {
@@ -94,6 +94,7 @@ export interface PreparedContextPack {
   /** Transient build deadline; repository adapters must never persist it. */
   readonly deadlineMs: number;
   readonly cognitionWatermark: string;
+  readonly contextWatermark: number;
   readonly rendererVersion: string;
   readonly items: readonly ContextPackItem[];
   /** Pack-level Source refs used only for invalidation and provenance health. */
@@ -144,6 +145,10 @@ export interface ContextPackExplanation {
 
 export interface ContextRepository {
   transact<T>(operation: () => T): T;
+  finalRecheck(
+    prepared: PreparedContextPack,
+    committedAtMs: number,
+  ): 'OK' | 'INDEX_STALE' | 'REJECTED';
   persist(prepared: PreparedContextPack): void;
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null;
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
@@ -156,7 +161,7 @@ export interface ContextRepository {
 /** Context's narrow public port. Production uses Context; tests may use an
  * explicit deterministic implementation without reintroducing an empty owner. */
 export interface ContextPort {
-  prepare(request: ContextRequest): PreparedContextPack | Promise<PreparedContextPack>;
+  prepare(request: ContextRequest): Promise<PreparedContextPack>;
   commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T): T;
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null;
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
@@ -165,11 +170,12 @@ export interface ContextPort {
     cognitionId?: string | undefined;
   }): ContextPackExplanation | null;
   latestPackForCognition(cognitionId: string): string | null;
+  close(): Promise<void>;
 }
 
 export interface ContextDependencies {
   readonly repository: ContextRepository;
-  readonly lexicalCandidates: ContextLexicalCandidatePort;
+  readonly selector: ContextCandidateSelectorPort;
   readonly cognition: CognitionReadPort;
   readonly outputBudgetChars: () => number;
   readonly maxItems: () => number;
@@ -187,5 +193,29 @@ export class ContextDeadlineExceeded extends Error {
   constructor() {
     super('The Context build exceeded its absolute deadline');
     this.name = 'ContextDeadlineExceeded';
+  }
+}
+
+export class ContextIndexStale extends Error {
+  readonly code = 'CONTEXT_INDEX_STALE';
+  constructor() {
+    super('The Context index is behind the Cognition owner watermark');
+    this.name = 'ContextIndexStale';
+  }
+}
+
+export class ContextSelectionRejected extends Error {
+  readonly code = 'CONTEXT_SELECTION_REJECTED';
+  constructor() {
+    super('The receiving Agent no longer has an exact Context delivery grant');
+    this.name = 'ContextSelectionRejected';
+  }
+}
+
+export class ContextSelectionUnavailable extends Error {
+  readonly code = 'CONTEXT_SELECTION_UNAVAILABLE';
+  constructor(cause?: unknown) {
+    super('The Context child-process selector is unavailable', { cause });
+    this.name = 'ContextSelectionUnavailable';
   }
 }

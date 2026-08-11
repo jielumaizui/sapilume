@@ -129,8 +129,16 @@ export class DiagnosticsReadModel {
              AND claim_token IS NOT NULL THEN 1 ELSE 0 END), 0) AS processing,
          COALESCE(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
          COALESCE(SUM(CASE WHEN state = 'conflict' THEN 1 ELSE 0 END), 0) AS conflict
-       FROM cg_operations`,
+      FROM cg_operations`,
     ) ?? { pending: 0, processing: 0, failed: 0, conflict: 0 };
+    const lexicalStatus = this.db.get<{
+      pending_count: number;
+      failed_count: number;
+      owner_watermark: number;
+    }>(
+      `SELECT pending_count, failed_count, owner_watermark
+       FROM app_cognition_fts_watermark WHERE metadata_id = 1`,
+    ) ?? { pending_count: 0, failed_count: 0, owner_watermark: 0 };
     return {
       coreVersion: this.coreVersion,
       pendingJobs:
@@ -166,18 +174,9 @@ export class DiagnosticsReadModel {
             this.db.get<{ n: number }>(
               "SELECT COUNT(*) AS n FROM cg_coverage_segments WHERE kind = 'HOLE'",
             )?.n ?? 0,
-          lexicalPendingReceipts:
-            this.db.get<{ n: number }>(
-              "SELECT COUNT(*) AS n FROM app_cognition_fts_work_receipts WHERE status = 'pending'",
-            )?.n ?? 0,
-          lexicalFailedReceipts:
-            this.db.get<{ n: number }>(
-              "SELECT COUNT(*) AS n FROM app_cognition_fts_work_receipts WHERE status = 'failed'",
-            )?.n ?? 0,
-          lexicalWatermarkSeq:
-            this.db.get<{ n: number }>(
-              'SELECT owner_watermark AS n FROM app_cognition_fts_watermark WHERE metadata_id = 1',
-            )?.n ?? 0,
+          lexicalPendingReceipts: lexicalStatus.pending_count,
+          lexicalFailedReceipts: lexicalStatus.failed_count,
+          lexicalWatermarkSeq: lexicalStatus.owner_watermark,
           semanticRelations:
             this.db.get<{ n: number }>(
               'SELECT COUNT(*) AS n FROM cg_relations',

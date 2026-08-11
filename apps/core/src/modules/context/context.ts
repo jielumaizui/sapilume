@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
-import type { TemporalValidity } from '../cognition/cognition-model-port.js';
 import {
   CONTEXT_RENDERER_VERSION,
   ContextDeadlineExceeded,
-  ContextLexicalCandidateStale,
+  ContextIndexStale,
 } from './context-contract.js';
 import type {
   ContextDependencies,
@@ -26,34 +25,26 @@ export class Context implements ContextPort {
 
   constructor(private readonly dependencies: ContextDependencies) {}
 
-  prepare(request: ContextRequest): PreparedContextPack {
+  async prepare(request: ContextRequest): Promise<PreparedContextPack> {
     this.assertBeforeDeadline(request.deadlineMs);
     const query = request.taskText.slice(0, MAX_QUERY_CHARS);
-    const terms = extractTerms(query);
+    const terms = extractTerms(`${query} ${(request.currentCwd ?? '').slice(0, 512)}`);
     const asOfMs = this.dependencies.nowMs();
     this.assertBeforeDeadline(request.deadlineMs);
-    let candidateRefs;
-    try {
-      candidateRefs = this.dependencies.lexicalCandidates.contextCandidates({
-        terms,
-        agentRegistrationId: request.agentRegistrationId,
-        limit: Math.max(this.dependencies.maxItems() * 4, 20),
-      });
-    } catch (error) {
-      if (error instanceof ContextLexicalCandidateStale) {
-        throw new ContextIndexStale();
-      }
-      throw error;
-    }
-    this.assertBeforeDeadline(request.deadlineMs);
-    const ownerWatermark = this.dependencies.cognition.currentWatermark();
-    if (this.dependencies.lexicalCandidates.appliedWatermark() !== ownerWatermark) {
-      throw new ContextIndexStale();
-    }
+    const selection = await this.dependencies.selector.select({
+      userId: request.userId,
+      agentRegistrationId: request.agentRegistrationId,
+      contextPermissionGeneration: request.contextPermissionGeneration,
+      terms,
+      evaluatedAtMs: asOfMs,
+      limit: Math.max(this.dependencies.maxItems() * 4, 20),
+      deadlineMs: request.deadlineMs,
+    });
+    const candidateRefs = selection.candidateRefs;
+    const ownerWatermark = selection.cognitionWatermark;
     this.assertBeforeDeadline(request.deadlineMs);
     const confirmed = this.dependencies.cognition.readCurrent(candidateRefs.map((candidate) => candidate.revisionId));
     this.assertBeforeDeadline(request.deadlineMs);
-    const order = new Map(candidateRefs.map((candidate, index) => [candidate.revisionId, index]));
     const items: ContextPackItem[] = [];
     const packSourceIds = new Set<string>();
     const decisions: Array<{
@@ -91,7 +82,6 @@ export class Context implements ContextPort {
         reasonCodes: [exclusion],
       });
     }
-    candidates.sort((left, right) => rankCandidate(left, right, order, terms));
     this.assertBeforeDeadline(request.deadlineMs);
     let rendered = 'Sapilume cognition:\n';
     let truncated = false;
@@ -125,7 +115,7 @@ export class Context implements ContextPort {
         allowedInfluence: candidate.allowedInfluence,
         temporalSummary: JSON.stringify(candidate.temporalValidity),
         uncertainty: candidate.uncertainty,
-        conflictNotice: null,
+        conflictNotice: candidate.conflictNotice,
         provenanceHealth: candidate.provenanceHealth,
         inclusionCodes,
       });
@@ -159,6 +149,7 @@ export class Context implements ContextPort {
       evaluatedAtMs: asOfMs,
       deadlineMs: request.deadlineMs,
       cognitionWatermark: ownerWatermark,
+      contextWatermark: selection.contextWatermark,
       rendererVersion: CONTEXT_RENDERER_VERSION,
       items,
       sourceIds: [...packSourceIds].sort(),
@@ -171,6 +162,12 @@ export class Context implements ContextPort {
   commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T): T {
     this.assertBeforeDeadline(prepared.deadlineMs);
     return this.dependencies.repository.transact(() => {
+      const recheck = this.dependencies.repository.finalRecheck(
+        prepared,
+        this.dependencies.nowMs(),
+      );
+      if (recheck === 'INDEX_STALE') throw new ContextIndexStale();
+      if (recheck === 'REJECTED') throw new ContextCommitRejected();
       this.dependencies.repository.persist(prepared);
       this.assertBeforeDeadline(prepared.deadlineMs);
       const result = committer(prepared);
@@ -207,6 +204,10 @@ export class Context implements ContextPort {
     return this.dependencies.repository.findLatestPackForCognition(cognitionId);
   }
 
+  close(): Promise<void> {
+    return this.dependencies.selector.close();
+  }
+
   /** Startup/maintenance entry: never runs from prepare, so a failed Context
    * build cannot leave Context owner writes behind before final recheck. */
   purgeExpired(nowMs = Date.now()): number {
@@ -226,11 +227,11 @@ export class Context implements ContextPort {
   }
 }
 
-export class ContextIndexStale extends Error {
-  readonly code = 'CONTEXT_INDEX_STALE';
+export class ContextCommitRejected extends Error {
+  readonly code = 'CONTEXT_COMMIT_REJECTED';
   constructor() {
-    super('The lexical Context index is behind the Cognition owner watermark');
-    this.name = 'ContextIndexStale';
+    super('The Context selection is no longer eligible to commit');
+    this.name = 'ContextCommitRejected';
   }
 }
 
@@ -247,65 +248,12 @@ function extractTerms(taskText: string): string[] {
     .slice(0, MAX_QUERY_TERMS);
 }
 
-type RankedCognition = Pick<
-  CurrentCognitionRevision,
-  'revisionId' | 'type' | 'assertion' | 'revisionCreatedAtMs' | 'temporalValidity'
->;
-
 type ContextEligibilityCandidate = Pick<
   CurrentCognitionRevision,
   | 'allowedInfluence'
   | 'type'
   | 'temporalValidity'
 >;
-
-function rankCandidate(
-  left: RankedCognition,
-  right: RankedCognition,
-  lexicalOrder: ReadonlyMap<string, number>,
-  terms: readonly string[],
-): number {
-  const leftLexical = terms.length === 0 ? 0 : (lexicalOrder.get(left.revisionId) ?? Number.MAX_SAFE_INTEGER);
-  const rightLexical = terms.length === 0 ? 0 : (lexicalOrder.get(right.revisionId) ?? Number.MAX_SAFE_INTEGER);
-  return (
-    leftLexical - rightLexical ||
-    typeRank(right.type) - typeRank(left.type) ||
-    assertionRank(right.assertion) - assertionRank(left.assertion) ||
-    right.revisionCreatedAtMs - left.revisionCreatedAtMs ||
-    temporalSpecificityRank(right.temporalValidity) - temporalSpecificityRank(left.temporalValidity) ||
-    temporalKey(left.temporalValidity).localeCompare(temporalKey(right.temporalValidity)) ||
-    left.revisionId.localeCompare(right.revisionId)
-  );
-}
-
-function temporalSpecificityRank(value: TemporalValidity): number {
-  return value.kind === 'EFFECTIVE_DURING'
-    ? 3
-    : value.kind === 'EFFECTIVE_FROM' || value.kind === 'EXPIRES_AT'
-      ? 2
-      : 1;
-}
-
-function temporalKey(value: TemporalValidity): string {
-  switch (value.kind) {
-    case 'STANDING':
-      return 'STANDING';
-    case 'EFFECTIVE_FROM':
-      return `EFFECTIVE_FROM:${value.effectiveFromMs}`;
-    case 'EXPIRES_AT':
-      return `EXPIRES_AT:${value.expiresAtMs}`;
-    case 'EFFECTIVE_DURING':
-      return `EFFECTIVE_DURING:${value.effectiveFromMs}:${value.expiresAtMs}`;
-  }
-}
-
-function typeRank(type: string): number {
-  return type === 'UserDirective' ? 2 : type === 'UserDecision' ? 1 : 0;
-}
-
-function assertionRank(assertion: string): number {
-  return assertion === 'USER_CONFIRMED' ? 1 : 0;
-}
 
 function isContinuousContextType(type: string): boolean {
   return type === 'UserDirective' || type === 'UserPreference' || type === 'UserDecision';

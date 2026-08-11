@@ -9,7 +9,7 @@ import {
   RunCoordinationRecordSchema,
 } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import type {
-  ContextDeliveryOutcome,
+  CommittedContextDeliveryOutcome,
   ContextDeliveryResult,
   RunCoordinationRecord,
 } from '../../modules/agent-runtime/agent-runtime-contract.js';
@@ -37,19 +37,24 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
   insertRunWithDelivery(
     record: Omit<RunCoordinationRecord, 'runStopResult'>,
     delivery: {
-      outcome: ContextDeliveryOutcome;
+      outcome: CommittedContextDeliveryOutcome;
       contextPackIdentity: string | null;
       durationMs: number;
       content: string | null;
     },
+    assertCommitAllowed: () => void,
   ): TurnDelivery {
-    return this.db.transaction(() => this.insertRunWithDeliveryInContextTransaction(record, delivery));
+    return this.db.transaction(() => {
+      const committed = this.insertRunWithDeliveryInContextTransaction(record, delivery);
+      assertCommitAllowed();
+      return committed;
+    });
   }
 
   insertRunWithDeliveryInContextTransaction(
     record: Omit<RunCoordinationRecord, 'runStopResult'>,
     delivery: {
-      outcome: ContextDeliveryOutcome;
+      outcome: CommittedContextDeliveryOutcome;
       contextPackIdentity: string | null;
       durationMs: number;
       content: string | null;
@@ -177,7 +182,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
 
   insertDeliveryResult(input: {
     runId: string;
-    outcome: ContextDeliveryOutcome;
+    outcome: CommittedContextDeliveryOutcome;
     contextPackIdentity: string | null;
     durationMs: number;
   }): ContextDeliveryResult {
@@ -212,7 +217,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       duration_ms: number;
     }>(
       `SELECT delivery_id, run_id, outcome, context_pack_identity, duration_ms
-       FROM ar_context_delivery_results WHERE run_id = ? ORDER BY created_at_ms DESC LIMIT 1`,
+       FROM ar_context_delivery_results WHERE run_id = ?`,
       runId,
     );
     if (row === undefined) {

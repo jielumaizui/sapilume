@@ -11,6 +11,19 @@ export class DataLifecycleClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
 
   grantDataUse(
+    useKind: 'CONTEXT_DELIVERY',
+    scope: { agentRegistrationId: string },
+  ): Promise<readonly DataUseOverview[]>;
+  grantDataUse(
+    useKind: Exclude<DataUseOverview['useKind'], 'CONTEXT_DELIVERY'>,
+    scope?: {
+      agentRegistrationId?: string | undefined;
+      processingLocation?: 'LOCAL' | 'REMOTE' | undefined;
+      providerId?: string | undefined;
+      profileGeneration?: number | undefined;
+    },
+  ): Promise<readonly DataUseOverview[]>;
+  grantDataUse(
     useKind: DataUseOverview['useKind'],
     scope?: {
       agentRegistrationId?: string | undefined;
@@ -18,7 +31,10 @@ export class DataLifecycleClient {
       providerId?: string | undefined;
       profileGeneration?: number | undefined;
     },
-  ) {
+  ): Promise<readonly DataUseOverview[]> {
+    if (useKind === 'CONTEXT_DELIVERY' && scope?.agentRegistrationId === undefined) {
+      throw new Error('context delivery requires one receiving Agent registration');
+    }
     return this.transport.enqueueCommand(async () =>
       DataUsesCommandResponseSchema.parse(
         await this.transport.command('/api/v1/data-use-grants', {

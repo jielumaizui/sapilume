@@ -1,26 +1,47 @@
 import { z } from 'zod';
 import {
+  COGNITION_ORGANIZATION_CURSOR_MAX_CHARS,
+  COGNITION_ORGANIZATION_PAGE_MAX,
+} from '../../../modules/cognition/cognition-organization-contract.js';
+import {
   COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS,
   COGNITION_COMMAND_TARGET_REFS_MAX,
   COGNITION_COMMAND_TEXT_MAX_CHARS,
   CognitionCommandKindSchema,
   refineCognitionCommandIntent,
 } from '@sapilume/contracts/cognition-command-contract';
-import { EvidenceCoordinatesSchema } from './sources.js';
+import {
+  CognitionOperationStateSchema,
+  CognitionTriggerKindSchema,
+  ExplicitCommandResultSchema,
+} from '../../../modules/cognition/cognition-contract.js';
+import {
+  AllowedInfluenceSchema,
+  CognitionAdmissionReasonCodeSchema,
+  CognitionRelationTypeSchema,
+  ProposedCognitionTypeSchema,
+  TemporalValiditySchema,
+} from '../../../modules/cognition/cognition-domain-contract.js';
+import {
+  COGNITION_WORKSHOP_CURSOR_MAX_CHARS,
+  COGNITION_WORKSHOP_ID_MAX_CHARS,
+  COGNITION_WORKSHOP_OPERATION_REASON_CODES,
+  COGNITION_WORKSHOP_PAGE_MAX,
+} from '../../../modules/cognition/cognition-workshop-contract.js';
 import { ReadModelMetaSchema } from './read-model.js';
 
 export const WorkshopRowSchema = z.object({
   operationId: z.string().min(1),
-  state: z.string().min(1),
-  finalResult: z.string().min(1).nullable(),
-  detailCode: z.string().min(1).nullable(),
+  state: CognitionOperationStateSchema,
+  finalResult: ExplicitCommandResultSchema.nullable(),
+  detailCode: z.enum(COGNITION_WORKSHOP_OPERATION_REASON_CODES).nullable(),
   resultRevisionId: z.string().min(1).nullable(),
   createdAtMs: z.number().int().nonnegative(),
   updatedAtMs: z.number().int().nonnegative(),
 }).strict();
 export const WorkshopResponseSchema = z.object({
   rows: z.array(WorkshopRowSchema).max(100),
-  nextCursor: z.string().min(1).nullable(),
+  nextCursor: z.string().min(1).max(COGNITION_WORKSHOP_CURSOR_MAX_CHARS).nullable(),
   readModel: ReadModelMetaSchema,
 }).strict();
 export type WorkshopResponse = z.infer<typeof WorkshopResponseSchema>;
@@ -35,24 +56,138 @@ export const WorkshopChangesResponseSchema = z.object({
 }).strict();
 export type WorkshopChangesResponse = z.infer<typeof WorkshopChangesResponseSchema>;
 
-export const WorkshopDetailResponseSchema = z.object({
-  operationId: z.string().min(1),
-  state: z.string().min(1),
-  finalResult: z.string().min(1).nullable(),
-  detailCode: z.string().min(1).nullable(),
-  targetSpans: z.array(EvidenceCoordinatesSchema.extend({ sourceId: z.string().min(1) }).strict()).max(16),
-  interpretationCount: z.number().int().nonnegative(),
-  interpretations: z.array(z.object({
-    proposedType: z.string().min(1),
-    applicabilitySummary: z.string(),
-    allowedInfluence: z.array(z.string().min(1)),
-    temporalKind: z.enum(['STANDING', 'EFFECTIVE_WINDOW']),
-    uncertainty: z.number().min(0).max(1),
+const WorkshopIdSchema = z.string().min(1).max(COGNITION_WORKSHOP_ID_MAX_CHARS);
+const UTF8_ENCODER = new TextEncoder();
+const utf8Bytes = (value: string): number => UTF8_ENCODER.encode(value).byteLength;
+const boundedWorkshopTextSchema = (maxBytes: number) => z.object({
+  value: z.string().refine((value) => utf8Bytes(value) <= maxBytes).nullable(),
+  truncated: z.boolean(),
+}).strict().superRefine((text, context) => {
+  if (text.value === null && text.truncated) {
+    context.addIssue({
+      code: 'custom',
+      path: ['truncated'],
+      message: 'null Workshop text cannot be truncated',
+    });
+  }
+});
+const WorkshopText512Schema = boundedWorkshopTextSchema(512);
+const WorkshopText1024Schema = boundedWorkshopTextSchema(1_024);
+const WorkshopText4096Schema = boundedWorkshopTextSchema(4_096);
+const WorkshopArtifactSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('MODEL_CALL'), modelCallId: WorkshopIdSchema,
+    role: z.literal('INTERPRETATION'),
+    modelProfileFingerprint: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+    attempt: z.number().int().nonnegative(), durationMs: z.number().int().nonnegative(),
+    outcome: z.enum(['SUCCEEDED', 'TRANSIENT_FAILURE', 'PERMANENT_FAILURE', 'ABORTED']),
+    inputTokenCount: z.number().int().nonnegative().nullable(),
+    outputTokenCount: z.number().int().nonnegative().nullable(),
+    costMicrounits: z.number().int().nonnegative().nullable(),
+  }).strict(),
+  z.object({
+    kind: z.literal('INTERPRETATION'), interpretationId: WorkshopIdSchema,
+    proposedType: ProposedCognitionTypeSchema, applicabilitySummary: WorkshopText512Schema,
+    allowedInfluence: z.array(AllowedInfluenceSchema).min(1).max(5),
+    temporalValidity: TemporalValiditySchema,
     assertionStatus: z.enum(['AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']),
-    relationKind: z.enum(['SAME', 'NARROWS', 'CONTRADICTS']).nullable(),
-  }).strict()).max(16),
+    confidence: z.number().min(0).max(1), rationaleSummary: WorkshopText512Schema,
+  }).strict(),
+  z.object({
+    kind: z.literal('PROPOSAL'), proposalId: WorkshopIdSchema,
+    statement: WorkshopText4096Schema, type: ProposedCognitionTypeSchema,
+    applicabilitySummary: WorkshopText512Schema,
+    allowedInfluence: z.array(AllowedInfluenceSchema).min(1).max(5),
+    temporalValidity: TemporalValiditySchema, uncertainty: z.number().min(0).max(1),
+    evidenceSpans: z.array(z.object({
+      evidenceSpanId: WorkshopIdSchema,
+      sourceId: WorkshopIdSchema.nullable(),
+    }).strict()).max(16),
+    disposition: z.enum(['COMMITTED', 'NO_CHANGE_IDEMPOTENT', 'DEFERRED']),
+  }).strict(),
+  z.object({
+    kind: z.literal('RELATION_CANDIDATE'), candidateId: WorkshopIdSchema,
+    fromCognitionId: WorkshopIdSchema.nullable(), fromRevisionId: WorkshopIdSchema.nullable(),
+    toCognitionId: WorkshopIdSchema, toRevisionId: WorkshopIdSchema,
+    relationType: CognitionRelationTypeSchema, confidence: z.number().min(0).max(1),
+    explanation: WorkshopText1024Schema,
+    state: z.enum(['PROPOSED', 'ACCEPTED', 'REJECTED', 'HISTORICAL']),
+  }).strict(),
+  z.object({
+    kind: z.literal('ADMISSION'), admissionId: WorkshopIdSchema,
+    decision: z.enum(['ACCEPT', 'REJECT', 'DUPLICATE', 'MERGE', 'DEFERRED']),
+    reasonCode: CognitionAdmissionReasonCodeSchema,
+    explanation: WorkshopText1024Schema,
+    resultCognitionId: WorkshopIdSchema.nullable(),
+    resultRevisionId: WorkshopIdSchema.nullable(),
+    createdAtMs: z.number().int().nonnegative(),
+  }).strict(),
+]);
+
+export const WorkshopDetailResponseSchema = z.object({
+  operationId: WorkshopIdSchema,
+  trigger: z.object({
+    triggerId: WorkshopIdSchema,
+    triggerKind: CognitionTriggerKindSchema,
+    sourceId: WorkshopIdSchema.nullable(), sourceRevisionId: WorkshopIdSchema.nullable(),
+    createdAtMs: z.number().int().nonnegative(),
+    requestIdFingerprint: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+  }).strict(),
+  operation: z.object({
+    kind: CognitionTriggerKindSchema, state: CognitionOperationStateSchema,
+    attempt: z.number().int().min(1), createdAtMs: z.number().int().nonnegative(),
+    startedAtMs: z.number().int().nonnegative().nullable(),
+    finishedAtMs: z.number().int().nonnegative().nullable(),
+    deadlineMs: z.number().int().nonnegative().nullable(),
+    terminalReasonCode: z.enum(COGNITION_WORKSHOP_OPERATION_REASON_CODES).nullable(),
+  }).strict(),
+  failure: z.object({
+    stage: z.literal('OPERATION'), errorCode: z.enum(COGNITION_WORKSHOP_OPERATION_REASON_CODES),
+    retryable: z.boolean(), attempt: z.number().int().min(1),
+    safeMessage: WorkshopText1024Schema, userAction: WorkshopText1024Schema,
+  }).strict().nullable(),
+  artifacts: z.array(WorkshopArtifactSchema).max(COGNITION_WORKSHOP_PAGE_MAX),
+  nextCursor: z.string().min(1).max(COGNITION_WORKSHOP_CURSOR_MAX_CHARS).nullable(),
 }).strict();
 export type WorkshopDetailResponse = z.infer<typeof WorkshopDetailResponseSchema>;
+
+const CognitionOrganizationNameSchema = z.string().min(1).max(512);
+const CognitionTopicSchema = z.object({
+  topicId: WorkshopIdSchema,
+  displayName: CognitionOrganizationNameSchema,
+  state: z.enum(['SUGGESTED', 'CONFIRMED', 'CORRECTED']),
+  suggestedByOperationId: WorkshopIdSchema.nullable(),
+  authorizedByUserId: WorkshopIdSchema.nullable(),
+  createdAtMs: z.number().int().nonnegative(),
+  updatedAtMs: z.number().int().nonnegative(),
+}).strict();
+const CognitionCollectionSchema = z.object({
+  collectionId: WorkshopIdSchema,
+  displayName: CognitionOrganizationNameSchema,
+  authorizedByUserId: WorkshopIdSchema,
+  createdAtMs: z.number().int().nonnegative(),
+  updatedAtMs: z.number().int().nonnegative(),
+}).strict();
+export const CognitionOrganizationResponseSchema = z.object({
+  cognitionId: WorkshopIdSchema,
+  topics: z.array(CognitionTopicSchema).max(COGNITION_ORGANIZATION_PAGE_MAX),
+  collections: z.array(CognitionCollectionSchema).max(COGNITION_ORGANIZATION_PAGE_MAX),
+  deliveryExceptions: z.array(z.object({
+    agentRegistrationId: WorkshopIdSchema,
+    decision: z.enum(['ALLOW', 'DENY']),
+  }).strict()).max(COGNITION_ORGANIZATION_PAGE_MAX),
+  nextCursor: z.string().min(1).max(COGNITION_ORGANIZATION_CURSOR_MAX_CHARS).nullable(),
+}).strict();
+export type CognitionOrganizationResponse = z.infer<typeof CognitionOrganizationResponseSchema>;
+const CognitionOrganizationNameRequestSchema = z.object({
+  displayName: CognitionOrganizationNameSchema,
+}).strict();
+export const CognitionOrganizationCreateRequestSchema = CognitionOrganizationNameRequestSchema.extend({
+  idempotencyKey: z.string().min(1).max(512),
+}).strict();
+export const CognitionDeliveryExceptionRequestSchema = z.object({
+  decision: z.enum(['INHERIT', 'ALLOW', 'DENY']),
+}).strict();
 
 export const BrowserCognitionCommandRequestSchema = z.object({
   operation: CognitionCommandKindSchema,
@@ -73,22 +208,11 @@ export const BrowserCognitionCommandRequestSchema = z.object({
   }
 });
 
-export const BrowserCognitionFinalResultSchema = z.enum([
-  'SAVED',
-  'SAVED_WITH_LIMITS',
-  'NO_CHANGE',
-  'NEEDS_TARGET',
-  'MODEL_SETUP_REQUIRED',
-  'MODEL_PERMISSION_REQUIRED',
-  'CONFLICT_RETRY_REQUIRED',
-  'REFUSED',
-  'FAILED',
-]);
 export const BrowserCognitionCommandResponseSchema = z.object({
   outcome: z.enum(['FINAL', 'PROCESSING']),
   operationId: z.string().min(1),
   commandId: z.string().min(1),
-  finalResult: BrowserCognitionFinalResultSchema.nullable(),
+  finalResult: ExplicitCommandResultSchema.nullable(),
   cognitionId: z.string().min(1).nullable(),
   detailCode: z.string().min(1).nullable(),
   userAction: z.object({ zh: z.string().min(1), en: z.string().min(1) }).strict().nullable(),

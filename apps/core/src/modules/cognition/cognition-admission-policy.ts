@@ -6,17 +6,16 @@ import {
   CognitionModelEvidenceTimeSchema,
   CognitionInterpretationBatchSchema,
   CognitionModelPermanentFailure,
-  temporalValidityEquals,
   type CognitionModelCandidateRevision,
   type CognitionInterpretationBatch,
   type CognitionModelRequest,
   type CognitionModelSpanRole,
 } from './cognition-model-port.js';
+import { temporalValidityEquals } from './cognition-domain-contract.js';
 import {
   CognitionStateCorrupt,
   SOURCE_ROLE_ALLOWED_TYPES,
   TYPE_ALLOWED_INFLUENCE,
-  cognitionProposalIdentity,
   distillationSubjectKey,
   type CognitionTargetSpanRef,
   type DistillationSubjectRef,
@@ -34,6 +33,7 @@ import type { CognitionSourceProvenancePolicy } from './cognition-source-provena
 import {
   CognitionHeadConflict,
   USER_CONFIRMATION_REQUIRED_TYPES,
+  cognitionProposalIdentity,
   digestOfStatement,
   type AdmittedInterpretation,
   type ProposalDecision,
@@ -125,7 +125,6 @@ export class CognitionAdmissionPolicy {
     operation: CognitionOperationRecord,
     candidate: AdmittedInterpretation,
     nowMs: number,
-    reasonCode = 'WORKSHOP_REVIEW_REQUIRED',
   ): string {
     const identity = cognitionProposalIdentity({
       sourceRevisionIds: candidate.citedRevisionIds,
@@ -142,6 +141,7 @@ export class CognitionAdmissionPolicy {
         proposalId,
         proposalIdentity: identity,
         operationId: operation.operationId,
+        interpretationId: candidate.interpretation.interpretationId,
         canonicalStatement: candidate.interpretation.statement,
         statementDigest: digestOfStatement(candidate.interpretation.statement),
         type: candidate.interpretation.proposedType,
@@ -161,7 +161,7 @@ export class CognitionAdmissionPolicy {
       operationId: operation.operationId,
       proposalId,
       decision: existing === null ? 'DEFERRED' : 'DUPLICATE',
-      reasonCode: existing === null ? reasonCode : 'DUPLICATE_PROPOSAL_IDENTITY',
+      reasonCode: existing === null ? 'WORKSHOP_REVIEW_REQUIRED' : 'DUPLICATE_PROPOSAL_IDENTITY',
       explanation: null,
       resultCognitionId: existing?.cognitionId ?? null,
       resultRevisionId: null,
@@ -237,17 +237,46 @@ export class CognitionAdmissionPolicy {
       createdAtMs: nowMs,
     });
     this.dependencies.repository.attachProposalAdmissionDecision(proposalId, admissionDecisionId);
-    // F1-07: a verified scoped variant or obvious WorldClaim contradiction
-    // lands as a relation row alongside the new cognition — never a merge.
-    if (decision.relation !== null) {
-      this.dependencies.repository.insertSemanticRelation({
-        relationId: randomUUID(),
+    const candidate = decision.relationCandidate;
+    if (candidate !== null) {
+      this.dependencies.repository.insertRelationCandidate({
+        candidateId: candidate.candidateId,
+        interpretationId: decision.admitted.interpretation.interpretationId,
+        operationId: operation.operationId,
+        fromProposalId: proposalId,
+        fromCognitionId: decision.cognitionId,
         fromRevisionId: decision.revisionId,
-        toRevisionId: decision.relation.relatedRevisionId,
-        relation: decision.relation.kind,
+        toRevisionId: candidate.relatedRevisionId,
+        relationType: candidate.kind,
+        confidence: candidate.confidence,
+        explanation: candidate.explanation,
+        state: candidate.admitted ? 'PROPOSED' : 'REJECTED',
+        decisionReasonCode: candidate.rejectionReasonCode,
+        createdAtMs: nowMs,
+      });
+    }
+    // An admitted candidate lands as one revision-bound relation alongside
+    // the new cognition. Admission remains the only final-decision owner.
+    if (candidate?.admitted) {
+      const relationId = randomUUID();
+      this.dependencies.repository.insertSemanticRelation({
+        relationId,
+        fromRevisionId: decision.revisionId,
+        toRevisionId: candidate.relatedRevisionId,
+        relation: candidate.kind,
+        explanation: candidate.explanation,
         admissionDecisionId,
         createdByOperationId: operation.operationId,
         createdAtMs: nowMs,
+      });
+      this.dependencies.repository.acceptRelationCandidate({
+        candidateId: candidate.candidateId,
+        fromProposalId: proposalId,
+        fromCognitionId: decision.cognitionId,
+        fromRevisionId: decision.revisionId,
+        admissionDecisionId,
+        relationId,
+        updatedAtMs: nowMs,
       });
     }
     this.dependencies.lexicalReceipts.recordProjectionWork({
@@ -414,6 +443,7 @@ export class CognitionAdmissionPolicy {
       proposalId,
       proposalIdentity: identity,
       operationId,
+      interpretationId: admitted.interpretation.interpretationId,
       canonicalStatement: admitted.interpretation.statement,
       statementDigest: digestOfStatement(admitted.interpretation.statement),
       type: admitted.interpretation.proposedType,

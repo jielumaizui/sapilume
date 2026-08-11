@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
-import { CognitionTypeSchema } from '../../modules/cognition/cognition-model-port.js';
+import { CognitionTypeSchema } from '../../modules/cognition/cognition-domain-contract.js';
 import type {
   CognitionHeadIdentity,
   ExclusiveSourceCognition,
@@ -318,6 +318,27 @@ export class CognitionSourceDeletionRepository {
           payload,
         ).changes;
         if (changed !== rows.length) throw new CognitionStateCorrupt();
+        const previousRevisionIds = JSON.stringify(rows.map((row) => row.expectedRevisionId));
+        this.db.run(
+          `UPDATE cg_relations SET lifecycle_state = 'HISTORICAL'
+           WHERE lifecycle_state = 'ACTIVE'
+             AND (from_revision_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+               OR to_revision_id IN (SELECT CAST(value AS TEXT) FROM json_each(?)))`,
+          previousRevisionIds,
+          previousRevisionIds,
+        );
+        this.db.run(
+          `UPDATE cg_relation_candidates SET state = 'HISTORICAL', updated_at_ms = ?
+           WHERE state = 'ACCEPTED' AND accepted_relation_id IN (
+             SELECT relation_id FROM cg_relations
+             WHERE lifecycle_state = 'HISTORICAL'
+               AND (from_revision_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+                 OR to_revision_id IN (SELECT CAST(value AS TEXT) FROM json_each(?)))
+           )`,
+          input.createdAtMs,
+          previousRevisionIds,
+          previousRevisionIds,
+        );
       }
       this.advanceOwnerWatermark();
       this.readModels.recordOwnerChanges(input.items.map((item) => ({
@@ -332,7 +353,9 @@ export class CognitionSourceDeletionRepository {
 
   private advanceOwnerWatermark(): void {
     if (this.db.run(
-      'UPDATE cg_owner_state SET watermark = watermark + 1 WHERE owner_id = 1',
+      `UPDATE cg_owner_state
+       SET watermark = watermark + 1, context_watermark = context_watermark + 1
+       WHERE owner_id = 1`,
     ).changes !== 1) throw new CognitionStateCorrupt();
   }
 }

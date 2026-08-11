@@ -29,11 +29,22 @@ export const ContextDeliveryOutcomeSchema = z.enum([
 ]);
 export type ContextDeliveryOutcome = z.infer<typeof ContextDeliveryOutcomeSchema>;
 
+export const CommittedContextDeliveryOutcomeSchema = z.enum([
+  'PREPARED',
+  'EMPTY',
+  'INDEX_STALE',
+  'UNAVAILABLE',
+  'REJECTED',
+]);
+export type CommittedContextDeliveryOutcome = z.infer<
+  typeof CommittedContextDeliveryOutcomeSchema
+>;
+
 export const ContextDeliveryResultSchema = z
   .object({
     deliveryId: z.string().min(1),
     runId: z.string().min(1),
-    outcome: ContextDeliveryOutcomeSchema,
+    outcome: CommittedContextDeliveryOutcomeSchema,
     contextPackIdentity: z.string().min(1).nullable(),
     durationMs: z.number().int().nonnegative(),
   })

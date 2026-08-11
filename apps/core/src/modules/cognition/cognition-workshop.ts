@@ -1,0 +1,197 @@
+import { z } from 'zod';
+import { utf8ByteLength } from './cognition-domain-contract.js';
+import {
+  COGNITION_WORKSHOP_ARTIFACT_KINDS,
+  COGNITION_WORKSHOP_PAGE_DEFAULT,
+  COGNITION_WORKSHOP_PAGE_MAX,
+  COGNITION_WORKSHOP_CURSOR_MAX_CHARS,
+  COGNITION_WORKSHOP_CURSOR_MAX_DECODED_BYTES,
+  COGNITION_WORKSHOP_ID_MAX_CHARS,
+  cognitionWorkshopOperationReasonCode,
+  type BoundedWorkshopText,
+  type CognitionWorkshopArtifact,
+  type CognitionWorkshopCursor,
+  type CognitionWorkshopDetail,
+  type CognitionWorkshopRepository,
+} from './cognition-workshop-contract.js';
+
+const RowIdSchema = z.string().regex(/^(0|[1-9][0-9]{0,18})$/u);
+const CursorSchema = z.object({
+  version: z.literal(1),
+  operationId: z.string().min(1).max(COGNITION_WORKSHOP_ID_MAX_CHARS),
+  snapshot: z.object({
+    modelCallHighRowId: RowIdSchema,
+    interpretationHighRowId: RowIdSchema,
+    proposalHighRowId: RowIdSchema,
+    relationCandidateHighRowId: RowIdSchema,
+    admissionHighRowId: RowIdSchema,
+  }).strict(),
+  createdAtMs: z.number().int().nonnegative(),
+  artifactKind: z.enum(COGNITION_WORKSHOP_ARTIFACT_KINDS),
+  artifactId: z.string().min(1).max(COGNITION_WORKSHOP_ID_MAX_CHARS),
+}).strict();
+
+export class CognitionWorkshopCursorInvalid extends Error {}
+
+function boundedText(value: string | null, maxBytes: number): BoundedWorkshopText {
+  if (value === null) return { value: null, truncated: false };
+  if (utf8ByteLength(value) <= maxBytes) return { value, truncated: false };
+  let bytes = 0;
+  let result = '';
+  for (const scalar of value) {
+    const width = utf8ByteLength(scalar);
+    if (bytes + width > maxBytes) break;
+    result += scalar;
+    bytes += width;
+  }
+  return { value: result, truncated: true };
+}
+
+function decodeCursor(value: string | null): CognitionWorkshopCursor | null {
+  if (value === null) return null;
+  if (value.length > COGNITION_WORKSHOP_CURSOR_MAX_CHARS || !/^[A-Za-z0-9_-]+$/u.test(value)) {
+    throw new CognitionWorkshopCursorInvalid();
+  }
+  try {
+    const decoded = Buffer.from(value, 'base64url');
+    if (decoded.byteLength > COGNITION_WORKSHOP_CURSOR_MAX_DECODED_BYTES) {
+      throw new CognitionWorkshopCursorInvalid();
+    }
+    const parsed = CursorSchema.safeParse(JSON.parse(decoded.toString('utf8')));
+    if (parsed.success) return parsed.data;
+  } catch {
+    // The stable typed error is emitted below.
+  }
+  throw new CognitionWorkshopCursorInvalid();
+}
+
+const encodeCursor = (cursor: CognitionWorkshopCursor | null): string | null => cursor === null
+  ? null
+  : Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
+
+/** Cognition-owned content-safe process view; HTTP only serializes this DTO. */
+export class CognitionWorkshop {
+  constructor(private readonly repository: CognitionWorkshopRepository) {}
+
+  inspect(
+    operationId: string,
+    input: { readonly cursor?: string | null; readonly limit?: number } = {},
+  ): CognitionWorkshopDetail | null {
+    if (operationId.length < 1 || operationId.length > COGNITION_WORKSHOP_ID_MAX_CHARS) {
+      throw new CognitionWorkshopCursorInvalid();
+    }
+    const limit = input.limit ?? COGNITION_WORKSHOP_PAGE_DEFAULT;
+    if (!Number.isInteger(limit) || limit < 1 || limit > COGNITION_WORKSHOP_PAGE_MAX) {
+      throw new CognitionWorkshopCursorInvalid();
+    }
+    const cursor = decodeCursor(input.cursor ?? null);
+    if (cursor !== null && cursor.operationId !== operationId) {
+      throw new CognitionWorkshopCursorInvalid();
+    }
+    const process = this.repository.readWorkshopProcess(operationId, cursor, limit);
+    if (process === null) return null;
+    const { operation } = process;
+    const attempt = Math.max(1, operation.retryCount + 1);
+    const failureReasonCode = cognitionWorkshopOperationReasonCode(
+      operation.failureCode ?? operation.lastErrorCode,
+    );
+    const terminalReasonCode = failureReasonCode
+      ?? cognitionWorkshopOperationReasonCode(process.finalDetailCode);
+    return {
+      operationId,
+      trigger: {
+        triggerId: operation.triggerId,
+        triggerKind: operation.triggerKind,
+        sourceId: operation.sourceId,
+        sourceRevisionId: operation.sourceRevisionId,
+        createdAtMs: operation.triggerCreatedAtMs,
+        requestIdFingerprint: operation.requestIdFingerprint,
+      },
+      operation: {
+        kind: operation.triggerKind,
+        state: operation.state,
+        attempt,
+        createdAtMs: operation.createdAtMs,
+        startedAtMs: operation.startedAtMs,
+        finishedAtMs: operation.finishedAtMs,
+        deadlineMs: operation.waitingDeadlineMs,
+        terminalReasonCode,
+      },
+      failure: failureReasonCode === null ? null : {
+        stage: 'OPERATION',
+        errorCode: failureReasonCode,
+        retryable: operation.state === 'retry_pending',
+        attempt,
+        safeMessage: boundedText(null, 1024),
+        userAction: boundedText(null, 1024),
+      },
+      artifacts: process.artifacts.map((artifact): CognitionWorkshopArtifact => {
+        switch (artifact.kind) {
+          case 'MODEL_CALL':
+            return {
+              kind: artifact.kind,
+              modelCallId: artifact.record.modelCallId,
+              role: artifact.record.modelRole,
+              modelProfileFingerprint: artifact.record.modelProfileFingerprint,
+              attempt: artifact.record.httpAttempts,
+              durationMs: artifact.record.latencyMs,
+              outcome: artifact.record.status,
+              inputTokenCount: artifact.record.inputTokenCount,
+              outputTokenCount: artifact.record.outputTokenCount,
+              costMicrounits: artifact.record.costMicrounits,
+            };
+          case 'INTERPRETATION':
+            return {
+              kind: artifact.kind,
+              interpretationId: artifact.record.interpretationId,
+              proposedType: artifact.record.proposedType,
+              applicabilitySummary: boundedText(artifact.record.applicability.summary, 512),
+              allowedInfluence: artifact.record.proposedAllowedInfluence,
+              temporalValidity: artifact.record.temporalValidity,
+              assertionStatus: artifact.record.assertionStatus,
+              confidence: 1 - artifact.record.uncertainty,
+              rationaleSummary: boundedText(artifact.record.rationaleSummary, 512),
+            };
+          case 'PROPOSAL':
+            return {
+              kind: artifact.kind,
+              proposalId: artifact.record.proposalId,
+              statement: boundedText(artifact.record.statement, 4096),
+              type: artifact.record.type,
+              applicabilitySummary: boundedText(artifact.record.applicability.summary, 512),
+              allowedInfluence: artifact.record.allowedInfluence,
+              temporalValidity: artifact.record.temporalValidity,
+              uncertainty: artifact.record.uncertainty,
+              evidenceSpans: artifact.record.evidenceSpans,
+              disposition: artifact.record.disposition,
+            };
+          case 'RELATION_CANDIDATE':
+            return {
+              kind: artifact.kind,
+              candidateId: artifact.record.candidateId,
+              fromCognitionId: artifact.record.fromCognitionId,
+              fromRevisionId: artifact.record.fromRevisionId,
+              toCognitionId: artifact.record.toCognitionId,
+              toRevisionId: artifact.record.toRevisionId,
+              relationType: artifact.record.relationType,
+              confidence: artifact.record.confidence,
+              explanation: boundedText(artifact.record.explanation, 1024),
+              state: artifact.record.state,
+            };
+          case 'ADMISSION':
+            return {
+              kind: artifact.kind,
+              admissionId: artifact.record.admissionId,
+              decision: artifact.record.decision,
+              reasonCode: artifact.record.reasonCode,
+              explanation: boundedText(artifact.record.explanation, 1024),
+              resultCognitionId: artifact.record.resultCognitionId,
+              resultRevisionId: artifact.record.resultRevisionId,
+              createdAtMs: artifact.record.createdAtMs,
+            };
+        }
+      }),
+      nextCursor: encodeCursor(process.nextCursor),
+    };
+  }
+}

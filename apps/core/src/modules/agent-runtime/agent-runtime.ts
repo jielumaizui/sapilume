@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type {
-  ContextDeliveryOutcome,
+  CommittedContextDeliveryOutcome,
   ContextDeliveryResult,
   RunCoordinationRecord,
 } from './agent-runtime-contract.js';
-import { ContextIndexStale } from '../context/context.js';
+import { ContextCommitRejected } from '../context/context.js';
 import {
   ContextDeadlineExceeded,
+  ContextIndexStale,
+  ContextSelectionRejected,
+  ContextSelectionUnavailable,
   type ContextPort,
   type PreparedContextPack,
 } from '../context/context-contract.js';
@@ -33,7 +36,7 @@ export class AgentRuntimeStateCorrupt extends Error {
 export class AgentRuntimeCommitRejected extends Error {
   readonly code = 'AGENT_RUNTIME_COMMIT_REJECTED';
 
-  constructor() {
+  constructor(readonly outcome: 'REJECTED' | 'STALE_AGENT_SESSION') {
     super('The Context build no longer belongs to an open connector turn');
     this.name = 'AgentRuntimeCommitRejected';
   }
@@ -55,17 +58,18 @@ export interface AgentRuntimeRepository {
   insertRunWithDelivery(
     record: Omit<RunCoordinationRecord, 'runStopResult'>,
     delivery: {
-      outcome: ContextDeliveryOutcome;
+      outcome: CommittedContextDeliveryOutcome;
       contextPackIdentity: string | null;
       durationMs: number;
       content: string | null;
     },
+    assertCommitAllowed: () => void,
   ): TurnDelivery;
   /** Called only inside Context's transaction after Context has persisted ct_*. */
   insertRunWithDeliveryInContextTransaction(
     record: Omit<RunCoordinationRecord, 'runStopResult'>,
     delivery: {
-      outcome: ContextDeliveryOutcome;
+      outcome: CommittedContextDeliveryOutcome;
       contextPackIdentity: string | null;
       durationMs: number;
       content: string | null;
@@ -82,7 +86,7 @@ export interface AgentRuntimeRepository {
   listOpenRuns(limit: number): readonly RunCoordinationRecord[];
   insertDeliveryResult(input: {
     runId: string;
-    outcome: ContextDeliveryOutcome;
+    outcome: CommittedContextDeliveryOutcome;
     contextPackIdentity: string | null;
     durationMs: number;
   }): ContextDeliveryResult;
@@ -118,17 +122,43 @@ export interface TurnDelivery {
   readonly content: string | null;
 }
 
+/** A deadline result is returned to the connector but is never canonical Run state. */
+export interface TransientContextTimeout {
+  readonly transient: true;
+  readonly outcome: 'TIMEOUT';
+  readonly durationMs: number;
+}
+
+type NoPackDelivery = {
+  readonly outcome: 'INDEX_STALE' | 'UNAVAILABLE' | 'REJECTED';
+  readonly contextPackIdentity: null;
+  readonly durationMs: number;
+  readonly content: null;
+};
+
+type PreparedDelivery = {
+  readonly outcome: 'PREPARED' | 'EMPTY';
+  readonly contextPackIdentity: string;
+  readonly durationMs: number;
+  readonly content: string;
+};
+
 export interface RunStopResult {
   readonly outcome: 'UNSUPPORTED_BY_CONNECTOR';
   readonly detail: string;
 }
 
 /**
- * One RunCoordinationRecord per observed turn with CONTEXT_DELIVERY permission,
- * a bounded Context build, and an honest RunStop result. It never stores prompt
- * content and never pretends to control the Codex internal loop.
+ * One canonical RunCoordinationRecord for a Context result completed before its
+ * deadline. TIMEOUT stays transient and leaves no Pack, Run or Delivery row.
+ * This module never stores prompt content or pretends to control Codex internals.
  */
 export class AgentRuntime {
+  private readonly inFlightTurns = new Map<
+    string,
+    Promise<TurnDelivery | TransientContextTimeout>
+  >();
+
   constructor(
     private readonly repository: AgentRuntimeRepository,
     private readonly context: ContextPort,
@@ -193,7 +223,10 @@ export class AgentRuntime {
     return this.repository.listOpenRuns(limit);
   }
 
-  explanationSummary(record: RunCoordinationRecord, delivery: ContextDeliveryResult): ContextExplanationSummary | null {
+  explanationSummary(
+    record: RunCoordinationRecord,
+    delivery: ContextDeliveryResult,
+  ): ContextExplanationSummary | null {
     return delivery.contextPackIdentity === null
       ? null
       : this.context.explanationSummary({
@@ -211,8 +244,25 @@ export class AgentRuntime {
    */
   async beginTurnAndDeliverContext(
     input: BeginTurnInput,
-    commitAllowed: () => boolean,
-  ): Promise<TurnDelivery> {
+    commitDisposition: () => 'ALLOWED' | 'REJECTED' | 'STALE_AGENT_SESSION',
+  ): Promise<TurnDelivery | TransientContextTimeout> {
+    const active = this.inFlightTurns.get(input.turnId);
+    if (active !== undefined) return active;
+    const delivery = this.deliverTurn(input, commitDisposition);
+    this.inFlightTurns.set(input.turnId, delivery);
+    try {
+      return await delivery;
+    } finally {
+      if (this.inFlightTurns.get(input.turnId) === delivery) {
+        this.inFlightTurns.delete(input.turnId);
+      }
+    }
+  }
+
+  private async deliverTurn(
+    input: BeginTurnInput,
+    commitDisposition: () => 'ALLOWED' | 'REJECTED' | 'STALE_AGENT_SESSION',
+  ): Promise<TurnDelivery | TransientContextTimeout> {
     const frozen = await this.findRunForTurn(input.turnId);
     if (frozen !== null) {
       return frozen;
@@ -222,28 +272,48 @@ export class AgentRuntime {
     const deadlineMs = performance.now() + this.effectiveTimeoutMs();
     const runId = randomUUID();
     const build = await this.buildWithBudget(input, runId, startedAt, deadlineMs);
-    // No asynchronous work may occur between this authoritative lifecycle
-    // check and the synchronous SQLite transaction below. Delete and Agent
-    // switch therefore cannot close the turn and then be overwritten by this
-    // older build.
-    if (!commitAllowed()) {
-      throw new AgentRuntimeCommitRejected();
-    }
+    if ('timedOut' in build) return this.resolveTimeout(input.turnId, startedAt);
     try {
       const record = this.newRunRecord(input, runId);
       if (build.prepared === null) {
-        return this.repository.insertRunWithDelivery(record, build.delivery);
-      }
-      try {
-        return this.context.commit(build.prepared, () => this.repository.insertRunWithDeliveryInContextTransaction(
+        return await this.commitNoPack(
+          input.turnId,
           record,
           build.delivery,
-        ));
+          commitDisposition,
+          startedAt,
+          deadlineMs,
+        );
+      }
+      try {
+        return this.context.commit(build.prepared, () => {
+          // Synchronous inside the Pack+Run transaction: session or deletion
+          // changes cannot interleave after this check and before commit.
+          this.assertCommitAllowed(commitDisposition);
+          return this.repository.insertRunWithDeliveryInContextTransaction(record, build.delivery);
+        });
       } catch (error) {
         if (error instanceof ContextDeadlineExceeded) {
-          return this.repository.insertRunWithDelivery(
+          return this.resolveTimeout(input.turnId, startedAt);
+        }
+        if (error instanceof ContextIndexStale) {
+          return await this.commitNoPack(
+            input.turnId,
             record,
-            this.noPackDelivery(startedAt, 'TIMEOUT').delivery,
+            this.noPackDelivery(startedAt, 'INDEX_STALE').delivery,
+            commitDisposition,
+            startedAt,
+            deadlineMs,
+          );
+        }
+        if (error instanceof ContextCommitRejected) {
+          return await this.commitNoPack(
+            input.turnId,
+            record,
+            this.noPackDelivery(startedAt, 'REJECTED').delivery,
+            commitDisposition,
+            startedAt,
+            deadlineMs,
           );
         }
         throw error;
@@ -264,10 +334,11 @@ export class AgentRuntime {
     runId: string,
     startedAt: number,
     deadlineMs: number,
-  ): Promise<{
-    prepared: PreparedContextPack | null;
-    delivery: { outcome: ContextDeliveryOutcome; contextPackIdentity: string | null; durationMs: number; content: string | null };
-  }> {
+  ): Promise<
+    | { readonly prepared: PreparedContextPack; readonly delivery: PreparedDelivery }
+    | { readonly prepared: null; readonly delivery: NoPackDelivery }
+    | { readonly timedOut: true }
+  > {
     const request = {
       runId,
       userId: input.userId,
@@ -283,12 +354,9 @@ export class AgentRuntime {
       deadlineMs,
     };
     try {
-      const prepared = await this.withTimeout(
-        Promise.resolve().then(() => this.context.prepare(request)),
-        Math.max(0, deadlineMs - performance.now()),
-      );
+      const prepared = await this.context.prepare(request);
       if (performance.now() >= deadlineMs) {
-        throw new ContextBuildTimeout();
+        throw new ContextDeadlineExceeded();
       }
       return {
         prepared,
@@ -301,11 +369,17 @@ export class AgentRuntime {
         },
       };
     } catch (error) {
-      if (error instanceof ContextBuildTimeout || error instanceof ContextDeadlineExceeded) {
-        return this.noPackDelivery(startedAt, 'TIMEOUT');
+      if (error instanceof ContextDeadlineExceeded) {
+        return { timedOut: true };
       }
       if (error instanceof ContextIndexStale) {
         return this.noPackDelivery(startedAt, 'INDEX_STALE');
+      }
+      if (error instanceof ContextSelectionRejected) {
+        return this.noPackDelivery(startedAt, 'REJECTED');
+      }
+      if (error instanceof ContextSelectionUnavailable) {
+        return this.noPackDelivery(startedAt, 'UNAVAILABLE');
       }
       throw new AgentRuntimeStateCorrupt(error);
     }
@@ -313,15 +387,62 @@ export class AgentRuntime {
 
   private noPackDelivery(
     startedAt: number,
-    outcome: 'TIMEOUT' | 'INDEX_STALE' | 'UNAVAILABLE' | 'REJECTED',
-  ): { prepared: null; delivery: { outcome: ContextDeliveryOutcome; contextPackIdentity: null; durationMs: number; content: null } } {
-    return { prepared: null, delivery: { outcome, contextPackIdentity: null, durationMs: Date.now() - startedAt, content: null } };
+    outcome: NoPackDelivery['outcome'],
+  ): { readonly prepared: null; readonly delivery: NoPackDelivery } {
+    return {
+      prepared: null,
+      delivery: {
+        outcome,
+        contextPackIdentity: null,
+        durationMs: Date.now() - startedAt,
+        content: null,
+      },
+    };
+  }
+
+  private async resolveTimeout(
+    turnId: string,
+    startedAt: number,
+  ): Promise<TurnDelivery | TransientContextTimeout> {
+    const winner = await this.findRunForTurn(turnId);
+    return winner ?? {
+      transient: true,
+      outcome: 'TIMEOUT',
+      durationMs: Date.now() - startedAt,
+    };
+  }
+
+  private async commitNoPack(
+    turnId: string,
+    record: Omit<RunCoordinationRecord, 'runStopResult'>,
+    delivery: NoPackDelivery,
+    commitDisposition: () => 'ALLOWED' | 'REJECTED' | 'STALE_AGENT_SESSION',
+    startedAt: number,
+    deadlineMs: number,
+  ): Promise<TurnDelivery | TransientContextTimeout> {
+    try {
+      return this.repository.insertRunWithDelivery(record, delivery, () => {
+        if (performance.now() >= deadlineMs) throw new ContextDeadlineExceeded();
+        this.assertCommitAllowed(commitDisposition);
+        if (performance.now() >= deadlineMs) throw new ContextDeadlineExceeded();
+      });
+    } catch (error) {
+      if (error instanceof ContextDeadlineExceeded) return this.resolveTimeout(turnId, startedAt);
+      throw error;
+    }
   }
 
   private effectiveTimeoutMs(): number {
     return typeof this.contextTimeoutMs === 'function'
       ? this.contextTimeoutMs()
       : this.contextTimeoutMs;
+  }
+
+  private assertCommitAllowed(
+    commitDisposition: () => 'ALLOWED' | 'REJECTED' | 'STALE_AGENT_SESSION',
+  ): void {
+    const outcome = commitDisposition();
+    if (outcome !== 'ALLOWED') throw new AgentRuntimeCommitRejected(outcome);
   }
 
   private newRunRecord(
@@ -343,22 +464,6 @@ export class AgentRuntime {
     };
   }
 
-  private withTimeout<T>(operation: Promise<T>, timeoutMs: number): Promise<T> {
-    return new Promise((resolveRun, rejectRun) => {
-      const timer = setTimeout(() => rejectRun(new ContextBuildTimeout()), timeoutMs);
-      operation.then(
-        (value) => {
-          clearTimeout(timer);
-          resolveRun(value);
-        },
-        (error: unknown) => {
-          clearTimeout(timer);
-          rejectRun(error instanceof Error ? error : new Error(String(error)));
-        },
-      );
-    });
-  }
-
   /**
    * RunStop for a Codex turn: the Codex connector cannot interrupt an
    * in-flight turn (RUN_BOUNDARY only), so the result is the honest
@@ -374,13 +479,6 @@ export class AgentRuntime {
     return result;
   }
 
-}
-
-class ContextBuildTimeout extends Error {
-  constructor() {
-    super('context build timeout');
-    this.name = 'ContextBuildTimeout';
-  }
 }
 
 function isUniqueConflict(error: unknown): boolean {

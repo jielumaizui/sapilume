@@ -5,7 +5,6 @@ import type {
   OwnerWorkFailure,
   OwnerWorkParticipant,
 } from '../../support/durable-work/owner-work-contract.js';
-import type { EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
 import {
   COGNITION_AUTOMATIC_PROCESSOR_VERSION,
   COGNITION_AUTOMATIC_WINDOW_PRIORITY,
@@ -36,6 +35,15 @@ import { CognitionAutomaticWorker } from './cognition-automatic-worker.js';
 import { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import { CognitionRelationPolicy } from './cognition-relation-policy.js';
 import { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
+import { CognitionOrganization } from './cognition-organization.js';
+import { CognitionWorkshop } from './cognition-workshop.js';
+import type { CognitionWorkshopDetail } from './cognition-workshop-contract.js';
+import type {
+  CognitionCollection,
+  CognitionDeliveryException,
+  CognitionOrganizationView,
+  CognitionTopic,
+} from './cognition-organization-contract.js';
 import {
   type CognitionOrchestrationOwnerPort,
 } from './cognition-orchestration-internals.js';
@@ -43,8 +51,6 @@ import {
 export type { CognitionDependencies } from './cognition-dependencies.js';
 import type {
   CognitionHeadIdentity,
-  CognitionOperationRecord,
-  CognitionInterpretationRecord,
   DistillationStateRecord,
   ExclusiveSourceCognition,
   ExclusiveSourceCognitionSnapshot,
@@ -105,16 +111,11 @@ export {
 // ---------------------------------------------------------------------------
 
 /**
- * Automatic-admission rule (design §13.1): these user types need an explicit
- * user confirmation; an automatic window is none, so at least one cited USER
- * span is required.
- */
-/**
  * Cognition (detailed design §9, implementation plan §11 F1-05): the single
- * owner of cg_* truth. Browser, Codex MCP and (F1-06) the Hook-detected
- * explicit intent all enter through `submit`; the MODEL lane claims
- * cg_operations, and the delete-barrier participant discards in-flight work
- * of a deleted source. The model call never holds a SQLite transaction; the
+ * owner of cg_* truth. Browser, Codex MCP and Hook-detected explicit intent
+ * all enter through `submit`; the MODEL lane owns cg_operations, and the
+ * delete-barrier participant discards in-flight work of a deleted source.
+ * The model call never holds a SQLite transaction; the
  * commit transaction re-checks evidence, the deletion barrier, the frozen
  * permission snapshot, the proposal identity and the expected head.
  */
@@ -128,6 +129,8 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   private readonly automatic: CognitionAutomaticWorker;
   private readonly direct: CognitionDirectCommandCoordinator;
   private readonly explicit: CognitionExplicitCoordinator;
+  private readonly organization: CognitionOrganization;
+  private readonly workshop: CognitionWorkshop;
 
   constructor(private readonly dependencies: CognitionDependencies) {
     const owner: CognitionOrchestrationOwnerPort = {
@@ -168,6 +171,44 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       repository: dependencies.repository,
       sourceEvidence: dependencies.sourceEvidence,
     });
+    this.organization = new CognitionOrganization(dependencies.organizationRepository, dependencies.userId);
+    this.workshop = new CognitionWorkshop(dependencies.workshopRepository);
+  }
+
+  createTopic(displayName: string, cognitionId: string, idempotencyKey: string): CognitionTopic {
+    return this.organization.createTopic(displayName, cognitionId, idempotencyKey);
+  }
+
+  removeTopicMembership(topicId: string, cognitionId: string): void {
+    this.organization.removeTopicMembership(topicId, cognitionId);
+  }
+
+  createCollection(
+    displayName: string,
+    cognitionId: string | null,
+    idempotencyKey: string,
+  ): CognitionCollection {
+    return this.organization.createCollection(displayName, cognitionId, idempotencyKey);
+  }
+
+
+  removeCollectionItem(collectionId: string, cognitionId: string): void {
+    this.organization.removeCollectionItem(collectionId, cognitionId);
+  }
+
+  setDeliveryException(
+    cognitionId: string,
+    agentRegistrationId: string,
+    decision: CognitionDeliveryException,
+  ): void {
+    this.organization.setDeliveryException(cognitionId, agentRegistrationId, decision);
+  }
+
+  cognitionOrganization(
+    cognitionId: string,
+    input?: { readonly cursor: string | null; readonly limit: number },
+  ): CognitionOrganizationView | null {
+    return this.organization.inspect(cognitionId, input);
   }
 
   async exclusiveSourceDeletionSnapshot(sourceId: string): Promise<ExclusiveSourceCognitionSnapshot | null> {
@@ -205,6 +246,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       processorVersion: 'global-source-cascade-v1',
       priority: COGNITION_EXPLICIT_COMMAND_PRIORITY,
       createdAtMs: input.createdAtMs,
+      requestIdFingerprint: createHash('sha256').update(input.operationId, 'utf8').digest('hex'),
     });
     this.dependencies.repository.insertOperation({
       operationId: input.operationId,
@@ -276,6 +318,9 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         processorVersion: COGNITION_PROCESSOR_VERSION,
         priority: COGNITION_EXPLICIT_COMMAND_PRIORITY,
         createdAtMs: now,
+        requestIdFingerprint: createHash('sha256')
+          .update(`${input.channel}\0${input.callerIdempotencyKey}`, 'utf8')
+          .digest('hex'),
       });
       this.dependencies.repository.insertOperation({
         operationId,
@@ -381,31 +426,11 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
    * boundary facts and final state; neither prompts nor private model traces
    * are part of this read surface.
    */
-  inspectOperation(operationId: string): {
-    readonly operation: CognitionOperationRecord;
-    readonly command: CognitionCommandView | null;
-    readonly interpretations: readonly CognitionInterpretationRecord[];
-    readonly targetSpans: readonly EvidenceSpanView[];
-  } | null {
-    const operation = this.dependencies.repository.getOperation(operationId);
-    if (operation === null) return null;
-    const command = this.dependencies.repository.findCommandByOperationId(operationId);
-    if (command === null && operation.targetSpanRefs.length === 0) return null;
-    const targetSpans =
-      operation.targetSpanRefs.length === 0
-        ? []
-        : this.dependencies.sourceEvidence.read({
-            mode: 'EXACT_SPANS',
-            purpose: 'USER_INSPECTION',
-            evidenceSpanIds: operation.targetSpanRefs.map((reference) => reference.evidenceSpanId),
-          }).spans;
-    if (targetSpans.length !== operation.targetSpanRefs.length) return null;
-    return {
-      operation,
-      command: command === null ? null : this.commandView(operationId),
-      interpretations: this.dependencies.repository.listInterpretations(operationId),
-      targetSpans,
-    };
+  inspectOperation(
+    operationId: string,
+    input: { readonly cursor?: string | null; readonly limit?: number } = {},
+  ): CognitionWorkshopDetail | null {
+    return this.workshop.inspect(operationId, input);
   }
 
   /** Current Hive detail rechecks the authoritative head and its provenance. */
@@ -537,6 +562,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       priority,
       createdAtMs: now,
       subjectKey,
+      requestIdFingerprint: createHash('sha256').update(subjectKey, 'utf8').digest('hex'),
     });
     this.repository.insertOperation({
       operationId,
@@ -614,11 +640,6 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
 
   inspectContextCandidate(revisionId: string): ContextCandidateInspection | null {
     return this.contextReads.inspectCandidate(revisionId);
-  }
-
-  /** The owner commit watermark (receipt sequence the commits have written). */
-  currentWatermark(): string {
-    return String(this.dependencies.lexicalReceipts.writtenWatermark());
   }
 
   // ---- OwnerWorkParticipant (MODEL lane) ----

@@ -10,12 +10,81 @@ import type {
 } from '../../modules/context/context-contract.js';
 import { ContextStateCorrupt } from '../../modules/context/context.js';
 
-/** SQLite adapter for Context-owned ct_* state. */
+/** Context persistence plus its atomic final reads from canonical owner facts. */
 export class SqliteContextRepository implements ContextRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
   transact<T>(operation: () => T): T {
     return this.db.transaction(operation);
+  }
+
+  finalRecheck(
+    prepared: PreparedContextPack,
+    committedAtMs: number,
+  ): 'OK' | 'INDEX_STALE' | 'REJECTED' {
+    const cognitionWatermark = Number(prepared.cognitionWatermark);
+    const permissionGeneration = this.db.get<{ current_generation: number }>(
+      `SELECT current_generation FROM dl_data_use_generations
+       WHERE use_kind = 'CONTEXT_DELIVERY'`,
+    )?.current_generation;
+    if (permissionGeneration !== prepared.request.contextPermissionGeneration || this.db.get(
+      `SELECT 1 FROM dl_data_use_grants
+       WHERE use_kind = 'CONTEXT_DELIVERY' AND state = 'granted'
+         AND user_id = ? AND agent_registration_id = ?
+         AND generation = ?
+         AND source_id IS NULL AND operation_id IS NULL
+         AND processing_location IS NULL AND provider_id IS NULL AND profile_generation IS NULL
+       LIMIT 1`,
+      prepared.request.userId,
+      prepared.request.agentRegistrationId,
+      prepared.request.contextPermissionGeneration,
+    ) === undefined) return 'REJECTED';
+    const owner = this.db.get<{ watermark: number; context_watermark: number }>(
+      `SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1`,
+    );
+    if (owner === undefined || !Number.isSafeInteger(cognitionWatermark)
+      || owner.watermark !== cognitionWatermark
+      || owner.context_watermark !== prepared.contextWatermark) return 'INDEX_STALE';
+    if (prepared.items.length === 0) return 'OK';
+    const refs = JSON.stringify(prepared.items.map((item) => ({
+      cognitionId: item.cognitionId,
+      revisionId: item.revisionId,
+    })));
+    const counts = this.db.get<{ current_count: number; eligible_count: number }>(
+      `SELECT
+         COALESCE(SUM(CASE WHEN
+           cognition.current_revision_id = revision.cognitive_revision_id
+           AND cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'
+           THEN 1 ELSE 0 END), 0) AS current_count,
+         COALESCE(SUM(CASE WHEN
+           cognition.current_revision_id = revision.cognitive_revision_id
+           AND cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'
+           AND COALESCE(exception.decision, 'INHERIT') != 'DENY'
+           AND EXISTS (
+             SELECT 1 FROM json_each(revision.allowed_influence_json)
+             WHERE value = 'RETRIEVAL'
+           )
+           AND (revision.temporal_validity NOT IN ('EFFECTIVE_FROM', 'EFFECTIVE_DURING')
+                OR revision.effective_from_ms <= ?)
+           AND (revision.temporal_validity NOT IN ('EXPIRES_AT', 'EFFECTIVE_DURING')
+                OR revision.expires_at_ms > ?)
+           THEN 1 ELSE 0 END), 0) AS eligible_count
+       FROM json_each(?) AS requested
+       JOIN cg_cognitions AS cognition
+         ON cognition.cognition_id = json_extract(requested.value, '$.cognitionId')
+       JOIN cg_revisions AS revision
+         ON revision.cognitive_revision_id = json_extract(requested.value, '$.revisionId')
+        AND revision.cognition_id = cognition.cognition_id
+       LEFT JOIN cg_delivery_exceptions AS exception
+         ON exception.cognition_id = cognition.cognition_id
+        AND exception.agent_registration_id = ?`,
+      committedAtMs,
+      committedAtMs,
+      refs,
+      prepared.request.agentRegistrationId,
+    );
+    if (counts?.current_count !== prepared.items.length) return 'INDEX_STALE';
+    return counts.eligible_count === prepared.items.length ? 'OK' : 'REJECTED';
   }
 
   persist(prepared: PreparedContextPack): void {

@@ -8,8 +8,8 @@ import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type { ContextRequest } from './context-contract.js';
-import { ContextDeadlineExceeded } from './context-contract.js';
-import { Context, ContextIndexStale } from './context.js';
+import { ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
+import { Context, ContextCommitRejected } from './context.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -52,6 +52,7 @@ function revision(
     uncertainty: 0.1,
     assertion: 'USER_CONFIRMED',
     provenanceHealth: 'HEALTHY',
+    conflictNotice: null,
     revisionCreatedAtMs: 1,
     sourceIds: [],
     ...overrides,
@@ -66,6 +67,16 @@ function harness() {
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+  database.run(`UPDATE dl_data_use_generations SET current_generation = 3 WHERE use_kind = 'CONTEXT_DELIVERY'`);
+  database.run(
+    `INSERT INTO dl_data_use_grants (
+       permission_id, use_kind, user_id, agent_registration_id, source_id, operation_id,
+       processing_location, provider_id, profile_generation, state, generation,
+       retention_policy, created_at_ms, updated_at_ms
+     ) VALUES ('context-grant', 'CONTEXT_DELIVERY', 'user-1', 'agent-1', NULL, NULL,
+               NULL, NULL, NULL, 'granted', 3, 'KEEP_UNTIL_USER_DELETES', 1, 1)`,
+  );
+  database.run(`UPDATE cg_owner_state SET watermark = 7, context_watermark = 0 WHERE owner_id = 1`);
   let revisions: CurrentCognitionRevision[] = [];
   let candidateRefs: Array<{ revisionId: string; cognitionId: string }> = [];
   let appliedWatermark = '7';
@@ -74,9 +85,12 @@ function harness() {
   let monotonicNowMs = 0;
   const context = new Context({
     repository: new SqliteContextRepository(database),
-    lexicalCandidates: {
-      contextCandidates: () => candidateRefs,
-      appliedWatermark: () => appliedWatermark,
+    selector: {
+      select: async () => {
+        if (appliedWatermark !== ownerWatermark) throw new ContextIndexStale();
+        return { cognitionWatermark: appliedWatermark, contextWatermark: 0, candidateRefs };
+      },
+      close: async () => undefined,
     },
     cognition: {
       readCurrent: (ids) => revisions.filter((entry) => ids.includes(entry.revisionId)),
@@ -84,7 +98,6 @@ function harness() {
         const entry = revisions.find((candidate) => candidate.revisionId === revisionId);
         return entry === undefined ? null : { kind: 'CURRENT', revision: entry };
       },
-      currentWatermark: () => ownerWatermark,
     },
     outputBudgetChars: () => 2200,
     maxItems: () => 20,
@@ -161,20 +174,25 @@ afterEach(() => {
 });
 
 describe('global Context owner', () => {
-  it('filters temporal and influence facts once and freezes content-safe explanations', () => {
+  it('filters temporal and influence facts once and freezes content-safe explanations', async () => {
     const { database, context, setNow, setRevisions } = harness();
     const asOf = 1_700_000_000_000;
     setNow(asOf);
     setRevisions([
-      revision('directive', { type: 'UserDirective', statement: 'Always use blue.' }),
+      revision('directive', {
+        type: 'UserDirective',
+        statement: 'Always use blue.',
+        conflictNotice: 'CONFLICTING_CURRENT_COGNITION',
+      }),
       revision('expired', {
         temporalValidity: { kind: 'EXPIRES_AT', expiresAtMs: asOf },
       }),
       revision('no-influence', { allowedInfluence: ['EXPRESSION'] }),
     ]);
 
-    const prepared = context.prepare(request());
+    const prepared = await context.prepare(request());
     expect(prepared.items.map((item) => item.revisionId)).toEqual(['directive']);
+    expect(prepared.items[0]?.conflictNotice).toBe('CONFLICTING_CURRENT_COGNITION');
     expect(prepared.decisions).toEqual(expect.arrayContaining([
       expect.objectContaining({ revisionId: 'expired', reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'] }),
       expect.objectContaining({ revisionId: 'no-influence', reasonCodes: ['EXCLUDED_INFLUENCE_NOT_APPLICABLE'] }),
@@ -195,25 +213,63 @@ describe('global Context owner', () => {
       .toMatchObject({ status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] });
   });
 
-  it('fails closed on a stale lexical watermark before writing a pack', () => {
+  it('fails closed on a stale lexical watermark before writing a pack', async () => {
     const { database, context, setRevisions, setWatermarks } = harness();
     setRevisions([revision('current')]);
     setWatermarks('6', '7');
-    expect(() => context.prepare(request())).toThrow(ContextIndexStale);
+    await expect(context.prepare(request())).rejects.toThrow(ContextIndexStale);
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(0);
   });
 
-  it('rolls back a pack and its run commit when the cooperative deadline is crossed', () => {
+  it('rolls back a pack and its run commit when the cooperative deadline is crossed', async () => {
     const { database, context, setDeadlineNow, setRevisions } = harness();
     setRevisions([revision('deadline')]);
-    const prepared = context.prepare(request({ deadlineMs: 10 }));
+    const prepared = await context.prepare(request({ deadlineMs: 10 }));
     expect(() => context.commit(prepared, () => {
       setDeadlineNow(10);
     })).toThrow(ContextDeadlineExceeded);
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(0);
   });
 
-  it('rolls back a failed run write and invalidates the frozen pack by normalized Source identity', () => {
+  it('rejects a per-item deny and an organization watermark change during final recheck', async () => {
+    const { database, context, setRevisions } = harness();
+    setRevisions([revision('changing')]);
+    const prepared = await context.prepare(request());
+    database.run(
+      `INSERT INTO cg_delivery_exceptions (
+         cognition_id, agent_registration_id, decision, authorized_by_user_id, created_at_ms, updated_at_ms
+       ) VALUES ('cognition-changing', 'agent-1', 'DENY', 'user-1', 1, 1)`,
+    );
+    expect(() => context.commit(prepared, () => undefined)).toThrow(ContextCommitRejected);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(0);
+
+    database.run(`DELETE FROM cg_delivery_exceptions WHERE cognition_id = 'cognition-changing'`);
+    database.run('UPDATE cg_owner_state SET context_watermark = 1 WHERE owner_id = 1');
+    expect(() => context.commit(prepared, () => undefined)).toThrow(ContextIndexStale);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(0);
+  });
+
+  it('rejects a revision that expires after selection but before the commit transaction', async () => {
+    const { database, context, setNow, setRevisions } = harness();
+    setNow(100);
+    setRevisions([revision('expiring', {
+      temporalValidity: { kind: 'EXPIRES_AT', expiresAtMs: 101 },
+    })]);
+    database.run(
+      `UPDATE cg_revisions
+       SET temporal_validity = 'EXPIRES_AT', expires_at_ms = 101
+       WHERE cognitive_revision_id = 'expiring'`,
+    );
+    const prepared = await context.prepare(request());
+    expect(prepared.items).toHaveLength(1);
+
+    setNow(101);
+    expect(() => context.commit(prepared, () => undefined)).toThrow(ContextCommitRejected);
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')?.count)
+      .toBe(0);
+  });
+
+  it('rolls back a failed run write and invalidates the frozen pack by normalized Source identity', async () => {
     const { database, context, setRevisions } = harness();
     database.run(
       `INSERT INTO se_sources (
@@ -223,7 +279,7 @@ describe('global Context owner', () => {
       Buffer.from('source-origin'),
     );
     setRevisions([revision('source-backed', { sourceIds: ['source-1'] })]);
-    const prepared = context.prepare(request());
+    const prepared = await context.prepare(request());
     expect(() => context.commit(prepared, () => { throw new Error('run write failed'); }))
       .toThrow('run write failed');
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(0);

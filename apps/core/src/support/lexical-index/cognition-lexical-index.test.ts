@@ -10,7 +10,6 @@ import {
   type CognitionLexicalProjection,
   type CognitionLexicalProjectionPort,
 } from '../../modules/cognition/cognition-contract.js';
-import { ContextLexicalCandidateStale } from '../../modules/context/context-contract.js';
 import { CognitionLexicalIndex } from './cognition-lexical-index.js';
 import { SqliteCognitionLexicalStore } from './cognition-lexical-store.js';
 
@@ -95,10 +94,6 @@ describe('global Cognition lexical projection', () => {
     expect(() => index.relationCandidates({
       statement: 'concise canonical code', type: 'UserPreference', limit: 8,
     })).toThrow(CognitionLexicalIndexStale);
-    expect(() => index.contextCandidates({
-      terms: ['canonical'], agentRegistrationId: 'agent-1', limit: 8,
-    })).toThrow(ContextLexicalCandidateStale);
-
     await drain(index);
     expect(index.relationCandidates({
       statement: 'concise canonical code', type: 'UserPreference', limit: 8,
@@ -106,7 +101,7 @@ describe('global Cognition lexical projection', () => {
     expect(index.projectionStatus()).toMatchObject({ readiness: 'CURRENT', isCurrent: true });
   });
 
-  it('recalls global directives without query terms and still applies a concrete type filter', async () => {
+  it('applies a concrete type filter without owning Context selection', async () => {
     const index = worker();
     const directive = projection('revision-directive', 'always verify the owner', 'UserDirective');
     const claim = projection('revision-claim', 'always verify the owner', 'WorldClaim');
@@ -121,8 +116,6 @@ describe('global Cognition lexical projection', () => {
     }
     await drain(index);
 
-    expect(index.contextCandidates({ terms: [], agentRegistrationId: 'agent-1', limit: 8 }))
-      .toEqual([{ revisionId: directive.revisionId, cognitionId: directive.cognitionId }]);
     expect(index.relationCandidates({ statement: 'always verify the owner', type: 'WorldClaim', limit: 8 }))
       .toEqual([{ revisionId: claim.revisionId, cognitionId: claim.cognitionId }]);
   });
