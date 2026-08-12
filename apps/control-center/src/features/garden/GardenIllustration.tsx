@@ -2,18 +2,10 @@ import { useRef } from 'react';
 import { Link } from 'react-router';
 import { pathForRoute } from '../../app/route-paths';
 import { GardenCanvas } from './GardenCanvas';
-import type { GardenGrowthKey } from './garden-growth';
+import type { GardenGrowthKey, GardenNode } from './garden-growth';
 import styles from './garden.module.css';
 
 export type { GardenGrowthKey } from './garden-growth';
-
-interface GardenNode {
-  readonly key: GardenGrowthKey;
-  readonly step: string;
-  readonly title: string;
-  readonly detail: string;
-  readonly value: number;
-}
 
 function Flower({ kind, value }: { kind: GardenGrowthKey; value: number }) {
   return (

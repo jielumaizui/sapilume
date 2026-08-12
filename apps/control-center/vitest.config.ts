@@ -9,5 +9,13 @@ export default defineConfig({
   },
   test: {
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+      reporter: ['text', 'json-summary'],
+      reportsDirectory: '../../coverage/control-center',
+      thresholds: { statements: 25, branches: 80, functions: 58, lines: 25 },
+    },
   },
 });

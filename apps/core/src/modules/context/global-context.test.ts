@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SqliteContextRepository } from '../../adapters/sqlite/context-repository.js';
+import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtime-repository.js';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
@@ -247,6 +248,55 @@ describe('global Context owner', () => {
     database.run('UPDATE cg_owner_state SET context_watermark = 1 WHERE owner_id = 1');
     expect(() => context.commit(prepared, () => undefined)).toThrow(ContextIndexStale);
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(0);
+  });
+
+  it.each([
+    ['the exact grant is revoked', (database: SqliteDatabase) => {
+      database.run(
+        `UPDATE dl_data_use_grants SET state = 'revoked', updated_at_ms = 2
+         WHERE permission_id = 'context-grant'`,
+      );
+    }],
+    ['the permission generation advances', (database: SqliteDatabase) => {
+      database.run(
+        `UPDATE dl_data_use_generations SET current_generation = 4
+         WHERE use_kind = 'CONTEXT_DELIVERY'`,
+      );
+    }],
+  ] as const)('atomically rejects a prepared pack and Agent Run when %s', async (_label, mutate) => {
+    const { database, context, setRevisions } = harness();
+    setRevisions([revision('permission-race')]);
+    const prepared = await context.prepare(request());
+    mutate(database);
+    const runtime = new SqliteAgentRuntimeRepository(database);
+
+    expect(() => context.commit(prepared, () => runtime.insertRunWithDeliveryInContextTransaction({
+      runId: prepared.runId,
+      turnId: 'permission-race-turn',
+      agentRegistrationId: prepared.request.agentRegistrationId,
+      connectorInstallationId: prepared.request.connectorInstallationId,
+      agentSessionGeneration: prepared.request.agentSessionGeneration,
+      nativeSessionId: prepared.request.nativeSessionId,
+      nativeTurnId: prepared.request.nativeTurnId,
+      contextPermissionGeneration: prepared.request.contextPermissionGeneration,
+      deletionGenerationObserved: prepared.request.deletionGenerationObserved,
+      observability: 'OBSERVABLE',
+      state: 'OPEN',
+    }, {
+      outcome: 'PREPARED',
+      contextPackIdentity: prepared.packIdentity,
+      durationMs: 1,
+      content: prepared.renderedContent,
+    }))).toThrow(ContextCommitRejected);
+
+    for (const table of [
+      'ct_context_packs',
+      'ar_run_coordination_records',
+      'ar_context_delivery_results',
+    ]) {
+      expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)?.count)
+        .toBe(0);
+    }
   });
 
   it('rejects a revision that expires after selection but before the commit transaction', async () => {

@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { scheduler } from 'node:timers/promises';
 import type {
   OwnerWorkClaim,
   OwnerWorkFailure,
@@ -36,6 +35,7 @@ import { CognitionAutomaticWorker } from './cognition-automatic-worker.js';
 import { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import { CognitionRelationPolicy } from './cognition-relation-policy.js';
 import { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
+import { exclusiveSourceDeletionSnapshot } from './cognition-source-deletion.js';
 import { CognitionOrganization } from './cognition-organization.js';
 import { CognitionWorkshop } from './cognition-workshop.js';
 import type { CognitionWorkshopDetail } from './cognition-workshop-contract.js';
@@ -214,16 +214,10 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   }
 
   async exclusiveSourceDeletionSnapshot(sourceId: string): Promise<ExclusiveSourceCognitionSnapshot | null> {
-    const sourceRevisionIds = this.dependencies.sourceEvidence.listSourceRevisionIds(sourceId);
-    const candidates = this.dependencies.repository.countExclusiveSourceDeletionCandidates(sourceRevisionIds);
-    if (candidates.overflow) {
-      return { watermark: candidates.watermark, overflow: true, items: [] };
-    }
-    await scheduler.wait(0);
-    return this.dependencies.repository.materializeExclusiveSourceDeletionSnapshot({
-      sourceRevisionIds,
-      expectedWatermark: candidates.watermark,
-      expectedCount: candidates.count,
+    return exclusiveSourceDeletionSnapshot({
+      sourceId,
+      sourceEvidence: this.dependencies.sourceEvidence,
+      repository: this.dependencies.repository,
     });
   }
 

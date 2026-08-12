@@ -78,20 +78,24 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
       const sourceIds: string[] = [];
       const operationIds: string[] = [];
       const cognitionIds: string[] = [];
+      const cognitionOperationIds: string[] = [];
       const relationIds: string[] = [];
       let refreshDeliveryPolicy = false;
       for (const receipt of receipts) {
         if (receipt.space === 'sources' && receipt.ownerKind === 'SOURCE') sourceIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'workshop' && receipt.ownerKind === 'OPERATION') operationIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'hive' && receipt.ownerKind === 'COGNITION') cognitionIds.push(receipt.ownerObjectId);
+        else if (receipt.space === 'hive' && receipt.ownerKind === 'COGNITION_OPERATION') cognitionOperationIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'hive' && receipt.ownerKind === 'RELATION') relationIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'garden' && receipt.ownerKind === 'OPERATION') operationIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'garden' && receipt.ownerKind === 'COGNITION') cognitionIds.push(receipt.ownerObjectId);
+        else if (receipt.space === 'garden' && receipt.ownerKind === 'COGNITION_OPERATION') cognitionOperationIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'garden' && receipt.ownerKind === 'DELIVERY_POLICY') refreshDeliveryPolicy = true;
         else throw new ReadModelStoreCorrupt();
       }
       const space = receipts[0]?.space;
       if (space === 'hive') {
+        this.dependencies.hive.applyCognitionOperations(cognitionOperationIds, nowMs);
         this.dependencies.hive.applyCognitions(cognitionIds, nowMs);
         this.dependencies.hive.applyRelations(relationIds);
       } else if (space === 'sources') {
@@ -100,6 +104,7 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
         this.dependencies.workshop.applyOperations(operationIds, nowMs);
       } else if (space === 'garden') {
         this.dependencies.garden.applyOperations(operationIds, nowMs);
+        this.dependencies.garden.applyCognitionOperations(cognitionOperationIds, nowMs);
         this.dependencies.garden.applyCognitions(cognitionIds, nowMs);
         if (refreshDeliveryPolicy) this.dependencies.garden.applyDeliveryPolicy(nowMs);
       } else {

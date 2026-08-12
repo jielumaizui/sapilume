@@ -105,13 +105,13 @@ describe('sapilume-global-v1 migration family', () => {
     expect(basename(defaultMigrationsDir)).toBe('global-migrations');
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 6,
+      schema_version: 7,
     });
 
     const ledger = database.all<{
@@ -119,13 +119,14 @@ describe('sapilume-global-v1 migration family', () => {
       name: string;
       sha256: string;
     }>('SELECT version, name, sha256 FROM sl_schema_migrations ORDER BY version');
-    expect(ledger).toEqual([1, 2, 3, 4, 5, 6].map((version) => {
+    expect(ledger).toEqual([1, 2, 3, 4, 5, 6, 7].map((version) => {
       const suffix = version === 1 ? 'global_baseline'
         : version === 2 ? 'source_contract'
           : version === 3 ? 'cognition_context_contract'
             : version === 4 ? 'projection_hive_cache_contract'
               : version === 5 ? 'web_discovery_contract'
-                : 'garden_summary_contract';
+                : version === 6 ? 'garden_summary_contract'
+                  : 'cognition_batch_head_contract';
       const name = `000${version}_${suffix}.sql`;
       return {
         version,
@@ -489,7 +490,7 @@ describe('sapilume-global-v1 migration family', () => {
          ('operation-b', 'received', 10, 10, 10)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7]);
     expect(database.all(
       `SELECT command_id, target_cognition_id, final_result, final_detail_code,
               finalized_at_ms IS NOT NULL AS finalized
@@ -728,8 +729,8 @@ describe('sapilume-global-v1 migration family', () => {
       ),
     };
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 6 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6, 7]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 7 });
     expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
       { version: 1 },
       { version: 2 },
@@ -737,6 +738,7 @@ describe('sapilume-global-v1 migration family', () => {
       { version: 4 },
       { version: 5 },
       { version: 6 },
+      { version: 7 },
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'se_source_folders'"))
@@ -753,6 +755,21 @@ describe('sapilume-global-v1 migration family', () => {
       watermark: 0,
       active_head_count: 2,
     });
+    expect(database.all(
+      `SELECT name FROM sqlite_schema
+       WHERE type = 'trigger' AND name LIKE 'cg_cognitions_head_state_%'`,
+    )).toEqual([]);
+    expect(database.get(
+      `SELECT name FROM sqlite_schema
+       WHERE type = 'index' AND name = 'cg_revisions_created_operation'`,
+    )).toEqual({ name: 'cg_revisions_created_operation' });
+    expect(database.all(
+      `SELECT cognition_id, current_statement_utf8_bytes
+       FROM cg_cognitions ORDER BY cognition_id`,
+    )).toEqual([
+      { cognition_id: 'cognition-1', current_statement_utf8_bytes: 19 },
+      { cognition_id: 'cognition-2', current_statement_utf8_bytes: 16 },
+    ]);
     expect(database.get('SELECT context_watermark FROM cg_owner_state')).toEqual({
       context_watermark: 0,
     });

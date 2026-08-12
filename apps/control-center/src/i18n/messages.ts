@@ -140,6 +140,15 @@ export const STRINGS = {
   cognitionForgetConfirmButton: { zh: '确认遗忘', en: 'Confirm forget' },
   cognitionForgetCommandText: { zh: '撤回这条认知。', en: 'Withdraw this cognition.' },
   cognitionActionProcessing: { zh: '操作仍在处理中。', en: 'The action is still processing.' },
+  cognitionObservationPausedHidden: {
+    zh: '页面在后台，已暂停状态检查；返回此页后会继续。',
+    en: 'Status checks pause while this page is in the background and resume when you return.',
+  },
+  cognitionObservationPausedManual: {
+    zh: '操作仍由 Core 持久处理；自动检查已暂停，你可以手动复查。',
+    en: 'Core still owns the durable operation. Automatic checks paused; you can recheck manually.',
+  },
+  cognitionObservationRecheck: { zh: '重新检查状态', en: 'Recheck status' },
   cognitionActionSaved: { zh: '认知已更新。', en: 'The cognition was updated.' },
   cognitionForgotten: {
     zh: '这条认知已撤回；原始来源和证据仍被保留。',

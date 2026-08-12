@@ -45,6 +45,7 @@
 | 2026-08-11-P1R07-reread-4 | 3（自上次完整复读）→0 | 产品 README/AGENTS/执行记录全文，蓝图 README/AGENTS、退役裁决、v2.2全文、全局空间/Web增补、CONTEXT全文、当前G1/G2全文、Hive/DisplayCache/Embedding/Reranker与Lumen Garden相关合同，双仓HEAD/status、完整tracked/untracked inventory、diff stat与`git diff --check` | 已在继续生产编辑前暂停并完成第三次压缩复读；产品仍基于`45d6619b402b096d50eab36b0927f9f4aa311ea4`，蓝图仍clean `d78ddf2f7c2b4a8dd70ad5e5efcc70cd7fb3c6c9`。当前57个tracked文件与8个P1R-07 untracked文件均已纳入冻结分母，目标、owner、严格切片顺序和授权未漂移。复读确认应删除无真实consumer的projection changes第二链、批次相关Hive布局和浏览器自推generation，改由单一receipt convergence、稳定增量布局与服务端canonical descriptor承担；未来Embedding/Reranker仍只在P2首个真实consumer中对完整硬过滤后的有界候选工作。本轮继续按已冻结共同根因整批重构并随批删除旧路径，不恢复关系批次排序、空ModelPort、兼容wrapper或测试假绿。压缩计数从本检查点重置为0 |
 | 2026-08-12-P1R07-reread-5 | 3（自上次完整复读）→0 | 产品 README/AGENTS/执行记录全文，蓝图 README/AGENTS、退役裁决、v2.2全文、全局空间/Web增补、CONTEXT全文、当前G1/G2全文、Hive/DisplayCache/Embedding/Reranker与Lumen Garden相关合同，双仓HEAD/status、完整tracked/untracked inventory、diff stat与`git diff --check` | 已在第三次压缩后暂停编辑并完成权威复读；产品仍基于`45d6619b402b096d50eab36b0927f9f4aa311ea4`，蓝图仍clean `d78ddf2f7c2b4a8dd70ad5e5efcc70cd7fb3c6c9`。当前57个tracked文件与7个P1R-07 untracked文件均继续纳入冻结分母，目标、owner、P1R-07退出条件和授权未漂移。未来Embedding/Reranker仍只在P2首个真实consumer中对permission/access/deletion/Applicability/TemporalValidity等硬过滤后的有界候选工作，向量索引只作可重建派生物；P1R-07不预建空ModelPort、索引owner或设置控件。继续先冻结剩余review问题，再按共同根因整批修复并随批删除旧路径、第二owner、兼容branch、临时wrapper和假绿测试。压缩计数从本检查点重置为0 |
 | 2026-08-12-P1R09-reread-1 | 3（自上次完整复读）→0 | 产品 README/AGENTS/本记录全文；蓝图 README/AGENTS、状态修正、v2.2、CONTEXT、当前 G1/G2 全文；双仓 HEAD/status、完整 tracked/untracked inventory、schema/wire 与最终验证证据 | 已在第三次压缩后暂停编辑并完成权威复读；产品基于 `fe97c5faaa52c0e56562ccb755b1aca7dc30dac3`，蓝图 clean `7aae3a725554ce55d0f4dd3592b353d620ee3ed5`。当时未提交工作树 69 paths、`+1901/-734`，活动 migration `0001—0006`、Connector v13。目标、owner、P1R-09 退出条件和授权未漂移；实际 reset、macOS-real、真实用户环境、cutover、release、push仍未授权。压缩计数从本检查点重置为0 |
+| 2026-08-12-audit-handoff-reread-2 | 3（自上次完整复读）→0 | 桌面系统审计报告全文；产品 README/AGENTS/本记录全文；蓝图 README/AGENTS、退役裁决、v2.2、全局空间/Web 增补、CONTEXT、当前 G1/G2 全文；双仓 HEAD/status、完整 tracked/untracked inventory、migration/wire 与当前验证证据 | 已在第三次压缩后暂停新增修改并完成权威复读；产品仍基于 `c4cff605ea1b05427b306145704ff8cadcb6fe02`，蓝图 clean `440da40b96a7fc5d5e5c3116d4d658aa5650888f`。当前产品工作树 43 paths，tracked diff `+1328/-955`，活动 migration `0001—0007`、Connector v13。ISSUE-001—003 与 DEBT-001—005 仍是完整分母，目标、canonical owners、P1R-09 退出条件和授权未漂移；继续最终独立审计、Source 性能低干扰复验、报告/记录收口和产品本地提交。实际 reset、macOS-real、真实用户环境、cutover、release、push仍未授权。压缩计数从本检查点重置为0 |
 
 后续每 2—3 次上下文压缩完整复读；单次压缩只复核当前 checkpoint、授权、双仓 HEAD/status、完整 diff、当前切片 owner/consumer/test 和最近证据。出现 owner 漂移、两次不同修复仍失败、连续三个 blocker、第二 owner/fallback 或 diff 超出 ledger 时立即复读并重新判断 repair/refactor/rewrite。
 
@@ -146,8 +147,8 @@ Action/Evolution 本轮只消费 Project-free typed refs，不新增 P2—P4 能
 | P1R-05 | PRODUCT_VERIFIED | SourceEvidence/DataLifecycle 目标合同；默认保留 Cognition、显式 cascade、稳定文件身份/组织、永久 import receipt、byte-occurrence exact quote 与真实规模门 |
 | P1R-06 | PRODUCT_VERIFIED | Cognition/Workshop/Context/AgentRuntime目标合同；六类final、七类relation、content-safe Workshop、Topic/Collection/receiving-Agent exception、readonly child与deadline后零提交 |
 | P1R-07 | PRODUCT_VERIFIED | 单一receipt convergence、确定性有界Hive、CURRENT-only物理DisplayCache、0004与真实规模门；旧changes/读时修复/假绿同切片清零 |
-| P1R-08 | NOT_STARTED | Lumen Garden 全局空间与诚实交互 |
-| P1R-09 | NOT_STARTED | 全量审计、根因批量修复、集成闭合 |
+| P1R-08 | PRODUCT_VERIFIED | Lumen Garden 全局空间、诚实读取/命令恢复、可访问虚拟列表、真实Chromium性能门；视觉签收仍是独立边界 |
+| P1R-09 | PRODUCT_VERIFIED | 全量审核、共同根因批量修复、隔离生产组合与集成门闭合；不含实际reset、macOS-real、真实用户环境、cutover、release或push |
 
 ## 7. P1R-00 现场基线
 
@@ -847,3 +848,51 @@ CUTOVER_NOT_STARTED
 RELEASE_NOT_STARTED
 PUSH_NOT_STARTED
 ```
+
+## 20. 2026-08-12 桌面系统审计报告接力修复
+
+### 20.1 固结分母与裁决
+
+本轮先完整读取桌面 `SYSTEM_AUDIT_REPORT_sapilume_20260812_160936.md`、蓝图入口/当前架构/CONTEXT/G1/G2及本执行记录，再冻结全部问题后统一实施。分母为 ISSUE-001—003 与 DEBT-001—005：Context prepare后撤权/代际变化缺动态零写证据、Cognition UI可能无限观察、§6状态陈旧、Context invariant可被四类假实现骗绿、10k cascade confirm仅观测、`root.ts`/Garden/Source Inspector结构复杂、覆盖率缺少可执行基线。没有把一次性能红灯拆成末端等待、放宽阈值或异步成功；裁决分别为 canonical owner补证、UI状态机修复、职责重构、SQLite owner事务/查询重构和真实数值门。
+
+### 20.2 根因批次与代码清理
+
+- Context动态门补齐 `prepare → revoke/delete-generation → commit` 的真实并发链，断言终态拒绝且 Context pack、delivery、run commit均零写；static invariant加入四个变异体，分别杀死跳过最终授权、跳过代际复核、接受迟到commit和把测试改成静态假绿的实现。
+- Cognition与Source删除共用单一durable-operation观察owner：60秒有界窗口、页面隐藏即暂停、窗口结束保留canonical durable pointer并给出手动复查；原Cognition专用观察实现已删除，不把观察失败改写成命令失败，也不恢复Browser operation-status第二owner。
+- `root.ts`的在线backup/restore职责移到单一 `online-backup-restore.ts`，前者由782行降为521行；Garden coordinator/sections/model及Source Inspector coordinator/view/model按职责拆分，旧内联实现同批删除，没有兼容wrapper、第二状态或废弃注释。
+- 覆盖率使用锁定的 `@vitest/coverage-v8@3.2.7`，三个可执行package各自有数值阈值；根入口先build再统一运行，避免未构建dist或只报告不判定。
+- migration `0007`删除会对同一 `cg_owner_state` 做逐head写放大的三条row trigger，把active-head计数收回Cognition owner事务；`current_statement_utf8_bytes`只作为canonical current head的同事务派生标量，用于32MiB fail-fast，缺失即fail closed；Hive/Garden对一次cascade各接收一个`COGNITION_OPERATION` receipt，再由canonical `created_by_operation_id`展开，不生成10k投影receipt。
+- cascade preview的候选扫描改成4,096项稳定revision keyset页，页间yield且跨页watermark漂移fail closed；50,001项与32MiB都在完整receipt物化前拒绝。confirm仍是一个同步原子事务，但删除了同一10k evidence join的前置COUNT，并在无relation命中时跳过第二次relation/candidate扫描；没有child writer、第二状态机、提前成功或阈值放宽。
+
+探索中曾尝试让confirm复用durable preview items；真实门显示p95约1322ms、lag约803ms且削弱fresh owner recheck，故该路径连同参数、测试import和诊断profiling全部撤回。正式运行还记录了两类非绿事实：一次使用未重建dist导致HTTP 500，一次长时间宿主休眠导致20分钟测试超时；两者均未计作通过，也未残留生产补丁。
+
+### 20.3 当前已成立证据
+
+| gate | 结果 | 关键事实 |
+|---|---|---|
+| Context focused + invariant | PASS | 动态撤权/代际变化零写链通过；`19/19` mutation/static，包含四类Context假实现与cascade report-only/阈值放宽变异 |
+| Core cascade owner/application | PASS | 相关16个测试；keyset跨页、operation receipt展开、1,001项原子撤回、statement-size缺失fail closed |
+| Control Center focused | PASS | `17 files / 83 tests`；共享60秒有界观察、Garden/Source Inspector拆分与既有交互回归；恢复Source无界`setInterval`的变异会使global invariant转红 |
+| cascade正式生产HTTP门 | PASS | preview p95`287.40ms`、p99/max`299.87ms`、lag`62.26ms`；10k confirm p95`1249.00ms`、p99/max`1291.12ms`、lag`700.45ms`、RSS Δ`4,456,448B`、response`25,057B` |
+| 结构分母 | PASS | `root.ts`521行；backup/restore owner260行；Garden 98/100行；Source Inspector 355/146行；活动生产文件>800为0 |
+
+### 20.4 全量门与最终审计进展
+
+| gate | 结果 | 证据 |
+|---|---|---|
+| `pnpm build` / `pnpm typecheck` | PASS | 四package、test/performance/E2E strict config均通过；Control Center production build 281 modules |
+| `pnpm test` | PASS | Connector `73/73`、Core `516/516`（81 files）、Control Center `83/83`（17 files）；无retry补绿 |
+| `pnpm test:coverage` | PASS | Connector statements/branches/functions/lines `73.42/76.49/86.44/73.42%`；Core `75.98/76.95/80.18/75.98%`；Control Center `26.42/83.36/59.82/26.42%`，均由数值阈值直接把关 |
+| `pnpm check:p1-global-invariants` | PASS | `19/19` mutation/static；Project=0、production SCC=0、GET write=0、live legacy=0、超800行生产文件=0、focused dist dependency=0 |
+| `pnpm test:e2e` | PASS | Chromium `43/43`，4.1分钟；真实v13双bridge、Source两种删除、权限/缓存/备份恢复/a11y/layout均在同一运行通过 |
+| external/static audit | PASS | ESLint与`npm audit`零finding；secret/dangerous HTML/eval/shell、废弃标记、only/非平台skip、无界前端轮询、兼容/第二owner/临时wrapper残留均已复核 |
+
+Source正式门在原384项FTS同步事务量子上连续两次诚实判红：10MiB与300k耗时/RSS均有大幅余量，但exact owner lag p99分别为`101.38ms`和`94.11ms`，超过冻结的`50ms`。没有继续抽样挑绿或放宽阈值；根因裁决为canonical exact-index owner在CPU竞争下单事务量子过大。将同一owner的小文档量子缩为`128 receipts / 192KiB`，余量由后续同owner quantum继续排空；测试明确断言首轮`128 done / 32 pending`再收敛到`160 done`，没有batch truth、第二writer或异步成功。
+
+修复后正式`source` case在宿主Renderer仍约52.9% CPU、WindowServer约49.9% CPU的环境下一次完整通过：10MiB cold/hot p95`98.26/75.85ms`、lag`60.23/49.71ms`；300k exact owner五轮p95`12.36s`、RSS`276,529,152B`、lag`42.93ms`；Sources projection五轮p95`35.88s`、RSS`292,012,032B`、lag`49.25ms`；联合收敛`49.10s`/lag`46.89ms`；32并发exact quote p95/p99/max`78.83/90.59/95.45ms`、lag`24.28ms`。所有冻结门保持原值。
+
+同一最终代码上的cascade正式复验完整通过：50k高扇出preview p50/p95/p99/max为`102.95/286.95/287.53/287.53ms`、lag`69.73ms`、response`25,056B`；10k同步原子confirm p50/p95/p99/max为`970.83/1044.58/1058.14/1058.14ms`、RSS Δ`3,211,264B`、lag`628.62ms`、response`25,057B`。confirm继续是G2明确的report-only观察值，没有通过第二writer、第二状态机或提前成功伪造低延迟。
+
+最终冻结工作树又完整运行`pnpm test:coverage && pnpm check:p1-global-invariants`、`pnpm test`和`pnpm test:e2e`：全部以退出码0结束，E2E为同一运行`43/43`、4.1分钟，无retry/skip。最终全量审计覆盖532个非生成文件；ESLint与依赖审计0 finding，未安装的可选扫描器明确记为未执行。桌面`SYSTEM_AUDIT_REPORT_sapilume_20260812_233223.md`通过`grade_audit.py ... full-audit`的`22/22`门（`gate_passed: true`），本轮ISSUE-001—003与DEBT-001—005全部关闭，未留下第二owner、兼容分支、临时wrapper、废弃代码/注释或测试补丁栈。
+
+本轮完成的是产品代码、隔离生产组成、自动化证据与本地审计闭合。授权边界未变化：actual reset、macOS-real、真实用户内容/当前Codex环境、外部模型与当前Agent、用户视觉签收、cutover、release和push均未执行，也不因本轮本地提交而被暗示为完成。

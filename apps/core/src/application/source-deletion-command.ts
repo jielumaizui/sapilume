@@ -5,6 +5,10 @@ import type {
   ExclusiveSourceCognition,
   ExclusiveSourceCognitionSnapshot,
 } from '../modules/cognition/cognition-persistence-contract.js';
+import {
+  SOURCE_CASCADE_PREVIEW_MAX_BYTES,
+  SOURCE_CASCADE_PREVIEW_MAX_ITEMS,
+} from '../modules/cognition/cognition-persistence-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import {
   SourceDeletionTargetStale,
@@ -61,8 +65,6 @@ export class SourceDeletionPreviewTooLarge extends Error {
 }
 
 const PREVIEW_TTL_MS = 10 * 60 * 1000;
-const PREVIEW_MAX_ITEMS = 50_000;
-const PREVIEW_MAX_BYTES = 32 * 1024 * 1024;
 
 interface SourceCascadeCognitionPort {
   cognitionHeadIdentity(): CognitionHeadIdentity;
@@ -78,23 +80,32 @@ interface SourceCascadeCognitionPort {
 }
 
 function materializePreviewItems(snapshot: ExclusiveSourceCognitionSnapshot) {
-  const items: SourceDeletionPreviewItem[] = snapshot.items.map((cognition, ordinal) => ({
-      ordinal,
-      cognitionId: cognition.cognitionId,
-      currentRevisionId: cognition.currentRevisionId,
-      cognitionType: cognition.cognitionType,
-      statementExcerpt: cognition.statementExcerpt,
-      action: 'RETRACT' as const,
-      provenanceHealth: 'HEALTHY' as const,
-      basisCount: cognition.basisCount,
-    }));
-  if (items.length > PREVIEW_MAX_ITEMS) throw new SourceDeletionPreviewTooLarge();
-  const encodedItems = JSON.stringify(items);
-  const candidateBytes = Buffer.byteLength(encodedItems, 'utf8');
-  if (candidateBytes > PREVIEW_MAX_BYTES) throw new SourceDeletionPreviewTooLarge();
+  if (snapshot.items.length > SOURCE_CASCADE_PREVIEW_MAX_ITEMS) throw new SourceDeletionPreviewTooLarge();
+  const items = snapshot.items.map<SourceDeletionPreviewItem>((cognition, ordinal) => ({
+    ordinal,
+    cognitionId: cognition.cognitionId,
+    currentRevisionId: cognition.currentRevisionId,
+    cognitionType: cognition.cognitionType,
+    statementExcerpt: cognition.statementExcerpt,
+    action: 'RETRACT',
+    provenanceHealth: 'HEALTHY',
+    basisCount: cognition.basisCount,
+  }));
+  const digest = createHash('sha256');
+  digest.update('[');
+  let candidateBytes = 1;
+  for (const item of items) {
+    const encoded = JSON.stringify(item);
+    const separator = item.ordinal === 0 ? '' : ',';
+    candidateBytes += Buffer.byteLength(separator, 'utf8') + Buffer.byteLength(encoded, 'utf8');
+    if (candidateBytes + 1 > SOURCE_CASCADE_PREVIEW_MAX_BYTES) throw new SourceDeletionPreviewTooLarge();
+    digest.update(separator).update(encoded, 'utf8');
+  }
+  digest.update(']');
+  candidateBytes += 1;
   return {
     items,
-    candidateDigest: createHash('sha256').update(encodedItems, 'utf8').digest('hex'),
+    candidateDigest: digest.digest('hex'),
     candidateBytes,
   };
 }
@@ -246,10 +257,7 @@ export class SourceDeletionCommandCoordinator {
     const observedPreview = this.dependencies.dataLifecycle.sourceDeletionPreview(input.previewId);
     this.requireFreshPreview(observedPreview, input.userId, input.sourceId);
     const snapshot = await this.dependencies.cognition.exclusiveSourceDeletionSnapshot(input.sourceId);
-    if (snapshot === null) {
-      throw new SourceDeletionPreviewInvalid('DRIFTED');
-    }
-    if (snapshot.overflow) throw new SourceDeletionPreviewInvalid('DRIFTED');
+    if (snapshot === null || snapshot.overflow) throw new SourceDeletionPreviewInvalid('DRIFTED');
     let materialized: ReturnType<typeof materializePreviewItems>;
     try {
       materialized = materializePreviewItems(snapshot);

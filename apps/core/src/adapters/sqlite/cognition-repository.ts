@@ -13,7 +13,7 @@ import type {
   CoverageSegmentInsert,
   DistillationStateRecord,
   ExclusiveSourceCognition,
-  ExclusiveSourceCognitionCandidates,
+  ExclusiveSourceCognitionCandidatePage,
   ExclusiveSourceCognitionSnapshot,
   WindowPlanFacts,
 } from '../../modules/cognition/cognition-persistence-contract.js';
@@ -70,10 +70,12 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     return this.sourceDeletion.cognitionHeadIdentity();
   }
 
-  countExclusiveSourceDeletionCandidates(
-    sourceRevisionIds: readonly string[],
-  ): ExclusiveSourceCognitionCandidates {
-    return this.sourceDeletion.countExclusiveSourceDeletionCandidates(sourceRevisionIds);
+  scanExclusiveSourceDeletionCandidates(input: {
+    readonly sourceRevisionIds: readonly string[];
+    readonly afterRevisionId: string | null;
+    readonly limit: number;
+  }): ExclusiveSourceCognitionCandidatePage {
+    return this.sourceDeletion.scanExclusiveSourceDeletionCandidates(input);
   }
 
   materializeExclusiveSourceDeletionSnapshot(input: {
@@ -139,11 +141,18 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
       );
     }
     this.requireOne(this.db.run(
-      `UPDATE cg_cognitions SET current_revision_id = ?
+      `UPDATE cg_cognitions
+       SET current_revision_id = ?,
+           current_statement_utf8_bytes = (
+             SELECT length(CAST(statement AS BLOB)) FROM cg_revisions
+             WHERE cognitive_revision_id = ?
+           )
        WHERE cognition_id = ? AND current_revision_id IS NULL`,
+      record.revisionId,
       record.revisionId,
       record.cognitionId,
     ));
+    this.advanceActiveHeadCount(1);
     this.advanceOwnerWatermark();
     this.recordHiveChange(record.cognitionId, record.createdAtMs);
   }
@@ -516,20 +525,35 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
   ): boolean {
     const changed = this.db.run(
         `UPDATE cg_cognitions
-         SET current_revision_id = ?, lifecycle_state = COALESCE(?, lifecycle_state)
-         WHERE cognition_id = ? AND current_revision_id = ?`,
+         SET current_revision_id = ?, lifecycle_state = COALESCE(?, lifecycle_state),
+             current_statement_utf8_bytes = (
+               SELECT length(CAST(statement AS BLOB)) FROM cg_revisions
+               WHERE cognitive_revision_id = ?
+             )
+         WHERE cognition_id = ? AND current_revision_id = ? AND lifecycle_state = 'ACTIVE'`,
         nextCurrentRevisionId,
         nextLifecycle ?? null,
+        nextCurrentRevisionId,
         cognitionId,
         expectedCurrentRevisionId,
       ).changes === 1;
     if (changed) {
       const changedAtMs = Date.now();
+      if (nextLifecycle === 'WITHDRAWN') this.advanceActiveHeadCount(-1);
       this.historicizeRelations(expectedCurrentRevisionId, changedAtMs);
       this.advanceOwnerWatermark();
       this.recordHiveChange(cognitionId, changedAtMs);
     }
     return changed;
+  }
+
+  private advanceActiveHeadCount(delta: 1 | -1): void {
+    if (this.db.run(
+      `UPDATE cg_owner_state SET active_head_count = active_head_count + ?
+       WHERE owner_id = 1 AND active_head_count + ? >= 0`,
+      delta,
+      delta,
+    ).changes !== 1) throw new CognitionStateCorrupt();
   }
 
   getCurrentHead(cognitionId: string): CognitionRevisionHeadRecord | null {

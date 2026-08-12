@@ -297,6 +297,35 @@ describe('global Support read models', () => {
       .toBe(beforeReads);
   });
 
+  it('expands a cognition operation receipt from immutable revisions for Hive and Garden', async () => {
+    const { database, store, hive, garden, maintenance } = await setup();
+    await drainReadModels(maintenance, Date.now() + 1_000);
+    expect(hive.cell('cognition-1')).not.toBeNull();
+    expect(garden.read().activeCognitions).toBe(1);
+
+    database.run(`DELETE FROM app_cognition_hive_cells WHERE cognition_id = 'cognition-1'`);
+    database.run(`DELETE FROM app_garden_cognition_contributions WHERE cognition_id = 'cognition-1'`);
+    database.run(
+      `UPDATE app_garden_summary
+       SET active_cognitions = 0, deliverable_influences = 0
+       WHERE summary_id = 1`,
+    );
+    for (const space of ['hive', 'garden'] as const) {
+      store.recordOwnerChange({
+        space,
+        ownerKind: 'COGNITION_OPERATION',
+        ownerObjectId: 'operation-1',
+        dueAtMs: 20,
+        createdAtMs: 20,
+        summaryDelta: 0,
+      });
+    }
+
+    await drainReadModels(maintenance, 20);
+    expect(hive.cell('cognition-1')).toMatchObject({ cognitiveRevisionId: 'revision-1' });
+    expect(garden.read().activeCognitions).toBe(1);
+  });
+
   it('updates deliverable influence from permission, exception and temporal receipts', async () => {
     const { database, imported, cognition, store, garden, maintenance } = await setup();
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);

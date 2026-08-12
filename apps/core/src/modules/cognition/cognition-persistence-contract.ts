@@ -420,11 +420,17 @@ export type ExclusiveSourceCognitionSnapshot =
       readonly items: readonly ExclusiveSourceCognition[];
     };
 
-export interface ExclusiveSourceCognitionCandidates {
+export interface ExclusiveSourceCognitionCandidatePage {
   readonly watermark: number;
-  readonly count: number;
-  readonly overflow: boolean;
+  readonly scannedCount: number;
+  readonly exclusiveCount: number;
+  /** Conservative item-byte floor, excluding array brackets and separators. */
+  readonly minimumReceiptItemBytes: number;
+  readonly nextRevisionId: string | null;
 }
+
+export const SOURCE_CASCADE_PREVIEW_MAX_ITEMS = 50_000;
+export const SOURCE_CASCADE_PREVIEW_MAX_BYTES = 32 * 1024 * 1024;
 
 export interface CognitionHeadIdentity {
   readonly watermark: number;
@@ -467,10 +473,12 @@ export interface CognitionRepository {
   cognitionHeadIdentity(): CognitionHeadIdentity;
   insertTrigger(record: CognitionTriggerInsert): void;
   insertOperation(record: CognitionOperationInsert): void;
-  /** First bounded phase of the Cognition-only Source cascade snapshot. */
-  countExclusiveSourceDeletionCandidates(
-    sourceRevisionIds: readonly string[],
-  ): ExclusiveSourceCognitionCandidates;
+  /** One keyset page of the Cognition-only Source cascade candidate scan. */
+  scanExclusiveSourceDeletionCandidates(input: {
+    readonly sourceRevisionIds: readonly string[];
+    readonly afterRevisionId: string | null;
+    readonly limit: number;
+  }): ExclusiveSourceCognitionCandidatePage;
   /** Second bounded phase; null means the monotonic head watermark moved. */
   materializeExclusiveSourceDeletionSnapshot(input: {
     readonly sourceRevisionIds: readonly string[];

@@ -7,5 +7,13 @@ export default defineConfig({
   },
   test: {
     include: ['src/**/*.test.ts'],
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.ts'],
+      exclude: ['src/**/*.test.ts'],
+      reporter: ['text', 'json-summary'],
+      reportsDirectory: '../../coverage/codex-connector',
+      thresholds: { statements: 70, branches: 75, functions: 80, lines: 70 },
+    },
   },
 });

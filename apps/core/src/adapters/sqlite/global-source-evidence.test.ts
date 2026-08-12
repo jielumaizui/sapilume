@@ -528,7 +528,7 @@ describe('global SourceEvidence owner', () => {
     });
   });
 
-  it('coalesces bounded due small-document receipts without creating batch truth', async () => {
+  it('coalesces one bounded small-document quantum before the same owner drains the tail', async () => {
     const { database, sourceEvidence, exactQuoteIndex } = harness();
     for (let index = 0; index < 160; index += 1) {
       await commitFileFixture(sourceEvidence, fileCommand(`small corpus ${index}`, {
@@ -543,14 +543,19 @@ describe('global SourceEvidence owner', () => {
       `SELECT COUNT(*) FILTER (WHERE status <> 'done') AS pending,
               COUNT(*) FILTER (WHERE status = 'done') AS done
        FROM se_exact_quote_index_work`,
-    )).toEqual({ pending: 0, done: 160 });
+    )).toEqual({ pending: 32, done: 128 });
     expect(database.get<{ count: number }>(
       `SELECT COUNT(*) AS count FROM se_exact_quote_documents`,
     )?.count).toBe(160);
     expect(database.get<{ count: number }>(
       `SELECT COUNT(*) AS count FROM se_exact_quote_index`,
-    )?.count).toBe(160);
+    )?.count).toBe(128);
     await convergeExactQuoteIndex(exactQuoteIndex);
+    expect(database.get<{ pending: number; done: number }>(
+      `SELECT COUNT(*) FILTER (WHERE status <> 'done') AS pending,
+              COUNT(*) FILTER (WHERE status = 'done') AS done
+       FROM se_exact_quote_index_work`,
+    )).toEqual({ pending: 0, done: 160 });
     await expect(sourceEvidence.resolveExactQuote({ quote: 'corpus 159' })).resolves.toMatchObject({
       outcome: 'UNIQUE',
     });

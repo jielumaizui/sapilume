@@ -249,7 +249,11 @@ describe('global DataLifecycle owner', () => {
       target: null,
       receivedAtMs: 1,
     });
-    database.run(`INSERT INTO cg_cognitions VALUES ('cognition-1', NULL, 'ACTIVE', 1)`);
+    database.run(
+      `INSERT INTO cg_cognitions (
+         cognition_id, current_revision_id, lifecycle_state, created_at_ms
+       ) VALUES ('cognition-1', NULL, 'ACTIVE', 1)`,
+    );
     database.exec(`
       CREATE TRIGGER reject_cognition_update BEFORE UPDATE ON cg_cognitions
       BEGIN SELECT RAISE(ABORT, 'default deletion wrote Cognition'); END;

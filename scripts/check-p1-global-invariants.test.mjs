@@ -85,6 +85,10 @@ function p1r05Fixture() {
     "it.runIf(expectedPerformanceCase === 'cascade')('cascade', async () => {",
     "  executedPerformanceCases.add('cascade');",
     "  database.exec('DROP INDEX cg_revision_evidence_source_basis');",
+    "  expectLatency('10k cascade confirm (production HTTP)', metrics, {",
+    '    p95: 1_300, p99: 1_600, max: 1_800, rss: 192 * 1024 * 1024,',
+    '    lag: 800, response: 64 * 1024,',
+    '  });',
     '});',
   ].join('\n');
   files['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] = [
@@ -94,6 +98,10 @@ function p1r05Fixture() {
     '    prepared.spans.map((span) => ({ ...span })),',
     '  );',
     '}',
+  ].join('\n');
+  files['apps/core/src/modules/source-evidence/source-exact-quote-index-work.ts'] = [
+    'const SMALL_BATCH_RECEIPTS = 128;',
+    'const SMALL_BATCH_PAYLOAD_BYTES = 192 * 1024;',
   ].join('\n');
   return files;
 }
@@ -163,7 +171,13 @@ function p1r06Fixture() {
     '});',
   ].join('\n');
   files['apps/core/src/adapters/sqlite/context-repository.ts'] = [
-    "const permission = \"use_kind = 'CONTEXT_DELIVERY'\";",
+    'if (this.db.get(`SELECT 1 FROM dl_data_use_grants',
+    "  WHERE use_kind = 'CONTEXT_DELIVERY' AND state = 'granted'",
+    '    AND user_id = ? AND agent_registration_id = ? AND generation = ?',
+    '  prepared.request.userId,',
+    '  prepared.request.agentRegistrationId,',
+    '  prepared.request.contextPermissionGeneration,',
+    ') === undefined) return;',
     'if (owner.context_watermark !== prepared.contextWatermark) return;',
   ].join('\n');
   files['apps/core/src/modules/agent-runtime/agent-runtime.ts'] = [
@@ -284,10 +298,20 @@ function p1r08Fixture() {
   files['apps/control-center/src/api/workshop-client.ts'] =
     'async cognitionCommandReceipt(idempotencyKey) {}\n';
   files['apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx'] = [
-    'for (let attempt = 0; !controller.signal.aborted; attempt += 1) {',
-    '  await cognitionCommandReceipt(idempotencyKey);',
-    '}',
-    'if (commandWasDefinitelyRejected(failure)) forget();',
+    'observeDurableOperation({ readReceipt: cognitionCommandReceipt });',
+    'const rejected = commandWasDefinitelyRejected(error);',
+    "const manual = cognitionObservationRecheck;",
+  ].join('\n');
+  files['apps/control-center/src/features/sources/SourceInspectorContent.tsx'] = [
+    'observeDurableOperation({ readReceipt: sourceDeleteStatus });',
+    "if (document.visibilityState !== 'hidden') setObservationCycle((value) => value + 1);",
+  ].join('\n');
+  files['apps/control-center/src/features/durable-operation-observation.ts'] = [
+    'export const DURABLE_OPERATION_AUTOMATIC_OBSERVATION_MS = 60_000;',
+    "if (!pageVisible()) return { kind: 'PAUSED', reason: 'PAGE_HIDDEN' };",
+    "if (now() > deadline) return { kind: 'PAUSED', reason: 'AUTOMATIC_WINDOW_EXHAUSTED' };",
+    "const pageVisible = () => document.visibilityState !== 'hidden';",
+    'if (rejectWhen?.(error)) return rejected;',
   ].join('\n');
   files['apps/core/src/adapters/loopback-http/workshop-routes.ts'] =
     "app.get('/api/v1/cognition-command-receipts/:idempotencyKey', browserCommandReceipt);\n";
@@ -344,7 +368,10 @@ function p1r09Fixture() {
     'recordWorkshopChange(changed.operation_id, changedAtMs);',
   ].join('\n');
   files['apps/core/src/adapters/sqlite/cognition-source-deletion-repository.ts'] =
-    "recordOwnerChanges(changes.map((change) => ({ ...change, space: 'garden' })));\n";
+    [
+      "recordOwnerChange({ space: 'hive', ownerKind: 'COGNITION_OPERATION' });",
+      "recordOwnerChange({ space: 'garden', ownerKind: 'COGNITION_OPERATION' });",
+    ].join('\n');
   files['apps/core/src/adapters/sqlite/cognition-organization-store.ts'] =
     "recordOwnerChange({ space: 'garden' });\n";
   files['apps/core/src/adapters/sqlite/data-use-grant-repository.ts'] =
@@ -557,6 +584,24 @@ test('P1R-05 source mutations fail for zero-case runners, corpus drift and repla
   scanOwner['apps/core/src/modules/source-evidence/source-evidence.ts'] =
     'export const resolveExactQuoteScan = () => [];\n';
   assert.match(failures(scanOwner).join('\n'), /scan path/);
+
+  const widenedOwnerQuantum = p1r05Fixture();
+  widenedOwnerQuantum['apps/core/src/modules/source-evidence/source-exact-quote-index-work.ts'] =
+    widenedOwnerQuantum['apps/core/src/modules/source-evidence/source-exact-quote-index-work.ts']
+      .replace('SMALL_BATCH_RECEIPTS = 128', 'SMALL_BATCH_RECEIPTS = 384');
+  assert.match(failures(widenedOwnerQuantum).join('\n'), /exact-quote scan path/);
+
+  const observationOnly = p1r05Fixture();
+  observationOnly['apps/core/performance/p1-global-source.test.ts'] = observationOnly[
+    'apps/core/performance/p1-global-source.test.ts'
+  ].replace("expectLatency('10k cascade confirm (production HTTP)'", "reportLatency('10k cascade confirm");
+  assert.match(failures(observationOnly).join('\n'), /cascade confirm gate/);
+
+  const widenedConfirm = p1r05Fixture();
+  widenedConfirm['apps/core/performance/p1-global-source.test.ts'] = widenedConfirm[
+    'apps/core/performance/p1-global-source.test.ts'
+  ].replace('p95: 1_300', 'p95: 1_301');
+  assert.match(failures(widenedConfirm).join('\n'), /cascade confirm gate/);
 });
 
 test('P1R-06 Context mutations fail for denominator, child boundary, budgets and fallback drift', () => {
@@ -626,6 +671,24 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
     'apps/core/src/modules/context/context.ts'
   ].replace('committer(prepared);', 'setImmediate(() => committer(prepared));');
   assert.match(failures(splitCommit).join('\n'), /atomic final recheck/);
+
+  const grantMutations = [
+    [" AND state = 'granted'", ''],
+    [' AND agent_registration_id = ?', ''],
+    [' AND generation = ?', ''],
+    [') === undefined', ') !== undefined'],
+  ];
+  for (const [ownerClause, mutantClause] of grantMutations) {
+    const mutant = p1r06Fixture();
+    mutant['apps/core/src/adapters/sqlite/context-repository.ts'] = mutant[
+      'apps/core/src/adapters/sqlite/context-repository.ts'
+    ].replace(ownerClause, mutantClause);
+    assert.match(
+      failures(mutant).join('\n'),
+      /exact receiving-Agent grant recheck/,
+      `grant mutant survived: ${ownerClause}`,
+    );
+  }
 });
 
 test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner proof and unbounded paths', () => {
@@ -745,13 +808,30 @@ test('P1R-08 mutations fail for false browser denominators, wider budgets and du
   const every4xxTerminal = p1r08Fixture();
   every4xxTerminal['apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx'] =
     every4xxTerminal['apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx']
-      .replace('commandWasDefinitelyRejected(failure)', 'failure.status < 500');
+      .replace('commandWasDefinitelyRejected(error)', 'error.status < 500');
   assert.match(failures(every4xxTerminal).join('\n'), /honest state, recovery or navigation owner/);
+
+  for (const removedBoundary of [
+    'DURABLE_OPERATION_AUTOMATIC_OBSERVATION_MS = 60_000',
+    "reason: 'PAGE_HIDDEN'",
+    "reason: 'AUTOMATIC_WINDOW_EXHAUSTED'",
+  ]) {
+    const unbounded = p1r08Fixture();
+    unbounded['apps/control-center/src/features/durable-operation-observation.ts'] =
+      unbounded['apps/control-center/src/features/durable-operation-observation.ts']
+        .replace(removedBoundary, 'removed');
+    assert.match(failures(unbounded).join('\n'), /honest state, recovery or navigation owner/);
+  }
 
   const inventedHivePath = p1r08Fixture();
   inventedHivePath['apps/control-center/src/features/cognition-hive/HiveCanvas.tsx'] =
     'const path = edge.path ?? [from, to];\n';
   assert.match(failures(inventedHivePath).join('\n'), /honest state, recovery or navigation owner/);
+
+  const unboundedSourceDelete = p1r08Fixture();
+  unboundedSourceDelete['apps/control-center/src/features/sources/SourceInspectorContent.tsx'] =
+    'setInterval(() => sourceDeleteStatus(), 1200);';
+  assert.match(failures(unboundedSourceDelete).join('\n'), /honest state, recovery or navigation owner/);
 });
 
 test('P1R-09 mutations fail for incomplete aggregate performance or a missing Garden summary owner', () => {

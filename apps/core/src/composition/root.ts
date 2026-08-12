@@ -2,15 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { bootstrapCredentialAccount } from '@sapilume/contracts/credential-account';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
-import {
-  checkpointTruncate,
-  restorableDatabaseLogicalIssue,
-} from '../adapters/sqlite/backup-restore-support.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import {
   buildControlCenterServer,
-  type BackupRestoreRoutes,
   type ControlCenterServerOptions,
 } from '../adapters/loopback-http/server.js';
 import { config } from '../config.js';
@@ -25,19 +20,9 @@ import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { supportErrorCode } from '../support/error-code.js';
 import { rotateCoreLogs } from './installer.js';
 import {
-  RestoreSwitchFailed,
-  BackupOperationInProgress,
-  adoptStagedDatabase,
-  assertCurrentRestoreFence,
-  cleanupStagedRestore,
-  createBackup,
-  reconcileStagedRestore,
   recoverInterruptedSwitch,
-  sealStagedDatabase,
-  stageRestoredDatabase,
   sweepBackupScratchFiles,
   type BackupCreateDeps,
-  type BackupRestorePreview,
 } from './backup-restore.js';
 import {
   defaultControlCenterUiDir,
@@ -46,7 +31,6 @@ import {
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import {
   buildCoreStack,
-  recordActivityWithAttention,
   type CoreStack,
 } from './core-stack.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
@@ -67,7 +51,7 @@ import {
   coreStackServerOptions,
 } from './control-center-stack-binding.js';
 import { buildSessionEndWatcher } from './session-end-observation.js';
-import { BackupProgressTracker } from './backup-progress.js';
+import { createOnlineBackupRestore } from './online-backup-restore.js';
 import {
   ControlCenterPortConflict,
   controlCenterCandidatePorts,
@@ -265,262 +249,17 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       if (target !== null) bindCoreStackToServerOptions(target, stack);
     };
 
-    // Backup create/restore serialize on a process-local flag: a restore
-    // swaps the database file, so a concurrent create would snapshot a
-    // closing handle (and vice versa).
-    let backupOperationInFlight = false;
-    const backupProgress = new BackupProgressTracker();
-    const backupRestore: BackupRestoreRoutes = {
-      status: () => backupProgress.status(),
-      create: async (input) => {
-        if (backupOperationInFlight) {
-          throw new BackupOperationInProgress();
-        }
-        backupOperationInFlight = true;
-        backupProgress.begin('CREATE');
-        try {
-          const result = await createBackup(
-            backupDeps,
-            live.stack.db,
-            input.destinationPath,
-            (progress) => backupProgress.update(progress),
-          );
-          const activity = recordActivityWithAttention(
-            {
-              transact: <T>(operation: () => T): T => live.stack.db.transaction(operation),
-              activityLog: live.stack.activityLog,
-              needsAttention: live.stack.needsAttention,
-            },
-            'BACKUP_CREATED',
-            'backup',
-            result.path,
-            `${result.sizeBytes} bytes`,
-          );
-          return { ...result, supportWarning: activity.warning };
-        } finally {
-          backupOperationInFlight = false;
-          backupProgress.end();
-        }
-      },
-      restore: async (input, runExclusive) => {
-        if (backupOperationInFlight) {
-          throw new BackupOperationInProgress();
-        }
-        backupOperationInFlight = true;
-        backupProgress.begin('RESTORE');
-        try {
-          return await restorePrepared(input, runExclusive);
-        } finally {
-          backupOperationInFlight = false;
-          backupProgress.end();
-        }
-      },
-    };
-    const restorePrepared = async (
-      input: { path: string },
-      runExclusive: <T>(operation: () => Promise<T>) => Promise<T>,
-    ): Promise<{ restored: true; backup: BackupRestorePreview }> => {
-      return runExclusive(async () => {
-        // Restore is one quiesced transaction from staging through adoption.
-        // Accepting new connector work while staging an older snapshot would
-        // acknowledge data and then silently discard it at the file switch.
-        // Existing leases drain before this callback; new leases wait.
-        await live.stack.durableWorkRunner.stop();
-        let staged: Awaited<ReturnType<typeof stageRestoredDatabase>>;
-        try {
-          staged = await stageRestoredDatabase(
-            backupDeps,
-            input.path,
-            (progress) => backupProgress.update(progress),
-          );
-        } catch (error) {
-          live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
-          throw error;
-        }
-
-        // With requests and the durable consumer paused, merge current safety
-        // state, seal the staging copy, swap files and reopen.
-        const previousDb = live.stack.db;
-        let outcome: 'merged' | 'default-deny';
-        let liveStackRetired = false;
-        const adopted: { stack: CoreStack | null } = { stack: null };
-        try {
-          const reconciliation = reconcileStagedRestore({
-            staged,
-            currentDb: previousDb,
-            installationId,
-            controlCenterPort: activeControlCenterPort,
-          });
-          outcome = reconciliation.outcome;
-          const stagedIssue = restorableDatabaseLogicalIssue(staged.stagingDb, installationId);
-          if (stagedIssue !== null) {
-            throw new Error(`RESTORED_DATABASE_STATE_CORRUPT: ${stagedIssue}`);
-          }
-          if (reconciliation.snapshot !== null) {
-            assertCurrentRestoreFence(previousDb, reconciliation.snapshot);
-          }
-          await sealStagedDatabase(staged);
-          // Never rename an open database or discard its WAL to make restore look green.
-          await live.stack.closeDatabaseReaders();
-          liveStackRetired = true;
-          checkpointTruncate(previousDb);
-          previousDb.close();
-          backupProgress.update({
-            phase: 'PUBLISH',
-            processedBytes: 0,
-            totalBytes: null,
-          });
-          await adoptStagedDatabase(
-            backupDeps.dbPath,
-            staged.stagingPath,
-            async (adoptedPath) => {
-            const opened = openDatabase(adoptedPath, config.sqliteBusyTimeoutMs.value);
-            let candidate: CoreStack | null = null;
-            try {
-              runMigrations(opened, migrationsDir);
-              const nextStack = buildStack(opened);
-              candidate = nextStack;
-              nextStack.agentGateway.beginCoreEpoch();
-              await nextStack.agentGateway.syncCatalog({
-                initialDeploymentSync: false,
-                onCommit: () => nextStack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex'),
-              });
-              await nextStack.durableWorkRunner.runDueNow();
-              const issue = restorableDatabaseLogicalIssue(opened, installationId);
-              if (issue !== null) {
-                throw new Error(`RESTORED_DATABASE_STATE_CORRUPT: ${issue}`);
-              }
-              nextStack.activityLog.record(
-                'BACKUP_RESTORED',
-                'backup',
-                input.path,
-                outcome === 'merged'
-                  ? `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()}`
-                  : `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()} with default-deny permissions (current database unreadable)`,
-              );
-              adopted.stack = nextStack;
-            } catch (error) {
-              await candidate?.closeDatabaseReaders();
-              if (opened.isOpen) {
-                try {
-                  opened.close();
-                } catch (closeError) {
-                  throw new AggregateError(
-                    [error, closeError],
-                    'restored candidate validation and database close both failed',
-                  );
-                }
-              }
-              throw error;
-            }
-            },
-          );
-          if (adopted.stack === null) {
-            throw new Error('adopt callback did not produce a validated stack');
-          }
-        } catch (error) {
-          const cleanupFailures: unknown[] = [];
-          if (staged.stagingDb.isOpen) {
-            try {
-              staged.stagingDb.close();
-            } catch (closeError) {
-              cleanupFailures.push(closeError);
-            }
-          }
-          try {
-            cleanupStagedRestore(staged.stagingPath);
-          } catch (cleanupError) {
-            cleanupFailures.push(cleanupError);
-          }
-          const restoreError =
-            cleanupFailures.length === 0
-              ? error
-              : new AggregateError(
-                  [error, ...cleanupFailures],
-                  'restore failed and staging cleanup was incomplete',
-                );
-          if (!liveStackRetired) {
-            // The current stack is fully intact; resume and report.
-            live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
-            throw restoreError;
-          }
-          // Boot and synchronize the restored previous file before publishing the fallback.
-          if (previousDb.isOpen) {
-            try {
-              previousDb.close();
-            } catch (closeError) {
-              throw new RestoreSwitchFailed(
-                new AggregateError([restoreError, closeError], 'restore failed and the live database could not close'),
-              );
-            }
-          }
-          let supportReportingFailure: AggregateError | null = null;
-          try {
-            const fallback = openDatabase(backupDeps.dbPath, config.sqliteBusyTimeoutMs.value);
-            let fallbackStack: CoreStack | null = null;
-            try {
-              runMigrations(fallback, migrationsDir);
-              const recoveredStack = buildStack(fallback);
-              fallbackStack = recoveredStack;
-              recoveredStack.agentGateway.beginCoreEpoch();
-              await recoveredStack.agentGateway.syncCatalog({ initialDeploymentSync: false });
-              await recoveredStack.durableWorkRunner.runDueNow();
-              supportReportingFailure = recordActivityWithAttention(
-                {
-                  transact: <T>(operation: () => T): T => recoveredStack.db.transaction(operation),
-                  activityLog: recoveredStack.activityLog,
-                  needsAttention: recoveredStack.needsAttention,
-                },
-                'BACKUP_RESTORE_FAILED',
-                'backup',
-                input.path,
-                `restore switch failed; the previous database is serving again (${restoreError instanceof Error ? restoreError.message : String(restoreError)})`,
-              ).reportingFailure;
-              live.stack = recoveredStack;
-              rewireServerStack(recoveredStack);
-              recoveredStack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
-            } catch (rollbackBootError) {
-              await fallbackStack?.closeDatabaseReaders();
-              if (fallback.isOpen) {
-                try {
-                  fallback.close();
-                } catch (closeError) {
-                  throw new AggregateError(
-                    [rollbackBootError, closeError],
-                    'rollback database boot and close both failed',
-                  );
-                }
-              }
-              throw rollbackBootError;
-            }
-          } catch (rollbackError) {
-            // The `.pre-restore` database remains on disk for offline recovery.
-            throw new RestoreSwitchFailed(
-              new AggregateError(
-                [restoreError, rollbackError],
-                'restore switch failed and the rollback could not boot either',
-              ),
-            );
-          }
-          throw new RestoreSwitchFailed(
-            supportReportingFailure === null
-              ? restoreError
-              : new AggregateError(
-                  [restoreError, supportReportingFailure],
-                  'restore switch and support diagnostics both failed',
-                ),
-          );
-        }
-        const next = adopted.stack;
-        backupProgress.update({ phase: 'PUBLISH', processedBytes: 1, totalBytes: 1 });
-        live.stack = next;
-        rewireServerStack(next);
-        sessionBootstrap.invalidateTickets();
-        next.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
-        return { restored: true as const, backup: staged.preview };
-      });
-    };
-
+    const backupRestore = createOnlineBackupRestore({
+      backupDeps,
+      live,
+      buildStack,
+      rewireServerStack,
+      sessionBootstrap,
+      migrationsDir,
+      installationId,
+      activeControlCenterPort: () => activeControlCenterPort,
+      durableWorkPollIntervalMs: config.durableWorkPollIntervalMs.value,
+    });
     for (const port of candidatePorts) {
       const runtimeId = randomUUID();
       const canonicalHostname = `sapilume-${installationId}-${port}.localhost`;

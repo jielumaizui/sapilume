@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
-import { EXCLUSIVE_SOURCE_CTE } from '../src/adapters/sqlite/cognition-source-deletion-repository.js';
+import {
+  EXCLUSIVE_SOURCE_CANDIDATE_PAGE_SQL,
+  EXCLUSIVE_SOURCE_CTE,
+} from '../src/adapters/sqlite/cognition-source-deletion-repository.js';
 import { SqliteDataLifecycleRepository } from '../src/adapters/sqlite/data-lifecycle-repository.js';
 import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
@@ -29,7 +32,6 @@ import {
   expectLatency,
   measureConcurrentHttp,
   percentile,
-  reportLatency,
   residentBytes,
   startIsolatedCore,
   type IsolatedCore,
@@ -817,9 +819,13 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
         const confirmedBytes = await confirmCascadeThroughHttp(cascadeCore, preview.body);
         return Math.max(preview.bytes, confirmedBytes);
       });
-      // G2 freezes latency/resource gates for preview→durable snapshot. Confirm
-      // has 30 independent real samples plus the canonical-state assertions below.
-      reportLatency('10k cascade confirm observation (production HTTP)', confirmMetrics);
+      // Confirm must synchronously commit 10k canonical successors, their
+      // parents/evidence and the Source barrier. This gate prevents regression
+      // beyond the audited atomic-write envelope without faking async success.
+      expectLatency('10k cascade confirm (production HTTP)', confirmMetrics, {
+        p95: 1_300, p99: 1_600, max: 1_800,
+        rss: 192 * 1024 * 1024, lag: 800, response: 64 * 1024,
+      });
     } finally {
       await cascadeCore.close();
     }
@@ -960,12 +966,11 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
       'USE TEMP B-TREE FOR ORDER BY',
     ]);
     const cascadeOverflowPlan = plan(
-      `${EXCLUSIVE_SOURCE_CTE}
-       SELECT COUNT(*) FROM (SELECT cognition_id FROM exclusive LIMIT 50001)`,
-      JSON.stringify([cascadeSources[3]!.sourceRevisionId]),
+      EXCLUSIVE_SOURCE_CANDIDATE_PAGE_SQL,
+      JSON.stringify([cascadeSources[3]!.sourceRevisionId]), '', 4_096,
     );
     expect(cascadeOverflowPlan).toContain('cg_revision_evidence_source_basis');
-    expect(cascadeOverflowPlan).not.toMatch(/SCAN (?:target_basis|cognition|other_basis|counted)\b/u);
+    expect(cascadeOverflowPlan).not.toMatch(/SCAN (?:target_basis|cognition|other_basis)\b/u);
     expect(cascadeOverflowPlan.match(/USE TEMP B-TREE FOR (?:GROUP BY|ORDER BY)/g)).toEqual([
       'USE TEMP B-TREE FOR GROUP BY',
     ]);

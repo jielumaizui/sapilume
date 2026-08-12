@@ -14,6 +14,7 @@ import {
   CognitionOrganizationInvalid,
 } from '../../modules/cognition/cognition-organization-contract.js';
 import type { CognitionDependencies } from '../../modules/cognition/cognition-dependencies.js';
+import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
 import {
   COGNITION_RELATION_TYPES,
   COGNITION_TYPES,
@@ -143,12 +144,25 @@ function sourceDeletionSnapshot(
   repository: SqliteCognitionRepository,
   sourceRevisionIds: readonly string[],
 ) {
-  const candidates = repository.countExclusiveSourceDeletionCandidates(sourceRevisionIds);
-  if (candidates.overflow) return { watermark: candidates.watermark, overflow: true, items: [] } as const;
+  let watermark: number | null = null;
+  let afterRevisionId: string | null = null;
+  let count = 0;
+  for (;;) {
+    const page = repository.scanExclusiveSourceDeletionCandidates({
+      sourceRevisionIds,
+      afterRevisionId,
+      limit: 64,
+    });
+    watermark ??= page.watermark;
+    if (page.watermark !== watermark) throw new Error('test snapshot drifted during candidate scan');
+    count += page.exclusiveCount;
+    if (page.nextRevisionId === null) break;
+    afterRevisionId = page.nextRevisionId;
+  }
   const snapshot = repository.materializeExclusiveSourceDeletionSnapshot({
     sourceRevisionIds,
-    expectedWatermark: candidates.watermark,
-    expectedCount: candidates.count,
+    expectedWatermark: watermark!,
+    expectedCount: count,
   });
   if (snapshot === null) throw new Error('test snapshot drifted without a concurrent writer');
   return snapshot;
@@ -324,7 +338,9 @@ describe('global Cognition owner and schema', () => {
       .toBe(6);
 
     database.run(
-      `INSERT INTO cg_cognitions VALUES ('procedure-cognition', NULL, 'ACTIVE', 3)`,
+      `INSERT INTO cg_cognitions (
+         cognition_id, current_revision_id, lifecycle_state, created_at_ms
+       ) VALUES ('procedure-cognition', NULL, 'ACTIVE', 3)`,
     );
     expect(() => database.run(
       `INSERT INTO cg_revisions
@@ -749,7 +765,8 @@ describe('global Cognition owner and schema', () => {
        WHERE candidate_id = 'candidate-1'`,
     );
     insertFinalRevision(repository, 'cognition-c', 'revision-c', 'WorldClaim');
-    const unrelated = sourceDeletionSnapshot(repository, ['source-revision-1']).items
+    const cascadeSnapshot = sourceDeletionSnapshot(repository, ['source-revision-1']);
+    const unrelated = cascadeSnapshot.items
       .find(({ cognitionId }) => cognitionId === 'cognition-c');
     expect(unrelated).toBeDefined();
     repository.retractExclusiveSourceCognitions({
@@ -882,7 +899,47 @@ describe('global Cognition owner and schema', () => {
     )?.count).toBe(2);
   });
 
-  it('retracts a multi-batch cascade atomically from canonical heads', () => {
+  it('keyset-pages exclusive Source candidates and fails closed on a missing statement-size scalar', () => {
+    const { database, repository } = setup();
+    for (let ordinal = 1; ordinal <= 3; ordinal += 1) {
+      insertFinalRevision(
+        repository,
+        `paged-cognition-${ordinal}`,
+        `paged-revision-${ordinal}`,
+        'WorldClaim',
+      );
+    }
+    const first = repository.scanExclusiveSourceDeletionCandidates({
+      sourceRevisionIds: ['source-revision-1'],
+      afterRevisionId: null,
+      limit: 2,
+    });
+    expect(first).toMatchObject({ scannedCount: 2, exclusiveCount: 2 });
+    expect(first.nextRevisionId).toBe('paged-revision-2');
+    const second = repository.scanExclusiveSourceDeletionCandidates({
+      sourceRevisionIds: ['source-revision-1'],
+      afterRevisionId: first.nextRevisionId,
+      limit: 2,
+    });
+    expect(second).toMatchObject({
+      watermark: first.watermark,
+      scannedCount: 1,
+      exclusiveCount: 1,
+      nextRevisionId: null,
+    });
+
+    database.run(
+      `UPDATE cg_cognitions SET current_statement_utf8_bytes = NULL
+       WHERE cognition_id = 'paged-cognition-3'`,
+    );
+    expect(() => repository.scanExclusiveSourceDeletionCandidates({
+      sourceRevisionIds: ['source-revision-1'],
+      afterRevisionId: 'paged-revision-2',
+      limit: 2,
+    })).toThrowError(CognitionStateCorrupt);
+  });
+
+  it('retracts a large cascade atomically and hands each projection one operation receipt', () => {
     const { database, repository } = setup();
     database.exec(`
       WITH RECURSIVE seq(value) AS (
@@ -914,8 +971,11 @@ describe('global Cognition owner and schema', () => {
       SELECT 'batch-revision-' || value, 'span-1', 'source-revision-1', 'BASIS', 0 FROM seq;
 
       UPDATE cg_cognitions
-      SET current_revision_id = 'batch-revision-' || substr(cognition_id, length('batch-cognition-') + 1)
+      SET current_revision_id = 'batch-revision-' || substr(cognition_id, length('batch-cognition-') + 1),
+          current_statement_utf8_bytes = length(CAST('canonical statement ' ||
+            substr(cognition_id, length('batch-cognition-') + 1) AS BLOB))
       WHERE cognition_id LIKE 'batch-cognition-%';
+      UPDATE cg_owner_state SET active_head_count = active_head_count + 1001 WHERE owner_id = 1;
     `);
     const snapshot = sourceDeletionSnapshot(repository, ['source-revision-1']);
     const items = snapshot.items.filter(({ cognitionId }) => cognitionId.startsWith('batch-cognition-'));
@@ -935,7 +995,8 @@ describe('global Cognition owner and schema', () => {
       failureCode: null, createdAtMs: 4, updatedAtMs: 4, terminalAtMs: 4,
     });
     repository.retractExclusiveSourceCognitions({
-      operationId: 'batch-cascade-operation', items, createdAtMs: 4,
+      operationId: 'batch-cascade-operation', items,
+      createdAtMs: 4,
     });
 
     expect(repository.cognitionHeadIdentity().watermark).toBe(watermarkBeforeRetraction + 1);
@@ -955,6 +1016,24 @@ describe('global Cognition owner and schema', () => {
          SELECT current_revision_id FROM cg_cognitions WHERE cognition_id LIKE 'batch-cognition-%'
        )`,
     )?.count).toBe(1_001);
+    expect(database.all(
+      `SELECT projection_kind, owner_kind, owner_object_id
+       FROM app_projection_work_receipts
+       WHERE owner_object_id = 'batch-cascade-operation'
+         AND owner_kind = 'COGNITION_OPERATION'
+       ORDER BY projection_kind`,
+    )).toEqual([
+      {
+        projection_kind: 'GARDEN',
+        owner_kind: 'COGNITION_OPERATION',
+        owner_object_id: 'batch-cascade-operation',
+      },
+      {
+        projection_kind: 'HIVE',
+        owner_kind: 'COGNITION_OPERATION',
+        owner_object_id: 'batch-cascade-operation',
+      },
+    ]);
   });
 
   it('accepts NARROWS only for a strict typed applicability subset', () => {

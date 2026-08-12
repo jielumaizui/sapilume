@@ -16,10 +16,11 @@ const CHUNK_OVERLAP_BYTES = COGNITION_COMMAND_TEXT_MAX_CHARS * 4;
 // better-sqlite3 and FTS writes are synchronous. Bound one transaction tightly
 // enough that the maintenance lane can keep HTTP responsive while continuously
 // draining a large backlog. Every receipt remains independently durable.
-// Production-shaped 300k profiling keeps 384 small receipts below 10 ms p99.
-// Larger documents still take the separately chunked path below.
-const SMALL_BATCH_RECEIPTS = 384;
-const SMALL_BATCH_PAYLOAD_BYTES = 512 * 1024;
+// Keep one synchronous FTS transaction small enough to yield predictably even
+// when the host is CPU-contended. The same owner drains the remaining receipts
+// in later quanta; no batch state or second writer is introduced.
+const SMALL_BATCH_RECEIPTS = 128;
+const SMALL_BATCH_PAYLOAD_BYTES = 192 * 1024;
 
 interface SourceExactQuoteOwnerClaim extends OwnerWorkClaim {
   readonly exact: ExactQuoteIndexClaim;

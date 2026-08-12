@@ -8,14 +8,15 @@ import {
   resumableCognitionCommand,
   type ResumableCognitionCommand,
 } from '../../api/cognition-command-resume';
-import { ApiCommandError } from '../../api/transport';
 import { commandErrorText, commandWasDefinitelyRejected } from '../../api/command-error';
+import { ApiCommandError } from '../../api/transport';
 import { Dialog } from '../../components/Dialog';
 import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
 import { useInspector } from '../../inspector/InspectorProvider';
 import { pathForRoute } from '../../app/route-paths';
+import { observeDurableOperation } from '../durable-operation-observation';
 
 type DirectAction = 'CORRECT' | 'FORGET';
 type CognitionCommandReceipt = Awaited<ReturnType<typeof workshopClient.submitCognitionCommand>>;
@@ -41,18 +42,6 @@ const CONTEXT_REASON_LABELS = {
   QUERY_TRUNCATED: 'contextReasonQueryTruncated',
 } as const;
 
-function waitForStatusPoll(delayMs: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const complete = () => {
-      window.clearTimeout(timeout);
-      signal.removeEventListener('abort', complete);
-      resolve();
-    };
-    const timeout = window.setTimeout(complete, delayMs);
-    signal.addEventListener('abort', complete, { once: true });
-  });
-}
-
 export function CognitionInspectorContent({ cognitionId }: { cognitionId: string }) {
   const { openInspector } = useInspector();
   const { session } = useSession();
@@ -71,6 +60,11 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
   const [pendingCommand, setPendingCommand] = useState<{
     readonly command: ResumableCognitionCommand;
   } | null>(null);
+  const [observationCycle, setObservationCycle] = useState(0);
+  const [observation, setObservation] = useState<
+    | { readonly kind: 'IDLE' | 'POLLING' }
+    | { readonly kind: 'PAUSED'; readonly reason: 'PAGE_HIDDEN' | 'AUTOMATIC_WINDOW_EXHAUSTED' }
+  >({ kind: 'IDLE' });
   const [withdrawn, setWithdrawn] = useState(false);
   const processing = pendingCommand !== null;
 
@@ -132,42 +126,57 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
     if (pendingCommand === null || actionBusy) return undefined;
     const controller = new AbortController();
     let active = true;
+    setObservation({ kind: 'POLLING' });
     void (async () => {
-      for (let attempt = 0; !controller.signal.aborted; attempt += 1) {
-        await waitForStatusPoll(Math.min(250 * 2 ** Math.min(attempt, 3), 2_000), controller.signal);
-        if (controller.signal.aborted) return;
-        try {
-          let status: CognitionCommandReceipt;
+      const result = await observeDurableOperation<CognitionCommandReceipt>({
+        signal: controller.signal,
+        readReceipt: async (signal) => {
           try {
-            status = await workshopClient.cognitionCommandReceipt(
+            return await workshopClient.cognitionCommandReceipt(
               pendingCommand.command.idempotencyKey,
-              controller.signal,
+              signal,
             );
-          } catch (failure) {
-            if (!(failure instanceof ApiCommandError && failure.status === 404)) throw failure;
-            status = await workshopClient.submitCognitionCommand({
-              operation: pendingCommand.command.action,
-              commandText: pendingCommand.command.commandText,
-              cognitionId: pendingCommand.command.cognitionId,
-              expectedRevisionId: pendingCommand.command.expectedRevisionId,
-              idempotencyKey: pendingCommand.command.idempotencyKey,
+          } catch (error) {
+            if (!(error instanceof ApiCommandError && error.status === 404)) throw error;
+            const command = pendingCommand.command;
+            return workshopClient.submitCognitionCommand({
+              operation: command.action,
+              commandText: command.commandText,
+              cognitionId: command.cognitionId,
+              expectedRevisionId: command.expectedRevisionId,
+              idempotencyKey: command.idempotencyKey,
             });
           }
-          if (!active || status.outcome === 'PROCESSING') continue;
-          applyFinalResult(status, pendingCommand.command);
-          return;
-        } catch (failure) {
-          if (!active || controller.signal.aborted) return;
-          setActionError(failure);
-          if (applyDefiniteRejection(failure, pendingCommand.command)) return;
-        }
+        },
+        rejectWhen: commandWasDefinitelyRejected,
+        onTransientError: (failure) => active && setActionError(failure),
+      });
+      if (!active) return;
+      if (result.kind === 'FINAL') {
+        applyFinalResult(result.receipt, pendingCommand.command);
+      } else if (result.kind === 'REJECTED') {
+        setActionError(result.error);
+        applyDefiniteRejection(result.error, pendingCommand.command);
+      } else if (result.kind === 'PAUSED') {
+        setObservation(result);
       }
     })();
     return () => {
       active = false;
       controller.abort();
     };
-  }, [actionBusy, pendingCommand]);
+  }, [actionBusy, observationCycle, pendingCommand]);
+
+  useEffect(() => {
+    if (pendingCommand === null || observation.kind !== 'PAUSED' || observation.reason !== 'PAGE_HIDDEN') {
+      return undefined;
+    }
+    const resumeWhenVisible = () => {
+      if (document.visibilityState !== 'hidden') setObservationCycle((value) => value + 1);
+    };
+    document.addEventListener('visibilitychange', resumeWhenVisible);
+    return () => document.removeEventListener('visibilitychange', resumeWhenVisible);
+  }, [observation, pendingCommand]);
 
   const submitAction = async () => {
     if (action === null || detail === null) return;
@@ -273,6 +282,19 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
           : actionResult.finalResult === 'SAVED' || actionResult.finalResult === 'SAVED_WITH_LIMITS' || actionResult.finalResult === 'NO_CHANGE'
             ? t('cognitionActionSaved', locale)
             : (actionResult.userAction?.[locale] ?? t('cognitionActionNotApplied', locale))}</p>
+      )}
+      {observation.kind !== 'PAUSED' ? null : (
+        <div role="status" className={inspector.stack}>
+          <p>{t(observation.reason === 'PAGE_HIDDEN'
+            ? 'cognitionObservationPausedHidden'
+            : 'cognitionObservationPausedManual', locale)}</p>
+          {observation.reason !== 'AUTOMATIC_WINDOW_EXHAUSTED' ? null : (
+            <button type="button" onClick={() => {
+              setActionError(null);
+              setObservationCycle((value) => value + 1);
+            }}>{t('cognitionObservationRecheck', locale)}</button>
+          )}
+        </div>
       )}
       <Dialog
         open={action !== null}

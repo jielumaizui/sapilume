@@ -471,6 +471,12 @@ function performanceInventory(files) {
   const cognitionInspector = files[
     'apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx'
   ] ?? '';
+  const sourceInspector = files[
+    'apps/control-center/src/features/sources/SourceInspectorContent.tsx'
+  ] ?? '';
+  const cognitionCommandObservation = files[
+    'apps/control-center/src/features/durable-operation-observation.ts'
+  ] ?? '';
   const workshopRoutes = files['apps/core/src/adapters/loopback-http/workshop-routes.ts'] ?? '';
   const commandRouter = files['apps/core/src/application/application-command-router.ts'] ?? '';
   const appShell = files['apps/control-center/src/app/AppShell.tsx'] ?? '';
@@ -554,13 +560,20 @@ function performanceInventory(files) {
       mutationProof:
         /DELETE FROM se_exact_quote_index/.test(sourcePerformance) &&
         /DROP INDEX cg_revision_evidence_source_basis/.test(sourcePerformance),
+      cascadeConfirmGate:
+        /expectLatency\('10k cascade confirm \(production HTTP\)'/.test(sourcePerformance) &&
+        /p95:\s*1_300,\s*p99:\s*1_600,\s*max:\s*1_800/.test(sourcePerformance) &&
+        /lag:\s*800,\s*response:\s*64 \* 1024/.test(sourcePerformance) &&
+        !/reportLatency\('10k cascade confirm/.test(sourcePerformance),
       byteOwner:
         !/\bcanonicalText\b/.test(sourceProduction) &&
         /const canonical = input\.canonicalBytes;/.test(fileCommit) &&
         /this\.repository\.insertEvidenceSpans\(\s*prepared\.spans\.map/.test(fileCommit) &&
         !/prepared\.spans\.(?:map|forEach)\([^\n]*insertEvidenceSpans\(\[/.test(fileCommit),
       exactQuoteOwner:
-        !/resolveExactQuoteScan|scanExactQuote|findExactQuoteCandidatesByScan/.test(sourceProduction),
+        !/resolveExactQuoteScan|scanExactQuote|findExactQuoteCandidatesByScan/.test(sourceProduction) &&
+        /SMALL_BATCH_RECEIPTS = 128/.test(sourceProduction) &&
+        /SMALL_BATCH_PAYLOAD_BYTES = 192 \* 1024/.test(sourceProduction),
     },
     contextContract: {
       runner:
@@ -622,6 +635,17 @@ function performanceInventory(files) {
         /insertRunWithDeliveryInContextTransaction/.test(agentRuntime) &&
         /use_kind = 'CONTEXT_DELIVERY'/.test(contextRepository) &&
         /owner\.context_watermark !== prepared\.contextWatermark/.test(contextRepository),
+      exactGrantRecheck:
+        /FROM dl_data_use_grants/.test(contextRepository) &&
+        /state = 'granted'/.test(contextRepository) &&
+        /user_id = \? AND agent_registration_id = \?/.test(contextRepository) &&
+        /generation = \?/.test(contextRepository) &&
+        /prepared\.request\.userId[\s\S]{0,160}prepared\.request\.agentRegistrationId[\s\S]{0,160}prepared\.request\.contextPermissionGeneration/.test(
+          contextRepository,
+        ) &&
+        /this\.db\.get\([\s\S]{0,900}FROM dl_data_use_grants[\s\S]{0,900}=== undefined/.test(
+          contextRepository,
+        ),
       timeoutZeroWrites:
         /readonly transient: true/.test(agentRuntime) &&
         /private async resolveTimeout\([\s\S]*findRunForTurn\(turnId\)[\s\S]*return winner \?\? \{[\s\S]{0,160}transient: true,[\s\S]{0,80}outcome: 'TIMEOUT'/.test(agentRuntime) &&
@@ -744,8 +768,19 @@ function performanceInventory(files) {
         /aria-setsize=\{totalCount\}/.test(virtualWindow) &&
         /sapilume\.cognition-command-resume\.v1/.test(commandResume) &&
         /cognitionCommandReceipt/.test(cognitionInspector) &&
-        /for \(let attempt = 0; !controller\.signal\.aborted; attempt \+= 1\)/.test(cognitionInspector) &&
+        /observeDurableOperation/.test(cognitionInspector) &&
+        /DURABLE_OPERATION_AUTOMATIC_OBSERVATION_MS = 60_000/.test(cognitionCommandObservation) &&
+        /reason: 'PAGE_HIDDEN'/.test(cognitionCommandObservation) &&
+        /reason: 'AUTOMATIC_WINDOW_EXHAUSTED'/.test(cognitionCommandObservation) &&
+        /document\.visibilityState !== 'hidden'/.test(cognitionCommandObservation) &&
+        /rejectWhen/.test(cognitionCommandObservation) &&
         /commandWasDefinitelyRejected/.test(cognitionInspector) &&
+        /cognitionObservationRecheck/.test(cognitionInspector) &&
+        /observeDurableOperation/.test(sourceInspector) &&
+        /sourceDeleteStatus/.test(sourceInspector) &&
+        /document\.visibilityState !== 'hidden'/.test(sourceInspector) &&
+        /setObservationCycle/.test(sourceInspector) &&
+        !/setInterval/.test(sourceInspector) &&
         /RETRYABLE_COMMAND_STATUS/.test(commandError) &&
         /cognitionCommandReceipt/.test(workshopClient) &&
         /cognition-command-receipts\/:idempotencyKey/.test(workshopRoutes) &&
@@ -785,7 +820,7 @@ function performanceInventory(files) {
         /protected recordWorkshopChange[\s\S]{0,800}space: 'workshop'[\s\S]{0,500}space: 'garden'/.test(cognitionOperationStore) &&
         /private recordHiveChange[\s\S]{0,900}space: 'hive'[\s\S]{0,600}space: 'garden'/.test(cognitionRepository) &&
         /UPDATE cg_proposals[\s\S]{0,300}RETURNING operation_id[\s\S]{0,300}recordWorkshopChange\(changed\.operation_id, changedAtMs\)/.test(cognitionRepository) &&
-        /recordOwnerChanges\(changes\.map[\s\S]{0,250}space: 'garden'/.test(cognitionSourceDeletion) &&
+        /ownerKind: 'COGNITION_OPERATION'[\s\S]{0,350}space: 'garden'[\s\S]{0,120}ownerKind: 'COGNITION_OPERATION'/.test(cognitionSourceDeletion) &&
         /space: 'garden'/.test(cognitionOrganization) &&
         /useKind === 'CONTEXT_DELIVERY'[\s\S]{0,300}space: 'garden'/.test(dataUseGrants) &&
         /else if \(space === 'garden'\)[\s\S]{0,400}garden\.applyOperations[\s\S]{0,300}garden\.applyCognitions/.test(readModelMaintenance) &&
@@ -913,6 +948,7 @@ export function validateAnalysis(analysis) {
     }
     if (!source.corpus) failures.push('performance: P1R-05 Source corpus denominator changed');
     if (!source.mutationProof) failures.push('performance: P1R-05 Source mutation proof is incomplete');
+    if (!source.cascadeConfirmGate) failures.push('performance: 10k cascade confirm gate is missing or widened');
     if (!source.byteOwner) failures.push('source: P1R-05 byte owner or batched import path regressed');
     if (!source.exactQuoteOwner) failures.push('source: P1R-05 exact-quote scan path returned');
   }
@@ -927,6 +963,7 @@ export function validateAnalysis(analysis) {
     if (!context.budgets) failures.push('performance: P1R-06 Context budgets changed');
     if (!context.faultProof) failures.push('performance: P1R-06 Context timeout or replacement proof is incomplete');
     if (!context.atomicOwner) failures.push('context: P1R-06 atomic final recheck owner regressed');
+    if (!context.exactGrantRecheck) failures.push('context: P1R-06 exact receiving-Agent grant recheck regressed');
     if (!context.timeoutZeroWrites) failures.push('context: P1R-06 TIMEOUT persistence path returned');
     if (!context.noFallback) failures.push('context: P1R-06 sync fallback or worker_threads path returned');
   }

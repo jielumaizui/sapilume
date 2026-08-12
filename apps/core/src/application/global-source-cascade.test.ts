@@ -333,7 +333,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   database.exec('DROP TRIGGER reject_cascade_tombstone');
   const gardenReceiptsBefore = database.get<{ count: number }>(
     `SELECT count(*) AS count FROM app_projection_work_receipts
-     WHERE projection_kind = 'GARDEN' AND owner_kind = 'COGNITION'`,
+     WHERE projection_kind = 'GARDEN' AND owner_kind = 'COGNITION_OPERATION'`,
   )!.count;
   const result = await coordinator.confirmCascade({
     previewId: preview.previewId, userId: 'user-1', sourceId: imported.sourceId,
@@ -348,8 +348,8 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   )?.count).toBe(2);
   expect(database.get<{ count: number }>(
     `SELECT count(*) AS count FROM app_projection_work_receipts
-     WHERE projection_kind = 'GARDEN' AND owner_kind = 'COGNITION'`,
-  )?.count).toBe(gardenReceiptsBefore + 2);
+     WHERE projection_kind = 'GARDEN' AND owner_kind = 'COGNITION_OPERATION'`,
+  )?.count).toBe(gardenReceiptsBefore + 1);
   expect(database.get<{ count: number }>(
     `SELECT COUNT(*) AS count FROM cg_revision_parents WHERE relation = 'RETRACTS'`,
   )?.count).toBe(2);

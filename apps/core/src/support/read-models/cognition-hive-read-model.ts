@@ -84,6 +84,20 @@ function shortTitle(statement: string): string {
 export class CognitionHiveReadModel {
   constructor(private readonly db: SqliteDatabase) {}
 
+  /** Expand one immutable cognition operation into the canonical heads it changed. */
+  applyCognitionOperations(operationIds: readonly string[], nowMs = Date.now()): void {
+    const ids = [...new Set(operationIds)];
+    if (ids.length === 0) return;
+    const rows = this.db.all<{ cognition_id: string }>(
+      `SELECT DISTINCT revision.cognition_id
+       FROM json_each(?) AS selected
+       JOIN cg_revisions AS revision
+         ON revision.created_by_operation_id = CAST(selected.value AS TEXT)`,
+      JSON.stringify(ids),
+    );
+    this.applyCognitions(rows.map((row) => row.cognition_id), nowMs);
+  }
+
   applyCognitions(cognitionIds: readonly string[], nowMs = Date.now()): void {
     const ids = [...new Set(cognitionIds)];
     if (ids.length === 0) return;
