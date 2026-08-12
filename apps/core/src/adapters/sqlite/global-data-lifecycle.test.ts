@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,11 +18,11 @@ import { commitFileFixture } from '../../test-support/source-evidence-fixture.js
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
 
-function sha256(value: string): string {
-  return `sha256:${createHash('sha256').update(value).digest('hex')}`;
-}
-
-function harness(options: { failFirstSourceCleanup?: boolean } = {}) {
+function harness(options: {
+  failFirstSourceCleanup?: boolean;
+  maxAttempts?: number;
+  onFailureStateChange?: () => void;
+} = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-lifecycle-'));
   directories.push(directory);
   const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
@@ -31,7 +30,7 @@ function harness(options: { failFirstSourceCleanup?: boolean } = {}) {
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
-  const dataLifecycleRepository = new SqliteDataLifecycleRepository(database);
+  const dataLifecycleRepository = new SqliteDataLifecycleRepository(database, new ReadModelStore(database));
   const dataLifecycle = new DataLifecycle(dataLifecycleRepository);
   const sourceEvidence = new SourceEvidence(
     new SqliteSourceEvidenceRepository(database, new ReadModelStore(database)),
@@ -48,8 +47,11 @@ function harness(options: { failFirstSourceCleanup?: boolean } = {}) {
   } : sourceEvidence;
   dataLifecycle.attachSourceDeletion({
     participants: [sourceDeletionParticipant],
-    retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+    retryPolicy: { maxAttempts: options.maxAttempts ?? 3, delayMs: () => 1 },
     claimLeaseMs: 1_000,
+    ...(options.onFailureStateChange === undefined
+      ? {}
+      : { onFailureStateChange: options.onFailureStateChange }),
   });
   const coordinator = new SourceDeletionCommandCoordinator({
     transact: <T>(operation: () => T) => database.transaction(operation),
@@ -242,8 +244,7 @@ describe('global DataLifecycle owner', () => {
       mode: 'IMPORT_ONLY',
       displayName: 'source.md',
       permissionGeneration: 1,
-      originalSha256: sha256(text),
-      canonicalSha256: sha256(text),
+      originalBytes: Buffer.from(text),
       canonicalBytes: Buffer.from(text),
       target: null,
       receivedAtMs: 1,
@@ -284,8 +285,7 @@ describe('global DataLifecycle owner', () => {
       mode: 'IMPORT_ONLY',
       displayName: 'rollback.md',
       permissionGeneration: 1,
-      originalSha256: sha256(text),
-      canonicalSha256: sha256(text),
+      originalBytes: Buffer.from(text),
       canonicalBytes: Buffer.from(text),
       target: null,
       receivedAtMs: 1,
@@ -317,8 +317,7 @@ describe('global DataLifecycle owner', () => {
       mode: 'IMPORT_ONLY',
       displayName: 'preview.md',
       permissionGeneration: 1,
-      originalSha256: sha256(text),
-      canonicalSha256: sha256(text),
+      originalBytes: Buffer.from(text),
       canonicalBytes: Buffer.from(text),
       target: null,
       receivedAtMs: 1,
@@ -357,8 +356,7 @@ describe('global DataLifecycle owner', () => {
       mode: 'IMPORT_ONLY',
       displayName: 'batched-preview.md',
       permissionGeneration: 1,
-      originalSha256: sha256(text),
-      canonicalSha256: sha256(text),
+      originalBytes: Buffer.from(text),
       canonicalBytes: Buffer.from(text),
       target: null,
       receivedAtMs: 1,
@@ -461,8 +459,7 @@ describe('global DataLifecycle owner', () => {
       mode: 'IMPORT_ONLY',
       displayName: 'retry.md',
       permissionGeneration: 1,
-      originalSha256: sha256(text),
-      canonicalSha256: sha256(text),
+      originalBytes: Buffer.from(text),
       canonicalBytes: Buffer.from(text),
       target: null,
       receivedAtMs: 1,
@@ -474,7 +471,7 @@ describe('global DataLifecycle owner', () => {
     expect(first).toMatchObject({ completed: false, status: 'pending' });
     expect(cleanupAttempts()).toBe(1);
 
-    const restartedLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
+    const restartedLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, new ReadModelStore(database)));
     const restartedSourceEvidence = new SourceEvidence(
       new SqliteSourceEvidenceRepository(database, new ReadModelStore(database)),
       restartedLifecycle,
@@ -492,5 +489,41 @@ describe('global DataLifecycle owner', () => {
     expect(database.get<{ count: number }>(
       `SELECT COUNT(*) AS count FROM se_content_objects WHERE payload IS NOT NULL`,
     )?.count).toBe(0);
+  });
+
+  it('reports terminal deletion failure and its explicit retry resolution', async () => {
+    let failureStateChanges = 0;
+    const { sourceEvidence, coordinator, dataLifecycle } = harness({
+      failFirstSourceCleanup: true,
+      maxAttempts: 1,
+      onFailureStateChange: () => { failureStateChanges += 1; },
+    });
+    const text = 'terminal then repaired source cleanup';
+    const imported = await commitFileFixture(sourceEvidence, {
+      importRequestId: 'import-terminal-retry',
+      fileOriginId: 'origin-terminal-retry',
+      userId: 'user-1',
+      mode: 'IMPORT_ONLY',
+      displayName: 'terminal-retry.md',
+      permissionGeneration: 1,
+      originalBytes: Buffer.from(text),
+      canonicalBytes: Buffer.from(text),
+      target: null,
+      receivedAtMs: 1,
+    });
+
+    const failed = coordinator.request({
+      sourceId: imported.sourceId,
+      expectedSourceGeneration: 1,
+    });
+    expect(failed).toMatchObject({ status: 'failed', completed: false });
+    expect(failureStateChanges).toBe(1);
+
+    const completed = dataLifecycle.retryFailedSourceDeletion({
+      operationId: failed.operationId,
+      expectedDeletionGeneration: failed.deletionGeneration,
+    });
+    expect(completed).toMatchObject({ status: 'completed', completed: true });
+    expect(failureStateChanges).toBe(2);
   });
 });

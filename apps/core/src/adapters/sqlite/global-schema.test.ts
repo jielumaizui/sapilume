@@ -10,6 +10,7 @@ import {
   ReadModelStore,
 } from '../../support/read-models/read-model-store.js';
 import { HIVE_VIEWPORT_EDGES_SQL } from '../../support/read-models/cognition-hive-read-model.js';
+import { GARDEN_SUMMARY_SQL } from '../../support/read-models/garden-summary-read-model.js';
 import { SqliteCognitionRepository } from './cognition-repository.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { DUE_CONNECTOR_INBOX_SQL } from './source-evidence-sql.js';
@@ -104,13 +105,13 @@ describe('sapilume-global-v1 migration family', () => {
     expect(basename(defaultMigrationsDir)).toBe('global-migrations');
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 5,
+      schema_version: 6,
     });
 
     const ledger = database.all<{
@@ -118,12 +119,13 @@ describe('sapilume-global-v1 migration family', () => {
       name: string;
       sha256: string;
     }>('SELECT version, name, sha256 FROM sl_schema_migrations ORDER BY version');
-    expect(ledger).toEqual([1, 2, 3, 4, 5].map((version) => {
+    expect(ledger).toEqual([1, 2, 3, 4, 5, 6].map((version) => {
       const suffix = version === 1 ? 'global_baseline'
         : version === 2 ? 'source_contract'
           : version === 3 ? 'cognition_context_contract'
             : version === 4 ? 'projection_hive_cache_contract'
-              : 'web_discovery_contract';
+              : version === 5 ? 'web_discovery_contract'
+                : 'garden_summary_contract';
       const name = `000${version}_${suffix}.sql`;
       return {
         version,
@@ -139,6 +141,10 @@ describe('sapilume-global-v1 migration family', () => {
       `SELECT name FROM sqlite_schema WHERE type = 'index'
        AND name = 'app_projection_work_space_due'`,
     )).toEqual({ name: 'app_projection_work_space_due' });
+    expect(database.get(
+      `SELECT name FROM sqlite_schema WHERE type = 'index'
+       AND name = 'app_projection_work_scheduled'`,
+    )).toEqual({ name: 'app_projection_work_scheduled' });
     expect(database.all(
       `SELECT name FROM sqlite_schema WHERE type = 'index'
        AND name IN ('app_projection_work_due', 'app_projection_work_incomplete_owner')`,
@@ -181,9 +187,11 @@ describe('sapilume-global-v1 migration family', () => {
       1,
       1,
       1,
+      1,
       'claim-token',
       1_001,
       1,
+      100,
       100,
       100,
       100,
@@ -194,6 +202,14 @@ describe('sapilume-global-v1 migration family', () => {
         && !/SCAN app_projection_work_receipts/u.test(plan);
     };
     expect(projectionClaimPlanIsBounded()).toBe(true);
+
+    const gardenSummaryPlan = database
+      .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${GARDEN_SUMMARY_SQL}`)
+      .map((row) => row.detail).join('\n');
+    expect(gardenSummaryPlan).toContain('SEARCH garden USING INTEGER PRIMARY KEY (rowid=?)');
+    expect(gardenSummaryPlan).toContain(
+      'SEARCH sources USING INDEX sqlite_autoindex_app_projection_watermarks_1 (projection_kind=?)',
+    );
     database.exec('SAVEPOINT projection_claim_index_mutation');
     database.exec('DROP INDEX app_projection_work_space_due');
     expect(() => projectionClaimPlan()).toThrow(/no such index/u);
@@ -473,7 +489,7 @@ describe('sapilume-global-v1 migration family', () => {
          ('operation-b', 'received', 10, 10, 10)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6]);
     expect(database.all(
       `SELECT command_id, target_cognition_id, final_result, final_detail_code,
               finalized_at_ms IS NOT NULL AS finalized
@@ -712,14 +728,15 @@ describe('sapilume-global-v1 migration family', () => {
       ),
     };
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 5 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 6 });
     expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
       { version: 1 },
       { version: 2 },
       { version: 3 },
       { version: 4 },
       { version: 5 },
+      { version: 6 },
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'se_source_folders'"))
@@ -729,6 +746,8 @@ describe('sapilume-global-v1 migration family', () => {
        FROM se_exact_quote_index_work WHERE evidence_id = 'evidence-1'`,
     )).toEqual({ status: 'pending', next_utf8_byte_offset: 0, next_chunk_ordinal: 0 });
     expect(database.get('SELECT COUNT(*) AS count FROM se_exact_quote_documents'))
+      .toEqual({ count: 1 });
+    expect(database.get('SELECT COUNT(*) AS count FROM se_exact_quote_index'))
       .toEqual({ count: 0 });
     expect(database.get('SELECT watermark, active_head_count FROM cg_owner_state')).toEqual({
       watermark: 0,
@@ -760,6 +779,18 @@ describe('sapilume-global-v1 migration family', () => {
        ORDER BY projection_kind, owner_watermark`,
     )).toEqual([
       {
+        projection_kind: 'GARDEN', owner_kind: 'OPERATION',
+        owner_object_id: 'operation-1', owner_watermark: 1, status: 'pending',
+      },
+      {
+        projection_kind: 'GARDEN', owner_kind: 'COGNITION',
+        owner_object_id: 'cognition-1', owner_watermark: 2, status: 'pending',
+      },
+      {
+        projection_kind: 'GARDEN', owner_kind: 'COGNITION',
+        owner_object_id: 'cognition-2', owner_watermark: 3, status: 'pending',
+      },
+      {
         projection_kind: 'HIVE', owner_kind: 'COGNITION',
         owner_object_id: 'cognition-1', owner_watermark: 1, status: 'pending',
       },
@@ -785,6 +816,11 @@ describe('sapilume-global-v1 migration family', () => {
               pending_count, processing_count, failed_count, backlog_count, readiness
        FROM app_projection_watermarks ORDER BY projection_kind`,
     )).toEqual([
+      {
+        projection_kind: 'GARDEN', owner_watermark: 0, latest_written_owner_watermark: 3,
+        pending_count: 3, processing_count: 0, failed_count: 0, backlog_count: 3,
+        readiness: 'UPDATING',
+      },
       {
         projection_kind: 'HIVE', owner_watermark: 0, latest_written_owner_watermark: 3,
         pending_count: 3, processing_count: 0, failed_count: 0, backlog_count: 3,

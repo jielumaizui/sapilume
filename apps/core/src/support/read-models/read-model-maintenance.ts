@@ -3,6 +3,7 @@ import type { DeletionRetryPolicy } from '../../modules/data-lifecycle/data-life
 import type { ReadModelBatchClaim } from './read-model-contract.js';
 import { CognitionHiveReadModel } from './cognition-hive-read-model.js';
 import { CognitionWorkshopReadModel } from './cognition-workshop-read-model.js';
+import { GardenSummaryReadModel } from './garden-summary-read-model.js';
 import { ReadModelStore, ReadModelStoreCorrupt } from './read-model-store.js';
 import { SourceLibraryReadModel } from './source-library-read-model.js';
 
@@ -10,9 +11,10 @@ import { SourceLibraryReadModel } from './source-library-read-model.js';
 // profiling keeps every synchronous transaction below 50 ms while minimizing
 // total catch-up time; one store and one claim state machine still own all.
 export const READ_MODEL_RECEIPT_BATCH_LIMITS = {
-  sources: 256,
+  sources: 192,
   workshop: 256,
   hive: 960,
+  garden: 960,
 } as const;
 const WORK_ID_PREFIX = 'read-model-batch:';
 
@@ -28,7 +30,7 @@ export class ReadModelWorkInvariantViolation extends Error {
   }
 }
 
-/** The one MAINTENANCE owner for all rebuildable three-space projections. */
+/** The one MAINTENANCE owner for all rebuildable global reading surfaces. */
 export class ReadModelMaintenance implements OwnerWorkParticipant {
   readonly participantId = 'read-models';
   readonly lane = 'MAINTENANCE' as const;
@@ -39,6 +41,7 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
       sources: SourceLibraryReadModel;
       workshop: CognitionWorkshopReadModel;
       hive: CognitionHiveReadModel;
+      garden: GardenSummaryReadModel;
       retryPolicy: DeletionRetryPolicy;
       claimLeaseMs: number;
     },
@@ -70,23 +73,38 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
 
   executeClaim(claim: OwnerWorkClaim, _signal: AbortSignal): Promise<void> {
     const batch = this.heldBatch(claim);
-    const nowMs = Date.now();
+    const nowMs = claim.leaseUntilMs - this.dependencies.claimLeaseMs;
     this.dependencies.store.completeBatch(batch, nowMs, (receipts) => {
       const sourceIds: string[] = [];
       const operationIds: string[] = [];
       const cognitionIds: string[] = [];
       const relationIds: string[] = [];
+      let refreshDeliveryPolicy = false;
       for (const receipt of receipts) {
         if (receipt.space === 'sources' && receipt.ownerKind === 'SOURCE') sourceIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'workshop' && receipt.ownerKind === 'OPERATION') operationIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'hive' && receipt.ownerKind === 'COGNITION') cognitionIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'hive' && receipt.ownerKind === 'RELATION') relationIds.push(receipt.ownerObjectId);
+        else if (receipt.space === 'garden' && receipt.ownerKind === 'OPERATION') operationIds.push(receipt.ownerObjectId);
+        else if (receipt.space === 'garden' && receipt.ownerKind === 'COGNITION') cognitionIds.push(receipt.ownerObjectId);
+        else if (receipt.space === 'garden' && receipt.ownerKind === 'DELIVERY_POLICY') refreshDeliveryPolicy = true;
         else throw new ReadModelStoreCorrupt();
       }
-      this.dependencies.hive.applyCognitions(cognitionIds, nowMs);
-      this.dependencies.hive.applyRelations(relationIds);
-      this.dependencies.sources.applySources(sourceIds, nowMs);
-      this.dependencies.workshop.applyOperations(operationIds, nowMs);
+      const space = receipts[0]?.space;
+      if (space === 'hive') {
+        this.dependencies.hive.applyCognitions(cognitionIds, nowMs);
+        this.dependencies.hive.applyRelations(relationIds);
+      } else if (space === 'sources') {
+        this.dependencies.sources.applySources(sourceIds, nowMs);
+      } else if (space === 'workshop') {
+        this.dependencies.workshop.applyOperations(operationIds, nowMs);
+      } else if (space === 'garden') {
+        this.dependencies.garden.applyOperations(operationIds, nowMs);
+        this.dependencies.garden.applyCognitions(cognitionIds, nowMs);
+        if (refreshDeliveryPolicy) this.dependencies.garden.applyDeliveryPolicy(nowMs);
+      } else {
+        throw new ReadModelStoreCorrupt();
+      }
     });
     return Promise.resolve();
   }

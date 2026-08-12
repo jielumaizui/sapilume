@@ -6,6 +6,7 @@ import { defaultMigrationsDir } from '../../composition/paths.js';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { GlobalDiscoveryReadModel } from './global-discovery-read-model.js';
+import { GardenSummaryReadModel } from './garden-summary-read-model.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -37,16 +38,6 @@ function setup(): { db: SqliteDatabase; discovery: GlobalDiscoveryReadModel } {
       source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
       source_generation, lifecycle_state, created_at_ms
     ) VALUES ('source-1', 'user-1', 'FILE', x'01', 'agent-1', 1, 'ACTIVE', 10);
-    INSERT INTO app_source_library_rows (
-      source_id, source_kind, origin_agent_id, latest_revision_id, latest_revision_seq,
-      latest_revision_kind, display_name, folder_id, folder_path, organization_revision,
-      received_at_ms, source_generation, lifecycle_state, evidence_span_count,
-      referenced_operation_count, coverage_state, row_updated_at_ms
-    ) VALUES (
-      'source-1', 'FILE', 'agent-1', 'revision-source-1', 1, 'FILE_IMPORTED',
-      'Architecture notes', NULL, 'Research', 1, 10, 1, 'ACTIVE', 1, 1, 'PROCESSED', 10
-    );
-    INSERT INTO app_source_metadata_fts VALUES ('Architecture notes Research FILE', 'source-1');
     INSERT INTO cg_triggers (
       trigger_id, kind, observed_deletion_generation, processor_version, priority, created_at_ms
     ) VALUES ('trigger-1', 'EXPLICIT_COMMAND', 0, 'test', 1, 20);
@@ -86,7 +77,27 @@ function setup(): { db: SqliteDatabase; discovery: GlobalDiscoveryReadModel } {
       'interpreting architecture proposal', 'operation-1', 'PROPOSAL', 'proposal-1'
     );
   `);
-  return { db, discovery: new GlobalDiscoveryReadModel(db) };
+  db.exec(`
+    UPDATE app_projection_watermarks
+    SET garden_source_count = 1
+    WHERE projection_kind = 'SOURCES';
+    INSERT INTO app_source_library_rows (
+      source_id, source_kind, origin_agent_id, latest_revision_id, latest_revision_seq,
+      latest_revision_kind, display_name, folder_id, folder_path, organization_revision,
+      received_at_ms, source_generation, lifecycle_state, evidence_span_count,
+      referenced_operation_count, coverage_state, row_updated_at_ms
+    ) VALUES (
+      'source-1', 'FILE', 'agent-1', 'revision-source-1', 1, 'FILE_IMPORTED',
+      'Architecture notes', NULL, 'Research', 1, 10, 1, 'ACTIVE', 1, 1, 'PROCESSED', 10
+    );
+    INSERT INTO app_source_metadata_fts (rowid, text)
+    SELECT rowid, 'Architecture notes Research FILE'
+    FROM app_source_library_rows WHERE source_id = 'source-1';
+  `);
+  const garden = new GardenSummaryReadModel(db);
+  garden.applyOperations(['operation-1'], 30);
+  garden.applyCognitions(['cognition-1'], 30);
+  return { db, discovery: new GlobalDiscoveryReadModel(db, garden) };
 }
 
 describe('global discovery read model', () => {
@@ -109,7 +120,7 @@ describe('global discovery read model', () => {
 
   it('counts canonical Garden facts and exact deliverable influence pairs', () => {
     const { db, discovery } = setup();
-    expect(discovery.gardenSummary(30)).toEqual({
+    expect(discovery.gardenSummary()).toEqual({
       allowedSources: 1,
       formingOperations: 1,
       formingProposals: 1,
@@ -120,6 +131,7 @@ describe('global discovery read model', () => {
       cognition_id, agent_registration_id, decision, authorized_by_user_id,
       created_at_ms, updated_at_ms
     ) VALUES ('cognition-1', 'agent-1', 'DENY', 'user-1', 31, 31)`);
-    expect(discovery.gardenSummary(32).deliverableInfluences).toBe(0);
+    new GardenSummaryReadModel(db).applyCognitions(['cognition-1'], 32);
+    expect(discovery.gardenSummary().deliverableInfluences).toBe(0);
   });
 });

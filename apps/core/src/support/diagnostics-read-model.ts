@@ -5,6 +5,7 @@ import type { ActivityLog } from './activity-log.js';
 import type { ReadModelStatusReader } from './read-models/read-model-status.js';
 import {
   READ_MODEL_SCHEMA_VERSION,
+  type ReadModelSpace,
   type ReadModelStatus,
 } from './read-models/read-model-contract.js';
 
@@ -43,7 +44,7 @@ export interface DiagnosticsSummary {
 }
 
 export interface F1DiagnosticsSummary extends DiagnosticsSummary {
-  readonly readModels: Record<'sources' | 'workshop' | 'hive', ReadModelStatus>;
+  readonly readModels: Record<ReadModelSpace, ReadModelStatus>;
 }
 
 export interface DiagnosticsCheckReceipt {
@@ -218,6 +219,7 @@ export class DiagnosticsReadModel {
             sources: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 0, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
             workshop: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 0, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
             hive: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 0, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
+            garden: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 0, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
           }
         : this.readModelStatus.all(),
     };

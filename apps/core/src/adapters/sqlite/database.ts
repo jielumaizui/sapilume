@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 export type SqliteValue = string | number | bigint | Buffer | null;
 
 const BACKUP_COPY_BATCH_BYTES = 8 * 1024 * 1024;
+const WRITER_PAGE_CACHE_KIB = 64 * 1024;
 
 function backupPageBatch(pageSizeBytes: number): number {
   if (!Number.isSafeInteger(pageSizeBytes) || pageSizeBytes <= 0) {
@@ -94,6 +95,11 @@ export function openDatabase(filePath: string, busyTimeoutMs: number): SqliteDat
   try {
     driver.pragma('foreign_keys = ON');
     driver.pragma(`busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
+    // The one Core writer alternates bounded FTS and read-model transactions.
+    // SQLite's tiny default page cache repeatedly evicts those two working
+    // sets; keep a fixed memory-bounded cache instead of moving the work into
+    // another connection or weakening the maintenance responsiveness gates.
+    driver.pragma(`cache_size = -${WRITER_PAGE_CACHE_KIB}`);
     return new SqliteDatabase(driver);
   } catch (error) {
     driver.close();

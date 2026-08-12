@@ -104,13 +104,13 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
 
-  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
+  const readModels = new ReadModelStore(database);
+  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, readModels));
   const grant = dataLifecycle.grantUse({
     useKind: 'CONTEXT_DELIVERY',
     userId: 'user-1',
     agentRegistrationId: 'agent-1',
   });
-  const readModels = new ReadModelStore(database);
   const cognitionRepository = new SqliteCognitionRepository(database, readModels);
   const lexicalStore = new SqliteCognitionLexicalStore(database);
   cognitionRepository.insertTrigger({

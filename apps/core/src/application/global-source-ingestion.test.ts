@@ -23,7 +23,7 @@ function harness() {
   databases.push(database);
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
-  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
+  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, new ReadModelStore(database)));
   const sourceEvidence = new SourceEvidence(
     new SqliteSourceEvidenceRepository(database, new ReadModelStore(database)),
     dataLifecycle,

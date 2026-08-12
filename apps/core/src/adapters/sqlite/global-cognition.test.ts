@@ -95,8 +95,9 @@ function setup(): {
      VALUES ('span-1', 'evidence-1', 0, 4, ?, 1)`,
     createHash('sha256').update('test').digest('hex'),
   );
-  const repository = new SqliteCognitionRepository(database, new ReadModelStore(database));
-  const organizationRepository = new CognitionOrganizationStore(database);
+  const readModels = new ReadModelStore(database);
+  const repository = new SqliteCognitionRepository(database, readModels);
+  const organizationRepository = new CognitionOrganizationStore(database, readModels);
   const workshopRepository = new CognitionWorkshopStore(database, repository);
   repository.insertTrigger({
     triggerId: 'trigger-1',
@@ -402,6 +403,29 @@ describe('global Cognition owner and schema', () => {
       .toEqual([{ decision: 'DEFERRED' }, { decision: 'DUPLICATE' }]);
     expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM cg_cognitions')?.count)
       .toBe(0);
+
+    insertFinalRevision(repository, 'committed-cognition', 'committed-revision', 'OperationalLearning');
+    const operationReceiptCount = (projectionKind: 'WORKSHOP' | 'GARDEN') =>
+      database.get<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM app_projection_work_receipts
+         WHERE projection_kind = ? AND owner_kind = 'OPERATION'
+           AND owner_object_id = 'operation-1'`,
+        projectionKind,
+      )!.count;
+    const workshopBeforeCommit = operationReceiptCount('WORKSHOP');
+    const gardenBeforeCommit = operationReceiptCount('GARDEN');
+
+    expect(repository.commitExistingProposal(
+      database.get<{ proposal_id: string }>('SELECT proposal_id FROM cg_proposals')!.proposal_id,
+      'committed-cognition',
+      4,
+    )).toBe(true);
+    expect(database.get('SELECT disposition, cognition_id FROM cg_proposals')).toEqual({
+      disposition: 'COMMITTED',
+      cognition_id: 'committed-cognition',
+    });
+    expect(operationReceiptCount('WORKSHOP')).toBe(workshopBeforeCommit + 1);
+    expect(operationReceiptCount('GARDEN')).toBe(gardenBeforeCommit + 1);
   });
 
   it('paginates Workshop artifacts by stable keyset without gaps or duplicates', () => {

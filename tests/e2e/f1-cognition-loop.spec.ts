@@ -947,12 +947,15 @@ test('default source deletion preserves cognition and never paints a stale cache
       records.onerror = () => reject(records.error);
       records.onsuccess = () => {
         database.close();
-        resolve(records.result.filter((record) => record.key?.space === 'sources').length);
+        resolve(records.result.filter((record) => record.key?.space === 'sources')
+          .flatMap((record) => Array.isArray(record.value?.rows) ? record.value.rows : [])
+          .filter((row) => row.displayName === 'live-delete-cache.md'
+            && row.lifecycleState !== 'CONTENT_REMOVED').length);
       };
     };
   }))).toBe(0);
 
-  // A fresh authoritative read may cache the content-free tombstone identity,
+  // The session refresh may already cache the content-free tombstone identity,
   // but no pre-delete Source record survives the physical purge.
   await page.reload();
   const tombstone = page.getByRole('button', { name: /live-delete-cache\.md/ });

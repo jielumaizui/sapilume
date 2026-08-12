@@ -43,6 +43,7 @@ export class SourceConnectorCaptureWork implements OwnerWorkParticipant {
       claimLeaseMs: number;
       terminalReceiptRetentionMs: number;
       onTerminalFailure: (failure: SourceConnectorTerminalFailure) => void;
+      onTerminalPurge?: (() => void) | undefined;
     },
   ) {
     if (
@@ -58,10 +59,11 @@ export class SourceConnectorCaptureWork implements OwnerWorkParticipant {
   }
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
-    this.dependencies.capture.purgeTerminal(
+    const purged = this.dependencies.capture.purgeTerminal(
       Math.max(0, nowMs - this.dependencies.terminalReceiptRetentionMs),
       100,
     );
+    if (purged > 0) this.dependencies.onTerminalPurge?.();
     return this.dependencies.capture
       .claimDue(nowMs, limit, this.dependencies.claimLeaseMs)
       .map((claimed) => ({

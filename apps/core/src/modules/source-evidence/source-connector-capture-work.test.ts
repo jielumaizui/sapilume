@@ -35,7 +35,7 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
     agentRegistrationId = userControl.registerAgent('codex', 'enabled').agentRegistrationId;
     sourceEvidence = new SourceEvidence(
       new SqliteSourceEvidenceRepository(database, new ReadModelStore(database)),
-      new DataLifecycle(new SqliteDataLifecycleRepository(database)),
+      new DataLifecycle(new SqliteDataLifecycleRepository(database, new ReadModelStore(database))),
     );
   });
 
@@ -72,14 +72,17 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
     drain: (input: { inboxId: string; claimToken: string }) =>
       'committed' | 'discarded' | 'failed-corrupt',
     onTerminalFailure: (failure: SourceConnectorTerminalFailure) => void = () => undefined,
+    onTerminalPurge: () => void = () => undefined,
+    terminalReceiptRetentionMs = 24 * 60 * 60 * 1_000,
   ): SourceConnectorCaptureWork {
     return new SourceConnectorCaptureWork({
       capture: sourceEvidence.connectorCapture,
       drain,
       retryPolicy: new BoundedRetryPolicy({ maxAttempts: 2, baseDelayMs: 10, jitterRatio: 0 }),
       claimLeaseMs: 30_000,
-      terminalReceiptRetentionMs: 24 * 60 * 60 * 1_000,
+      terminalReceiptRetentionMs,
       onTerminalFailure,
+      onTerminalPurge,
     });
   }
 
@@ -176,5 +179,28 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
       status: 'discarded',
       lastErrorCode: 'DELETED_GENERATION',
     });
+  });
+
+  it('reports terminal receipt removal once so derived failure state can reconcile', async () => {
+    const row = accept('purge');
+    let purges = 0;
+    const work = participant(
+      ({ inboxId, claimToken }) => {
+        sourceEvidence.connectorCapture.discard(inboxId, claimToken, 'DELETED_GENERATION');
+        return 'discarded';
+      },
+      () => undefined,
+      () => { purges += 1; },
+      1,
+    );
+    const [claim] = work.claimDue(Date.now(), 10);
+    await work.executeClaim(claim as OwnerWorkClaim, new AbortController().signal);
+
+    expect(work.claimDue(Date.now() + 100, 10)).toEqual([]);
+    expect(sourceEvidence.connectorCapture.inbox(row.inboxId)).toBeNull();
+    expect(purges).toBe(1);
+
+    work.claimDue(Date.now() + 200, 10);
+    expect(purges).toBe(1);
   });
 });

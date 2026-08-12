@@ -10,10 +10,10 @@ import type {
   CognitionWorkshopOperationReasonCode,
 } from '../../modules/cognition/cognition-workshop-contract.js';
 
-/** Support-owned contracts for the three rebuildable global reading surfaces. */
+/** Support-owned contracts for the rebuildable global reading surfaces. */
 
 export const READ_MODEL_SCHEMA_VERSION = 1;
-export const READ_MODEL_SPACES = ['sources', 'workshop', 'hive'] as const;
+export const READ_MODEL_SPACES = ['sources', 'workshop', 'hive', 'garden'] as const;
 export type ReadModelSpace = (typeof READ_MODEL_SPACES)[number];
 export type ReadModelReadiness = 'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED';
 
@@ -24,6 +24,7 @@ export interface ReadModelClaimedReceipt {
   readonly ownerObjectId: string;
   readonly ownerWatermark: number;
   readonly attemptCount: number;
+  readonly summaryDelta: number;
 }
 
 export interface ReadModelBatchClaim {

@@ -16,11 +16,14 @@ const CHUNK_OVERLAP_BYTES = COGNITION_COMMAND_TEXT_MAX_CHARS * 4;
 // better-sqlite3 and FTS writes are synchronous. Bound one transaction tightly
 // enough that the maintenance lane can keep HTTP responsive while continuously
 // draining a large backlog. Every receipt remains independently durable.
-// The 300k owner-convergence gate showed 128 synchronous FTS receipts can
-// hold the Core event loop for >50 ms. Ninety-six keeps measured chunks below
-// that budget while leaving enough throughput margin for the 45-second p95.
-const SMALL_BATCH_RECEIPTS = 96;
+// Production-shaped 300k profiling keeps 384 small receipts below 10 ms p99.
+// Larger documents still take the separately chunked path below.
+const SMALL_BATCH_RECEIPTS = 384;
 const SMALL_BATCH_PAYLOAD_BYTES = 512 * 1024;
+
+interface SourceExactQuoteOwnerClaim extends OwnerWorkClaim {
+  readonly exact: ExactQuoteIndexClaim;
+}
 
 function utf8Boundary(bytes: Buffer, offset: number): number {
   let boundary = Math.min(offset, bytes.length);
@@ -53,12 +56,13 @@ export class SourceExactQuoteIndexWork implements OwnerWorkParticipant {
       nowMs,
       limit,
       this.dependencies.claimLeaseMs,
-    ).map((claim) => ({
+    ).map((claim): SourceExactQuoteOwnerClaim => ({
       ownerId: this.participantId,
       workId: claim.receiptId,
       claimToken: claim.claimToken,
       leaseUntilMs: claim.leaseUntilMs,
       deadlineMs: claim.leaseUntilMs,
+      exact: claim,
     }));
   }
 
@@ -71,7 +75,7 @@ export class SourceExactQuoteIndexWork implements OwnerWorkParticipant {
   }
 
   async executeClaim(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
-    let held = this.held(claim);
+    let held = this.initialHeld(claim);
     if (this.dependencies.repository.indexSmallDueBatch({
       anchor: held,
       nowMs: Date.now(),
@@ -113,7 +117,7 @@ export class SourceExactQuoteIndexWork implements OwnerWorkParticipant {
   }
 
   failClaim(claim: OwnerWorkClaim, failure: OwnerWorkFailure): void {
-    const held = this.held(claim);
+    const held = this.initialHeld(claim);
     const attempts = held.attemptCount + 1;
     if (attempts >= this.dependencies.retryPolicy.maxAttempts) {
       this.dependencies.repository.failClaim(held, failure.errorCode);
@@ -145,5 +149,14 @@ export class SourceExactQuoteIndexWork implements OwnerWorkParticipant {
       throw new SourceEvidenceStateCorrupt();
     }
     return held;
+  }
+
+  private initialHeld(claim: OwnerWorkClaim): ExactQuoteIndexClaim {
+    const exact = (claim as Partial<SourceExactQuoteOwnerClaim>).exact;
+    if (
+      exact === undefined || exact.receiptId !== claim.workId ||
+      exact.claimToken !== claim.claimToken || exact.leaseUntilMs !== claim.leaseUntilMs
+    ) throw new SourceEvidenceStateCorrupt();
+    return exact;
   }
 }

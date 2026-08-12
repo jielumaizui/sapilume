@@ -23,6 +23,7 @@ async function freePort(): Promise<number> {
 
 export interface IsolatedCore {
   readonly child: ChildProcess;
+  readonly dataDir: string;
   readonly origin: string;
   readonly sessionToken: string;
   readonly csrfToken: string;
@@ -148,6 +149,7 @@ function childRequest<T>(
 async function finishIsolatedCoreStartup(
   child: ChildProcess,
   stderr: readonly Buffer[],
+  dataDir: string,
   port: number,
   startedAtMs: number,
 ): Promise<IsolatedCore> {
@@ -189,6 +191,7 @@ async function finishIsolatedCoreStartup(
   const session = await bootstrapSession(port, canonicalHost, origin, ticket);
   return {
     child,
+    dataDir,
     origin,
     ...session,
     startedAtMs,
@@ -218,7 +221,7 @@ export async function startIsolatedCore(dataDir: string): Promise<IsolatedCore> 
   const stderr: Buffer[] = [];
   child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk));
   try {
-    return await finishIsolatedCoreStartup(child, stderr, port, startedAtMs);
+    return await finishIsolatedCoreStartup(child, stderr, dataDir, port, startedAtMs);
   } catch (error) {
     await terminateFailedStartup(child);
     throw error;

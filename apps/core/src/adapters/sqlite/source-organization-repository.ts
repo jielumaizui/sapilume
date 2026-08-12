@@ -107,7 +107,7 @@ export abstract class SqliteSourceOrganizationRepository {
       input.sourceId, input.expectedOrganizationRevision,
     ).changes;
     if (changed !== 1) return null;
-    this.recordSourceChange(input.sourceId, now);
+    this.recordSourceChange(input.sourceId, now, 0);
     return this.findSourceOrganization(input.sourceId);
   }
 
@@ -161,7 +161,7 @@ export abstract class SqliteSourceOrganizationRepository {
       input.parentFolderId, input.displayName, input.updatedAtMs,
       input.folderId, input.expectedFolderRevision,
     ).changes;
-    if (changed === 1) this.recordSourceChanges(affectedSourceIds, input.updatedAtMs);
+    if (changed === 1) this.recordSourceChanges(affectedSourceIds, input.updatedAtMs, 0);
     return changed === 1 ? this.findSourceFolder(input.folderId) : null;
   }
 
@@ -190,12 +190,12 @@ export abstract class SqliteSourceOrganizationRepository {
       `DELETE FROM se_source_folders WHERE folder_id = ? AND folder_revision = ?`,
       input.folderId, input.expectedFolderRevision,
     ).changes === 1;
-    if (deleted) this.recordSourceChanges(affectedSourceIds, input.updatedAtMs);
+    if (deleted) this.recordSourceChanges(affectedSourceIds, input.updatedAtMs, 0);
     return deleted;
   }
 
-  protected recordSourceChange(sourceId: string, createdAtMs: number): void {
-    this.recordSourceChanges([sourceId], createdAtMs);
+  protected recordSourceChange(sourceId: string, createdAtMs: number, summaryDelta: number): void {
+    this.recordSourceChanges([sourceId], createdAtMs, summaryDelta);
   }
 
   private sourceIdsInFolderTree(folderId: string): readonly string[] {
@@ -212,13 +212,19 @@ export abstract class SqliteSourceOrganizationRepository {
     ).map(({ source_id: sourceId }) => sourceId);
   }
 
-  private recordSourceChanges(sourceIds: readonly string[], createdAtMs: number): void {
-    this.readModels.recordOwnerChanges(sourceIds.map((sourceId) => ({
+  private recordSourceChanges(
+    sourceIds: readonly string[],
+    createdAtMs: number,
+    summaryDelta: number,
+  ): void {
+    const changes = sourceIds.map((sourceId) => ({
       space: 'sources',
       ownerKind: 'SOURCE',
       ownerObjectId: sourceId,
       dueAtMs: createdAtMs,
       createdAtMs,
-    })));
+      summaryDelta,
+    } as const));
+    this.readModels.recordOwnerChanges(changes);
   }
 }

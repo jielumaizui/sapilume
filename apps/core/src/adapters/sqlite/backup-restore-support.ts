@@ -365,6 +365,12 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
   db.run('DELETE FROM app_cognition_workshop_rows');
   db.run('DELETE FROM app_cognition_hive_edges');
   db.run('DELETE FROM app_cognition_hive_cells');
+  db.run('DELETE FROM app_garden_operation_contributions');
+  db.run('DELETE FROM app_garden_cognition_contributions');
+  db.run(`UPDATE app_garden_summary
+    SET forming_operations=0, forming_proposals=0,
+        active_cognitions=0, deliverable_influences=0, updated_at_ms=?
+    WHERE summary_id=1`, now);
   db.run('DELETE FROM app_cognition_fts_work_receipts');
   db.run(`DELETE FROM app_cognition_fts`);
   db.run(`INSERT INTO app_projection_work_receipts
@@ -387,6 +393,46 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
              + row_number() OVER (ORDER BY relation_id),
            'pending', ?, ? FROM cg_relations
     WHERE lifecycle_state='ACTIVE'`, now, now);
+  db.run(`WITH clock(now_ms) AS (SELECT ?),
+    changes(receipt_id, owner_kind, owner_object_id, status, due_at_ms, created_at_ms, sort_group) AS (
+      SELECT 'restore-garden-operation:' || operation.operation_id,
+             'OPERATION', operation.operation_id, 'pending', clock.now_ms, clock.now_ms, 0
+      FROM cg_operations AS operation CROSS JOIN clock
+      UNION ALL
+      SELECT 'restore-garden-cognition:' || cognition.cognition_id,
+             'COGNITION', cognition.cognition_id, 'pending', clock.now_ms, clock.now_ms, 1
+      FROM cg_cognitions AS cognition CROSS JOIN clock
+      WHERE cognition.lifecycle_state='ACTIVE'
+      UNION ALL
+      SELECT 'restore-garden-effective:' || cognition.cognition_id,
+             'COGNITION', cognition.cognition_id, 'scheduled', revision.effective_from_ms,
+             clock.now_ms, 2
+      FROM cg_cognitions AS cognition
+      JOIN cg_revisions AS revision
+        ON revision.cognitive_revision_id=cognition.current_revision_id
+      CROSS JOIN clock
+      WHERE cognition.lifecycle_state='ACTIVE' AND revision.lifecycle_state='ACTIVE'
+        AND revision.effective_from_ms > clock.now_ms
+      UNION ALL
+      SELECT 'restore-garden-expiry:' || cognition.cognition_id,
+             'COGNITION', cognition.cognition_id, 'scheduled', revision.expires_at_ms,
+             clock.now_ms, 3
+      FROM cg_cognitions AS cognition
+      JOIN cg_revisions AS revision
+        ON revision.cognitive_revision_id=cognition.current_revision_id
+      CROSS JOIN clock
+      WHERE cognition.lifecycle_state='ACTIVE' AND revision.lifecycle_state='ACTIVE'
+        AND revision.expires_at_ms > clock.now_ms
+    ), numbered AS (
+      SELECT *, row_number() OVER (ORDER BY sort_group, due_at_ms, receipt_id) AS watermark
+      FROM changes
+    )
+    INSERT INTO app_projection_work_receipts
+      (projection_kind, receipt_id, owner_kind, owner_object_id, owner_watermark,
+       status, due_at_ms, created_at_ms)
+    SELECT 'GARDEN', receipt_id, owner_kind, owner_object_id, watermark,
+           status, due_at_ms, created_at_ms
+    FROM numbered`, now);
   db.run(`INSERT INTO app_cognition_fts_work_receipts
     (receipt_id, owner_kind, owner_object_id, owner_watermark, supersedes_revision_id, status, due_at_ms, created_at_ms)
     SELECT 'restore-revision:' || r.cognitive_revision_id, 'COGNITION_REVISION', r.cognitive_revision_id,
@@ -394,12 +440,18 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
     FROM cg_revisions r JOIN cg_cognitions c ON c.current_revision_id=r.cognitive_revision_id
     WHERE c.lifecycle_state='ACTIVE' AND r.lifecycle_state='ACTIVE'`, now, now);
   db.run(`UPDATE app_projection_watermarks SET owner_watermark=0,
+    garden_source_count=CASE WHEN projection_kind='SOURCES' THEN (
+      SELECT count(*) FROM se_sources WHERE lifecycle_state='ACTIVE'
+    ) ELSE garden_source_count END,
     readiness=CASE WHEN (SELECT count(*) FROM app_projection_work_receipts w
-      WHERE w.projection_kind=app_projection_watermarks.projection_kind)=0 THEN 'CURRENT' ELSE 'UPDATING' END,
+      WHERE w.projection_kind=app_projection_watermarks.projection_kind
+        AND w.status='pending')=0 THEN 'CURRENT' ELSE 'UPDATING' END,
     backlog_count=(SELECT count(*) FROM app_projection_work_receipts w
-      WHERE w.projection_kind=app_projection_watermarks.projection_kind),
+      WHERE w.projection_kind=app_projection_watermarks.projection_kind
+        AND w.status='pending'),
     pending_count=(SELECT count(*) FROM app_projection_work_receipts w
-      WHERE w.projection_kind=app_projection_watermarks.projection_kind),
+      WHERE w.projection_kind=app_projection_watermarks.projection_kind
+        AND w.status='pending'),
     processing_count=0, failed_count=0,
     latest_written_owner_watermark=(SELECT COALESCE(MAX(owner_watermark), 0)
       FROM app_projection_work_receipts w

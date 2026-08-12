@@ -1,21 +1,23 @@
-import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SqliteCognitionRepository } from '../../adapters/sqlite/cognition-repository.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
+import { CognitionOrganizationStore } from '../../adapters/sqlite/cognition-organization-store.js';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
 import {
   CognitionHiveReadModel,
   HIVE_VIEWPORT_EDGES_SQL,
 } from './cognition-hive-read-model.js';
 import { CognitionWorkshopReadModel } from './cognition-workshop-read-model.js';
+import { GardenSummaryReadModel } from './garden-summary-read-model.js';
 import {
   READ_MODEL_RECEIPT_BATCH_LIMITS,
   ReadModelMaintenance,
@@ -42,7 +44,7 @@ async function setup() {
   const store = new ReadModelStore(database);
   const readModelStatus = new ReadModelStatusReader(
     store,
-    () => new SqliteDataLifecycleRepository(database).ownerGenerations(),
+    () => new SqliteDataLifecycleRepository(database, new ReadModelStore(database)).ownerGenerations(),
   );
 
   const sourceEvidence = new SourceEvidence(
@@ -56,8 +58,7 @@ async function setup() {
     mode: 'IMPORT_AND_DISTILL',
     displayName: 'global.md',
     permissionGeneration: 1,
-    originalSha256: `sha256:${createHash('sha256').update('global knowledge').digest('hex')}`,
-    canonicalSha256: `sha256:${createHash('sha256').update('global knowledge').digest('hex')}`,
+    originalBytes: Buffer.from('global knowledge'),
     canonicalBytes: Buffer.from('global knowledge'),
     target: null,
     receivedAtMs: 10,
@@ -124,17 +125,19 @@ async function setup() {
   const sources = new SourceLibraryReadModel(database);
   const workshop = new CognitionWorkshopReadModel(database);
   const hive = new CognitionHiveReadModel(database);
+  const garden = new GardenSummaryReadModel(database);
   const maintenance = new ReadModelMaintenance({
     store,
     sources,
     workshop,
     hive,
+    garden,
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 1_000,
   });
   return {
     database, imported, cognition, sourceEvidence, store, readModelStatus,
-    sources, workshop, hive, maintenance,
+    sources, workshop, hive, garden, maintenance,
   };
 }
 
@@ -159,6 +162,7 @@ describe('global Support read models', () => {
       ownerObjectId: `source-batch-${index}`,
       dueAtMs: 20,
       createdAtMs: 20 + index,
+      summaryDelta: 0,
     })));
 
     expect(receiptIds).toHaveLength(batchSize);
@@ -173,33 +177,51 @@ describe('global Support read models', () => {
     });
   });
 
-  it('claims one bounded projection kind per scheduler turn', async () => {
+  it('holds one projection batch at a time while a runner quantum drains the owner', async () => {
     const { database, store, maintenance } = await setup();
+    await drainReadModels(maintenance, 20);
     store.recordOwnerChanges(Array.from({ length: 800 }, (_, index) => ({
       space: 'sources' as const,
       ownerKind: 'SOURCE',
       ownerObjectId: `bounded-source-${index}`,
       dueAtMs: 20,
       createdAtMs: 20,
+      summaryDelta: 0,
     })));
 
     store.recordOwnerChange({
       space: 'workshop', ownerKind: 'OPERATION', ownerObjectId: 'bounded-operation',
       dueAtMs: 20, createdAtMs: 20,
+      summaryDelta: 0,
     });
 
-    expect(maintenance.claimDue(20, 20)).toHaveLength(1);
-    expect(database.get(
-      `SELECT COUNT(*) AS count, COUNT(DISTINCT projection_kind) AS spaces
-       FROM app_projection_work_receipts WHERE status = 'processing'`,
-    )).toEqual({ count: READ_MODEL_RECEIPT_BATCH_LIMITS.sources, spaces: 1 });
+    for (let quantum = 0; quantum < 4; quantum += 1) {
+      const claims = maintenance.claimDue(20, 4);
+      expect(claims).toHaveLength(1);
+      const claim = claims[0]!;
+      const batch = (
+        claim as typeof claim & { batch: { receipts: Array<{ space: keyof typeof READ_MODEL_RECEIPT_BATCH_LIMITS }> } }
+      ).batch;
+      const space = batch.receipts[0]!.space;
+      expect(batch.receipts.every((receipt) => receipt.space === space)).toBe(true);
+      expect(batch.receipts.length).toBeLessThanOrEqual(READ_MODEL_RECEIPT_BATCH_LIMITS[space]);
+      expect(database.get(
+        `SELECT COUNT(*) AS count
+         FROM app_projection_work_receipts WHERE status = 'processing'`,
+      )).toEqual({ count: batch.receipts.length });
+      await maintenance.executeClaim(claim, new AbortController().signal);
+      expect(database.get(
+        `SELECT COUNT(*) AS count FROM app_projection_work_receipts WHERE status = 'processing'`,
+      )).toEqual({ count: 0 });
+    }
   });
 
-  it('projects all three global surfaces from owner identities without request-side writes', async () => {
-    const { database, imported, store, sources, workshop, hive, maintenance } = await setup();
+  it('projects all four global surfaces from owner identities without request-side writes', async () => {
+    const { database, imported, store, sources, workshop, hive, garden, maintenance } = await setup();
     expect(store.status('sources')).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
     expect(store.status('workshop')).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
     expect(store.status('hive')).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
+    expect(store.status('garden')).toMatchObject({ readiness: 'UPDATING', backlogCount: 2 });
 
     await drainReadModels(maintenance, Date.now() + 1_000);
 
@@ -229,10 +251,18 @@ describe('global Support read models', () => {
       cognitiveRevisionId: 'revision-1',
       cognitionType: 'UserDecision',
     });
+    expect(garden.read()).toEqual({
+      allowedSources: 1,
+      formingOperations: 0,
+      formingProposals: 0,
+      activeCognitions: 1,
+      deliverableInfluences: 0,
+    });
     for (const receipt of [
       { space: 'sources' as const, ownerObjectId: imported.sourceId, ownerWatermark: 1 },
       { space: 'workshop' as const, ownerObjectId: 'operation-1', ownerWatermark: 1 },
       { space: 'hive' as const, ownerObjectId: 'cognition-1', ownerWatermark: 1 },
+      { space: 'garden' as const, ownerObjectId: 'cognition-1', ownerWatermark: 2 },
     ]) {
       expect(store.status(receipt.space)).toMatchObject({
         ownerWatermark: receipt.ownerWatermark,
@@ -262,22 +292,151 @@ describe('global Support read models', () => {
     });
     hive.list({ limit: 10, cursor: null, cognitionType: null });
     hive.tile({ minTileQ: -1, maxTileQ: 1, minTileR: -1, maxTileR: 1, limit: 10 });
+    garden.read();
     expect(database.get<{ changes: number }>('SELECT total_changes() AS changes')!.changes)
       .toBe(beforeReads);
   });
 
+  it('updates deliverable influence from permission, exception and temporal receipts', async () => {
+    const { database, imported, cognition, store, garden, maintenance } = await setup();
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    const nowMs = Date.now();
+    const lifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, store));
+    lifecycle.grantUse({
+      useKind: 'CONTEXT_DELIVERY',
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+    });
+    cognition.insertCognitionWithFirstRevision({
+      cognitionId: 'cognition-temporal',
+      revisionId: 'revision-temporal',
+      statement: 'Temporal Garden contribution.',
+      type: 'WorldClaim',
+      applicability: {
+        summary: 'Garden timing', activities: [], objects: [], toolsTechnologies: [],
+        environments: [], audiences: [],
+      },
+      allowedInfluence: ['RETRIEVAL'],
+      temporalValidity: {
+        kind: 'EFFECTIVE_DURING',
+        effectiveFromMs: nowMs + 1_000,
+        expiresAtMs: nowMs + 2_000,
+      },
+      uncertainty: 0.1,
+      assertion: 'AUTO_DERIVED',
+      createdByOperationId: 'operation-1',
+      basisSpanRefs: [{
+        evidenceSpanId: imported.evidenceSpanId,
+        sourceRevisionId: imported.sourceRevisionId,
+        sourceId: imported.sourceId,
+        ordinal: 0,
+      }],
+      createdAtMs: nowMs,
+    });
+    expect(database.get(
+      `SELECT count(*) AS count FROM app_projection_work_receipts
+       WHERE projection_kind = 'GARDEN' AND status = 'scheduled'`,
+    )).toEqual({ count: 2 });
+
+    await drainReadModels(maintenance, nowMs + 100);
+    expect(garden.read().deliverableInfluences).toBe(1);
+    expect(store.status('garden', nowMs + 100)).toMatchObject({
+      readiness: 'CURRENT', backlogCount: 0,
+    });
+    const beforeEffectiveCacheGeneration = store.status(
+      'garden',
+      nowMs + 100,
+    ).displayCacheGeneration;
+    expect(store.status('garden', nowMs + 1_000)).toMatchObject({
+      readiness: 'UPDATING', backlogCount: 1,
+    });
+    await drainReadModels(maintenance, nowMs + 1_000);
+    expect(garden.read().deliverableInfluences).toBe(2);
+    expect(store.status('garden', nowMs + 1_000)).toMatchObject({
+      readiness: 'CURRENT', backlogCount: 0,
+    });
+    const effectiveCacheGeneration = store.status(
+      'garden',
+      nowMs + 1_000,
+    ).displayCacheGeneration;
+    expect(effectiveCacheGeneration).toBeGreaterThan(beforeEffectiveCacheGeneration);
+    expect(store.status('garden', nowMs + 2_000)).toMatchObject({
+      readiness: 'UPDATING', backlogCount: 1,
+    });
+    await drainReadModels(maintenance, nowMs + 2_000);
+    expect(garden.read().deliverableInfluences).toBe(1);
+    expect(store.status('garden', nowMs + 2_000)).toMatchObject({
+      readiness: 'CURRENT', backlogCount: 0,
+    });
+    expect(store.status('garden', nowMs + 2_000).displayCacheGeneration)
+      .toBeGreaterThan(effectiveCacheGeneration);
+
+    const organization = new CognitionOrganizationStore(database, store);
+    database.transaction(() => organization.setDeliveryException({
+      cognitionId: 'cognition-1',
+      agentRegistrationId: 'agent-1',
+      decision: 'DENY',
+      authorizedByUserId: 'user-1',
+      nowMs: nowMs + 2_001,
+    }));
+    await drainReadModels(maintenance, nowMs + 2_001);
+    expect(garden.read().deliverableInfluences).toBe(0);
+  });
+
+  it('updates the Garden source count from the single Sources receipt delta', async () => {
+    const { database, imported, sourceEvidence, garden, maintenance } = await setup();
+    await drainReadModels(maintenance);
+    expect(garden.read().allowedSources).toBe(1);
+    expect(database.get(
+      `SELECT count(*) AS count
+       FROM app_source_metadata_fts AS lexical
+       JOIN app_source_library_rows AS source ON source.rowid = lexical.rowid
+       WHERE source.source_id = ?`,
+      imported.sourceId,
+    )).toEqual({ count: 1 });
+
+    expect(sourceEvidence.markSourceDeletePending(imported.sourceId, 1)).toMatchObject({
+      sourceGeneration: 2,
+    });
+    await drainReadModels(maintenance);
+    expect(garden.read().allowedSources).toBe(0);
+
+    sourceEvidence.removeSourceContent(imported.sourceId, 2);
+    await drainReadModels(maintenance);
+    expect(garden.read().allowedSources).toBe(0);
+    expect(database.all(
+      `SELECT summary_delta FROM app_projection_work_receipts
+       WHERE projection_kind = 'SOURCES' ORDER BY owner_watermark`,
+    )).toEqual([
+      { summary_delta: 1 },
+      { summary_delta: -1 },
+      { summary_delta: 0 },
+    ]);
+  });
+
   it('composes cache descriptors from Support and live DataLifecycle generations', async () => {
-    const { database, readModelStatus } = await setup();
+    const { database, store, readModelStatus } = await setup();
     expect(readModelStatus.status('sources')).toMatchObject({
       displayCacheGeneration: 2,
       permissionGeneration: 0,
       deletionGeneration: 0,
     });
+    const gardenCacheGeneration = readModelStatus.status('garden').displayCacheGeneration;
+    store.recordOwnerChange({
+      space: 'sources',
+      ownerKind: 'SOURCE',
+      ownerObjectId: 'source-cache-change',
+      dueAtMs: 19,
+      createdAtMs: 19,
+      summaryDelta: 0,
+    });
+    expect(readModelStatus.status('garden').displayCacheGeneration)
+      .toBe(gardenCacheGeneration + 1);
 
-    const lifecycle = new SqliteDataLifecycleRepository(database);
+    const lifecycle = new SqliteDataLifecycleRepository(database, new ReadModelStore(database));
     lifecycle.bumpUseGeneration('CONTEXT_DELIVERY', 20);
     lifecycle.bumpDeletionGeneration('source-1', 20);
-    for (const space of ['sources', 'workshop', 'hive'] as const) {
+    for (const space of ['sources', 'workshop', 'hive', 'garden'] as const) {
       expect(readModelStatus.status(space)).toMatchObject({
         permissionGeneration: 1,
         deletionGeneration: 1,
@@ -285,7 +444,7 @@ describe('global Support read models', () => {
     }
   });
 
-  it('reads the DataLifecycle generation fence once for a three-space session snapshot', async () => {
+  it('reads the DataLifecycle generation fence once for a four-space session snapshot', async () => {
     const { store } = await setup();
     let reads = 0;
     const status = new ReadModelStatusReader(store, () => {
@@ -297,8 +456,21 @@ describe('global Support read models', () => {
       sources: { permissionGeneration: 4, deletionGeneration: 7 },
       workshop: { permissionGeneration: 4, deletionGeneration: 7 },
       hive: { permissionGeneration: 4, deletionGeneration: 7 },
+      garden: { permissionGeneration: 4, deletionGeneration: 7 },
     });
     expect(reads).toBe(1);
+  });
+
+  it('reports Garden updating while its Sources dependency is still converging', async () => {
+    const { store, readModelStatus, maintenance } = await setup();
+    await drainReadModels(maintenance);
+    store.recordOwnerChange({
+      space: 'sources', ownerKind: 'SOURCE', ownerObjectId: 'source-dependency',
+      dueAtMs: 30, createdAtMs: 30, summaryDelta: 0,
+    });
+
+    expect(store.status('garden')).toMatchObject({ readiness: 'CURRENT', backlogCount: 0 });
+    expect(readModelStatus.status('garden')).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
   });
 
   it('freezes Workshop list pagination to the first-page projection snapshot', async () => {
@@ -356,6 +528,7 @@ describe('global Support read models', () => {
       ownerObjectId: 'missing-source',
       dueAtMs: 20,
       createdAtMs: 20,
+      summaryDelta: 0,
     });
     const claim = maintenance.claimDue(20, 1)[0]!;
     maintenance.failClaim(claim, { errorCode: 'BROKEN_PROJECTION' });
@@ -377,6 +550,7 @@ describe('global Support read models', () => {
     store.recordOwnerChange({
       space: 'sources', ownerKind: 'SOURCE', ownerObjectId: 'crashing-source',
       dueAtMs: 20, createdAtMs: 20,
+      summaryDelta: 0,
     });
 
     let nowMs = 20;
@@ -404,11 +578,13 @@ describe('global Support read models', () => {
     expect(store.status('sources').ownerWatermark).toBe(1);
     store.recordOwnerChange({
       space: 'sources', ownerKind: 'SOURCE', ownerObjectId: 'source-a', dueAtMs: 20, createdAtMs: 20,
+      summaryDelta: 0,
     });
     store.recordOwnerChange({
       space: 'sources', ownerKind: 'SOURCE', ownerObjectId: 'source-b', dueAtMs: 20, createdAtMs: 20,
+      summaryDelta: 0,
     });
-    const singleReceiptLimits = { sources: 1, workshop: 1, hive: 1 } as const;
+    const singleReceiptLimits = { sources: 1, workshop: 1, hive: 1, garden: 1 } as const;
     const lower = store.claimDue(20, singleReceiptLimits, 1_000)!;
     const higher = store.claimDue(20, singleReceiptLimits, 1_000)!;
     store.completeBatch(higher, 21, () => undefined);
@@ -419,7 +595,7 @@ describe('global Support read models', () => {
   });
 
   it('rebuilds nested folder paths after ancestor rename and delete-reparent', async () => {
-    const { imported, sourceEvidence, sources, maintenance } = await setup();
+    const { database, imported, sourceEvidence, sources, maintenance } = await setup();
     const root = sourceEvidence.createSourceFolder({ parentFolderId: null, displayName: 'Root' });
     const child = sourceEvidence.createSourceFolder({ parentFolderId: root.folderId, displayName: 'Child' });
     sourceEvidence.organizeSource({
@@ -449,6 +625,13 @@ describe('global Support read models', () => {
     });
     await drain();
     expect(sources.row(imported.sourceId)?.folderPath).toBe('Child');
+    expect(database.get(
+      `SELECT count(*) AS count
+       FROM app_source_metadata_fts AS lexical
+       JOIN app_source_library_rows AS source ON source.rowid = lexical.rowid
+       WHERE app_source_metadata_fts MATCH 'Child' AND source.source_id = ?`,
+      imported.sourceId,
+    )).toEqual({ count: 1 });
   });
 
   it('projects one Hive cognition without moving an unrelated persisted cell', async () => {

@@ -36,6 +36,9 @@ export function registerDiscoveryRoutes(context: DiscoveryRouteContext): void {
 
   app.get('/api/v1/garden-summary', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    return GardenSummaryResponseSchema.parse(options.globalDiscoveryReadModel.gardenSummary());
+    return GardenSummaryResponseSchema.parse({
+      ...options.globalDiscoveryReadModel.gardenSummary(),
+      readModel: options.readModelStatus.status('garden'),
+    });
   });
 }

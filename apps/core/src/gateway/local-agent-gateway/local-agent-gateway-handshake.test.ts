@@ -87,7 +87,7 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
     credentials = new ControllableCredentialStore();
     sessions = new InMemoryAgentSessionStore();
     currentPluginStatus = PLUGIN_INSTALLED;
-    const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
     const sourceEvidence = new SourceEvidence(
       new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
       dataLifecycle,
@@ -542,7 +542,7 @@ describe('LocalAgentGateway handshake, binding and session recovery', () => {
       create: (service, account, secret) => inner.create(service, account, secret),
       delete: (service, account) => inner.delete(service, account),
     };
-    const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
     const sourceEvidence = new SourceEvidence(
       new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
       dataLifecycle,

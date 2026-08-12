@@ -82,7 +82,7 @@ describe('Control Center runtime contract', () => {
           },
           recentActivity: [],
         },
-        readModels: Object.fromEntries(['sources', 'workshop', 'hive'].map((space) => [space, {
+        readModels: Object.fromEntries(['sources', 'workshop', 'hive', 'garden'].map((space) => [space, {
           schemaVersion: 1,
           ownerWatermark: 0,
           latestWrittenOwnerWatermark: 0,

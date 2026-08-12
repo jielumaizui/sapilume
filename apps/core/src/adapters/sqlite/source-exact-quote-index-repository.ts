@@ -9,7 +9,6 @@ import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source
 import type { SqliteDatabase } from './database.js';
 import {
   EXACT_QUOTE_CANDIDATES_SQL,
-  sqlitePlaceholders,
 } from './source-evidence-sql.js';
 
 interface WorkRow {
@@ -30,42 +29,34 @@ interface SmallBatchCandidateRow {
 }
 
 export const EXACT_QUOTE_SMALL_BATCH_CANDIDATE_SELECT = `SELECT work.receipt_id,
-       CASE WHEN source.lifecycle_state = 'ACTIVE'
-              AND content.payload IS NOT NULL
-              AND NOT EXISTS (
-                SELECT 1 FROM se_source_revisions AS newer
-                WHERE newer.source_id = revision.source_id
-                  AND newer.revision_seq > revision.revision_seq
-              )
-            THEN length(content.payload) ELSE NULL END AS content_bytes
-  FROM se_exact_quote_index_work AS work
-  LEFT JOIN se_evidence AS evidence
-    ON evidence.evidence_id = work.evidence_id
-   AND evidence.source_revision_id = work.source_revision_id
-  LEFT JOIN se_source_revisions AS revision
-    ON revision.source_revision_id = work.source_revision_id
-  LEFT JOIN se_sources AS source ON source.source_id = revision.source_id
-  LEFT JOIN se_content_objects AS content ON content.content_id = revision.content_id`;
+       work.content_bytes
+  FROM se_exact_quote_index_work AS work`;
 
-export function exactQuotePendingSettleSql(receiptCount: number): string {
-  if (!Number.isSafeInteger(receiptCount) || receiptCount < 1 || receiptCount > 127) {
-    throw new SourceEvidenceStateCorrupt();
-  }
-  const receiptIds = sqlitePlaceholders(receiptCount);
-  const contentBytes = Array.from({ length: receiptCount }, () => 'WHEN ? THEN ?').join(' ');
-  // Both clauses are required: MATERIALIZED fixes the bounded receipt set,
-  // while NOT INDEXED prevents SQLite from scanning the global due-status range
-  // instead of applying those rowids directly.
-  return `WITH selected(rowid) AS MATERIALIZED (
-    SELECT rowid FROM se_exact_quote_index_work WHERE receipt_id IN (${receiptIds})
+export const EXACT_QUOTE_CLAIM_DUE_SQL = `UPDATE se_exact_quote_index_work
+  SET status = 'processing', claim_token = ?, lease_until_ms = ?
+  WHERE rowid IN (
+    SELECT rowid FROM se_exact_quote_index_work INDEXED BY se_exact_quote_index_work_due
+    WHERE status = 'pending' AND due_at_ms <= ?
+    ORDER BY due_at_ms, receipt_id LIMIT ?
   )
-  UPDATE se_exact_quote_index_work NOT INDEXED
+  RETURNING receipt_id, evidence_id, source_revision_id, claim_token, lease_until_ms,
+            next_utf8_byte_offset, next_chunk_ordinal, attempt_count, status`;
+
+export const EXACT_QUOTE_SMALL_BATCH_SETTLE_SQL = `WITH selected(receipt_id) AS MATERIALIZED (
+    SELECT CAST(value AS TEXT) FROM json_each(?)
+  ), selected_rows(rowid) AS MATERIALIZED (
+    SELECT work.rowid FROM selected
+    JOIN se_exact_quote_index_work AS work USING (receipt_id)
+  )
+  UPDATE se_exact_quote_index_work AS work NOT INDEXED
   SET status = 'done', claim_token = NULL, lease_until_ms = NULL,
-      next_utf8_byte_offset = CASE receipt_id ${contentBytes} END,
+      next_utf8_byte_offset = COALESCE(content_bytes, 0),
       next_chunk_ordinal = 1, last_error_code = NULL, completed_at_ms = ?
-  WHERE rowid IN (SELECT rowid FROM selected)
-    AND status = 'pending' AND due_at_ms <= ?`;
-}
+  WHERE rowid IN (SELECT rowid FROM selected_rows)
+    AND (
+      (receipt_id = ? AND status = 'processing' AND claim_token = ?)
+      OR (receipt_id <> ? AND status = 'pending' AND due_at_ms <= ?)
+    )`;
 
 /** SourceEvidence-owned durable trigram index work and derived candidate reads. */
 export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIndexRepository {
@@ -76,16 +67,29 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
     sourceRevisionId: string;
     createdAtMs: number;
   }): void {
-    this.db.run(
+    const receipt = this.db.run(
       `INSERT INTO se_exact_quote_index_work (
-         receipt_id, evidence_id, source_revision_id, status, due_at_ms, created_at_ms
-       ) VALUES (?, ?, ?, 'pending', ?, ?)`,
+         receipt_id, evidence_id, source_revision_id, status, due_at_ms, created_at_ms,
+         content_bytes
+       )
+       SELECT ?, ?, ?, 'pending', ?, ?, length(content.payload)
+       FROM se_source_revisions AS revision
+       LEFT JOIN se_content_objects AS content ON content.content_id = revision.content_id
+       WHERE revision.source_revision_id = ?`,
       `source-exact-quote:${input.evidenceId}`,
       input.evidenceId,
       input.sourceRevisionId,
       input.createdAtMs,
       input.createdAtMs,
+      input.sourceRevisionId,
     );
+    if (receipt.changes !== 1 || this.db.run(
+      `INSERT INTO se_exact_quote_documents (
+         evidence_id, source_revision_id, chunk_ordinal
+       ) VALUES (?, ?, 0)`,
+      input.evidenceId,
+      input.sourceRevisionId,
+    ).changes !== 1) throw new SourceEvidenceStateCorrupt();
   }
 
   readiness(): ExactQuoteIndexReadiness {
@@ -98,32 +102,19 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
   }
 
   claimDue(nowMs: number, limit: number, leaseMs: number): ExactQuoteIndexClaim[] {
-    return this.db.transaction(() => {
-      const due = this.db.all<{ receipt_id: string }>(
-        `SELECT receipt_id FROM se_exact_quote_index_work
-         WHERE status = 'pending' AND due_at_ms <= ?
-         ORDER BY due_at_ms, receipt_id LIMIT ?`,
-        nowMs,
-        limit,
-      );
-      const claims: ExactQuoteIndexClaim[] = [];
-      for (const { receipt_id: receiptId } of due) {
-        const claimToken = randomUUID();
-        const leaseUntilMs = nowMs + leaseMs;
-        if (this.db.run(
-          `UPDATE se_exact_quote_index_work
-           SET status = 'processing', claim_token = ?, lease_until_ms = ?
-           WHERE receipt_id = ? AND status = 'pending'`,
-          claimToken,
-          leaseUntilMs,
-          receiptId,
-        ).changes !== 1) continue;
-        const claim = this.findClaimed(receiptId);
-        if (claim === null) throw new SourceEvidenceStateCorrupt();
-        claims.push(claim);
-      }
-      return claims;
-    });
+    if (!Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(leaseMs) || leaseMs < 1) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    const claimToken = randomUUID();
+    const leaseUntilMs = nowMs + leaseMs;
+    return this.db.all<WorkRow>(
+      EXACT_QUOTE_CLAIM_DUE_SQL,
+      claimToken,
+      leaseUntilMs,
+      nowMs,
+      limit,
+    ).map((row) => this.claimOf(row))
+      .sort((left, right) => left.receiptId.localeCompare(right.receiptId));
   }
 
   findClaimed(receiptId: string): ExactQuoteIndexClaim | null {
@@ -137,16 +128,7 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
     if (row.claim_token === null || row.lease_until_ms === null) {
       throw new SourceEvidenceStateCorrupt();
     }
-    return {
-      receiptId: row.receipt_id,
-      evidenceId: row.evidence_id,
-      sourceRevisionId: row.source_revision_id,
-      claimToken: row.claim_token,
-      leaseUntilMs: row.lease_until_ms,
-      nextUtf8ByteOffset: row.next_utf8_byte_offset,
-      nextChunkOrdinal: row.next_chunk_ordinal,
-      attemptCount: row.attempt_count,
-    };
+    return this.claimOf(row);
   }
 
   renewClaim(receiptId: string, claimToken: string, leaseUntilMs: number): boolean {
@@ -193,9 +175,7 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
       !Number.isSafeInteger(input.contentByteLimit) || input.contentByteLimit < 1
     ) throw new SourceEvidenceStateCorrupt();
     return this.db.transaction(() => {
-      const held = this.findClaimed(anchor.receiptId);
-      if (held?.claimToken !== anchor.claimToken) throw new SourceEvidenceStateCorrupt();
-      if (held.nextUtf8ByteOffset !== 0 || held.nextChunkOrdinal !== 0) return false;
+      if (anchor.nextUtf8ByteOffset !== 0 || anchor.nextChunkOrdinal !== 0) return false;
       const anchorCandidate = this.db.get<SmallBatchCandidateRow>(
         `${EXACT_QUOTE_SMALL_BATCH_CANDIDATE_SELECT}
          WHERE work.receipt_id = ? AND work.status = 'processing' AND work.claim_token = ?`,
@@ -233,19 +213,7 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
         .map(({ receipt_id: id }) => id);
       const indexedReceiptIds = JSON.stringify(indexedIds);
       if (indexedReceiptIds !== '[]') {
-        const documents = this.db.run(
-          `WITH selected(receipt_id) AS (
-             SELECT CAST(value AS TEXT) FROM json_each(?)
-           )
-           INSERT INTO se_exact_quote_documents (evidence_id, source_revision_id, chunk_ordinal)
-           SELECT work.evidence_id, work.source_revision_id, 0
-           FROM selected JOIN se_exact_quote_index_work AS work USING (receipt_id)`,
-          indexedReceiptIds,
-        );
-        if (documents.changes !== indexedIds.length) {
-          throw new SourceEvidenceStateCorrupt();
-        }
-        this.db.run(
+        const indexed = this.db.run(
           `WITH selected(receipt_id) AS (
              SELECT CAST(value AS TEXT) FROM json_each(?)
            )
@@ -253,43 +221,77 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
            SELECT document.document_id, CAST(content.payload AS TEXT)
            FROM selected
            JOIN se_exact_quote_index_work AS work USING (receipt_id)
+           JOIN se_evidence AS evidence
+             ON evidence.evidence_id = work.evidence_id
+            AND evidence.source_revision_id = work.source_revision_id
            JOIN se_source_revisions AS revision USING (source_revision_id)
+           JOIN se_sources AS source USING (source_id)
            JOIN se_content_objects AS content USING (content_id)
            JOIN se_exact_quote_documents AS document
-             ON document.evidence_id = work.evidence_id AND document.chunk_ordinal = 0`,
+             ON document.evidence_id = work.evidence_id AND document.chunk_ordinal = 0
+           WHERE source.lifecycle_state = 'ACTIVE' AND content.payload IS NOT NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM se_source_revisions AS newer
+               WHERE newer.source_id = revision.source_id
+                 AND newer.revision_seq > revision.revision_seq
+             )`,
           indexedReceiptIds,
-        );
+        ).changes;
+        if (indexed > indexedIds.length) throw new SourceEvidenceStateCorrupt();
+        if (indexed < indexedIds.length) {
+          this.db.run(
+            `WITH selected(receipt_id) AS (
+               SELECT CAST(value AS TEXT) FROM json_each(?)
+             )
+             DELETE FROM se_exact_quote_documents
+             WHERE chunk_ordinal = 0
+               AND evidence_id IN (
+                 SELECT work.evidence_id FROM selected
+                 JOIN se_exact_quote_index_work AS work USING (receipt_id)
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM se_exact_quote_index AS search
+                 WHERE search.rowid = se_exact_quote_documents.document_id
+               )`,
+            indexedReceiptIds,
+          );
+        }
       }
-      const [settledAnchor, ...settledPending] = selected.map((candidate) => ({
-        receiptId: candidate.receipt_id,
-        contentBytes: candidate.content_bytes ?? 0,
-      }));
-      if (settledAnchor === undefined || settledAnchor.receiptId !== anchor.receiptId) {
+      const settled = selected.map((candidate) => candidate.receipt_id);
+      const settledAnchor = settled[0];
+      if (settledAnchor !== anchor.receiptId) {
         throw new SourceEvidenceStateCorrupt();
       }
-      const completedAnchor = this.db.run(
-        `UPDATE se_exact_quote_index_work
-         SET status = 'done', claim_token = NULL, lease_until_ms = NULL,
-             next_utf8_byte_offset = ?, next_chunk_ordinal = 1,
-             last_error_code = NULL, completed_at_ms = ?
-         WHERE receipt_id = ? AND status = 'processing' AND claim_token = ?`,
-        settledAnchor.contentBytes,
+      const completed = this.db.run(
+        EXACT_QUOTE_SMALL_BATCH_SETTLE_SQL,
+        JSON.stringify(settled),
         input.nowMs,
-        settledAnchor.receiptId,
+        settledAnchor,
         anchor.claimToken,
-      ).changes;
-      const completedPending = settledPending.length === 0 ? 0 : this.db.run(
-        exactQuotePendingSettleSql(settledPending.length),
-        ...settledPending.map((item) => item.receiptId),
-        ...settledPending.flatMap((item) => [item.receiptId, item.contentBytes]),
-        input.nowMs,
+        settledAnchor,
         input.nowMs,
       ).changes;
-      if (completedAnchor !== 1 || completedPending !== settledPending.length) {
+      if (completed !== settled.length) {
         throw new SourceEvidenceStateCorrupt();
       }
       return true;
     });
+  }
+
+  private claimOf(row: WorkRow): ExactQuoteIndexClaim {
+    if (row.status !== 'processing' || row.claim_token === null || row.lease_until_ms === null) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    return {
+      receiptId: row.receipt_id,
+      evidenceId: row.evidence_id,
+      sourceRevisionId: row.source_revision_id,
+      claimToken: row.claim_token,
+      leaseUntilMs: row.lease_until_ms,
+      nextUtf8ByteOffset: row.next_utf8_byte_offset,
+      nextChunkOrdinal: row.next_chunk_ordinal,
+      attemptCount: row.attempt_count,
+    };
   }
 
   appendChunk(
@@ -300,17 +302,27 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
   ): boolean {
     return this.db.transaction(() => {
       if (!this.isTargetReadable(claim)) return false;
-      const document = this.db.run(
-        `INSERT INTO se_exact_quote_documents (
-           evidence_id, source_revision_id, chunk_ordinal
-         ) VALUES (?, ?, ?)`,
-        claim.evidenceId,
-        claim.sourceRevisionId,
-        claim.nextChunkOrdinal,
-      );
+      const documentId = claim.nextChunkOrdinal === 0
+        ? this.db.get<{ document_id: number }>(
+            `SELECT document_id FROM se_exact_quote_documents
+             WHERE evidence_id = ? AND source_revision_id = ? AND chunk_ordinal = 0`,
+            claim.evidenceId,
+            claim.sourceRevisionId,
+          )?.document_id
+        : Number(this.db.run(
+            `INSERT INTO se_exact_quote_documents (
+               evidence_id, source_revision_id, chunk_ordinal
+             ) VALUES (?, ?, ?)`,
+            claim.evidenceId,
+            claim.sourceRevisionId,
+            claim.nextChunkOrdinal,
+          ).lastInsertRowid);
+      if (documentId === undefined || !Number.isSafeInteger(documentId)) {
+        throw new SourceEvidenceStateCorrupt();
+      }
       this.db.run(
         'INSERT INTO se_exact_quote_index (rowid, content) VALUES (?, ?)',
-        document.lastInsertRowid,
+        documentId,
         chunk,
       );
       const result = finalChunk
@@ -410,6 +422,18 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
       );
       for (const { evidence_id: evidenceId } of failed) this.deleteDocuments(evidenceId);
       if (failed.length > 0) {
+        const failedIds = JSON.stringify(failed.map(({ evidence_id: evidenceId }) => evidenceId));
+        this.db.run(
+          `INSERT INTO se_exact_quote_documents (
+             evidence_id, source_revision_id, chunk_ordinal
+           )
+           SELECT work.evidence_id, work.source_revision_id, 0
+           FROM json_each(?) AS selected
+           JOIN se_exact_quote_index_work AS work
+             ON work.evidence_id = CAST(selected.value AS TEXT)
+           WHERE work.status = 'failed' AND work.content_bytes IS NOT NULL`,
+          failedIds,
+        );
         this.db.run(
           `UPDATE se_exact_quote_index_work
            SET status = 'pending', next_utf8_byte_offset = 0, next_chunk_ordinal = 0,

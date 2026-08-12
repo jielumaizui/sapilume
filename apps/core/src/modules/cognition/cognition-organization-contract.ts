@@ -101,7 +101,7 @@ export interface CognitionOrganizationRepository {
     readonly authorizedByUserId: string;
     readonly nowMs: number;
   }): boolean;
-  clearDeliveryException(cognitionId: string, agentRegistrationId: string): boolean;
+  clearDeliveryException(cognitionId: string, agentRegistrationId: string, nowMs: number): boolean;
 }
 
 export class CognitionOrganizationInvalid extends Error {

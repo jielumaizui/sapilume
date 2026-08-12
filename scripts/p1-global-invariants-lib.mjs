@@ -396,6 +396,8 @@ function performanceInventory(files) {
     // Governance reports the malformed package definition separately.
   }
   const sourceRunner = definition.scripts?.['test:performance:p1-global:source'] ?? '';
+  const aggregateRunner = definition.scripts?.['test:performance:p1-global'] ?? '';
+  const defaultPerformanceRunner = definition.scripts?.['test:performance'] ?? '';
   const sourcePerformance = files['apps/core/performance/p1-global-source.test.ts'] ?? '';
   const fileCommit = files['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] ?? '';
   const sourceProduction = Object.entries(files)
@@ -475,6 +477,43 @@ function performanceInventory(files) {
   const hiveCanvas = files[
     'apps/control-center/src/features/cognition-hive/HiveCanvas.tsx'
   ] ?? '';
+  const gardenReadModel = files[
+    'apps/core/src/support/read-models/garden-summary-read-model.ts'
+  ] ?? '';
+  const globalDiscovery = files[
+    'apps/core/src/support/read-models/global-discovery-read-model.ts'
+  ] ?? '';
+  const readModelMaintenance = files[
+    'apps/core/src/support/read-models/read-model-maintenance.ts'
+  ] ?? '';
+  const gardenMigration = files['db/global-migrations/0006_garden_summary_contract.sql'] ?? '';
+  const discoveryRoutes = files[
+    'apps/core/src/adapters/loopback-http/discovery-routes.ts'
+  ] ?? '';
+  const gardenExperience = files[
+    'apps/control-center/src/features/garden/GardenExperience.tsx'
+  ] ?? '';
+  const readModelStatus = files[
+    'apps/core/src/support/read-models/read-model-status.ts'
+  ] ?? '';
+  const cognitionOperationStore = files[
+    'apps/core/src/adapters/sqlite/cognition-operation-store.ts'
+  ] ?? '';
+  const cognitionRepository = files[
+    'apps/core/src/adapters/sqlite/cognition-repository.ts'
+  ] ?? '';
+  const cognitionSourceDeletion = files[
+    'apps/core/src/adapters/sqlite/cognition-source-deletion-repository.ts'
+  ] ?? '';
+  const cognitionOrganization = files[
+    'apps/core/src/adapters/sqlite/cognition-organization-store.ts'
+  ] ?? '';
+  const dataUseGrants = files[
+    'apps/core/src/adapters/sqlite/data-use-grant-repository.ts'
+  ] ?? '';
+  const backupRestore = files[
+    'apps/core/src/adapters/sqlite/backup-restore-support.ts'
+  ] ?? '';
   return {
     mode: 'BASELINE',
     coreFiles: core.length,
@@ -491,8 +530,8 @@ function performanceInventory(files) {
     },
     limitations: {
       hiveHasNoLatencyAssertion: /initialMs:\s*expect\.any\(Number\)/.test(source),
-      contextBypassesDeadline: source.includes('Number.MAX_SAFE_INTEGER'),
-      seedsFinalTables: /INSERT INTO (?:se_sources|se_evidence_spans|cg_operations|cg_revisions|rm_|cg_hive_|fts_)/.test(source),
+      contextBypassesDeadline: contextPerformance.includes('Number.MAX_SAFE_INTEGER'),
+      seedsFinalTables: /INSERT INTO app_(?:source_library_rows|source_metadata_fts|cognition_workshop_rows|workshop_fts|cognition_hive_cells|cognition_hive_edges|cognition_fts|garden_summary)/.test(source),
     },
     sourceContract: {
       runnerCases:
@@ -610,19 +649,24 @@ function performanceInventory(files) {
         (hiveRunner.match(/performance\/p1-global-hive\.test\.ts/g)?.length ?? 0) === 1 &&
         !/(?:^|\s)(?:-t|--testNamePattern)(?:\s|=)/.test(`${projectionRunner}\n${hiveRunner}`),
       denominator:
-        /300_000/.test(projectionPerformance) &&
-        /run <= 5/.test(projectionPerformance) &&
+        /sourceProjectionRuns/.test(sourcePerformance) &&
+        /waitForSourceDerivation\(core, 'sources', run\)/.test(sourcePerformance) &&
+        /waitForSourceDerivation\(jointCore, 'joint', 1\)/.test(sourcePerformance) &&
+        /for \(let run = 1; run <= 5; run \+= 1\)/.test(sourcePerformance) &&
+        !/300_000|buildCanonicalSourceCorpus/.test(projectionPerformance) &&
         /250_000/.test(projectionPerformance) &&
         /Array\.from\(\{ length: 4 \}/.test(projectionPerformance) &&
         /runClaimLoop\(store, 2_500\)/.test(projectionPerformance) &&
-        /!projectionExecuted \|\| !claimExecuted/.test(projectionPerformance) &&
+        /if \(!claimExecuted\)/.test(projectionPerformance) &&
         /200_000/.test(hivePerformance) &&
         /100_001/.test(hivePerformance) &&
         /run <= 5/.test(hivePerformance) &&
         /const INCREMENTAL_SAMPLES = 30;/.test(hivePerformance) &&
         /if \(!executed\)/.test(hivePerformance),
       budgets:
-        /projectionResult\.p95\)\.toBeLessThanOrEqual\(45_000\)/.test(projectionPerformance) &&
+        /300k exact-quote index owner regression ceiling[^;]{0,240}p95: 45_000/.test(sourcePerformance) &&
+        /300k Source owner-receipt to Sources CURRENT[^;]{0,500}p95: 45_000/.test(sourcePerformance) &&
+        /300k Source exact-index and projection linkage[^;]{0,240}p95: 60_000/.test(sourcePerformance) &&
         /claimResult\.p95\)\.toBeLessThanOrEqual\(5\)/.test(projectionPerformance) &&
         /claimResult\.p99\)\.toBeLessThanOrEqual\(10\)/.test(projectionPerformance) &&
         /cold\.p95\)\.toBeLessThanOrEqual\(5_000\)/.test(hivePerformance) &&
@@ -630,7 +674,7 @@ function performanceInventory(files) {
         /response: 2 \* 1024 \* 1024/.test(hivePerformance),
       mutationProof:
         /DROP INDEX app_projection_work_space_due/.test(projectionPerformance) &&
-        /canonicalSourceOwnerDigest/.test(projectionPerformance) &&
+        /canonicalSourceOwnerDigest/.test(sourcePerformance) &&
         /DROP INDEX app_cognition_hive_edges_from/.test(hivePerformance) &&
         /canonicalHiveOwnerDigest\(database\)[\s\S]{0,240}expectedIncrementalOwnerDigest/.test(
           hivePerformance,
@@ -712,6 +756,58 @@ function performanceInventory(files) {
         !/edge\.path\s*\?\?/.test(hiveCanvas) &&
         /writeInspectorDescriptor/.test(appShell) &&
         /discoveryClient\.search/.test(appShell),
+    },
+    p1r09Contract: {
+      aggregateRunner:
+        defaultPerformanceRunner === 'pnpm test:performance:p1-global' &&
+        aggregateRunner === [
+          'pnpm test:performance:p1-global:backup-large',
+          'pnpm test:performance:p1-global:source',
+          'pnpm test:performance:p1-global:context',
+          'pnpm test:performance:p1-global:projection',
+          'pnpm test:performance:p1-global:hive',
+          'pnpm test:performance:p1-global:web',
+        ].join(' && '),
+      gardenPath:
+        /kind: 'garden'/.test(webPerformance) &&
+        /api\/v1\/garden-summary/.test(webPerformance) &&
+        /FROM app_garden_summary AS garden[\s\S]*JOIN app_projection_watermarks AS sources ON sources\.projection_kind = 'SOURCES'[\s\S]*WHERE garden\.summary_id = 1/.test(gardenReadModel) &&
+        /return this\.garden\.read\(\)/.test(globalDiscovery) &&
+        /receipt\.space === 'garden'/.test(readModelMaintenance) &&
+        /CREATE TABLE app_garden_summary/.test(gardenMigration) &&
+        /projection_kind IN \('SOURCES', 'WORKSHOP', 'HIVE', 'GARDEN'\)/.test(gardenMigration),
+      gardenInterfaceState:
+        /readModelStatus\.status\('garden'\)/.test(discoveryRoutes) &&
+        /globalReadState/.test(gardenExperience) &&
+        /data-read-state=\{readState\.kind\}/.test(gardenExperience) &&
+        /displayCacheGeneration:[\s\S]{0,120}own\.displayCacheGeneration \+ sources\.displayCacheGeneration/.test(readModelStatus),
+      gardenOwnerFacts:
+        /protected recordWorkshopChange[\s\S]{0,800}space: 'workshop'[\s\S]{0,500}space: 'garden'/.test(cognitionOperationStore) &&
+        /private recordHiveChange[\s\S]{0,900}space: 'hive'[\s\S]{0,600}space: 'garden'/.test(cognitionRepository) &&
+        /UPDATE cg_proposals[\s\S]{0,300}RETURNING operation_id[\s\S]{0,300}recordWorkshopChange\(changed\.operation_id, changedAtMs\)/.test(cognitionRepository) &&
+        /recordOwnerChanges\(changes\.map[\s\S]{0,250}space: 'garden'/.test(cognitionSourceDeletion) &&
+        /space: 'garden'/.test(cognitionOrganization) &&
+        /useKind === 'CONTEXT_DELIVERY'[\s\S]{0,300}space: 'garden'/.test(dataUseGrants) &&
+        /else if \(space === 'garden'\)[\s\S]{0,400}garden\.applyOperations[\s\S]{0,300}garden\.applyCognitions/.test(readModelMaintenance) &&
+        /private readonly garden: GardenSummaryReadModel/.test(globalDiscovery) &&
+        !/new GardenSummaryReadModel/.test(globalDiscovery),
+      gardenRebuild:
+        /VALUES \(1, 0, 0, 0, 0, 0\)/.test(gardenMigration) &&
+        /p1r09-garden-operation:/.test(gardenMigration) &&
+        /p1r09-garden-cognition:/.test(gardenMigration) &&
+        /p1r09-garden-effective:/.test(gardenMigration) &&
+        /p1r09-garden-expiry:/.test(gardenMigration) &&
+        !/INSERT INTO app_garden_(?:operation|cognition)_contributions[^;]*\bFROM\s+cg_/s.test(gardenMigration) &&
+        /DELETE FROM app_garden_operation_contributions/.test(backupRestore) &&
+        /DELETE FROM app_garden_cognition_contributions/.test(backupRestore) &&
+        /UPDATE app_garden_summary[\s\S]{0,250}forming_operations=0[\s\S]{0,250}active_cognitions=0/.test(backupRestore) &&
+        /restore-garden-operation:/.test(backupRestore) &&
+        /restore-garden-cognition:/.test(backupRestore) &&
+        /restore-garden-effective:/.test(backupRestore) &&
+        /restore-garden-expiry:/.test(backupRestore) &&
+        /garden_source_count=CASE WHEN projection_kind='SOURCES'[\s\S]{0,180}lifecycle_state='ACTIVE'/.test(backupRestore) &&
+        /w\.status='pending'/.test(backupRestore) &&
+        /private promoteScheduled[\s\S]*UPDATE app_display_cache_epochs SET epoch = epoch \+ 1/.test(readModelStore),
     },
   };
 }
@@ -851,6 +947,14 @@ export function validateAnalysis(analysis) {
     if (!p1r08.budgets) failures.push('performance: P1R-08 Web budgets changed');
     if (!p1r08.realPath) failures.push('performance: P1R-08 canonical browser proof is incomplete');
     if (!p1r08.production) failures.push('web: P1R-08 honest state, recovery or navigation owner regressed');
+  }
+  if (global && entries.some((entry) => entry.version >= 6)) {
+    const p1r09 = analysis.performance.p1r09Contract;
+    if (!p1r09.aggregateRunner) failures.push('performance: P1R-09 aggregate runner is incomplete');
+    if (!p1r09.gardenPath) failures.push('projection: P1R-09 bounded Garden summary path regressed');
+    if (!p1r09.gardenInterfaceState) failures.push('projection: P1R-09 Garden readiness UI contract regressed');
+    if (!p1r09.gardenOwnerFacts) failures.push('projection: P1R-09 Garden canonical mutation facts regressed');
+    if (!p1r09.gardenRebuild) failures.push('projection: P1R-09 Garden migration or restore rebuild regressed');
   }
   if (!global) {
     if (analysis.performance.coreFiles !== 2 || analysis.performance.browserFiles !== 1 ||

@@ -191,15 +191,21 @@ function p1r07Fixture() {
     'pnpm --filter @sapilume/core build && pnpm --filter @sapilume/core exec vitest run performance/p1-global-hive.test.ts';
   files['package.json'] = JSON.stringify(definition);
   files['apps/core/performance/p1-global-projection.test.ts'] = [
-    'let projectionExecuted = false; let claimExecuted = false;',
-    "afterAll(() => { if (!projectionExecuted || !claimExecuted) throw new Error('missing'); });",
-    'const sourceCount = 300_000; const backlog = 250_000;',
-    'for (let run = 1; run <= 5; run += 1) {}',
+    'let claimExecuted = false;',
+    "afterAll(() => { if (!claimExecuted) throw new Error('missing'); });",
+    'const backlog = 250_000;',
     'await Promise.all(Array.from({ length: 4 }, () => runClaimLoop(store, 2_500)));',
-    'expect(projectionResult.p95).toBeLessThanOrEqual(45_000);',
     'expect(claimResult.p95).toBeLessThanOrEqual(5);',
     'expect(claimResult.p99).toBeLessThanOrEqual(10);',
     'database.exec("DROP INDEX app_projection_work_space_due");',
+  ].join('\n');
+  files['apps/core/performance/p1-global-source.test.ts'] += [
+    '\nconst sourceProjectionRuns = [];',
+    "for (let run = 1; run <= 5; run += 1) { await waitForSourceDerivation(core, 'sources', run); }",
+    "await waitForSourceDerivation(jointCore, 'joint', 1);",
+    "expectSourceConvergence('300k exact-quote index owner regression ceiling', exact, { p95: 45_000 });",
+    "expectLatency('300k Source owner-receipt to Sources CURRENT', metrics, { p95: 45_000 });",
+    "expectSourceConvergence('300k Source exact-index and projection linkage', joint, { p95: 60_000 });",
     'canonicalSourceOwnerDigest(database);',
   ].join('\n');
   files['apps/core/performance/p1-global-hive.test.ts'] = [
@@ -291,6 +297,76 @@ function p1r08Fixture() {
     'writeInspectorDescriptor(search, descriptor); discoveryClient.search(query);\n';
   files['apps/control-center/src/features/cognition-hive/HiveCanvas.tsx'] =
     'if (edge.path === undefined) continue; const path = edge.path;\n';
+  return files;
+}
+
+function p1r09Fixture() {
+  const files = p1r08Fixture();
+  files['db/global-migrations/0006_garden_summary_contract.sql'] = [
+    "CREATE TABLE app_garden_summary (summary_id INTEGER PRIMARY KEY);",
+    "CREATE TABLE receipt (projection_kind TEXT CHECK (projection_kind IN ('SOURCES', 'WORKSHOP', 'HIVE', 'GARDEN')));",
+  ].join('\n');
+  const definition = JSON.parse(files['package.json']);
+  definition.scripts['test:performance:p1-global:backup-large'] = 'backup';
+  definition.scripts['test:performance:p1-global'] = [
+    'pnpm test:performance:p1-global:backup-large',
+    'pnpm test:performance:p1-global:source',
+    'pnpm test:performance:p1-global:context',
+    'pnpm test:performance:p1-global:projection',
+    'pnpm test:performance:p1-global:hive',
+    'pnpm test:performance:p1-global:web',
+  ].join(' && ');
+  definition.scripts['test:performance'] = 'pnpm test:performance:p1-global';
+  files['package.json'] = JSON.stringify(definition);
+  files['tests/performance/p1-global-web.spec.ts'] +=
+    "\nconst garden = { kind: 'garden', endpoint: '/api/v1/garden-summary' };\n";
+  files['apps/core/src/support/read-models/garden-summary-read-model.ts'] =
+    `const row = db.get(\`SELECT * FROM app_garden_summary AS garden
+      JOIN app_projection_watermarks AS sources ON sources.projection_kind = 'SOURCES'
+      WHERE garden.summary_id = 1\`);\n`;
+  files['apps/core/src/support/read-models/global-discovery-read-model.ts'] =
+    'constructor(private readonly garden: GardenSummaryReadModel) {} gardenSummary() { return this.garden.read(); }\n';
+  files['apps/core/src/support/read-models/read-model-maintenance.ts'] =
+    "if (receipt.space === 'garden') apply(receipt); else if (space === 'garden') { garden.applyOperations(ids); garden.applyCognitions(ids); }\n";
+  files['apps/core/src/adapters/loopback-http/discovery-routes.ts'] =
+    "const response = { readModel: readModelStatus.status('garden') };\n";
+  files['apps/control-center/src/features/garden/GardenExperience.tsx'] =
+    'const readState = globalReadState(input); return <div data-read-state={readState.kind} />;\n';
+  files['apps/core/src/support/read-models/read-model-status.ts'] =
+    'const status = { displayCacheGeneration: own.displayCacheGeneration + sources.displayCacheGeneration };\n';
+  files['apps/core/src/support/read-models/read-model-store.ts'] +=
+    '\nprivate promoteScheduled() { UPDATE app_display_cache_epochs SET epoch = epoch + 1 }\n';
+  files['apps/core/src/adapters/sqlite/cognition-operation-store.ts'] =
+    "protected recordWorkshopChange() { space: 'workshop'; space: 'garden'; }\n";
+  files['apps/core/src/adapters/sqlite/cognition-repository.ts'] = [
+    "private recordHiveChange() { space: 'hive'; space: 'garden'; }",
+    "UPDATE cg_proposals SET disposition = 'COMMITTED' RETURNING operation_id",
+    'recordWorkshopChange(changed.operation_id, changedAtMs);',
+  ].join('\n');
+  files['apps/core/src/adapters/sqlite/cognition-source-deletion-repository.ts'] =
+    "recordOwnerChanges(changes.map((change) => ({ ...change, space: 'garden' })));\n";
+  files['apps/core/src/adapters/sqlite/cognition-organization-store.ts'] =
+    "recordOwnerChange({ space: 'garden' });\n";
+  files['apps/core/src/adapters/sqlite/data-use-grant-repository.ts'] =
+    "if (useKind === 'CONTEXT_DELIVERY') recordOwnerChange({ space: 'garden' });\n";
+  files['apps/core/src/adapters/sqlite/backup-restore-support.ts'] = [
+    'DELETE FROM app_garden_operation_contributions',
+    'DELETE FROM app_garden_cognition_contributions',
+    'UPDATE app_garden_summary SET forming_operations=0, forming_proposals=0, active_cognitions=0',
+    'restore-garden-operation:',
+    'restore-garden-cognition:',
+    'restore-garden-effective:',
+    'restore-garden-expiry:',
+    "garden_source_count=CASE WHEN projection_kind='SOURCES' THEN (SELECT count(*) FROM se_sources WHERE lifecycle_state='ACTIVE') END",
+    "w.status='pending'",
+  ].join('\n');
+  files['db/global-migrations/0006_garden_summary_contract.sql'] += [
+    'VALUES (1, 0, 0, 0, 0, 0);',
+    'p1r09-garden-operation:',
+    'p1r09-garden-cognition:',
+    'p1r09-garden-effective:',
+    'p1r09-garden-expiry:',
+  ].join('\n');
   return files;
 }
 
@@ -573,6 +649,20 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   ].replace('toBeLessThanOrEqual(5)', 'toBeLessThanOrEqual(50)');
   assert.match(failures(wider).join('\n'), /budgets/);
 
+  const slowerSources = p1r07Fixture();
+  slowerSources['apps/core/performance/p1-global-source.test.ts'] = slowerSources[
+    'apps/core/performance/p1-global-source.test.ts'
+  ].replace(
+    "expectSourceConvergence('300k exact-quote index owner regression ceiling', exact, { p95: 45_000 });",
+    "expectSourceConvergence('300k exact-quote index owner regression ceiling', exact, { p95: 46_000 });",
+  );
+  assert.match(failures(slowerSources).join('\n'), /budgets/);
+
+  const duplicateSourceCorpus = p1r07Fixture();
+  duplicateSourceCorpus['apps/core/performance/p1-global-projection.test.ts'] +=
+    '\nawait buildCanonicalSourceCorpus(dataDir, 300_000);\n';
+  assert.match(failures(duplicateSourceCorpus).join('\n'), /runner denominator/);
+
   const ownerFalseGreen = p1r07Fixture();
   ownerFalseGreen['apps/core/performance/p1-global-hive.test.ts'] = ownerFalseGreen[
     'apps/core/performance/p1-global-hive.test.ts'
@@ -662,6 +752,70 @@ test('P1R-08 mutations fail for false browser denominators, wider budgets and du
   inventedHivePath['apps/control-center/src/features/cognition-hive/HiveCanvas.tsx'] =
     'const path = edge.path ?? [from, to];\n';
   assert.match(failures(inventedHivePath).join('\n'), /honest state, recovery or navigation owner/);
+});
+
+test('P1R-09 mutations fail for incomplete aggregate performance or a missing Garden summary owner', () => {
+  const baseline = p1r09Fixture();
+  baseline['apps/core/performance/p1-global-hive.test.ts'] += '\nclaimDue(Number.MAX_SAFE_INTEGER, 1);\n';
+  baseline['apps/core/performance/p1-global-source.test.ts'] +=
+    "\ndatabase.run('INSERT INTO se_sources VALUES (?)');\n";
+  assert.deepEqual(failures(baseline), []);
+  assert.deepEqual(analyzeRepository(baseline).performance.limitations, {
+    hiveHasNoLatencyAssertion: false,
+    contextBypassesDeadline: false,
+    seedsFinalTables: false,
+  });
+
+  const missingChild = p1r09Fixture();
+  const missingDefinition = JSON.parse(missingChild['package.json']);
+  missingDefinition.scripts['test:performance:p1-global'] = missingDefinition.scripts[
+    'test:performance:p1-global'
+  ].replace(' && pnpm test:performance:p1-global:context', '');
+  missingChild['package.json'] = JSON.stringify(missingDefinition);
+  assert.match(failures(missingChild).join('\n'), /aggregate runner/);
+
+  const oldDefault = p1r09Fixture();
+  const oldDefinition = JSON.parse(oldDefault['package.json']);
+  oldDefinition.scripts['test:performance'] = 'pnpm test:performance:p1-global:backup-large';
+  oldDefault['package.json'] = JSON.stringify(oldDefinition);
+  assert.match(failures(oldDefault).join('\n'), /aggregate runner/);
+
+  const scanningGarden = p1r09Fixture();
+  scanningGarden['apps/core/src/support/read-models/garden-summary-read-model.ts'] =
+    'return db.get(`SELECT count(*) FROM se_sources`);\n';
+  assert.match(failures(scanningGarden).join('\n'), /Garden summary path/);
+
+  const missingGardenReadiness = p1r09Fixture();
+  missingGardenReadiness['apps/core/src/adapters/loopback-http/discovery-routes.ts'] = '';
+  assert.match(failures(missingGardenReadiness).join('\n'), /Garden readiness UI contract/);
+
+  const staleGardenCache = p1r09Fixture();
+  staleGardenCache['apps/core/src/support/read-models/read-model-status.ts'] = '';
+  assert.match(failures(staleGardenCache).join('\n'), /Garden readiness UI contract/);
+
+  const missingGardenMutation = p1r09Fixture();
+  missingGardenMutation['apps/core/src/adapters/sqlite/cognition-repository.ts'] =
+    "private recordHiveChange() { space: 'hive'; space: 'garden'; }";
+  assert.match(failures(missingGardenMutation).join('\n'), /Garden canonical mutation facts/);
+
+  const duplicateGardenAdapter = p1r09Fixture();
+  duplicateGardenAdapter['apps/core/src/support/read-models/global-discovery-read-model.ts'] +=
+    '\nconst duplicate = new GardenSummaryReadModel(database);\n';
+  assert.match(failures(duplicateGardenAdapter).join('\n'), /Garden canonical mutation facts/);
+
+  const missingGardenRestore = p1r09Fixture();
+  missingGardenRestore['apps/core/src/adapters/sqlite/backup-restore-support.ts'] = '';
+  assert.match(failures(missingGardenRestore).join('\n'), /Garden migration or restore rebuild/);
+
+  const synchronousGardenMigration = p1r09Fixture();
+  synchronousGardenMigration['db/global-migrations/0006_garden_summary_contract.sql'] +=
+    '\nINSERT INTO app_garden_operation_contributions SELECT operation_id, 0, 0 FROM cg_operations;\n';
+  assert.match(failures(synchronousGardenMigration).join('\n'), /Garden migration or restore rebuild/);
+
+  const seededProjection = p1r09Fixture();
+  seededProjection['apps/core/performance/p1-global-source.test.ts'] +=
+    "\ndatabase.run('INSERT INTO app_garden_summary VALUES (?)');\n";
+  assert.equal(analyzeRepository(seededProjection).performance.limitations.seedsFinalTables, true);
 });
 
 test('global mode requires zero Project, SCC, GET repair, legacy, inheritance, large files and dist dependencies', () => {

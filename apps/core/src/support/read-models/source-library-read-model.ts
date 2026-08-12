@@ -63,15 +63,6 @@ export class SourceLibraryReadModel {
     if (ids.length === 0) return;
     const payload = JSON.stringify(ids);
     this.db.run(
-      `DELETE FROM app_source_library_rows
-       WHERE source_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
-         AND NOT EXISTS (
-           SELECT 1 FROM se_source_revisions AS revision
-           WHERE revision.source_id = app_source_library_rows.source_id
-         )`,
-      payload,
-    );
-    this.db.run(
       `WITH RECURSIVE
        selected(source_id) AS (
          SELECT CAST(value AS TEXT) FROM json_each(?)
@@ -154,16 +145,11 @@ export class SourceLibraryReadModel {
       nowMs,
     );
     this.db.run(
-      `DELETE FROM app_source_metadata_fts
-       WHERE source_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`,
-      payload,
-    );
-    this.db.run(
-      `INSERT INTO app_source_metadata_fts (text, source_id)
-       SELECT trim(
+      `INSERT OR REPLACE INTO app_source_metadata_fts (rowid, text)
+       SELECT rowid, trim(
                 COALESCE(display_name, '') || ' ' || COALESCE(folder_path, '') || ' ' ||
                 source_kind || ' ' || latest_revision_kind
-              ), source_id
+              )
        FROM app_source_library_rows
        WHERE source_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`,
       payload,

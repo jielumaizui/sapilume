@@ -10,6 +10,7 @@ import type {
 import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
 import type { SqliteDatabase } from './database.js';
 import { advanceCognitionContextWatermark } from './cognition-owner-state.js';
+import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 
 interface TopicRow {
   topic_id: string;
@@ -38,7 +39,10 @@ interface CollectionPageRow extends CollectionRow {
 }
 
 export class CognitionOrganizationStore implements CognitionOrganizationRepository {
-  constructor(private readonly db: SqliteDatabase) {}
+  constructor(
+    private readonly db: SqliteDatabase,
+    private readonly readModels: ReadModelStore,
+  ) {}
 
   transact<T>(operation: () => T): T {
     return this.db.transaction(operation);
@@ -365,7 +369,7 @@ export class CognitionOrganizationStore implements CognitionOrganizationReposito
     readonly authorizedByUserId: string;
     readonly nowMs: number;
   }): boolean {
-    return this.db.run(
+    const changed = this.db.run(
       `INSERT INTO cg_delivery_exceptions (
          cognition_id, agent_registration_id, decision, authorized_by_user_id,
          created_at_ms, updated_at_ms
@@ -381,15 +385,30 @@ export class CognitionOrganizationStore implements CognitionOrganizationReposito
       input.nowMs,
       input.nowMs,
     ).changes === 1;
+    if (changed) this.recordGardenChange(input.cognitionId, input.nowMs);
+    return changed;
   }
 
-  clearDeliveryException(cognitionId: string, agentRegistrationId: string): boolean {
-    return this.db.run(
+  clearDeliveryException(cognitionId: string, agentRegistrationId: string, nowMs: number): boolean {
+    const changed = this.db.run(
       `DELETE FROM cg_delivery_exceptions
        WHERE cognition_id = ? AND agent_registration_id = ?`,
       cognitionId,
       agentRegistrationId,
     ).changes === 1;
+    if (changed) this.recordGardenChange(cognitionId, nowMs);
+    return changed;
+  }
+
+  private recordGardenChange(cognitionId: string, createdAtMs: number): void {
+    this.readModels.recordOwnerChange({
+      space: 'garden',
+      ownerKind: 'COGNITION',
+      ownerObjectId: cognitionId,
+      dueAtMs: createdAtMs,
+      createdAtMs,
+      summaryDelta: 0,
+    });
   }
 
   private requireOne(changes: number): void {

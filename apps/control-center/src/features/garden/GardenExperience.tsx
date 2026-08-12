@@ -9,6 +9,7 @@ import { pathForRoute } from '../../app/route-paths';
 import { StatusBadge } from '../../components/StatusBadge';
 import { discoveryClient } from '../../api/discovery-client';
 import { commandErrorText } from '../../api/command-error';
+import { globalReadState } from '../../display-cache/global-read-state';
 import { GardenIllustration, type GardenGrowthKey } from './GardenIllustration';
 import styles from './garden.module.css';
 
@@ -50,12 +51,16 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
   }, [manualPause]);
 
   if (session === null) return null;
-  if (summaryError !== null) return <p role="alert">{commandErrorText(summaryError, locale)}</p>;
-  if (summary === null) return <p role="status">{t('loading', locale)}</p>;
+  const readState = globalReadState({ data: summary, queryError: summaryError, rowCount: 1 });
+  if (readState.kind === 'loading') return <p role="status">{t('loading', locale)}</p>;
+  if (readState.kind === 'failed') {
+    return <p role="alert">{commandErrorText(readState.error, locale)}</p>;
+  }
+  const currentSummary = readState.data;
 
   const spaceName = locale === 'zh' ? '全局认知空间' : 'the global cognition space';
   const cognition = session.diagnostics.cognition;
-  const formingCount = summary.formingOperations;
+  const formingCount = currentSummary.formingOperations;
   const activeAgents = session.agents.filter((agent) => agent.observed.state === 'CONNECTED').length;
   const attentionCount = session.needsAttention.length;
   const health = deriveSystemHealth(session);
@@ -69,29 +74,29 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
       key: 'source' as const,
       step: '01 · ROOTS',
       title: locale === 'zh' ? '授权来源' : 'Allowed sources',
-      detail: locale === 'zh' ? `${summary.allowedSources} 个可用来源` : `${summary.allowedSources} allowed sources`,
-      value: summary.allowedSources,
+      detail: locale === 'zh' ? `${currentSummary.allowedSources} 个可用来源` : `${currentSummary.allowedSources} allowed sources`,
+      value: currentSummary.allowedSources,
     },
     {
       key: 'candidate' as const,
       step: '02 · BUDS',
       title: locale === 'zh' ? '候选认知' : 'Candidate cognition',
-      detail: locale === 'zh' ? `${summary.formingProposals} 个待形成提案` : `${summary.formingProposals} forming proposals`,
-      value: summary.formingProposals,
+      detail: locale === 'zh' ? `${currentSummary.formingProposals} 个待形成提案` : `${currentSummary.formingProposals} forming proposals`,
+      value: currentSummary.formingProposals,
     },
     {
       key: 'active' as const,
       step: '03 · BLOOM',
       title: locale === 'zh' ? '活跃认知' : 'Active cognition',
       detail: locale === 'zh' ? '可追溯、可撤销' : 'Traceable & reversible',
-      value: summary.activeCognitions,
+      value: currentSummary.activeCognitions,
     },
     {
       key: 'influence' as const,
       step: '04 · LIGHT',
       title: 'AllowedInfluence',
       detail: locale === 'zh' ? '仅在批准范围内' : 'Approved scope only',
-      value: summary.deliverableInfluences,
+      value: currentSummary.deliverableInfluences,
     },
   ];
 
@@ -102,7 +107,7 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
       description: locale === 'zh' ? '只有仍在授权范围内的本地来源，才会进入新的 Run。' : 'Only local sources inside an active permission may enter a new Run.',
       state: t(SYSTEM_HEALTH_LABELS[health], locale),
       scope: spaceName,
-      evidence: locale === 'zh' ? `${summary.allowedSources} 个当前来源` : `${summary.allowedSources} current sources`,
+      evidence: locale === 'zh' ? `${currentSummary.allowedSources} 个当前来源` : `${currentSummary.allowedSources} current sources`,
       next: locale === 'zh' ? 'Agent 可按许可读取与摘要' : 'Agent may read and summarize when allowed',
       boundary: locale === 'zh' ? '来源存在不等于任何 Agent 都可使用；DataUsePermission 仍需单独判断。' : 'A source existing never means every Agent may use it; DataUsePermission is evaluated separately.',
     },
@@ -112,7 +117,7 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
       description: locale === 'zh' ? '证据、目标、解释和权限均可见，尚未完成的认知不会伪装成结论。' : 'Evidence, target, interpretation and permission remain visible; incomplete cognition is never presented as settled.',
       state: formingCount === 0 ? t('statusHealthy', locale) : t('statusInProgress', locale),
       scope: spaceName,
-      evidence: locale === 'zh' ? `${formingCount} 个操作 · ${summary.formingProposals} 个提案` : `${formingCount} operations · ${summary.formingProposals} proposals`,
+      evidence: locale === 'zh' ? `${formingCount} 个操作 · ${currentSummary.formingProposals} 个提案` : `${formingCount} operations · ${currentSummary.formingProposals} proposals`,
       next: locale === 'zh' ? '在认知工坊检查形成过程' : 'Inspect formation in Cognition Workshop',
       boundary: locale === 'zh' ? '失败、冲突与等待证据会保留原状态，不会被界面合并为成功。' : 'Failures, conflicts and evidence waits retain their actual state and never collapse into success.',
     },
@@ -122,7 +127,7 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
       description: locale === 'zh' ? '认知蜂巢只是 Cognition owner 的阅读投影；点击可回到形成操作与精确证据。' : 'The Hive is only a reading projection of the Cognition owner; each item traces back to its operation and exact evidence.',
       state: t('statusHealthy', locale),
       scope: spaceName,
-      evidence: locale === 'zh' ? `${summary.activeCognitions} 个当前认知` : `${summary.activeCognitions} current cognition items`,
+      evidence: locale === 'zh' ? `${currentSummary.activeCognitions} 个当前认知` : `${currentSummary.activeCognitions} current cognition items`,
       next: locale === 'zh' ? '进入蜂巢检查关系' : 'Inspect relations in the Hive',
       boundary: locale === 'zh' ? '蜂巢、全文索引和阅读模型都不是权限、删除或修订真值。' : 'Hive, full-text index and read models are never permission, deletion or revision truth.',
     },
@@ -130,9 +135,9 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
       eyebrow: 'ALLOWED INFLUENCE',
       title: 'AllowedInfluence',
       description: locale === 'zh' ? '影响只在批准的 Agent、目的与时间边界内发生。' : 'Influence occurs only inside the approved Agent, purpose and temporal boundaries.',
-      state: summary.deliverableInfluences === 0 ? t('statusLimited', locale) : t('statusHealthy', locale),
+      state: currentSummary.deliverableInfluences === 0 ? t('statusLimited', locale) : t('statusHealthy', locale),
       scope: spaceName,
-      evidence: locale === 'zh' ? `${summary.deliverableInfluences} 个可交付影响` : `${summary.deliverableInfluences} deliverable influences`,
+      evidence: locale === 'zh' ? `${currentSummary.deliverableInfluences} 个可交付影响` : `${currentSummary.deliverableInfluences} deliverable influences`,
       next: locale === 'zh' ? '在数据与隐私中管理许可' : 'Manage permission in Data & Privacy',
       boundary: locale === 'zh' ? '连接、授权、RunStop 与 Delete 是四个不同动作。' : 'Connection, permission, RunStop and Delete are four distinct actions.',
     },
@@ -140,7 +145,14 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
   const detail = growth[selected];
 
   return (
-    <div className={styles.heroGrid} data-page-eyebrow={eyebrow}>
+    <div className={styles.heroGrid} data-page-eyebrow={eyebrow} data-read-state={readState.kind}>
+      {readState.kind === 'updating' || readState.kind === 'degraded' ? (
+        <p role="status">
+          {locale === 'zh'
+            ? `花园摘要${readState.kind === 'updating' ? '正在更新' : '部分可用'}，当前显示最近完成的数据；待处理 ${currentSummary.readModel.backlogCount} 项。`
+            : `The Garden summary is ${readState.kind === 'updating' ? 'updating' : 'partially available'}; the latest completed data is shown with ${currentSummary.readModel.backlogCount} item(s) pending.`}
+        </p>
+      ) : null}
       <section
         className={styles.welcomeCard}
         aria-label={`${locale === 'zh' ? '系统健康' : 'System health'}: ${t(SYSTEM_HEALTH_LABELS[health], locale)}`}

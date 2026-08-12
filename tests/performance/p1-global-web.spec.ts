@@ -13,10 +13,11 @@ const SAMPLES = 30;
 let performanceRoot = '';
 let baseDatabase = '';
 
-type RouteKind = 'sources' | 'workshop' | 'hive';
+type RouteKind = 'garden' | 'sources' | 'workshop' | 'hive';
 type LatencyLimits = { p95: number; p99: number; max: number; responseBytes: number };
 
 const ROUTES: ReadonlyArray<{ kind: RouteKind; path: string; limits: LatencyLimits }> = [
+  { kind: 'garden', path: '/', limits: { p95: 1_500, p99: 2_200, max: 3_000, responseBytes: 16 * 1024 } },
   { kind: 'sources', path: '/sources', limits: { p95: 1_500, p99: 2_200, max: 3_000, responseBytes: 64 * 1024 } },
   { kind: 'workshop', path: '/workshop', limits: { p95: 1_500, p99: 2_200, max: 3_000, responseBytes: 64 * 1024 } },
   { kind: 'hive', path: '/hive', limits: { p95: 2_000, p99: 3_000, max: 4_000, responseBytes: 2 * 1024 * 1024 } },
@@ -55,6 +56,11 @@ async function installBrowserState(page: Page, sessionToken: string): Promise<vo
 }
 
 async function meaningful(page: Page, kind: RouteKind): Promise<void> {
+  if (kind === 'garden') {
+    await expect(page.locator('[data-garden-hero]')).toBeVisible();
+    await expect(page.locator('[data-garden-hero-metrics]')).toBeVisible();
+    return;
+  }
   const surface = page.locator(`[data-read-state="ready-data"][aria-busy="false"]`);
   await expect(surface).toBeVisible();
   if (kind === 'hive') {
@@ -130,14 +136,16 @@ async function sampleRoute(
       ? url.pathname === '/api/v1/sources'
       : kind === 'workshop'
         ? url.pathname === '/api/v1/cognition-operations'
-        : url.pathname === '/api/v1/hive/tiles' || url.pathname === '/api/v1/cognitions';
+        : kind === 'garden'
+          ? url.pathname === '/api/v1/garden-summary'
+          : url.pathname === '/api/v1/hive/tiles' || url.pathname === '/api/v1/cognitions';
     if (!relevant) return;
     responseReads.push(response.body().then((body) => { responseSizes.push(body.byteLength); }));
   });
   try {
     await installBrowserState(page, core.sessionToken);
     const coldMs = await measureNavigation(page, `${core.origin}${path}`, kind);
-    await waitForDisplayCache(page);
+    if (kind !== 'garden') await waitForDisplayCache(page);
     const coldLongTask = await longTaskMax(page);
     const hotMs = await measureReload(page, kind);
     const hotLongTask = await longTaskMax(page);

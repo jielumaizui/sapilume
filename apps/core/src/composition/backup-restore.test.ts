@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
+import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import {
@@ -22,6 +23,7 @@ import {
   stageRestoredDatabase,
 } from './backup-restore.js';
 import { defaultMigrationsDir } from './paths.js';
+import { ReadModelStore } from '../support/read-models/read-model-store.js';
 
 const directories: string[] = [];
 const openDatabases: SqliteDatabase[] = [];
@@ -90,6 +92,35 @@ describe('global backup restore reconciliation', () => {
     archive.db.run(`INSERT INTO cg_operations
       (operation_id,trigger_id,state,input_digest,priority,created_at_ms,updated_at_ms)
       VALUES ('operation-1','trigger-1','received','digest',0,1,1)`);
+    new SqliteCognitionRepository(archive.db, new ReadModelStore(archive.db))
+      .insertCognitionWithFirstRevision({
+        cognitionId: 'cognition-1',
+        revisionId: 'cognition-revision-1',
+        statement: 'Restored temporal cognition',
+        type: 'WorldClaim',
+        applicability: {
+          summary: 'restore', activities: [], objects: [], toolsTechnologies: [],
+          environments: [], audiences: [],
+        },
+        allowedInfluence: ['RETRIEVAL'],
+        temporalValidity: {
+          kind: 'EFFECTIVE_DURING',
+          effectiveFromMs: 9_000_000_000_000,
+          expiresAtMs: 9_000_000_001_000,
+        },
+        uncertainty: 0.1,
+        assertion: 'AUTO_DERIVED',
+        createdByOperationId: 'operation-1',
+        basisSpanRefs: [],
+        createdAtMs: 2,
+      });
+    archive.db.run(`INSERT INTO app_garden_operation_contributions
+      VALUES ('operation-1', 1, 3)`);
+    archive.db.run(`INSERT INTO app_garden_cognition_contributions
+      VALUES ('stale-cognition', 1, 4, 4, NULL, NULL)`);
+    archive.db.run(`UPDATE app_garden_summary
+      SET forming_operations=1, forming_proposals=3,
+          active_cognitions=1, deliverable_influences=4, updated_at_ms=1`);
     archive.db.run(`INSERT INTO uc_credential_cleanup_operations
       (cleanup_id,service,account,owner_kind,owner_id,status,due_at_ms,created_at_ms)
       VALUES ('archive-cleanup','test.model','archive-old','MODEL_PROFILE','profile-archive','PENDING',1,1)`);
@@ -135,6 +166,34 @@ describe('global backup restore reconciliation', () => {
     });
     expect(staged.stagingDb.get('SELECT payload FROM se_content_objects')).toEqual({ payload: null });
     expect(staged.stagingDb.get('SELECT state FROM cg_operations')).toEqual({ state: 'discarded_by_restore' });
+    expect(staged.stagingDb.get(
+      `SELECT
+         (SELECT count(*) FROM app_garden_operation_contributions) AS operations,
+         (SELECT count(*) FROM app_garden_cognition_contributions) AS cognitions`,
+    )).toEqual({ operations: 0, cognitions: 0 });
+    expect(staged.stagingDb.get(
+      `SELECT forming_operations, forming_proposals, active_cognitions, deliverable_influences
+       FROM app_garden_summary WHERE summary_id = 1`,
+    )).toEqual({
+      forming_operations: 0,
+      forming_proposals: 0,
+      active_cognitions: 0,
+      deliverable_influences: 0,
+    });
+    expect(staged.stagingDb.all(
+      `SELECT owner_kind, owner_object_id, status
+       FROM app_projection_work_receipts WHERE projection_kind = 'GARDEN'
+       ORDER BY owner_watermark`,
+    )).toEqual([
+      { owner_kind: 'OPERATION', owner_object_id: 'operation-1', status: 'pending' },
+      { owner_kind: 'COGNITION', owner_object_id: 'cognition-1', status: 'pending' },
+      { owner_kind: 'COGNITION', owner_object_id: 'cognition-1', status: 'scheduled' },
+      { owner_kind: 'COGNITION', owner_object_id: 'cognition-1', status: 'scheduled' },
+    ]);
+    expect(staged.stagingDb.get(
+      `SELECT readiness, backlog_count, pending_count
+       FROM app_projection_watermarks WHERE projection_kind = 'GARDEN'`,
+    )).toEqual({ readiness: 'UPDATING', backlog_count: 2, pending_count: 2 });
     expect(staged.stagingDb.all(
       `SELECT cleanup_id,account,status,claim_token,lease_until_ms,last_error_code
        FROM uc_credential_cleanup_operations ORDER BY cleanup_id`,
@@ -178,6 +237,10 @@ describe('global backup restore reconciliation', () => {
     expect(staged.stagingDb.get('SELECT installation_id FROM app_installations')).toEqual({
       installation_id: 'new-installation',
     });
+    expect(staged.stagingDb.get(
+      `SELECT garden_source_count FROM app_projection_watermarks
+       WHERE projection_kind = 'SOURCES'`,
+    )).toEqual({ garden_source_count: 1 });
     staged.stagingDb.close();
   });
 

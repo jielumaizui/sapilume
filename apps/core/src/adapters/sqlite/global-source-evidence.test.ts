@@ -28,8 +28,7 @@ function fileCommand(text: string, overrides: Record<string, unknown> = {}) {
     mode: 'IMPORT_ONLY' as const,
     displayName: 'notes.md',
     permissionGeneration: 1,
-    originalSha256: sha256(text),
-    canonicalSha256: sha256(text),
+    originalBytes: Buffer.from(text),
     canonicalBytes: Buffer.from(text),
     target: null,
     receivedAtMs: 1,
@@ -244,8 +243,7 @@ describe('global SourceEvidence owner', () => {
       mode: 'IMPORT_AND_DISTILL' as const,
       displayName: 'notes.md',
       permissionGeneration: 1,
-      originalSha256: sha256(canonicalText),
-      canonicalSha256: sha256(canonicalText),
+      originalBytes: Buffer.from(canonicalText),
       canonicalBytes: Buffer.from(canonicalText),
       target: null,
       receivedAtMs: 1,
@@ -341,7 +339,7 @@ describe('global SourceEvidence owner', () => {
   });
 
   it('updates a FILE only through explicit revision CAS and replays every request to its original commit', async () => {
-    const { database, sourceEvidence } = harness();
+    const { database, sourceEvidence, exactQuoteIndex } = harness();
     const firstCommand = fileCommand('first');
     const first = await commitFileFixture(sourceEvidence, firstCommand);
     const secondCommand = fileCommand('second', {
@@ -351,6 +349,17 @@ describe('global SourceEvidence owner', () => {
       receivedAtMs: 2,
     });
     const second = await commitFileFixture(sourceEvidence, secondCommand);
+
+    await convergeExactQuoteIndex(exactQuoteIndex);
+    expect(database.all(
+      `SELECT document.source_revision_id AS revisionId
+       FROM se_exact_quote_documents AS document
+       ORDER BY document.source_revision_id`,
+    )).toEqual([{ revisionId: second.sourceRevisionId }]);
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'first' }))
+      .resolves.toEqual({ outcome: 'NOT_FOUND' });
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'second' }))
+      .resolves.toMatchObject({ outcome: 'UNIQUE' });
 
     expect(second.sourceId).toBe(first.sourceId);
     expect(second.sourceRevisionId).not.toBe(first.sourceRevisionId);
@@ -381,6 +390,23 @@ describe('global SourceEvidence owner', () => {
       fileOriginId: null,
       target: { sourceId: first.sourceId, expectedSourceRevisionId: first.sourceRevisionId },
     }))).rejects.toThrowError(expect.objectContaining({ code: 'SOURCE_FILE_REVISION_CONFLICT' }));
+  });
+
+  it('rebuilds a failed exact index from its frozen first document identity', async () => {
+    const { database, sourceEvidence, exactQuoteIndex } = harness();
+    await commitFileFixture(sourceEvidence, fileCommand('rebuild target'));
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const claim = exactQuoteIndex.claimDue(Number.MAX_SAFE_INTEGER, 1)[0]!;
+      exactQuoteIndex.failClaim(claim, { errorCode: 'SYNTHETIC_INDEX_FAILURE' });
+    }
+    expect(sourceEvidence.exactQuoteIndexReadiness()).toBe('FAILED');
+    expect(exactQuoteIndex.rebuildIfFailed(Date.now())).toBe(1);
+    expect(database.get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM se_exact_quote_documents',
+    )).toEqual({ count: 1 });
+    await convergeExactQuoteIndex(exactQuoteIndex);
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'rebuild' }))
+      .resolves.toMatchObject({ outcome: 'UNIQUE' });
   });
 
   it('uses folder and organization CAS without changing Source or content revision identity', async () => {
@@ -517,10 +543,13 @@ describe('global SourceEvidence owner', () => {
       `SELECT COUNT(*) FILTER (WHERE status <> 'done') AS pending,
               COUNT(*) FILTER (WHERE status = 'done') AS done
        FROM se_exact_quote_index_work`,
-    )).toEqual({ pending: 64, done: 96 });
+    )).toEqual({ pending: 0, done: 160 });
     expect(database.get<{ count: number }>(
       `SELECT COUNT(*) AS count FROM se_exact_quote_documents`,
-    )?.count).toBe(96);
+    )?.count).toBe(160);
+    expect(database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM se_exact_quote_index`,
+    )?.count).toBe(160);
     await convergeExactQuoteIndex(exactQuoteIndex);
     await expect(sourceEvidence.resolveExactQuote({ quote: 'corpus 159' })).resolves.toMatchObject({
       outcome: 'UNIQUE',

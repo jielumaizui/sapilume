@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import {
   type EvidenceRecord,
   type EvidenceSpanJoin,
@@ -194,7 +194,7 @@ export class SqliteSourceEvidenceRepository
     );
     const created = this.findRevisionById(sourceRevisionId);
     if (created === null) throw new SourceEvidenceStateCorrupt();
-    this.recordSourceChange(input.sourceId, input.committedAtMs);
+    this.recordSourceChange(input.sourceId, input.committedAtMs, input.revisionSeq === 1 ? 1 : 0);
     return created;
   }
 
@@ -269,13 +269,13 @@ export class SqliteSourceEvidenceRepository
     if (inputs.length === 0) return [];
     const records: EvidenceSpanRecord[] = [];
     for (let offset = 0; offset < inputs.length; offset += EVIDENCE_SPAN_INSERT_BATCH_SIZE) {
-      const batch = inputs
-        .slice(offset, offset + EVIDENCE_SPAN_INSERT_BATCH_SIZE)
-        .map((input) => ({
-          evidenceSpanId: randomUUID(),
-          ...input,
-          quoteSha256: withoutPrefix(input.quoteSha256),
-        }));
+      const selected = inputs.slice(offset, offset + EVIDENCE_SPAN_INSERT_BATCH_SIZE);
+      const idBytes = randomBytes(selected.length * 16).toString('hex');
+      const batch = selected.map((input, index) => ({
+        evidenceSpanId: idBytes.slice(index * 32, (index + 1) * 32),
+        ...input,
+        quoteSha256: withoutPrefix(input.quoteSha256),
+      }));
       const inserted = this.db.run(
         `INSERT INTO se_evidence_spans (
            evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte,
@@ -453,7 +453,7 @@ export class SqliteSourceEvidenceRepository
       sourceId,
       expectedGeneration,
     ).changes === 1;
-    if (changed) this.recordSourceChange(sourceId, Date.now());
+    if (changed) this.recordSourceChange(sourceId, Date.now(), -1);
     return changed;
   }
 
@@ -464,7 +464,7 @@ export class SqliteSourceEvidenceRepository
       sourceId,
       expectedGeneration,
     ).changes === 1;
-    if (changed) this.recordSourceChange(sourceId, Date.now());
+    if (changed) this.recordSourceChange(sourceId, Date.now(), 0);
     return changed;
   }
   listSourceRevisionIds(sourceId: string): readonly string[] {

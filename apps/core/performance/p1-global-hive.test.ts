@@ -6,6 +6,7 @@ import { afterAll, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
 import { CognitionHiveReadModel, HIVE_VIEWPORT_EDGES_SQL } from '../src/support/read-models/cognition-hive-read-model.js';
 import { CognitionWorkshopReadModel } from '../src/support/read-models/cognition-workshop-read-model.js';
+import { GardenSummaryReadModel } from '../src/support/read-models/garden-summary-read-model.js';
 import { hiveCoordinateForPosition } from '../src/support/read-models/hive-layout.js';
 import { ReadModelMaintenance } from '../src/support/read-models/read-model-maintenance.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
@@ -294,6 +295,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
     sources: new SourceLibraryReadModel(database),
     workshop: new CognitionWorkshopReadModel(database),
     hive,
+    garden: new GardenSummaryReadModel(database),
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 60_000,
   });

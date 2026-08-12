@@ -292,6 +292,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
   private retryPolicy: DeletionRetryPolicy | null = null;
   private claimLeaseMs = 0;
   private onTerminalFailure: ((failure: DeletionTerminalFailure) => void) | null = null;
+  private onFailureStateChange: (() => void) | null = null;
 
   constructor(
     private readonly repository: DataLifecycleRepository,
@@ -303,6 +304,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     retryPolicy: DeletionRetryPolicy;
     claimLeaseMs: number;
     onTerminalFailure?: (failure: DeletionTerminalFailure) => void;
+    onFailureStateChange?: () => void;
   }): void {
     if (this.retryPolicy !== null) throw new Error('source deletion is already attached');
     const names = input.participants.map((participant) => participant.participantName);
@@ -319,6 +321,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     this.retryPolicy = input.retryPolicy;
     this.claimLeaseMs = input.claimLeaseMs;
     this.onTerminalFailure = input.onTerminalFailure ?? null;
+    this.onFailureStateChange = input.onFailureStateChange ?? null;
   }
 
   listUseOverviews(): DataUseOverview[] {
@@ -508,7 +511,9 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     if (!this.repository.retrySourceDeletion(input.operationId, input.expectedDeletionGeneration, Date.now())) {
       throw new SourceDeletionRetryUnavailable(input.operationId);
     }
-    return this.driveSourceDeletion(input.operationId);
+    const view = this.driveSourceDeletion(input.operationId);
+    this.onFailureStateChange?.();
+    return view;
   }
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
@@ -600,6 +605,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
         errorCode,
         attempts,
       });
+      this.onFailureStateChange?.();
     }
   }
 

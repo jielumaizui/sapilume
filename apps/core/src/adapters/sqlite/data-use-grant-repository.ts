@@ -6,6 +6,7 @@ import {
 } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { DataLifecycleStateCorrupt } from '../../modules/data-lifecycle/data-lifecycle.js';
 import type { SqliteDatabase } from './database.js';
+import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 
 interface GrantRow {
   permission_id: string;
@@ -31,7 +32,10 @@ const GRANT_SELECT = `SELECT permission_id, use_kind, user_id, agent_registratio
 
 /** DataLifecycle-owned permission leaf; it never reads Source deletion state. */
 export abstract class SqliteDataUseGrantRepository {
-  constructor(protected readonly db: SqliteDatabase) {}
+  constructor(
+    protected readonly db: SqliteDatabase,
+    private readonly readModels: ReadModelStore,
+  ) {}
 
   transact<T>(operation: () => T): T {
     return this.db.transaction(operation);
@@ -60,6 +64,16 @@ export abstract class SqliteDataUseGrantRepository {
     ).changes !== 1) throw new DataLifecycleStateCorrupt();
     const generation = this.getUseGeneration(useKind);
     if (generation === null || generation < 1) throw new DataLifecycleStateCorrupt();
+    if (useKind === 'CONTEXT_DELIVERY') {
+      this.readModels.recordOwnerChange({
+        space: 'garden',
+        ownerKind: 'DELIVERY_POLICY',
+        ownerObjectId: useKind,
+        dueAtMs: nowMs,
+        createdAtMs: nowMs,
+        summaryDelta: 0,
+      });
+    }
     return generation;
   }
 

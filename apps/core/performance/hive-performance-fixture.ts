@@ -153,6 +153,7 @@ export function appendCanonicalHiveComponent(input: {
         ownerObjectId: node.cognitionId,
         dueAtMs: 0,
         createdAtMs: node.ordinal,
+        summaryDelta: 0,
       })));
     }
     for (let offset = 0; offset < relations.length; offset += 10_000) {
@@ -162,6 +163,7 @@ export function appendCanonicalHiveComponent(input: {
         ownerObjectId: relation.relationId,
         dueAtMs: 0,
         createdAtMs: relation.ordinal,
+        summaryDelta: 0,
       })));
     }
     input.database.run(

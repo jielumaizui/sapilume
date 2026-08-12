@@ -11,6 +11,7 @@ describe('databaseFileIntegrityOk', () => {
     const path = join(directory, 'valid.db');
     const db = openDatabase(path, 1_000);
     try {
+      expect(db.pragmaValue<number>('cache_size')).toBe(-64 * 1024);
       db.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY)');
       expect(await databaseFileIntegrityOk(path)).toBe(true);
     } finally {

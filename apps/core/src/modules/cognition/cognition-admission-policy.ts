@@ -435,7 +435,7 @@ export class CognitionAdmissionPolicy {
   ): string {
     if (existing !== null) {
       // The identity is durably owned already; converge it to the commit.
-      this.dependencies.repository.commitExistingProposal(existing.proposalId, cognitionId);
+      this.dependencies.repository.commitExistingProposal(existing.proposalId, cognitionId, nowMs);
       return existing.proposalId;
     }
     const proposalId = randomUUID();

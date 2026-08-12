@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +15,18 @@ import {
   type CodexCliRunner,
   type CodexPluginLayout,
 } from './codex-plugin-installer.js';
+
+async function terminateChild(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise<void>((resolve) => {
+    const force = setTimeout(() => child.kill('SIGKILL'), 2_000);
+    child.once('close', () => {
+      clearTimeout(force);
+      resolve();
+    });
+    child.kill('SIGTERM');
+  });
+}
 
 /**
  * Integration tests drive the real Codex CLI against an isolated CODEX_HOME.
@@ -343,15 +355,24 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
       child.stderr.on('data', (chunk: Buffer) => output.push(chunk));
       child.stdout.on('data', (chunk: Buffer) => output.push(chunk));
       const startedAt = Date.now();
+      let finishing = false;
+      const finish = async (completed: boolean): Promise<void> => {
+        if (finishing) return;
+        finishing = true;
+        clearInterval(poll);
+        await terminateChild(child);
+        resolveRun({ completed, log: Buffer.concat(output).toString('utf8') });
+      };
       const poll = setInterval(() => {
         const log = Buffer.concat(output).toString('utf8');
         const completed = log.includes('hook: SessionStart Completed');
         if (completed || Date.now() - startedAt > 30_000) {
-          clearInterval(poll);
-          child.kill('SIGTERM');
-          setTimeout(() => resolveRun({ completed, log }), 500);
+          void finish(completed);
         }
       }, 250);
+      child.once('close', () => void finish(
+        Buffer.concat(output).toString('utf8').includes('hook: SessionStart Completed'),
+      ));
     });
 
     // Collect any core the bridge kickstarted inside the scratch dir.
@@ -461,30 +482,27 @@ describe('Codex hook trust gate (real Codex CLI, isolated CODEX_HOME)', () => {
       child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
       const startedAt = Date.now();
       let settled = false;
-      const finish = (): void => {
+      const finish = async (): Promise<void> => {
         if (settled) return;
         settled = true;
         clearInterval(poll);
-        const wasRunning = child.exitCode === null && child.signalCode === null;
-        if (wasRunning) child.kill('SIGTERM');
-        setTimeout(() => {
-          resolveRun({
-            markerWritten: existsSync(markerFile),
-            log: Buffer.concat(stderr).toString('utf8'),
-          });
-        }, wasRunning ? 500 : 0);
+        await terminateChild(child);
+        resolveRun({
+          markerWritten: existsSync(markerFile),
+          log: Buffer.concat(stderr).toString('utf8'),
+        });
       };
       const poll = setInterval(() => {
         const elapsed = Date.now() - startedAt;
         if (existsSync(markerFile) || elapsed > 20_000) {
-          finish();
+          void finish();
         }
       }, 250);
       // A completed process is authoritative: it cannot run another Hook.
       // Resolving on close avoids an unconditional 20-second wait and keeps
       // the real-CLI proof bounded when the full suite is under load.
-      child.once('close', finish);
-      child.once('error', finish);
+      child.once('close', () => void finish());
+      child.once('error', () => void finish());
     });
   }
 

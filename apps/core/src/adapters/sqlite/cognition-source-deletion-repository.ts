@@ -341,12 +341,18 @@ export class CognitionSourceDeletionRepository {
         );
       }
       this.advanceOwnerWatermark();
-      this.readModels.recordOwnerChanges(input.items.map((item) => ({
+      const changes = input.items.map((item) => ({
         space: 'hive' as const,
         ownerKind: 'COGNITION',
         ownerObjectId: item.cognitionId,
         dueAtMs: input.createdAtMs,
         createdAtMs: input.createdAtMs,
+        summaryDelta: 0,
+      }));
+      this.readModels.recordOwnerChanges(changes);
+      this.readModels.recordOwnerChanges(changes.map((change) => ({
+        ...change,
+        space: 'garden' as const,
       })));
     });
   }

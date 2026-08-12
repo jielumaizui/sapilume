@@ -10,14 +10,19 @@ import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/databa
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { SqliteSourceEvidenceRepository } from '../src/adapters/sqlite/source-evidence-repository.js';
 import {
+  EXACT_QUOTE_CLAIM_DUE_SQL,
   EXACT_QUOTE_SMALL_BATCH_CANDIDATE_SELECT,
-  exactQuotePendingSettleSql,
+  EXACT_QUOTE_SMALL_BATCH_SETTLE_SQL,
 } from '../src/adapters/sqlite/source-exact-quote-index-repository.js';
 import { EXACT_QUOTE_CANDIDATES_SQL } from '../src/adapters/sqlite/source-evidence-sql.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
 import { DataLifecycle } from '../src/modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../src/modules/source-evidence/source-evidence.js';
 import type { SourceFileImportCommit } from '../src/modules/source-evidence/source-evidence-contract.js';
+import {
+  GARDEN_SUMMARY_SQL,
+  GardenSummaryReadModel,
+} from '../src/support/read-models/garden-summary-read-model.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 import { commitFileFixture } from '../src/test-support/source-evidence-fixture.js';
 import {
@@ -30,7 +35,11 @@ import {
   type IsolatedCore,
   type Metrics,
 } from './read-model-performance-harness.js';
-import { buildCanonicalSourceCorpus } from './source-performance-fixture.js';
+import {
+  buildCanonicalSourceCorpus,
+  canonicalSourceOwnerDigest,
+  convergeCanonicalSourceDerivation,
+} from './source-performance-fixture.js';
 
 const roots: string[] = [];
 let database: SqliteDatabase | null = null;
@@ -119,7 +128,8 @@ async function resolveExactQuoteThroughHttp(
 
 async function sourceReadinessThroughHttp(core: IsolatedCore): Promise<{
   readonly bytes: number;
-  readonly readiness: 'CURRENT' | 'UPDATING' | 'FAILED';
+  readonly exactQuote: 'CURRENT' | 'UPDATING' | 'FAILED';
+  readonly sources: 'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED';
 }> {
   const response = await fetch(`${core.origin}/api/v1/sources?limit=1`, {
     headers: {
@@ -129,46 +139,127 @@ async function sourceReadinessThroughHttp(core: IsolatedCore): Promise<{
   });
   const bytes = Buffer.from(await response.arrayBuffer());
   expect(response.status, bytes.toString('utf8')).toBe(200);
-  const body = JSON.parse(bytes.toString('utf8')) as { exactQuoteReadiness?: unknown };
-  if (!['CURRENT', 'UPDATING', 'FAILED'].includes(String(body.exactQuoteReadiness))) {
+  const body = JSON.parse(bytes.toString('utf8')) as {
+    exactQuoteReadiness?: unknown;
+    readModel?: { readiness?: unknown };
+  };
+  if (
+    !['CURRENT', 'UPDATING', 'FAILED'].includes(String(body.exactQuoteReadiness)) ||
+    !['CURRENT', 'UPDATING', 'DEGRADED', 'FAILED'].includes(String(body.readModel?.readiness))
+  ) {
     throw new Error('Source readiness response is invalid');
   }
   return {
     bytes: bytes.byteLength,
-    readiness: body.exactQuoteReadiness as 'CURRENT' | 'UPDATING' | 'FAILED',
+    exactQuote: body.exactQuoteReadiness as 'CURRENT' | 'UPDATING' | 'FAILED',
+    sources: body.readModel!.readiness as 'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED',
   };
 }
 
-async function waitForExactQuoteConvergence(core: IsolatedCore, run: number): Promise<{
+type SourceDerivation = 'exact-quote' | 'sources' | 'joint';
+type SourceConvergenceMetric = Awaited<ReturnType<typeof waitForSourceDerivation>>;
+
+function expectSourceConvergence(
+  label: string,
+  metrics: readonly SourceConvergenceMetric[],
+  limits: { readonly p95: number; readonly p99: number; readonly max: number },
+): void {
+  const elapsed = metrics.map((metric) => metric.elapsedMs);
+  const result = {
+    p95: percentile(elapsed, 0.95),
+    p99: percentile(elapsed, 0.99),
+    max: Math.max(...elapsed),
+    peakRssBytes: Math.max(...metrics.map((metric) => metric.peakRssBytes)),
+    lagP99Ms: Math.max(...metrics.map((metric) => metric.lagP99Ms)),
+    maxResponseBytes: Math.max(...metrics.map((metric) => metric.maxResponseBytes)),
+  };
+  process.stdout.write(`${label}: ${JSON.stringify(result)}\n`);
+  expect(result.p95, `${label} p95`).toBeLessThanOrEqual(limits.p95);
+  expect(result.p99, `${label} p99`).toBeLessThanOrEqual(limits.p99);
+  expect(result.max, `${label} max`).toBeLessThanOrEqual(limits.max);
+  expect(result.peakRssBytes, `${label} peak RSS`).toBeLessThanOrEqual(512 * 1024 * 1024);
+  expect(result.lagP99Ms, `${label} event-loop lag p99`).toBeLessThanOrEqual(50);
+  expect(result.maxResponseBytes, `${label} response bytes`).toBeLessThanOrEqual(64 * 1024);
+}
+
+async function waitForSourceDerivation(
+  core: IsolatedCore,
+  derivation: SourceDerivation,
+  run: number,
+): Promise<{
   readonly elapsedMs: number;
-  readonly rssDeltaBytes: number;
+  readonly peakRssBytes: number;
   readonly lagP99Ms: number;
   readonly maxResponseBytes: number;
 }> {
   const pid = core.child.pid;
   if (pid === undefined) throw new Error('isolated Core has no process id');
   expect(core.bindMs, '300k Source Core HTTP bind').toBeLessThanOrEqual(1_000);
-  const baselineRss = await residentBytes(pid);
-  let peakRss = baselineRss;
+  let peakRssBytes = await residentBytes(pid);
   let maxResponseBytes = 0;
-  await core.startLagMeasurement();
-  for (;;) {
-    const [readiness, rss] = await Promise.all([
-      sourceReadinessThroughHttp(core),
-      residentBytes(pid),
-    ]);
-    peakRss = Math.max(peakRss, rss);
-    maxResponseBytes = Math.max(maxResponseBytes, readiness.bytes);
-    if (readiness.readiness === 'FAILED') throw new Error('exact quote index convergence failed');
-    if (readiness.readiness === 'CURRENT') break;
-    if (performance.now() - core.startedAtMs > 60_000) {
-      throw new Error(`exact quote index convergence run ${run} exceeded 60 seconds`);
+  let sampling = true;
+  const samplingLoop = (async () => {
+    while (sampling) {
+      peakRssBytes = Math.max(peakRssBytes, await residentBytes(pid));
+      await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    await new Promise((resolve) => setTimeout(resolve, 20));
+  })();
+  await core.startLagMeasurement();
+  try {
+    for (;;) {
+      const readiness = await sourceReadinessThroughHttp(core);
+      maxResponseBytes = Math.max(maxResponseBytes, readiness.bytes);
+      if (readiness.exactQuote === 'FAILED' || readiness.sources === 'FAILED') {
+        throw new Error('Source owner-receipt convergence failed');
+      }
+      const converged = derivation === 'exact-quote'
+        ? readiness.exactQuote === 'CURRENT'
+        : derivation === 'sources'
+          ? readiness.sources === 'CURRENT'
+          : readiness.exactQuote === 'CURRENT' && readiness.sources === 'CURRENT';
+      if (converged) break;
+      if (performance.now() - core.startedAtMs > 60_000) {
+        const diagnostic = openDatabase(join(core.dataDir, 'sapilume.db'), 5_000);
+        try {
+          const exactQuote = diagnostic.all<{ status: string; count: number }>(
+            `SELECT status, count(*) AS count FROM se_exact_quote_index_work
+             GROUP BY status ORDER BY status`,
+          );
+          const projections = diagnostic.all<{
+            projection_kind: string; status: string; count: number;
+          }>(
+            `SELECT projection_kind, status, count(*) AS count
+             FROM app_projection_work_receipts
+             GROUP BY projection_kind, status ORDER BY projection_kind, status`,
+          );
+          const rows = diagnostic.get<{
+            sources: number; gardenSources: number; exactQuoteDocuments: number;
+          }>(
+            `SELECT
+               (SELECT count(*) FROM app_source_library_rows) AS sources,
+               (SELECT garden_source_count FROM app_projection_watermarks
+                WHERE projection_kind = 'SOURCES') AS gardenSources,
+               (SELECT count(*) FROM se_exact_quote_documents) AS exactQuoteDocuments`,
+          );
+          throw new Error(
+            `${derivation} convergence run ${run} exceeded 60 seconds: ${JSON.stringify({
+              exactQuote, projections, rows,
+            })}`,
+          );
+        } finally {
+          diagnostic.close();
+        }
+      }
+      // G2 §6.3 freezes readiness observation at 10 GET/s.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  } finally {
+    sampling = false;
+    await samplingLoop;
   }
   return {
     elapsedMs: performance.now() - core.startedAtMs,
-    rssDeltaBytes: Math.max(0, peakRss - baselineRss),
+    peakRssBytes,
     lagP99Ms: await core.readLagP99Ms(),
     maxResponseBytes,
   };
@@ -414,36 +505,105 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
     const corpusDataDir = join(root, 'corpus');
     let dataDir = corpusDataDir;
     mkdirSync(corpusDataDir);
-    const { quote, repeatedQuote, quoteSource } = await buildCanonicalSourceCorpus(corpusDataDir, 300_000);
+    const corpus = await buildCanonicalSourceCorpus(corpusDataDir, 300_000);
+    const { quote, repeatedQuote, quoteSource } = corpus;
 
-    const convergenceRuns: Awaited<ReturnType<typeof waitForExactQuoteConvergence>>[] = [];
-    for (let run = 0; run < 5; run += 1) {
-      const runDataDir = join(root, `convergence-${run + 1}`);
+    const exactIndexBase = join(root, 'exact-index-base');
+    mkdirSync(exactIndexBase);
+    copyFileSync(join(corpusDataDir, 'sapilume.db'), join(exactIndexBase, 'sapilume.db'));
+    await convergeCanonicalSourceDerivation(exactIndexBase, 'sources');
+    const exactIndexRuns: Awaited<ReturnType<typeof waitForSourceDerivation>>[] = [];
+    for (let run = 1; run <= 5; run += 1) {
+      const runDataDir = join(root, `exact-index-run-${run}`);
       mkdirSync(runDataDir);
-      copyFileSync(join(corpusDataDir, 'sapilume.db'), join(runDataDir, 'sapilume.db'));
-      const convergenceCore = await startIsolatedCore(runDataDir);
+      copyFileSync(join(exactIndexBase, 'sapilume.db'), join(runDataDir, 'sapilume.db'));
+      const core = await startIsolatedCore(runDataDir);
       try {
-        const metrics = await waitForExactQuoteConvergence(convergenceCore, run + 1);
-        convergenceRuns.push(metrics);
-        process.stdout.write(`exact quote convergence run ${run + 1}: ${JSON.stringify(metrics)}\n`);
+        const metric = await waitForSourceDerivation(core, 'exact-quote', run);
+        exactIndexRuns.push(metric);
+        process.stdout.write(`300k exact-quote index run ${run}: ${JSON.stringify(metric)}\n`);
       } finally {
-        await convergenceCore.close();
+        await core.close();
       }
-      dataDir = runDataDir;
+      rmSync(runDataDir, { recursive: true, force: true });
     }
-    expectLatency('300k Source exact quote owner-receipt convergence', {
-      samples: convergenceRuns.map((run) => run.elapsedMs),
-      rssDeltaBytes: Math.max(...convergenceRuns.map((run) => run.rssDeltaBytes)),
-      lagP99Ms: Math.max(...convergenceRuns.map((run) => run.lagP99Ms)),
-      maxResponseBytes: Math.max(...convergenceRuns.map((run) => run.maxResponseBytes)),
-    }, {
+    expectSourceConvergence('300k exact-quote index owner regression ceiling', exactIndexRuns, {
       p95: 45_000, p99: 60_000, max: 60_000,
-      rss: 512 * 1024 * 1024, lag: 50, response: 64 * 1024,
     });
 
+    const sourceProjectionBase = join(root, 'source-projection-base');
+    mkdirSync(sourceProjectionBase);
+    copyFileSync(join(corpusDataDir, 'sapilume.db'), join(sourceProjectionBase, 'sapilume.db'));
+    await convergeCanonicalSourceDerivation(sourceProjectionBase, 'exact-quote');
+    const sourceProjectionRuns: Awaited<ReturnType<typeof waitForSourceDerivation>>[] = [];
+    for (let run = 1; run <= 5; run += 1) {
+      const runDataDir = join(root, `source-projection-run-${run}`);
+      mkdirSync(runDataDir);
+      copyFileSync(join(sourceProjectionBase, 'sapilume.db'), join(runDataDir, 'sapilume.db'));
+      const core = await startIsolatedCore(runDataDir);
+      try {
+        const metric = await waitForSourceDerivation(core, 'sources', run);
+        sourceProjectionRuns.push(metric);
+        process.stdout.write(`300k Sources projection run ${run}: ${JSON.stringify(metric)}\n`);
+      } finally {
+        await core.close();
+      }
+      if (run === 5) dataDir = runDataDir;
+      else rmSync(runDataDir, { recursive: true, force: true });
+    }
+    expectSourceConvergence('300k Source owner-receipt to Sources CURRENT', sourceProjectionRuns, {
+      p95: 45_000, p99: 60_000, max: 60_000,
+    });
+
+    const jointDataDir = join(root, 'joint-run');
+    mkdirSync(jointDataDir);
+    copyFileSync(join(corpusDataDir, 'sapilume.db'), join(jointDataDir, 'sapilume.db'));
+    const jointCore = await startIsolatedCore(jointDataDir);
+    try {
+      const joint = await waitForSourceDerivation(jointCore, 'joint', 1);
+      expectSourceConvergence('300k Source exact-index and projection linkage', [joint], {
+        p95: 60_000, p99: 60_000, max: 60_000,
+      });
+    } finally {
+      await jointCore.close();
+    }
+
     database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
+    expect(new ReadModelStore(database).status('sources')).toMatchObject({
+      readiness: 'CURRENT',
+      backlogCount: 0,
+      ownerWatermark: 300_000,
+    });
+    expect(database.get(
+      `SELECT status, count(*) AS count FROM se_exact_quote_index_work GROUP BY status`,
+    )).toEqual({ status: 'done', count: 300_000 });
+    expect(new ReadModelStore(database).status('garden')).toMatchObject({
+      readiness: 'CURRENT',
+      backlogCount: 0,
+      ownerWatermark: 0,
+    });
+    const garden = new GardenSummaryReadModel(database);
+    expect(garden.read().allowedSources).toBe(300_000);
+    const gardenSamples = Array.from({ length: 30 }, () => {
+      const started = performance.now();
+      garden.read();
+      return performance.now() - started;
+    });
+    expect(percentile(gardenSamples, 0.99), '300k Garden summary p99').toBeLessThanOrEqual(5);
+    expect(Math.max(...gardenSamples), '300k Garden summary max').toBeLessThanOrEqual(10);
+    const gardenSummaryPlan = database
+      .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${GARDEN_SUMMARY_SQL}`)
+      .map((row) => row.detail).join('\n');
+    expect(gardenSummaryPlan).toContain('SEARCH garden USING INTEGER PRIMARY KEY (rowid=?)');
+    expect(gardenSummaryPlan).toContain(
+      'SEARCH sources USING INDEX sqlite_autoindex_app_projection_watermarks_1 (projection_kind=?)',
+    );
+    expect(canonicalSourceOwnerDigest(database), 'derived owners must not mutate canonical Source facts')
+      .toBe(corpus.ownerDigest);
     const mutationReadModels = new ReadModelStore(database);
-    const mutationDataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
+    const mutationDataLifecycle = new DataLifecycle(
+      new SqliteDataLifecycleRepository(database, mutationReadModels),
+    );
     const mutationSourceEvidence = new SourceEvidence(
       new SqliteSourceEvidenceRepository(database, mutationReadModels),
       mutationDataLifecycle,
@@ -522,14 +682,15 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
     runMigrations(database, defaultMigrationsDir);
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     const cascadeReadModels = new ReadModelStore(database);
-    const cascadeDataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
+    const cascadeDataLifecycle = new DataLifecycle(
+      new SqliteDataLifecycleRepository(database, cascadeReadModels),
+    );
     const cascadeSourceRepository = new SqliteSourceEvidenceRepository(database, cascadeReadModels);
     const cascadeSourceEvidence = new SourceEvidence(cascadeSourceRepository, cascadeDataLifecycle);
     const cognitionRepository = new SqliteCognitionRepository(database, cascadeReadModels);
     const cascadeSources: SourceFileImportCommit[] = [];
     for (let index = 0; index < 40; index += 1) {
       const bytes = Buffer.from(`cascade source ${index}`);
-      const sha = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
       cascadeSources.push(await commitFileFixture(cascadeSourceEvidence, {
         importRequestId: `cascade-source-import-${index}`,
         fileOriginId: `cascade-source-origin-${index}`,
@@ -537,8 +698,7 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
         mode: 'IMPORT_ONLY',
         displayName: `cascade-${index}.txt`,
         permissionGeneration: 1,
-        originalSha256: sha,
-        canonicalSha256: sha,
+        originalBytes: bytes,
         canonicalBytes: bytes,
         target: null,
         receivedAtMs: 400_000 + index,
@@ -753,9 +913,9 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
     // the FTS virtual index remains the driving table and the result stops at 2.
     expect(quotePlan.match(/USE TEMP B-TREE/g)).toEqual(['USE TEMP B-TREE']);
     const quoteWorkPlan = plan(
-      `SELECT receipt_id FROM se_exact_quote_index_work
-       WHERE status = 'pending' AND due_at_ms <= ?
-       ORDER BY due_at_ms, receipt_id LIMIT ?`,
+      EXACT_QUOTE_CLAIM_DUE_SQL,
+      'claim-token',
+      Date.now() + 60_000,
       Date.now(),
       100,
     );
@@ -773,10 +933,9 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
     expect(quoteBatchPlan).not.toMatch(/SCAN work\b/u);
     expect(quoteBatchPlan).not.toContain('USE TEMP B-TREE');
     const quoteSettlePlan = plan(
-      exactQuotePendingSettleSql(2),
-      'receipt-1', 'receipt-2',
-      'receipt-1', 10, 'receipt-2', 20,
-      Date.now(), Date.now(),
+      EXACT_QUOTE_SMALL_BATCH_SETTLE_SQL,
+      JSON.stringify(['receipt-1', 'receipt-2']),
+      Date.now(), 'receipt-1', 'claim-token', 'receipt-1', Date.now(),
     );
     expect(quoteSettlePlan).toContain('sqlite_autoindex_se_exact_quote_index_work_1');
     expect(quoteSettlePlan).toContain('USING INTEGER PRIMARY KEY (rowid=?)');

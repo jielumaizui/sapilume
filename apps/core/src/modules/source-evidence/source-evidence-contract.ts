@@ -411,8 +411,7 @@ export const IngestFileCommandSchema = z
     mode: ImportFileModeSchema,
     displayName: z.string().min(1).max(512),
     permissionGeneration: z.number().int().nonnegative(),
-    originalSha256: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-    canonicalSha256: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    originalBytes: z.instanceof(Buffer),
     canonicalBytes: z.instanceof(Buffer),
     target: z.object({
       sourceId: z.string().min(1),
@@ -433,7 +432,9 @@ export const IngestFileCommandSchema = z
 export type IngestFileCommand = z.infer<typeof IngestFileCommandSchema>;
 
 export interface PreparedFileIngestion {
-  readonly command: IngestFileCommand;
+  readonly command: Omit<IngestFileCommand, 'originalBytes'>;
+  readonly originalSha256: string;
+  readonly canonicalSha256: string;
   readonly spans: readonly {
     readonly startUtf8Byte: number;
     readonly endUtf8Byte: number;

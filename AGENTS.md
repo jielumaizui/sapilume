@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动任务：Sapilume P1 全局认知空间局部重构。用户已授权 G3 产品实施；P1R-00—08 已完成产品验证，下一切片是 P1R-09 全量审计与集成闭合。活动代码已是 `sapilume-global-v1` / Connector v13 的隔离验证实现，Web standing 为 `WEB_GLOBAL_CODE_AND_AUTOMATION_VERIFIED / WEB_VISUAL_SIGNOFF_PENDING`；实际 reset、当前用户环境 cutover、release 与 push 仍未开始。
+> 当前活动状态：Sapilume P1 全局认知空间局部重构的 P1R-00—09 已完成产品实现、重构、全量审核与隔离自动化验证。活动代码是 `sapilume-global-v1` / Connector v13，standing 为 `GLOBAL_COGNITION_SPACE_IMPLEMENTED / ISOLATED_PRODUCTION_COMPOSITION_VERIFIED / WEB_VISUAL_SIGNOFF_PENDING`；实际 reset、macOS-real、真实外部模型/当前 Agent、用户视觉签收、当前用户环境 cutover、release 与 push 均未执行，仍是独立授权边界。
 
 ## 权威输入
 

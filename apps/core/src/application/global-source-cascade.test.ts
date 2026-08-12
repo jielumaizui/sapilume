@@ -53,7 +53,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   const readModels = new ReadModelStore(database);
-  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
+  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, readModels));
   const sourceEvidence = new SourceEvidence(
     new SqliteSourceEvidenceRepository(database, readModels),
     dataLifecycle,
@@ -65,8 +65,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
     mode: 'IMPORT_ONLY',
     displayName: 'cascade.txt',
     permissionGeneration: 1,
-    originalSha256: `sha256:${createHash('sha256').update('exclusive evidence').digest('hex')}`,
-    canonicalSha256: `sha256:${createHash('sha256').update('exclusive evidence').digest('hex')}`,
+    originalBytes: Buffer.from('exclusive evidence'),
     canonicalBytes: Buffer.from('exclusive evidence'),
     target: null,
     receivedAtMs: 1,
@@ -106,7 +105,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   insertCognition('one');
   const cognition = new Cognition({
     repository,
-    organizationRepository: new CognitionOrganizationStore(database),
+    organizationRepository: new CognitionOrganizationStore(database, readModels),
     workshopRepository: new CognitionWorkshopStore(database, repository),
     sourceEvidence,
     dataLifecycle,
@@ -158,9 +157,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   const keptSource = await commitFileFixture(sourceEvidence, {
     importRequestId: 'import-keep', fileOriginId: 'origin-keep', userId: 'user-1',
     mode: 'IMPORT_ONLY', displayName: 'keep.txt', permissionGeneration: 1,
-    originalSha256: `sha256:${createHash('sha256').update(keepBytes).digest('hex')}`,
-    canonicalSha256: `sha256:${createHash('sha256').update(keepBytes).digest('hex')}`,
-    canonicalBytes: keepBytes, target: null, receivedAtMs: 3,
+    originalBytes: keepBytes, canonicalBytes: keepBytes, target: null, receivedAtMs: 3,
   });
   insertCognition('kept', [keptSource]);
   const keptHead = repository.getCurrentHead('cognition-kept')!;
@@ -176,9 +173,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   const sharedSource = await commitFileFixture(sourceEvidence, {
     importRequestId: 'import-shared', fileOriginId: 'origin-shared', userId: 'user-1',
     mode: 'IMPORT_ONLY', displayName: 'shared.txt', permissionGeneration: 1,
-    originalSha256: `sha256:${createHash('sha256').update(sharedBytes).digest('hex')}`,
-    canonicalSha256: `sha256:${createHash('sha256').update(sharedBytes).digest('hex')}`,
-    canonicalBytes: sharedBytes, target: null, receivedAtMs: 4,
+    originalBytes: sharedBytes, canonicalBytes: sharedBytes, target: null, receivedAtMs: 4,
   });
   insertCognition('mixed', [imported, sharedSource]);
   insertCognition('comment-only', [sharedSource]);
@@ -194,9 +189,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   const emptySource = await commitFileFixture(sourceEvidence, {
     importRequestId: 'import-empty', fileOriginId: 'origin-empty', userId: 'user-1',
     mode: 'IMPORT_ONLY', displayName: 'empty.txt', permissionGeneration: 1,
-    originalSha256: `sha256:${createHash('sha256').update(emptyBytes).digest('hex')}`,
-    canonicalSha256: `sha256:${createHash('sha256').update(emptyBytes).digest('hex')}`,
-    canonicalBytes: emptyBytes, target: null, receivedAtMs: 5,
+    originalBytes: emptyBytes, canonicalBytes: emptyBytes, target: null, receivedAtMs: 5,
   });
   const driftingPreview = coordinator.previewCascade({
     requestId: 'preview-drifting', userId: 'user-1', sourceId: emptySource.sourceId,
@@ -338,6 +331,10 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   )?.count).toBe(0);
   expect(sourceEvidence.findSourceDeletionTarget(imported.sourceId)?.sourceGeneration).toBe(1);
   database.exec('DROP TRIGGER reject_cascade_tombstone');
+  const gardenReceiptsBefore = database.get<{ count: number }>(
+    `SELECT count(*) AS count FROM app_projection_work_receipts
+     WHERE projection_kind = 'GARDEN' AND owner_kind = 'COGNITION'`,
+  )!.count;
   const result = await coordinator.confirmCascade({
     previewId: preview.previewId, userId: 'user-1', sourceId: imported.sourceId,
   });
@@ -349,6 +346,10 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   expect(database.get<{ count: number }>(
     `SELECT COUNT(*) AS count FROM cg_cognitions WHERE lifecycle_state = 'WITHDRAWN'`,
   )?.count).toBe(2);
+  expect(database.get<{ count: number }>(
+    `SELECT count(*) AS count FROM app_projection_work_receipts
+     WHERE projection_kind = 'GARDEN' AND owner_kind = 'COGNITION'`,
+  )?.count).toBe(gardenReceiptsBefore + 2);
   expect(database.get<{ count: number }>(
     `SELECT COUNT(*) AS count FROM cg_revision_parents WHERE relation = 'RETRACTS'`,
   )?.count).toBe(2);

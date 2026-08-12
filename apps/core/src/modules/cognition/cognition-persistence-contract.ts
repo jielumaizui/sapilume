@@ -626,7 +626,7 @@ export interface CognitionRepository {
   /** Cognition revision ids whose BASIS or SUPPORT cites any Source revision. */
   revisionIdsWithEvidenceIn(sourceRevisionIds: readonly string[]): readonly string[];
   /** A DEFERRED-held proposal identity converges to the commit that produced it. */
-  commitExistingProposal(proposalId: string, cognitionId: string): boolean;
+  commitExistingProposal(proposalId: string, cognitionId: string, changedAtMs: number): boolean;
 }
 
 /** The narrow Evidence read the Cognition owner may use. */

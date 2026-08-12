@@ -24,11 +24,15 @@ export class SourceFileCommitService {
   prepare(rawCommand: IngestFileCommand): PreparedFileIngestion {
     const input = IngestFileCommandSchema.parse(rawCommand);
     const canonical = input.canonicalBytes;
-    if (`sha256:${sourceDigest(canonical)}` !== input.canonicalSha256) {
-      throw new SourceFileImportConflict();
-    }
+    const canonicalSha256 = `sha256:${sourceDigest(canonical)}`;
+    const originalSha256 = input.originalBytes === canonical
+      ? canonicalSha256
+      : `sha256:${sourceDigest(input.originalBytes)}`;
+    const { originalBytes: _originalBytes, ...command } = input;
     return {
-      command: input,
+      command,
+      originalSha256,
+      canonicalSha256,
       spans: paragraphBoundaries(canonical).map((boundary) => ({
         startUtf8Byte: boundary.startByte,
         endUtf8Byte: boundary.endByte,
@@ -44,7 +48,7 @@ export class SourceFileCommitService {
     const canonical = input.canonicalBytes;
     return this.repository.transact(() => {
       const existing = this.repository.findImportByRequestId(input.importRequestId);
-      if (existing !== null) return this.replay(existing, input);
+      if (existing !== null) return this.replay(existing, prepared);
 
       const target = input.target;
       let source;
@@ -86,7 +90,7 @@ export class SourceFileCommitService {
         revisionSeq = latest.revisionSeq + 1;
       }
 
-      const contentId = this.repository.insertContentObject(input.canonicalSha256, canonical);
+      const contentId = this.repository.insertContentObject(prepared.canonicalSha256, canonical);
       const revision = this.repository.insertRevision({
         sourceId: source.sourceId,
         parentSourceRevisionId,
@@ -135,8 +139,8 @@ export class SourceFileCommitService {
         primaryEvidenceSpanId: primary.evidenceSpanId,
         fileOriginId,
         mode: input.mode,
-        originalSha256: input.originalSha256,
-        canonicalSha256: input.canonicalSha256,
+        originalSha256: prepared.originalSha256,
+        canonicalSha256: prepared.canonicalSha256,
         distillationOperationId: null,
         createdAtMs: input.receivedAtMs,
       });
@@ -151,7 +155,8 @@ export class SourceFileCommitService {
     });
   }
 
-  private replay(receipt: FileImportReceipt, input: IngestFileCommand): SourceFileImportCommit {
+  private replay(receipt: FileImportReceipt, prepared: PreparedFileIngestion): SourceFileImportCommit {
+    const input = prepared.command;
     const source = this.repository.findSourceById(receipt.sourceId);
     if (source === null) throw new SourceEvidenceStateCorrupt();
     if (source.lifecycleState !== 'ACTIVE' || receipt.sourceDeletedAtMs !== null) {
@@ -160,8 +165,8 @@ export class SourceFileCommitService {
     const expectedSourceRevisionId = input.target?.expectedSourceRevisionId ?? null;
     if (
       receipt.userId !== input.userId || receipt.mode !== input.mode ||
-      receipt.originalSha256 !== input.originalSha256 ||
-      receipt.canonicalSha256 !== input.canonicalSha256 ||
+      receipt.originalSha256 !== prepared.originalSha256 ||
+      receipt.canonicalSha256 !== prepared.canonicalSha256 ||
       receipt.expectedSourceRevisionId !== expectedSourceRevisionId ||
       (input.target === null && receipt.fileOriginId !== input.fileOriginId) ||
       (input.target !== null && receipt.sourceId !== input.target.sourceId)

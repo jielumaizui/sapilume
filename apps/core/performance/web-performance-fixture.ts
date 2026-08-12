@@ -64,6 +64,7 @@ export async function buildCanonicalWebCorpus(dataDir: string, count: number): P
           ownerObjectId: row.operationId,
           dueAtMs: 0,
           createdAtMs: row.ordinal,
+          summaryDelta: 0,
         })));
       });
     }

@@ -654,7 +654,39 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
       ownerObjectId: cognitionId,
       dueAtMs: createdAtMs,
       createdAtMs,
+      summaryDelta: 0,
     });
+    this.readModels.recordOwnerChange({
+      space: 'garden',
+      ownerKind: 'COGNITION',
+      ownerObjectId: cognitionId,
+      dueAtMs: createdAtMs,
+      createdAtMs,
+      summaryDelta: 0,
+    });
+    const head = this.db.get<{ effective_from_ms: number | null; expires_at_ms: number | null }>(
+      `SELECT revision.effective_from_ms, revision.expires_at_ms
+       FROM cg_cognitions AS cognition
+       JOIN cg_revisions AS revision
+         ON revision.cognitive_revision_id = cognition.current_revision_id
+       WHERE cognition.cognition_id = ?`,
+      cognitionId,
+    );
+    const dueTimes = new Set<number>();
+    if (head?.effective_from_ms !== null && head?.effective_from_ms !== undefined
+      && head.effective_from_ms > createdAtMs) dueTimes.add(head.effective_from_ms);
+    if (head?.expires_at_ms !== null && head?.expires_at_ms !== undefined
+      && head.expires_at_ms > createdAtMs) dueTimes.add(head.expires_at_ms);
+    if (dueTimes.size > 0) {
+      this.readModels.recordOwnerChanges([...dueTimes].map((dueAtMs) => ({
+        space: 'garden' as const,
+        ownerKind: 'COGNITION',
+        ownerObjectId: cognitionId,
+        dueAtMs,
+        createdAtMs,
+        summaryDelta: 0,
+      })));
+    }
   }
 
   private recordHiveRelationChanges(relationIds: readonly string[], createdAtMs: number): void {
@@ -666,21 +698,24 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
           ownerObjectId: relationId,
           dueAtMs: createdAtMs,
           createdAtMs,
+          summaryDelta: 0,
         })),
       );
     }
   }
 
   /** A DEFERRED-held identity converges to the commit that produced it. */
-  commitExistingProposal(proposalId: string, cognitionId: string): boolean {
-    return (
-      this.db.run(
-        `UPDATE cg_proposals SET disposition = 'COMMITTED', cognition_id = ?
-         WHERE proposal_id = ? AND disposition = 'DEFERRED'`,
-        cognitionId,
-        proposalId,
-      ).changes === 1
+  commitExistingProposal(proposalId: string, cognitionId: string, changedAtMs: number): boolean {
+    const changed = this.db.get<{ operation_id: string }>(
+      `UPDATE cg_proposals SET disposition = 'COMMITTED', cognition_id = ?
+       WHERE proposal_id = ? AND disposition = 'DEFERRED'
+       RETURNING operation_id`,
+      cognitionId,
+      proposalId,
     );
+    if (changed === undefined) return false;
+    this.recordWorkshopChange(changed.operation_id, changedAtMs);
+    return true;
   }
 
   listCurrentRevisionRefs(): readonly {

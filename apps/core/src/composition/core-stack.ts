@@ -76,6 +76,7 @@ import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { ReadModelStatusReader } from '../support/read-models/read-model-status.js';
 import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
 import { GlobalDiscoveryReadModel } from '../support/read-models/global-discovery-read-model.js';
+import { GardenSummaryReadModel } from '../support/read-models/garden-summary-read-model.js';
 import { defaultCodexBridgeMainPath } from './paths.js';
 
 /** Every database-bound object, rebuilt atomically when a restore swaps the file. */
@@ -112,7 +113,7 @@ export interface CoreStack {
   activityLog: ActivityLog;
   needsAttention: NeedsAttention;
   diagnosticsReadModel: DiagnosticsReadModel;
-  /** Needs-Attention projection of owner terminal failures (boot and per pass). */
+  /** Rebuilds Needs Attention from authoritative owner failures at boot/rebind. */
   synchronizeFailureProjection(): void;
   /** Stops readonly Context children before the owning SQLite file closes or swaps. */
   closeDatabaseReaders(): Promise<void>;
@@ -147,6 +148,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const settings = new SqliteSettingsRepository(database);
   const sessions = new SqliteWebSessionRepository(database, config.webSessionTtlMs.value);
   const modelProfileRepository = new SqliteModelProfileRepository(database);
+  const readModelStore = new ReadModelStore(database);
   const userControl = new UserControl(
     new SqliteUserControlRepository(database),
     modelProfileRepository,
@@ -155,14 +157,13 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   // consumer; a grant's providerId is the exact profile identity and resolves
   // to the stored credential fingerprint.
   const dataLifecycle = new DataLifecycle(
-    new SqliteDataLifecycleRepository(database),
+    new SqliteDataLifecycleRepository(database, readModelStore),
     (providerId) =>
       userControl
         .listCognitionModelProfiles()
         .find((profile) => profile.profileId === providerId)?.credentialFingerprint ?? null,
   );
   const configurationStore = new SqliteConfigurationRepository(database);
-  const readModelStore = new ReadModelStore(database);
   const readModelStatus = new ReadModelStatusReader(
     readModelStore,
     () => dataLifecycle.ownerGenerations(),
@@ -198,17 +199,71 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     activityLog,
     needsAttention,
   };
+
+  const synchronizeDeletionFailureProjection = (): void => {
+    const failures = dataLifecycle.failedDeletionOperations();
+    const latest = failures.at(-1);
+    needsAttention.synchronize(
+      'SOURCE_DELETION_FAILED',
+      'source-deletion',
+      latest === undefined
+        ? null
+        : `${failures.length} source deletion(s) failed; latest owner ${latest.participantName} exhausted ${latest.attempts} attempts (${latest.errorCode})`,
+    );
+  };
+  const synchronizeConnectorFailureProjection = (): void => {
+    const summary = sourceEvidence.connectorCapture.failureSummary();
+    needsAttention.synchronize(
+      'CONNECTOR_EVENT_FAILED',
+      'codex',
+      summary === null
+        ? null
+        : `${summary.count} accepted event(s) failed; latest ${summary.latestEventKind} exhausted ${summary.latestAttempts} attempts (${summary.latestErrorCode})`,
+    );
+  };
+  const synchronizeExactQuoteFailureProjection = (): void => {
+    needsAttention.synchronize(
+      'BACKGROUND_WORK_FAILED',
+      'source-exact-quote-index',
+      sourceEvidenceRepository.exactQuoteIndex.readiness() === 'FAILED'
+        ? 'Source exact quote indexing has terminally failed and exact targeting is unavailable'
+        : null,
+    );
+  };
+  const safelySynchronizeFailureProjection = (
+    owner: string,
+    synchronize: () => void,
+  ): void => {
+    try {
+      synchronize();
+    } catch (error) {
+      process.stderr.write(
+        `[sapilume] ${owner} failure projection failed (${supportErrorCode(error)})\n`,
+      );
+    }
+  };
+  const synchronizeFailureProjection = (): void => {
+    synchronizeDeletionFailureProjection();
+    synchronizeConnectorFailureProjection();
+    synchronizeExactQuoteFailureProjection();
+  };
   const sourceExactQuoteIndex = new SourceExactQuoteIndexWork({
     repository: sourceEvidenceRepository.exactQuoteIndex,
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
-    onTerminalFailure: (failure) => recordActivityWithAttention(
-      supportProjection,
-      'BACKGROUND_WORK_FAILED',
-      'source-exact-quote-index',
-      failure.receiptId,
-      `Exact quote indexing exhausted ${failure.attempts} attempts (${failure.errorCode})`,
-    ),
+    onTerminalFailure: (failure) => {
+      recordActivityWithAttention(
+        supportProjection,
+        'BACKGROUND_WORK_FAILED',
+        'source-exact-quote-index',
+        failure.receiptId,
+        `Exact quote indexing exhausted ${failure.attempts} attempts (${failure.errorCode})`,
+      );
+      safelySynchronizeFailureProjection(
+        'source exact quote',
+        synchronizeExactQuoteFailureProjection,
+      );
+    },
   });
   const cognitionModelConfiguration = new CognitionModelConfiguration(configurationStore);
   const cognitionConfiguration = new CognitionConfiguration(configurationStore);
@@ -303,7 +358,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const cognitionRepository = new SqliteCognitionRepository(database, readModelStore);
   const cognition: Cognition = new Cognition({
     repository: cognitionRepository,
-    organizationRepository: new CognitionOrganizationStore(database),
+    organizationRepository: new CognitionOrganizationStore(database, readModelStore),
     workshopRepository: new CognitionWorkshopStore(database, cognitionRepository),
     sourceEvidence,
     dataLifecycle,
@@ -436,12 +491,14 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const sourceLibraryReadModel = new SourceLibraryReadModel(database);
   const cognitionWorkshopReadModel = new CognitionWorkshopReadModel(database);
   const cognitionHiveReadModel = new CognitionHiveReadModel(database);
-  const globalDiscoveryReadModel = new GlobalDiscoveryReadModel(database);
+  const gardenSummaryReadModel = new GardenSummaryReadModel(database);
+  const globalDiscoveryReadModel = new GlobalDiscoveryReadModel(database, gardenSummaryReadModel);
   const readModelMaintenance = new ReadModelMaintenance({
     store: readModelStore,
     sources: sourceLibraryReadModel,
     workshop: cognitionWorkshopReadModel,
     hive: cognitionHiveReadModel,
+    garden: gardenSummaryReadModel,
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
   });
@@ -462,6 +519,10 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
         `${failure.participantName} exhausted bounded retries (${failure.errorCode})`,
       );
     },
+    onFailureStateChange: () => safelySynchronizeFailureProjection(
+      'source deletion',
+      synchronizeDeletionFailureProjection,
+    ),
   });
 
   // Restart recovery recycles only expired owner-work leases; nothing else
@@ -478,34 +539,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   lexicalIndex.rebuildIfFailed(Date.now());
   sourceExactQuoteIndex.rebuildIfFailed(Date.now());
 
-  const synchronizeFailureProjection = (): void => {
-    const inboxSummary = sourceEvidence.connectorCapture.failureSummary();
-    const exactQuoteReadiness = sourceEvidenceRepository.exactQuoteIndex.readiness();
-    const deletionFailures = dataLifecycle.failedDeletionOperations();
-    const latestDeletion = deletionFailures.at(-1);
-    needsAttention.synchronize(
-      'SOURCE_DELETION_FAILED',
-      'source-deletion',
-      latestDeletion === undefined
-        ? null
-        : `${deletionFailures.length} source deletion(s) failed; latest owner ${latestDeletion.participantName} exhausted ${latestDeletion.attempts} attempts (${latestDeletion.errorCode})`,
-    );
-    needsAttention.synchronize(
-      'CONNECTOR_EVENT_FAILED',
-      'codex',
-      inboxSummary === null
-        ? null
-        : `${inboxSummary.count} accepted event(s) failed; latest ${inboxSummary.latestEventKind} exhausted ${inboxSummary.latestAttempts} attempts (${inboxSummary.latestErrorCode})`,
-    );
-    needsAttention.synchronize(
-      'BACKGROUND_WORK_FAILED',
-      'source-exact-quote-index',
-      exactQuoteReadiness === 'FAILED'
-        ? 'Source exact quote indexing has terminally failed and exact targeting is unavailable'
-        : null,
-    );
-  };
-
   const captureWork = new SourceConnectorCaptureWork({
     capture: sourceEvidence.connectorCapture,
     drain: (input) => agentGateway.drainClaimedInboxEvent(input),
@@ -520,7 +553,15 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
         failure.inboxId,
         `${failure.eventKind} exhausted ${failure.attempts} attempts (${failure.errorCode})`,
       );
+      safelySynchronizeFailureProjection(
+        'connector inbox',
+        synchronizeConnectorFailureProjection,
+      );
     },
+    onTerminalPurge: () => safelySynchronizeFailureProjection(
+      'connector inbox',
+      synchronizeConnectorFailureProjection,
+    ),
   });
   const ownerWorkRegistry = new OwnerWorkRegistry();
   ownerWorkRegistry.register(captureWork);
@@ -537,19 +578,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       // F1-05 (plan §9.5): cognition.model.concurrency is a real value (F1
       // allows exactly 1); the runner independently refuses anything else.
       MODEL: { claimLimit: 1, concurrency: configurationCatalog.effectiveModelConcurrency() },
-      MAINTENANCE: { claimLimit: 1, concurrency: 1 },
-    },
-    afterLanePass: (lane) => {
-      if (lane === 'MODEL') {
-        return;
-      }
-      try {
-        synchronizeFailureProjection();
-      } catch (error) {
-        process.stderr.write(
-          `[sapilume] durable failure projection failed (${supportErrorCode(error)})\n`,
-        );
-      }
+      MAINTENANCE: { claimLimit: 16, concurrency: 1 },
     },
     onUnexpectedFailure: (lane, errorCode) => {
       const objectKey = `owner-work-${lane.toLowerCase()}`;

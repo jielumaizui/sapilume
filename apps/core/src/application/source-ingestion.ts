@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { scheduler } from 'node:timers/promises';
 import { z } from 'zod';
@@ -66,10 +66,6 @@ export class SourceFileTooLarge extends Error {
 }
 
 const UTF8_BOM = [0xef, 0xbb, 0xbf] as const;
-
-function sha256Hex(bytes: Buffer): string {
-  return `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
-}
 
 /** The file import coordination the composition root wires in. */
 export interface FileImportDependencies {
@@ -165,19 +161,8 @@ export class SourceIngestion {
     if (canonical.length === 0) {
       throw new SourceFileImportInvalid('the file is empty after removing the UTF-8 BOM');
     }
-    // Content facts only; the canonical text itself is never a result field.
-    const facts = {
-      originalSha256: sha256Hex(input.bytes),
-      originalByteLength: input.bytes.length,
-      canonicalSha256: sha256Hex(canonical),
-      canonicalByteLength: canonical.length,
-      transformCode: (hasBom ? 'UTF8_BOM_STRIPPED' : 'IDENTITY') as
-        | 'UTF8_BOM_STRIPPED'
-        | 'IDENTITY',
-    };
-    // Multipart collection, validation and hashing are one bounded CPU phase.
-    // Yield before SourceEvidence performs its independent owner validation so
-    // a 10 MiB import does not monopolize the loopback Core event loop.
+    // Enter a timer turn between the HTTP byte-validation phase and the
+    // SourceEvidence-owned hashing/span phase.
     await scheduler.wait(0);
     const fileImport = this.fileImport;
     const generatedFileOriginId = input.target === null ? randomUUID() : null;
@@ -188,12 +173,21 @@ export class SourceIngestion {
       mode: input.mode,
       userId: input.userId,
       displayName: baseName,
-      originalSha256: facts.originalSha256,
-      canonicalSha256: facts.canonicalSha256,
+      originalBytes: input.bytes,
       canonicalBytes: canonical,
       target: input.target,
       receivedAtMs: Date.now(),
     });
+    // Content facts only; the canonical text itself is never a result field.
+    const facts = {
+      originalSha256: prepared.originalSha256,
+      originalByteLength: input.bytes.length,
+      canonicalSha256: prepared.canonicalSha256,
+      canonicalByteLength: canonical.length,
+      transformCode: (hasBom ? 'UTF8_BOM_STRIPPED' : 'IDENTITY') as
+        | 'UTF8_BOM_STRIPPED'
+        | 'IDENTITY',
+    };
     return fileImport.transact(() => {
       const existing = this.sourceEvidence.findImportByRequestId(input.importRequestId);
       const permissionGeneration = existing === null

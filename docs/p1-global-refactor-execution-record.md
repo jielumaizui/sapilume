@@ -1,8 +1,8 @@
 # Sapilume P1 全局认知空间局部重构执行记录
 
 > 日期：2026-08-12
-> 当前切片：`P1R-08`（P1R-07 产品与自动化已闭合；下一切片尚未开始生产修改）
-> 当前事实：`P1R_07_PRODUCT_VERIFIED / BOUNDED_PROJECTIONS_AND_CACHE_REPLACED / P1R_08_NEXT`
+> 当前切片：`P1R-09`（P1R-00—09 产品实现、重构、全量审核与隔离自动化验证均已闭合）
+> 当前事实：`P1R_09_PRODUCT_VERIFIED / GLOBAL_COGNITION_SPACE_IMPLEMENTED / ISOLATED_PRODUCTION_COMPOSITION_VERIFIED`
 > P1R-06 实施起点：产品 `main@a4e6b0b65ed705ef61a9baf04e54f07ba6d02acf`
 > P1R-06 蓝图起点：`main@9f9c0f418e717a840af4bc7700454db82e0d4fc1`
 
@@ -44,6 +44,7 @@
 | 2026-08-11-P1R07-reread-3 | 3（自上次完整复读）→0 | 产品 README/AGENTS/执行记录，蓝图 README/AGENTS、退役裁决、v2.2全文、全局空间/Web增补、CONTEXT全文、当前G1/G2全文、Hive/DisplayCache/Lumen Garden相关设计，双仓HEAD/status、完整tracked/untracked inventory、diff stat、schema/wire与`git diff --check` | 已在继续生产编辑前暂停并完成第三次压缩复读；产品仍基于`45d6619b402b096d50eab36b0927f9f4aa311ea4`，蓝图仍clean `d78ddf2f7c2b4a8dd70ad5e5efcc70cd7fb3c6c9`。目标、P1R-07 owner/退出条件和授权未漂移。用户补充的Embedding/Reranker属于P2首个真实检索consumer约束：必须在permission/access/scope/deletion/TemporalValidity过滤后的有界候选上工作，向量索引只作可重建派生物；P1R-07不得提前创建空ModelPort、索引owner或设置控件。继续先跑正式Hive门，再按已冻结共同根因整批修复review findings并删除旧路径。压缩计数从本检查点重置为0 |
 | 2026-08-11-P1R07-reread-4 | 3（自上次完整复读）→0 | 产品 README/AGENTS/执行记录全文，蓝图 README/AGENTS、退役裁决、v2.2全文、全局空间/Web增补、CONTEXT全文、当前G1/G2全文、Hive/DisplayCache/Embedding/Reranker与Lumen Garden相关合同，双仓HEAD/status、完整tracked/untracked inventory、diff stat与`git diff --check` | 已在继续生产编辑前暂停并完成第三次压缩复读；产品仍基于`45d6619b402b096d50eab36b0927f9f4aa311ea4`，蓝图仍clean `d78ddf2f7c2b4a8dd70ad5e5efcc70cd7fb3c6c9`。当前57个tracked文件与8个P1R-07 untracked文件均已纳入冻结分母，目标、owner、严格切片顺序和授权未漂移。复读确认应删除无真实consumer的projection changes第二链、批次相关Hive布局和浏览器自推generation，改由单一receipt convergence、稳定增量布局与服务端canonical descriptor承担；未来Embedding/Reranker仍只在P2首个真实consumer中对完整硬过滤后的有界候选工作。本轮继续按已冻结共同根因整批重构并随批删除旧路径，不恢复关系批次排序、空ModelPort、兼容wrapper或测试假绿。压缩计数从本检查点重置为0 |
 | 2026-08-12-P1R07-reread-5 | 3（自上次完整复读）→0 | 产品 README/AGENTS/执行记录全文，蓝图 README/AGENTS、退役裁决、v2.2全文、全局空间/Web增补、CONTEXT全文、当前G1/G2全文、Hive/DisplayCache/Embedding/Reranker与Lumen Garden相关合同，双仓HEAD/status、完整tracked/untracked inventory、diff stat与`git diff --check` | 已在第三次压缩后暂停编辑并完成权威复读；产品仍基于`45d6619b402b096d50eab36b0927f9f4aa311ea4`，蓝图仍clean `d78ddf2f7c2b4a8dd70ad5e5efcc70cd7fb3c6c9`。当前57个tracked文件与7个P1R-07 untracked文件均继续纳入冻结分母，目标、owner、P1R-07退出条件和授权未漂移。未来Embedding/Reranker仍只在P2首个真实consumer中对permission/access/deletion/Applicability/TemporalValidity等硬过滤后的有界候选工作，向量索引只作可重建派生物；P1R-07不预建空ModelPort、索引owner或设置控件。继续先冻结剩余review问题，再按共同根因整批修复并随批删除旧路径、第二owner、兼容branch、临时wrapper和假绿测试。压缩计数从本检查点重置为0 |
+| 2026-08-12-P1R09-reread-1 | 3（自上次完整复读）→0 | 产品 README/AGENTS/本记录全文；蓝图 README/AGENTS、状态修正、v2.2、CONTEXT、当前 G1/G2 全文；双仓 HEAD/status、完整 tracked/untracked inventory、schema/wire 与最终验证证据 | 已在第三次压缩后暂停编辑并完成权威复读；产品基于 `fe97c5faaa52c0e56562ccb755b1aca7dc30dac3`，蓝图 clean `7aae3a725554ce55d0f4dd3592b353d620ee3ed5`。当时未提交工作树 69 paths、`+1901/-734`，活动 migration `0001—0006`、Connector v13。目标、owner、P1R-09 退出条件和授权未漂移；实际 reset、macOS-real、真实用户环境、cutover、release、push仍未授权。压缩计数从本检查点重置为0 |
 
 后续每 2—3 次上下文压缩完整复读；单次压缩只复核当前 checkpoint、授权、双仓 HEAD/status、完整 diff、当前切片 owner/consumer/test 和最近证据。出现 owner 漂移、两次不同修复仍失败、连续三个 blocker、第二 owner/fallback 或 diff 超出 ledger 时立即复读并重新判断 repair/refactor/rewrite。
 
@@ -787,3 +788,62 @@ Standards 轴复审：八 Module、一个有状态 Core/SQLite、两个无业务
 全量E2E第一次的`41/43`按§18.2完整冻结后统一修复；没有逐红补等待、放宽42px、删断言或让生产schema接受失真cache。随后完整43/43通过。完成前技术债审查又删除了Hive对省略path的浏览器直线补画，修改后重新通过Control Center 76/76、strict typecheck、18/18 invariant及完整3.3分钟Web性能门。
 
 Standards轴保持八Module、一个有状态Core/SQLite、两个无业务状态v13 bridge和owner表族；Goals轴完成Project-free Sources/Workshop/Hive/Search/Garden的真实Lumen Garden consumer、命令事实恢复、性能与可访问性。当前最高standing仅为`WEB_GLOBAL_CODE_AND_AUTOMATION_VERIFIED / WEB_VISUAL_SIGNOFF_PENDING`；没有actual reset、真实用户内容、当前Codex profile/LaunchAgent/Keychain、Obsidian、macOS-real、cutover、release或push。P1R-08产品验证闭合；下一切片严格进入P1R-09全量审计与集成闭合。
+
+## 19. P1R-09 全量审核与集成闭合
+
+### 19.1 冻结问题分母与根因裁决
+
+P1R-09先对 Garden summary、TemporalValidity/权限复核、worker lifecycle、Workshop/Source span、幂等与分页、浏览器安全合同、read-model、restore与全部正式性能门完成 bounded-exhaustive 审核，再按共同根因整批修复。最终性能阻塞不是 exact-index 或 Sources read-model 各自算法错误，而是同一 SQLite MAINTENANCE lane 按 participant 交替 claim/事务/yield/settle，令两个正确 owner 产生大量小事务、cache/WAL 工作集切换和重复失败投影读取。裁决为重构原 MAINTENANCE 调度边界，不新增 runner、第二 SQLite writer、fallback、测试专用生产入口或放宽阈值。
+
+探索中曾验证“长期 owner affinity”会令 exact owner 退化至约10—12秒且lag达75—100ms，该方案已完整回退。最终只保留具有独立根因价值的三项：participant 内有界 maintenance quantum（单次只预claim一个work，消除pass内交替抖动）、owner终态事件驱动同步其失败投影（删除每轮全 participant 轮询）、唯一writer使用有界64MiB SQLite page cache承载FTS/read-model工作集；readonly child保持原合同。10MiB重复canonical hash和逐字节段落回扫直接从原owner删除，没有以新路径遮住旧实现。
+
+### 19.2 Owner、迁移与恢复闭合
+
+- migration `0006`增加可重建的Garden contribution/summary及其pending/scheduled receipt、exact quote content bytes/document identity，并删除Source FTS冗余身份；迁移只排队canonical operation/cognition与未来effective/expiry，不同步构建派生Garden事实。
+- `GardenSummaryReadModel`是唯一Garden summary owner，Core composition、discovery HTTP、DisplayCache descriptor、Control Center Garden和正式性能门都消费同一实例；Garden显示自己的epoch与Sources epoch。未来时效receipt只在实际promotion时推进cache epoch，不在提前排队时伪刷新。
+- cross-operation proposal从DEFERRED转COMMITTED时，canonical repository以`UPDATE ... RETURNING operation_id`找回原operation并发出Workshop/Garden change receipt；不再只更新proposal而留下陈旧summary。
+- restore先清空Garden派生表和summary，按canonical owner重排operation/cognition当前及未来时效receipt，并精确恢复active Source scalar。restore readiness只统计当前`pending`，未来`scheduled`不伪装成当前backlog。
+- static invariant新增Garden route/read-state、owner实例、migration/restore/rebuild、scheduled display-cache promotion、正式性能标签/分母/预算和禁止重复300k corpus等mutation；当前为`19/19`。
+
+### 19.3 性能门与测试分母
+
+正式性能门在最终根修复后一次性完整运行，未沿用旧绿、未取多次最好值、未修改既有预算：
+
+| gate | 结果 | 关键证据 |
+|---|---|---|
+| backup/restore | PASS | 2GiB backup五轮最大`6130.18ms`、restore最大`3124.92ms`；8GiB backup`25271.56ms`、restore`13560.12ms` |
+| 10MiB Source import | PASS | cold p95`109.61ms`/lag`49.48ms`；hot p95`74.43ms`/lag`51.18ms`，满足75ms import lag门 |
+| exact owner | PASS | 300k五轮p95/max`6059.84ms`、lag`27.62ms` |
+| Sources read-model owner | PASS | 300k五轮p95/max`35064.94ms`、lag`49.51ms` |
+| exact + Sources生产联动 | PASS | p95/max`46735.06ms`、lag`46.63ms`，满足原60s/50ms联动门 |
+| 32并发 exact quote | PASS | p95`80.36ms`、max`98.34ms`、lag`22.51ms` |
+| cascade preview | PASS | 50k高扇出p95`126.55ms`、max`126.99ms`、lag`67.63ms` |
+| Context / projection / Hive | PASS | Context正常p95`7.58ms`、硬超时`1500.76ms`；projection claim p95`4.06ms`；Hive cold p95`4474.72ms`、pan p95`13.74ms` |
+| Web Chromium | PASS | 3/3；Garden/Sources/Workshop/Hive cold p95均`<868ms`、hot p95均`<829ms`，pan p95`133.98ms`，long task`0ms`，1000项keyboard+axe通过 |
+
+`p1-global-source`现在分别证明exact-index owner、Sources read-model owner及二者生产联动；`p1-global-projection`只证明250k mixed/10k claim与四空间，不再重复构建同一300k Sources corpus或把联合时间套到单owner阈值。10k cascade confirm仍以30次真实HTTP样本和最终330k withdrawn状态证明原子提交，观测p95`1341.12ms`、lag`968.88ms`；G2只把preview→durable snapshot定义为响应/资源硬门，confirm latency明确为report-only。不能以异步第二状态机、child writer或提前返回掩盖同一SQLite事务的原子确认成本，因此本次不虚构新门，也不把该观测宣称为体验签收。
+
+### 19.4 最终全量验证与退出审核
+
+| gate | 最终结果 |
+|---|---|
+| `pnpm test` | PASS：Connector `73/73`、Core `512/512`（81 files）、Control Center `76/76`；生产build先行 |
+| `pnpm typecheck` | PASS：四package及test/performance/E2E strict config |
+| `pnpm check:p1-global-invariants` | PASS：`19/19`；Project/SCC/GET write/live legacy/inheritance/超800行/focused-dist均为0 |
+| `pnpm test:e2e` | PASS：Chromium `43/43`，同一完整运行、无retry/skip/运行中改断言 |
+| `git diff --check`与最终残留扫描 | PASS：无新增only/skip、TODO/FIXME/HACK/XXX/deprecated；无`ProjectWorkspace`、live `LEGACY_UNSCOPED`、`synchronizeForRead`、`app_projection_changes`、第二Garden owner或隐藏阈值变更 |
+
+最终技术债/孤岛/旧路径/测试假绿复审确认：被替代生产路径、第二owner、兼容分支、临时wrapper、重复业务事实、废弃注释、无consumer公共API和测试专用生产路径为0；64MiB writer cache、maintenance quantum和事件驱动失败投影均直接对应已复现根因，不是探索残留。P1R-00—09至此完成产品代码实现与重构，但不越权扩大为真实环境生效或发布完成。
+
+当前最高 standing：
+
+```text
+GLOBAL_COGNITION_SPACE_IMPLEMENTED
+ISOLATED_PRODUCTION_COMPOSITION_VERIFIED
+MACOS_REAL_NOT_RUN_REQUIRES_SEPARATE_AUTH
+REAL_EXTERNAL_MODEL_AND_CURRENT_AGENT_NOT_RUN_REQUIRES_SEPARATE_AUTH
+WEB_VISUAL_SIGNOFF_PENDING
+CUTOVER_NOT_STARTED
+RELEASE_NOT_STARTED
+PUSH_NOT_STARTED
+```

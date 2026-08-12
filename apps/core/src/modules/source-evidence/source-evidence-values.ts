@@ -165,18 +165,21 @@ export function paragraphBoundaries(canonical: Buffer): ParagraphBoundary[] {
       lineBreaks = 0;
     }
   };
-  for (let index = 0; index < canonical.length;) {
-    const crlf = canonical[index] === 0x0d && canonical[index + 1] === 0x0a &&
-      canonical[index + 2] === 0x0d && canonical[index + 3] === 0x0a;
-    const lf = canonical[index] === 0x0a && canonical[index + 1] === 0x0a;
+  for (let searchFrom = 0; searchFrom < canonical.length;) {
+    const newline = canonical.indexOf(0x0a, searchFrom);
+    if (newline < 0) break;
+    const crlf = canonical[newline - 1] === 0x0d && canonical[newline + 1] === 0x0d &&
+      canonical[newline + 2] === 0x0a;
+    const lf = canonical[newline + 1] === 0x0a;
     if (crlf || lf) {
+      const separatorStart = crlf ? newline - 1 : newline;
       const separatorBytes = crlf ? 4 : 2;
-      append(index, separatorBytes);
-      index += separatorBytes;
-      continue;
+      append(separatorStart, separatorBytes);
+      searchFrom = separatorStart + separatorBytes;
+    } else {
+      lineBreaks += 1;
+      searchFrom = newline + 1;
     }
-    if (canonical[index] === 0x0a) lineBreaks += 1;
-    index += 1;
   }
   append(canonical.length, 0);
   return boundaries;

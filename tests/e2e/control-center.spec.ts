@@ -817,7 +817,9 @@ test('the display cache validates the live descriptor and rejects a malformed ca
   await replaceSourceCacheValue('malformed');
   await delayNextSourceRead();
   await navigateTo(page, '/sources');
-  await expect(page.getByText('Reading local projection…', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({
+    hasText: 'Reading local projection…',
+  })).toBeVisible();
   await expect(page.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
   expect(pageErrors).toEqual([]);
   await expect.poll(() => page.evaluate(() => new Promise<boolean>((resolve, reject) => {

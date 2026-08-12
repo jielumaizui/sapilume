@@ -33,7 +33,7 @@ function harness(maxPendingEvents = 10) {
   const userControl = new UserControl(new SqliteUserControlRepository(database));
   const userId = userControl.getState().userId;
   const registration = userControl.registerAgent('codex', 'enabled');
-  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database));
+  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, new ReadModelStore(database)));
   const sourceEvidence = new SourceEvidence(
     new SqliteSourceEvidenceRepository(database, new ReadModelStore(database)),
     dataLifecycle,

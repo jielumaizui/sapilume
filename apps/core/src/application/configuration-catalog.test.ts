@@ -31,7 +31,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-configuration-'));
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, defaultMigrationsDir);
-    const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
     const configurationStore = new SqliteConfigurationRepository(db);
     sourceEvidence = new SourceEvidence(
       new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
@@ -205,7 +205,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
 
   it('persists saved values across reloads', () => {
     catalog.change({ changes: [{ key: 'file.max_size_mib', value: 3, expectedRevision: 0 }] });
-    const reloadedLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    const reloadedLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
     const reloadedStore = new SqliteConfigurationRepository(db);
     const reloadedEvidence = new SourceEvidence(
       new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),

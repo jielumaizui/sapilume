@@ -132,7 +132,7 @@ describe('LocalAgentGateway catalog sync', () => {
     probe: CodexInstallationProbe,
     pluginProbe: CodexPluginProbe = pluginProbeReturning(PLUGIN_NOT_INSTALLED),
   ): LocalAgentGateway {
-    const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
     const sourceEvidence = new SourceEvidence(
       new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
       dataLifecycle,
@@ -308,7 +308,7 @@ describe('LocalAgentGateway catalog sync', () => {
       codexInstallationId: null,
       codexInstallationIdError: null,
     };
-    const secondDataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db));
+    const secondDataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
     const secondEvidence = new SourceEvidence(
       new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
       secondDataLifecycle,

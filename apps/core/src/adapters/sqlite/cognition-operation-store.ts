@@ -467,6 +467,15 @@ export class CognitionOperationStore {
       ownerObjectId: operationId,
       dueAtMs: createdAtMs,
       createdAtMs,
+      summaryDelta: 0,
+    });
+    this.readModels.recordOwnerChange({
+      space: 'garden',
+      ownerKind: 'OPERATION',
+      ownerObjectId: operationId,
+      dueAtMs: createdAtMs,
+      createdAtMs,
+      summaryDelta: 0,
     });
   }
 

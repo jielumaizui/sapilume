@@ -30,14 +30,15 @@ function participant(input: {
   execute?: (claim: OwnerWorkClaim, signal: AbortSignal) => Promise<void>;
   fail?: (claim: OwnerWorkClaim, errorCode: string) => void;
 }): OwnerWorkParticipant {
-  let claimed = false;
+  let next = 0;
+  const work = input.work ?? ['one'];
   return {
     participantId: input.id,
     lane: input.lane,
-    claimDue: () => {
-      if (claimed) return [];
-      claimed = true;
-      return (input.work ?? ['one']).map((workId) => claim(input.id, workId));
+    claimDue: (_nowMs, limit) => {
+      const selected = work.slice(next, next + limit);
+      next += selected.length;
+      return selected.map((workId) => claim(input.id, workId));
     },
     renewClaim: () => true,
     executeClaim: input.execute ?? (() => Promise.resolve()),
@@ -112,10 +113,55 @@ describe('DurableWorkRunner scheduling only', () => {
     expect(trace).toEqual(['loopback', 'apply']);
   });
 
+  it('drains each maintenance owner in a local quantum without preclaiming its backlog', async () => {
+    const trace: string[] = [];
+    const maximumClaimedAhead = new Map<string, number>();
+    const maintenanceParticipant = (id: string): OwnerWorkParticipant => {
+      let next = 0;
+      let claimedAhead = 0;
+      return {
+        participantId: id,
+        lane: 'MAINTENANCE',
+        claimDue: (_nowMs, limit) => {
+          trace.push(`claim:${id}:${limit}`);
+          const claims = Array.from(
+            { length: Math.min(limit, 3 - next) },
+            () => claim(id, `${id}-${next++}`),
+          );
+          claimedAhead += claims.length;
+          maximumClaimedAhead.set(id, Math.max(maximumClaimedAhead.get(id) ?? 0, claimedAhead));
+          return claims;
+        },
+        renewClaim: () => true,
+        executeClaim: async (held) => {
+          trace.push(`execute:${held.workId}`);
+          claimedAhead -= 1;
+        },
+        failClaim: () => undefined,
+      };
+    };
+
+    expect(await runner([
+      maintenanceParticipant('exact'),
+      maintenanceParticipant('read-model'),
+    ]).runDueNow({ lanes: ['MAINTENANCE'] })).toBe(6);
+    expect(maximumClaimedAhead).toEqual(new Map([
+      ['exact', 1],
+      ['read-model', 1],
+    ]));
+    expect(trace.filter((entry) => entry.startsWith('execute:'))).toEqual([
+      'execute:exact-0',
+      'execute:exact-1',
+      'execute:exact-2',
+      'execute:read-model-0',
+      'execute:read-model-1',
+      'execute:read-model-2',
+    ]);
+  });
+
   it('keeps draining full timer batches without paying the polling interval between them', async () => {
     let next = 0;
     let executed = 0;
-    const reported: number[] = [];
     let finish!: () => void;
     const completed = new Promise<void>((resolve) => { finish = resolve; });
     const backlog: OwnerWorkParticipant = {
@@ -138,7 +184,6 @@ describe('DurableWorkRunner scheduling only', () => {
       registry,
       lanes,
       onUnexpectedFailure: () => undefined,
-      afterLanePass: (_lane, attempted) => reported.push(attempted),
     });
     work.start(1, ['MAINTENANCE']);
     await new Promise<void>((resolve, reject) => {
@@ -151,7 +196,6 @@ describe('DurableWorkRunner scheduling only', () => {
     await work.stop();
     expect(next).toBe(201);
     expect(executed).toBe(201);
-    expect(reported).toEqual([100, 100, 1]);
   });
 
   it('returns the original owner claim to failClaim without mutating owner state itself', async () => {

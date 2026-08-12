@@ -152,7 +152,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       new SqliteModelProfileRepository(db),
     );
     dataLifecycle = new DataLifecycle(
-      new SqliteDataLifecycleRepository(db),
+      new SqliteDataLifecycleRepository(db, new ReadModelStore(db)),
       (providerId) =>
         userControl
           .listCognitionModelProfiles()

@@ -284,7 +284,7 @@ export class CognitionOrganization {
       if (decision === 'INHERIT') {
         if (current === 'INHERIT') return;
         this.advanceContextOnChange(
-          this.repository.clearDeliveryException(cognitionId, agentRegistrationId),
+          this.repository.clearDeliveryException(cognitionId, agentRegistrationId, Date.now()),
         );
         return;
       }

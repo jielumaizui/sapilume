@@ -32,5 +32,6 @@ export const GardenSummaryResponseSchema = z.object({
   formingProposals: z.number().int().nonnegative(),
   activeCognitions: z.number().int().nonnegative(),
   deliverableInfluences: z.number().int().nonnegative(),
+  readModel: ReadModelMetaSchema,
 }).strict();
 export type GardenSummaryResponse = z.infer<typeof GardenSummaryResponseSchema>;

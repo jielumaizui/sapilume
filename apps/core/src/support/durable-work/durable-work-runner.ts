@@ -7,6 +7,7 @@ import {
 import type { OwnerWorkRegistry } from './owner-work-registry.js';
 
 export interface OwnerWorkLaneConfig {
+  /** Max claims per participant per pass; MAINTENANCE claims them one at a time. */
   readonly claimLimit: number;
   readonly concurrency: number;
 }
@@ -37,7 +38,6 @@ export class DurableWorkRunner {
       registry: OwnerWorkRegistry;
       lanes: Readonly<Record<OwnerWorkLane, OwnerWorkLaneConfig>>;
       onUnexpectedFailure: (lane: OwnerWorkLane, errorCode: string) => void;
-      afterLanePass?: ((lane: OwnerWorkLane, attempted: number) => void) | undefined;
     },
   ) {
     for (const lane of OWNER_WORK_LANES) {
@@ -129,7 +129,6 @@ export class DurableWorkRunner {
       while (!signal.aborted) {
         const passAttempted = await this.runLanePass(lane, signal);
         this.laneFailureActive.delete(lane);
-        this.reportPass(lane, passAttempted);
         if (passAttempted === 0 || signal.aborted) break;
         // A busy lane keeps draining without the fixed polling delay, but a
         // batch boundary always gives HTTP and the independently timed lanes
@@ -158,11 +157,14 @@ export class DurableWorkRunner {
         break;
       }
       try {
-        const claims = participant.claimDue(Date.now(), config.claimLimit);
-        if (lane === 'MAINTENANCE' && claims.length > 0 && !signal.aborted) {
-          await new Promise<void>((resolveYield) => setImmediate(resolveYield));
-        }
-        attempted += await this.executeClaims(participant, claims, signal, config.concurrency);
+        attempted += lane === 'MAINTENANCE'
+          ? await this.runMaintenanceQuantum(participant, signal, config.claimLimit)
+          : await this.executeClaims(
+              participant,
+              participant.claimDue(Date.now(), config.claimLimit),
+              signal,
+              config.concurrency,
+            );
       } catch (error) {
         // A structurally broken participant is contained to its own claim
         // batch: the lane reports it once per streak and the other
@@ -172,6 +174,36 @@ export class DurableWorkRunner {
     }
     if (structuralFailure !== null) {
       throw structuralFailure;
+    }
+    return attempted;
+  }
+
+  /**
+   * Synchronous SQLite maintenance keeps one participant's working set hot
+   * for a bounded quantum, but never leases work ahead of the claim being
+   * applied. This lets an owner absorb adjacent pending receipts inside its
+   * canonical batch transaction and avoids leaving a tail of preclaimed work
+   * when shutdown interrupts the lane.
+   */
+  private async runMaintenanceQuantum(
+    participant: OwnerWorkParticipant,
+    signal: AbortSignal,
+    quantum: number,
+  ): Promise<number> {
+    let attempted = 0;
+    while (attempted < quantum && !signal.aborted) {
+      const claims = participant.claimDue(Date.now(), 1);
+      if (claims.length > 1) {
+        throw new Error('MAINTENANCE_PARTICIPANT_PRECLAIMED_WORK');
+      }
+      if (claims.length === 0) break;
+      // Claim and apply are separate owner transactions. Yield exactly at
+      // their boundary so HTTP remains responsive without switching owners.
+      await new Promise<void>((resolveYield) => setImmediate(resolveYield));
+      attempted += await this.executeClaims(participant, claims, signal, 1);
+      if (attempted < quantum && !signal.aborted) {
+        await new Promise<void>((resolveYield) => setImmediate(resolveYield));
+      }
     }
     return attempted;
   }
@@ -214,16 +246,6 @@ export class DurableWorkRunner {
     );
     await Promise.all(workers);
     return attempted;
-  }
-
-  private reportPass(lane: OwnerWorkLane, attempted: number): void {
-    try {
-      this.dependencies.afterLanePass?.(lane, attempted);
-    } catch (error) {
-      process.stderr.write(
-        `[sapilume] owner work pass reporting failed (${this.errorCode(error)})\n`,
-      );
-    }
   }
 
   private reportFailure(lane: OwnerWorkLane, errorCode: string): void {

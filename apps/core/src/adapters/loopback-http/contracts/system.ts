@@ -72,6 +72,7 @@ export const F1DiagnosticsResponseSchema = z.object({
       sources: ReadModelMetaSchema,
       workshop: ReadModelMetaSchema,
       hive: ReadModelMetaSchema,
+      garden: ReadModelMetaSchema,
     })
     .strict(),
 }).strict();
@@ -81,6 +82,7 @@ export const ReadModelDescriptorsSchema = z.object({
   sources: ReadModelMetaSchema,
   workshop: ReadModelMetaSchema,
   hive: ReadModelMetaSchema,
+  garden: ReadModelMetaSchema,
 }).strict();
 
 export const ControlCenterSessionSchema = z
