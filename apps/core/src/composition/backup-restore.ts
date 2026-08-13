@@ -16,6 +16,7 @@ import {
   statSync,
   unlinkSync,
 } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { databaseFileIntegrityOk } from '../adapters/sqlite/database-integrity.js';
@@ -222,8 +223,16 @@ function restoreSource(dbPath: string, requested: string): string {
   return canonical;
 }
 
+function databaseFileSetPaths(basePath: string): string[] {
+  return ['', '-wal', '-shm'].map((suffix) => `${basePath}${suffix}`);
+}
+
 function removeDatabaseFileSet(basePath: string): void {
-  for (const suffix of ['', '-wal', '-shm']) rmSync(`${basePath}${suffix}`, { force: true });
+  for (const path of databaseFileSetPaths(basePath)) rmSync(path, { force: true });
+}
+
+async function removeDatabaseFileSetAsync(basePath: string): Promise<void> {
+  for (const path of databaseFileSetPaths(basePath)) await rm(path, { force: true });
 }
 
 function moveDatabaseFileSet(source: string, target: string): void {
@@ -437,19 +446,19 @@ export async function adoptStagedDatabase(
 ): Promise<void> {
   const parent = dirname(dbPath);
   const preRestore = `${dbPath}.pre-restore`;
-  removeDatabaseFileSet(preRestore);
+  await removeDatabaseFileSetAsync(preRestore);
   const hadCurrent = existsSync(dbPath);
   try {
     if (hadCurrent) moveDatabaseFileSet(dbPath, preRestore);
     moveDatabaseFileSet(stagingPath, dbPath);
     fsyncDirectory(parent);
     await validate(dbPath);
-    removeDatabaseFileSet(preRestore);
+    await removeDatabaseFileSetAsync(preRestore);
     fsyncDirectory(parent);
   } catch (error) {
     const failures: unknown[] = [error];
     try {
-      removeDatabaseFileSet(dbPath);
+      await removeDatabaseFileSetAsync(dbPath);
       if (hadCurrent && existsSync(preRestore)) moveDatabaseFileSet(preRestore, dbPath);
       fsyncDirectory(parent);
     } catch (rollbackError) {

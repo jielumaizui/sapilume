@@ -896,3 +896,37 @@ Source正式门在原384项FTS同步事务量子上连续两次诚实判红：10
 最终冻结工作树又完整运行`pnpm test:coverage && pnpm check:p1-global-invariants`、`pnpm test`和`pnpm test:e2e`：全部以退出码0结束，E2E为同一运行`43/43`、4.1分钟，无retry/skip。最终全量审计覆盖532个非生成文件；ESLint与依赖审计0 finding，未安装的可选扫描器明确记为未执行。桌面`SYSTEM_AUDIT_REPORT_sapilume_20260812_233223.md`通过`grade_audit.py ... full-audit`的`22/22`门（`gate_passed: true`），本轮ISSUE-001—003与DEBT-001—005全部关闭，未留下第二owner、兼容分支、临时wrapper、废弃代码/注释或测试补丁栈。
 
 本轮完成的是产品代码、隔离生产组成、自动化证据与本地审计闭合。授权边界未变化：actual reset、macOS-real、真实用户内容/当前Codex环境、外部模型与当前Agent、用户视觉签收、cutover、release和push均未执行，也不因本轮本地提交而被暗示为完成。
+
+## 21. 2026-08-13 SAPBK02 大恢复发布响应性根修复
+
+### 21.1 首个红灯、完整分母与根因
+
+在进入 P2 前重新运行 P1 全门时，`p1-global-backup-large` 的首个正式 2GiB restore 诚实判红：`PUBLISH` progress frame interval 为 `512.989917ms`，超过既有硬门 `≤500ms`。没有提高阈值、缩小 2/8GiB workload、挑选重跑结果或修改测试；先完成其余 P1 性能分母，确认 Source、Context、projection、Hive 与 Chromium 没有共同退化，再只对 backup/restore 原责任链做 CPU profile。
+
+profile 证明 foreign-key/restore validation 只占毫秒级；真正阻塞来自 `adoptStagedDatabase` 在主事件循环同步删除 2/8GiB `.pre-restore` SQLite file set。采样中 `rmSync` 累计约 `1428.86ms`，其中 adoption 删除链约 `307.18ms`，足以造成偶发 PUBLISH 心跳断档。裁决为修复现有 composition owner，而不是增加 worker、第二 restore 状态机、fallback、兼容 wrapper 或测试特例。
+
+### 21.2 原 owner 修复与语义保持
+
+`backup-restore.ts` 继续唯一拥有 staging adoption。数据库 file-set path 归一为一个 helper；启动期/异常扫尾保留同步清理，在线 adoption 中可能删除大文件的三个位置改为 awaited filesystem async remove：切换前清理旧 `.pre-restore`、验证成功后回收 rollback copy、失败回滚前移除未通过验证的 adopted DB。原 rename 顺序、directory fsync、adopted DB validation、错误聚合与 rollback 语义逐项保持；没有 schema、SAPBK02 format、HTTP contract、progress threshold 或 durable owner 变化。诊断 profile 与临时语料均位于独立 `/tmp` 目录并已精确清理。
+
+### 21.3 修复后同一工作树完整验证
+
+先运行四个 backup/restore responsibility test，`14/14` 通过；随后正式 `p1-global-backup-large` 在原阈值下一次完整通过。最终没有沿用修复前绿灯，而是在同一修复工作树重新运行完整 P1 聚合：
+
+| gate | 结果 | 关键证据 |
+|---|---|---|
+| build / strict typecheck | PASS | 四 package 完整构建与 source/test/performance/E2E 类型检查 |
+| unit/integration | PASS | Connector `73/73`、Core `516/516`、Control Center `83/83`，合计 `672/672` |
+| coverage | PASS | Connector `73.42/76.49/86.44/73.42%`；Core `75.99/76.95/80.20/75.99%`；Control Center 数值门通过 |
+| global invariant | PASS | `19/19`；Project/SCC/GET write/live legacy/inheritance/超800行/focused-dist 均为 0 |
+| Chromium E2E | PASS | `43/43`，4.1 分钟，同一次运行、无 retry/skip |
+| SAPBK02 large | PASS | 2GiB backup 五轮 p95/p99 `4326.87ms`，restore p95/p99 `3115.28ms`；8GiB backup `19451.44ms`、restore `11742.16ms`；原 progress `≤500ms` 硬门通过 |
+| Source / cascade | PASS | exact owner p95 `6481.56ms`；Sources projection p95 `23612.77ms`；32并发 p95/p99 `83.17/93.81ms`；cascade preview p95 `292.52ms`、10k confirm report-only p95 `1040.28ms` |
+| Context / projection / Hive | PASS | Context p95 `7.73ms`、timeout `1502.44ms`；projection claim p95 `4.27ms`；Hive cold p95 `4714.24ms`、pan p95 `16.28ms` |
+| Web Chromium performance | PASS | `3/3`；四页面 cold p95 `≤862.61ms`、hot p95 `≤832.87ms`；Hive pan p95 `141.97ms`；long task `0ms`；1000项 keyboard+axe 通过 |
+
+### 21.4 P2 契约影响裁决
+
+修复后逐项复核 P2 详细设计 §14.4—14.7、§15.3、§16.1 与实施计划 P2-06C—F。P2 要求 SAPBK02 保持同机强恢复和现有格式、每份 migration 延续 owner inventory/forward restore，并保留全部 P1 backup/performance 门；portable archive、empty-install restore 与 upgrade 则各自使用独立 staging/activation/lifecycle 合同。本修复只改变现有 SAPBK02 adoption owner 内部的大文件删除调度，不改变上述任何 schema、wire、format、cut、publication atomicity、rollback 或平台职责，因此 **P2 设计与实施计划无需重写**。后续 Windows/portable/upgrade 实现仍必须复用既有 composition owner 语义，并在真实平台门中证明异步删除、ACL 与可恢复原子切换；不得恢复同步大文件删除或复制第二套 SAPBK02 owner。
+
+授权边界不因本修复变化：未运行 macOS-real、Windows-real、真实用户内容/当前 Agent 或外部模型、actual reset、portable restore、cutover、release 或 push。
