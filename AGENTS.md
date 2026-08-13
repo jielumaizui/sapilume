@@ -1,28 +1,33 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：Sapilume P1 全局认知空间局部重构的 P1R-00—09 已完成产品实现、重构、全量审核与隔离自动化验证。活动代码是 `sapilume-global-v1` / Connector v13，standing 为 `GLOBAL_COGNITION_SPACE_IMPLEMENTED / ISOLATED_PRODUCTION_COMPOSITION_VERIFIED / WEB_VISUAL_SIGNOFF_PENDING`；实际 reset、macOS-real、真实外部模型/当前 Agent、用户视觉签收、当前用户环境 cutover、release 与 push 均未执行，仍是独立授权边界。
+> 当前活动状态：Sapilume P1 全局认知空间局部重构的 P1R-00—09 已完成产品实现、重构、全量审核与隔离自动化验证。活动代码起点是 `sapilume-global-v1` / Connector v13 / `865eaf9`。P2-00A 基线与 P2-00B 九 Agent 官方/本机无正文 discovery 已完成，P2 v2 设计/计划已重写，产品代码尚未开始 P2 切片。实际 reset、macOS/Windows-real、真实远程内容/Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 均未执行，仍是独立边界。
 
 ## 权威输入
 
 - 系统蓝图仓库：`/Users/zhuwei/Desktop/sapilume系统蓝图`
 - 当前架构：`/Users/zhuwei/Desktop/sapilume系统蓝图/00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md`
 - 当前领域语言：`/Users/zhuwei/Desktop/sapilume系统蓝图/CONTEXT.md`
-- 当前实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-10-Sapilume-P1全局认知空间局部重构实施计划-v1.md`
-- 当前详细设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-10-Sapilume-P1全局认知空间局部重构详细设计-v1.md`
+- 当前 P2 实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P2实施计划/2026-08-13-Sapilume-P2可信认知与本地可靠性实施计划-v2.md`
+- 当前 P2 详细设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P2详细设计/2026-08-13-Sapilume-P2可信认知与本地可靠性详细设计-v2.md`
+- P1 已完成计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-10-Sapilume-P1全局认知空间局部重构实施计划-v1.md`
+- P1 已完成设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-10-Sapilume-P1全局认知空间局部重构详细设计-v1.md`
 - 当前产品执行记录：`docs/p1-global-refactor-execution-record.md`
 
 必须先按根 README 的顺序完整阅读这些文件。桌面设计仓库是设计真值，本仓库是产品代码真值；不得在两个仓库复制同一份设计或源码。
 
 ## 当前实施边界
 
-- 严格按 `P1R-00 → P1R-01 → … → P1R-09` 推进；每个切片先冻结完整问题分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
-- v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 与 Lumen Garden 不变；只重构 P1 认知空间及紧邻合同。
-- P1R-01/02 只做行为等价去耦；P1R-04 才原子切换 `sapilume-global-v1`。不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier。
+- 严格按 P2 v2 的 `P2-00 → P2-01 → … → P2-06` 与纵向子切片推进；每个切片先冻结完整问题分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
+- v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；九 Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
+- 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。
 - 旧 P1-F0/F1 已完成记录只作能力与回归分母，见 `docs/f1-execution-record.md`；不是当前 schema 或治理入口。
 - 永不恢复 F0 migration `0012` 已删除的 `app_durable_jobs` 通用 job 第二状态机；CAPTURE/MODEL/MAINTENANCE 只是 owner-local work 的调度 lane。
-- 每个切片只实现第一个真实 consumer 所需能力；不先建空 package、空表、空页面或未来模型接口。
+- 每个切片只实现第一个真实 consumer 所需能力；不先建九个空 package、空表、空页面、sealed enum 或未来模型接口。
 - 被替代的生产路径、第二 owner、兼容分支和临时 wrapper 必须在所属切片同一提交内删除；任一残留都使该切片保持未完成，不得积压到 P1R-09。
-- 授权边界：不读取真实用户内容，不触碰当前用户 Codex profile/LaunchAgent/Keychain，不迁移 Obsidian，不 cutover、release 或 push；触及上述对象前必须报告精确对象并取得单独明确授权。
+- 当前 SupportedAgentCatalog 是 Codex、Claude Code、OpenCode、Hermes、Kimi Code、Crush、Cline、Kiro、Grok Build；Core 使用开放 text AgentTypeId + build-time adapter registry，不写九路 switch。每个 Agent 独立验证 native/managed surface、history fidelity、platform 与 repair；不能用万能 wrapper、私有聊天 DB、猜日志、UI automation 或另一个 Agent fallback。
+- LLM/Embedding/Reranker 只走用户分别配置的远程服务；合成 smoke 后激活，真实内容需 exact remote DataUse grant。删除 Transformers.js、本地模型/cache/runtime；officeParser 与 sqlite-vec 是本地非模型组件。
+- 不下载或创建本地 Windows VM；必须写 Win10/11 × x64/ARM64 真实平台实现并接 remote CI，真实 Windows 验收独立 pending。P2 只用 test keys 验证包签名协议，不生成 production 私钥。
+- 授权边界：不读取真实用户内容，不触碰当前用户任何 Agent profile/hook/plugin/MCP、LaunchAgent/Keychain/Windows startup，不迁移 Obsidian，不 cutover、release 或 push；触及上述对象前必须报告精确对象并取得单独明确授权。
 - 实际 test-data reset 也不在 G3 一般授权内：必须先报告精确 realpath、文件/字节/hash、恢复副本和 plan digest，再取得单独批准。
 
 ## F0/F1 历史边界（已闭合，只作回归参照）
@@ -37,7 +42,7 @@
 
 - 一个名词一个定义，一个权威状态一个 owner；新增前搜索本仓库和设计仓库 `CONTEXT.md`。
 - 每个 change ledger 必须列出“必须删除的旧路径”和归零证据；新 consumer 接管后立即删除旧生产路径，不保留双读、双写、fallback 或过渡 wrapper。
-- 保持模块化单体：一个有状态 core、两个无业务状态 Codex bridge；只有 core 打开 SQLite。
+- 保持模块化单体：一个有状态 core、两个无业务状态 bridge 角色；只有 core 打开 SQLite。Agent-specific adapter 不成为新的领域 Module 或业务状态 owner。
 - bootstrap/status/rebind 与 event/Context exchange 分路；不能恢复 Mnemos 的全局 `principal_required` 总闸门。
 - Agent 接入开关、DataUsePermission、RunStop 和 Delete 是四个不同动作。
 - 撤权只阻止撤权后的新行为；已接受的在途事件可以排空。DeleteGeneration/Tombstone 阻止旧内容迟到复活。
