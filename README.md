@@ -1,7 +1,7 @@
 # Sapilume 代码仓库
 
-> 当前活动状态：P1 全局认知空间局部重构的 P1R-00—09 产品实现、重构、全量审核与隔离自动化验证已完成。当前代码起点是 `sapilume-global-v1` / Connector v13；最高 standing 为 `GLOBAL_COGNITION_SPACE_IMPLEMENTED / ISOLATED_PRODUCTION_COMPOSITION_VERIFIED / WEB_VISUAL_SIGNOFF_PENDING`。P2-00A/B/C 已完成七 Agent discovery、OpenCode/Hermes/Cline 常规 native TUI 合成实证、测试产生物清理和 v3 权威切换，产品纵向切片从 P2-01A 开始。Crush/Grok Build 已退出活动产品分母。
-> 当前 P2 v3 设计与计划位于桌面蓝图仓库；产品侧 P1 执行事实、46 项问题分母、7 个根因和门禁见 `docs/p1-global-refactor-execution-record.md`。真实用户内容 Agent effect、真实远程内容、用户视觉签收、实际 data reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。旧 F0/F1 记录只作能力与回归分母。
+> 当前活动状态：P1 全局认知空间局部重构的 P1R-00—09 产品实现、重构、全量审核与隔离自动化验证已完成。最后一个 P1 行为提交是 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`；其后提交只同步文档，活动代码仍是 `sapilume-global-v1` / Connector v13。最高 standing 为 `GLOBAL_COGNITION_SPACE_IMPLEMENTED / ISOLATED_PRODUCTION_COMPOSITION_VERIFIED / WEB_VISUAL_SIGNOFF_PENDING`。P2-00A/B/C 已完成七 Agent discovery、OpenCode/Hermes/Cline 常规 native TUI 合成实证、测试产生物清理和 v3 权威切换，Crush/Grok Build 已退出活动产品分母；按用户最新指令，P2 产品实现当前暂停，只有收到新的明确恢复指令后才能从 P2-01A 开始。
+> 当前 P2 v3 设计与计划位于桌面蓝图仓库；产品侧 P1 执行事实、46 项问题分母、7 个根因和门禁见 `docs/p1-global-refactor-execution-record.md`。P1 最终代码树已通过 Connector `73/73`、Core `516/516`、Control Center `83/83`（合计 `672/672`）、Chromium `43/43`、global invariant `19/19` 和完整审计门 `22/22`。真实用户内容 Agent effect、真实远程内容、用户视觉签收、实际 data reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。旧 F0/F1 记录只作能力与回归分母。
 
 ## 普通使用说明
 

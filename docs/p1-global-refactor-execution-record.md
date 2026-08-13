@@ -1,8 +1,11 @@
 # Sapilume P1 全局认知空间局部重构执行记录
 
 > 日期：2026-08-12
-> 当前切片：`P1R-09`（P1R-00—09 产品实现、重构、全量审核与隔离自动化验证均已闭合）
-> 当前事实：`P1R_09_PRODUCT_VERIFIED / GLOBAL_COGNITION_SPACE_IMPLEMENTED / ISOLATED_PRODUCTION_COMPOSITION_VERIFIED`
+> 最近事实同步：2026-08-13
+> 当前阶段：P1R-00—09、后续全量审计根修复与 SAPBK02 大恢复响应性根修复均已闭合；P2 产品实现按用户最新指令暂停
+> 当前事实：`P1R_09_PRODUCT_VERIFIED / POST_P1R_AUDIT_REPAIRS_VERIFIED / GLOBAL_COGNITION_SPACE_IMPLEMENTED / ISOLATED_PRODUCTION_COMPOSITION_VERIFIED / P2_PRODUCT_IMPLEMENTATION_PAUSED_BY_USER`
+> 当前代码锚点：最后一个 P1 行为提交 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`；其后产品仓库提交只同步文档，活动 family/migration/contract 仍为 `sapilume-global-v1` / `0001`—`0007` / Connector v13
+> 当前自动证据：Connector `73/73`、Core `516/516`、Control Center `83/83`，合计 `672/672`；Chromium `43/43`；global invariant `19/19`；完整审计门 `22/22`
 > P1R-06 实施起点：产品 `main@a4e6b0b65ed705ef61a9baf04e54f07ba6d02acf`
 > P1R-06 蓝图起点：`main@9f9c0f418e717a840af4bc7700454db82e0d4fc1`
 
@@ -930,3 +933,9 @@ profile 证明 foreign-key/restore validation 只占毫秒级；真正阻塞来�
 修复后逐项复核 P2 详细设计 §14.4—14.7、§15.3、§16.1 与实施计划 P2-06C—F。P2 要求 SAPBK02 保持同机强恢复和现有格式、每份 migration 延续 owner inventory/forward restore，并保留全部 P1 backup/performance 门；portable archive、empty-install restore 与 upgrade 则各自使用独立 staging/activation/lifecycle 合同。本修复只改变现有 SAPBK02 adoption owner 内部的大文件删除调度，不改变上述任何 schema、wire、format、cut、publication atomicity、rollback 或平台职责，因此 **P2 设计与实施计划无需重写**。后续 Windows/portable/upgrade 实现仍必须复用既有 composition owner 语义，并在真实平台门中证明异步删除、ACL 与可恢复原子切换；不得恢复同步大文件删除或复制第二套 SAPBK02 owner。
 
 授权边界不因本修复变化：未运行 macOS-real、Windows-real、真实用户内容/当前 Agent 或外部模型、actual reset、portable restore、cutover、release 或 push。
+
+## 22. 2026-08-13 文档层 standing 同步
+
+本次只把已经成立的 P1 代码、测试、审核和授权事实同步到产品与蓝图文档，不修改产品代码、schema、测试、依赖或运行配置，也不重跑已在 §21.3 同一行为代码树上完成的全量产品门。产品仓库在 `865eaf9df6009296386b8b96d4d4b5f8a30b0325` 之后的提交均为文档变更；蓝图在本次产品文档提交后记录精确当前 HEAD，避免产品文档自引用自身尚未产生的提交 SHA。
+
+用户最新指令优先于先前一般实施授权：P2-00A/B/C 的证据和 v3 权威切换仍然有效，但 P2 产品实现当前暂停；没有新的明确恢复指令，不得从 P2-01A 开始代码、schema、测试或安装路径修改。该暂停不把 P1 重新标成未完成，也不改变真实内容、真实平台、视觉签收、actual reset、cutover、release 和 push 的独立授权/证据门。
