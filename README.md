@@ -1,7 +1,7 @@
 # Sapilume 代码仓库
 
-> 当前活动状态：P1 全局认知空间局部重构的 P1R-00—09 产品实现、重构、全量审核与隔离自动化验证已完成。当前代码是 `sapilume-global-v1` / Connector v13；最高 standing 为 `GLOBAL_COGNITION_SPACE_IMPLEMENTED / ISOLATED_PRODUCTION_COMPOSITION_VERIFIED / WEB_VISUAL_SIGNOFF_PENDING`。这不等于真实用户环境已生效：用户视觉签收、实际 data reset、macOS-real、真实外部模型/当前 Agent、cutover、release、push 均未执行，仍需各自独立授权。
-> 当前设计与计划位于桌面蓝图仓库；产品侧执行事实、46 项问题分母、7 个根因和门禁见 `docs/p1-global-refactor-execution-record.md`。旧 F0/F1 记录只作能力与回归分母。
+> 当前活动状态：P1 全局认知空间局部重构的 P1R-00—09 产品实现、重构、全量审核与隔离自动化验证已完成。当前代码起点是 `sapilume-global-v1` / Connector v13；最高 standing 为 `GLOBAL_COGNITION_SPACE_IMPLEMENTED / ISOLATED_PRODUCTION_COMPOSITION_VERIFIED / WEB_VISUAL_SIGNOFF_PENDING`。P2-00A/B/C 已完成七 Agent discovery、OpenCode/Hermes/Cline 常规 native TUI 合成实证、测试产生物清理和 v3 权威切换，产品纵向切片从 P2-01A 开始。Crush/Grok Build 已退出活动产品分母。
+> 当前 P2 v3 设计与计划位于桌面蓝图仓库；产品侧 P1 执行事实、46 项问题分母、7 个根因和门禁见 `docs/p1-global-refactor-execution-record.md`。真实用户内容 Agent effect、真实远程内容、用户视觉签收、实际 data reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。旧 F0/F1 记录只作能力与回归分母。
 
 ## 普通使用说明
 
@@ -73,12 +73,14 @@ F1-09 边界：三认知空间已作为正式 Control Center 路由交付——m
 2. `/Users/zhuwei/Desktop/sapilume系统蓝图/AGENTS.md`
 3. `/Users/zhuwei/Desktop/sapilume系统蓝图/00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md`
 4. `/Users/zhuwei/Desktop/sapilume系统蓝图/CONTEXT.md`
-5. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-04-Sapilume完整系统设计-v1.md`
-6. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-04-Sapilume完整能力与阶段路线图-v1.md`
-7. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-05-Sapilume-Web统一设计系统与三认知空间详细设计-v1.md`
-8. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-04-Sapilume-P1-F0-Codex-Connector详细设计-v1.md`
-9. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-05-Sapilume-P1-F1核心认知闭环详细设计-v1.md`
-10. `/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-06-Sapilume-P1-F1实施计划-v1.md`
-11. 本仓库 `AGENTS.md`、`docs/f0-local-acceptance-2026-08-05.md`、`docs/f1-execution-record.md`、实际源码、migration 和测试。
+5. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P2详细设计/2026-08-13-Sapilume-P2可信认知与本地可靠性详细设计-v3.md`
+6. `/Users/zhuwei/Desktop/sapilume系统蓝图/03-P2实施计划/2026-08-13-Sapilume-P2可信认知与本地可靠性实施计划-v3.md`
+7. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-04-Sapilume完整系统设计-v1.md`
+8. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-04-Sapilume完整能力与阶段路线图-v1.md`
+9. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-05-Sapilume-Web统一设计系统与三认知空间详细设计-v1.md`
+10. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-04-Sapilume-P1-F0-Codex-Connector详细设计-v1.md`
+11. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-05-Sapilume-P1-F1核心认知闭环详细设计-v1.md`
+12. `/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-06-Sapilume-P1-F1实施计划-v1.md`
+13. 本仓库 `AGENTS.md`、`docs/f0-local-acceptance-2026-08-05.md`、`docs/f1-execution-record.md`、实际源码、migration 和测试。
 
 每个切片完成后更新本文件的状态行与内容清单。
