@@ -6,6 +6,7 @@ export const DataUseKindSchema = z.enum([
   'NEW_FILE_IMPORT',
   'MODEL_PROCESSING',
   'CONTEXT_DELIVERY',
+  'DIRECTORY_SYNC',
 ]);
 export type DataUseKind = z.infer<typeof DataUseKindSchema>;
 export const DATA_USE_KINDS = DataUseKindSchema.options;
@@ -42,6 +43,7 @@ export const DataUseScopeSchema = z
     processingLocation: dataUseDimensionSchema(ProcessingLocationSchema),
     provider: dataUseDimensionSchema(z.string().min(1)),
     profileGeneration: dataUseDimensionSchema(z.number().int().min(1)),
+    binding: dataUseDimensionSchema(z.string().min(1)),
   })
   .strict();
 export type DataUseScope = z.infer<typeof DataUseScopeSchema>;
@@ -54,6 +56,7 @@ export function dataUseScopeAllAny(): DataUseScope {
     processingLocation: DATA_USE_DIMENSION_ANY,
     provider: DATA_USE_DIMENSION_ANY,
     profileGeneration: DATA_USE_DIMENSION_ANY,
+    binding: DATA_USE_DIMENSION_ANY,
   };
 }
 
@@ -65,6 +68,7 @@ export function exactDataUseScope(input: {
   processingLocation?: ProcessingLocation;
   provider?: string;
   profileGeneration?: number;
+  binding?: string;
 }): DataUseScope {
   return {
     agent: input.agent === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.agent },
@@ -77,6 +81,7 @@ export function exactDataUseScope(input: {
     profileGeneration: input.profileGeneration === undefined
       ? DATA_USE_DIMENSION_ANY
       : { mode: 'EXACT', value: input.profileGeneration },
+    binding: input.binding === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.binding },
   };
 }
 
@@ -111,7 +116,8 @@ export function dataUseGrantCovers(
     dimensionCovers(grantScope.operation, requestScope.operation) &&
     dimensionCovers(grantScope.processingLocation, requestScope.processingLocation) &&
     dimensionCovers(grantScope.provider, requestScope.provider) &&
-    dimensionCovers(grantScope.profileGeneration, requestScope.profileGeneration)
+    dimensionCovers(grantScope.profileGeneration, requestScope.profileGeneration) &&
+    dimensionCovers(grantScope.binding, requestScope.binding)
   );
 }
 
@@ -124,6 +130,7 @@ export function canonicalDataUseScopeJson(scope: DataUseScope): string {
     processingLocation: scope.processingLocation,
     provider: scope.provider,
     profileGeneration: scope.profileGeneration,
+    binding: scope.binding,
   });
 }
 

@@ -9,6 +9,7 @@ import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
 import { VirtualWindow } from '../components/VirtualWindow';
 import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
+import { DirectorySyncPanel } from '../features/directory-sync/DirectorySyncPanel';
 import space from '../features/cognition-space/cognition-space.module.css';
 import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
@@ -345,6 +346,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
           {busy ? <p className={space.muted}>{t('cognitionLoading', locale)}</p> : null}
         </div>
       </section>
+      <DirectorySyncPanel locale={locale} />
     </div>
   );
 }

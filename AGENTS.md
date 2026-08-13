@@ -1,14 +1,14 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：Sapilume P1 全局认知空间局部重构的 P1R-00—09 已完成产品实现、重构、全量审核与隔离自动化验证。最后一个 P1 行为提交是 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`。P2 产品实施已由用户在 2026-08-13 会话明确恢复；P2-01A（DataUseScopeV2 + SourceRepresentation/parser registry + text/Markdown consumer）已完成，P2-01B（受限 officeParser worker：PDF/DOCX/XLSX/PPTX/HTML 导入 + NativeLocator）已实现并通过隔离自动化验证（待切片审核与提交），活动 schema 前进到 `sapilume-global-v1` migration `0001`—`0010`，Connector 仍为 v13。后续切片按 v3 计划 P2-01C → … → P2-06 → P2-INTEGRATED 依序推进，每切片协议与授权边界见蓝图执行交接。P2 执行事实记录于 `docs/p2-execution-record.md`。实际 reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
+> 当前活动状态：Sapilume P1 全局认知空间局部重构的 P1R-00—09 已完成产品实现、重构、全量审核与隔离自动化验证。最后一个 P1 行为提交是 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`。P2 产品实施已由用户在 2026-08-13 会话明确恢复；P2-01A/B/C 已依次闭合（directory binding/ScanCut/reconciliation 与 Sources 目录区在 P2-01C 交付，含两轮独立审核修复），活动 schema 为 `sapilume-global-v1` migration `0001`—`0011`，Connector 仍为 v13。用户在 2026-08-14 将首轮 Agent 完成分母改为九项并取消 Gemini CLI 支持，当前按 v4 设计/计划推进；P2 执行事实记录于 `docs/p2-execution-record.md`。实际 reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
 
 ## 权威输入
 
 - 系统蓝图仓库：`/Users/zhuwei/Desktop/sapilume系统蓝图`
 - 当前架构：`/Users/zhuwei/Desktop/sapilume系统蓝图/00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md`
 - 当前领域语言：`/Users/zhuwei/Desktop/sapilume系统蓝图/CONTEXT.md`
-- 当前 P2 实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P2实施计划/2026-08-13-Sapilume-P2可信认知与本地可靠性实施计划-v3.md`
-- 当前 P2 详细设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P2详细设计/2026-08-13-Sapilume-P2可信认知与本地可靠性详细设计-v3.md`
+- 当前 P2 实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P2实施计划/2026-08-14-Sapilume-P2首轮九Agent可信认知与本地可靠性实施计划-v4.md`
+- 当前 P2 详细设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P2详细设计/2026-08-14-Sapilume-P2首轮九Agent可信认知与本地可靠性详细设计-v4.md`
 - P1 已完成计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-10-Sapilume-P1全局认知空间局部重构实施计划-v1.md`
 - P1 已完成设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-10-Sapilume-P1全局认知空间局部重构详细设计-v1.md`
 - 当前产品执行记录：`docs/p1-global-refactor-execution-record.md`
@@ -17,14 +17,14 @@
 
 ## 当前实施边界
 
-- P2 产品实施已恢复并按 v3 计划推进：P2-01A 已完成（见 `docs/p2-execution-record.md`）。每个切片先冻结完整问题分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
-- v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；七 Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
+- P2 产品实施已恢复并按 v4 计划推进：P2-01A/B 已完成，P2-01C 在途工作已暂停（见 `docs/p2-execution-record.md`）。每个切片先冻结完整问题分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
+- v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；首轮九 Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
 - 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。
 - 旧 P1-F0/F1 已完成记录只作能力与回归分母，见 `docs/f1-execution-record.md`；不是当前 schema 或治理入口。
 - 永不恢复 F0 migration `0012` 已删除的 `app_durable_jobs` 通用 job 第二状态机；CAPTURE/MODEL/MAINTENANCE 只是 owner-local work 的调度 lane。
 - 每个切片只实现第一个真实 consumer 所需能力；不先建七个空 package、空表、空页面、sealed enum 或未来模型接口。
 - 被替代的生产路径、第二 owner、兼容分支和临时 wrapper 必须在所属切片同一提交内删除；任一残留都使该切片保持未完成，不得积压到 P2-06。
-- 当前 SupportedAgentCatalog 是 Codex、Claude Code、OpenCode、Hermes、Kimi Code、Cline、Kiro；Crush/Grok Build 不进入活动类型、设置、探测、adapter 或 fallback。Core 使用开放 text `AgentTypeId` + build-time adapter registry，不写七路 switch。每个 Agent 独立验证常规 native TUI、history fidelity、platform 与 repair；native/managed surface 分开签收，不能用 managed/headless/ACP 替代用户要求的常规 TUI，也不能用万能 wrapper、私有聊天 DB、猜日志、UI automation、skill 或另一个 Agent fallback。
+- 首轮 SupportedAgentCatalog 目标是 Claude Code、Codex、OpenClaw、Hermes、Kimi Code、OpenCode、Cline、Antigravity IDE、Qwen Code。Qwen Code 指阿里/QwenLM 官方产品；Gemini CLI、Kiro、Crush、Grok Build、Cursor、DeepSeek Harness 不进入首轮活动类型、设置、探测、adapter 或 fallback。Core 使用开放 text `AgentTypeId` + build-time adapter registry，不写九路 switch。每个 Agent 独立验证正常原生用户 surface、history fidelity、platform 与 repair：CLI/TUI、OpenClaw IM/Gateway、Antigravity IDE 分开签收，不能用 managed/headless/ACP、另一产品、万能 wrapper、私有聊天 DB、猜日志、UI automation、skill 或另一个 Agent fallback。
 - 原始历史按 Agent、native session 和 range 分别解析并优先使用；只有确实找不到原始记录时才能提出压缩候选，必须先明确通知具体 Agent/范围和保真度并取得用户确认。
 - LLM/Embedding/Reranker 只走用户分别配置的远程服务；合成 smoke 后激活，真实内容需 exact remote DataUse grant。删除 Transformers.js、本地模型/cache/runtime；officeParser 与 sqlite-vec 是本地非模型组件。
 - 不下载或创建本地 Windows VM；必须写 Win10/11 × x64/ARM64 真实平台实现并接 remote CI，真实 Windows 验收独立 pending。P2 只用 test keys 验证包签名协议，不生成 production 私钥。

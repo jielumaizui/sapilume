@@ -68,6 +68,7 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
             processingLocation: parsed.data.processingLocation,
             provider: parsed.data.provider,
             profileGeneration: parsed.data.profileGeneration,
+            binding: DATA_USE_DIMENSION_ANY,
           },
           retentionPolicy: 'KEEP_UNTIL_USER_DELETES',
         });

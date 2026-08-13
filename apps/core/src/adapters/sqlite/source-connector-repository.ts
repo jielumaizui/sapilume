@@ -9,7 +9,7 @@ import type {
 } from '../../modules/source-evidence/source-evidence-contract.js';
 import type { ConnectorTurnSourceFacts } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
-import { SqliteSourceOrganizationRepository } from './source-organization-repository.js';
+import { SqliteSourceDirectoryRepository } from './source-directory-repository.js';
 import {
   connectorInboxFromRow,
   connectorTurnFromRow,
@@ -31,7 +31,7 @@ import {
 } from './source-evidence-sql.js';
 
 /** SQLite SourceEvidence leaf for ConnectorTurn and durable inbox state. */
-export abstract class SqliteSourceConnectorRepository extends SqliteSourceOrganizationRepository {
+export abstract class SqliteSourceConnectorRepository extends SqliteSourceDirectoryRepository {
   findConnectorTurn(connectorTurnId: string): ConnectorTurnSourceFacts | null {
     return this.db.get<ConnectorTurnSourceFacts>(
       `SELECT connector_turn_id AS connectorTurnId,

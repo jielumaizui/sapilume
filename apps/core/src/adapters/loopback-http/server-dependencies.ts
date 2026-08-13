@@ -23,6 +23,7 @@ import type { SourceEvidence } from '../../modules/source-evidence/source-eviden
 import type { Cognition } from '../../modules/cognition/cognition.js';
 import type { ApplicationCommandRouter } from '../../application/application-command-router.js';
 import type { SourceDeletionCommandCoordinator } from '../../application/source-deletion-command.js';
+import type { SourceDirectorySyncService } from '../../application/source-directory-sync.js';
 import type { SourceIngestion } from '../../application/source-ingestion.js';
 import type { ConfigurationCatalog } from '../../application/configuration-catalog.js';
 import type { ModelProfileService } from '../../application/model-profiles.js';
@@ -65,6 +66,7 @@ export interface ControlCenterServerOptions {
   backupRestore: BackupRestoreRoutes;
   sourceIngestion: SourceIngestion;
   sourceDeletionCommands: SourceDeletionCommandCoordinator;
+  sourceDirectorySync: SourceDirectorySyncService;
   sourceEvidence: SourceEvidence;
   cognition: Cognition;
   cognitionLexicalIndex: CognitionLexicalIndex;

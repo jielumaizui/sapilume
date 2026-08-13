@@ -1,0 +1,209 @@
+import { lstat, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+
+/** One regular file observed inside a ScanCut. */
+export interface ObservedFile {
+  /** NFC-normalized '/'-joined receipt key; every se_directory_entries row uses it. */
+  readonly relativePath: string;
+  /** Raw filesystem name segments (never normalized); every fs call joins these. */
+  readonly rawSegments: readonly string[];
+  readonly dev: string;
+  readonly ino: string;
+  readonly byteLength: number;
+  readonly mtimeNs: string;
+}
+
+export interface DirectoryEnumeration {
+  readonly files: ObservedFile[];
+  /** NFC receipt keys that could not be listed or statted ('.' marks the root). */
+  readonly gaps: readonly string[];
+  /**
+   * Symlinks and other non-regular entries (never followed: lstat rejects
+   * reparse), plus the second and later paths sharing one device/inode pair
+   * inside this ScanCut (a hardlink tail is a deterministic non-import, not a
+   * gap). Paths whose raw name folds onto an already-seen NFC receipt key are
+   * only counted: the canonical key's own receipt speaks for them.
+   */
+  readonly unsupported: readonly string[];
+  readonly foldDuplicates: number;
+}
+
+/**
+ * Recursively observes one bound root. Every filesystem touch uses raw name
+ * segments; only receipt keys are NFC-normalized. A directory is re-lstated
+ * after its listing so a mid-scan swap (e.g. replaced by a symlink out of the
+ * tree) discards the listing as a blocking gap instead of importing foreign
+ * content. Enumeration stops at the frozen scan deadline as a gap.
+ */
+export async function enumerateDirectory(
+  rootPath: string,
+  deadlineAtMs: number,
+  rootDev: string | null,
+  rootIno: string | null,
+): Promise<DirectoryEnumeration> {
+  const files: ObservedFile[] = [];
+  const gaps: string[] = [];
+  const unsupported: string[] = [];
+  let foldDuplicates = 0;
+  const seenKeys = new Set<string>();
+  const seenInodes = new Set<string>();
+
+  const walk = async (
+    absoluteDirectory: string,
+    rawPrefix: readonly string[],
+    nfcPrefix: string,
+    directoryDev: string | null,
+    directoryIno: string | null,
+  ): Promise<void> => {
+    const receiptKey = nfcPrefix === '' ? '.' : nfcPrefix;
+    if (Date.now() > deadlineAtMs) {
+      gaps.push(receiptKey);
+      return;
+    }
+    let dirents;
+    try {
+      dirents = await readdir(absoluteDirectory, { withFileTypes: true });
+    } catch {
+      // Permission loss or an interrupted enumeration is a blocking gap:
+      // the ScanCut is incomplete, so nothing observed through it may delete.
+      gaps.push(receiptKey);
+      return;
+    }
+    const after = await lstat(absoluteDirectory, { bigint: true }).catch(() => null);
+    if (
+      after === null || !after.isDirectory() ||
+      (directoryDev !== null && String(after.dev) !== directoryDev) ||
+      (directoryIno !== null && String(after.ino) !== directoryIno)
+    ) {
+      gaps.push(receiptKey);
+      return;
+    }
+    for (const dirent of dirents) {
+      const rawName = dirent.name;
+      const nfcName = rawName.normalize('NFC');
+      const relativePath = nfcPrefix === '' ? nfcName : `${nfcPrefix}/${nfcName}`;
+      let stats;
+      try {
+        stats = await lstat(join(absoluteDirectory, rawName), { bigint: true });
+      } catch {
+        gaps.push(relativePath);
+        continue;
+      }
+      if (stats.isDirectory()) {
+        if (seenKeys.has(relativePath)) {
+          foldDuplicates += 1;
+          continue;
+        }
+        seenKeys.add(relativePath);
+        await walk(
+          join(absoluteDirectory, rawName),
+          [...rawPrefix, rawName],
+          relativePath,
+          String(stats.dev),
+          String(stats.ino),
+        );
+      } else if (stats.isFile()) {
+        if (seenKeys.has(relativePath)) {
+          foldDuplicates += 1;
+          continue;
+        }
+        seenKeys.add(relativePath);
+        const inodeKey = `${stats.dev}:${stats.ino}`;
+        if (seenInodes.has(inodeKey)) {
+          unsupported.push(relativePath);
+          continue;
+        }
+        seenInodes.add(inodeKey);
+        files.push({
+          relativePath,
+          rawSegments: [...rawPrefix, rawName],
+          dev: String(stats.dev),
+          ino: String(stats.ino),
+          byteLength: Number(stats.size),
+          mtimeNs: stats.mtimeNs.toString(),
+        });
+      } else {
+        unsupported.push(relativePath);
+      }
+    }
+  };
+  await walk(rootPath, [], '', rootDev, rootIno);
+  return { files, gaps, unsupported, foldDuplicates };
+}
+
+export interface DirectoryTreePreview {
+  readonly totalFiles: number;
+  readonly totalDirectories: number;
+  readonly supportedFiles: number;
+  readonly unsupportedFiles: number;
+  readonly oversizeFiles: number;
+  readonly unreadableDirectories: number;
+  readonly truncated: boolean;
+}
+
+/**
+ * Bounded read-only statistics for one candidate root: same no-follow lstat
+ * discipline as the scan enumeration, but counting stops at `maxEntries` and
+ * the result carries counters only — never names or content.
+ */
+export async function previewDirectoryTree(input: {
+  readonly rootPath: string;
+  readonly maxBytes: number;
+  readonly maxEntries: number;
+  readonly supportedExtensions: ReadonlySet<string>;
+}): Promise<DirectoryTreePreview> {
+  const counts = {
+    totalFiles: 0,
+    totalDirectories: 0,
+    supportedFiles: 0,
+    unsupportedFiles: 0,
+    oversizeFiles: 0,
+    unreadableDirectories: 0,
+    truncated: false,
+  };
+  let visited = 0;
+  const walk = async (absoluteDirectory: string): Promise<void> => {
+    let dirents;
+    try {
+      dirents = await readdir(absoluteDirectory, { withFileTypes: true });
+    } catch {
+      counts.unreadableDirectories += 1;
+      return;
+    }
+    for (const dirent of dirents) {
+      if (visited >= input.maxEntries) {
+        counts.truncated = true;
+        return;
+      }
+      visited += 1;
+      const stats = await lstat(join(absoluteDirectory, dirent.name), { bigint: true })
+        .catch(() => null);
+      if (stats === null) {
+        counts.unreadableDirectories += dirent.isDirectory() ? 1 : 0;
+        counts.unsupportedFiles += dirent.isDirectory() ? 0 : 1;
+        continue;
+      }
+      if (stats.isDirectory()) {
+        counts.totalDirectories += 1;
+        await walk(join(absoluteDirectory, dirent.name));
+        if (counts.truncated) return;
+        continue;
+      }
+      if (!stats.isFile()) {
+        counts.unsupportedFiles += 1;
+        continue;
+      }
+      counts.totalFiles += 1;
+      const extension = /\.([a-z0-9]+)$/i.exec(dirent.name)?.[1]?.toLowerCase();
+      if (extension === undefined || !input.supportedExtensions.has(extension)) {
+        counts.unsupportedFiles += 1;
+      } else if (Number(stats.size) > input.maxBytes) {
+        counts.oversizeFiles += 1;
+      } else {
+        counts.supportedFiles += 1;
+      }
+    }
+  };
+  await walk(input.rootPath);
+  return counts;
+}

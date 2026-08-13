@@ -1,4 +1,11 @@
 import type {
+  DirectoryBindingRecord,
+  DirectoryEntryRecord,
+  DirectoryScanClaim,
+  DirectoryScanCounts,
+  DirectoryScanOperationRecord,
+} from './source-directory-contract.js';
+import type {
   EvidenceRecord,
   EvidenceSpanJoin,
   EvidenceSpanRecord,
@@ -95,8 +102,59 @@ export interface SourceExactQuoteIndexRepository {
   findCandidates(quote: string): ExactQuoteCandidate[];
 }
 
+/** Directory binding/scan persistence seam; implementations touch only se_directory_* tables. */
+export interface SourceDirectoryRepository {
+  findDirectoryBinding(bindingId: string): DirectoryBindingRecord | null;
+  findDirectoryBindingByRoot(userId: string, rootPath: string): DirectoryBindingRecord | null;
+  listDirectoryBindings(userId: string): DirectoryBindingRecord[];
+  countDirectoryEntries(bindingId: string): number;
+  countDirectoryActiveSources(bindingId: string): number;
+  insertDirectoryBinding(record: DirectoryBindingRecord): void;
+  updateDirectoryBindingState(
+    bindingId: string,
+    state: DirectoryBindingRecord['state'],
+    nowMs: number,
+  ): void;
+  bumpDirectoryScanGeneration(bindingId: string, scanGeneration: number, nowMs: number): boolean;
+  listDirectoryEntries(bindingId: string): DirectoryEntryRecord[];
+  listDirectoryEntriesPage(input: {
+    bindingId: string;
+    afterRelativePath: string | null;
+    limit: number;
+  }): DirectoryEntryRecord[];
+  upsertDirectoryEntry(entry: DirectoryEntryRecord): void;
+  deleteDirectoryEntry(bindingId: string, relativePath: string): void;
+  insertDirectoryScanOperation(operation: DirectoryScanOperationRecord): void;
+  findActiveDirectoryScan(bindingId: string): DirectoryScanOperationRecord | null;
+  findDirectoryScanOperation(operationId: string): DirectoryScanOperationRecord | null;
+  latestDirectoryScanOperation(bindingId: string): DirectoryScanOperationRecord | null;
+  claimDueDirectoryScans(nowMs: number, limit: number, leaseMs: number): DirectoryScanClaim[];
+  claimedDirectoryScan(claimToken: string): DirectoryScanOperationRecord | null;
+  renewDirectoryScanClaim(claimToken: string, leaseUntilMs: number, nowMs: number): boolean;
+  beginDirectoryScanExecution(operationId: string, nowMs: number): void;
+  completeDirectoryScan(
+    claimToken: string,
+    input: {
+      state: 'COMPLETED' | 'COMPLETED_WITH_GAPS' | 'REVOKED';
+      counts: DirectoryScanCounts;
+      lastErrorCode: string | null;
+      finishedAtMs: number;
+    },
+  ): void;
+  failDirectoryScanClaim(
+    claimToken: string,
+    input: {
+      errorCode: string;
+      nextRetryAtMs: number | null;
+      terminal: boolean;
+      failedAtMs: number;
+    },
+  ): void;
+  recoverExpiredDirectoryScanClaims(nowMs: number): number;
+}
+
 /** SourceEvidence persistence seam; implementations may only access se_* tables. */
-export interface SourceEvidenceRepository {
+export interface SourceEvidenceRepository extends SourceDirectoryRepository {
   readonly exactQuoteIndex: SourceExactQuoteIndexRepository;
   transact<T>(operation: () => T): T;
   findSourceByStableOrigin(input: {

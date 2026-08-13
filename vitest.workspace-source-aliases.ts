@@ -37,6 +37,10 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
       'apps/core/src/adapters/loopback-http/contracts/sources.ts',
     ],
     [
+      '@sapilume/core/control-center/directory-bindings-contract',
+      'apps/core/src/adapters/loopback-http/contracts/directory-bindings.ts',
+    ],
+    [
       '@sapilume/core/control-center/workshop-contract',
       'apps/core/src/adapters/loopback-http/contracts/workshop.ts',
     ],

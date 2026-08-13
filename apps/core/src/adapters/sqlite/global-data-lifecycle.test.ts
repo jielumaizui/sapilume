@@ -115,6 +115,7 @@ describe('global DataLifecycle owner', () => {
       { useKind: 'NEW_FILE_IMPORT', generation: 0, grants: 0 },
       { useKind: 'MODEL_PROCESSING', generation: 0, grants: 0 },
       { useKind: 'CONTEXT_DELIVERY', generation: 0, grants: 0 },
+      { useKind: 'DIRECTORY_SYNC', generation: 0, grants: 0 },
     ]);
     const granted = dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
@@ -133,6 +134,7 @@ describe('global DataLifecycle owner', () => {
       processingLocation: { mode: 'EXACT', value: 'REMOTE' },
       provider: { mode: 'EXACT', value: 'provider-1' },
       profileGeneration: { mode: 'EXACT', value: 2 },
+      binding: { mode: 'ANY' },
     });
     expect(dataLifecycle.checkEligibility({
       useKind: 'MODEL_PROCESSING',
@@ -279,7 +281,7 @@ describe('global DataLifecycle owner', () => {
     expect(canonicalDataUseScopeJson(exactDataUseScope({ provider: 'p', agent: 'a' }))).toBe(
       '{"agent":{"mode":"EXACT","value":"a"},"source":{"mode":"ANY"},"operation":{"mode":"ANY"},' +
       '"processingLocation":{"mode":"ANY"},"provider":{"mode":"EXACT","value":"p"},' +
-      '"profileGeneration":{"mode":"ANY"}}',
+      '"profileGeneration":{"mode":"ANY"},"binding":{"mode":"ANY"}}',
     );
   });
 
@@ -319,7 +321,7 @@ describe('global DataLifecycle owner', () => {
       'legacy-revoked', 'MODEL_PROCESSING', null, null, null, 'REMOTE', 'provider-1', 2, 'revoked', 2,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([8, 9, 10]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([8, 9, 10, 11]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.all<{ name: string }>(
       `SELECT name FROM pragma_table_info('dl_data_use_grants')`,
@@ -373,6 +375,33 @@ describe('global DataLifecycle owner', () => {
     // The migrated wildcard-Agent row must not authorize any context delivery.
     expect(eligibility('CONTEXT_DELIVERY', exactDataUseScope({ agent: 'agent-1' })))
       .toMatchObject({ eligible: false, matchedPermissionIds: [] });
+
+    // 0011 seeds the fifth use kind and backfills every pre-0011 row with the
+    // binding dimension as an explicit ANY (byte-identical to the canonical
+    // seven-dimension form, proven by the scope_json equality above).
+    expect(database.get(
+      `SELECT current_generation FROM dl_data_use_generations WHERE use_kind = 'DIRECTORY_SYNC'`,
+    )).toEqual({ current_generation: 0 });
+    expect(database.all<{ mode: string }>(
+      `SELECT json_extract(scope_json, '$.binding.mode') AS mode FROM dl_data_use_grants
+       ORDER BY permission_id`,
+    )).toEqual([{ mode: 'ANY' }, { mode: 'ANY' }, { mode: 'ANY' }, { mode: 'ANY' }]);
+    // The backfilled ANY binding dimension keeps covering every binding scope.
+    const boundGrant = dataLifecycle.grantUse({
+      useKind: 'DIRECTORY_SYNC',
+      userId: 'user-1',
+      scope: exactDataUseScope({ binding: 'binding-1' }),
+    });
+    expect(dataLifecycle.checkEligibility({
+      useKind: 'DIRECTORY_SYNC',
+      userId: 'user-1',
+      scope: exactDataUseScope({ binding: 'binding-1' }),
+    })).toMatchObject({ eligible: true, matchedPermissionIds: [boundGrant.permissionId] });
+    expect(dataLifecycle.checkEligibility({
+      useKind: 'DIRECTORY_SYNC',
+      userId: 'user-1',
+      scope: exactDataUseScope({ binding: 'binding-2' }),
+    })).toMatchObject({ eligible: false, matchedPermissionIds: [] });
   });
 
   it('atomically makes Source content unreadable and keeps Cognition untouched', async () => {

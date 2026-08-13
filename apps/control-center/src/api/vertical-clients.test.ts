@@ -572,6 +572,7 @@ describe('vertical clients F1-02 commands', () => {
                 processingLocation: { mode: 'ANY' },
                 provider: { mode: 'ANY' },
                 profileGeneration: { mode: 'ANY' },
+                binding: { mode: 'ANY' },
               },
               state: 'granted',
               generation: 2,

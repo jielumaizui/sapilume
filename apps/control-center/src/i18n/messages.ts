@@ -3,7 +3,10 @@
  * every key must carry both languages (parity is covered by a unit test).
  * Status and explanatory text stay here; domain reason codes remain owned by Core.
  */
+import { DIRECTORY_SYNC_STRINGS } from './directory-sync';
+
 export const STRINGS = {
+  ...DIRECTORY_SYNC_STRINGS,
   appName: { zh: 'Sapilume 总控中心', en: 'Sapilume Control Center' },
   appTagline: { zh: '认知，在本机安静生长', en: 'Cognition, growing quietly on your Mac' },
   navigationToday: { zh: '今日', en: 'Today' },
@@ -311,6 +314,11 @@ export const STRINGS = {
     zh: '允许把合资格内容交给已配置的模型处理；配置模型并完成验证前保持默认拒绝。',
     en: 'Allows eligible content to be processed by the configured model; stays denied until a model is configured and verified.',
   },
+  dataUseDirectorySync: { zh: '目录同步', en: 'Directory sync' },
+  dataUseDirectorySyncDescription: {
+    zh: '允许 Core 扫描已绑定目录并同步其中的文件；每次扫描都重新检查该绑定的授权纪元。',
+    en: 'Allows Core to scan a bound directory and sync its files; every scan rechecks that binding’s authorization epoch.',
+  },
   dataUseModelProcessingHint: {
     zh: '模型配置、验证与激活在系统设置中进行；每次处理仍需要匹配精确范围。',
     en: 'Configure, verify and activate a model in Settings; each processing request still needs an exact matching scope.',
@@ -342,6 +350,7 @@ export const STRINGS = {
   dataUseGrantLocation: { zh: '处理位置', en: 'Location' },
   dataUseGrantProvider: { zh: '提供方', en: 'Provider' },
   dataUseGrantProfile: { zh: '配置版本', en: 'Profile' },
+  dataUseGrantBinding: { zh: '目录绑定', en: 'Binding' },
   dataUseGrantUpdated: { zh: '最近更新', en: 'Updated' },
   dataUseHint: {
     zh: '每种数据用途相互独立且默认关闭。撤权会阻止之后的新使用；已接受的在途工作可以排空。Agent 接入、数据用途撤权、停止任务和删除数据是四个不同动作。',

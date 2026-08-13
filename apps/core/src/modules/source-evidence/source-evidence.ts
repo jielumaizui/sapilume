@@ -36,6 +36,7 @@ import type {
 } from './source-evidence-persistence-contract.js';
 import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
 import { SourceConnectorCapture } from './source-connector-capture.js';
+import { SourceDirectorySync } from './source-directory-bindings.js';
 import { SourceFileCommitService } from './source-file-commit-service.js';
 import type { OfficeParsePort } from './source-parsers.js';
 import {
@@ -73,6 +74,7 @@ export class SourceEvidence {
   readonly participantName = 'SOURCE_CONTENT';
   readonly participantId = 'source-evidence';
   readonly connectorCapture: SourceConnectorCapture;
+  readonly directorySync: SourceDirectorySync;
   private readonly fileCommits: SourceFileCommitService;
   private exactQuoteReadTail: Promise<void> = Promise.resolve();
   private exactQuoteTimerTurnDeadlineMs = performance.now() + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;
@@ -85,6 +87,11 @@ export class SourceEvidence {
   ) {
     this.connectorCapture = new SourceConnectorCapture(repository);
     this.fileCommits = new SourceFileCommitService(repository, officeParser);
+    this.directorySync = new SourceDirectorySync(repository, {
+      prepareFile: (command) => this.prepareFileIngestion(command),
+      commitFile: (prepared) => this.commitPreparedFile(prepared),
+      fileMaxSizeBytes: () => this.effectiveFileMaxSizeBytes(),
+    });
   }
 
   transact<T>(operation: () => T): T {
@@ -108,6 +115,13 @@ export class SourceEvidence {
 
   currentFileMaxSizeMiB(): number {
     return this.fileMaxSizeMiB().effectiveValue;
+  }
+
+  private effectiveFileMaxSizeBytes(): number {
+    const effectiveMiB = this.configurationStore === null
+      ? FILE_MAX_SIZE_MIB_DEFAULT
+      : this.currentFileMaxSizeMiB();
+    return effectiveMiB * 1024 * 1024;
   }
 
   configureFileMaxSizeMiB(valueMiB: number, expectedRevision: number): number {

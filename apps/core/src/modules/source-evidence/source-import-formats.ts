@@ -79,3 +79,8 @@ export const SOURCE_IMPORT_FORMATS: readonly SourceImportFormat[] = [
     parsedTransform: true,
   },
 ];
+
+/** The format truth a directory ScanCut freezes: one parserId@version pair per format. */
+export function directoryParserFingerprint(): string {
+  return SOURCE_IMPORT_FORMATS.map((format) => `${format.parserId}@${format.parserVersion}`).join(',');
+}

@@ -33,6 +33,7 @@ describe('Control Center runtime contract', () => {
                   processingLocation: { mode: 'ANY' },
                   provider: { mode: 'ANY' },
                   profileGeneration: { mode: 'ANY' },
+                  binding: { mode: 'ANY' },
                 },
                 state: 'granted',
                 generation: 4,

@@ -1,6 +1,6 @@
 # Sapilume 代码仓库
 
-> 当前活动状态：P1 全局认知空间局部重构的 P1R-00—09 产品实现、重构、全量审核与隔离自动化验证已完成。最后一个 P1 行为提交是 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`。P2 产品实施已由用户在 2026-08-13 会话明确恢复；P2-01A（DataUseScopeV2 + SourceRepresentation/parser registry + text/Markdown）已完成，活动 schema 为 `sapilume-global-v1` migration `0001`—`0009`，Connector v13。当前 standing：`GLOBAL_COGNITION_SPACE_IMPLEMENTED / ISOLATED_PRODUCTION_COMPOSITION_VERIFIED / P2_01A_IMPLEMENTED / WEB_VISUAL_SIGNOFF_PENDING`。P2 切片执行事实见 `docs/p2-execution-record.md`；P1 事实与 46 项问题分母见 `docs/p1-global-refactor-execution-record.md`。真实用户内容 Agent effect、真实远程内容、用户视觉签收、实际 data reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。旧 F0/F1 记录只作能力与回归分母。
+> 当前活动状态：P1 全局认知空间局部重构的 P1R-00—09 产品实现、重构、全量审核与隔离自动化验证已完成。最后一个 P1 行为提交是 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`。P2 产品实施已由用户在 2026-08-13 会话明确恢复；P2-01A（DataUseScopeV2 + SourceRepresentation/parser registry + text/Markdown）、P2-01B（受限 officeParser worker：PDF/DOCX/XLSX/PPTX/HTML）与 P2-01C（directory binding/ScanCut/reconciliation + Sources 目录区）已依次完成，活动 schema 为 `sapilume-global-v1` migration `0001`—`0011`，Connector v13。首轮九 Agent 目标目录以蓝图 v4 文档为准（Codex/Claude Code/OpenCode/Hermes/Kimi Code/Cline/OpenClaw/Antigravity IDE/Qwen Code），Agent catalog 开放属 P2-05A。当前 standing：`GLOBAL_COGNITION_SPACE_IMPLEMENTED / ISOLATED_PRODUCTION_COMPOSITION_VERIFIED / P2_01A_B_C_IMPLEMENTED / WEB_VISUAL_SIGNOFF_PENDING`。P2 切片执行事实见 `docs/p2-execution-record.md`；P1 事实与 46 项问题分母见 `docs/p1-global-refactor-execution-record.md`。真实用户内容 Agent effect、真实远程内容、用户视觉签收、实际 data reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。旧 F0/F1 记录只作能力与回归分母。
 > P1 最终代码树门禁记录：Connector `73/73`、Core `516/516`、Control Center `83/83`（合计 `672/672`）、Chromium `43/43`、global invariant `19/19`、完整审计门 `22/22`；P2-01A 后实测数字见 `docs/p2-execution-record.md`。
 
 ## 普通使用说明
@@ -20,7 +20,7 @@
 
 - `apps/core`：唯一常驻有状态进程；八 Module 通过窄 port 组合，只有 Core 打开一个 global SQLite，Fastify loopback、DataLifecycle、SourceEvidence、Cognition、Context、AgentRuntime、Support 与 launcher/platform adapter 均不建立第二业务状态 owner；
 - `apps/control-center`：React + Vite 总控；单一 Session snapshot owner、vertical typed client、诚实 Lumen Garden、Agents/Data & Privacy/Settings/System，以及 Sources/Workshop/Hive 三阅读面、统一 Inspector、双语、主题、可访问性和 IndexedDB DisplayCache；
-- `db/global-migrations`：活动 `sapilume-global-v1` forward-only schema family与 checksum ledger；`0001` 是 clean global baseline，`0002` 是 SourceEvidence/DataLifecycle、`0003` 是 Cognition/Workshop/Context/AgentRuntime，`0004` 是有界 Projection/Hive/DisplayCache，`0005` 是 Web discovery 与直接命令互斥/查询索引，`0006` 是 Garden summary、时效收敛与 exact-quote/Source read-model 维护合同，`0007` 把 Cognition active-head 计数从逐行 trigger 收回 owner transaction 的批次推进，`0008` 把 DataUsePermission scope 重建为显式 tagged-union `scope_json`（ANY 具名，无 null-wildcard），`0009` 建 SourceRepresentation（parser 绑定、input/output hash、warnings，FILE revision 1:1 回填）。旧 Project migration只在 `db/legacy-project-history` 作历史证据，运行时不注册、不读取、不迁移；
+- `db/global-migrations`：活动 `sapilume-global-v1` forward-only schema family与 checksum ledger；`0001` 是 clean global baseline，`0002` 是 SourceEvidence/DataLifecycle、`0003` 是 Cognition/Workshop/Context/AgentRuntime，`0004` 是有界 Projection/Hive/DisplayCache，`0005` 是 Web discovery 与直接命令互斥/查询索引，`0006` 是 Garden summary、时效收敛与 exact-quote/Source read-model 维护合同，`0007` 把 Cognition active-head 计数从逐行 trigger 收回 owner transaction 的批次推进，`0008` 把 DataUsePermission scope 重建为显式 tagged-union `scope_json`（ANY 具名，无 null-wildcard），`0009` 建 SourceRepresentation（parser 绑定、input/output hash、warnings，FILE revision 1:1 回填），`0010` 建 NativeLocator（se_span_native_locators：PDF 页/DOCX 段落/XLSX 单元格/PPTX 幻灯片/HTML 元素路径），`0011` 建目录绑定合同（DIRECTORY_SYNC use kind、scope 第七维 binding、se_directory_bindings/entries/scan_operations）。旧 Project migration只在 `db/legacy-project-history` 作历史证据，运行时不注册、不读取、不迁移；
 - `apps/codex-connector`：Hook/MCP 两个无业务状态 v13 bridge，不打开 SQLite；ConnectorTurn/Inbox 的唯一持久 owner是 SourceEvidence；
 - `tests/e2e` 与 `apps/core/performance`：分别沿临时 Core/SQLite/credential broker/真实 Chromium 验证产品路径，并以 10 MiB、300k Source、exact-index 与 Sources read-model 独立/联动收敛、32 并发 exact quote、50k cascade、5,000 Cognition、250k projection backlog、200k Hive、Garden summary 与可杀只读 Context child 固定真实责任分母；默认门不触碰当前用户数据或真实 Keychain/LaunchAgent。
 
@@ -73,8 +73,8 @@ F1-09 边界：三认知空间已作为正式 Control Center 路由交付——m
 2. `/Users/zhuwei/Desktop/sapilume系统蓝图/AGENTS.md`
 3. `/Users/zhuwei/Desktop/sapilume系统蓝图/00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md`
 4. `/Users/zhuwei/Desktop/sapilume系统蓝图/CONTEXT.md`
-5. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P2详细设计/2026-08-13-Sapilume-P2可信认知与本地可靠性详细设计-v3.md`
-6. `/Users/zhuwei/Desktop/sapilume系统蓝图/03-P2实施计划/2026-08-13-Sapilume-P2可信认知与本地可靠性实施计划-v3.md`
+5. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P2详细设计/2026-08-14-Sapilume-P2首轮九Agent可信认知与本地可靠性详细设计-v4.md`
+6. `/Users/zhuwei/Desktop/sapilume系统蓝图/03-P2实施计划/2026-08-14-Sapilume-P2首轮九Agent可信认知与本地可靠性实施计划-v4.md`
 7. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-04-Sapilume完整系统设计-v1.md`
 8. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-04-Sapilume完整能力与阶段路线图-v1.md`
 9. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-05-Sapilume-Web统一设计系统与三认知空间详细设计-v1.md`

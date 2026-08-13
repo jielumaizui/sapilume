@@ -105,13 +105,13 @@ describe('sapilume-global-v1 migration family', () => {
     expect(basename(defaultMigrationsDir)).toBe('global-migrations');
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 10,
+      schema_version: 11,
     });
 
     const ledger = database.all<{
@@ -119,7 +119,7 @@ describe('sapilume-global-v1 migration family', () => {
       name: string;
       sha256: string;
     }>('SELECT version, name, sha256 FROM sl_schema_migrations ORDER BY version');
-    expect(ledger).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((version) => {
+    expect(ledger).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((version) => {
       const suffix = version === 1 ? 'global_baseline'
         : version === 2 ? 'source_contract'
           : version === 3 ? 'cognition_context_contract'
@@ -129,7 +129,8 @@ describe('sapilume-global-v1 migration family', () => {
                   : version === 7 ? 'cognition_batch_head_contract'
                     : version === 8 ? 'data_use_scope_v2_contract'
                       : version === 9 ? 'source_representation_contract'
-                        : 'native_locator_contract';
+                        : version === 10 ? 'native_locator_contract'
+                          : 'directory_binding_contract';
       const name = `${String(version).padStart(4, '0')}_${suffix}.sql`;
       return {
         version,
@@ -493,7 +494,7 @@ describe('sapilume-global-v1 migration family', () => {
          ('operation-b', 'received', 10, 10, 10)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10, 11]);
     expect(database.all(
       `SELECT command_id, target_cognition_id, final_result, final_detail_code,
               finalized_at_ms IS NOT NULL AS finalized
@@ -746,8 +747,8 @@ describe('sapilume-global-v1 migration family', () => {
       ),
     };
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 10 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 11 });
     expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
       { version: 1 },
       { version: 2 },
@@ -759,6 +760,7 @@ describe('sapilume-global-v1 migration family', () => {
       { version: 8 },
       { version: 9 },
       { version: 10 },
+      { version: 11 },
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'se_source_folders'"))
@@ -900,14 +902,15 @@ describe('sapilume-global-v1 migration family', () => {
          WHERE target_type = 'USER' AND target_key = 'user-1'`,
       ),
     }).toEqual(preservedAuthority);
-    // The v1 grant row survives 0008 as the semantically identical V2 scope.
+    // The v1 grant row survives 0008 and 0011 as the semantically identical
+    // seven-dimension V2 scope (binding backfilled as an explicit ANY).
     expect(database.all('SELECT * FROM dl_data_use_grants ORDER BY permission_id')).toEqual([{
       permission_id: 'permission-1',
       use_kind: 'CONTEXT_DELIVERY',
       user_id: 'user-1',
       scope_json: '{"agent":{"mode":"EXACT","value":"agent-1"},"source":{"mode":"ANY"},' +
         '"operation":{"mode":"ANY"},"processingLocation":{"mode":"ANY"},' +
-        '"provider":{"mode":"ANY"},"profileGeneration":{"mode":"ANY"}}',
+        '"provider":{"mode":"ANY"},"profileGeneration":{"mode":"ANY"},"binding":{"mode":"ANY"}}',
       state: 'granted',
       generation: 4,
       retention_policy: 'SESSION',
@@ -968,6 +971,34 @@ describe('sapilume-global-v1 migration family', () => {
       { name: 'evidence_span_id', notnull: 1 },
       { name: 'locator_json', notnull: 1 },
       { name: 'created_at_ms', notnull: 1 },
+    ]);
+    // 0011 publishes the directory binding contract: bindings, per-entry
+    // receipts and owner-local scan operations, plus the DIRECTORY_SYNC kind.
+    expect(database.get<{ sql: string }>(
+      `SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'se_directory_bindings'`,
+    )?.sql).toContain("CHECK (state IN ('ACTIVE', 'SUSPENDED', 'RETIRED'))");
+    expect(database.get<{ sql: string }>(
+      `SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'se_directory_entries'`,
+    )?.sql).toContain('PRIMARY KEY (binding_id, relative_path)');
+    expect(database.get<{ sql: string }>(
+      `SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'se_directory_scan_operations'`,
+    )?.sql).toContain('UNIQUE (binding_id, scan_generation)');
+    expect(
+      database
+        .all<{ name: string }>('PRAGMA table_info(se_directory_scan_operations)')
+        .map((column) => column.name),
+    ).toEqual([
+      'operation_id', 'binding_id', 'scan_generation', 'state', 'claim_token', 'lease_until_ms',
+      'attempt_count', 'next_retry_at_ms', 'root_dev', 'root_ino', 'authorization_generation',
+      'parser_fingerprint', 'deadline_at_ms', 'count_new', 'count_changed', 'count_moved',
+      'count_missing', 'count_unsupported', 'count_gap', 'last_error_code', 'started_at_ms',
+      'finished_at_ms', 'created_at_ms', 'updated_at_ms',
+    ]);
+    expect(database.all<{ use_kind: string }>(
+      `SELECT use_kind FROM dl_data_use_generations ORDER BY use_kind`,
+    ).map((row) => row.use_kind)).toEqual([
+      'CONTEXT_DELIVERY', 'DIRECTORY_SYNC', 'MODEL_PROCESSING',
+      'NEW_CONVERSATION_CAPTURE', 'NEW_FILE_IMPORT',
     ]);
   });
 
@@ -1133,7 +1164,7 @@ describe('sapilume-global-v1 migration family', () => {
        VALUES ('revision-chat', 'source-chat', 1, 'USER_PROMPT_SUBMITTED', 'COMPLETE', 1, 0, 10)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([9, 10]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([9, 10, 11]);
 
     const representations = database.all<{
       source_revision_id: string;

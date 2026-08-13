@@ -367,7 +367,7 @@ test('a real docx file imports through the bounded office worker with parsed fac
   await context.close();
 });
 
-test('the four data uses stay independent and grant/revoke persists across reload', async ({
+test('the five data uses stay independent and grant/revoke persists across reload', async ({
   browser,
 }: {
   browser: Browser;
@@ -389,23 +389,27 @@ test('the four data uses stay independent and grant/revoke persists across reloa
   const modelCard = page
     .getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: 'Cognition model processing', exact: true }) });
+  const directoryCard = page
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('heading', { name: 'Directory sync', exact: true }) });
 
-  await expect(page.getByText('Off', { exact: true })).toHaveCount(4);
-  // Only capture/context expose a standing toggle; the other two never do.
+  await expect(page.getByText('Off', { exact: true })).toHaveCount(5);
+  // Only capture/context expose a standing toggle; the other three never do.
   await expect(manualCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
   await expect(modelCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
+  await expect(directoryCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
 
   await captureCard.getByRole('button', { name: 'Turn on', exact: true }).click();
   await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
   await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
-  await expect(page.getByText('Off', { exact: true })).toHaveCount(3);
+  await expect(page.getByText('Off', { exact: true })).toHaveCount(4);
 
   await page.reload();
   await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
   await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
 
   await captureCard.getByRole('button', { name: 'Turn off', exact: true }).click();
-  await expect(page.getByText('Off', { exact: true })).toHaveCount(4);
+  await expect(page.getByText('Off', { exact: true })).toHaveCount(5);
 
   const contextToggle = contextCard.getByRole('button', { name: / · Turn on$/ });
   await contextToggle.click();

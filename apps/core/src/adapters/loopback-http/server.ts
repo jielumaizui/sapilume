@@ -15,6 +15,7 @@ import { registerDiscoveryRoutes } from './discovery-routes.js';
 import { registerHiveRoutes } from './hive-routes.js';
 import type { ControlCenterRouteContext } from './route-context.js';
 import { registerSourcesRoutes } from './sources-routes.js';
+import { registerDirectoryBindingRoutes } from './directory-bindings-routes.js';
 import { registerSystemRoutes } from './system-routes.js';
 import { registerUserControlRoutes } from './user-control-routes.js';
 import { registerWorkshopRoutes } from './workshop-routes.js';
@@ -316,6 +317,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   registerDataLifecycleRoutes(controlCenterRoutes);
   registerDiscoveryRoutes(controlCenterRoutes);
   registerSourcesRoutes(controlCenterRoutes);
+  registerDirectoryBindingRoutes(controlCenterRoutes);
   registerWorkshopRoutes(controlCenterRoutes);
   registerHiveRoutes(controlCenterRoutes);
   registerContextRoutes(controlCenterRoutes);

@@ -367,6 +367,7 @@ describe('global Support read models', () => {
         }),
       ],
       ['exact Source without an Agent', exactDataUseScope({ source: 'source-1' })],
+      ['Agent plus exact binding', exactDataUseScope({ agent: 'agent-1', binding: 'binding-1' })],
     ];
     for (const [label, scope] of shapes) {
       database.run(`DELETE FROM dl_data_use_grants`);

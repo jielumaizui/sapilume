@@ -415,6 +415,29 @@ function performanceInventory(files) {
     'apps/core/src/modules/source-evidence/worker/office-worker-parsers.test.ts'
   ] ?? '';
   const officeImportTests = files['apps/core/src/modules/source-evidence/office-file-import.test.ts'] ?? '';
+  const directoryMigration = files['db/global-migrations/0011_directory_binding_contract.sql'] ?? '';
+  const directoryContract = files['apps/core/src/modules/source-evidence/source-directory-contract.ts'] ?? '';
+  const directoryEngine = `${files['apps/core/src/modules/source-evidence/source-directory-bindings.ts'] ?? ''}\n${
+    files['apps/core/src/modules/source-evidence/source-directory-scan-reconcile.ts'] ?? ''}`;
+  const directoryTests = files['apps/core/src/adapters/sqlite/global-source-directory.test.ts'] ?? '';
+  const directoryFs = files['apps/core/src/modules/source-evidence/source-directory-scan-fs.ts'] ?? '';
+  const directoryRoutes = files['apps/core/src/adapters/loopback-http/directory-bindings-routes.ts'] ?? '';
+  const directoryRouteTests = files[
+    'apps/core/src/adapters/loopback-http/directory-bindings-routes.test.ts'
+  ] ?? '';
+  const directoryPanel = files[
+    'apps/control-center/src/features/directory-sync/DirectorySyncPanel.tsx'
+  ] ?? '';
+  const directoryClient = files['apps/control-center/src/api/directory-bindings-client.ts'] ?? '';
+  const sourcesPage = files['apps/control-center/src/pages/SourcesPage.tsx'] ?? '';
+  const dataUsePanel = files['apps/control-center/src/features/data-use/DataUsePanel.tsx'] ?? '';
+  const i18nMessages = `${files['apps/control-center/src/i18n/messages.ts'] ?? ''}\n${
+    files['apps/control-center/src/i18n/directory-sync.ts'] ?? ''}`;
+  const directoryE2e = files['tests/e2e/f2-directory-sync.spec.ts'] ?? '';
+  const serverSource = files['apps/core/src/adapters/loopback-http/server.ts'] ?? '';
+  const lifecycleContract = files['apps/core/src/modules/data-lifecycle/data-lifecycle-contract.ts'] ?? '';
+  const gardenSummary = files['apps/core/src/support/read-models/garden-summary-read-model.ts'] ?? '';
+  const sourceFacade = files['apps/core/src/modules/source-evidence/source-evidence.ts'] ?? '';
   // The main-process bundle must never load a parsing library; only the
   // worker entry's parsing module may. Tests and fixtures are not production.
   const parseLibraryOutsideWorker = Object.entries(files)
@@ -652,6 +675,119 @@ function performanceInventory(files) {
           /ratio/.test(officeParserTests) &&
           /REPLAYED/.test(officeImportTests) &&
           /removeSourceContent/.test(officeImportTests),
+      },
+      directoryContract: {
+        migration:
+          /CREATE TABLE se_directory_bindings/.test(directoryMigration) &&
+          /CREATE TABLE se_directory_entries/.test(directoryMigration) &&
+          /CREATE TABLE se_directory_scan_operations/.test(directoryMigration) &&
+          /'DIRECTORY_SYNC'/.test(directoryMigration) &&
+          /'RETIRED'/.test(directoryMigration) &&
+          /WHERE state IN \('ACTIVE', 'SUSPENDED'\)/.test(directoryMigration) &&
+          /json_set\(grant_row\.scope_json, '\$\.binding'/.test(directoryMigration) &&
+          /UNIQUE \(binding_id, scan_generation\)/.test(directoryMigration),
+        scopeDimension:
+          /'DIRECTORY_SYNC'/.test(lifecycleContract) &&
+          /binding: dataUseDimensionSchema/.test(lifecycleContract) &&
+          /dimensionCovers\(grantScope\.binding/.test(lifecycleContract) &&
+          /'\$\.binding\.mode'\) = 'ANY'/.test(gardenSummary),
+        ownerEngine:
+          /implements OwnerWorkParticipant/.test(directoryEngine) &&
+          /'MAINTENANCE' as const/.test(directoryEngine) &&
+          /isSymbolicLink/.test(directoryEngine) &&
+          /realpathSync\.native/.test(directoryEngine) &&
+          /COMPLETED_WITH_GAPS/.test(directoryEngine) &&
+          /'REVOKED'/.test(directoryEngine) &&
+          /authorizationGeneration/.test(directoryEngine) &&
+          /deleteMissingSource/.test(directoryEngine) &&
+          /retireDirectoryBinding/.test(directoryEngine) &&
+          /DIRECTORY_SCAN_ERROR_ENTRY_DRIFT/.test(directoryEngine) &&
+          /DIRECTORY_SCAN_ERROR_PARSER_FINGERPRINT/.test(directoryEngine) &&
+          /rawSegments/.test(directoryEngine) &&
+          /rawSegments/.test(directoryFs) &&
+          /normalize\('NFC'\)/.test(directoryFs) &&
+          /seenInodes/.test(directoryFs) &&
+          /readonly directorySync: SourceDirectorySync/.test(sourceFacade) &&
+          /ownerWorkRegistry\.register\(sourceEvidence\.directorySync\)/.test(coreStack) &&
+          /exactDataUseScope\(\{ binding: input\.bindingId \}\)/.test(coreStack),
+        outcomes:
+          /'UNCHANGED'/.test(directoryContract) &&
+          /'NEW_COMMITTED'/.test(directoryContract) &&
+          /'CHANGED_COMMITTED'/.test(directoryContract) &&
+          /'MOVED_COMMITTED'/.test(directoryContract) &&
+          /'MISSING_OBSERVED'/.test(directoryContract) &&
+          /'TERMINAL_UNSUPPORTED'/.test(directoryContract) &&
+          /'BLOCKING_GAP'/.test(directoryContract),
+        testProof:
+          /MOVED_COMMITTED/.test(directoryTests) &&
+          /PATH_SCOPED/.test(directoryTests) &&
+          /MISSING_OBSERVED/.test(directoryTests) &&
+          /COMPLETED_WITH_GAPS/.test(directoryTests) &&
+          /TERMINAL_UNSUPPORTED/.test(directoryTests) &&
+          /REVOKED/.test(directoryTests) &&
+          /recoverExpiredClaims/.test(directoryTests) &&
+          /DirectoryBindingInvalid/.test(directoryTests) &&
+          /DirectorySyncNotAuthorized/.test(directoryTests) &&
+          /linkSync/.test(directoryTests) &&
+          /symlinkSync/.test(directoryTests) &&
+          /retireDirectoryBinding/.test(directoryTests) &&
+          /SourceFileParseTimeout/.test(directoryTests) &&
+          /DIRECTORY_ROOT_UNAVAILABLE/.test(directoryTests) &&
+          /DIRECTORY_ENTRY_CHANGED_MID_SCAN/.test(directoryTests) &&
+          /DIRECTORY_PARSER_FINGERPRINT_DRIFT/.test(directoryTests) &&
+          /normalize\('NFD'\)/.test(directoryTests),
+        part2: (() => {
+          // Reviewed exemption (P2-01C audit minor-3): UserControl.getState()
+          // creates the single uc_users row on a virgin database by design;
+          // that singleton INSERT is not a route write and stays exempt from
+          // the GET zero-write family of checks.
+          // GET handlers must stay pure reads: every mutating service call in
+          // the routes file belongs to a POST handler. The token list covers
+          // the directory orchestration commands plus the generic write seams
+          // (activity log, grant lifecycle, owner row writes).
+          const mutatingCalls = [
+            ...directoryRoutes.matchAll(
+              /(?:authorizeBindAndScan|requestDirectoryScan|retireDirectoryBinding|previewDirectoryBinding|activityLog\.record|\.grantUse|\.revokeGrant|\.bindDirectory|upsertDirectoryEntry|deleteDirectoryEntry|insertDirectoryBinding|insertDirectoryScanOperation)\(/g,
+            ),
+          ];
+          const getZeroWrite = mutatingCalls.every((match) => {
+            const before = directoryRoutes.slice(0, match.index);
+            const lastHandler = /app\.(get|post|patch|delete)\(/g;
+            let handler = null;
+            for (const handlerMatch of before.matchAll(lastHandler)) handler = handlerMatch[1];
+            return handler === 'post';
+          });
+          return {
+            httpSurface:
+              /app\.post\('\/api\/v1\/directory-bindings\/preview'/.test(directoryRoutes) &&
+              /app\.post\('\/api\/v1\/directory-bindings'/.test(directoryRoutes) &&
+              /app\.get\('\/api\/v1\/directory-bindings'/.test(directoryRoutes) &&
+              /app\.get\('\/api\/v1\/directory-bindings\/:bindingId'/.test(directoryRoutes) &&
+              /app\.post\('\/api\/v1\/directory-bindings\/:bindingId\/scans'/.test(directoryRoutes) &&
+              /app\.post\('\/api\/v1\/directory-bindings\/:bindingId\/retire'/.test(directoryRoutes) &&
+              /registerDirectoryBindingRoutes/.test(serverSource) &&
+              /directory-bindings-contract/.test(files['apps/core/package.json'] ?? '') &&
+              getZeroWrite,
+            routeProof:
+              /directory-bindings\/preview/.test(directoryRouteTests) &&
+              /drainSourceCount/.test(directoryRouteTests) &&
+              /DIRECTORY_BINDING_UNKNOWN/.test(directoryRouteTests) &&
+              /WEB_SESSION_INVALID/.test(directoryRouteTests),
+            webSurface:
+              /DirectorySyncPanel/.test(sourcesPage) &&
+              /previewDirectoryBinding/.test(directoryClient) &&
+              /requestDirectoryScan/.test(directoryClient) &&
+              /retireDirectoryBinding/.test(directoryClient) &&
+              /dataUseDirectorySyncHint/.test(dataUsePanel) &&
+              /directoryOutcomeGap/.test(i18nMessages) &&
+              /directoryRetireConfirm/.test(i18nMessages),
+            e2eProof:
+              /Authorize and bind/.test(directoryE2e) &&
+              /Scan now/.test(directoryE2e) &&
+              /Confirm retire/.test(directoryE2e) &&
+              /CONTENT_REMOVED/.test(directoryE2e),
+          };
+        })(),
       },
     },
     contextContract: {
@@ -1048,6 +1184,22 @@ export function validateAnalysis(analysis) {
     if (!office.honestRejection) failures.push('office: honest rejection or format truth table regressed');
     if (!office.locatorOwner) failures.push('office: native locator contract or same-transaction write regressed');
     if (!office.faultProof) failures.push('office: worker fault or adversarial parser proof is incomplete');
+  }
+  if (global && entries.some((entry) => entry.version >= 11)) {
+    const directory = analysis.performance.sourceContract.directoryContract;
+    if (!directory.migration) failures.push('directory: 0011 binding/entry/scan contract or scope backfill regressed');
+    if (!directory.scopeDimension) {
+      failures.push('directory: seventh scope dimension or DIRECTORY_SYNC kind regressed');
+    }
+    if (!directory.ownerEngine) failures.push('directory: owner engine, facade delegation or wiring regressed');
+    if (!directory.outcomes) failures.push('directory: seven-value reconciliation outcome truth changed');
+    if (!directory.testProof) failures.push('directory: reconcile classification or recovery proof is incomplete');
+    if (!directory.part2.httpSurface || !directory.part2.routeProof) {
+      failures.push('directory: Part 2 HTTP surface, GET zero-write or route proof regressed');
+    }
+    if (!directory.part2.webSurface || !directory.part2.e2eProof) {
+      failures.push('directory: Part 2 Web surface or e2e proof regressed');
+    }
   }
   if (global && entries.some((entry) => entry.version >= 3)) {
     const context = analysis.performance.contextContract;

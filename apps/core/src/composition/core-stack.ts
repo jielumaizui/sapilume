@@ -57,6 +57,7 @@ import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-mod
 import { ApplicationCommandRouter } from '../application/application-command-router.js';
 import { SourceIngestion } from '../application/source-ingestion.js';
 import { SourceDeletionCommandCoordinator } from '../application/source-deletion-command.js';
+import { SourceDirectorySyncService } from '../application/source-directory-sync.js';
 import { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import { ModelProfileService } from '../application/model-profiles.js';
 import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
@@ -93,6 +94,7 @@ export interface CoreStack {
   sourceEvidence: SourceEvidence;
   sourceIngestion: SourceIngestion;
   sourceDeletionCommands: SourceDeletionCommandCoordinator;
+  sourceDirectorySync: SourceDirectorySyncService;
   configurationCatalog: ConfigurationCatalog;
   modelProfiles: ModelProfileService;
   cognition: Cognition;
@@ -424,6 +426,33 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceEvidence,
     activitySupport: supportProjection,
   });
+  // P2-01C: directory scans run as MAINTENANCE owner-local work. Eligibility
+  // is the exact-binding DIRECTORY_SYNC grant; MISSING entries drain through
+  // the existing Source deletion chain.
+  const sourceDirectorySync = new SourceDirectorySyncService({
+    transact: <T>(operation: () => T): T => database.transaction(operation),
+    dataLifecycle,
+    sourceEvidence,
+  });
+  sourceEvidence.directorySync.attach({
+    eligibility: {
+      check: (input) => {
+        const eligibility = dataLifecycle.checkEligibility({
+          useKind: 'DIRECTORY_SYNC',
+          userId: input.userId,
+          scope: exactDataUseScope({ binding: input.bindingId }),
+        });
+        return { eligible: eligibility.eligible, generation: eligibility.generation };
+      },
+    },
+    deletion: {
+      deleteMissingSource: (input) => {
+        sourceDeletionCommands.request(input);
+      },
+    },
+    retryPolicy: durableRetryPolicy,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+  });
   const commandRouter = new ApplicationCommandRouter({
     cognition,
     interactiveBudgetMs: config.cognitionCommandInteractiveBudgetMs.value,
@@ -537,6 +566,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   // Restart recovery recycles only expired owner-work leases; nothing else
   // reconstructs scheduling state at boot or after a restore switch.
   sourceEvidence.connectorCapture.recoverExpired(Date.now());
+  sourceEvidence.directorySync.recoverExpiredClaims(Date.now());
   sourceExactQuoteIndex.recoverExpiredClaims(Date.now());
   dataLifecycle.recoverExpiredClaims(Date.now());
   cognition.recoverExpiredClaims(Date.now());
@@ -574,6 +604,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const ownerWorkRegistry = new OwnerWorkRegistry();
   ownerWorkRegistry.register(captureWork);
+  ownerWorkRegistry.register(sourceEvidence.directorySync);
   ownerWorkRegistry.register(sourceExactQuoteIndex);
   ownerWorkRegistry.register(cognition);
   ownerWorkRegistry.register(dataLifecycle);
@@ -623,6 +654,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceEvidence,
     sourceIngestion,
     sourceDeletionCommands,
+    sourceDirectorySync,
     configurationCatalog,
     modelProfiles,
     agentGateway,

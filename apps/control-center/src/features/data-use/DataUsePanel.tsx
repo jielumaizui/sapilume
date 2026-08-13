@@ -4,6 +4,11 @@ import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecyc
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
+import { directoryBindingsClient } from '../../api/directory-bindings-client';
+import {
+  bindingRootPathById,
+  formatScopeBinding,
+} from '../directory-sync/directory-sync-model';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -29,6 +34,10 @@ const DATA_USE_PRESENTATION = {
     label: 'dataUseModelProcessing',
     description: 'dataUseModelProcessingDescription',
   },
+  DIRECTORY_SYNC: {
+    label: 'dataUseDirectorySync',
+    description: 'dataUseDirectorySyncDescription',
+  },
 } as const;
 
 const BOUNDARIES = [
@@ -48,6 +57,7 @@ const SCOPE_DIMENSIONS = [
   'processingLocation',
   'provider',
   'profileGeneration',
+  'binding',
 ] as const;
 
 function userWideGrant(overview: DataUseOverview) {
@@ -68,6 +78,7 @@ function grantScope(
   grant: GrantView,
   locale: Locale,
   agents: readonly ControlCenterSession['agents'][number][],
+  bindingRootPaths: ReadonlyMap<string, string>,
 ): string {
   if (SCOPE_DIMENSIONS.every((dimension) => grant.scope[dimension].mode === 'ANY')) {
     return `${t('dataUseGrantAllScope', locale)} · ${overview.useKind}`;
@@ -88,6 +99,11 @@ function grantScope(
     dimensionText('dataUseGrantLocation', grant.scope.processingLocation),
     dimensionText('dataUseGrantProvider', grant.scope.provider),
     dimensionText('dataUseGrantProfile', grant.scope.profileGeneration),
+    `${t('dataUseGrantBinding', locale)} ${formatScopeBinding(
+      grant.scope.binding,
+      bindingRootPaths,
+      t('dataUseScopeAny', locale),
+    )}`,
   ].join(' · ');
 }
 
@@ -112,7 +128,19 @@ export function DataUsePanel({
   const [runs, setRuns] = useState<Awaited<ReturnType<typeof dataLifecycleClient.agentRuns>>['runs']>([]);
   const [runError, setRunError] = useState<unknown | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
+  const [bindingRootPaths, setBindingRootPaths] = useState<ReadonlyMap<string, string>>(new Map());
   const agents = session?.agents ?? [];
+
+  useEffect(() => {
+    let active = true;
+    void directoryBindingsClient.directoryBindings().then(
+      (response) => active && setBindingRootPaths(bindingRootPathById(response.bindings)),
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -202,7 +230,7 @@ export function DataUsePanel({
                               grant.state === 'granted' ? 'dataUseGrantActive' : 'dataUseGrantRevoked',
                               locale,
                             )}</strong>
-                            <span>{grantScope(overview, grant, locale, agents)}</span>
+                            <span>{grantScope(overview, grant, locale, agents, bindingRootPaths)}</span>
                             <small>{t('dataUseGrantUpdated', locale)} {formattedGrantUpdate(grant.updatedAtMs, locale)}</small>
                           </div>
                           {grant.state !== 'granted' ? null : (
@@ -273,7 +301,9 @@ export function DataUsePanel({
                   <p className={styles.permissionHint}>
                     {overview.useKind === 'NEW_FILE_IMPORT'
                       ? t('dataUseManualFileHint', locale)
-                      : t('dataUseModelProcessingHint', locale)}
+                      : overview.useKind === 'DIRECTORY_SYNC'
+                        ? t('dataUseDirectorySyncHint', locale)
+                        : t('dataUseModelProcessingHint', locale)}
                   </p>
                 )}
                 <details className={styles.technicalDetails}>
