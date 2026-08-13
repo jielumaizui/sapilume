@@ -9,6 +9,7 @@ import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
 import { defaultMigrationsDir } from '../composition/paths.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { SourceIngestion, type ImportManualFileCommand } from './source-ingestion.js';
@@ -35,7 +36,7 @@ function harness() {
     grantFileImportUse: ({ userId, operationId }) => dataLifecycle.grantUse({
       useKind: 'NEW_FILE_IMPORT',
       userId,
-      operationId,
+      scope: exactDataUseScope({ operation: operationId }),
     }),
     enqueueDistillation: ({ sourceRevisionId }) => {
       enqueueCount += 1;
@@ -118,6 +119,19 @@ describe('global SourceIngestion composition', () => {
        WHERE revision.source_revision_id = ?`,
       result.sourceRevisionId,
     )?.payload).toEqual(canonical);
+    expect(database.get(
+      `SELECT parser_id, parser_version, input_byte_length, input_sha256,
+              output_sha256, warnings_json
+       FROM se_source_representations WHERE source_revision_id = ?`,
+      result.sourceRevisionId,
+    )).toEqual({
+      parser_id: 'markdown',
+      parser_version: 1,
+      input_byte_length: original.byteLength,
+      input_sha256: createHash('sha256').update(original).digest('hex'),
+      output_sha256: createHash('sha256').update(canonical).digest('hex'),
+      warnings_json: '["UTF8_BOM_STRIPPED"]',
+    });
 
     const parts = ['A\u0301', '中文🙂', 'last\r\n'];
     const firstEnd = Buffer.byteLength(parts[0]!, 'utf8');
@@ -175,7 +189,12 @@ describe('global SourceIngestion composition', () => {
         expect.objectContaining({ code: testCase.code }),
       );
     }
-    for (const table of ['se_sources', 'se_import_receipts', 'dl_data_use_grants'] as const) {
+    for (const table of [
+      'se_sources',
+      'se_import_receipts',
+      'se_source_representations',
+      'dl_data_use_grants',
+    ] as const) {
       expect(database.get<{ count: number }>(`SELECT count(*) AS count FROM ${table}`)?.count).toBe(0);
     }
   });

@@ -7,6 +7,7 @@ import {
   DataUseRevokeCommandSchema,
   DataUsesCommandResponseSchema,
 } from './contracts/data-lifecycle.js';
+import { DATA_USE_DIMENSION_ANY } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { dataUseOverviews } from './browser-view-mappers.js';
 import type { VerticalRouteContext } from './route-context.js';
 import { AgentRuntimeRunUnknown } from '../../modules/agent-runtime/agent-runtime.js';
@@ -31,28 +32,43 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
     try {
       options.transaction(() => {
         if (
-          parsed.data.agentRegistrationId !== null
-          && options.userControl.getAgentConnection(parsed.data.agentRegistrationId) === null
+          parsed.data.agent.mode === 'EXACT'
+          && options.userControl.getAgentConnection(parsed.data.agent.value) === null
         ) {
-          throw new AgentRegistrationUnknown(parsed.data.agentRegistrationId);
+          throw new AgentRegistrationUnknown(parsed.data.agent.value);
         }
         if (parsed.data.useKind === 'MODEL_PROCESSING') {
+          // The command schema already proved the full EXACT provider scope.
+          const { processingLocation, provider, profileGeneration } = parsed.data;
+          if (
+            processingLocation.mode !== 'EXACT'
+            || provider.mode !== 'EXACT'
+            || profileGeneration.mode !== 'EXACT'
+          ) {
+            throw new Error('model processing grant lost its exact provider scope');
+          }
           const profile = options.userControl
             .listCognitionModelProfiles()
-            .find((candidate) => candidate.profileId === parsed.data.providerId);
-          if (profile === undefined) throw new ModelProfileUnknown(parsed.data.providerId ?? '');
+            .find((candidate) => candidate.profileId === provider.value);
+          if (profile === undefined) throw new ModelProfileUnknown(provider.value);
           if (
-            profile.processingLocation !== parsed.data.processingLocation
-            || profile.generation !== parsed.data.profileGeneration
+            profile.processingLocation !== processingLocation.value
+            || profile.generation !== profileGeneration.value
           ) {
             throw new ModelProfileGenerationConflict(profile.profileId);
           }
         }
         const created = options.dataLifecycle.grantUse({
-          ...parsed.data,
+          useKind: parsed.data.useKind,
           userId: options.userControl.getState().userId,
-          sourceId: null,
-          operationId: null,
+          scope: {
+            agent: parsed.data.agent,
+            source: DATA_USE_DIMENSION_ANY,
+            operation: DATA_USE_DIMENSION_ANY,
+            processingLocation: parsed.data.processingLocation,
+            provider: parsed.data.provider,
+            profileGeneration: parsed.data.profileGeneration,
+          },
           retentionPolicy: 'KEEP_UNTIL_USER_DELETES',
         });
         options.activityLog.record(

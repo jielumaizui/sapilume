@@ -701,7 +701,6 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
         displayName: `cascade-${index}.txt`,
         permissionGeneration: 1,
         originalBytes: bytes,
-        canonicalBytes: bytes,
         target: null,
         receivedAtMs: 400_000 + index,
       }));

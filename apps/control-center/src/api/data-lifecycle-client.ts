@@ -7,6 +7,12 @@ import {
 } from '@sapilume/core/control-center/data-lifecycle-contract';
 import { BrowserSessionTransport, browserSessionTransport } from './transport';
 
+type Dimension<V> = { mode: 'ANY' } | { mode: 'EXACT'; value: V };
+
+function dimension<V>(value: V | undefined): Dimension<V> {
+  return value === undefined ? { mode: 'ANY' } : { mode: 'EXACT', value };
+}
+
 export class DataLifecycleClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
 
@@ -40,10 +46,10 @@ export class DataLifecycleClient {
       async () => DataUsesCommandResponseSchema.parse(
         await this.transport.command('/api/v1/data-use-grants', {
           useKind,
-          agentRegistrationId: scope?.agentRegistrationId ?? null,
-          processingLocation: scope?.processingLocation ?? null,
-          providerId: scope?.providerId ?? null,
-          profileGeneration: scope?.profileGeneration ?? null,
+          agent: dimension(scope?.agentRegistrationId),
+          processingLocation: dimension(scope?.processingLocation),
+          provider: dimension(scope?.providerId),
+          profileGeneration: dimension(scope?.profileGeneration),
         }),
       ).dataUses,
     );

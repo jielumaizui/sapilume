@@ -131,13 +131,17 @@ describe('Project-free connector v13 wire', () => {
 
     const grant = {
       useKind: 'NEW_CONVERSATION_CAPTURE',
-      agentRegistrationId: null,
-      processingLocation: null,
-      providerId: null,
-      profileGeneration: null,
+      agent: { mode: 'ANY' },
+      processingLocation: { mode: 'ANY' },
+      provider: { mode: 'ANY' },
+      profileGeneration: { mode: 'ANY' },
     } as const;
     expect(DataUseGrantCommandSchema.safeParse(grant).success).toBe(true);
     expect(DataUseGrantCommandSchema.safeParse({ ...grant, projectId: null }).success).toBe(false);
+    expect(DataUseGrantCommandSchema.safeParse({
+      ...grant,
+      agent: null,
+    }).success).toBe(false);
     expect(DataUseGrantCommandSchema.safeParse({
       ...grant,
       useKind: 'CONTEXT_DELIVERY',
@@ -145,8 +149,32 @@ describe('Project-free connector v13 wire', () => {
     expect(DataUseGrantCommandSchema.safeParse({
       ...grant,
       useKind: 'CONTEXT_DELIVERY',
-      agentRegistrationId: 'agent-1',
+      agent: { mode: 'EXACT', value: 'agent-1' },
     }).success).toBe(true);
+    // Model processing must carry the full EXACT location/provider/generation triple.
+    expect(DataUseGrantCommandSchema.safeParse({
+      useKind: 'MODEL_PROCESSING',
+      processingLocation: { mode: 'EXACT', value: 'REMOTE' },
+      provider: { mode: 'EXACT', value: 'provider-1' },
+      profileGeneration: { mode: 'EXACT', value: 2 },
+    }).success).toBe(true);
+    for (const incomplete of [
+      { processingLocation: { mode: 'ANY' } },
+      { provider: { mode: 'ANY' } },
+      { profileGeneration: { mode: 'ANY' } },
+    ]) {
+      expect(DataUseGrantCommandSchema.safeParse({
+        useKind: 'MODEL_PROCESSING',
+        processingLocation: { mode: 'EXACT', value: 'REMOTE' },
+        provider: { mode: 'EXACT', value: 'provider-1' },
+        profileGeneration: { mode: 'EXACT', value: 2 },
+        ...incomplete,
+      }).success).toBe(false);
+    }
+    expect(DataUseGrantCommandSchema.safeParse({
+      ...grant,
+      provider: { mode: 'EXACT', value: 'provider-1' },
+    }).success).toBe(false);
 
     const deleteCommand = {
       mode: 'DELETE_SOURCE_KEEP_COGNITION',

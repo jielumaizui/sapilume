@@ -1,6 +1,14 @@
 import { z } from 'zod';
+import { SOURCE_IMPORT_FORMATS } from '../../../modules/source-evidence/source-import-formats.js';
 import { DataUseOverviewSchema } from './data-lifecycle.js';
 import { ReadModelMetaSchema } from './read-model.js';
+
+/** The importable file formats, owned by the SourceEvidence parser registry. */
+export { SOURCE_IMPORT_FORMATS };
+export const SOURCE_IMPORT_ACCEPT = [
+  ...SOURCE_IMPORT_FORMATS.map((format) => `.${format.fileExtension}`),
+  ...new Set(SOURCE_IMPORT_FORMATS.flatMap((format) => format.mediaTypes)),
+].join(',');
 
 const SourceOrganizationNameCommandSchema = z.string().max(512).refine(
   (value) => {

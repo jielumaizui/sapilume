@@ -1,4 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import {
+  dataUseGrantCovers,
+  exactDataUseScope,
+  parseDataUseScopeJson,
+} from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { SqliteDatabase } from './database.js';
 import type {
   ContextExplanationSummary,
@@ -27,18 +32,22 @@ export class SqliteContextRepository implements ContextRepository {
       `SELECT current_generation FROM dl_data_use_generations
        WHERE use_kind = 'CONTEXT_DELIVERY'`,
     )?.current_generation;
-    if (permissionGeneration !== prepared.request.contextPermissionGeneration || this.db.get(
-      `SELECT 1 FROM dl_data_use_grants
+    if (permissionGeneration !== prepared.request.contextPermissionGeneration) return 'REJECTED';
+    // Owner-direct recheck: the exact receiving-Agent grant the request was
+    // authorized under must still be granted at the same generation.
+    const grants = this.db.all<{ scope_json: string }>(
+      `SELECT scope_json FROM dl_data_use_grants
        WHERE use_kind = 'CONTEXT_DELIVERY' AND state = 'granted'
-         AND user_id = ? AND agent_registration_id = ?
-         AND generation = ?
-         AND source_id IS NULL AND operation_id IS NULL
-         AND processing_location IS NULL AND provider_id IS NULL AND profile_generation IS NULL
-       LIMIT 1`,
+         AND user_id = ? AND generation = ?`,
       prepared.request.userId,
-      prepared.request.agentRegistrationId,
       prepared.request.contextPermissionGeneration,
-    ) === undefined) return 'REJECTED';
+    );
+    const requestScope = exactDataUseScope({ agent: prepared.request.agentRegistrationId });
+    if (!grants.some((row) => dataUseGrantCovers(
+      'CONTEXT_DELIVERY',
+      parseDataUseScopeJson(row.scope_json),
+      requestScope,
+    ))) return 'REJECTED';
     const owner = this.db.get<{ watermark: number; context_watermark: number }>(
       `SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1`,
     );

@@ -445,6 +445,36 @@ export class SqliteSourceEvidenceRepository
     );
   }
 
+  insertSourceRepresentation(input: {
+    sourceRevisionId: string;
+    parserId: string;
+    parserVersion: number;
+    inputByteLength: number;
+    inputSha256: string;
+    outputContentObjectId: string;
+    outputSha256: string;
+    warnings: readonly string[];
+    createdAtMs: number;
+  }): void {
+    this.db.run(
+      `INSERT INTO se_source_representations (
+         representation_id, source_revision_id, parser_id, parser_version,
+         input_byte_length, input_sha256, output_content_object_id, output_sha256,
+         warnings_json, created_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      randomUUID(),
+      input.sourceRevisionId,
+      input.parserId,
+      input.parserVersion,
+      input.inputByteLength,
+      withoutPrefix(input.inputSha256),
+      input.outputContentObjectId,
+      withoutPrefix(input.outputSha256),
+      JSON.stringify(input.warnings),
+      input.createdAtMs,
+    );
+  }
+
   markSourceDeletePending(sourceId: string, expectedGeneration: number): boolean {
     const changed = this.db.run(
       `UPDATE se_sources

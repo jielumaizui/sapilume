@@ -5,6 +5,7 @@ import {
   type CognitionModelPort,
 } from '../modules/cognition/cognition-model-port.js';
 import type { DataEligibilityPort } from '../modules/data-lifecycle/data-lifecycle.js';
+import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { ModelProfileUnknown } from '../modules/user-control/user-control.js';
 import type {
   CognitionModelProfile,
@@ -388,15 +389,12 @@ export class ModelProfileService {
   ): boolean {
     return this.dependencies.dataLifecycle.checkEligibility({
       useKind: 'MODEL_PROCESSING',
-      scope: {
-        userId: this.dependencies.userControl.getState().userId,
-        agentRegistrationId: null,
-        sourceId: null,
-        operationId: null,
+      userId: this.dependencies.userControl.getState().userId,
+      scope: exactDataUseScope({
         processingLocation,
-        providerId: profile.profileId,
+        provider: profile.profileId,
         profileGeneration: profile.generation,
-      },
+      }),
     }).eligible;
   }
 

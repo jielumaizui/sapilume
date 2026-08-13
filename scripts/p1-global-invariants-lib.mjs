@@ -416,6 +416,10 @@ function performanceInventory(files) {
   ] ?? '';
   const contextPoolTests = files['apps/core/src/modules/context/context-worker-pool.test.ts'] ?? '';
   const contextRepository = files['apps/core/src/adapters/sqlite/context-repository.ts'] ?? '';
+  const contextGrantRecheck = contextRepository.match(
+    /finalRecheck\([\s\S]{0,1600}?return 'INDEX_STALE'/,
+  )?.[0] ?? '';
+  const dataLifecycleOwner = files['apps/core/src/modules/data-lifecycle/data-lifecycle.ts'] ?? '';
   const contextOwner = files['apps/core/src/modules/context/context.ts'] ?? '';
   const agentRuntime = files['apps/core/src/modules/agent-runtime/agent-runtime.ts'] ?? '';
   const agentRuntimeContract = files[
@@ -636,15 +640,18 @@ function performanceInventory(files) {
         /use_kind = 'CONTEXT_DELIVERY'/.test(contextRepository) &&
         /owner\.context_watermark !== prepared\.contextWatermark/.test(contextRepository),
       exactGrantRecheck:
-        /FROM dl_data_use_grants/.test(contextRepository) &&
-        /state = 'granted'/.test(contextRepository) &&
-        /user_id = \? AND agent_registration_id = \?/.test(contextRepository) &&
-        /generation = \?/.test(contextRepository) &&
-        /prepared\.request\.userId[\s\S]{0,160}prepared\.request\.agentRegistrationId[\s\S]{0,160}prepared\.request\.contextPermissionGeneration/.test(
-          contextRepository,
-        ) &&
-        /this\.db\.get\([\s\S]{0,900}FROM dl_data_use_grants[\s\S]{0,900}=== undefined/.test(
-          contextRepository,
+        /FROM dl_data_use_grants/.test(contextGrantRecheck) &&
+        /use_kind = 'CONTEXT_DELIVERY' AND state = 'granted'/.test(contextGrantRecheck) &&
+        /user_id = \?/.test(contextGrantRecheck) &&
+        /generation = \?/.test(contextGrantRecheck) &&
+        /dataUseGrantCovers\(\s*'CONTEXT_DELIVERY'/.test(contextGrantRecheck) &&
+        /prepared\.request\.userId/.test(contextGrantRecheck) &&
+        /prepared\.request\.agentRegistrationId/.test(contextGrantRecheck) &&
+        /prepared\.request\.contextPermissionGeneration/.test(contextGrantRecheck) &&
+        !/agent_registration_id|IS NULL|IS \?|=== null \|\|/.test(contextGrantRecheck) &&
+        /dataUseGrantCovers\(/.test(dataLifecycleOwner) &&
+        !/grant\.(?:agentRegistrationId|sourceId|operationId|processingLocation|providerId|profileGeneration)/.test(
+          dataLifecycleOwner,
         ),
       timeoutZeroWrites:
         /readonly transient: true/.test(agentRuntime) &&

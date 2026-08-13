@@ -76,8 +76,9 @@ export async function buildCanonicalSourceCorpus(
             mode: 'IMPORT_ONLY',
             displayName: `corpus-${index}.txt`,
             permissionGeneration: 1,
+            fileName: `corpus-${index}.txt`,
+            declaredMimeType: 'text/plain',
             originalBytes: bytes,
-            canonicalBytes: bytes,
             target: null,
             receivedAtMs: index + 100,
           });

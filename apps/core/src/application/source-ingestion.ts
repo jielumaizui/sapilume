@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { isUtf8 } from 'node:buffer';
 import { scheduler } from 'node:timers/promises';
 import { z } from 'zod';
 import type {
@@ -7,12 +6,11 @@ import type {
   SourceCommitResult,
 } from '../modules/source-evidence/source-evidence-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
-
-/** The extension/MIME contract: UTF-8 .txt/.md only (detailed design §7.4). */
-const EXTENSION_MIME_WHITELIST: Readonly<Record<string, readonly string[]>> = {
-  txt: ['text/plain'],
-  md: ['text/markdown', 'text/plain'],
-};
+import { SourceFileImportInvalid } from '../modules/source-evidence/source-evidence-values.js';
+import {
+  SOURCE_PARSE_WARNING_UTF8_BOM_STRIPPED,
+  SourceParserRegistry,
+} from '../modules/source-evidence/source-parsers.js';
 
 export const ImportManualFileCommandSchema = z
   .object({
@@ -47,15 +45,6 @@ export interface SourceFileImportResult {
   readonly transformCode: 'IDENTITY' | 'UTF8_BOM_STRIPPED';
 }
 
-export class SourceFileImportInvalid extends Error {
-  readonly code = 'SOURCE_FILE_IMPORT_INVALID';
-
-  constructor(detail: string) {
-    super(`The file import is invalid: ${detail}`);
-    this.name = 'SourceFileImportInvalid';
-  }
-}
-
 export class SourceFileTooLarge extends Error {
   readonly code = 'FILE_TOO_LARGE';
 
@@ -64,8 +53,6 @@ export class SourceFileTooLarge extends Error {
     this.name = 'SourceFileTooLarge';
   }
 }
-
-const UTF8_BOM = [0xef, 0xbb, 0xbf] as const;
 
 /** The file import coordination the composition root wires in. */
 export interface FileImportDependencies {
@@ -130,39 +117,24 @@ export class SourceIngestion {
     }
     const input = parsed.data;
 
-    // The basename's extension and the declared MIME must agree; anything
-    // else (including a mismatched pair) is rejected before any byte read.
+    // The basename doubles as the display name; the parser registry owns the
+    // extension/MIME pairing and every byte-level validation. Format pairing
+    // is cheap metadata, so it is rejected here before the size check (the
+    // same rejection order the pre-registry path had); prepare re-resolves
+    // the parser when it parses the bytes.
     const baseName = input.fileName.replaceAll('\\', '/').split('/').pop() ?? '';
     if (Buffer.byteLength(baseName, 'utf8') > 512) {
       throw new SourceFileImportInvalid('the file name exceeds 512 UTF-8 bytes');
     }
-    const extension = /\.([a-z0-9]+)$/i.exec(baseName)?.[1]?.toLowerCase();
-    const declaredMime = input.declaredContentType.split(';', 1)[0]?.trim().toLowerCase();
-    const allowedMimes = extension === undefined ? undefined : EXTENSION_MIME_WHITELIST[extension];
-    if (allowedMimes === undefined || !allowedMimes.includes(declaredMime ?? '')) {
-      throw new SourceFileImportInvalid(
-        `only UTF-8 .txt/.md with a matching text media type can be imported (got ${baseName} / ${declaredMime})`,
-      );
-    }
+    SourceParserRegistry.resolve({
+      fileName: input.fileName,
+      declaredMimeType: input.declaredContentType,
+    });
     if (input.bytes.length > input.maxSizeBytes) {
       throw new SourceFileTooLarge(input.maxSizeBytes);
     }
-    if (!isUtf8(input.bytes)) {
-      throw new SourceFileImportInvalid('the file is not valid UTF-8');
-    }
-    if (input.bytes.length === 0) {
-      throw new SourceFileImportInvalid('the file is empty');
-    }
-
-    const hasBom =
-      input.bytes.length >= UTF8_BOM.length &&
-      UTF8_BOM.every((byte, index) => input.bytes[index] === byte);
-    const canonical = hasBom ? input.bytes.subarray(UTF8_BOM.length) : input.bytes;
-    if (canonical.length === 0) {
-      throw new SourceFileImportInvalid('the file is empty after removing the UTF-8 BOM');
-    }
     // Enter a timer turn between the HTTP byte-validation phase and the
-    // SourceEvidence-owned hashing/span phase.
+    // SourceEvidence-owned parse/hash/span phase.
     await scheduler.wait(0);
     const fileImport = this.fileImport;
     const generatedFileOriginId = input.target === null ? randomUUID() : null;
@@ -173,20 +145,21 @@ export class SourceIngestion {
       mode: input.mode,
       userId: input.userId,
       displayName: baseName,
+      fileName: input.fileName,
+      declaredMimeType: input.declaredContentType,
       originalBytes: input.bytes,
-      canonicalBytes: canonical,
       target: input.target,
       receivedAtMs: Date.now(),
     });
     // Content facts only; the canonical text itself is never a result field.
     const facts = {
       originalSha256: prepared.originalSha256,
-      originalByteLength: input.bytes.length,
+      originalByteLength: prepared.originalByteLength,
       canonicalSha256: prepared.canonicalSha256,
-      canonicalByteLength: canonical.length,
-      transformCode: (hasBom ? 'UTF8_BOM_STRIPPED' : 'IDENTITY') as
-        | 'UTF8_BOM_STRIPPED'
-        | 'IDENTITY',
+      canonicalByteLength: prepared.command.canonicalBytes.length,
+      transformCode: (prepared.warnings.includes(SOURCE_PARSE_WARNING_UTF8_BOM_STRIPPED)
+        ? 'UTF8_BOM_STRIPPED'
+        : 'IDENTITY') as 'UTF8_BOM_STRIPPED' | 'IDENTITY',
     };
     return fileImport.transact(() => {
       const existing = this.sourceEvidence.findImportByRequestId(input.importRequestId);

@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
+import {
+  canonicalDataUseScopeJson,
+  exactDataUseScope,
+} from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { GlobalDiscoveryReadModel } from './global-discovery-read-model.js';
 import { GardenSummaryReadModel } from './garden-summary-read-model.js';
 
@@ -26,14 +30,15 @@ function setup(): { db: SqliteDatabase; discovery: GlobalDiscoveryReadModel } {
     INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1);
     INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1);
     UPDATE dl_data_use_generations SET current_generation=1 WHERE use_kind='CONTEXT_DELIVERY';
-    INSERT INTO dl_data_use_grants (
-      permission_id, use_kind, user_id, agent_registration_id, source_id, operation_id,
-      processing_location, provider_id, profile_generation, state, generation,
-      retention_policy, created_at_ms, updated_at_ms
-    ) VALUES (
-      'grant-1', 'CONTEXT_DELIVERY', 'user-1', 'agent-1', NULL, NULL,
-      NULL, NULL, NULL, 'granted', 1, 'SESSION', 1, 1
-    );
+  `);
+  db.run(
+    `INSERT INTO dl_data_use_grants (
+       permission_id, use_kind, user_id, scope_json, state, generation,
+       retention_policy, created_at_ms, updated_at_ms
+     ) VALUES ('grant-1', 'CONTEXT_DELIVERY', 'user-1', ?, 'granted', 1, 'SESSION', 1, 1)`,
+    canonicalDataUseScopeJson(exactDataUseScope({ agent: 'agent-1' })),
+  );
+  db.exec(`
     INSERT INTO se_sources (
       source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
       source_generation, lifecycle_state, created_at_ms

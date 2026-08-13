@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：Sapilume P1 全局认知空间局部重构的 P1R-00—09 已完成产品实现、重构、全量审核与隔离自动化验证。最后一个 P1 行为提交是 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`；其后提交只同步文档，活动代码仍是 `sapilume-global-v1` / Connector v13。P2-00A 基线、P2-00B 七 Agent 官方/本机 discovery 与 OpenCode/Hermes/Cline 常规 native TUI 合成实证、P2-00C v3 权威切换及测试产生物清理均已完成；产品纵向切片尚未开始。按用户最新指令，本轮只同步 P1 与系统文档，P2 产品实现暂停，必须等待新的明确恢复指令。实际 reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 均未执行，仍是独立边界。
+> 当前活动状态：Sapilume P1 全局认知空间局部重构的 P1R-00—09 已完成产品实现、重构、全量审核与隔离自动化验证。最后一个 P1 行为提交是 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`。P2 产品实施已由用户在 2026-08-13 会话明确恢复；P2-01A（DataUseScopeV2 + SourceRepresentation/parser registry + text/Markdown consumer）已完成，活动 schema 前进到 `sapilume-global-v1` migration `0001`—`0009`，Connector 仍为 v13。后续切片按 v3 计划 P2-01B → … → P2-06 → P2-INTEGRATED 依序推进，每切片协议与授权边界见蓝图执行交接。P2 执行事实记录于 `docs/p2-execution-record.md`。实际 reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
 
 ## 权威输入
 
@@ -17,7 +17,7 @@
 
 ## 当前实施边界
 
-- 当前只允许文档同步；不得开始 P2 产品代码、schema、测试或安装路径修改。用户明确恢复后，才严格按 P2 v3 的 `P2-00 → P2-01 → … → P2-06` 与纵向子切片推进；每个切片先冻结完整问题分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
+- P2 产品实施已恢复并按 v3 计划推进：P2-01A 已完成（见 `docs/p2-execution-record.md`）。每个切片先冻结完整问题分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
 - v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；七 Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
 - 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。
 - 旧 P1-F0/F1 已完成记录只作能力与回归分母，见 `docs/f1-execution-record.md`；不是当前 schema 或治理入口。

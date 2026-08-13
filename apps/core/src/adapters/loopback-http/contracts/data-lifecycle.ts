@@ -1,19 +1,15 @@
 import { z } from 'zod';
 import {
+  DATA_USE_DIMENSION_ANY,
   DataUseKindSchema,
-  ProcessingLocationSchema,
   DataUseRetentionPolicySchema,
+  DataUseScopeSchema,
 } from '../../../modules/data-lifecycle/data-lifecycle-contract.js';
 
 export const DataUseGrantViewSchema = z.object({
   permissionId: z.string().min(1),
   useKind: DataUseKindSchema,
-  agentRegistrationId: z.string().min(1).nullable(),
-  sourceId: z.string().min(1).nullable(),
-  operationId: z.string().min(1).nullable(),
-  processingLocation: ProcessingLocationSchema.nullable(),
-  providerId: z.string().min(1).nullable(),
-  profileGeneration: z.number().int().min(1).nullable(),
+  scope: DataUseScopeSchema,
   state: z.enum(['granted', 'revoked']),
   generation: z.number().int().min(1),
   retentionPolicy: DataUseRetentionPolicySchema,
@@ -30,34 +26,36 @@ export const DataUseOverviewSchema = z.object({
 }).strict();
 export type DataUseOverview = z.infer<typeof DataUseOverviewSchema>;
 
+const scopeShape = DataUseScopeSchema.shape;
+
 export const DataUseGrantCommandSchema = z.object({
   useKind: DataUseKindSchema,
-  agentRegistrationId: z.string().min(1).nullable().default(null),
-  processingLocation: ProcessingLocationSchema.nullable().default(null),
-  providerId: z.string().min(1).nullable().default(null),
-  profileGeneration: z.number().int().min(1).nullable().default(null),
+  agent: scopeShape.agent.default(DATA_USE_DIMENSION_ANY),
+  processingLocation: scopeShape.processingLocation.default(DATA_USE_DIMENSION_ANY),
+  provider: scopeShape.provider.default(DATA_USE_DIMENSION_ANY),
+  profileGeneration: scopeShape.profileGeneration.default(DATA_USE_DIMENSION_ANY),
 }).strict().superRefine((command, context) => {
   const isModel = command.useKind === 'MODEL_PROCESSING';
-  if (command.useKind === 'CONTEXT_DELIVERY' && command.agentRegistrationId === null) {
+  if (command.useKind === 'CONTEXT_DELIVERY' && command.agent.mode !== 'EXACT') {
     context.addIssue({
       code: 'custom',
-      path: ['agentRegistrationId'],
+      path: ['agent'],
       message: 'context delivery requires one receiving Agent registration',
     });
   }
-  const completeModelScope = command.processingLocation !== null
-    && command.providerId !== null
-    && command.profileGeneration !== null;
+  const completeModelScope = command.processingLocation.mode === 'EXACT'
+    && command.provider.mode === 'EXACT'
+    && command.profileGeneration.mode === 'EXACT';
   if (isModel && !completeModelScope) {
     context.addIssue({
       code: 'custom',
-      path: ['providerId'],
+      path: ['provider'],
       message: 'model processing requires the exact location, provider and profile generation',
     });
   }
-  if (!isModel && (command.processingLocation !== null
-    || command.providerId !== null
-    || command.profileGeneration !== null)) {
+  if (!isModel && (command.processingLocation.mode === 'EXACT'
+    || command.provider.mode === 'EXACT'
+    || command.profileGeneration.mode === 'EXACT')) {
     context.addIssue({
       code: 'custom',
       path: ['useKind'],

@@ -16,19 +16,121 @@ export type ProcessingLocation = z.infer<typeof ProcessingLocationSchema>;
 export const DataUseRetentionPolicySchema = z.enum(['KEEP_UNTIL_USER_DELETES']);
 export type DataUseRetentionPolicy = z.infer<typeof DataUseRetentionPolicySchema>;
 
+/**
+ * One grant-scope dimension. ANY is a named choice the caller makes explicitly;
+ * it is never inferred from a null or omitted value.
+ */
+export type DataUseScopeDimension<V> =
+  | { readonly mode: 'ANY' }
+  | { readonly mode: 'EXACT'; readonly value: V };
+
+function dataUseDimensionSchema<Value extends z.ZodTypeAny>(value: Value) {
+  return z.union([
+    z.object({ mode: z.literal('ANY') }).strict(),
+    z.object({ mode: z.literal('EXACT'), value }).strict(),
+  ]);
+}
+
+export const DATA_USE_DIMENSION_ANY = { mode: 'ANY' } as const;
+
 /** The complete global scope a consumer asks DataLifecycle to authorize. */
 export const DataUseScopeSchema = z
   .object({
-    userId: z.string().min(1),
-    agentRegistrationId: z.string().min(1).nullable(),
-    sourceId: z.string().min(1).nullable(),
-    operationId: z.string().min(1).nullable(),
-    processingLocation: ProcessingLocationSchema.nullable(),
-    providerId: z.string().min(1).nullable(),
-    profileGeneration: z.number().int().min(1).nullable(),
+    agent: dataUseDimensionSchema(z.string().min(1)),
+    source: dataUseDimensionSchema(z.string().min(1)),
+    operation: dataUseDimensionSchema(z.string().min(1)),
+    processingLocation: dataUseDimensionSchema(ProcessingLocationSchema),
+    provider: dataUseDimensionSchema(z.string().min(1)),
+    profileGeneration: dataUseDimensionSchema(z.number().int().min(1)),
   })
   .strict();
 export type DataUseScope = z.infer<typeof DataUseScopeSchema>;
+
+export function dataUseScopeAllAny(): DataUseScope {
+  return {
+    agent: DATA_USE_DIMENSION_ANY,
+    source: DATA_USE_DIMENSION_ANY,
+    operation: DATA_USE_DIMENSION_ANY,
+    processingLocation: DATA_USE_DIMENSION_ANY,
+    provider: DATA_USE_DIMENSION_ANY,
+    profileGeneration: DATA_USE_DIMENSION_ANY,
+  };
+}
+
+/** Lists the EXACT dimensions; every omitted dimension is explicitly ANY. */
+export function exactDataUseScope(input: {
+  agent?: string;
+  source?: string;
+  operation?: string;
+  processingLocation?: ProcessingLocation;
+  provider?: string;
+  profileGeneration?: number;
+}): DataUseScope {
+  return {
+    agent: input.agent === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.agent },
+    source: input.source === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.source },
+    operation: input.operation === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.operation },
+    processingLocation: input.processingLocation === undefined
+      ? DATA_USE_DIMENSION_ANY
+      : { mode: 'EXACT', value: input.processingLocation },
+    provider: input.provider === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.provider },
+    profileGeneration: input.profileGeneration === undefined
+      ? DATA_USE_DIMENSION_ANY
+      : { mode: 'EXACT', value: input.profileGeneration },
+  };
+}
+
+function dimensionCovers<V>(
+  grant: DataUseScopeDimension<V>,
+  request: DataUseScopeDimension<V>,
+): boolean {
+  return grant.mode === 'ANY' || (request.mode === 'EXACT' && grant.value === request.value);
+}
+
+/**
+ * A grant covers a request when every dimension is ANY on the grant or matches
+ * the request's EXACT value. CONTEXT_DELIVERY never inherits a wildcard Agent:
+ * both sides must name the same receiving Agent registration.
+ */
+export function dataUseGrantCovers(
+  useKind: DataUseKind,
+  grantScope: DataUseScope,
+  requestScope: DataUseScope,
+): boolean {
+  if (
+    useKind === 'CONTEXT_DELIVERY' &&
+    (grantScope.agent.mode !== 'EXACT' ||
+      requestScope.agent.mode !== 'EXACT' ||
+      grantScope.agent.value !== requestScope.agent.value)
+  ) {
+    return false;
+  }
+  return (
+    dimensionCovers(grantScope.agent, requestScope.agent) &&
+    dimensionCovers(grantScope.source, requestScope.source) &&
+    dimensionCovers(grantScope.operation, requestScope.operation) &&
+    dimensionCovers(grantScope.processingLocation, requestScope.processingLocation) &&
+    dimensionCovers(grantScope.provider, requestScope.provider) &&
+    dimensionCovers(grantScope.profileGeneration, requestScope.profileGeneration)
+  );
+}
+
+/** Fixed-key-order canonical JSON: the persisted scope_json form and identity input. */
+export function canonicalDataUseScopeJson(scope: DataUseScope): string {
+  return JSON.stringify({
+    agent: scope.agent,
+    source: scope.source,
+    operation: scope.operation,
+    processingLocation: scope.processingLocation,
+    provider: scope.provider,
+    profileGeneration: scope.profileGeneration,
+  });
+}
+
+/** Reads one persisted scope_json payload back through the validating codec. */
+export function parseDataUseScopeJson(scopeJson: string): DataUseScope {
+  return DataUseScopeSchema.parse(JSON.parse(scopeJson));
+}
 
 export const DataUseGrantStateSchema = z.enum(['granted', 'revoked']);
 export type DataUseGrantState = z.infer<typeof DataUseGrantStateSchema>;
@@ -38,12 +140,7 @@ export const DataUseGrantSchema = z
     permissionId: z.string().min(1),
     useKind: DataUseKindSchema,
     userId: z.string().min(1),
-    agentRegistrationId: z.string().min(1).nullable(),
-    sourceId: z.string().min(1).nullable(),
-    operationId: z.string().min(1).nullable(),
-    processingLocation: ProcessingLocationSchema.nullable(),
-    providerId: z.string().min(1).nullable(),
-    profileGeneration: z.number().int().min(1).nullable(),
+    scope: DataUseScopeSchema,
     state: DataUseGrantStateSchema,
     generation: z.number().int().min(1),
     retentionPolicy: DataUseRetentionPolicySchema,
@@ -53,25 +150,29 @@ export const DataUseGrantSchema = z
   .strict();
 export type DataUseGrant = z.infer<typeof DataUseGrantSchema>;
 
-/** Omitted dimensions are intentionally unrestricted and persist as null. */
+/** The durable eligibility question: one user, one kind, one explicit scope. */
+export const DataEligibilityRequestSchema = z
+  .object({
+    useKind: DataUseKindSchema,
+    userId: z.string().min(1),
+    scope: DataUseScopeSchema,
+  })
+  .strict();
+export type DataEligibilityRequest = z.infer<typeof DataEligibilityRequestSchema>;
+
 export const GrantDataUseCommandSchema = z
   .object({
     useKind: DataUseKindSchema,
     userId: z.string().min(1),
-    agentRegistrationId: z.string().min(1).nullable().default(null),
-    sourceId: z.string().min(1).nullable().default(null),
-    operationId: z.string().min(1).nullable().default(null),
-    processingLocation: ProcessingLocationSchema.nullable().default(null),
-    providerId: z.string().min(1).nullable().default(null),
-    profileGeneration: z.number().int().min(1).nullable().default(null),
+    scope: DataUseScopeSchema.default(() => dataUseScopeAllAny()),
     retentionPolicy: DataUseRetentionPolicySchema.default('KEEP_UNTIL_USER_DELETES'),
   })
   .strict()
   .superRefine((command, context) => {
-    if (command.useKind === 'CONTEXT_DELIVERY' && command.agentRegistrationId === null) {
+    if (command.useKind === 'CONTEXT_DELIVERY' && command.scope.agent.mode !== 'EXACT') {
       context.addIssue({
         code: 'custom',
-        path: ['agentRegistrationId'],
+        path: ['scope', 'agent'],
         message: 'context delivery requires one receiving Agent registration',
       });
     }
@@ -80,16 +181,15 @@ export type GrantDataUseCommand = z.input<typeof GrantDataUseCommandSchema>;
 export type ParsedGrantDataUseCommand = z.output<typeof GrantDataUseCommandSchema>;
 
 /** One stable identity for one grant scope; generations remain separate facts. */
-export function dataUseScopeTargetKey(input: ParsedGrantDataUseCommand): string {
+export function dataUseScopeTargetKey(input: {
+  useKind: DataUseKind;
+  userId: string;
+  scope: DataUseScope;
+}): string {
   return JSON.stringify([
     input.useKind,
     input.userId,
-    input.agentRegistrationId,
-    input.sourceId,
-    input.operationId,
-    input.processingLocation,
-    input.providerId,
-    input.profileGeneration,
+    canonicalDataUseScopeJson(input.scope),
   ]);
 }
 

@@ -9,6 +9,7 @@ import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evi
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import { InMemoryAgentSessionStore } from './agent-session-store.js';
@@ -116,7 +117,7 @@ describe('global Connector v13 owner composition', () => {
     const captureGrant = dataLifecycle.grantUse({
       useKind: 'NEW_CONVERSATION_CAPTURE',
       userId,
-      agentRegistrationId: registration.agentRegistrationId,
+      scope: exactDataUseScope({ agent: registration.agentRegistrationId }),
     });
     const preflight = {
       agentType: 'codex' as const,
@@ -197,7 +198,7 @@ describe('global Connector v13 owner composition', () => {
     dataLifecycle.grantUse({
       useKind: 'NEW_CONVERSATION_CAPTURE',
       userId,
-      agentRegistrationId: registration.agentRegistrationId,
+      scope: exactDataUseScope({ agent: registration.agentRegistrationId }),
     });
     await expect(ingress.handleExchangeEvent(event({
       nativeTurnId: 'turn-1',

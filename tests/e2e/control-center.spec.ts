@@ -15,6 +15,7 @@ import {
   expectLayoutIntegrity,
   expectResponsiveColumns,
 } from './layout-audit';
+import { routeFetchViaPage } from './browser-fetch';
 
 let dataDir: string;
 let canonicalUrl: string;
@@ -378,10 +379,12 @@ test('first visit exposes and persists language choices from the bookmark step',
     await page.evaluate(() => sessionStorage.getItem('sapilume.web-session.v1')),
   ).toBeNull();
 
-  // The document CSP blocks same-host/different-port requests outright. The
-  // browser context request shares the page's Cookie jar while bypassing the
-  // document CSP, so it separately proves that no ambient Sapilume credential
-  // would cross the port boundary. The product transport's no-arbitrary-URL
+  // The document CSP blocks same-host/different-port requests outright. A
+  // second page navigated to the attacker origin shares the browser's Cookie
+  // jar while bypassing the document CSP, so its same-origin fetch separately
+  // proves that no ambient Sapilume credential would cross the port boundary.
+  // (Node-side request replay cannot resolve *.localhost on macOS; the
+  // browser resolves it natively.) The product transport's no-arbitrary-URL
   // interface is covered by ControlCenterClient tests.
   const attackerPort = await freePort();
   let resolveHeaders: (headers: Record<string, string | string[] | undefined>) => void = () => {};
@@ -406,8 +409,16 @@ test('first visit exposes and persists language choices from the bookmark step',
     await expect(
       page.evaluate((url) => fetch(url).then((response) => response.text()), attackerUrl.href),
     ).rejects.toThrow('Failed to fetch');
-    const probeResponse = await context.request.get(attackerUrl.href);
-    expect(probeResponse.ok()).toBe(true);
+    const attackerPage = await context.newPage();
+    try {
+      await attackerPage.goto(attackerUrl.origin);
+      const probed = await attackerPage.evaluate(() =>
+        fetch('/probe').then((response) => response.text()),
+      );
+      expect(probed).toBe('ok');
+    } finally {
+      await attackerPage.close();
+    }
     const headers = await receivedHeaders;
     expect(headers['cookie']).toBeUndefined();
     expect(headers['x-sapilume-web-session']).toBeUndefined();
@@ -610,13 +621,19 @@ test('global search exposes projection failure instead of presenting stale resul
   const page = await context.newPage();
   await openReadyControlCenter(page);
   await page.route((url) => url.pathname === '/api/v1/search', async (route) => {
-    const response = await route.fetch();
-    const body = await response.json() as {
+    // Replay through the page: Node-side route.fetch cannot resolve the
+    // canonical *.localhost host on macOS (see browser-fetch.ts).
+    const fetched = await routeFetchViaPage(page, route);
+    const body = fetched.body as {
       projections: { workshop: { readiness: string; lastErrorCode: string | null } };
     };
     body.projections.workshop.readiness = 'FAILED';
     body.projections.workshop.lastErrorCode = 'WORKSHOP_SEARCH_FAILED';
-    await route.fulfill({ response, json: body });
+    await route.fulfill({
+      status: fetched.status,
+      contentType: 'application/json',
+      body: JSON.stringify(body),
+    });
   }, { times: 1 });
 
   await page.getByRole('searchbox', { name: 'Global search' }).fill('missing');

@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import type { SourceParserId } from './source-import-formats.js';
+import type { SourceParseWarning } from './source-parsers.js';
 
 export const SourceKindSchema = z.enum([
   'AGENT_CONVERSATION',
@@ -411,8 +413,9 @@ export const IngestFileCommandSchema = z
     mode: ImportFileModeSchema,
     displayName: z.string().min(1).max(512),
     permissionGeneration: z.number().int().nonnegative(),
+    fileName: z.string().min(1).max(512),
+    declaredMimeType: z.string().min(1).max(200),
     originalBytes: z.instanceof(Buffer),
-    canonicalBytes: z.instanceof(Buffer),
     target: z.object({
       sourceId: z.string().min(1),
       expectedSourceRevisionId: z.string().min(1),
@@ -432,9 +435,15 @@ export const IngestFileCommandSchema = z
 export type IngestFileCommand = z.infer<typeof IngestFileCommandSchema>;
 
 export interface PreparedFileIngestion {
-  readonly command: Omit<IngestFileCommand, 'originalBytes'>;
+  readonly command: Omit<IngestFileCommand, 'originalBytes'> & {
+    readonly canonicalBytes: Buffer;
+  };
+  readonly parserId: SourceParserId;
+  readonly parserVersion: number;
   readonly originalSha256: string;
+  readonly originalByteLength: number;
   readonly canonicalSha256: string;
+  readonly warnings: readonly SourceParseWarning[];
   readonly spans: readonly {
     readonly startUtf8Byte: number;
     readonly endUtf8Byte: number;

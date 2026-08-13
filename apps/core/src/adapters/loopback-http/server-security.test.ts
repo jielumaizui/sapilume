@@ -281,7 +281,7 @@ describe('Control Center loopback HTTP boundary', () => {
       headers: authorizedHeaders,
       body: JSON.stringify({
         useKind: 'CONTEXT_DELIVERY',
-        agentRegistrationId: null,
+        agent: { mode: 'ANY' },
         projectId: 'legacy-project',
       }),
     });
@@ -297,10 +297,10 @@ describe('Control Center loopback HTTP boundary', () => {
       headers: authorizedHeaders,
       body: JSON.stringify({
         useKind: 'CONTEXT_DELIVERY',
-        agentRegistrationId: null,
-        processingLocation: null,
-        providerId: null,
-        profileGeneration: null,
+        agent: { mode: 'ANY' },
+        processingLocation: { mode: 'ANY' },
+        provider: { mode: 'ANY' },
+        profileGeneration: { mode: 'ANY' },
       }),
     });
     expect(contextWithoutReceiver.status).toBe(400);

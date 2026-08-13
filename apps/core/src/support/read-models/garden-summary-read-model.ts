@@ -9,21 +9,30 @@ export interface GardenSummary {
   readonly deliverableInfluences: number;
 }
 
-const DELIVERY_GRANT_EXISTS = `EXISTS (
+/**
+ * The grant-shape half of the deliverable rule: one granted, current-generation
+ * CONTEXT_DELIVERY grant that names exactly one receiving Agent registration
+ * (every other dimension explicitly ANY) and is not DENYed for this cognition.
+ * Kept in lockstep with dataUseGrantCovers by a global-read-models equivalence
+ * test; SQL cannot call the TS predicate, so drift would surface there first.
+ */
+export const DELIVERY_GRANT_EXISTS = `EXISTS (
   SELECT 1 FROM dl_data_use_grants AS grant_row
   JOIN dl_data_use_generations AS generation
     ON generation.use_kind = grant_row.use_kind
   WHERE grant_row.use_kind = 'CONTEXT_DELIVERY'
     AND grant_row.state = 'granted'
     AND grant_row.generation = generation.current_generation
-    AND grant_row.agent_registration_id IS NOT NULL
-    AND grant_row.source_id IS NULL AND grant_row.operation_id IS NULL
-    AND grant_row.processing_location IS NULL AND grant_row.provider_id IS NULL
-    AND grant_row.profile_generation IS NULL
+    AND json_extract(grant_row.scope_json, '$.agent.mode') = 'EXACT'
+    AND json_extract(grant_row.scope_json, '$.source.mode') = 'ANY'
+    AND json_extract(grant_row.scope_json, '$.operation.mode') = 'ANY'
+    AND json_extract(grant_row.scope_json, '$.processingLocation.mode') = 'ANY'
+    AND json_extract(grant_row.scope_json, '$.provider.mode') = 'ANY'
+    AND json_extract(grant_row.scope_json, '$.profileGeneration.mode') = 'ANY'
     AND NOT EXISTS (
       SELECT 1 FROM cg_delivery_exceptions AS exception
       WHERE exception.cognition_id = cognition.cognition_id
-        AND exception.agent_registration_id = grant_row.agent_registration_id
+        AND exception.agent_registration_id = json_extract(grant_row.scope_json, '$.agent.value')
         AND exception.decision = 'DENY'
     )
 )`;

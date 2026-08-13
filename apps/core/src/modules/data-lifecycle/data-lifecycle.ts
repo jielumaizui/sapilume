@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import {
   DATA_USE_KINDS,
-  DataUseScopeSchema,
+  DataEligibilityRequestSchema,
   GrantDataUseCommandSchema,
+  dataUseGrantCovers,
   dataUseScopeTargetKey,
   sourceDeletionBarrierKey,
+  type DataEligibilityRequest,
   type DataUseGrant,
   type DataUseKind,
-  type DataUseScope,
   type GrantDataUseCommand,
   type ParsedGrantDataUseCommand,
 } from './data-lifecycle-contract.js';
@@ -17,12 +18,7 @@ import type {
   OwnerWorkParticipant,
 } from '../../support/durable-work/owner-work-contract.js';
 
-export type { DataUseGrant, DataUseKind, DataUseScope } from './data-lifecycle-contract.js';
-
-export interface DataEligibilityRequest {
-  readonly useKind: DataUseKind;
-  readonly scope: DataUseScope;
-}
+export type { DataEligibilityRequest, DataUseGrant, DataUseKind, DataUseScope } from './data-lifecycle-contract.js';
 
 export interface DataEligibility {
   readonly eligible: boolean;
@@ -266,22 +262,6 @@ export class SourceDeletionRetryUnavailable extends Error {
   }
 }
 
-function grantCovers(useKind: DataUseKind, grant: DataUseGrant, scope: DataUseScope): boolean {
-  return (
-    grant.userId === scope.userId &&
-    (useKind !== 'CONTEXT_DELIVERY' || (
-      scope.agentRegistrationId !== null &&
-      grant.agentRegistrationId === scope.agentRegistrationId
-    )) &&
-    (grant.agentRegistrationId === null || grant.agentRegistrationId === scope.agentRegistrationId) &&
-    (grant.sourceId === null || grant.sourceId === scope.sourceId) &&
-    (grant.operationId === null || grant.operationId === scope.operationId) &&
-    (grant.processingLocation === null || grant.processingLocation === scope.processingLocation) &&
-    (grant.providerId === null || grant.providerId === scope.providerId) &&
-    (grant.profileGeneration === null || grant.profileGeneration === scope.profileGeneration)
-  );
-}
-
 const COMPLETED_OPERATION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant {
@@ -368,16 +348,10 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
       const nowMs = Date.now();
       const generation = this.repository.bumpUseGeneration(current.useKind, nowMs);
       if (!this.repository.revokeGrant(permissionId, generation, nowMs)) throw new DataLifecycleStateCorrupt();
-      const command: ParsedGrantDataUseCommand = {
+      const command = {
         useKind: current.useKind,
         userId: current.userId,
-        agentRegistrationId: current.agentRegistrationId,
-        sourceId: current.sourceId,
-        operationId: current.operationId,
-        processingLocation: current.processingLocation,
-        providerId: current.providerId,
-        profileGeneration: current.profileGeneration,
-        retentionPolicy: current.retentionPolicy,
+        scope: current.scope,
       };
       this.repository.createCompletedRevocation({
         operationId: randomUUID(),
@@ -391,17 +365,17 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
   }
 
   checkEligibility(rawRequest: DataEligibilityRequest): DataEligibility {
-    const scope = DataUseScopeSchema.parse(rawRequest.scope);
+    const request = DataEligibilityRequestSchema.parse(rawRequest);
     const matches = this.repository
-      .listGrantedGrants(rawRequest.useKind, scope.userId)
-      .filter((grant) => grantCovers(rawRequest.useKind, grant, scope));
+      .listGrantedGrants(request.useKind, request.userId)
+      .filter((grant) => dataUseGrantCovers(request.useKind, grant.scope, request.scope));
     return {
       eligible: matches.length > 0,
-      generation: this.currentUseGeneration(rawRequest.useKind),
+      generation: this.currentUseGeneration(request.useKind),
       matchedPermissionIds: matches.map((grant) => grant.permissionId),
       profileFingerprint:
-        matches.length > 0 && scope.providerId !== null && this.profileFingerprints !== null
-          ? this.profileFingerprints(scope.providerId)
+        matches.length > 0 && request.scope.provider.mode === 'EXACT' && this.profileFingerprints !== null
+          ? this.profileFingerprints(request.scope.provider.value)
           : null,
     };
   }

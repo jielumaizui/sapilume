@@ -259,6 +259,17 @@ export interface SourceEvidenceRepository {
     terminalResult: string,
     completedAtMs: number,
   ): boolean;
+  insertSourceRepresentation(input: {
+    sourceRevisionId: string;
+    parserId: string;
+    parserVersion: number;
+    inputByteLength: number;
+    inputSha256: string;
+    outputContentObjectId: string;
+    outputSha256: string;
+    warnings: readonly string[];
+    createdAtMs: number;
+  }): void;
 
   markSourceDeletePending(sourceId: string, expectedGeneration: number): boolean;
   markSourceContentRemoved(sourceId: string, expectedGeneration: number): boolean;

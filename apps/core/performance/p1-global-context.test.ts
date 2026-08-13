@@ -21,6 +21,7 @@ import type { CognitionReadPort } from '../src/modules/cognition/cognition-contr
 import { ContextWorkerPool } from '../src/modules/context/context-worker-pool.js';
 import { Context } from '../src/modules/context/context.js';
 import { DataLifecycle } from '../src/modules/data-lifecycle/data-lifecycle.js';
+import { exactDataUseScope } from '../src/modules/data-lifecycle/data-lifecycle-contract.js';
 import { CognitionLexicalIndex } from '../src/support/lexical-index/cognition-lexical-index.js';
 import { SqliteCognitionLexicalStore } from '../src/support/lexical-index/cognition-lexical-store.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
@@ -109,7 +110,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   const grant = dataLifecycle.grantUse({
     useKind: 'CONTEXT_DELIVERY',
     userId: 'user-1',
-    agentRegistrationId: 'agent-1',
+    scope: exactDataUseScope({ agent: 'agent-1' }),
   });
   const cognitionRepository = new SqliteCognitionRepository(database, readModels);
   const lexicalStore = new SqliteCognitionLexicalStore(database);

@@ -105,13 +105,13 @@ describe('sapilume-global-v1 migration family', () => {
     expect(basename(defaultMigrationsDir)).toBe('global-migrations');
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 7,
+      schema_version: 9,
     });
 
     const ledger = database.all<{
@@ -119,14 +119,16 @@ describe('sapilume-global-v1 migration family', () => {
       name: string;
       sha256: string;
     }>('SELECT version, name, sha256 FROM sl_schema_migrations ORDER BY version');
-    expect(ledger).toEqual([1, 2, 3, 4, 5, 6, 7].map((version) => {
+    expect(ledger).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9].map((version) => {
       const suffix = version === 1 ? 'global_baseline'
         : version === 2 ? 'source_contract'
           : version === 3 ? 'cognition_context_contract'
             : version === 4 ? 'projection_hive_cache_contract'
               : version === 5 ? 'web_discovery_contract'
                 : version === 6 ? 'garden_summary_contract'
-                  : 'cognition_batch_head_contract';
+                  : version === 7 ? 'cognition_batch_head_contract'
+                    : version === 8 ? 'data_use_scope_v2_contract'
+                      : 'source_representation_contract';
       const name = `000${version}_${suffix}.sql`;
       return {
         version,
@@ -490,7 +492,7 @@ describe('sapilume-global-v1 migration family', () => {
          ('operation-b', 'received', 10, 10, 10)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9]);
     expect(database.all(
       `SELECT command_id, target_cognition_id, final_result, final_detail_code,
               finalized_at_ms IS NOT NULL AS finalized
@@ -588,6 +590,21 @@ describe('sapilume-global-v1 migration family', () => {
       `INSERT INTO se_evidence
          (evidence_id, source_revision_id, role, fragment_ordinal, created_at_ms)
        VALUES ('evidence-1', 'source-revision-1', 'DOCUMENT', 0, 1)`,
+    );
+    database.run(
+      `INSERT INTO se_evidence_spans
+         (evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte,
+          quote_sha256, line_start, line_end, created_at_ms)
+       VALUES ('span-1', 'evidence-1', 0, 16, ?, 1, 1, 1)`,
+      createHash('sha256').update('migration target').digest('hex'),
+    );
+    database.run(
+      `INSERT INTO se_import_receipts (
+         import_request_id, user_id, source_id, file_origin_id, import_mode,
+         original_sha256, canonical_sha256, created_at_ms
+       ) VALUES ('import-1', 'user-1', 'source-1', 'file-origin-1', 'IMPORT_ONLY', ?, ?, 1)`,
+      createHash('sha256').update('migration target').digest('hex'),
+      createHash('sha256').update('migration target').digest('hex'),
     );
     database.run(
       `INSERT INTO cg_triggers (
@@ -718,7 +735,6 @@ describe('sapilume-global-v1 migration family', () => {
          FROM cg_cognitions ORDER BY cognition_id`,
       ),
       relations: database.all('SELECT * FROM cg_relations ORDER BY relation_id'),
-      grants: database.all('SELECT * FROM dl_data_use_grants ORDER BY permission_id'),
       permissionGeneration: database.get(
         `SELECT current_generation FROM dl_data_use_generations
          WHERE use_kind = 'CONTEXT_DELIVERY'`,
@@ -729,8 +745,8 @@ describe('sapilume-global-v1 migration family', () => {
       ),
     };
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6, 7]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 7 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 9 });
     expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
       { version: 1 },
       { version: 2 },
@@ -739,6 +755,8 @@ describe('sapilume-global-v1 migration family', () => {
       { version: 5 },
       { version: 6 },
       { version: 7 },
+      { version: 8 },
+      { version: 9 },
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'se_source_folders'"))
@@ -871,7 +889,6 @@ describe('sapilume-global-v1 migration family', () => {
          FROM cg_cognitions ORDER BY cognition_id`,
       ),
       relations: database.all('SELECT * FROM cg_relations ORDER BY relation_id'),
-      grants: database.all('SELECT * FROM dl_data_use_grants ORDER BY permission_id'),
       permissionGeneration: database.get(
         `SELECT current_generation FROM dl_data_use_generations
          WHERE use_kind = 'CONTEXT_DELIVERY'`,
@@ -881,6 +898,20 @@ describe('sapilume-global-v1 migration family', () => {
          WHERE target_type = 'USER' AND target_key = 'user-1'`,
       ),
     }).toEqual(preservedAuthority);
+    // The v1 grant row survives 0008 as the semantically identical V2 scope.
+    expect(database.all('SELECT * FROM dl_data_use_grants ORDER BY permission_id')).toEqual([{
+      permission_id: 'permission-1',
+      use_kind: 'CONTEXT_DELIVERY',
+      user_id: 'user-1',
+      scope_json: '{"agent":{"mode":"EXACT","value":"agent-1"},"source":{"mode":"ANY"},' +
+        '"operation":{"mode":"ANY"},"processingLocation":{"mode":"ANY"},' +
+        '"provider":{"mode":"ANY"},"profileGeneration":{"mode":"ANY"}}',
+      state: 'granted',
+      generation: 4,
+      retention_policy: 'SESSION',
+      created_at_ms: 1,
+      updated_at_ms: 1,
+    }]);
     const expectedHeadDigest = createHash('sha256');
     for (const value of [
       'cognition-1',
@@ -908,6 +939,21 @@ describe('sapilume-global-v1 migration family', () => {
       observed_path_hint: null,
       organization_revision: 1,
     });
+    // 0009 backfills exactly one text representation for the FILE revision.
+    expect(database.get(
+      `SELECT source_revision_id, parser_id, parser_version, input_byte_length,
+              input_sha256, output_content_object_id, output_sha256, warnings_json
+       FROM se_source_representations`,
+    )).toEqual({
+      source_revision_id: 'source-revision-1',
+      parser_id: 'text',
+      parser_version: 1,
+      input_byte_length: 16,
+      input_sha256: createHash('sha256').update('migration target').digest('hex'),
+      output_content_object_id: 'content-1',
+      output_sha256: createHash('sha256').update('migration target').digest('hex'),
+      warnings_json: '[]',
+    });
   });
 
   it('rolls back the entire v2 migration when its final statement fails', () => {
@@ -933,6 +979,244 @@ describe('sapilume-global-v1 migration family', () => {
     expect(database.all('SELECT version FROM sl_schema_migrations')).toEqual([{ version: 1 }]);
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'se_source_folders'"))
       .toBeUndefined();
+  });
+
+  it('backfills one text representation per FILE revision from receipt facts', () => {
+    const v8Directory = temporaryDirectory();
+    for (const name of [
+      '0001_global_baseline.sql',
+      '0002_source_contract.sql',
+      '0003_cognition_context_contract.sql',
+      '0004_projection_hive_cache_contract.sql',
+      '0005_web_discovery_contract.sql',
+      '0006_garden_summary_contract.sql',
+      '0007_cognition_batch_head_contract.sql',
+      '0008_data_use_scope_v2_contract.sql',
+    ]) {
+      copyFileSync(join(defaultMigrationsDir, name), join(v8Directory, name));
+    }
+    const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
+    expect(runMigrations(database, v8Directory)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    const seedFileRevision = (input: {
+      sourceId: string;
+      revisionId: string;
+      contentId: string;
+      canonical: string;
+      originalSha256: string | null;
+      deletedAtMs: number | null;
+    }) => {
+      const canonicalSha256 = createHash('sha256').update(input.canonical, 'utf8').digest('hex');
+      database.run(
+        `INSERT INTO se_sources
+           (source_id, user_id, source_kind, stable_origin_key, source_generation,
+            lifecycle_state, created_at_ms)
+         VALUES (?, 'user-1', 'FILE', ?, 1, ?, 1)`,
+        input.sourceId,
+        Buffer.from(input.sourceId),
+        input.deletedAtMs === null ? 'ACTIVE' : 'CONTENT_REMOVED',
+      );
+      database.run(
+        `INSERT INTO se_content_objects
+           (content_id, sha256, byte_length, payload, created_at_ms, removed_at_ms)
+         VALUES (?, ?, ?, ?, 1, ?)`,
+        input.contentId,
+        canonicalSha256,
+        Buffer.byteLength(input.canonical, 'utf8'),
+        input.deletedAtMs === null ? Buffer.from(input.canonical, 'utf8') : null,
+        input.deletedAtMs,
+      );
+      database.run(
+        `INSERT INTO se_source_revisions
+           (source_revision_id, source_id, revision_seq, revision_kind, completeness,
+            content_id, permission_generation_observed, deletion_generation_observed, committed_at_ms)
+         VALUES (?, ?, 1, 'FILE_IMPORTED', 'COMPLETE', ?, 0, 0, 10)`,
+        input.revisionId,
+        input.sourceId,
+        input.contentId,
+      );
+      database.run(
+        `INSERT INTO se_evidence
+           (evidence_id, source_revision_id, role, fragment_ordinal, created_at_ms)
+         VALUES ('evidence-' || ?, ?, 'DOCUMENT', 0, 10)`,
+        input.revisionId,
+        input.revisionId,
+      );
+      database.run(
+        `INSERT INTO se_evidence_spans
+           (evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte,
+            quote_sha256, line_start, line_end, created_at_ms)
+         VALUES ('span-' || ?, 'evidence-' || ?, 0, ?, ?, 1, 1, 10)`,
+        input.revisionId,
+        input.revisionId,
+        Buffer.byteLength(input.canonical, 'utf8'),
+        canonicalSha256,
+      );
+      database.run(
+        `INSERT INTO se_import_receipts (
+           import_request_id, user_id, source_id, source_revision_id,
+           expected_source_revision_id, evidence_id, primary_evidence_span_id,
+           file_origin_id, import_mode, original_sha256, canonical_sha256,
+           distillation_operation_id, terminal_result, created_at_ms,
+           completed_at_ms, source_deleted_at_ms
+         ) VALUES ('import-' || ?, 'user-1', ?, ?, NULL, 'evidence-' || ?, 'span-' || ?,
+                   'origin-' || ?, 'IMPORT_ONLY', ?, ?, NULL, NULL, 10, NULL, ?)`,
+        input.revisionId,
+        input.sourceId,
+        input.revisionId,
+        input.revisionId,
+        input.revisionId,
+        input.revisionId,
+        input.originalSha256,
+        input.deletedAtMs === null ? canonicalSha256 : null,
+        input.deletedAtMs,
+      );
+    };
+    // IDENTITY: the original bytes equal the canonical bytes.
+    seedFileRevision({
+      sourceId: 'source-plain',
+      revisionId: 'revision-plain',
+      contentId: 'content-plain',
+      canonical: 'plain body',
+      originalSha256: createHash('sha256').update('plain body', 'utf8').digest('hex'),
+      deletedAtMs: null,
+    });
+    // BOM stripped: the receipt original hash covers the three extra BOM bytes.
+    seedFileRevision({
+      sourceId: 'source-bom',
+      revisionId: 'revision-bom',
+      contentId: 'content-bom',
+      canonical: 'bom body',
+      originalSha256: createHash('sha256')
+        .update(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('bom body', 'utf8')]))
+        .digest('hex'),
+      deletedAtMs: null,
+    });
+    // Content removed: the receipt hashes were erased by the deletion.
+    seedFileRevision({
+      sourceId: 'source-gone',
+      revisionId: 'revision-gone',
+      contentId: 'content-gone',
+      canonical: 'gone',
+      originalSha256: null,
+      deletedAtMs: 20,
+    });
+    database.run(
+      `INSERT INTO se_sources
+         (source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
+          connector_installation_id, native_session_id, source_generation,
+          lifecycle_state, created_at_ms)
+       VALUES ('source-chat', 'user-1', 'AGENT_CONVERSATION', ?, 'agent-1',
+               'installation-1', 'session-1', 1, 'ACTIVE', 1)`,
+      Buffer.from('source-chat'),
+    );
+    database.run(
+      `INSERT INTO se_source_revisions
+         (source_revision_id, source_id, revision_seq, revision_kind, completeness,
+          permission_generation_observed, deletion_generation_observed, committed_at_ms)
+       VALUES ('revision-chat', 'source-chat', 1, 'USER_PROMPT_SUBMITTED', 'COMPLETE', 1, 0, 10)`,
+    );
+
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([9]);
+
+    const representations = database.all<{
+      source_revision_id: string;
+      parser_id: string;
+      parser_version: number;
+      input_byte_length: number;
+      input_sha256: string;
+      output_content_object_id: string;
+      output_sha256: string;
+      warnings_json: string;
+      created_at_ms: number;
+    }>(`SELECT source_revision_id, parser_id, parser_version, input_byte_length,
+               input_sha256, output_content_object_id, output_sha256, warnings_json, created_at_ms
+        FROM se_source_representations ORDER BY source_revision_id`);
+    expect(representations).toEqual([
+      {
+        source_revision_id: 'revision-bom',
+        parser_id: 'text',
+        parser_version: 1,
+        input_byte_length: Buffer.byteLength('bom body', 'utf8') + 3,
+        input_sha256: createHash('sha256')
+          .update(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('bom body', 'utf8')]))
+          .digest('hex'),
+        output_content_object_id: 'content-bom',
+        output_sha256: createHash('sha256').update('bom body', 'utf8').digest('hex'),
+        warnings_json: '["UTF8_BOM_STRIPPED"]',
+        created_at_ms: 10,
+      },
+      {
+        source_revision_id: 'revision-gone',
+        parser_id: 'text',
+        parser_version: 1,
+        input_byte_length: 4,
+        input_sha256: createHash('sha256').update('gone', 'utf8').digest('hex'),
+        output_content_object_id: 'content-gone',
+        output_sha256: createHash('sha256').update('gone', 'utf8').digest('hex'),
+        warnings_json: '[]',
+        created_at_ms: 10,
+      },
+      {
+        source_revision_id: 'revision-plain',
+        parser_id: 'text',
+        parser_version: 1,
+        input_byte_length: 10,
+        input_sha256: createHash('sha256').update('plain body', 'utf8').digest('hex'),
+        output_content_object_id: 'content-plain',
+        output_sha256: createHash('sha256').update('plain body', 'utf8').digest('hex'),
+        warnings_json: '[]',
+        created_at_ms: 10,
+      },
+    ]);
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('refuses to backfill a representation for a FILE revision without an import receipt', () => {
+    const v8Directory = temporaryDirectory();
+    for (const name of [
+      '0001_global_baseline.sql',
+      '0002_source_contract.sql',
+      '0003_cognition_context_contract.sql',
+      '0004_projection_hive_cache_contract.sql',
+      '0005_web_discovery_contract.sql',
+      '0006_garden_summary_contract.sql',
+      '0007_cognition_batch_head_contract.sql',
+      '0008_data_use_scope_v2_contract.sql',
+    ]) {
+      copyFileSync(join(defaultMigrationsDir, name), join(v8Directory, name));
+    }
+    const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
+    expect(runMigrations(database, v8Directory)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(
+      `INSERT INTO se_sources
+         (source_id, user_id, source_kind, stable_origin_key, source_generation,
+          lifecycle_state, created_at_ms)
+       VALUES ('source-orphan', 'user-1', 'FILE', ?, 1, 'ACTIVE', 1)`,
+      Buffer.from('source-orphan'),
+    );
+    database.run(
+      `INSERT INTO se_content_objects
+         (content_id, sha256, byte_length, payload, created_at_ms)
+       VALUES ('content-orphan', ?, 6, ?, 1)`,
+      createHash('sha256').update('orphan', 'utf8').digest('hex'),
+      Buffer.from('orphan', 'utf8'),
+    );
+    database.run(
+      `INSERT INTO se_source_revisions
+         (source_revision_id, source_id, revision_seq, revision_kind, completeness,
+          content_id, permission_generation_observed, deletion_generation_observed, committed_at_ms)
+       VALUES ('revision-orphan', 'source-orphan', 1, 'FILE_IMPORTED', 'COMPLETE',
+               'content-orphan', 0, 0, 10)`,
+    );
+
+    expect(() => runMigrations(database, defaultMigrationsDir)).toThrow();
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 8 });
+    expect(database.get(
+      `SELECT name FROM sqlite_schema WHERE name = 'se_source_representations'`,
+    )).toBeUndefined();
   });
 
   it.each([

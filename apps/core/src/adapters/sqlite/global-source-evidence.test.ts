@@ -29,7 +29,6 @@ function fileCommand(text: string, overrides: Record<string, unknown> = {}) {
     displayName: 'notes.md',
     permissionGeneration: 1,
     originalBytes: Buffer.from(text),
-    canonicalBytes: Buffer.from(text),
     target: null,
     receivedAtMs: 1,
     ...overrides,
@@ -244,7 +243,6 @@ describe('global SourceEvidence owner', () => {
       displayName: 'notes.md',
       permissionGeneration: 1,
       originalBytes: Buffer.from(canonicalText),
-      canonicalBytes: Buffer.from(canonicalText),
       target: null,
       receivedAtMs: 1,
     };
@@ -332,10 +330,122 @@ describe('global SourceEvidence owner', () => {
       canonicalSha256: null,
       sourceDeletedAtMs: expect.any(Number),
     });
+    // The representation survives content removal; only the payload is erased.
+    expect(database.get(
+      `SELECT representation.output_content_object_id AS contentId, content.payload AS payload
+       FROM se_source_representations AS representation
+       JOIN se_source_revisions AS revision USING (source_revision_id)
+       JOIN se_content_objects AS content
+         ON content.content_id = representation.output_content_object_id
+       WHERE revision.source_id = ?`,
+      committed.sourceId,
+    )).toEqual({ contentId: expect.any(String), payload: null });
     expect(database.get(
       'SELECT display_name, observed_path_hint FROM se_source_organizations WHERE source_id = ?',
       committed.sourceId,
     )).toEqual({ display_name: 'notes.md', observed_path_hint: null });
+  });
+
+  it('derives exactly one representation per FILE revision through the parser registry', async () => {
+    const { database, sourceEvidence } = harness();
+    const canonical = Buffer.from('# Title\n\nbody', 'utf8');
+    const original = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), canonical]);
+    const command = {
+      importRequestId: 'import-md',
+      fileOriginId: 'origin-md',
+      userId: 'user-1',
+      mode: 'IMPORT_ONLY' as const,
+      displayName: 'doc.md',
+      permissionGeneration: 1,
+      originalBytes: original,
+      target: null,
+      receivedAtMs: 7,
+    };
+    const committed = await commitFileFixture(sourceEvidence, command);
+    const revision = database.get<{ content_id: string }>(
+      'SELECT content_id FROM se_source_revisions WHERE source_revision_id = ?',
+      committed.sourceRevisionId,
+    )!;
+    expect(database.get(
+      `SELECT parser_id, parser_version, input_byte_length, input_sha256,
+              output_content_object_id, output_sha256, warnings_json, created_at_ms
+       FROM se_source_representations WHERE source_revision_id = ?`,
+      committed.sourceRevisionId,
+    )).toEqual({
+      parser_id: 'markdown',
+      parser_version: 1,
+      input_byte_length: original.length,
+      input_sha256: createHash('sha256').update(original).digest('hex'),
+      output_content_object_id: revision.content_id,
+      output_sha256: createHash('sha256').update(canonical).digest('hex'),
+      warnings_json: '["UTF8_BOM_STRIPPED"]',
+      created_at_ms: 7,
+    });
+
+    // Replay freezes the same representation; the text parser binds .txt.
+    await expect(commitFileFixture(sourceEvidence, command)).resolves.toMatchObject({
+      outcome: 'REPLAYED',
+      sourceRevisionId: committed.sourceRevisionId,
+    });
+    const textCommand = fileCommand('plain body', {
+      importRequestId: 'import-txt',
+      fileOriginId: 'origin-txt',
+      displayName: 'plain.txt',
+    });
+    const textCommitted = await commitFileFixture(sourceEvidence, textCommand);
+    expect(database.get(
+      `SELECT parser_id, warnings_json FROM se_source_representations
+       WHERE source_revision_id = ?`,
+      textCommitted.sourceRevisionId,
+    )).toEqual({ parser_id: 'text', warnings_json: '[]' });
+    expect(database.get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM se_source_representations',
+    )?.count).toBe(2);
+    // Every span stays byte-exact against the representation output payload.
+    const spans = database.all<{
+      quote_sha256: string;
+      start_utf8_byte: number;
+      end_utf8_byte: number;
+      payload: Buffer;
+    }>(
+      `SELECT span.quote_sha256, span.start_utf8_byte, span.end_utf8_byte, content.payload
+       FROM se_evidence_spans AS span
+       JOIN se_evidence AS evidence USING (evidence_id)
+       JOIN se_source_representations AS representation
+         ON representation.source_revision_id = evidence.source_revision_id
+       JOIN se_content_objects AS content
+         ON content.content_id = representation.output_content_object_id`,
+    );
+    expect(spans.length).toBeGreaterThan(0);
+    for (const span of spans) {
+      expect(createHash('sha256')
+        .update(span.payload.subarray(span.start_utf8_byte, span.end_utf8_byte))
+        .digest('hex')).toBe(span.quote_sha256);
+    }
+  });
+
+  it('rolls back the whole file commit when the representation cannot be written', async () => {
+    const { database, sourceEvidence } = harness();
+    database.exec(`
+      CREATE TRIGGER reject_representation BEFORE INSERT ON se_source_representations
+      BEGIN SELECT RAISE(ABORT, 'synthetic representation failure'); END;
+    `);
+
+    await expect(commitFileFixture(sourceEvidence, fileCommand('rollback body')))
+      .rejects.toThrow('synthetic representation failure');
+
+    for (const table of [
+      'se_sources',
+      'se_source_revisions',
+      'se_content_objects',
+      'se_evidence',
+      'se_evidence_spans',
+      'se_import_receipts',
+      'se_source_representations',
+    ] as const) {
+      expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)?.count)
+        .toBe(0);
+    }
   });
 
   it('updates a FILE only through explicit revision CAS and replays every request to its original commit', async () => {

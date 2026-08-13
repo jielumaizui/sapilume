@@ -6,6 +6,7 @@ import {
   type SourceFileImportCommit,
 } from './source-evidence-contract.js';
 import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
+import { SourceParserRegistry } from './source-parsers.js';
 import {
   SourceEvidenceSequenceInvalid,
   SourceEvidenceStateCorrupt,
@@ -23,16 +24,25 @@ export class SourceFileCommitService {
 
   prepare(rawCommand: IngestFileCommand): PreparedFileIngestion {
     const input = IngestFileCommandSchema.parse(rawCommand);
-    const canonical = input.canonicalBytes;
+    const parser = SourceParserRegistry.resolve({
+      fileName: input.fileName,
+      declaredMimeType: input.declaredMimeType,
+    });
+    const parsed = parser.parse(input.originalBytes);
+    const canonical = parsed.canonicalBytes;
     const canonicalSha256 = `sha256:${sourceDigest(canonical)}`;
-    const originalSha256 = input.originalBytes === canonical
+    const originalSha256 = parsed.warnings.length === 0
       ? canonicalSha256
       : `sha256:${sourceDigest(input.originalBytes)}`;
     const { originalBytes: _originalBytes, ...command } = input;
     return {
-      command,
+      command: { ...command, canonicalBytes: canonical },
+      parserId: parser.id,
+      parserVersion: parser.version,
       originalSha256,
+      originalByteLength: input.originalBytes.length,
       canonicalSha256,
+      warnings: parsed.warnings,
       spans: paragraphBoundaries(canonical).map((boundary) => ({
         startUtf8Byte: boundary.startByte,
         endUtf8Byte: boundary.endByte,
@@ -142,6 +152,17 @@ export class SourceFileCommitService {
         originalSha256: prepared.originalSha256,
         canonicalSha256: prepared.canonicalSha256,
         distillationOperationId: null,
+        createdAtMs: input.receivedAtMs,
+      });
+      this.repository.insertSourceRepresentation({
+        sourceRevisionId: revision.sourceRevisionId,
+        parserId: prepared.parserId,
+        parserVersion: prepared.parserVersion,
+        inputByteLength: prepared.originalByteLength,
+        inputSha256: prepared.originalSha256,
+        outputContentObjectId: contentId,
+        outputSha256: prepared.canonicalSha256,
+        warnings: prepared.warnings,
         createdAtMs: input.receivedAtMs,
       });
       return {

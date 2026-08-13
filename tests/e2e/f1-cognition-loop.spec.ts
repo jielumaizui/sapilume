@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { routeFetchViaPage } from './browser-fetch';
 
 /**
  * F1-11 deterministic browser regression: a real markdown import enqueues
@@ -680,8 +681,10 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
   await page.route(
     (url) => url.pathname === '/api/v1/cognition-commands',
     async (route) => {
-      const response = await route.fetch();
-      const body = await response.json() as Record<string, unknown>;
+      // Replay through the page: Node-side route.fetch cannot resolve the
+      // canonical *.localhost host on macOS (see browser-fetch.ts).
+      const fetched = await routeFetchViaPage(page, route);
+      const body = fetched.body as Record<string, unknown>;
       processingReceipt = { ...body, outcome: 'PROCESSING', finalResult: null };
       await route.fulfill({
         status: 200,

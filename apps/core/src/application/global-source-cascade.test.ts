@@ -66,7 +66,6 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
     displayName: 'cascade.txt',
     permissionGeneration: 1,
     originalBytes: Buffer.from('exclusive evidence'),
-    canonicalBytes: Buffer.from('exclusive evidence'),
     target: null,
     receivedAtMs: 1,
   });
@@ -157,7 +156,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   const keptSource = await commitFileFixture(sourceEvidence, {
     importRequestId: 'import-keep', fileOriginId: 'origin-keep', userId: 'user-1',
     mode: 'IMPORT_ONLY', displayName: 'keep.txt', permissionGeneration: 1,
-    originalBytes: keepBytes, canonicalBytes: keepBytes, target: null, receivedAtMs: 3,
+    originalBytes: keepBytes, target: null, receivedAtMs: 3,
   });
   insertCognition('kept', [keptSource]);
   const keptHead = repository.getCurrentHead('cognition-kept')!;
@@ -173,7 +172,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   const sharedSource = await commitFileFixture(sourceEvidence, {
     importRequestId: 'import-shared', fileOriginId: 'origin-shared', userId: 'user-1',
     mode: 'IMPORT_ONLY', displayName: 'shared.txt', permissionGeneration: 1,
-    originalBytes: sharedBytes, canonicalBytes: sharedBytes, target: null, receivedAtMs: 4,
+    originalBytes: sharedBytes, target: null, receivedAtMs: 4,
   });
   insertCognition('mixed', [imported, sharedSource]);
   insertCognition('comment-only', [sharedSource]);
@@ -189,7 +188,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   const emptySource = await commitFileFixture(sourceEvidence, {
     importRequestId: 'import-empty', fileOriginId: 'origin-empty', userId: 'user-1',
     mode: 'IMPORT_ONLY', displayName: 'empty.txt', permissionGeneration: 1,
-    originalBytes: emptyBytes, canonicalBytes: emptyBytes, target: null, receivedAtMs: 5,
+    originalBytes: emptyBytes, target: null, receivedAtMs: 5,
   });
   const driftingPreview = coordinator.previewCascade({
     requestId: 'preview-drifting', userId: 'user-1', sourceId: emptySource.sourceId,

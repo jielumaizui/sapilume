@@ -171,14 +171,20 @@ function p1r06Fixture() {
     '});',
   ].join('\n');
   files['apps/core/src/adapters/sqlite/context-repository.ts'] = [
-    'if (this.db.get(`SELECT 1 FROM dl_data_use_grants',
-    "  WHERE use_kind = 'CONTEXT_DELIVERY' AND state = 'granted'",
-    '    AND user_id = ? AND agent_registration_id = ? AND generation = ?',
-    '  prepared.request.userId,',
-    '  prepared.request.agentRegistrationId,',
-    '  prepared.request.contextPermissionGeneration,',
-    ') === undefined) return;',
-    'if (owner.context_watermark !== prepared.contextWatermark) return;',
+    'finalRecheck(prepared, committedAtMs) {',
+    '  const grants = this.db.all(`SELECT scope_json FROM dl_data_use_grants',
+    "    WHERE use_kind = 'CONTEXT_DELIVERY' AND state = 'granted'",
+    '      AND user_id = ? AND generation = ?`,',
+    '    prepared.request.userId,',
+    '    prepared.request.contextPermissionGeneration,',
+    '  );',
+    '  const scope = exactDataUseScope({ agent: prepared.request.agentRegistrationId });',
+    "  if (!grants.some((row) => dataUseGrantCovers('CONTEXT_DELIVERY', parse(row), scope))) return;",
+    "  if (owner.context_watermark !== prepared.contextWatermark) return 'INDEX_STALE';",
+    '}',
+  ].join('\n');
+  files['apps/core/src/modules/data-lifecycle/data-lifecycle.ts'] = [
+    "const matches = grants.filter((grant) => dataUseGrantCovers(request.useKind, grant.scope, request.scope));",
   ].join('\n');
   files['apps/core/src/modules/agent-runtime/agent-runtime.ts'] = [
     'interface TransientContextTimeout { readonly transient: true; }',
@@ -674,9 +680,9 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
 
   const grantMutations = [
     [" AND state = 'granted'", ''],
-    [' AND agent_registration_id = ?', ''],
-    [' AND generation = ?', ''],
-    [') === undefined', ') !== undefined'],
+    [' AND generation = ?', ' AND source_id IS NULL'],
+    ["dataUseGrantCovers('CONTEXT_DELIVERY'", "dataUseGrantCovers('MODEL_PROCESSING'"],
+    ['    prepared.request.userId,', ''],
   ];
   for (const [ownerClause, mutantClause] of grantMutations) {
     const mutant = p1r06Fixture();

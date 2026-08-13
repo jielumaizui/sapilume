@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { BackupInventory } from '../../composition/backup-archive.js';
+import { parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import {
   GLOBAL_SCHEMA_FAMILY,
   GLOBAL_SCHEMA_PAYLOAD_KIND,
@@ -230,10 +231,9 @@ function reconcileIdentityAndAuthorization(
     replaceRows(db, 'uc_cognition_model_profiles', current.modelProfiles);
     db.run('DELETE FROM dl_data_use_grants');
     for (const grant of current.dataUseGrants) {
-      const agent = grant['agent_registration_id'];
-      const source = grant['source_id'];
-      if (agent !== null && agent !== undefined && !registrationExists(db, agent)) continue;
-      if (source !== null && source !== undefined && !sourceExists(db, source)) continue;
+      const scope = parseDataUseScopeJson(String(grant['scope_json']));
+      if (scope.agent.mode === 'EXACT' && !registrationExists(db, scope.agent.value)) continue;
+      if (scope.source.mode === 'EXACT' && !sourceExists(db, scope.source.value)) continue;
       insertRow(db, 'dl_data_use_grants', {
         ...grant,
         user_id: restoredUserId ?? grant['user_id'] ?? null,

@@ -7,7 +7,15 @@ import type {
 /** Test fixture driver for the canonical two-phase FILE owner seam. */
 export async function commitFileFixture(
   sourceEvidence: SourceEvidence,
-  command: IngestFileCommand,
+  command: Omit<IngestFileCommand, 'fileName' | 'declaredMimeType'> &
+    Partial<Pick<IngestFileCommand, 'fileName' | 'declaredMimeType'>>,
 ): Promise<SourceFileImportCommit> {
-  return sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(command));
+  const fileName = command.fileName ?? command.displayName;
+  const declaredMimeType = command.declaredMimeType ??
+    (fileName.toLowerCase().endsWith('.md') ? 'text/markdown' : 'text/plain');
+  return sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion({
+    ...command,
+    fileName,
+    declaredMimeType,
+  }));
 }

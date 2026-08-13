@@ -7,6 +7,10 @@ import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtim
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
+import {
+  canonicalDataUseScopeJson,
+  exactDataUseScope,
+} from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type { ContextRequest } from './context-contract.js';
 import { ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
@@ -71,11 +75,11 @@ function harness() {
   database.run(`UPDATE dl_data_use_generations SET current_generation = 3 WHERE use_kind = 'CONTEXT_DELIVERY'`);
   database.run(
     `INSERT INTO dl_data_use_grants (
-       permission_id, use_kind, user_id, agent_registration_id, source_id, operation_id,
-       processing_location, provider_id, profile_generation, state, generation,
+       permission_id, use_kind, user_id, scope_json, state, generation,
        retention_policy, created_at_ms, updated_at_ms
-     ) VALUES ('context-grant', 'CONTEXT_DELIVERY', 'user-1', 'agent-1', NULL, NULL,
-               NULL, NULL, NULL, 'granted', 3, 'KEEP_UNTIL_USER_DELETES', 1, 1)`,
+     ) VALUES ('context-grant', 'CONTEXT_DELIVERY', 'user-1', ?, 'granted', 3,
+               'KEEP_UNTIL_USER_DELETES', 1, 1)`,
+    canonicalDataUseScopeJson(exactDataUseScope({ agent: 'agent-1' })),
   );
   database.run(`UPDATE cg_owner_state SET watermark = 7, context_watermark = 0 WHERE owner_id = 1`);
   let revisions: CurrentCognitionRevision[] = [];

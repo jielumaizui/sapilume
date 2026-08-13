@@ -38,46 +38,57 @@ const BOUNDARIES = [
   ['boundaryDeleteTitle', 'boundaryDeleteBody'],
 ] as const;
 
+type GrantView = DataUseOverview['grants'][number];
+type ScopeDimension<V> = { mode: 'ANY' } | { mode: 'EXACT'; value: V };
+
+const SCOPE_DIMENSIONS = [
+  'agent',
+  'source',
+  'operation',
+  'processingLocation',
+  'provider',
+  'profileGeneration',
+] as const;
+
 function userWideGrant(overview: DataUseOverview) {
-  return overview.grants.find(
-    (grant) =>
-      grant.agentRegistrationId === null &&
-      grant.sourceId === null &&
-      grant.operationId === null &&
-      grant.providerId === null &&
-      grant.processingLocation === null &&
-      grant.profileGeneration === null,
+  return overview.grants.find((grant) =>
+    SCOPE_DIMENSIONS.every((dimension) => grant.scope[dimension].mode === 'ANY'),
   );
 }
 
 function isActive(overview: DataUseOverview): boolean {
   return overview.grants.some((grant) =>
     grant.state === 'granted'
-    && (overview.useKind !== 'CONTEXT_DELIVERY' || grant.agentRegistrationId !== null),
+    && (overview.useKind !== 'CONTEXT_DELIVERY' || grant.scope.agent.mode === 'EXACT'),
   );
 }
 
 function grantScope(
   overview: DataUseOverview,
-  grant: DataUseOverview['grants'][number],
+  grant: GrantView,
   locale: Locale,
   agents: readonly ControlCenterSession['agents'][number][],
 ): string {
-  const agentName = grant.agentRegistrationId === null
-    ? null
-    : agents.find((agent) => agent.agentRegistrationId === grant.agentRegistrationId)?.displayName
-      ?? grant.agentRegistrationId;
-  const parts = [
-    agentName === null ? null : `${t('dataUseGrantAgent', locale)} ${agentName}`,
-    grant.sourceId === null ? null : `${t('dataUseGrantSource', locale)} ${grant.sourceId}`,
-    grant.operationId === null ? null : `${t('dataUseGrantOperation', locale)} ${grant.operationId}`,
-    grant.processingLocation === null ? null : grant.processingLocation,
-    grant.providerId === null ? null : `${t('dataUseGrantProvider', locale)} ${grant.providerId}`,
-    grant.profileGeneration === null ? null : `${t('dataUseGrantProfile', locale)} ${grant.profileGeneration}`,
-  ].filter((part): part is string => part !== null);
-  return parts.length === 0
-    ? `${t('dataUseGrantAllScope', locale)} · ${overview.useKind}`
-    : parts.join(' · ');
+  if (SCOPE_DIMENSIONS.every((dimension) => grant.scope[dimension].mode === 'ANY')) {
+    return `${t('dataUseGrantAllScope', locale)} · ${overview.useKind}`;
+  }
+  const dimensionText = <V,>(
+    labelKey: Parameters<typeof t>[0],
+    dimension: ScopeDimension<V>,
+    format: (value: V) => string = String,
+  ): string =>
+    `${t(labelKey, locale)} ${dimension.mode === 'EXACT' ? format(dimension.value) : t('dataUseScopeAny', locale)}`;
+  const agent = grant.scope.agent;
+  return [
+    dimensionText('dataUseGrantAgent', agent, (agentRegistrationId) =>
+      agents.find((candidate) => candidate.agentRegistrationId === agentRegistrationId)?.displayName
+      ?? agentRegistrationId),
+    dimensionText('dataUseGrantSource', grant.scope.source),
+    dimensionText('dataUseGrantOperation', grant.scope.operation),
+    dimensionText('dataUseGrantLocation', grant.scope.processingLocation),
+    dimensionText('dataUseGrantProvider', grant.scope.provider),
+    dimensionText('dataUseGrantProfile', grant.scope.profileGeneration),
+  ].join(' · ');
 }
 
 function formattedGrantUpdate(updatedAtMs: number, locale: Locale): string {
@@ -169,12 +180,7 @@ export function DataUsePanel({
             const scopedCount = overview.grants.filter(
               (grant) =>
                 grant.state === 'granted' &&
-                (grant.agentRegistrationId !== null ||
-                  grant.sourceId !== null ||
-                  grant.operationId !== null ||
-                  grant.providerId !== null ||
-                  grant.processingLocation !== null ||
-                  grant.profileGeneration !== null),
+                SCOPE_DIMENSIONS.some((dimension) => grant.scope[dimension].mode === 'EXACT'),
             ).length;
             return (
               <li key={overview.useKind}>
@@ -219,7 +225,8 @@ export function DataUsePanel({
                     {agents.length === 0 ? <p>{t('dataUseNoGrants', locale)}</p> : agents.map((agent) => {
                       const grant = overview.grants.find((candidate) =>
                         candidate.state === 'granted'
-                        && candidate.agentRegistrationId === agent.agentRegistrationId,
+                        && candidate.scope.agent.mode === 'EXACT'
+                        && candidate.scope.agent.value === agent.agentRegistrationId,
                       );
                       return (
                         <button

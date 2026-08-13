@@ -8,6 +8,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['performance/**/*.test.ts'],
+    setupFiles: ['./performance/loopback-localhost-lookup.ts'],
     fileParallelism: false,
     maxWorkers: 1,
   },

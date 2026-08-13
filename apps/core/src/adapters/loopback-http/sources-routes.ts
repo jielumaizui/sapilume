@@ -30,11 +30,12 @@ import {
 import {
   SourceFileImportConflict,
   SourceFileImportDeleted,
+  SourceFileImportInvalid,
   SourceFileRevisionConflict,
   SourceFolderConflict,
   SourceOrganizationConflict,
 } from '../../modules/source-evidence/source-evidence-values.js';
-import { SourceFileImportInvalid, SourceFileTooLarge } from '../../application/source-ingestion.js';
+import { SourceFileTooLarge } from '../../application/source-ingestion.js';
 import {
   SourceDeletionPreviewInvalid,
   SourceDeletionPreviewTooLarge,

@@ -72,6 +72,15 @@ export class SourceFileRevisionConflict extends Error {
   }
 }
 
+export class SourceFileImportInvalid extends Error {
+  readonly code = 'SOURCE_FILE_IMPORT_INVALID';
+
+  constructor(detail: string) {
+    super(`The file import is invalid: ${detail}`);
+    this.name = 'SourceFileImportInvalid';
+  }
+}
+
 export class SourceOrganizationConflict extends Error {
   readonly code = 'SOURCE_ORGANIZATION_CONFLICT';
   constructor() {

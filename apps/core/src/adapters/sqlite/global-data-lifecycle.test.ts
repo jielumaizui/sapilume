@@ -1,9 +1,17 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, copyFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SourceDeletionCommandCoordinator } from '../../application/source-deletion-command.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import {
+  DataUseScopeSchema,
+  GrantDataUseCommandSchema,
+  canonicalDataUseScopeJson,
+  dataUseScopeAllAny,
+  exactDataUseScope,
+  parseDataUseScopeJson,
+} from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { ActivityLog } from '../../support/activity-log.js';
 import { NeedsAttention } from '../../support/needs-attention.js';
@@ -111,50 +119,56 @@ describe('global DataLifecycle owner', () => {
     const granted = dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
       userId: 'user-1',
-      operationId: 'operation-1',
-      processingLocation: 'REMOTE',
-      providerId: 'provider-1',
-      profileGeneration: 2,
+      scope: exactDataUseScope({
+        operation: 'operation-1',
+        processingLocation: 'REMOTE',
+        provider: 'provider-1',
+        profileGeneration: 2,
+      }),
+    });
+    expect(granted.scope).toEqual({
+      agent: { mode: 'ANY' },
+      source: { mode: 'ANY' },
+      operation: { mode: 'EXACT', value: 'operation-1' },
+      processingLocation: { mode: 'EXACT', value: 'REMOTE' },
+      provider: { mode: 'EXACT', value: 'provider-1' },
+      profileGeneration: { mode: 'EXACT', value: 2 },
     });
     expect(dataLifecycle.checkEligibility({
       useKind: 'MODEL_PROCESSING',
-      scope: {
-        userId: 'user-1',
-        agentRegistrationId: null,
-        sourceId: null,
-        operationId: 'operation-1',
+      userId: 'user-1',
+      scope: exactDataUseScope({
+        operation: 'operation-1',
         processingLocation: 'REMOTE',
-        providerId: 'provider-1',
+        provider: 'provider-1',
         profileGeneration: 2,
-      },
+      }),
     })).toMatchObject({ eligible: true, generation: 1, matchedPermissionIds: [granted.permissionId] });
 
     expect(dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
       userId: 'user-1',
-      operationId: 'operation-1',
-      processingLocation: 'REMOTE',
-      providerId: 'provider-1',
-      profileGeneration: 2,
+      scope: exactDataUseScope({
+        operation: 'operation-1',
+        processingLocation: 'REMOTE',
+        provider: 'provider-1',
+        profileGeneration: 2,
+      }),
     })).toEqual(granted);
     expect(dataLifecycle.listUseOverviews().find(
       (overview) => overview.useKind === 'MODEL_PROCESSING',
     )?.generation).toBe(1);
 
     for (const scope of [
-      { operationId: 'other-operation', processingLocation: 'REMOTE', providerId: 'provider-1', profileGeneration: 2 },
-      { operationId: 'operation-1', processingLocation: 'LOCAL', providerId: 'provider-1', profileGeneration: 2 },
-      { operationId: 'operation-1', processingLocation: 'REMOTE', providerId: 'provider-2', profileGeneration: 2 },
-      { operationId: 'operation-1', processingLocation: 'REMOTE', providerId: 'provider-1', profileGeneration: 3 },
-    ] as const) {
+      { operation: 'other-operation', processingLocation: 'REMOTE' as const, provider: 'provider-1', profileGeneration: 2 },
+      { operation: 'operation-1', processingLocation: 'LOCAL' as const, provider: 'provider-1', profileGeneration: 2 },
+      { operation: 'operation-1', processingLocation: 'REMOTE' as const, provider: 'provider-2', profileGeneration: 2 },
+      { operation: 'operation-1', processingLocation: 'REMOTE' as const, provider: 'provider-1', profileGeneration: 3 },
+    ]) {
       expect(dataLifecycle.checkEligibility({
         useKind: 'MODEL_PROCESSING',
-        scope: {
-          userId: 'user-1',
-          agentRegistrationId: null,
-          sourceId: null,
-          ...scope,
-        },
+        userId: 'user-1',
+        scope: exactDataUseScope(scope),
       }), JSON.stringify(scope)).toMatchObject({
         eligible: false,
         generation: 1,
@@ -165,15 +179,13 @@ describe('global DataLifecycle owner', () => {
     expect(dataLifecycle.revokeGrant(granted.permissionId)).toMatchObject({ state: 'revoked', generation: 2 });
     expect(dataLifecycle.checkEligibility({
       useKind: 'MODEL_PROCESSING',
-      scope: {
-        userId: 'user-1',
-        agentRegistrationId: null,
-        sourceId: null,
-        operationId: 'operation-1',
+      userId: 'user-1',
+      scope: exactDataUseScope({
+        operation: 'operation-1',
         processingLocation: 'REMOTE',
-        providerId: 'provider-1',
+        provider: 'provider-1',
         profileGeneration: 2,
-      },
+      }),
     })).toMatchObject({ eligible: false, generation: 2, matchedPermissionIds: [] });
     expect(database.get(
       `SELECT operation_kind, data_use_kind, status, permission_generation
@@ -186,52 +198,181 @@ describe('global DataLifecycle owner', () => {
     });
   });
 
-  it('requires an exact receiving Agent for CONTEXT_DELIVERY and ignores legacy user-wide grants', () => {
+  it('requires an exact receiving Agent for CONTEXT_DELIVERY and never covers one from a wildcard Agent grant', () => {
     const { database, dataLifecycle } = harness();
     expect(() => dataLifecycle.grantUse({
       useKind: 'CONTEXT_DELIVERY',
       userId: 'user-1',
     })).toThrow();
+    expect(() => dataLifecycle.grantUse({
+      useKind: 'CONTEXT_DELIVERY',
+      userId: 'user-1',
+      scope: dataUseScopeAllAny(),
+    })).toThrow();
     database.run(
       `UPDATE dl_data_use_generations SET current_generation = 1, updated_at_ms = 1
        WHERE use_kind = 'CONTEXT_DELIVERY'`,
     );
+    // A wildcard-Agent CONTEXT_DELIVERY grant can only exist by bypassing the command contract.
     database.run(
       `INSERT INTO dl_data_use_grants (
-         permission_id, use_kind, user_id, agent_registration_id, source_id, operation_id,
-         processing_location, provider_id, profile_generation, state, generation,
+         permission_id, use_kind, user_id, scope_json, state, generation,
          retention_policy, created_at_ms, updated_at_ms
-       ) VALUES (
-         'legacy-wide-context', 'CONTEXT_DELIVERY', 'user-1', NULL, NULL, NULL,
-         NULL, NULL, NULL, 'granted', 1, 'KEEP_UNTIL_USER_DELETES', 1, 1
-       )`,
+       ) VALUES (?, 'CONTEXT_DELIVERY', 'user-1', ?, 'granted', 1, 'KEEP_UNTIL_USER_DELETES', 1, 1)`,
+      'legacy-wide-context',
+      canonicalDataUseScopeJson(dataUseScopeAllAny()),
     );
     expect(dataLifecycle.checkEligibility({
       useKind: 'CONTEXT_DELIVERY',
-      scope: {
-        userId: 'user-1', agentRegistrationId: 'agent-1', sourceId: null, operationId: null,
-        processingLocation: null, providerId: null, profileGeneration: null,
-      },
+      userId: 'user-1',
+      scope: exactDataUseScope({ agent: 'agent-1' }),
     })).toMatchObject({ eligible: false, matchedPermissionIds: [] });
     const exact = dataLifecycle.grantUse({
       useKind: 'CONTEXT_DELIVERY',
       userId: 'user-1',
-      agentRegistrationId: 'agent-1',
+      scope: exactDataUseScope({ agent: 'agent-1' }),
     });
     expect(dataLifecycle.checkEligibility({
       useKind: 'CONTEXT_DELIVERY',
-      scope: {
-        userId: 'user-1', agentRegistrationId: 'agent-1', sourceId: null, operationId: null,
-        processingLocation: null, providerId: null, profileGeneration: null,
-      },
+      userId: 'user-1',
+      scope: exactDataUseScope({ agent: 'agent-1' }),
     })).toMatchObject({ eligible: true, matchedPermissionIds: [exact.permissionId] });
     expect(dataLifecycle.checkEligibility({
       useKind: 'CONTEXT_DELIVERY',
-      scope: {
-        userId: 'user-1', agentRegistrationId: 'agent-2', sourceId: null, operationId: null,
-        processingLocation: null, providerId: null, profileGeneration: null,
-      },
+      userId: 'user-1',
+      scope: exactDataUseScope({ agent: 'agent-2' }),
     })).toMatchObject({ eligible: false, matchedPermissionIds: [] });
+  });
+
+  it('makes the null-wildcard scope inexpressible and keeps ANY a named choice', () => {
+    const allAny = dataUseScopeAllAny();
+    expect(DataUseScopeSchema.safeParse(allAny).success).toBe(true);
+    expect(parseDataUseScopeJson(canonicalDataUseScopeJson(allAny))).toEqual(allAny);
+    // No dimension accepts null, an omitted mode, an unknown mode, or a legacy flat key.
+    expect(DataUseScopeSchema.safeParse({ ...allAny, agent: null }).success).toBe(false);
+    expect(DataUseScopeSchema.safeParse({ ...allAny, agent: undefined }).success).toBe(false);
+    expect(DataUseScopeSchema.safeParse({ ...allAny, agent: {} }).success).toBe(false);
+    expect(DataUseScopeSchema.safeParse({ ...allAny, agent: { mode: 'WILDCARD' } }).success).toBe(false);
+    expect(DataUseScopeSchema.safeParse({ ...allAny, agent: { mode: 'EXACT' } }).success).toBe(false);
+    expect(DataUseScopeSchema.safeParse({ ...allAny, agentRegistrationId: null }).success).toBe(false);
+    expect(DataUseScopeSchema.safeParse({ agent: 'agent-1' }).success).toBe(false);
+    // EXACT values keep their per-dimension validation.
+    expect(DataUseScopeSchema.safeParse({
+      ...allAny,
+      profileGeneration: { mode: 'EXACT', value: 0 },
+    }).success).toBe(false);
+    expect(DataUseScopeSchema.safeParse({
+      ...allAny,
+      processingLocation: { mode: 'EXACT', value: 'ELSEWHERE' },
+    }).success).toBe(false);
+    // The command contract rejects a context delivery grant without an EXACT Agent.
+    expect(GrantDataUseCommandSchema.safeParse({
+      useKind: 'CONTEXT_DELIVERY',
+      userId: 'user-1',
+    }).success).toBe(false);
+    expect(GrantDataUseCommandSchema.safeParse({
+      useKind: 'CONTEXT_DELIVERY',
+      userId: 'user-1',
+      scope: exactDataUseScope({ agent: 'agent-1' }),
+    }).success).toBe(true);
+    // Canonical JSON has one fixed key order independent of construction order.
+    expect(canonicalDataUseScopeJson(exactDataUseScope({ provider: 'p', agent: 'a' }))).toBe(
+      '{"agent":{"mode":"EXACT","value":"a"},"source":{"mode":"ANY"},"operation":{"mode":"ANY"},' +
+      '"processingLocation":{"mode":"ANY"},"provider":{"mode":"EXACT","value":"p"},' +
+      '"profileGeneration":{"mode":"ANY"}}',
+    );
+  });
+
+  it('migrates legacy nullable grant rows into scope_json with identical coverage semantics', () => {
+    const v7Directory = mkdtempSync(join(tmpdir(), 'sapilume-global-lifecycle-v7-'));
+    directories.push(v7Directory);
+    for (const name of readdirSync(defaultMigrationsDir).filter((entry) => entry.slice(0, 4) <= '0007')) {
+      copyFileSync(join(defaultMigrationsDir, name), join(v7Directory, name));
+    }
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-lifecycle-migrate-'));
+    directories.push(directory);
+    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+    databases.push(database);
+    expect(runMigrations(database, v7Directory)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    const legacyInsert = `
+      INSERT INTO dl_data_use_grants (
+        permission_id, use_kind, user_id, agent_registration_id, source_id, operation_id,
+        processing_location, provider_id, profile_generation, state, generation,
+        retention_policy, created_at_ms, updated_at_ms
+      ) VALUES (?, ?, 'user-1', ?, ?, ?, ?, ?, ?, ?, ?, 'KEEP_UNTIL_USER_DELETES', 1, 1)`;
+    database.run(
+      legacyInsert,
+      'legacy-model', 'MODEL_PROCESSING', null, null, null, 'REMOTE', 'provider-1', 2, 'granted', 1,
+    );
+    database.run(
+      legacyInsert,
+      'legacy-capture', 'NEW_CONVERSATION_CAPTURE', 'agent-1', null, null, null, null, null, 'granted', 1,
+    );
+    database.run(
+      legacyInsert,
+      'legacy-wide-context', 'CONTEXT_DELIVERY', null, null, null, null, null, null, 'granted', 1,
+    );
+    database.run(
+      legacyInsert,
+      'legacy-revoked', 'MODEL_PROCESSING', null, null, null, 'REMOTE', 'provider-1', 2, 'revoked', 2,
+    );
+
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([8, 9]);
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+    expect(database.all<{ name: string }>(
+      `SELECT name FROM pragma_table_info('dl_data_use_grants')`,
+    ).map((column) => column.name)).toEqual([
+      'permission_id', 'use_kind', 'user_id', 'scope_json',
+      'state', 'generation', 'retention_policy', 'created_at_ms', 'updated_at_ms',
+    ]);
+    expect(database.get<{ sql: string }>(
+      `SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = 'dl_data_use_grants_matching'`,
+    )?.sql).toContain('(use_kind, state, user_id)');
+
+    const dataLifecycle = new DataLifecycle(
+      new SqliteDataLifecycleRepository(database, new ReadModelStore(database)),
+    );
+    const modelScope = exactDataUseScope({
+      processingLocation: 'REMOTE',
+      provider: 'provider-1',
+      profileGeneration: 2,
+    });
+    // The SQL backfill produced byte-identical canonical JSON: replaying the same
+    // command finds the migrated row instead of inserting a duplicate.
+    expect(dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
+      userId: 'user-1',
+      scope: modelScope,
+    })).toMatchObject({ permissionId: 'legacy-model', generation: 1 });
+    expect(database.get(
+      `SELECT scope_json FROM dl_data_use_grants WHERE permission_id = 'legacy-capture'`,
+    )).toEqual({ scope_json: canonicalDataUseScopeJson(exactDataUseScope({ agent: 'agent-1' })) });
+
+    const eligibility = (useKind: 'MODEL_PROCESSING' | 'NEW_CONVERSATION_CAPTURE' | 'CONTEXT_DELIVERY', scope: ReturnType<typeof exactDataUseScope>) =>
+      dataLifecycle.checkEligibility({ useKind, userId: 'user-1', scope });
+    expect(eligibility('MODEL_PROCESSING', modelScope)).toMatchObject({
+      eligible: true,
+      matchedPermissionIds: ['legacy-model'],
+    });
+    expect(eligibility('MODEL_PROCESSING', exactDataUseScope({
+      processingLocation: 'REMOTE',
+      provider: 'provider-2',
+      profileGeneration: 2,
+    }))).toMatchObject({ eligible: false, matchedPermissionIds: [] });
+    expect(eligibility('MODEL_PROCESSING', exactDataUseScope({
+      processingLocation: 'LOCAL',
+      provider: 'provider-1',
+      profileGeneration: 2,
+    }))).toMatchObject({ eligible: false, matchedPermissionIds: [] });
+    expect(eligibility('NEW_CONVERSATION_CAPTURE', exactDataUseScope({ agent: 'agent-1' })))
+      .toMatchObject({ eligible: true, matchedPermissionIds: ['legacy-capture'] });
+    expect(eligibility('NEW_CONVERSATION_CAPTURE', exactDataUseScope({ agent: 'agent-2' })))
+      .toMatchObject({ eligible: false, matchedPermissionIds: [] });
+    // The migrated wildcard-Agent row must not authorize any context delivery.
+    expect(eligibility('CONTEXT_DELIVERY', exactDataUseScope({ agent: 'agent-1' })))
+      .toMatchObject({ eligible: false, matchedPermissionIds: [] });
   });
 
   it('atomically makes Source content unreadable and keeps Cognition untouched', async () => {
@@ -245,7 +386,6 @@ describe('global DataLifecycle owner', () => {
       displayName: 'source.md',
       permissionGeneration: 1,
       originalBytes: Buffer.from(text),
-      canonicalBytes: Buffer.from(text),
       target: null,
       receivedAtMs: 1,
     });
@@ -290,7 +430,6 @@ describe('global DataLifecycle owner', () => {
       displayName: 'rollback.md',
       permissionGeneration: 1,
       originalBytes: Buffer.from(text),
-      canonicalBytes: Buffer.from(text),
       target: null,
       receivedAtMs: 1,
     });
@@ -322,7 +461,6 @@ describe('global DataLifecycle owner', () => {
       displayName: 'preview.md',
       permissionGeneration: 1,
       originalBytes: Buffer.from(text),
-      canonicalBytes: Buffer.from(text),
       target: null,
       receivedAtMs: 1,
     });
@@ -361,7 +499,6 @@ describe('global DataLifecycle owner', () => {
       displayName: 'batched-preview.md',
       permissionGeneration: 1,
       originalBytes: Buffer.from(text),
-      canonicalBytes: Buffer.from(text),
       target: null,
       receivedAtMs: 1,
     });
@@ -464,7 +601,6 @@ describe('global DataLifecycle owner', () => {
       displayName: 'retry.md',
       permissionGeneration: 1,
       originalBytes: Buffer.from(text),
-      canonicalBytes: Buffer.from(text),
       target: null,
       receivedAtMs: 1,
     });
@@ -511,7 +647,6 @@ describe('global DataLifecycle owner', () => {
       displayName: 'terminal-retry.md',
       permissionGeneration: 1,
       originalBytes: Buffer.from(text),
-      canonicalBytes: Buffer.from(text),
       target: null,
       receivedAtMs: 1,
     });

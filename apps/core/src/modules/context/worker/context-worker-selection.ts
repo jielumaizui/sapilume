@@ -1,3 +1,8 @@
+import {
+  dataUseGrantCovers,
+  exactDataUseScope,
+  parseDataUseScopeJson,
+} from '../../data-lifecycle/data-lifecycle-contract.js';
 import type { SqliteDatabase } from '../../../adapters/sqlite/database.js';
 import type {
   ContextWorkerRequest,
@@ -17,18 +22,22 @@ export function selectContextCandidates(
     `SELECT current_generation FROM dl_data_use_generations
      WHERE use_kind = 'CONTEXT_DELIVERY'`,
   )?.current_generation;
-  if (permissionGeneration !== request.contextPermissionGeneration || db.get(
-    `SELECT 1 FROM dl_data_use_grants
+  const grants = db.all<{ scope_json: string }>(
+    `SELECT scope_json FROM dl_data_use_grants
      WHERE use_kind = 'CONTEXT_DELIVERY' AND state = 'granted'
-       AND user_id = ? AND agent_registration_id = ?
-       AND generation = ?
-       AND source_id IS NULL AND operation_id IS NULL
-       AND processing_location IS NULL AND provider_id IS NULL AND profile_generation IS NULL
-     LIMIT 1`,
+       AND user_id = ? AND generation = ?`,
     request.userId,
-    request.agentRegistrationId,
     request.contextPermissionGeneration,
-  ) === undefined) return { ...base, outcome: 'REJECTED' };
+  );
+  const requestScope = exactDataUseScope({ agent: request.agentRegistrationId });
+  if (
+    permissionGeneration !== request.contextPermissionGeneration ||
+    !grants.some((row) => dataUseGrantCovers(
+      'CONTEXT_DELIVERY',
+      parseDataUseScopeJson(row.scope_json),
+      requestScope,
+    ))
+  ) return { ...base, outcome: 'REJECTED' };
 
   const owner = db.get<{ watermark: number; context_watermark: number }>(
     `SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1`,

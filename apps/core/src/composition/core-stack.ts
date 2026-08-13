@@ -33,6 +33,7 @@ import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
 import { MacosCodexProbe } from '../platform/macos-codex-probe.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import { Context } from '../modules/context/context.js';
 import { ContextConfiguration } from '../modules/context/context-configuration.js';
@@ -179,7 +180,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     grantFileImportUse: ({ userId, operationId }) => dataLifecycle.grantUse({
       useKind: 'NEW_FILE_IMPORT',
       userId,
-      operationId,
+      scope: exactDataUseScope({ operation: operationId }),
     }),
     // Late-bound: Cognition is constructed below; the enqueue only ever runs
     // after the whole stack is built.

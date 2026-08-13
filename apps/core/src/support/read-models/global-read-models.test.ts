@@ -11,13 +11,23 @@ import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evi
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import {
+  canonicalDataUseScopeJson,
+  dataUseGrantCovers,
+  dataUseScopeAllAny,
+  exactDataUseScope,
+  type DataUseScope,
+} from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
 import {
   CognitionHiveReadModel,
   HIVE_VIEWPORT_EDGES_SQL,
 } from './cognition-hive-read-model.js';
 import { CognitionWorkshopReadModel } from './cognition-workshop-read-model.js';
-import { GardenSummaryReadModel } from './garden-summary-read-model.js';
+import {
+  DELIVERY_GRANT_EXISTS,
+  GardenSummaryReadModel,
+} from './garden-summary-read-model.js';
 import {
   READ_MODEL_RECEIPT_BATCH_LIMITS,
   ReadModelMaintenance,
@@ -59,7 +69,6 @@ async function setup() {
     displayName: 'global.md',
     permissionGeneration: 1,
     originalBytes: Buffer.from('global knowledge'),
-    canonicalBytes: Buffer.from('global knowledge'),
     target: null,
     receivedAtMs: 10,
   });
@@ -326,6 +335,57 @@ describe('global Support read models', () => {
     expect(garden.read().activeCognitions).toBe(1);
   });
 
+  it('keeps the Garden delivery-grant SQL predicate equivalent to the owner coverage rule', async () => {
+    const { database } = await setup();
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-2', 'codex', 'secondary', 1, 1)`);
+    // A fresh space seeds generation 0; any real grantUse bumps it to 1 first
+    // (grants are CHECKed generation >= 1), so the fixture starts from there.
+    database.run(
+      `UPDATE dl_data_use_generations SET current_generation = 1
+       WHERE use_kind = 'CONTEXT_DELIVERY' AND current_generation = 0`,
+    );
+    const currentGeneration = database.get<{ current_generation: number }>(
+      `SELECT current_generation FROM dl_data_use_generations
+       WHERE use_kind = 'CONTEXT_DELIVERY'`,
+    )!.current_generation;
+    // The SQL predicate asks "exactly-one-agent grant shape"; the owner rule
+    // answers the same question as coverage of a delivery to that named Agent.
+    const ownerSaysDeliverable = (scope: DataUseScope) =>
+      scope.agent.mode === 'EXACT' &&
+      dataUseGrantCovers('CONTEXT_DELIVERY', scope, exactDataUseScope({ agent: scope.agent.value }));
+    const shapes: ReadonlyArray<readonly [string, DataUseScope]> = [
+      ['one exact Agent', exactDataUseScope({ agent: 'agent-1' })],
+      ['another exact Agent', exactDataUseScope({ agent: 'agent-2' })],
+      ['all-ANY scope never names a receiver', dataUseScopeAllAny()],
+      ['Agent plus exact Source', exactDataUseScope({ agent: 'agent-1', source: 'source-1' })],
+      ['Agent plus exact operation', exactDataUseScope({ agent: 'agent-1', operation: 'op-1' })],
+      [
+        'Agent plus exact model profile triple',
+        exactDataUseScope({
+          agent: 'agent-1', processingLocation: 'REMOTE', provider: 'provider-1', profileGeneration: 1,
+        }),
+      ],
+      ['exact Source without an Agent', exactDataUseScope({ source: 'source-1' })],
+    ];
+    for (const [label, scope] of shapes) {
+      database.run(`DELETE FROM dl_data_use_grants`);
+      database.run(
+        `INSERT INTO dl_data_use_grants (
+           permission_id, use_kind, user_id, scope_json,
+           state, generation, retention_policy, created_at_ms, updated_at_ms
+         ) VALUES ('grant-shape', 'CONTEXT_DELIVERY', 'user-1', ?, 'granted', ?, 'KEEP_UNTIL_USER_DELETES', 1, 1)`,
+        canonicalDataUseScopeJson(scope),
+        currentGeneration,
+      );
+      const sqlSaysDeliverable = database.get<{ n: number }>(
+        `SELECT count(*) AS n FROM cg_cognitions AS cognition
+         WHERE cognition.cognition_id = 'cognition-1' AND ${DELIVERY_GRANT_EXISTS}`,
+      )!.n === 1;
+      expect(sqlSaysDeliverable, label).toBe(ownerSaysDeliverable(scope));
+    }
+  });
+
   it('updates deliverable influence from permission, exception and temporal receipts', async () => {
     const { database, imported, cognition, store, garden, maintenance } = await setup();
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
@@ -334,7 +394,7 @@ describe('global Support read models', () => {
     lifecycle.grantUse({
       useKind: 'CONTEXT_DELIVERY',
       userId: 'user-1',
-      agentRegistrationId: 'agent-1',
+      scope: exactDataUseScope({ agent: 'agent-1' }),
     });
     cognition.insertCognitionWithFirstRevision({
       cognitionId: 'cognition-temporal',

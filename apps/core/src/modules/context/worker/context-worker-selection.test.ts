@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../../../adapters/sqlite/database.js';
 import { runMigrations } from '../../../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../../composition/paths.js';
+import {
+  canonicalDataUseScopeJson,
+  dataUseScopeAllAny,
+  exactDataUseScope,
+} from '../../data-lifecycle/data-lifecycle-contract.js';
 import { ContextWorkerPool } from '../context-worker-pool.js';
 import type { ContextWorkerRequest } from './context-worker-protocol.js';
 import { selectContextCandidates } from './context-worker-selection.js';
@@ -48,13 +53,16 @@ describe('readonly Context candidate selection', () => {
   function grant(agentRegistrationId: string | null): void {
     database.run(
       `INSERT INTO dl_data_use_grants (
-         permission_id, use_kind, user_id, agent_registration_id, source_id, operation_id,
-         processing_location, provider_id, profile_generation, state, generation,
+         permission_id, use_kind, user_id, scope_json, state, generation,
          retention_policy, created_at_ms, updated_at_ms
-       ) VALUES (?, 'CONTEXT_DELIVERY', 'user-1', ?, NULL, NULL, NULL, NULL, NULL,
-                 'granted', 1, 'KEEP_UNTIL_USER_DELETES', 1, 1)`,
+       ) VALUES (?, 'CONTEXT_DELIVERY', 'user-1', ?, 'granted', 1,
+                 'KEEP_UNTIL_USER_DELETES', 1, 1)`,
       agentRegistrationId === null ? 'legacy-wide' : `grant-${agentRegistrationId}`,
-      agentRegistrationId,
+      canonicalDataUseScopeJson(
+        agentRegistrationId === null
+          ? dataUseScopeAllAny()
+          : exactDataUseScope({ agent: agentRegistrationId }),
+      ),
     );
   }
 

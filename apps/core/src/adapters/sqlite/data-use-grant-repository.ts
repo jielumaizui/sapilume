@@ -1,5 +1,7 @@
 import {
   DataUseGrantSchema,
+  canonicalDataUseScopeJson,
+  parseDataUseScopeJson,
   type DataUseGrant,
   type DataUseKind,
   type ParsedGrantDataUseCommand,
@@ -12,12 +14,7 @@ interface GrantRow {
   permission_id: string;
   use_kind: string;
   user_id: string;
-  agent_registration_id: string | null;
-  source_id: string | null;
-  operation_id: string | null;
-  processing_location: string | null;
-  provider_id: string | null;
-  profile_generation: number | null;
+  scope_json: string;
   state: string;
   generation: number;
   retention_policy: string;
@@ -25,8 +22,7 @@ interface GrantRow {
   updated_at_ms: number;
 }
 
-const GRANT_SELECT = `SELECT permission_id, use_kind, user_id, agent_registration_id,
-       source_id, operation_id, processing_location, provider_id, profile_generation,
+const GRANT_SELECT = `SELECT permission_id, use_kind, user_id, scope_json,
        state, generation, retention_policy, created_at_ms, updated_at_ms
   FROM dl_data_use_grants`;
 
@@ -89,17 +85,10 @@ export abstract class SqliteDataUseGrantRepository {
   findIdenticalGrantedGrant(command: ParsedGrantDataUseCommand): DataUseGrant | null {
     const row = this.db.get<GrantRow>(
       `${GRANT_SELECT}
-       WHERE use_kind = ? AND user_id = ? AND state = 'granted'
-         AND agent_registration_id IS ? AND source_id IS ? AND operation_id IS ?
-         AND processing_location IS ? AND provider_id IS ? AND profile_generation IS ?`,
+       WHERE use_kind = ? AND user_id = ? AND state = 'granted' AND scope_json = ?`,
       command.useKind,
       command.userId,
-      command.agentRegistrationId,
-      command.sourceId,
-      command.operationId,
-      command.processingLocation,
-      command.providerId,
-      command.profileGeneration,
+      canonicalDataUseScopeJson(command.scope),
     );
     return row === undefined ? null : toGrant(row);
   }
@@ -117,19 +106,13 @@ export abstract class SqliteDataUseGrantRepository {
   insertGrant(grant: DataUseGrant): void {
     if (this.db.run(
       `INSERT INTO dl_data_use_grants (
-         permission_id, use_kind, user_id, agent_registration_id, source_id,
-         operation_id, processing_location, provider_id, profile_generation,
+         permission_id, use_kind, user_id, scope_json,
          state, generation, retention_policy, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       grant.permissionId,
       grant.useKind,
       grant.userId,
-      grant.agentRegistrationId,
-      grant.sourceId,
-      grant.operationId,
-      grant.processingLocation,
-      grant.providerId,
-      grant.profileGeneration,
+      canonicalDataUseScopeJson(grant.scope),
       grant.state,
       grant.generation,
       grant.retentionPolicy,
@@ -176,12 +159,7 @@ function toGrant(row: GrantRow): DataUseGrant {
     permissionId: row.permission_id,
     useKind: row.use_kind,
     userId: row.user_id,
-    agentRegistrationId: row.agent_registration_id,
-    sourceId: row.source_id,
-    operationId: row.operation_id,
-    processingLocation: row.processing_location,
-    providerId: row.provider_id,
-    profileGeneration: row.profile_generation,
+    scope: parseDataUseScopeJson(row.scope_json),
     state: row.state,
     generation: row.generation,
     retentionPolicy: row.retention_policy,

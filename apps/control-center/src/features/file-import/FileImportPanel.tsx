@@ -1,5 +1,9 @@
 import { useRef, useState } from 'react';
-import type { SourceFileImportResponse } from '@sapilume/core/control-center/sources-contract';
+import {
+  SOURCE_IMPORT_ACCEPT,
+  SOURCE_IMPORT_FORMATS,
+  type SourceFileImportResponse,
+} from '@sapilume/core/control-center/sources-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
 import { sourcesClient } from '../../api/sources-client';
@@ -8,6 +12,10 @@ import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
 import styles from './file-import.module.css';
+
+const importExtensionList = SOURCE_IMPORT_FORMATS
+  .map((format) => `.${format.fileExtension}`)
+  .join(' / ');
 
 function formatBytes(bytes: number, locale: Locale): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -55,6 +63,8 @@ export function FileImportPanel({
     }
   };
 
+  const fileFieldLabel = `${t('fileImportFileLabel', locale)} (${importExtensionList})`;
+
   return (
     <section className={management.card} aria-labelledby="file-import-heading">
       <div className={styles.sectionHeading}>
@@ -66,11 +76,11 @@ export function FileImportPanel({
       </div>
       <div className={styles.form}>
           <label>
-            <span>{t('fileImportFileLabel', locale)}</span>
+            <span>{fileFieldLabel}</span>
             <input
-              aria-label={t('fileImportFileLabel', locale)}
+              aria-label={fileFieldLabel}
               type="file"
-              accept=".txt,.md,text/plain,text/markdown"
+              accept={SOURCE_IMPORT_ACCEPT}
               onChange={(event) => {
                 setFile(event.target.files?.[0] ?? null);
                 setResult(null);

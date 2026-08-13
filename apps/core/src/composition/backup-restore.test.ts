@@ -23,6 +23,10 @@ import {
   stageRestoredDatabase,
 } from './backup-restore.js';
 import { defaultMigrationsDir } from './paths.js';
+import {
+  canonicalDataUseScopeJson,
+  dataUseScopeAllAny,
+} from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 
 const directories: string[] = [];
@@ -61,9 +65,9 @@ function seededDatabase(dataDir: string, installationId: string, grantState: 'gr
     VALUES ('revision-1','source-1',NULL,1,'FILE_IMPORTED','COMPLETE','content-1',NULL,NULL,0,0,1,1,1)`);
   db.run(
     `INSERT INTO dl_data_use_grants
-      (permission_id,use_kind,user_id,agent_registration_id,source_id,operation_id,processing_location,
-       provider_id,profile_generation,state,generation,retention_policy,created_at_ms,updated_at_ms)
-     VALUES ('grant-1','NEW_FILE_IMPORT','user-1',NULL,NULL,NULL,NULL,NULL,NULL,?,1,'SESSION',1,1)`,
+      (permission_id,use_kind,user_id,scope_json,state,generation,retention_policy,created_at_ms,updated_at_ms)
+     VALUES ('grant-1','NEW_FILE_IMPORT','user-1',?,?,1,'SESSION',1,1)`,
+    canonicalDataUseScopeJson(dataUseScopeAllAny()),
     grantState,
   );
   db.run(`UPDATE dl_data_use_generations SET current_generation=1 WHERE use_kind='NEW_FILE_IMPORT'`);

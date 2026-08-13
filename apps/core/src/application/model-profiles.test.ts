@@ -8,6 +8,7 @@ import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.j
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
+import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
 import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
@@ -424,9 +425,11 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
       userId,
-      processingLocation: 'REMOTE',
-      providerId: remote.profileId,
-      profileGeneration: 1,
+      scope: exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: remote.profileId,
+        profileGeneration: 1,
+      }),
     });
     const hinted = service.currentLlmProfile();
     expect(hinted?.state).toBe('active');
@@ -443,15 +446,12 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     expect(service.currentLlmProfile()?.remoteProcessingGranted).toBeNull();
     const eligibility = dataLifecycle.checkEligibility({
       useKind: 'MODEL_PROCESSING',
-      scope: {
-        userId,
-        agentRegistrationId: null,
-        sourceId: null,
-        operationId: null,
+      userId,
+      scope: exactDataUseScope({
         processingLocation: 'REMOTE',
-        providerId: remote.profileId,
+        provider: remote.profileId,
         profileGeneration: 2,
-      },
+      }),
     });
     expect(eligibility.eligible).toBe(false);
   });
@@ -471,9 +471,11 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
       userId: userControl.getState().userId,
-      processingLocation: 'LOCAL',
-      providerId: local.profileId,
-      profileGeneration: 1,
+      scope: exactDataUseScope({
+        processingLocation: 'LOCAL',
+        provider: local.profileId,
+        profileGeneration: 1,
+      }),
     });
     expect(service.currentLlmProfile()?.localProcessingGranted).toBe(true);
   });

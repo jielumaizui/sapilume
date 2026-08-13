@@ -13,6 +13,7 @@ import {
 } from '../../modules/source-evidence/source-evidence-values.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
+import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { AgentSessionStore, GatewayDataLifecyclePort } from './gateway-ports.js';
 import { LocalAgentGatewayNotSynced } from './local-agent-gateway-contract.js';
 import type { AgentBindingSessionService } from './agent-binding-session-service.js';
@@ -272,22 +273,19 @@ export class ConnectorIngress {
       connectorInstallationId,
       nativeSessionId,
     });
-    const scope = {
-      userId,
-      agentRegistrationId,
-      sourceId,
-      operationId: null,
-      processingLocation: null,
-      providerId: null,
-      profileGeneration: null,
-    } as const;
+    const scope = exactDataUseScope({
+      agent: agentRegistrationId,
+      ...(sourceId === null ? {} : { source: sourceId }),
+    });
     return {
       capture: this.dependencies.dataLifecycle.checkEligibility({
         useKind: 'NEW_CONVERSATION_CAPTURE',
+        userId,
         scope,
       }),
       context: this.dependencies.dataLifecycle.checkEligibility({
         useKind: 'CONTEXT_DELIVERY',
+        userId,
         scope,
       }),
       deletionGeneration:

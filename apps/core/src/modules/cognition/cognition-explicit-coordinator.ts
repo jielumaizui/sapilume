@@ -21,6 +21,7 @@ import {
   COGNITION_SEMANTIC_REBASE_MAX_KEY,
 } from './cognition-configuration.js';
 import type { CognitionOperationRecord } from './cognition-persistence-contract.js';
+import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
 import type { CognitionDirectCommandCoordinator } from './cognition-direct-command-coordinator.js';
 import type { CognitionAutomaticWorker } from './cognition-automatic-worker.js';
@@ -285,15 +286,12 @@ export class CognitionExplicitCoordinator {
     if (snapshot === null) {
       const eligibility = this.dependencies.dataLifecycle.checkEligibility({
         useKind: 'MODEL_PROCESSING',
-        scope: {
-          userId: this.dependencies.userId(),
-          agentRegistrationId: null,
-          sourceId: null,
-          operationId: null,
+        userId: this.dependencies.userId(),
+        scope: exactDataUseScope({
           processingLocation: model.processingLocation,
-          providerId: model.profileId,
+          provider: model.profileId,
           profileGeneration: model.profileGeneration,
-        },
+        }),
       });
       if (!eligibility.eligible) {
         this.admission.terminate(operation, claim.claimToken, {
