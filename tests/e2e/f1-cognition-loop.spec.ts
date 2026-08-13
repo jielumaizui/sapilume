@@ -564,7 +564,7 @@ test('import & distill enqueues the real chunked operation and Diagnostics shows
   ).join('\n\n');
   const filePath = join(dataDir, 'synthetic-distill.md');
   writeFileSync(filePath, text);
-  await page.getByLabel('File (.txt / .md)', { exact: true }).setInputFiles(filePath);
+  await page.getByLabel('File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)', { exact: true }).setInputFiles(filePath);
   await page.getByTestId('file-import-mode-distill').check();
   await page.getByRole('button', { name: 'Import this file', exact: true }).click();
   const result = page.getByTestId('file-import-result');
@@ -613,7 +613,7 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
   await navigateTo(page, '/data-privacy');
   const filePath = join(dataDir, 'direct-actions.md');
   writeFileSync(filePath, '# Direct actions\n\nsource evidence stays after Forget.');
-  await page.getByLabel('File (.txt / .md)', { exact: true }).setInputFiles(filePath);
+  await page.getByLabel('File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)', { exact: true }).setInputFiles(filePath);
   await page.getByTestId('file-import-mode-distill').check();
   await page.getByRole('button', { name: 'Import this file', exact: true }).click();
   await expect(page.getByTestId('file-import-distill-queued')).toBeVisible();
@@ -791,7 +791,7 @@ test('Source folders, organization, file update and empty explicit cascade survi
   await navigateTo(page, '/data-privacy');
   const originalPath = join(dataDir, 'organized-source.md');
   writeFileSync(originalPath, '# Original\n\nfirst revision evidence');
-  await page.getByLabel('File (.txt / .md)', { exact: true }).setInputFiles(originalPath);
+  await page.getByLabel('File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)', { exact: true }).setInputFiles(originalPath);
   await page.getByRole('button', { name: 'Import this file', exact: true }).click();
   await expect(page.getByTestId('file-import-result')).toBeVisible();
 
@@ -885,7 +885,7 @@ test('default source deletion preserves cognition and never paints a stale cache
   await navigateTo(page, '/data-privacy');
   const filePath = join(dataDir, 'live-delete-cache.md');
   writeFileSync(filePath, '# Live delete cache\n\nthis source must not reappear from IndexedDB.');
-  await page.getByLabel('File (.txt / .md)', { exact: true }).setInputFiles(filePath);
+  await page.getByLabel('File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)', { exact: true }).setInputFiles(filePath);
   await page.getByTestId('file-import-mode-distill').check();
   await page.getByRole('button', { name: 'Import this file', exact: true }).click();
   await expect(page.getByTestId('file-import-distill-queued')).toBeVisible();

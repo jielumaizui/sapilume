@@ -3,6 +3,7 @@ import {
   LLM_PROFILE_CREDENTIAL_SERVICE,
   llmProfileCredentialAccount,
 } from '@sapilume/contracts/credential-account';
+import { join } from 'node:path';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { SqliteAgentRuntimeRepository } from '../adapters/sqlite/agent-runtime-repository.js';
 import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
@@ -18,6 +19,7 @@ import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-r
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { SqliteContextRepository } from '../adapters/sqlite/context-repository.js';
 import { ContextWorkerPool } from '../modules/context/context-worker-pool.js';
+import { OfficeParseWorkerPool } from '../modules/source-evidence/office-worker-pool.js';
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
 import { config } from '../config.js';
@@ -170,10 +172,16 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     () => dataLifecycle.ownerGenerations(),
   );
   const sourceEvidenceRepository = new SqliteSourceEvidenceRepository(database, readModelStore);
+  // P2-01B: office/pdf/html parsing runs only in the bounded worker pool;
+  // original bytes are staged as bounded temp files inside the data dir.
+  const officeParsePool = new OfficeParseWorkerPool({
+    tempDir: join(deps.requestedDataDir, 'office-parse-staging'),
+  });
   const sourceEvidence = new SourceEvidence(
     sourceEvidenceRepository,
     dataLifecycle,
     configurationStore,
+    officeParsePool,
   );
   const sourceIngestion = new SourceIngestion(sourceEvidence, {
     transact: <T>(operation: () => T): T => database.transaction(operation),
@@ -638,13 +646,15 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     needsAttention,
     diagnosticsReadModel,
     synchronizeFailureProjection,
-    closeDatabaseReaders: () => context.close(),
+    closeDatabaseReaders: () =>
+      Promise.all([context.close(), officeParsePool.close()]).then(() => undefined),
   };
   try {
     contextWorkerPool.start();
     return stack;
   } catch (error) {
     contextWorkerPool.shutdown();
+    officeParsePool.shutdown();
     throw error;
   }
 }

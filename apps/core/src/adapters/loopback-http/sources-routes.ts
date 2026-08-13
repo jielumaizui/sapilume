@@ -31,6 +31,9 @@ import {
   SourceFileImportConflict,
   SourceFileImportDeleted,
   SourceFileImportInvalid,
+  SourceFileImportUnsupported,
+  SourceFileParserUnavailable,
+  SourceFileParseTimeout,
   SourceFileRevisionConflict,
   SourceFolderConflict,
   SourceOrganizationConflict,
@@ -209,6 +212,9 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
     } catch (error) {
       if (error instanceof SourceFileTooLarge) return sendError(reply, 413, error.code);
       if (error instanceof SourceFileImportInvalid) return sendError(reply, 400, error.code);
+      if (error instanceof SourceFileImportUnsupported) return sendError(reply, 422, error.reasonCode);
+      if (error instanceof SourceFileParseTimeout) return sendError(reply, 503, error.code);
+      if (error instanceof SourceFileParserUnavailable) return sendError(reply, 503, error.code);
       if (error instanceof SourceFileImportConflict) return sendError(reply, 409, error.code);
       if (error instanceof SourceFileImportDeleted) return sendError(reply, 409, error.code);
       if (error instanceof SourceFileRevisionConflict) return sendError(reply, 409, error.code);
@@ -364,6 +370,9 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
     });
     if (detail === null) return sendError(reply, 404, 'SOURCE_NOT_FOUND');
     const latest = detail.latestRevision;
+    const representation = latest === null
+      ? null
+      : options.sourceEvidence.sourceRepresentation(latest.sourceRevisionId);
     return SourceDetailResponseSchema.parse({
       sourceId: detail.source.sourceId,
       sourceKind: detail.source.sourceKind,
@@ -382,6 +391,11 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
         revisionSeq: latest.revisionSeq,
         revisionKind: latest.revisionKind,
         receivedAtMs: latest.committedAtMs,
+      },
+      representation: representation === null ? null : {
+        parserId: representation.parserId,
+        parserVersion: representation.parserVersion,
+        warnings: [...representation.warnings],
       },
       spans: detail.spans.map((span) => ({
         evidenceSpanId: span.evidenceSpanId,

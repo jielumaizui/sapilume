@@ -6,12 +6,13 @@ import {
   type SourceFileImportCommit,
 } from './source-evidence-contract.js';
 import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
-import { SourceParserRegistry } from './source-parsers.js';
+import { SourceParserRegistry, type OfficeParsePort } from './source-parsers.js';
 import {
   SourceEvidenceSequenceInvalid,
   SourceEvidenceStateCorrupt,
   SourceFileImportConflict,
   SourceFileImportDeleted,
+  SourceFileParserUnavailable,
   SourceFileRevisionConflict,
   paragraphBoundaries,
   sourceDigest,
@@ -20,21 +21,37 @@ import {
 
 /** One transactional policy for FILE create, explicit update and durable replay. */
 export class SourceFileCommitService {
-  constructor(private readonly repository: SourceEvidenceRepository) {}
+  constructor(
+    private readonly repository: SourceEvidenceRepository,
+    private readonly officeParser: OfficeParsePort | null = null,
+  ) {}
 
-  prepare(rawCommand: IngestFileCommand): PreparedFileIngestion {
+  async prepare(rawCommand: IngestFileCommand): Promise<PreparedFileIngestion> {
     const input = IngestFileCommandSchema.parse(rawCommand);
     const parser = SourceParserRegistry.resolve({
       fileName: input.fileName,
       declaredMimeType: input.declaredMimeType,
     });
-    const parsed = parser.parse(input.originalBytes);
+    const parsed = await parser.parse(input.originalBytes, this.officeParser);
     const canonical = parsed.canonicalBytes;
     const canonicalSha256 = `sha256:${sourceDigest(canonical)}`;
-    const originalSha256 = parsed.warnings.length === 0
+    // IDENTITY only when the in-process parser preserved every byte; parsed
+    // office formats always derive the canonical from the original bytes.
+    const originalSha256 = parser.execution === 'IN_PROCESS' && parsed.warnings.length === 0
       ? canonicalSha256
       : `sha256:${sourceDigest(input.originalBytes)}`;
     const { originalBytes: _originalBytes, ...command } = input;
+    const spans = paragraphBoundaries(canonical).map((boundary) => ({
+      startUtf8Byte: boundary.startByte,
+      endUtf8Byte: boundary.endByte,
+      quoteSha256: sourceDigest(canonical.subarray(boundary.startByte, boundary.endByte)),
+      lineStart: boundary.lineStart,
+      lineEnd: boundary.lineEnd,
+    }));
+    if (parsed.nativeLocators !== null && parsed.nativeLocators.length !== spans.length) {
+      // The worker contract is one locator per canonical paragraph block.
+      throw new SourceFileParserUnavailable();
+    }
     return {
       command: { ...command, canonicalBytes: canonical },
       parserId: parser.id,
@@ -43,13 +60,8 @@ export class SourceFileCommitService {
       originalByteLength: input.originalBytes.length,
       canonicalSha256,
       warnings: parsed.warnings,
-      spans: paragraphBoundaries(canonical).map((boundary) => ({
-        startUtf8Byte: boundary.startByte,
-        endUtf8Byte: boundary.endByte,
-        quoteSha256: sourceDigest(canonical.subarray(boundary.startByte, boundary.endByte)),
-        lineStart: boundary.lineStart,
-        lineEnd: boundary.lineEnd,
-      })),
+      spans,
+      nativeLocators: parsed.nativeLocators,
     };
   }
 
@@ -130,6 +142,16 @@ export class SourceFileCommitService {
           createdAtMs: input.receivedAtMs,
         })),
       );
+      if (prepared.nativeLocators !== null) {
+        // One locator row per span, index-aligned, in the same transaction.
+        this.repository.insertSpanNativeLocators(
+          spans.map((span, index) => ({
+            evidenceSpanId: span.evidenceSpanId,
+            locatorJson: JSON.stringify(prepared.nativeLocators![index]),
+            createdAtMs: input.receivedAtMs,
+          })),
+        );
+      }
       const primary = spans[0];
       if (primary === undefined) {
         throw new SourceEvidenceSequenceInvalid('empty files cannot create EvidenceSpan');

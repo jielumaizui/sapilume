@@ -81,6 +81,36 @@ export class SourceFileImportInvalid extends Error {
   }
 }
 
+/** The file is structurally valid but holds nothing importable (e.g. a PDF without a text layer). */
+export class SourceFileImportUnsupported extends Error {
+  readonly code = 'SOURCE_FILE_UNSUPPORTED';
+
+  constructor(readonly reasonCode: 'SOURCE_FILE_NO_TEXT_LAYER') {
+    super(`The file cannot be imported: ${reasonCode}`);
+    this.name = 'SourceFileImportUnsupported';
+  }
+}
+
+/** No office parser worker could serve the parse (pool closing or crash-looped). */
+export class SourceFileParserUnavailable extends Error {
+  readonly code = 'SOURCE_FILE_PARSER_UNAVAILABLE';
+
+  constructor(cause?: unknown) {
+    super('The office file parser is unavailable', cause instanceof Error ? { cause } : undefined);
+    this.name = 'SourceFileParserUnavailable';
+  }
+}
+
+/** The office parser worker missed its request deadline and was terminated. */
+export class SourceFileParseTimeout extends Error {
+  readonly code = 'SOURCE_FILE_PARSE_TIMEOUT';
+
+  constructor() {
+    super('The office file parse exceeded its deadline');
+    this.name = 'SourceFileParseTimeout';
+  }
+}
+
 export class SourceOrganizationConflict extends Error {
   readonly code = 'SOURCE_ORGANIZATION_CONFLICT';
   constructor() {

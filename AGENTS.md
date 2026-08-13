@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：Sapilume P1 全局认知空间局部重构的 P1R-00—09 已完成产品实现、重构、全量审核与隔离自动化验证。最后一个 P1 行为提交是 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`。P2 产品实施已由用户在 2026-08-13 会话明确恢复；P2-01A（DataUseScopeV2 + SourceRepresentation/parser registry + text/Markdown consumer）已完成，活动 schema 前进到 `sapilume-global-v1` migration `0001`—`0009`，Connector 仍为 v13。后续切片按 v3 计划 P2-01B → … → P2-06 → P2-INTEGRATED 依序推进，每切片协议与授权边界见蓝图执行交接。P2 执行事实记录于 `docs/p2-execution-record.md`。实际 reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
+> 当前活动状态：Sapilume P1 全局认知空间局部重构的 P1R-00—09 已完成产品实现、重构、全量审核与隔离自动化验证。最后一个 P1 行为提交是 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`。P2 产品实施已由用户在 2026-08-13 会话明确恢复；P2-01A（DataUseScopeV2 + SourceRepresentation/parser registry + text/Markdown consumer）已完成，P2-01B（受限 officeParser worker：PDF/DOCX/XLSX/PPTX/HTML 导入 + NativeLocator）已实现并通过隔离自动化验证（待切片审核与提交），活动 schema 前进到 `sapilume-global-v1` migration `0001`—`0010`，Connector 仍为 v13。后续切片按 v3 计划 P2-01C → … → P2-06 → P2-INTEGRATED 依序推进，每切片协议与授权边界见蓝图执行交接。P2 执行事实记录于 `docs/p2-execution-record.md`。实际 reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
 
 ## 权威输入
 

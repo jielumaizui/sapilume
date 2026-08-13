@@ -32,10 +32,12 @@ import type { SourceSpanCursor } from './source-evidence-persistence-contract.js
 import type {
   ExactQuoteResolution,
   SourceEvidenceRepository,
+  SourceRepresentationRecord,
 } from './source-evidence-persistence-contract.js';
 import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
 import { SourceConnectorCapture } from './source-connector-capture.js';
 import { SourceFileCommitService } from './source-file-commit-service.js';
+import type { OfficeParsePort } from './source-parsers.js';
 import {
   ConfigurationStoreMissing,
   ExactQuoteIndexUnavailable,
@@ -79,9 +81,10 @@ export class SourceEvidence {
     private readonly repository: SourceEvidenceRepository,
     private readonly deletionBarriers: DeletionBarrierPort,
     private readonly configurationStore: ConfigurationStore | null = null,
+    officeParser: OfficeParsePort | null = null,
   ) {
     this.connectorCapture = new SourceConnectorCapture(repository);
-    this.fileCommits = new SourceFileCommitService(repository);
+    this.fileCommits = new SourceFileCommitService(repository, officeParser);
   }
 
   transact<T>(operation: () => T): T {
@@ -151,11 +154,16 @@ export class SourceEvidence {
   }
 
   async prepareFileIngestion(rawCommand: IngestFileCommand): Promise<PreparedFileIngestion> {
-    const prepared = this.fileCommits.prepare(rawCommand);
+    const prepared = await this.fileCommits.prepare(rawCommand);
     // Boundary/hash preparation is intentionally outside the owner commit;
     // enter a timer turn before the bounded SQLite transaction begins.
     await scheduler.wait(0);
     return prepared;
+  }
+
+  /** Content-free representation facts for the Source Inspector (FILE detail). */
+  sourceRepresentation(sourceRevisionId: string): SourceRepresentationRecord | null {
+    return this.repository.findSourceRepresentation(sourceRevisionId);
   }
 
   commitPreparedFile(prepared: PreparedFileIngestion): SourceFileImportCommit {

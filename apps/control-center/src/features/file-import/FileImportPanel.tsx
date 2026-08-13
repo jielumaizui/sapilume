@@ -144,7 +144,9 @@ export function FileImportPanel({
                 <dd>
                   {result.transformCode === 'UTF8_BOM_STRIPPED'
                     ? t('fileImportTransformBom', locale)
-                    : t('fileImportTransformIdentity', locale)}
+                    : result.transformCode === 'PARSED'
+                      ? t('fileImportTransformParsed', locale)
+                      : t('fileImportTransformIdentity', locale)}
                 </dd>
               </dl>
               {result.distillationOperationId !== null ? (

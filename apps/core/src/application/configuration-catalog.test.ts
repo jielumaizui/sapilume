@@ -70,7 +70,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       defaultMode: 'FIXED',
       defaultValue: 10,
       hardMinimum: 1,
-      hardMaximum: 10,
+      hardMaximum: 64,
       savedValue: null,
       effectiveValue: 10,
       revision: 0,
@@ -151,7 +151,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
   });
 
   it('rejects out-of-range values with the hard boundary', () => {
-    for (const value of [0, 11, -1]) {
+    for (const value of [0, 65, -1]) {
       expect(() =>
         catalog.change({ changes: [{ key: 'file.max_size_mib', value, expectedRevision: 0 }] }),
       ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));

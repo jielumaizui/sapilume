@@ -400,6 +400,30 @@ function performanceInventory(files) {
   const defaultPerformanceRunner = definition.scripts?.['test:performance'] ?? '';
   const sourcePerformance = files['apps/core/performance/p1-global-source.test.ts'] ?? '';
   const fileCommit = files['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] ?? '';
+  const officeFormats = files['apps/core/src/modules/source-evidence/source-import-formats.ts'] ?? '';
+  const officePool = files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] ?? '';
+  const officeProtocol = files[
+    'apps/core/src/modules/source-evidence/worker/office-worker-protocol.ts'
+  ] ?? '';
+  const officeEntry = files['apps/core/src/modules/source-evidence/worker/office-worker-entry.ts'] ?? '';
+  const officeParsers = files['apps/core/src/modules/source-evidence/worker/office-worker-parsers.ts'] ?? '';
+  const officeContract = files['apps/core/src/modules/source-evidence/source-evidence-contract.ts'] ?? '';
+  const officeMigration = files['db/global-migrations/0010_native_locator_contract.sql'] ?? '';
+  const officeFixture = files['apps/core/test-fixtures/office-worker-fixture.mjs'] ?? '';
+  const officePoolTests = files['apps/core/src/modules/source-evidence/office-worker-pool.test.ts'] ?? '';
+  const officeParserTests = files[
+    'apps/core/src/modules/source-evidence/worker/office-worker-parsers.test.ts'
+  ] ?? '';
+  const officeImportTests = files['apps/core/src/modules/source-evidence/office-file-import.test.ts'] ?? '';
+  // The main-process bundle must never load a parsing library; only the
+  // worker entry's parsing module may. Tests and fixtures are not production.
+  const parseLibraryOutsideWorker = Object.entries(files)
+    .filter(([path, text]) =>
+      isProductionPath(path)
+      && !path.startsWith('apps/core/src/modules/source-evidence/worker/')
+      && /(?:from|import)\s*\(?\s*['"](?:pdfjs-dist|jszip|fast-xml-parser|linkedom)/.test(text))
+    .map(([path]) => path);
+  const officeWorkerCombined = `${officeProtocol}\n${officeEntry}\n${officeParsers}\n${officePool}`;
   const sourceProduction = Object.entries(files)
     .filter(([path]) => isProductionPath(path) && path.includes('/source-evidence/'))
     .map(([, text]) => text)
@@ -578,6 +602,57 @@ function performanceInventory(files) {
         !/resolveExactQuoteScan|scanExactQuote|findExactQuoteCandidatesByScan/.test(sourceProduction) &&
         /SMALL_BATCH_RECEIPTS = 128/.test(sourceProduction) &&
         /SMALL_BATCH_PAYLOAD_BYTES = 192 \* 1024/.test(sourceProduction),
+      officeWorker: {
+        parseLibrariesOnlyInWorker:
+          parseLibraryOutsideWorker.length === 0 &&
+          /from 'fast-xml-parser'/.test(officeParsers) &&
+          /from 'jszip'/.test(officeParsers) &&
+          /from 'linkedom'/.test(officeParsers) &&
+          /pdfjs-dist\/legacy\/build\/pdf\.mjs/.test(officeParsers),
+        workerNeverNetworks:
+          !/\bnode:(?:https?|net|tls|dgram)\b|\bfetch\s*\(|https?:\/\//.test(officeWorkerCombined),
+        boundedStaging:
+          /flag: 'wx'/.test(officePool) &&
+          /rm\(paths\.inputPath/.test(officePool) &&
+          /OFFICE_CANONICAL_MAX_BYTES/.test(officePool) &&
+          /inputSha256/.test(officeProtocol) &&
+          !/originalBytes\b/.test(officeProtocol),
+        deadlineBreakerAndMemory:
+          /OFFICE_WORKER_DEADLINE_MS = 30_000/.test(officeProtocol) &&
+          /SIGTERM/.test(officePool) &&
+          /SIGKILL/.test(officePool) &&
+          /replenishmentBlocked/.test(officePool) &&
+          /--max-old-space-size/.test(officePool) &&
+          /LANG: 'C'/.test(officePool),
+        parserSafetyBudgets:
+          /OFFICE_ZIP_MAX_ENTRIES = 10_000/.test(officeProtocol) &&
+          /OFFICE_ZIP_MAX_RATIO = 100/.test(officeProtocol) &&
+          /256 \* 1024 \* 1024/.test(officeProtocol) &&
+          /64 \* 1024 \* 1024/.test(officeProtocol) &&
+          /NESTED_ARCHIVE_EXTENSIONS/.test(officeParsers),
+        honestRejection:
+          /SOURCE_FILE_NO_TEXT_LAYER/.test(officeProtocol) &&
+          /EXTERNAL_REFERENCE_SKIPPED/.test(officeProtocol) &&
+          /HTML_FOREIGN_CHARSET_IGNORED/.test(officeProtocol) &&
+          !/docm|xlsm|pptm/.test(officeFormats) &&
+          /'PARSED'/.test(officeContract) &&
+          (officeFormats.match(/parserId: '/g)?.length ?? 0) === 7,
+        locatorOwner:
+          /CREATE TABLE se_span_native_locators/.test(officeMigration) &&
+          /REFERENCES se_evidence_spans/.test(officeMigration) &&
+          /insertSpanNativeLocators/.test(fileCommit),
+        faultProof:
+          /stop-self/.test(officeFixture) &&
+          /SIGSTOP/.test(officePoolTests) &&
+          /SourceFileParseTimeout/.test(officePoolTests) &&
+          /tampered/.test(officePoolTests) &&
+          /replenish|backoff/.test(officePoolTests) &&
+          /OfficeParseNoTextLayer/.test(officeParserTests) &&
+          /nested archive/.test(officeParserTests) &&
+          /ratio/.test(officeParserTests) &&
+          /REPLAYED/.test(officeImportTests) &&
+          /removeSourceContent/.test(officeImportTests),
+      },
     },
     contextContract: {
       runner:
@@ -958,6 +1033,21 @@ export function validateAnalysis(analysis) {
     if (!source.cascadeConfirmGate) failures.push('performance: 10k cascade confirm gate is missing or widened');
     if (!source.byteOwner) failures.push('source: P1R-05 byte owner or batched import path regressed');
     if (!source.exactQuoteOwner) failures.push('source: P1R-05 exact-quote scan path returned');
+  }
+  if (global && entries.some((entry) => entry.version >= 10)) {
+    const office = analysis.performance.sourceContract.officeWorker;
+    if (!office.parseLibrariesOnlyInWorker) {
+      failures.push('office: a parsing library is imported outside the office worker');
+    }
+    if (!office.workerNeverNetworks) failures.push('office: the office worker can open a network handle');
+    if (!office.boundedStaging) failures.push('office: staged temp-file or IPC byte contract regressed');
+    if (!office.deadlineBreakerAndMemory) {
+      failures.push('office: deadline, crash breaker, memory cap or minimal env regressed');
+    }
+    if (!office.parserSafetyBudgets) failures.push('office: parser safety budgets changed');
+    if (!office.honestRejection) failures.push('office: honest rejection or format truth table regressed');
+    if (!office.locatorOwner) failures.push('office: native locator contract or same-transaction write regressed');
+    if (!office.faultProof) failures.push('office: worker fault or adversarial parser proof is incomplete');
   }
   if (global && entries.some((entry) => entry.version >= 3)) {
     const context = analysis.performance.contextContract;

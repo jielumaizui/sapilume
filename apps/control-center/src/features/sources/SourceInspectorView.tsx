@@ -126,8 +126,22 @@ export function SourceInspectorView(input: {
 }) {
   const { detail, locale } = input;
   const displayedSpans = detail.focusedSpanId === null ? detail.spans : [...detail.spans].sort((left, right) => Number(right.evidenceSpanId === detail.focusedSpanId) - Number(left.evidenceSpanId === detail.focusedSpanId));
+  const warningText = (warning: string): string => {
+    if (warning === 'EXTERNAL_REFERENCE_SKIPPED') return t('sourceRepresentationWarningExternal', locale);
+    if (warning === 'HTML_FOREIGN_CHARSET_IGNORED') return t('sourceRepresentationWarningCharset', locale);
+    if (warning === 'UTF8_BOM_STRIPPED') return t('sourceRepresentationWarningBom', locale);
+    return warning;
+  };
   return <div className={inspector.stack}>
     <dl className={inspector.factList}><dt>{t('detailRevision', locale)}</dt><dd>{detail.latestRevision?.revisionSeq ?? '—'}</dd><dt>Lifecycle</dt><dd>{detail.lifecycleState}</dd><dt>{t('detailSourceSpans', locale)}</dt><dd>{detail.evidenceSpanCount}</dd></dl>
+    {detail.representation === null ? null : <dl className={inspector.factList} aria-label={t('sourceRepresentationTitle', locale)}>
+      <dt>{t('sourceRepresentationParser', locale)}</dt>
+      <dd>{detail.representation.parserId} v{detail.representation.parserVersion}</dd>
+      <dt>{t('sourceRepresentationWarnings', locale)}</dt>
+      <dd>{detail.representation.warnings.length === 0
+        ? '—'
+        : detail.representation.warnings.map(warningText).join('; ')}</dd>
+    </dl>}
     {detail.organization === null ? null : <section><h3>{locale === 'zh' ? '整理来源' : 'Organize Source'}</h3>
       <label>{locale === 'zh' ? '显示名称' : 'Display name'}<input value={input.organizationName} maxLength={512} onChange={(event) => input.onOrganizationName(event.target.value)} /></label>
       <label>{locale === 'zh' ? '文件夹' : 'Folder'}<select value={input.organizationFolderId} disabled={input.busy || input.organizationError !== null} onChange={(event) => input.onOrganizationFolder(event.target.value)}><option value="">{locale === 'zh' ? '未归档' : 'Unfiled'}</option>{input.folders.map((folder) => <option key={folder.folderId} value={folder.folderId}>{folder.displayName}</option>)}</select></label>

@@ -243,7 +243,7 @@ test('a real markdown file imports through Data & privacy with honest facts', as
   const text = '# F1 import\n\nfirst paragraph 世界\n\nsecond paragraph\n';
   const filePath = join(dataDir, 'synthetic-import.md');
   writeFileSync(filePath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text, 'utf8')]));
-  await page.getByLabel('File (.txt / .md)', { exact: true }).setInputFiles(filePath);
+  await page.getByLabel('File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)', { exact: true }).setInputFiles(filePath);
   await expect(page.getByText('Import only', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Import this file', exact: true }).click();
 
@@ -259,6 +259,111 @@ test('a real markdown file imports through Data & privacy with honest facts', as
     .filter({ has: page.getByRole('heading', { name: 'Manual file import', exact: true }) });
   await manualCard.locator('summary', { hasText: 'Technical details' }).click();
   await expect(manualCard.getByText(/Scoped grants 1/)).toBeVisible();
+  await context.close();
+});
+
+/**
+ * Minimal stored (uncompressed) zip writer — just enough to build a real
+ * DOCX in-process without a fixture file or a new dev dependency.
+ */
+function crc32(bytes: Buffer): number {
+  let crc = 0xff_ff_ff_ff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xed_b8_83_20 : 0);
+    }
+  }
+  return (crc ^ 0xff_ff_ff_ff) >>> 0;
+}
+
+function storedZip(entries: ReadonlyArray<readonly [string, Buffer]>): Buffer {
+  const chunks: Buffer[] = [];
+  const central: Buffer[] = [];
+  let offset = 0;
+  for (const [name, payload] of entries) {
+    const nameBytes = Buffer.from(name, 'utf8');
+    const checksum = crc32(payload);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04_03_4b_50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 6);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt16LE(0, 10);
+    local.writeUInt16LE(0, 12);
+    local.writeUInt32LE(checksum, 14);
+    local.writeUInt32LE(payload.byteLength, 18);
+    local.writeUInt32LE(payload.byteLength, 22);
+    local.writeUInt16LE(nameBytes.byteLength, 26);
+    local.writeUInt16LE(0, 28);
+    const head = Buffer.alloc(46);
+    head.writeUInt32LE(0x02_01_4b_50, 0);
+    head.writeUInt16LE(20, 4);
+    head.writeUInt16LE(20, 6);
+    head.writeUInt32LE(checksum, 16);
+    head.writeUInt32LE(payload.byteLength, 20);
+    head.writeUInt32LE(payload.byteLength, 24);
+    head.writeUInt16LE(nameBytes.byteLength, 28);
+    head.writeUInt32LE(offset, 42);
+    chunks.push(local, nameBytes, payload);
+    central.push(head, nameBytes);
+    offset += 30 + nameBytes.byteLength + payload.byteLength;
+  }
+  const centralStart = offset;
+  const centralBytes = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06_05_4b_50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralBytes.byteLength, 12);
+  end.writeUInt32LE(centralStart, 16);
+  return Buffer.concat([...chunks, centralBytes, end]);
+}
+
+function minimalDocx(paragraphs: readonly string[]): Buffer {
+  const body = paragraphs
+    .map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`)
+    .join('');
+  return storedZip([
+    ['[Content_Types].xml', Buffer.from(
+      '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+      'utf8',
+    )],
+    ['word/document.xml', Buffer.from(
+      `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`,
+      'utf8',
+    )],
+  ]);
+}
+
+test('a real docx file imports through the bounded office worker with parsed facts', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+
+  await navigateTo(page, '/data-privacy');
+  const filePath = join(dataDir, 'synthetic-import.docx');
+  writeFileSync(filePath, minimalDocx(['Worker parsed paragraph', 'Second worker paragraph']));
+  await page.getByLabel('File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)', { exact: true }).setInputFiles(filePath);
+  await page.getByRole('button', { name: 'Import this file', exact: true }).click();
+
+  const result = page.getByTestId('file-import-result');
+  await expect(result).toBeVisible();
+  await expect(result.getByText('Imported as a source', { exact: true })).toBeVisible();
+  await expect(result.getByText('Parsed text extraction', { exact: true })).toBeVisible();
+
+  // The Inspector shows the representation facts (parser and version).
+  await navigateTo(page, '/sources');
+  const sourceButton = page.getByRole('button', { name: /synthetic-import\.docx/u });
+  await expect(sourceButton).toBeVisible();
+  await sourceButton.click();
+  const sourceInspector = page.getByRole('dialog', { name: 'Sources' });
+  await expect(sourceInspector.getByText('docx v1', { exact: true })).toBeVisible();
+  await expect(sourceInspector.getByText('Worker parsed paragraph', { exact: true })).toBeVisible();
   await context.close();
 });
 

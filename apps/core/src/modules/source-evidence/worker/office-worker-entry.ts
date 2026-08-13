@@ -1,0 +1,110 @@
+import { createHash } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import {
+  OFFICE_WORKER_IPC_MAX_BYTES,
+  OfficeWorkerRequestSchema,
+  assembleOfficeCanonical,
+  ipcBytes,
+  type OfficeParseWarning,
+  type OfficeWorkerResponse,
+} from './office-worker-protocol.js';
+import {
+  OfficeParseInvalid,
+  OfficeParseNoTextLayer,
+  parseOfficeBlocks,
+} from './office-worker-parsers.js';
+
+/**
+ * Bounded office parser child (P2-01B). Only this entry imports the parsing
+ * libraries; the main-process bundle never does. Bytes cross the boundary as
+ * staged temp files — IPC carries paths, hashes, counts and the typed outcome
+ * only. This process must never open a network handle.
+ */
+if (typeof process.send !== 'function') process.exit(64);
+let busy = false;
+
+function sha256(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function respond(response: OfficeWorkerResponse): void {
+  if (ipcBytes(response) > OFFICE_WORKER_IPC_MAX_BYTES) process.exit(66);
+  process.send?.(response, (error) => {
+    busy = false;
+    if (error !== null) process.exit(67);
+  });
+}
+
+type OfficeWorkerOutcome =
+  | {
+      outcome: 'PARSED';
+      canonicalSha256: string;
+      canonicalByteLength: number;
+      locatorSha256: string;
+      locatorCount: number;
+      warnings: OfficeParseWarning[];
+    }
+  | { outcome: 'INVALID'; errorCode: 'SOURCE_FILE_IMPORT_INVALID'; detail: string }
+  | { outcome: 'UNSUPPORTED'; errorCode: 'SOURCE_FILE_NO_TEXT_LAYER' };
+
+async function handle(request: {
+  parserId: 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'html';
+  inputPath: string;
+  outputPath: string;
+  locatorPath: string;
+  inputSha256: string;
+}): Promise<OfficeWorkerOutcome> {
+  const bytes = await readFile(request.inputPath);
+  if (sha256(bytes) !== request.inputSha256) {
+    throw new OfficeParseInvalid('the staged input digest does not match the request');
+  }
+  const parsed = await parseOfficeBlocks(request.parserId, bytes);
+  const assembly = assembleOfficeCanonical(parsed.blocks, parsed.warnings);
+  if (assembly.outcome === 'EMPTY') {
+    throw new OfficeParseInvalid('the file contains no importable text');
+  }
+  if (assembly.outcome === 'TOO_LARGE') {
+    throw new OfficeParseInvalid('the canonical text exceeds the 64 MiB budget');
+  }
+  await writeFile(request.outputPath, assembly.canonical, { flag: 'wx' });
+  await writeFile(request.locatorPath, assembly.locators, { flag: 'wx' });
+  return {
+    outcome: 'PARSED',
+    canonicalSha256: sha256(assembly.canonical),
+    canonicalByteLength: assembly.canonical.byteLength,
+    locatorSha256: sha256(assembly.locators),
+    locatorCount: parsed.blocks.length,
+    warnings: assembly.warnings,
+  };
+}
+
+process.on('message', (message: unknown) => {
+  if (busy || ipcBytes(message) > OFFICE_WORKER_IPC_MAX_BYTES) process.exit(65);
+  const parsed = OfficeWorkerRequestSchema.safeParse(message);
+  if (!parsed.success) process.exit(65);
+  busy = true;
+  const { requestId, generation } = parsed.data;
+  handle(parsed.data)
+    .then((result) => respond({ kind: 'RESULT', requestId, generation, ...result }))
+    .catch((error: unknown) => {
+      if (error instanceof OfficeParseNoTextLayer) {
+        respond({ kind: 'RESULT', requestId, generation, outcome: 'UNSUPPORTED', errorCode: 'SOURCE_FILE_NO_TEXT_LAYER' });
+        return;
+      }
+      const detail = error instanceof OfficeParseInvalid
+        ? error.detail
+        : error instanceof Error ? error.name : 'unreadable file';
+      respond({
+        kind: 'RESULT',
+        requestId,
+        generation,
+        outcome: 'INVALID',
+        errorCode: 'SOURCE_FILE_IMPORT_INVALID',
+        detail: detail.slice(0, 512),
+      });
+    });
+});
+
+const close = (): void => process.exit(0);
+process.once('SIGTERM', close);
+process.once('disconnect', close);

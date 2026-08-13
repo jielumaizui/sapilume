@@ -3,6 +3,7 @@ import { scheduler } from 'node:timers/promises';
 import { z } from 'zod';
 import type {
   CaptureConversationCommand,
+  FileImportTransformCode,
   SourceCommitResult,
 } from '../modules/source-evidence/source-evidence-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
@@ -42,7 +43,7 @@ export interface SourceFileImportResult {
   readonly originalByteLength: number;
   readonly canonicalSha256: string;
   readonly canonicalByteLength: number;
-  readonly transformCode: 'IDENTITY' | 'UTF8_BOM_STRIPPED';
+  readonly transformCode: FileImportTransformCode;
 }
 
 export class SourceFileTooLarge extends Error {
@@ -152,6 +153,8 @@ export class SourceIngestion {
       receivedAtMs: Date.now(),
     });
     // Content facts only; the canonical text itself is never a result field.
+    const parsedTransform = SourceParserRegistry.importFormats()
+      .find((format) => format.parserId === prepared.parserId)?.parsedTransform === true;
     const facts = {
       originalSha256: prepared.originalSha256,
       originalByteLength: prepared.originalByteLength,
@@ -159,7 +162,7 @@ export class SourceIngestion {
       canonicalByteLength: prepared.command.canonicalBytes.length,
       transformCode: (prepared.warnings.includes(SOURCE_PARSE_WARNING_UTF8_BOM_STRIPPED)
         ? 'UTF8_BOM_STRIPPED'
-        : 'IDENTITY') as 'UTF8_BOM_STRIPPED' | 'IDENTITY',
+        : parsedTransform ? 'PARSED' : 'IDENTITY') as FileImportTransformCode,
     };
     return fileImport.transact(() => {
       const existing = this.sourceEvidence.findImportByRequestId(input.importRequestId);

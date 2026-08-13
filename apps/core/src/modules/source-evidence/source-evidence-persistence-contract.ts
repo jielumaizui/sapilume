@@ -23,6 +23,19 @@ export interface ConnectorTurnSourceFacts {
   readonly sourceRevisionId: string | null;
 }
 
+/** Content-free parse facts of one source representation. */
+export interface SourceRepresentationRecord {
+  readonly sourceRevisionId: string;
+  readonly parserId: string;
+  readonly parserVersion: number;
+  readonly inputByteLength: number;
+  readonly inputSha256: string;
+  readonly outputContentObjectId: string;
+  readonly outputSha256: string;
+  readonly warnings: readonly string[];
+  readonly createdAtMs: number;
+}
+
 export interface ExactQuoteIndexClaim {
   readonly receiptId: string;
   readonly evidenceId: string;
@@ -270,6 +283,13 @@ export interface SourceEvidenceRepository {
     warnings: readonly string[];
     createdAtMs: number;
   }): void;
+  findSourceRepresentation(sourceRevisionId: string): SourceRepresentationRecord | null;
+  insertSpanNativeLocators(inputs: readonly {
+    evidenceSpanId: string;
+    locatorJson: string;
+    createdAtMs: number;
+  }[]): void;
+  findSpanNativeLocator(evidenceSpanId: string): string | null;
 
   markSourceDeletePending(sourceId: string, expectedGeneration: number): boolean;
   markSourceContentRemoved(sourceId: string, expectedGeneration: number): boolean;

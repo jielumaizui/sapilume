@@ -1,29 +1,54 @@
 import { isUtf8 } from 'node:buffer';
-import { SourceFileImportInvalid } from './source-evidence-values.js';
+import type { SourceSpanNativeLocator } from './source-span-locators.js';
+import {
+  SourceFileImportInvalid,
+  SourceFileParserUnavailable,
+} from './source-evidence-values.js';
 import {
   SOURCE_IMPORT_FORMATS,
+  type OfficeParserId,
   type SourceImportFormat,
   type SourceParserId,
 } from './source-import-formats.js';
 
 export const SOURCE_PARSE_WARNING_UTF8_BOM_STRIPPED = 'UTF8_BOM_STRIPPED';
-export type SourceParseWarning = typeof SOURCE_PARSE_WARNING_UTF8_BOM_STRIPPED;
+export const SOURCE_PARSE_WARNING_EXTERNAL_REFERENCE_SKIPPED = 'EXTERNAL_REFERENCE_SKIPPED';
+export const SOURCE_PARSE_WARNING_HTML_FOREIGN_CHARSET = 'HTML_FOREIGN_CHARSET_IGNORED';
+export type SourceParseWarning =
+  | typeof SOURCE_PARSE_WARNING_UTF8_BOM_STRIPPED
+  | typeof SOURCE_PARSE_WARNING_EXTERNAL_REFERENCE_SKIPPED
+  | typeof SOURCE_PARSE_WARNING_HTML_FOREIGN_CHARSET;
 
 export interface SourceParseResult {
   readonly canonicalBytes: Buffer;
   readonly warnings: readonly SourceParseWarning[];
+  /**
+   * One locator per canonical paragraph span, index-aligned; null for the
+   * in-process text/markdown parsers.
+   */
+  readonly nativeLocators: readonly SourceSpanNativeLocator[] | null;
+}
+
+/**
+ * The bounded office worker seam. Only the pool in office-worker-pool.ts
+ * implements it; the main process never loads a parsing library itself.
+ */
+export interface OfficeParsePort {
+  parse(parserId: OfficeParserId, originalBytes: Buffer): Promise<SourceParseResult>;
 }
 
 /**
  * One registered import format. parse validates the original bytes and derives
- * the canonical UTF-8 bytes; every other byte is preserved.
+ * the canonical UTF-8 bytes; text/markdown preserve every other byte, office
+ * formats derive the canonical text in the bounded worker.
  */
 export interface SourceParser {
   readonly id: SourceParserId;
   readonly version: 1;
   readonly fileExtensions: readonly string[];
   readonly mediaTypes: readonly string[];
-  parse(originalBytes: Buffer): SourceParseResult;
+  readonly execution: 'IN_PROCESS' | 'OFFICE_WORKER';
+  parse(originalBytes: Buffer, office: OfficeParsePort | null): Promise<SourceParseResult>;
 }
 
 const UTF8_BOM = [0xef, 0xbb, 0xbf] as const;
@@ -45,20 +70,29 @@ function parseUtf8Text(originalBytes: Buffer): SourceParseResult {
   return {
     canonicalBytes,
     warnings: hasBom ? [SOURCE_PARSE_WARNING_UTF8_BOM_STRIPPED] : [],
+    nativeLocators: null,
   };
 }
 
-const parseByParserId: Record<SourceParserId, (originalBytes: Buffer) => SourceParseResult> = {
-  text: parseUtf8Text,
-  markdown: parseUtf8Text,
-};
+async function parseInOfficeWorker(
+  parserId: OfficeParserId,
+  originalBytes: Buffer,
+  office: OfficeParsePort | null,
+): Promise<SourceParseResult> {
+  if (office === null) throw new SourceFileParserUnavailable();
+  return office.parse(parserId, originalBytes);
+}
 
 const parsers: readonly SourceParser[] = SOURCE_IMPORT_FORMATS.map((format) => ({
   id: format.parserId,
   version: 1,
   fileExtensions: [format.fileExtension],
   mediaTypes: format.mediaTypes,
-  parse: parseByParserId[format.parserId],
+  execution: format.execution,
+  parse: format.execution === 'IN_PROCESS'
+    ? (originalBytes: Buffer) => Promise.resolve(parseUtf8Text(originalBytes))
+    : (originalBytes: Buffer, office: OfficeParsePort | null) =>
+      parseInOfficeWorker(format.parserId as OfficeParserId, originalBytes, office),
 }));
 const parsersByExtension = new Map(
   parsers.flatMap((parser) =>
@@ -79,7 +113,7 @@ export const SourceParserRegistry = {
     if (parser === undefined || !parser.mediaTypes.includes(declaredMime ?? '')) {
       const extensions = this.importFormats().map((format) => `.${format.fileExtension}`).join('/');
       throw new SourceFileImportInvalid(
-        `only UTF-8 ${extensions} with a matching text media type can be imported (got ${baseName} / ${declaredMime})`,
+        `only ${extensions} with a matching media type can be imported (got ${baseName} / ${declaredMime})`,
       );
     }
     return parser;

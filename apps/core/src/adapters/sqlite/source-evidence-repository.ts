@@ -9,6 +9,7 @@ import {
 } from '../../modules/source-evidence/source-evidence-contract.js';
 import type {
   SourceEvidenceRepository,
+  SourceRepresentationRecord,
   SourceSpanCursor,
 } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
@@ -473,6 +474,61 @@ export class SqliteSourceEvidenceRepository
       JSON.stringify(input.warnings),
       input.createdAtMs,
     );
+  }
+
+  findSourceRepresentation(sourceRevisionId: string): SourceRepresentationRecord | null {
+    const row = this.db.get<{
+      source_revision_id: string;
+      parser_id: string;
+      parser_version: number;
+      input_byte_length: number;
+      input_sha256: string;
+      output_content_object_id: string;
+      output_sha256: string;
+      warnings_json: string;
+      created_at_ms: number;
+    }>(
+      `SELECT source_revision_id, parser_id, parser_version, input_byte_length,
+              input_sha256, output_content_object_id, output_sha256, warnings_json, created_at_ms
+       FROM se_source_representations WHERE source_revision_id = ?`,
+      sourceRevisionId,
+    );
+    if (row === undefined) return null;
+    return {
+      sourceRevisionId: row.source_revision_id,
+      parserId: row.parser_id,
+      parserVersion: row.parser_version,
+      inputByteLength: row.input_byte_length,
+      inputSha256: row.input_sha256,
+      outputContentObjectId: row.output_content_object_id,
+      outputSha256: row.output_sha256,
+      warnings: JSON.parse(row.warnings_json) as string[],
+      createdAtMs: row.created_at_ms,
+    };
+  }
+
+  insertSpanNativeLocators(inputs: readonly {
+    evidenceSpanId: string;
+    locatorJson: string;
+    createdAtMs: number;
+  }[]): void {
+    if (inputs.length === 0) return;
+    for (const input of inputs) {
+      this.db.run(
+        `INSERT INTO se_span_native_locators (evidence_span_id, locator_json, created_at_ms)
+         VALUES (?, ?, ?)`,
+        input.evidenceSpanId,
+        input.locatorJson,
+        input.createdAtMs,
+      );
+    }
+  }
+
+  findSpanNativeLocator(evidenceSpanId: string): string | null {
+    return this.db.get<{ locator_json: string }>(
+      `SELECT locator_json FROM se_span_native_locators WHERE evidence_span_id = ?`,
+      evidenceSpanId,
+    )?.locator_json ?? null;
   }
 
   markSourceDeletePending(sourceId: string, expectedGeneration: number): boolean {

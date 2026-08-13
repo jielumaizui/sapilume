@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { SourceParserId } from './source-import-formats.js';
 import type { SourceParseWarning } from './source-parsers.js';
+import type { SourceSpanNativeLocator } from './source-span-locators.js';
 
 export const SourceKindSchema = z.enum([
   'AGENT_CONVERSATION',
@@ -375,9 +376,9 @@ export type SourceDistillationContext =
 export const FILE_MAX_SIZE_MIB_KEY = 'file.max_size_mib';
 export const FILE_MAX_SIZE_MIB_DEFAULT = 10;
 export const FILE_MAX_SIZE_MIB_MIN = 1;
-export const FILE_MAX_SIZE_MIB_MAX = 10;
+export const FILE_MAX_SIZE_MIB_MAX = 64;
 
-export const FileImportTransformCodeSchema = z.enum(['IDENTITY', 'UTF8_BOM_STRIPPED']);
+export const FileImportTransformCodeSchema = z.enum(['IDENTITY', 'UTF8_BOM_STRIPPED', 'PARSED']);
 export type FileImportTransformCode = z.infer<typeof FileImportTransformCodeSchema>;
 
 export const ImportFileModeSchema = z.enum(['IMPORT_ONLY', 'IMPORT_AND_DISTILL']);
@@ -451,6 +452,11 @@ export interface PreparedFileIngestion {
     readonly lineStart: number;
     readonly lineEnd: number;
   }[];
+  /**
+   * One format-native locator per span, index-aligned; null for the
+   * in-process text/markdown parsers, which have no native coordinates.
+   */
+  readonly nativeLocators: readonly SourceSpanNativeLocator[] | null;
 }
 
 export type SourceFileImportCommit = {

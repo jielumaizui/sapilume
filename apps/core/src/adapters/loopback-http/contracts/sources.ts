@@ -30,7 +30,7 @@ export const SourceFileImportResponseSchema = z.object({
   originalByteLength: z.number().int().nonnegative(),
   canonicalSha256: z.string().min(1),
   canonicalByteLength: z.number().int().nonnegative(),
-  transformCode: z.enum(['IDENTITY', 'UTF8_BOM_STRIPPED']),
+  transformCode: z.enum(['IDENTITY', 'UTF8_BOM_STRIPPED', 'PARSED']),
   dataUses: z.array(DataUseOverviewSchema),
 }).strict();
 export type SourceFileImportResponse = z.infer<typeof SourceFileImportResponseSchema>;
@@ -88,6 +88,12 @@ export const SourceDetailResponseSchema = z.object({
     revisionSeq: z.number().int().min(1),
     revisionKind: z.string().min(1),
     receivedAtMs: z.number().int().nonnegative(),
+  }).strict().nullable(),
+  /** Content-free parse facts of the latest FILE representation; null otherwise. */
+  representation: z.object({
+    parserId: z.string().min(1),
+    parserVersion: z.number().int().min(1),
+    warnings: z.array(z.string().min(1)),
   }).strict().nullable(),
   spans: z.array(EvidenceCoordinatesSchema.extend({
     role: z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT', 'OBSERVATION', 'COMMAND']),
