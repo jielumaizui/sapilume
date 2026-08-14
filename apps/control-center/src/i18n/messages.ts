@@ -354,6 +354,9 @@ export const STRINGS = {
   dataUseGrantLocation: { zh: '处理位置', en: 'Location' },
   dataUseGrantProvider: { zh: '提供方', en: 'Provider' },
   dataUseGrantProfile: { zh: '配置版本', en: 'Profile' },
+  dataUseGrantModelRole: { zh: '模型角色', en: 'Model role' },
+  dataUseGrantModelPurpose: { zh: '处理用途', en: 'Processing purpose' },
+  dataUseGrantDestination: { zh: '远程目的地指纹', en: 'Remote destination fingerprint' },
   dataUseGrantBinding: { zh: '目录绑定', en: 'Binding' },
   dataUseGrantUpdated: { zh: '最近更新', en: 'Updated' },
   dataUseHint: {

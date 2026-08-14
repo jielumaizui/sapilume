@@ -15,6 +15,7 @@ import {
   type TemporalValidity,
 } from './cognition-domain-contract.js';
 import type { EvidenceRole } from '../source-evidence/source-evidence-contract.js';
+import type { DataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 export { TYPE_ALLOWED_INFLUENCE } from './cognition-domain-contract.js';
 
 /**
@@ -264,6 +265,9 @@ export interface CognitionTargetSpanRef {
   readonly sourceId: string;
 }
 
+/** The first real LLM DataUse purpose; later consumers add their own purpose. */
+export const COGNITION_INTERPRETATION_MODEL_PURPOSE = 'COGNITION_INTERPRETATION' as const;
+
 /**
  * The frozen permission and destination facts of a started operation. New
  * work is REMOTE-only and binds the exact model capability that received the
@@ -272,6 +276,20 @@ export interface CognitionTargetSpanRef {
  */
 export type CognitionPermissionSnapshot =
   | {
+      readonly contractVersion: 2;
+      readonly permissionId: string;
+      readonly permissionGeneration: number;
+      readonly permissionScope: DataUseScope;
+      readonly modelRole: 'LLM';
+      readonly modelPurpose: typeof COGNITION_INTERPRETATION_MODEL_PURPOSE;
+      readonly providerId: string;
+      readonly profileGeneration: number;
+      readonly processingLocation: 'REMOTE';
+      readonly destinationFingerprint: string;
+      readonly capabilityFingerprint: string;
+    }
+  | {
+      /** Immutable pre-0015 REMOTE history; non-terminal rows are migrated closed. */
       readonly generation: number;
       readonly matchedPermissionIds: readonly string[];
       readonly providerId: string;

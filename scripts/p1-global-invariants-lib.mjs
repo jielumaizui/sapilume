@@ -614,6 +614,14 @@ export function validateAnalysis(analysis) {
       failures.push('model: Part 2 Web composition regressed');
     }
   }
+  if (global && entries.some((entry) => entry.version >= 15)) {
+    const modelDataUse = analysis.performance.sourceContract.modelDataUseContract;
+    if (!modelDataUse.migration) failures.push('model: 0015 remote DataUse migration regressed');
+    if (!modelDataUse.contract) failures.push('model: exact role/purpose/destination scope regressed');
+    if (!modelDataUse.ownerWiring) failures.push('model: frozen grant identity or permission scope regressed');
+    if (!modelDataUse.httpWeb) failures.push('model: exact grant HTTP/Web composition regressed');
+    if (!modelDataUse.modelIdentity) failures.push('model: response model identity gate regressed');
+  }
   if (global && entries.some((entry) => entry.version >= 3)) {
     const context = analysis.performance.contextContract;
     if (!context.runner || !context.executableDenominator) {

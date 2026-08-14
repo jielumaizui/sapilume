@@ -34,6 +34,9 @@ export const DataUseGrantCommandSchema = z.object({
   processingLocation: scopeShape.processingLocation.default(DATA_USE_DIMENSION_ANY),
   provider: scopeShape.provider.default(DATA_USE_DIMENSION_ANY),
   profileGeneration: scopeShape.profileGeneration.default(DATA_USE_DIMENSION_ANY),
+  modelRole: scopeShape.modelRole.default(DATA_USE_DIMENSION_ANY),
+  modelPurpose: scopeShape.modelPurpose.default(DATA_USE_DIMENSION_ANY),
+  destinationFingerprint: scopeShape.destinationFingerprint.default(DATA_USE_DIMENSION_ANY),
 }).strict().superRefine((command, context) => {
   const isModel = command.useKind === 'MODEL_PROCESSING';
   if (command.useKind === 'CONTEXT_DELIVERY' && command.agent.mode !== 'EXACT') {
@@ -45,17 +48,23 @@ export const DataUseGrantCommandSchema = z.object({
   }
   const completeModelScope = command.processingLocation.mode === 'EXACT'
     && command.provider.mode === 'EXACT'
-    && command.profileGeneration.mode === 'EXACT';
+    && command.profileGeneration.mode === 'EXACT'
+    && command.modelRole.mode === 'EXACT'
+    && command.modelPurpose.mode === 'EXACT'
+    && command.destinationFingerprint.mode === 'EXACT';
   if (isModel && !completeModelScope) {
     context.addIssue({
       code: 'custom',
       path: ['provider'],
-      message: 'model processing requires the exact location, provider and profile generation',
+      message: 'model processing requires exact role, purpose, profile generation and destination',
     });
   }
   if (!isModel && (command.processingLocation.mode === 'EXACT'
     || command.provider.mode === 'EXACT'
-    || command.profileGeneration.mode === 'EXACT')) {
+    || command.profileGeneration.mode === 'EXACT'
+    || command.modelRole.mode === 'EXACT'
+    || command.modelPurpose.mode === 'EXACT'
+    || command.destinationFingerprint.mode === 'EXACT')) {
     context.addIssue({
       code: 'custom',
       path: ['useKind'],

@@ -254,6 +254,7 @@ class ModelContractServer {
           JSON.stringify({
             id: 'chatcmpl-e2e-contract',
             object: 'chat.completion',
+            model: 'qwen3-synthetic',
             choices: [
               {
                 index: 0,

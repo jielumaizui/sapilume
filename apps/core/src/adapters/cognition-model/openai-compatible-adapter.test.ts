@@ -73,6 +73,7 @@ function chatCompletion(content: string): Record<string, unknown> {
   return {
     id: 'chatcmpl-contract',
     object: 'chat.completion',
+    model: 'qwen3-synthetic',
     choices: [
       {
         index: 0,
@@ -459,6 +460,21 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     expect(server.recorded).toHaveLength(1);
   });
 
+  it('rejects response model identity drift before accepting structured content', async () => {
+    server.respondWith([{
+      status: 200,
+      body: {
+        ...chatCompletion(fixtureText('valid-batch.json')),
+        model: 'different-model',
+      },
+    }]);
+    const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
+
+    await expect(adapter.interpret(smokeRequest(), callOptions()))
+      .rejects.toMatchObject({ code: 'MODEL_IDENTITY_DRIFT' });
+    expect(server.recorded).toHaveLength(1);
+  });
+
   it('accepts a valid batch and validates the shared fixtures through the same path', async () => {
     server.respondWith([{ status: 200, body: chatCompletion(fixtureText('valid-batch.json')) }]);
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
@@ -740,6 +756,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
       {
         status: 200,
         body: {
+          model: 'qwen3-synthetic',
           choices: Array.from({ length: COGNITION_MODEL_MAX_RESPONSE_CHOICES }, () => ({
             message: { content: fixtureText('valid-batch.json') },
           })),
@@ -767,6 +784,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
       {
         status: 200,
         body: {
+          model: 'qwen3-synthetic',
           choices: Array.from({ length: COGNITION_MODEL_MAX_RESPONSE_CHOICES + 1 }, () => ({
             message: { content: fixtureText('valid-batch.json') },
           })),

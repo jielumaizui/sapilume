@@ -303,6 +303,7 @@ class ModelContractServer {
           JSON.stringify({
             id: 'chatcmpl-e2e-distill',
             object: 'chat.completion',
+            model: 'qwen3-synthetic',
             choices: [
               {
                 index: 0,
@@ -351,7 +352,11 @@ class ModelContractServer {
   }
 }
 
-async function activateSyntheticModel(page: Page, contract: ModelContractServer): Promise<void> {
+async function activateSyntheticModel(
+  page: Page,
+  contract: ModelContractServer,
+  grantProcessing = true,
+): Promise<void> {
   await navigateTo(page, '/settings');
   await page.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(
     `${contract.baseUrl}/v1/chat/completions`,
@@ -364,8 +369,10 @@ async function activateSyntheticModel(page: Page, contract: ModelContractServer)
   await expect(page.getByText('Synthetic smoke passed; ready to activate.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Activate', exact: true }).click();
   await expect(page.getByText('Profile activated.', { exact: true })).toBeVisible();
-  await page.getByTestId('model-remote-grant-required').getByRole('button').click();
-  await expect(page.getByTestId('model-remote-granted')).toBeVisible();
+  if (grantProcessing) {
+    await page.getByTestId('model-remote-grant-required').getByRole('button').click();
+    await expect(page.getByTestId('model-remote-granted')).toBeVisible();
+  }
 }
 
 test.beforeEach(async () => {
@@ -604,6 +611,41 @@ test('import & distill enqueues the real chunked operation and Diagnostics shows
     .toMatch(/coverage \/ holes\s*[1-9]\d*\s*\/\s*0/);
   // Every model request carried a bounded span window — never the whole file.
   expect(Math.max(...contract.recordedSpanCounts)).toBeLessThanOrEqual(32);
+  await context.close();
+  await contract.stop();
+});
+
+test('an active verified model without the exact remote grant blocks before body egress', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const contract = new ModelContractServer();
+  await contract.start();
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await activateSyntheticModel(page, contract, false);
+  expect(contract.recordedSpanCounts).toEqual([2]);
+
+  await navigateTo(page, '/data-privacy');
+  const filePath = join(dataDir, 'permission-gated-distill.md');
+  writeFileSync(filePath, '# gated\n\nNo real model body may leave without the exact grant.');
+  await page.getByLabel(
+    'File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)',
+    { exact: true },
+  ).setInputFiles(filePath);
+  await page.getByTestId('file-import-mode-distill').check();
+  await page.getByRole('button', { name: 'Import this file', exact: true }).click();
+  await expect(page.getByTestId('file-import-distill-queued')).toBeVisible();
+
+  await navigateTo(page, '/workshop');
+  await expect.poll(async () => {
+    await page.reload();
+    await expect(page.getByText('Opening page…', { exact: true })).toHaveCount(0);
+    return page.getByText('Permission required', { exact: true }).count();
+  }, { timeout: 30_000 }).toBeGreaterThan(0);
+  expect(contract.recordedSpanCounts).toEqual([2]);
   await context.close();
   await contract.stop();
 });

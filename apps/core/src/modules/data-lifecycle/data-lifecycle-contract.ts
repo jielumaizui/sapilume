@@ -46,6 +46,11 @@ export const DataUseScopeSchema = z
     provider: dataUseDimensionSchema(z.string().min(1)),
     profileGeneration: dataUseDimensionSchema(z.number().int().min(1)),
     binding: dataUseDimensionSchema(z.string().min(1)),
+    modelRole: dataUseDimensionSchema(z.string().min(1)),
+    modelPurpose: dataUseDimensionSchema(z.string().min(1)),
+    destinationFingerprint: dataUseDimensionSchema(
+      z.string().regex(/^sha256:[0-9a-f]{64}$/),
+    ),
   })
   .strict();
 export type DataUseScope = z.infer<typeof DataUseScopeSchema>;
@@ -59,6 +64,9 @@ export function dataUseScopeAllAny(): DataUseScope {
     provider: DATA_USE_DIMENSION_ANY,
     profileGeneration: DATA_USE_DIMENSION_ANY,
     binding: DATA_USE_DIMENSION_ANY,
+    modelRole: DATA_USE_DIMENSION_ANY,
+    modelPurpose: DATA_USE_DIMENSION_ANY,
+    destinationFingerprint: DATA_USE_DIMENSION_ANY,
   };
 }
 
@@ -71,6 +79,9 @@ export function exactDataUseScope(input: {
   provider?: string;
   profileGeneration?: number;
   binding?: string;
+  modelRole?: string;
+  modelPurpose?: string;
+  destinationFingerprint?: string;
 }): DataUseScope {
   return {
     agent: input.agent === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.agent },
@@ -84,6 +95,13 @@ export function exactDataUseScope(input: {
       ? DATA_USE_DIMENSION_ANY
       : { mode: 'EXACT', value: input.profileGeneration },
     binding: input.binding === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.binding },
+    modelRole: input.modelRole === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.modelRole },
+    modelPurpose: input.modelPurpose === undefined
+      ? DATA_USE_DIMENSION_ANY
+      : { mode: 'EXACT', value: input.modelPurpose },
+    destinationFingerprint: input.destinationFingerprint === undefined
+      ? DATA_USE_DIMENSION_ANY
+      : { mode: 'EXACT', value: input.destinationFingerprint },
   };
 }
 
@@ -119,7 +137,10 @@ export function dataUseGrantCovers(
     dimensionCovers(grantScope.processingLocation, requestScope.processingLocation) &&
     dimensionCovers(grantScope.provider, requestScope.provider) &&
     dimensionCovers(grantScope.profileGeneration, requestScope.profileGeneration) &&
-    dimensionCovers(grantScope.binding, requestScope.binding)
+    dimensionCovers(grantScope.binding, requestScope.binding) &&
+    dimensionCovers(grantScope.modelRole, requestScope.modelRole) &&
+    dimensionCovers(grantScope.modelPurpose, requestScope.modelPurpose) &&
+    dimensionCovers(grantScope.destinationFingerprint, requestScope.destinationFingerprint)
   );
 }
 
@@ -133,6 +154,9 @@ export function canonicalDataUseScopeJson(scope: DataUseScope): string {
     provider: scope.provider,
     profileGeneration: scope.profileGeneration,
     binding: scope.binding,
+    modelRole: scope.modelRole,
+    modelPurpose: scope.modelPurpose,
+    destinationFingerprint: scope.destinationFingerprint,
   });
 }
 
@@ -183,6 +207,31 @@ export const GrantDataUseCommandSchema = z
         code: 'custom',
         path: ['scope', 'agent'],
         message: 'context delivery requires one receiving Agent registration',
+      });
+    }
+    const exactRemoteModel = command.scope.processingLocation.mode === 'EXACT'
+      && command.scope.provider.mode === 'EXACT'
+      && command.scope.profileGeneration.mode === 'EXACT'
+      && command.scope.modelRole.mode === 'EXACT'
+      && command.scope.modelPurpose.mode === 'EXACT'
+      && command.scope.destinationFingerprint.mode === 'EXACT';
+    if (command.useKind === 'MODEL_PROCESSING' && !exactRemoteModel) {
+      context.addIssue({
+        code: 'custom',
+        path: ['scope'],
+        message: 'model processing requires exact role, purpose, profile generation and destination',
+      });
+    }
+    if (
+      command.useKind !== 'MODEL_PROCESSING'
+      && (command.scope.modelRole.mode === 'EXACT'
+        || command.scope.modelPurpose.mode === 'EXACT'
+        || command.scope.destinationFingerprint.mode === 'EXACT')
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['scope'],
+        message: 'only model processing carries model role, purpose and destination scope',
       });
     }
   });

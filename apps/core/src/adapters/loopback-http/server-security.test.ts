@@ -307,6 +307,22 @@ describe('Control Center loopback HTTP boundary', () => {
     expect(JSON.parse(contextWithoutReceiver.body)).toEqual({
       error: { code: 'DATA_USE_COMMAND_INVALID' },
     });
+    const incompleteModelGrant = await http({
+      port: core.port,
+      path: '/api/v1/data-use-grants',
+      method: 'POST',
+      headers: authorizedHeaders,
+      body: JSON.stringify({
+        useKind: 'MODEL_PROCESSING',
+        processingLocation: { mode: 'EXACT', value: 'REMOTE' },
+        provider: { mode: 'EXACT', value: 'provider-1' },
+        profileGeneration: { mode: 'EXACT', value: 1 },
+      }),
+    });
+    expect(incompleteModelGrant.status).toBe(400);
+    expect(JSON.parse(incompleteModelGrant.body)).toEqual({
+      error: { code: 'DATA_USE_COMMAND_INVALID' },
+    });
 
     const invalidWorkshopCursor = await http({
       port: core.port,

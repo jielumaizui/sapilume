@@ -29,7 +29,7 @@ export function createCognitionModelResolver(
   dependencies: CognitionModelResolverDependencies,
 ): CognitionDependencies['modelResolver'] {
   return async (snapshot) => {
-    if (snapshot?.processingLocation === 'LOCAL') return null;
+    if (snapshot !== null && !('contractVersion' in snapshot)) return null;
     const profile = dependencies.profiles().find((candidate) =>
       candidate.role === 'LLM' &&
       candidate.state === 'active' &&

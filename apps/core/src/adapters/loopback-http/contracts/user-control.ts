@@ -97,6 +97,7 @@ export const ModelProfileViewSchema = z
     endpointUrl: z.string().min(1),
     modelId: z.string().min(1),
     destination: ModelDestinationPolicySchema,
+    destinationFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
     credentialSet: z.boolean(),
     credentialFingerprint: z.string().min(1).nullable(),
     inputBudgetTokens: z.number().int().min(1),

@@ -12,11 +12,16 @@ import { dataUseOverviews } from './browser-view-mappers.js';
 import type { VerticalRouteContext } from './route-context.js';
 import { AgentRuntimeRunUnknown } from '../../modules/agent-runtime/agent-runtime.js';
 import { DataUseGrantUnknown } from '../../modules/data-lifecycle/data-lifecycle.js';
-import { ModelProfileGenerationConflict } from '../../application/model-profiles.js';
+import {
+  ModelProfileGenerationConflict,
+  ModelProfileStateInvalid,
+} from '../../application/model-profiles.js';
 import {
   AgentRegistrationUnknown,
   ModelProfileUnknown,
 } from '../../modules/user-control/user-control.js';
+import { COGNITION_INTERPRETATION_MODEL_PURPOSE } from '../../modules/cognition/cognition-contract.js';
+import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 
 type DataLifecycleRouteContext = VerticalRouteContext<
   'activityLog' | 'agentRuntime' | 'dataLifecycle' | 'transaction' | 'userControl',
@@ -39,20 +44,37 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
         }
         if (parsed.data.useKind === 'MODEL_PROCESSING') {
           // The command schema already proved the full EXACT provider scope.
-          const { processingLocation, provider, profileGeneration } = parsed.data;
+          const {
+            processingLocation,
+            provider,
+            profileGeneration,
+            modelRole,
+            modelPurpose,
+            destinationFingerprint,
+          } = parsed.data;
           if (
             processingLocation.mode !== 'EXACT'
             || provider.mode !== 'EXACT'
             || profileGeneration.mode !== 'EXACT'
+            || modelRole.mode !== 'EXACT'
+            || modelPurpose.mode !== 'EXACT'
+            || destinationFingerprint.mode !== 'EXACT'
           ) {
-            throw new Error('model processing grant lost its exact provider scope');
+            throw new Error('model processing grant lost its exact remote scope');
           }
           const profile = options.userControl
             .listCognitionModelProfiles()
             .find((candidate) => candidate.profileId === provider.value);
           if (profile === undefined) throw new ModelProfileUnknown(provider.value);
-          // processingLocation.value is REMOTE by enum; generation drift is the conflict.
-          if (profile.generation !== profileGeneration.value) {
+          if (profile.state !== 'active' || profile.capabilityFingerprint === null) {
+            throw new ModelProfileStateInvalid('model processing grants require an active verified profile');
+          }
+          if (
+            profile.generation !== profileGeneration.value
+            || profile.role !== modelRole.value
+            || modelPurpose.value !== COGNITION_INTERPRETATION_MODEL_PURPOSE
+            || modelDestinationFingerprint(profile.destination) !== destinationFingerprint.value
+          ) {
             throw new ModelProfileGenerationConflict(profile.profileId);
           }
         }
@@ -67,6 +89,9 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
             provider: parsed.data.provider,
             profileGeneration: parsed.data.profileGeneration,
             binding: DATA_USE_DIMENSION_ANY,
+            modelRole: parsed.data.modelRole,
+            modelPurpose: parsed.data.modelPurpose,
+            destinationFingerprint: parsed.data.destinationFingerprint,
           },
           retentionPolicy: 'KEEP_UNTIL_USER_DELETES',
         });
@@ -81,7 +106,9 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
       if (error instanceof AgentRegistrationUnknown || error instanceof ModelProfileUnknown) {
         return sendError(reply, 404, error.code);
       }
-      if (error instanceof ModelProfileGenerationConflict) return sendError(reply, 409, error.code);
+      if (error instanceof ModelProfileGenerationConflict || error instanceof ModelProfileStateInvalid) {
+        return sendError(reply, 409, error.code);
+      }
       throw error;
     }
     return DataUsesCommandResponseSchema.parse({ dataUses: dataUseOverviews(options.dataLifecycle) });

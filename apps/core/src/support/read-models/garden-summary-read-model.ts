@@ -30,6 +30,9 @@ export const DELIVERY_GRANT_EXISTS = `EXISTS (
     AND json_extract(grant_row.scope_json, '$.provider.mode') = 'ANY'
     AND json_extract(grant_row.scope_json, '$.profileGeneration.mode') = 'ANY'
     AND json_extract(grant_row.scope_json, '$.binding.mode') = 'ANY'
+    AND json_extract(grant_row.scope_json, '$.modelRole.mode') = 'ANY'
+    AND json_extract(grant_row.scope_json, '$.modelPurpose.mode') = 'ANY'
+    AND json_extract(grant_row.scope_json, '$.destinationFingerprint.mode') = 'ANY'
     AND NOT EXISTS (
       SELECT 1 FROM cg_delivery_exceptions AS exception
       WHERE exception.cognition_id = cognition.cognition_id

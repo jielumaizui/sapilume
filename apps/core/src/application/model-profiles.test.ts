@@ -46,6 +46,7 @@ function chatCompletion(content: string): Record<string, unknown> {
   return {
     id: 'chatcmpl-contract',
     object: 'chat.completion',
+    model: 'qwen3-synthetic',
     choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
   };
 }
@@ -153,10 +154,6 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     );
     dataLifecycle = new DataLifecycle(
       new SqliteDataLifecycleRepository(db, new ReadModelStore(db)),
-      (providerId) =>
-        userControl
-          .listCognitionModelProfiles()
-          .find((profile) => profile.profileId === providerId)?.credentialFingerprint ?? null,
     );
     const configurationStore = new SqliteConfigurationRepository(db);
     distillation = new DistillationConfiguration({
@@ -439,6 +436,9 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
         processingLocation: 'REMOTE',
         provider: remote.profileId,
         profileGeneration: 1,
+        modelRole: 'LLM',
+        modelPurpose: 'COGNITION_INTERPRETATION',
+        destinationFingerprint: activated.destinationFingerprint,
       }),
     });
     const hinted = service.currentModelProfile('LLM');
@@ -457,6 +457,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       timeoutMs: 30_000,
     });
     expect(service.currentModelProfile('LLM')?.remoteProcessingGranted).toBeNull();
+    const edited = service.currentModelProfile('LLM')!;
     const eligibility = dataLifecycle.checkEligibility({
       useKind: 'MODEL_PROCESSING',
       userId,
@@ -464,6 +465,9 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
         processingLocation: 'REMOTE',
         provider: remote.profileId,
         profileGeneration: 2,
+        modelRole: 'LLM',
+        modelPurpose: 'COGNITION_INTERPRETATION',
+        destinationFingerprint: edited.destinationFingerprint,
       }),
     });
     expect(eligibility.eligible).toBe(false);

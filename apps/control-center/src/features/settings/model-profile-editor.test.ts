@@ -26,6 +26,7 @@ function profile(
       redirect: 'deny',
       transport: 'https-fetch/1',
     },
+    destinationFingerprint: `sha256:${'d'.repeat(64)}`,
     credentialSet: true,
     credentialFingerprint: 'sha256:fixture',
     inputBudgetTokens: 8_192,

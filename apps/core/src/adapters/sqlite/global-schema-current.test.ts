@@ -31,13 +31,13 @@ describe('sapilume-global-v1 current schema', () => {
     expect(basename(defaultMigrationsDir)).toBe('global-migrations');
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 14,
+      schema_version: 15,
     });
 
     const ledger = database.all<{
@@ -45,7 +45,7 @@ describe('sapilume-global-v1 current schema', () => {
       name: string;
       sha256: string;
     }>('SELECT version, name, sha256 FROM sl_schema_migrations ORDER BY version');
-    expect(ledger).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((version) => {
+    expect(ledger).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((version) => {
       const suffix = version === 1 ? 'global_baseline'
         : version === 2 ? 'source_contract'
           : version === 3 ? 'cognition_context_contract'
@@ -59,7 +59,8 @@ describe('sapilume-global-v1 current schema', () => {
                           : version === 11 ? 'directory_binding_contract'
                             : version === 12 ? 'conversation_history_contract'
                               : version === 13 ? 'human_readable_export_contract'
-                                : 'role_aware_model_profile_contract';
+                                : version === 14 ? 'role_aware_model_profile_contract'
+                                  : 'remote_model_data_use_contract';
       const name = `${String(version).padStart(4, '0')}_${suffix}.sql`;
       return {
         version,
@@ -423,7 +424,7 @@ describe('sapilume-global-v1 current schema', () => {
          ('operation-b', 'received', 10, 10, 10)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
     expect(database.all(
       `SELECT command_id, target_cognition_id, final_result, final_detail_code,
               finalized_at_ms IS NOT NULL AS finalized
@@ -596,13 +597,23 @@ describe('sapilume-global-v1 current schema', () => {
          '{"generation":1,"matchedPermissionIds":["grant-local"],"providerId":"profile-local",' ||
          '"profileGeneration":1,"processingLocation":"LOCAL"}',
          2, 3, NULL
+       ),
+       (
+         'operation-3', 'trigger-1', 'retry_pending', 'sha256:migration-remote-legacy',
+         '{"generation":1,"matchedPermissionIds":["grant-remote"],"providerId":"profile-remote",' ||
+         '"profileGeneration":3,"processingLocation":"REMOTE",' ||
+         '"destinationFingerprint":"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",' ||
+         '"capabilityFingerprint":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}',
+         4, 5, NULL
        )`,
     );
     database.run(
       `INSERT INTO cg_explicit_commands (
          command_id, operation_id, channel, command_kind, command_text,
          caller_idempotency_key, created_at_ms
-       ) VALUES ('command-2', 'operation-2', 'BROWSER', 'REMEMBER', 'remember this', 'migration-2', 2)`,
+       ) VALUES
+         ('command-2', 'operation-2', 'BROWSER', 'REMEMBER', 'remember this', 'migration-2', 2),
+         ('command-3', 'operation-3', 'BROWSER', 'REMEMBER', 'remember remote', 'migration-3', 4)`,
     );
     database.run(
       `INSERT INTO cg_model_calls (
@@ -611,7 +622,7 @@ describe('sapilume-global-v1 current schema', () => {
        ) VALUES ('model-call-1', 'operation-1', 1, 1, 0, 10, 'SUCCEEDED', NULL, 1)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14, 15]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
 
     expect(database.all(
@@ -723,8 +734,18 @@ describe('sapilume-global-v1 current schema', () => {
     )?.sql).not.toContain('processing_location');
 
     expect(database.all(
-      `SELECT permission_id FROM dl_data_use_grants ORDER BY permission_id`,
-    )).toEqual([{ permission_id: 'grant-remote' }]);
+      `SELECT permission_id, state,
+              json_extract(scope_json, '$.modelRole.mode') AS model_role_mode,
+              json_extract(scope_json, '$.modelPurpose.mode') AS model_purpose_mode,
+              json_extract(scope_json, '$.destinationFingerprint.mode') AS destination_mode
+       FROM dl_data_use_grants ORDER BY permission_id`,
+    )).toEqual([{
+      permission_id: 'grant-remote',
+      state: 'revoked',
+      model_role_mode: 'ANY',
+      model_purpose_mode: 'ANY',
+      destination_mode: 'ANY',
+    }]);
     const localSnapshot =
       '{"generation":1,"matchedPermissionIds":["grant-local"],"providerId":"profile-local",' +
       '"profileGeneration":1,"processingLocation":"LOCAL"}';
@@ -753,6 +774,22 @@ describe('sapilume-global-v1 current schema', () => {
       final_result: 'FAILED',
       final_detail_code: 'MODEL_PROFILE_SNAPSHOT_STALE_MIGRATION',
       finalized_at_ms: 3,
+    });
+    expect(database.get(
+      `SELECT state, failure_code, terminal_at_ms
+       FROM cg_operations WHERE operation_id = 'operation-3'`,
+    )).toEqual({
+      state: 'failed',
+      failure_code: 'MODEL_PERMISSION_SNAPSHOT_STALE_MIGRATION',
+      terminal_at_ms: 5,
+    });
+    expect(database.get(
+      `SELECT final_result, final_detail_code, finalized_at_ms
+       FROM cg_explicit_commands WHERE command_id = 'command-3'`,
+    )).toEqual({
+      final_result: 'FAILED',
+      final_detail_code: 'MODEL_PERMISSION_SNAPSHOT_STALE_MIGRATION',
+      finalized_at_ms: 5,
     });
     expect(database.get(
       `SELECT model_role FROM cg_model_calls WHERE model_call_id = 'model-call-1'`,

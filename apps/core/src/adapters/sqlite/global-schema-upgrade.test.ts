@@ -205,8 +205,8 @@ describe('sapilume-global-v1 upgrade path', () => {
       ),
     };
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 14 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 15 });
     expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
       { version: 1 },
       { version: 2 },
@@ -222,6 +222,7 @@ describe('sapilume-global-v1 upgrade path', () => {
       { version: 12 },
       { version: 13 },
       { version: 14 },
+      { version: 15 },
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'se_source_folders'"))
@@ -363,15 +364,16 @@ describe('sapilume-global-v1 upgrade path', () => {
          WHERE target_type = 'USER' AND target_key = 'user-1'`,
       ),
     }).toEqual(preservedAuthority);
-    // The v1 grant row survives 0008 and 0011 as the semantically identical
-    // seven-dimension V2 scope (binding backfilled as an explicit ANY).
+    // The v1 grant row survives with every later dimension explicitly ANY.
     expect(database.all('SELECT * FROM dl_data_use_grants ORDER BY permission_id')).toEqual([{
       permission_id: 'permission-1',
       use_kind: 'CONTEXT_DELIVERY',
       user_id: 'user-1',
       scope_json: '{"agent":{"mode":"EXACT","value":"agent-1"},"source":{"mode":"ANY"},' +
         '"operation":{"mode":"ANY"},"processingLocation":{"mode":"ANY"},' +
-        '"provider":{"mode":"ANY"},"profileGeneration":{"mode":"ANY"},"binding":{"mode":"ANY"}}',
+        '"provider":{"mode":"ANY"},"profileGeneration":{"mode":"ANY"},"binding":{"mode":"ANY"},' +
+        '"modelRole":{"mode":"ANY"},"modelPurpose":{"mode":"ANY"},' +
+        '"destinationFingerprint":{"mode":"ANY"}}',
       state: 'granted',
       generation: 4,
       retention_policy: 'SESSION',

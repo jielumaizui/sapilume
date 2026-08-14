@@ -18,7 +18,7 @@ const VALIDATION_RATCHETS = new Map<string, { lines: number; reason: string }>([
     reason: 'one history import state machine matrix covers paging, fidelity, deadlines and cancellation',
   }],
   ['apps/control-center/src/api/vertical-clients.test.ts', {
-    lines: 1_128,
+    lines: 1_135,
     reason: 'one typed HTTP client conformance matrix validates the shared transport failure algebra',
   }],
   ['apps/core/src/adapters/sqlite/global-source-directory.test.ts', {
@@ -38,7 +38,7 @@ const VALIDATION_RATCHETS = new Map<string, { lines: number; reason: string }>([
     reason: 'one read-model maintenance transaction matrix covers all projections under the same owner loop',
   }],
   ['tests/e2e/f1-cognition-loop.spec.ts', {
-    lines: 990,
+    lines: 1_032,
     reason: 'one browser cognition loop proves the continuous import, model, workshop, context and deletion journey',
   }],
   ['apps/core/src/composition/export-composer.test.ts', {
@@ -50,7 +50,7 @@ const VALIDATION_RATCHETS = new Map<string, { lines: number; reason: string }>([
     reason: 'one installer transaction matrix shares the external-change inventory and rollback fixture owner',
   }],
   ['apps/core/src/adapters/cognition-model/openai-compatible-adapter.test.ts', {
-    lines: 883,
+    lines: 901,
     reason: 'one remote adapter protocol matrix covers streaming, byte limits, retries and typed failures',
   }],
 ]);

@@ -58,6 +58,9 @@ const SCOPE_DIMENSIONS = [
   'provider',
   'profileGeneration',
   'binding',
+  'modelRole',
+  'modelPurpose',
+  'destinationFingerprint',
 ] as const;
 
 function userWideGrant(overview: DataUseOverview) {
@@ -104,6 +107,9 @@ function grantScope(
       bindingRootPaths,
       t('dataUseScopeAny', locale),
     )}`,
+    dimensionText('dataUseGrantModelRole', grant.scope.modelRole),
+    dimensionText('dataUseGrantModelPurpose', grant.scope.modelPurpose),
+    dimensionText('dataUseGrantDestination', grant.scope.destinationFingerprint),
   ].join(' · ');
 }
 

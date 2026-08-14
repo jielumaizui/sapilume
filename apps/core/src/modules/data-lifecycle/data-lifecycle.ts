@@ -23,8 +23,7 @@ export type { DataEligibilityRequest, DataUseGrant, DataUseKind, DataUseScope } 
 export interface DataEligibility {
   readonly eligible: boolean;
   readonly generation: number;
-  readonly matchedPermissionIds: readonly string[];
-  readonly profileFingerprint: string | null;
+  readonly matchedGrants: readonly DataUseGrant[];
 }
 
 export interface DataEligibilityPort {
@@ -150,8 +149,6 @@ export interface MaintenanceClaim {
   readonly claimToken: string;
   readonly leaseUntilMs: number;
 }
-
-export type ProfileFingerprintPort = (providerId: string) => string | null;
 
 export interface DataLifecycleOwnerGenerations {
   readonly permissionGeneration: number;
@@ -303,10 +300,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
   private onTerminalFailure: ((failure: DeletionTerminalFailure) => void) | null = null;
   private onFailureStateChange: (() => void) | null = null;
 
-  constructor(
-    private readonly repository: DataLifecycleRepository,
-    private readonly profileFingerprints: ProfileFingerprintPort | null = null,
-  ) {}
+  constructor(private readonly repository: DataLifecycleRepository) {}
 
   attachSourceDeletion(input: {
     participants: readonly SourceDeletionParticipant[];
@@ -406,11 +400,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     return {
       eligible: matches.length > 0,
       generation: this.currentUseGeneration(request.useKind),
-      matchedPermissionIds: matches.map((grant) => grant.permissionId),
-      profileFingerprint:
-        matches.length > 0 && request.scope.provider.mode === 'EXACT' && this.profileFingerprints !== null
-          ? this.profileFingerprints(request.scope.provider.value)
-          : null,
+      matchedGrants: matches,
     };
   }
 

@@ -5,6 +5,7 @@ import {
   type CognitionModelProfile,
 } from '../modules/user-control/user-control-contract.js';
 import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
+import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { createCognitionModelResolver } from './cognition-model-resolver.js';
 
 const destinationA = freezeModelDestination('https://a.example/v1/chat/completions')!;
@@ -53,8 +54,19 @@ describe('Cognition exact model resolver', () => {
     const frozen = await resolver(null);
     expect(frozen?.profileId).toBe('a');
     const snapshot = {
-      generation: 1,
-      matchedPermissionIds: ['grant-a'],
+      contractVersion: 2 as const,
+      permissionId: 'grant-a',
+      permissionGeneration: 1,
+      permissionScope: exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: 'a',
+        profileGeneration: 1,
+        modelRole: 'LLM',
+        modelPurpose: 'COGNITION_INTERPRETATION',
+        destinationFingerprint: modelDestinationFingerprint(destinationA),
+      }),
+      modelRole: 'LLM' as const,
+      modelPurpose: 'COGNITION_INTERPRETATION' as const,
       providerId: 'a',
       profileGeneration: 1,
       processingLocation: 'REMOTE' as const,
@@ -86,8 +98,16 @@ describe('Cognition exact model resolver', () => {
       adapterFor: () => adapter,
     });
     const base = {
-      generation: 1,
-      matchedPermissionIds: ['grant-a'],
+      contractVersion: 2 as const,
+      permissionId: 'grant-a',
+      permissionGeneration: 1,
+      permissionScope: exactDataUseScope({
+        processingLocation: 'REMOTE', provider: 'a', profileGeneration: 1,
+        modelRole: 'LLM', modelPurpose: 'COGNITION_INTERPRETATION',
+        destinationFingerprint: modelDestinationFingerprint(destinationA),
+      }),
+      modelRole: 'LLM' as const,
+      modelPurpose: 'COGNITION_INTERPRETATION' as const,
       providerId: 'a',
       profileGeneration: 1,
       processingLocation: 'REMOTE' as const,
@@ -98,6 +118,15 @@ describe('Cognition exact model resolver', () => {
     expect(await resolver({ ...base, destinationFingerprint: modelDestinationFingerprint(destinationB) })).toBeNull();
     expect(await resolver({ ...base, capabilityFingerprint: `sha256:${'f'.repeat(64)}` })).toBeNull();
     expect(await resolver(base)).toBeNull();
+    expect(await resolver({
+      generation: 1,
+      matchedPermissionIds: ['grant-a'],
+      providerId: 'a',
+      profileGeneration: 1,
+      processingLocation: 'REMOTE',
+      destinationFingerprint: modelDestinationFingerprint(destinationA),
+      capabilityFingerprint: a.capabilityFingerprint!,
+    })).toBeNull();
     expect(await resolver({
       generation: 1,
       matchedPermissionIds: ['grant-local'],

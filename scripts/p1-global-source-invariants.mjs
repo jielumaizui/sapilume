@@ -57,6 +57,7 @@ export function analyzeSourceContract(files, isProductionPath) {
   const exportClient = files['apps/control-center/src/api/exports-client.ts'] ?? '';
   const dataPrivacyPage = files['apps/control-center/src/pages/DataPrivacyPage.tsx'] ?? '';
   const modelRoleMigration = files['db/global-migrations/0014_role_aware_model_profile_contract.sql'] ?? '';
+  const modelDataUseMigration = files['db/global-migrations/0015_remote_model_data_use_contract.sql'] ?? '';
   const modelRoleContract = files['apps/core/src/modules/user-control/user-control-contract.ts'] ?? '';
   const modelAdapter = files['apps/core/src/adapters/cognition-model/openai-compatible-adapter.ts'] ?? '';
   const modelProfileService = files['apps/core/src/application/model-profiles.ts'] ?? '';
@@ -64,6 +65,10 @@ export function analyzeSourceContract(files, isProductionPath) {
   const settingsPage = `${files['apps/control-center/src/features/settings/SettingsPage.tsx'] ?? ''}\n${
     files['apps/control-center/src/features/settings/ModelRolesPanel.tsx'] ?? ''}`;
   const modelCard = files['apps/control-center/src/features/settings/ModelProfileCard.tsx'] ?? '';
+  const dataLifecycleRoutes = files['apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts'] ?? '';
+  const cognitionCoordinator = files['apps/core/src/modules/cognition/cognition-explicit-coordinator.ts'] ?? '';
+  const cognitionModelPermission = files['apps/core/src/modules/cognition/cognition-model-permission.ts'] ?? '';
+  const cognitionSnapshotCodec = files['apps/core/src/adapters/sqlite/cognition-operation-row-codec.ts'] ?? '';
   const rootComposition = files['apps/core/src/composition/root.ts'] ?? '';
   const serverSource = files['apps/core/src/adapters/loopback-http/server.ts'] ?? '';
   const lifecycleContract = files['apps/core/src/modules/data-lifecycle/data-lifecycle-contract.ts'] ?? '';
@@ -510,6 +515,39 @@ export function analyzeSourceContract(files, isProductionPath) {
               /destination\.host/.test(modelCard),
           };
         })(),
+      },
+      modelDataUseContract: {
+        migration:
+          /'\$\.modelRole', json\('\{"mode":"ANY"\}'\)/.test(modelDataUseMigration) &&
+          /'\$\.modelPurpose', json\('\{"mode":"ANY"\}'\)/.test(modelDataUseMigration) &&
+          /'\$\.destinationFingerprint', json\('\{"mode":"ANY"\}'\)/.test(modelDataUseMigration) &&
+          /WHERE use_kind = 'MODEL_PROCESSING' AND state = 'granted'/.test(modelDataUseMigration) &&
+          /MODEL_PERMISSION_SNAPSHOT_STALE_MIGRATION/.test(modelDataUseMigration) &&
+          /schema_version = 15/.test(modelDataUseMigration),
+        contract:
+          /modelRole: dataUseDimensionSchema/.test(lifecycleContract) &&
+          /modelPurpose: dataUseDimensionSchema/.test(lifecycleContract) &&
+          /destinationFingerprint: dataUseDimensionSchema/.test(lifecycleContract) &&
+          /dimensionCovers\(grantScope\.modelRole/.test(lifecycleContract) &&
+          /dimensionCovers\(grantScope\.modelPurpose/.test(lifecycleContract) &&
+          /dimensionCovers\(grantScope\.destinationFingerprint/.test(lifecycleContract),
+        ownerWiring:
+          /cognitionModelPermissionScope\(model\)/.test(cognitionCoordinator) &&
+          /freezeCognitionModelPermission\(model, eligibility\)/.test(cognitionCoordinator) &&
+          /contractVersion: 2/.test(cognitionModelPermission) &&
+          /permissionId: grant\.permissionId/.test(cognitionModelPermission) &&
+          /permissionGeneration: grant\.generation/.test(cognitionModelPermission) &&
+          /permissionScope: grant\.scope/.test(cognitionModelPermission) &&
+          /modelPurpose: COGNITION_INTERPRETATION_MODEL_PURPOSE/.test(cognitionModelPermission) &&
+          /contractVersion: z\.literal\(2\)/.test(cognitionSnapshotCodec),
+        httpWeb:
+          /modelDestinationFingerprint\(profile\.destination\)/.test(dataLifecycleRoutes) &&
+          /modelPurpose\.value !== COGNITION_INTERPRETATION_MODEL_PURPOSE/.test(dataLifecycleRoutes) &&
+          /modelPurpose: 'COGNITION_INTERPRETATION'/.test(modelCard) &&
+          /destinationFingerprint: profile\.destinationFingerprint/.test(modelCard),
+        modelIdentity:
+          /model: z\.string\(\)\.min\(1\)/.test(modelAdapter) &&
+          /MODEL_IDENTITY_DRIFT/.test(modelAdapter),
       },
     };
 }

@@ -22,6 +22,7 @@ const suites = [
     'src/adapters/loopback-http/export-routes.test.ts',
     'src/adapters/cognition-model/openai-compatible-adapter.test.ts',
     'src/application/model-profiles.test.ts',
+    'src/modules/cognition/cognition-model-permission.test.ts',
   ]],
   ['@sapilume/control-center', [
     'src/features/conversation-history/conversation-history-model.test.ts',

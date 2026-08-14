@@ -7,12 +7,14 @@ import {
   CognitionTriggerKindSchema,
   ExplicitCommandResultSchema,
   CognitionStateCorrupt,
+  COGNITION_INTERPRETATION_MODEL_PURPOSE,
   type CognitionTargetSpanRef,
 } from '../../modules/cognition/cognition-contract.js';
 import type {
   CognitionCommandRecord,
   CognitionOperationRecord,
 } from '../../modules/cognition/cognition-persistence-contract.js';
+import { DataUseScopeSchema } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 
 const TargetSpanRefSchema = z.object({
   evidenceSpanId: z.string().min(1),
@@ -20,7 +22,20 @@ const TargetSpanRefSchema = z.object({
   sourceId: z.string().min(1),
 }).strict();
 
-const PermissionSnapshotSchema = z.discriminatedUnion('processingLocation', [
+const PermissionSnapshotSchema = z.union([
+  z.object({
+    contractVersion: z.literal(2),
+    permissionId: z.string().min(1),
+    permissionGeneration: z.number().int().min(1),
+    permissionScope: DataUseScopeSchema,
+    modelRole: z.literal('LLM'),
+    modelPurpose: z.literal(COGNITION_INTERPRETATION_MODEL_PURPOSE),
+    providerId: z.string().min(1),
+    profileGeneration: z.number().int().min(1),
+    processingLocation: z.literal('REMOTE'),
+    destinationFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+    capabilityFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  }).strict(),
   z.object({
     generation: z.number().int().min(1),
     matchedPermissionIds: z.array(z.string().min(1)),

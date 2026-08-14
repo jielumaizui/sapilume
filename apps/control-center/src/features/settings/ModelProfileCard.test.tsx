@@ -25,6 +25,7 @@ const ACTIVE_PROFILE: ModelProfileView = {
     redirect: 'deny',
     transport: 'https-fetch/1',
   },
+  destinationFingerprint: `sha256:${'d'.repeat(64)}`,
   credentialSet: true,
   credentialFingerprint: 'sha256:fixture-only',
   inputBudgetTokens: 8_192,
@@ -177,6 +178,9 @@ describe('ModelProfileCard', () => {
       processingLocation: 'REMOTE',
       providerId: 'llm-primary',
       profileGeneration: 4,
+      modelRole: 'LLM',
+      modelPurpose: 'COGNITION_INTERPRETATION',
+      destinationFingerprint: `sha256:${'d'.repeat(64)}`,
     });
     expect(reload).toHaveBeenCalledOnce();
     expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();

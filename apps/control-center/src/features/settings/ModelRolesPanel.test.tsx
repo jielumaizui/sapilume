@@ -23,6 +23,7 @@ const LLM_PROFILE: ModelProfileView = {
     redirect: 'deny',
     transport: 'https-fetch/1',
   },
+  destinationFingerprint: `sha256:${'d'.repeat(64)}`,
   credentialSet: true,
   credentialFingerprint: 'sha256:fixture-only',
   inputBudgetTokens: 8_192,

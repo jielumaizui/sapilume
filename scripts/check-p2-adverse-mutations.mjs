@@ -52,6 +52,20 @@ const mutations = [
     replacement: 'if (false) {',
     suite: 'src/adapters/cognition-model/openai-compatible-adapter.test.ts',
   },
+  {
+    name: 'model purpose grant matching',
+    target: 'apps/core/src/modules/data-lifecycle/data-lifecycle-contract.ts',
+    search: 'dimensionCovers(grantScope.modelPurpose, requestScope.modelPurpose) &&',
+    replacement: 'true &&',
+    suite: 'src/adapters/sqlite/global-data-lifecycle.test.ts',
+  },
+  {
+    name: 'model response identity',
+    target: 'apps/core/src/adapters/cognition-model/openai-compatible-adapter.ts',
+    search: 'if (parsedEnvelope.data.model !== this.adapterConfig.modelId) {',
+    replacement: 'if (false) {',
+    suite: 'src/adapters/cognition-model/openai-compatible-adapter.test.ts',
+  },
 ];
 
 function repositoryPaths() {

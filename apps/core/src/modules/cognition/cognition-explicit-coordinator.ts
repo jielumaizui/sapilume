@@ -21,7 +21,6 @@ import {
   COGNITION_SEMANTIC_REBASE_MAX_KEY,
 } from './cognition-configuration.js';
 import type { CognitionOperationRecord } from './cognition-persistence-contract.js';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
 import type { CognitionDirectCommandCoordinator } from './cognition-direct-command-coordinator.js';
 import type { CognitionAutomaticWorker } from './cognition-automatic-worker.js';
@@ -29,6 +28,10 @@ import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import type { CognitionRelationPolicy } from './cognition-relation-policy.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 import { cognitionModelCallRecord } from './cognition-model-call-record.js';
+import {
+  cognitionModelPermissionScope,
+  freezeCognitionModelPermission,
+} from './cognition-model-permission.js';
 import {
   ExactQuoteIndexUnavailable,
   ExactQuoteTooShort,
@@ -285,16 +288,14 @@ export class CognitionExplicitCoordinator {
     // Prospective permission: a started operation keeps its frozen snapshot;
     // a never-started one is re-judged now.
     if (snapshot === null) {
+      const permissionScope = cognitionModelPermissionScope(model);
       const eligibility = this.dependencies.dataLifecycle.checkEligibility({
         useKind: 'MODEL_PROCESSING',
         userId: this.dependencies.userId(),
-        scope: exactDataUseScope({
-          processingLocation: 'REMOTE',
-          provider: model.profileId,
-          profileGeneration: model.profileGeneration,
-        }),
+        scope: permissionScope,
       });
-      if (!eligibility.eligible) {
+      snapshot = freezeCognitionModelPermission(model, eligibility);
+      if (snapshot === null) {
         this.admission.terminate(operation, claim.claimToken, {
           state: 'blocked_permission',
           finalResult: 'MODEL_PERMISSION_REQUIRED',
@@ -302,15 +303,6 @@ export class CognitionExplicitCoordinator {
         });
         return;
       }
-      snapshot = {
-        generation: eligibility.generation,
-        matchedPermissionIds: eligibility.matchedPermissionIds,
-        providerId: model.profileId,
-        profileGeneration: model.profileGeneration,
-        processingLocation: 'REMOTE',
-        destinationFingerprint: model.destinationFingerprint,
-        capabilityFingerprint: model.capabilityFingerprint,
-      };
       // Close the active-profile race before any body leaves the process.
       model = await this.dependencies.modelResolver(snapshot);
       if (model === null) {

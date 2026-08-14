@@ -21,12 +21,20 @@ export class DataLifecycleClient {
     scope: { agentRegistrationId: string },
   ): Promise<readonly DataUseOverview[]>;
   grantDataUse(
-    useKind: Exclude<DataUseOverview['useKind'], 'CONTEXT_DELIVERY'>,
+    useKind: 'MODEL_PROCESSING',
+    scope: {
+      processingLocation: 'REMOTE';
+      providerId: string;
+      profileGeneration: number;
+      modelRole: string;
+      modelPurpose: string;
+      destinationFingerprint: string;
+    },
+  ): Promise<readonly DataUseOverview[]>;
+  grantDataUse(
+    useKind: Exclude<DataUseOverview['useKind'], 'CONTEXT_DELIVERY' | 'MODEL_PROCESSING'>,
     scope?: {
       agentRegistrationId?: string | undefined;
-      processingLocation?: 'REMOTE' | undefined;
-      providerId?: string | undefined;
-      profileGeneration?: number | undefined;
     },
   ): Promise<readonly DataUseOverview[]>;
   grantDataUse(
@@ -36,6 +44,9 @@ export class DataLifecycleClient {
       processingLocation?: 'REMOTE' | undefined;
       providerId?: string | undefined;
       profileGeneration?: number | undefined;
+      modelRole?: string | undefined;
+      modelPurpose?: string | undefined;
+      destinationFingerprint?: string | undefined;
     },
   ): Promise<readonly DataUseOverview[]> {
     if (useKind === 'CONTEXT_DELIVERY' && scope?.agentRegistrationId === undefined) {
@@ -50,6 +61,9 @@ export class DataLifecycleClient {
           processingLocation: dimension(scope?.processingLocation),
           provider: dimension(scope?.providerId),
           profileGeneration: dimension(scope?.profileGeneration),
+          modelRole: dimension(scope?.modelRole),
+          modelPurpose: dimension(scope?.modelPurpose),
+          destinationFingerprint: dimension(scope?.destinationFingerprint),
         }),
       ).dataUses,
     );

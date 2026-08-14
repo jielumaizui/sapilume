@@ -74,8 +74,9 @@ export const COGNITION_MODEL_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 export const COGNITION_MODEL_MAX_RESPONSE_CHOICES = 8;
 export const COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES = 1024 * 1024;
 
-/** The wire envelope: only `choices[0].message.content` is ever returned. */
+/** The wire envelope proves the configured model identity before content is accepted. */
 const ChatCompletionEnvelopeSchema = z.object({
+  model: z.string().min(1),
   choices: z
     .array(
       z.object({
@@ -481,6 +482,12 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
         throw new CognitionModelPermanentFailure(
           'MODEL_OUTPUT_INVALID',
           'the endpoint response did not carry choices[0].message.content',
+        );
+      }
+      if (parsedEnvelope.data.model !== this.adapterConfig.modelId) {
+        throw new CognitionModelPermanentFailure(
+          'MODEL_IDENTITY_DRIFT',
+          'the endpoint answered for a different model identity',
         );
       }
       return parsedEnvelope.data.choices[0]?.message.content ?? '';

@@ -4,6 +4,7 @@ import {
   buildProfileSmokeRequest,
   type CognitionModelPort,
 } from '../modules/cognition/cognition-model-port.js';
+import { COGNITION_INTERPRETATION_MODEL_PURPOSE } from '../modules/cognition/cognition-contract.js';
 import type { DataEligibilityPort } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import {
@@ -19,6 +20,7 @@ import type {
   CognitionModelProfile,
   UserControl,
 } from '../modules/user-control/user-control.js';
+import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
 
 /** A model profile as the browser Settings role card renders it. */
 export interface ModelProfileView {
@@ -28,6 +30,7 @@ export interface ModelProfileView {
   readonly endpointUrl: string;
   readonly modelId: string;
   readonly destination: ModelDestinationPolicy;
+  readonly destinationFingerprint: string;
   readonly credentialSet: boolean;
   readonly credentialFingerprint: string | null;
   readonly inputBudgetTokens: number;
@@ -443,6 +446,9 @@ export class ModelProfileService {
         processingLocation: 'REMOTE',
         provider: profile.profileId,
         profileGeneration: profile.generation,
+        modelRole: profile.role,
+        modelPurpose: COGNITION_INTERPRETATION_MODEL_PURPOSE,
+        destinationFingerprint: modelDestinationFingerprint(profile.destination),
       }),
     }).eligible;
   }
@@ -459,6 +465,7 @@ export class ModelProfileService {
       endpointUrl: profile.endpointUrl,
       modelId: profile.modelId,
       destination: profile.destination,
+      destinationFingerprint: modelDestinationFingerprint(profile.destination),
       credentialSet: profile.credentialRef !== null,
       credentialFingerprint: profile.credentialFingerprint,
       inputBudgetTokens: profile.inputBudgetTokens,

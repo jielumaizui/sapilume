@@ -111,6 +111,9 @@ export function ModelProfileCard({
         processingLocation: 'REMOTE',
         providerId: profile.profileId,
         profileGeneration: profile.generation,
+        modelRole: profile.role,
+        modelPurpose: 'COGNITION_INTERPRETATION',
+        destinationFingerprint: profile.destinationFingerprint,
       });
       setEditor(modelProfileEditor(await userControlClient.llmModelProfile()));
       setNotice(t('settingsModelGrantSaved', locale));

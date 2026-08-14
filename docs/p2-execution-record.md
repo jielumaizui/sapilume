@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_02A_AUDIT_REMEDIATION_COMPLETE / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0014 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_02B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0015 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -456,3 +456,40 @@ EMBEDDING/RERANKER 的保存/合成 smoke/激活（随首个真实 consumer，02
 - 总门：`pnpm build`、`pnpm typecheck` PASS；bundle checker 7/7；workspace unit 为 Connector 73/73、Core 664/664、Control Center 103/103；正式 invariant 为自测 20/20、P2 adverse 214/214、4/4 mutation killed、最终工作树 PASS；Chromium E2E 51/51；P1 Web performance 4/4。ISSUE-009 临时根复核为 0，没有新的 installer/trust scratch 可删除。
 - 状态 owner：最终跨仓复核发现 ISSUE011 的 canonical standing 常量仍固定在 remediation in progress；已直接更新该 owner 为 `P2_02A_AUDIT_REMEDIATION_COMPLETE`，并把 `NEXT_SLICE_NOT_STARTED` 作为 manifest 独立字段纳入反向测试，防止用一个拼接字符串掩盖下一切片状态。
 - standing：SYSTEM_AUDIT 的 14 个问题已全部在本地产品实现与验证层闭合；P2-02A 审核修复分母闭合。真实用户内容/Agent profile、Windows-real、当前用户 cutover、release 与 push 仍是未执行的独立授权边界，不因本次绿门改变。
+
+## P2-02B：synthetic smoke + exact remote DataUse gate
+
+standing：`P2_02B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0015 / CONNECTOR_V13`
+
+### 分母与根因裁决
+
+- requirement：保存 profile 只形成 candidate；synthetic smoke 不含用户内容，验证成功后由用户 CAS 激活；真实正文发送前必须同时满足 active verified profile 与 exact role/purpose/profile-generation/destination remote grant，任一门缺失正文 egress 为 0；redirect/proxy/TLS/route、timeout/cancel/malformed/dimension/model drift 不得降级或换 provider。
+- owner/consumer：UserControl 继续唯一拥有 model profile、generation、credential ref、destination/capability；DataLifecycle 继续唯一拥有 grant/generation；Cognition operation 冻结唯一 grant identity 与 exact profile InputCut；OpenAI-compatible adapter 是唯一 remote transport；Control Center 只提交 typed command。没有新模型 owner、授权 owner、第二 snapshot 或 provider fallback。
+- 根因：旧 DataUseScope 只有 provider/profile-generation/processing-location，不能表达 role、purpose 与 destination；旧 Cognition snapshot 只保存 permission id 列表而非单一 grant identity/完整 scope；旧 active grant 无法证明用户曾授权新增事实；remote response 未校验模型 identity。裁决为原位扩展 canonical DataLifecycle scope 与 Cognition snapshot，并用 forward-only migration fail closed；不以 HTTP wrapper、UI 条件或额外 verifier 绕开 owner。
+
+### 实现与迁移
+
+- migration `0015_remote_model_data_use_contract.sql`（schema 14→15，`0001`—`0014` 逐字不动）给所有 grant scope 补 `modelRole/modelPurpose/destinationFingerprint` 显式 ANY；旧 active MODEL_PROCESSING grant 无法安全扩权，统一撤销并推进 permission generation；终态 Cognition 历史原文保留，非终态 legacy permission snapshot 原子终态化为 `MODEL_PERMISSION_SNAPSHOT_STALE_MIGRATION`，必须由新命令重新取得 exact grant。
+- `DataUseScope` 从七维原位扩为十维，MODEL_PROCESSING domain command 强制 REMOTE/provider/profile-generation/model-role/model-purpose/destination 全 EXACT；非模型用途禁止携带 exact model facts。HTTP 路由同时校验 profile 存在、active+verified、generation、role、固定首个 purpose 与 destination fingerprint 后才写 grant。
+- Cognition 首个真实 purpose 固定为 `COGNITION_INTERPRETATION`；`cognition-model-permission.ts` 只负责纯 scope 编码与冻结一个无歧义 matching grant，coordinator 仍拥有 operation/claim/transaction。V2 snapshot 持久保存 permissionId、permissionGeneration、完整 permissionScope、role/purpose/profile generation/destination/capability；恢复、发送前与提交前继续只解析同一 exact profile。多个 matching grant 也 fail closed，不任意挑选。
+- adapter 对成功响应强制校验 response `model` 与配置 modelId 逐字相等，漂移终态为 `MODEL_IDENTITY_DRIFT`。既有 destination policy 继续默认拒绝 redirect、proxy 与 route drift，并由 02A 的 timeout/cancel/TLS/malformed/dimension adverse matrix 回归。
+- Model Settings grant action 与 Data & Privacy scope 展示贯穿新三维；UI 不能构造缺字段的 MODEL_PROCESSING command。Garden delivery SQL 同步十维 ANY 谓词并保留与 owner coverage 的等价测试。
+
+### 同切片删除与整洁度
+
+- 删除 `DataEligibility.matchedPermissionIds` 与未被真实 consumer 使用的 `profileFingerprint/ProfileFingerprintPort` 第二事实；删除 core-stack 的 credential-fingerprint eligibility callback。legacy `matchedPermissionIds` 仅留在不可变历史 union、migration fixture 与历史解码器，不进入新 operation。
+- coordinator 新增事实未继续内联堆叠；在生产 800 行硬门前抽出 43 行纯 helper，coordinator 保持 791 行且仍是唯一编排 owner。无 compatibility adapter、fallback、临时 wrapper、TODO/FIXME/HACK、废弃注释或孤岛 export。
+- 三个既有大验证矩阵的精确行数 ratchet 随新增证明同步；迁移 adverse 期望同步到 0015。没有调高 production 800 行门、bundle 450 KiB raw/140 KiB gzip 门或任何行为/性能阈值。
+
+### 验证（2026-08-15 本地隔离环境）
+
+- `pnpm typecheck`、`pnpm build`、`git diff --check`：PASS；Control Center initial graph 434,146 bytes raw / 136,033 bytes gzip，bundle checker 7/7。
+- `pnpm test`：Connector 73/73、Core 667/667、Control Center 103/103，共 843/843。
+- `pnpm check:p1-global-invariants`：自测 20/20；P2 adverse Core 205 + Web 12；六个语义 mutation 全部 killed（directory post-read identity、office launcher、history page consumer、model send-time destination、model purpose matching、response model identity）；最终 322 files / 1273 imports / 0 SCC，migration 0001—0015 连续，modelDataUseContract 五项全 true。
+- `pnpm test:e2e`：Chromium 52/52（4.8m，单 worker，无 retry/skip）。新增真实链证明 active verified model 缺 exact grant 时 contract server 只收到一次两-span synthetic smoke，导入的真实正文请求为 0；完整 exact grant 后既有 import→distill→Workshop 成功链继续通过。model card candidate→smoke→activate→grant、失败 smoke、HTTPS 拒绝、撤回/删除/history/directory/export 回归均通过。
+- P1 固定性能全门按计划归 P2-02D；本切片未更改性能 corpus、预算或 final projection seed。构建产物仍低于冻结首屏阈值，remote egress 由 contract server 计数而非 mock-only 断言。
+
+### 未改变的外部边界
+
+- 未读取真实用户内容，未修改当前用户 Agent profile/hook/plugin/MCP、Keychain、LaunchAgent 或 Windows startup；未调用真实远程服务处理用户内容，未执行 actual reset、macOS-real、Windows-real、视觉签收、cutover、release 或 push。
+- synthetic smoke 与临时 SQLite/credential broker/loopback contract server 只证明本地产品代码组合；不将其表述为真实内容授权、生产可用性或 release readiness。下一依赖切片为 P2-02C，但在本记录点尚未开始。

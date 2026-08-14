@@ -177,15 +177,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     new SqliteUserControlRepository(database),
     modelProfileRepository,
   );
-  // S-5 (F1-04): the model-processing eligibility check now has its real
-  // consumer; a grant's providerId is the exact profile identity and resolves
-  // to the stored credential fingerprint.
   const dataLifecycle = new DataLifecycle(
     new SqliteDataLifecycleRepository(database, readModelStore),
-    (providerId) =>
-      userControl
-        .listCognitionModelProfiles()
-        .find((profile) => profile.profileId === providerId)?.credentialFingerprint ?? null,
   );
   const configurationStore = new SqliteConfigurationRepository(database);
   const readModelStatus = new ReadModelStatusReader(

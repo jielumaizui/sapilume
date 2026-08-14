@@ -171,23 +171,27 @@ describe('Project-free connector v13 wire', () => {
       useKind: 'CONTEXT_DELIVERY',
       agent: { mode: 'EXACT', value: 'agent-1' },
     }).success).toBe(true);
-    // Model processing must carry the full EXACT location/provider/generation triple.
-    expect(DataUseGrantCommandSchema.safeParse({
+    // Model processing must carry the complete exact remote authorization cut.
+    const exactModelGrant = {
       useKind: 'MODEL_PROCESSING',
       processingLocation: { mode: 'EXACT', value: 'REMOTE' },
       provider: { mode: 'EXACT', value: 'provider-1' },
       profileGeneration: { mode: 'EXACT', value: 2 },
-    }).success).toBe(true);
+      modelRole: { mode: 'EXACT', value: 'LLM' },
+      modelPurpose: { mode: 'EXACT', value: 'COGNITION_INTERPRETATION' },
+      destinationFingerprint: { mode: 'EXACT', value: `sha256:${'d'.repeat(64)}` },
+    } as const;
+    expect(DataUseGrantCommandSchema.safeParse(exactModelGrant).success).toBe(true);
     for (const incomplete of [
       { processingLocation: { mode: 'ANY' } },
       { provider: { mode: 'ANY' } },
       { profileGeneration: { mode: 'ANY' } },
+      { modelRole: { mode: 'ANY' } },
+      { modelPurpose: { mode: 'ANY' } },
+      { destinationFingerprint: { mode: 'ANY' } },
     ]) {
       expect(DataUseGrantCommandSchema.safeParse({
-        useKind: 'MODEL_PROCESSING',
-        processingLocation: { mode: 'EXACT', value: 'REMOTE' },
-        provider: { mode: 'EXACT', value: 'provider-1' },
-        profileGeneration: { mode: 'EXACT', value: 2 },
+        ...exactModelGrant,
         ...incomplete,
       }).success).toBe(false);
     }
