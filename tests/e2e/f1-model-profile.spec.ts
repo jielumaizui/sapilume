@@ -324,9 +324,26 @@ test.afterEach(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-async function saveCandidate(page: Page, endpointUrl: string): Promise<void> {
+async function saveCandidate(
+  page: Page,
+  endpointUrl: string,
+  limits: { input: string; output: string; timeout: string } = {
+    input: '4096',
+    output: '1024',
+    timeout: '30000',
+  },
+): Promise<void> {
   await page.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(endpointUrl);
   await page.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
+  await page
+    .getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true })
+    .fill(limits.input);
+  await page
+    .getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true })
+    .fill(limits.output);
+  await page
+    .getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })
+    .fill(limits.timeout);
   await page
     .getByRole('combobox', { name: 'Credential action', exact: true })
     .selectOption('clear');
@@ -346,11 +363,14 @@ test('the model card walks candidate → synthetic smoke → activate and keeps 
   await openReadyControlCenter(page);
   await navigateTo(page, '/settings');
 
-  await saveCandidate(page, `${contract.baseUrl}/v1/chat/completions`);
+  const endpointUrl = `${contract.baseUrl}/v1/chat/completions`;
+  await saveCandidate(page, endpointUrl, { input: '8192', output: '1536', timeout: '45000' });
   await expect(page.getByTestId('model-profile-state')).toContainText('Candidate (unverified)');
 
   await page.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
-  await expect(page.getByText('Synthetic smoke passed; ready to activate.', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Synthetic smoke passed; ready to activate.', { exact: true }),
+  ).toBeVisible();
   await expect(page.getByTestId('model-profile-state')).toContainText('Verified');
   expect(contract.requestCount).toBe(1);
 
@@ -360,6 +380,42 @@ test('the model card walks candidate → synthetic smoke → activate and keeps 
 
   await page.reload();
   await expect(page.getByTestId('model-profile-state')).toContainText('Active');
+  await expect(
+    page.getByRole('textbox', { name: 'Endpoint URL', exact: true }),
+  ).toHaveValue(endpointUrl);
+  await expect(page.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue(
+    'qwen3-synthetic',
+  );
+  await expect(
+    page.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true }),
+  ).toHaveValue('8192');
+  await expect(
+    page.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true }),
+  ).toHaveValue('1536');
+  await expect(
+    page.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }),
+  ).toHaveValue('45000');
+
+  await page
+    .getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })
+    .fill('46000');
+  await page.getByRole('button', { name: 'Save candidate', exact: true }).click();
+  await expect(page.getByText('Candidate saved.', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('textbox', { name: 'Endpoint URL', exact: true }),
+  ).toHaveValue(endpointUrl);
+  await expect(page.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue(
+    'qwen3-synthetic',
+  );
+  await expect(
+    page.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true }),
+  ).toHaveValue('8192');
+  await expect(
+    page.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true }),
+  ).toHaveValue('1536');
+  await expect(
+    page.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }),
+  ).toHaveValue('46000');
   await context.close();
   await contract.stop();
 });

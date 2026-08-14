@@ -364,3 +364,11 @@ EMBEDDING/RERANKER 的保存/合成 smoke/激活（随首个真实 consumer，02
 - 反证：migration 以旧全局 45000 断言两个 profile 均迁为 45000 且旧活动 key 消失；slow TLS contract server 证明 smoke 使用 profile timeout；编辑 timeout 后 generation=2/capability 清空，重新 smoke 的 fingerprint 与旧 fingerprint 不同；resolver 向真实 Cognition owner返回 frozen timeout。
 - 本问题门禁：`pnpm build` PASS；`pnpm typecheck` PASS；Core 聚焦 7 文件 54/54 PASS；Control Center 91/91 PASS；Playwright `f1-model-profile` 4/4 PASS。
 - standing：ISSUE-005 产品修复已闭合；rate/cost/batch 不是已实现能力，也不再是 schema island；P2-02A 与 SYSTEM_AUDIT 总体仍未闭合。
+
+#### ISSUE-007（P1）：model profile editor 原子 hydration 与真实 reload 证明
+
+- 根因修复：删除 profile 状态对象与五个独立表单 state 的双 owner，建立单一 `ModelProfileEditor`，由同一个 server profile 原子生成全部可读非 secret 字段。secret 始终从空值开始且只写；保存、smoke、activate、grant 返回的新 profile 都通过同一 initializer 接管。
+- dirty policy：clean editor 收到 prop refresh 时整体验证并 hydrate；dirty editor 保留草稿及其原始 profile generation，后续保存继续走该 generation 的 CAS。这样不会静默覆盖用户编辑，也不会把新 server generation 偷换进旧草稿造成 stale overwrite。
+- 反证：editor 单测覆盖 null/candidate/verified/active、clean refresh 与 dirty conflict；组件 SSR 测试逐项证明 persisted endpoint/model/input/output/timeout 进入首屏且 secret 不回显；Playwright 用 8192/1536/45000 非默认值完成 candidate→smoke→activate，reload 后逐字段断言，再只改 timeout 并证明其余字段未被默认值覆盖。
+- 本问题门禁：Control Center 98/98 PASS；workspace `pnpm typecheck` PASS；重建生产浏览器产物后 Playwright `f1-model-profile` 4/4 PASS。覆盖率实测 `ModelProfileCard` statements 66.15%、editor 100%；全局 functions 54.45% 仍低于既有 58% 门并保持红色，归已冻结的 ISSUE-009/012，未通过降阈值或排除本组件掩盖。
+- standing：ISSUE-007 产品修复已闭合；P2-02A 与 SYSTEM_AUDIT 总体仍未闭合。
