@@ -326,9 +326,44 @@ describe('office file import owner chain', () => {
       sourceEvidence,
       sourceEvidence.inspectSource(committed.sourceId)!.spans.map((span) => span.evidenceSpanId),
     )).toEqual([{ format: 'docx', paragraph: 1 }]);
-    expect(locatorRows(database)).toHaveLength(1);
+    const pdf = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
+      command('real.pdf', 'application/pdf', buildPdf(['Sandboxed PDF text']), 'real-pdf'),
+    ));
+    expect(locatorRowsForSpans(
+      sourceEvidence,
+      sourceEvidence.inspectSource(pdf.sourceId)!.spans.map((span) => span.evidenceSpanId),
+    )).toEqual([{ format: 'pdf', page: 1 }]);
+    const xlsx = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
+      command('real.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        await buildXlsx([{ name: 'Summary', cells: [['A1', 'Sandboxed XLSX']] }]), 'real-xlsx'),
+    ));
+    expect(locatorRowsForSpans(
+      sourceEvidence,
+      sourceEvidence.inspectSource(xlsx.sourceId)!.spans.map((span) => span.evidenceSpanId),
+    )).toEqual([{ format: 'xlsx', sheet: 'Summary', cell: 'A1' }]);
+    const pptx = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
+      command('real.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        await buildPptx([{ shapes: [['Shape 1', 'Sandboxed PPTX']] }]), 'real-pptx'),
+    ));
+    expect(locatorRowsForSpans(
+      sourceEvidence,
+      sourceEvidence.inspectSource(pptx.sourceId)!.spans.map((span) => span.evidenceSpanId),
+    )).toEqual([{ format: 'pptx', slide: 1, shape: 'Shape 1' }]);
+    const html = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
+      command('real.html', 'text/html',
+        Buffer.from('<html><body><p>Sandboxed HTML</p></body></html>'), 'real-html'),
+    ));
+    expect(locatorRowsForSpans(
+      sourceEvidence,
+      sourceEvidence.inspectSource(html.sourceId)!.spans.map((span) => span.evidenceSpanId),
+    )).toEqual([{ format: 'html', elementPath: 'html/body/p[1]' }]);
+    expect(locatorRows(database)).toHaveLength(5);
     // The staging directory is empty again after the commit path read back.
-    expect(readdirSync(pool.stagingDir())).toEqual([]);
+    expect(
+      readdirSync(pool.stagingDir(), { recursive: true })
+        .map(String)
+        .filter((name) => /(?:^|\/)(?:in|out|loc)-/.test(name)),
+    ).toEqual([]);
   }, 30_000);
 
   it('maps real worker typed failures to typed import errors, never 503s', async () => {
@@ -348,7 +383,11 @@ describe('office file import owner chain', () => {
     expect(database.get('SELECT COUNT(*) AS count FROM se_sources')).toEqual({ count: 0 });
     expect(database.get('SELECT COUNT(*) AS count FROM se_import_receipts')).toEqual({ count: 0 });
     expect(database.get('SELECT COUNT(*) AS count FROM se_span_native_locators')).toEqual({ count: 0 });
-    expect(readdirSync(pool.stagingDir())).toEqual([]);
+    expect(
+      readdirSync(pool.stagingDir(), { recursive: true })
+        .map(String)
+        .filter((name) => /(?:^|\/)(?:in|out|loc)-/.test(name)),
+    ).toEqual([]);
   }, 30_000);
 });
 

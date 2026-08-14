@@ -12,6 +12,7 @@ import {
 } from './source-evidence-values.js';
 import type { OfficeParserId } from './source-import-formats.js';
 import type { OfficeParsePort, SourceParseResult } from './source-parsers.js';
+import { officeWorkerLaunch } from './office-worker-sandbox.js';
 import {
   OFFICE_CANONICAL_MAX_BYTES,
   OFFICE_LOCATOR_MAX_COUNT,
@@ -45,6 +46,7 @@ interface StagedPaths {
 interface WorkerSlot {
   readonly child: ChildProcess;
   readonly generation: number;
+  readonly stagingDir: string;
   pending: PendingParse | null;
   /** Synchronous reservation held from acquisition until the pending parse settles. */
   reserved: boolean;
@@ -64,7 +66,10 @@ export interface OfficeParseWorkerPoolOptions {
 
 /**
  * Core-owned bounded office parser pool (P2-01B). Every parse runs in a
- * child process with a minimal environment and a memory cap; a request-level
+ * child process with a minimal environment, a memory cap and Node's deny-by-
+ * default permission model. Each child can read/write only its private
+ * staging directory plus immutable runtime code; network, child process,
+ * worker, addon, FFI and WASI capabilities stay denied. A request-level
  * deadline retires the child (SIGTERM, then SIGKILL after 100 ms) and
  * consecutive unexpected exits block replenishment. There is no main-thread
  * fallback. Staged temp files are removed on every outcome, including
@@ -108,7 +113,11 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
     try {
       mkdirSync(this.options.tempDir, { recursive: true });
       for (const name of readdirSync(this.options.tempDir)) {
-        if (/^(?:in|out|loc)-/.test(name)) rmSync(join(this.options.tempDir, name), { force: true });
+        if (/^(?:in|out|loc)-/.test(name)) {
+          rmSync(join(this.options.tempDir, name), { force: true });
+        } else if (/^slot-\d+$/.test(name)) {
+          rmSync(join(this.options.tempDir, name), { recursive: true, force: true });
+        }
       }
     } catch (error) {
       throw new SourceFileParserUnavailable(error);
@@ -150,9 +159,9 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
 
     const requestId = randomUUID();
     const paths: StagedPaths = {
-      inputPath: join(this.options.tempDir, `in-${requestId}`),
-      outputPath: join(this.options.tempDir, `out-${requestId}`),
-      locatorPath: join(this.options.tempDir, `loc-${requestId}`),
+      inputPath: join(slot.stagingDir, `in-${requestId}`),
+      outputPath: join(slot.stagingDir, `out-${requestId}`),
+      locatorPath: join(slot.stagingDir, `loc-${requestId}`),
     };
     try {
       await mkdir(this.options.tempDir, { recursive: true });
@@ -222,19 +231,19 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
   }
 
   private spawn(): WorkerSlot {
+    const generation = this.nextGeneration;
+    const stagingDir = join(this.options.tempDir, `slot-${generation}`);
+    mkdirSync(stagingDir, { recursive: true, mode: 0o700 });
+    const launch = officeWorkerLaunch(this.entryPath, stagingDir, OFFICE_WORKER_MEMORY_MB);
     const child = fork(this.entryPath, [], {
-      env: {
-        LANG: 'C',
-        NODE_ENV: 'production',
-        PATH: process.env.PATH ?? '/usr/bin:/bin',
-      },
-      execArgv: [`--max-old-space-size=${OFFICE_WORKER_MEMORY_MB}`],
+      ...launch,
       serialization: 'json',
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     });
     const slot: WorkerSlot = {
       child,
-      generation: this.nextGeneration,
+      generation,
+      stagingDir,
       pending: null,
       reserved: false,
       retiring: false,
@@ -358,6 +367,7 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
     slot.pending = null;
     slot.reserved = false;
     this.slots.delete(slot);
+    rmSync(slot.stagingDir, { recursive: true, force: true });
     if (unexpected) {
       this.consecutiveUnexpectedExits += 1;
       if (this.consecutiveUnexpectedExits >= 2) {

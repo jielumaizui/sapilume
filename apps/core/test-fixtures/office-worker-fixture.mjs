@@ -1,13 +1,101 @@
 import { createHash } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { createSocket } from 'node:dgram';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { createConnection } from 'node:net';
+import { dirname, join } from 'node:path';
 
 // Protocol fixture child for OfficeParseWorkerPool tests. The behavior mode is
 // the staged input file's UTF-8 content; 'ok' stages real outputs with honest
 // digests, every other mode exercises one failure channel.
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const isPermissionDenied = (error) => ['ERR_ACCESS_DENIED', 'EACCES', 'EPERM'].includes(error?.code);
+
+const permissionResult = (operation) => {
+  try {
+    operation();
+    return 'allowed';
+  } catch (error) {
+    return isPermissionDenied(error) ? 'denied' : `error:${error?.code ?? error?.name}`;
+  }
+};
+
+async function tcpResult(port) {
+  try {
+    return await new Promise((resolve) => {
+      const socket = createConnection({ host: '127.0.0.1', port });
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve('allowed');
+      });
+      socket.once('error', (error) => {
+        resolve(isPermissionDenied(error) ? 'denied' : `error:${error?.code}`);
+      });
+    });
+  } catch (error) {
+    return isPermissionDenied(error) ? 'denied' : `error:${error?.code ?? error?.name}`;
+  }
+}
+
+async function udpResult(port) {
+  let socket;
+  try {
+    socket = createSocket('udp4');
+    return await new Promise((resolve) => {
+      let settled = false;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+      socket.once('error', (error) => {
+        finish(isPermissionDenied(error) ? 'denied' : `error:${error?.code}`);
+      });
+      socket.send('probe', port, '127.0.0.1', (error) => {
+        finish(isPermissionDenied(error) ? 'denied' : error ? `error:${error.code}` : 'allowed');
+      });
+    });
+  } catch (error) {
+    return isPermissionDenied(error) ? 'denied' : `error:${error?.code ?? error?.name}`;
+  } finally {
+    socket?.close();
+  }
+}
+
+async function dnsResult() {
+  try {
+    await lookup('localhost');
+    return 'allowed';
+  } catch (error) {
+    return isPermissionDenied(error) ? 'denied' : `error:${error?.code ?? error?.name}`;
+  }
+}
 
 process.on('message', (request) => {
   const mode = readFileSync(request.inputPath, 'utf8');
+  if (mode.startsWith('capability-probe:')) {
+    const port = Number(mode.slice('capability-probe:'.length));
+    const slotDir = dirname(request.inputPath);
+    const rootDir = dirname(slotDir);
+    void Promise.all([
+      tcpResult(port),
+      udpResult(port),
+      dnsResult(),
+    ]).then(([tcp, udp, dns]) => {
+      const read = permissionResult(() => readFileSync(join(rootDir, 'outside-secret')));
+      const write = permissionResult(() => writeFileSync(join(rootDir, 'outside-write'), 'escaped'));
+      const symlink = permissionResult(() => readFileSync(join(slotDir, 'outside-link')));
+      process.send({
+        kind: 'RESULT',
+        requestId: request.requestId,
+        generation: request.generation,
+        outcome: 'INVALID',
+        errorCode: 'SOURCE_FILE_IMPORT_INVALID',
+        detail: `tcp=${tcp};udp=${udp};dns=${dns};read=${read};write=${write};symlink=${symlink}`,
+      });
+    });
+    return;
+  }
   if (mode === 'crash') process.exit(42);
   if (mode === 'stop-self') {
     process.kill(process.pid, 'SIGSTOP');

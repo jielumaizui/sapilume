@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute } from 'node:path';
 import {
   OFFICE_WORKER_IPC_MAX_BYTES,
   OfficeWorkerRequestSchema,
@@ -18,10 +19,18 @@ import {
  * Bounded office parser child (P2-01B). Only this entry imports the parsing
  * libraries; the main-process bundle never does. Bytes cross the boundary as
  * staged temp files — IPC carries paths, hashes, counts and the typed outcome
- * only. This process must never open a network handle.
+ * only. The launcher enforces deny-by-default Node permissions: this process
+ * receives one private staging directory and immutable runtime code, with no
+ * network/child/worker/addon/FFI/WASI capability.
  */
 if (typeof process.send !== 'function') process.exit(64);
 let busy = false;
+
+function validStagedPath(path: string, prefix: 'in-' | 'out-' | 'loc-'): boolean {
+  const stagingDir = process.env['SAPILUME_OFFICE_STAGING_DIR'];
+  return stagingDir !== undefined && isAbsolute(path) && dirname(path) === stagingDir &&
+    basename(path).startsWith(prefix);
+}
 
 function sha256(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
@@ -54,6 +63,13 @@ async function handle(request: {
   locatorPath: string;
   inputSha256: string;
 }): Promise<OfficeWorkerOutcome> {
+  if (
+    !validStagedPath(request.inputPath, 'in-') ||
+    !validStagedPath(request.outputPath, 'out-') ||
+    !validStagedPath(request.locatorPath, 'loc-')
+  ) {
+    throw new OfficeParseInvalid('the staged paths are outside the worker capability root');
+  }
   const bytes = await readFile(request.inputPath);
   if (sha256(bytes) !== request.inputSha256) {
     throw new OfficeParseInvalid('the staged input digest does not match the request');

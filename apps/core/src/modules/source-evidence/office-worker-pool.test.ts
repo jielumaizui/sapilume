@@ -1,4 +1,5 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,7 +38,9 @@ function createPool(options: { deadlineMs?: number } = {}): { pool: OfficeParseW
 }
 
 function staged(tempDir: string): string[] {
-  return readdirSync(tempDir).filter((name) => /^(?:in|out|loc)-/.test(name));
+  return readdirSync(tempDir, { recursive: true })
+    .map(String)
+    .filter((name) => /(?:^|\/)(?:in|out|loc)-/.test(name));
 }
 
 describe('Office parse worker pool', () => {
@@ -58,6 +61,38 @@ describe('Office parse worker pool', () => {
       .rejects.toMatchObject({ code: 'SOURCE_FILE_UNSUPPORTED', reasonCode: 'SOURCE_FILE_NO_TEXT_LAYER' });
     await expect(pool.parse('pdf', Buffer.from('no-text-layer', 'utf8')))
       .rejects.toBeInstanceOf(SourceFileImportUnsupported);
+    expect(staged(tempDir)).toEqual([]);
+  });
+
+  it('denies network and every filesystem path outside the child capability root', async () => {
+    const { pool, tempDir } = createPool();
+    pool.start();
+    const outsideSecret = join(tempDir, 'outside-secret');
+    const outsideWrite = join(tempDir, 'outside-write');
+    writeFileSync(outsideSecret, 'must remain unreadable');
+    symlinkSync(outsideSecret, join(tempDir, 'slot-1', 'outside-link'));
+    let connections = 0;
+    const server = createServer((socket) => {
+      connections += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('test listener unavailable');
+
+    const failure = await pool.parse(
+      'docx',
+      Buffer.from(`capability-probe:${address.port}`, 'utf8'),
+    ).catch((error: unknown) => error);
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+
+    expect(failure).toBeInstanceOf(SourceFileImportInvalid);
+    expect((failure as Error).message).toContain(
+      'tcp=denied;udp=denied;dns=denied;read=denied;write=denied;symlink=denied',
+    );
+    expect(connections).toBe(0);
+    expect(existsSync(outsideWrite)).toBe(false);
+    expect(readFileSync(outsideSecret, 'utf8')).toBe('must remain unreadable');
     expect(staged(tempDir)).toEqual([]);
   });
 
@@ -114,7 +149,8 @@ describe('Office parse worker pool', () => {
     await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({
       warnings: ['EXTERNAL_REFERENCE_SKIPPED'],
     });
-    expect(readdirSync(tempDir)).toEqual(['unrelated-file']);
+    expect(staged(tempDir)).toEqual([]);
+    expect(readdirSync(tempDir)).toContain('unrelated-file');
   });
 
   it.each(['malformed', 'oversize'])('retires a faulty child on %s IPC', async (mode) => {

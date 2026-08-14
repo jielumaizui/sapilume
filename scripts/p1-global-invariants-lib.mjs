@@ -400,10 +400,10 @@ function performanceInventory(files) {
   const fileCommit = files['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] ?? '';
   const officeFormats = files['apps/core/src/modules/source-evidence/source-import-formats.ts'] ?? '';
   const officePool = files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] ?? '';
+  const officeSandbox = files['apps/core/src/modules/source-evidence/office-worker-sandbox.ts'] ?? '';
   const officeProtocol = files[
     'apps/core/src/modules/source-evidence/worker/office-worker-protocol.ts'
   ] ?? '';
-  const officeEntry = files['apps/core/src/modules/source-evidence/worker/office-worker-entry.ts'] ?? '';
   const officeParsers = files['apps/core/src/modules/source-evidence/worker/office-worker-parsers.ts'] ?? '';
   const officeContract = files['apps/core/src/modules/source-evidence/source-evidence-contract.ts'] ?? '';
   const officeMigration = files['db/global-migrations/0010_native_locator_contract.sql'] ?? '';
@@ -505,7 +505,6 @@ function performanceInventory(files) {
       && !path.startsWith('apps/core/src/modules/source-evidence/worker/')
       && /(?:from|import)\s*\(?\s*['"](?:pdfjs-dist|jszip|fast-xml-parser|linkedom)/.test(text))
     .map(([path]) => path);
-  const officeWorkerCombined = `${officeProtocol}\n${officeEntry}\n${officeParsers}\n${officePool}`;
   const sourceProduction = Object.entries(files)
     .filter(([path]) => isProductionPath(path) && path.includes('/source-evidence/'))
     .map(([, text]) => text)
@@ -691,8 +690,18 @@ function performanceInventory(files) {
           /from 'jszip'/.test(officeParsers) &&
           /from 'linkedom'/.test(officeParsers) &&
           /pdfjs-dist\/legacy\/build\/pdf\.mjs/.test(officeParsers),
-        workerNeverNetworks:
-          !/\bnode:(?:https?|net|tls|dgram)\b|\bfetch\s*\(|https?:\/\//.test(officeWorkerCombined),
+        workerCapabilitySandbox:
+          /officeWorkerLaunch\(this\.entryPath, stagingDir/.test(officePool) &&
+          /'--permission'/.test(officeSandbox) &&
+          /macosProfile/.test(officeSandbox) &&
+          /\/usr\/bin\/sandbox-exec/.test(officeSandbox) &&
+          /\(deny network\*\)/.test(officeSandbox) &&
+          /--allow-fs-read=/.test(officeSandbox) &&
+          /--allow-fs-write=/.test(officeSandbox) &&
+          /SAPILUME_OFFICE_STAGING_DIR/.test(officeSandbox) &&
+          !/--allow-(?:net|addons|ffi|child-process|worker|wasi)/.test(officeSandbox) &&
+          /capability-probe/.test(officeFixture) &&
+          /tcp=denied;udp=denied;dns=denied;read=denied;write=denied;symlink=denied/.test(officePoolTests),
         boundedStaging:
           /flag: 'wx'/.test(officePool) &&
           /rm\(paths\.inputPath/.test(officePool) &&
@@ -704,8 +713,8 @@ function performanceInventory(files) {
           /SIGTERM/.test(officePool) &&
           /SIGKILL/.test(officePool) &&
           /replenishmentBlocked/.test(officePool) &&
-          /--max-old-space-size/.test(officePool) &&
-          /LANG: 'C'/.test(officePool),
+          /--max-old-space-size/.test(officeSandbox) &&
+          /LANG: 'C'/.test(officeSandbox),
         parserSafetyBudgets:
           /OFFICE_ZIP_MAX_ENTRIES = 10_000/.test(officeProtocol) &&
           /OFFICE_ZIP_MAX_RATIO = 100/.test(officeProtocol) &&
@@ -1576,7 +1585,9 @@ export function validateAnalysis(analysis) {
     if (!office.parseLibrariesOnlyInWorker) {
       failures.push('office: a parsing library is imported outside the office worker');
     }
-    if (!office.workerNeverNetworks) failures.push('office: the office worker can open a network handle');
+    if (!office.workerCapabilitySandbox) {
+      failures.push('office: capability sandbox composition or dynamic adverse proof regressed');
+    }
     if (!office.boundedStaging) failures.push('office: staged temp-file or IPC byte contract regressed');
     if (!office.deadlineBreakerAndMemory) {
       failures.push('office: deadline, crash breaker, memory cap or minimal env regressed');

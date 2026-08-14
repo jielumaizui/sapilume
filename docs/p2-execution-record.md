@@ -395,3 +395,13 @@ EMBEDDING/RERANKER 的保存/合成 smoke/激活（随首个真实 consumer，02
 - 反证：既有换 inode、symlink、hardlink、root retarget/permission tests 保留；新增 deterministic chunk fault injection 在首个 64KiB fd read 后分别同 inode overwrite、truncate、append，逐项断言 inode 未换、operation `COMPLETED_WITH_GAPS`、`DIRECTORY_ENTRY_CHANGED_MID_SCAN`、gap=1、原 Source revision 仍为 1。
 - 本问题门禁：global-source-directory 聚焦 30/30 PASS；Core strict typecheck PASS。
 - standing：ISSUE-004 产品修复已闭合；ScanCut 的 identity、metadata、digest 与提交 bytes 现在来自同一个 fd observation。SYSTEM_AUDIT 总体仍未闭合。
+
+#### ISSUE-002（P1）：Office parser 能力级 sandbox
+
+- 根因修复：资源限制与能力限制拆开。`office-worker-sandbox.ts` 成为不可信 Office parser 的唯一生产 launcher；Node permission deny-by-default 只放行不可变运行时代码与每个 worker 的私有 staging 根，不授予 network、child process、worker、addon、FFI 或 WASI。macOS 生产组合再套一层 deny-default Seatbelt profile，只允许真实 Node/其递归动态库、运行时代码与该 staging 根，明确 `deny network*`；Homebrew 动态库 allowlist 从当前 Node 的 Mach-O 依赖图解析并缓存，不放开用户目录。
+- staging/codec：每个 child 拥有 0700 `slot-<generation>`；IPC entry 同时校验 input/output/locator 都是该 slot 下对应前缀的绝对直接子项。正常、typed reject、timeout、crash、恶意 IPC 与主进程遗留都会删除 staged 文件；child 退出同时删除整个 slot。PDF 文本提取关闭系统字体和 native canvas addon 路径，只提供 text-only DOMMatrix 探针，真实带文本 PDF 与无 text layer PDF 分别保持成功/typed unsupported。
+- 动态反证：恶意 child 在真实组合中实际尝试 loopback TCP、UDP、DNS、读取 slot 外 secret、写 slot 外路径、以及读取 slot 内指向外部 secret 的 symlink，六项均由能力系统拒绝且监听端零连接。临时把唯一 launcher 改回普通 Node child 后，同一测试观测六项全部 `allowed` 并按预期变红；恢复 launcher 后重新通过，证明不是源码 token gate。
+- 功能/生命周期证明：真实 sandbox child 连续解析 DOCX、XLSX、PPTX、PDF、HTML，native locator 与业务写入保持正确；pool 的 timeout、SIGSTOP→SIGKILL、crash breaker、malformed/oversize IPC、digest mismatch 与 staging sweep 全部通过。资源门仍由 512 MiB heap、30 秒 request deadline、有限 pool/IPC/输出预算负责，不再冒充能力门。
+- 本问题门禁：`pnpm build` PASS；`pnpm typecheck` PASS；Core 91 文件 644/644 PASS；invariant 自测 19/19 PASS。工作树 invariant 总门只保留已冻结 ISSUE-012 的 >800 行红项；Control Center 生产 build 的 510.58 kB warning 仍归 ISSUE-013，均未被本问题掩盖。
+- 平台边界：本次实测与 OS 能力证明是当前 macOS 产品组合；非 macOS 仍有 Node permission 层，Windows restricted-token/AppContainer 与 Windows-real 验收继续是既有独立平台切片，本文不把未执行的平台实测写成已完成。
+- standing：ISSUE-002 的当前 macOS 生产路径已闭合；普通 fork、注释约束和 `workerNeverNetworks` 字符串门均已退出。SYSTEM_AUDIT 总体仍未闭合。

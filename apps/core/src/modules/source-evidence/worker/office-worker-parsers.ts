@@ -492,11 +492,22 @@ interface PdfTextItem {
 }
 
 async function parsePdf(bytes: Buffer): Promise<OfficeParseBlocks> {
+  // pdfjs probes DOMMatrix at module initialization for rendering. Sapilume
+  // only extracts text and never renders; providing the inert constructor
+  // avoids loading its optional native canvas addon, which the worker
+  // capability sandbox intentionally denies.
+  const globals = globalThis as typeof globalThis & { DOMMatrix?: new () => object };
+  globals.DOMMatrix ??= class TextExtractionOnlyDomMatrix {};
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   let document_: Awaited<ReturnType<typeof pdfjs.getDocument>['promise']>;
   const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    useSystemFonts: true,
+    // Text extraction must not widen the worker's file capability to host
+    // font directories. Embedded mappings are sufficient for this parser;
+    // missing visual fonts never justify reading outside the staging/runtime
+    // allowlist.
+    useSystemFonts: false,
+    disableFontFace: true,
     verbosity: 0,
   });
   try {
