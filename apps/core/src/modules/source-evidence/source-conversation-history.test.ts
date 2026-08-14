@@ -25,6 +25,7 @@ import {
 } from './source-conversation-history-contract.js';
 import { SourceConversationHistory } from './source-conversation-history.js';
 import { SourceEvidence } from './source-evidence.js';
+import { SourceEvidenceStateCorrupt } from './source-evidence-values.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -747,6 +748,25 @@ describe('COMPRESSED history gate', () => {
 });
 
 describe('conversation history audit hardening', () => {
+  it('rejects a persisted stream state outside the domain and schema algebra', () => {
+    const { database, repository } = harness();
+    database.exec('PRAGMA ignore_check_constraints = ON');
+    database.run(
+      `INSERT INTO se_conversation_history_streams (
+         history_stream_id, user_id, agent_registration_id, connector_installation_id,
+         surface_id, native_session_id, reader_id, reader_version, cursor_json,
+         state, created_at_ms, updated_at_ms
+       ) VALUES ('stream-corrupt', 'user-1', 'agent-1', 'installation-1',
+                 'native-tui', 'session-corrupt', 'reader-corrupt', 1, NULL,
+                 'PAUSED', 1, 1)`,
+    );
+    database.exec('PRAGMA ignore_check_constraints = OFF');
+
+    expect(() => repository.findHistoryStream('stream-corrupt')).toThrow(
+      SourceEvidenceStateCorrupt,
+    );
+  });
+
   it('completes two interleaved import operations without false revocation', async () => {
     const { database, history, readers } = harness();
     const reader = new SyntheticHistoryReader();

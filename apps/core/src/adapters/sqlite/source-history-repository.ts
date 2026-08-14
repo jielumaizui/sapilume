@@ -99,9 +99,18 @@ const PREVIEW_COLUMNS = `preview_id, request_id, user_id, history_stream_id, ran
   compressed_range_count, planned_event_count, display_json, status, created_at_ms,
   expires_at_ms, confirmed_at_ms, import_operation_id`;
 
+function streamStateFromRow(state: string): ConversationHistoryStreamRecord['state'] {
+  switch (state) {
+    case 'ACTIVE':
+    case 'COMPLETED':
+      return state;
+    default:
+      throw new SourceEvidenceStateCorrupt();
+  }
+}
+
 function streamFromRow(row: StreamRow | undefined): ConversationHistoryStreamRecord | null {
   if (row === undefined) return null;
-  if (!['ACTIVE', 'PAUSED', 'COMPLETED'].includes(row.state)) throw new SourceEvidenceStateCorrupt();
   return {
     historyStreamId: row.history_stream_id,
     userId: row.user_id,
@@ -112,7 +121,7 @@ function streamFromRow(row: StreamRow | undefined): ConversationHistoryStreamRec
     readerId: row.reader_id,
     readerVersion: row.reader_version,
     cursorJson: row.cursor_json,
-    state: row.state as ConversationHistoryStreamRecord['state'],
+    state: streamStateFromRow(row.state),
     createdAtMs: row.created_at_ms,
     updatedAtMs: row.updated_at_ms,
   };

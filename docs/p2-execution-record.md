@@ -380,3 +380,10 @@ EMBEDDING/RERANKER 的保存/合成 smoke/激活（随首个真实 consumer，02
 - 反证：v13 corpus 同时放入有效 default/explicit port、uppercase host 以及上述全部 adverse 类。迁移完成后枚举每一条 retained profile，调用唯一 runtime `freezeModelDestination(endpoint_url)`，要求非 null 且 `canonicalModelDestinationJson` 与持久化 `destination_json` 逐字相同；userinfo credential 的 cleanup receipt 另有精确断言。
 - 本问题门禁：Core 全量 91 files、639/639 PASS；workspace `pnpm typecheck` PASS；invariant 自测 19/19 PASS。工作树 invariant 总门仍只因已冻结 ISSUE-012 的生产文件 >800 行为红，未放宽 size gate。
 - standing：ISSUE-010 产品修复已闭合；migration 后不存在 runtime 永久 drift 的保留 profile。P2-02A 与 SYSTEM_AUDIT 总体仍未闭合。
+
+#### ISSUE-014（P2）：ConversationHistory stream state 代数归一
+
+- 根因修复：`source-history-repository` 删除不可达的 `PAUSED` codec 分支与掩盖不一致的类型强转；单一 `streamStateFromRow` exhaustive switch 只返回 domain/schema 同时拥有的 `ACTIVE | COMPLETED`，其他值稳定抛 `SourceEvidenceStateCorrupt`。
+- 反证：测试临时关闭 SQLite CHECK 后直接注入 `PAUSED` 损坏 row，再走真实 repository read，必须得到 domain corruption error；若未来有人把 `PAUSED` 偷加回 codec，该测试会立即变绿失败语义反转而被捕获。Control Center durable-operation observation 自己的 `PAUSED` 是页面轮询状态，属于另一套可达代数，不受影响。
+- 本问题门禁：ConversationHistory 聚焦 16/16 PASS；Core strict typecheck PASS。
+- standing：ISSUE-014 产品修复已闭合；history stream 不再含预留状态或 cast 掩盖。SYSTEM_AUDIT 总体仍未闭合。
