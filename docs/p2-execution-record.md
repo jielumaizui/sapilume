@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_02A_AUDIT_REMEDIATION_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0014 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_02A_AUDIT_REMEDIATION_COMPLETE / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0014 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -445,3 +445,13 @@ EMBEDDING/RERANKER 的保存/合成 smoke/激活（随首个真实 consumer，02
 - 等价与反证：旧/新测试清单为 Control Center 31→31、schema 14→14、Cognition 16→16，名称无缺失；单点破坏 Source batched span wiring 时，只有 `sourceContract.byteOwner` 改为 false，Context/ReadModel 域不变，同时聚合门返回精确失败。size 门分别证明 production 801、validation 增长、validation 缩小、stale ratchet 全红；正式 import graph 为 320 文件/1261 edges/0 SCC。
 - 门禁：`pnpm build`、`pnpm typecheck` PASS；`pnpm test` 为 Connector 73/73、Core 664/664、Control Center 103/103；`pnpm check:p1-global-invariants` 为自测 20/20、P2 adverse Core 202/202 + Web 12/12、mutation 4/4 killed、最终工作树 PASS；`pnpm test:e2e` 50/50（4.6m）。build 仍如实报告 510.58 kB/156.30 kB gzip 主 bundle warning，归 ISSUE-013，未调大阈值或隐藏。
 - standing：ISSUE-012 产品修复已闭合；SYSTEM_AUDIT 仍只剩 ISSUE-013，P2-02A 总体在最终集成复验与双仓文档提交前保持未闭合。
+
+#### ISSUE-013（P2）：Control Center 首屏产物与冷启动预算
+
+- 根因修复：bundle analyzer 证明路由本身已经 lazy，真正把 Source/Workshop/Hive client、schema 与详情 UI 拉进主入口的是全局静态挂载的 `InspectorPanel`。应用组合改为 descriptor 出现后才加载 `InspectorOutlet → InspectorPanel`；三类领域 Inspector content 再各自按 kind 加载。旧静态 import 同切片删除，没有用 `manualChunks` 把同一批首屏字节换文件名，也没有提高 Vite warning limit。
+- 产物 owner：Control Center build 现在生成 manifest 后运行 `control-center-bundle-budget.mjs`。门从唯一 entry 递归统计全部静态 imports，并把 HTML `modulepreload` 一并纳入 initial graph；entry 与完整 initial graph 同时锁定 raw 450 KiB、gzip 140 KiB。七条自测证明超 raw、超 gzip、静态 vendor 搬家、dynamic entry 静态化和 modulepreload 偷预取都会转红；生产阈值由精确 ratchet 测试锁定。
+- 浏览器 owner：正式 P1 Web 门新增五次“每个样本独立 Chromium 进程”的冷缓存 trace，直接汇总 `V8.ParseProgram`、`V8.CompileCode`、`v8.evaluateModule`，并保留 CDP `ScriptDuration`、navigation→meaningful 与 long-task 观察。曾尝试在同一浏览器预热后读取 `V8CompileDuration`，正式样本被 code cache 变成 0；该假绿方案已删除，没有进入最终证据。
+- 结果：main/完整 initial graph 从 510.62 kB raw、156.34 kB gzip 降到 432.67 kB raw、135.78 kB gzip，Vite >500 kB warning 消失，HTML modulepreload 为 0。冷进程 Garden p95：meaningful 862.97 ms、V8 parse 6.77 ms、compile 15.11 ms、module evaluate 19.62 ms、总 script 42.30 ms，long task 0。
+- 回归与反证：Chromium 明确证明 Garden/Agents 在未打开 Inspector 前不请求 Panel；打开 Agent Inspector 只加载 Panel，不顺带加载 Source/Workshop/Hive content。正式四路 30 样本 cold p95 为 Garden 855.05、Sources 857.82、Workshop 851.62、Hive 857.44 ms；script p95 38.93—43.01 ms，long task 全 0；Hive pan p95 136.15 ms；1000 项键盘、axe 与有界 DOM 通过。`pnpm test:e2e` 51/51 保留 display-cache adverse、无数据预取、a11y、Inspector URL/历史/焦点与全部真实业务路径。
+- 总门：`pnpm build`、`pnpm typecheck` PASS；bundle checker 7/7；workspace unit 为 Connector 73/73、Core 664/664、Control Center 103/103；正式 invariant 为自测 20/20、P2 adverse 214/214、4/4 mutation killed、最终工作树 PASS；Chromium E2E 51/51；P1 Web performance 4/4。ISSUE-009 临时根复核为 0，没有新的 installer/trust scratch 可删除。
+- standing：SYSTEM_AUDIT 的 14 个问题已全部在本地产品实现与验证层闭合；P2-02A 审核修复分母闭合。真实用户内容/Agent profile、Windows-real、当前用户 cutover、release 与 push 仍是未执行的独立授权边界，不因本次绿门改变。

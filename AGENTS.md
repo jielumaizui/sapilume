@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：P2-01A—01F 已闭合，P2-01 里程碑完成；P2-02A 产品实现处于 SYSTEM_AUDIT 根因修复阶段。当前 standing：`P2_02A_AUDIT_REMEDIATION_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0014 / CONNECTOR_V13`。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；实际 reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
+> 当前活动状态：P2-01A—01F 已闭合，P2-01 里程碑完成；P2-02A 的 SYSTEM_AUDIT 14/14 根因修复与最终集成验证已闭合，下一产品切片尚未开始。当前 standing：`P2_02A_AUDIT_REMEDIATION_COMPLETE / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0014 / CONNECTOR_V13`。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；实际 reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
 
 ## 权威输入
 

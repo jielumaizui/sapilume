@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter } from 'react-router';
 import { AppRouter } from './app/AppRouter';
-import { InspectorPanel } from './app/inspector/InspectorPanel';
+import { InspectorOutlet } from './app/inspector/InspectorOutlet';
 import { InspectorProvider } from './inspector/InspectorProvider';
 import { Onboarding } from './features/onboarding/Onboarding';
 import { detectInitialLocale, translate as t, type Locale } from './i18n';
@@ -51,7 +51,7 @@ function Application() {
     <BrowserRouter>
       <InspectorProvider>
         <AppRouter />
-        <InspectorPanel />
+        <InspectorOutlet />
       </InspectorProvider>
     </BrowserRouter>
   );

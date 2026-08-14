@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { chromium, expect, test, type Browser, type CDPSession, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,11 +10,14 @@ import { hiveTilePanDistance } from '../../apps/control-center/src/features/cogn
 const CORPUS_SIZE = 1_000;
 const WARMUPS = 3;
 const SAMPLES = 30;
+const COLD_STARTUP_SAMPLES = 5;
 let performanceRoot = '';
 let baseDatabase = '';
 
 type RouteKind = 'garden' | 'sources' | 'workshop' | 'hive';
 type LatencyLimits = { p95: number; p99: number; max: number; responseBytes: number };
+type ScriptWork = { scriptDurationMs: number };
+type ModuleTrace = { parseMs: number; compileMs: number; evaluateMs: number };
 
 const ROUTES: ReadonlyArray<{ kind: RouteKind; path: string; limits: LatencyLimits }> = [
   { kind: 'garden', path: '/', limits: { p95: 1_500, p99: 2_200, max: 3_000, responseBytes: 16 * 1024 } },
@@ -98,6 +101,62 @@ async function longTaskMax(page: Page): Promise<number> {
   return page.evaluate(() => Math.max(0, ...(Reflect.get(window, '__sapilumeLongTasks') as number[])));
 }
 
+async function scriptWork(cdp: CDPSession): Promise<ScriptWork> {
+  const { metrics: entries } = await cdp.send('Performance.getMetrics');
+  const metrics = new Map(entries.map(({ name, value }) => [name, value]));
+  const milliseconds = (name: string) => {
+    const value = metrics.get(name);
+    if (value === undefined) throw new Error(`Chromium did not report ${name}`);
+    return value * 1_000;
+  };
+  return {
+    scriptDurationMs: milliseconds('ScriptDuration'),
+  };
+}
+
+async function startModuleTrace(cdp: CDPSession): Promise<() => Promise<ModuleTrace>> {
+  let resolveStream: ((stream: string) => void) | undefined;
+  let rejectStream: ((error: Error) => void) | undefined;
+  const completed = new Promise<string>((resolve, reject) => {
+    resolveStream = resolve;
+    rejectStream = reject;
+  });
+  cdp.once('Tracing.tracingComplete', ({ stream }) => {
+    if (stream === undefined) rejectStream?.(new Error('Chromium trace completed without a stream'));
+    else resolveStream?.(stream);
+  });
+  await cdp.send('Tracing.start', {
+    categories: 'devtools.timeline,v8,disabled-by-default-v8.compile',
+    transferMode: 'ReturnAsStream',
+  });
+  return async () => {
+    await cdp.send('Tracing.end');
+    const stream = await completed;
+    let serialized = '';
+    for (;;) {
+      const chunk = await cdp.send('IO.read', { handle: stream });
+      serialized += chunk.data;
+      if (chunk.eof === true) break;
+    }
+    await cdp.send('IO.close', { handle: stream });
+    const events = (JSON.parse(serialized) as {
+      traceEvents: Array<{ name: string; ph: string; dur?: number }>;
+    }).traceEvents;
+    const duration = (name: string) => {
+      const matches = events.filter(
+        (event) => event.name === name && event.ph === 'X' && event.dur !== undefined,
+      );
+      if (matches.length === 0) throw new Error(`Chromium trace did not report ${name}`);
+      return matches.reduce((total, event) => total + event.dur!, 0) / 1_000;
+    };
+    return {
+      parseMs: duration('V8.ParseProgram'),
+      compileMs: duration('V8.CompileCode'),
+      evaluateMs: duration('v8.evaluateModule'),
+    };
+  };
+}
+
 async function measureNavigation(page: Page, url: string, kind: RouteKind): Promise<number> {
   await resetLongTasks(page);
   const started = performance.now();
@@ -121,13 +180,25 @@ async function sampleRoute(
   kind: RouteKind,
   path: string,
   ordinal: number,
-): Promise<{ coldMs: number; hotMs: number; maxLongTaskMs: number; maxResponseBytes: number; domNodes: number }> {
+  traceModules = false,
+): Promise<{
+  coldMs: number;
+  hotMs: number;
+  maxLongTaskMs: number;
+  maxResponseBytes: number;
+  domNodes: number;
+  scriptWork: ScriptWork;
+  moduleTrace: ModuleTrace | null;
+}> {
   const sampleDir = join(root, `${kind}-${ordinal}`);
   mkdirSync(sampleDir);
   copyFileSync(baseDatabase, join(sampleDir, 'sapilume.db'));
   const core = await startIsolatedCore(sampleDir);
   const context = await browser.newContext();
   const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const finishModuleTrace = traceModules ? await startModuleTrace(cdp) : null;
   const responseSizes: number[] = [];
   const responseReads: Promise<void>[] = [];
   page.on('response', (response) => {
@@ -147,6 +218,8 @@ async function sampleRoute(
     const coldMs = await measureNavigation(page, `${core.origin}${path}`, kind);
     if (kind !== 'garden') await waitForDisplayCache(page);
     const coldLongTask = await longTaskMax(page);
+    const coldScriptWork = await scriptWork(cdp);
+    const moduleTrace = finishModuleTrace === null ? null : await finishModuleTrace();
     const hotMs = await measureReload(page, kind);
     const hotLongTask = await longTaskMax(page);
     await Promise.all(responseReads);
@@ -156,6 +229,8 @@ async function sampleRoute(
       maxLongTaskMs: Math.max(coldLongTask, hotLongTask),
       maxResponseBytes: Math.max(0, ...responseSizes),
       domNodes: await page.locator('*').count(),
+      scriptWork: coldScriptWork,
+      moduleTrace,
     };
   } finally {
     await context.close();
@@ -233,6 +308,54 @@ test.afterAll(() => {
   if (performanceRoot !== '') rmSync(performanceRoot, { recursive: true, force: true });
 });
 
+test('P1R-08 cold startup has bounded compile, evaluation and interaction work', async () => {
+  const observations = [];
+  for (let ordinal = 0; ordinal < COLD_STARTUP_SAMPLES; ordinal += 1) {
+    const coldBrowser = await chromium.launch({ headless: true });
+    try {
+      observations.push(await sampleRoute(
+        coldBrowser,
+        baseDatabase,
+        performanceRoot,
+        'garden',
+        '/',
+        ordinal,
+        true,
+      ));
+    } finally {
+      await coldBrowser.close();
+    }
+  }
+  const cold = observations.map((sample) => sample.coldMs);
+  const moduleTraces = observations.map((sample) => {
+    if (sample.moduleTrace === null) throw new Error('cold startup sample did not capture a module trace');
+    return sample.moduleTrace;
+  });
+  const moduleParse = moduleTraces.map((trace) => trace.parseMs);
+  const moduleCompile = moduleTraces.map((trace) => trace.compileMs);
+  const moduleEvaluate = moduleTraces.map((trace) => trace.evaluateMs);
+  const scriptDuration = observations.map((sample) => sample.scriptWork.scriptDurationMs);
+  assertLatency('fresh-process Garden startup', cold, ROUTES[0]!.limits);
+  expect(metrics(moduleParse).p95, 'fresh-process V8 parse p95').toBeLessThanOrEqual(30);
+  expect(metrics(moduleParse).max, 'fresh-process V8 parse max').toBeLessThanOrEqual(50);
+  expect(metrics(moduleCompile).p95, 'fresh-process V8 compile p95').toBeLessThanOrEqual(50);
+  expect(metrics(moduleCompile).max, 'fresh-process V8 compile max').toBeLessThanOrEqual(75);
+  expect(metrics(moduleEvaluate).p95, 'fresh-process module evaluate p95').toBeLessThanOrEqual(75);
+  expect(metrics(moduleEvaluate).max, 'fresh-process module evaluate max').toBeLessThanOrEqual(100);
+  expect(metrics(scriptDuration).p95, 'fresh-process script duration p95').toBeLessThanOrEqual(100);
+  expect(metrics(scriptDuration).max, 'fresh-process script duration max').toBeLessThanOrEqual(150);
+  expect(Math.max(...observations.map((sample) => sample.maxLongTaskMs)), 'fresh-process long task')
+    .toBeLessThanOrEqual(100);
+  console.info(JSON.stringify({ p1r08ColdStartupPerformance: {
+    cold: metrics(cold),
+    v8Parse: metrics(moduleParse),
+    v8Compile: metrics(moduleCompile),
+    moduleEvaluate: metrics(moduleEvaluate),
+    scriptDuration: metrics(scriptDuration),
+    maxLongTaskMs: Math.max(...observations.map((sample) => sample.maxLongTaskMs)),
+  } }));
+});
+
 test('P1R-08 browser paths are bounded and cache-validating', async ({ browser }) => {
   const report: Record<string, unknown> = {};
   for (const route of ROUTES) {
@@ -263,9 +386,13 @@ test('P1R-08 browser paths are bounded and cache-validating', async ({ browser }
       .toBeLessThanOrEqual(route.limits.responseBytes);
     expect(Math.max(...measured.map((sample) => sample.domNodes)), `${route.kind} DOM nodes`)
       .toBeLessThanOrEqual(2_500);
+    const scriptDuration = measured.map((sample) => sample.scriptWork.scriptDurationMs);
+    expect(metrics(scriptDuration).p95, `${route.kind} script duration p95`).toBeLessThanOrEqual(250);
+    expect(metrics(scriptDuration).max, `${route.kind} script duration max`).toBeLessThanOrEqual(350);
     const routeReport = {
       cold: metrics(cold),
       hot: metrics(hot),
+      scriptDuration: metrics(scriptDuration),
       maxLongTaskMs: Math.max(...measured.map((sample) => sample.maxLongTaskMs)),
       maxResponseBytes: Math.max(...measured.map((sample) => sample.maxResponseBytes)),
       maxDomNodes: Math.max(...measured.map((sample) => sample.domNodes)),

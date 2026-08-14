@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import {
   NEEDS_ATTENTION_REGISTRY,
   type AgentConnectionReasonEntry,
@@ -9,9 +17,6 @@ import { LanguageSwitch } from '../../components/LanguageSwitch';
 import { AgentInspectorContent } from '../../features/agents/AgentInspectorContent';
 import { DiagnosticActivityInspectorContent } from '../../features/diagnostics/DiagnosticActivityInspectorContent';
 import { NeedsAttentionInspectorContent } from '../../features/needs-attention/NeedsAttentionInspectorContent';
-import { SourceInspectorContent } from '../../features/sources/SourceInspectorContent';
-import { WorkshopInspectorContent } from '../../features/cognition-workshop/WorkshopInspectorContent';
-import { CognitionInspectorContent } from '../../features/cognition-hive/CognitionInspectorContent';
 import { translate as t } from '../../i18n';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
 import { useSession } from '../../session/SessionProvider';
@@ -27,6 +32,22 @@ const FOCUSABLE = [
   'textarea:not([disabled])',
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
+
+const SourceInspectorContent = lazy(() =>
+  import('../../features/sources/SourceInspectorContent').then((module) => ({
+    default: module.SourceInspectorContent,
+  })),
+);
+const WorkshopInspectorContent = lazy(() =>
+  import('../../features/cognition-workshop/WorkshopInspectorContent').then((module) => ({
+    default: module.WorkshopInspectorContent,
+  })),
+);
+const CognitionInspectorContent = lazy(() =>
+  import('../../features/cognition-hive/CognitionInspectorContent').then((module) => ({
+    default: module.CognitionInspectorContent,
+  })),
+);
 
 export function InspectorPanel() {
   const { descriptor, closeInspector } = useInspector();
@@ -169,32 +190,34 @@ export function InspectorPanel() {
           )}
         </header>
         <div className={styles.body}>
-          {entity?.kind === 'agent' ? (
-            <AgentInspectorContent agent={entity.value} locale={locale} />
-          ) : entity?.kind === 'needs-attention' ? (
-            <NeedsAttentionInspectorContent
-              issue={entity.value}
-              locale={locale}
-              onDismissed={closeInspector}
-            />
-          ) : entity?.kind === 'diagnostic-activity' ? (
-            <DiagnosticActivityInspectorContent activity={entity.value} locale={locale} />
-          ) : descriptor.kind === 'source' ? (
-            <SourceInspectorContent
-              sourceId={descriptor.id}
-              {...(descriptor.evidenceSpanId === undefined
-                ? {}
-                : { evidenceSpanId: descriptor.evidenceSpanId })}
-            />
-          ) : descriptor.kind === 'cognition-operation' ? (
-            <WorkshopInspectorContent operationId={descriptor.id} />
-          ) : descriptor.kind === 'cognition' ? (
-            <CognitionInspectorContent cognitionId={descriptor.id} />
-          ) : (
-            <div className={styles.unavailable}>
-              <p>{t('inspectorUnavailableBody', locale)}</p>
-            </div>
-          )}
+          <Suspense fallback={<p role="status">{t('loading', locale)}</p>}>
+            {entity?.kind === 'agent' ? (
+              <AgentInspectorContent agent={entity.value} locale={locale} />
+            ) : entity?.kind === 'needs-attention' ? (
+              <NeedsAttentionInspectorContent
+                issue={entity.value}
+                locale={locale}
+                onDismissed={closeInspector}
+              />
+            ) : entity?.kind === 'diagnostic-activity' ? (
+              <DiagnosticActivityInspectorContent activity={entity.value} locale={locale} />
+            ) : descriptor.kind === 'source' ? (
+              <SourceInspectorContent
+                sourceId={descriptor.id}
+                {...(descriptor.evidenceSpanId === undefined
+                  ? {}
+                  : { evidenceSpanId: descriptor.evidenceSpanId })}
+              />
+            ) : descriptor.kind === 'cognition-operation' ? (
+              <WorkshopInspectorContent operationId={descriptor.id} />
+            ) : descriptor.kind === 'cognition' ? (
+              <CognitionInspectorContent cognitionId={descriptor.id} />
+            ) : (
+              <div className={styles.unavailable}>
+                <p>{t('inspectorUnavailableBody', locale)}</p>
+              </div>
+            )}
+          </Suspense>
         </div>
       </aside>
     </div>

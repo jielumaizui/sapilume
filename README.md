@@ -1,6 +1,6 @@
 # Sapilume 代码仓库
 
-> 当前活动状态：P2-01A—01F 已闭合，P2-01 里程碑完成；P2-02A 产品实现已进入 SYSTEM_AUDIT 根因修复阶段。活动 schema 为 `sapilume-global-v1` migration `0001`—`0014`，Connector v13。首轮九 Agent 目标目录以蓝图 v4 文档为准（Codex/Claude Code/OpenCode/Hermes/Kimi Code/Cline/OpenClaw/Antigravity IDE/Qwen Code），Agent catalog 开放属 P2-05A。当前 standing：`P2_02A_AUDIT_REMEDIATION_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0014 / CONNECTOR_V13`。P2 产品事实的唯一记录是 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner；真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。
+> 当前活动状态：P2-01A—01F 已闭合，P2-01 里程碑完成；P2-02A 的 SYSTEM_AUDIT 14/14 根因修复与最终集成验证已闭合，下一产品切片尚未开始。活动 schema 为 `sapilume-global-v1` migration `0001`—`0014`，Connector v13。首轮九 Agent 目标目录以蓝图 v4 文档为准（Codex/Claude Code/OpenCode/Hermes/Kimi Code/Cline/OpenClaw/Antigravity IDE/Qwen Code），Agent catalog 开放属 P2-05A。当前 standing：`P2_02A_AUDIT_REMEDIATION_COMPLETE / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0014 / CONNECTOR_V13`。P2 产品事实的唯一记录是 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner；真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。
 > P1 最终代码树门禁记录：Connector `73/73`、Core `516/516`、Control Center `83/83`（合计 `672/672`）、Chromium `43/43`、global invariant `19/19`、完整审计门 `22/22`；P2-01A 后实测数字见 `docs/p2-execution-record.md`。
 
 ## 普通使用说明

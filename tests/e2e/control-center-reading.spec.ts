@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   canonicalUrl,
   expect,
@@ -13,6 +15,23 @@ import {
   type Browser,
 } from './control-center-fixture';
 
+const controlCenterManifest = JSON.parse(
+  readFileSync(
+    fileURLToPath(
+      new URL('../../apps/control-center/dist/.vite/manifest.json', import.meta.url),
+    ),
+    'utf8',
+  ),
+) as Record<string, { file: string; name?: string; isDynamicEntry?: boolean }>;
+
+function dynamicAsset(name: string): string {
+  const record = Object.values(controlCenterManifest).find(
+    (candidate) => candidate.name === name && candidate.isDynamicEntry === true,
+  );
+  if (record === undefined) throw new Error(`missing dynamic asset for ${name}`);
+  return `/${record.file}`;
+}
+
 test('Garden does not prefetch the three cognition reading surfaces', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
@@ -26,6 +45,32 @@ test('Garden does not prefetch the three cognition reading surfaces', async ({ b
   await openReadyControlCenter(page);
   await expect(page.locator('[data-garden-hero]')).toBeVisible();
   expect(reads).toEqual([]);
+  await context.close();
+});
+
+test('Inspector code loads only when requested and only for its active kind', async ({ browser }: { browser: Browser }) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  const requestedAssets = new Set<string>();
+  page.on('request', (request) => requestedAssets.add(new URL(request.url()).pathname));
+  const panelAsset = dynamicAsset('InspectorPanel');
+  const domainAssets = [
+    dynamicAsset('SourceInspectorContent'),
+    dynamicAsset('WorkshopInspectorContent'),
+    dynamicAsset('CognitionInspectorContent'),
+  ];
+
+  await openReadyControlCenter(page);
+  await expect(page.locator('[data-garden-hero]')).toBeVisible();
+  expect(requestedAssets.has(panelAsset)).toBe(false);
+  expect(domainAssets.some((asset) => requestedAssets.has(asset))).toBe(false);
+
+  await navigateTo(page, '/agents');
+  expect(requestedAssets.has(panelAsset)).toBe(false);
+  await page.getByRole('button', { name: 'View details', exact: true }).first().click();
+  await expect(page.getByRole('dialog', { name: 'Codex details' })).toBeVisible();
+  expect(requestedAssets.has(panelAsset)).toBe(true);
+  expect(domainAssets.some((asset) => requestedAssets.has(asset))).toBe(false);
   await context.close();
 });
 
@@ -470,4 +515,3 @@ test('Inspector keeps one URL, history and focus lifecycle across management pag
   await reducedInspector.getByRole('button', { name: 'Close details' }).click();
   await context.close();
 });
-
