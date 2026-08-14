@@ -11,9 +11,17 @@ import {
   ConversationHistoryImportDeferred,
   ConversationHistoryPreviewInvalid,
   ConversationHistoryRangeNotImportable,
+  ConversationHistoryReaderCancelled,
   ConversationHistoryReaderDrift,
   ConversationHistoryReaderReportInvalid,
   ConversationHistoryStreamUnknown,
+  HISTORY_EVENT_PAGE_MAX_BYTES,
+  HISTORY_EVENT_PAGE_MAX_EVENTS,
+  HISTORY_IMPORT_MAX_BUFFERED_BYTES,
+  HISTORY_IMPORT_MAX_PLANNED_EVENTS,
+  HISTORY_RANGE_PAGE_MAX_BYTES,
+  HISTORY_RANGE_PAGE_MAX_RANGES,
+  HISTORY_READER_CALL_TIMEOUT_MS,
   historyRangeImportStateFor,
   historyRangeSetDigest,
   type ConversationHistoryEvent,
@@ -26,13 +34,19 @@ import {
   type HistoryImportPreviewRecord,
 } from './source-conversation-history-contract.js';
 import {
+  callHistoryReader,
+  validateHistoryEventPage,
+  validateHistoryRangePage,
+} from './source-conversation-history-reader.js';
+import {
   SourceEvidenceEventConflict,
   SourceEvidenceStateCorrupt,
   sourceDigest,
 } from './source-evidence-values.js';
 
-/** The reader's opaque cursor is bounded; oversize reports are a domain error, never a CHECK surprise. */
-const HISTORY_CURSOR_MAX_BYTES = 4_096;
+function readerReportInvalid(detail: string): never {
+  throw new ConversationHistoryReaderReportInvalid(detail);
+}
 
 /**
  * The SourceEvidence conversation-history owner (P2-01D Part 1): persists the
@@ -114,15 +128,15 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
   /**
    * Pages exactly one page of the reader's range report into the owner tables
    * and persists the opaque cursor in the same transaction, so a restart
-   * resumes mid-stream from the next call. Reports for ranges already bound
-   * to an operation or already imported are frozen facts and are not
-   * rewritten; every other range is refreshed and its import_state re-derives
-   * from the reported fidelity.
+   * resumes mid-stream from the next call. A range key is reported exactly
+   * once: a later page repeating it is invalid rather than a second update
+   * path for an already accepted native fact.
    */
-  syncHistoryRanges(input: {
+  async syncHistoryRanges(input: {
     historyStreamId: string;
     reader: ConversationHistoryReader;
-  }): { upserted: number; complete: boolean; stream: ConversationHistoryStreamRecord } {
+    signal?: AbortSignal;
+  }): Promise<{ upserted: number; complete: boolean; stream: ConversationHistoryStreamRecord }> {
     const stream = this.requireStream(input.historyStreamId);
     if (stream.state === 'COMPLETED') return { upserted: 0, complete: true, stream };
     if (
@@ -131,29 +145,42 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
     ) {
       throw new ConversationHistoryReaderDrift(stream.historyStreamId);
     }
-    const report = input.reader.describeRanges({
-      nativeSessionId: stream.nativeSessionId,
-      cursor: stream.cursorJson,
-    });
-    if (
-      report.nextCursor !== null &&
-      Buffer.byteLength(report.nextCursor, 'utf8') > HISTORY_CURSOR_MAX_BYTES
-    ) {
-      throw new ConversationHistoryReaderReportInvalid(
-        `the opaque cursor exceeds ${HISTORY_CURSOR_MAX_BYTES} UTF-8 bytes`,
-      );
-    }
+    const deadlineAtMs = Date.now() + HISTORY_READER_CALL_TIMEOUT_MS;
+    const reported = await callHistoryReader(
+      input.signal ?? new AbortController().signal,
+      deadlineAtMs,
+      (signal) =>
+      input.reader.describeRanges({
+        nativeSessionId: stream.nativeSessionId,
+        cursor: stream.cursorJson,
+        signal,
+        deadlineAtMs,
+        maxRanges: HISTORY_RANGE_PAGE_MAX_RANGES,
+        maxBytes: HISTORY_RANGE_PAGE_MAX_BYTES,
+      }),
+    );
+    const report = validateHistoryRangePage(
+      reported,
+      stream.cursorJson,
+      HISTORY_RANGE_PAGE_MAX_BYTES,
+    );
     this.repository.transact(() => {
       const inside = this.requireStream(input.historyStreamId);
       const known = new Map(
         this.repository.listHistoryRanges(inside.historyStreamId)
           .map((range) => [range.nativeRangeKey, range] as const),
       );
+      if (inside.cursorJson !== stream.cursorJson) {
+        readerReportInvalid('the stream cursor changed while the reader call was in flight');
+      }
+      if (report.ranges.some((range) => known.has(range.nativeRangeKey))) {
+        readerReportInvalid('the range stream repeats a native range key from an earlier page');
+      }
       let nextRangeSeq = [...known.values()]
         .reduce((max, range) => Math.max(max, range.rangeSeq + 1), 0);
       for (const rangeReport of report.ranges) {
-        const assigned = this.upsertRange(inside, known, nextRangeSeq, rangeReport);
-        if (assigned !== null) nextRangeSeq = assigned + 1;
+        this.insertRange(inside, nextRangeSeq, rangeReport);
+        nextRangeSeq += 1;
       }
       this.repository.updateHistoryStreamDiscovery({
         historyStreamId: inside.historyStreamId,
@@ -339,7 +366,7 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
     return this.repository.renewHistoryImportClaim(claim.claimToken, leaseUntilMs, Date.now());
   }
 
-  async executeClaim(claim: OwnerWorkClaim, _signal: AbortSignal): Promise<void> {
+  async executeClaim(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
     const ports = this.requireAttached();
     const operation = this.repository.claimedHistoryImportOperation(claim.claimToken);
     if (operation === null) throw new SourceEvidenceStateCorrupt();
@@ -363,14 +390,81 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
       return;
     }
     const ranges = this.repository.listHistoryImportOperationRanges(operation.operationId);
+    const pendingImports: Array<{
+      range: ConversationHistoryRangeRecord;
+      events: ConversationHistoryEvent[];
+    }> = [];
+    const eventKeys = new Set<string>();
+    let bufferedBytes = 0;
     for (const range of ranges) {
       if (range.importState !== 'PENDING') continue;
+      let cursor: string | null = null;
+      let reportedEventCount = 0;
+      const events: ConversationHistoryEvent[] = [];
+      for (;;) {
+        if (signal.aborted) throw new ConversationHistoryReaderCancelled();
+        if (Date.now() >= operation.deadlineAtMs) throw new ConversationHistoryImportDeadline();
+        if (authorization() === null) {
+          this.finishOperation(
+            claim.claimToken,
+            operation.operationId,
+            'REVOKED',
+            'HISTORY_IMPORT_GRANT_REVOKED',
+          );
+          return;
+        }
+        const deadlineAtMs = Math.min(
+          operation.deadlineAtMs,
+          Date.now() + HISTORY_READER_CALL_TIMEOUT_MS,
+        );
+        const remainingBytes = HISTORY_IMPORT_MAX_BUFFERED_BYTES - bufferedBytes;
+        if (remainingBytes <= 0) {
+          readerReportInvalid(
+            `the event stream exceeds the ${HISTORY_IMPORT_MAX_BUFFERED_BYTES} byte import budget`,
+          );
+        }
+        const maxBytes = Math.min(
+          HISTORY_EVENT_PAGE_MAX_BYTES,
+          ports.inboxLimits.maxPendingPayloadBytes,
+          remainingBytes,
+        );
+        const reported = await callHistoryReader(signal, deadlineAtMs, (callSignal) =>
+          reader.readRangeEvents({
+            nativeSessionId: stream.nativeSessionId,
+            nativeRangeKey: range.nativeRangeKey,
+            cursor,
+            signal: callSignal,
+            deadlineAtMs,
+            maxEvents: HISTORY_EVENT_PAGE_MAX_EVENTS,
+            maxBytes,
+          }));
+        const { page, bytes: pageBytes } = validateHistoryEventPage(reported, cursor, maxBytes);
+        if (reportedEventCount + page.events.length > range.plannedEventCount) {
+          readerReportInvalid('the event stream exceeds its admitted planned event count');
+        }
+        const pageKeys = page.events.map((event) => `${event.nativeTurnId}\0${event.eventKind}`);
+        if (new Set(pageKeys).size !== pageKeys.length || pageKeys.some((key) => eventKeys.has(key))) {
+          readerReportInvalid('the event stream repeats a native event identity');
+        }
+        pageKeys.forEach((key) => eventKeys.add(key));
+        reportedEventCount += page.events.length;
+        bufferedBytes += pageBytes;
+        events.push(...page.events);
+        this.repository.renewHistoryImportClaim(
+          claim.claimToken,
+          Date.now() + ports.claimLeaseMs,
+          Date.now(),
+        );
+        if (page.complete) break;
+        cursor = page.nextCursor;
+      }
+      pendingImports.push({ range, events });
+    }
+    for (const { range, events } of pendingImports) {
       let imported = 0;
-      for (const event of reader.readRangeEvents({
-        nativeSessionId: stream.nativeSessionId,
-        nativeRangeKey: range.nativeRangeKey,
-      })) {
-        if (Date.now() > operation.deadlineAtMs) throw new ConversationHistoryImportDeadline();
+      for (const event of events) {
+        if (signal.aborted) throw new ConversationHistoryReaderCancelled();
+        if (Date.now() >= operation.deadlineAtMs) throw new ConversationHistoryImportDeadline();
         const grant = authorization();
         if (grant === null) {
           this.finishOperation(
@@ -487,6 +581,12 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
   ): HistoryImportOperationRecord {
     const nowMs = Date.now();
     const operationId = randomUUID();
+    const plannedEventCount = ranges.reduce((sum, range) => sum + range.plannedEventCount, 0);
+    if (!Number.isSafeInteger(plannedEventCount) || plannedEventCount > HISTORY_IMPORT_MAX_PLANNED_EVENTS) {
+      throw new ConversationHistoryRangeNotImportable(
+        `the selected ranges exceed the ${HISTORY_IMPORT_MAX_PLANNED_EVENTS} event admission budget`,
+      );
+    }
     const grant = ports.grantHistoryImportUse({
       userId: stream.userId,
       operationId,
@@ -505,7 +605,7 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
       readerId: stream.readerId,
       readerVersion: stream.readerVersion,
       deadlineAtMs: nowMs + ports.importDeadlineMs,
-      plannedEventCount: ranges.reduce((sum, range) => sum + range.plannedEventCount, 0),
+      plannedEventCount,
       importedEventCount: 0,
       lastErrorCode: null,
       startedAtMs: null,
@@ -596,50 +696,28 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
         range.fidelity === 'COMPRESSED' && range.importState === 'AWAITING_CONFIRMATION');
   }
 
-  /** Returns the assigned range_seq for a newly inserted range, null for an update/frozen no-op. */
-  private upsertRange(
+  private insertRange(
     stream: ConversationHistoryStreamRecord,
-    known: Map<string, ConversationHistoryRangeRecord>,
-    nextRangeSeq: number,
+    rangeSeq: number,
     report: import('./source-conversation-history-contract.js').ConversationHistoryRangeReport,
-  ): number | null {
-    const existing = known.get(report.nativeRangeKey);
+  ): void {
     const nowMs = Date.now();
-    if (existing === undefined) {
-      const record: ConversationHistoryRangeRecord = {
-        historyRangeId: randomUUID(),
-        historyStreamId: stream.historyStreamId,
-        nativeRangeKey: report.nativeRangeKey,
-        rangeSeq: nextRangeSeq,
-        fidelity: report.fidelity,
-        missingReason: report.missingReason,
-        compressionSource: report.compressionSource,
-        estimatedLossNote: report.estimatedLossNote,
-        plannedEventCount: report.plannedEventCount,
-        importedEventCount: 0,
-        importState: historyRangeImportStateFor(report.fidelity),
-        importOperationId: null,
-        createdAtMs: nowMs,
-        updatedAtMs: nowMs,
-      };
-      this.repository.insertHistoryRange(record);
-      known.set(record.nativeRangeKey, record);
-      return nextRangeSeq;
-    }
-    if (existing.importOperationId !== null || existing.importState === 'IMPORTED') {
-      return null;
-    }
-    this.repository.refreshHistoryRangeReport({
-      historyRangeId: existing.historyRangeId,
+    this.repository.insertHistoryRange({
+      historyRangeId: randomUUID(),
+      historyStreamId: stream.historyStreamId,
+      nativeRangeKey: report.nativeRangeKey,
+      rangeSeq,
       fidelity: report.fidelity,
       missingReason: report.missingReason,
       compressionSource: report.compressionSource,
       estimatedLossNote: report.estimatedLossNote,
       plannedEventCount: report.plannedEventCount,
+      importedEventCount: 0,
       importState: historyRangeImportStateFor(report.fidelity),
-      nowMs,
+      importOperationId: null,
+      createdAtMs: nowMs,
+      updatedAtMs: nowMs,
     });
-    return null;
   }
 
   private requireStream(historyStreamId: string): ConversationHistoryStreamRecord {

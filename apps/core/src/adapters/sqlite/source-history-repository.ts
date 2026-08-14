@@ -355,32 +355,6 @@ export abstract class SqliteSourceHistoryRepository
     );
   }
 
-  refreshHistoryRangeReport(input: {
-    historyRangeId: string;
-    fidelity: ConversationHistoryRangeRecord['fidelity'];
-    missingReason: string | null;
-    compressionSource: string | null;
-    estimatedLossNote: string | null;
-    plannedEventCount: number;
-    importState: ConversationHistoryRangeRecord['importState'];
-    nowMs: number;
-  }): boolean {
-    return this.db.run(
-      `UPDATE se_conversation_history_ranges
-       SET fidelity = ?, missing_reason = ?, compression_source = ?, estimated_loss_note = ?,
-           planned_event_count = ?, import_state = ?, updated_at_ms = ?
-       WHERE history_range_id = ? AND import_operation_id IS NULL AND import_state <> 'IMPORTED'`,
-      input.fidelity,
-      input.missingReason,
-      input.compressionSource,
-      input.estimatedLossNote,
-      input.plannedEventCount,
-      input.importState,
-      input.nowMs,
-      input.historyRangeId,
-    ).changes === 1;
-  }
-
   bindHistoryRangesToOperation(input: {
     operationId: string;
     historyRangeIds: readonly string[];

@@ -71,17 +71,6 @@ export interface SourceHistoryRepository {
   /** Terminally failed import operations, oldest first; the failure projection reads these. */
   listFailedHistoryImportOperations(): HistoryImportOperationRecord[];
   insertHistoryRange(record: ConversationHistoryRangeRecord): void;
-  /** Refreshes an unbound, not-yet-imported range from a re-report; returns false when frozen. */
-  refreshHistoryRangeReport(input: {
-    historyRangeId: string;
-    fidelity: ConversationHistoryRangeRecord['fidelity'];
-    missingReason: string | null;
-    compressionSource: string | null;
-    estimatedLossNote: string | null;
-    plannedEventCount: number;
-    importState: ConversationHistoryRangeRecord['importState'];
-    nowMs: number;
-  }): boolean;
   /** Binds importable ranges to one operation (and releases the COMPRESSED gate); CAS count. */
   bindHistoryRangesToOperation(input: {
     operationId: string;

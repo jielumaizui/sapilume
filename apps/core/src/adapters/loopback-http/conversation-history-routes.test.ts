@@ -109,14 +109,18 @@ class RouteTestHistoryReader implements ConversationHistoryReader {
     stopCycle: number | null;
   }[]>();
 
-  describeRanges(input: { nativeSessionId: string; cursor: string | null }) {
+  async describeRanges(input: Parameters<ConversationHistoryReader['describeRanges']>[0]) {
     const page = this.pages.shift();
     if (page === undefined) return { ranges: [], nextCursor: input.cursor, complete: true };
-    return { ranges: page.ranges, nextCursor: page.nextCursor, complete: page.complete };
+    return { ranges: [...page.ranges], nextCursor: page.nextCursor, complete: page.complete };
   }
 
-  readRangeEvents(input: { nativeSessionId: string; nativeRangeKey: string }) {
-    return this.events.get(input.nativeRangeKey) ?? [];
+  async readRangeEvents(input: Parameters<ConversationHistoryReader['readRangeEvents']>[0]) {
+    return {
+      events: [...(this.events.get(input.nativeRangeKey) ?? [])],
+      nextCursor: null,
+      complete: true,
+    };
   }
 }
 
@@ -128,7 +132,9 @@ function rangeReport(
   return {
     nativeRangeKey,
     fidelity,
-    missingReason: fidelity === 'UNAVAILABLE' ? 'native log segment rotated away' : null,
+    missingReason: fidelity === 'UNAVAILABLE' || fidelity === 'ORIGINAL_PARTIAL'
+      ? 'native log segment rotated away'
+      : null,
     compressionSource: fidelity === 'COMPRESSED' ? 'native compaction marker' : null,
     estimatedLossNote: fidelity === 'COMPRESSED' ? 'tool outputs folded into the summary' : null,
     plannedEventCount,
@@ -184,7 +190,7 @@ async function fixture(reader: RouteTestHistoryReader) {
 }
 
 /** Registers one agent + one history stream through the composition's own owner APIs. */
-function seedStream(core: RunningCore, reader: RouteTestHistoryReader, complete = true) {
+async function seedStream(core: RunningCore, reader: RouteTestHistoryReader, complete = true) {
   const registration = core.stack.userControl.registerAgent('codex', 'enabled');
   const history = core.stack.sourceEvidence.conversationHistory;
   const stream = history.registerHistoryStream({
@@ -197,7 +203,7 @@ function seedStream(core: RunningCore, reader: RouteTestHistoryReader, complete 
     readerVersion: reader.readerVersion,
   });
   for (;;) {
-    const synced = history.syncHistoryRanges({ historyStreamId: stream.historyStreamId, reader });
+    const synced = await history.syncHistoryRanges({ historyStreamId: stream.historyStreamId, reader });
     if (synced.complete || !complete) return { stream, registration };
     if (reader.pages.length === 0) return { stream, registration };
   }
@@ -235,7 +241,7 @@ describe('conversation history routes', () => {
       complete: true,
     });
     const { core, readHeaders } = await fixture(reader);
-    const { stream } = seedStream(core, reader);
+    const { stream } = await seedStream(core, reader);
 
     const unauthorized = await http({
       port: core.port,
@@ -340,7 +346,7 @@ describe('conversation history routes', () => {
       },
     ]);
     const { core, readHeaders, commandHeaders } = await fixture(reader);
-    const { stream } = seedStream(core, reader);
+    const { stream } = await seedStream(core, reader);
     const [range] = core.stack.sourceEvidence.conversationHistory
       .listHistoryRanges(stream.historyStreamId);
 
@@ -395,7 +401,7 @@ describe('conversation history routes', () => {
       stopCycle: 1,
     }]);
     const { core, readHeaders, commandHeaders } = await fixture(reader);
-    const { stream } = seedStream(core, reader);
+    const { stream } = await seedStream(core, reader);
 
     // A COMPRESSED range refuses the direct import command.
     const [range] = core.stack.sourceEvidence.conversationHistory
@@ -499,7 +505,7 @@ describe('conversation history routes', () => {
       complete: false,
     });
     const { core, commandHeaders } = await fixture(reader);
-    const { stream } = seedStream(core, reader, false);
+    const { stream } = await seedStream(core, reader, false);
 
     const preview = await http({
       port: core.port,
@@ -510,46 +516,12 @@ describe('conversation history routes', () => {
     });
     expect(preview.status).toBe(200);
 
-    // The reader re-reports the range with a different loss estimate first.
-    reader.pages.push({
-      ranges: [{
-        ...rangeReport('compacted', 'COMPRESSED', 1),
-        estimatedLossNote: 'everything except the final summary was dropped',
-      }],
-      nextCursor: null,
-      complete: true,
-    });
-    core.stack.sourceEvidence.conversationHistory.syncHistoryRanges({
-      historyStreamId: stream.historyStreamId,
-      reader,
-    });
-    const drifted = await http({
-      port: core.port,
-      path: '/api/v1/conversation-history/import-previews/preview-drift/confirm',
-      method: 'POST',
-      headers: commandHeaders,
-      body: JSON.stringify({ confirm: true }),
-    });
-    expect(drifted.status).toBe(409);
-    expect(JSON.parse(drifted.body).error).toMatchObject({
-      code: 'HISTORY_IMPORT_PREVIEW_INVALID',
-      details: { reason: 'DRIFTED' },
-    });
-
-    // A fresh preview, then the owner TTL sweep expires it: confirm is 410.
-    const second = await http({
-      port: core.port,
-      path: `/api/v1/conversation-history/streams/${stream.historyStreamId}/import-previews`,
-      method: 'POST',
-      headers: commandHeaders,
-      body: JSON.stringify({ requestId: 'preview-expiry' }),
-    });
-    expect(second.status).toBe(200);
-    const expiresAtMs = JSON.parse(second.body).preview.expiresAtMs;
+    // An unconfirmed preview expires without consuming the range.
+    const expiresAtMs = JSON.parse(preview.body).preview.expiresAtMs;
     core.stack.sourceEvidence.conversationHistory.claimDue(expiresAtMs, 10);
     const expired = await http({
       port: core.port,
-      path: '/api/v1/conversation-history/import-previews/preview-expiry/confirm',
+      path: '/api/v1/conversation-history/import-previews/preview-drift/confirm',
       method: 'POST',
       headers: commandHeaders,
       body: JSON.stringify({ confirm: true }),
@@ -558,6 +530,45 @@ describe('conversation history routes', () => {
     expect(JSON.parse(expired.body).error).toMatchObject({
       code: 'HISTORY_IMPORT_PREVIEW_INVALID',
       details: { reason: 'EXPIRED' },
+    });
+
+    // Two fresh previews see the same frozen set; the second one wins the
+    // range binding, so the first confirmation is a real concurrent drift.
+    const first = await http({
+      port: core.port,
+      path: `/api/v1/conversation-history/streams/${stream.historyStreamId}/import-previews`,
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ requestId: 'preview-first' }),
+    });
+    const competing = await http({
+      port: core.port,
+      path: `/api/v1/conversation-history/streams/${stream.historyStreamId}/import-previews`,
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ requestId: 'preview-competing' }),
+    });
+    expect(first.status).toBe(200);
+    expect(competing.status).toBe(200);
+    const won = await http({
+      port: core.port,
+      path: '/api/v1/conversation-history/import-previews/preview-competing/confirm',
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ confirm: true }),
+    });
+    expect(won.status).toBe(200);
+    const drifted = await http({
+      port: core.port,
+      path: '/api/v1/conversation-history/import-previews/preview-first/confirm',
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ confirm: true }),
+    });
+    expect(drifted.status).toBe(409);
+    expect(JSON.parse(drifted.body).error).toMatchObject({
+      code: 'HISTORY_IMPORT_PREVIEW_INVALID',
+      details: { reason: 'DRIFTED' },
     });
 
     const missingPreview = await http({

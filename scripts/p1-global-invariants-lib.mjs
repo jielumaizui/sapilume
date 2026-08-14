@@ -918,8 +918,19 @@ function performanceInventory(files) {
           ),
         readerPort:
           /interface ConversationHistoryReader/.test(historyContract) &&
-          /describeRanges/.test(historyContract) &&
-          /readRangeEvents/.test(historyContract) &&
+          /describeRanges\(input: \{/.test(historyContract) &&
+          /readRangeEvents\(input: \{/.test(historyContract) &&
+          /signal: AbortSignal/.test(historyContract) &&
+          /deadlineAtMs: number/.test(historyContract) &&
+          /maxRanges: number/.test(historyContract) &&
+          /maxEvents: number/.test(historyContract) &&
+          /maxBytes: number/.test(historyContract) &&
+          /Promise<ConversationHistoryRangePage>/.test(historyContract) &&
+          /Promise<ConversationHistoryEventPage>/.test(historyContract) &&
+          /ConversationHistoryRangePageSchema/.test(historyContract) &&
+          /ConversationHistoryEventPageSchema/.test(historyContract) &&
+          /HISTORY_IMPORT_MAX_PLANNED_EVENTS/.test(historyContract) &&
+          /HISTORY_IMPORT_MAX_BUFFERED_BYTES/.test(historyContract) &&
           /nextCursor/.test(historyContract) &&
           /historyRangeSetDigest/.test(historyContract) &&
           /'ORIGINAL_COMPLETE'/.test(historyContract) &&
@@ -938,6 +949,10 @@ function performanceInventory(files) {
           /existing\.payloadSha256 !== payloadSha256/.test(historyEngine) &&
           /HISTORY_IMPORT_COUNT_DRIFT/.test(historyEngine) &&
           /ConversationHistoryReaderReportInvalid/.test(historyEngine) &&
+          /callHistoryReader/.test(historyEngine) &&
+          /HISTORY_READER_CALL_TIMEOUT_MS/.test(historyEngine) &&
+          /HISTORY_IMPORT_MAX_PLANNED_EVENTS/.test(historyEngine) &&
+          /HISTORY_IMPORT_MAX_BUFFERED_BYTES/.test(historyEngine) &&
           /attempt_count = attempt_count \+ 1/.test(historyRepo) &&
           /releaseHistoryImportOperationRanges/.test(historyEngine) &&
           /expireHistoryImportPreviews/.test(historyEngine) &&
@@ -959,6 +974,10 @@ function performanceInventory(files) {
           /SOURCE_EVENT_CONFLICT/.test(historyTests) &&
           /HISTORY_IMPORT_COUNT_DRIFT/.test(historyTests) &&
           /ConversationHistoryReaderReportInvalid/.test(historyTests) &&
+          /cancels a reader hung before its first event page/.test(historyTests) &&
+          /bounds an infinite event stream by its admitted planned count/.test(historyTests) &&
+          /rejects invalid discovery/.test(historyTests) &&
+          /rejects invalid event/.test(historyTests) &&
           /cursor-1/.test(historyTests),
         part2: (() => {
           // GET handlers stay pure reads: every mutating owner/activity call

@@ -183,17 +183,21 @@ class SyntheticHistoryReader {
     this.pages = [...fixture.pages];
   }
 
-  describeRanges({ cursor }) {
+  async describeRanges({ cursor }) {
     const page = this.pages.shift();
     return page ?? { ranges: [], nextCursor: cursor, complete: true };
   }
 
-  readRangeEvents({ nativeRangeKey }) {
-    return this.fixture.events[nativeRangeKey] ?? [];
+  async readRangeEvents({ nativeRangeKey }) {
+    return {
+      events: this.fixture.events[nativeRangeKey] ?? [],
+      nextCursor: null,
+      complete: true,
+    };
   }
 }
 
-function seedConversationHistory(core, fixture, reader) {
+async function seedConversationHistory(core, fixture, reader) {
   const stack = core.stack;
   const registration = stack.userControl.registerAgent('codex', 'enabled');
   const userId = stack.userControl.getState().userId;
@@ -233,7 +237,7 @@ function seedConversationHistory(core, fixture, reader) {
     readerVersion: reader.readerVersion,
   });
   for (;;) {
-    const synced = history.syncHistoryRanges({ historyStreamId: stream.historyStreamId, reader });
+    const synced = await history.syncHistoryRanges({ historyStreamId: stream.historyStreamId, reader });
     if (synced.complete) break;
   }
   return { historyStreamId: stream.historyStreamId };
@@ -348,7 +352,7 @@ async function runCore(platform) {
     ...(historyReader === null ? {} : { conversationHistoryReaders: [historyReader] }),
   });
   send({ type: 'core-ready', canonicalUrl: core.url });
-  process.on('message', (message) => {
+  process.on('message', async (message) => {
     if (message?.type === 'stop') {
       void core.close().then(() => {
         send({ type: 'core-stopped' });
@@ -356,7 +360,10 @@ async function runCore(platform) {
       });
     } else if (message?.type === 'seed-history' && historyReader !== null) {
       try {
-        send({ type: 'history-seeded', ...seedConversationHistory(core, historyFixture, historyReader) });
+        send({
+          type: 'history-seeded',
+          ...await seedConversationHistory(core, historyFixture, historyReader),
+        });
       } catch (error) {
         send({
           type: 'fatal',

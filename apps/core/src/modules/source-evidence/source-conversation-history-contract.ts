@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 
 /**
  * Conversation history contract (P2-01D Part 1): a ConversationHistoryReader
@@ -104,29 +105,86 @@ export interface HistoryImportPreviewRecord {
   readonly importOperationId: string | null;
 }
 
+export const HISTORY_READER_CALL_TIMEOUT_MS = 5_000;
+export const HISTORY_RANGE_PAGE_MAX_RANGES = 500;
+export const HISTORY_RANGE_PAGE_MAX_BYTES = 1024 * 1024;
+export const HISTORY_EVENT_PAGE_MAX_EVENTS = 100;
+export const HISTORY_EVENT_PAGE_MAX_BYTES = 1024 * 1024;
+export const HISTORY_IMPORT_MAX_PLANNED_EVENTS = 50_000;
+export const HISTORY_IMPORT_MAX_BUFFERED_BYTES = 64 * 1024 * 1024;
+export const HISTORY_CURSOR_MAX_BYTES = 4_096;
+
+const utf8String = (minimum: number, maximum: number) => z.string().refine((value) => {
+  const bytes = Buffer.byteLength(value, 'utf8');
+  return bytes >= minimum && bytes <= maximum;
+}, `must contain ${minimum}..${maximum} UTF-8 bytes`);
+const nullableDetail = utf8String(1, 1_024).nullable();
+
 /** The reader's honest per-range report; fidelity is never laundered by the owner. */
-export interface ConversationHistoryRangeReport {
-  readonly nativeRangeKey: string;
-  readonly fidelity: ConversationHistoryRangeFidelity;
-  readonly missingReason: string | null;
-  readonly compressionSource: string | null;
-  readonly estimatedLossNote: string | null;
-  readonly plannedEventCount: number;
-}
+export const ConversationHistoryRangeReportSchema = z.object({
+  nativeRangeKey: utf8String(1, 512),
+  fidelity: z.enum(['ORIGINAL_COMPLETE', 'ORIGINAL_PARTIAL', 'COMPRESSED', 'UNAVAILABLE']),
+  missingReason: nullableDetail,
+  compressionSource: nullableDetail,
+  estimatedLossNote: nullableDetail,
+  plannedEventCount: z.number().int().min(0).max(HISTORY_IMPORT_MAX_PLANNED_EVENTS),
+}).strict().superRefine((range, context) => {
+  const metadata = [range.missingReason, range.compressionSource, range.estimatedLossNote];
+  const valid =
+    (range.fidelity === 'ORIGINAL_COMPLETE' && metadata.every((value) => value === null)) ||
+    (range.fidelity === 'ORIGINAL_PARTIAL' && range.missingReason !== null &&
+      range.compressionSource === null) ||
+    (range.fidelity === 'COMPRESSED' && range.missingReason === null &&
+      range.compressionSource !== null && range.estimatedLossNote !== null) ||
+    (range.fidelity === 'UNAVAILABLE' && range.missingReason !== null &&
+      range.compressionSource === null && range.estimatedLossNote === null &&
+      range.plannedEventCount === 0);
+  if (!valid) context.addIssue({ code: 'custom', message: 'fidelity metadata is inconsistent' });
+});
+export type ConversationHistoryRangeReport = z.infer<typeof ConversationHistoryRangeReportSchema>;
 
 /** One native history event mapped onto the ConnectorEvent identity axes. */
-export interface ConversationHistoryEvent {
-  readonly nativeTurnId: string;
-  readonly eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED';
-  readonly payload: string;
-  readonly occurredAtMs: number | null;
-  readonly stopCycle: number | null;
+export const ConversationHistoryEventSchema = z.object({
+  nativeTurnId: utf8String(1, 1_024),
+  eventKind: z.enum(['USER_PROMPT_SUBMITTED', 'ASSISTANT_STOP_OBSERVED']),
+  payload: z.string().refine((value) => Buffer.byteLength(value, 'utf8') > 0, 'payload is empty'),
+  occurredAtMs: z.number().int().nonnegative().nullable(),
+  stopCycle: z.number().int().min(1).nullable(),
+}).strict().superRefine((event, context) => {
+  if ((event.eventKind === 'ASSISTANT_STOP_OBSERVED') !== (event.stopCycle !== null)) {
+    context.addIssue({ code: 'custom', message: 'stopCycle does not match eventKind' });
+  }
+});
+export type ConversationHistoryEvent = z.infer<typeof ConversationHistoryEventSchema>;
+
+const readerCursor = utf8String(1, HISTORY_CURSOR_MAX_BYTES).nullable();
+export const ConversationHistoryRangePageSchema = z.object({
+  ranges: z.array(ConversationHistoryRangeReportSchema).max(HISTORY_RANGE_PAGE_MAX_RANGES),
+  nextCursor: readerCursor,
+  complete: z.boolean(),
+}).strict();
+export interface ConversationHistoryRangePage {
+  readonly ranges: readonly ConversationHistoryRangeReport[];
+  readonly nextCursor: string | null;
+  readonly complete: boolean;
+}
+
+export const ConversationHistoryEventPageSchema = z.object({
+  events: z.array(ConversationHistoryEventSchema).max(HISTORY_EVENT_PAGE_MAX_EVENTS),
+  nextCursor: readerCursor,
+  complete: z.boolean(),
+}).strict();
+export interface ConversationHistoryEventPage {
+  readonly events: readonly ConversationHistoryEvent[];
+  readonly nextCursor: string | null;
+  readonly complete: boolean;
 }
 
 /**
- * The reader port. describeRanges pages one native session's ranges behind an
- * opaque cursor the owner persists verbatim; readRangeEvents streams one
- * range's events and is only ever called for ranges whose import is
+ * The reader port. Both calls are explicit bounded async pages with the same
+ * cancellation/deadline identity the owner enforces. describeRanges pages one
+ * native session's ranges behind an opaque cursor the owner persists verbatim;
+ * readRangeEvents pages one range's events and is only ever called for ranges whose import is
  * authorized (never for UNAVAILABLE, never for COMPRESSED before a CONFIRMED
  * preview exists). A native compaction marker degrades exactly the ranges the
  * reader reports as COMPRESSED or UNAVAILABLE — never the whole session.
@@ -137,15 +195,20 @@ export interface ConversationHistoryReader {
   describeRanges(input: {
     readonly nativeSessionId: string;
     readonly cursor: string | null;
-  }): {
-    readonly ranges: readonly ConversationHistoryRangeReport[];
-    readonly nextCursor: string | null;
-    readonly complete: boolean;
-  };
+    readonly signal: AbortSignal;
+    readonly deadlineAtMs: number;
+    readonly maxRanges: number;
+    readonly maxBytes: number;
+  }): Promise<ConversationHistoryRangePage>;
   readRangeEvents(input: {
     readonly nativeSessionId: string;
     readonly nativeRangeKey: string;
-  }): Iterable<ConversationHistoryEvent>;
+    readonly cursor: string | null;
+    readonly signal: AbortSignal;
+    readonly deadlineAtMs: number;
+    readonly maxEvents: number;
+    readonly maxBytes: number;
+  }): Promise<ConversationHistoryEventPage>;
 }
 
 /** The durable question about one operation's own exact grant, by identity. */
@@ -277,6 +340,22 @@ export class ConversationHistoryReaderReportInvalid extends Error {
   constructor(detail: string) {
     super(`The history reader report is invalid: ${detail}`);
     this.name = 'ConversationHistoryReaderReportInvalid';
+  }
+}
+
+export class ConversationHistoryReaderCancelled extends Error {
+  readonly code = 'CONVERSATION_HISTORY_READER_CANCELLED';
+  constructor() {
+    super('The history reader call was cancelled');
+    this.name = 'ConversationHistoryReaderCancelled';
+  }
+}
+
+export class ConversationHistoryReaderDeadline extends Error {
+  readonly code = 'CONVERSATION_HISTORY_READER_DEADLINE_EXCEEDED';
+  constructor() {
+    super('The history reader call exceeded its wall-clock deadline');
+    this.name = 'ConversationHistoryReaderDeadline';
   }
 }
 
