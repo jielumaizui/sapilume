@@ -1,7 +1,8 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { RUNTIME_DESCRIPTOR_FILENAME } from '@sapilume/contracts/runtime-descriptor';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   codexPluginTemplatesDir,
@@ -15,28 +16,20 @@ import {
   type CodexCliRunner,
   type CodexPluginLayout,
 } from './codex-plugin-installer.js';
+import { TestProcessResourceOwner } from '../../test-support/test-process-resource-owner.js';
 
-async function terminateChild(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  await new Promise<void>((resolve) => {
-    const force = setTimeout(() => child.kill('SIGKILL'), 2_000);
-    child.once('close', () => {
-      clearTimeout(force);
-      resolve();
-    });
-    child.kill('SIGTERM');
-  });
-}
+const describeMacosRealCodex = process.platform === 'darwin' ? describe : describe.skip;
 
 /**
  * Integration tests drive the real Codex CLI against an isolated CODEX_HOME.
  * The real user profile is never touched.
  */
-describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
+describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated CODEX_HOME)', () => {
   let scratch: string;
   let codexHome: string;
   let marketplaceDir: string;
   let installer: CodexPluginInstaller;
+  let resources: TestProcessResourceOwner;
 
   const layout: CodexPluginLayout = {
     templatesDir: codexPluginTemplatesDir,
@@ -50,9 +43,11 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
     codexHome = join(scratch, 'codex-home');
     marketplaceDir = join(scratch, 'marketplace');
     installer = new CodexPluginInstaller(layout, new ProcessCodexCliRunner(30_000));
+    resources = new TestProcessResourceOwner();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await resources.close();
     rmSync(scratch, { recursive: true, force: true });
   });
 
@@ -336,8 +331,9 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
     // kickstarts a core, that core lives only inside the scratch dir and is
     // collected below.
     const bridgeDataDir = join(scratch, 'bridge-data');
-    const evidence = await new Promise<{ completed: boolean; log: string }>((resolveRun) => {
-      const child = spawn(
+    resources.trackRuntime(bridgeDataDir);
+    const evidence = await new Promise<{ completed: boolean; log: string }>((resolveRun, rejectRun) => {
+      const child = resources.trackChild(spawn(
         'codex',
         ['exec', '--skip-git-repo-check', '--dangerously-bypass-hook-trust', 'hi'],
         {
@@ -348,9 +344,10 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
             SAPILUME_DATA_DIR: bridgeDataDir,
           },
           cwd: workDir,
+          detached: true,
           stdio: ['ignore', 'pipe', 'pipe'],
         },
-      );
+      ), true);
       const output: Buffer[] = [];
       child.stderr.on('data', (chunk: Buffer) => output.push(chunk));
       child.stdout.on('data', (chunk: Buffer) => output.push(chunk));
@@ -360,40 +357,28 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
         if (finishing) return;
         finishing = true;
         clearInterval(poll);
-        await terminateChild(child);
+        await resources.stopChild(child);
         resolveRun({ completed, log: Buffer.concat(output).toString('utf8') });
       };
       const poll = setInterval(() => {
         const log = Buffer.concat(output).toString('utf8');
         const completed = log.includes('hook: SessionStart Completed');
         if (completed || Date.now() - startedAt > 30_000) {
-          void finish(completed);
+          void finish(completed).catch(rejectRun);
         }
       }, 250);
-      child.once('close', () => void finish(
-        Buffer.concat(output).toString('utf8').includes('hook: SessionStart Completed'),
-      ));
+      child.once('close', () => {
+        void finish(
+          Buffer.concat(output).toString('utf8').includes('hook: SessionStart Completed'),
+        ).catch(rejectRun);
+      });
     });
 
-    // Collect any core the bridge kickstarted inside the scratch dir.
-    try {
-      const descriptor = JSON.parse(
-        readFileSync(join(bridgeDataDir, 'control-center.runtime.json'), 'utf8'),
-      ) as { pid?: number };
-      if (typeof descriptor.pid === 'number') {
-        try {
-          process.kill(descriptor.pid, 'SIGTERM');
-        } catch {
-          // already gone
-        }
-      }
-    } catch {
-      // no kickstarted core
-    }
+    await resources.stopRuntime(bridgeDataDir);
 
     expect(evidence.completed).toBe(true);
     expect(evidence.log).not.toContain('hook: SessionStart Failed');
-    expect(existsSync(join(bridgeDataDir, 'control-center.runtime.json'))).toBe(false);
+    expect(existsSync(join(bridgeDataDir, RUNTIME_DESCRIPTOR_FILENAME))).toBe(false);
   });
 });
 
@@ -403,15 +388,17 @@ describe('CodexPluginInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
  * documented one-off bypass runs them. SessionStart fires before the model
  * call, so no working model credentials are needed.
  */
-describe('Codex hook trust gate (real Codex CLI, isolated CODEX_HOME)', () => {
+describeMacosRealCodex('Codex hook trust gate (macOS real Codex CLI, isolated CODEX_HOME)', () => {
   let scratch: string;
   let codexHome: string;
   let markerFile: string;
+  let resources: TestProcessResourceOwner;
 
   beforeEach(async () => {
     scratch = mkdtempSync(join(tmpdir(), 'sapilume-trust-'));
     codexHome = join(scratch, 'codex-home');
     markerFile = join(scratch, 'hook-ran.marker');
+    resources = new TestProcessResourceOwner();
     mkdirSync(codexHome, { recursive: true });
 
     // A minimal marker marketplace: one plugin whose SessionStart hook
@@ -461,23 +448,25 @@ describe('Codex hook trust gate (real Codex CLI, isolated CODEX_HOME)', () => {
     await runner.run(['plugin', 'add', 'marker@marker-marketplace'], codexHome);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await resources.close();
     rmSync(scratch, { recursive: true, force: true });
   });
 
   function runExec(extraArgs: string[]): Promise<{ markerWritten: boolean; log: string }> {
-    return new Promise((resolveRun) => {
+    return new Promise((resolveRun, rejectRun) => {
       const workDir = join(scratch, 'work');
       mkdirSync(workDir, { recursive: true });
-      const child = spawn(
+      const child = resources.trackChild(spawn(
         'codex',
         ['exec', '--skip-git-repo-check', ...extraArgs, 'hi'],
         {
           env: { ...process.env, CODEX_HOME: codexHome },
           cwd: workDir,
+          detached: true,
           stdio: ['ignore', 'pipe', 'pipe'],
         },
-      );
+      ), true);
       const stderr: Buffer[] = [];
       child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
       const startedAt = Date.now();
@@ -486,7 +475,7 @@ describe('Codex hook trust gate (real Codex CLI, isolated CODEX_HOME)', () => {
         if (settled) return;
         settled = true;
         clearInterval(poll);
-        await terminateChild(child);
+        await resources.stopChild(child);
         resolveRun({
           markerWritten: existsSync(markerFile),
           log: Buffer.concat(stderr).toString('utf8'),
@@ -495,14 +484,14 @@ describe('Codex hook trust gate (real Codex CLI, isolated CODEX_HOME)', () => {
       const poll = setInterval(() => {
         const elapsed = Date.now() - startedAt;
         if (existsSync(markerFile) || elapsed > 20_000) {
-          void finish();
+          void finish().catch(rejectRun);
         }
       }, 250);
       // A completed process is authoritative: it cannot run another Hook.
       // Resolving on close avoids an unconditional 20-second wait and keeps
       // the real-CLI proof bounded when the full suite is under load.
-      child.once('close', () => void finish());
-      child.once('error', () => void finish());
+      child.once('close', () => void finish().catch(rejectRun));
+      child.once('error', () => void finish().catch(rejectRun));
     });
   }
 
