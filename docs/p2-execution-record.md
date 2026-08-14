@@ -47,7 +47,7 @@ standing：`DESIGN_BOUNDARY_CONFIRMED / PRODUCT_CODE_COMPLETE / ISOLATED_AUTOMAT
 
 本机 macOS 系统解析器当前无法解析随机 `*.localhost` 子域（`/etc/hosts` 无通配、上游 DNS 不应答；Chromium 内置规则可解析），导致 3 个 E2E 与性能门的 Node 侧 fetch 失败。修复全部走"不改断言、只换传输"的仓内既有模式：
 
-- `tests/e2e/browser-fetch.ts` 新增 `routeFetchViaPage`（页面内同源回放拦截请求）；`control-center.spec.ts` 跨端口探针改用攻击源页面真实导航+同源 fetch（断言强度不降）；`f1-cognition-loop.spec.ts` 同步。
+- `tests/e2e/browser-fetch.ts` 新增 `routeFetchViaPage`（页面内同源回放拦截请求）；当前 `control-center-onboarding.spec.ts` 的跨端口探针改用攻击源页面真实导航+同源 fetch（断言强度不降）；`f1-cognition-loop.spec.ts` 同步。
 - `apps/core/performance/loopback-localhost-lookup.ts` 新增并经 `vitest.performance.config.ts` setupFiles 注册：测试进程内把 `*.localhost` 解析 shim 到 127.0.0.1（Host/Origin 头逐字节不变，对齐 harness 已有的 loopback 连接先例）。
 
 ### 门禁（本轮实测）
@@ -277,7 +277,7 @@ HTTP/Web/e2e 面。
 - `pnpm build` / `pnpm typecheck`：PASS。
 - Core vitest：634/634（90 文件；新增 6 条审核回归：ENOSPC typed、空目录 reopen 拒、VERIFY 中段 cancel、publish 回滚、控制字符清洗、CONFIRMED retention；另两条预检测试加 preview 未烧断言）。Codex Connector vitest：73/73。Control Center vitest：91/91。
 - `pnpm check:p1-global-invariants`：PASS（v13 门块维持全 true）。
-- e2e 单跑：`f2-exports.spec.ts` 3/3（约 11s）；布局三用例（control-center.spec.ts 的 desktop layout matrix / 125% text+150% viewport reload / Chrome real 150% zoom）3/3（约 40s）。
+- e2e 单跑：`f2-exports.spec.ts` 3/3（约 11s）；布局三用例（当前 `control-center-operations.spec.ts` 的 desktop layout matrix / 125% text+150% viewport reload / Chrome real 150% zoom）3/3（约 40s）。
 
 ## P2-01F 里程碑审核修复批次（agent-24 整洁度盘点：1 major + 8 minor + 1 info）
 
@@ -436,3 +436,12 @@ EMBEDDING/RERANKER 的保存/合成 smoke/激活（随首个真实 consumer，02
 - 本问题门禁：身份/错误传播审查修复后的 Hook 聚焦 50/50，精确 scratch 计数 0→0；最终 workspace `pnpm test` 连续 5/5 通过；最终 `pnpm test:coverage` exit 0（Connector 73/73、Core 663/663、Control Center 103/103）。Control Center 总 functions 为 60.61%；Card 为 99.62/93.75/100/99.62，Panel 四项均 100；Core/Control Center strict typecheck 与 `git diff --check` 均通过。两组 real Codex CLI 用例明确命名并限定为 macOS，非 macOS 显式 skip；这不代签仍独立 pending 的 Windows-real Agent 验收。
 - 临时证据清理：只对重新核验的精确 `sapilume-installer-*`/`sapilume-trust-*` 名单执行可恢复移动；61 个历史目录共 49,022,416 bytes，名单 SHA-256 为 `efecdf3b197d9d1b8a0f40a336872062b97243be47a6bf3552858539c0a12088`，无 runtime descriptor、SQLite、instance lock、打开句柄或关联进程，已移入 `/Users/zhuwei/.Trash/sapilume-issue009-historical-scratch-20260815-0144`。第一轮压力暴露的六个本次目录另存于 `/Users/zhuwei/.Trash/sapilume-issue009-20260815`；临时根目录最终为 0，复跑聚焦测试后仍为 0。
 - 边界：清理对象只来自隔离 `HOME`/`CODEX_HOME`/`SAPILUME_DATA_DIR` 的真实 CLI 测试，没有读取或修改真实 `~/.codex`、用户内容、Keychain、LaunchAgent、cutover、release 或 push。ISSUE-009 产品修复与本记录同一提交；SYSTEM_AUDIT 只剩 ISSUE-011/012/013 未闭合。
+
+#### ISSUE-012（P2）：验证 owner 按职责拆分与精确 size ratchet
+
+- 裁决：采用有界重构，不把大文件机械搬行。`p1-global-invariants-lib.mjs` 只保留结构聚合与统一失败代数，Source、Context、ReadModel 分别进入独立分析模块；20 条 invariant 自测按结构、Source/Context、ReadModel、final composition 分文件，fixture 仍只有一个 owner。Control Center E2E 按 onboarding/reading/operations 拆分并共享一个自动 fixture；global schema 按 current/upgrade/adverse migration family 拆分；global Cognition 按 owner/relations/organization 拆分。被替代的三个旧测试文件同切片删除，没有 barrel、compat import 或空 wrapper。
+- 生产职责：`cognition-explicit-coordinator` 把 model-call receipt 的规范字段与 profile fingerprint 构造抽为纯 `cognition-model-call-record.ts`，coordinator 保留 operation/claim/transaction owner，行数 799；新 helper 不持久化、不选 profile、不建立第二 receipt owner。
+- size owner：`production-file-size.test.ts` 现在扫描 `apps/packages/scripts/tests` 的 `.ts/.tsx/.mjs`。生产文件硬上限 800；validation 默认同为 800。仍大于 800 的十个单一验证矩阵使用等于当前实际行数的精确 ratchet 和可审核理由，增长、缩小、文件消失都会红；旧 1009—1378 历史 ceiling 与 tests/scripts 排除路径已删除。
+- 等价与反证：旧/新测试清单为 Control Center 31→31、schema 14→14、Cognition 16→16，名称无缺失；单点破坏 Source batched span wiring 时，只有 `sourceContract.byteOwner` 改为 false，Context/ReadModel 域不变，同时聚合门返回精确失败。size 门分别证明 production 801、validation 增长、validation 缩小、stale ratchet 全红；正式 import graph 为 320 文件/1261 edges/0 SCC。
+- 门禁：`pnpm build`、`pnpm typecheck` PASS；`pnpm test` 为 Connector 73/73、Core 664/664、Control Center 103/103；`pnpm check:p1-global-invariants` 为自测 20/20、P2 adverse Core 202/202 + Web 12/12、mutation 4/4 killed、最终工作树 PASS；`pnpm test:e2e` 50/50（4.6m）。build 仍如实报告 510.58 kB/156.30 kB gzip 主 bundle warning，归 ISSUE-013，未调大阈值或隐藏。
+- standing：ISSUE-012 产品修复已闭合；SYSTEM_AUDIT 仍只剩 ISSUE-013，P2-02A 总体在最终集成复验与双仓文档提交前保持未闭合。

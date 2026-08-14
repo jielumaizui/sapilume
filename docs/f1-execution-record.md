@@ -93,7 +93,7 @@
 
 - **现象**：干净 `4ec450f` 上 E2E `Needs Attention UI reconciles dismiss through the typed network contract` 失败，`route.fetch` 报 `getaddrinfo ENOTFOUND sapilume-<uuid>-<port>.localhost`。
 - **根因**：该测试用 Node 侧 `route.fetch()` 抓取 Core canonical 地址（每安装唯一的 `*.localhost` 子域）。macOS 系统解析器不解析通配 `*.localhost`（`/etc/hosts` 仅有裸 `localhost`，无 `/etc/resolver`），Chromium 内部特殊处理 `.localhost` 所以浏览器导航全部正常，只有 Node 侧 fetch 失败。改用 127.0.0.1 直连后又被 Playwright 把 `Host` 头改写为目标 URL host，Core canonical Host 守卫（`HOST_NOT_ALLOWED`）拒绝，属于同一根因的第二层。
-- **修复（测试 owner 内）**：`tests/e2e/control-center.spec.ts` 该用例改为先经浏览器真实 reload 捕获已认证的 `/api/v1/session` 响应（浏览器原生解析 canonical host），再把真实 payload 与合成 needsAttention 合并后 `route.fulfill`。测试意图（typed network contract、真实 Core 响应形状、Host/Origin/session/CSRF 语义）不变，只是去掉对 OS 通配 localhost DNS 的非 hermetic 依赖。
+- **修复（测试 owner 内）**：该用例当前位于 `tests/e2e/control-center-operations.spec.ts`；它先经浏览器真实 reload 捕获已认证的 `/api/v1/session` 响应（浏览器原生解析 canonical host），再把真实 payload 与合成 needsAttention 合并后 `route.fulfill`。测试意图（typed network contract、真实 Core 响应形状、Host/Origin/session/CSRF 语义）不变，只是去掉对 OS 通配 localhost DNS 的非 hermetic 依赖。
 - **不做的事**：不改产品 Host 守卫、不改 canonical 地址设计、不加系统级 DNS/dnsmasq、不改 `/etc/hosts`。
 
 ### F1-00 独立复审回答

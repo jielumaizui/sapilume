@@ -509,11 +509,11 @@ HTTP inventory 逐项比较为旧 `54`、新 `54`，method+path 差异为 0；�
 
 | 能力分母 | 当前R04 owner→production consumer证据 | 当前状态 |
 |---|---|---|
-| 首次引导/稳定地址/locale；Agent catalog/preference；binding/session/rebind | `control-center.spec.ts`、Gateway handshake/catalog、`root.test.ts` | R04证据已存在；macOS-real仍L3 |
+| 首次引导/稳定地址/locale；Agent catalog/preference；binding/session/rebind | 当前 `control-center-onboarding.spec.ts` / `control-center-reading.spec.ts` / `control-center-operations.spec.ts`、Gateway handshake/catalog、`root.test.ts` | R04证据已存在；macOS-real仍L3 |
 | ConnectorTurn/Inbox order/idempotency/backpressure/gap/replay | `global-connector-v13.test.ts`、`source-connector-capture-work.test.ts`、双bridge child-process E2E | R04证据已存在 |
 | DataUse prospective revoke；RunStop；默认delete/tombstone | `global-data-lifecycle.test.ts`、`f1-data-use.spec.ts`、双bridge RunStop、default-delete E2E | default mode证据已存在；完整cascade属P1R-05 |
 | 对话/文件Source、Revision、EvidenceSpan；显式/自动Cognition | 双bridge capture+MCP、真实HTTP file import/distill、direct actions E2E、global owner tests | R04证据已存在；10MiB/occurrence quote属P1R-05 |
-| immutable revision/time/influence；六final/七relation/Applicability | shared command/model schema、`global-cognition.test.ts`、Hive/direct action E2E | R04 contract/owner证据已存在；完整Context corpus属P1R-06 |
+| immutable revision/time/influence；六final/七relation/Applicability | shared command/model schema、当前 `global-cognition-owner.test.ts` / `global-cognition-relations.test.ts` / `global-cognition-organization.test.ts`、Hive/direct action E2E | R04 contract/owner证据已存在；完整Context corpus属P1R-06 |
 | receiving-Agent grant/exception；Context rank/deadline；Pack+Run frozen replay | Context/AgentRuntime repository、双bridge Context delivery/restart | R04 composition证据已存在；完整授权矩阵与可抢占hard deadline属P1R-06 |
 | model profile/settings/history；Activity/Diagnostics/NeedsAttention | model profile owner/fault tests、configuration catalog、三个对应E2E | R04隔离证据已存在；真实Keychain/provider仍L3/L4 |
 | Sources/Workshop/Hive/readiness；DisplayCache | `global-read-models.test.ts`、三阅读面/IndexedDB/default-delete E2E | R04合同与最小producer/consumer证据已存在；规模与完整cache生命周期属P1R-07 |

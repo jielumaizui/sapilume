@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { scheduler } from 'node:timers/promises';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import {
@@ -28,6 +28,7 @@ import type { CognitionAutomaticWorker } from './cognition-automatic-worker.js';
 import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import type { CognitionRelationPolicy } from './cognition-relation-policy.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
+import { cognitionModelCallRecord } from './cognition-model-call-record.js';
 import {
   ExactQuoteIndexUnavailable,
   ExactQuoteTooShort,
@@ -396,22 +397,19 @@ export class CognitionExplicitCoordinator {
         if (!transitioned) {
           throw new ClaimLostDuringModelCall();
         }
-        this.dependencies.repository.insertModelCall({
+        this.dependencies.repository.insertModelCall(cognitionModelCallRecord({
           modelCallId,
           operationId: operation.operationId,
           roundNo: round,
-          httpAttempts: result.httpAttempts,
-          repairUsed: result.repairsUsed,
           latencyMs,
-          status: 'SUCCEEDED',
-          errorCode: null,
-          modelRole: 'INTERPRETATION',
-          modelProfileFingerprint: modelProfileFingerprint(model.profileId, model.profileGeneration),
-          inputTokenCount: null,
-          outputTokenCount: null,
-          costMicrounits: null,
+          profileId: model.profileId,
+          profileGeneration: model.profileGeneration,
+          outcome: {
+            httpAttempts: result.httpAttempts, repairUsed: result.repairsUsed,
+            status: 'SUCCEEDED', errorCode: null,
+          },
           createdAtMs: Date.now(),
-        });
+        }));
         for (const interpretation of batch.interpretations) {
           this.dependencies.repository.insertInterpretation({
             interpretationId: randomUUID(),
@@ -444,22 +442,19 @@ export class CognitionExplicitCoordinator {
       if (error instanceof CognitionModelTransientFailure || error instanceof CognitionModelCallAborted) {
         const aborted = error instanceof CognitionModelCallAborted;
         this.dependencies.repository.transact(() => {
-          this.dependencies.repository.insertModelCall({
+          this.dependencies.repository.insertModelCall(cognitionModelCallRecord({
             modelCallId: randomUUID(),
             operationId: operation.operationId,
             roundNo: round,
-            httpAttempts: aborted ? 0 : error.attemptsUsed,
-            repairUsed: 0,
             latencyMs,
-            status: aborted ? 'ABORTED' : 'TRANSIENT_FAILURE',
-            errorCode: error.code,
-            modelRole: 'INTERPRETATION',
-            modelProfileFingerprint: modelProfileFingerprint(model.profileId, model.profileGeneration),
-            inputTokenCount: null,
-            outputTokenCount: null,
-            costMicrounits: null,
+            profileId: model.profileId,
+            profileGeneration: model.profileGeneration,
+            outcome: {
+              httpAttempts: aborted ? 0 : error.attemptsUsed, repairUsed: 0,
+              status: aborted ? 'ABORTED' : 'TRANSIENT_FAILURE', errorCode: error.code,
+            },
             createdAtMs: Date.now(),
-          });
+          }));
           this.dependencies.repository.transitionOperation(operation.operationId, claim.claimToken, {
             state: 'retry_pending',
             nextRunAtMs:
@@ -472,22 +467,19 @@ export class CognitionExplicitCoordinator {
       }
       if (error instanceof CognitionModelPermanentFailure) {
         this.dependencies.repository.transact(() => {
-          this.dependencies.repository.insertModelCall({
+          this.dependencies.repository.insertModelCall(cognitionModelCallRecord({
             modelCallId: randomUUID(),
             operationId: operation.operationId,
             roundNo: round,
-            httpAttempts: error.attemptsUsed,
-            repairUsed: 0,
             latencyMs,
-            status: 'PERMANENT_FAILURE',
-            errorCode: error.code,
-            modelRole: 'INTERPRETATION',
-            modelProfileFingerprint: modelProfileFingerprint(model.profileId, model.profileGeneration),
-            inputTokenCount: null,
-            outputTokenCount: null,
-            costMicrounits: null,
+            profileId: model.profileId,
+            profileGeneration: model.profileGeneration,
+            outcome: {
+              httpAttempts: error.attemptsUsed, repairUsed: 0,
+              status: 'PERMANENT_FAILURE', errorCode: error.code,
+            },
             createdAtMs: Date.now(),
-          });
+          }));
         });
         this.admission.terminate(operation, claim.claimToken, {
           state: 'failed',
@@ -804,8 +796,4 @@ export class CognitionExplicitCoordinator {
       });
     });
   }
-}
-
-function modelProfileFingerprint(profileId: string, generation: number): string {
-  return createHash('sha256').update(`${profileId}\u0000${generation}`, 'utf8').digest('hex');
 }

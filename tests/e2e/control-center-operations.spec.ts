@@ -1,0 +1,543 @@
+import {
+  appendGapMarker,
+  canonicalUrl,
+  chromium,
+  dataDir,
+  expect,
+  expectFixedGardenHeroLines,
+  expectGardenHealthy,
+  expectInspectorGeometry,
+  expectLayoutIntegrity,
+  expectResponsiveColumns,
+  LAYOUT_ROUTES,
+  navigateTo,
+  openControlCenter,
+  openReadyControlCenter,
+  setInterfaceConfiguration,
+  startCoreInstance,
+  stopCoreInstance,
+  test,
+  type Browser,
+} from './control-center-fixture';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+test('backup and restore round-trip through the Data & privacy section', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await expectGardenHealthy(page);
+
+  // ConfigurationStore is non-security owner data, so the archive value is
+  // restored instead of being reconciled from the current live database.
+  await navigateTo(page, '/settings');
+  const fileLimit = page.locator('[data-configuration-key="file.max_size_mib"]');
+  await fileLimit.getByRole('spinbutton', { name: 'File import limit' }).fill('5');
+  await fileLimit.getByRole('button', { name: 'Check & save', exact: true }).click();
+  await expect(fileLimit.getByRole('spinbutton', { name: 'File import limit' })).toHaveValue('5');
+
+  await navigateTo(page, '/data-privacy');
+  await page.getByRole('button', { name: 'Create backup', exact: true }).click();
+  const createdPath = page.locator('code', { hasText: '.sapbk' });
+  await expect(createdPath).toBeVisible();
+  const backupPath = (await createdPath.textContent()) as string;
+
+  // Diverge after the backup so the assertion proves owner state, not merely
+  // successful archive decoding and publication.
+  await navigateTo(page, '/settings');
+  await fileLimit.getByRole('spinbutton', { name: 'File import limit' }).fill('7');
+  await fileLimit.getByRole('button', { name: 'Check & save', exact: true }).click();
+  await expect(fileLimit.getByRole('spinbutton', { name: 'File import limit' })).toHaveValue('7');
+
+  await navigateTo(page, '/data-privacy');
+  await page.getByRole('textbox', { name: 'Backup file path (.sapbk)' }).fill(backupPath);
+  await page.getByRole('button', { name: 'Restore from backup', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm restore', exact: true }).click();
+
+  await expect(page.getByText('Restore complete.')).toBeVisible();
+  await navigateTo(page, '/settings');
+  await expect(fileLimit.getByRole('spinbutton', { name: 'File import limit' })).toHaveValue('5');
+  // The browser session survived the restore: a reload still reaches Core.
+  await page.reload();
+  await expect(fileLimit.getByRole('spinbutton', { name: 'File import limit' })).toHaveValue('5');
+  await context.close();
+});
+
+test('Needs Attention UI reconciles dismiss through the typed network contract', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  // Node-side route.fetch cannot reach the canonical *.localhost host on
+  // macOS (no wildcard localhost DNS) and Playwright rewrites the Host
+  // header to the target URL, so the Core canonical Host guard rejects it.
+  // Capture the real authenticated session payload from a browser reload
+  // instead — the browser resolves the canonical host natively.
+  const realSessionResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/api/v1/session' && response.status() === 200,
+  );
+  await page.reload();
+  const realSession = (await (await realSessionResponse).json()) as Record<string, unknown>;
+  let issueOpen = true;
+  await page.route('**/api/v1/session', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...realSession,
+        needsAttention: issueOpen
+          ? [
+              {
+                issueId: 'ui-contract-issue',
+                code: 'AGENT_REPROBE_FAILED',
+                objectKey: 'codex',
+                detail: 'The post-restore probe needs review.',
+                updatedAtMs: 1_780_000_000_000,
+              },
+            ]
+          : [],
+      }),
+    });
+  });
+  await page.route('**/api/v1/needs-attention/dismiss', async (route) => {
+    issueOpen = false;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+  });
+
+  await page.reload();
+  const attentionLink = page.getByRole('link', { name: 'Needs attention · 1' });
+  await expect(attentionLink).toBeVisible();
+  await expectLayoutIntegrity(page, 'Needs Attention topbar entry');
+  await attentionLink.click();
+  await page.getByRole('button', { name: 'View details', exact: true }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Agent re-detection failed after a restore' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('Nothing needs your attention.')).toBeVisible();
+  await expect(attentionLink).toHaveCount(0);
+  await context.close();
+});
+
+test('a real connector gap flows through Core dismiss, refresh, Activity and Inspector', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  const addressBeforeRestart = canonicalUrl;
+
+  await stopCoreInstance();
+  expect(
+    appendGapMarker(dataDir, {
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      errorCode: 'CORE_UNREACHABLE',
+    }),
+  ).toBe(true);
+  await startCoreInstance();
+  expect(canonicalUrl).toBe(addressBeforeRestart);
+  await page.reload();
+
+  const attentionLink = page.getByRole('link', { name: 'Needs attention · 1' });
+  await expect(attentionLink).toBeVisible();
+  await attentionLink.click();
+  await expect(
+    page.getByText('Some conversation events could not be processed', { exact: true }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'View details', exact: true }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Some conversation events could not be processed' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('Nothing needs your attention.')).toBeVisible();
+  await expect(attentionLink).toHaveCount(0);
+  const activity = page.getByRole('listitem').filter({ hasText: 'dismissed' }).first();
+  await expect(activity).toBeVisible();
+  await activity.getByRole('button', { name: 'View activity details', exact: true }).click();
+  const activityInspector = page.getByRole('dialog', { name: 'Activity details' });
+  await expect(activityInspector).toBeVisible();
+  await expect(activityInspector.getByText('NEEDS_ATTENTION_DISMISSED', { exact: true })).toBeVisible();
+  await context.close();
+});
+
+test('Garden motion pauses while the page is hidden', async ({ browser }: { browser: Browser }) => {
+  const context = await browser.newContext({ locale: 'en-US', reducedMotion: 'no-preference' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  const gardenCanvas = page.locator('[data-garden-canvas]');
+  await expect(page.locator('html')).toHaveAttribute('data-page-visibility', 'visible');
+  await expect(gardenCanvas).toBeVisible();
+  const visibleFrame = await gardenCanvas.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  await page.waitForTimeout(120);
+  const nextVisibleFrame = await gardenCanvas.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  expect(nextVisibleFrame).not.toBe(visibleFrame);
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.locator('html')).toHaveAttribute('data-page-visibility', 'hidden');
+  await page.waitForTimeout(80);
+  const hiddenFrame = await gardenCanvas.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  await page.waitForTimeout(120);
+  const nextHiddenFrame = await gardenCanvas.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  expect(nextHiddenFrame).toBe(hiddenFrame);
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.locator('html')).toHaveAttribute('data-page-visibility', 'visible');
+  await page.waitForTimeout(120);
+  const resumedFrame = await gardenCanvas.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  expect(resumedFrame).not.toBe(nextHiddenFrame);
+  await context.close();
+});
+
+test('a direct Agents bootstrap keeps the route while consuming the one-time ticket', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const setupContext = await browser.newContext({ locale: 'en-US' });
+  const setupPage = await setupContext.newPage();
+  await openReadyControlCenter(setupPage);
+  await setupContext.close();
+
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openControlCenter(page, '/agents');
+
+  await expect(page.getByRole('heading', { level: 1, name: 'Agents', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(new URL('/agents', canonicalUrl).href);
+  expect(new URL(page.url()).hash).toBe('');
+
+  await navigateTo(page, '/settings');
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings', exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(new URL('/agents', canonicalUrl).href);
+  await page.goForward();
+  await expect(page).toHaveURL(new URL('/settings', canonicalUrl).href);
+  await context.close();
+});
+
+test('skip navigation reaches the real main landmark with the keyboard', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await expect(page.locator('[data-garden-hero]')).toBeVisible();
+
+  await page.keyboard.press('Tab');
+  const skipLink = page.getByRole('link', { name: 'Skip to main content', exact: true });
+  await expect(skipLink).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('main#main-content')).toBeFocused();
+  await context.close();
+});
+
+test('the stable address copy action writes the current canonical address', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
+    origin: new URL(canonicalUrl).origin,
+  });
+  await navigateTo(page, '/settings');
+
+  await page.getByRole('button', { name: 'Copy address', exact: true }).click();
+  await expect(page.getByText('Address copied.', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(canonicalUrl);
+  await context.close();
+});
+
+test('global routing and Agent state remain coherent across pages and a Core restart', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await expect(page.locator('[data-garden-hero]')).toBeVisible();
+  await expect(page.getByText('Cognition space', { exact: true })).toBeVisible();
+  await expect(page.getByText('Global', { exact: true })).toBeVisible();
+
+  await navigateTo(page, '/agents');
+  await page.getByRole('button', { name: 'Disable', exact: true }).click();
+  await page.getByRole('button', { name: 'Re-detect', exact: true }).click();
+  const details = page.getByRole('button', { name: 'View details', exact: true }).first();
+  await details.click();
+  await expect(page.getByRole('dialog', { name: 'Codex details' })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(new URL('/agents', canonicalUrl).href);
+  await page.reload();
+  await expect(page.getByText('Disabled', { exact: true })).toBeVisible();
+
+  await navigateTo(page, '/data-privacy');
+  await expect(page.getByText('Off', { exact: true })).toHaveCount(5);
+  await navigateTo(page, '/system');
+  const activityDetails = page.getByRole('button', { name: 'View activity details' }).first();
+  await activityDetails.click();
+  await expect(page.getByRole('dialog', { name: 'Activity details' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(new URL('/system', canonicalUrl).href);
+  await expect(page.getByRole('dialog', { name: 'Activity details' })).toHaveCount(0);
+
+  const addressBeforeRestart = canonicalUrl;
+  await stopCoreInstance();
+  await startCoreInstance();
+  expect(canonicalUrl).toBe(addressBeforeRestart);
+  await page.reload();
+  await expect(
+    page.getByRole('heading', {
+      level: 1,
+      name: 'See the garden—and the health of its roots.',
+      exact: true,
+    }),
+  ).toBeVisible();
+
+  await navigateTo(page, '/');
+  await expect(page.locator('[data-garden-hero]')).toBeVisible();
+  await expect(page.getByText('Cognition space', { exact: true })).toBeVisible();
+  await expect(page.getByText('Global', { exact: true })).toBeVisible();
+  await navigateTo(page, '/agents');
+  await expect(page.getByText('Disabled', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Enable', exact: true }).click();
+  await context.close();
+});
+
+test('desktop layout matrix stays intact across widths, languages and themes', async ({
+  browser,
+}: {
+  browser: Browser;
+}, testInfo) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  const widths = [1024, 1280, 1440, 1512, 1728, 1920] as const;
+  const configurations = [
+    { locale: 'en', theme: 'dawn' },
+    { locale: 'zh', theme: 'dawn' },
+    { locale: 'en', theme: 'moon' },
+    { locale: 'zh', theme: 'moon' },
+  ] as const;
+
+  for (const [configurationIndex, configuration] of configurations.entries()) {
+    await setInterfaceConfiguration(
+      page,
+      configuration.locale,
+      configuration.theme,
+      '100',
+      'system',
+    );
+    await expect(page.locator('html')).toHaveAttribute('data-theme', configuration.theme);
+
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 1000 });
+      for (const route of LAYOUT_ROUTES) {
+        await navigateTo(page, route.path);
+        await expect(route.path === '/'
+          ? page.locator('[data-garden-hero]')
+          : page.getByRole('heading', {
+              name: route.heading[configuration.locale],
+              exact: true,
+            })).toBeVisible();
+        const stateLabel = `${width}/${configuration.locale}/${configuration.theme}${route.path}`;
+        await expectLayoutIntegrity(page, stateLabel);
+        if (route.path === '/') {
+          await expectFixedGardenHeroLines(page, stateLabel);
+        }
+        if (route.path === '/' && (width === 1024 || width === 1440 || width === 1920)) {
+          // Evidence only: these images are reviewed manually and are not
+          // auto-approved visual snapshots.
+          const screenshotName = `Garden-${width}-${configuration.locale}-${configuration.theme}.png`;
+          const screenshotPath = testInfo.outputPath(screenshotName);
+          await page.screenshot({ path: screenshotPath, fullPage: true });
+          await testInfo.attach(screenshotName, { path: screenshotPath, contentType: 'image/png' });
+        }
+        if (configurationIndex === 0) {
+          await expectResponsiveColumns(
+            page,
+            route.path,
+            route.path === '/'
+              ? width <= 1280
+              : route.path === '/system'
+                ? false
+                : width < 1200,
+          );
+        }
+      }
+
+      if (configurationIndex === 0 && (width === 1024 || width === 1920)) {
+        await navigateTo(page, '/agents');
+        await page.getByRole('button', { name: 'View details', exact: true }).first().click();
+        await expect(page.getByRole('dialog', { name: 'Codex details' })).toBeVisible();
+        await expectInspectorGeometry(page, `${width}px`);
+        await expectLayoutIntegrity(page, `${width}px Inspector`);
+        await page.keyboard.press('Escape');
+      }
+
+      if (configurationIndex === 0 && width === 1440) {
+        for (const route of [
+          { path: '/sources', heading: 'Sources', artifact: 'Sources' },
+          { path: '/workshop', heading: 'Cognition Workshop', artifact: 'Workshop' },
+          { path: '/hive', heading: 'Cognition Hive', artifact: 'Hive' },
+        ] as const) {
+          await navigateTo(page, route.path);
+          await expect(page.getByRole('heading', { level: 1, name: route.heading, exact: true })).toBeVisible();
+          await expectLayoutIntegrity(page, `1440/en/dawn${route.path}`);
+          const screenshotName = `${route.artifact}-1440-en-dawn.png`;
+          const screenshotPath = testInfo.outputPath(screenshotName);
+          await page.screenshot({ path: screenshotPath, fullPage: true });
+          await testInfo.attach(screenshotName, { path: screenshotPath, contentType: 'image/png' });
+        }
+      }
+    }
+  }
+
+  await setInterfaceConfiguration(page, 'en', 'system', '100', 'system');
+  await context.close();
+});
+
+test('125% text, system preferences and a 150% effective viewport survive reload and Core restart', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({
+    locale: 'en-US',
+    colorScheme: 'dark',
+    reducedMotion: 'reduce',
+    // A 1440px desktop viewport at 150% browser zoom exposes about 960 CSS px.
+    viewport: { width: 960, height: 900 },
+    deviceScaleFactor: 1.5,
+  });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await setInterfaceConfiguration(page, 'en', 'system', '100', 'system');
+
+  expect(await page.evaluate(() => window.devicePixelRatio)).toBe(1.5);
+  expect(await page.evaluate(() => window.innerWidth)).toBe(960);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'moon');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
+  await page.getByRole('combobox', { name: 'Motion', exact: true }).selectOption('full');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'full');
+  await page.getByRole('combobox', { name: 'Motion', exact: true }).selectOption('system');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
+  for (const route of LAYOUT_ROUTES) {
+    await navigateTo(page, route.path);
+    await expect(route.path === '/'
+      ? page.locator('[data-garden-hero]')
+      : page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
+    await expectLayoutIntegrity(page, `150% scale ${route.path}`);
+    if (route.path === '/') {
+      await expectFixedGardenHeroLines(page, '150% effective viewport');
+    }
+    await expect(page.locator('[data-page-stack]')).toHaveCSS('animation-duration', '0.12s');
+  }
+
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dawn');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'full');
+
+  await setInterfaceConfiguration(page, 'en', 'moon', '125', 'reduced');
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings', exact: true })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'moon');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
+  await expect(page.locator('html')).toHaveAttribute('data-text-scale', '125');
+  for (const route of LAYOUT_ROUTES) {
+    await navigateTo(page, route.path);
+    await expect(route.path === '/'
+      ? page.locator('[data-garden-hero]')
+      : page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
+    await expectLayoutIntegrity(page, `150% effective viewport + 125% text ${route.path}`);
+    if (route.path === '/') {
+      await expectFixedGardenHeroLines(page, '150% effective viewport + 125% text');
+    }
+  }
+  await navigateTo(page, '/settings');
+
+  const addressBeforeRestart = canonicalUrl;
+  await stopCoreInstance();
+  await startCoreInstance();
+  expect(canonicalUrl).toBe(addressBeforeRestart);
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings', exact: true })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'moon');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
+  await expect(page.locator('html')).toHaveAttribute('data-text-scale', '125');
+  await expectLayoutIntegrity(page, '125% text after Core restart');
+  await context.close();
+});
+
+test('Chrome at a real 150% browser zoom keeps every F0 route readable', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'sapilume-browser-zoom-'));
+  const context = await chromium.launchPersistentContext(profile, {
+    channel: 'chrome',
+    headless: true,
+    locale: 'en-US',
+    viewport: { width: 1440, height: 900 },
+  });
+  try {
+    const page = context.pages()[0] ?? (await context.newPage());
+    await page.goto('chrome://settings/appearance');
+    const browserZoom = page.getByRole('combobox').filter({
+      has: page.getByRole('option', { name: '150%', exact: true }),
+    });
+    await browserZoom.selectOption({ label: '150%' });
+
+    await openReadyControlCenter(page);
+    expect(
+      await page.evaluate(() => ({
+        innerWidth: window.innerWidth,
+        outerWidth: window.outerWidth,
+        devicePixelRatio: window.devicePixelRatio,
+        visualScale: window.visualViewport?.scale,
+      })),
+    ).toEqual({
+      innerWidth: 960,
+      outerWidth: 1440,
+      devicePixelRatio: 1.5,
+      visualScale: 1,
+    });
+
+    for (const route of LAYOUT_ROUTES) {
+      await navigateTo(page, route.path);
+      await expect(route.path === '/'
+        ? page.locator('[data-garden-hero]')
+        : page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
+      await expectLayoutIntegrity(page, `real browser 150% ${route.path}`);
+      if (route.path === '/') {
+        await expectFixedGardenHeroLines(page, 'real browser 150%');
+      }
+    }
+  } finally {
+    await context.close();
+    rmSync(profile, { recursive: true, force: true });
+  }
+});

@@ -8,7 +8,9 @@ const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 const suites = [
   ['@sapilume/core', [
     'src/adapters/sqlite/global-data-lifecycle.test.ts',
-    'src/adapters/sqlite/global-schema.test.ts',
+    'src/adapters/sqlite/global-schema-current.test.ts',
+    'src/adapters/sqlite/global-schema-upgrade.test.ts',
+    'src/adapters/sqlite/global-schema-adverse.test.ts',
     'src/modules/source-evidence/office-worker-pool.test.ts',
     'src/modules/source-evidence/worker/office-worker-parsers.test.ts',
     'src/modules/source-evidence/office-file-import.test.ts',

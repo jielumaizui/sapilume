@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   copyFileSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -64,7 +65,7 @@ function repositoryPaths() {
 function materialize(destination) {
   for (const path of repositoryPaths()) {
     const source = resolve(repoRoot, path);
-    if (!lstatSync(source).isFile()) continue;
+    if (!existsSync(source) || !lstatSync(source).isFile()) continue;
     const target = resolve(destination, path);
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(source, target);

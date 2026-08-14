@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  analyzeRepository,
+  failures,
+  p1r05Fixture,
+  p1r06Fixture,
+  validateAnalysis,
+} from './p1-global-invariants-test-support.mjs';
+
+test('a Source wiring mutation fails only the Source domain and the aggregate gate', () => {
+  const baseline = analyzeRepository(p1r05Fixture());
+  const mutantFiles = p1r05Fixture();
+  mutantFiles['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] = [
+    'export function commit(input, prepared) {',
+    '  const canonical = input.canonicalBytes;',
+    '  return prepared.spans.map((span) => this.repository.insertEvidenceSpans([{ ...span }]));',
+    '}',
+  ].join('\n');
+  const mutant = analyzeRepository(mutantFiles);
+
+  assert.deepEqual(mutant.performance.contextContract, baseline.performance.contextContract);
+  assert.deepEqual(mutant.performance.p1r07, baseline.performance.p1r07);
+  assert.deepEqual(
+    Object.entries(mutant.performance.sourceContract)
+      .filter(([key, value]) =>
+        JSON.stringify(value) !== JSON.stringify(baseline.performance.sourceContract[key]))
+      .map(([key]) => key),
+    ['byteOwner'],
+  );
+  assert.deepEqual(validateAnalysis(mutant), [
+    'source: P1R-05 byte owner or batched import path regressed',
+  ]);
+});
+
+test('P1R-05 source mutations fail for zero-case runners, corpus drift and replaced byte owners', () => {
+  assert.deepEqual(failures(p1r05Fixture()), []);
+
+  const titleFiltered = p1r05Fixture();
+  const filteredDefinition = JSON.parse(titleFiltered['package.json']);
+  filteredDefinition.scripts['test:performance:p1-global:source'] += ' -t missing';
+  titleFiltered['package.json'] = JSON.stringify(filteredDefinition);
+  assert.match(failures(titleFiltered).join('\n'), /skip or select zero cases/);
+
+  const missingCase = p1r05Fixture();
+  missingCase['apps/core/performance/p1-global-source.test.ts'] = missingCase[
+    'apps/core/performance/p1-global-source.test.ts'
+  ].replace("it.runIf(expectedPerformanceCase === 'cascade')", 'it');
+  assert.match(failures(missingCase).join('\n'), /skip or select zero cases/);
+
+  const smallerCorpus = p1r05Fixture();
+  smallerCorpus['apps/core/performance/p1-global-source.test.ts'] = smallerCorpus[
+    'apps/core/performance/p1-global-source.test.ts'
+  ].replace('300_000', '299_999');
+  assert.match(failures(smallerCorpus).join('\n'), /corpus denominator/);
+
+  const textOwner = p1r05Fixture();
+  textOwner['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] +=
+    '\nconst canonicalText = input.canonicalBytes.toString();\n';
+  assert.match(failures(textOwner).join('\n'), /byte owner/);
+
+  const perSpan = p1r05Fixture();
+  perSpan['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] = [
+    'export function commit(input, prepared) {',
+    '  const canonical = input.canonicalBytes;',
+    '  return prepared.spans.map((span) => this.repository.insertEvidenceSpans([{ ...span }]));',
+    '}',
+  ].join('\n');
+  assert.match(failures(perSpan).join('\n'), /batched import/);
+
+  const scanOwner = p1r05Fixture();
+  scanOwner['apps/core/src/modules/source-evidence/source-evidence.ts'] =
+    'export const resolveExactQuoteScan = () => [];\n';
+  assert.match(failures(scanOwner).join('\n'), /scan path/);
+
+  const widenedOwnerQuantum = p1r05Fixture();
+  widenedOwnerQuantum['apps/core/src/modules/source-evidence/source-exact-quote-index-work.ts'] =
+    widenedOwnerQuantum['apps/core/src/modules/source-evidence/source-exact-quote-index-work.ts']
+      .replace('SMALL_BATCH_RECEIPTS = 128', 'SMALL_BATCH_RECEIPTS = 384');
+  assert.match(failures(widenedOwnerQuantum).join('\n'), /exact-quote scan path/);
+
+  const observationOnly = p1r05Fixture();
+  observationOnly['apps/core/performance/p1-global-source.test.ts'] = observationOnly[
+    'apps/core/performance/p1-global-source.test.ts'
+  ].replace("expectLatency('10k cascade confirm (production HTTP)'", "reportLatency('10k cascade confirm");
+  assert.match(failures(observationOnly).join('\n'), /cascade confirm gate/);
+
+  const widenedConfirm = p1r05Fixture();
+  widenedConfirm['apps/core/performance/p1-global-source.test.ts'] = widenedConfirm[
+    'apps/core/performance/p1-global-source.test.ts'
+  ].replace('p95: 1_300', 'p95: 1_301');
+  assert.match(failures(widenedConfirm).join('\n'), /cascade confirm gate/);
+});
+
+test('P1R-06 Context mutations fail for denominator, child boundary, budgets and fallback drift', () => {
+  assert.deepEqual(failures(p1r06Fixture()), []);
+
+  const filtered = p1r06Fixture();
+  const filteredDefinition = JSON.parse(filtered['package.json']);
+  filteredDefinition.scripts['test:performance:p1-global:context'] += ' -t missing';
+  filtered['package.json'] = JSON.stringify(filteredDefinition);
+  assert.match(failures(filtered).join('\n'), /runner can skip/);
+
+  const smallerDenominator = p1r06Fixture();
+  smallerDenominator['apps/core/performance/p1-global-context.test.ts'] = smallerDenominator[
+    'apps/core/performance/p1-global-context.test.ts'
+  ].replace('const NORMAL_SAMPLES = 30;', 'const NORMAL_SAMPLES = 29;');
+  assert.match(failures(smallerDenominator).join('\n'), /denominator/);
+
+  const smallerCorpus = p1r06Fixture();
+  smallerCorpus['apps/core/performance/p1-global-context.test.ts'] = smallerCorpus[
+    'apps/core/performance/p1-global-context.test.ts'
+  ].replace('const CONTEXT_CORPUS_SIZE = 5_000;', 'const CONTEXT_CORPUS_SIZE = 200;');
+  assert.match(failures(smallerCorpus).join('\n'), /denominator/);
+
+  const widerIpc = p1r06Fixture();
+  widerIpc['apps/core/src/modules/context/worker/context-worker-protocol.ts'] = widerIpc[
+    'apps/core/src/modules/context/worker/context-worker-protocol.ts'
+  ].replace('64 * 1024', '128 * 1024');
+  assert.match(failures(widerIpc).join('\n'), /budgets/);
+
+  const noKillProof = p1r06Fixture();
+  noKillProof['apps/core/performance/p1-global-context.test.ts'] = noKillProof[
+    'apps/core/performance/p1-global-context.test.ts'
+  ].replace("process.kill(worker.pid, 'SIGSTOP');", 'void worker.pid;');
+  assert.match(failures(noKillProof).join('\n'), /timeout or replacement proof/);
+
+  const packOnlyFalseGreen = p1r06Fixture();
+  packOnlyFalseGreen['apps/core/performance/p1-global-context.test.ts'] = packOnlyFalseGreen[
+    'apps/core/performance/p1-global-context.test.ts'
+  ].replace('ar_context_delivery_results', 'ct_context_packs');
+  assert.match(failures(packOnlyFalseGreen).join('\n'), /timeout or replacement proof/);
+
+  const persistedTimeout = p1r06Fixture();
+  persistedTimeout['db/global-migrations/0003_cognition_context_contract.sql'] = persistedTimeout[
+    'db/global-migrations/0003_cognition_context_contract.sql'
+  ].replace("'REJECTED'", "'REJECTED', 'TIMEOUT'");
+  assert.match(failures(persistedTimeout).join('\n'), /TIMEOUT persistence path/);
+
+  const committedTimeout = p1r06Fixture();
+  committedTimeout['apps/core/src/modules/agent-runtime/agent-runtime-contract.ts'] = committedTimeout[
+    'apps/core/src/modules/agent-runtime/agent-runtime-contract.ts'
+  ].replace("'REJECTED',", "'REJECTED', 'TIMEOUT',");
+  assert.match(failures(committedTimeout).join('\n'), /TIMEOUT persistence path/);
+
+  for (const forbidden of ['worker_threads', 'searchContextCandidates', 'ContextLexicalCandidatePort']) {
+    const fallback = p1r06Fixture();
+    fallback['apps/core/src/modules/context/context-worker-pool.ts'] += `\nconst fallback = '${forbidden}';\n`;
+    assert.match(failures(fallback).join('\n'), /fallback|worker_threads/, forbidden);
+  }
+
+  const contentReturningChild = p1r06Fixture();
+  contentReturningChild['apps/core/src/modules/context/worker/context-worker-protocol.ts'] +=
+    '\nconst leaked = { statement: z.string() };\n';
+  assert.match(failures(contentReturningChild).join('\n'), /reference-only/);
+
+  const splitCommit = p1r06Fixture();
+  splitCommit['apps/core/src/modules/context/context.ts'] = splitCommit[
+    'apps/core/src/modules/context/context.ts'
+  ].replace('committer(prepared);', 'setImmediate(() => committer(prepared));');
+  assert.match(failures(splitCommit).join('\n'), /atomic final recheck/);
+
+  const grantMutations = [
+    [" AND state = 'granted'", ''],
+    [' AND generation = ?', ' AND source_id IS NULL'],
+    ["dataUseGrantCovers('CONTEXT_DELIVERY'", "dataUseGrantCovers('MODEL_PROCESSING'"],
+    ['    prepared.request.userId,', ''],
+  ];
+  for (const [ownerClause, mutantClause] of grantMutations) {
+    const mutant = p1r06Fixture();
+    mutant['apps/core/src/adapters/sqlite/context-repository.ts'] = mutant[
+      'apps/core/src/adapters/sqlite/context-repository.ts'
+    ].replace(ownerClause, mutantClause);
+    assert.match(
+      failures(mutant).join('\n'),
+      /exact receiving-Agent grant recheck/,
+      `grant mutant survived: ${ownerClause}`,
+    );
+  }
+});

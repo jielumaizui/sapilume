@@ -3,105 +3,128 @@ import { extname, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const REPOSITORY_ROOT = resolve(import.meta.dirname, '../../../..');
-const DEFAULT_PRODUCTION_FILE_LIMIT = 1_000;
+const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mjs']);
+const PRODUCTION_FILE_LIMIT = 800;
+const VALIDATION_FILE_LIMIT = 800;
 
 /**
- * Audited single-responsibility exceptions. Their exact current ceiling is a
- * ratchet, not spare capacity: a change must either shrink/split the file or
- * update this review evidence with a new architectural reason.
+ * Exact current ratchets for cohesive validation owners which still need a
+ * dedicated refactor slice. Equality is intentional: growth and shrinkage
+ * both require this reviewed denominator to move with the file.
  */
-const AUDITED_EXCEPTIONS = new Map<string, { maxLines: number; reason: string }>([
-  [
-    'apps/core/src/modules/source-evidence/source-evidence.ts',
-    {
-      maxLines: 1_378,
-      reason: 'one SourceEvidence aggregate owner keeps content verification and deletion-barrier reads together',
-    },
-  ],
-  [
-    'apps/core/src/gateway/local-agent-gateway/local-agent-gateway.ts',
-    {
-      maxLines: 1_345,
-      reason: 'one stateful Connector protocol boundary owns handshake, event inbox and binding authentication',
-    },
-  ],
-  [
-    'apps/core/src/adapters/sqlite/data-lifecycle-repository.ts',
-    {
-      maxLines: 1_335,
-      reason: 'one SQLite transaction adapter owns the tightly-coupled permission, tombstone and lifecycle operation tables',
-    },
-  ],
-  [
-    'apps/core/src/modules/data-lifecycle/data-lifecycle.ts',
-    {
-      maxLines: 1_124,
-      reason: 'one DataLifecycle state machine owns grant epochs, delete barriers and participant receipts',
-    },
-  ],
-  [
-    'apps/core/src/adapters/sqlite/backup-restore-support.ts',
-    {
-      maxLines: 1_104,
-      reason: 'one offline restore support boundary validates and switches the complete SQLite artifact atomically',
-    },
-  ],
-  [
-    'apps/core/src/adapters/sqlite/source-evidence-repository.ts',
-    {
-      maxLines: 1_009,
-      reason: 'one SQLite adapter preserves Source, revision, evidence and span writes in the same aggregate transaction',
-    },
-  ],
+const VALIDATION_RATCHETS = new Map<string, { lines: number; reason: string }>([
+  ['apps/core/src/modules/source-evidence/source-conversation-history.test.ts', {
+    lines: 1_212,
+    reason: 'one history import state machine matrix covers paging, fidelity, deadlines and cancellation',
+  }],
+  ['apps/control-center/src/api/vertical-clients.test.ts', {
+    lines: 1_128,
+    reason: 'one typed HTTP client conformance matrix validates the shared transport failure algebra',
+  }],
+  ['apps/core/src/adapters/sqlite/global-source-directory.test.ts', {
+    lines: 1_085,
+    reason: 'one directory reconciliation owner matrix covers ScanCut, identity drift and terminal outcomes',
+  }],
+  ['apps/core/src/composition/root.test.ts', {
+    lines: 1_032,
+    reason: 'one root composition lifecycle matrix proves startup, shutdown, restore and credential ownership',
+  }],
+  ['apps/core/performance/p1-global-source.test.ts', {
+    lines: 1_017,
+    reason: 'one fixed Source performance corpus shares expensive setup and paired source/cascade mutations',
+  }],
+  ['apps/core/src/support/read-models/global-read-models.test.ts', {
+    lines: 1_002,
+    reason: 'one read-model maintenance transaction matrix covers all projections under the same owner loop',
+  }],
+  ['tests/e2e/f1-cognition-loop.spec.ts', {
+    lines: 990,
+    reason: 'one browser cognition loop proves the continuous import, model, workshop, context and deletion journey',
+  }],
+  ['apps/core/src/composition/export-composer.test.ts', {
+    lines: 983,
+    reason: 'one export state machine matrix shares staging, cancellation, publication and recovery fixtures',
+  }],
+  ['apps/core/src/composition/installer.test.ts', {
+    lines: 903,
+    reason: 'one installer transaction matrix shares the external-change inventory and rollback fixture owner',
+  }],
+  ['apps/core/src/adapters/cognition-model/openai-compatible-adapter.test.ts', {
+    lines: 883,
+    reason: 'one remote adapter protocol matrix covers streaming, byte limits, retries and typed failures',
+  }],
 ]);
 
-function productionTypeScriptFiles(root: string): string[] {
+function repositorySourceFiles(): string[] {
   const files: string[] = [];
   const visit = (directory: string): void => {
     for (const entry of readdirSync(directory)) {
-      if (entry === 'dist' || entry === 'node_modules' || entry === 'test-results') continue;
+      if (['dist', 'node_modules', 'test-results'].includes(entry)) continue;
       const path = resolve(directory, entry);
-      if (statSync(path).isDirectory()) {
-        visit(path);
-        continue;
-      }
-      if (!['.ts', '.tsx'].includes(extname(path))) continue;
-      if (/\.(?:test|spec)\.[^.]+$/.test(path)) continue;
-      files.push(path);
+      if (statSync(path).isDirectory()) visit(path);
+      else if (SOURCE_EXTENSIONS.has(extname(path))) files.push(path);
     }
   };
-  visit(resolve(root, 'apps'));
-  visit(resolve(root, 'packages'));
+  for (const root of ['apps', 'packages', 'scripts', 'tests']) visit(resolve(REPOSITORY_ROOT, root));
   return files;
 }
 
-function lineCount(path: string): number {
-  return readFileSync(path, 'utf8').match(/\n/g)?.length ?? 0;
+function lineCount(text: string): number {
+  if (text === '') return 0;
+  return (text.match(/\n/g)?.length ?? 0) + (text.endsWith('\n') ? 0 : 1);
 }
 
-describe('production module size architecture', () => {
-  it('keeps production files below 1,000 lines or at an exact audited ratchet', () => {
-    const seenExceptions = new Set<string>();
-    const violations: string[] = [];
-    for (const path of productionTypeScriptFiles(REPOSITORY_ROOT)) {
-      const repositoryPath = relative(REPOSITORY_ROOT, path);
-      const lines = lineCount(path);
-      const exception = AUDITED_EXCEPTIONS.get(repositoryPath);
-      if (exception !== undefined) {
-        seenExceptions.add(repositoryPath);
-        if (exception.reason.length < 40) violations.push(`${repositoryPath}: reason is not auditable`);
-        if (lines > exception.maxLines) {
-          violations.push(`${repositoryPath}: ${lines} > audited ceiling ${exception.maxLines}`);
-        }
-        continue;
+function isValidationPath(path: string): boolean {
+  return path.startsWith('scripts/') || path.startsWith('tests/') ||
+    path.includes('/performance/') || /\.(?:test|spec)\.[^.]+$/.test(path);
+}
+
+function validateSizeBudgets(files: ReadonlyMap<string, number>): string[] {
+  const violations: string[] = [];
+  const seenRatchets = new Set<string>();
+  for (const [path, lines] of files) {
+    if (isValidationPath(path)) {
+      const ratchet = VALIDATION_RATCHETS.get(path);
+      if (ratchet !== undefined) {
+        seenRatchets.add(path);
+        if (ratchet.reason.length < 60) violations.push(`${path}: reason is not auditable`);
+        if (lines !== ratchet.lines) violations.push(`${path}: ${lines} != exact ratchet ${ratchet.lines}`);
+      } else if (lines > VALIDATION_FILE_LIMIT) {
+        violations.push(`${path}: ${lines} > validation limit ${VALIDATION_FILE_LIMIT}`);
       }
-      if (lines > DEFAULT_PRODUCTION_FILE_LIMIT) {
-        violations.push(`${repositoryPath}: ${lines} > ${DEFAULT_PRODUCTION_FILE_LIMIT}`);
-      }
+    } else if (lines > PRODUCTION_FILE_LIMIT) {
+      violations.push(`${path}: ${lines} > production limit ${PRODUCTION_FILE_LIMIT}`);
     }
-    for (const exception of AUDITED_EXCEPTIONS.keys()) {
-      if (!seenExceptions.has(exception)) violations.push(`${exception}: stale exception`);
-    }
-    expect(violations).toEqual([]);
+  }
+  for (const path of VALIDATION_RATCHETS.keys()) {
+    if (!seenRatchets.has(path)) violations.push(`${path}: stale validation ratchet`);
+  }
+  return violations;
+}
+
+describe('repository source size architecture', () => {
+  it('keeps production, tests and scripts within current reviewed ratchets', () => {
+    const files = new Map(repositorySourceFiles().map((path) => [
+      relative(REPOSITORY_ROOT, path),
+      lineCount(readFileSync(path, 'utf8')),
+    ]));
+    expect(validateSizeBudgets(files)).toEqual([]);
+  });
+
+  it('rejects production growth plus validation growth, shrinkage and stale ratchets', () => {
+    const exact = new Map([...VALIDATION_RATCHETS].map(([path, ratchet]) => [path, ratchet.lines]));
+    expect(validateSizeBudgets(exact)).toEqual([]);
+    expect(validateSizeBudgets(new Map([...exact, ['apps/core/src/new-owner.ts', 801]]))).toContain(
+      'apps/core/src/new-owner.ts: 801 > production limit 800',
+    );
+    const [ratchetedPath, ratchet] = VALIDATION_RATCHETS.entries().next().value!;
+    expect(validateSizeBudgets(new Map([...exact, [ratchetedPath, ratchet.lines + 1]]))).toContain(
+      `${ratchetedPath}: ${ratchet.lines + 1} != exact ratchet ${ratchet.lines}`,
+    );
+    expect(validateSizeBudgets(new Map([...exact, [ratchetedPath, ratchet.lines - 1]]))).toContain(
+      `${ratchetedPath}: ${ratchet.lines - 1} != exact ratchet ${ratchet.lines}`,
+    );
+    exact.delete(ratchetedPath);
+    expect(validateSizeBudgets(exact)).toContain(`${ratchetedPath}: stale validation ratchet`);
   });
 });
