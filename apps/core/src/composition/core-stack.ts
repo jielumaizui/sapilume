@@ -1,7 +1,7 @@
 import {
   agentBindingCredentialAccount,
-  LLM_PROFILE_CREDENTIAL_SERVICE,
-  llmProfileCredentialAccount,
+  modelProfileCredentialAccount,
+  modelProfileCredentialService,
 } from '@sapilume/contracts/credential-account';
 import { join } from 'node:path';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
@@ -16,6 +16,7 @@ import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-reposito
 import { CognitionOrganizationStore } from '../adapters/sqlite/cognition-organization-store.js';
 import { CognitionWorkshopStore } from '../adapters/sqlite/cognition-workshop-store.js';
 import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
+import { SqliteCognitionVectorStore } from '../adapters/sqlite/cognition-vector-store.js';
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { SqliteContextRepository } from '../adapters/sqlite/context-repository.js';
 import { ContextWorkerPool } from '../modules/context/context-worker-pool.js';
@@ -41,6 +42,7 @@ import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-cont
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import { Context } from '../modules/context/context.js';
 import { ContextConfiguration } from '../modules/context/context-configuration.js';
+import { CognitionVectorGeneration } from '../modules/context/cognition-vector-generation.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { Cognition } from '../modules/cognition/cognition.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition-configuration.js';
@@ -57,6 +59,7 @@ import {
   OpenAiCompatibleCognitionModelAdapter,
   type ModelTransport,
 } from '../adapters/cognition-model/openai-compatible-adapter.js';
+import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
 import {
   type ModelDestinationPolicy,
 } from '../modules/user-control/user-control-contract.js';
@@ -112,6 +115,7 @@ export interface CoreStack {
   cognitionConfiguration: CognitionConfiguration;
   /** F1-06: the Support lexical projection adapter (rebuildable FTS). */
   cognitionLexicalIndex: CognitionLexicalIndex;
+  cognitionVectorGeneration: CognitionVectorGeneration;
   sourceLibraryReadModel: SourceLibraryReadModel;
   cognitionWorkshopReadModel: CognitionWorkshopReadModel;
   cognitionHiveReadModel: CognitionHiveReadModel;
@@ -302,19 +306,17 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const cognitionConfiguration = new CognitionConfiguration(configurationStore);
   const contextConfiguration = new ContextConfiguration(configurationStore);
-  // F1-06: the distillation budgets resolve against the active profile's
-  // declared context window; without an active profile AUTO has no number.
   const distillationConfiguration = new DistillationConfiguration({
     configurationStore,
     activeModelBudgets: () => {
       const active = userControl
         .listCognitionModelProfiles()
         .find((profile) => profile.role === 'LLM' && profile.state === 'active');
-      return active === undefined
+      return active === undefined || active.limits.kind !== 'LLM'
         ? null
         : {
-            inputBudgetTokens: active.inputBudgetTokens,
-            outputBudgetTokens: active.outputBudgetTokens,
+            inputBudgetTokens: active.limits.inputBudgetTokens,
+            outputBudgetTokens: active.limits.outputBudgetTokens,
           };
     },
   });
@@ -324,11 +326,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     distillationConfiguration,
     contextConfiguration,
   );
-  // F1-05 (plan §9.5): the shared attempt budget and the structured repair
-  // bound are real configuration values consumed per adapter construction.
-  // P2-02A: the frozen destination policy travels with the profile; the
-  // transport stays the production default unless a harness injects one.
-  const adapterFactory = (input: {
+  const cognitionAdapterFactory = (input: {
     endpointUrl: string;
     modelId: string;
     credentialSecret: string | null;
@@ -342,14 +340,25 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       totalAttempts: configurationCatalog.effectiveModelTotalAttempts(),
       maxStructuredRepairs: configurationCatalog.effectiveModelStructuredRepairs(),
     });
+  const embeddingAdapterFactory = (input: {
+    endpointUrl: string;
+    modelId: string;
+    credentialSecret: string | null;
+    destination: ModelDestinationPolicy;
+    dimension: number;
+  }): OpenAiCompatibleEmbeddingAdapter => new OpenAiCompatibleEmbeddingAdapter({
+    ...input,
+    ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
+  });
   const modelProfiles = new ModelProfileService({
     userControl,
     dataLifecycle,
     credentials: deps.credentials,
-    credentialService: LLM_PROFILE_CREDENTIAL_SERVICE,
-    credentialAccountFor: llmProfileCredentialAccount,
+    credentialServiceFor: modelProfileCredentialService,
+    credentialAccountFor: modelProfileCredentialAccount,
     distillationReserves: () => configurationCatalog.effectiveDistillationReserves(),
-    adapterFactory,
+    cognitionAdapterFactory,
+    embeddingAdapterFactory,
   });
   const modelCredentialCleanup = new ModelCredentialCleanup({
     repository: modelProfileRepository,
@@ -401,8 +410,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     modelResolver: createCognitionModelResolver({
       profiles: () => userControl.listCognitionModelProfiles(),
       readCredential: (credentialRef) =>
-        deps.credentials.read(LLM_PROFILE_CREDENTIAL_SERVICE, credentialRef),
-      adapterFor: adapterFactory,
+        deps.credentials.read(modelProfileCredentialService('LLM'), credentialRef),
+      adapterFor: cognitionAdapterFactory,
     }),
     configuration: cognitionConfiguration,
     distillation: distillationConfiguration,
@@ -419,6 +428,27 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
         'cognition-operation',
         failure.operationId,
         `cognition operation exhausted bounded retries (${failure.errorCode})`,
+      );
+    },
+  });
+  const cognitionVectorGeneration = new CognitionVectorGeneration({
+    store: new SqliteCognitionVectorStore(database),
+    source: cognition,
+    dataLifecycle,
+    profiles: () => userControl.listCognitionModelProfiles(),
+    userId: () => userControl.getState().userId,
+    credentials: deps.credentials,
+    credentialService: modelProfileCredentialService('EMBEDDING'),
+    adapterFactory: embeddingAdapterFactory,
+    retryPolicy: durableRetryPolicy,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    onTerminalFailure: (failure) => {
+      recordActivityWithAttention(
+        supportProjection,
+        'BACKGROUND_WORK_FAILED',
+        'cognition-vector-generation',
+        failure.generationId,
+        `vector generation failed for ${failure.revisionId} (${failure.errorCode})`,
       );
     },
   });
@@ -644,6 +674,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   lexicalIndex.recoverExpiredClaims(Date.now());
   readModelMaintenance.recoverExpiredClaims(Date.now());
   modelCredentialCleanup.recoverExpiredClaims(Date.now());
+  cognitionVectorGeneration.recoverExpiredClaims(Date.now());
   // A terminally failed projection receipt fails every candidate read closed;
   // boot self-heals by rebuilding the index from the owner truth.
   lexicalIndex.rebuildIfFailed(Date.now());
@@ -679,6 +710,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   ownerWorkRegistry.register(sourceEvidence.conversationHistory);
   ownerWorkRegistry.register(sourceExactQuoteIndex);
   ownerWorkRegistry.register(cognition);
+  ownerWorkRegistry.register(cognitionVectorGeneration);
   ownerWorkRegistry.register(dataLifecycle);
   ownerWorkRegistry.register(lexicalIndex);
   ownerWorkRegistry.register(readModelMaintenance);
@@ -737,6 +769,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     contextConfiguration,
     cognitionConfiguration,
     cognitionLexicalIndex: lexicalIndex,
+    cognitionVectorGeneration,
     sourceLibraryReadModel,
     cognitionWorkshopReadModel,
     cognitionHiveReadModel,

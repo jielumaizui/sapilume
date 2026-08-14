@@ -187,14 +187,40 @@ export type CognitionModelProfileState = z.infer<typeof CognitionModelProfileSta
 export const MODEL_PROFILE_TIMEOUT_MS_DEFAULT = 30_000;
 export const MODEL_PROFILE_TIMEOUT_MS_MIN = 1_000;
 export const MODEL_PROFILE_TIMEOUT_MS_MAX = 120_000;
+export const EMBEDDING_DIMENSION_MIN = 1;
+export const EMBEDDING_DIMENSION_MAX = 16_384;
+
+export const LlmModelProfileLimitsSchema = z
+  .object({
+    kind: z.literal('LLM'),
+    inputBudgetTokens: z.number().int().min(1),
+    outputBudgetTokens: z.number().int().min(1),
+    timeoutMs: z.number().int().min(MODEL_PROFILE_TIMEOUT_MS_MIN).max(MODEL_PROFILE_TIMEOUT_MS_MAX),
+  })
+  .strict();
+
+export const EmbeddingModelProfileLimitsSchema = z
+  .object({
+    kind: z.literal('EMBEDDING'),
+    dimension: z.number().int().min(EMBEDDING_DIMENSION_MIN).max(EMBEDDING_DIMENSION_MAX),
+    timeoutMs: z.number().int().min(MODEL_PROFILE_TIMEOUT_MS_MIN).max(MODEL_PROFILE_TIMEOUT_MS_MAX),
+  })
+  .strict();
+
+export const ModelProfileLimitsSchema = z.discriminatedUnion('kind', [
+  LlmModelProfileLimitsSchema,
+  EmbeddingModelProfileLimitsSchema,
+]);
+export type ModelProfileLimits = z.infer<typeof ModelProfileLimitsSchema>;
 
 /**
  * Non-secret CognitionModelProfile state (design §7.1). One profile belongs
  * to exactly one SapilumeModelRole; the secret lives only in the
  * SecureCredentialStore. Editing provider/model/endpoint bumps the
- * generation so older scoped grants stop matching. LLM timeout belongs to
- * this profile because smoke and real Cognition calls consume it. Batch and
- * billing limits do not exist until a consumer can define and enforce them.
+ * generation so older scoped grants stop matching. Limits are discriminated
+ * by the real role consumer: LLM owns token budgets, while Embedding owns its
+ * response dimension. Timeout is enforced by both. Batch and billing limits
+ * do not exist until a consumer can define and enforce them.
  */
 export const CognitionModelProfileSchema = z
   .object({
@@ -206,9 +232,7 @@ export const CognitionModelProfileSchema = z
     destination: ModelDestinationPolicySchema,
     credentialRef: z.string().min(1).nullable(),
     credentialFingerprint: z.string().min(1).nullable(),
-    inputBudgetTokens: z.number().int().min(1),
-    outputBudgetTokens: z.number().int().min(1),
-    timeoutMs: z.number().int().min(MODEL_PROFILE_TIMEOUT_MS_MIN).max(MODEL_PROFILE_TIMEOUT_MS_MAX),
+    limits: ModelProfileLimitsSchema,
     capabilityFingerprint: z.string().min(1).nullable(),
     state: CognitionModelProfileStateSchema,
     generation: z.number().int().min(1),
@@ -217,6 +241,13 @@ export const CognitionModelProfileSchema = z
   })
   .strict()
   .superRefine((profile, context) => {
+    if (profile.role !== profile.limits.kind) {
+      context.addIssue({
+        code: 'custom',
+        path: ['limits', 'kind'],
+        message: 'model role and limits kind disagree',
+      });
+    }
     if ((profile.credentialRef === null) !== (profile.credentialFingerprint === null)) {
       context.addIssue({
         code: 'custom',

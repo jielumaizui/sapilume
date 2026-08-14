@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_02B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0015 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_02C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0016 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -493,3 +493,40 @@ standing：`P2_02B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 未读取真实用户内容，未修改当前用户 Agent profile/hook/plugin/MCP、Keychain、LaunchAgent 或 Windows startup；未调用真实远程服务处理用户内容，未执行 actual reset、macOS-real、Windows-real、视觉签收、cutover、release 或 push。
 - synthetic smoke 与临时 SQLite/credential broker/loopback contract server 只证明本地产品代码组合；不将其表述为真实内容授权、生产可用性或 release readiness。下一依赖切片为 P2-02C，但在本记录点尚未开始。
+
+## P2-02C：Embedding → local sqlite-vec generation
+
+standing：`P2_02C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0016 / CONNECTOR_V13`
+
+### 分母、owner 与重构裁决
+
+- requirement：Embedding 与 LLM 各自拥有 role-specific limits、synthetic smoke 与 active profile；真实 Cognition statement 只在 exact `EMBEDDING_INDEX` remote grant 下逐条发送。向量只作 Context 的可重建本地派生代际，必须冻结 profile/capability/destination/grant/deletion/Cognition head，完整验证后原子切 active；旧 active 在崩溃或失败时继续可用。查询必须只在调用方给出的 exact eligible revision cut 内执行，不得建立 Query grant、未来 selector 或另一个 permission owner。
+- owner/consumer：UserControl 继续唯一拥有 profile/generation/credential；DataLifecycle 继续唯一拥有 remote grant；Cognition 继续唯一拥有 statement/head/deletion facts；Context 的 `CognitionVectorGeneration` 是向量代际与 eligibility recheck owner；`SqliteCognitionVectorStore` 只负责 SQLite 事务/claim/`vec_distance_cosine` mechanics；共享 OpenAI-compatible transport 继续唯一拥有 destination、deadline、redirect 与 response byte policy。没有把 grant、delete、profile 或 Cognition head 复制到 adapter/store/UI。
+- 裁决：在既有 owner 上做有界重构。LLM adapter 的 transport/security mechanics 抽成共享窄 transport，Embedding adapter 只保留一文档请求、模型/维度/有限非零向量校验和 L2 normalization；没有复制第二套 HTTP 安全代码。当前 consumer 一次只处理一个 statement，因此删除预建的 32-item batch/result wrapper 与 Query purpose 常量，不为 P2-02D 预建端口。
+
+### 实现与迁移
+
+- migration `0016_embedding_vector_generation.sql` forward-only append：把 role-aware profile 的 `limits_json` 精确升级为 LLM/Embedding 判别联合，迁移既有历史 LLM credential cleanup service，并建立 Context-owned generation/item 两表、单 BUILDING/ACTIVE partial indexes、claim/terminal/check constraints 与级联清理。`sqlite-vec@0.1.9` 在数据库打开时由唯一 Core connection 装载并通过 `vec_version()` 验证；向量保存在普通 BLOB，距离由 sqlite-vec SQL 计算，不建立第二数据库或本地模型 runtime。
+- Embedding profile 使用 `{kind:'EMBEDDING', dimension, timeoutMs}`；synthetic smoke 要求 response model、单 item/index、exact dimension、finite nonzero 全匹配。真实 rebuild 先冻结 exact active profile、capability/destination、permission id/generation、deletion generation、Cognition watermark/head digest/item count，再为每个当前 revision 建 durable MODEL-lane claim；发送前与写回前均重验同一 owner cut。
+- generation 只有完整 item count 验证通过才在一个事务内从 BUILDING 切 ACTIVE；同事务删除 RETIRED/FAILED 派生代际。失败时保留旧 ACTIVE，只保留最近一个 FAILED 诊断代际，避免每次 rebuild 永久累积向量 BLOB；Control Center 在 BUILDING 时轮询并显示 terminal error code，不把失败伪装成一直构建或空索引。
+- query 强制 exact watermark/head/deletion generation、dimension、有限非零 query vector、唯一 revision ids、100k id/16 MiB JSON/limit 1000 硬界，并在 SQL 中先与 `json_each` eligible set 等值连接再计算 cosine。备份/恢复明确丢弃向量 generation 并由用户显式重建；卸载清理同时读取当前 profile 和 canonical `uc_credential_cleanup_operations`，因此已被新 credential 替换的旧 secret 也不会成为孤岛。
+- Settings 提供独立 Embedding candidate→synthetic smoke→activate→exact grant→explicit rebuild 路径与双语状态；Reranker 仍保持 unavailable，直到 P2-04B 的首个真实 consumer。没有自动真实内容 egress、provider fallback、Transformers.js、本地模型/cache/runtime、Query selector 或未来 Agent adapter。
+
+### 审核发现与同根批次修复
+
+- 完整代码审核先冻结四个同根问题再批量修复：终态向量代际无界泄漏且失败 UI 不可见；Embedding port 预建未来 batch/query 能力；卸载只看当前 profile、漏掉 superseded credential owner；E2E 标题把零内容组合证据误写成完整非空生成证据。四项均修 canonical owner，没有加清理 wrapper、影子状态或放宽测试。
+- 成功激活、重复失败、失败后成功三条状态机测试证明终态代际有界；非空生成测试把真实 `OpenAiCompatibleEmbeddingAdapter`、注入 transport、owner claim、SQLite BLOB 与 cosine query 串成一条责任链。浏览器零内容用例只声明它证明 UI/composition/无正文 egress，不再冒充真实 statement generation。
+- 删除未消费的 batch/result/query 常量，复用共享 transport；无 compatibility adapter、双写/双读、fallback、TODO/FIXME/HACK、废弃注释或孤岛 export。production/validation 800 行硬门、bundle 450 KiB raw/140 KiB gzip 门和全部性能阈值均未提高。
+
+### 验证（2026-08-15，本地隔离环境）
+
+- `pnpm typecheck`、`pnpm build`、`git diff --check`：PASS；Control Center initial graph 436,904 bytes raw / 136,680 bytes gzip，bundle checker 7/7。
+- `pnpm test`：Connector 73/73、Core 686/686、Control Center 105/105，共 864/864。
+- `pnpm check:p1-global-invariants`：自测 20/20；P2 adverse Core 228 + Web 14；15/15 semantic mutation killed，其中新增 Embedding identity/role/credential/purpose、vector watermark/exact eligible/restore discard/terminal cleanup 与 superseded credential uninstall；最终 327 files / 1300 imports / 0 SCC，migration `0001`—`0016` 连续，embeddingVectorContract 六项全 true。
+- `pnpm test:e2e`：Chromium 53/53（4.9m，单 worker，无 retry/skip）。Embedding card 通过真实 TLS contract server完成 candidate→synthetic smoke→activate→exact grant→零内容原子 generation 并跨 reload 保持；LLM/权限/撤回/删除/history/directory/export/布局/缩放/a11y 全分母回归通过。
+- 固定性能全门逐项通过：8 GiB backup、300k Source/exact quote/32 concurrent samples、50k cascade、readonly Context、250k projection、200k Hive 与 Chromium 4/4。聚合首轮在 8 GiB 磁盘工作后出现一次 Source cold lag 78.38 ms（门为 75 ms）；未调阈值，隔离非 TTY 重跑同一完整 Source 分母为 cold 61.18 ms、hot 69.86 ms，cascade preview p99 约 292 ms、10k confirm p99 约 1.014 s，其余正式门均通过。该瞬时环境噪声不被改写成首轮全绿，也不构成代码绕过。
+
+### 未改变的外部边界
+
+- 全部验证只使用临时 data-dir、SQLite、内存/隔离 credential store、synthetic input 与 test TLS server；未读取真实用户内容，未修改当前用户 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
+- actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片为 P2-02D，在本记录点尚未开始。

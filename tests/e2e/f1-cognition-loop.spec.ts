@@ -358,20 +358,20 @@ async function activateSyntheticModel(
   grantProcessing = true,
 ): Promise<void> {
   await navigateTo(page, '/settings');
-  await page.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(
-    `${contract.baseUrl}/v1/chat/completions`,
-  );
-  await page.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
-  await page.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('clear');
-  await page.getByRole('button', { name: 'Save candidate', exact: true }).click();
-  await expect(page.getByText('Candidate saved.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
-  await expect(page.getByText('Synthetic smoke passed; ready to activate.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Activate', exact: true }).click();
-  await expect(page.getByText('Profile activated.', { exact: true })).toBeVisible();
+  const card = page.getByTestId('model-profile-llm');
+  await card.getByRole('textbox', { name: 'Endpoint URL', exact: true })
+    .fill(`${contract.baseUrl}/v1/chat/completions`);
+  await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
+  await card.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('clear');
+  await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
+  await expect(card.getByText('Candidate saved.', { exact: true })).toBeVisible();
+  await card.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
+  await expect(card.getByText('Synthetic smoke passed; ready to activate.', { exact: true })).toBeVisible();
+  await card.getByRole('button', { name: 'Activate', exact: true }).click();
+  await expect(card.getByText('Profile activated.', { exact: true })).toBeVisible();
   if (grantProcessing) {
-    await page.getByTestId('model-remote-grant-required').getByRole('button').click();
-    await expect(page.getByTestId('model-remote-granted')).toBeVisible();
+    await card.getByTestId('model-remote-grant-required').getByRole('button').click();
+    await expect(card.getByTestId('model-remote-granted')).toBeVisible();
   }
 }
 

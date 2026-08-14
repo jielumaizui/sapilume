@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   ModelDestinationPolicySchema,
+  ModelProfileLimitsSchema,
   ModelRoleSchema,
 } from '../../../modules/user-control/user-control-contract.js';
 
@@ -100,9 +101,7 @@ export const ModelProfileViewSchema = z
     destinationFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
     credentialSet: z.boolean(),
     credentialFingerprint: z.string().min(1).nullable(),
-    inputBudgetTokens: z.number().int().min(1),
-    outputBudgetTokens: z.number().int().min(1),
-    timeoutMs: z.number().int().min(1_000).max(120_000),
+    limits: ModelProfileLimitsSchema,
     capabilityFingerprint: z.string().min(1).nullable(),
     state: z.enum(['candidate', 'verified', 'active']),
     generation: z.number().int().min(1),
@@ -134,31 +133,51 @@ export const ModelProfilesOverviewResponseSchema = z
   .strict();
 export type ModelProfilesOverviewResponse = z.infer<typeof ModelProfilesOverviewResponseSchema>;
 
-export const ModelProfilePutCommandSchema = z
-  .object({
+const ModelProfileCredentialCommandSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('keep') }).strict(),
+  z.object({ action: z.literal('set'), secret: z.string().min(1).max(1024) }).strict(),
+  z.object({ action: z.literal('clear') }).strict(),
+]);
+
+const ModelProfileCommandBaseSchema = z.object({
     profileId: z.string().min(1).optional(),
     expectedGeneration: z.number().int().min(1).optional(),
     endpointUrl: z.string().min(1).max(2048),
     modelId: z.string().min(1).max(256),
-    credential: z.discriminatedUnion('action', [
-      z.object({ action: z.literal('keep') }).strict(),
-      z.object({ action: z.literal('set'), secret: z.string().min(1).max(1024) }).strict(),
-      z.object({ action: z.literal('clear') }).strict(),
-    ]),
+    credential: ModelProfileCredentialCommandSchema,
+});
+
+function requireProfileCasPair(command: {
+  readonly profileId?: string | undefined;
+  readonly expectedGeneration?: number | undefined;
+}, context: z.core.$RefinementCtx): void {
+  if ((command.profileId === undefined) !== (command.expectedGeneration === undefined)) {
+    context.addIssue({
+      code: 'custom',
+      message: 'profileId and expectedGeneration must be supplied together',
+      input: command,
+    });
+  }
+}
+
+export const ModelProfilePutCommandSchema = ModelProfileCommandBaseSchema
+  .extend({
     inputBudgetTokens: z.number().int().min(1).max(1_000_000),
     outputBudgetTokens: z.number().int().min(1).max(1_000_000),
     timeoutMs: z.number().int().min(1_000).max(120_000),
   })
   .strict()
-  .superRefine((command, context) => {
-    if ((command.profileId === undefined) !== (command.expectedGeneration === undefined)) {
-      context.addIssue({
-        code: 'custom',
-        message: 'profileId and expectedGeneration must be supplied together',
-      });
-    }
-  });
+  .superRefine(requireProfileCasPair);
 export type ModelProfilePutCommand = z.infer<typeof ModelProfilePutCommandSchema>;
+
+export const EmbeddingModelProfilePutCommandSchema = ModelProfileCommandBaseSchema
+  .extend({
+    dimension: z.number().int().min(1).max(16_384),
+    timeoutMs: z.number().int().min(1_000).max(120_000),
+  })
+  .strict()
+  .superRefine(requireProfileCasPair);
+export type EmbeddingModelProfilePutCommand = z.infer<typeof EmbeddingModelProfilePutCommandSchema>;
 
 /** Synthetic smoke: only built-in synthetic text ever leaves the process. */
 export const ModelProfileSmokeCommandSchema = z
@@ -177,3 +196,23 @@ export const ModelProfileActivateCommandSchema = z
   })
   .strict();
 export type ModelProfileActivateCommand = z.infer<typeof ModelProfileActivateCommandSchema>;
+
+const VectorGenerationSchema = z.object({
+  generationId: z.string().min(1),
+  profileId: z.string().min(1),
+  profileGeneration: z.number().int().min(1),
+  dimension: z.number().int().min(1).max(16_384),
+  expectedItemCount: z.number().int().nonnegative(),
+  status: z.enum(['BUILDING', 'ACTIVE', 'FAILED', 'RETIRED']),
+  lastErrorCode: z.string().nullable(),
+  createdAtMs: z.number().int().nonnegative(),
+  activatedAtMs: z.number().int().nonnegative().nullable(),
+}).strict();
+
+export const VectorIndexStatusResponseSchema = z.object({
+  readiness: z.enum(['UNAVAILABLE', 'BUILDING', 'CURRENT', 'STALE']),
+  active: VectorGenerationSchema.nullable(),
+  building: VectorGenerationSchema.nullable(),
+  failed: VectorGenerationSchema.nullable(),
+}).strict();
+export type VectorIndexStatusResponse = z.infer<typeof VectorIndexStatusResponseSchema>;

@@ -357,6 +357,8 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
   db.run(`UPDATE ct_context_packs SET invalidated_at_ms=coalesce(invalidated_at_ms, ?),
     invalidation_reason=coalesce(invalidation_reason,'RESTORED_EPOCH_CHANGED')`, now);
 
+  db.run('DELETE FROM app_cognition_vector_items');
+  db.run('DELETE FROM app_cognition_vector_generations');
   db.run('DELETE FROM app_projection_work_receipts');
   db.run('DELETE FROM app_gap_marker_projection_receipts');
   db.run('DELETE FROM app_source_metadata_fts');

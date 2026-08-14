@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import * as sqliteVec from 'sqlite-vec';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -6,6 +7,17 @@ export type SqliteValue = string | number | bigint | Buffer | null;
 
 const BACKUP_COPY_BATCH_BYTES = 8 * 1024 * 1024;
 const WRITER_PAGE_CACHE_KIB = 64 * 1024;
+const SQLITE_VEC_VERSION = 'v0.1.9';
+
+function loadVectorExtension(driver: Database.Database): void {
+  sqliteVec.load(driver);
+  const loaded = driver.prepare('SELECT vec_version() AS version').get() as {
+    version?: unknown;
+  };
+  if (loaded.version !== SQLITE_VEC_VERSION) {
+    throw new Error('SQLITE_VEC_VERSION_MISMATCH');
+  }
+}
 
 function backupPageBatch(pageSizeBytes: number): number {
   if (!Number.isSafeInteger(pageSizeBytes) || pageSizeBytes <= 0) {
@@ -38,6 +50,14 @@ export class SqliteDatabase {
   run(sql: string, ...parameters: SqliteValue[]): SqliteRunResult {
     const result = this.driver.prepare(sql).run(...parameters);
     return { changes: result.changes, lastInsertRowid: result.lastInsertRowid };
+  }
+
+  /** Prepares once for a bounded owner-local bulk insert/update inside a caller transaction. */
+  runMany(sql: string, rows: readonly (readonly SqliteValue[])[]): number {
+    const statement = this.driver.prepare(sql);
+    let changes = 0;
+    for (const row of rows) changes += statement.run(...row).changes;
+    return changes;
   }
 
   get<T>(sql: string, ...parameters: SqliteValue[]): T | undefined {
@@ -100,6 +120,7 @@ export function openDatabase(filePath: string, busyTimeoutMs: number): SqliteDat
     // sets; keep a fixed memory-bounded cache instead of moving the work into
     // another connection or weakening the maintenance responsiveness gates.
     driver.pragma(`cache_size = -${WRITER_PAGE_CACHE_KIB}`);
+    loadVectorExtension(driver);
     return new SqliteDatabase(driver);
   } catch (error) {
     driver.close();
@@ -111,6 +132,7 @@ export function openDatabase(filePath: string, busyTimeoutMs: number): SqliteDat
 export function openReadonlyDatabase(filePath: string, busyTimeoutMs: number): SqliteDatabase {
   const driver = new Database(filePath, { readonly: true, fileMustExist: true });
   try {
+    loadVectorExtension(driver);
     driver.pragma('foreign_keys = ON');
     driver.pragma('query_only = ON');
     driver.pragma(`busy_timeout = ${Math.trunc(busyTimeoutMs)}`);

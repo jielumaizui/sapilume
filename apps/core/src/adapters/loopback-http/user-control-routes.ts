@@ -5,11 +5,13 @@ import {
   ConfigurationChangesCommandSchema,
   ConfigurationHistoryResponseSchema,
   ConfigurationResetCommandSchema,
+  EmbeddingModelProfilePutCommandSchema,
   ModelProfileActivateCommandSchema,
   ModelProfilePutCommandSchema,
   ModelProfileResponseSchema,
   ModelProfilesOverviewResponseSchema,
   ModelProfileSmokeCommandSchema,
+  VectorIndexStatusResponseSchema,
 } from './contracts/user-control.js';
 import { AgentsCommandResponseSchema } from './contracts/system.js';
 import type { SendError, VerticalRouteContext } from './route-context.js';
@@ -46,6 +48,11 @@ import {
   UserControlEmptyCommandSchema,
   UserControlLocaleCommandSchema,
 } from '../../modules/user-control/user-control-contract.js';
+import {
+  VectorGenerationStale,
+  VectorGenerationUnavailable,
+  VectorRebuildInProgress,
+} from '../../modules/context/cognition-vector-generation.js';
 
 function userControlResponse(reply: FastifyReply, operation: () => UserControlState, sendError: SendError) {
   try { return UserControlCommandResponseSchema.parse({ userControl: operation() }); }
@@ -60,6 +67,7 @@ type UserControlRouteContext = VerticalRouteContext<
   | 'activityLog'
   | 'agentGateway'
   | 'configurationCatalog'
+  | 'cognitionVectorGeneration'
   | 'diagnosticsReadModel'
   | 'modelProfiles'
   | 'needsAttention'
@@ -233,7 +241,12 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
     const parsed = ModelProfilePutCommandSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
     try {
-      const profile = await options.modelProfiles.saveModelProfile({ ...parsed.data, role: 'LLM' });
+      const { inputBudgetTokens, outputBudgetTokens, timeoutMs, ...profileInput } = parsed.data;
+      const profile = await options.modelProfiles.saveModelProfile({
+        ...profileInput,
+        role: 'LLM',
+        limits: { kind: 'LLM', inputBudgetTokens, outputBudgetTokens, timeoutMs },
+      });
       options.activityLog.record(
         'MODEL_PROFILE_SAVED',
         'model_profile',
@@ -309,6 +322,127 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
       ) {
         return sendError(reply, 409, error.code);
       }
+      throw error;
+    }
+  });
+
+  app.get('/api/v1/model-profiles/embedding', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    return ModelProfileResponseSchema.parse({
+      profile: options.modelProfiles.currentModelProfile('EMBEDDING'),
+    });
+  });
+
+  app.put('/api/v1/model-profiles/embedding', async (request, reply) => {
+    const parsed = EmbeddingModelProfilePutCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
+    try {
+      const { dimension, timeoutMs, ...profileInput } = parsed.data;
+      const profile = await options.modelProfiles.saveModelProfile({
+        ...profileInput,
+        role: 'EMBEDDING',
+        limits: { kind: 'EMBEDDING', dimension, timeoutMs },
+      });
+      options.activityLog.record(
+        'MODEL_PROFILE_SAVED',
+        'model_profile',
+        profile.profileId,
+        `EMBEDDING candidate saved (generation ${profile.generation})`,
+      );
+      return ModelProfileResponseSchema.parse({ profile });
+    } catch (error) {
+      if (error instanceof ModelProfileEndpointInvalid) return sendError(reply, 400, error.code);
+      if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (error instanceof ModelProfileGenerationConflict) return sendError(reply, 409, error.code);
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/model-profiles/embedding/smoke', async (request, reply) => {
+    const parsed = ModelProfileSmokeCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
+    try {
+      const profile = await options.modelProfiles.smokeModelProfile(parsed.data);
+      options.activityLog.record(
+        'MODEL_PROFILE_VERIFIED',
+        'model_profile',
+        profile.profileId,
+        `EMBEDDING smoke passed (generation ${profile.generation})`,
+      );
+      return ModelProfileResponseSchema.parse({ profile });
+    } catch (error) {
+      if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
+        return sendError(reply, 404, error.code);
+      }
+      if (error instanceof ModelProfileGenerationConflict) return sendError(reply, 409, error.code);
+      if (error instanceof ModelProfileStateInvalid || error instanceof ModelCredentialMissing) {
+        return sendError(reply, 409, error.code);
+      }
+      if (
+        error instanceof CognitionModelTransientFailure ||
+        error instanceof CognitionModelPermanentFailure
+      ) {
+        options.activityLog.record(
+          'MODEL_PROFILE_SMOKE_FAILED',
+          'model_profile',
+          parsed.data.profileId,
+          `EMBEDDING smoke failed (${error.code})`,
+        );
+        return sendError(reply, 502, error.code);
+      }
+      if (error instanceof CognitionModelCallAborted) return sendError(reply, 409, error.code);
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/model-profiles/embedding/activate', async (request, reply) => {
+    const parsed = ModelProfileActivateCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
+    try {
+      const profile = await options.modelProfiles.activateModelProfile(parsed.data);
+      options.activityLog.record(
+        'MODEL_PROFILE_ACTIVATED',
+        'model_profile',
+        profile.profileId,
+        `EMBEDDING profile activated (generation ${profile.generation})`,
+      );
+      return ModelProfileResponseSchema.parse({ profile });
+    } catch (error) {
+      if (error instanceof ModelProfileUnknown) return sendError(reply, 404, error.code);
+      if (
+        error instanceof ModelProfileGenerationConflict ||
+        error instanceof ModelProfileVerificationStale
+      ) return sendError(reply, 409, error.code);
+      throw error;
+    }
+  });
+
+  app.get('/api/v1/vector-index', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    return VectorIndexStatusResponseSchema.parse(options.cognitionVectorGeneration.status());
+  });
+
+  app.post('/api/v1/vector-index/rebuild', async (request, reply) => {
+    if (!UserControlEmptyCommandSchema.safeParse(request.body).success) {
+      return sendError(reply, 400, 'VECTOR_REBUILD_COMMAND_INVALID');
+    }
+    try {
+      options.cognitionVectorGeneration.requestRebuild();
+      options.activityLog.record(
+        'VECTOR_REBUILD_REQUESTED',
+        'cognition_vector_generation',
+        'active',
+        'Embedding vector generation rebuild requested',
+      );
+      return VectorIndexStatusResponseSchema.parse(options.cognitionVectorGeneration.status());
+    } catch (error) {
+      if (
+        error instanceof VectorGenerationUnavailable ||
+        error instanceof VectorGenerationStale ||
+        error instanceof VectorRebuildInProgress
+      ) return sendError(reply, 409, error.code);
       throw error;
     }
   });

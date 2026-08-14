@@ -22,14 +22,15 @@ export class DataLifecycleClient {
   ): Promise<readonly DataUseOverview[]>;
   grantDataUse(
     useKind: 'MODEL_PROCESSING',
-    scope: {
+    scope: ({
       processingLocation: 'REMOTE';
       providerId: string;
       profileGeneration: number;
-      modelRole: string;
-      modelPurpose: string;
       destinationFingerprint: string;
-    },
+    } & (
+      | { modelRole: 'LLM'; modelPurpose: 'COGNITION_INTERPRETATION' }
+      | { modelRole: 'EMBEDDING'; modelPurpose: 'EMBEDDING_INDEX' }
+    )),
   ): Promise<readonly DataUseOverview[]>;
   grantDataUse(
     useKind: Exclude<DataUseOverview['useKind'], 'CONTEXT_DELIVERY' | 'MODEL_PROCESSING'>,

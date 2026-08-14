@@ -11,9 +11,8 @@ type Overview = ModelProfilesOverviewResponse['profiles'];
 
 /**
  * The three SapilumeModelRole cards (P2-02A), all driven by the real
- * GET /api/v1/model-profiles overview: the LLM card is fully functional;
- * EMBEDDING/RERANKER render their true stored state (unconfigured in this
- * build) instead of a static placeholder.
+ * GET /api/v1/model-profiles overview: LLM and Embedding are functional;
+ * RERANKER remains honest and unavailable until its first consumer.
  */
 export function ModelRolesPanel({ locale }: { locale: Locale }) {
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -37,8 +36,8 @@ export function ModelRolesPanel({ locale }: { locale: Locale }) {
   }
   return (
     <>
-      <ModelProfileCard locale={locale} initialProfile={overview.llm} />
-      <ModelRoleUnavailableCard locale={locale} role="EMBEDDING" profile={overview.embedding} />
+      <ModelProfileCard locale={locale} role="LLM" initialProfile={overview.llm} />
+      <ModelProfileCard locale={locale} role="EMBEDDING" initialProfile={overview.embedding} />
       <ModelRoleUnavailableCard locale={locale} role="RERANKER" profile={overview.reranker} />
     </>
   );

@@ -18,9 +18,7 @@ interface ProfileRow {
   destination_json: string;
   credential_ref: string | null;
   credential_fingerprint: string | null;
-  input_budget_tokens: number;
-  output_budget_tokens: number;
-  timeout_ms: number;
+  limits_json: string;
   capability_fingerprint: string | null;
   state: string;
   generation: number;
@@ -30,7 +28,7 @@ interface ProfileRow {
 
 const PROFILE_SELECT = `SELECT profile_id, model_role, adapter_kind, endpoint_url, model_id,
        destination_json, credential_ref, credential_fingerprint,
-       input_budget_tokens, output_budget_tokens, timeout_ms,
+       limits_json,
        capability_fingerprint, state,
        generation, created_at_ms, updated_at_ms
   FROM uc_cognition_model_profiles`;
@@ -54,10 +52,9 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
     const result = this.db.run(
       `INSERT INTO uc_cognition_model_profiles (
          profile_id, model_role, adapter_kind, endpoint_url, model_id, destination_json,
-         credential_ref, credential_fingerprint, input_budget_tokens,
-         output_budget_tokens, timeout_ms,
+         credential_ref, credential_fingerprint, limits_json,
          capability_fingerprint, state, generation, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       profile.profileId,
       profile.role,
       profile.adapterKind,
@@ -66,9 +63,7 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
       canonicalModelDestinationJson(profile.destination),
       profile.credentialRef,
       profile.credentialFingerprint,
-      profile.inputBudgetTokens,
-      profile.outputBudgetTokens,
-      profile.timeoutMs,
+      JSON.stringify(profile.limits),
       profile.capabilityFingerprint,
       profile.state,
       profile.generation,
@@ -94,9 +89,7 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
     destinationJson: string;
     credentialRef: string | null;
     credentialFingerprint: string | null;
-    inputBudgetTokens: number;
-    outputBudgetTokens: number;
-    timeoutMs: number;
+    limitsJson: string;
     expectedGeneration: number;
     credentialCleanup: import('../../modules/user-control/user-control.js').CredentialCleanupRequest | null;
   }): number | null {
@@ -105,7 +98,7 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
         `UPDATE uc_cognition_model_profiles
          SET endpoint_url = ?, model_id = ?, destination_json = ?,
              credential_ref = ?, credential_fingerprint = ?,
-             input_budget_tokens = ?, output_budget_tokens = ?, timeout_ms = ?,
+             limits_json = ?,
              state = 'candidate', generation = generation + 1, updated_at_ms = ?,
              capability_fingerprint = NULL
          WHERE profile_id = ? AND state IN ('candidate', 'verified', 'active') AND generation = ?`,
@@ -114,9 +107,7 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
         input.destinationJson,
         input.credentialRef,
         input.credentialFingerprint,
-        input.inputBudgetTokens,
-        input.outputBudgetTokens,
-        input.timeoutMs,
+        input.limitsJson,
         Date.now(),
         input.profileId,
         input.expectedGeneration,
@@ -326,6 +317,12 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
   }
 
   private toProfile(row: ProfileRow): CognitionModelProfile {
+    let limits: unknown;
+    try {
+      limits = JSON.parse(row.limits_json);
+    } catch {
+      throw new UserControlStateCorrupt();
+    }
     const parsed = CognitionModelProfileSchema.safeParse({
       profileId: row.profile_id,
       role: row.model_role,
@@ -335,9 +332,7 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
       destination: parseModelDestinationJson(row.destination_json),
       credentialRef: row.credential_ref,
       credentialFingerprint: row.credential_fingerprint,
-      inputBudgetTokens: row.input_budget_tokens,
-      outputBudgetTokens: row.output_budget_tokens,
-      timeoutMs: row.timeout_ms,
+      limits,
       capabilityFingerprint: row.capability_fingerprint,
       state: row.state,
       generation: row.generation,

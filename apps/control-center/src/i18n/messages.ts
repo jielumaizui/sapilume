@@ -658,11 +658,26 @@ export const STRINGS = {
     zh: '配置一个 OpenAI-compatible 端点作为认知模型：只接受 HTTPS 远程地址（本机 http 不被接受），目标策略在保存时冻结。保存候选后先用合成输入验证，再激活。',
     en: 'Configure one OpenAI-compatible endpoint as the cognition model. Only HTTPS remote addresses are accepted (loopback http is refused); the destination policy is frozen at save time. Save the candidate, verify it with synthetic input, then activate.',
   },
+  settingsEmbeddingTitle: { zh: 'Embedding 索引', en: 'Embedding index' },
+  settingsEmbeddingDescription: {
+    zh: '配置一个 OpenAI-compatible Embedding 端点，为本地认知索引生成向量。只接受 HTTPS 远程地址，保存后先用合成文本验证，再激活并单独授权真实内容与显式重建。',
+    en: 'Configure an OpenAI-compatible Embedding endpoint for the local cognition index. Only HTTPS remote addresses are accepted; verify with synthetic text, then activate, grant real-content processing separately, and rebuild explicitly.',
+  },
   settingsModelEndpointLabel: { zh: '端点 URL', en: 'Endpoint URL' },
   settingsModelEndpointHint: {
     zh: '完整的 /v1/chat/completions 地址；不带查询、片段或用户信息。',
     en: 'Full /v1/chat/completions URL; no query, fragment or user info.',
   },
+  settingsEmbeddingEndpointHint: {
+    zh: '完整的 /v1/embeddings 地址；不带查询、片段或用户信息。',
+    en: 'Full /v1/embeddings URL; no query, fragment or user info.',
+  },
+  settingsEmbeddingDimensionLabel: { zh: '向量维度', en: 'Vector dimension' },
+  settingsEmbeddingVectorLabel: { zh: '本地向量：', en: 'Local vectors: ' },
+  settingsEmbeddingVectorFailure: { zh: '最近重建失败：{code}', en: 'Last rebuild failed: {code}' },
+  settingsEmbeddingRebuild: { zh: '重建向量', en: 'Rebuild vectors' },
+  settingsEmbeddingRebuildStarted: { zh: '向量重建已开始。', en: 'Vector rebuild started.' },
+  settingsEmbeddingRebuildCompleted: { zh: '向量重建已完成。', en: 'Vector rebuild completed.' },
   settingsModelIdLabel: { zh: '模型 ID', en: 'Model ID' },
   settingsModelCredentialLabel: { zh: '凭据', en: 'Credential' },
   settingsModelCredentialSet: {
@@ -707,7 +722,7 @@ export const STRINGS = {
     en: 'Remote processing is granted for the current profile and generation.',
   },
   settingsModelRoleUnavailable: {
-    zh: '此角色在当前版本没有模型消费者，保持未配置；Embedding/Reranker 设置随其首个真实消费者一同到来。',
+    zh: '此角色在当前版本没有模型消费者，保持未配置；Reranker 设置随其首个真实消费者一同到来。',
     en: 'This role has no model consumer in this build and stays unconfigured; its settings arrive with the first real consumer.',
   },
   settingsModelSmokeHint: {

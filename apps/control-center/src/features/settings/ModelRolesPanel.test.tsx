@@ -26,9 +26,7 @@ const LLM_PROFILE: ModelProfileView = {
   destinationFingerprint: `sha256:${'d'.repeat(64)}`,
   credentialSet: true,
   credentialFingerprint: 'sha256:fixture-only',
-  inputBudgetTokens: 8_192,
-  outputBudgetTokens: 1_536,
-  timeoutMs: 45_000,
+  limits: { kind: 'LLM', inputBudgetTokens: 8_192, outputBudgetTokens: 1_536, timeoutMs: 45_000 },
   capabilityFingerprint: 'sha256:capability',
   state: 'active',
   generation: 4,
@@ -47,6 +45,9 @@ describe('ModelRolesPanel', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({
+      readiness: 'UNAVAILABLE', active: null, building: null, failed: null,
+    });
   });
 
   afterEach(async () => {

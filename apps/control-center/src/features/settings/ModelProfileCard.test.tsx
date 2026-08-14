@@ -28,9 +28,7 @@ const ACTIVE_PROFILE: ModelProfileView = {
   destinationFingerprint: `sha256:${'d'.repeat(64)}`,
   credentialSet: true,
   credentialFingerprint: 'sha256:fixture-only',
-  inputBudgetTokens: 8_192,
-  outputBudgetTokens: 1_536,
-  timeoutMs: 45_000,
+  limits: { kind: 'LLM', inputBudgetTokens: 8_192, outputBudgetTokens: 1_536, timeoutMs: 45_000 },
   capabilityFingerprint: 'sha256:capability',
   state: 'active',
   generation: 4,
@@ -53,6 +51,16 @@ const VERIFIED_PROFILE: ModelProfileView = {
 };
 const GRANTED_PROFILE: ModelProfileView = {
   ...ACTIVE_PROFILE,
+  remoteProcessingGranted: true,
+};
+const EMBEDDING_PROFILE: ModelProfileView = {
+  ...ACTIVE_PROFILE,
+  profileId: 'embedding-primary',
+  role: 'EMBEDDING',
+  endpointUrl: 'https://models.example.com/v1/embeddings',
+  modelId: 'embed-v1',
+  destination: { ...ACTIVE_PROFILE.destination, basePath: '/v1/embeddings' },
+  limits: { kind: 'EMBEDDING', dimension: 1536, timeoutMs: 30_000 },
   remoteProcessingGranted: true,
 };
 
@@ -106,6 +114,7 @@ describe('ModelProfileCard', () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     await act(async () => root.unmount());
     container.remove();
     vi.restoreAllMocks();
@@ -113,7 +122,7 @@ describe('ModelProfileCard', () => {
 
   it('renders every persisted non-secret field from the initial profile', () => {
     const markup = renderToStaticMarkup(
-      <ModelProfileCard locale="en" initialProfile={ACTIVE_PROFILE} />,
+      <ModelProfileCard locale="en" role="LLM" initialProfile={ACTIVE_PROFILE} />,
     );
 
     expect(markup).toContain('value="https://models.example.com/v1/chat/completions"');
@@ -129,7 +138,7 @@ describe('ModelProfileCard', () => {
     const save = vi.spyOn(userControlClient, 'saveLlmModelProfile')
       .mockResolvedValue(CANDIDATE_PROFILE);
     await act(async () => root.render(
-      <ModelProfileCard locale="en" initialProfile={null} />,
+      <ModelProfileCard locale="en" role="LLM" initialProfile={null} />,
     ));
 
     await change(control(container, 'Endpoint URL'), ACTIVE_PROFILE.endpointUrl);
@@ -162,7 +171,7 @@ describe('ModelProfileCard', () => {
     const reload = vi.spyOn(userControlClient, 'llmModelProfile')
       .mockResolvedValue(GRANTED_PROFILE);
     await act(async () => root.render(
-      <ModelProfileCard locale="en" initialProfile={CANDIDATE_PROFILE} />,
+      <ModelProfileCard locale="en" role="LLM" initialProfile={CANDIDATE_PROFILE} />,
     ));
 
     await click(button(container, 'Test with synthetic input'));
@@ -192,7 +201,7 @@ describe('ModelProfileCard', () => {
     const save = vi.spyOn(userControlClient, 'saveLlmModelProfile')
       .mockResolvedValue(CANDIDATE_PROFILE);
     await act(async () => root.render(
-      <ModelProfileCard locale="en" initialProfile={CANDIDATE_PROFILE} />,
+      <ModelProfileCard locale="en" role="LLM" initialProfile={CANDIDATE_PROFILE} />,
     ));
 
     await click(button(container, 'Test with synthetic input'));
@@ -209,5 +218,55 @@ describe('ModelProfileCard', () => {
       credential: { action: 'clear' },
     }));
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('renders Embedding limits and starts only the explicit local vector rebuild', async () => {
+    vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({
+      readiness: 'CURRENT', active: null, building: null, failed: null,
+    });
+    const rebuild = vi.spyOn(userControlClient, 'rebuildVectorIndex').mockResolvedValue({
+      readiness: 'BUILDING', active: null, building: null, failed: null,
+    });
+    await act(async () => root.render(
+      <ModelProfileCard locale="en" role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />,
+    ));
+    expect(control<HTMLInputElement>(container, 'Vector dimension').value).toBe('1536');
+    expect(container.querySelector('[aria-label="Input budget (tokens)"]')).toBeNull();
+    await click(button(container, 'Rebuild vectors'));
+    expect(rebuild).toHaveBeenCalledOnce();
+    expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent)
+      .toContain('BUILDING');
+  });
+
+  it('polls a building vector generation and surfaces its terminal failure', async () => {
+    vi.useFakeTimers();
+    const failed = {
+      generationId: 'generation-failed',
+      profileId: EMBEDDING_PROFILE.profileId,
+      profileGeneration: EMBEDDING_PROFILE.generation,
+      dimension: 1536,
+      expectedItemCount: 2,
+      status: 'FAILED' as const,
+      lastErrorCode: 'MODEL_OUTPUT_INVALID',
+      createdAtMs: 1,
+      activatedAtMs: null,
+    };
+    const status = vi.spyOn(userControlClient, 'vectorIndexStatus')
+      .mockResolvedValueOnce({ readiness: 'BUILDING', active: null, building: null, failed: null })
+      .mockResolvedValueOnce({ readiness: 'UNAVAILABLE', active: null, building: null, failed });
+    await act(async () => {
+      root.render(
+        <ModelProfileCard locale="en" role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />,
+      );
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+      await Promise.resolve();
+    });
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent)
+      .toContain('Last rebuild failed: MODEL_OUTPUT_INVALID');
+    vi.useRealTimers();
   });
 });

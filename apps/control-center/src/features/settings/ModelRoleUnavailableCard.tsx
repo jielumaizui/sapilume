@@ -4,13 +4,11 @@ import { translate as t } from '../../i18n';
 import styles from './settings.module.css';
 
 /**
- * The EMBEDDING/RERANKER role card (P2-02A): the shared role-card surface
- * rendering the role's true stored state from the profiles overview —
- * unconfigured in this build (no consumer), never a fake control.
+ * Renders a role that deliberately has no consumer yet, without a fake control.
  */
 export function ModelRoleUnavailableCard({ locale, role, profile }: {
   locale: Locale;
-  role: 'EMBEDDING' | 'RERANKER';
+  role: 'RERANKER';
   profile: ModelProfileView | null;
 }) {
   return (

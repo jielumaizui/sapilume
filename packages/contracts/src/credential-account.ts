@@ -33,12 +33,18 @@ export function agentBindingCredentialAccount(dataDir: string, agentType: string
  * secret's SHA-256 fingerprint; the secret itself never leaves the OS
  * credential store.
  */
-export const LLM_PROFILE_CREDENTIAL_SERVICE = 'com.sapilume.cognition-model.llm';
+export function modelProfileCredentialService(role: 'LLM' | 'EMBEDDING'): string {
+  return `com.sapilume.cognition-model.${role.toLowerCase()}`;
+}
 
 /** Immutable credential version inside one profile namespace. */
-export function llmProfileCredentialAccount(profileId: string, credentialVersionId: string): string {
+export function modelProfileCredentialAccount(
+  role: 'LLM' | 'EMBEDDING',
+  profileId: string,
+  credentialVersionId: string,
+): string {
   if (profileId.length === 0 || !/^[a-zA-Z0-9-]+$/.test(credentialVersionId)) {
     throw new Error('Sapilume model credential account requires canonical profile and version ids');
   }
-  return `llm-${profileId}-${credentialVersionId}`;
+  return `${role.toLowerCase()}-${profileId}-${credentialVersionId}`;
 }

@@ -6,10 +6,15 @@ import {
 } from '../modules/cognition/cognition-model-port.js';
 import { COGNITION_INTERPRETATION_MODEL_PURPOSE } from '../modules/cognition/cognition-contract.js';
 import type { DataEligibilityPort } from '../modules/data-lifecycle/data-lifecycle.js';
+import {
+  EMBEDDING_INDEX_MODEL_PURPOSE,
+  type EmbeddingModelPort,
+} from '../modules/context/embedding-model-port.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import {
   canonicalModelDestinationJson,
   type ModelDestinationPolicy,
+  type ModelProfileLimits,
   type ModelRole,
 } from '../modules/user-control/user-control-contract.js';
 import {
@@ -33,9 +38,7 @@ export interface ModelProfileView {
   readonly destinationFingerprint: string;
   readonly credentialSet: boolean;
   readonly credentialFingerprint: string | null;
-  readonly inputBudgetTokens: number;
-  readonly outputBudgetTokens: number;
-  readonly timeoutMs: number;
+  readonly limits: ModelProfileLimits;
   readonly capabilityFingerprint: string | null;
   readonly state: 'candidate' | 'verified' | 'active';
   readonly generation: number;
@@ -126,6 +129,14 @@ export type CognitionModelAdapterFactory = (input: {
   outputBudgetTokens: number;
 }) => CognitionModelPort;
 
+export type EmbeddingModelAdapterFactory = (input: {
+  endpointUrl: string;
+  modelId: string;
+  credentialSecret: string | null;
+  destination: ModelDestinationPolicy;
+  dimension: number;
+}) => EmbeddingModelPort;
+
 /** AUTO token formula (plan §9.5): the F1-06 distillation.* keys own the constants. */
 export {
   AUTO_OUTPUT_RESERVE_TOKENS,
@@ -167,9 +178,7 @@ function capabilityFingerprintOf(profile: CognitionModelProfile): string {
     adapterKind: profile.adapterKind,
     destination: canonicalModelDestinationJson(profile.destination),
     modelId: profile.modelId,
-    inputBudgetTokens: profile.inputBudgetTokens,
-    outputBudgetTokens: profile.outputBudgetTokens,
-    timeoutMs: profile.timeoutMs,
+    limits: profile.limits,
   }), 'utf8').digest('hex')}`;
 }
 
@@ -178,8 +187,8 @@ function capabilityFingerprintOf(profile: CognitionModelProfile): string {
  * synthetic structured-output smoke and activation. The secret only ever
  * enters the SecureCredentialStore; SQLite keeps the account reference and
  * the irreversible fingerprint. Smoke never activates and activation never
- * creates a DataUse grant; a failed activation keeps the old active. The LLM
- * role is the only real consumer; EMBEDDING/RERANKER have no save path.
+ * creates a DataUse grant; a failed activation keeps the old active. LLM and
+ * Embedding are live consumers; RERANKER remains unavailable until P2-04B.
  */
 export class ModelProfileService {
   constructor(
@@ -187,19 +196,24 @@ export class ModelProfileService {
       userControl: UserControl;
       dataLifecycle: DataEligibilityPort;
       credentials: SecureCredentialStore;
-      credentialService: string;
-      credentialAccountFor: (profileId: string, credentialVersionId: string) => string;
+      credentialServiceFor: (role: 'LLM' | 'EMBEDDING') => string;
+      credentialAccountFor: (
+        role: 'LLM' | 'EMBEDDING',
+        profileId: string,
+        credentialVersionId: string,
+      ) => string;
       /** F1-06: activation re-checks the AUTO floor with the effective reserves. */
       distillationReserves: () => {
         readonly systemReserveTokens: number;
         readonly outputReserveTokens: number;
       };
-      adapterFactory: CognitionModelAdapterFactory;
+      cognitionAdapterFactory: CognitionModelAdapterFactory;
+      embeddingAdapterFactory: EmbeddingModelAdapterFactory;
     },
   ) {}
 
-  private requireSupportedRole(role: ModelRole): void {
-    if (role !== 'LLM') throw new ModelRoleUnsupported(role);
+  private requireSupportedRole(role: ModelRole): asserts role is 'LLM' | 'EMBEDDING' {
+    if (role === 'RERANKER') throw new ModelRoleUnsupported(role);
   }
 
   /**
@@ -231,12 +245,14 @@ export class ModelProfileService {
     endpointUrl: string;
     modelId: string;
     credential: ModelProfileCredentialCommand;
-    inputBudgetTokens: number;
-    outputBudgetTokens: number;
-    timeoutMs: number;
+    limits: ModelProfileLimits;
   }): Promise<ModelProfileView> {
     this.requireSupportedRole(input.role);
-    const { credentials, credentialService, credentialAccountFor } = this.dependencies;
+    if (input.limits.kind !== input.role) {
+      throw new ModelProfileStateInvalid('the role and limits kind must match');
+    }
+    const { credentials, credentialServiceFor, credentialAccountFor } = this.dependencies;
+    const credentialService = credentialServiceFor(input.role);
     const profileId = input.profileId ?? randomUUID();
     const existing =
       input.profileId === undefined
@@ -264,7 +280,7 @@ export class ModelProfileService {
       credentialRef = existing.credentialRef;
       credentialFingerprint = existing.credentialFingerprint;
     } else if (input.credential.action === 'set') {
-      credentialRef = credentialAccountFor(profileId, randomUUID());
+      credentialRef = credentialAccountFor(input.role, profileId, randomUUID());
       await credentials.create(credentialService, credentialRef, input.credential.secret);
       storedNewSecret = true;
       credentialFingerprint = fingerprintOf(input.credential.secret);
@@ -290,9 +306,7 @@ export class ModelProfileService {
         modelId: input.modelId,
         credentialRef,
         credentialFingerprint,
-        inputBudgetTokens: input.inputBudgetTokens,
-        outputBudgetTokens: input.outputBudgetTokens,
-        timeoutMs: input.timeoutMs,
+        limits: input.limits,
         credentialCleanup: cleanup,
       });
       if (cleanup !== null) {
@@ -353,27 +367,37 @@ export class ModelProfileService {
     let credentialSecret: string | null = null;
     if (profile.credentialRef !== null) {
       credentialSecret = await this.dependencies.credentials.read(
-        this.dependencies.credentialService,
+        this.dependencies.credentialServiceFor(profile.role),
         profile.credentialRef,
       );
       if (credentialSecret === null) {
         throw new ModelCredentialMissing();
       }
     }
-    const adapter = this.dependencies.adapterFactory({
-      endpointUrl: profile.endpointUrl,
-      modelId: profile.modelId,
-      credentialSecret,
-      destination: profile.destination,
-      inputBudgetTokens: profile.inputBudgetTokens,
-      outputBudgetTokens: profile.outputBudgetTokens,
-    });
-    // The call never holds a SQLite transaction and only synthetic text
-    // leaves the process; adapter failures propagate as classified errors.
-    await adapter.interpret(buildProfileSmokeRequest(randomUUID()), {
-      deadlineMs: Date.now() + profile.timeoutMs,
+    const callOptions = {
+      deadlineMs: Date.now() + profile.limits.timeoutMs,
       signal: new AbortController().signal,
-    });
+    };
+    if (profile.limits.kind === 'LLM') {
+      const adapter = this.dependencies.cognitionAdapterFactory({
+        endpointUrl: profile.endpointUrl,
+        modelId: profile.modelId,
+        credentialSecret,
+        destination: profile.destination,
+        inputBudgetTokens: profile.limits.inputBudgetTokens,
+        outputBudgetTokens: profile.limits.outputBudgetTokens,
+      });
+      await adapter.interpret(buildProfileSmokeRequest(randomUUID()), callOptions);
+    } else {
+      const adapter = this.dependencies.embeddingAdapterFactory({
+        endpointUrl: profile.endpointUrl,
+        modelId: profile.modelId,
+        credentialSecret,
+        destination: profile.destination,
+        dimension: profile.limits.dimension,
+      });
+      await adapter.embed('sapilume synthetic embedding smoke v1', callOptions);
+    }
     const verified = this.dependencies.userControl.markCognitionModelProfileVerified({
       profileId: profile.profileId,
       expectedGeneration: profile.generation,
@@ -406,15 +430,17 @@ export class ModelProfileService {
     if (profile.state !== 'verified') {
       throw new ModelProfileVerificationStale(input.profileId);
     }
-    const reserves = this.dependencies.distillationReserves();
-    if (
-      effectiveAutoInputTokens(
-        profile.inputBudgetTokens,
-        reserves.systemReserveTokens,
-        reserves.outputReserveTokens,
-      ) < MIN_EFFECTIVE_INPUT_TOKENS
-    ) {
-      throw new ModelContextCapabilityInsufficient(input.profileId);
+    if (profile.limits.kind === 'LLM') {
+      const reserves = this.dependencies.distillationReserves();
+      if (
+        effectiveAutoInputTokens(
+          profile.limits.inputBudgetTokens,
+          reserves.systemReserveTokens,
+          reserves.outputReserveTokens,
+        ) < MIN_EFFECTIVE_INPUT_TOKENS
+      ) {
+        throw new ModelContextCapabilityInsufficient(input.profileId);
+      }
     }
     const activated = this.dependencies.userControl.activateCognitionModelProfile({
       profileId: profile.profileId,
@@ -447,7 +473,9 @@ export class ModelProfileService {
         provider: profile.profileId,
         profileGeneration: profile.generation,
         modelRole: profile.role,
-        modelPurpose: COGNITION_INTERPRETATION_MODEL_PURPOSE,
+        modelPurpose: profile.role === 'LLM'
+          ? COGNITION_INTERPRETATION_MODEL_PURPOSE
+          : EMBEDDING_INDEX_MODEL_PURPOSE,
         destinationFingerprint: modelDestinationFingerprint(profile.destination),
       }),
     }).eligible;
@@ -468,9 +496,7 @@ export class ModelProfileService {
       destinationFingerprint: modelDestinationFingerprint(profile.destination),
       credentialSet: profile.credentialRef !== null,
       credentialFingerprint: profile.credentialFingerprint,
-      inputBudgetTokens: profile.inputBudgetTokens,
-      outputBudgetTokens: profile.outputBudgetTokens,
-      timeoutMs: profile.timeoutMs,
+      limits: profile.limits,
       capabilityFingerprint: profile.capabilityFingerprint,
       state: profile.state,
       generation: profile.generation,

@@ -21,7 +21,13 @@ const suites = [
     'src/composition/export-composer.test.ts',
     'src/adapters/loopback-http/export-routes.test.ts',
     'src/adapters/cognition-model/openai-compatible-adapter.test.ts',
+    'src/adapters/remote-model/openai-compatible-embedding-adapter.test.ts',
     'src/application/model-profiles.test.ts',
+    'src/adapters/loopback-http/data-lifecycle-model-purpose.test.ts',
+    'src/adapters/sqlite/global-schema-embedding-migration.test.ts',
+    'src/modules/context/cognition-vector-generation.test.ts',
+    'src/composition/backup-restore.test.ts',
+    'src/composition/uninstall-credential-cleanup.test.ts',
     'src/modules/cognition/cognition-model-permission.test.ts',
   ]],
   ['@sapilume/control-center', [

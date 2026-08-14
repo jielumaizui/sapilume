@@ -17,6 +17,7 @@ type StackBoundServerOptions = Pick<ControlCenterServerOptions,
   | 'sourceEvidence'
   | 'cognition'
   | 'cognitionLexicalIndex'
+  | 'cognitionVectorGeneration'
   | 'context'
   | 'sourceLibraryReadModel'
   | 'cognitionWorkshopReadModel'
@@ -48,6 +49,7 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     sourceEvidence: stack.sourceEvidence,
     cognition: stack.cognition,
     cognitionLexicalIndex: stack.cognitionLexicalIndex,
+    cognitionVectorGeneration: stack.cognitionVectorGeneration,
     context: stack.context,
     sourceLibraryReadModel: stack.sourceLibraryReadModel,
     cognitionWorkshopReadModel: stack.cognitionWorkshopReadModel,

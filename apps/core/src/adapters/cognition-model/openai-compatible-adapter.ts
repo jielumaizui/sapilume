@@ -1,13 +1,10 @@
 import { z } from 'zod';
 import {
-  freezeModelDestination,
-  modelDestinationMatches,
   type ModelDestinationPolicy,
 } from '../../modules/user-control/user-control-contract.js';
 import {
   COGNITION_MODEL_MAX_STRUCTURED_REPAIRS,
   COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET,
-  CognitionModelCallAborted,
   CognitionModelPermanentFailure,
   CognitionModelTransientFailure,
   type CognitionInterpretationBatch,
@@ -20,6 +17,12 @@ import {
   CognitionInterpretationBatchSchema,
   createCognitionInterpretationBatchJsonSchema,
 } from './model-output-schema.js';
+import {
+  assertOpenAiCompatibleTransportConfig,
+  postOpenAiCompatibleJson,
+  REMOTE_MODEL_MAX_RESPONSE_BYTES,
+  type ModelTransport,
+} from '../remote-model/openai-compatible-transport.js';
 
 /**
  * The bounded OpenAI-compatible CognitionModel adapter (implementation plan
@@ -32,14 +35,7 @@ import {
  * owner retries) or permanent (definite).
  */
 
-/** The outbound seam; production uses global fetch, tests inject a bounded fake. */
-export type ModelTransport = (url: string, init: {
-  method: string;
-  headers: Record<string, string>;
-  body: string;
-  signal: AbortSignal;
-  redirect: 'manual';
-}) => Promise<Response>;
+export type { ModelTransport } from '../remote-model/openai-compatible-transport.js';
 
 export interface OpenAiCompatibleAdapterConfig {
   /** The profile's complete /v1/chat/completions URL. */
@@ -70,7 +66,7 @@ interface ChatMessage {
   readonly content: string;
 }
 
-export const COGNITION_MODEL_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+export const COGNITION_MODEL_MAX_RESPONSE_BYTES = REMOTE_MODEL_MAX_RESPONSE_BYTES;
 export const COGNITION_MODEL_MAX_RESPONSE_CHOICES = 8;
 export const COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES = 1024 * 1024;
 
@@ -96,97 +92,12 @@ type OutputValidation =
   | { readonly ok: true; readonly batch: CognitionInterpretationBatch }
   | { readonly ok: false; readonly issues: readonly string[] };
 
-const DEADLINE_ABORT_REASON = 'sapilume-model-deadline';
-const RESPONSE_TOO_LARGE_ABORT_REASON = 'sapilume-model-response-too-large';
-
-function responseTooLarge(): CognitionModelPermanentFailure {
-  return new CognitionModelPermanentFailure(
-    'MODEL_RESPONSE_TOO_LARGE',
-    'the endpoint response exceeded the transport resource limit',
-  );
-}
-
-function discardResponseBody(response: Response): void {
-  void response.body?.cancel().catch(() => undefined);
-}
-
-async function readBoundedResponseText(
-  response: Response,
-  controller: AbortController,
-): Promise<string> {
-  const declaredLength = response.headers.get('content-length');
-  if (declaredLength !== null) {
-    const parsedLength = /^\d+$/.test(declaredLength) ? Number(declaredLength) : Number.NaN;
-    if (
-      !Number.isSafeInteger(parsedLength) ||
-      parsedLength < 0 ||
-      parsedLength > COGNITION_MODEL_MAX_RESPONSE_BYTES
-    ) {
-      controller.abort(RESPONSE_TOO_LARGE_ABORT_REASON);
-      throw responseTooLarge();
-    }
-  }
-
-  if (response.body === null) return '';
-  const reader = response.body.getReader();
-  let bytes = Buffer.allocUnsafe(8 * 1024);
-  let byteLength = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      const nextLength = byteLength + value.byteLength;
-      if (nextLength > COGNITION_MODEL_MAX_RESPONSE_BYTES) {
-        controller.abort(RESPONSE_TOO_LARGE_ABORT_REASON);
-        await reader.cancel(RESPONSE_TOO_LARGE_ABORT_REASON).catch(() => undefined);
-        throw responseTooLarge();
-      }
-      if (nextLength > bytes.byteLength) {
-        const expanded = Buffer.allocUnsafe(
-          Math.min(
-            COGNITION_MODEL_MAX_RESPONSE_BYTES,
-            Math.max(nextLength, bytes.byteLength * 2),
-          ),
-        );
-        bytes.copy(expanded, 0, 0, byteLength);
-        bytes = expanded;
-      }
-      bytes.set(value, byteLength);
-      byteLength = nextLength;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, byteLength));
-  } catch {
-    throw new CognitionModelPermanentFailure(
-      'MODEL_OUTPUT_INVALID',
-      'the endpoint response was not valid UTF-8',
-    );
-  }
-}
-
 export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort {
   private readonly totalAttempts: number;
   private readonly maxStructuredRepairs: number;
-  private readonly transport: ModelTransport;
 
   constructor(private readonly adapterConfig: OpenAiCompatibleAdapterConfig) {
-    if (freezeModelDestination(adapterConfig.endpointUrl) === null) {
-      throw new CognitionModelPermanentFailure(
-        'MODEL_ENDPOINT_INVALID',
-        'endpoint must be a complete HTTPS /v1/chat/completions URL without query, fragment or userinfo',
-      );
-    }
-    if (!modelDestinationMatches(adapterConfig.endpointUrl, adapterConfig.destination)) {
-      throw new CognitionModelPermanentFailure(
-        'MODEL_DESTINATION_DRIFT',
-        'the endpoint no longer matches the frozen destination policy; refusing before any body is sent',
-      );
-    }
-    this.transport = adapterConfig.transport ?? ((url, init) => fetch(url, init));
+    assertOpenAiCompatibleTransportConfig(adapterConfig);
     if (
       adapterConfig.modelId.trim().length === 0 ||
       !Number.isInteger(adapterConfig.inputBudgetTokens) ||
@@ -395,126 +306,38 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
     request: CognitionModelRequest,
     options: CognitionModelCallOptions,
   ): Promise<string> {
-    if (options.signal.aborted) {
-      throw new CognitionModelCallAborted();
-    }
-    const remainingMs = options.deadlineMs - Date.now();
-    if (remainingMs <= 0) {
-      throw new CognitionModelTransientFailure(
-        'MODEL_REQUEST_TIMEOUT',
-        'the model call deadline has passed',
-      );
-    }
-    const controller = new AbortController();
-    const onCallerAbort = (): void => controller.abort();
-    options.signal.addEventListener('abort', onCallerAbort, { once: true });
-    const timer = setTimeout(() => controller.abort(DEADLINE_ABORT_REASON), remainingMs);
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
-    if (this.adapterConfig.credentialSecret !== null) {
-      headers['authorization'] = `Bearer ${this.adapterConfig.credentialSecret}`;
-    }
-    // The send-time fence: the URL must still equal the frozen destination
-    // before any request body leaves the process.
-    if (!modelDestinationMatches(this.adapterConfig.endpointUrl, this.adapterConfig.destination)) {
-      throw new CognitionModelPermanentFailure(
-        'MODEL_DESTINATION_DRIFT',
-        'the endpoint drifted from the frozen destination policy before send',
-      );
-    }
-    try {
-      const response = await this.transport(this.adapterConfig.endpointUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model: this.adapterConfig.modelId,
-          messages,
-          temperature: 0,
-          stream: false,
-          max_tokens: this.adapterConfig.outputBudgetTokens,
-          response_format: {
-            type: 'json_schema',
-            json_schema: {
-              name: 'sapilume_cognition_interpretation_batch',
-              strict: true,
-              schema: createCognitionInterpretationBatchJsonSchema(request),
-            },
+    const envelope = await postOpenAiCompatibleJson(
+      this.adapterConfig,
+      {
+        model: this.adapterConfig.modelId,
+        messages,
+        temperature: 0,
+        stream: false,
+        max_tokens: this.adapterConfig.outputBudgetTokens,
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'sapilume_cognition_interpretation_batch',
+            strict: true,
+            schema: createCognitionInterpretationBatchJsonSchema(request),
           },
-        }),
-        signal: controller.signal,
-        redirect: 'manual',
-      });
-      if (response.status >= 300 && response.status < 400) {
-        discardResponseBody(response);
-        throw new CognitionModelPermanentFailure(
-          'MODEL_ENDPOINT_REDIRECT',
-          `the endpoint answered with redirect status ${response.status}; redirects are never followed`,
-          response.status,
-        );
-      }
-      if (response.status === 429 || response.status === 408 || response.status >= 500) {
-        discardResponseBody(response);
-        throw new CognitionModelTransientFailure(
-          'MODEL_HTTP_TRANSIENT',
-          `the endpoint answered with transient status ${response.status}`,
-          response.status,
-        );
-      }
-      if (response.status >= 400) {
-        discardResponseBody(response);
-        throw new CognitionModelPermanentFailure(
-          'MODEL_HTTP_PERMANENT',
-          `the endpoint answered with status ${response.status}`,
-          response.status,
-        );
-      }
-      const bodyText = await readBoundedResponseText(response, controller);
-      let envelope: unknown;
-      try {
-        envelope = JSON.parse(bodyText);
-      } catch {
-        throw new CognitionModelPermanentFailure(
-          'MODEL_OUTPUT_INVALID',
-          'the endpoint response was not a JSON chat completion envelope',
-        );
-      }
-      const parsedEnvelope = ChatCompletionEnvelopeSchema.safeParse(envelope);
-      if (!parsedEnvelope.success) {
-        throw new CognitionModelPermanentFailure(
-          'MODEL_OUTPUT_INVALID',
-          'the endpoint response did not carry choices[0].message.content',
-        );
-      }
-      if (parsedEnvelope.data.model !== this.adapterConfig.modelId) {
-        throw new CognitionModelPermanentFailure(
-          'MODEL_IDENTITY_DRIFT',
-          'the endpoint answered for a different model identity',
-        );
-      }
-      return parsedEnvelope.data.choices[0]?.message.content ?? '';
-    } catch (error) {
-      if (
-        error instanceof CognitionModelTransientFailure ||
-        error instanceof CognitionModelPermanentFailure ||
-        error instanceof CognitionModelCallAborted
-      ) {
-        throw error;
-      }
-      if (options.signal.aborted) {
-        throw new CognitionModelCallAborted();
-      }
-      if (controller.signal.aborted && controller.signal.reason === DEADLINE_ABORT_REASON) {
-        throw new CognitionModelTransientFailure(
-          'MODEL_REQUEST_TIMEOUT',
-          'the model call exceeded its deadline',
-        );
-      }
-      throw new CognitionModelTransientFailure(
-        'MODEL_NETWORK_TRANSIENT',
-        'the endpoint connection was interrupted',
+        },
+      },
+      options,
+    );
+    const parsedEnvelope = ChatCompletionEnvelopeSchema.safeParse(envelope);
+    if (!parsedEnvelope.success) {
+      throw new CognitionModelPermanentFailure(
+        'MODEL_OUTPUT_INVALID',
+        'the endpoint response did not carry choices[0].message.content',
       );
-    } finally {
-      clearTimeout(timer);
-      options.signal.removeEventListener('abort', onCallerAbort);
     }
+    if (parsedEnvelope.data.model !== this.adapterConfig.modelId) {
+      throw new CognitionModelPermanentFailure(
+        'MODEL_IDENTITY_DRIFT',
+        'the endpoint answered for a different model identity',
+      );
+    }
+    return parsedEnvelope.data.choices[0]?.message.content ?? '';
   }
 }

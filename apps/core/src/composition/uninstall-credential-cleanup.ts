@@ -4,6 +4,7 @@ import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-
 import {
   agentBindingCredentialAccount,
   bootstrapCredentialAccount,
+  modelProfileCredentialService,
 } from '@sapilume/contracts/credential-account';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
@@ -45,6 +46,7 @@ export async function deleteOwnedRuntimeCredentials(
 
   let databaseInstallationId: string | null = null;
   let databaseBindingAccounts: string[] = [];
+  let databaseModelAccounts: Array<{ service: string; account: string }> = [];
   let databaseUnreadable = false;
   const dbPath = join(layout.dataDir, 'sapilume.db');
   if (existsSync(dbPath)) {
@@ -57,6 +59,59 @@ export async function deleteOwnedRuntimeCredentials(
             'SELECT DISTINCT keychain_account FROM uc_local_agent_bindings',
           )
           .map((row) => row.keychain_account);
+        const acceptModelAccount = (
+          service: string,
+          account: string,
+          ownerId: string,
+          roleHint?: string,
+        ): void => {
+          const role = roleHint === 'LLM' || roleHint === 'EMBEDDING'
+            ? roleHint
+            : service === modelProfileCredentialService('LLM')
+              ? 'LLM'
+              : service === modelProfileCredentialService('EMBEDDING')
+                ? 'EMBEDDING'
+                : null;
+          const prefix = role === null ? '' : `${role.toLowerCase()}-${ownerId}-`;
+          const versionId = account.slice(prefix.length);
+          if (
+            role === null ||
+            service !== modelProfileCredentialService(role) ||
+            !account.startsWith(prefix) ||
+            !/^[a-zA-Z0-9-]+$/.test(versionId)
+          ) {
+            failures.push({
+              step: 'installation-identity',
+              message: `database contains an unrecognized model credential account ${account}`,
+              recoveryAction: 'repair the model profile credential ownership before retrying uninstall',
+            });
+            return;
+          }
+          databaseModelAccounts.push({ service, account });
+        };
+        for (const row of db.all<{
+          profile_id: string;
+          model_role: string;
+          credential_ref: string;
+        }>(
+          `SELECT profile_id, model_role, credential_ref
+           FROM uc_cognition_model_profiles WHERE credential_ref IS NOT NULL`,
+        )) {
+          acceptModelAccount(
+            row.model_role === 'LLM' || row.model_role === 'EMBEDDING'
+              ? modelProfileCredentialService(row.model_role)
+              : '',
+            row.credential_ref,
+            row.profile_id,
+            row.model_role,
+          );
+        }
+        for (const row of db.all<{ service: string; account: string; owner_id: string }>(
+          `SELECT service, account, owner_id FROM uc_credential_cleanup_operations
+           WHERE owner_kind = 'MODEL_PROFILE'`,
+        )) {
+          acceptModelAccount(row.service, row.account, row.owner_id);
+        }
       } finally {
         db.close();
       }
@@ -94,6 +149,9 @@ export async function deleteOwnedRuntimeCredentials(
   add(CONTROL_CENTER_BOOTSTRAP_SERVICE, scopedAccount);
   add(CONNECTOR_BOOTSTRAP_SERVICE, scopedAccount);
   for (const account of scopedBindingAccounts) add(AGENT_BINDING_CREDENTIAL_SERVICE, account);
+  const scopedModelAccounts = new Set(
+    databaseModelAccounts.map(({ service, account }) => `${service}\u0000${account}`),
+  );
 
   for (const entry of registeredAccounts) {
     const ownedBootstrap =
@@ -102,7 +160,8 @@ export async function deleteOwnedRuntimeCredentials(
       entry.account === scopedAccount;
     const ownedBinding = entry.service === AGENT_BINDING_CREDENTIAL_SERVICE &&
       scopedBindingAccounts.has(entry.account);
-    if (ownedBootstrap || ownedBinding) {
+    const ownedModel = scopedModelAccounts.has(`${entry.service}\u0000${entry.account}`);
+    if (ownedBootstrap || ownedBinding || ownedModel) {
       add(entry.service, entry.account);
     } else {
       failures.push({
@@ -125,6 +184,7 @@ export async function deleteOwnedRuntimeCredentials(
         });
       }
     }
+    for (const entry of databaseModelAccounts) add(entry.service, entry.account);
   }
 
   for (const { service, account } of accounts.values()) {

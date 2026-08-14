@@ -31,13 +31,13 @@ describe('sapilume-global-v1 current schema', () => {
     expect(basename(defaultMigrationsDir)).toBe('global-migrations');
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 15,
+      schema_version: 16,
     });
 
     const ledger = database.all<{
@@ -45,7 +45,7 @@ describe('sapilume-global-v1 current schema', () => {
       name: string;
       sha256: string;
     }>('SELECT version, name, sha256 FROM sl_schema_migrations ORDER BY version');
-    expect(ledger).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((version) => {
+    expect(ledger).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map((version) => {
       const suffix = version === 1 ? 'global_baseline'
         : version === 2 ? 'source_contract'
           : version === 3 ? 'cognition_context_contract'
@@ -60,7 +60,8 @@ describe('sapilume-global-v1 current schema', () => {
                             : version === 12 ? 'conversation_history_contract'
                               : version === 13 ? 'human_readable_export_contract'
                                 : version === 14 ? 'role_aware_model_profile_contract'
-                                  : 'remote_model_data_use_contract';
+                                  : version === 15 ? 'remote_model_data_use_contract'
+                                    : 'embedding_vector_generation';
       const name = `${String(version).padStart(4, '0')}_${suffix}.sql`;
       return {
         version,
@@ -424,7 +425,7 @@ describe('sapilume-global-v1 current schema', () => {
          ('operation-b', 'received', 10, 10, 10)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
     expect(database.all(
       `SELECT command_id, target_cognition_id, final_result, final_detail_code,
               finalized_at_ms IS NOT NULL AS finalized
@@ -621,12 +622,12 @@ describe('sapilume-global-v1 current schema', () => {
          latency_ms, status, error_code, created_at_ms
        ) VALUES ('model-call-1', 'operation-1', 1, 1, 0, 10, 'SUCCEEDED', NULL, 1)`,
     );
-
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14, 15]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14, 15, 16]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
-
     expect(database.all(
-      `SELECT profile_id, model_role, state, generation, timeout_ms, capability_fingerprint
+      `SELECT profile_id, model_role, state, generation,
+              json_extract(limits_json, '$.timeoutMs') AS timeout_ms,
+              capability_fingerprint
        FROM uc_cognition_model_profiles ORDER BY profile_id`,
     )).toEqual([
       {
@@ -795,5 +796,4 @@ describe('sapilume-global-v1 current schema', () => {
       `SELECT model_role FROM cg_model_calls WHERE model_call_id = 'model-call-1'`,
     )).toEqual({ model_role: 'INTERPRETATION' });
   });
-
 });

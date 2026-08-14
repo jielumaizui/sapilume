@@ -128,6 +128,18 @@ describe('global backup restore reconciliation', () => {
     archive.db.run(`INSERT INTO uc_credential_cleanup_operations
       (cleanup_id,service,account,owner_kind,owner_id,status,due_at_ms,created_at_ms)
       VALUES ('archive-cleanup','test.model','archive-old','MODEL_PROFILE','profile-archive','PENDING',1,1)`);
+    archive.db.run(`INSERT INTO app_cognition_vector_generations
+      (generation_id,profile_id,profile_generation,destination_fingerprint,
+       capability_fingerprint,model_id,dimension,normalization,permission_id,
+       permission_generation,deletion_generation,cognition_watermark,current_head_digest,
+       expected_item_count,status,created_at_ms,activated_at_ms)
+      VALUES ('archive-vector','profile-archive',1,?,?,'embed-v1',2,'L2','grant-1',
+              1,0,1,?,1,'ACTIVE',1,1)`,
+    `sha256:${'a'.repeat(64)}`, `sha256:${'b'.repeat(64)}`, 'c'.repeat(64));
+    archive.db.run(`INSERT INTO app_cognition_vector_items
+      (generation_id,ordinal,cognition_id,revision_id,status,vector,due_at_ms,completed_at_ms)
+      VALUES ('archive-vector',0,'cognition-1','cognition-revision-1','COMPLETED',?,1,1)`,
+    Buffer.from(new Float32Array([1, 0]).buffer));
     const backup = await createBackup(
       { ...deps(archiveDir, credentials), installationId: 'archive-installation' },
       archive.db,
@@ -170,6 +182,11 @@ describe('global backup restore reconciliation', () => {
     });
     expect(staged.stagingDb.get('SELECT payload FROM se_content_objects')).toEqual({ payload: null });
     expect(staged.stagingDb.get('SELECT state FROM cg_operations')).toEqual({ state: 'discarded_by_restore' });
+    expect(staged.stagingDb.get(
+      `SELECT
+         (SELECT count(*) FROM app_cognition_vector_generations) AS generations,
+         (SELECT count(*) FROM app_cognition_vector_items) AS items`,
+    )).toEqual({ generations: 0, items: 0 });
     expect(staged.stagingDb.get(
       `SELECT
          (SELECT count(*) FROM app_garden_operation_contributions) AS operations,
@@ -226,13 +243,12 @@ describe('global backup restore reconciliation', () => {
     const archive = seededDatabase(archiveDir, 'archive-installation', 'granted');
     archive.db.run(`INSERT INTO uc_cognition_model_profiles
       (profile_id,model_role,adapter_kind,endpoint_url,model_id,destination_json,
-       credential_ref,credential_fingerprint,input_budget_tokens,output_budget_tokens,
-       timeout_ms,capability_fingerprint,
+       credential_ref,credential_fingerprint,limits_json,capability_fingerprint,
        state,generation,created_at_ms,updated_at_ms)
       VALUES ('profile-archive','LLM','OPENAI_COMPATIBLE',
        'https://models.example.com/v1/chat/completions','qwen3',
        '{"scheme":"https","host":"models.example.com","port":443,"basePath":"/v1/chat/completions","tls":"required","proxy":"none","redirect":"deny","transport":"https-fetch/1"}',
-       'cred-archive','sha256:aa',4096,1024,30000,'sha256:ff',
+       'cred-archive','sha256:aa','{"kind":"LLM","inputBudgetTokens":4096,"outputBudgetTokens":1024,"timeoutMs":30000}','sha256:ff',
        'active',1,1,1)`);
     const backup = await createBackup(
       { ...deps(archiveDir, credentials), installationId: 'archive-installation' },

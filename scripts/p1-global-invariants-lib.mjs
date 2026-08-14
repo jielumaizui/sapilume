@@ -622,6 +622,18 @@ export function validateAnalysis(analysis) {
     if (!modelDataUse.httpWeb) failures.push('model: exact grant HTTP/Web composition regressed');
     if (!modelDataUse.modelIdentity) failures.push('model: response model identity gate regressed');
   }
+  if (global && entries.some((entry) => entry.version >= 16)) {
+    const embeddingVector = analysis.performance.sourceContract.embeddingVectorContract;
+    if (!embeddingVector.migration) failures.push('embedding: 0016 role limits or generation schema regressed');
+    if (!embeddingVector.transportAndAdapter) {
+      failures.push('embedding: shared transport or response validation regressed');
+    }
+    if (!embeddingVector.ownerGeneration) {
+      failures.push('embedding: exact generation, eligibility or restore owner regressed');
+    }
+    if (!embeddingVector.httpWeb) failures.push('embedding: HTTP or Settings consumer regressed');
+    if (!embeddingVector.noFallback) failures.push('embedding: local model or provider fallback returned');
+  }
   if (global && entries.some((entry) => entry.version >= 3)) {
     const context = analysis.performance.contextContract;
     if (!context.runner || !context.executableDenominator) {

@@ -2,8 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   canonicalModelDestinationJson,
   freezeModelDestination,
-  MODEL_PROFILE_TIMEOUT_MS_MAX,
-  MODEL_PROFILE_TIMEOUT_MS_MIN,
+  ModelProfileLimitsSchema,
   PRIMARY_AGENT_INSTANCE_KEY,
   type AgentInstanceKey,
   type AgentConnection,
@@ -12,6 +11,7 @@ import {
   type LocalAgentBinding,
   type Locale,
   type ModelRole,
+  type ModelProfileLimits,
   type OnboardingStep,
   type SupportedAgentType,
   type UserControlState,
@@ -123,9 +123,7 @@ export interface ModelProfileRepository {
     destinationJson: string;
     credentialRef: string | null;
     credentialFingerprint: string | null;
-    inputBudgetTokens: number;
-    outputBudgetTokens: number;
-    timeoutMs: number;
+    limitsJson: string;
     expectedGeneration: number;
     credentialCleanup: CredentialCleanupRequest | null;
   }): number | null;
@@ -235,9 +233,7 @@ export class UserControl implements UserControlAccessPort {
     modelId: string;
     credentialRef: string | null;
     credentialFingerprint: string | null;
-    inputBudgetTokens: number;
-    outputBudgetTokens: number;
-    timeoutMs: number;
+    limits: ModelProfileLimits;
     credentialCleanup?: CredentialCleanupRequest | null;
   }): CognitionModelProfile {
     const repository = this.requireModelProfiles();
@@ -248,13 +244,8 @@ export class UserControl implements UserControlAccessPort {
       );
     }
     if (
-      !Number.isInteger(input.inputBudgetTokens) ||
-      input.inputBudgetTokens < 1 ||
-      !Number.isInteger(input.outputBudgetTokens) ||
-      input.outputBudgetTokens < 1 ||
-      !Number.isInteger(input.timeoutMs) ||
-      input.timeoutMs < MODEL_PROFILE_TIMEOUT_MS_MIN ||
-      input.timeoutMs > MODEL_PROFILE_TIMEOUT_MS_MAX ||
+      !ModelProfileLimitsSchema.safeParse(input.limits).success ||
+      input.limits.kind !== input.role ||
       input.modelId.trim().length === 0
     ) {
       throw new ModelProfileEndpointInvalid('model profile limits are outside their bounds');
@@ -276,9 +267,7 @@ export class UserControl implements UserControlAccessPort {
         destination,
         credentialRef: input.credentialRef,
         credentialFingerprint: input.credentialFingerprint,
-        inputBudgetTokens: input.inputBudgetTokens,
-        outputBudgetTokens: input.outputBudgetTokens,
-        timeoutMs: input.timeoutMs,
+        limits: input.limits,
         capabilityFingerprint: null,
         state: 'candidate',
         generation: 1,
@@ -312,9 +301,7 @@ export class UserControl implements UserControlAccessPort {
       destinationJson: canonicalModelDestinationJson(destination),
       credentialRef: input.credentialRef,
       credentialFingerprint: input.credentialFingerprint,
-      inputBudgetTokens: input.inputBudgetTokens,
-      outputBudgetTokens: input.outputBudgetTokens,
-      timeoutMs: input.timeoutMs,
+      limitsJson: JSON.stringify(input.limits),
       expectedGeneration: input.expectedGeneration,
       credentialCleanup: input.credentialCleanup ?? null,
     });

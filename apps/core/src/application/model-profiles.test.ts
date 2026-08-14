@@ -162,11 +162,11 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
         const active = userControl
           .listCognitionModelProfiles()
           .find((profile) => profile.state === 'active');
-        return active === undefined
+        return active === undefined || active.limits.kind !== 'LLM'
           ? null
           : {
-              inputBudgetTokens: active.inputBudgetTokens,
-              outputBudgetTokens: active.outputBudgetTokens,
+              inputBudgetTokens: active.limits.inputBudgetTokens,
+              outputBudgetTokens: active.limits.outputBudgetTokens,
             };
       },
     });
@@ -175,14 +175,21 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       userControl,
       dataLifecycle,
       credentials,
-      credentialService: TEST_CREDENTIAL_SERVICE,
-      credentialAccountFor: (profileId) => `llm-test-${profileId}`,
+      credentialServiceFor: () => TEST_CREDENTIAL_SERVICE,
+      credentialAccountFor: (_role, profileId) => `llm-test-${profileId}`,
       distillationReserves: () => distillation.effectiveReserves(),
-      adapterFactory: (input) =>
+      cognitionAdapterFactory: (input) =>
         new OpenAiCompatibleCognitionModelAdapter({
           ...input,
           transport: loopbackHttpsTransport(),
         }),
+      embeddingAdapterFactory: () => ({
+        embed: async () => {
+          const vector = new Float32Array(1_536);
+          vector[0] = 1;
+          return vector;
+        },
+      }),
     });
     server = new SmokeContractServer();
     await server.start();
@@ -212,9 +219,12 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
         overrides.withCredential === true
           ? { action: 'set', secret: 'sk-synthetic-smoke-secret' }
           : { action: 'clear' },
-      inputBudgetTokens: overrides.inputBudgetTokens ?? 4096,
-      outputBudgetTokens: overrides.outputBudgetTokens ?? 1024,
-      timeoutMs: overrides.timeoutMs ?? 30_000,
+      limits: {
+        kind: 'LLM',
+        inputBudgetTokens: overrides.inputBudgetTokens ?? 4096,
+        outputBudgetTokens: overrides.outputBudgetTokens ?? 1024,
+        timeoutMs: overrides.timeoutMs ?? 30_000,
+      },
     });
   }
 
@@ -284,9 +294,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       endpointUrl: `${server.baseUrl}/v1/chat/completions`,
       modelId: 'qwen3-edited',
       credential: { action: 'keep' },
-      inputBudgetTokens: 4096,
-      outputBudgetTokens: 1024,
-      timeoutMs: 30_000,
+      limits: { kind: 'LLM', inputBudgetTokens: 4096, outputBudgetTokens: 1024, timeoutMs: 30_000 },
     });
     expect(edited.state).toBe('candidate');
     expect(edited.generation).toBe(2);
@@ -381,14 +389,17 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       endpointUrl: candidate.endpointUrl,
       modelId: candidate.modelId,
       credential: { action: 'keep' },
-      inputBudgetTokens: candidate.inputBudgetTokens,
-      outputBudgetTokens: candidate.outputBudgetTokens,
-      timeoutMs: 45_000,
+      limits: {
+        kind: 'LLM',
+        inputBudgetTokens: candidate.limits.kind === 'LLM' ? candidate.limits.inputBudgetTokens : 0,
+        outputBudgetTokens: candidate.limits.kind === 'LLM' ? candidate.limits.outputBudgetTokens : 0,
+        timeoutMs: 45_000,
+      },
     });
     expect(edited).toMatchObject({
       state: 'candidate',
       generation: 2,
-      timeoutMs: 45_000,
+      limits: expect.objectContaining({ timeoutMs: 45_000 }),
       capabilityFingerprint: null,
     });
     const reverified = await service.smokeModelProfile({
@@ -452,9 +463,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       endpointUrl: 'https://models.example.com/v1/chat/completions',
       modelId: 'qwen3-edited',
       credential: { action: 'keep' },
-      inputBudgetTokens: 4096,
-      outputBudgetTokens: 1024,
-      timeoutMs: 30_000,
+      limits: { kind: 'LLM', inputBudgetTokens: 4096, outputBudgetTokens: 1024, timeoutMs: 30_000 },
     });
     expect(service.currentModelProfile('LLM')?.remoteProcessingGranted).toBeNull();
     const edited = service.currentModelProfile('LLM')!;
@@ -473,20 +482,45 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     expect(eligibility.eligible).toBe(false);
   });
 
-  it('keeps EMBEDDING/RERANKER honestly unconfigured: no save path, no fake state', async () => {
-    await expect(
-      service.saveModelProfile({
-        role: 'EMBEDDING',
-        endpointUrl: 'https://models.example.com/v1/embeddings',
-        modelId: 'embed-synthetic',
-        credential: { action: 'clear' },
-        inputBudgetTokens: 4096,
-        outputBudgetTokens: 1024,
-        timeoutMs: 30_000,
+  it('opens the Embedding candidate path while RERANKER stays unavailable', async () => {
+    const embedding = await service.saveModelProfile({
+      role: 'EMBEDDING',
+      endpointUrl: 'https://models.example.com/v1/embeddings',
+      modelId: 'embed-synthetic',
+      credential: { action: 'clear' },
+      limits: { kind: 'EMBEDDING', dimension: 1536, timeoutMs: 30_000 },
+    });
+    expect(service.currentModelProfile('EMBEDDING')).toMatchObject({
+      profileId: embedding.profileId,
+      limits: { kind: 'EMBEDDING', dimension: 1536 },
+    });
+    const verified = await service.smokeModelProfile({ profileId: embedding.profileId });
+    const active = await service.activateModelProfile({
+      profileId: verified.profileId,
+      expectedGeneration: verified.generation,
+    });
+    expect(active.remoteProcessingGranted).toBe(false);
+    dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
+      userId: userControl.getState().userId,
+      scope: exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: active.profileId,
+        profileGeneration: active.generation,
+        modelRole: 'EMBEDDING',
+        modelPurpose: 'EMBEDDING_INDEX',
+        destinationFingerprint: active.destinationFingerprint,
       }),
-    ).rejects.toThrowError(expect.objectContaining({ code: 'MODEL_ROLE_UNSUPPORTED' }));
-    expect(service.currentModelProfile('EMBEDDING')).toBeNull();
+    });
+    expect(service.currentModelProfile('EMBEDDING')?.remoteProcessingGranted).toBe(true);
+    await expect(service.saveModelProfile({
+      role: 'RERANKER',
+      endpointUrl: 'https://models.example.com/v1/rerank',
+      modelId: 'rerank-synthetic',
+      credential: { action: 'clear' },
+      limits: { kind: 'LLM', inputBudgetTokens: 1, outputBudgetTokens: 1, timeoutMs: 1000 },
+    })).rejects.toThrowError(expect.objectContaining({ code: 'MODEL_ROLE_UNSUPPORTED' }));
     expect(service.currentModelProfile('RERANKER')).toBeNull();
-    expect(userControl.listCognitionModelProfiles()).toHaveLength(0);
+    expect(userControl.listCognitionModelProfiles()).toHaveLength(1);
   });
 });

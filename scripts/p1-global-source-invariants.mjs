@@ -58,8 +58,19 @@ export function analyzeSourceContract(files, isProductionPath) {
   const dataPrivacyPage = files['apps/control-center/src/pages/DataPrivacyPage.tsx'] ?? '';
   const modelRoleMigration = files['db/global-migrations/0014_role_aware_model_profile_contract.sql'] ?? '';
   const modelDataUseMigration = files['db/global-migrations/0015_remote_model_data_use_contract.sql'] ?? '';
+  const embeddingVectorMigration = files['db/global-migrations/0016_embedding_vector_generation.sql'] ?? '';
   const modelRoleContract = files['apps/core/src/modules/user-control/user-control-contract.ts'] ?? '';
   const modelAdapter = files['apps/core/src/adapters/cognition-model/openai-compatible-adapter.ts'] ?? '';
+  const modelTransport = files['apps/core/src/adapters/remote-model/openai-compatible-transport.ts'] ?? '';
+  const embeddingAdapter = files[
+    'apps/core/src/adapters/remote-model/openai-compatible-embedding-adapter.ts'
+  ] ?? '';
+  const vectorGeneration = files['apps/core/src/modules/context/cognition-vector-generation.ts'] ?? '';
+  const vectorStore = files['apps/core/src/adapters/sqlite/cognition-vector-store.ts'] ?? '';
+  const backupRestore = files['apps/core/src/adapters/sqlite/backup-restore-support.ts'] ?? '';
+  const uninstallCredentialCleanup = files[
+    'apps/core/src/composition/uninstall-credential-cleanup.ts'
+  ] ?? '';
   const modelProfileService = files['apps/core/src/application/model-profiles.ts'] ?? '';
   const userControlRoutes = files['apps/core/src/adapters/loopback-http/user-control-routes.ts'] ?? '';
   const settingsPage = `${files['apps/control-center/src/features/settings/SettingsPage.tsx'] ?? ''}\n${
@@ -466,9 +477,9 @@ export function analyzeSourceContract(files, isProductionPath) {
           /role: ModelRole/.test(modelProfileService) &&
           /requireSupportedRole/.test(modelProfileService) &&
           /capabilityFingerprint/.test(modelProfileService) &&
-          /MODEL_DESTINATION_DRIFT/.test(modelAdapter) &&
-          /transport: ModelTransport/.test(modelAdapter) &&
-          /redirect: 'manual'/.test(modelAdapter) &&
+          /postOpenAiCompatibleJson/.test(modelAdapter) &&
+          /MODEL_DESTINATION_DRIFT/.test(modelTransport) &&
+          /redirect: 'manual'/.test(modelTransport) &&
           /modelTransport/.test(coreStack) &&
           /activateProfile/.test(
             files['apps/core/src/adapters/sqlite/model-profile-repository.ts'] ?? '',
@@ -542,12 +553,65 @@ export function analyzeSourceContract(files, isProductionPath) {
           /contractVersion: z\.literal\(2\)/.test(cognitionSnapshotCodec),
         httpWeb:
           /modelDestinationFingerprint\(profile\.destination\)/.test(dataLifecycleRoutes) &&
-          /modelPurpose\.value !== COGNITION_INTERPRETATION_MODEL_PURPOSE/.test(dataLifecycleRoutes) &&
+          /modelPurposeForProfileRole\(profile\.role\)/.test(dataLifecycleRoutes) &&
+          /EMBEDDING_INDEX_MODEL_PURPOSE/.test(dataLifecycleRoutes) &&
+          /modelRole: 'LLM'/.test(modelCard) &&
           /modelPurpose: 'COGNITION_INTERPRETATION'/.test(modelCard) &&
+          /modelRole: 'EMBEDDING'/.test(modelCard) &&
+          /modelPurpose: 'EMBEDDING_INDEX'/.test(modelCard) &&
           /destinationFingerprint: profile\.destinationFingerprint/.test(modelCard),
         modelIdentity:
           /model: z\.string\(\)\.min\(1\)/.test(modelAdapter) &&
           /MODEL_IDENTITY_DRIFT/.test(modelAdapter),
+      },
+      embeddingVectorContract: {
+        migration:
+          /limits_json TEXT NOT NULL/.test(embeddingVectorMigration) &&
+          /model_role = 'EMBEDDING'/.test(embeddingVectorMigration) &&
+          /CREATE TABLE app_cognition_vector_generations/.test(embeddingVectorMigration) &&
+          /CREATE TABLE app_cognition_vector_items/.test(embeddingVectorMigration) &&
+          /com\.sapilume\.cognition-model\.llm/.test(embeddingVectorMigration) &&
+          /schema_version = 16/.test(embeddingVectorMigration),
+        transportAndAdapter:
+          /postOpenAiCompatibleJson/.test(embeddingAdapter) &&
+          /MODEL_IDENTITY_DRIFT/.test(embeddingAdapter) &&
+          /item\.embedding\.length !== this\.config\.dimension/.test(embeddingAdapter) &&
+          /input: \[input\]/.test(embeddingAdapter) &&
+          /input: string/.test(embeddingAdapter) &&
+          /normalizeL2/.test(embeddingAdapter) &&
+          /REMOTE_MODEL_MAX_RESPONSE_BYTES = 2 \* 1024 \* 1024/.test(modelTransport) &&
+          /MODEL_ENDPOINT_REDIRECT/.test(modelTransport) &&
+          /MODEL_REQUEST_TIMEOUT/.test(modelTransport),
+        ownerGeneration:
+          /modelPurpose: EMBEDDING_INDEX_MODEL_PURPOSE/.test(vectorGeneration) &&
+          /deletion !== generation\.deletionGeneration/.test(vectorGeneration) &&
+          /heads\.watermark !== generation\.cognitionWatermark/.test(vectorGeneration) &&
+          /currentHeadDigest !== generation\.currentHeadDigest/.test(vectorGeneration) &&
+          /status = 'RETIRED'/.test(vectorStore) &&
+          /latestFailedGeneration/.test(vectorStore) &&
+          /status IN \('FAILED', 'RETIRED'\)/.test(vectorStore) &&
+          /vec_distance_cosine\(item\.vector/.test(vectorStore) &&
+          /item\.revision_id = eligible\.value/.test(vectorStore) &&
+          /DELETE FROM app_cognition_vector_generations/.test(backupRestore),
+        httpWeb:
+          /model-profiles\/embedding/.test(userControlRoutes) &&
+          /vector-index\/rebuild/.test(userControlRoutes) &&
+          /saveEmbeddingModelProfile/.test(
+            files['apps/control-center/src/api/user-control-client.ts'] ?? '',
+          ) &&
+          /role="EMBEDDING"/.test(settingsPage) &&
+          /rebuildVectorIndex/.test(modelCard) &&
+          /vectorStatus\?\.readiness !== 'BUILDING'/.test(modelCard) &&
+          /settingsEmbeddingVectorFailure/.test(modelCard) &&
+          /settingsEmbeddingDescription/.test(i18nMessages),
+        terminalCredentialOwnership:
+          /FROM uc_credential_cleanup_operations/.test(uninstallCredentialCleanup) &&
+          /modelProfileCredentialService\('EMBEDDING'\)/.test(uninstallCredentialCleanup) &&
+          /scopedModelAccounts/.test(uninstallCredentialCleanup),
+        noFallback:
+          !/Transformers\.js|transformers\.js|local model|provider fallback/i.test(
+            `${embeddingAdapter}\n${vectorGeneration}\n${vectorStore}`,
+          ),
       },
     };
 }

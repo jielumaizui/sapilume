@@ -29,9 +29,7 @@ function profile(
     destinationFingerprint: `sha256:${'d'.repeat(64)}`,
     credentialSet: true,
     credentialFingerprint: 'sha256:fixture',
-    inputBudgetTokens: 8_192,
-    outputBudgetTokens: 1_536,
-    timeoutMs: 45_000,
+    limits: { kind: 'LLM', inputBudgetTokens: 8_192, outputBudgetTokens: 1_536, timeoutMs: 45_000 },
     capabilityFingerprint: state === 'candidate' ? null : 'sha256:capability',
     state,
     generation,
@@ -54,6 +52,7 @@ describe('model profile editor', () => {
         modelId: 'qwen3-production',
         inputBudgetTokens: '8192',
         outputBudgetTokens: '1536',
+        dimension: '1536',
         timeoutMs: '45000',
         credentialAction: 'keep',
         secret: '',
@@ -71,6 +70,7 @@ describe('model profile editor', () => {
         modelId: '',
         inputBudgetTokens: '4096',
         outputBudgetTokens: '1024',
+        dimension: '1536',
         timeoutMs: '30000',
         credentialAction: 'keep',
         secret: '',
@@ -82,7 +82,7 @@ describe('model profile editor', () => {
     const refreshed = refreshModelProfileEditor(modelProfileEditor(profile('candidate')), {
       ...profile('verified', 5),
       modelId: 'qwen3-refreshed',
-      timeoutMs: 60_000,
+      limits: { kind: 'LLM', inputBudgetTokens: 8_192, outputBudgetTokens: 1_536, timeoutMs: 60_000 },
     });
 
     expect(refreshed.profile?.generation).toBe(5);

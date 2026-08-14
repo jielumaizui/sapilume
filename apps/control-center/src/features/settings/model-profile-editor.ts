@@ -5,6 +5,7 @@ export interface ModelProfileDraft {
   readonly modelId: string;
   readonly inputBudgetTokens: string;
   readonly outputBudgetTokens: string;
+  readonly dimension: string;
   readonly timeoutMs: string;
   readonly credentialAction: 'keep' | 'set' | 'clear';
   readonly secret: string;
@@ -21,25 +22,36 @@ const EMPTY_DRAFT: ModelProfileDraft = {
   modelId: '',
   inputBudgetTokens: '4096',
   outputBudgetTokens: '1024',
+  dimension: '1536',
   timeoutMs: '30000',
   credentialAction: 'keep',
   secret: '',
 };
 
 /** Atomically derives every editable, non-secret fact from one server profile. */
-export function modelProfileEditor(profile: ModelProfileView | null): ModelProfileEditor {
+export function modelProfileEditor(
+  profile: ModelProfileView | null,
+  role: 'LLM' | 'EMBEDDING' = 'LLM',
+): ModelProfileEditor {
   return {
     profile,
     dirty: false,
     draft:
       profile === null
-        ? EMPTY_DRAFT
+        ? { ...EMPTY_DRAFT, dimension: role === 'EMBEDDING' ? '1536' : EMPTY_DRAFT.dimension }
         : {
             endpointUrl: profile.endpointUrl,
             modelId: profile.modelId,
-            inputBudgetTokens: String(profile.inputBudgetTokens),
-            outputBudgetTokens: String(profile.outputBudgetTokens),
-            timeoutMs: String(profile.timeoutMs),
+            inputBudgetTokens: profile.limits.kind === 'LLM'
+              ? String(profile.limits.inputBudgetTokens)
+              : EMPTY_DRAFT.inputBudgetTokens,
+            outputBudgetTokens: profile.limits.kind === 'LLM'
+              ? String(profile.limits.outputBudgetTokens)
+              : EMPTY_DRAFT.outputBudgetTokens,
+            dimension: profile.limits.kind === 'EMBEDDING'
+              ? String(profile.limits.dimension)
+              : EMPTY_DRAFT.dimension,
+            timeoutMs: String(profile.limits.timeoutMs),
             credentialAction: 'keep',
             secret: '',
           },
@@ -55,8 +67,9 @@ export function modelProfileEditor(profile: ModelProfileView | null): ModelProfi
 export function refreshModelProfileEditor(
   editor: ModelProfileEditor,
   profile: ModelProfileView | null,
+  role: 'LLM' | 'EMBEDDING' = 'LLM',
 ): ModelProfileEditor {
-  return editor.dirty ? editor : modelProfileEditor(profile);
+  return editor.dirty ? editor : modelProfileEditor(profile, role);
 }
 
 export function editModelProfileDraft<K extends keyof ModelProfileDraft>(

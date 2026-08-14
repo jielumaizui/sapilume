@@ -40,7 +40,11 @@ export function createCognitionModelResolver(
         candidate.capabilityFingerprint === snapshot.capabilityFingerprint
       )),
     );
-    if (profile === undefined || profile.capabilityFingerprint === null) return null;
+    if (
+      profile === undefined ||
+      profile.capabilityFingerprint === null ||
+      profile.limits.kind !== 'LLM'
+    ) return null;
 
     const credentialSecret = profile.credentialRef === null
       ? null
@@ -53,14 +57,14 @@ export function createCognitionModelResolver(
         modelId: profile.modelId,
         credentialSecret,
         destination: profile.destination,
-        inputBudgetTokens: profile.inputBudgetTokens,
-        outputBudgetTokens: profile.outputBudgetTokens,
+        inputBudgetTokens: profile.limits.inputBudgetTokens,
+        outputBudgetTokens: profile.limits.outputBudgetTokens,
       }),
       profileId: profile.profileId,
       profileGeneration: profile.generation,
       destinationFingerprint: modelDestinationFingerprint(profile.destination),
       capabilityFingerprint: profile.capabilityFingerprint,
-      timeoutMs: profile.timeoutMs,
+      timeoutMs: profile.limits.timeoutMs,
     };
   };
 }

@@ -3,8 +3,10 @@ import {
   ConfigurationHistoryResponseSchema,
   ModelProfileResponseSchema,
   ModelProfilesOverviewResponseSchema,
+  VectorIndexStatusResponseSchema,
   type ModelProfileView,
   type ModelProfilesOverviewResponse,
+  type VectorIndexStatusResponse,
 } from '@sapilume/core/control-center/user-control-contract';
 import { AgentsCommandResponseSchema } from '@sapilume/core/control-center/system-contract';
 import type { AgentConnectionPreference } from '@sapilume/core/user-control-contract';
@@ -126,6 +128,48 @@ export class UserControlClient {
 
   activateLlmModelProfile(input: { profileId: string; expectedGeneration: number }) {
     return this.profileCommand('/api/v1/model-profiles/llm/activate', input, 'POST', 'ACTIVATE');
+  }
+
+  embeddingModelProfile(): Promise<ModelProfileView | null> {
+    return this.transport.read(
+      ModelProfileResponseSchema,
+      '/api/v1/model-profiles/embedding',
+    ).then((response) => response.profile);
+  }
+
+  saveEmbeddingModelProfile(input: {
+    profileId?: string | undefined;
+    expectedGeneration?: number | undefined;
+    endpointUrl: string;
+    modelId: string;
+    credential:
+      | { action: 'keep' }
+      | { action: 'set'; secret: string }
+      | { action: 'clear' };
+    dimension: number;
+    timeoutMs: number;
+  }): Promise<ModelProfileView> {
+    return this.profileCommand('/api/v1/model-profiles/embedding', input, 'PUT', 'SAVE');
+  }
+
+  smokeEmbeddingModelProfile(input: { profileId: string; expectedGeneration: number }) {
+    return this.profileCommand('/api/v1/model-profiles/embedding/smoke', input, 'POST', 'SMOKE');
+  }
+
+  activateEmbeddingModelProfile(input: { profileId: string; expectedGeneration: number }) {
+    return this.profileCommand('/api/v1/model-profiles/embedding/activate', input, 'POST', 'ACTIVATE');
+  }
+
+  vectorIndexStatus(): Promise<VectorIndexStatusResponse> {
+    return this.transport.read(VectorIndexStatusResponseSchema, '/api/v1/vector-index');
+  }
+
+  rebuildVectorIndex(): Promise<VectorIndexStatusResponse> {
+    return this.transport.enqueueCommand('vector-index', async () =>
+      VectorIndexStatusResponseSchema.parse(
+        await this.transport.command('/api/v1/vector-index/rebuild', {}),
+      ),
+    );
   }
 
   private userControlCommand(path: ApiPath, body?: unknown) {

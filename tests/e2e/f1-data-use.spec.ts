@@ -500,30 +500,33 @@ test('Settings saves the LLM candidate and never echoes the secret', async ({
   const page = await context.newPage();
   await openReadyControlCenter(page);
   await navigateTo(page, '/settings');
+  const card = page.getByTestId('model-profile-llm');
 
-  await page
+  await card
     .getByRole('textbox', { name: 'Endpoint URL', exact: true })
     .fill('https://models.example.com/v1/chat/completions');
-  await page.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
-  await page
+  await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
+  await card
     .getByRole('combobox', { name: 'Credential action', exact: true })
     .selectOption('set');
   const secret = 'sk-e2e-synthetic-secret-9f8e7d6c';
-  await page
+  await card
     .getByRole('textbox', { name: 'New credential (stored in Keychain only)', exact: true })
     .fill(secret);
-  await page.getByRole('button', { name: 'Save candidate', exact: true }).click();
+  await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
 
-  await expect(page.getByText('Candidate saved.', { exact: true })).toBeVisible();
-  await expect(page.getByText(/Destination: models\.example\.com:443/)).toBeVisible();
-  await expect(page.getByText(/Profile generation: 1/)).toBeVisible();
+  await expect(card.getByText('Candidate saved.', { exact: true })).toBeVisible();
+  await expect(card.getByText(/Destination: models\.example\.com:443/)).toBeVisible();
+  await expect(card.getByText(/Profile generation: 1/)).toBeVisible();
 
   // The secret never appears anywhere on the page after saving.
   await expect(page.getByText(secret)).toHaveCount(0);
-  await expect(page.getByText(/Set \(fingerprint sha256:/)).toBeVisible();
+  await expect(card.getByText(/Set \(fingerprint sha256:/)).toBeVisible();
 
   await page.reload();
-  await expect(page.getByText(/Set \(fingerprint sha256:/)).toBeVisible();
+  await expect(
+    page.getByTestId('model-profile-llm').getByText(/Set \(fingerprint sha256:/),
+  ).toBeVisible();
   await expect(page.getByText(secret)).toHaveCount(0);
   await context.close();
 });

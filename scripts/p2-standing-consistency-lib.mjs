@@ -1,6 +1,6 @@
-export const CURRENT_P2_SLICE = 'P2_02B_IMPLEMENTED';
+export const CURRENT_P2_SLICE = 'P2_02C_IMPLEMENTED';
 export const CURRENT_NEXT_SLICE = 'NEXT_SLICE_NOT_STARTED';
-export const CURRENT_SCHEMA_RANGE = 'SAPILUME_GLOBAL_V1_0001_TO_0015';
+export const CURRENT_SCHEMA_RANGE = 'SAPILUME_GLOBAL_V1_0001_TO_0016';
 export const CURRENT_CONNECTOR = 'CONNECTOR_V13';
 export const CURRENT_STANDING =
   `${CURRENT_P2_SLICE} / ${CURRENT_NEXT_SLICE} / ${CURRENT_SCHEMA_RANGE} / ${CURRENT_CONNECTOR}`;
@@ -15,7 +15,7 @@ function addError(errors, condition, message) {
 export function validateP2Standing(snapshot) {
   const errors = [];
   const manifest = snapshot.manifest.status;
-  const expectedMigration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0015_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
+  const expectedMigration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0016_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
 
   addError(errors, manifest.current_slice === CURRENT_P2_SLICE, 'manifest current_slice is stale');
   addError(errors, manifest.next_slice === CURRENT_NEXT_SLICE, 'manifest next_slice is stale');
@@ -28,8 +28,8 @@ export function validateP2Standing(snapshot) {
   );
   addError(
     errors,
-    snapshot.migrationIds.join(',') === Array.from({ length: 15 }, (_, index) => index + 1).join(','),
-    'active migrations are not the consecutive 0001-0015 range',
+    snapshot.migrationIds.join(',') === Array.from({ length: 16 }, (_, index) => index + 1).join(','),
+    'active migrations are not the consecutive 0001-0016 range',
   );
   addError(errors, snapshot.connectorVersion === 13, 'canonical connector contract is not v13');
 

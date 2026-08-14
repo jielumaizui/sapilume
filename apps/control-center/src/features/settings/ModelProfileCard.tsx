@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
-import type { ModelProfileView } from '@sapilume/core/control-center/user-control-contract';
+import type {
+  ModelProfileView,
+  VectorIndexStatusResponse,
+} from '@sapilume/core/control-center/user-control-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
@@ -14,29 +17,49 @@ import {
 import styles from './settings.module.css';
 
 /**
- * The LLM model role card (P2-02A): the shared role-card surface with a 3px
+ * Functional remote model role card: the shared surface with a 3px
  * sky semantic bar and a text+icon state badge. The user walks candidate →
  * synthetic smoke → activate; failures render in place; the secret is
  * write-only; an active profile explains its exact remote grant requirement
- * and the frozen destination. EMBEDDING/RERANKER render the honest
- * unconfigured card (ModelRoleUnavailableCard) until their first consumer.
+ * and the frozen destination. Embedding also exposes its explicit local
+ * generation rebuild; RERANKER remains unavailable until its first consumer.
  */
 export function ModelProfileCard({
   locale,
+  role,
   initialProfile,
 }: {
   locale: Locale;
+  role: 'LLM' | 'EMBEDDING';
   initialProfile: ModelProfileView | null;
 }) {
-  const [editor, setEditor] = useState(() => modelProfileEditor(initialProfile));
+  const [editor, setEditor] = useState(() => modelProfileEditor(initialProfile, role));
+  const [vectorStatus, setVectorStatus] = useState<VectorIndexStatusResponse | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const { profile, draft } = editor;
 
   useEffect(() => {
-    setEditor((current) => refreshModelProfileEditor(current, initialProfile));
-  }, [initialProfile]);
+    setEditor((current) => refreshModelProfileEditor(current, initialProfile, role));
+  }, [initialProfile, role]);
+
+  useEffect(() => {
+    if (role !== 'EMBEDDING') return;
+    void userControlClient.vectorIndexStatus().then(setVectorStatus).catch((failure) => {
+      setError(() => failure);
+    });
+  }, [role, initialProfile]);
+
+  useEffect(() => {
+    if (role !== 'EMBEDDING' || vectorStatus?.readiness !== 'BUILDING') return;
+    const timer = window.setTimeout(() => {
+      void userControlClient.vectorIndexStatus().then(setVectorStatus).catch((failure) => {
+        setError(() => failure);
+      });
+    }, 1_000);
+    return () => window.clearTimeout(timer);
+  }, [role, vectorStatus]);
 
   const edit = <K extends keyof ModelProfileDraft>(key: K, value: ModelProfileDraft[K]) => {
     setEditor((current) => editModelProfileDraft(current, key, value));
@@ -57,22 +80,33 @@ export function ModelProfileCard({
 
   const save = () =>
     run('save', async () => {
-      const next = await userControlClient.saveLlmModelProfile({
+      const credential:
+        | { action: 'keep' }
+        | { action: 'set'; secret: string }
+        | { action: 'clear' } = draft.credentialAction === 'set'
+          ? { action: 'set', secret: draft.secret }
+          : draft.credentialAction === 'clear'
+            ? { action: 'clear' }
+            : { action: 'keep' };
+      const common = {
         profileId: profile?.profileId,
         expectedGeneration: profile?.generation,
         endpointUrl: draft.endpointUrl,
         modelId: draft.modelId,
-        credential:
-          draft.credentialAction === 'set'
-            ? { action: 'set', secret: draft.secret }
-            : draft.credentialAction === 'clear'
-              ? { action: 'clear' }
-              : { action: 'keep' },
-        inputBudgetTokens: Number(draft.inputBudgetTokens),
-        outputBudgetTokens: Number(draft.outputBudgetTokens),
+        credential,
         timeoutMs: Number(draft.timeoutMs),
-      });
-      setEditor(modelProfileEditor(next));
+      };
+      const next = role === 'LLM'
+        ? await userControlClient.saveLlmModelProfile({
+            ...common,
+            inputBudgetTokens: Number(draft.inputBudgetTokens),
+            outputBudgetTokens: Number(draft.outputBudgetTokens),
+          })
+        : await userControlClient.saveEmbeddingModelProfile({
+            ...common,
+            dimension: Number(draft.dimension),
+          });
+      setEditor(modelProfileEditor(next, role));
       setNotice(t('settingsModelSaved', locale));
     });
 
@@ -81,10 +115,16 @@ export function ModelProfileCard({
       if (profile === null) return;
       setEditor(
         modelProfileEditor(
-          await userControlClient.smokeLlmModelProfile({
-            profileId: profile.profileId,
-            expectedGeneration: profile.generation,
-          }),
+          await (role === 'LLM'
+            ? userControlClient.smokeLlmModelProfile({
+                profileId: profile.profileId,
+                expectedGeneration: profile.generation,
+              })
+            : userControlClient.smokeEmbeddingModelProfile({
+                profileId: profile.profileId,
+                expectedGeneration: profile.generation,
+              })),
+          role,
         ),
       );
       setNotice(t('settingsModelSmokePassed', locale));
@@ -95,10 +135,16 @@ export function ModelProfileCard({
       if (profile === null) return;
       setEditor(
         modelProfileEditor(
-          await userControlClient.activateLlmModelProfile({
-            profileId: profile.profileId,
-            expectedGeneration: profile.generation,
-          }),
+          await (role === 'LLM'
+            ? userControlClient.activateLlmModelProfile({
+                profileId: profile.profileId,
+                expectedGeneration: profile.generation,
+              })
+            : userControlClient.activateEmbeddingModelProfile({
+                profileId: profile.profileId,
+                expectedGeneration: profile.generation,
+              })),
+          role,
         ),
       );
       setNotice(t('settingsModelActivated', locale));
@@ -107,16 +153,37 @@ export function ModelProfileCard({
   const grantProcessing = () =>
     run('grant', async () => {
       if (profile === null) return;
-      await dataLifecycleClient.grantDataUse('MODEL_PROCESSING', {
+      const common = {
         processingLocation: 'REMOTE',
         providerId: profile.profileId,
         profileGeneration: profile.generation,
-        modelRole: profile.role,
-        modelPurpose: 'COGNITION_INTERPRETATION',
         destinationFingerprint: profile.destinationFingerprint,
-      });
-      setEditor(modelProfileEditor(await userControlClient.llmModelProfile()));
+      } as const;
+      await (role === 'LLM'
+        ? dataLifecycleClient.grantDataUse('MODEL_PROCESSING', {
+            ...common,
+            modelRole: 'LLM',
+            modelPurpose: 'COGNITION_INTERPRETATION',
+          })
+        : dataLifecycleClient.grantDataUse('MODEL_PROCESSING', {
+            ...common,
+            modelRole: 'EMBEDDING',
+            modelPurpose: 'EMBEDDING_INDEX',
+          }));
+      const refreshed = role === 'LLM'
+        ? await userControlClient.llmModelProfile()
+        : await userControlClient.embeddingModelProfile();
+      setEditor(modelProfileEditor(refreshed, role));
       setNotice(t('settingsModelGrantSaved', locale));
+    });
+
+  const rebuildVectors = () =>
+    run('rebuild', async () => {
+      const status = await userControlClient.rebuildVectorIndex();
+      setVectorStatus(status);
+      setNotice(status.readiness === 'CURRENT'
+        ? t('settingsEmbeddingRebuildCompleted', locale)
+        : t('settingsEmbeddingRebuildStarted', locale));
     });
 
   const stateText = (state: ModelProfileView['state']): string => {
@@ -133,26 +200,34 @@ export function ModelProfileCard({
   return (
     <section
       className={`${styles.languageCard} ${styles.modelRoleCard}`}
-      aria-labelledby="model-profile-heading"
+      aria-labelledby={`model-profile-heading-${role.toLowerCase()}`}
+      data-testid={`model-profile-${role.toLowerCase()}`}
     >
       <div className={styles.modelRoleBar} aria-hidden="true" />
       <div>
         <p>{t('settingsModelEyebrow', locale)}</p>
-        <h2 id="model-profile-heading">
-          <span className={styles.modelRoleName}>LLM</span>{' '}
-          <span className={styles.modelRoleTitle}>{t('settingsModelTitle', locale)}</span>
+        <h2 id={`model-profile-heading-${role.toLowerCase()}`}>
+          <span className={styles.modelRoleName}>{role}</span>{' '}
+          <span className={styles.modelRoleTitle}>
+            {t(role === 'LLM' ? 'settingsModelTitle' : 'settingsEmbeddingTitle', locale)}
+          </span>
         </h2>
-        <p>{t('settingsModelDescription', locale)}</p>
+        <p>{t(role === 'LLM' ? 'settingsModelDescription' : 'settingsEmbeddingDescription', locale)}</p>
       </div>
       <div className={styles.preferenceGrid}>
         <label>
             <span>{t('settingsModelEndpointLabel', locale)}</span>
-            <small>{t('settingsModelEndpointHint', locale)}</small>
+            <small>{t(
+              role === 'LLM' ? 'settingsModelEndpointHint' : 'settingsEmbeddingEndpointHint',
+              locale,
+            )}</small>
             <input
               aria-label={t('settingsModelEndpointLabel', locale)}
               type="text"
               value={draft.endpointUrl}
-              placeholder="https://models.example.com/v1/chat/completions"
+              placeholder={role === 'LLM'
+                ? 'https://models.example.com/v1/chat/completions'
+                : 'https://models.example.com/v1/embeddings'}
               onChange={(event) => edit('endpointUrl', event.target.value)}
             />
         </label>
@@ -199,7 +274,7 @@ export function ModelProfileCard({
               />
             </label>
         ) : null}
-        <label>
+        {role === 'LLM' ? <><label>
             <span>{t('settingsModelInputBudgetLabel', locale)}</span>
             <input
               aria-label={t('settingsModelInputBudgetLabel', locale)}
@@ -221,6 +296,20 @@ export function ModelProfileCard({
               onChange={(event) => edit('outputBudgetTokens', event.target.value)}
             />
         </label>
+        </> : (
+          <label>
+            <span>{t('settingsEmbeddingDimensionLabel', locale)}</span>
+            <input
+              aria-label={t('settingsEmbeddingDimensionLabel', locale)}
+              type="number"
+              min={1}
+              max={16384}
+              step={1}
+              value={draft.dimension}
+              onChange={(event) => edit('dimension', event.target.value)}
+            />
+          </label>
+        )}
         <label>
             <span>{t('settingsModelTimeoutLabel', locale)}</span>
             <input
@@ -285,6 +374,24 @@ export function ModelProfileCard({
                 {t('settingsModelRemoteGrantRequired', locale)}{' '}
                 <button type="button" disabled={busy !== null} onClick={() => void grantProcessing()}>
                   {t('settingsModelGrantAction', locale)}
+                </button>
+              </p>
+            ) : null}
+            {role === 'EMBEDDING' &&
+            profile !== null &&
+            profile.state === 'active' &&
+            profile.remoteProcessingGranted === true ? (
+              <p className={styles.scopeHint} data-testid="vector-index-status">
+                {t('settingsEmbeddingVectorLabel', locale)}
+                {vectorStatus?.readiness ?? 'UNAVAILABLE'}
+                {vectorStatus?.failed === null || vectorStatus?.failed === undefined
+                  ? ' '
+                  : ` · ${t('settingsEmbeddingVectorFailure', locale).replace(
+                      '{code}',
+                      vectorStatus.failed.lastErrorCode ?? 'UNKNOWN',
+                    )} `}
+                <button type="button" disabled={busy !== null} onClick={() => void rebuildVectors()}>
+                  {t('settingsEmbeddingRebuild', locale)}
                 </button>
               </p>
             ) : null}
