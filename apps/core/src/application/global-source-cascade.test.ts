@@ -114,7 +114,6 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
     relationCandidates: { relationCandidates: () => [] },
     lexicalReceipts: { recordProjectionWork: () => undefined, writtenWatermark: () => 0 },
     userId: () => 'user-1',
-    modelTimeoutMs: () => 1_000,
     evidenceWaitMaxMs: () => 30_000,
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 1_000,

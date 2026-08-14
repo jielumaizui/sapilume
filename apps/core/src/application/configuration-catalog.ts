@@ -8,15 +8,9 @@ import type { SourceEvidence } from '../modules/source-evidence/source-evidence.
 import {
   ConfigurationRevisionConflict,
   ConfigurationValueInvalid,
+  type ConfigurationRevisionRecord,
 } from './configuration-store.js';
 import { F1_CONFIGURATION_KEYS } from './configuration-keys.js';
-import {
-  COGNITION_MODEL_TIMEOUT_MS_DEFAULT,
-  COGNITION_MODEL_TIMEOUT_MS_KEY,
-  COGNITION_MODEL_TIMEOUT_MS_MAX,
-  COGNITION_MODEL_TIMEOUT_MS_MIN,
-  type CognitionModelConfiguration,
-} from '../modules/cognition/cognition-model-port.js';
 import {
   COGNITION_CONFIGURATION_KEY_LIST,
   COGNITION_MODEL_CONCURRENCY_KEY,
@@ -180,16 +174,6 @@ const REGISTERED_KEYS: readonly RegisteredKey[] = [
     hardMinimum: FILE_MAX_SIZE_MIB_MIN,
     hardMaximum: FILE_MAX_SIZE_MIB_MAX,
   },
-  {
-    key: COGNITION_MODEL_TIMEOUT_MS_KEY,
-    owner: 'cognition-model',
-    unit: 'ms',
-    applyMode: 'NEXT_OPERATION',
-    defaultMode: 'FIXED',
-    defaultValue: COGNITION_MODEL_TIMEOUT_MS_DEFAULT,
-    hardMinimum: COGNITION_MODEL_TIMEOUT_MS_MIN,
-    hardMaximum: COGNITION_MODEL_TIMEOUT_MS_MAX,
-  },
   // F1-05 (plan §9.5): the four cognition.* keys join with their real
   // consumers — the interpretation driver, the adapter attempt budget and
   // the MODEL runner lane.
@@ -232,7 +216,6 @@ if (
 export class ConfigurationCatalog {
   constructor(
     private readonly sourceEvidence: SourceEvidence,
-    private readonly cognitionModelConfiguration: CognitionModelConfiguration,
     private readonly cognitionConfiguration: CognitionConfiguration,
     private readonly distillationConfiguration: DistillationConfiguration,
     private readonly contextConfiguration: ContextConfiguration,
@@ -258,11 +241,6 @@ export class ConfigurationCatalog {
   /** The effective value consumed by the file import path (HOT). */
   effectiveFileMaxSizeMiB(): number {
     return this.sourceEvidence.currentFileMaxSizeMiB();
-  }
-
-  /** The effective per-call model timeout consumed by the adapter (NEXT_OPERATION). */
-  effectiveModelTimeoutMs(): number {
-    return this.cognitionModelConfiguration.currentModelTimeoutMs();
   }
 
   /** The shared outbound budget consumed by the adapter (NEXT_OPERATION). */
@@ -374,7 +352,7 @@ export class ConfigurationCatalog {
       } else if (this.isContextKey(registered.key)) {
         this.contextConfiguration.reset(registered.key, input.expectedRevision);
       } else {
-        this.cognitionModelConfiguration.resetModelTimeoutMs(input.expectedRevision);
+        throw new ConfigurationKeyUnknown(registered.key);
       }
     } catch (error) {
       if (error instanceof ConfigurationRevisionConflict) {
@@ -388,15 +366,7 @@ export class ConfigurationCatalog {
   /** Content-free change history for one registered key. */
   history(key: string): ConfigurationRevisionView[] {
     this.registered(key);
-    const revisions = this.isCognitionKey(key)
-      ? this.cognitionConfiguration.history(key)
-      : this.isDistillationKey(key)
-        ? this.distillationConfiguration.history(key)
-        : this.isContextKey(key)
-          ? this.contextConfiguration.history(key)
-        : key === FILE_MAX_SIZE_MIB_KEY
-          ? this.sourceEvidence.fileMaxSizeRevisionHistory()
-          : this.cognitionModelConfiguration.modelTimeoutRevisionHistory();
+    const revisions = this.historyFor(key);
     return revisions.map((revision) => ({
       revisionId: revision.revisionId,
       key: revision.key,
@@ -415,15 +385,7 @@ export class ConfigurationCatalog {
   }
 
   private describeEntry(registered: RegisteredKey): ConfigurationCatalogEntryView {
-    const view = this.isCognitionKey(registered.key)
-      ? this.cognitionConfiguration.view(registered.key)
-      : this.isDistillationKey(registered.key)
-        ? this.distillationConfiguration.view(registered.key)
-        : this.isContextKey(registered.key)
-          ? this.contextConfiguration.view(registered.key)
-        : registered.key === FILE_MAX_SIZE_MIB_KEY
-          ? this.sourceEvidence.fileMaxSizeMiB()
-          : this.cognitionModelConfiguration.modelTimeoutMs();
+    const view = this.viewFor(registered.key);
     return {
       key: registered.key,
       owner: registered.owner,
@@ -449,10 +411,6 @@ export class ConfigurationCatalog {
       this.sourceEvidence.configureFileMaxSizeMiB(value, expectedRevision);
       return;
     }
-    if (key === COGNITION_MODEL_TIMEOUT_MS_KEY) {
-      this.cognitionModelConfiguration.configureModelTimeoutMs(value, expectedRevision);
-      return;
-    }
     if (this.isCognitionKey(key)) {
       this.cognitionConfiguration.configure(key, value, expectedRevision);
       return;
@@ -464,6 +422,43 @@ export class ConfigurationCatalog {
     if (this.isContextKey(key)) {
       this.contextConfiguration.configure(key, value, expectedRevision);
       return;
+    }
+    throw new ConfigurationKeyUnknown(key);
+  }
+
+  private historyFor(key: string): ConfigurationRevisionRecord[] {
+    if (key === FILE_MAX_SIZE_MIB_KEY) {
+      return this.sourceEvidence.fileMaxSizeRevisionHistory();
+    }
+    if (this.isCognitionKey(key)) {
+      return this.cognitionConfiguration.history(key);
+    }
+    if (this.isDistillationKey(key)) {
+      return this.distillationConfiguration.history(key);
+    }
+    if (this.isContextKey(key)) {
+      return this.contextConfiguration.history(key);
+    }
+    throw new ConfigurationKeyUnknown(key);
+  }
+
+  private viewFor(key: string): {
+    readonly savedValue: number | null;
+    readonly effectiveValue: number | null;
+    readonly revision: number;
+    readonly updatedAtMs: number | null;
+  } {
+    if (key === FILE_MAX_SIZE_MIB_KEY) {
+      return this.sourceEvidence.fileMaxSizeMiB();
+    }
+    if (this.isCognitionKey(key)) {
+      return this.cognitionConfiguration.view(key);
+    }
+    if (this.isDistillationKey(key)) {
+      return this.distillationConfiguration.view(key);
+    }
+    if (this.isContextKey(key)) {
+      return this.contextConfiguration.view(key);
     }
     throw new ConfigurationKeyUnknown(key);
   }
@@ -489,7 +484,7 @@ export class ConfigurationCatalog {
       this.contextConfiguration.recordRejected(key, expectedRevision, reasonCode);
       return;
     }
-    this.cognitionModelConfiguration.recordRejectedModelTimeoutRevision(expectedRevision, reasonCode);
+    throw new ConfigurationKeyUnknown(key);
   }
 
   private rejectInvalid(

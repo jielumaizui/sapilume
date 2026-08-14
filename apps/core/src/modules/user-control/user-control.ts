@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import {
   canonicalModelDestinationJson,
   freezeModelDestination,
+  MODEL_PROFILE_TIMEOUT_MS_MAX,
+  MODEL_PROFILE_TIMEOUT_MS_MIN,
   PRIMARY_AGENT_INSTANCE_KEY,
   type AgentInstanceKey,
   type AgentConnection,
@@ -123,6 +125,7 @@ export interface ModelProfileRepository {
     credentialFingerprint: string | null;
     inputBudgetTokens: number;
     outputBudgetTokens: number;
+    timeoutMs: number;
     expectedGeneration: number;
     credentialCleanup: CredentialCleanupRequest | null;
   }): number | null;
@@ -234,6 +237,7 @@ export class UserControl implements UserControlAccessPort {
     credentialFingerprint: string | null;
     inputBudgetTokens: number;
     outputBudgetTokens: number;
+    timeoutMs: number;
     credentialCleanup?: CredentialCleanupRequest | null;
   }): CognitionModelProfile {
     const repository = this.requireModelProfiles();
@@ -248,9 +252,12 @@ export class UserControl implements UserControlAccessPort {
       input.inputBudgetTokens < 1 ||
       !Number.isInteger(input.outputBudgetTokens) ||
       input.outputBudgetTokens < 1 ||
+      !Number.isInteger(input.timeoutMs) ||
+      input.timeoutMs < MODEL_PROFILE_TIMEOUT_MS_MIN ||
+      input.timeoutMs > MODEL_PROFILE_TIMEOUT_MS_MAX ||
       input.modelId.trim().length === 0
     ) {
-      throw new ModelProfileEndpointInvalid('budgets are outside their bounds');
+      throw new ModelProfileEndpointInvalid('model profile limits are outside their bounds');
     }
     if ((input.credentialRef === null) !== (input.credentialFingerprint === null)) {
       throw new ModelProfileEndpointInvalid(
@@ -271,9 +278,7 @@ export class UserControl implements UserControlAccessPort {
         credentialFingerprint: input.credentialFingerprint,
         inputBudgetTokens: input.inputBudgetTokens,
         outputBudgetTokens: input.outputBudgetTokens,
-        timeoutMs: null,
-        batchSize: null,
-        costCeilingMicrounits: null,
+        timeoutMs: input.timeoutMs,
         capabilityFingerprint: null,
         state: 'candidate',
         generation: 1,
@@ -309,6 +314,7 @@ export class UserControl implements UserControlAccessPort {
       credentialFingerprint: input.credentialFingerprint,
       inputBudgetTokens: input.inputBudgetTokens,
       outputBudgetTokens: input.outputBudgetTokens,
+      timeoutMs: input.timeoutMs,
       expectedGeneration: input.expectedGeneration,
       credentialCleanup: input.credentialCleanup ?? null,
     });

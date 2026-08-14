@@ -60,6 +60,7 @@ export function createCognitionModelResolver(
       profileGeneration: profile.generation,
       destinationFingerprint: modelDestinationFingerprint(profile.destination),
       capabilityFingerprint: profile.capabilityFingerprint,
+      timeoutMs: profile.timeoutMs,
     };
   };
 }

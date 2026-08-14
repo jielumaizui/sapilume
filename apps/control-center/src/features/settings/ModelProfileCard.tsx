@@ -24,6 +24,7 @@ export function ModelProfileCard({ locale, initialProfile }: {
   const [modelId, setModelId] = useState('');
   const [inputBudgetTokens, setInputBudgetTokens] = useState('4096');
   const [outputBudgetTokens, setOutputBudgetTokens] = useState('1024');
+  const [timeoutMs, setTimeoutMs] = useState('30000');
   const [credentialAction, setCredentialAction] = useState<'keep' | 'set' | 'clear'>('keep');
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -37,6 +38,7 @@ export function ModelProfileCard({ locale, initialProfile }: {
       setModelId(next.modelId);
       setInputBudgetTokens(String(next.inputBudgetTokens));
       setOutputBudgetTokens(String(next.outputBudgetTokens));
+      setTimeoutMs(String(next.timeoutMs));
     }
   };
 
@@ -68,6 +70,7 @@ export function ModelProfileCard({ locale, initialProfile }: {
               : { action: 'keep' },
         inputBudgetTokens: Number(inputBudgetTokens),
         outputBudgetTokens: Number(outputBudgetTokens),
+        timeoutMs: Number(timeoutMs),
       });
       applyProfile(next);
       setSecret('');
@@ -214,6 +217,18 @@ export function ModelProfileCard({ locale, initialProfile }: {
               step={1}
               value={outputBudgetTokens}
               onChange={(event) => setOutputBudgetTokens(event.target.value)}
+            />
+          </label>
+          <label>
+            <span>{t('settingsModelTimeoutLabel', locale)}</span>
+            <input
+              aria-label={t('settingsModelTimeoutLabel', locale)}
+              type="number"
+              min={1000}
+              max={120000}
+              step={1000}
+              value={timeoutMs}
+              onChange={(event) => setTimeoutMs(event.target.value)}
             />
           </label>
           <div>

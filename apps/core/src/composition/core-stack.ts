@@ -41,7 +41,6 @@ import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import { Context } from '../modules/context/context.js';
 import { ContextConfiguration } from '../modules/context/context-configuration.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
-import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
 import { Cognition } from '../modules/cognition/cognition.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition-configuration.js';
 import {
@@ -307,7 +306,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       );
     },
   });
-  const cognitionModelConfiguration = new CognitionModelConfiguration(configurationStore);
   const cognitionConfiguration = new CognitionConfiguration(configurationStore);
   const contextConfiguration = new ContextConfiguration(configurationStore);
   // F1-06: the distillation budgets resolve against the active profile's
@@ -328,7 +326,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const configurationCatalog = new ConfigurationCatalog(
     sourceEvidence,
-    cognitionModelConfiguration,
     cognitionConfiguration,
     distillationConfiguration,
     contextConfiguration,
@@ -357,7 +354,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     credentials: deps.credentials,
     credentialService: LLM_PROFILE_CREDENTIAL_SERVICE,
     credentialAccountFor: llmProfileCredentialAccount,
-    modelTimeoutMs: () => configurationCatalog.effectiveModelTimeoutMs(),
     distillationReserves: () => configurationCatalog.effectiveDistillationReserves(),
     adapterFactory,
   });
@@ -419,7 +415,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     relationCandidates: lexicalIndex,
     lexicalReceipts: lexicalStore,
     userId: () => userControl.getState().userId,
-    modelTimeoutMs: () => configurationCatalog.effectiveModelTimeoutMs(),
     evidenceWaitMaxMs: () => COGNITION_EVIDENCE_WAIT_MAX_MS,
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,

@@ -20,9 +20,7 @@ interface ProfileRow {
   credential_fingerprint: string | null;
   input_budget_tokens: number;
   output_budget_tokens: number;
-  timeout_ms: number | null;
-  batch_size: number | null;
-  cost_ceiling_microunits: number | null;
+  timeout_ms: number;
   capability_fingerprint: string | null;
   state: string;
   generation: number;
@@ -32,8 +30,8 @@ interface ProfileRow {
 
 const PROFILE_SELECT = `SELECT profile_id, model_role, adapter_kind, endpoint_url, model_id,
        destination_json, credential_ref, credential_fingerprint,
-       input_budget_tokens, output_budget_tokens, timeout_ms, batch_size,
-       cost_ceiling_microunits, capability_fingerprint, state,
+       input_budget_tokens, output_budget_tokens, timeout_ms,
+       capability_fingerprint, state,
        generation, created_at_ms, updated_at_ms
   FROM uc_cognition_model_profiles`;
 
@@ -57,9 +55,9 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
       `INSERT INTO uc_cognition_model_profiles (
          profile_id, model_role, adapter_kind, endpoint_url, model_id, destination_json,
          credential_ref, credential_fingerprint, input_budget_tokens,
-         output_budget_tokens, timeout_ms, batch_size, cost_ceiling_microunits,
+         output_budget_tokens, timeout_ms,
          capability_fingerprint, state, generation, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       profile.profileId,
       profile.role,
       profile.adapterKind,
@@ -71,8 +69,6 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
       profile.inputBudgetTokens,
       profile.outputBudgetTokens,
       profile.timeoutMs,
-      profile.batchSize,
-      profile.costCeilingMicrounits,
       profile.capabilityFingerprint,
       profile.state,
       profile.generation,
@@ -100,6 +96,7 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
     credentialFingerprint: string | null;
     inputBudgetTokens: number;
     outputBudgetTokens: number;
+    timeoutMs: number;
     expectedGeneration: number;
     credentialCleanup: import('../../modules/user-control/user-control.js').CredentialCleanupRequest | null;
   }): number | null {
@@ -108,7 +105,7 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
         `UPDATE uc_cognition_model_profiles
          SET endpoint_url = ?, model_id = ?, destination_json = ?,
              credential_ref = ?, credential_fingerprint = ?,
-             input_budget_tokens = ?, output_budget_tokens = ?,
+             input_budget_tokens = ?, output_budget_tokens = ?, timeout_ms = ?,
              state = 'candidate', generation = generation + 1, updated_at_ms = ?,
              capability_fingerprint = NULL
          WHERE profile_id = ? AND state IN ('candidate', 'verified', 'active') AND generation = ?`,
@@ -119,6 +116,7 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
         input.credentialFingerprint,
         input.inputBudgetTokens,
         input.outputBudgetTokens,
+        input.timeoutMs,
         Date.now(),
         input.profileId,
         input.expectedGeneration,
@@ -340,8 +338,6 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
       inputBudgetTokens: row.input_budget_tokens,
       outputBudgetTokens: row.output_budget_tokens,
       timeoutMs: row.timeout_ms,
-      batchSize: row.batch_size,
-      costCeilingMicrounits: row.cost_ceiling_microunits,
       capabilityFingerprint: row.capability_fingerprint,
       state: row.state,
       generation: row.generation,

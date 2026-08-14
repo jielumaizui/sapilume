@@ -703,13 +703,6 @@ export const STRINGS = {
     zh: '远程处理已按当前 profile 与纪元授权。',
     en: 'Remote processing is granted for the current profile and generation.',
   },
-  settingsModelTimeoutConfigLabel: { zh: '模型单次超时配置（ms）', en: 'Model call timeout (ms)' },
-  settingsModelTimeoutConfigMeta: {
-    zh: '范围 {min}—{max}，默认 {default}，当前生效 {effective}；下一次调用生效。',
-    en: 'Range {min}–{max}, default {default}, effective {effective}; applies to the next call.',
-  },
-  settingsModelTimeoutConfigSave: { zh: '保存超时配置', en: 'Save timeout' },
-  settingsModelTimeoutSaved: { zh: '超时配置已保存。', en: 'Timeout saved.' },
   settingsModelRoleUnavailable: {
     zh: '此角色在当前版本没有模型消费者，保持未配置；Embedding/Reranker 设置随其首个真实消费者一同到来。',
     en: 'This role has no model consumer in this build and stays unconfigured; its settings arrive with the first real consumer.',

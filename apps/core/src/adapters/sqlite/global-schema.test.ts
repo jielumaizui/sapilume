@@ -585,6 +585,10 @@ describe('sapilume-global-v1 migration family', () => {
     );
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(
+      `INSERT INTO app_configuration_values (key, value_json, revision, updated_at_ms)
+       VALUES ('cognition.model.timeout_ms', '45000', 1, 1)`,
+    );
+    database.run(
       `INSERT INTO uc_cognition_model_profiles (
          profile_id, adapter_kind, endpoint_url, model_id, processing_location,
          credential_ref, credential_fingerprint, input_budget_tokens,
@@ -658,8 +662,7 @@ describe('sapilume-global-v1 migration family', () => {
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
 
     expect(database.all(
-      `SELECT profile_id, model_role, state, generation, timeout_ms, batch_size,
-              cost_ceiling_microunits, capability_fingerprint
+      `SELECT profile_id, model_role, state, generation, timeout_ms, capability_fingerprint
        FROM uc_cognition_model_profiles ORDER BY profile_id`,
     )).toEqual([
       {
@@ -667,9 +670,7 @@ describe('sapilume-global-v1 migration family', () => {
         model_role: 'LLM',
         state: 'candidate',
         generation: 1,
-        timeout_ms: null,
-        batch_size: null,
-        cost_ceiling_microunits: null,
+        timeout_ms: 45_000,
         capability_fingerprint: null,
       },
       {
@@ -677,12 +678,13 @@ describe('sapilume-global-v1 migration family', () => {
         model_role: 'LLM',
         state: 'active',
         generation: 3,
-        timeout_ms: null,
-        batch_size: null,
-        cost_ceiling_microunits: null,
+        timeout_ms: 45_000,
         capability_fingerprint: null,
       },
     ]);
+    expect(database.get(
+      `SELECT key FROM app_configuration_values WHERE key = 'cognition.model.timeout_ms'`,
+    )).toBeUndefined();
     // The bracketed IPv6 literal migrates with its bracket-aware host and port.
     expect(database.get(
       `SELECT destination_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-ipv6'`,

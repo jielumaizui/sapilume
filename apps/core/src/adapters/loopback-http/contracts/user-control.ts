@@ -101,9 +101,7 @@ export const ModelProfileViewSchema = z
     credentialFingerprint: z.string().min(1).nullable(),
     inputBudgetTokens: z.number().int().min(1),
     outputBudgetTokens: z.number().int().min(1),
-    timeoutMs: z.number().int().min(1).nullable(),
-    batchSize: z.number().int().min(1).nullable(),
-    costCeilingMicrounits: z.number().int().nonnegative().nullable(),
+    timeoutMs: z.number().int().min(1_000).max(120_000),
     capabilityFingerprint: z.string().min(1).nullable(),
     state: z.enum(['candidate', 'verified', 'active']),
     generation: z.number().int().min(1),
@@ -148,6 +146,7 @@ export const ModelProfilePutCommandSchema = z
     ]),
     inputBudgetTokens: z.number().int().min(1).max(1_000_000),
     outputBudgetTokens: z.number().int().min(1).max(1_000_000),
+    timeoutMs: z.number().int().min(1_000).max(120_000),
   })
   .strict()
   .superRefine((command, context) => {

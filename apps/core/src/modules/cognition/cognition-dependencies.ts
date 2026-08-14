@@ -28,7 +28,6 @@ export interface CognitionDependencies {
   relationCandidates: CognitionLexicalCandidatePort;
   lexicalReceipts: CognitionLexicalReceiptSink;
   userId: () => string;
-  modelTimeoutMs: () => number;
   evidenceWaitMaxMs: () => number;
   retryPolicy: DeletionRetryPolicy;
   claimLeaseMs: number;

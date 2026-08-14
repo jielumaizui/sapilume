@@ -32,11 +32,7 @@ CREATE TABLE uc_cognition_model_profiles (
   credential_fingerprint TEXT,
   input_budget_tokens INTEGER NOT NULL CHECK (input_budget_tokens > 0),
   output_budget_tokens INTEGER NOT NULL CHECK (output_budget_tokens > 0),
-  timeout_ms INTEGER CHECK (timeout_ms IS NULL OR timeout_ms >= 1),
-  batch_size INTEGER CHECK (batch_size IS NULL OR batch_size >= 1),
-  cost_ceiling_microunits INTEGER CHECK (
-    cost_ceiling_microunits IS NULL OR cost_ceiling_microunits >= 0
-  ),
+  timeout_ms INTEGER NOT NULL CHECK (timeout_ms BETWEEN 1000 AND 120000),
   capability_fingerprint TEXT,
   state TEXT NOT NULL CHECK (state IN ('candidate', 'verified', 'active', 'retired')),
   generation INTEGER NOT NULL CHECK (generation >= 1),
@@ -63,7 +59,7 @@ CREATE TABLE uc_cognition_model_profiles (
 INSERT INTO uc_cognition_model_profiles (
   profile_id, model_role, adapter_kind, endpoint_url, model_id, destination_json,
   credential_ref, credential_fingerprint, input_budget_tokens, output_budget_tokens,
-  timeout_ms, batch_size, cost_ceiling_microunits, capability_fingerprint,
+  timeout_ms, capability_fingerprint,
   state, generation, created_at_ms, updated_at_ms
 )
 SELECT
@@ -86,9 +82,16 @@ SELECT
   parsed.credential_fingerprint,
   parsed.input_budget_tokens,
   parsed.output_budget_tokens,
-  NULL,
-  NULL,
-  NULL,
+  COALESCE((
+    SELECT CASE
+      WHEN json_valid(value_json)
+        AND json_type(value_json) = 'integer'
+        AND json_extract(value_json, '$') BETWEEN 1000 AND 120000
+      THEN json_extract(value_json, '$')
+    END
+    FROM app_configuration_values
+    WHERE key = 'cognition.model.timeout_ms'
+  ), 30000),
   NULL,
   parsed.state,
   parsed.generation,
@@ -187,6 +190,11 @@ WHERE credential_ref IS NOT NULL
   AND profile_id NOT IN (SELECT profile_id FROM uc_cognition_model_profiles);
 DELETE FROM uc_cognition_model_profiles_v1;
 DROP TABLE uc_cognition_model_profiles_v1;
+
+-- The LLM profile is now the sole timeout owner. Historical configuration
+-- revisions remain auditable, while the old current global value is removed
+-- after its effective value has been copied into every migrated profile.
+DELETE FROM app_configuration_values WHERE key = 'cognition.model.timeout_ms';
 CREATE UNIQUE INDEX uc_cognition_model_profiles_single_active
   ON uc_cognition_model_profiles (model_role) WHERE state = 'active';
 

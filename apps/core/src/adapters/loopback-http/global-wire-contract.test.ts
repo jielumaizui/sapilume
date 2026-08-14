@@ -107,6 +107,7 @@ describe('Project-free connector v13 wire', () => {
       credential: { action: 'keep' },
       inputBudgetTokens: 4096,
       outputBudgetTokens: 1024,
+      timeoutMs: 30_000,
     } as const;
     expect(ModelProfilePutCommandSchema.safeParse(profileSave).success).toBe(true);
     expect(ModelProfilePutCommandSchema.safeParse({

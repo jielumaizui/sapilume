@@ -717,6 +717,7 @@ export interface CognitionModelResolution {
   readonly profileGeneration: number;
   readonly destinationFingerprint: string;
   readonly capabilityFingerprint: string;
+  readonly timeoutMs: number;
 }
 
 export interface CognitionTerminalFailure {

@@ -32,9 +32,7 @@ export interface ModelProfileView {
   readonly credentialFingerprint: string | null;
   readonly inputBudgetTokens: number;
   readonly outputBudgetTokens: number;
-  readonly timeoutMs: number | null;
-  readonly batchSize: number | null;
-  readonly costCeilingMicrounits: number | null;
+  readonly timeoutMs: number;
   readonly capabilityFingerprint: string | null;
   readonly state: 'candidate' | 'verified' | 'active';
   readonly generation: number;
@@ -168,6 +166,7 @@ function capabilityFingerprintOf(profile: CognitionModelProfile): string {
     modelId: profile.modelId,
     inputBudgetTokens: profile.inputBudgetTokens,
     outputBudgetTokens: profile.outputBudgetTokens,
+    timeoutMs: profile.timeoutMs,
   }), 'utf8').digest('hex')}`;
 }
 
@@ -187,7 +186,6 @@ export class ModelProfileService {
       credentials: SecureCredentialStore;
       credentialService: string;
       credentialAccountFor: (profileId: string, credentialVersionId: string) => string;
-      modelTimeoutMs: () => number;
       /** F1-06: activation re-checks the AUTO floor with the effective reserves. */
       distillationReserves: () => {
         readonly systemReserveTokens: number;
@@ -232,6 +230,7 @@ export class ModelProfileService {
     credential: ModelProfileCredentialCommand;
     inputBudgetTokens: number;
     outputBudgetTokens: number;
+    timeoutMs: number;
   }): Promise<ModelProfileView> {
     this.requireSupportedRole(input.role);
     const { credentials, credentialService, credentialAccountFor } = this.dependencies;
@@ -290,6 +289,7 @@ export class ModelProfileService {
         credentialFingerprint,
         inputBudgetTokens: input.inputBudgetTokens,
         outputBudgetTokens: input.outputBudgetTokens,
+        timeoutMs: input.timeoutMs,
         credentialCleanup: cleanup,
       });
       if (cleanup !== null) {
@@ -365,11 +365,10 @@ export class ModelProfileService {
       inputBudgetTokens: profile.inputBudgetTokens,
       outputBudgetTokens: profile.outputBudgetTokens,
     });
-    const timeoutMs = this.dependencies.modelTimeoutMs();
     // The call never holds a SQLite transaction and only synthetic text
     // leaves the process; adapter failures propagate as classified errors.
     await adapter.interpret(buildProfileSmokeRequest(randomUUID()), {
-      deadlineMs: Date.now() + timeoutMs,
+      deadlineMs: Date.now() + profile.timeoutMs,
       signal: new AbortController().signal,
     });
     const verified = this.dependencies.userControl.markCognitionModelProfileVerified({
@@ -465,8 +464,6 @@ export class ModelProfileService {
       inputBudgetTokens: profile.inputBudgetTokens,
       outputBudgetTokens: profile.outputBudgetTokens,
       timeoutMs: profile.timeoutMs,
-      batchSize: profile.batchSize,
-      costCeilingMicrounits: profile.costCeilingMicrounits,
       capabilityFingerprint: profile.capabilityFingerprint,
       state: profile.state,
       generation: profile.generation,

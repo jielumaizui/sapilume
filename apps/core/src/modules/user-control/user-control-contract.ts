@@ -184,13 +184,17 @@ export const CognitionModelProfileStateSchema = z.enum([
 ]);
 export type CognitionModelProfileState = z.infer<typeof CognitionModelProfileStateSchema>;
 
+export const MODEL_PROFILE_TIMEOUT_MS_DEFAULT = 30_000;
+export const MODEL_PROFILE_TIMEOUT_MS_MIN = 1_000;
+export const MODEL_PROFILE_TIMEOUT_MS_MAX = 120_000;
+
 /**
  * Non-secret CognitionModelProfile state (design §7.1). One profile belongs
  * to exactly one SapilumeModelRole; the secret lives only in the
  * SecureCredentialStore. Editing provider/model/endpoint bumps the
- * generation so older scoped grants stop matching. timeout/batch/cost stay
- * null until the role's first real consumer declares them; the capability
- * fingerprint records what the synthetic smoke proved.
+ * generation so older scoped grants stop matching. LLM timeout belongs to
+ * this profile because smoke and real Cognition calls consume it. Batch and
+ * billing limits do not exist until a consumer can define and enforce them.
  */
 export const CognitionModelProfileSchema = z
   .object({
@@ -204,9 +208,7 @@ export const CognitionModelProfileSchema = z
     credentialFingerprint: z.string().min(1).nullable(),
     inputBudgetTokens: z.number().int().min(1),
     outputBudgetTokens: z.number().int().min(1),
-    timeoutMs: z.number().int().min(1).nullable(),
-    batchSize: z.number().int().min(1).nullable(),
-    costCeilingMicrounits: z.number().int().nonnegative().nullable(),
+    timeoutMs: z.number().int().min(MODEL_PROFILE_TIMEOUT_MS_MIN).max(MODEL_PROFILE_TIMEOUT_MS_MAX),
     capabilityFingerprint: z.string().min(1).nullable(),
     state: CognitionModelProfileStateSchema,
     generation: z.number().int().min(1),

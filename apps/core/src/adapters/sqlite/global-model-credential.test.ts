@@ -74,7 +74,6 @@ function setupHarness(): {
     credentials,
     credentialService: 'test.model',
     credentialAccountFor: (profileId, versionId) => `llm-${profileId}-${versionId}`,
-    modelTimeoutMs: () => 100,
     distillationReserves: () => ({ systemReserveTokens: 1, outputReserveTokens: 1 }),
     adapterFactory: () => { throw new Error('not used'); },
   });
@@ -97,6 +96,7 @@ describe('global model credential switch', () => {
       credential: { action: 'set', secret: 'old-secret' },
       inputBudgetTokens: 8_192,
       outputBudgetTokens: 1_024,
+      timeoutMs: 30_000,
     });
     const oldRef = userControl.listCognitionModelProfiles()[0]!.credentialRef!;
     credentials.failDeleteAccount = oldRef;
@@ -110,6 +110,7 @@ describe('global model credential switch', () => {
       credential: { action: 'set', secret: 'new-secret' },
       inputBudgetTokens: 8_192,
       outputBudgetTokens: 1_024,
+      timeoutMs: 30_000,
     });
     const newRef = userControl.listCognitionModelProfiles()[0]!.credentialRef!;
 
@@ -150,6 +151,7 @@ describe('global model credential switch', () => {
       credential: { action: 'set' as const, secret: `old-${suffix}` },
       inputBudgetTokens: 8_192,
       outputBudgetTokens: 1_024,
+      timeoutMs: 30_000,
     });
     const edit = (
       profileId: string,
@@ -164,6 +166,7 @@ describe('global model credential switch', () => {
       credential,
       inputBudgetTokens: 8_192,
       outputBudgetTokens: 1_024,
+      timeoutMs: 30_000,
     });
 
     for (const winnerAction of [
@@ -223,6 +226,7 @@ describe('global model credential switch', () => {
       credential: { action: 'set', secret: 'old' },
       inputBudgetTokens: 8_192,
       outputBudgetTokens: 1_024,
+      timeoutMs: 30_000,
     });
     const results = await Promise.allSettled(Array.from({ length: 64 }, (_, index) =>
       service.saveModelProfile({
@@ -234,6 +238,7 @@ describe('global model credential switch', () => {
         credential: { action: 'set', secret: `secret-${index}` },
         inputBudgetTokens: 8_192,
         outputBudgetTokens: 1_024,
+        timeoutMs: 30_000,
       })));
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
     expect(results.filter((result) =>

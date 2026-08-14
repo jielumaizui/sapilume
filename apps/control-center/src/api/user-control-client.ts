@@ -115,6 +115,7 @@ export class UserControlClient {
       | { action: 'clear' };
     inputBudgetTokens: number;
     outputBudgetTokens: number;
+    timeoutMs: number;
   }): Promise<ModelProfileView> {
     return this.profileCommand('/api/v1/model-profiles/llm', input, 'PUT', 'SAVE');
   }

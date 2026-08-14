@@ -5,7 +5,6 @@
  */
 export const F1_CONFIGURATION_KEYS = [
   'file.max_size_mib',
-  'cognition.model.timeout_ms',
   'cognition.interpretation.max_rounds',
   'cognition.model.total_attempts',
   'cognition.model.structured_repair',

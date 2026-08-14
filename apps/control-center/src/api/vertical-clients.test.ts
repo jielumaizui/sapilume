@@ -825,9 +825,7 @@ describe('vertical clients F1-02 commands', () => {
             credentialFingerprint: 'sha256:abc',
             inputBudgetTokens: 4096,
             outputBudgetTokens: 1024,
-            timeoutMs: null,
-            batchSize: null,
-            costCeilingMicrounits: null,
+            timeoutMs: 30_000,
             capabilityFingerprint: null,
             state: 'candidate',
             generation: 1,
@@ -851,6 +849,7 @@ describe('vertical clients F1-02 commands', () => {
       credential: { action: 'set', secret: 'sk-secret' },
       inputBudgetTokens: 4096,
       outputBudgetTokens: 1024,
+      timeoutMs: 30_000,
     });
     expect(profile.credentialSet).toBe(true);
     const [, init] = request.mock.calls[0] as [string, RequestInit];

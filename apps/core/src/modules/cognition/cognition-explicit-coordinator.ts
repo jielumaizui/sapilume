@@ -355,7 +355,7 @@ export class CognitionExplicitCoordinator {
       lastErrorCode: null,
     });
     const startedAtMs = Date.now();
-    const deadlineMs = startedAtMs + this.dependencies.modelTimeoutMs();
+    const deadlineMs = startedAtMs + model.timeoutMs;
     // A work lease protects exclusive ownership; it is not the user-configured
     // HTTP deadline. Before outbound I/O, extend the exact held claim through
     // the configured model window and retain the original lease duration for

@@ -19,11 +19,6 @@ export const CONFIGURATION_PRESENTATIONS = {
     label: { zh: '单文件导入上限', en: 'File import limit' },
     description: { zh: '本机文件单次允许导入的最大体积。', en: 'Maximum size accepted for one local file import.' },
   },
-  'cognition.model.timeout_ms': {
-    group: 'cognition',
-    label: { zh: '模型单次超时', en: 'Model call timeout' },
-    description: { zh: 'Smoke 与真实模型调用共同使用的唯一超时。', en: 'The sole timeout shared by smoke and real model calls.' },
-  },
   'cognition.interpretation.max_rounds': {
     group: 'cognition',
     label: { zh: '解释轮数上限', en: 'Interpretation rounds' },

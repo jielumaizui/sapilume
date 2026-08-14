@@ -11,19 +11,13 @@ import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
-import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../composition/paths.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
-import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
-import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
-import { CognitionConfiguration } from '../modules/cognition/cognition.js';
-import { ContextConfiguration } from '../modules/context/context-configuration.js';
 import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
-import { ConfigurationCatalog } from './configuration-catalog.js';
 import {
   ModelContextCapabilityInsufficient,
   ModelCredentialMissing,
@@ -145,7 +139,6 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
   let userControl: UserControl;
   let dataLifecycle: DataLifecycle;
   let credentials: InMemorySecureCredentialStore;
-  let catalog: ConfigurationCatalog;
   let distillation: DistillationConfiguration;
   let service: ModelProfileService;
   let server: SmokeContractServer;
@@ -166,12 +159,6 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
           .find((profile) => profile.profileId === providerId)?.credentialFingerprint ?? null,
     );
     const configurationStore = new SqliteConfigurationRepository(db);
-    const sourceEvidence = new SourceEvidence(
-      new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
-      dataLifecycle,
-      configurationStore,
-    );
-    const cognitionModelConfiguration = new CognitionModelConfiguration(configurationStore);
     distillation = new DistillationConfiguration({
       configurationStore,
       activeModelBudgets: () => {
@@ -186,13 +173,6 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
             };
       },
     });
-    catalog = new ConfigurationCatalog(
-      sourceEvidence,
-      cognitionModelConfiguration,
-      new CognitionConfiguration(configurationStore),
-      distillation,
-      new ContextConfiguration(configurationStore),
-    );
     credentials = new InMemorySecureCredentialStore();
     service = new ModelProfileService({
       userControl,
@@ -200,7 +180,6 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       credentials,
       credentialService: TEST_CREDENTIAL_SERVICE,
       credentialAccountFor: (profileId) => `llm-test-${profileId}`,
-      modelTimeoutMs: () => catalog.effectiveModelTimeoutMs(),
       distillationReserves: () => distillation.effectiveReserves(),
       adapterFactory: (input) =>
         new OpenAiCompatibleCognitionModelAdapter({
@@ -224,6 +203,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       modelId: string;
       inputBudgetTokens: number;
       outputBudgetTokens: number;
+      timeoutMs: number;
       withCredential: boolean;
     }> = {},
   ) {
@@ -237,6 +217,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
           : { action: 'clear' },
       inputBudgetTokens: overrides.inputBudgetTokens ?? 4096,
       outputBudgetTokens: overrides.outputBudgetTokens ?? 1024,
+      timeoutMs: overrides.timeoutMs ?? 30_000,
     });
   }
 
@@ -308,6 +289,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       credential: { action: 'keep' },
       inputBudgetTokens: 4096,
       outputBudgetTokens: 1024,
+      timeoutMs: 30_000,
     });
     expect(edited.state).toBe('candidate');
     expect(edited.generation).toBe(2);
@@ -375,12 +357,11 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     expect(server.requestCount).toBe(3);
   });
 
-  it('consumes the effective cognition.model.timeout_ms for every smoke call', async () => {
+  it('consumes the profile timeout for every smoke call', async () => {
     server.script = { mode: 'slow' };
-    catalog.change({
-      changes: [{ key: 'cognition.model.timeout_ms', value: 1000, expectedRevision: 0 }],
+    const candidate = await createCandidate(`${server.baseUrl}/v1/chat/completions`, {
+      timeoutMs: 1_000,
     });
-    const candidate = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
     await expect(service.smokeModelProfile({ profileId: candidate.profileId })).rejects.toBeInstanceOf(
       CognitionModelTransientFailure,
     );
@@ -391,21 +372,33 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     ).toBe('candidate');
   });
 
-  it('changes the sole catalog timeout without invalidating profile verification or generation', async () => {
+  it('makes timeout a generation-bound profile capability instead of a global second owner', async () => {
     const candidate = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
     const verified = await service.smokeModelProfile({ profileId: candidate.profileId });
     expect(verified).toMatchObject({ state: 'verified', generation: 1 });
 
-    catalog.change({
-      changes: [{ key: 'cognition.model.timeout_ms', value: 45_000, expectedRevision: 0 }],
-    });
-
-    expect(service.currentModelProfile('LLM')).toMatchObject({
+    const edited = await service.saveModelProfile({
+      role: 'LLM',
       profileId: candidate.profileId,
-      state: 'verified',
-      generation: 1,
+      expectedGeneration: candidate.generation,
+      endpointUrl: candidate.endpointUrl,
+      modelId: candidate.modelId,
+      credential: { action: 'keep' },
+      inputBudgetTokens: candidate.inputBudgetTokens,
+      outputBudgetTokens: candidate.outputBudgetTokens,
+      timeoutMs: 45_000,
     });
-    expect(catalog.effectiveModelTimeoutMs()).toBe(45_000);
+    expect(edited).toMatchObject({
+      state: 'candidate',
+      generation: 2,
+      timeoutMs: 45_000,
+      capabilityFingerprint: null,
+    });
+    const reverified = await service.smokeModelProfile({
+      profileId: edited.profileId,
+      expectedGeneration: edited.generation,
+    });
+    expect(reverified.capabilityFingerprint).not.toBe(verified.capabilityFingerprint);
   });
 
   it('sends the stored credential through the adapter and fails when the store lost it', async () => {
@@ -461,6 +454,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       credential: { action: 'keep' },
       inputBudgetTokens: 4096,
       outputBudgetTokens: 1024,
+      timeoutMs: 30_000,
     });
     expect(service.currentModelProfile('LLM')?.remoteProcessingGranted).toBeNull();
     const eligibility = dataLifecycle.checkEligibility({
@@ -484,6 +478,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
         credential: { action: 'clear' },
         inputBudgetTokens: 4096,
         outputBudgetTokens: 1024,
+        timeoutMs: 30_000,
       }),
     ).rejects.toThrowError(expect.objectContaining({ code: 'MODEL_ROLE_UNSUPPORTED' }));
     expect(service.currentModelProfile('EMBEDDING')).toBeNull();

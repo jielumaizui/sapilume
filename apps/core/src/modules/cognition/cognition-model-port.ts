@@ -1,10 +1,5 @@
 import { z } from 'zod';
 import {
-  ConfigurationRevisionConflict,
-  ConfigurationValueInvalid,
-  type ConfigurationStore,
-} from '../../application/configuration-store.js';
-import {
   ALLOWED_INFLUENCES,
   COGNITION_TYPES,
   CognitionAssertionStatusSchema,
@@ -19,8 +14,6 @@ import {
   type ProposedCognitionType,
   type TemporalValidity,
 } from './cognition-domain-contract.js';
-
-export { ConfigurationRevisionConflict };
 
 /**
  * CognitionModelPort (detailed design §9.3, implementation plan §9.3): the
@@ -276,129 +269,4 @@ export function buildProfileSmokeRequest(requestId: string): CognitionModelReque
     allowedTypes: [...COGNITION_TYPES],
     allowedInfluenceCaps: TYPE_ALLOWED_INFLUENCE,
   };
-}
-
-/** `cognition.model.timeout_ms` (plan §9.5): owner Model Adapter, NEXT_OPERATION. */
-export const COGNITION_MODEL_TIMEOUT_MS_KEY = 'cognition.model.timeout_ms';
-export const COGNITION_MODEL_TIMEOUT_MS_DEFAULT = 30_000;
-export const COGNITION_MODEL_TIMEOUT_MS_MIN = 1000;
-export const COGNITION_MODEL_TIMEOUT_MS_MAX = 120_000;
-
-export interface ModelTimeoutMsView {
-  readonly savedValue: number | null;
-  readonly effectiveValue: number;
-  readonly revision: number;
-  readonly updatedAtMs: number | null;
-}
-
-export class CognitionModelConfigurationStoreMissing extends Error {
-  readonly code = 'COGNITION_MODEL_CONFIGURATION_STORE_MISSING';
-
-  constructor() {
-    super('The typed configuration store is not wired for the cognition model owner');
-    this.name = 'CognitionModelConfigurationStoreMissing';
-  }
-}
-
-/**
- * The owning typed command for `cognition.model.timeout_ms` (plan §9.5:
- * Model Adapter, NEXT_OPERATION). Storage rides the shared typed
- * configuration seam; there is no generic setter. F1-04's real consumer is
- * the adapter, which reads the effective value for every new call.
- */
-export class CognitionModelConfiguration {
-  constructor(private readonly configurationStore: ConfigurationStore | null = null) {}
-
-  modelTimeoutMs(): ModelTimeoutMsView {
-    const store = this.requireStore();
-    const saved = store.readValue(COGNITION_MODEL_TIMEOUT_MS_KEY);
-    if (saved === null) {
-      return {
-        savedValue: null,
-        effectiveValue: COGNITION_MODEL_TIMEOUT_MS_DEFAULT,
-        revision: 0,
-        updatedAtMs: null,
-      };
-    }
-    const parsed: unknown = JSON.parse(saved.valueJson);
-    if (parsed === null) {
-      return {
-        savedValue: null,
-        effectiveValue: COGNITION_MODEL_TIMEOUT_MS_DEFAULT,
-        revision: saved.revision,
-        updatedAtMs: saved.updatedAtMs,
-      };
-    }
-    if (!Number.isInteger(parsed)) {
-      throw new ConfigurationValueInvalid(
-        COGNITION_MODEL_TIMEOUT_MS_KEY,
-        'stored value is not an integer',
-      );
-    }
-    return {
-      savedValue: parsed as number,
-      effectiveValue: parsed as number,
-      revision: saved.revision,
-      updatedAtMs: saved.updatedAtMs,
-    };
-  }
-
-  /** The effective per-call timeout consumed by the adapter (NEXT_OPERATION). */
-  currentModelTimeoutMs(): number {
-    return this.modelTimeoutMs().effectiveValue;
-  }
-
-  /** Owner typed command: validates the range and persists with a revision CAS. */
-  configureModelTimeoutMs(valueMs: number, expectedRevision: number): number {
-    if (
-      !Number.isInteger(valueMs) ||
-      valueMs < COGNITION_MODEL_TIMEOUT_MS_MIN ||
-      valueMs > COGNITION_MODEL_TIMEOUT_MS_MAX
-    ) {
-      throw new ConfigurationValueInvalid(
-        COGNITION_MODEL_TIMEOUT_MS_KEY,
-        `integer ${COGNITION_MODEL_TIMEOUT_MS_MIN}-${COGNITION_MODEL_TIMEOUT_MS_MAX} required`,
-      );
-    }
-    return this.requireStore().saveValue({
-      key: COGNITION_MODEL_TIMEOUT_MS_KEY,
-      valueJson: JSON.stringify(valueMs),
-      expectedRevision,
-      applyMode: 'NEXT_OPERATION',
-    });
-  }
-
-  /** Owner typed command: removes the override so the default applies again. */
-  resetModelTimeoutMs(expectedRevision: number): number {
-    return this.requireStore().resetValue({
-      key: COGNITION_MODEL_TIMEOUT_MS_KEY,
-      expectedRevision,
-      applyMode: 'NEXT_OPERATION',
-    });
-  }
-
-  /** Content-free rejected receipt for a failed attempt. */
-  recordRejectedModelTimeoutRevision(
-    expectedRevision: number,
-    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT',
-  ): void {
-    this.requireStore().recordRejectedRevision({
-      key: COGNITION_MODEL_TIMEOUT_MS_KEY,
-      expectedRevision,
-      applyMode: 'NEXT_OPERATION',
-      reasonCode,
-    });
-  }
-
-  /** Content-free revision history of the key. */
-  modelTimeoutRevisionHistory() {
-    return this.requireStore().listRevisions(COGNITION_MODEL_TIMEOUT_MS_KEY);
-  }
-
-  private requireStore(): ConfigurationStore {
-    if (this.configurationStore === null) {
-      throw new CognitionModelConfigurationStoreMissing();
-    }
-    return this.configurationStore;
-  }
 }
