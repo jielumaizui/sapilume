@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   CURRENT_CONNECTOR,
+  CURRENT_NEXT_SLICE,
   CURRENT_P2_SLICE,
   CURRENT_STANDING,
   SUPERSEDED_MARKER,
@@ -15,6 +16,7 @@ function validSnapshot() {
     manifest: {
       status: {
         current_slice: CURRENT_P2_SLICE,
+        next_slice: CURRENT_NEXT_SLICE,
         migration: 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0014_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY',
         connector_contract: CURRENT_CONNECTOR,
         current_product_head: 'abc1234',
@@ -40,6 +42,12 @@ test('rejects a document drifted back to migration 0011', () => {
   const snapshot = validSnapshot();
   snapshot.currentDocuments.readme = snapshot.currentDocuments.readme.replace('0014', '0011');
   assert.match(validateP2Standing(snapshot).join('\n'), /does not project the canonical standing/u);
+});
+
+test('rejects a manifest that silently starts or invents the next slice', () => {
+  const snapshot = validSnapshot();
+  snapshot.manifest.status.next_slice = 'P2_02B_IN_PROGRESS';
+  assert.match(validateP2Standing(snapshot).join('\n'), /manifest next_slice is stale/u);
 });
 
 test('rejects P2-01C pause language outside an explicit point-in-time block', () => {
