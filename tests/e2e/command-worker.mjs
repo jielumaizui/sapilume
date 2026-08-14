@@ -3,6 +3,7 @@ import {
   toStartCoreOptions,
 } from '../../apps/core/dist/main.js';
 import { startCore } from '../../apps/core/dist/composition/root.js';
+
 import { SqliteCognitionRepository } from '../../apps/core/dist/adapters/sqlite/cognition-repository.js';
 import { ReadModelStore } from '../../apps/core/dist/support/read-models/read-model-store.js';
 import { BrokerSecureCredentialStore } from './credential-broker-client.mjs';
@@ -166,7 +167,6 @@ function seedConversationHistory(core, fixture, reader) {
 async function seedExportFixture(core, input) {
   const stack = core.stack;
   const userId = stack.userControl.getState().userId;
-  const repository = new SqliteCognitionRepository(stack.db, new ReadModelStore(stack.db));
   let basisSpanRefs = [];
   let sourceId = null;
   if (input.withEvidence === true) {
@@ -195,6 +195,10 @@ async function seedExportFixture(core, input) {
   }
   const count = input.cognitions ?? 1;
   const filler = 'x'.repeat(Math.max(0, (input.statementSize ?? 32) - 24));
+  // The canonical commit seam mirrored from the shared test fixture at
+  // apps/core/src/test-support/cognition-fixture.ts (test-support is excluded
+  // from dist, so this mjs worker keeps its own copy; any change to the
+  // commit seam must update both).
   for (let index = 0; index < count; index += 1) {
     const cognitionId = `e2e-cognition-${index}`;
     stack.db.run(
@@ -214,27 +218,28 @@ async function seedExportFixture(core, input) {
       `trigger-${cognitionId}`,
       `sha256:e2e-export-${index}`,
     );
-    repository.insertCognitionWithFirstRevision({
-      cognitionId,
-      revisionId: `e2e-revision-${index}`,
-      statement: `e2e export cognition ${index} ${filler}`,
-      type: 'WorldClaim',
-      applicability: {
-        summary: 'e2e export fixture',
-        activities: [],
-        objects: [],
-        toolsTechnologies: [],
-        environments: [],
-        audiences: [],
-      },
-      allowedInfluence: ['RETRIEVAL'],
-      temporalValidity: { kind: 'STANDING' },
-      uncertainty: 0.1,
-      assertion: 'AUTO_DERIVED',
-      createdByOperationId: `operation-${cognitionId}`,
-      basisSpanRefs: index === 0 ? basisSpanRefs : [],
-      createdAtMs: 10 + index,
-    });
+    new SqliteCognitionRepository(stack.db, new ReadModelStore(stack.db))
+      .insertCognitionWithFirstRevision({
+        cognitionId,
+        revisionId: `e2e-revision-${index}`,
+        statement: `e2e export cognition ${index} ${filler}`,
+        type: 'WorldClaim',
+        applicability: {
+          summary: 'e2e export fixture',
+          activities: [],
+          objects: [],
+          toolsTechnologies: [],
+          environments: [],
+          audiences: [],
+        },
+        allowedInfluence: ['RETRIEVAL'],
+        temporalValidity: { kind: 'STANDING' },
+        uncertainty: 0.1,
+        assertion: 'AUTO_DERIVED',
+        createdByOperationId: `operation-${cognitionId}`,
+        basisSpanRefs: (index === 0 ? basisSpanRefs : []).map((ref, ordinal) => ({ ...ref, ordinal })),
+        createdAtMs: 10 + index,
+      });
   }
   return { cognitionCount: count, sourceId };
 }

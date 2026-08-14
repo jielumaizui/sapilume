@@ -9,6 +9,7 @@ import {
   GLOBAL_SCHEMA_FAMILY,
   GLOBAL_SCHEMA_PAYLOAD_KIND,
 } from '../adapters/sqlite/migrations.js';
+import { canonicalJson as canonicalJsonShared } from './canonical-json.js';
 
 export const BACKUP_KEY_SERVICE = 'com.sapilume.backup';
 export const BACKUP_KEY_ACCOUNT = 'local-backup-key/v1';
@@ -157,22 +158,7 @@ export async function readBackupKey(store: SecureCredentialStore): Promise<Buffe
 }
 
 function canonicalJson(value: unknown): string {
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
-    return JSON.stringify(value);
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new BackupArchiveInvalid('manifest contains a non-finite number');
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (typeof value === 'object') {
-    const object = value as Record<string, unknown>;
-    return `{${Object.keys(object)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key])}`)
-      .join(',')}}`;
-  }
-  throw new BackupArchiveInvalid('manifest contains an unsupported value');
+  return canonicalJsonShared(value, (detail) => new BackupArchiveInvalid(detail));
 }
 
 function buildHeader(archiveId = randomBytes(16)): Buffer {

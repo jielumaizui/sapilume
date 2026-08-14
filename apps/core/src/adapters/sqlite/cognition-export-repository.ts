@@ -1,16 +1,15 @@
 import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
-import type {
-  CognitionExportRevision,
-  CognitionExportRevisionPage,
-  CognitionRevisionEvidenceRef,
+import {
+  EXPORT_ENUMERATION_MAX_PAGE,
+  type CognitionExportRevision,
+  type CognitionExportRevisionPage,
+  type CognitionRevisionEvidenceRef,
 } from '../../modules/cognition/cognition-persistence-contract.js';
 import type { SqliteDatabase } from './database.js';
 import {
   decodeCognitionRevisionHead,
   type CognitionRevisionHeadRow,
 } from './cognition-row-codec.js';
-
-export const EXPORT_ENUMERATION_MAX_PAGE = 500;
 
 const EXPORT_HEAD_SELECT = `SELECT revision.cognitive_revision_id, revision.cognition_id,
        revision.revision_no, revision.statement, revision.cognition_type,

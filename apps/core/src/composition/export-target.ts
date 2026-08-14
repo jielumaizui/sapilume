@@ -7,13 +7,15 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
-  realpathSync,
   rmSync,
-  statfsSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
+import {
+  createManagedDestination,
+  inside,
+  type TargetDestination,
+} from './fs-target-discipline.js';
 import {
   EXPORT_STAGING_NAME,
   ExportDestinationInvalid,
@@ -23,54 +25,17 @@ import {
 } from './export-contract.js';
 
 /**
- * The export target/staging filesystem discipline (P2-01E): destination path
- * rules, staging naming, fsync helpers and the startup sweep. No owner truth
- * lives here — only bytes and their atomic placement.
+ * The export publisher's own filesystem shell (P2-01E): the shared target
+ * discipline lives in fs-target-discipline.ts; this module keeps only the
+ * export-specific pieces (staging sweep, ENOSPC mapping, file fsync and the
+ * same-filesystem destination rule for the rename-based publish).
  */
-export interface DirectoryIdentity {
-  path: string;
-  dev: number | bigint;
-  ino: number | bigint;
-}
-
-export function directoryIdentity(path: string): DirectoryIdentity {
-  const canonical = realpathSync.native(path);
-  const metadata = statSync(canonical, { bigint: true });
-  if (!metadata.isDirectory()) throw new ExportDestinationInvalid('destination parent is not a directory');
-  return { path: canonical, dev: metadata.dev, ino: metadata.ino };
-}
-
-export function sameDirectory(left: DirectoryIdentity, right: DirectoryIdentity): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
-export function inside(candidate: string, parent: string): boolean {
-  return candidate === parent || candidate.startsWith(parent + sep);
-}
-
-export function fsyncDirectory(path: string): void {
-  const fd = openSync(path, constants.O_RDONLY);
-  try {
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-}
-
 export function fsyncFile(path: string): void {
   const fd = openSync(path, constants.O_RDONLY);
   try {
     fsyncSync(fd);
   } finally {
     closeSync(fd);
-  }
-}
-
-export function ensureFreeSpace(path: string, requiredBytes: number): void {
-  const filesystem = statfsSync(path);
-  const available = Number(filesystem.bavail) * Number(filesystem.bsize);
-  if (!Number.isSafeInteger(available) || available < requiredBytes) {
-    throw new ExportDiskSpaceInsufficient(`filesystem needs ${requiredBytes} free bytes`);
   }
 }
 
@@ -100,11 +65,7 @@ export function sweepExportStagingDirectories(dataDir: string): void {
   }
 }
 
-export interface ExportDestination {
-  path: string;
-  parent: DirectoryIdentity;
-  managed: boolean;
-}
+export type ExportDestination = TargetDestination;
 
 function defaultExportPath(dataDir: string): string {
   const exportsDirectory = join(dataDir, 'exports');
@@ -117,28 +78,13 @@ export function createExportDestination(
   dataDir: string,
   requested: string | undefined,
 ): ExportDestination {
-  const destination = requested === undefined ? defaultExportPath(dataDir) : requested;
-  if (!isAbsolute(destination)) throw new ExportDestinationInvalid('destination must be absolute');
-  if (existsSync(destination)) throw new ExportDestinationInvalid('destination already exists');
-  const parent = directoryIdentity(dirname(destination));
-  const managed = requested === undefined;
-  const data = directoryIdentity(dataDir);
-  if (!managed && inside(parent.path, data.path)) {
-    throw new ExportDestinationInvalid('custom destination must be outside the Sapilume data directory');
-  }
-  // Publication is a same-directory rename; a destination on another
-  // filesystem would fail with a raw EXDEV, so the cross-device case is
-  // rejected here with the typed destination error instead.
-  if (parent.dev !== data.dev) {
-    throw new ExportDestinationInvalid(
-      'destination must be on the same filesystem as the Sapilume data directory',
-    );
-  }
-  const leaf = resolve(destination);
-  if (dirname(leaf) !== resolve(dirname(destination))) {
-    throw new ExportDestinationInvalid('destination leaf is not stable');
-  }
-  return { path: leaf, parent, managed };
+  return createManagedDestination({
+    dataDir,
+    requested,
+    defaultPath: () => defaultExportPath(dataDir),
+    invalid: (detail) => new ExportDestinationInvalid(detail),
+    sameFilesystemAsDataDir: true,
+  });
 }
 
 export function safeStagingRelativePath(

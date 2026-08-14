@@ -14,6 +14,7 @@ import type { SourceFileImportCommit } from '../modules/source-evidence/source-e
 import { ActivityLog } from '../support/activity-log.js';
 import { NeedsAttention } from '../support/needs-attention.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
+import { seedCognitionFixture } from '../test-support/cognition-fixture.js';
 import { commitFileFixture } from '../test-support/source-evidence-fixture.js';
 import {
   ExportCutStale,
@@ -167,48 +168,14 @@ function harness() {
     },
   });
 
-  let operationSeq = 0;
-  const seedCognition = (seed: CognitionSeed): void => {
-    operationSeq += 1;
-    database.run(
-      `INSERT INTO cg_triggers (
-         trigger_id, kind, source_id, source_revision_id, request_id_fingerprint,
-         target_span_refs_json, context_span_refs_json, observed_deletion_generation,
-         processor_version, priority, subject_key, window_plan_json, created_at_ms
-       ) VALUES (?, 'EXPLICIT_COMMAND', NULL, NULL, NULL, '[]', '[]', 0, 'export-test', 1, NULL, NULL, 1)`,
-      `trigger-${seed.cognitionId}`,
-    );
-    database.run(
-      `INSERT INTO cg_operations (
-         operation_id, trigger_id, state, input_digest, priority,
-         created_at_ms, updated_at_ms, terminal_at_ms
-       ) VALUES (?, ?, 'completed', ?, 1, 1, 1, 1)`,
-      `operation-${seed.cognitionId}`,
-      `trigger-${seed.cognitionId}`,
-      `sha256:export-test-${operationSeq}`,
-    );
-    cognitionRepository.insertCognitionWithFirstRevision({
+  const seedCognition = (seed: CognitionSeed): void =>
+    seedCognitionFixture({
+      database,
       cognitionId: seed.cognitionId,
       revisionId: seed.revisionId,
       statement: seed.statement,
-      type: 'WorldClaim',
-      applicability: {
-        summary: 'export fixture',
-        activities: [],
-        objects: [],
-        toolsTechnologies: [],
-        environments: [],
-        audiences: [],
-      },
-      allowedInfluence: ['RETRIEVAL'],
-      temporalValidity: { kind: 'STANDING' },
-      uncertainty: 0.1,
-      assertion: 'AUTO_DERIVED',
-      createdByOperationId: `operation-${seed.cognitionId}`,
-      basisSpanRefs: (seed.basisSpanRefs ?? []).map((ref, ordinal) => ({ ...ref, ordinal })),
-      createdAtMs: 10 + operationSeq,
+      basisSpanRefs: seed.basisSpanRefs,
     });
-  };
 
   const seedFileSource = async (name: string, text: string): Promise<SourceFileImportCommit> =>
     commitFileFixture(sourceEvidence, {
@@ -948,6 +915,51 @@ describe('export audit failure generations', () => {
     );
     fixture.dataLifecycle.claimDue(Date.now() + 40 * 24 * 60 * 60 * 1000, 10);
     expect(fixture.dataLifecycle.exportPreview(preview.previewId)).toBeNull();
+  });
+});
+
+describe('export span eligibility consistency', () => {
+  it('excludes a span whose content is missing identically in measure and export', async () => {
+    const fixture = harness();
+    const file = await fixture.seedFileSource('alpha', 'alpha body');
+    fixture.seedCognition({
+      cognitionId: 'cognition-1',
+      revisionId: 'revision-1',
+      statement: 'grounded',
+      basisSpanRefs: [{
+        evidenceSpanId: file.evidenceSpanId,
+        sourceRevisionId: file.sourceRevisionId,
+        sourceId: file.sourceId,
+      }],
+    });
+    // The Source row stays ACTIVE but its content payload is gone: the two
+    // export reads must exclude the span identically, or the frozen preview
+    // count would disagree with the run and misreport STALE.
+    fixture.database.run(
+      `UPDATE se_content_objects SET payload = NULL, removed_at_ms = 1
+       WHERE content_id = (SELECT content_id FROM se_source_revisions WHERE source_revision_id = ?)`,
+      file.sourceRevisionId,
+    );
+    const refs = [{ evidenceSpanId: file.evidenceSpanId, sourceRevisionId: file.sourceRevisionId }];
+    expect(fixture.sourceEvidence.measureExportEvidenceSpans({ refs }))
+      .toEqual({ spanCount: 0, quoteBytes: 0, omittedCount: 1 });
+    expect(fixture.sourceEvidence.exportEvidenceSpans({ refs }))
+      .toEqual({ spans: [], omittedCount: 1 });
+
+    const preview = fixture.coordinator.createPreview({
+      requestId: 'request-1',
+      userId: 'user-1',
+      includeEvidence: true,
+    });
+    expect(preview.evidenceSpanCount).toBe(0);
+    const destination = join(temporaryDirectory(), 'export-out');
+    const result = await fixture.coordinator.run({
+      previewId: preview.previewId,
+      userId: 'user-1',
+      destinationPath: destination,
+    });
+    expect(result.evidenceSpanCount).toBe(0);
+    expect(existsSync(join(destination, 'evidence'))).toBe(false);
   });
 });
 

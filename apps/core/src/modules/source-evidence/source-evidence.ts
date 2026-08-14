@@ -447,11 +447,27 @@ export class SourceEvidence {
   }
 
   /**
+   * The one export span eligibility judgment: revision pairing is the
+   * caller's check; here an exportable span belongs to an ACTIVE Source
+   * whose content object is still present and sits behind no deletion
+   * barrier. exportEvidenceSpans and measureExportEvidenceSpans both decide
+   * through this predicate — the two reads are the same truth at two
+   * depths, and any drift between them would make a frozen preview count
+   * unverifiable.
+   */
+  private exportSpanEligible(join: EvidenceSpanJoin): boolean {
+    return join.lifecycleState === 'ACTIVE' &&
+      this.repository.readContentObject(join.contentId) !== null &&
+      this.deletionBarriers.deletionBarrierFor('source', join.sourceId) === null;
+  }
+
+  /**
    * The human-readable export span read (P2-01E): resolves exact
    * (span, source revision) refs to byte-verified quotes with native
    * locators. Spans of an unreadable or deletion-barriered Source are
    * omitted and counted; the caller's cut fence turns that drift into STALE.
-   */  exportEvidenceSpans(input: {
+   */
+  exportEvidenceSpans(input: {
     readonly refs: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[];
   }): ExportEvidenceSpanPage {
     if (
@@ -469,15 +485,16 @@ export class SourceEvidence {
     let omittedCount = 0;
     for (const ref of input.refs) {
       const join = joins.get(ref.evidenceSpanId);
-      if (join === undefined || join.sourceRevisionId !== ref.sourceRevisionId) {
+      if (
+        join === undefined ||
+        join.sourceRevisionId !== ref.sourceRevisionId ||
+        !this.exportSpanEligible(join)
+      ) {
         omittedCount += 1;
         continue;
       }
       const view = this.view(join);
-      if (!view.eligibleForCognition) {
-        omittedCount += 1;
-        continue;
-      }
+      if (!view.eligibleForCognition) throw new SourceEvidenceStateCorrupt();
       const locatorJson = this.repository.findSpanNativeLocator(ref.evidenceSpanId);
       let nativeLocator: SourceSpanNativeLocator | null = null;
       if (locatorJson !== null) {
@@ -503,14 +520,7 @@ export class SourceEvidence {
     return { spans, omittedCount };
   }
 
-  /**
-   * The preview-time counterpart of exportEvidenceSpans: exact span counts
-   * and a quote-byte floor without reading any payload. Its eligibility
-   * judgment (revision pairing, ACTIVE lifecycle, no deletion barrier) must
-   * stay structurally identical to exportEvidenceSpans' — the two reads are
-   * the same truth at two depths, and any drift between them makes a frozen
-   * preview count unverifiable.
-   */
+  /** The preview-time counterpart of exportEvidenceSpans: exact counts and a quote-byte floor without reading any payload. */
   measureExportEvidenceSpans(input: {
     readonly refs: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[];
   }): { readonly spanCount: number; readonly quoteBytes: number; readonly omittedCount: number } {
@@ -530,11 +540,11 @@ export class SourceEvidence {
     let omittedCount = 0;
     for (const ref of input.refs) {
       const join = joins.get(ref.evidenceSpanId);
-      const readable = join !== undefined &&
-        join.sourceRevisionId === ref.sourceRevisionId &&
-        join.lifecycleState === 'ACTIVE' &&
-        this.deletionBarriers.deletionBarrierFor('source', join.sourceId) === null;
-      if (!readable || join === undefined) {
+      if (
+        join === undefined ||
+        join.sourceRevisionId !== ref.sourceRevisionId ||
+        !this.exportSpanEligible(join)
+      ) {
         omittedCount += 1;
         continue;
       }

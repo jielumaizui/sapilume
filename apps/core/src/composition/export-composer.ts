@@ -35,6 +35,7 @@ import {
   ExportCancelled,
   ExportCutStale,
   ExportDestinationInvalid,
+  ExportDiskSpaceInsufficient,
   ExportIntegrityViolation,
   ExportManifestSchema,
   ExportOperationInProgress,
@@ -60,18 +61,28 @@ import {
 } from '../support/activity-log-support.js';
 import { supportErrorCode } from '../support/error-code.js';
 import {
-  createExportDestination,
   directoryIdentity,
   ensureFreeSpace,
   fsyncDirectory,
+  sameDirectory,
+} from './fs-target-discipline.js';
+import {
+  createExportDestination,
   fsyncFile,
   safeStagingRelativePath,
-  sameDirectory,
   writeStagingBytes,
   type ExportDestination,
 } from './export-target.js';
 
 export { sweepExportStagingDirectories } from './export-target.js';
+
+const exportInvalid = (detail: string): ExportDestinationInvalid =>
+  new ExportDestinationInvalid(detail);
+
+const exportDirectoryIdentity = (path: string) => directoryIdentity(path, exportInvalid);
+
+const ensureExportFreeSpace = (path: string, requiredBytes: number): void =>
+  ensureFreeSpace(path, requiredBytes, (detail) => new ExportDiskSpaceInsufficient(detail));
 
 export {
   EXPORT_FORMAT_VERSION,
@@ -263,10 +274,6 @@ export class HumanReadableExportCoordinator {
     });
   }
 
-  preview(previewId: string): ExportPreview | null {
-    return this.dependencies.dataLifecycle.exportPreview(previewId);
-  }
-
   previewByRequest(userId: string, requestId: string): ExportPreview | null {
     return this.dependencies.dataLifecycle.exportPreviewByRequest(userId, requestId);
   }
@@ -296,11 +303,11 @@ export class HumanReadableExportCoordinator {
       const observed = this.dependencies.dataLifecycle.exportPreview(input.previewId);
       this.requireFreshPreview(observed, input.userId);
       destination = createExportDestination(this.dependencies.dataDir, input.destinationPath);
-      ensureFreeSpace(
+      ensureExportFreeSpace(
         this.dependencies.dataDir,
         Math.max(observed.estimatedBytes, 1) * 2 + EXPORT_FREE_SPACE_MARGIN_BYTES,
       );
-      ensureFreeSpace(
+      ensureExportFreeSpace(
         destination.parent.path,
         Math.max(observed.estimatedBytes, 1) * 2 + EXPORT_FREE_SPACE_MARGIN_BYTES,
       );
@@ -333,7 +340,6 @@ export class HumanReadableExportCoordinator {
       state: 'RUNNING',
       phase: 'ENUMERATE',
       processedFiles: 0,
-      totalFiles: null,
       exportOperationId: operationId,
       startedAtMs: Date.now(),
       updatedAtMs: Date.now(),
@@ -655,23 +661,23 @@ export class HumanReadableExportCoordinator {
   }
 
   private publish(stagingDir: string, destination: ExportDestination): void {
-    if (!sameDirectory(destination.parent, directoryIdentity(dirname(destination.path)))) {
+    if (!sameDirectory(destination.parent, exportDirectoryIdentity(dirname(destination.path)))) {
       throw new ExportDestinationInvalid('destination parent changed during the export');
     }
     // The existsSync check and the rename are not one atomic operation: a
     // destination created in between makes renameSync itself fail, which is
     // the same typed collision rejection either way.
     if (existsSync(destination.path)) throw new ExportDestinationInvalid('destination already exists');
-    const stagedIdentity = directoryIdentity(stagingDir);
+    const stagedIdentity = exportDirectoryIdentity(stagingDir);
     fsyncDirectory(stagingDir);
     renameSync(stagingDir, destination.path);
     try {
-      const published = directoryIdentity(destination.path);
+      const published = exportDirectoryIdentity(destination.path);
       if (published.dev !== stagedIdentity.dev || published.ino !== stagedIdentity.ino) {
         throw new ExportDestinationInvalid('destination identity changed during publication');
       }
       fsyncDirectory(destination.parent.path);
-      if (!sameDirectory(destination.parent, directoryIdentity(dirname(destination.path)))) {
+      if (!sameDirectory(destination.parent, exportDirectoryIdentity(dirname(destination.path)))) {
         throw new ExportDestinationInvalid('destination parent changed before durable publication');
       }
       fsyncDirectory(destination.parent.path);

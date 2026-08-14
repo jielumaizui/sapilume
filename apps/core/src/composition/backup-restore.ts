@@ -1,23 +1,18 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
-  closeSync,
-  constants,
   existsSync,
-  fsyncSync,
   linkSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readdirSync,
   realpathSync,
   renameSync,
   rmSync,
-  statfsSync,
   statSync,
   unlinkSync,
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { databaseFileIntegrityOk } from '../adapters/sqlite/database-integrity.js';
 import {
@@ -36,6 +31,15 @@ import {
 } from '../adapters/sqlite/migrations.js';
 import { config } from '../config.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import {
+  createManagedDestination,
+  directoryIdentity,
+  ensureFreeSpace,
+  fsyncDirectory,
+  sameDirectory,
+  type DirectoryIdentity,
+  type TargetDestination,
+} from './fs-target-discipline.js';
 import {
   BACKUP_ARCHIVE_EXTENSION,
   BackupArchiveInvalid,
@@ -120,54 +124,6 @@ export class BackupOperationInProgress extends Error {
   }
 }
 
-interface DirectoryIdentity {
-  path: string;
-  dev: number | bigint;
-  ino: number | bigint;
-}
-
-function directoryIdentity(path: string): DirectoryIdentity {
-  const canonical = realpathSync.native(path);
-  const metadata = statSync(canonical, { bigint: true });
-  if (!metadata.isDirectory()) throw new BackupPathInvalid('destination parent is not a directory');
-  return { path: canonical, dev: metadata.dev, ino: metadata.ino };
-}
-
-function sameDirectory(left: DirectoryIdentity, right: DirectoryIdentity): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
-function sameRegularFile(leftPath: string, rightPath: string): boolean {
-  try {
-    const left = lstatSync(leftPath, { bigint: true });
-    const right = lstatSync(rightPath, { bigint: true });
-    return left.isFile() && right.isFile() && left.dev === right.dev && left.ino === right.ino;
-  } catch {
-    return false;
-  }
-}
-
-function inside(candidate: string, parent: string): boolean {
-  return candidate === parent || candidate.startsWith(parent + sep);
-}
-
-function fsyncDirectory(path: string): void {
-  const fd = openSync(path, constants.O_RDONLY);
-  try {
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-}
-
-function ensureFreeSpace(path: string, requiredBytes: number): void {
-  const filesystem = statfsSync(path);
-  const available = Number(filesystem.bavail) * Number(filesystem.bsize);
-  if (!Number.isSafeInteger(available) || available < requiredBytes) {
-    throw new BackupResourceLimitExceeded(`filesystem needs ${requiredBytes} free bytes`);
-  }
-}
-
 function previewOf(manifest: BackupManifest): BackupRestorePreview {
   return {
     createdAtMs: manifest.createdAtMs,
@@ -180,6 +136,24 @@ function previewOf(manifest: BackupManifest): BackupRestorePreview {
 
 const MANAGED_BACKUP_NAME = /^sapilume-backup-.*\.sapbk$/;
 
+const backupInvalid = (detail: string): BackupPathInvalid => new BackupPathInvalid(detail);
+
+const backupDirectoryIdentity = (path: string): DirectoryIdentity =>
+  directoryIdentity(path, backupInvalid);
+
+const ensureBackupFreeSpace = (path: string, requiredBytes: number): void =>
+  ensureFreeSpace(path, requiredBytes, (detail) => new BackupResourceLimitExceeded(detail));
+
+function sameRegularFile(leftPath: string, rightPath: string): boolean {
+  try {
+    const left = lstatSync(leftPath, { bigint: true });
+    const right = lstatSync(rightPath, { bigint: true });
+    return left.isFile() && right.isFile() && left.dev === right.dev && left.ino === right.ino;
+  } catch {
+    return false;
+  }
+}
+
 function defaultBackupPath(dataDir: string): string {
   const backups = join(dataDir, 'backups');
   mkdirSync(backups, { recursive: true, mode: 0o700 });
@@ -187,28 +161,14 @@ function defaultBackupPath(dataDir: string): string {
   return join(backups, `sapilume-backup-${stamp}-${randomBytes(3).toString('hex')}.sapbk`);
 }
 
-function createDestination(dataDir: string, requested: string | undefined): {
-  path: string;
-  parent: DirectoryIdentity;
-  managed: boolean;
-} {
-  const destination = requested === undefined ? defaultBackupPath(dataDir) : requested;
-  if (!isAbsolute(destination)) throw new BackupPathInvalid('destination must be absolute');
-  if (!destination.endsWith(BACKUP_ARCHIVE_EXTENSION)) {
-    throw new BackupPathInvalid(`destination must end with ${BACKUP_ARCHIVE_EXTENSION}`);
-  }
-  if (existsSync(destination)) throw new BackupPathInvalid('destination already exists');
-  const parent = directoryIdentity(dirname(destination));
-  const data = directoryIdentity(dataDir);
-  const managed = requested === undefined;
-  if (!managed && inside(parent.path, data.path)) {
-    throw new BackupPathInvalid('custom destination must be outside the Sapilume data directory');
-  }
-  const leaf = resolve(destination);
-  if (dirname(leaf) !== resolve(dirname(destination))) {
-    throw new BackupPathInvalid('destination leaf is not stable');
-  }
-  return { path: leaf, parent, managed };
+function createDestination(dataDir: string, requested: string | undefined): TargetDestination {
+  return createManagedDestination({
+    dataDir,
+    requested,
+    defaultPath: () => defaultBackupPath(dataDir),
+    invalid: backupInvalid,
+    requiredExtension: BACKUP_ARCHIVE_EXTENSION,
+  });
 }
 
 function restoreSource(dbPath: string, requested: string): string {
@@ -281,8 +241,8 @@ export async function createBackup(
   const destination = createDestination(deps.dataDir, destinationPath);
   const dbBytes = statSync(deps.dbPath).size;
   const required = dbBytes * 2 + 1024 * 1024 * 1024;
-  ensureFreeSpace(deps.dataDir, required);
-  ensureFreeSpace(destination.parent.path, required);
+  ensureBackupFreeSpace(deps.dataDir, required);
+  ensureBackupFreeSpace(destination.parent.path, required);
   const snapshotPath = join(deps.dataDir, `.sapilume-snapshot-${randomUUID()}.db`);
   const archiveTemporary = join(destination.parent.path, `.sapilume-backup-${randomUUID()}.tmp`);
   let destinationLinked = false;
@@ -321,13 +281,13 @@ export async function createBackup(
       onProgress: (processedBytes, totalBytes) =>
         onProgress?.({ phase: 'ENCRYPT', processedBytes, totalBytes }),
     });
-    if (!sameDirectory(destination.parent, directoryIdentity(dirname(destination.path)))) {
+    if (!sameDirectory(destination.parent, backupDirectoryIdentity(dirname(destination.path)))) {
       throw new BackupPathInvalid('destination parent changed during backup');
     }
     linkSync(archiveTemporary, destination.path);
     destinationLinked = true;
     if (
-      !sameDirectory(destination.parent, directoryIdentity(dirname(destination.path))) ||
+      !sameDirectory(destination.parent, backupDirectoryIdentity(dirname(destination.path))) ||
       !sameRegularFile(archiveTemporary, destination.path)
     ) {
       throw new BackupPathInvalid('destination identity changed during publication');
@@ -335,7 +295,7 @@ export async function createBackup(
     onProgress?.({ phase: 'PUBLISH', processedBytes: 0, totalBytes: statSync(archiveTemporary).size });
     fsyncDirectory(destination.parent.path);
     if (
-      !sameDirectory(destination.parent, directoryIdentity(dirname(destination.path))) ||
+      !sameDirectory(destination.parent, backupDirectoryIdentity(dirname(destination.path))) ||
       !sameRegularFile(archiveTemporary, destination.path)
     ) {
       throw new BackupPathInvalid('destination identity changed before durable publication');
@@ -361,7 +321,7 @@ export async function stageRestoredDatabase(
 ): Promise<StagedRestore> {
   const source = restoreSource(deps.dbPath, requestedPath);
   const archiveBytes = statSync(source).size;
-  ensureFreeSpace(deps.dataDir, archiveBytes * 2 + 1024 * 1024 * 1024);
+  ensureBackupFreeSpace(deps.dataDir, archiveBytes * 2 + 1024 * 1024 * 1024);
   const stagingPath = join(deps.dataDir, `.sapilume-restore-${randomUUID()}.db`);
   try {
     const key = await readBackupKey(deps.credentials);

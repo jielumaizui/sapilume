@@ -1,9 +1,15 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
+import { EXPORT_ENUMERATION_MAX_PAGE } from '../modules/cognition/cognition-persistence-contract.js';
+import { EXPORT_SPAN_READ_MAX_REFS } from '../modules/source-evidence/source-evidence-contract.js';
+
 export const EXPORT_FORMAT_VERSION = 1;
 export const EXPORT_PREVIEW_TTL_MS = 10 * 60 * 1000;
-export const EXPORT_EVIDENCE_BATCH = 200;
+// The owner of each bound defines it: SourceEvidence owns the span-read
+// batch, Cognition owns the enumeration page; the export pages at exactly
+// those sizes so a preview and a run can never disagree on a bound.
+export const EXPORT_EVIDENCE_BATCH = EXPORT_SPAN_READ_MAX_REFS;
 /**
  * The cognition cap also bounds the preview-time refs array: each current
  * head contributes its own provenance refs, so preview memory stays
@@ -11,7 +17,7 @@ export const EXPORT_EVIDENCE_BATCH = 200;
  * count — a deliberate product bound, not an unbounded scan.
  */
 export const EXPORT_PREVIEW_MAX_COGNITIONS = 50_000;
-export const EXPORT_ENUMERATION_PAGE = 500;
+export const EXPORT_ENUMERATION_PAGE = EXPORT_ENUMERATION_MAX_PAGE;
 export const EXPORT_FILE_OVERHEAD_BYTES = 1_024;
 export const EXPORT_MANIFEST_ALLOWANCE_BYTES = 64 * 1024;
 export const EXPORT_FREE_SPACE_MARGIN_BYTES = 64 * 1024 * 1024;
@@ -182,7 +188,6 @@ export type ExportOperationStatus =
       readonly state: 'RUNNING';
       readonly phase: 'ENUMERATE' | 'WRITE' | 'VERIFY' | 'PUBLISH';
       readonly processedFiles: number;
-      readonly totalFiles: number | null;
       readonly exportOperationId: string;
       readonly startedAtMs: number;
       readonly updatedAtMs: number;

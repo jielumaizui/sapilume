@@ -49,7 +49,6 @@ export const ExportOperationStatusSchema = z.discriminatedUnion('state', [
       state: z.literal('RUNNING'),
       phase: z.enum(['ENUMERATE', 'WRITE', 'VERIFY', 'PUBLISH']),
       processedFiles: z.number().int().nonnegative(),
-      totalFiles: z.number().int().nonnegative().nullable(),
       exportOperationId: z.string().min(1),
       startedAtMs: z.number().int().nonnegative(),
       updatedAtMs: z.number().int().nonnegative(),

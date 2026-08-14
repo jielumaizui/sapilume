@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { cleanupAndRethrow, runAllCleanups } from '../support/resource-cleanup.js';
+import { sameDirectory } from './fs-target-discipline.js';
 
 interface LockOwner {
   pid: number;
@@ -92,10 +93,6 @@ function lockDirectoryStat(
     );
   }
   return stat;
-}
-
-function sameDirectory(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 /** Removes only the one owner file and then the now-empty reserved directory. */

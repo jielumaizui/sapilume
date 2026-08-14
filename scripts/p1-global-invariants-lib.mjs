@@ -414,6 +414,11 @@ function performanceInventory(files) {
   ] ?? '';
   const officeImportTests = files['apps/core/src/modules/source-evidence/office-file-import.test.ts'] ?? '';
   const directoryMigration = files['db/global-migrations/0011_directory_binding_contract.sql'] ?? '';
+  const scopeMigration = files['db/global-migrations/0008_data_use_scope_v2_contract.sql'] ?? '';
+  const representationMigration = files['db/global-migrations/0009_source_representation_contract.sql'] ?? '';
+  const importFormats = files['apps/core/src/modules/source-evidence/source-import-formats.ts'] ?? '';
+  const globalSchemaTests = files['apps/core/src/adapters/sqlite/global-schema.test.ts'] ?? '';
+  const lifecycleOwnerTests = files['apps/core/src/adapters/sqlite/global-data-lifecycle.test.ts'] ?? '';
   const directoryContract = files['apps/core/src/modules/source-evidence/source-directory-contract.ts'] ?? '';
   const directoryEngine = `${files['apps/core/src/modules/source-evidence/source-directory-bindings.ts'] ?? ''}\n${
     files['apps/core/src/modules/source-evidence/source-directory-scan-reconcile.ts'] ?? ''}`;
@@ -716,6 +721,47 @@ function performanceInventory(files) {
           /ratio/.test(officeParserTests) &&
           /REPLAYED/.test(officeImportTests) &&
           /removeSourceContent/.test(officeImportTests),
+      },
+      scopeV2Contract: {
+        migration:
+          /CREATE TABLE dl_data_use_grants \(/.test(scopeMigration) &&
+          /scope_json TEXT NOT NULL/.test(scopeMigration) &&
+          /json_object\('mode', 'EXACT', 'value', grant_row\.agent_registration_id\)/.test(scopeMigration) &&
+          /json_object\('mode', 'EXACT', 'value', grant_row\.profile_generation\)/.test(scopeMigration) &&
+          !/agent_registration_id TEXT/.test(scopeMigration) &&
+          /schema_version = 8/.test(scopeMigration),
+        contract:
+          /DataUseScopeSchema/.test(lifecycleContract) &&
+          /dataUseDimensionSchema/.test(lifecycleContract) &&
+          /mode: z\.literal\('ANY'\)/.test(lifecycleContract) &&
+          /mode: z\.literal\('EXACT'\)/.test(lifecycleContract) &&
+          /canonicalDataUseScopeJson/.test(lifecycleContract) &&
+          /dataUseGrantCovers/.test(lifecycleContract),
+        testProof:
+          /scope_json with identical coverage semantics/.test(lifecycleOwnerTests) &&
+          /canonicalDataUseScopeJson/.test(lifecycleOwnerTests) &&
+          /"mode":"EXACT"/.test(globalSchemaTests) &&
+          /"mode":"ANY"/.test(globalSchemaTests),
+      },
+      representationContract: {
+        migration:
+          /CREATE TABLE se_source_representations/.test(representationMigration) &&
+          /source_revision_id TEXT NOT NULL UNIQUE REFERENCES se_source_revisions/.test(representationMigration) &&
+          /parser_id TEXT NOT NULL/.test(representationMigration) &&
+          /backfill:/.test(representationMigration) &&
+          /schema_version = 9/.test(representationMigration),
+        contract:
+          /SOURCE_IMPORT_FORMATS/.test(importFormats) &&
+          /SourceImportFormat/.test(importFormats) &&
+          /insertSourceRepresentation\(\{/.test(fileCommit) &&
+          /sourceRepresentation\(sourceRevisionId: string\)/.test(sourceFacade) &&
+          /findSourceRepresentation/.test(sourceFacade),
+        testProof:
+          /backfills one text representation per FILE revision/.test(globalSchemaTests) &&
+          /refuses to backfill a representation for a FILE revision without an import receipt/
+            .test(globalSchemaTests) &&
+          /imports DOCX into representation, paragraph spans, locators and exact quote/
+            .test(officeImportTests),
       },
       directoryContract: {
         migration:
@@ -1411,6 +1457,20 @@ export function validateAnalysis(analysis) {
     if (!source.cascadeConfirmGate) failures.push('performance: 10k cascade confirm gate is missing or widened');
     if (!source.byteOwner) failures.push('source: P1R-05 byte owner or batched import path regressed');
     if (!source.exactQuoteOwner) failures.push('source: P1R-05 exact-quote scan path returned');
+  }
+  if (global && entries.some((entry) => entry.version >= 8)) {
+    const scope = analysis.performance.sourceContract.scopeV2Contract;
+    if (!scope.migration) failures.push('scope: 0008 tagged scope_json rebuild or null-wildcard backfill regressed');
+    if (!scope.contract) failures.push('scope: DataUseScope tagged-dimension contract regressed');
+    if (!scope.testProof) failures.push('scope: scope_json coverage-semantics proof is incomplete');
+  }
+  if (global && entries.some((entry) => entry.version >= 9)) {
+    const representation = analysis.performance.sourceContract.representationContract;
+    if (!representation.migration) failures.push('representation: 0009 representation contract regressed');
+    if (!representation.contract) {
+      failures.push('representation: parser registry or same-transaction representation write regressed');
+    }
+    if (!representation.testProof) failures.push('representation: representation proof is incomplete');
   }
   if (global && entries.some((entry) => entry.version >= 10)) {
     const office = analysis.performance.sourceContract.officeWorker;

@@ -7,8 +7,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../../composition/root.js';
-import { SqliteCognitionRepository } from '../sqlite/cognition-repository.js';
-import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { seedCognitionFixture } from '../../test-support/cognition-fixture.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
 
@@ -141,47 +140,8 @@ async function fixture() {
   tempDirectories.push(destinationRoot);
 
   // The fixture commits through the Cognition owner's canonical commit seam.
-  const repository = new SqliteCognitionRepository(core.stack.db, new ReadModelStore(core.stack.db));
-  const seedCognition = (cognitionId: string, statement: string): void => {
-    core.stack.db.run(
-      `INSERT INTO cg_triggers (
-         trigger_id, kind, source_id, source_revision_id, request_id_fingerprint,
-         target_span_refs_json, context_span_refs_json, observed_deletion_generation,
-         processor_version, priority, subject_key, window_plan_json, created_at_ms
-       ) VALUES (?, 'EXPLICIT_COMMAND', NULL, NULL, NULL, '[]', '[]', 0, 'export-route-test', 1, NULL, NULL, 1)`,
-      `trigger-${cognitionId}`,
-    );
-    core.stack.db.run(
-      `INSERT INTO cg_operations (
-         operation_id, trigger_id, state, input_digest, priority,
-         created_at_ms, updated_at_ms, terminal_at_ms
-       ) VALUES (?, ?, 'completed', ?, 1, 1, 1, 1)`,
-      `operation-${cognitionId}`,
-      `trigger-${cognitionId}`,
-      `sha256:export-route-${cognitionId}`,
-    );
-    repository.insertCognitionWithFirstRevision({
-      cognitionId,
-      revisionId: `revision-${cognitionId}`,
-      statement,
-      type: 'WorldClaim',
-      applicability: {
-        summary: 'export route fixture',
-        activities: [],
-        objects: [],
-        toolsTechnologies: [],
-        environments: [],
-        audiences: [],
-      },
-      allowedInfluence: ['RETRIEVAL'],
-      temporalValidity: { kind: 'STANDING' },
-      uncertainty: 0.1,
-      assertion: 'AUTO_DERIVED',
-      createdByOperationId: `operation-${cognitionId}`,
-      basisSpanRefs: [],
-      createdAtMs: 10,
-    });
-  };
+  const seedCognition = (cognitionId: string, statement: string): void =>
+    seedCognitionFixture({ database: core.stack.db, cognitionId, statement });
 
   return { core, readHeaders, commandHeaders, destinationRoot, seedCognition };
 }
@@ -314,46 +274,16 @@ describe('human-readable export routes', () => {
       target: null,
       receivedAtMs: 5,
     });
-    core.stack.db.run(
-      `INSERT INTO cg_triggers (
-         trigger_id, kind, source_id, source_revision_id, request_id_fingerprint,
-         target_span_refs_json, context_span_refs_json, observed_deletion_generation,
-         processor_version, priority, subject_key, window_plan_json, created_at_ms
-       ) VALUES ('trigger-grounded', 'EXPLICIT_COMMAND', NULL, NULL, NULL, '[]', '[]', 0, 'export-route-test', 1, NULL, NULL, 1)`,
-    );
-    core.stack.db.run(
-      `INSERT INTO cg_operations (
-         operation_id, trigger_id, state, input_digest, priority,
-         created_at_ms, updated_at_ms, terminal_at_ms
-       ) VALUES ('operation-grounded', 'trigger-grounded', 'completed', 'sha256:grounded', 1, 1, 1, 1)`,
-    );
-    new SqliteCognitionRepository(core.stack.db, new ReadModelStore(core.stack.db))
-      .insertCognitionWithFirstRevision({
-        cognitionId: 'cognition-grounded',
-        revisionId: 'revision-grounded',
-        statement: 'grounded by evidence',
-        type: 'WorldClaim',
-        applicability: {
-          summary: 'export route fixture',
-          activities: [],
-          objects: [],
-          toolsTechnologies: [],
-          environments: [],
-          audiences: [],
-        },
-        allowedInfluence: ['RETRIEVAL'],
-        temporalValidity: { kind: 'STANDING' },
-        uncertainty: 0.1,
-        assertion: 'AUTO_DERIVED',
-        createdByOperationId: 'operation-grounded',
-        basisSpanRefs: [{
-          evidenceSpanId: file.evidenceSpanId,
-          sourceRevisionId: file.sourceRevisionId,
-          sourceId: file.sourceId,
-          ordinal: 0,
-        }],
-        createdAtMs: 10,
-      });
+    seedCognitionFixture({
+      database: core.stack.db,
+      cognitionId: 'cognition-grounded',
+      statement: 'grounded by evidence',
+      basisSpanRefs: [{
+        evidenceSpanId: file.evidenceSpanId,
+        sourceRevisionId: file.sourceRevisionId,
+        sourceId: file.sourceId,
+      }],
+    });
 
     const preview = await postJson(core, commandHeaders, '/api/v1/exports/preview', {
       requestId: 'request-evidence',

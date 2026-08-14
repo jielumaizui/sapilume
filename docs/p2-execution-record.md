@@ -267,7 +267,7 @@ HTTP/Web/e2e 面。
 - Minor-12（measure/export 资格判定耦合）：`measureExportEvidenceSpans` 注释声明与 `exportEvidenceSpans` 资格判定必须同构的耦合点。
 - Minor-13（existsSync→renameSync TOCTOU）：publish 注释记录——间隙中创建的目标使 renameSync 自身失败，同属 typed 碰撞拒绝。
 - 布局回归（参考门禁三用例 undersized-control）：ExportPanel 内容选择 radio 的包裹 label 按 FileImportPanel 约定补 `min-height: 42px` + 18px radio（export.module.css），未动 layout-audit 阈值。
-- 结构：composer 拆出 `export-target.ts`（目标/staging 文件系统纪律），composer 696 行，预算内。
+- 结构：composer 拆出 `export-target.ts`（目标/staging 文件系统纪律），composer 698 行，预算内。
 
 ### 门禁（修复后实测）
 
@@ -275,3 +275,21 @@ HTTP/Web/e2e 面。
 - Core vitest：634/634（90 文件；新增 6 条审核回归：ENOSPC typed、空目录 reopen 拒、VERIFY 中段 cancel、publish 回滚、控制字符清洗、CONFIRMED retention；另两条预检测试加 preview 未烧断言）。Codex Connector vitest：73/73。Control Center vitest：91/91。
 - `pnpm check:p1-global-invariants`：PASS（v13 门块维持全 true）。
 - e2e 单跑：`f2-exports.spec.ts` 3/3（约 11s）；布局三用例（control-center.spec.ts 的 desktop layout matrix / 125% text+150% viewport reload / Chrome real 150% zoom）3/3（约 40s）。
+
+## P2-01F 里程碑审核修复批次（agent-24 整洁度盘点：1 major + 8 minor + 1 info）
+
+- 1（fs 纪律重复）：沉淀 `composition/fs-target-discipline.ts`（DirectoryIdentity/directoryIdentity/sameDirectory/inside/fsyncDirectory/ensureFreeSpace/createManagedDestination，typed 错误经注入工厂映射）与 `composition/canonical-json.ts`（JCS canonicalJson 单一来源）；`backup-restore.ts`/`backup-archive.ts` 删除本地重复实现改薄壳引用，`export-target.ts` 只留 export 专有面（fsyncFile/writeStagingBytes ENOSPC 映射/staging sweep/同卷目的地薄壳），`process-directory-lock.ts` 的第三个 sameDirectory 收敛（Stats 与 DirectoryIdentity 按 {dev,ino} 结构兼容）。行为不变，由既有备份/导出/锁测试全绿证明。
+- 2（上限常量双胞胎）：`EXPORT_ENUMERATION_MAX_PAGE` 归 cognition-persistence-contract（owner 定义，sqlite 叶引用）；`EXPORT_EVIDENCE_BATCH`=`EXPORT_SPAN_READ_MAX_REFS`、`EXPORT_ENUMERATION_PAGE`=`EXPORT_ENUMERATION_MAX_PAGE` 在 export-contract 以别名+联界注释单一来源。
+- 3（measure/export 资格分叉真 bug）：SourceEvidence 抽 `exportSpanEligible` 共享谓词（ACTIVE lifecycle + content 存在 + 无删除屏障），measure 与 export 两读同判；回归测试：content 缺失 span 两读一致排除且 preview 不再误报 STALE。
+- 4（死方法）：删 composer `preview(previewId)`。5（死字段）：totalFiles 从 export-contract 类型/wire schema/composer 赋值全链删除（directory vertical 的同名业务字段不受影响）。
+- 6（死 fallback+悬空注释）：CoreStackDeps.installationId 收紧为 string（唯一调用点恒传字符串），删 `?? 'staging-reconciliation'` 与 `?? objectKey`；三处"staging reconciliation 建栈"悬空注释改为事实陈述。7（JSDoc 粘连）随 finding 3 重写修复。
+- 8（0008/0009 门块缺失）：invariant 阶梯补 scopeV2Contract（0008 tagged scope_json 重建/null-wildcard 回填/七维 tagged 合同/覆盖语义测试证明）与 representationContract（0009 表/parser registry/同事务 representation 写/回填与拒收测试证明）两块，analyzeRepository 实测全 true，只演进不放宽。
+- 9（cognition 种子四份复制）：沉淀 `test-support/cognition-fixture.ts`（canonical commit seam），export-composer.test 与 export-routes.test 三处复制全部收敛；e2e command-worker 因 test-support 被 tsconfig 排除在 dist 之外而保留 mjs 自有副本，注释指向共享来源并要求同步。
+- 10（文档行数漂移）：record 中 composer 行数改为实测值。
+
+### 门禁（修复后实测）
+
+- `pnpm build` / `pnpm typecheck`：PASS。
+- Core vitest：635/635（90 文件；新增 finding-3 回归 1 条，路由/备份/锁既有测试全绿证明行为不变）。Codex Connector：73/73。Control Center：91/91。
+- `pnpm check:p1-global-invariants`：PASS（新增 0008/0009 门块实测全 true）。
+- e2e 单跑：`f2-exports.spec.ts` 3/3（fixture 收敛后复验）。

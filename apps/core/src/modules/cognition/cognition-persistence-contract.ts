@@ -397,6 +397,9 @@ export interface CognitionExportRevision {
   readonly provenanceRefs: readonly CognitionRevisionEvidenceRef[];
 }
 
+/** The export enumeration page cap; the composer pages at exactly this size. */
+export const EXPORT_ENUMERATION_MAX_PAGE = 500;
+
 export interface CognitionExportRevisionPage {
   readonly revisions: readonly CognitionExportRevision[];
   /** Keyset cursor; null when the enumeration reached the last current head. */

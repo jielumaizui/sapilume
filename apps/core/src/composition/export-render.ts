@@ -1,28 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { CognitionExportRevision } from '../modules/cognition/cognition-persistence-contract.js';
 import type { ExportEvidenceSpan } from '../modules/source-evidence/source-evidence-contract.js';
+import { canonicalJson as canonicalJsonShared } from './canonical-json.js';
+import { ExportIntegrityViolation } from './export-contract.js';
 
-/**
- * Fixed-key-order canonical JSON (JCS-style): the export manifest's persisted
- * form and the independent-reopen comparison input.
- */
+/** The export manifest's canonical form (the shared JCS-style encoding). */
 export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
-    return JSON.stringify(value);
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error('manifest contains a non-finite number');
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (typeof value === 'object') {
-    const object = value as Record<string, unknown>;
-    return `{${Object.keys(object)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key])}`)
-      .join(',')}}`;
-  }
-  throw new Error('manifest contains an unsupported value');
+  return canonicalJsonShared(value, (detail) => new ExportIntegrityViolation(detail));
 }
 
 export function sha256Hex(bytes: Buffer): string {

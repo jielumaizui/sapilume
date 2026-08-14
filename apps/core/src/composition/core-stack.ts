@@ -129,8 +129,7 @@ export interface CoreStack {
 
 export interface CoreStackDeps {
   database: SqliteDatabase;
-  /** Null only for staging reconciliation, where failure projection never runs. */
-  installationId: string | null;
+  installationId: string;
   requestedDataDir: string;
   databasePath: string;
   credentials: SecureCredentialStore;
@@ -147,10 +146,10 @@ export interface CoreStackDeps {
 export { recordActivityWithAttention } from '../support/activity-log-support.js';
 
 /**
- * The one rebuild function for every DB-bound owner (F1-03). First boot,
- * the atomic restore switch and staging reconciliation all build their
- * owner graph here through the same lifecycle and owner-work registries;
- * there is no second, hardcoded owner path. Building never activates the
+ * The one rebuild function for every DB-bound owner (F1-03). First boot and
+ * the atomic restore switch build their owner graph here through the same
+ * lifecycle and owner-work registries; there is no second, hardcoded owner
+ * path. Building never activates the
  * stack: beginCoreEpoch, catalog sync and runner start stay with the live
  * caller. Construction only repairs expired owner-work leases (restart
  * recovery recycles expired leases, nothing else). The Context worker pool is
@@ -449,12 +448,10 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   // P2-01E Part 1: the human-readable export freezes its cross-owner cut in
   // the DataLifecycle-owned preview table, then stages, independently
-  // reopens and atomically publishes through this one coordinator. The
-  // staging-reconciliation stack never serves an export, so its placeholder
-  // installation identity can never reach a published manifest.
+  // reopens and atomically publishes through this one coordinator.
   const humanReadableExport = new HumanReadableExportCoordinator({
     dataDir: deps.requestedDataDir,
-    installationId: deps.installationId ?? 'staging-reconciliation',
+    installationId: deps.installationId,
     transact: <T>(operation: () => T): T => database.transaction(operation),
     dataLifecycle,
     cognition,
@@ -728,7 +725,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
         supportProjection,
         'BACKGROUND_WORK_FAILED',
         objectKey,
-        deps.installationId ?? objectKey,
+        deps.installationId,
         `${lane} owner-work lane failed with ${errorCode}`,
       );
     },
