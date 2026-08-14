@@ -2,7 +2,9 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
+> 当前 standing：`P2_02A_AUDIT_REMEDIATION_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0014 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
+<!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
 
 standing：`NINE_AGENT_FIRST_ROUND_TARGET_CONFIRMED / QWEN_CODE_OFFICIAL_SURFACE_ELIGIBLE / THREE_NEW_AGENT_NATIVE_SURFACE_EVIDENCE_PENDING / PRODUCT_ADAPTERS_NOT_IMPLEMENTED / P2_01C_WORKTREE_PAUSED`
@@ -10,6 +12,7 @@ standing：`NINE_AGENT_FIRST_ROUND_TARGET_CONFIRMED / QWEN_CODE_OFFICIAL_SURFACE
 - 用户将首轮目标明确为 Claude Code、Codex、OpenClaw、Hermes、Kimi Code、OpenCode、Cline、Antigravity IDE、Qwen Code；Qwen Code 指阿里/QwenLM 官方产品。Gemini CLI 已由用户取消支持，Kiro 退出首轮，旧 P2-00B 证据只作历史。
 - Qwen Code 官方 hooks/Dual Output/history 文档已证明其具备进入独立 adapter 纵切的公开 surface；本机未安装 `qwen`，常规 TUI Context/用户回执/RunStop 仍待 P2-00D 隔离实证，因此未标 `FULL_VERIFIED`。
 - P2-01C 当前工作树含未提交 directory binding 实现，用户已暂停 Kimi 写入。本次只同步设计/执行分母，未修改、审核或接管 P2-01C 产品代码。
+<!-- SAPILUME_POINT_IN_TIME_END -->
 
 ## P2-01A：DataUseScopeV2 + SourceRepresentation/parser registry + text/Markdown
 
