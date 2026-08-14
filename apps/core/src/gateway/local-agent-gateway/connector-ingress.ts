@@ -223,6 +223,7 @@ export class ConnectorIngress {
         nativeSessionId: envelope.nativeSessionId,
         nativeTurnId: envelope.nativeTurnId,
         eventKind: envelope.eventKind,
+        origin: 'LIVE',
         bridgeRequestId: envelope.bridgeRequestId,
         agentSessionGeneration,
         permissionGeneration,

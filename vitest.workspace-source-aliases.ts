@@ -41,6 +41,10 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
       'apps/core/src/adapters/loopback-http/contracts/directory-bindings.ts',
     ],
     [
+      '@sapilume/core/control-center/conversation-history-contract',
+      'apps/core/src/adapters/loopback-http/contracts/conversation-history.ts',
+    ],
+    [
       '@sapilume/core/control-center/workshop-contract',
       'apps/core/src/adapters/loopback-http/contracts/workshop.ts',
     ],

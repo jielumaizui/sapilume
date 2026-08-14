@@ -178,6 +178,7 @@ export class SourceConnectorCapture {
         revisionSeq: (latest?.revisionSeq ?? 0) + 1,
         revisionKind: input.eventKind,
         completeness: 'COMPLETE',
+        origin: turn.origin,
         contentId,
         cwdHint: input.cwdHint,
         nativeTurnId: input.nativeTurnId,

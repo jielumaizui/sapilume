@@ -29,6 +29,7 @@ import {
   defaultMigrationsDir,
 } from './paths.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
+import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
 import {
   buildCoreStack,
   type CoreStack,
@@ -69,12 +70,16 @@ export interface StartCoreOptions {
   migrationsDir?: string | undefined;
   codexProbe?: CodexInstallationProbe | undefined;
   codexPluginProbe?: CodexPluginProbe | undefined;
+  /** Composition-injected ConversationHistoryReader instances (default: none). */
+  conversationHistoryReaders?: readonly ConversationHistoryReader[] | undefined;
 }
 
 export interface RunningCore {
   url: string;
   port: number;
   dataDir: string;
+  /** The composition's own owner graph, for in-process harness wiring. */
+  stack: CoreStack;
   close(): Promise<void>;
 }
 
@@ -151,6 +156,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         credentials: registeredCredentials,
         codexProbe: options.codexProbe,
         codexPluginProbe: options.codexPluginProbe,
+        conversationHistoryReaders: options.conversationHistoryReaders,
       });
 
     const live: { stack: CoreStack } = { stack: buildStack(db) };
@@ -431,6 +437,13 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
           url,
           port,
           dataDir,
+          // The composition's current owner graph for in-process harness
+          // wiring (route tests, the e2e command worker): a restore swaps
+          // live.stack, so the accessor always reads the post-switch stack.
+          // Never a second owner path: harnesses call owner APIs through it.
+          get stack() {
+            return live.stack;
+          },
           close: () => {
             if (fullyClosed) {
               return Promise.resolve();

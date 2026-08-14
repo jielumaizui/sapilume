@@ -4,9 +4,11 @@
  * Status and explanatory text stay here; domain reason codes remain owned by Core.
  */
 import { DIRECTORY_SYNC_STRINGS } from './directory-sync';
+import { CONVERSATION_HISTORY_STRINGS } from './conversation-history';
 
 export const STRINGS = {
   ...DIRECTORY_SYNC_STRINGS,
+  ...CONVERSATION_HISTORY_STRINGS,
   appName: { zh: 'Sapilume 总控中心', en: 'Sapilume Control Center' },
   appTagline: { zh: '认知，在本机安静生长', en: 'Cognition, growing quietly on your Mac' },
   navigationToday: { zh: '今日', en: 'Today' },

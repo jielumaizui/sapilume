@@ -161,6 +161,7 @@ export class SqliteSourceEvidenceRepository
     revisionSeq: number;
     revisionKind: SourceRevisionRecord['revisionKind'];
     completeness: SourceRevisionRecord['completeness'];
+    origin: SourceRevisionRecord['origin'];
     contentId: string | null;
     cwdHint: string | null;
     nativeTurnId: string | null;
@@ -174,16 +175,17 @@ export class SqliteSourceEvidenceRepository
     this.db.run(
       `INSERT INTO se_source_revisions (
          source_revision_id, source_id, parent_source_revision_id, revision_seq,
-         revision_kind, completeness, content_id, cwd_hint, native_turn_id,
+         revision_kind, completeness, origin, content_id, cwd_hint, native_turn_id,
          permission_generation_observed, deletion_generation_observed,
          occurred_at_ms, captured_at_ms, committed_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       sourceRevisionId,
       input.sourceId,
       input.parentSourceRevisionId,
       input.revisionSeq,
       input.revisionKind,
       input.completeness,
+      input.origin,
       input.contentId,
       input.cwdHint,
       input.nativeTurnId,

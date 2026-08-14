@@ -66,6 +66,10 @@ export type RevisionKind = z.infer<typeof RevisionKindSchema>;
 export const CompletenessSchema = z.enum(['COMPLETE', 'PARTIAL']);
 export type Completeness = z.infer<typeof CompletenessSchema>;
 
+/** LIVE is real-time capture; HISTORY_BACKFILL is a confirmed native-history import. */
+export const ConversationOriginSchema = z.enum(['LIVE', 'HISTORY_BACKFILL']);
+export type ConversationOrigin = z.infer<typeof ConversationOriginSchema>;
+
 export const SourceRevisionRecordSchema = z
   .object({
     sourceRevisionId: z.string().min(1),
@@ -74,6 +78,7 @@ export const SourceRevisionRecordSchema = z
     revisionSeq: z.number().int().min(1),
     revisionKind: RevisionKindSchema,
     completeness: CompletenessSchema,
+    origin: ConversationOriginSchema,
     contentId: z.string().min(1).nullable(),
     cwdHint: z.string().min(1).nullable(),
     nativeTurnId: z.string().min(1).nullable(),
@@ -198,6 +203,7 @@ export interface ConnectorEventIdentity {
 }
 
 export interface SourceConnectorAcceptanceInput extends ConnectorEventIdentity {
+  readonly origin: ConversationOrigin;
   readonly bridgeRequestId: string;
   readonly agentSessionGeneration: number;
   readonly permissionGeneration: number;
@@ -214,6 +220,7 @@ export interface SourceConnectorAcceptanceInput extends ConnectorEventIdentity {
 export interface SourceConnectorTurnRecord extends ConnectorEventIdentity {
   readonly connectorTurnId: string;
   readonly inboxId: string | null;
+  readonly origin: ConversationOrigin;
   readonly agentSessionGeneration: number;
   readonly permissionGeneration: number;
   readonly deletionGenerationObserved: number;

@@ -9,7 +9,7 @@ export const SOURCE_COLUMNS = `
 
 export const REVISION_COLUMNS = `
   source_revision_id, source_id, parent_source_revision_id, revision_seq,
-  revision_kind, completeness, content_id, cwd_hint, native_turn_id,
+  revision_kind, completeness, origin, content_id, cwd_hint, native_turn_id,
   permission_generation_observed, deletion_generation_observed,
   occurred_at_ms, captured_at_ms, committed_at_ms
 `;
@@ -77,7 +77,7 @@ export const CONNECTOR_INBOX_SELECT = `SELECT inbox.acceptance_seq, inbox.inbox_
        turn.native_session_id, turn.native_turn_id, turn.event_kind,
        turn.agent_session_generation_observed, turn.permission_generation_observed,
        turn.deletion_generation_observed, turn.stop_cycle, turn.stop_hook_active,
-       turn.payload_sha256, inbox.payload, turn.cwd_hint, turn.occurred_at_ms,
+       turn.origin, turn.payload_sha256, inbox.payload, turn.cwd_hint, turn.occurred_at_ms,
        turn.captured_at_ms, turn.source_revision_id, inbox.received_at_ms,
        inbox.status, inbox.retry_count, inbox.due_at_ms, inbox.last_error_code,
        inbox.claim_token, inbox.claimed_at_ms, inbox.lease_until_ms

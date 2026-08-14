@@ -215,6 +215,11 @@ function p1r07Fixture() {
     "afterAll(() => { if (!claimExecuted) throw new Error('missing'); });",
     'const backlog = 250_000;',
     'await Promise.all(Array.from({ length: 4 }, () => runClaimLoop(store, 2_500)));',
+    'expect(claimMetrics.map((metric) => metric.count)).toEqual([2_500, 2_500, 2_500, 2_500]);',
+    'const SERIAL_CLAIM_SAMPLE_TARGET = 400;',
+    'const SERIAL_CLAIM_BATCH_PER_SPACE = 64;',
+    'expect(serialSamples.length).toBe(SERIAL_CLAIM_SAMPLE_TARGET);',
+    'expect(serialClaimedReceipts).toBeGreaterThanOrEqual(SERIAL_CLAIM_MIN_RECEIPTS);',
     'expect(claimResult.p95).toBeLessThanOrEqual(5);',
     'expect(claimResult.p99).toBeLessThanOrEqual(10);',
     'database.exec("DROP INDEX app_projection_work_space_due");',
@@ -717,6 +722,18 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
     'apps/core/performance/p1-global-projection.test.ts'
   ].replace('toBeLessThanOrEqual(5)', 'toBeLessThanOrEqual(50)');
   assert.match(failures(wider).join('\n'), /budgets/);
+
+  const shrunkSample = p1r07Fixture();
+  shrunkSample['apps/core/performance/p1-global-projection.test.ts'] = shrunkSample[
+    'apps/core/performance/p1-global-projection.test.ts'
+  ].replace('SERIAL_CLAIM_SAMPLE_TARGET = 400', 'SERIAL_CLAIM_SAMPLE_TARGET = 40');
+  assert.match(failures(shrunkSample).join('\n'), /runner denominator/);
+
+  const droppedConcurrencyProof = p1r07Fixture();
+  droppedConcurrencyProof['apps/core/performance/p1-global-projection.test.ts'] = droppedConcurrencyProof[
+    'apps/core/performance/p1-global-projection.test.ts'
+  ].replace('expect(claimMetrics.map((metric) => metric.count)).toEqual([2_500, 2_500, 2_500, 2_500]);\n', '');
+  assert.match(failures(droppedConcurrencyProof).join('\n'), /runner denominator/);
 
   const slowerSources = p1r07Fixture();
   slowerSources['apps/core/performance/p1-global-source.test.ts'] = slowerSources[

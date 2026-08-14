@@ -1,0 +1,332 @@
+import { createHash } from 'node:crypto';
+
+/**
+ * Conversation history contract (P2-01D Part 1): a ConversationHistoryReader
+ * reports native per-Agent history as streams of ranges with an honest
+ * per-range fidelity; the SourceEvidence owner persists the report and is the
+ * only writer of the se_conversation_history_* / se_history_import_* tables.
+ * Readers never write owner tables. There is no production reader yet — the
+ * first real reader ships with its Agent adapter; the preview/import flow is
+ * the port's only consumer and tests drive it with a synthetic reader.
+ */
+
+export type ConversationHistoryStreamState = 'ACTIVE' | 'COMPLETED';
+
+export type ConversationHistoryRangeFidelity =
+  | 'ORIGINAL_COMPLETE'
+  | 'ORIGINAL_PARTIAL'
+  | 'COMPRESSED'
+  | 'UNAVAILABLE';
+
+export type ConversationHistoryRangeImportState =
+  | 'PENDING'
+  | 'AWAITING_CONFIRMATION'
+  | 'IMPORTED'
+  | 'SKIPPED_UNAVAILABLE';
+
+export type HistoryImportOperationState =
+  | 'PENDING'
+  | 'RUNNING'
+  | 'COMPLETED'
+  | 'REVOKED'
+  | 'FAILED';
+
+export interface ConversationHistoryStreamRecord {
+  readonly historyStreamId: string;
+  readonly userId: string;
+  readonly agentRegistrationId: string;
+  readonly connectorInstallationId: string;
+  readonly surfaceId: string;
+  readonly nativeSessionId: string;
+  readonly readerId: string;
+  readonly readerVersion: number;
+  readonly cursorJson: string | null;
+  readonly state: ConversationHistoryStreamState;
+  readonly createdAtMs: number;
+  readonly updatedAtMs: number;
+}
+
+export interface ConversationHistoryRangeRecord {
+  readonly historyRangeId: string;
+  readonly historyStreamId: string;
+  readonly nativeRangeKey: string;
+  readonly rangeSeq: number;
+  readonly fidelity: ConversationHistoryRangeFidelity;
+  readonly missingReason: string | null;
+  readonly compressionSource: string | null;
+  readonly estimatedLossNote: string | null;
+  readonly plannedEventCount: number;
+  readonly importedEventCount: number;
+  readonly importState: ConversationHistoryRangeImportState;
+  readonly importOperationId: string | null;
+  readonly createdAtMs: number;
+  readonly updatedAtMs: number;
+}
+
+export interface HistoryImportOperationRecord {
+  readonly operationId: string;
+  readonly historyStreamId: string;
+  readonly state: HistoryImportOperationState;
+  readonly claimToken: string | null;
+  readonly leaseUntilMs: number | null;
+  readonly attemptCount: number;
+  readonly nextRetryAtMs: number | null;
+  /** The operation's own exact NEW_CONVERSATION_CAPTURE grant; the recheck identity. */
+  readonly authorizationPermissionId: string;
+  readonly rangeSetDigest: string;
+  readonly readerId: string;
+  readonly readerVersion: number;
+  readonly deadlineAtMs: number;
+  readonly plannedEventCount: number;
+  readonly importedEventCount: number;
+  readonly lastErrorCode: string | null;
+  readonly startedAtMs: number | null;
+  readonly finishedAtMs: number | null;
+  readonly createdAtMs: number;
+  readonly updatedAtMs: number;
+}
+
+export type HistoryImportPreviewStatus = 'ACTIVE' | 'CONFIRMED' | 'EXPIRED';
+
+export interface HistoryImportPreviewRecord {
+  readonly previewId: string;
+  readonly requestId: string;
+  readonly userId: string;
+  readonly historyStreamId: string;
+  readonly rangeSetDigest: string;
+  readonly compressedRangeCount: number;
+  readonly plannedEventCount: number;
+  readonly displayJson: string;
+  readonly status: HistoryImportPreviewStatus;
+  readonly createdAtMs: number;
+  readonly expiresAtMs: number;
+  readonly confirmedAtMs: number | null;
+  readonly importOperationId: string | null;
+}
+
+/** The reader's honest per-range report; fidelity is never laundered by the owner. */
+export interface ConversationHistoryRangeReport {
+  readonly nativeRangeKey: string;
+  readonly fidelity: ConversationHistoryRangeFidelity;
+  readonly missingReason: string | null;
+  readonly compressionSource: string | null;
+  readonly estimatedLossNote: string | null;
+  readonly plannedEventCount: number;
+}
+
+/** One native history event mapped onto the ConnectorEvent identity axes. */
+export interface ConversationHistoryEvent {
+  readonly nativeTurnId: string;
+  readonly eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED';
+  readonly payload: string;
+  readonly occurredAtMs: number | null;
+  readonly stopCycle: number | null;
+}
+
+/**
+ * The reader port. describeRanges pages one native session's ranges behind an
+ * opaque cursor the owner persists verbatim; readRangeEvents streams one
+ * range's events and is only ever called for ranges whose import is
+ * authorized (never for UNAVAILABLE, never for COMPRESSED before a CONFIRMED
+ * preview exists). A native compaction marker degrades exactly the ranges the
+ * reader reports as COMPRESSED or UNAVAILABLE — never the whole session.
+ */
+export interface ConversationHistoryReader {
+  readonly readerId: string;
+  readonly readerVersion: number;
+  describeRanges(input: {
+    readonly nativeSessionId: string;
+    readonly cursor: string | null;
+  }): {
+    readonly ranges: readonly ConversationHistoryRangeReport[];
+    readonly nextCursor: string | null;
+    readonly complete: boolean;
+  };
+  readRangeEvents(input: {
+    readonly nativeSessionId: string;
+    readonly nativeRangeKey: string;
+  }): Iterable<ConversationHistoryEvent>;
+}
+
+/** The durable question about one operation's own exact grant, by identity. */
+export interface ConversationHistoryEligibilityPort {
+  check(input: {
+    userId: string;
+    permissionId: string;
+  }): {
+    /** True only while this exact grant row exists for the user and stays granted. */
+    readonly granted: boolean;
+    /** The grant's recorded use-kind generation (observation fact for accepted turns). */
+    readonly generation: number | null;
+  };
+}
+
+/** The ports the history owner needs from composition (attach-time wiring). */
+export interface ConversationHistoryPorts {
+  /** No production reader exists yet; composition returns null until the first adapter ships one. */
+  readonly readerFor: (readerId: string, readerVersion: number) => ConversationHistoryReader | null;
+  /** Creates the operation+agent double-EXACT NEW_CONVERSATION_CAPTURE grant. */
+  readonly grantHistoryImportUse: (input: {
+    userId: string;
+    operationId: string;
+    agentRegistrationId: string;
+  }) => { readonly permissionId: string; readonly generation: number };
+  readonly eligibility: ConversationHistoryEligibilityPort;
+  /** The same inbox drain the live CAPTURE lane uses. */
+  readonly drain: (input: {
+    inboxId: string;
+    claimToken: string;
+  }) => 'committed' | 'discarded' | 'failed-corrupt';
+  readonly retryPolicy: {
+    readonly maxAttempts: number;
+    delayMs(attempt: number, operationId: string): number;
+  };
+  readonly claimLeaseMs: number;
+  readonly previewTtlMs: number;
+  readonly importDeadlineMs: number;
+  readonly inboxLimits: {
+    readonly maxPendingEvents: number;
+    readonly maxPendingPayloadBytes: number;
+  };
+  /** Content-free terminal failure callback for the Needs Attention projection. */
+  readonly onTerminalFailure?: ((failure: {
+    readonly operationId: string;
+    readonly errorCode: string;
+    readonly attempts: number;
+  }) => void) | undefined;
+}
+
+/** Content-free display facts of one previewed COMPRESSED range. */
+export interface HistoryImportPreviewDisplayRange {
+  readonly nativeRangeKey: string;
+  readonly fidelity: ConversationHistoryRangeFidelity;
+  readonly missingReason: string | null;
+  readonly compressionSource: string | null;
+  readonly estimatedLossNote: string | null;
+  readonly plannedEventCount: number;
+}
+
+/** Everything the confirmation surface shows; never event content. */
+export interface HistoryImportPreviewDisplay {
+  readonly agentRegistrationId: string;
+  readonly connectorInstallationId: string;
+  readonly surfaceId: string;
+  readonly nativeSessionId: string;
+  readonly ranges: readonly HistoryImportPreviewDisplayRange[];
+}
+
+function lengthPrefixUpdate(hash: ReturnType<typeof createHash>, value: string): void {
+  const bytes = Buffer.from(value, 'utf8');
+  hash.update(`${bytes.byteLength}:`);
+  hash.update(bytes);
+}
+
+/**
+ * The range-set digest: sha256 over the length-prefix-encoded stream identity
+ * and every covered range's identity and display facts, ranges sorted by
+ * native_range_key. Any drift between preview and confirm changes it.
+ */
+export function historyRangeSetDigest(
+  stream: {
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    surfaceId: string;
+    nativeSessionId: string;
+  },
+  ranges: readonly HistoryImportPreviewDisplayRange[],
+): string {
+  const hash = createHash('sha256');
+  lengthPrefixUpdate(hash, stream.agentRegistrationId);
+  lengthPrefixUpdate(hash, stream.connectorInstallationId);
+  lengthPrefixUpdate(hash, stream.surfaceId);
+  lengthPrefixUpdate(hash, stream.nativeSessionId);
+  const sorted = [...ranges].sort((left, right) =>
+    left.nativeRangeKey.localeCompare(right.nativeRangeKey));
+  lengthPrefixUpdate(hash, String(sorted.length));
+  for (const range of sorted) {
+    lengthPrefixUpdate(hash, range.nativeRangeKey);
+    lengthPrefixUpdate(hash, range.fidelity);
+    lengthPrefixUpdate(hash, range.missingReason ?? '');
+    lengthPrefixUpdate(hash, range.compressionSource ?? '');
+    lengthPrefixUpdate(hash, range.estimatedLossNote ?? '');
+    lengthPrefixUpdate(hash, String(range.plannedEventCount));
+  }
+  return hash.digest('hex');
+}
+
+/** The import_state a fresh or re-reported range takes from its fidelity. */
+export function historyRangeImportStateFor(
+  fidelity: ConversationHistoryRangeFidelity,
+): ConversationHistoryRangeImportState {
+  if (fidelity === 'UNAVAILABLE') return 'SKIPPED_UNAVAILABLE';
+  if (fidelity === 'COMPRESSED') return 'AWAITING_CONFIRMATION';
+  return 'PENDING';
+}
+
+export class ConversationHistoryStreamUnknown extends Error {
+  readonly code = 'CONVERSATION_HISTORY_STREAM_UNKNOWN';
+  constructor(readonly historyStreamId: string) {
+    super(`No conversation history stream with id ${historyStreamId}`);
+    this.name = 'ConversationHistoryStreamUnknown';
+  }
+}
+
+/** The reader's page report is structurally unacceptable (never a SQLite CHECK surprise). */
+export class ConversationHistoryReaderReportInvalid extends Error {
+  readonly code = 'CONVERSATION_HISTORY_READER_REPORT_INVALID';
+  constructor(detail: string) {
+    super(`The history reader report is invalid: ${detail}`);
+    this.name = 'ConversationHistoryReaderReportInvalid';
+  }
+}
+
+/** The reader identity a stream was registered with differs from the syncing reader. */
+export class ConversationHistoryReaderDrift extends Error {
+  readonly code = 'CONVERSATION_HISTORY_READER_DRIFT';
+  constructor(readonly historyStreamId: string) {
+    super(`Conversation history stream ${historyStreamId} is bound to a different reader`);
+    this.name = 'ConversationHistoryReaderDrift';
+  }
+}
+
+export class ConversationHistoryRangeNotImportable extends Error {
+  readonly code = 'CONVERSATION_HISTORY_RANGE_NOT_IMPORTABLE';
+  constructor(detail: string) {
+    super(`The history range cannot be imported this way: ${detail}`);
+    this.name = 'ConversationHistoryRangeNotImportable';
+  }
+}
+
+export type HistoryImportPreviewInvalidReason =
+  | 'NOT_FOUND'
+  | 'CONSUMED'
+  | 'EXPIRED'
+  | 'DRIFTED'
+  | 'REQUEST_CONFLICT'
+  | 'NOTHING_TO_CONFIRM';
+
+export class ConversationHistoryPreviewInvalid extends Error {
+  readonly code = 'HISTORY_IMPORT_PREVIEW_INVALID';
+  constructor(readonly reason: HistoryImportPreviewInvalidReason) {
+    super(`The history import preview is not confirmable: ${reason}`);
+    this.name = 'ConversationHistoryPreviewInvalid';
+  }
+}
+
+/** Retryable execution signal: an earlier event of the same session is still pending. */
+export class ConversationHistoryImportDeferred extends Error {
+  readonly code = 'HISTORY_IMPORT_DEFERRED';
+  constructor() {
+    super('An earlier event of the same native session is still pending in the inbox');
+    this.name = 'ConversationHistoryImportDeferred';
+  }
+}
+
+/** Retryable execution signal: the frozen import deadline passed mid-operation. */
+export class ConversationHistoryImportDeadline extends Error {
+  readonly code = 'HISTORY_IMPORT_DEADLINE_EXCEEDED';
+  constructor() {
+    super('The history import operation exceeded its frozen deadline');
+    this.name = 'ConversationHistoryImportDeadline';
+  }
+}

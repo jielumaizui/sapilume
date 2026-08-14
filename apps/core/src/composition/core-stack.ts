@@ -28,6 +28,7 @@ import {
   type CodexInstallationProbe,
   type CodexPluginProbe,
 } from '../gateway/local-agent-gateway/local-agent-gateway.js';
+import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
 import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
@@ -133,6 +134,12 @@ export interface CoreStackDeps {
   credentials: SecureCredentialStore;
   codexProbe?: CodexInstallationProbe | undefined;
   codexPluginProbe?: CodexPluginProbe | undefined;
+  /**
+   * ConversationHistoryReader instances the composition knows (P2-01D). The
+   * default is zero readers: the first production reader ships with its Agent
+   * adapter; in-process harnesses inject a synthetic reader here.
+   */
+  conversationHistoryReaders?: readonly ConversationHistoryReader[] | undefined;
 }
 
 export { recordActivityWithAttention } from '../support/activity-log-support.js';
@@ -241,6 +248,17 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
         : null,
     );
   };
+  const synchronizeHistoryImportFailureProjection = (): void => {
+    const failures = sourceEvidence.conversationHistory.failedHistoryImportOperations();
+    const latest = failures.at(-1);
+    needsAttention.synchronize(
+      'BACKGROUND_WORK_FAILED',
+      'source-conversation-history',
+      latest === undefined
+        ? null
+        : `${failures.length} history import(s) failed; latest exhausted ${latest.attemptCount} attempts (${latest.lastErrorCode ?? 'unknown'})`,
+    );
+  };
   const safelySynchronizeFailureProjection = (
     owner: string,
     synchronize: () => void,
@@ -257,6 +275,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     synchronizeDeletionFailureProjection();
     synchronizeConnectorFailureProjection();
     synchronizeExactQuoteFailureProjection();
+    synchronizeHistoryImportFailureProjection();
   };
   const sourceExactQuoteIndex = new SourceExactQuoteIndexWork({
     repository: sourceEvidenceRepository.exactQuoteIndex,
@@ -453,6 +472,60 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
   });
+  // P2-01D Part 1: history import is MAINTENANCE owner-local work authorized
+  // by an operation+agent double-EXACT NEW_CONVERSATION_CAPTURE grant. No
+  // production ConversationHistoryReader exists yet (the first real reader
+  // ships with its Agent adapter); composition-injected readers (today: only
+  // in-process harnesses) resolve by readerId@readerVersion.
+  const conversationHistoryReaders = new Map(
+    (deps.conversationHistoryReaders ?? []).map((reader) => [
+      `${reader.readerId}@${reader.readerVersion}`,
+      reader,
+    ] as const),
+  );
+  sourceEvidence.conversationHistory.attach({
+    readerFor: (readerId, readerVersion) =>
+      conversationHistoryReaders.get(`${readerId}@${readerVersion}`) ?? null,
+    grantHistoryImportUse: ({ userId, operationId, agentRegistrationId }) => {
+      const grant = dataLifecycle.grantUse({
+        useKind: 'NEW_CONVERSATION_CAPTURE',
+        userId,
+        scope: exactDataUseScope({ operation: operationId, agent: agentRegistrationId }),
+      });
+      return { permissionId: grant.permissionId, generation: grant.generation };
+    },
+    eligibility: {
+      check: ({ userId, permissionId }) => {
+        const grant = dataLifecycle.dataUseGrant(permissionId);
+        return {
+          granted: grant !== null && grant.userId === userId && grant.state === 'granted',
+          generation: grant?.generation ?? null,
+        };
+      },
+    },
+    drain: (input) => agentGateway.drainClaimedInboxEvent(input),
+    retryPolicy: durableRetryPolicy,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    previewTtlMs: 10 * 60 * 1000,
+    importDeadlineMs: 5 * 60 * 1000,
+    inboxLimits: {
+      maxPendingEvents: config.inboxMaxPendingEvents.value,
+      maxPendingPayloadBytes: config.inboxMaxPendingPayloadBytes.value,
+    },
+    onTerminalFailure: (failure) => {
+      recordActivityWithAttention(
+        supportProjection,
+        'BACKGROUND_WORK_FAILED',
+        'source-conversation-history',
+        failure.operationId,
+        `history import exhausted ${failure.attempts} attempts (${failure.errorCode})`,
+      );
+      safelySynchronizeFailureProjection(
+        'conversation history',
+        synchronizeHistoryImportFailureProjection,
+      );
+    },
+  });
   const commandRouter = new ApplicationCommandRouter({
     cognition,
     interactiveBudgetMs: config.cognitionCommandInteractiveBudgetMs.value,
@@ -567,6 +640,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   // reconstructs scheduling state at boot or after a restore switch.
   sourceEvidence.connectorCapture.recoverExpired(Date.now());
   sourceEvidence.directorySync.recoverExpiredClaims(Date.now());
+  sourceEvidence.conversationHistory.recoverExpiredClaims(Date.now());
   sourceExactQuoteIndex.recoverExpiredClaims(Date.now());
   dataLifecycle.recoverExpiredClaims(Date.now());
   cognition.recoverExpiredClaims(Date.now());
@@ -605,6 +679,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const ownerWorkRegistry = new OwnerWorkRegistry();
   ownerWorkRegistry.register(captureWork);
   ownerWorkRegistry.register(sourceEvidence.directorySync);
+  ownerWorkRegistry.register(sourceEvidence.conversationHistory);
   ownerWorkRegistry.register(sourceExactQuoteIndex);
   ownerWorkRegistry.register(cognition);
   ownerWorkRegistry.register(dataLifecycle);

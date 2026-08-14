@@ -1,4 +1,10 @@
 import type {
+  ConversationHistoryStreamRecord,
+  ConversationHistoryRangeRecord,
+  HistoryImportOperationRecord,
+  HistoryImportPreviewRecord,
+} from './source-conversation-history-contract.js';
+import type {
   DirectoryBindingRecord,
   DirectoryEntryRecord,
   DirectoryScanClaim,
@@ -27,7 +33,101 @@ export interface ConnectorTurnSourceFacts {
   readonly connectorTurnId: string;
   readonly acceptanceSeq: number;
   readonly stopCycle: number | null;
+  readonly origin: import('./source-evidence-contract.js').ConversationOrigin;
   readonly sourceRevisionId: string | null;
+}
+
+export interface HistoryImportClaim {
+  readonly operationId: string;
+  readonly claimToken: string;
+  readonly leaseUntilMs: number;
+  readonly deadlineAtMs: number;
+}
+
+/** History stream/range/operation/preview persistence seam; se_conversation_history_* and se_history_import_* only. */
+export interface SourceHistoryRepository {
+  findHistoryStream(historyStreamId: string): ConversationHistoryStreamRecord | null;
+  findHistoryStreamByIdentity(input: {
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    surfaceId: string;
+    nativeSessionId: string;
+  }): ConversationHistoryStreamRecord | null;
+  listHistoryStreams(userId: string): ConversationHistoryStreamRecord[];
+  insertHistoryStream(record: ConversationHistoryStreamRecord): void;
+  updateHistoryStreamDiscovery(input: {
+    historyStreamId: string;
+    cursorJson: string | null;
+    state: ConversationHistoryStreamRecord['state'];
+    nowMs: number;
+  }): void;
+  listHistoryRanges(historyStreamId: string): ConversationHistoryRangeRecord[];
+  listHistoryRangesPage(input: {
+    historyStreamId: string;
+    afterRangeSeq: number | null;
+    limit: number;
+  }): ConversationHistoryRangeRecord[];
+  countHistoryRanges(historyStreamId: string): number;
+  /** Terminally failed import operations, oldest first; the failure projection reads these. */
+  listFailedHistoryImportOperations(): HistoryImportOperationRecord[];
+  insertHistoryRange(record: ConversationHistoryRangeRecord): void;
+  /** Refreshes an unbound, not-yet-imported range from a re-report; returns false when frozen. */
+  refreshHistoryRangeReport(input: {
+    historyRangeId: string;
+    fidelity: ConversationHistoryRangeRecord['fidelity'];
+    missingReason: string | null;
+    compressionSource: string | null;
+    estimatedLossNote: string | null;
+    plannedEventCount: number;
+    importState: ConversationHistoryRangeRecord['importState'];
+    nowMs: number;
+  }): boolean;
+  /** Binds importable ranges to one operation (and releases the COMPRESSED gate); CAS count. */
+  bindHistoryRangesToOperation(input: {
+    operationId: string;
+    historyRangeIds: readonly string[];
+    releaseConfirmationGate: boolean;
+    nowMs: number;
+  }): number;
+  completeHistoryRange(historyRangeId: string, importedEventCount: number, nowMs: number): void;
+  /**
+   * Releases this operation's unimported ranges back to their pre-binding
+   * state: ORIGINAL ranges return to PENDING, COMPRESSED ranges return behind
+   * the AWAITING_CONFIRMATION gate. IMPORTED ranges keep the binding.
+   */
+  releaseHistoryImportOperationRanges(operationId: string, nowMs: number): number;
+  listHistoryImportOperationRanges(operationId: string): ConversationHistoryRangeRecord[];
+  insertHistoryImportOperation(record: HistoryImportOperationRecord): void;
+  findHistoryImportOperation(operationId: string): HistoryImportOperationRecord | null;
+  claimDueHistoryImportOperations(nowMs: number, limit: number, leaseMs: number): HistoryImportClaim[];
+  claimedHistoryImportOperation(claimToken: string): HistoryImportOperationRecord | null;
+  renewHistoryImportClaim(claimToken: string, leaseUntilMs: number, nowMs: number): boolean;
+  beginHistoryImportExecution(operationId: string, nowMs: number): void;
+  completeHistoryImportOperation(
+    claimToken: string,
+    input: {
+      state: 'COMPLETED' | 'REVOKED';
+      importedEventCount: number;
+      lastErrorCode: string | null;
+      finishedAtMs: number;
+    },
+  ): void;
+  failHistoryImportClaim(
+    claimToken: string,
+    input: {
+      errorCode: string;
+      nextRetryAtMs: number | null;
+      terminal: boolean;
+      failedAtMs: number;
+    },
+  ): void;
+  recoverExpiredHistoryImportClaims(nowMs: number): number;
+  insertHistoryImportPreview(record: HistoryImportPreviewRecord): void;
+  findHistoryImportPreview(previewId: string): HistoryImportPreviewRecord | null;
+  findHistoryImportPreviewByRequest(userId: string, requestId: string): HistoryImportPreviewRecord | null;
+  /** CAS ACTIVE → CONFIRMED bound to the created import operation. */
+  confirmHistoryImportPreview(previewId: string, operationId: string, nowMs: number): boolean;
+  expireHistoryImportPreviews(nowMs: number, limit: number): number;
 }
 
 /** Content-free parse facts of one source representation. */
@@ -154,7 +254,7 @@ export interface SourceDirectoryRepository {
 }
 
 /** SourceEvidence persistence seam; implementations may only access se_* tables. */
-export interface SourceEvidenceRepository extends SourceDirectoryRepository {
+export interface SourceEvidenceRepository extends SourceDirectoryRepository, SourceHistoryRepository {
   readonly exactQuoteIndex: SourceExactQuoteIndexRepository;
   transact<T>(operation: () => T): T;
   findSourceByStableOrigin(input: {
@@ -259,6 +359,7 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository {
     revisionSeq: number;
     revisionKind: SourceRevisionRecord['revisionKind'];
     completeness: SourceRevisionRecord['completeness'];
+    origin: SourceRevisionRecord['origin'];
     contentId: string | null;
     cwdHint: string | null;
     nativeTurnId: string | null;

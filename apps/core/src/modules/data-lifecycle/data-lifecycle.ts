@@ -313,6 +313,11 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     }));
   }
 
+  /** One grant by identity; the per-operation authorization recheck reads this. */
+  dataUseGrant(permissionId: string): DataUseGrant | null {
+    return this.repository.findGrantById(permissionId);
+  }
+
   ownerGenerations(): DataLifecycleOwnerGenerations {
     return this.repository.ownerGenerations();
   }

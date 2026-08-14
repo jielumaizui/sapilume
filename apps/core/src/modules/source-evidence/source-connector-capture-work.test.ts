@@ -52,6 +52,7 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
       nativeSessionId: 'session-1',
       nativeTurnId: `native-turn-${label}`,
       eventKind: 'USER_PROMPT_SUBMITTED',
+      origin: 'LIVE',
       bridgeRequestId: `bridge-${label}`,
       agentSessionGeneration: 1,
       permissionGeneration: 2,

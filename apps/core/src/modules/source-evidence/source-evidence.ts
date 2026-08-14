@@ -36,6 +36,7 @@ import type {
 } from './source-evidence-persistence-contract.js';
 import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
 import { SourceConnectorCapture } from './source-connector-capture.js';
+import { SourceConversationHistory } from './source-conversation-history.js';
 import { SourceDirectorySync } from './source-directory-bindings.js';
 import { SourceFileCommitService } from './source-file-commit-service.js';
 import type { OfficeParsePort } from './source-parsers.js';
@@ -75,6 +76,7 @@ export class SourceEvidence {
   readonly participantId = 'source-evidence';
   readonly connectorCapture: SourceConnectorCapture;
   readonly directorySync: SourceDirectorySync;
+  readonly conversationHistory: SourceConversationHistory;
   private readonly fileCommits: SourceFileCommitService;
   private exactQuoteReadTail: Promise<void> = Promise.resolve();
   private exactQuoteTimerTurnDeadlineMs = performance.now() + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;
@@ -87,6 +89,7 @@ export class SourceEvidence {
   ) {
     this.connectorCapture = new SourceConnectorCapture(repository);
     this.fileCommits = new SourceFileCommitService(repository, officeParser);
+    this.conversationHistory = new SourceConversationHistory(repository, this.connectorCapture);
     this.directorySync = new SourceDirectorySync(repository, {
       prepareFile: (command) => this.prepareFileIngestion(command),
       commitFile: (prepared) => this.commitPreparedFile(prepared),

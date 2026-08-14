@@ -9,7 +9,7 @@ import type {
 } from '../../modules/source-evidence/source-evidence-contract.js';
 import type { ConnectorTurnSourceFacts } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
-import { SqliteSourceDirectoryRepository } from './source-directory-repository.js';
+import { SqliteSourceHistoryRepository } from './source-history-repository.js';
 import {
   connectorInboxFromRow,
   connectorTurnFromRow,
@@ -31,12 +31,13 @@ import {
 } from './source-evidence-sql.js';
 
 /** SQLite SourceEvidence leaf for ConnectorTurn and durable inbox state. */
-export abstract class SqliteSourceConnectorRepository extends SqliteSourceDirectoryRepository {
+export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistoryRepository {
   findConnectorTurn(connectorTurnId: string): ConnectorTurnSourceFacts | null {
     return this.db.get<ConnectorTurnSourceFacts>(
       `SELECT connector_turn_id AS connectorTurnId,
               acceptance_seq AS acceptanceSeq,
               stop_cycle AS stopCycle,
+              origin,
               source_revision_id AS sourceRevisionId
        FROM se_connector_turns AS turn
        JOIN se_connector_inbox AS inbox USING (connector_turn_id)
@@ -52,7 +53,7 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceDirect
               turn.native_session_id, turn.native_turn_id, turn.event_kind,
               turn.agent_session_generation_observed, turn.permission_generation_observed,
               turn.deletion_generation_observed, turn.stop_cycle, turn.stop_hook_active,
-              turn.payload_sha256, turn.cwd_hint, turn.occurred_at_ms,
+              turn.origin, turn.payload_sha256, turn.cwd_hint, turn.occurred_at_ms,
               turn.captured_at_ms, turn.source_revision_id
        FROM se_connector_turns AS turn
        LEFT JOIN se_connector_inbox AS inbox USING (connector_turn_id)
@@ -88,9 +89,9 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceDirect
          (connector_turn_id, agent_registration_id, connector_installation_id,
           native_session_id, native_turn_id, event_kind,
           agent_session_generation_observed, permission_generation_observed,
-          deletion_generation_observed, stop_cycle, payload_sha256, cwd_hint,
+          deletion_generation_observed, stop_cycle, origin, payload_sha256, cwd_hint,
           stop_hook_active, occurred_at_ms, captured_at_ms, accepted_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       connectorTurnId,
       input.agentRegistrationId,
       input.connectorInstallationId,
@@ -101,6 +102,7 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceDirect
       input.permissionGeneration,
       input.deletionGenerationObserved,
       input.stopCycle,
+      input.origin,
       input.payloadSha256.replace(/^sha256:/, ''),
       input.cwdHint,
       input.stopHookActive === null ? null : input.stopHookActive ? 1 : 0,

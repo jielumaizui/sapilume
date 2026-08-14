@@ -87,6 +87,7 @@ describe('global SourceEvidence owner', () => {
       nativeSessionId: 'session-1',
       nativeTurnId: 'native-turn-1',
       eventKind: 'USER_PROMPT_SUBMITTED',
+      origin: 'LIVE',
       bridgeRequestId: 'request-1',
       agentSessionGeneration: 1,
       permissionGeneration: 1,
@@ -105,6 +106,7 @@ describe('global SourceEvidence owner', () => {
       nativeSessionId: 'session-1',
       nativeTurnId: 'native-turn-1',
       eventKind: 'USER_PROMPT_SUBMITTED',
+      origin: 'LIVE',
       bridgeRequestId: 'request-2',
       agentSessionGeneration: 2,
       permissionGeneration: 2,
@@ -156,6 +158,7 @@ describe('global SourceEvidence owner', () => {
       nativeSessionId: 'session-1',
       nativeTurnId: 'native-turn-1',
       eventKind: 'USER_PROMPT_SUBMITTED',
+      origin: 'LIVE',
       bridgeRequestId: 'request-after-purge',
       agentSessionGeneration: 3,
       permissionGeneration: 3,
@@ -201,6 +204,7 @@ describe('global SourceEvidence owner', () => {
       cwdHint: null,
       occurredAtMs: null,
       capturedAtMs: 1,
+      origin: 'LIVE',
     } as const;
     const prompt = sourceEvidence.connectorCapture.accept({
       ...common,

@@ -95,6 +95,12 @@ export const SourceDetailResponseSchema = z.object({
     parserVersion: z.number().int().min(1),
     warnings: z.array(z.string().min(1)),
   }).strict().nullable(),
+  /** The native conversation identity of an AGENT_CONVERSATION Source; null otherwise. */
+  conversation: z.object({
+    agentRegistrationId: z.string().min(1),
+    connectorInstallationId: z.string().min(1),
+    nativeSessionId: z.string().min(1),
+  }).strict().nullable(),
   spans: z.array(EvidenceCoordinatesSchema.extend({
     role: z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT', 'OBSERVATION', 'COMMAND']),
     quote: z.string(),

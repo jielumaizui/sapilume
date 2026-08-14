@@ -43,10 +43,8 @@ export const BASELINE_GET_WRITE_CALLS = Object.freeze([
 
 export const BASELINE_LIVE_LEGACY_PATHS = Object.freeze([
   'apps/core/src/adapters/sqlite/backup-restore-support.ts',
-  'apps/core/src/adapters/sqlite/connector-inbox-repository.ts',
   'apps/core/src/adapters/sqlite/data-lifecycle-repository.ts',
   'apps/core/src/adapters/sqlite/source-evidence-repository.ts',
-  'apps/core/src/gateway/local-agent-gateway/connector-capture-lifecycle.ts',
   'apps/core/src/modules/agent-runtime/agent-runtime.ts',
   'apps/core/src/modules/data-lifecycle/data-lifecycle.ts',
   'apps/core/src/modules/source-evidence/source-evidence-contract.ts',
@@ -432,8 +430,38 @@ function performanceInventory(files) {
   const sourcesPage = files['apps/control-center/src/pages/SourcesPage.tsx'] ?? '';
   const dataUsePanel = files['apps/control-center/src/features/data-use/DataUsePanel.tsx'] ?? '';
   const i18nMessages = `${files['apps/control-center/src/i18n/messages.ts'] ?? ''}\n${
-    files['apps/control-center/src/i18n/directory-sync.ts'] ?? ''}`;
+    files['apps/control-center/src/i18n/directory-sync.ts'] ?? ''}\n${
+    files['apps/control-center/src/i18n/conversation-history.ts'] ?? ''}`;
   const directoryE2e = files['tests/e2e/f2-directory-sync.spec.ts'] ?? '';
+  const historyMigration = files['db/global-migrations/0012_conversation_history_contract.sql'] ?? '';
+  const historyContract = files[
+    'apps/core/src/modules/source-evidence/source-conversation-history-contract.ts'
+  ] ?? '';
+  const historyEngine = files['apps/core/src/modules/source-evidence/source-conversation-history.ts'] ?? '';
+  const historyTests = files[
+    'apps/core/src/modules/source-evidence/source-conversation-history.test.ts'
+  ] ?? '';
+  const historyRoutes = files['apps/core/src/adapters/loopback-http/conversation-history-routes.ts'] ?? '';
+  const historyRouteTests = files[
+    'apps/core/src/adapters/loopback-http/conversation-history-routes.test.ts'
+  ] ?? '';
+  const historyWireContract = files[
+    'apps/core/src/adapters/loopback-http/contracts/conversation-history.ts'
+  ] ?? '';
+  const historyClient = files['apps/control-center/src/api/conversation-history-client.ts'] ?? '';
+  const historySection = files[
+    'apps/control-center/src/features/conversation-history/ConversationHistorySection.tsx'
+  ] ?? '';
+  const historyModel = files[
+    'apps/control-center/src/features/conversation-history/conversation-history-model.ts'
+  ] ?? '';
+  const inspectorView = files['apps/control-center/src/features/sources/SourceInspectorView.tsx'] ?? '';
+  const sourcesWireContract = files['apps/core/src/adapters/loopback-http/contracts/sources.ts'] ?? '';
+  const connectorCapture = files['apps/core/src/modules/source-evidence/source-connector-capture.ts'] ?? '';
+  const historyRepo = files['apps/core/src/adapters/sqlite/source-history-repository.ts'] ?? '';
+  const historyE2e = files['tests/e2e/f2-conversation-history.spec.ts'] ?? '';
+  const commandWorker = files['tests/e2e/command-worker.mjs'] ?? '';
+  const rootComposition = files['apps/core/src/composition/root.ts'] ?? '';
   const serverSource = files['apps/core/src/adapters/loopback-http/server.ts'] ?? '';
   const lifecycleContract = files['apps/core/src/modules/data-lifecycle/data-lifecycle-contract.ts'] ?? '';
   const gardenSummary = files['apps/core/src/support/read-models/garden-summary-read-model.ts'] ?? '';
@@ -789,6 +817,121 @@ function performanceInventory(files) {
           };
         })(),
       },
+      historyContract: {
+        migration:
+          /ALTER TABLE se_connector_turns[\s\S]*?HISTORY_BACKFILL/.test(historyMigration) &&
+          /ALTER TABLE se_source_revisions[\s\S]*?HISTORY_BACKFILL/.test(historyMigration) &&
+          /CREATE TABLE se_conversation_history_streams/.test(historyMigration) &&
+          /CREATE TABLE se_conversation_history_ranges/.test(historyMigration) &&
+          /CREATE TABLE se_history_import_operations/.test(historyMigration) &&
+          /CREATE TABLE se_history_import_previews/.test(historyMigration) &&
+          /UNIQUE \(\s*agent_registration_id, connector_installation_id, surface_id, native_session_id\s*\)/.test(historyMigration) &&
+          /UNIQUE \(user_id, request_id\)/.test(historyMigration) &&
+          /schema_version = 12/.test(historyMigration),
+        originTruth:
+          /ConversationOriginSchema = z\.enum\(\['LIVE', 'HISTORY_BACKFILL'\]\)/.test(officeContract) &&
+          /origin: turn\.origin/.test(connectorCapture) &&
+          /origin: 'LIVE'/.test(fileCommit) &&
+          /row\.origin === 'LIVE'/.test(
+            files['apps/core/src/gateway/local-agent-gateway/connector-inbox-drainer.ts'] ?? '',
+          ),
+        readerPort:
+          /interface ConversationHistoryReader/.test(historyContract) &&
+          /describeRanges/.test(historyContract) &&
+          /readRangeEvents/.test(historyContract) &&
+          /nextCursor/.test(historyContract) &&
+          /historyRangeSetDigest/.test(historyContract) &&
+          /'ORIGINAL_COMPLETE'/.test(historyContract) &&
+          /'ORIGINAL_PARTIAL'/.test(historyContract) &&
+          /'COMPRESSED'/.test(historyContract) &&
+          /'UNAVAILABLE'/.test(historyContract),
+        ownerEngine:
+          /implements OwnerWorkParticipant/.test(historyEngine) &&
+          /'MAINTENANCE' as const/.test(historyEngine) &&
+          /AWAITING_CONFIRMATION/.test(historyEngine) &&
+          /historyRangeImportStateFor/.test(historyEngine) &&
+          /origin: 'HISTORY_BACKFILL'/.test(historyEngine) &&
+          /deletionGenerationObserved: 0/.test(historyEngine) &&
+          /authorization_permission_id/.test(historyMigration) &&
+          /operation\.authorizationPermissionId/.test(historyEngine) &&
+          /existing\.payloadSha256 !== payloadSha256/.test(historyEngine) &&
+          /HISTORY_IMPORT_COUNT_DRIFT/.test(historyEngine) &&
+          /ConversationHistoryReaderReportInvalid/.test(historyEngine) &&
+          /attempt_count = attempt_count \+ 1/.test(historyRepo) &&
+          /releaseHistoryImportOperationRanges/.test(historyEngine) &&
+          /expireHistoryImportPreviews/.test(historyEngine) &&
+          /readonly conversationHistory: SourceConversationHistory/.test(sourceFacade) &&
+          /ownerWorkRegistry\.register\(sourceEvidence\.conversationHistory\)/.test(coreStack) &&
+          /exactDataUseScope\(\{ operation: operationId, agent: agentRegistrationId \}\)/.test(coreStack) &&
+          /readerFor/.test(coreStack),
+        testProof:
+          /HISTORY_BACKFILL/.test(historyTests) &&
+          /NO_CHANGE_IDEMPOTENT/.test(historyTests) &&
+          /AWAITING_CONFIRMATION/.test(historyTests) &&
+          /SKIPPED_UNAVAILABLE/.test(historyTests) &&
+          /HISTORY_IMPORT_GRANT_REVOKED/.test(historyTests) &&
+          /DELETED_GENERATION/.test(historyTests) &&
+          /'DRIFTED'/.test(historyTests) &&
+          /'EXPIRED'/.test(historyTests) &&
+          /'CONSUMED'/.test(historyTests) &&
+          /interleaved/.test(historyTests) &&
+          /SOURCE_EVENT_CONFLICT/.test(historyTests) &&
+          /HISTORY_IMPORT_COUNT_DRIFT/.test(historyTests) &&
+          /ConversationHistoryReaderReportInvalid/.test(historyTests) &&
+          /cursor-1/.test(historyTests),
+        part2: (() => {
+          // GET handlers stay pure reads: every mutating owner/activity call
+          // in the routes file belongs to a POST handler.
+          const mutatingCalls = [
+            ...historyRoutes.matchAll(
+              /(?:createHistoryImportPreview|confirmHistoryImportPreview|requestHistoryImport|activityLog\.record)\(/g,
+            ),
+          ];
+          const getZeroWrite = mutatingCalls.every((match) => {
+            const before = historyRoutes.slice(0, match.index);
+            const lastHandler = /app\.(get|post|patch|delete)\(/g;
+            let handler = null;
+            for (const handlerMatch of before.matchAll(lastHandler)) handler = handlerMatch[1];
+            return handler === 'post';
+          });
+          return {
+            httpSurface:
+              /app\.get\('\/api\/v1\/conversation-history\/streams'/.test(historyRoutes) &&
+              /app\.get\('\/api\/v1\/conversation-history\/streams\/:streamId'/.test(historyRoutes) &&
+              /app\.post\('\/api\/v1\/conversation-history\/streams\/:streamId\/import-previews'/.test(historyRoutes) &&
+              /app\.post\('\/api\/v1\/conversation-history\/import-previews\/:requestId\/confirm'/.test(historyRoutes) &&
+              /app\.post\('\/api\/v1\/conversation-history\/streams\/:streamId\/imports'/.test(historyRoutes) &&
+              /app\.get\('\/api\/v1\/conversation-history\/import-operations\/:operationId'/.test(historyRoutes) &&
+              /registerConversationHistoryRoutes/.test(serverSource) &&
+              /conversation-history-contract/.test(files['apps/core/package.json'] ?? '') &&
+              /conversation: z\.object/.test(sourcesWireContract) &&
+              getZeroWrite,
+            routeProof:
+              /import-previews/.test(historyRouteTests) &&
+              /'DRIFTED'/.test(historyRouteTests) &&
+              /'EXPIRED'/.test(historyRouteTests) &&
+              /410/.test(historyRouteTests) &&
+              /WEB_SESSION_INVALID/.test(historyRouteTests) &&
+              /CONVERSATION_HISTORY_STREAM_UNKNOWN/.test(historyRouteTests),
+            webSurface:
+              /ConversationHistorySection/.test(inspectorView) &&
+              /conversationHistoryStreams/.test(historyClient) &&
+              /createHistoryImportPreview/.test(historyClient) &&
+              /confirmHistoryImportPreview/.test(historyClient) &&
+              /requestHistoryImport/.test(historyClient) &&
+              /historyFidelityCompressed/.test(historyModel) &&
+              /historyFidelityCompressed/.test(i18nMessages) &&
+              /historyConfirmContentHidden/.test(i18nMessages),
+            e2eProof:
+              /seed-history/.test(commandWorker) &&
+              /conversationHistoryReaders/.test(commandWorker) &&
+              /Confirm compressed import/.test(historyE2e) &&
+              /Compressed/.test(historyE2e) &&
+              /Unavailable/.test(historyE2e) &&
+              /conversationHistoryReaders/.test(rootComposition),
+          };
+        })(),
+      },
     },
     contextContract: {
       runner:
@@ -899,6 +1042,15 @@ function performanceInventory(files) {
         /250_000/.test(projectionPerformance) &&
         /Array\.from\(\{ length: 4 \}/.test(projectionPerformance) &&
         /runClaimLoop\(store, 2_500\)/.test(projectionPerformance) &&
+        /expect\(claimMetrics\.map\(\(metric\) => metric\.count\)\)\.toEqual\(\[2_500, 2_500, 2_500, 2_500\]\)/.test(
+          projectionPerformance,
+        ) &&
+        /const SERIAL_CLAIM_SAMPLE_TARGET = 400;/.test(projectionPerformance) &&
+        /const SERIAL_CLAIM_BATCH_PER_SPACE = 64;/.test(projectionPerformance) &&
+        /expect\(serialSamples\.length\)\.toBe\(SERIAL_CLAIM_SAMPLE_TARGET\)/.test(projectionPerformance) &&
+        /expect\(serialClaimedReceipts\)\.toBeGreaterThanOrEqual\(SERIAL_CLAIM_MIN_RECEIPTS\)/.test(
+          projectionPerformance,
+        ) &&
         /if \(!claimExecuted\)/.test(projectionPerformance) &&
         /200_000/.test(hivePerformance) &&
         /100_001/.test(hivePerformance) &&
@@ -1199,6 +1351,20 @@ export function validateAnalysis(analysis) {
     }
     if (!directory.part2.webSurface || !directory.part2.e2eProof) {
       failures.push('directory: Part 2 Web surface or e2e proof regressed');
+    }
+  }
+  if (global && entries.some((entry) => entry.version >= 12)) {
+    const history = analysis.performance.sourceContract.historyContract;
+    if (!history.migration) failures.push('history: 0012 origin columns or history contract tables regressed');
+    if (!history.originTruth) failures.push('history: origin threading or backfill hook fence regressed');
+    if (!history.readerPort) failures.push('history: reader port or fidelity truth regressed');
+    if (!history.ownerEngine) failures.push('history: owner engine, gate, wiring or facade delegation regressed');
+    if (!history.testProof) failures.push('history: owner-level proof is incomplete');
+    if (!history.part2.httpSurface || !history.part2.routeProof) {
+      failures.push('history: Part 2 HTTP surface, GET zero-write or route proof regressed');
+    }
+    if (!history.part2.webSurface || !history.part2.e2eProof) {
+      failures.push('history: Part 2 Web surface or e2e proof regressed');
     }
   }
   if (global && entries.some((entry) => entry.version >= 3)) {

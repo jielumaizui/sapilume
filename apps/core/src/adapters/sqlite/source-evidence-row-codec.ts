@@ -1,4 +1,5 @@
 import {
+  ConversationOriginSchema,
   EvidenceRecordSchema,
   EvidenceSpanJoinSchema,
   EvidenceSpanRecordSchema,
@@ -40,6 +41,7 @@ export interface RevisionRow {
   revision_seq: number;
   revision_kind: string;
   completeness: string;
+  origin: string;
   content_id: string | null;
   cwd_hint: string | null;
   native_turn_id: string | null;
@@ -126,6 +128,7 @@ export interface ConnectorInboxRow {
   deletion_generation_observed: number;
   stop_cycle: number | null;
   stop_hook_active: number | null;
+  origin: string;
   payload_sha256: string;
   payload: Buffer | null;
   cwd_hint: string | null;
@@ -155,6 +158,7 @@ export interface ConnectorTurnRow {
   deletion_generation_observed: number;
   stop_cycle: number | null;
   stop_hook_active: number | null;
+  origin: string;
   payload_sha256: string;
   cwd_hint: string | null;
   occurred_at_ms: number | null;
@@ -214,6 +218,12 @@ export function revisionFromRow(row: RevisionRow | undefined): SourceRevisionRec
   return row === undefined ? null : requireRevisionRow(row);
 }
 
+export function originFromRow(value: string): import('../../modules/source-evidence/source-evidence-contract.js').ConversationOrigin {
+  const parsed = ConversationOriginSchema.safeParse(value);
+  if (!parsed.success) throw new SourceEvidenceStateCorrupt();
+  return parsed.data;
+}
+
 export function requireRevisionRow(row: RevisionRow): SourceRevisionRecord {
   const parsed = SourceRevisionRecordSchema.safeParse({
     sourceRevisionId: row.source_revision_id,
@@ -222,6 +232,7 @@ export function requireRevisionRow(row: RevisionRow): SourceRevisionRecord {
     revisionSeq: row.revision_seq,
     revisionKind: row.revision_kind,
     completeness: row.completeness,
+    origin: row.origin,
     contentId: row.content_id,
     cwdHint: row.cwd_hint,
     nativeTurnId: row.native_turn_id,
@@ -342,6 +353,7 @@ export function connectorInboxFromRow(
     deletionGenerationObserved: row.deletion_generation_observed,
     stopCycle: row.stop_cycle,
     stopHookActive: row.stop_hook_active === null ? null : row.stop_hook_active === 1,
+    origin: originFromRow(row.origin),
     payloadSha256: `sha256:${row.payload_sha256}`,
     payload: row.payload?.toString('utf8') ?? null,
     cwdHint: row.cwd_hint,
@@ -380,6 +392,7 @@ export function connectorTurnFromRow(
     deletionGenerationObserved: row.deletion_generation_observed,
     stopCycle: row.stop_cycle,
     stopHookActive: row.stop_hook_active === null ? null : row.stop_hook_active === 1,
+    origin: originFromRow(row.origin),
     payloadSha256: `sha256:${row.payload_sha256}`,
     cwdHint: row.cwd_hint,
     occurredAtMs: row.occurred_at_ms,

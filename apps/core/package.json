@@ -35,6 +35,10 @@
       "types": "./src/adapters/loopback-http/contracts/directory-bindings.ts",
       "import": "./dist/adapters/loopback-http/contracts/directory-bindings.js"
     },
+    "./control-center/conversation-history-contract": {
+      "types": "./src/adapters/loopback-http/contracts/conversation-history.ts",
+      "import": "./dist/adapters/loopback-http/contracts/conversation-history.js"
+    },
     "./control-center/workshop-contract": {
       "types": "./src/adapters/loopback-http/contracts/workshop.ts",
       "import": "./dist/adapters/loopback-http/contracts/workshop.js"

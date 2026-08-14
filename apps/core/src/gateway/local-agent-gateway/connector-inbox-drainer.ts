@@ -129,9 +129,11 @@ export class ConnectorInboxDrainer {
         capturedAtMs: row.capturedAtMs,
         receivedAtMs: row.receivedAtMs,
       });
-      if (result.outcome === 'COMMITTED') {
+      if (result.outcome === 'COMMITTED' && row.origin === 'LIVE') {
         // F1-06: the automatic-coverage wake and the Hook explicit-intent
         // submit share this capture transaction (the owner-work handoff).
+        // HISTORY_BACKFILL commits never re-fire live hooks: a historical
+        // prompt must not re-enter intent detection years later.
         this.dependencies.conversationCommitHook?.({
           eventKind: row.eventKind,
           agentRegistrationId: row.agentRegistrationId,

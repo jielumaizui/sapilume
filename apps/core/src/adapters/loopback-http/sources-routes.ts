@@ -397,6 +397,16 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
         parserVersion: representation.parserVersion,
         warnings: [...representation.warnings],
       },
+      conversation: detail.source.sourceKind === 'AGENT_CONVERSATION' &&
+        detail.source.originAgentId !== null &&
+        detail.source.connectorInstallationId !== null &&
+        detail.source.nativeSessionId !== null
+        ? {
+            agentRegistrationId: detail.source.originAgentId,
+            connectorInstallationId: detail.source.connectorInstallationId,
+            nativeSessionId: detail.source.nativeSessionId,
+          }
+        : null,
       spans: detail.spans.map((span) => ({
         evidenceSpanId: span.evidenceSpanId,
         sourceRevisionId: span.sourceRevisionId,

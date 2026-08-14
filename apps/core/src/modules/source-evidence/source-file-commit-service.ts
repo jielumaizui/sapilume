@@ -119,6 +119,7 @@ export class SourceFileCommitService {
         revisionSeq,
         revisionKind: 'FILE_IMPORTED',
         completeness: 'COMPLETE',
+        origin: 'LIVE',
         contentId,
         cwdHint: null,
         nativeTurnId: null,

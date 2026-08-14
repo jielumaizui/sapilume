@@ -16,6 +16,15 @@ export function commandErrorText(error: unknown, locale: Locale): string {
   if (error instanceof ApiRequestTimeout) {
     return t(error.outcomeMayBeCommitted ? 'commandTimedOut' : 'queryTimedOut', locale);
   }
+  // The COMPRESSED gate's structured rejections carry a user-actionable reason.
+  if (
+    error instanceof ApiCommandError &&
+    error.code === 'HISTORY_IMPORT_PREVIEW_INVALID'
+  ) {
+    const reason = error.details?.['reason'];
+    if (reason === 'EXPIRED') return t('historyPreviewExpired', locale);
+    if (reason === 'DRIFTED') return t('historyPreviewDrifted', locale);
+  }
   const message = t('commandFailed', locale);
   return error instanceof ApiCommandError
     ? `${message} ${t('commandErrorReference', locale)} ${error.code}`
