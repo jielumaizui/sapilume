@@ -1,4 +1,4 @@
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
 import { enumerateDirectory, type ObservedFile } from './source-directory-scan-fs.js';
@@ -341,14 +341,21 @@ export async function runDirectoryReconcile(
       finish('REVOKED');
       return;
     }
-    // Re-lstat against the enumerated identity right before reading: a
-    // mid-scan replacement never imports out-of-cut content.
-    const fresh = await lstat(join(binding.rootPath, ...plan.file.rawSegments), { bigint: true })
-      .catch(() => null);
-    if (
-      fresh === null || !fresh.isFile() ||
-      String(fresh.dev) !== plan.file.dev || String(fresh.ino) !== plan.file.ino
-    ) {
+    const absolutePath = join(binding.rootPath, ...plan.file.rawSegments);
+    const read = await ports.fileRead.read({
+      absolutePath,
+      dev: plan.file.dev,
+      ino: plan.file.ino,
+      byteLength: plan.file.byteLength,
+      mtimeNs: plan.file.mtimeNs,
+      deadlineAtMs: operation.deadlineAtMs,
+      signal,
+    });
+    if (read.kind === 'DEADLINE') {
+      finishGap(DIRECTORY_SCAN_ERROR_DEADLINE);
+      return;
+    }
+    if (read.kind === 'ENTRY_DRIFT') {
       recordReceipt({
         relativePath: plan.file.relativePath,
         outcome: 'BLOCKING_GAP',
@@ -361,10 +368,7 @@ export async function runDirectoryReconcile(
       lastErrorCode = DIRECTORY_SCAN_ERROR_ENTRY_DRIFT;
       continue;
     }
-    let bytes: Buffer;
-    try {
-      bytes = await readFile(join(binding.rootPath, ...plan.file.rawSegments));
-    } catch {
+    if (read.kind === 'UNREADABLE') {
       recordReceipt({
         relativePath: plan.file.relativePath,
         outcome: 'BLOCKING_GAP',
@@ -377,6 +381,7 @@ export async function runDirectoryReconcile(
       lastErrorCode = DIRECTORY_SCAN_ERROR_ENUMERATION;
       continue;
     }
+    const bytes = read.bytes;
     if (bytes.byteLength > maxBytes) {
       recordReceipt({
         relativePath: plan.file.relativePath,

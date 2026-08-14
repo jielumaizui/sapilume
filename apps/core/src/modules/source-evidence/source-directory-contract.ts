@@ -119,6 +119,25 @@ export interface DirectoryFileCommitPort {
   fileMaxSizeBytes(): number;
 }
 
+export type DirectoryFileReadResult =
+  | { readonly kind: 'STABLE'; readonly bytes: Buffer }
+  | { readonly kind: 'ENTRY_DRIFT' }
+  | { readonly kind: 'UNREADABLE' }
+  | { readonly kind: 'DEADLINE' };
+
+/** Reads one enumerated file through an fd-bound, pre/post-stat ScanCut fence. */
+export interface DirectoryFileReadPort {
+  read(input: {
+    readonly absolutePath: string;
+    readonly dev: string;
+    readonly ino: string;
+    readonly byteLength: number;
+    readonly mtimeNs: string;
+    readonly deadlineAtMs: number;
+    readonly signal: AbortSignal;
+  }): Promise<DirectoryFileReadResult>;
+}
+
 export interface DirectoryRetryPolicy {
   readonly maxAttempts: number;
   delayMs(attempt: number, operationId: string): number;
@@ -128,6 +147,7 @@ export interface DirectoryRetryPolicy {
 export interface DirectorySyncPorts {
   readonly eligibility: DirectorySyncEligibilityPort;
   readonly deletion: DirectorySourceDeletionPort;
+  readonly fileRead: DirectoryFileReadPort;
   readonly retryPolicy: DirectoryRetryPolicy;
   readonly claimLeaseMs: number;
 }

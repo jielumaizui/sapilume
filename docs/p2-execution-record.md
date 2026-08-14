@@ -387,3 +387,11 @@ EMBEDDING/RERANKER 的保存/合成 smoke/激活（随首个真实 consumer，02
 - 反证：测试临时关闭 SQLite CHECK 后直接注入 `PAUSED` 损坏 row，再走真实 repository read，必须得到 domain corruption error；若未来有人把 `PAUSED` 偷加回 codec，该测试会立即变绿失败语义反转而被捕获。Control Center durable-operation observation 自己的 `PAUSED` 是页面轮询状态，属于另一套可达代数，不受影响。
 - 本问题门禁：ConversationHistory 聚焦 16/16 PASS；Core strict typecheck PASS。
 - standing：ISSUE-014 产品修复已闭合；history stream 不再含预留状态或 cast 掩盖。SYSTEM_AUDIT 总体仍未闭合。
+
+#### ISSUE-004（P1）：Directory ScanCut fd-bound observation
+
+- 根因修复：目录 reconcile 不再用 path `lstat` 后直接 `readFile`。新的 `DirectoryFileReadPort` 由生产 composition 唯一接线到 `readDirectoryFileAtCut`：`open(O_RDONLY|O_NOFOLLOW)` 固定 fd，读取前后 `fstat` 都必须与 enumeration 的 dev/ino/size/mtimeNs 逐项相同，并且只从该 fd 读取冻结 byteLength；任一替换、同 inode overwrite/truncate/append、短读或 metadata drift 都返回 `ENTRY_DRIFT`，不会暴露 bytes 给 FILE prepare/commit。
+- 生命周期：读取循环逐 chunk 检查 AbortSignal 与 ScanCut deadline；deadline 走既有 `DIRECTORY_SCAN_DEADLINE`，open/read/stat failure 走 blocking enumeration gap。fd 在所有成功、失败、取消路径 finally close；receipt 只有 `STABLE` 结果才以同一 enumeration metadata + bytes digest 写 `NEW_COMMITTED/CHANGED_COMMITTED`。
+- 反证：既有换 inode、symlink、hardlink、root retarget/permission tests 保留；新增 deterministic chunk fault injection 在首个 64KiB fd read 后分别同 inode overwrite、truncate、append，逐项断言 inode 未换、operation `COMPLETED_WITH_GAPS`、`DIRECTORY_ENTRY_CHANGED_MID_SCAN`、gap=1、原 Source revision 仍为 1。
+- 本问题门禁：global-source-directory 聚焦 30/30 PASS；Core strict typecheck PASS。
+- standing：ISSUE-004 产品修复已闭合；ScanCut 的 identity、metadata、digest 与提交 bytes 现在来自同一个 fd observation。SYSTEM_AUDIT 总体仍未闭合。

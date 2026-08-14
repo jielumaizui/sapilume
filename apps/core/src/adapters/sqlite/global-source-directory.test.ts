@@ -1,4 +1,4 @@
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,6 +12,7 @@ import {
   DirectorySyncNotAuthorized,
 } from '../../modules/source-evidence/source-directory-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { readDirectoryFileAtCut } from '../../modules/source-evidence/source-directory-scan-fs.js';
 import {
   SourceFileParseTimeout,
 } from '../../modules/source-evidence/source-evidence-values.js';
@@ -49,6 +50,8 @@ function harness(options: {
   eligibilityHook?: (call: number) => void;
   /** Wraps the repository with a listDirectoryEntries call counter. */
   countEntryRowScans?: boolean;
+  /** Deterministic filesystem fault injection after an fd read chunk. */
+  fileReadAfterChunk?: (absolutePath: string, chunkIndex: number) => void;
 } = {}) {
   const database = openDatabase(join(temporaryDirectory('sapilume-directory-db-'), 'sapilume.db'), 1_000);
   databases.push(database);
@@ -129,6 +132,12 @@ function harness(options: {
       deleteMissingSource: (input) => {
         coordinator.request(input);
       },
+    },
+    fileRead: {
+      read: (input) => readDirectoryFileAtCut(
+        input,
+        (chunkIndex) => options.fileReadAfterChunk?.(input.absolutePath, chunkIndex),
+      ),
     },
     retryPolicy: { maxAttempts: options.maxAttempts ?? 2, delayMs: () => 1 },
     claimLeaseMs: options.claimLeaseMs ?? 60_000,
@@ -706,6 +715,50 @@ describe('global SourceEvidence directory owner', () => {
     expect(entry.lastOutcome).toBe('BLOCKING_GAP');
     expect(sourceEvidence.inspectSource(committed.sourceId!)?.latestRevision?.revisionSeq).toBe(1);
   });
+
+  it.each([
+    ['overwrite', (path: string) => writeFileSync(path, Buffer.alloc(192 * 1024, 0x62))],
+    ['truncate', (path: string) => truncateSync(path, 96 * 1024)],
+    ['append', (path: string) => appendFileSync(path, Buffer.alloc(64 * 1024, 0x63))],
+  ] as const)(
+    'rejects an in-place %s after the first fd read chunk with zero Source revision',
+    async (_mutationName, mutate) => {
+      const root = temporaryDirectory('sapilume-directory-root-');
+      let armed = false;
+      let mutated = false;
+      let inodeBeforeMutation: bigint | null = null;
+      const { sourceEvidence, service } = harness({
+        fileReadAfterChunk: (absolutePath, chunkIndex) => {
+          if (!armed || mutated || chunkIndex !== 0) return;
+          mutated = true;
+          inodeBeforeMutation = lstatSync(absolutePath, { bigint: true }).ino;
+          mutate(absolutePath);
+          expect(lstatSync(absolutePath, { bigint: true }).ino).toBe(inodeBeforeMutation);
+        },
+      });
+      write(root, 'x.md', '# original\n');
+      const { binding } = service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });
+      service.requestDirectoryScan({ bindingId: binding.bindingId });
+      await driveScans(sourceEvidence.directorySync);
+      const committed = sourceEvidence.directorySync.directoryEntries(binding.bindingId)[0]!;
+
+      write(root, 'x.md', Buffer.alloc(192 * 1024, 0x61));
+      armed = true;
+      const second = service.requestDirectoryScan({ bindingId: binding.bindingId });
+      await driveScans(sourceEvidence.directorySync);
+
+      expect(mutated).toBe(true);
+      expect(inodeBeforeMutation).not.toBeNull();
+      expect(sourceEvidence.directorySync.scanOperation(second.operationId)).toMatchObject({
+        state: 'COMPLETED_WITH_GAPS',
+        lastErrorCode: 'DIRECTORY_ENTRY_CHANGED_MID_SCAN',
+        counts: { new: 0, changed: 0, moved: 0, missing: 0, unsupported: 0, gap: 1 },
+      });
+      expect(sourceEvidence.directorySync.directoryEntries(binding.bindingId)[0])
+        .toMatchObject({ lastOutcome: 'BLOCKING_GAP', sourceId: committed.sourceId });
+      expect(sourceEvidence.inspectSource(committed.sourceId!)?.latestRevision?.revisionSeq).toBe(1);
+    },
+  );
 
   it('never follows an in-tree symlink and never rewrites its identical receipt', async () => {
     const { sourceEvidence, service } = harness();

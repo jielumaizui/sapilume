@@ -1,5 +1,72 @@
-import { lstat, readdir } from 'node:fs/promises';
+import { constants, type BigIntStats } from 'node:fs';
+import { lstat, open, readdir, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { DirectoryFileReadResult } from './source-directory-contract.js';
+
+const DIRECTORY_READ_CHUNK_BYTES = 64 * 1024;
+
+function matchesObservedFile(
+  stats: BigIntStats,
+  observed: { dev: string; ino: string; byteLength: number; mtimeNs: string },
+): boolean {
+  return stats.isFile() &&
+    String(stats.dev) === observed.dev &&
+    String(stats.ino) === observed.ino &&
+    Number(stats.size) === observed.byteLength &&
+    stats.mtimeNs.toString() === observed.mtimeNs;
+}
+
+/**
+ * Reads exactly the enumerated byte length from one no-follow file descriptor.
+ * Pre/post fstat must both equal the enumeration metadata; any in-place write,
+ * truncate, append or replacement becomes ENTRY_DRIFT and exposes no bytes.
+ */
+export async function readDirectoryFileAtCut(
+  input: {
+    readonly absolutePath: string;
+    readonly dev: string;
+    readonly ino: string;
+    readonly byteLength: number;
+    readonly mtimeNs: string;
+    readonly deadlineAtMs: number;
+    readonly signal: AbortSignal;
+  },
+  afterChunk: (chunkIndex: number) => void = () => undefined,
+): Promise<DirectoryFileReadResult> {
+  let handle: FileHandle;
+  try {
+    handle = await open(input.absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch {
+    return { kind: 'UNREADABLE' };
+  }
+  try {
+    const before = await handle.stat({ bigint: true });
+    if (!matchesObservedFile(before, input)) return { kind: 'ENTRY_DRIFT' };
+    const bytes = Buffer.allocUnsafe(input.byteLength);
+    let offset = 0;
+    let chunkIndex = 0;
+    while (offset < bytes.byteLength) {
+      input.signal.throwIfAborted();
+      if (Date.now() > input.deadlineAtMs) return { kind: 'DEADLINE' };
+      const length = Math.min(DIRECTORY_READ_CHUNK_BYTES, bytes.byteLength - offset);
+      const { bytesRead } = await handle.read(bytes, offset, length, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+      afterChunk(chunkIndex);
+      chunkIndex += 1;
+    }
+    const after = await handle.stat({ bigint: true });
+    if (offset !== input.byteLength || !matchesObservedFile(after, input)) {
+      return { kind: 'ENTRY_DRIFT' };
+    }
+    return { kind: 'STABLE', bytes };
+  } catch (error) {
+    input.signal.throwIfAborted();
+    return { kind: 'UNREADABLE' };
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
 
 /** One regular file observed inside a ScanCut. */
 export interface ObservedFile {

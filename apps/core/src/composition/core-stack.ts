@@ -30,6 +30,7 @@ import {
 } from '../gateway/local-agent-gateway/local-agent-gateway.js';
 import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
+import { readDirectoryFileAtCut } from '../modules/source-evidence/source-directory-scan-fs.js';
 import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
 import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
@@ -471,6 +472,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
         sourceDeletionCommands.request(input);
       },
     },
+    fileRead: { read: (input) => readDirectoryFileAtCut(input) },
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
   });
