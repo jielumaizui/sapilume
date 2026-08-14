@@ -324,7 +324,7 @@ EMBEDDING/RERANKER 的保存/合成 smoke/激活（随首个真实 consumer，02
 
 ### 审核修复（独立审核 agent-26：2 major + 5 minor + 3 info，成批修复）
 
-- M1（迁移解析不等价）：0014 改三分类——普通 ASCII 域名（显式/默认端口）与 bracketed IPv6 正确迁移（bracket-aware authority 解析、host 小写化）；IDN/unicode（SQLite 无法 punycode）、空端口、非数字端口、空 host、畸形 authority 判不可迁移并删除（诚实有损，不写坏 destination_json）；新表 destination_json 加兜底 CHECK（json_valid + scheme/host/port/tls/proxy/redirect/transport 全钉死），未来写入路径 fail fast；头部注释改为真实行为陈述。对抗测试：IPv6 正确迁移、IDN/空端口/畸形删除、happy path 不变（global-schema.test.ts 0014 用例）。
+- M1（迁移解析不等价）：0014 当时先把普通 ASCII 域名与 bracketed IPv6 分支补齐，并删除 IDN/unicode、空/非数字端口、空 host 与畸形 authority；新表 destination_json 加兜底 CHECK。该字符串 parser 的剩余等价性问题随后由 SYSTEM_AUDIT ISSUE-010 的 runtime differential 裁决推翻并进一步收紧，当前事实见下方 ISSUE-010 回执，不能再以本段作为当前 IPv6 migration 能力声明。
 - M2（删除行孤儿 secret）：0014 为所有被删行（LOCAL + 不可迁移）的非 NULL credential_ref enqueue `uc_credential_cleanup_operations`（cleanup_id `migration-0014:<profile_id>`，PENDING，立即可 claim），测试逐行断言队列内容。
 - m1：core-stack modelResolver 与 distillation activeModelBudgets 的 active 查找都钉 `role === 'LLM'`。
 - m2：编辑回置 `capability_fingerprint = NULL`（updateCandidateProfile），还原 default-deny 降级同步清指纹（backup-restore-support）；回归断言：编辑后 fingerprint 为 null（model-profiles.test.ts）、archive active profile 还原后为无凭据 candidate 且指纹清零（backup-restore.test.ts default-deny 用例）。
@@ -372,3 +372,11 @@ EMBEDDING/RERANKER 的保存/合成 smoke/激活（随首个真实 consumer，02
 - 反证：editor 单测覆盖 null/candidate/verified/active、clean refresh 与 dirty conflict；组件 SSR 测试逐项证明 persisted endpoint/model/input/output/timeout 进入首屏且 secret 不回显；Playwright 用 8192/1536/45000 非默认值完成 candidate→smoke→activate，reload 后逐字段断言，再只改 timeout 并证明其余字段未被默认值覆盖。
 - 本问题门禁：Control Center 98/98 PASS；workspace `pnpm typecheck` PASS；重建生产浏览器产物后 Playwright `f1-model-profile` 4/4 PASS。覆盖率实测 `ModelProfileCard` statements 66.15%、editor 100%；全局 functions 54.45% 仍低于既有 58% 门并保持红色，归已冻结的 ISSUE-009/012，未通过降阈值或排除本组件掩盖。
 - standing：ISSUE-007 产品修复已闭合；P2-02A 与 SYSTEM_AUDIT 总体仍未闭合。
+
+#### ISSUE-010（P2）：migration destination 的 runtime differential
+
+- 裁决：migration SQL 必须保持不可变、可复现，不能通过调用当前版本应用代码把 migration 语义变成随 build 漂移的第二 owner；同时也不能在 SQL 内继续近似 WHATWG。0014 因而只迁移可以由纯字符串规则直接证明 canonical 的窄语法：小写 `https://`、含字母的 ASCII DNS-like host、可选十进制端口，以及无需 escape、query/fragment、backslash 或 dot-segment normalization 的 path。
+- 诚实删除：userinfo/password、query、fragment、空格、percent escape、dot segment、backslash、IDN/unicode、IPv6、数字 IP/WHATWG number 变体、空/非法 port 与 malformed host 均不再猜测；未迁入 row 继续由同一 cleanup owner 为非空 credential ref 写 `uc_credential_cleanup_operations`。
+- 反证：v13 corpus 同时放入有效 default/explicit port、uppercase host 以及上述全部 adverse 类。迁移完成后枚举每一条 retained profile，调用唯一 runtime `freezeModelDestination(endpoint_url)`，要求非 null 且 `canonicalModelDestinationJson` 与持久化 `destination_json` 逐字相同；userinfo credential 的 cleanup receipt 另有精确断言。
+- 本问题门禁：Core 全量 91 files、639/639 PASS；workspace `pnpm typecheck` PASS；invariant 自测 19/19 PASS。工作树 invariant 总门仍只因已冻结 ISSUE-012 的生产文件 >800 行为红，未放宽 size gate。
+- standing：ISSUE-010 产品修复已闭合；migration 后不存在 runtime 永久 drift 的保留 profile。P2-02A 与 SYSTEM_AUDIT 总体仍未闭合。

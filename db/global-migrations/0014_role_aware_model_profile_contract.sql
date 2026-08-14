@@ -7,19 +7,16 @@
 -- their original snapshot; non-terminal LOCAL work is failed explicitly and
 -- can never resume against a later REMOTE profile.
 
--- uc_cognition_model_profiles: in-place evolution. SQL string surgery can
--- never be a WHATWG URL parser, so each REMOTE row is classified honestly:
--- (a) forms SQL can derive exactly — plain ASCII host with an explicit or
--- default port, and bracketed IPv6 literals — are migrated with the
--- destination frozen from the endpoint (host lowercased, WHATWG-style);
--- (b) forms it cannot — IDN/unicode hosts (SQLite cannot punycode), empty
--- or non-numeric ports, empty hosts and otherwise malformed authorities —
--- are NOT force-migrated into a corrupt destination_json; they are deleted
--- like the LOCAL rows, and every deleted row with a credential reference
--- gets a PENDING uc_credential_cleanup_operations entry so the orphaned
--- Keychain secret is collected by the existing cleanup work. This is a
--- deliberately lossy migration: a honestly deleted candidate beats a
--- silently broken model surface.
+-- uc_cognition_model_profiles: in-place evolution. This immutable SQL does
+-- not implement a second WHATWG URL parser. It migrates only a deliberately
+-- narrow grammar whose canonical destination can be proven by string rules:
+-- lowercase https scheme, ASCII DNS-like host containing a letter, optional
+-- decimal port, and an unescaped path without query/fragment, backslash or
+-- dot segments. IPv6, IP-number variants, IDN/unicode, percent escapes,
+-- userinfo and every other form that requires WHATWG interpretation are not
+-- guessed; those rows are deleted and any credential reference gets a
+-- PENDING uc_credential_cleanup_operations entry. A honestly deleted
+-- candidate beats a schema-valid profile that runtime must always reject.
 ALTER TABLE uc_cognition_model_profiles RENAME TO uc_cognition_model_profiles_v1;
 CREATE TABLE uc_cognition_model_profiles (
   profile_id TEXT PRIMARY KEY,
@@ -51,11 +48,10 @@ CREATE TABLE uc_cognition_model_profiles (
   CHECK (json_extract(destination_json, '$.transport') = 'https-fetch/1')
 );
 
--- The migratable class: https URLs whose authority is either a plain ASCII
--- host (optionally with a numeric port in range) or a bracketed IPv6
--- literal (optionally with a numeric port in range). Every predicate below
--- is also the deletion complement: a REMOTE row failing any of them is
--- dropped by the DELETE further down.
+-- Every retained row belongs to the narrow, directly canonical grammar
+-- above. The differential migration test applies the runtime
+-- freezeModelDestination function to every retained row and requires exact
+-- canonical JSON equality.
 INSERT INTO uc_cognition_model_profiles (
   profile_id, model_role, adapter_kind, endpoint_url, model_id, destination_json,
   credential_ref, credential_fingerprint, input_budget_tokens, output_budget_tokens,
@@ -134,40 +130,40 @@ FROM (
   ) AS profile
 ) AS parsed
 WHERE
-  -- ASCII-only authority (this is what excludes IDN/unicode hosts honestly)
-  parsed.authority NOT GLOB '*[^ -~]*'
+  substr(parsed.endpoint_url, 1, 8) = 'https://'
+  -- Reject every byte outside visible ASCII, and every token that would
+  -- require URL decoding or change authority/path interpretation.
+  AND parsed.endpoint_url NOT GLOB '*[^!-~]*'
+  AND instr(parsed.endpoint_url, '?') = 0
+  AND instr(parsed.endpoint_url, '#') = 0
+  AND instr(parsed.endpoint_url, '%') = 0
+  AND instr(parsed.endpoint_url, char(92)) = 0
+  -- DNS-like host only. Requiring a letter deliberately excludes WHATWG's
+  -- alternative IPv4-number forms; bracketed IPv6 is also outside this SQL
+  -- grammar rather than being approximated.
+  AND parsed.authority NOT GLOB '[[]*'
+  AND length(parsed.host) > 0
+  AND parsed.host GLOB '*[A-Za-z]*'
+  AND parsed.host NOT GLOB '*[^A-Za-z0-9.-]*'
   AND (
-    -- bracketed IPv6: non-empty hex/colon/dot literal, optional numeric port
-    (
-      parsed.authority GLOB '[[]*'
-      AND instr(parsed.authority, ']') > 2
-      AND substr(parsed.authority, 2, instr(parsed.authority, ']') - 2) NOT GLOB '*[^0-9a-fA-F:.]*'
-      AND (
-        substr(parsed.authority, instr(parsed.authority, ']') + 1) = ''
-        OR (
-          substr(parsed.authority, instr(parsed.authority, ']') + 1, 1) = ':'
-          AND length(substr(parsed.authority, instr(parsed.authority, ']') + 2)) BETWEEN 1 AND 5
-          AND substr(parsed.authority, instr(parsed.authority, ']') + 2) NOT GLOB '*[^0-9]*'
-        )
-      )
-    )
-    OR
-    -- plain ASCII host, optional numeric port; host itself carries no ':'
-    (
-      parsed.authority NOT GLOB '[[]*'
-      AND length(parsed.authority) > 0
-      AND (
-        instr(parsed.authority, ':') = 0
-        OR (
-          instr(parsed.authority, ':') > 1
-          AND length(substr(parsed.authority, instr(parsed.authority, ':') + 1)) BETWEEN 1 AND 5
-          AND substr(parsed.authority, instr(parsed.authority, ':') + 1) NOT GLOB '*[^0-9]*'
-          AND substr(parsed.authority, 1, instr(parsed.authority, ':') - 1) NOT GLOB '*:*'
-        )
-      )
+    instr(parsed.authority, ':') = 0
+    OR (
+      instr(parsed.authority, ':') > 1
+      AND length(substr(parsed.authority, instr(parsed.authority, ':') + 1)) BETWEEN 1 AND 5
+      AND substr(parsed.authority, instr(parsed.authority, ':') + 1) NOT GLOB '*[^0-9]*'
+      AND substr(parsed.authority, 1, instr(parsed.authority, ':') - 1) NOT GLOB '*:*'
     )
   )
-  AND parsed.port BETWEEN 1 AND 65535;
+  AND parsed.port BETWEEN 1 AND 65535
+  -- The safe path subset is already canonical: no escapes, browser-only
+  -- punctuation or dot-segment normalization remains to perform.
+  AND parsed.base_path NOT GLOB '*[^A-Za-z0-9._~!$&''()*+,;=:@/-]*'
+  AND parsed.base_path <> '/.'
+  AND parsed.base_path <> '/..'
+  AND parsed.base_path NOT GLOB '*/./*'
+  AND parsed.base_path NOT GLOB '*/../*'
+  AND parsed.base_path NOT GLOB '*/.'
+  AND parsed.base_path NOT GLOB '*/..';
 
 -- Every row that cannot continue — all LOCAL rows and every unmigratable
 -- REMOTE row — leaves with its credential cleanup enqueued first.

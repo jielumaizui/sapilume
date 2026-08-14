@@ -5,6 +5,10 @@ import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import {
+  canonicalModelDestinationJson,
+  freezeModelDestination,
+} from '../../modules/user-control/user-control-contract.js';
+import {
   READ_MODEL_CLAIM_DUE_SQL,
   READ_MODEL_FIRST_UNFINISHED_SQL,
   ReadModelStore,
@@ -607,6 +611,33 @@ describe('sapilume-global-v1 migration family', () => {
          ('profile-local', 'OPENAI_COMPATIBLE', 'http://127.0.0.1:11434/v1/chat/completions',
           'ollama', 'LOCAL', 'cred-local', 'sha256:dd', 4096, 1024, 'candidate', 1, 11, 21)`,
     );
+    const destinationCorpus = [
+      ['profile-default', 'https://models.example.com', null],
+      ['profile-uppercase', 'https://MODELS.EXAMPLE.COM/v1/chat', null],
+      ['profile-userinfo', 'https://user@models.example.com/v1', 'cred-userinfo'],
+      ['profile-password', 'https://user:secret@models.example.com/v1', null],
+      ['profile-query', 'https://models.example.com/v1?mode=fast', null],
+      ['profile-fragment', 'https://models.example.com/v1#fragment', null],
+      ['profile-space', 'https://models.example.com/v1 chat', null],
+      ['profile-percent', 'https://models.example.com/v1/%63hat', null],
+      ['profile-dot-segment', 'https://models.example.com/v1/../chat', null],
+      ['profile-backslash', 'https://models.example.com/v1\\chat', null],
+      ['profile-ip-number', 'https://127.1/v1/chat', null],
+    ] as const;
+    for (const [profileId, endpointUrl, credentialRef] of destinationCorpus) {
+      database.run(
+        `INSERT INTO uc_cognition_model_profiles (
+           profile_id, adapter_kind, endpoint_url, model_id, processing_location,
+           credential_ref, credential_fingerprint, input_budget_tokens,
+           output_budget_tokens, state, generation, created_at_ms, updated_at_ms
+         ) VALUES (?, 'OPENAI_COMPATIBLE', ?, 'qwen3', 'REMOTE', ?, ?,
+                   4096, 1024, 'candidate', 1, 16, 26)`,
+        profileId,
+        endpointUrl,
+        credentialRef,
+        credentialRef === null ? null : 'sha256:ee',
+      );
+    }
     const localScope =
       '{"agent":{"mode":"ANY"},"source":{"mode":"ANY"},"operation":{"mode":"ANY"},' +
       '"processingLocation":{"mode":"EXACT","value":"LOCAL"},"provider":{"mode":"ANY"},' +
@@ -666,7 +697,7 @@ describe('sapilume-global-v1 migration family', () => {
        FROM uc_cognition_model_profiles ORDER BY profile_id`,
     )).toEqual([
       {
-        profile_id: 'profile-ipv6',
+        profile_id: 'profile-default',
         model_role: 'LLM',
         state: 'candidate',
         generation: 1,
@@ -681,19 +712,22 @@ describe('sapilume-global-v1 migration family', () => {
         timeout_ms: 45_000,
         capability_fingerprint: null,
       },
+      {
+        profile_id: 'profile-uppercase',
+        model_role: 'LLM',
+        state: 'candidate',
+        generation: 1,
+        timeout_ms: 45_000,
+        capability_fingerprint: null,
+      },
     ]);
     expect(database.get(
       `SELECT key FROM app_configuration_values WHERE key = 'cognition.model.timeout_ms'`,
     )).toBeUndefined();
-    // The bracketed IPv6 literal migrates with its bracket-aware host and port.
+    // Forms that require a WHATWG parser are outside the immutable SQL subset.
     expect(database.get(
       `SELECT destination_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-ipv6'`,
-    )).toEqual({
-      destination_json:
-        '{"scheme":"https","host":"[2001:db8::1]","port":8443,' +
-        '"basePath":"/v1/chat/completions","tls":"required","proxy":"none",' +
-        '"redirect":"deny","transport":"https-fetch/1"}',
-    });
+    )).toBeUndefined();
     // IDN/empty-port/malformed/LOCAL rows are honestly deleted, and every
     // deleted row with a credential leaves a PENDING cleanup operation.
     expect(database.all(
@@ -727,6 +761,15 @@ describe('sapilume-global-v1 migration family', () => {
         status: 'PENDING',
         attempt_count: 0,
       },
+      {
+        cleanup_id: 'migration-0014:profile-userinfo',
+        service: 'com.sapilume.cognition-model.llm',
+        account: 'cred-userinfo',
+        owner_kind: 'MODEL_PROFILE',
+        owner_id: 'profile-userinfo',
+        status: 'PENDING',
+        attempt_count: 0,
+      },
     ]);
     expect(database.get(
       `SELECT destination_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-remote'`,
@@ -736,6 +779,18 @@ describe('sapilume-global-v1 migration family', () => {
         '"basePath":"/v1/chat/completions","tls":"required","proxy":"none",' +
         '"redirect":"deny","transport":"https-fetch/1"}',
     });
+    const migratedDestinations = database.all<{
+      endpoint_url: string;
+      destination_json: string;
+    }>(`SELECT endpoint_url, destination_json FROM uc_cognition_model_profiles`);
+    expect(migratedDestinations.length).toBeGreaterThan(0);
+    for (const row of migratedDestinations) {
+      const frozen = freezeModelDestination(row.endpoint_url);
+      expect(frozen, row.endpoint_url).not.toBeNull();
+      expect(row.destination_json, row.endpoint_url).toBe(
+        canonicalModelDestinationJson(frozen!),
+      );
+    }
     expect(database.get<{ sql: string }>(
       `SELECT sql FROM sqlite_schema WHERE type = 'index'
        AND name = 'uc_cognition_model_profiles_single_active'`,
