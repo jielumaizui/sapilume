@@ -246,6 +246,7 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
       if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
         return sendError(reply, 404, error.code);
       }
+      if (error instanceof ModelProfileGenerationConflict) return sendError(reply, 409, error.code);
       throw error;
     }
   });

@@ -18,6 +18,7 @@ import {
   SourceLibraryResponseSchema,
 } from './contracts/sources.js';
 import { ControlCenterSessionSchema } from './contracts/system.js';
+import { ModelProfilePutCommandSchema } from './contracts/user-control.js';
 import {
   BrowserCognitionCommandRequestSchema,
   CognitionDeliveryExceptionRequestSchema,
@@ -99,6 +100,24 @@ describe('Project-free connector v13 wire', () => {
   it('freezes Project-free browser commands and global read surfaces', () => {
     expect(ReadModelMetaSchema.parse(currentReadModel)).toEqual(currentReadModel);
     expect('projects' in ControlCenterSessionSchema.shape).toBe(false);
+
+    const profileSave = {
+      endpointUrl: 'https://models.example.com/v1/chat/completions',
+      modelId: 'model-a',
+      credential: { action: 'keep' },
+      inputBudgetTokens: 4096,
+      outputBudgetTokens: 1024,
+    } as const;
+    expect(ModelProfilePutCommandSchema.safeParse(profileSave).success).toBe(true);
+    expect(ModelProfilePutCommandSchema.safeParse({
+      ...profileSave,
+      profileId: 'profile-a',
+      expectedGeneration: 2,
+    }).success).toBe(true);
+    expect(ModelProfilePutCommandSchema.safeParse({ ...profileSave, profileId: 'profile-a' }).success)
+      .toBe(false);
+    expect(ModelProfilePutCommandSchema.safeParse({ ...profileSave, expectedGeneration: 2 }).success)
+      .toBe(false);
 
     const command = {
       operation: 'REMEMBER',

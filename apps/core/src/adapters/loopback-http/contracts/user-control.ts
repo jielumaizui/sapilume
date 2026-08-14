@@ -138,6 +138,7 @@ export type ModelProfilesOverviewResponse = z.infer<typeof ModelProfilesOverview
 export const ModelProfilePutCommandSchema = z
   .object({
     profileId: z.string().min(1).optional(),
+    expectedGeneration: z.number().int().min(1).optional(),
     endpointUrl: z.string().min(1).max(2048),
     modelId: z.string().min(1).max(256),
     credential: z.discriminatedUnion('action', [
@@ -148,7 +149,15 @@ export const ModelProfilePutCommandSchema = z
     inputBudgetTokens: z.number().int().min(1).max(1_000_000),
     outputBudgetTokens: z.number().int().min(1).max(1_000_000),
   })
-  .strict();
+  .strict()
+  .superRefine((command, context) => {
+    if ((command.profileId === undefined) !== (command.expectedGeneration === undefined)) {
+      context.addIssue({
+        code: 'custom',
+        message: 'profileId and expectedGeneration must be supplied together',
+      });
+    }
+  });
 export type ModelProfilePutCommand = z.infer<typeof ModelProfilePutCommandSchema>;
 
 /** Synthetic smoke: only built-in synthetic text ever leaves the process. */

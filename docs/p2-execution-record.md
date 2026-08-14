@@ -347,3 +347,11 @@ EMBEDDING/RERANKER 的保存/合成 smoke/激活（随首个真实 consumer，02
 - 反证：resolver A→B 切换测试在解析旧 A snapshot 后断言 B adapter 实例化次数仍为 0；generation/destination/capability/credential/LOCAL 任一漂移均拒绝。migration 测试逐字断言终态 LOCAL JSON 不变，并断言非终态 LOCAL 的 operation/claim/command 全部终态化。
 - 本问题门禁：`pnpm build` PASS；`pnpm typecheck` PASS；聚焦 3 文件 19/19 PASS；Core 全量曾 639/639 PASS。随后一次误触发的全量复验为 638/639，唯一失败是已在本次总分母中的 ISSUE-009 `codex-plugin-installer` 临时目录清理竞态，与 ISSUE-001 路径无关且没有被隐藏。`check:p1-global-invariants` 的 19 条自测 PASS，但工作树总门仍因 ISSUE-012 的 >800 行分母为红。
 - standing：ISSUE-001 产品修复已闭合；P2-02A 和 SYSTEM_AUDIT 总体仍保持未闭合，直到其余问题与全量门归零。
+
+#### ISSUE-003（P1）：model profile CAS 与 credential reservation
+
+- 裁决：generation 必须从浏览器观察值贯穿 HTTP command、application service、UserControl 到 SQLite CAS；删除 UserControl “现场重读最新 generation 再自我 CAS”这一失效路径。创建命令不带 profile/generation，编辑命令必须同时带两者，wire schema 对缺一项 fail closed。
+- credential owner：`set` 仍以唯一 version account 先行 reservation；若跨异步边界后 CAS 失败，只删除本请求未成为 current ref 的新 secret。旧 credential cleanup 仅由成功的 profile CAS 事务入队，并且 UI/HTTP 收到 typed `MODEL_PROFILE_GENERATION_CONFLICT`，不恢复旧 ref。
+- 反证：deterministic barrier 覆盖 set/set、set/keep、keep/set、clear/set；逐 profile 断言 generation/current ref/secret 一致且无多余 secret、无 pending cleanup 错删。另跑 64 路同 generation `set` 压力：恰好 1 成功、63 typed conflict、credential store 最终仅 1 个 current secret。
+- 本问题门禁：`pnpm typecheck` PASS；Core 聚焦 3 文件 17/17 PASS；Control Center 全量 91/91 PASS。全仓既知 ISSUE-009/012 红项仍保持在总分母中。
+- standing：ISSUE-003 产品修复已闭合；P2-02A 与 SYSTEM_AUDIT 总体仍未闭合。

@@ -844,6 +844,8 @@ describe('vertical clients F1-02 commands', () => {
     const client = makeClients().userControl;
 
     const profile = await client.saveLlmModelProfile({
+      profileId: 'profile-1',
+      expectedGeneration: 1,
       endpointUrl: 'https://models.example.com/v1/chat/completions',
       modelId: 'qwen3',
       credential: { action: 'set', secret: 'sk-secret' },
@@ -853,6 +855,10 @@ describe('vertical clients F1-02 commands', () => {
     expect(profile.credentialSet).toBe(true);
     const [, init] = request.mock.calls[0] as [string, RequestInit];
     expect(init.method).toBe('PUT');
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      profileId: 'profile-1',
+      expectedGeneration: 1,
+    });
     expect(JSON.stringify(init.body)).toContain('sk-secret');
     expect(JSON.stringify(profile)).not.toContain('sk-secret');
   });

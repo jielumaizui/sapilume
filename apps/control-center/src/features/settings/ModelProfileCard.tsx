@@ -57,6 +57,7 @@ export function ModelProfileCard({ locale, initialProfile }: {
     run('save', async () => {
       const next = await userControlClient.saveLlmModelProfile({
         profileId: profile?.profileId,
+        expectedGeneration: profile?.generation,
         endpointUrl,
         modelId,
         credential:

@@ -106,6 +106,7 @@ export class UserControlClient {
 
   saveLlmModelProfile(input: {
     profileId?: string | undefined;
+    expectedGeneration?: number | undefined;
     endpointUrl: string;
     modelId: string;
     credential:

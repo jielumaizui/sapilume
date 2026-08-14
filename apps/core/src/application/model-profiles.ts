@@ -11,7 +11,10 @@ import {
   type ModelDestinationPolicy,
   type ModelRole,
 } from '../modules/user-control/user-control-contract.js';
-import { ModelProfileUnknown } from '../modules/user-control/user-control.js';
+import {
+  ModelProfileUnknown,
+  ModelProfileUpdateConflict,
+} from '../modules/user-control/user-control.js';
 import type {
   CognitionModelProfile,
   UserControl,
@@ -222,6 +225,7 @@ export class ModelProfileService {
    */
   async saveModelProfile(input: {
     profileId?: string | undefined;
+    expectedGeneration?: number | undefined;
     role: ModelRole;
     endpointUrl: string;
     modelId: string;
@@ -238,6 +242,15 @@ export class ModelProfileService {
         : (this.dependencies.userControl
             .listCognitionModelProfiles()
             .find((profile) => profile.profileId === input.profileId) ?? null);
+    if (input.profileId !== undefined) {
+      if (existing === null) throw new ModelProfileUnknown(input.profileId);
+      if (
+        input.expectedGeneration === undefined ||
+        input.expectedGeneration !== existing.generation
+      ) {
+        throw new ModelProfileGenerationConflict(input.profileId);
+      }
+    }
 
     let credentialRef: string | null = null;
     let credentialFingerprint: string | null = null;
@@ -268,6 +281,7 @@ export class ModelProfileService {
     try {
       const saved = this.dependencies.userControl.saveCognitionModelProfileCandidate({
         profileId: input.profileId,
+        expectedGeneration: input.expectedGeneration,
         createId: input.profileId === undefined ? profileId : undefined,
         role: input.role,
         endpointUrl: input.endpointUrl,
@@ -289,6 +303,9 @@ export class ModelProfileService {
       }
       return this.toView(saved);
     } catch (error) {
+      const surfacedError = error instanceof ModelProfileUpdateConflict
+        ? new ModelProfileGenerationConflict(error.profileId)
+        : error;
       if (storedNewSecret && credentialRef !== null) {
         try {
           await credentials.delete(credentialService, credentialRef);
@@ -300,10 +317,13 @@ export class ModelProfileService {
             ownerId: profileId,
             createdAtMs: Date.now(),
           });
-          throw new AggregateError([error, cleanupError], 'profile save failed; new credential cleanup is pending');
+          throw new AggregateError(
+            [surfacedError, cleanupError],
+            'profile save failed; new credential cleanup is pending',
+          );
         }
       }
-      throw error;
+      throw surfacedError;
     }
   }
 

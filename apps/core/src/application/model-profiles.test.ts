@@ -302,6 +302,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     const edited = await service.saveModelProfile({
       role: 'LLM',
       profileId: candidate.profileId,
+      expectedGeneration: candidate.generation,
       endpointUrl: `${server.baseUrl}/v1/chat/completions`,
       modelId: 'qwen3-edited',
       credential: { action: 'keep' },
@@ -454,6 +455,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     await service.saveModelProfile({
       role: 'LLM',
       profileId: remote.profileId,
+      expectedGeneration: remote.generation,
       endpointUrl: 'https://models.example.com/v1/chat/completions',
       modelId: 'qwen3-edited',
       credential: { action: 'keep' },

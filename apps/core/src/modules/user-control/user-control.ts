@@ -101,6 +101,14 @@ export class AgentRegistrationUnknown extends Error {
   }
 }
 
+/** The profile changed after the application command froze its observed generation. */
+export class ModelProfileUpdateConflict extends Error {
+  constructor(readonly profileId: string) {
+    super('the model profile generation no longer matches the observed command');
+    this.name = 'ModelProfileUpdateConflict';
+  }
+}
+
 /** Non-secret CognitionModelProfile persistence seam (uc_*). */
 export interface ModelProfileRepository {
   listProfiles(): CognitionModelProfile[];
@@ -215,6 +223,8 @@ export class UserControl implements UserControlAccessPort {
    */
   saveCognitionModelProfileCandidate(input: {
     profileId?: string | undefined;
+    /** Required for an edit; omitted only when creating a server-assigned profile. */
+    expectedGeneration?: number | undefined;
     /** Explicit identity for a create (the credential account derives from it). */
     createId?: string | undefined;
     role: ModelRole;
@@ -284,6 +294,12 @@ export class UserControl implements UserControlAccessPort {
     ) {
       throw new ModelProfileUnknown(input.profileId);
     }
+    if (
+      input.expectedGeneration === undefined ||
+      existing.generation !== input.expectedGeneration
+    ) {
+      throw new ModelProfileUpdateConflict(input.profileId);
+    }
     const nextGeneration = repository.updateCandidateProfile({
       profileId: input.profileId,
       endpointUrl: input.endpointUrl,
@@ -293,14 +309,14 @@ export class UserControl implements UserControlAccessPort {
       credentialFingerprint: input.credentialFingerprint,
       inputBudgetTokens: input.inputBudgetTokens,
       outputBudgetTokens: input.outputBudgetTokens,
-      expectedGeneration: existing.generation,
+      expectedGeneration: input.expectedGeneration,
       credentialCleanup: input.credentialCleanup ?? null,
     });
     if (nextGeneration === null) {
-      throw new UserControlStateCorrupt();
+      throw new ModelProfileUpdateConflict(input.profileId);
     }
     const updated = repository.findProfileById(input.profileId);
-    if (updated === null || updated.generation !== existing.generation + 1) {
+    if (updated === null || updated.generation !== input.expectedGeneration + 1) {
       throw new UserControlStateCorrupt();
     }
     return updated;
