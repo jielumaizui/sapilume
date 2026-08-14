@@ -17,6 +17,7 @@ import type { ControlCenterRouteContext } from './route-context.js';
 import { registerSourcesRoutes } from './sources-routes.js';
 import { registerDirectoryBindingRoutes } from './directory-bindings-routes.js';
 import { registerConversationHistoryRoutes } from './conversation-history-routes.js';
+import { registerExportRoutes } from './export-routes.js';
 import { registerSystemRoutes } from './system-routes.js';
 import { registerUserControlRoutes } from './user-control-routes.js';
 import { registerWorkshopRoutes } from './workshop-routes.js';
@@ -320,6 +321,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   registerSourcesRoutes(controlCenterRoutes);
   registerDirectoryBindingRoutes(controlCenterRoutes);
   registerConversationHistoryRoutes(controlCenterRoutes);
+  registerExportRoutes(controlCenterRoutes);
   registerWorkshopRoutes(controlCenterRoutes);
   registerHiveRoutes(controlCenterRoutes);
   registerContextRoutes(controlCenterRoutes);

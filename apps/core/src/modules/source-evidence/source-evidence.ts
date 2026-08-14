@@ -9,6 +9,7 @@ import {
   FILE_MAX_SIZE_MIB_KEY,
   FILE_MAX_SIZE_MIB_MAX,
   FILE_MAX_SIZE_MIB_MIN,
+  EXPORT_SPAN_READ_MAX_REFS,
   type ConversationStreamWindow,
   type ConversationStreamWindowTurn,
   type DeletionBarrierPort,
@@ -16,6 +17,8 @@ import {
   type EvidenceReadRequest,
   type EvidenceSpanJoin,
   type EvidenceSpanView,
+  type ExportEvidenceSpan,
+  type ExportEvidenceSpanPage,
   type FileDistillationWindow,
   type FileImportReceipt,
   type IngestFileCommand,
@@ -28,6 +31,7 @@ import {
   type SourceRevisionRecord,
   type StreamWindowRevision,
 } from './source-evidence-contract.js';
+import { SourceSpanNativeLocatorSchema, type SourceSpanNativeLocator } from './source-span-locators.js';
 import type { SourceSpanCursor } from './source-evidence-persistence-contract.js';
 import type {
   ExactQuoteResolution,
@@ -442,6 +446,104 @@ export class SourceEvidence {
     };
   }
 
+  /**
+   * The human-readable export span read (P2-01E): resolves exact
+   * (span, source revision) refs to byte-verified quotes with native
+   * locators. Spans of an unreadable or deletion-barriered Source are
+   * omitted and counted; the caller's cut fence turns that drift into STALE.
+   */  exportEvidenceSpans(input: {
+    readonly refs: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[];
+  }): ExportEvidenceSpanPage {
+    if (
+      input.refs.length > EXPORT_SPAN_READ_MAX_REFS ||
+      input.refs.some((ref) => ref.evidenceSpanId.length === 0 || ref.sourceRevisionId.length === 0)
+    ) {
+      throw new SourceEvidenceReadInvalid(`export span reads are bounded at ${EXPORT_SPAN_READ_MAX_REFS} refs`);
+    }
+    const joins = new Map(
+      this.repository
+        .findSpanJoinsByIds(input.refs.map((ref) => ref.evidenceSpanId))
+        .map((join) => [join.evidenceSpanId, join] as const),
+    );
+    const spans: ExportEvidenceSpan[] = [];
+    let omittedCount = 0;
+    for (const ref of input.refs) {
+      const join = joins.get(ref.evidenceSpanId);
+      if (join === undefined || join.sourceRevisionId !== ref.sourceRevisionId) {
+        omittedCount += 1;
+        continue;
+      }
+      const view = this.view(join);
+      if (!view.eligibleForCognition) {
+        omittedCount += 1;
+        continue;
+      }
+      const locatorJson = this.repository.findSpanNativeLocator(ref.evidenceSpanId);
+      let nativeLocator: SourceSpanNativeLocator | null = null;
+      if (locatorJson !== null) {
+        const parsed = SourceSpanNativeLocatorSchema.safeParse(JSON.parse(locatorJson));
+        if (!parsed.success) throw new SourceEvidenceStateCorrupt();
+        nativeLocator = parsed.data;
+      }
+      spans.push({
+        evidenceSpanId: view.evidenceSpanId,
+        sourceRevisionId: view.sourceRevisionId,
+        sourceId: view.sourceId,
+        revisionSeq: view.revisionSeq,
+        role: view.role,
+        startUtf8Byte: view.startUtf8Byte,
+        endUtf8Byte: view.endUtf8Byte,
+        quoteSha256: view.quoteSha256,
+        lineStart: view.lineStart,
+        lineEnd: view.lineEnd,
+        quote: view.quote,
+        nativeLocator,
+      });
+    }
+    return { spans, omittedCount };
+  }
+
+  /**
+   * The preview-time counterpart of exportEvidenceSpans: exact span counts
+   * and a quote-byte floor without reading any payload. Its eligibility
+   * judgment (revision pairing, ACTIVE lifecycle, no deletion barrier) must
+   * stay structurally identical to exportEvidenceSpans' — the two reads are
+   * the same truth at two depths, and any drift between them makes a frozen
+   * preview count unverifiable.
+   */
+  measureExportEvidenceSpans(input: {
+    readonly refs: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[];
+  }): { readonly spanCount: number; readonly quoteBytes: number; readonly omittedCount: number } {
+    if (
+      input.refs.length > EXPORT_SPAN_READ_MAX_REFS ||
+      input.refs.some((ref) => ref.evidenceSpanId.length === 0 || ref.sourceRevisionId.length === 0)
+    ) {
+      throw new SourceEvidenceReadInvalid(`export span reads are bounded at ${EXPORT_SPAN_READ_MAX_REFS} refs`);
+    }
+    const joins = new Map(
+      this.repository
+        .findSpanJoinsByIds(input.refs.map((ref) => ref.evidenceSpanId))
+        .map((join) => [join.evidenceSpanId, join] as const),
+    );
+    let spanCount = 0;
+    let quoteBytes = 0;
+    let omittedCount = 0;
+    for (const ref of input.refs) {
+      const join = joins.get(ref.evidenceSpanId);
+      const readable = join !== undefined &&
+        join.sourceRevisionId === ref.sourceRevisionId &&
+        join.lifecycleState === 'ACTIVE' &&
+        this.deletionBarriers.deletionBarrierFor('source', join.sourceId) === null;
+      if (!readable || join === undefined) {
+        omittedCount += 1;
+        continue;
+      }
+      spanCount += 1;
+      quoteBytes += join.endUtf8Byte - join.startUtf8Byte;
+    }
+    return { spanCount, quoteBytes, omittedCount };
+  }
+
   ensureParagraphSpans(sourceRevisionId: string): EvidenceSpanView[] {
     return this.repository.transact(() => {
       const revision = this.repository.findRevisionById(sourceRevisionId);
@@ -614,6 +716,11 @@ export class SourceEvidence {
 
   listSourceRevisionIds(sourceId: string): readonly string[] {
     return this.repository.listSourceRevisionIds(sourceId);
+  }
+
+  /** The synchronous owner mutation watermark the export cut freezes (P2-01E). */
+  sourceMutationWatermark(): number {
+    return this.repository.sourceMutationWatermark();
   }
 
   private views(joins: readonly EvidenceSpanJoin[]): EvidenceSpanView[] {

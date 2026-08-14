@@ -321,7 +321,7 @@ describe('global DataLifecycle owner', () => {
       'legacy-revoked', 'MODEL_PROCESSING', null, null, null, 'REMOTE', 'provider-1', 2, 'revoked', 2,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([8, 9, 10, 11, 12]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([8, 9, 10, 11, 12, 13]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.all<{ name: string }>(
       `SELECT name FROM pragma_table_info('dl_data_use_grants')`,

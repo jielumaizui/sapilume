@@ -78,6 +78,30 @@ export interface SourceDeletionPreviewItem {
   readonly basisCount: number;
 }
 
+/**
+ * One durable human-readable export preview (P2-01E). cutDigest freezes the
+ * cross-owner export cut (Source/Cognition owner watermarks, the global
+ * deletion generation and includeEvidence) at request time; confirm and the
+ * pre-publish fence re-verify it and treat any drift as DRIFTED. The bound
+ * export operation is process-local, so exportOperationId is only an
+ * identity fact — a restart simply requests a fresh preview.
+ */
+export interface ExportPreview {
+  readonly previewId: string;
+  readonly requestId: string;
+  readonly userId: string;
+  readonly includeEvidence: boolean;
+  readonly cutDigest: string;
+  readonly cognitionCount: number;
+  readonly evidenceSpanCount: number;
+  readonly estimatedBytes: number;
+  readonly status: 'ACTIVE' | 'CONFIRMED' | 'EXPIRED';
+  readonly createdAtMs: number;
+  readonly expiresAtMs: number;
+  readonly confirmedAtMs: number | null;
+  readonly exportOperationId: string | null;
+}
+
 export interface SourceDeletionPreview {
   readonly previewId: string;
   readonly requestId: string;
@@ -178,6 +202,11 @@ export interface DataLifecycleRepository {
     limit: number,
   ): readonly SourceDeletionPreviewItem[];
   confirmSourceDeletionPreview(previewId: string, operationId: string, nowMs: number): boolean;
+  insertExportPreview(preview: ExportPreview): void;
+  findExportPreview(previewId: string): ExportPreview | null;
+  findExportPreviewByRequest(userId: string, requestId: string): ExportPreview | null;
+  confirmExportPreview(previewId: string, operationId: string, nowMs: number): boolean;
+  maintainExportPreviews(nowMs: number, deleteBeforeMs: number, limit: number): number;
   claimDue(nowMs: number, limit: number, leaseMs: number): MaintenanceClaim[];
   claimOneForOperation(operationId: string, nowMs: number, leaseMs: number): MaintenanceClaim | null;
   claimedWork(claimToken: string): {
@@ -457,6 +486,27 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     }
   }
 
+  /** Idempotent per (user, request): a replay returns the stored preview. */
+  createExportPreview(preview: ExportPreview): ExportPreview {
+    const existing = this.repository.findExportPreviewByRequest(preview.userId, preview.requestId);
+    if (existing !== null) return existing;
+    this.repository.insertExportPreview(preview);
+    return preview;
+  }
+
+  exportPreview(previewId: string): ExportPreview | null {
+    return this.repository.findExportPreview(previewId);
+  }
+
+  exportPreviewByRequest(userId: string, requestId: string): ExportPreview | null {
+    return this.repository.findExportPreviewByRequest(userId, requestId);
+  }
+
+  /** State CAS: only an unexpired ACTIVE preview binds its export operation. */
+  confirmExportPreview(previewId: string, operationId: string, nowMs: number): boolean {
+    return this.repository.confirmExportPreview(previewId, operationId, nowMs);
+  }
+
   driveSourceDeletion(operationId: string): SourceDeletionOperationView {
     this.requireAttached();
     while (true) {
@@ -498,6 +548,11 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
     this.requireAttached();
     this.repository.maintainSourceDeletionPreviews(
+      nowMs,
+      nowMs - COMPLETED_OPERATION_RETENTION_MS,
+      100,
+    );
+    this.repository.maintainExportPreviews(
       nowMs,
       nowMs - COMPLETED_OPERATION_RETENTION_MS,
       100,

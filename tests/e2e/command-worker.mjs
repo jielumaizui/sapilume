@@ -3,6 +3,8 @@ import {
   toStartCoreOptions,
 } from '../../apps/core/dist/main.js';
 import { startCore } from '../../apps/core/dist/composition/root.js';
+import { SqliteCognitionRepository } from '../../apps/core/dist/adapters/sqlite/cognition-repository.js';
+import { ReadModelStore } from '../../apps/core/dist/support/read-models/read-model-store.js';
 import { BrokerSecureCredentialStore } from './credential-broker-client.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -161,6 +163,82 @@ function seedConversationHistory(core, fixture, reader) {
   return { historyStreamId: stream.historyStreamId };
 }
 
+async function seedExportFixture(core, input) {
+  const stack = core.stack;
+  const userId = stack.userControl.getState().userId;
+  const repository = new SqliteCognitionRepository(stack.db, new ReadModelStore(stack.db));
+  let basisSpanRefs = [];
+  let sourceId = null;
+  if (input.withEvidence === true) {
+    // The FILE owner two-phase seam; the first cognition cites its span.
+    const prepared = await stack.sourceEvidence.prepareFileIngestion({
+      importRequestId: 'e2e-export-import',
+      fileOriginId: 'e2e-export-origin',
+      userId,
+      mode: 'IMPORT_ONLY',
+      displayName: 'export-evidence.md',
+      fileName: 'export-evidence.md',
+      declaredMimeType: 'text/markdown',
+      permissionGeneration: 0,
+      originalBytes: Buffer.from('e2e export evidence body', 'utf8'),
+      target: null,
+      receivedAtMs: 5,
+    });
+    const committed = stack.sourceEvidence.commitPreparedFile(prepared);
+    sourceId = committed.sourceId;
+    basisSpanRefs = [{
+      evidenceSpanId: committed.evidenceSpanId,
+      sourceRevisionId: committed.sourceRevisionId,
+      sourceId: committed.sourceId,
+      ordinal: 0,
+    }];
+  }
+  const count = input.cognitions ?? 1;
+  const filler = 'x'.repeat(Math.max(0, (input.statementSize ?? 32) - 24));
+  for (let index = 0; index < count; index += 1) {
+    const cognitionId = `e2e-cognition-${index}`;
+    stack.db.run(
+      `INSERT INTO cg_triggers (
+         trigger_id, kind, source_id, source_revision_id, request_id_fingerprint,
+         target_span_refs_json, context_span_refs_json, observed_deletion_generation,
+         processor_version, priority, subject_key, window_plan_json, created_at_ms
+       ) VALUES (?, 'EXPLICIT_COMMAND', NULL, NULL, NULL, '[]', '[]', 0, 'e2e-export', 1, NULL, NULL, 1)`,
+      `trigger-${cognitionId}`,
+    );
+    stack.db.run(
+      `INSERT INTO cg_operations (
+         operation_id, trigger_id, state, input_digest, priority,
+         created_at_ms, updated_at_ms, terminal_at_ms
+       ) VALUES (?, ?, 'completed', ?, 1, 1, 1, 1)`,
+      `operation-${cognitionId}`,
+      `trigger-${cognitionId}`,
+      `sha256:e2e-export-${index}`,
+    );
+    repository.insertCognitionWithFirstRevision({
+      cognitionId,
+      revisionId: `e2e-revision-${index}`,
+      statement: `e2e export cognition ${index} ${filler}`,
+      type: 'WorldClaim',
+      applicability: {
+        summary: 'e2e export fixture',
+        activities: [],
+        objects: [],
+        toolsTechnologies: [],
+        environments: [],
+        audiences: [],
+      },
+      allowedInfluence: ['RETRIEVAL'],
+      temporalValidity: { kind: 'STANDING' },
+      uncertainty: 0.1,
+      assertion: 'AUTO_DERIVED',
+      createdByOperationId: `operation-${cognitionId}`,
+      basisSpanRefs: index === 0 ? basisSpanRefs : [],
+      createdAtMs: 10 + index,
+    });
+  }
+  return { cognitionCount: count, sourceId };
+}
+
 async function runCore(platform) {
   const rawPort = process.argv[5];
   const flags = {
@@ -207,6 +285,17 @@ async function runCore(platform) {
           },
         });
       }
+    } else if (message?.type === 'seed-export') {
+      // P2-01E: seeding calls owner seams on the composition's own stack.
+      seedExportFixture(core, message)
+        .then((seeded) => send({ type: 'export-seeded', ...seeded }))
+        .catch((error) => send({
+          type: 'fatal',
+          error: {
+            code: error?.code,
+            message: error instanceof Error ? error.message : String(error),
+          },
+        }));
     }
   });
 }

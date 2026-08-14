@@ -13,6 +13,7 @@ type StackBoundServerOptions = Pick<ControlCenterServerOptions,
   | 'sourceIngestion'
   | 'sourceDeletionCommands'
   | 'sourceDirectorySync'
+  | 'humanReadableExport'
   | 'sourceEvidence'
   | 'cognition'
   | 'cognitionLexicalIndex'
@@ -43,6 +44,7 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     sourceIngestion: stack.sourceIngestion,
     sourceDeletionCommands: stack.sourceDeletionCommands,
     sourceDirectorySync: stack.sourceDirectorySync,
+    humanReadableExport: stack.humanReadableExport,
     sourceEvidence: stack.sourceEvidence,
     cognition: stack.cognition,
     cognitionLexicalIndex: stack.cognitionLexicalIndex,

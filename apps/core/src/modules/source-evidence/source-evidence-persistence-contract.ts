@@ -449,6 +449,12 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
     createdAtMs: number;
   }[]): void;
   findSpanNativeLocator(evidenceSpanId: string): string | null;
+  /**
+   * The synchronous Source owner mutation watermark (P2-01E export cut):
+   * every owner write reserves it in the same commit, so an export preview
+   * cut that names it detects any later Source change as drift.
+   */
+  sourceMutationWatermark(): number;
 
   markSourceDeletePending(sourceId: string, expectedGeneration: number): boolean;
   markSourceContentRemoved(sourceId: string, expectedGeneration: number): boolean;

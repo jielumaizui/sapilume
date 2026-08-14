@@ -28,6 +28,7 @@ import type { SourceIngestion } from '../../application/source-ingestion.js';
 import type { ConfigurationCatalog } from '../../application/configuration-catalog.js';
 import type { ModelProfileService } from '../../application/model-profiles.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
+import type { HumanReadableExportCoordinator } from '../../composition/export-composer.js';
 
 /** Backup/restore use cases wired by the one composition root. */
 export interface BackupRestoreRoutes {
@@ -67,6 +68,7 @@ export interface ControlCenterServerOptions {
   sourceIngestion: SourceIngestion;
   sourceDeletionCommands: SourceDeletionCommandCoordinator;
   sourceDirectorySync: SourceDirectorySyncService;
+  humanReadableExport: HumanReadableExportCoordinator;
   sourceEvidence: SourceEvidence;
   cognition: Cognition;
   cognitionLexicalIndex: CognitionLexicalIndex;

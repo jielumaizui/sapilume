@@ -326,6 +326,31 @@ export interface EvidenceBundle {
   readonly spans: readonly EvidenceSpanView[];
 }
 
+/** One resolved evidence span for the human-readable export (P2-01E). */
+export interface ExportEvidenceSpan {
+  readonly evidenceSpanId: string;
+  readonly sourceRevisionId: string;
+  readonly sourceId: string;
+  readonly revisionSeq: number;
+  readonly role: EvidenceRole;
+  readonly startUtf8Byte: number;
+  readonly endUtf8Byte: number;
+  readonly quoteSha256: string;
+  readonly lineStart: number | null;
+  readonly lineEnd: number | null;
+  readonly quote: string;
+  readonly nativeLocator: SourceSpanNativeLocator | null;
+}
+
+export interface ExportEvidenceSpanPage {
+  readonly spans: readonly ExportEvidenceSpan[];
+  /** Refs dropped because their Source is unreadable or behind a deletion barrier. */
+  readonly omittedCount: number;
+}
+
+/** The export span read is an exact-refs batch, never an unbounded scan. */
+export const EXPORT_SPAN_READ_MAX_REFS = 200;
+
 export interface DeletionBarrier {
   readonly generation: number;
   readonly sourceGeneration: number;

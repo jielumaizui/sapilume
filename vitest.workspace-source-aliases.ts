@@ -64,6 +64,10 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
       '@sapilume/core/control-center/system-contract',
       'apps/core/src/adapters/loopback-http/contracts/system.ts',
     ],
+    [
+      '@sapilume/core/control-center/exports-contract',
+      'apps/core/src/adapters/loopback-http/contracts/exports.ts',
+    ],
   ];
   return aliases.map(([find, path]) => ({ find, replacement: source(path) }));
 }

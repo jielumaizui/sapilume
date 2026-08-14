@@ -3,6 +3,7 @@ import primitives from '../components/primitives.module.css';
 import { BackupRestorePanel } from '../features/backup-restore/BackupRestorePanel';
 import { DataUsePanel } from '../features/data-use/DataUsePanel';
 import { FileImportPanel } from '../features/file-import/FileImportPanel';
+import { ExportPanel } from '../features/human-export/ExportPanel';
 import { translate as t } from '../i18n';
 import { useSession } from '../session/SessionProvider';
 import type { PageEntryProps } from './page-entry';
@@ -22,6 +23,7 @@ export default function DataPrivacyPage({ eyebrow, title, displayTitle }: PageEn
       <DataUsePanel dataUses={session.dataUses} locale={locale} />
       <FileImportPanel locale={locale} />
       <BackupRestorePanel locale={locale} />
+      <ExportPanel locale={locale} />
     </div>
   );
 }

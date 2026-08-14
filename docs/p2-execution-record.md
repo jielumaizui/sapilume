@@ -210,3 +210,68 @@ HTTP/Web/e2e 面（Part 2）；生产 ConversationHistoryReader（Codex thread/r
 证据链（调查阶段实测，照抄）：该用例在含完整 0012 的工作树持续超预算（p95 5.19/5.34/6.81/6.17–6.30/7.46–7.78 > 预算 5ms），但 P1 基线 865eaf9 同机实测 3.59/3.71ms；逐语句探针（串行 claimDue p50 0.09ms、晚期 CTE 0.17ms、prepare 0.064ms）两种 schema 完全一致；逐 migration 对照：无 0012 → 3.76/4.16，完整 0012 → 7.46/7.78，仅两个 ALTER → 5.94，仅四张表 → 6.01，空 0012（只剩 schema_version UPDATE）→ 6.29/6.03——目录里多一个文件即触发，与内容无关。根因：旧形态 p95 采样分母仅 ~30 个 claim（4 路 setImmediate 并发），尾部由 GC/事件循环调度主导，对进程堆布局极敏感。
 
 修复形态（分母与正确性断言不动：250k corpus、[2500×4] 并发计数、processing=10_000、plan 有界 + DROP INDEX savepoint、throughput/RSS/lag 预算全保留）：并发正确性段之后新增串行采样段——固定 64 receipts/space/claim 的有界批次、单循环逐 claim 计时、400 样本（SERIAL_CLAIM_SAMPLE_TARGET=400），p95/p99/max 预算数字不变（5/10/25ms）。事件循环 lag 探针收敛到并发段（同步串行循环会饿死探针）。诚实记录：调查中发现全量生产批次（960 行 hive/garden claim）串行 p50 3.38/p95 8.66ms——旧 5ms 预算对全量批次从未真实成立（30 样本抽签躲尾），生产全批路径的回归保护继续由 plan 有界断言 + DROP INDEX mutation 承担，不在此处放宽预算去追它。新形态实测（修复后 5 连跑）：p95 0.67/0.72/0.73/0.74/0.68ms、p99 4.52/4.62/4.38/4.44/4.09、max 4.89/5.00/5.30/5.03/4.73，p95 跨 run 方差 ±0.08ms；另有干净复跑 5 连（mutation 实验后）p95 0.66–0.74。mutation 复核：DROP INDEX 持久化（去 savepoint 回滚）→ 用例红（no such index）；删并发计数断言 → 门红（P1R-07 runner denominator changed）。门同步锁定：SERIAL_CLAIM_SAMPLE_TARGET=400、SERIAL_CLAIM_BATCH_PER_SPACE=64、serialSamples 长度断言、serialClaimedReceipts 下限（25_000）、并发计数断言原文；门测试新增两个 mutation（样本分母缩水、删并发计数断言均转红）。
+
+## P2-01E Part 1：human-readable export 的 schema/owner/组装发布引擎
+
+### 分母与裁决
+
+- migration `0013_human_readable_export_contract.sql`（schema 12→13，forward-only）：`dl_export_previews`（preview_id PK、UNIQUE(user_id,request_id) 幂等、include_evidence 0/1、cut_digest 64-hex——长度前缀 sha256，事实=Source owner watermark（`app_projection_watermarks.latest_written_owner_watermark@SOURCES`，与 owner 写同事务单调）+ Cognition watermark/headDigest/headCount + 全局 deletion generation + include_evidence、cognition_count/evidence_span_count/estimated_bytes、ACTIVE/CONFIRMED/EXPIRED+TTL、CONFIRMED⇔(confirmed_at_ms,export_operation_id) 双 CHECK、maintenance 索引）。export operation 进程内运行（单飞+tracker+AbortSignal cancel），不建持久 operation 表；ActivityLog 记 EXPORT_CREATED/EXPORT_FAILED/EXPORT_CANCELLED（content-free）。
+- owner 归属：`dl_export_previews` 的创建/确认/过期归 DataLifecycle（`createExportPreview` 幂等回放、`confirmExportPreview` 状态 CAS 绑 operationId、`maintainExportPreviews` 挂 `claimDue`）；SQLite 叶拆 `data-lifecycle-export-repository.ts`（800 行预算）。preview 创建在一个事务内有界枚举冻结 cut（50k cognition 安全帽 `ExportPreviewTooLarge`）。
+- 窄读 port：Cognition `enumerateExportableRevisions`（current head+双 ACTIVE，keyset 分页 ≤500/页，revision 全字段+provenance refs；SQL 叶 `cognition-export-repository.ts`）；SourceEvidence `exportEvidenceSpans`（按 (span,revision) 精确 ref ≤200/批，view() 现切+hash 复核+native locator，屏障/不可读省略并计数）、`measureExportEvidenceSpans`（preview 期免 payload 计数/字节下限）、`sourceMutationWatermark`。删除语义：preview 前已完成的删除=稳态省略（导出照常、evidence 不进导出）；preview 后的删除由 cut digest 在 confirm（DRIFTED）与发布前（STALE）两道栅栏检测。
+- 组装/发布引擎（composition：`export-composer.ts`+`export-render.ts`+`export-contract.ts`，均 <800 行）：staging（dataDir 下 `.sapilume-export-<uuid>/`）写 `cognitions/<cognitionId>.md`（frontmatter 式字段区全 JSON 编码防注入+statement 正文）+可选 `evidence/<sourceId>.md`（span 标注+自适应长度 fence 防 ``` 闭合）+`manifest.json`（canonical JCS：product/format version、installationId、cutDigest、计数、逐文件 sha256/bytes）→ independent reopen（manifest canonical 比对、事实对账、磁盘文件集全量递归对账、逐文件 hash、禁字段扫描 PEM/AKIA/sk-/xox 形态）→ 发布前 cut 复核 → 原子发布（目标必须不存在；renameSync；目录 dev+ino 身份复检；双 fsync）→ 清 staging。typed 失败代：ExportCancelled/ExportDiskSpaceInsufficient（statfs 双预检）/ExportDestinationInvalid（存在即拒）/ExportIntegrityViolation（篡改/禁形态）/ExportCutStale（漂移）/ExportPreviewInvalid(NOT_FOUND/EXPIRED/CONSUMED/DRIFTED/REQUEST_CONFLICT)/ExportOperationInProgress，全部目标零变化。启动 sweep 接 root.ts 既有钩子（`sweepExportStagingDirectories`）。
+- 测试（`export-composer.test.ts` 16 条，真 SQLite+真临时目录+真实 cognition/source fixture）：preview 幂等/REQUEST_CONFLICT、DRIFTED/EXPIRED/CONSUMED、cognition-only 逐文件 hash+manifest 逐字段+canonical 字节等值、include_evidence 含 quote+locator+自适应 fence、禁字段拒发布、reopen 篡改拒绝（vi.mock node:fs 故障注入）、中途 cancel（staging 清理+目标零变化）、路径碰撞、磁盘预检、单飞、稳态/进行中删除两态、运行中计数漂移 STALE、启动 sweep 选择性清扫。
+
+### 门禁（本轮实测）
+
+- `pnpm build` / `pnpm typecheck`：PASS。Core vitest：624/624（89 文件；较 P2-01D 净增 16）。`pnpm check:p1-global-invariants`：PASS（global 零容忍：无 >800 行新文件、无 SCC、无 Project 记号）。
+
+### 明确未做（留 Part 2）
+
+HTTP/Web/e2e 面。
+
+## P2-01E Part 2：human-readable export HTTP/Web/e2e 面
+
+### 分母与裁决
+
+- 协调器补差（HTTP 化前提）：`start()`（confirm CAS 与目标/磁盘预检同步完成——typed 预览/碰撞/磁盘错误同步返回，随后台执行；completion 自带 swallow 副本，fire-and-forget 的拒绝永不击落 Core）、`cancel()`（AbortController）、`status()` 进程内 tracker 保持终态（COMPLETED 含 path/计数/字节、FAILED 含 typed code、CANCELLED）直到下一次运行；`run()` 语义不变（=start+await）。组装/校验循环按页/批 `scheduler.wait(0)` 有界让出，250ms 轮询与 cancel 路由在大导出期间保持可响应。HTTP 面修复的真实缺陷：此前 start 的 completion 无人 await 时 unhandledRejection 可崩溃进程（e2e cancel 用例暴露）。
+- HTTP（`export-routes.ts`+`contracts/exports.ts`，Session Header+CSRF+typed zod，GET 零写）：`POST /api/v1/exports/preview`（requestId+includeEvidence，幂等回放，返回 previewId/计数/估计字节/cutDigest/TTL）、`POST /api/v1/exports`（previewRequestId+可选 destinationPath；同步 confirm+启动；NOT_FOUND 404/DRIFTED 409/EXPIRED 410/CONSUMED 409/REQUEST_CONFLICT 409/IN_PROGRESS 409/DESTINATION_INVALID 400/TOO_LARGE 413/DISK_SPACE 413）、`GET /api/v1/exports/current`（tracker 状态/进度/结果，零写）、`POST /api/v1/exports/current/cancel`（无在途 409 EXPORT_NOT_RUNNING）。wire contract 经 `@sapilume/core/control-center/exports-contract` 导出并登记 vitest source alias；stack-binding/server 接线随 restore 换栈重绑。
+- Web（Data & Privacy 页 `ExportPanel`，`features/human-export/`）：内容选择 radio（仅认知 / 认知+证据正文，含敏感正文双语提示）→ 目标路径输入（留空=数据目录 exports/）→ 预览（认知/证据分母+估计字节）→ 确认导出（role=status 进度+250ms 轮询+取消按钮）→ 结果（publishedPath+计数清单）/取消/失败三终态展示，typed 错误码双语文案（`i18n/exports.ts`，messages.ts 行数预算内登记 spread），fieldset/legend+label 关联+role=alert/status 键盘与屏幕阅读器可达。
+- e2e（`tests/e2e/f2-exports.spec.ts`，真实 Chromium）：command-worker 新增 `seed-export` IPC（经 `core.stack` owner 缝：FILE 两阶段导入 + Cognition 仓库 canonical commit，非直写业务 SQL 内容）；三条：preview→confirm→导出完成→publishedPath 可见+harness 侧断言 manifest/cognition/evidence 文件真实存在且证据正文落盘（目标在 e2e 数据目录外）；已有目标路径报「never overwrite」且原内容不动；3000 条认知的在途导出取消→「nothing was published」+目标不存在。
+- invariant 门演进（不放宽）：v13 块（migration/owner 引擎含 composer 与启动 sweep 接线/owner 级测试证明/Part 2 HTTP 面含新路由 GET 零写结构检查/route proof/Web 面/e2e proof），`analyzeRepository` 实测全 true。
+
+### 门禁（本轮实测）
+
+- `pnpm build` / `pnpm typecheck`：PASS（四包）。
+- Core vitest：628/628（新增 `export-routes.test.ts` 4 条真 HTTP：401/CSRF 403/preview 幂等/start→COMPLETED+落盘逐文件断言/CONSUMED、includeEvidence 落盘、DRIFTED 409/EXPIRED 410/未知 404/碰撞 400/空 cancel 409、3000 条在途 cancel→CANCELLED 零发布）。
+- Control Center vitest：91/91（i18n parity 单测覆盖新键）。
+- `pnpm check:p1-global-invariants`：PASS（含 v13 门块；新包导出登记 source alias）。
+- e2e 单跑：`f2-exports.spec.ts` 3/3 通过（约 11s）。全量 e2e 与性能聚合由主 agent 统一跑。
+
+### 明确未做（留后续切片）
+
+导出内容的 Installer/更新通道集成（导出目录不参与备份/恢复对账）；evidence 文件按 source 分文件的 Inspector 跳转链接（当前纯文本路径展示）。
+
+### 审核修复（独立审核 agent-23：4 major + 9 minor + 布局回归，成批修复）
+
+- Major-1（预检烧 preview）：`start()` 把目标纪律与 statfs 双预检移到 confirm CAS 之前；预检失败 preview 保持 ACTIVE（路由/单元测试断言）。
+- Major-2（失败无恢复路径）：ExportPanel 命令失败分支加「Export again」重置入口（轮换 requestId 回到待预览态）。
+- Major-3（cancel 语义）：VERIFY 循环逐文件与发布前栅栏加 isAborted 检查；cancel() 在 PUBLISH 阶段返回 false（合同注释声明：ENUMERATE/WRITE/VERIFY 与发布前可中断，进入 PUBLISH 即提交并如实报 COMPLETED，返回值永远为真值语义）。测试：cancel 落在 reopen 中段 → CANCELLED + 目标零变化。
+- Major-4（跨卷 EXDEV）：`createExportDestination` 比较目标父目录与 dataDir 的 st.dev，跨卷即 typed `ExportDestinationInvalid`（i18n 文案沿用 DESTINATION_INVALID 键）。
+- Minor-5（rename 后复检失败留矛盾目录）：publish 的 rename 后检查失败时回滚 rename 回 staging（由运行清理移除），回滚失败抛 AggregateError 明示；测试：publish fsync 故障注入 → FAILED + 目标不存在 + staging 清空。
+- Minor-6（CONFIRMED 行不清理）：`maintainExportPreviews` 过期删除扩到 CONFIRMED（confirmed_at_ms 过 retention 即删，与既有 preview retention 同机制）；测试：CONFIRMED 行老化后经 claimDue 删除。
+- Minor-7（禁字段扫描定位）：export-contract 注释声明其为 best-effort backstop 而非机密边界；export-render 新增 sanitizeText（C0 除 \t\n\r、DEL、C1 含 ESC → U+FFFD），statement/quote 渲染前清洗；测试：ESC/BEL 不进入发布文件。
+- Minor-8（中段 ENOSPC）：`writeStagingBytes` 把写中 ENOSPC 映射为 typed `ExportDiskSpaceInsufficient`；测试：staging 写故障注入 → typed + staging 清理。
+- Minor-9（reopen 漏空目录）：reopen 对账增加目录集精确比对（恰为 cognitions/ + 有证据文件时的 evidence/，多余或缺失即拒）；测试：staging 混入空目录 → EXPORT_INTEGRITY_VIOLATION。
+- Minor-10（重启后永久轮询）：Panel 轮询中后端回 IDLE（Core 重启遗忘在途导出）即视为中断终态，报 EXPORT_INTERRUPTED 双语文案并给重试入口。
+- Minor-11（preview refs 无界）：合同注释声明 50k cognition 帽对 refs 数组的联界。
+- Minor-12（measure/export 资格判定耦合）：`measureExportEvidenceSpans` 注释声明与 `exportEvidenceSpans` 资格判定必须同构的耦合点。
+- Minor-13（existsSync→renameSync TOCTOU）：publish 注释记录——间隙中创建的目标使 renameSync 自身失败，同属 typed 碰撞拒绝。
+- 布局回归（参考门禁三用例 undersized-control）：ExportPanel 内容选择 radio 的包裹 label 按 FileImportPanel 约定补 `min-height: 42px` + 18px radio（export.module.css），未动 layout-audit 阈值。
+- 结构：composer 拆出 `export-target.ts`（目标/staging 文件系统纪律），composer 696 行，预算内。
+
+### 门禁（修复后实测）
+
+- `pnpm build` / `pnpm typecheck`：PASS。
+- Core vitest：634/634（90 文件；新增 6 条审核回归：ENOSPC typed、空目录 reopen 拒、VERIFY 中段 cancel、publish 回滚、控制字符清洗、CONFIRMED retention；另两条预检测试加 preview 未烧断言）。Codex Connector vitest：73/73。Control Center vitest：91/91。
+- `pnpm check:p1-global-invariants`：PASS（v13 门块维持全 true）。
+- e2e 单跑：`f2-exports.spec.ts` 3/3（约 11s）；布局三用例（control-center.spec.ts 的 desktop layout matrix / 125% text+150% viewport reload / Chrome real 150% zoom）3/3（约 40s）。

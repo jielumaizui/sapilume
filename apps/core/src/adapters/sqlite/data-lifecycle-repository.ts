@@ -6,12 +6,16 @@ import {
   type SourceDeletionOperation,
   type DeletionBarrier,
   type DeletionTerminalFailure,
+  type ExportPreview,
   type MaintenanceClaim,
   type SourceDeletionPreview,
   type SourceDeletionPreviewItem,
   type SourceDeletionOperationView,
 } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { SqliteDataLifecycleExportRepository } from './data-lifecycle-export-repository.js';
 import { SqliteDataUseGrantRepository } from './data-use-grant-repository.js';
+import type { SqliteDatabase } from './database.js';
+import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 
 interface WorkRow {
   operation_id: string;
@@ -84,6 +88,32 @@ const PREVIEW_ITEM_INSERT_BATCH_SIZE = 1_000;
 export class SqliteDataLifecycleRepository
   extends SqliteDataUseGrantRepository
   implements DataLifecycleRepository {
+  private readonly exportPreviews: SqliteDataLifecycleExportRepository;
+
+  constructor(db: SqliteDatabase, readModels: ReadModelStore) {
+    super(db, readModels);
+    this.exportPreviews = new SqliteDataLifecycleExportRepository(db);
+  }
+
+  insertExportPreview(preview: ExportPreview): void {
+    this.exportPreviews.insertExportPreview(preview);
+  }
+
+  findExportPreview(previewId: string): ExportPreview | null {
+    return this.exportPreviews.findExportPreview(previewId);
+  }
+
+  findExportPreviewByRequest(userId: string, requestId: string): ExportPreview | null {
+    return this.exportPreviews.findExportPreviewByRequest(userId, requestId);
+  }
+
+  confirmExportPreview(previewId: string, operationId: string, nowMs: number): boolean {
+    return this.exportPreviews.confirmExportPreview(previewId, operationId, nowMs);
+  }
+
+  maintainExportPreviews(nowMs: number, deleteBeforeMs: number, limit: number): number {
+    return this.exportPreviews.maintainExportPreviews(nowMs, deleteBeforeMs, limit);
+  }
 
   getDeletionGeneration(sourceId: string): number {
     return this.db.get<{ generation: number }>(

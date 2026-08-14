@@ -377,6 +377,32 @@ export interface CognitionRevisionEvidenceRef {
   readonly ordinal: number;
 }
 
+/**
+ * One exportable current head (P2-01E): every current-head revision field the
+ * human-readable export renders, plus its raw provenance refs. Provenance
+ * readability is SourceEvidence truth; the export read resolves or omits refs.
+ */
+export interface CognitionExportRevision {
+  readonly revisionId: string;
+  readonly cognitionId: string;
+  readonly revisionNo: number;
+  readonly statement: string;
+  readonly type: CognitionType;
+  readonly applicability: ApplicabilityProfile;
+  readonly allowedInfluence: readonly AllowedInfluence[];
+  readonly temporalValidity: TemporalValidity;
+  readonly uncertainty: number;
+  readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+  readonly revisionCreatedAtMs: number;
+  readonly provenanceRefs: readonly CognitionRevisionEvidenceRef[];
+}
+
+export interface CognitionExportRevisionPage {
+  readonly revisions: readonly CognitionExportRevision[];
+  /** Keyset cursor; null when the enumeration reached the last current head. */
+  readonly nextAfterRevisionId: string | null;
+}
+
 /** A revision joined with its cognition head facts (candidate re-check). */
 export interface CognitionRevisionHeadRecord {
   readonly revisionId: string;
@@ -629,6 +655,14 @@ export interface CognitionRepository {
     readonly revisionId: string;
     readonly cognitionId: string;
   }[];
+  /**
+   * Bounded keyset page of current heads for the human-readable export (P2-01E):
+   * full revision fields and raw provenance refs, ordered by revision id.
+   */
+  enumerateExportableRevisions(input: {
+    readonly afterRevisionId: string | null;
+    readonly limit: number;
+  }): CognitionExportRevisionPage;
   /** Cognition revision ids whose BASIS cites any of these Source revisions. */
   revisionIdsWithBasisIn(sourceRevisionIds: readonly string[]): readonly string[];
   /** Cognition revision ids whose BASIS or SUPPORT cites any Source revision. */

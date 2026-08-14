@@ -52,6 +52,7 @@ import {
 export type { CognitionDependencies } from './cognition-dependencies.js';
 import type {
   CognitionCommandRecord,
+  CognitionExportRevisionPage,
   CognitionHeadIdentity,
   DistillationStateRecord,
   ExclusiveSourceCognition,
@@ -635,6 +636,17 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   /** The rebuild source: every current head of an ACTIVE, non-deleted cognition. */
   listCurrentRevisionRefs(): readonly { readonly revisionId: string; readonly cognitionId: string }[] {
     return this.repository.listCurrentRevisionRefs();
+  }
+
+  /**
+   * The human-readable export enumeration (P2-01E): bounded keyset pages of
+   * current heads with full revision fields and raw provenance refs.
+   */
+  enumerateExportableRevisions(input: {
+    readonly afterRevisionId: string | null;
+    readonly limit: number;
+  }): CognitionExportRevisionPage {
+    return this.dependencies.repository.enumerateExportableRevisions(input);
   }
 
   /** Projection invalidation facts for revisions citing the Source. */

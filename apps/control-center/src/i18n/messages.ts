@@ -5,10 +5,12 @@
  */
 import { DIRECTORY_SYNC_STRINGS } from './directory-sync';
 import { CONVERSATION_HISTORY_STRINGS } from './conversation-history';
+import { EXPORT_STRINGS } from './exports';
 
 export const STRINGS = {
   ...DIRECTORY_SYNC_STRINGS,
   ...CONVERSATION_HISTORY_STRINGS,
+  ...EXPORT_STRINGS,
   appName: { zh: 'Sapilume 总控中心', en: 'Sapilume Control Center' },
   appTagline: { zh: '认知，在本机安静生长', en: 'Cognition, growing quietly on your Mac' },
   navigationToday: { zh: '今日', en: 'Today' },

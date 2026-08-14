@@ -3,6 +3,7 @@ import { type CognitionTargetSpanRef } from '../../modules/cognition/cognition-c
 import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
 import type {
   CognitionCommitInsert,
+  CognitionExportRevisionPage,
   CognitionHeadIdentity,
   CognitionRepository,
   CognitionRevisionEvidenceRef,
@@ -21,6 +22,7 @@ import type { SqliteDatabase } from './database.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { CognitionOperationStore } from './cognition-operation-store.js';
 import { CognitionSourceDeletionRepository } from './cognition-source-deletion-repository.js';
+import { CognitionExportRepository } from './cognition-export-repository.js';
 import { advanceCognitionContextWatermark } from './cognition-owner-state.js';
 import { temporalColumns } from './cognition-temporal-columns.js';
 import {
@@ -56,10 +58,19 @@ const REVISION_HEAD_SELECT = `SELECT revision.cognitive_revision_id, revision.co
 
 export class SqliteCognitionRepository extends CognitionOperationStore implements CognitionRepository {
   private readonly sourceDeletion: CognitionSourceDeletionRepository;
+  private readonly exportEnumeration: CognitionExportRepository;
 
   constructor(db: SqliteDatabase, readModels: ReadModelStore) {
     super(db, readModels);
     this.sourceDeletion = new CognitionSourceDeletionRepository(db, readModels);
+    this.exportEnumeration = new CognitionExportRepository(db);
+  }
+
+  enumerateExportableRevisions(input: {
+    readonly afterRevisionId: string | null;
+    readonly limit: number;
+  }): CognitionExportRevisionPage {
+    return this.exportEnumeration.enumerateExportableRevisions(input);
   }
 
   transact<T>(operation: () => T): T {

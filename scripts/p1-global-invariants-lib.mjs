@@ -431,7 +431,8 @@ function performanceInventory(files) {
   const dataUsePanel = files['apps/control-center/src/features/data-use/DataUsePanel.tsx'] ?? '';
   const i18nMessages = `${files['apps/control-center/src/i18n/messages.ts'] ?? ''}\n${
     files['apps/control-center/src/i18n/directory-sync.ts'] ?? ''}\n${
-    files['apps/control-center/src/i18n/conversation-history.ts'] ?? ''}`;
+    files['apps/control-center/src/i18n/conversation-history.ts'] ?? ''}\n${
+    files['apps/control-center/src/i18n/exports.ts'] ?? ''}`;
   const directoryE2e = files['tests/e2e/f2-directory-sync.spec.ts'] ?? '';
   const historyMigration = files['db/global-migrations/0012_conversation_history_contract.sql'] ?? '';
   const historyContract = files[
@@ -460,6 +461,18 @@ function performanceInventory(files) {
   const connectorCapture = files['apps/core/src/modules/source-evidence/source-connector-capture.ts'] ?? '';
   const historyRepo = files['apps/core/src/adapters/sqlite/source-history-repository.ts'] ?? '';
   const historyE2e = files['tests/e2e/f2-conversation-history.spec.ts'] ?? '';
+  const exportMigration = files['db/global-migrations/0013_human_readable_export_contract.sql'] ?? '';
+  const exportComposer = `${files['apps/core/src/composition/export-composer.ts'] ?? ''}\n${
+    files['apps/core/src/composition/export-render.ts'] ?? ''}\n${
+    files['apps/core/src/composition/export-contract.ts'] ?? ''}`;
+  const exportTests = files['apps/core/src/composition/export-composer.test.ts'] ?? '';
+  const exportRoutes = files['apps/core/src/adapters/loopback-http/export-routes.ts'] ?? '';
+  const exportRouteTests = files[
+    'apps/core/src/adapters/loopback-http/export-routes.test.ts'
+  ] ?? '';
+  const exportClient = files['apps/control-center/src/api/exports-client.ts'] ?? '';
+  const dataPrivacyPage = files['apps/control-center/src/pages/DataPrivacyPage.tsx'] ?? '';
+  const exportE2e = files['tests/e2e/f2-exports.spec.ts'] ?? '';
   const commandWorker = files['tests/e2e/command-worker.mjs'] ?? '';
   const rootComposition = files['apps/core/src/composition/root.ts'] ?? '';
   const serverSource = files['apps/core/src/adapters/loopback-http/server.ts'] ?? '';
@@ -932,6 +945,83 @@ function performanceInventory(files) {
           };
         })(),
       },
+      exportContract: {
+        migration:
+          /CREATE TABLE dl_export_previews/.test(exportMigration) &&
+          /UNIQUE \(user_id, request_id\)/.test(exportMigration) &&
+          /cut_digest TEXT NOT NULL/.test(exportMigration) &&
+          /include_evidence INTEGER NOT NULL CHECK \(include_evidence IN \(0, 1\)\)/.test(exportMigration) &&
+          /CHECK \(status IN \('ACTIVE', 'CONFIRMED', 'EXPIRED'\)\)/.test(exportMigration) &&
+          /schema_version = 13/.test(exportMigration),
+        ownerEngine:
+          /createExportPreview/.test(dataLifecycleOwner) &&
+          /confirmExportPreview/.test(dataLifecycleOwner) &&
+          /maintainExportPreviews/.test(dataLifecycleOwner) &&
+          /enumerateExportableRevisions/.test(exportComposer) &&
+          /exportEvidenceSpans/.test(exportComposer) &&
+          /exportCutDigest/.test(exportComposer) &&
+          /renameSync/.test(exportComposer) &&
+          /FORBIDDEN_OUTPUT_PATTERNS/.test(exportComposer) &&
+          /new HumanReadableExportCoordinator\(\{/.test(coreStack) &&
+          /sweepExportStagingDirectories/.test(rootComposition),
+        testProof:
+          /'DRIFTED'/.test(exportTests) &&
+          /'EXPIRED'/.test(exportTests) &&
+          /'CONSUMED'/.test(exportTests) &&
+          /REQUEST_CONFLICT/.test(exportTests) &&
+          /EXPORT_INTEGRITY_VIOLATION/.test(exportTests) &&
+          /EXPORT_CANCELLED/.test(exportTests) &&
+          /EXPORT_CUT_STALE/.test(exportTests) &&
+          /EXPORT_DESTINATION_INVALID/.test(exportTests) &&
+          /EXPORT_DISK_SPACE_INSUFFICIENT/.test(exportTests) &&
+          /sweepExportStagingDirectories/.test(exportTests),
+        part2: (() => {
+          // GET handlers stay pure reads: every mutating owner call in the
+          // routes file belongs to a POST handler.
+          const mutatingCalls = [
+            ...exportRoutes.matchAll(
+              /(?:\.createPreview|\.start|\.cancel)\(/g,
+            ),
+          ];
+          const getZeroWrite = mutatingCalls.every((match) => {
+            const before = exportRoutes.slice(0, match.index);
+            const lastHandler = /app\.(get|post|patch|delete)\(/g;
+            let handler = null;
+            for (const handlerMatch of before.matchAll(lastHandler)) handler = handlerMatch[1];
+            return handler === 'post';
+          });
+          return {
+            httpSurface:
+              /app\.post\('\/api\/v1\/exports\/preview'/.test(exportRoutes) &&
+              /app\.post\('\/api\/v1\/exports'/.test(exportRoutes) &&
+              /app\.get\('\/api\/v1\/exports\/current'/.test(exportRoutes) &&
+              /app\.post\('\/api\/v1\/exports\/current\/cancel'/.test(exportRoutes) &&
+              /registerExportRoutes/.test(serverSource) &&
+              /exports-contract/.test(files['apps/core/package.json'] ?? '') &&
+              getZeroWrite,
+            routeProof:
+              /EXPORT_PREVIEW_DRIFTED/.test(exportRouteTests) &&
+              /EXPORT_PREVIEW_EXPIRED/.test(exportRouteTests) &&
+              /EXPORT_PREVIEW_CONSUMED/.test(exportRouteTests) &&
+              /410/.test(exportRouteTests) &&
+              /WEB_SESSION_INVALID/.test(exportRouteTests) &&
+              /EXPORT_NOT_RUNNING/.test(exportRouteTests),
+            webSurface:
+              /ExportPanel/.test(dataPrivacyPage) &&
+              /previewExport/.test(exportClient) &&
+              /startExport/.test(exportClient) &&
+              /cancelExport/.test(exportClient) &&
+              /exportStatus/.test(exportClient) &&
+              /exportEvidenceWarning/.test(i18nMessages) &&
+              /exportFailedDrifted/.test(i18nMessages),
+            e2eProof:
+              /seed-export/.test(commandWorker) &&
+              /Confirm export/.test(exportE2e) &&
+              /never overwrite/.test(exportE2e) &&
+              /nothing was published/.test(exportE2e),
+          };
+        })(),
+      },
     },
     contextContract: {
       runner:
@@ -1365,6 +1455,20 @@ export function validateAnalysis(analysis) {
     }
     if (!history.part2.webSurface || !history.part2.e2eProof) {
       failures.push('history: Part 2 Web surface or e2e proof regressed');
+    }
+  }
+  if (global && entries.some((entry) => entry.version >= 13)) {
+    const humanExport = analysis.performance.sourceContract.exportContract;
+    if (!humanExport.migration) failures.push('export: 0013 export preview contract regressed');
+    if (!humanExport.ownerEngine) {
+      failures.push('export: owner engine, composer wiring or startup sweep regressed');
+    }
+    if (!humanExport.testProof) failures.push('export: owner-level proof is incomplete');
+    if (!humanExport.part2.httpSurface || !humanExport.part2.routeProof) {
+      failures.push('export: Part 2 HTTP surface, GET zero-write or route proof regressed');
+    }
+    if (!humanExport.part2.webSurface || !humanExport.part2.e2eProof) {
+      failures.push('export: Part 2 Web surface or e2e proof regressed');
     }
   }
   if (global && entries.some((entry) => entry.version >= 3)) {

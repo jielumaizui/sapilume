@@ -58,6 +58,10 @@
     "./control-center/system-contract": {
       "types": "./src/adapters/loopback-http/contracts/system.ts",
       "import": "./dist/adapters/loopback-http/contracts/system.js"
+    },
+    "./control-center/exports-contract": {
+      "types": "./src/adapters/loopback-http/contracts/exports.ts",
+      "import": "./dist/adapters/loopback-http/contracts/exports.js"
     }
   },
   "scripts": {

@@ -59,6 +59,7 @@ import { ApplicationCommandRouter } from '../application/application-command-rou
 import { SourceIngestion } from '../application/source-ingestion.js';
 import { SourceDeletionCommandCoordinator } from '../application/source-deletion-command.js';
 import { SourceDirectorySyncService } from '../application/source-directory-sync.js';
+import { HumanReadableExportCoordinator } from './export-composer.js';
 import { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import { ModelProfileService } from '../application/model-profiles.js';
 import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
@@ -96,6 +97,7 @@ export interface CoreStack {
   sourceIngestion: SourceIngestion;
   sourceDeletionCommands: SourceDeletionCommandCoordinator;
   sourceDirectorySync: SourceDirectorySyncService;
+  humanReadableExport: HumanReadableExportCoordinator;
   configurationCatalog: ConfigurationCatalog;
   modelProfiles: ModelProfileService;
   cognition: Cognition;
@@ -445,6 +447,20 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceEvidence,
     activitySupport: supportProjection,
   });
+  // P2-01E Part 1: the human-readable export freezes its cross-owner cut in
+  // the DataLifecycle-owned preview table, then stages, independently
+  // reopens and atomically publishes through this one coordinator. The
+  // staging-reconciliation stack never serves an export, so its placeholder
+  // installation identity can never reach a published manifest.
+  const humanReadableExport = new HumanReadableExportCoordinator({
+    dataDir: deps.requestedDataDir,
+    installationId: deps.installationId ?? 'staging-reconciliation',
+    transact: <T>(operation: () => T): T => database.transaction(operation),
+    dataLifecycle,
+    cognition,
+    sourceEvidence,
+    activitySupport: supportProjection,
+  });
   // P2-01C: directory scans run as MAINTENANCE owner-local work. Eligibility
   // is the exact-binding DIRECTORY_SYNC grant; MISSING entries drain through
   // the existing Source deletion chain.
@@ -730,6 +746,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceIngestion,
     sourceDeletionCommands,
     sourceDirectorySync,
+    humanReadableExport,
     configurationCatalog,
     modelProfiles,
     agentGateway,

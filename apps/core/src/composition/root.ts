@@ -24,6 +24,7 @@ import {
   sweepBackupScratchFiles,
   type BackupCreateDeps,
 } from './backup-restore.js';
+import { sweepExportStagingDirectories } from './export-composer.js';
 import {
   defaultControlCenterUiDir,
   defaultMigrationsDir,
@@ -103,9 +104,10 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       rotateCoreLogs(dataDir);
       // A crash inside a restore switch leaves only the pre-restore copy; put
       // it back instead of booting into a fresh empty database. Then sweep
-      // crash-orphaned backup/restore scratch files.
+      // crash-orphaned backup/restore scratch files and export staging.
       recoverInterruptedSwitch(dbPath);
       sweepBackupScratchFiles(dataDir);
+      sweepExportStagingDirectories(dataDir);
       return openDatabase(dbPath, config.sqliteBusyTimeoutMs.value);
     } catch (error) {
       // Every operation after lock acquisition belongs to the same startup

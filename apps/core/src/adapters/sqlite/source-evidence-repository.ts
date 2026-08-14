@@ -533,6 +533,17 @@ export class SqliteSourceEvidenceRepository
     )?.locator_json ?? null;
   }
 
+  sourceMutationWatermark(): number {
+    const row = this.db.get<{ latest: number }>(
+      `SELECT latest_written_owner_watermark AS latest
+       FROM app_projection_watermarks WHERE projection_kind = 'SOURCES'`,
+    );
+    if (row === undefined || !Number.isSafeInteger(row.latest) || row.latest < 0) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    return row.latest;
+  }
+
   markSourceDeletePending(sourceId: string, expectedGeneration: number): boolean {
     const changed = this.db.run(
       `UPDATE se_sources

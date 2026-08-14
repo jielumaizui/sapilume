@@ -1,0 +1,123 @@
+.sectionHeading {
+  display: flex;
+  min-width: 0;
+  align-items: start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.sectionHeading h2,
+.sectionHeading p {
+  margin-top: 0;
+}
+
+.sectionHeading > div > p:last-child {
+  max-width: 700px;
+  margin-bottom: 0;
+  color: var(--muted);
+}
+
+.contentChoice {
+  display: grid;
+  gap: 8px;
+  margin: 22px 0 0;
+  border: none;
+  padding: 0;
+}
+
+.contentChoice legend {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.contentChoice label {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  gap: 10px;
+}
+
+.contentChoice input[type='radio'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+
+.evidenceWarning {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.destinationForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  margin: 24px 0;
+  border-top: 1px solid var(--line);
+  padding-top: 24px;
+}
+
+.destinationForm label {
+  display: grid;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.preview {
+  display: grid;
+  gap: 12px;
+  margin: 22px 0;
+}
+
+.preview p {
+  margin: 0;
+}
+
+.preview button {
+  justify-self: start;
+}
+
+.progress {
+  display: grid;
+  gap: 8px;
+  margin: 22px 0;
+}
+
+.progress progress {
+  width: min(100%, 512px);
+}
+
+.progress button {
+  justify-self: start;
+}
+
+.result {
+  display: grid;
+  gap: 8px;
+  margin: 22px 0;
+  border-radius: 16px;
+  padding: 14px 16px;
+  background: var(--healthy-bg);
+  color: var(--healthy-ink);
+}
+
+.result p {
+  margin: 0;
+}
+
+.result code {
+  overflow-wrap: anywhere;
+}
+
+.result button {
+  justify-self: start;
+}
+
+@media (max-width: 1199px) {
+  .destinationForm {
+    grid-template-columns: 1fr;
+  }
+}
