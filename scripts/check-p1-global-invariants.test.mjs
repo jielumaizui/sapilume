@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analyzeRepository, validateAnalysis, validateGovernance } from './p1-global-invariants-lib.mjs';
+import {
+  INVARIANT_COMMAND,
+  analyzeRepository,
+  validateAnalysis,
+  validateGovernance,
+} from './p1-global-invariants-lib.mjs';
 
 function packageJson(name, exports = undefined) {
   return JSON.stringify({ name, type: 'module', exports });
@@ -9,7 +14,7 @@ function packageJson(name, exports = undefined) {
 function fixture() {
   const files = {
     'package.json': JSON.stringify({ scripts: {
-      'check:p1-global-invariants': 'node --test scripts/check-p1-global-invariants.test.mjs && node scripts/check-p1-global-invariants.mjs',
+      'check:p1-global-invariants': INVARIANT_COMMAND,
     } }),
     'README.md': '# Current P1R\n',
     'AGENTS.md': '# Current P1R\n',
@@ -439,6 +444,10 @@ test('governance rejects retired GCS entry, a replaced gate, or stale active doc
   replacement.scripts['check:p1-global-invariants'] = 'echo pass';
   replaced['package.json'] = JSON.stringify(replacement);
   assert.match(validateGovernance(replaced).join('\n'), /missing or changed/);
+
+  const falseProof = fixture();
+  falseProof['scripts/p1-global-invariants-lib.mjs'] = 'const testProof = /ERROR_CODE/.test(testFile);';
+  assert.match(validateGovernance(falseProof).join('\n'), /must not label source tokens as behavior proof/);
 
   const stale = fixture();
   stale['README.md'] = 'GCS_01_NOT_STARTED';

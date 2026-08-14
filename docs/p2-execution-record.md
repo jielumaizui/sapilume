@@ -397,6 +397,15 @@ EMBEDDING/RERANKER 的保存/合成 smoke/激活（随首个真实 consumer，02
 - 本问题门禁：`pnpm build`、`pnpm typecheck` PASS；ConversationHistory/HTTP 聚焦 38/38 PASS。Core 全量 90/91 文件、661/662 测试通过，唯一失败为已冻结 ISSUE-009 的 `codex-plugin-installer.test.ts` scratch 删除竞态；invariant 自测 19/19 PASS，聚合门仍只因 ISSUE-012 的 >800 行分母为红；Control Center build 仍如实报告 ISSUE-013 的 510.58 kB 主 bundle warning。
 - standing：ISSUE-006 产品修复已闭合；生产 Agent reader 仍随各 P2-05 adapter 纵切实现，本项没有读取真实用户历史，也不代签九 Agent adapter conformance、Windows-real、cutover、release 或 push。SYSTEM_AUDIT 总体仍未闭合。
 
+#### ISSUE-008（P1）：P2 invariant 静态结构与可执行行为证明分离
+
+- 根因修复：`p1-global-invariants-lib.mjs` 的 P2 scope/representation/office/directory/history/export/model blocks 不再读取测试标题、错误码或 e2e 文案，也不再输出 `testProof`/`routeProof`/`e2eProof`。静态层只报告 migration/schema、禁用路径、contract、owner/facade/transport、GET 零写结构与 Web composition；字段改名为 `ownerWiring`、`originWiring`、`workerCapabilityStructure`，避免把 token presence 表述成行为闭合。
+- 可执行层：`check-p2-adverse-behavior.mjs` 用 Vitest 文件路径、无 title filter 执行 13 个 Core + 3 个 Control Center 文件；当前实测 Core 202/202、Control Center 9/9。`check:p1-global-invariants` 的固定命令先跑静态门自测，再跑真实 adverse 与 mutation，最后才汇总静态工作树；任一动态测试失败会直接退出。
+- mutation 层：`check-p2-adverse-mutations.mjs` 只在临时 Sapilume 副本运行，每个 case 先要求同一测试 baseline 通过，再单点破坏目录 post-read fd identity、Office capability launcher、history page validator consumer、model send-time destination binding；只接受 Vitest 的实际 failed-tests summary，环境/加载错误不能计为 killed，最后清理临时副本。
+- 真实缺口：首跑前三个 mutation 被杀死，但 model send-time fence 突变存活，证明旧 adapter tests 只覆盖构造期 mismatch。新增回归在构造后漂移 config endpoint，断言 `MODEL_DESTINATION_DRIFT`、transport=0、contract server=0；随后相同 mutation 被杀死。没有用更强字符串 regex 掩盖这个缺口。
+- 本问题门禁：`pnpm typecheck` PASS；静态门自测 19/19 PASS；P2 adverse 211/211 PASS；4/4 mutation killed。正式 `pnpm check:p1-global-invariants` 完整执行上述动态门后，最终仍只因 ISSUE-012 的生产文件 >800 行分母退出 1；本项没有降低 size gate 或把已知红项改名隐藏。
+- standing：ISSUE-008 产品修复已闭合；静态结构结果不再代签行为，浏览器 e2e、performance、全量测试仍是各自独立门。SYSTEM_AUDIT 总体仍未闭合。
+
 #### ISSUE-004（P1）：Directory ScanCut fd-bound observation
 
 - 根因修复：目录 reconcile 不再用 path `lstat` 后直接 `readFile`。新的 `DirectoryFileReadPort` 由生产 composition 唯一接线到 `readDirectoryFileAtCut`：`open(O_RDONLY|O_NOFOLLOW)` 固定 fd，读取前后 `fstat` 都必须与 enumeration 的 dev/ino/size/mtimeNs 逐项相同，并且只从该 fd 读取冻结 byteLength；任一替换、同 inode overwrite/truncate/append、短读或 metadata drift 都返回 `ENTRY_DRIFT`，不会暴露 bytes 给 FILE prepare/commit。

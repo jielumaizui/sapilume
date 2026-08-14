@@ -9,6 +9,12 @@ import ts from 'typescript';
 const PROJECT_TOKEN = /\b(?:Project(?!ion|ing|ed|able)(?:s|[A-Z0-9_][A-Za-z0-9_]*)?|project(?!ion|ing|ed|able)(?:s|_[A-Za-z0-9_]+|[A-Z][A-Za-z0-9_]*)?|PROJECT(?:S|_[A-Z0-9_]+)?)\b/g;
 const SOURCE_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.mts', '.ts', '.tsx']);
 const TEXT_EXTENSIONS = new Set([...SOURCE_EXTENSIONS, '.css', '.json']);
+export const INVARIANT_COMMAND = [
+  'node --test scripts/check-p1-global-invariants.test.mjs',
+  'node scripts/check-p2-adverse-behavior.mjs',
+  'node scripts/check-p2-adverse-mutations.mjs',
+  'node scripts/check-p1-global-invariants.mjs',
+].join(' && ');
 
 export const BASELINE_PROJECT_CEILINGS = Object.freeze({
   AgentRuntime: { files: 2, occurrences: 17 },
@@ -407,30 +413,15 @@ function performanceInventory(files) {
   const officeParsers = files['apps/core/src/modules/source-evidence/worker/office-worker-parsers.ts'] ?? '';
   const officeContract = files['apps/core/src/modules/source-evidence/source-evidence-contract.ts'] ?? '';
   const officeMigration = files['db/global-migrations/0010_native_locator_contract.sql'] ?? '';
-  const officeFixture = files['apps/core/test-fixtures/office-worker-fixture.mjs'] ?? '';
-  const officePoolTests = files['apps/core/src/modules/source-evidence/office-worker-pool.test.ts'] ?? '';
-  const officeParserTests = files[
-    'apps/core/src/modules/source-evidence/worker/office-worker-parsers.test.ts'
-  ] ?? '';
-  const officeImportTests = files['apps/core/src/modules/source-evidence/office-file-import.test.ts'] ?? '';
   const directoryMigration = files['db/global-migrations/0011_directory_binding_contract.sql'] ?? '';
   const scopeMigration = files['db/global-migrations/0008_data_use_scope_v2_contract.sql'] ?? '';
   const representationMigration = files['db/global-migrations/0009_source_representation_contract.sql'] ?? '';
   const importFormats = files['apps/core/src/modules/source-evidence/source-import-formats.ts'] ?? '';
-  const globalSchemaTests = files['apps/core/src/adapters/sqlite/global-schema.test.ts'] ?? '';
-  const lifecycleOwnerTests = files['apps/core/src/adapters/sqlite/global-data-lifecycle.test.ts'] ?? '';
   const directoryContract = files['apps/core/src/modules/source-evidence/source-directory-contract.ts'] ?? '';
   const directoryEngine = `${files['apps/core/src/modules/source-evidence/source-directory-bindings.ts'] ?? ''}\n${
     files['apps/core/src/modules/source-evidence/source-directory-scan-reconcile.ts'] ?? ''}`;
-  const directoryTests = files['apps/core/src/adapters/sqlite/global-source-directory.test.ts'] ?? '';
   const directoryFs = files['apps/core/src/modules/source-evidence/source-directory-scan-fs.ts'] ?? '';
   const directoryRoutes = files['apps/core/src/adapters/loopback-http/directory-bindings-routes.ts'] ?? '';
-  const directoryRouteTests = files[
-    'apps/core/src/adapters/loopback-http/directory-bindings-routes.test.ts'
-  ] ?? '';
-  const directoryPanel = files[
-    'apps/control-center/src/features/directory-sync/DirectorySyncPanel.tsx'
-  ] ?? '';
   const directoryClient = files['apps/control-center/src/api/directory-bindings-client.ts'] ?? '';
   const sourcesPage = files['apps/control-center/src/pages/SourcesPage.tsx'] ?? '';
   const dataUsePanel = files['apps/control-center/src/features/data-use/DataUsePanel.tsx'] ?? '';
@@ -438,26 +429,13 @@ function performanceInventory(files) {
     files['apps/control-center/src/i18n/directory-sync.ts'] ?? ''}\n${
     files['apps/control-center/src/i18n/conversation-history.ts'] ?? ''}\n${
     files['apps/control-center/src/i18n/exports.ts'] ?? ''}`;
-  const directoryE2e = files['tests/e2e/f2-directory-sync.spec.ts'] ?? '';
   const historyMigration = files['db/global-migrations/0012_conversation_history_contract.sql'] ?? '';
   const historyContract = files[
     'apps/core/src/modules/source-evidence/source-conversation-history-contract.ts'
   ] ?? '';
   const historyEngine = files['apps/core/src/modules/source-evidence/source-conversation-history.ts'] ?? '';
-  const historyTests = files[
-    'apps/core/src/modules/source-evidence/source-conversation-history.test.ts'
-  ] ?? '';
   const historyRoutes = files['apps/core/src/adapters/loopback-http/conversation-history-routes.ts'] ?? '';
-  const historyRouteTests = files[
-    'apps/core/src/adapters/loopback-http/conversation-history-routes.test.ts'
-  ] ?? '';
-  const historyWireContract = files[
-    'apps/core/src/adapters/loopback-http/contracts/conversation-history.ts'
-  ] ?? '';
   const historyClient = files['apps/control-center/src/api/conversation-history-client.ts'] ?? '';
-  const historySection = files[
-    'apps/control-center/src/features/conversation-history/ConversationHistorySection.tsx'
-  ] ?? '';
   const historyModel = files[
     'apps/control-center/src/features/conversation-history/conversation-history-model.ts'
   ] ?? '';
@@ -465,33 +443,21 @@ function performanceInventory(files) {
   const sourcesWireContract = files['apps/core/src/adapters/loopback-http/contracts/sources.ts'] ?? '';
   const connectorCapture = files['apps/core/src/modules/source-evidence/source-connector-capture.ts'] ?? '';
   const historyRepo = files['apps/core/src/adapters/sqlite/source-history-repository.ts'] ?? '';
-  const historyE2e = files['tests/e2e/f2-conversation-history.spec.ts'] ?? '';
   const exportMigration = files['db/global-migrations/0013_human_readable_export_contract.sql'] ?? '';
   const exportComposer = `${files['apps/core/src/composition/export-composer.ts'] ?? ''}\n${
     files['apps/core/src/composition/export-render.ts'] ?? ''}\n${
     files['apps/core/src/composition/export-contract.ts'] ?? ''}`;
-  const exportTests = files['apps/core/src/composition/export-composer.test.ts'] ?? '';
   const exportRoutes = files['apps/core/src/adapters/loopback-http/export-routes.ts'] ?? '';
-  const exportRouteTests = files[
-    'apps/core/src/adapters/loopback-http/export-routes.test.ts'
-  ] ?? '';
   const exportClient = files['apps/control-center/src/api/exports-client.ts'] ?? '';
   const dataPrivacyPage = files['apps/control-center/src/pages/DataPrivacyPage.tsx'] ?? '';
-  const exportE2e = files['tests/e2e/f2-exports.spec.ts'] ?? '';
   const modelRoleMigration = files['db/global-migrations/0014_role_aware_model_profile_contract.sql'] ?? '';
   const modelRoleContract = files['apps/core/src/modules/user-control/user-control-contract.ts'] ?? '';
   const modelAdapter = files['apps/core/src/adapters/cognition-model/openai-compatible-adapter.ts'] ?? '';
-  const modelAdapterTests = files[
-    'apps/core/src/adapters/cognition-model/openai-compatible-adapter.test.ts'
-  ] ?? '';
   const modelProfileService = files['apps/core/src/application/model-profiles.ts'] ?? '';
-  const modelProfileTests = files['apps/core/src/application/model-profiles.test.ts'] ?? '';
   const userControlRoutes = files['apps/core/src/adapters/loopback-http/user-control-routes.ts'] ?? '';
   const settingsPage = `${files['apps/control-center/src/features/settings/SettingsPage.tsx'] ?? ''}\n${
     files['apps/control-center/src/features/settings/ModelRolesPanel.tsx'] ?? ''}`;
   const modelCard = files['apps/control-center/src/features/settings/ModelProfileCard.tsx'] ?? '';
-  const modelProfileE2e = files['tests/e2e/f1-model-profile.spec.ts'] ?? '';
-  const commandWorker = files['tests/e2e/command-worker.mjs'] ?? '';
   const rootComposition = files['apps/core/src/composition/root.ts'] ?? '';
   const serverSource = files['apps/core/src/adapters/loopback-http/server.ts'] ?? '';
   const lifecycleContract = files['apps/core/src/modules/data-lifecycle/data-lifecycle-contract.ts'] ?? '';
@@ -690,7 +656,7 @@ function performanceInventory(files) {
           /from 'jszip'/.test(officeParsers) &&
           /from 'linkedom'/.test(officeParsers) &&
           /pdfjs-dist\/legacy\/build\/pdf\.mjs/.test(officeParsers),
-        workerCapabilitySandbox:
+        workerCapabilityStructure:
           /officeWorkerLaunch\(this\.entryPath, stagingDir/.test(officePool) &&
           /'--permission'/.test(officeSandbox) &&
           /macosProfile/.test(officeSandbox) &&
@@ -699,9 +665,7 @@ function performanceInventory(files) {
           /--allow-fs-read=/.test(officeSandbox) &&
           /--allow-fs-write=/.test(officeSandbox) &&
           /SAPILUME_OFFICE_STAGING_DIR/.test(officeSandbox) &&
-          !/--allow-(?:net|addons|ffi|child-process|worker|wasi)/.test(officeSandbox) &&
-          /capability-probe/.test(officeFixture) &&
-          /tcp=denied;udp=denied;dns=denied;read=denied;write=denied;symlink=denied/.test(officePoolTests),
+          !/--allow-(?:net|addons|ffi|child-process|worker|wasi)/.test(officeSandbox),
         boundedStaging:
           /flag: 'wx'/.test(officePool) &&
           /rm\(paths\.inputPath/.test(officePool) &&
@@ -732,17 +696,6 @@ function performanceInventory(files) {
           /CREATE TABLE se_span_native_locators/.test(officeMigration) &&
           /REFERENCES se_evidence_spans/.test(officeMigration) &&
           /insertSpanNativeLocators/.test(fileCommit),
-        faultProof:
-          /stop-self/.test(officeFixture) &&
-          /SIGSTOP/.test(officePoolTests) &&
-          /SourceFileParseTimeout/.test(officePoolTests) &&
-          /tampered/.test(officePoolTests) &&
-          /replenish|backoff/.test(officePoolTests) &&
-          /OfficeParseNoTextLayer/.test(officeParserTests) &&
-          /nested archive/.test(officeParserTests) &&
-          /ratio/.test(officeParserTests) &&
-          /REPLAYED/.test(officeImportTests) &&
-          /removeSourceContent/.test(officeImportTests),
       },
       scopeV2Contract: {
         migration:
@@ -759,11 +712,6 @@ function performanceInventory(files) {
           /mode: z\.literal\('EXACT'\)/.test(lifecycleContract) &&
           /canonicalDataUseScopeJson/.test(lifecycleContract) &&
           /dataUseGrantCovers/.test(lifecycleContract),
-        testProof:
-          /scope_json with identical coverage semantics/.test(lifecycleOwnerTests) &&
-          /canonicalDataUseScopeJson/.test(lifecycleOwnerTests) &&
-          /"mode":"EXACT"/.test(globalSchemaTests) &&
-          /"mode":"ANY"/.test(globalSchemaTests),
       },
       representationContract: {
         migration:
@@ -778,12 +726,6 @@ function performanceInventory(files) {
           /insertSourceRepresentation\(\{/.test(fileCommit) &&
           /sourceRepresentation\(sourceRevisionId: string\)/.test(sourceFacade) &&
           /findSourceRepresentation/.test(sourceFacade),
-        testProof:
-          /backfills one text representation per FILE revision/.test(globalSchemaTests) &&
-          /refuses to backfill a representation for a FILE revision without an import receipt/
-            .test(globalSchemaTests) &&
-          /imports DOCX into representation, paragraph spans, locators and exact quote/
-            .test(officeImportTests),
       },
       directoryContract: {
         migration:
@@ -800,7 +742,7 @@ function performanceInventory(files) {
           /binding: dataUseDimensionSchema/.test(lifecycleContract) &&
           /dimensionCovers\(grantScope\.binding/.test(lifecycleContract) &&
           /'\$\.binding\.mode'\) = 'ANY'/.test(gardenSummary),
-        ownerEngine:
+        ownerWiring:
           /implements OwnerWorkParticipant/.test(directoryEngine) &&
           /'MAINTENANCE' as const/.test(directoryEngine) &&
           /isSymbolicLink/.test(directoryEngine) &&
@@ -827,24 +769,6 @@ function performanceInventory(files) {
           /'MISSING_OBSERVED'/.test(directoryContract) &&
           /'TERMINAL_UNSUPPORTED'/.test(directoryContract) &&
           /'BLOCKING_GAP'/.test(directoryContract),
-        testProof:
-          /MOVED_COMMITTED/.test(directoryTests) &&
-          /PATH_SCOPED/.test(directoryTests) &&
-          /MISSING_OBSERVED/.test(directoryTests) &&
-          /COMPLETED_WITH_GAPS/.test(directoryTests) &&
-          /TERMINAL_UNSUPPORTED/.test(directoryTests) &&
-          /REVOKED/.test(directoryTests) &&
-          /recoverExpiredClaims/.test(directoryTests) &&
-          /DirectoryBindingInvalid/.test(directoryTests) &&
-          /DirectorySyncNotAuthorized/.test(directoryTests) &&
-          /linkSync/.test(directoryTests) &&
-          /symlinkSync/.test(directoryTests) &&
-          /retireDirectoryBinding/.test(directoryTests) &&
-          /SourceFileParseTimeout/.test(directoryTests) &&
-          /DIRECTORY_ROOT_UNAVAILABLE/.test(directoryTests) &&
-          /DIRECTORY_ENTRY_CHANGED_MID_SCAN/.test(directoryTests) &&
-          /DIRECTORY_PARSER_FINGERPRINT_DRIFT/.test(directoryTests) &&
-          /normalize\('NFD'\)/.test(directoryTests),
         part2: (() => {
           // Reviewed exemption (P2-01C audit minor-3): UserControl.getState()
           // creates the single uc_users row on a virgin database by design;
@@ -877,11 +801,6 @@ function performanceInventory(files) {
               /registerDirectoryBindingRoutes/.test(serverSource) &&
               /directory-bindings-contract/.test(files['apps/core/package.json'] ?? '') &&
               getZeroWrite,
-            routeProof:
-              /directory-bindings\/preview/.test(directoryRouteTests) &&
-              /drainSourceCount/.test(directoryRouteTests) &&
-              /DIRECTORY_BINDING_UNKNOWN/.test(directoryRouteTests) &&
-              /WEB_SESSION_INVALID/.test(directoryRouteTests),
             webSurface:
               /DirectorySyncPanel/.test(sourcesPage) &&
               /previewDirectoryBinding/.test(directoryClient) &&
@@ -890,11 +809,6 @@ function performanceInventory(files) {
               /dataUseDirectorySyncHint/.test(dataUsePanel) &&
               /directoryOutcomeGap/.test(i18nMessages) &&
               /directoryRetireConfirm/.test(i18nMessages),
-            e2eProof:
-              /Authorize and bind/.test(directoryE2e) &&
-              /Scan now/.test(directoryE2e) &&
-              /Confirm retire/.test(directoryE2e) &&
-              /CONTENT_REMOVED/.test(directoryE2e),
           };
         })(),
       },
@@ -909,7 +823,7 @@ function performanceInventory(files) {
           /UNIQUE \(\s*agent_registration_id, connector_installation_id, surface_id, native_session_id\s*\)/.test(historyMigration) &&
           /UNIQUE \(user_id, request_id\)/.test(historyMigration) &&
           /schema_version = 12/.test(historyMigration),
-        originTruth:
+        originWiring:
           /ConversationOriginSchema = z\.enum\(\['LIVE', 'HISTORY_BACKFILL'\]\)/.test(officeContract) &&
           /origin: turn\.origin/.test(connectorCapture) &&
           /origin: 'LIVE'/.test(fileCommit) &&
@@ -937,7 +851,7 @@ function performanceInventory(files) {
           /'ORIGINAL_PARTIAL'/.test(historyContract) &&
           /'COMPRESSED'/.test(historyContract) &&
           /'UNAVAILABLE'/.test(historyContract),
-        ownerEngine:
+        ownerWiring:
           /implements OwnerWorkParticipant/.test(historyEngine) &&
           /'MAINTENANCE' as const/.test(historyEngine) &&
           /AWAITING_CONFIRMATION/.test(historyEngine) &&
@@ -960,25 +874,6 @@ function performanceInventory(files) {
           /ownerWorkRegistry\.register\(sourceEvidence\.conversationHistory\)/.test(coreStack) &&
           /exactDataUseScope\(\{ operation: operationId, agent: agentRegistrationId \}\)/.test(coreStack) &&
           /readerFor/.test(coreStack),
-        testProof:
-          /HISTORY_BACKFILL/.test(historyTests) &&
-          /NO_CHANGE_IDEMPOTENT/.test(historyTests) &&
-          /AWAITING_CONFIRMATION/.test(historyTests) &&
-          /SKIPPED_UNAVAILABLE/.test(historyTests) &&
-          /HISTORY_IMPORT_GRANT_REVOKED/.test(historyTests) &&
-          /DELETED_GENERATION/.test(historyTests) &&
-          /'DRIFTED'/.test(historyTests) &&
-          /'EXPIRED'/.test(historyTests) &&
-          /'CONSUMED'/.test(historyTests) &&
-          /interleaved/.test(historyTests) &&
-          /SOURCE_EVENT_CONFLICT/.test(historyTests) &&
-          /HISTORY_IMPORT_COUNT_DRIFT/.test(historyTests) &&
-          /ConversationHistoryReaderReportInvalid/.test(historyTests) &&
-          /cancels a reader hung before its first event page/.test(historyTests) &&
-          /bounds an infinite event stream by its admitted planned count/.test(historyTests) &&
-          /rejects invalid discovery/.test(historyTests) &&
-          /rejects invalid event/.test(historyTests) &&
-          /cursor-1/.test(historyTests),
         part2: (() => {
           // GET handlers stay pure reads: every mutating owner/activity call
           // in the routes file belongs to a POST handler.
@@ -1006,13 +901,6 @@ function performanceInventory(files) {
               /conversation-history-contract/.test(files['apps/core/package.json'] ?? '') &&
               /conversation: z\.object/.test(sourcesWireContract) &&
               getZeroWrite,
-            routeProof:
-              /import-previews/.test(historyRouteTests) &&
-              /'DRIFTED'/.test(historyRouteTests) &&
-              /'EXPIRED'/.test(historyRouteTests) &&
-              /410/.test(historyRouteTests) &&
-              /WEB_SESSION_INVALID/.test(historyRouteTests) &&
-              /CONVERSATION_HISTORY_STREAM_UNKNOWN/.test(historyRouteTests),
             webSurface:
               /ConversationHistorySection/.test(inspectorView) &&
               /conversationHistoryStreams/.test(historyClient) &&
@@ -1021,13 +909,7 @@ function performanceInventory(files) {
               /requestHistoryImport/.test(historyClient) &&
               /historyFidelityCompressed/.test(historyModel) &&
               /historyFidelityCompressed/.test(i18nMessages) &&
-              /historyConfirmContentHidden/.test(i18nMessages),
-            e2eProof:
-              /seed-history/.test(commandWorker) &&
-              /conversationHistoryReaders/.test(commandWorker) &&
-              /Confirm compressed import/.test(historyE2e) &&
-              /Compressed/.test(historyE2e) &&
-              /Unavailable/.test(historyE2e) &&
+              /historyConfirmContentHidden/.test(i18nMessages) &&
               /conversationHistoryReaders/.test(rootComposition),
           };
         })(),
@@ -1040,7 +922,7 @@ function performanceInventory(files) {
           /include_evidence INTEGER NOT NULL CHECK \(include_evidence IN \(0, 1\)\)/.test(exportMigration) &&
           /CHECK \(status IN \('ACTIVE', 'CONFIRMED', 'EXPIRED'\)\)/.test(exportMigration) &&
           /schema_version = 13/.test(exportMigration),
-        ownerEngine:
+        ownerWiring:
           /createExportPreview/.test(dataLifecycleOwner) &&
           /confirmExportPreview/.test(dataLifecycleOwner) &&
           /maintainExportPreviews/.test(dataLifecycleOwner) &&
@@ -1051,17 +933,6 @@ function performanceInventory(files) {
           /FORBIDDEN_OUTPUT_PATTERNS/.test(exportComposer) &&
           /new HumanReadableExportCoordinator\(\{/.test(coreStack) &&
           /sweepExportStagingDirectories/.test(rootComposition),
-        testProof:
-          /'DRIFTED'/.test(exportTests) &&
-          /'EXPIRED'/.test(exportTests) &&
-          /'CONSUMED'/.test(exportTests) &&
-          /REQUEST_CONFLICT/.test(exportTests) &&
-          /EXPORT_INTEGRITY_VIOLATION/.test(exportTests) &&
-          /EXPORT_CANCELLED/.test(exportTests) &&
-          /EXPORT_CUT_STALE/.test(exportTests) &&
-          /EXPORT_DESTINATION_INVALID/.test(exportTests) &&
-          /EXPORT_DISK_SPACE_INSUFFICIENT/.test(exportTests) &&
-          /sweepExportStagingDirectories/.test(exportTests),
         part2: (() => {
           // GET handlers stay pure reads: every mutating owner call in the
           // routes file belongs to a POST handler.
@@ -1086,13 +957,6 @@ function performanceInventory(files) {
               /registerExportRoutes/.test(serverSource) &&
               /exports-contract/.test(files['apps/core/package.json'] ?? '') &&
               getZeroWrite,
-            routeProof:
-              /EXPORT_PREVIEW_DRIFTED/.test(exportRouteTests) &&
-              /EXPORT_PREVIEW_EXPIRED/.test(exportRouteTests) &&
-              /EXPORT_PREVIEW_CONSUMED/.test(exportRouteTests) &&
-              /410/.test(exportRouteTests) &&
-              /WEB_SESSION_INVALID/.test(exportRouteTests) &&
-              /EXPORT_NOT_RUNNING/.test(exportRouteTests),
             webSurface:
               /ExportPanel/.test(dataPrivacyPage) &&
               /previewExport/.test(exportClient) &&
@@ -1101,11 +965,6 @@ function performanceInventory(files) {
               /exportStatus/.test(exportClient) &&
               /exportEvidenceWarning/.test(i18nMessages) &&
               /exportFailedDrifted/.test(i18nMessages),
-            e2eProof:
-              /seed-export/.test(commandWorker) &&
-              /Confirm export/.test(exportE2e) &&
-              /never overwrite/.test(exportE2e) &&
-              /nothing was published/.test(exportE2e),
           };
         })(),
       },
@@ -1129,7 +988,7 @@ function performanceInventory(files) {
           !/classifyModelEndpoint/.test(modelRoleContract) &&
           !/ModelProcessingLocationSchema/.test(modelRoleContract) &&
           /z\.enum\(\['REMOTE'\]\)/.test(lifecycleContract),
-        ownerEngine:
+        ownerWiring:
           /role: ModelRole/.test(modelProfileService) &&
           /requireSupportedRole/.test(modelProfileService) &&
           /capabilityFingerprint/.test(modelProfileService) &&
@@ -1143,12 +1002,6 @@ function performanceInventory(files) {
           /model_role = \?/.test(
             files['apps/core/src/adapters/sqlite/model-profile-repository.ts'] ?? '',
           ),
-        testProof:
-          /MODEL_DESTINATION_DRIFT/.test(modelAdapterTests) &&
-          /loopbackHttpsTransport/.test(modelAdapterTests) &&
-          /MODEL_ROLE_UNSUPPORTED/.test(modelProfileTests) &&
-          /capabilityFingerprint/.test(modelProfileTests) &&
-          /zeroes LOCAL semantics/.test(globalSchemaTests),
         part2: (() => {
           // GET handlers stay pure reads: every mutating call in the routes
           // file belongs to a POST/PUT handler.
@@ -1186,12 +1039,6 @@ function performanceInventory(files) {
               !/settingsModelLocalGrant/.test(i18nMessages) &&
               !/localProcessingGranted/.test(modelCard) &&
               /destination\.host/.test(modelCard),
-            e2eProof:
-              /E2E_TLS_IDENTITY/.test(modelProfileE2e) &&
-              /node:https/.test(modelProfileE2e) &&
-              /MODEL_PROFILE_ENDPOINT_INVALID/.test(modelProfileE2e) &&
-              /modelTransport/.test(commandWorker) &&
-              /models\.example\.com:443/.test(modelProfileE2e),
           };
         })(),
       },
@@ -1516,9 +1363,14 @@ export function validateGovernance(files) {
   if (/check-global-cognition-cutover|check-f1-standing/.test(activeCommands)) {
     failures.push('governance: an active package command still invokes a historical verifier');
   }
-  if (definition.scripts?.['check:p1-global-invariants'] !==
-    'node --test scripts/check-p1-global-invariants.test.mjs && node scripts/check-p1-global-invariants.mjs') {
+  if (definition.scripts?.['check:p1-global-invariants'] !== INVARIANT_COMMAND) {
     failures.push('governance: check:p1-global-invariants package entry is missing or changed');
+  }
+  const invariantSource = files['scripts/p1-global-invariants-lib.mjs'] ?? '';
+  const forbiddenStaticBehaviorClaims = ['test', 'route', 'e2e']
+    .map((prefix) => `${prefix}Proof`);
+  if (forbiddenStaticBehaviorClaims.some((claim) => invariantSource.includes(claim))) {
+    failures.push('governance: static P2 inventory must not label source tokens as behavior proof');
   }
   for (const path of ['README.md', 'AGENTS.md']) {
     if (/check:gcs-cutover|check:f1-standing|GCS_01_NOT_STARTED/.test(files[path] ?? '')) {
@@ -1589,7 +1441,6 @@ export function validateAnalysis(analysis) {
     const scope = analysis.performance.sourceContract.scopeV2Contract;
     if (!scope.migration) failures.push('scope: 0008 tagged scope_json rebuild or null-wildcard backfill regressed');
     if (!scope.contract) failures.push('scope: DataUseScope tagged-dimension contract regressed');
-    if (!scope.testProof) failures.push('scope: scope_json coverage-semantics proof is incomplete');
   }
   if (global && entries.some((entry) => entry.version >= 9)) {
     const representation = analysis.performance.sourceContract.representationContract;
@@ -1597,15 +1448,14 @@ export function validateAnalysis(analysis) {
     if (!representation.contract) {
       failures.push('representation: parser registry or same-transaction representation write regressed');
     }
-    if (!representation.testProof) failures.push('representation: representation proof is incomplete');
   }
   if (global && entries.some((entry) => entry.version >= 10)) {
     const office = analysis.performance.sourceContract.officeWorker;
     if (!office.parseLibrariesOnlyInWorker) {
       failures.push('office: a parsing library is imported outside the office worker');
     }
-    if (!office.workerCapabilitySandbox) {
-      failures.push('office: capability sandbox composition or dynamic adverse proof regressed');
+    if (!office.workerCapabilityStructure) {
+      failures.push('office: capability sandbox production composition regressed');
     }
     if (!office.boundedStaging) failures.push('office: staged temp-file or IPC byte contract regressed');
     if (!office.deadlineBreakerAndMemory) {
@@ -1614,7 +1464,6 @@ export function validateAnalysis(analysis) {
     if (!office.parserSafetyBudgets) failures.push('office: parser safety budgets changed');
     if (!office.honestRejection) failures.push('office: honest rejection or format truth table regressed');
     if (!office.locatorOwner) failures.push('office: native locator contract or same-transaction write regressed');
-    if (!office.faultProof) failures.push('office: worker fault or adversarial parser proof is incomplete');
   }
   if (global && entries.some((entry) => entry.version >= 11)) {
     const directory = analysis.performance.sourceContract.directoryContract;
@@ -1622,55 +1471,51 @@ export function validateAnalysis(analysis) {
     if (!directory.scopeDimension) {
       failures.push('directory: seventh scope dimension or DIRECTORY_SYNC kind regressed');
     }
-    if (!directory.ownerEngine) failures.push('directory: owner engine, facade delegation or wiring regressed');
+    if (!directory.ownerWiring) failures.push('directory: owner/facade composition regressed');
     if (!directory.outcomes) failures.push('directory: seven-value reconciliation outcome truth changed');
-    if (!directory.testProof) failures.push('directory: reconcile classification or recovery proof is incomplete');
-    if (!directory.part2.httpSurface || !directory.part2.routeProof) {
-      failures.push('directory: Part 2 HTTP surface, GET zero-write or route proof regressed');
+    if (!directory.part2.httpSurface) {
+      failures.push('directory: Part 2 HTTP surface or GET zero-write structure regressed');
     }
-    if (!directory.part2.webSurface || !directory.part2.e2eProof) {
-      failures.push('directory: Part 2 Web surface or e2e proof regressed');
+    if (!directory.part2.webSurface) {
+      failures.push('directory: Part 2 Web composition regressed');
     }
   }
   if (global && entries.some((entry) => entry.version >= 12)) {
     const history = analysis.performance.sourceContract.historyContract;
     if (!history.migration) failures.push('history: 0012 origin columns or history contract tables regressed');
-    if (!history.originTruth) failures.push('history: origin threading or backfill hook fence regressed');
+    if (!history.originWiring) failures.push('history: origin/backfill composition regressed');
     if (!history.readerPort) failures.push('history: reader port or fidelity truth regressed');
-    if (!history.ownerEngine) failures.push('history: owner engine, gate, wiring or facade delegation regressed');
-    if (!history.testProof) failures.push('history: owner-level proof is incomplete');
-    if (!history.part2.httpSurface || !history.part2.routeProof) {
-      failures.push('history: Part 2 HTTP surface, GET zero-write or route proof regressed');
+    if (!history.ownerWiring) failures.push('history: owner/gate/facade composition regressed');
+    if (!history.part2.httpSurface) {
+      failures.push('history: Part 2 HTTP surface or GET zero-write structure regressed');
     }
-    if (!history.part2.webSurface || !history.part2.e2eProof) {
-      failures.push('history: Part 2 Web surface or e2e proof regressed');
+    if (!history.part2.webSurface) {
+      failures.push('history: Part 2 Web composition regressed');
     }
   }
   if (global && entries.some((entry) => entry.version >= 13)) {
     const humanExport = analysis.performance.sourceContract.exportContract;
     if (!humanExport.migration) failures.push('export: 0013 export preview contract regressed');
-    if (!humanExport.ownerEngine) {
-      failures.push('export: owner engine, composer wiring or startup sweep regressed');
+    if (!humanExport.ownerWiring) {
+      failures.push('export: owner/composer/startup composition regressed');
     }
-    if (!humanExport.testProof) failures.push('export: owner-level proof is incomplete');
-    if (!humanExport.part2.httpSurface || !humanExport.part2.routeProof) {
-      failures.push('export: Part 2 HTTP surface, GET zero-write or route proof regressed');
+    if (!humanExport.part2.httpSurface) {
+      failures.push('export: Part 2 HTTP surface or GET zero-write structure regressed');
     }
-    if (!humanExport.part2.webSurface || !humanExport.part2.e2eProof) {
-      failures.push('export: Part 2 Web surface or e2e proof regressed');
+    if (!humanExport.part2.webSurface) {
+      failures.push('export: Part 2 Web composition regressed');
     }
   }
   if (global && entries.some((entry) => entry.version >= 14)) {
     const modelRole = analysis.performance.sourceContract.modelRoleContract;
     if (!modelRole.migration) failures.push('model: 0014 role/destination contract or LOCAL zeroing regressed');
     if (!modelRole.contract) failures.push('model: role algebra or frozen destination policy regressed');
-    if (!modelRole.ownerEngine) failures.push('model: owner engine, adapter fence or transport seam regressed');
-    if (!modelRole.testProof) failures.push('model: owner-level proof is incomplete');
+    if (!modelRole.ownerWiring) failures.push('model: owner/adapter/transport composition regressed');
     if (!modelRole.part2.httpSurface) {
       failures.push('model: Part 2 HTTP surface or GET zero-write regressed');
     }
-    if (!modelRole.part2.webSurface || !modelRole.part2.e2eProof) {
-      failures.push('model: Part 2 Web surface or e2e proof regressed');
+    if (!modelRole.part2.webSurface) {
+      failures.push('model: Part 2 Web composition regressed');
     }
   }
   if (global && entries.some((entry) => entry.version >= 3)) {

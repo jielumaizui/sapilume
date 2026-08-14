@@ -1,0 +1,125 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
+const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+const mutations = [
+  {
+    name: 'directory post-read identity',
+    target: 'apps/core/src/modules/source-evidence/source-directory-scan-fs.ts',
+    search: 'const after = await handle.stat({ bigint: true });',
+    replacement: 'const after = before;',
+    suite: 'src/adapters/sqlite/global-source-directory.test.ts',
+  },
+  {
+    name: 'office capability launcher',
+    target: 'apps/core/src/modules/source-evidence/office-worker-pool.ts',
+    search: 'const launch = officeWorkerLaunch(this.entryPath, stagingDir, OFFICE_WORKER_MEMORY_MB);',
+    replacement: [
+      'const launch = {',
+      '      execPath: process.execPath,',
+      '      execArgv: [],',
+      '      env: { ...process.env, SAPILUME_OFFICE_STAGING_DIR: stagingDir },',
+      '    };',
+    ].join('\n'),
+    suite: 'src/modules/source-evidence/office-worker-pool.test.ts',
+  },
+  {
+    name: 'history page validation consumer',
+    target: 'apps/core/src/modules/source-evidence/source-conversation-history.ts',
+    search: 'const { page, bytes: pageBytes } = validateHistoryEventPage(reported, cursor, maxBytes);',
+    replacement: 'const { page, bytes: pageBytes } = { page: reported, bytes: 0 };',
+    suite: 'src/modules/source-evidence/source-conversation-history.test.ts',
+  },
+  {
+    name: 'model send-time destination binding',
+    target: 'apps/core/src/adapters/cognition-model/openai-compatible-adapter.ts',
+    search: 'if (!modelDestinationMatches(this.adapterConfig.endpointUrl, this.adapterConfig.destination)) {',
+    replacement: 'if (false) {',
+    suite: 'src/adapters/cognition-model/openai-compatible-adapter.test.ts',
+  },
+];
+
+function repositoryPaths() {
+  return execFileSync(
+    'git',
+    ['-C', repoRoot, '-c', 'core.quotepath=false', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+    { encoding: 'utf8' },
+  ).split('\0').filter(Boolean);
+}
+
+function materialize(destination) {
+  for (const path of repositoryPaths()) {
+    const source = resolve(repoRoot, path);
+    if (!lstatSync(source).isFile()) continue;
+    const target = resolve(destination, path);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(source, target);
+  }
+  for (const relative of ['node_modules', 'apps/core/node_modules']) {
+    const target = resolve(destination, relative);
+    mkdirSync(dirname(target), { recursive: true });
+    symlinkSync(resolve(repoRoot, relative), target, process.platform === 'win32' ? 'junction' : 'dir');
+  }
+}
+
+function runSuite(root, suite) {
+  return spawnSync(
+    pnpm,
+    ['--filter', '@sapilume/core', 'exec', 'vitest', 'run', suite],
+    {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0' },
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  );
+}
+
+function replaceExactly(source, search, replacement, name) {
+  const first = source.indexOf(search);
+  if (first < 0 || source.indexOf(search, first + search.length) >= 0) {
+    throw new Error(`${name}: mutation target must occur exactly once`);
+  }
+  return `${source.slice(0, first)}${replacement}${source.slice(first + search.length)}`;
+}
+
+const scratch = mkdtempSync(join(tmpdir(), 'sapilume-p2-mutations-'));
+try {
+  materialize(scratch);
+  for (const mutation of mutations) {
+    const baseline = runSuite(scratch, mutation.suite);
+    if (baseline.error !== undefined) throw baseline.error;
+    if (baseline.status !== 0) {
+      throw new Error(`${mutation.name}: isolated baseline failed\n${baseline.stdout}\n${baseline.stderr}`);
+    }
+    const target = resolve(scratch, mutation.target);
+    const original = readFileSync(target, 'utf8');
+    writeFileSync(target, replaceExactly(original, mutation.search, mutation.replacement, mutation.name));
+    const mutated = runSuite(scratch, mutation.suite);
+    writeFileSync(target, original);
+    if (mutated.error !== undefined) throw mutated.error;
+    const output = `${mutated.stdout}\n${mutated.stderr}`;
+    if (mutated.status === 0 || !/Tests\s+\d+ failed/.test(output)) {
+      throw new Error(`${mutation.name}: mutation did not cause an executable test failure\n${output}`);
+    }
+    console.log(`P2 mutation killed: ${mutation.name}`);
+  }
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}
+
+console.log(`P2 adverse mutation gate: PASS (${mutations.length} mutations killed)`);

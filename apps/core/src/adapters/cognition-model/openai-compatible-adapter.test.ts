@@ -424,6 +424,30 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     );
   });
 
+  it('rechecks the frozen destination at send time and emits no request after config drift', async () => {
+    const endpointUrl = `${server.baseUrl}/v1/chat/completions`;
+    let transportCalls = 0;
+    const config = {
+      endpointUrl,
+      modelId: 'qwen3-synthetic',
+      credentialSecret: null,
+      destination: freezeModelDestination(endpointUrl)!,
+      transport: async () => {
+        transportCalls += 1;
+        throw new Error('transport must not run after destination drift');
+      },
+      inputBudgetTokens: 4096,
+      outputBudgetTokens: 1024,
+    };
+    const adapter = new OpenAiCompatibleCognitionModelAdapter(config);
+    config.endpointUrl = 'https://drifted.example.com/v1/chat/completions';
+
+    await expect(adapter.interpret(smokeRequest(), callOptions()))
+      .rejects.toMatchObject({ code: 'MODEL_DESTINATION_DRIFT' });
+    expect(transportCalls).toBe(0);
+    expect(server.recorded).toHaveLength(0);
+  });
+
   it('never follows redirects: a 3xx is a definite failure with exactly one request', async () => {
     server.respondWith([
       { status: 302, body: '', headers: { location: `${server.baseUrl}/elsewhere` } },
