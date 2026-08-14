@@ -2,7 +2,6 @@ import type {
   DataEligibility,
   DataEligibilityRequest,
 } from '../data-lifecycle/data-lifecycle.js';
-import type { ProcessingLocation } from '../data-lifecycle/data-lifecycle-contract.js';
 import type {
   ConversationStreamWindow,
   EvidenceBundle,
@@ -185,6 +184,7 @@ export interface CognitionModelCallInsert {
   readonly latencyMs: number;
   readonly status: 'SUCCEEDED' | 'TRANSIENT_FAILURE' | 'PERMANENT_FAILURE' | 'ABORTED';
   readonly errorCode: string | null;
+  /** The pipeline call-purpose axis (not a SapilumeModelRole; the profile link is the fingerprint). */
   readonly modelRole: 'INTERPRETATION';
   readonly modelProfileFingerprint: string | null;
   readonly inputTokenCount: number | null;
@@ -710,12 +710,13 @@ export interface CognitionEligibilityPort {
   ): { generation: number; sourceGeneration: number } | null;
 }
 
-/** The resolved active model for one interpretation round. */
+/** The resolved active LLM profile for one interpretation round. */
 export interface CognitionModelResolution {
   readonly adapter: CognitionModelPort;
   readonly profileId: string;
   readonly profileGeneration: number;
-  readonly processingLocation: ProcessingLocation;
+  readonly destinationFingerprint: string;
+  readonly capabilityFingerprint: string;
 }
 
 export interface CognitionTerminalFailure {

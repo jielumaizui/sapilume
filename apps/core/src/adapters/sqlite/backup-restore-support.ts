@@ -218,7 +218,7 @@ function reconcileIdentityAndAuthorization(
     db.run(`UPDATE uc_agent_connection_preferences SET preference = 'disabled', updated_at_ms = ?`, now);
     db.run(`UPDATE uc_cognition_model_profiles
       SET credential_ref = NULL, credential_fingerprint = NULL, state = 'candidate',
-          generation = generation + 1, updated_at_ms = ?`, now);
+          generation = generation + 1, updated_at_ms = ?, capability_fingerprint = NULL`, now);
     db.run('DELETE FROM dl_data_use_grants');
   } else {
     replaceRows(db, 'app_installations', current.installation);

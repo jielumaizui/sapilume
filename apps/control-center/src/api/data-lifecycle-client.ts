@@ -24,7 +24,7 @@ export class DataLifecycleClient {
     useKind: Exclude<DataUseOverview['useKind'], 'CONTEXT_DELIVERY'>,
     scope?: {
       agentRegistrationId?: string | undefined;
-      processingLocation?: 'LOCAL' | 'REMOTE' | undefined;
+      processingLocation?: 'REMOTE' | undefined;
       providerId?: string | undefined;
       profileGeneration?: number | undefined;
     },
@@ -33,7 +33,7 @@ export class DataLifecycleClient {
     useKind: DataUseOverview['useKind'],
     scope?: {
       agentRegistrationId?: string | undefined;
-      processingLocation?: 'LOCAL' | 'REMOTE' | undefined;
+      processingLocation?: 'REMOTE' | undefined;
       providerId?: string | undefined;
       profileGeneration?: number | undefined;
     },

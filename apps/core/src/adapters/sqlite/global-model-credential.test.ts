@@ -62,8 +62,9 @@ describe('global model credential switch', () => {
       distillationReserves: () => ({ systemReserveTokens: 1, outputReserveTokens: 1 }),
       adapterFactory: () => { throw new Error('not used'); },
     });
-    const first = await service.saveLlmProfile({
-      endpointUrl: 'http://127.0.0.1:11434/v1',
+    const first = await service.saveModelProfile({
+      role: 'LLM',
+      endpointUrl: 'https://models.example.com/v1/chat/completions',
       modelId: 'model-a',
       credential: { action: 'set', secret: 'old-secret' },
       inputBudgetTokens: 8_192,
@@ -72,9 +73,10 @@ describe('global model credential switch', () => {
     const oldRef = userControl.listCognitionModelProfiles()[0]!.credentialRef!;
     credentials.failDeleteAccount = oldRef;
 
-    const second = await service.saveLlmProfile({
+    const second = await service.saveModelProfile({
+      role: 'LLM',
       profileId: first.profileId,
-      endpointUrl: 'http://127.0.0.1:11434/v1',
+      endpointUrl: 'https://models.example.com/v1/chat/completions',
       modelId: 'model-b',
       credential: { action: 'set', secret: 'new-secret' },
       inputBudgetTokens: 8_192,

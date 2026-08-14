@@ -271,24 +271,24 @@ export class CognitionExplicitCoordinator {
       });
       return;
     }
-    const model = await this.dependencies.modelResolver();
+    let snapshot = operation.permissionSnapshot;
+    let model = await this.dependencies.modelResolver(snapshot);
     if (model === null) {
       this.admission.terminate(operation, claim.claimToken, {
-        state: 'blocked_model_setup',
-        finalResult: 'MODEL_SETUP_REQUIRED',
-        detailCode: null,
+        state: snapshot === null ? 'blocked_model_setup' : 'failed',
+        finalResult: snapshot === null ? 'MODEL_SETUP_REQUIRED' : 'FAILED',
+        detailCode: snapshot === null ? null : 'MODEL_PROFILE_SNAPSHOT_STALE',
       });
       return;
     }
     // Prospective permission: a started operation keeps its frozen snapshot;
     // a never-started one is re-judged now.
-    let snapshot = operation.permissionSnapshot;
     if (snapshot === null) {
       const eligibility = this.dependencies.dataLifecycle.checkEligibility({
         useKind: 'MODEL_PROCESSING',
         userId: this.dependencies.userId(),
         scope: exactDataUseScope({
-          processingLocation: model.processingLocation,
+          processingLocation: 'REMOTE',
           provider: model.profileId,
           profileGeneration: model.profileGeneration,
         }),
@@ -306,8 +306,20 @@ export class CognitionExplicitCoordinator {
         matchedPermissionIds: eligibility.matchedPermissionIds,
         providerId: model.profileId,
         profileGeneration: model.profileGeneration,
-        processingLocation: model.processingLocation,
+        processingLocation: 'REMOTE',
+        destinationFingerprint: model.destinationFingerprint,
+        capabilityFingerprint: model.capabilityFingerprint,
       };
+      // Close the active-profile race before any body leaves the process.
+      model = await this.dependencies.modelResolver(snapshot);
+      if (model === null) {
+        this.admission.terminate(operation, claim.claimToken, {
+          state: 'failed',
+          finalResult: 'FAILED',
+          detailCode: 'MODEL_PROFILE_SNAPSHOT_STALE',
+        });
+        return;
+      }
     }
     const round = operation.interpretationRounds + 1;
     const spansBundle = this.dependencies.sourceEvidence.read({
@@ -358,6 +370,17 @@ export class CognitionExplicitCoordinator {
     }
     try {
       const result = await model.adapter.interpret(request, { deadlineMs, signal });
+      // A profile edit/retire during the request invalidates the result. The
+      // call may finish under prospective permission, but stale output never
+      // enters Cognition or becomes a reusable model-call success receipt.
+      if (await this.dependencies.modelResolver(snapshot) === null) {
+        throw new CognitionModelPermanentFailure(
+          'MODEL_PROFILE_SNAPSHOT_STALE',
+          'the frozen model profile changed before the result could commit',
+          null,
+          result.httpAttempts,
+        );
+      }
       const batch = this.admission.validateModelBatch(result.batch, request, result.httpAttempts);
       const latencyMs = Date.now() - startedAtMs;
       const modelCallId = randomUUID();

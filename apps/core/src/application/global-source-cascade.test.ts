@@ -108,7 +108,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
     workshopRepository: new CognitionWorkshopStore(database, repository),
     sourceEvidence,
     dataLifecycle,
-    modelResolver: async () => null,
+    modelResolver: async (_snapshot) => null,
     configuration: new CognitionConfiguration(),
     distillation: new DistillationConfiguration({ configurationStore: null, activeModelBudgets: () => null }),
     relationCandidates: { relationCandidates: () => [] },

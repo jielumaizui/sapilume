@@ -503,7 +503,7 @@ test('Settings saves the LLM candidate and never echoes the secret', async ({
 
   await page
     .getByRole('textbox', { name: 'Endpoint URL', exact: true })
-    .fill('http://localhost:11434/v1/chat/completions');
+    .fill('https://models.example.com/v1/chat/completions');
   await page.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
   await page
     .getByRole('combobox', { name: 'Credential action', exact: true })
@@ -515,7 +515,7 @@ test('Settings saves the LLM candidate and never echoes the secret', async ({
   await page.getByRole('button', { name: 'Save candidate', exact: true }).click();
 
   await expect(page.getByText('Candidate saved.', { exact: true })).toBeVisible();
-  await expect(page.getByText(/Processing location: LOCAL/)).toBeVisible();
+  await expect(page.getByText(/Destination: models\.example\.com:443/)).toBeVisible();
   await expect(page.getByText(/Profile generation: 1/)).toBeVisible();
 
   // The secret never appears anywhere on the page after saving.

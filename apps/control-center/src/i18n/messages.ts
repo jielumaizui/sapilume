@@ -652,8 +652,8 @@ export const STRINGS = {
   settingsModelEyebrow: { zh: '模型与处理', en: 'Model & processing' },
   settingsModelTitle: { zh: 'LLM 候选配置', en: 'LLM candidate' },
   settingsModelDescription: {
-    zh: '配置一个 OpenAI-compatible 端点作为认知模型：本机地址视为 LOCAL，其他地址必须是 HTTPS 的 REMOTE。保存候选后先用合成输入验证，再激活。',
-    en: 'Configure one OpenAI-compatible endpoint as the cognition model. Loopback addresses are LOCAL; anything else must be HTTPS REMOTE. Save the candidate, verify it with synthetic input, then activate.',
+    zh: '配置一个 OpenAI-compatible 端点作为认知模型：只接受 HTTPS 远程地址（本机 http 不被接受），目标策略在保存时冻结。保存候选后先用合成输入验证，再激活。',
+    en: 'Configure one OpenAI-compatible endpoint as the cognition model. Only HTTPS remote addresses are accepted (loopback http is refused); the destination policy is frozen at save time. Save the candidate, verify it with synthetic input, then activate.',
   },
   settingsModelEndpointLabel: { zh: '端点 URL', en: 'Endpoint URL' },
   settingsModelEndpointHint: {
@@ -686,8 +686,8 @@ export const STRINGS = {
   settingsModelStateActive: { zh: '已激活', en: 'Active' },
   settingsModelVerifiedAt: { zh: '验证于 {time}', en: 'verified at {time}' },
   settingsModelFacts: {
-    zh: '状态：{state} · 处理位置：{location} · Profile generation: {generation}',
-    en: 'State: {state} · Processing location: {location} · Profile generation: {generation}',
+    zh: '状态：{state} · 目标：{destination} · Profile generation: {generation}',
+    en: 'State: {state} · Destination: {destination} · Profile generation: {generation}',
   },
   settingsModelRemoteGrantNotice: {
     zh: '远程端点：激活后，真实模型处理前还需要在「数据与隐私」授予精确的远程处理授权；合成测试不发送任何真实内容。',
@@ -703,14 +703,6 @@ export const STRINGS = {
     zh: '远程处理已按当前 profile 与纪元授权。',
     en: 'Remote processing is granted for the current profile and generation.',
   },
-  settingsModelLocalGrantRequired: {
-    zh: '真实模型处理尚未授权（MODEL_PERMISSION_REQUIRED）。授予当前 profile 与纪元的精确本机处理授权：',
-    en: 'Real model processing is not authorized yet (MODEL_PERMISSION_REQUIRED). Grant exact local processing for the current profile and generation:',
-  },
-  settingsModelLocalGranted: {
-    zh: '本机处理已按当前 profile 与纪元授权。',
-    en: 'Local processing is granted for the current profile and generation.',
-  },
   settingsModelTimeoutConfigLabel: { zh: '模型单次超时配置（ms）', en: 'Model call timeout (ms)' },
   settingsModelTimeoutConfigMeta: {
     zh: '范围 {min}—{max}，默认 {default}，当前生效 {effective}；下一次调用生效。',
@@ -718,6 +710,10 @@ export const STRINGS = {
   },
   settingsModelTimeoutConfigSave: { zh: '保存超时配置', en: 'Save timeout' },
   settingsModelTimeoutSaved: { zh: '超时配置已保存。', en: 'Timeout saved.' },
+  settingsModelRoleUnavailable: {
+    zh: '此角色在当前版本没有模型消费者，保持未配置；Embedding/Reranker 设置随其首个真实消费者一同到来。',
+    en: 'This role has no model consumer in this build and stays unconfigured; its settings arrive with the first real consumer.',
+  },
   settingsModelSmokeHint: {
     zh: '合成测试只发送内置标记文本，不读取也不发送任何真实对话或文件；激活不等于已授权远程数据用途。',
     en: 'The synthetic test sends only built-in marker text — never real conversations or files; activation grants no remote data use.',

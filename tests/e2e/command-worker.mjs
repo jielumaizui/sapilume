@@ -9,6 +9,8 @@ import { ReadModelStore } from '../../apps/core/dist/support/read-models/read-mo
 import { BrokerSecureCredentialStore } from './credential-broker-client.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { request as httpsRequest } from 'node:https';
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 
 // Installation detection is the production read-only probe. The plugin probe
 // stays deterministic because E2E must never install into the user's profile.
@@ -93,6 +95,79 @@ class E2EPlatformAdapter {
 
 function send(message) {
   process.send?.(message);
+}
+
+// P2-02A e2e seam: the model path is HTTPS-only in production; the harness
+// speaks to the loopback contract server over real TLS, trusting only the
+// checked-in test fixture certificate (apps/core/test-fixtures/loopback-https).
+// Mirrors apps/core/src/test-support/loopback-https.ts — that helper is
+// excluded from dist, so the worker keeps its own copy; update both together.
+const E2E_MODEL_CA = readFileSync(
+  new URL('../../apps/core/test-fixtures/loopback-https/cert.pem', import.meta.url),
+  'utf8',
+);
+
+function e2eModelTransport(url, init) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const req = httpsRequest(
+      url,
+      {
+        method: init.method,
+        headers: init.headers,
+        ca: E2E_MODEL_CA,
+        servername: 'localhost',
+      },
+      (response) => {
+        // Mirror loopback-https.ts: transparent content-encoding decode and a
+        // cancel-safe stream (a capped reader may close first).
+        const encoding = response.headers['content-encoding'];
+        const decoded =
+          encoding === 'gzip' ? response.pipe(createGunzip())
+          : encoding === 'deflate' ? response.pipe(createInflate())
+          : encoding === 'br' ? response.pipe(createBrotliDecompress())
+          : response;
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(response.headers)) {
+          if (typeof value !== 'string') continue;
+          if (encoding !== undefined && (name === 'content-length' || name === 'content-encoding')) {
+            continue;
+          }
+          headers.set(name, value);
+        }
+        let closed = false;
+        const body = new ReadableStream({
+          start(controller) {
+            decoded.on('data', (chunk) => {
+              if (!closed) controller.enqueue(new Uint8Array(chunk));
+            });
+            decoded.on('end', () => {
+              if (!closed) {
+                closed = true;
+                controller.close();
+              }
+            });
+            decoded.on('error', (error) => {
+              if (!closed) {
+                closed = true;
+                controller.error(error);
+              }
+            });
+          },
+          cancel() {
+            closed = true;
+            response.destroy();
+          },
+        });
+        resolvePromise(new Response(body, { status: response.statusCode ?? 0, headers }));
+      },
+    );
+    const onAbort = () => req.destroy(new Error('sapilume-e2e-transport-abort'));
+    if (init.signal.aborted) onAbort();
+    else init.signal.addEventListener('abort', onAbort, { once: true });
+    req.on('error', rejectPromise);
+    req.write(init.body);
+    req.end();
+  });
 }
 
 // P2-01D: the optional synthetic conversation history reader. The fixture JSON
@@ -269,6 +344,7 @@ async function runCore(platform) {
     platform,
     ...(codexProbe === undefined ? {} : { codexProbe }),
     codexPluginProbe: E2E_PLUGIN_PROBE,
+    modelTransport: e2eModelTransport,
     ...(historyReader === null ? {} : { conversationHistoryReaders: [historyReader] }),
   });
   send({ type: 'core-ready', canonicalUrl: core.url });

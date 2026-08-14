@@ -91,8 +91,90 @@ export const AgentRebindCommandSchema = z
 export const ModelAdapterKindSchema = z.enum(['OPENAI_COMPATIBLE']);
 export type ModelAdapterKind = z.infer<typeof ModelAdapterKindSchema>;
 
-export const ModelProcessingLocationSchema = z.enum(['LOCAL', 'REMOTE']);
-export type ModelProcessingLocation = z.infer<typeof ModelProcessingLocationSchema>;
+/** Sapilume's internal model roles (design §7.1) — never an external Agent's model. */
+export const ModelRoleSchema = z.enum(['LLM', 'EMBEDDING', 'RERANKER']);
+export type ModelRole = z.infer<typeof ModelRoleSchema>;
+export const MODEL_ROLES = ModelRoleSchema.options;
+
+/**
+ * The frozen remote destination policy of one model profile (design §7.1):
+ * scheme/host/port/base path/TLS/proxy/redirect/transport are pinned at save
+ * time; redirects are denied by default and any cross-origin, HTTPS→HTTP or
+ * route drift is refused before a request body is ever sent. Receipts never
+ * carry request bodies or API keys.
+ */
+export const ModelDestinationPolicySchema = z
+  .object({
+    scheme: z.literal('https'),
+    host: z.string().min(1).max(512),
+    port: z.number().int().min(1).max(65_535),
+    basePath: z.string().min(1).max(2_048),
+    tls: z.literal('required'),
+    proxy: z.literal('none'),
+    redirect: z.literal('deny'),
+    transport: z.literal('https-fetch/1'),
+  })
+  .strict();
+export type ModelDestinationPolicy = z.infer<typeof ModelDestinationPolicySchema>;
+
+/**
+ * Parses and freezes the destination of a remote model endpoint. The
+ * contract is HTTPS-only: no query, fragment or userinfo, a non-empty host
+ * and a path (defaulting to '/'). Anything else — every http URL, loopback
+ * http included — returns null. There is no LOCAL classification.
+ */
+export function freezeModelDestination(endpointUrl: string): ModelDestinationPolicy | null {
+  let url: URL;
+  try {
+    url = new URL(endpointUrl);
+  } catch {
+    return null;
+  }
+  if (url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  const host = url.hostname.toLowerCase();
+  if (host.length === 0) return null;
+  const parsed = ModelDestinationPolicySchema.safeParse({
+    scheme: 'https',
+    host,
+    port: url.port === '' ? 443 : Number(url.port),
+    basePath: url.pathname,
+    tls: 'required',
+    proxy: 'none',
+    redirect: 'deny',
+    transport: 'https-fetch/1',
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+/** The send-time drift check: the request URL must still equal the frozen destination. */
+export function modelDestinationMatches(
+  endpointUrl: string,
+  destination: ModelDestinationPolicy,
+): boolean {
+  const frozen = freezeModelDestination(endpointUrl);
+  return frozen !== null && canonicalModelDestinationJson(frozen) === canonicalModelDestinationJson(destination);
+}
+
+/** Fixed-key-order persisted form of one destination policy. */
+export function canonicalModelDestinationJson(destination: ModelDestinationPolicy): string {
+  return JSON.stringify({
+    scheme: destination.scheme,
+    host: destination.host,
+    port: destination.port,
+    basePath: destination.basePath,
+    tls: destination.tls,
+    proxy: destination.proxy,
+    redirect: destination.redirect,
+    transport: destination.transport,
+  });
+}
+
+export function parseModelDestinationJson(destinationJson: string): ModelDestinationPolicy {
+  return ModelDestinationPolicySchema.parse(JSON.parse(destinationJson));
+}
 
 export const CognitionModelProfileStateSchema = z.enum([
   'candidate',
@@ -103,22 +185,29 @@ export const CognitionModelProfileStateSchema = z.enum([
 export type CognitionModelProfileState = z.infer<typeof CognitionModelProfileStateSchema>;
 
 /**
- * Non-secret CognitionModelProfile state (design §8.3). The secret lives only
- * in the SecureCredentialStore; the database carries its account reference
- * and irreversible fingerprint. Editing provider/model/location bumps the
- * generation so older scoped grants stop matching.
+ * Non-secret CognitionModelProfile state (design §7.1). One profile belongs
+ * to exactly one SapilumeModelRole; the secret lives only in the
+ * SecureCredentialStore. Editing provider/model/endpoint bumps the
+ * generation so older scoped grants stop matching. timeout/batch/cost stay
+ * null until the role's first real consumer declares them; the capability
+ * fingerprint records what the synthetic smoke proved.
  */
 export const CognitionModelProfileSchema = z
   .object({
     profileId: z.string().min(1),
+    role: ModelRoleSchema,
     adapterKind: ModelAdapterKindSchema,
     endpointUrl: z.string().min(1),
     modelId: z.string().min(1),
-    processingLocation: ModelProcessingLocationSchema,
+    destination: ModelDestinationPolicySchema,
     credentialRef: z.string().min(1).nullable(),
     credentialFingerprint: z.string().min(1).nullable(),
     inputBudgetTokens: z.number().int().min(1),
     outputBudgetTokens: z.number().int().min(1),
+    timeoutMs: z.number().int().min(1).nullable(),
+    batchSize: z.number().int().min(1).nullable(),
+    costCeilingMicrounits: z.number().int().nonnegative().nullable(),
+    capabilityFingerprint: z.string().min(1).nullable(),
     state: CognitionModelProfileStateSchema,
     generation: z.number().int().min(1),
     createdAtMs: z.number().int().nonnegative(),
@@ -135,34 +224,3 @@ export const CognitionModelProfileSchema = z
     }
   });
 export type CognitionModelProfile = z.infer<typeof CognitionModelProfileSchema>;
-
-const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
-
-/**
- * Endpoint classification (implementation plan §9.3): no query, fragment or
- * userinfo; loopback literals are LOCAL; every other host is REMOTE and must
- * use HTTPS. Returns null for anything outside that contract.
- */
-export function classifyModelEndpoint(endpointUrl: string): {
-  processingLocation: ModelProcessingLocation;
-} | null {
-  let url: URL;
-  try {
-    url = new URL(endpointUrl);
-  } catch {
-    return null;
-  }
-  if (url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') {
-    return null;
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    return null;
-  }
-  if (LOOPBACK_HOSTNAMES.has(url.hostname.toLowerCase())) {
-    return { processingLocation: 'LOCAL' };
-  }
-  if (url.protocol !== 'https:') {
-    return null;
-  }
-  return { processingLocation: 'REMOTE' };
-}

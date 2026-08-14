@@ -105,13 +105,13 @@ describe('sapilume-global-v1 migration family', () => {
     expect(basename(defaultMigrationsDir)).toBe('global-migrations');
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 13,
+      schema_version: 14,
     });
 
     const ledger = database.all<{
@@ -119,7 +119,7 @@ describe('sapilume-global-v1 migration family', () => {
       name: string;
       sha256: string;
     }>('SELECT version, name, sha256 FROM sl_schema_migrations ORDER BY version');
-    expect(ledger).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((version) => {
+    expect(ledger).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((version) => {
       const suffix = version === 1 ? 'global_baseline'
         : version === 2 ? 'source_contract'
           : version === 3 ? 'cognition_context_contract'
@@ -132,7 +132,8 @@ describe('sapilume-global-v1 migration family', () => {
                         : version === 10 ? 'native_locator_contract'
                           : version === 11 ? 'directory_binding_contract'
                             : version === 12 ? 'conversation_history_contract'
-                              : 'human_readable_export_contract';
+                              : version === 13 ? 'human_readable_export_contract'
+                                : 'role_aware_model_profile_contract';
       const name = `${String(version).padStart(4, '0')}_${suffix}.sql`;
       return {
         version,
@@ -496,7 +497,7 @@ describe('sapilume-global-v1 migration family', () => {
          ('operation-b', 'received', 10, 10, 10)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
     expect(database.all(
       `SELECT command_id, target_cognition_id, final_result, final_detail_code,
               finalized_at_ms IS NOT NULL AS finalized
@@ -557,6 +558,226 @@ describe('sapilume-global-v1 migration family', () => {
          '{"kind":"COGNITION_ID","cognitionId":"cognition-1"}', 'cognition-1', 11
        )`,
     )).toThrow(/UNIQUE/);
+  });
+
+  it('migrates REMOTE profiles to role-aware destinations and zeroes LOCAL semantics (0014)', () => {
+    const v13Directory = temporaryDirectory();
+    for (const name of [
+      '0001_global_baseline.sql',
+      '0002_source_contract.sql',
+      '0003_cognition_context_contract.sql',
+      '0004_projection_hive_cache_contract.sql',
+      '0005_web_discovery_contract.sql',
+      '0006_garden_summary_contract.sql',
+      '0007_cognition_batch_head_contract.sql',
+      '0008_data_use_scope_v2_contract.sql',
+      '0009_source_representation_contract.sql',
+      '0010_native_locator_contract.sql',
+      '0011_directory_binding_contract.sql',
+      '0012_conversation_history_contract.sql',
+      '0013_human_readable_export_contract.sql',
+    ]) {
+      copyFileSync(join(defaultMigrationsDir, name), join(v13Directory, name));
+    }
+    const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
+    expect(runMigrations(database, v13Directory)).toEqual(
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+    );
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(
+      `INSERT INTO uc_cognition_model_profiles (
+         profile_id, adapter_kind, endpoint_url, model_id, processing_location,
+         credential_ref, credential_fingerprint, input_budget_tokens,
+         output_budget_tokens, state, generation, created_at_ms, updated_at_ms
+       ) VALUES
+         ('profile-remote', 'OPENAI_COMPATIBLE', 'https://models.example.com:8443/v1/chat/completions',
+          'qwen3', 'REMOTE', 'cred-ref-1', 'sha256:aa', 4096, 1024, 'active', 3, 10, 20),
+         ('profile-ipv6', 'OPENAI_COMPATIBLE', 'https://[2001:db8::1]:8443/v1/chat/completions',
+          'qwen3', 'REMOTE', NULL, NULL, 4096, 1024, 'candidate', 1, 12, 22),
+         ('profile-idn', 'OPENAI_COMPATIBLE', 'https://mödels.example.com/v1/chat/completions',
+          'qwen3', 'REMOTE', 'cred-idn', 'sha256:bb', 4096, 1024, 'candidate', 1, 13, 23),
+         ('profile-empty-port', 'OPENAI_COMPATIBLE', 'https://models.example.com:/v1/chat/completions',
+          'qwen3', 'REMOTE', 'cred-ep', 'sha256:cc', 4096, 1024, 'candidate', 1, 14, 24),
+         ('profile-bad-host', 'OPENAI_COMPATIBLE', 'https://:8443/v1/chat/completions',
+          'qwen3', 'REMOTE', NULL, NULL, 4096, 1024, 'candidate', 1, 15, 25),
+         ('profile-local', 'OPENAI_COMPATIBLE', 'http://127.0.0.1:11434/v1/chat/completions',
+          'ollama', 'LOCAL', 'cred-local', 'sha256:dd', 4096, 1024, 'candidate', 1, 11, 21)`,
+    );
+    const localScope =
+      '{"agent":{"mode":"ANY"},"source":{"mode":"ANY"},"operation":{"mode":"ANY"},' +
+      '"processingLocation":{"mode":"EXACT","value":"LOCAL"},"provider":{"mode":"ANY"},' +
+      '"profileGeneration":{"mode":"ANY"},"binding":{"mode":"ANY"}}';
+    const remoteScope = localScope.replace('"LOCAL"', '"REMOTE"');
+    database.run(
+      `INSERT INTO dl_data_use_grants (
+         permission_id, use_kind, user_id, scope_json, state, generation,
+         retention_policy, created_at_ms, updated_at_ms
+       ) VALUES
+         ('grant-local', 'MODEL_PROCESSING', 'user-1', ?, 'granted', 1, 'KEEP_UNTIL_USER_DELETES', 1, 1),
+         ('grant-remote', 'MODEL_PROCESSING', 'user-1', ?, 'granted', 1, 'KEEP_UNTIL_USER_DELETES', 1, 1)`,
+      localScope,
+      remoteScope,
+    );
+    database.run(
+      `INSERT INTO cg_triggers (
+         trigger_id, kind, observed_deletion_generation, processor_version, priority, created_at_ms
+       ) VALUES ('trigger-1', 'EXPLICIT_COMMAND', 0, 'migration-test', 1, 1)`,
+    );
+    database.run(
+      `INSERT INTO cg_operations (
+         operation_id, trigger_id, state, input_digest, permission_snapshot_json,
+         created_at_ms, updated_at_ms, terminal_at_ms
+       ) VALUES
+       (
+         'operation-1', 'trigger-1', 'completed', 'sha256:migration-terminal',
+         '{"generation":1,"matchedPermissionIds":["grant-local"],"providerId":"profile-local",' ||
+         '"profileGeneration":1,"processingLocation":"LOCAL"}',
+         1, 1, 1
+       ),
+       (
+         'operation-2', 'trigger-1', 'retry_pending', 'sha256:migration-live',
+         '{"generation":1,"matchedPermissionIds":["grant-local"],"providerId":"profile-local",' ||
+         '"profileGeneration":1,"processingLocation":"LOCAL"}',
+         2, 3, NULL
+       )`,
+    );
+    database.run(
+      `INSERT INTO cg_explicit_commands (
+         command_id, operation_id, channel, command_kind, command_text,
+         caller_idempotency_key, created_at_ms
+       ) VALUES ('command-2', 'operation-2', 'BROWSER', 'REMEMBER', 'remember this', 'migration-2', 2)`,
+    );
+    database.run(
+      `INSERT INTO cg_model_calls (
+         model_call_id, operation_id, round_no, http_attempts, repair_used,
+         latency_ms, status, error_code, created_at_ms
+       ) VALUES ('model-call-1', 'operation-1', 1, 1, 0, 10, 'SUCCEEDED', NULL, 1)`,
+    );
+
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14]);
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+
+    expect(database.all(
+      `SELECT profile_id, model_role, state, generation, timeout_ms, batch_size,
+              cost_ceiling_microunits, capability_fingerprint
+       FROM uc_cognition_model_profiles ORDER BY profile_id`,
+    )).toEqual([
+      {
+        profile_id: 'profile-ipv6',
+        model_role: 'LLM',
+        state: 'candidate',
+        generation: 1,
+        timeout_ms: null,
+        batch_size: null,
+        cost_ceiling_microunits: null,
+        capability_fingerprint: null,
+      },
+      {
+        profile_id: 'profile-remote',
+        model_role: 'LLM',
+        state: 'active',
+        generation: 3,
+        timeout_ms: null,
+        batch_size: null,
+        cost_ceiling_microunits: null,
+        capability_fingerprint: null,
+      },
+    ]);
+    // The bracketed IPv6 literal migrates with its bracket-aware host and port.
+    expect(database.get(
+      `SELECT destination_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-ipv6'`,
+    )).toEqual({
+      destination_json:
+        '{"scheme":"https","host":"[2001:db8::1]","port":8443,' +
+        '"basePath":"/v1/chat/completions","tls":"required","proxy":"none",' +
+        '"redirect":"deny","transport":"https-fetch/1"}',
+    });
+    // IDN/empty-port/malformed/LOCAL rows are honestly deleted, and every
+    // deleted row with a credential leaves a PENDING cleanup operation.
+    expect(database.all(
+      `SELECT cleanup_id, service, account, owner_kind, owner_id, status, attempt_count
+       FROM uc_credential_cleanup_operations ORDER BY cleanup_id`,
+    )).toEqual([
+      {
+        cleanup_id: 'migration-0014:profile-empty-port',
+        service: 'com.sapilume.cognition-model.llm',
+        account: 'cred-ep',
+        owner_kind: 'MODEL_PROFILE',
+        owner_id: 'profile-empty-port',
+        status: 'PENDING',
+        attempt_count: 0,
+      },
+      {
+        cleanup_id: 'migration-0014:profile-idn',
+        service: 'com.sapilume.cognition-model.llm',
+        account: 'cred-idn',
+        owner_kind: 'MODEL_PROFILE',
+        owner_id: 'profile-idn',
+        status: 'PENDING',
+        attempt_count: 0,
+      },
+      {
+        cleanup_id: 'migration-0014:profile-local',
+        service: 'com.sapilume.cognition-model.llm',
+        account: 'cred-local',
+        owner_kind: 'MODEL_PROFILE',
+        owner_id: 'profile-local',
+        status: 'PENDING',
+        attempt_count: 0,
+      },
+    ]);
+    expect(database.get(
+      `SELECT destination_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-remote'`,
+    )).toEqual({
+      destination_json:
+        '{"scheme":"https","host":"models.example.com","port":8443,' +
+        '"basePath":"/v1/chat/completions","tls":"required","proxy":"none",' +
+        '"redirect":"deny","transport":"https-fetch/1"}',
+    });
+    expect(database.get<{ sql: string }>(
+      `SELECT sql FROM sqlite_schema WHERE type = 'index'
+       AND name = 'uc_cognition_model_profiles_single_active'`,
+    )?.sql).toContain('model_role');
+    expect(database.get<{ sql: string }>(
+      `SELECT sql FROM sqlite_schema WHERE type = 'table'
+       AND name = 'uc_cognition_model_profiles'`,
+    )?.sql).not.toContain('processing_location');
+
+    expect(database.all(
+      `SELECT permission_id FROM dl_data_use_grants ORDER BY permission_id`,
+    )).toEqual([{ permission_id: 'grant-remote' }]);
+    const localSnapshot =
+      '{"generation":1,"matchedPermissionIds":["grant-local"],"providerId":"profile-local",' +
+      '"profileGeneration":1,"processingLocation":"LOCAL"}';
+    expect(database.get(
+      `SELECT state, permission_snapshot_json, failure_code
+       FROM cg_operations WHERE operation_id = 'operation-1'`,
+    )).toEqual({
+      state: 'completed',
+      permission_snapshot_json: localSnapshot,
+      failure_code: null,
+    });
+    expect(database.get(
+      `SELECT state, permission_snapshot_json, failure_code, claim_token, terminal_at_ms
+       FROM cg_operations WHERE operation_id = 'operation-2'`,
+    )).toEqual({
+      state: 'failed',
+      permission_snapshot_json: localSnapshot,
+      failure_code: 'MODEL_PROFILE_SNAPSHOT_STALE_MIGRATION',
+      claim_token: null,
+      terminal_at_ms: 3,
+    });
+    expect(database.get(
+      `SELECT final_result, final_detail_code, finalized_at_ms
+       FROM cg_explicit_commands WHERE command_id = 'command-2'`,
+    )).toEqual({
+      final_result: 'FAILED',
+      final_detail_code: 'MODEL_PROFILE_SNAPSHOT_STALE_MIGRATION',
+      finalized_at_ms: 3,
+    });
+    expect(database.get(
+      `SELECT model_role FROM cg_model_calls WHERE model_call_id = 'model-call-1'`,
+    )).toEqual({ model_role: 'INTERPRETATION' });
   });
 
   it('upgrades an existing v1 database atomically without changing the published v1 migration', () => {
@@ -749,8 +970,8 @@ describe('sapilume-global-v1 migration family', () => {
       ),
     };
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 13 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 14 });
     expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
       { version: 1 },
       { version: 2 },
@@ -765,6 +986,7 @@ describe('sapilume-global-v1 migration family', () => {
       { version: 11 },
       { version: 12 },
       { version: 13 },
+      { version: 14 },
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'se_source_folders'"))
@@ -1197,7 +1419,7 @@ describe('sapilume-global-v1 migration family', () => {
        VALUES ('revision-chat', 'source-chat', 1, 'USER_PROMPT_SUBMITTED', 'COMPLETE', 1, 0, 10)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([9, 10, 11, 12, 13]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([9, 10, 11, 12, 13, 14]);
 
     const representations = database.all<{
       source_revision_id: string;

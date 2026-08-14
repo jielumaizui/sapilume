@@ -51,10 +51,8 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
             .listCognitionModelProfiles()
             .find((candidate) => candidate.profileId === provider.value);
           if (profile === undefined) throw new ModelProfileUnknown(provider.value);
-          if (
-            profile.processingLocation !== processingLocation.value
-            || profile.generation !== profileGeneration.value
-          ) {
+          // processingLocation.value is REMOTE by enum; generation drift is the conflict.
+          if (profile.generation !== profileGeneration.value) {
             throw new ModelProfileGenerationConflict(profile.profileId);
           }
         }

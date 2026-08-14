@@ -204,6 +204,8 @@ export class CognitionModelTransientFailure extends Error {
 export type CognitionModelPermanentCode =
   | 'MODEL_ENDPOINT_INVALID'
   | 'MODEL_ENDPOINT_REDIRECT'
+  | 'MODEL_DESTINATION_DRIFT'
+  | 'MODEL_PROFILE_SNAPSHOT_STALE'
   | 'MODEL_HTTP_PERMANENT'
   | 'MODEL_RESPONSE_TOO_LARGE'
   | 'MODEL_OUTPUT_INVALID';

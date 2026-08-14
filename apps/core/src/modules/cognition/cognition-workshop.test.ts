@@ -25,6 +25,8 @@ const process: CognitionWorkshopProcessPage = {
       processingLocation: 'REMOTE',
       providerId: 'SECRET_PROVIDER',
       profileGeneration: 1,
+      destinationFingerprint: `sha256:${'d'.repeat(64)}`,
+      capabilityFingerprint: `sha256:${'c'.repeat(64)}`,
     },
     interpretationRounds: 1,
     retryCount: 0,

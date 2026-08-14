@@ -44,7 +44,6 @@ import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { CognitionModelConfiguration } from '../modules/cognition/cognition-model-port.js';
 import { Cognition } from '../modules/cognition/cognition.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition-configuration.js';
-import type { CognitionModelResolution } from '../modules/cognition/cognition-persistence-contract.js';
 import {
   COGNITION_COMMAND_TEXT_MAX_CHARS,
   COGNITION_EVIDENCE_WAIT_MAX_MS,
@@ -54,7 +53,14 @@ import { DistillationConfiguration } from '../modules/cognition/distillation-con
 import { SqliteCognitionLexicalStore } from '../support/lexical-index/cognition-lexical-store.js';
 import { CognitionLexicalIndex } from '../support/lexical-index/cognition-lexical-index.js';
 import { detectExplicitCognitionIntent } from '../application/explicit-intent.js';
-import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
+import {
+  OpenAiCompatibleCognitionModelAdapter,
+  type ModelTransport,
+} from '../adapters/cognition-model/openai-compatible-adapter.js';
+import {
+  type ModelDestinationPolicy,
+} from '../modules/user-control/user-control-contract.js';
+import { createCognitionModelResolver } from './cognition-model-resolver.js';
 import { ApplicationCommandRouter } from '../application/application-command-router.js';
 import { SourceIngestion } from '../application/source-ingestion.js';
 import { SourceDeletionCommandCoordinator } from '../application/source-deletion-command.js';
@@ -141,6 +147,11 @@ export interface CoreStackDeps {
    * adapter; in-process harnesses inject a synthetic reader here.
    */
   conversationHistoryReaders?: readonly ConversationHistoryReader[] | undefined;
+  /**
+   * P2-02A test seam: an injected model transport (loopback HTTPS harness).
+   * Production never sets this; the adapter then uses global fetch.
+   */
+  modelTransport?: ModelTransport | undefined;
 }
 
 export { recordActivityWithAttention } from '../support/activity-log-support.js';
@@ -306,7 +317,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     activeModelBudgets: () => {
       const active = userControl
         .listCognitionModelProfiles()
-        .find((profile) => profile.state === 'active');
+        .find((profile) => profile.role === 'LLM' && profile.state === 'active');
       return active === undefined
         ? null
         : {
@@ -324,15 +335,19 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   );
   // F1-05 (plan §9.5): the shared attempt budget and the structured repair
   // bound are real configuration values consumed per adapter construction.
+  // P2-02A: the frozen destination policy travels with the profile; the
+  // transport stays the production default unless a harness injects one.
   const adapterFactory = (input: {
     endpointUrl: string;
     modelId: string;
     credentialSecret: string | null;
+    destination: ModelDestinationPolicy;
     inputBudgetTokens: number;
     outputBudgetTokens: number;
   }): OpenAiCompatibleCognitionModelAdapter =>
     new OpenAiCompatibleCognitionModelAdapter({
       ...input,
+      ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
       totalAttempts: configurationCatalog.effectiveModelTotalAttempts(),
       maxStructuredRepairs: configurationCatalog.effectiveModelStructuredRepairs(),
     });
@@ -393,33 +408,12 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     workshopRepository: new CognitionWorkshopStore(database, cognitionRepository),
     sourceEvidence,
     dataLifecycle,
-    modelResolver: async (): Promise<CognitionModelResolution | null> => {
-      const active = userControl
-        .listCognitionModelProfiles()
-        .find((profile) => profile.state === 'active');
-      if (active === undefined) {
-        return null;
-      }
-      const credentialSecret =
-        active.credentialRef === null
-          ? null
-          : await deps.credentials.read(LLM_PROFILE_CREDENTIAL_SERVICE, active.credentialRef);
-      if (active.credentialRef !== null && credentialSecret === null) {
-        return null;
-      }
-      return {
-        adapter: adapterFactory({
-          endpointUrl: active.endpointUrl,
-          modelId: active.modelId,
-          credentialSecret,
-          inputBudgetTokens: active.inputBudgetTokens,
-          outputBudgetTokens: active.outputBudgetTokens,
-        }),
-        profileId: active.profileId,
-        profileGeneration: active.generation,
-        processingLocation: active.processingLocation,
-      };
-    },
+    modelResolver: createCognitionModelResolver({
+      profiles: () => userControl.listCognitionModelProfiles(),
+      readCredential: (credentialRef) =>
+        deps.credentials.read(LLM_PROFILE_CREDENTIAL_SERVICE, credentialRef),
+      adapterFor: adapterFactory,
+    }),
     configuration: cognitionConfiguration,
     distillation: distillationConfiguration,
     relationCandidates: lexicalIndex,

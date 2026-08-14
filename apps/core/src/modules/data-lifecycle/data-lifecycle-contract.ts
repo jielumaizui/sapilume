@@ -11,7 +11,9 @@ export const DataUseKindSchema = z.enum([
 export type DataUseKind = z.infer<typeof DataUseKindSchema>;
 export const DATA_USE_KINDS = DataUseKindSchema.options;
 
-export const ProcessingLocationSchema = z.enum(['LOCAL', 'REMOTE']);
+// Model processing is remote-only (P2-02A): the LOCAL processing kind is
+// deleted, and the schema zeroes any LOCAL-scoped grant row.
+export const ProcessingLocationSchema = z.enum(['REMOTE']);
 export type ProcessingLocation = z.infer<typeof ProcessingLocationSchema>;
 
 export const DataUseRetentionPolicySchema = z.enum(['KEEP_UNTIL_USER_DELETES']);

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import type { LlmModelProfileView } from '@sapilume/core/control-center/user-control-contract';
+import { useState } from 'react';
+import type { ModelProfileView } from '@sapilume/core/control-center/user-control-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
@@ -8,14 +8,18 @@ import { translate as t } from '../../i18n';
 import styles from './settings.module.css';
 
 /**
- * The F1-04 LLM model card (design §22.3/22.4): the same card surface with a
- * 3px sky semantic bar and a text+icon state badge. The user walks candidate
- * → synthetic smoke → activate; failures render in place; the secret is
- * write-only; a REMOTE profile explains its exact grant requirement. There
- * are deliberately no Embedding/Reranker controls (no real consumer in F1).
+ * The LLM model role card (P2-02A): the shared role-card surface with a 3px
+ * sky semantic bar and a text+icon state badge. The user walks candidate →
+ * synthetic smoke → activate; failures render in place; the secret is
+ * write-only; an active profile explains its exact remote grant requirement
+ * and the frozen destination. EMBEDDING/RERANKER render the honest
+ * unconfigured card (ModelRoleUnavailableCard) until their first consumer.
  */
-export function ModelProfileCard({ locale }: { locale: Locale }) {
-  const [profile, setProfile] = useState<LlmModelProfileView | null | undefined>(undefined);
+export function ModelProfileCard({ locale, initialProfile }: {
+  locale: Locale;
+  initialProfile: ModelProfileView | null;
+}) {
+  const [profile, setProfile] = useState<ModelProfileView | null | undefined>(initialProfile);
   const [endpointUrl, setEndpointUrl] = useState('');
   const [modelId, setModelId] = useState('');
   const [inputBudgetTokens, setInputBudgetTokens] = useState('4096');
@@ -26,7 +30,7 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
   const [error, setError] = useState<unknown | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const applyProfile = (next: LlmModelProfileView | null) => {
+  const applyProfile = (next: ModelProfileView | null) => {
     setProfile(next);
     if (next !== null) {
       setEndpointUrl(next.endpointUrl);
@@ -35,16 +39,6 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
       setOutputBudgetTokens(String(next.outputBudgetTokens));
     }
   };
-
-  useEffect(() => {
-    void (async () => {
-      try {
-        applyProfile(await userControlClient.llmModelProfile());
-      } catch (failure) {
-        setError(() => failure);
-      }
-    })();
-  }, []);
 
   const run = async (action: string, operation: () => Promise<void>) => {
     setBusy(action);
@@ -108,7 +102,7 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
     run('grant', async () => {
       if (profile === null || profile === undefined) return;
       await dataLifecycleClient.grantDataUse('MODEL_PROCESSING', {
-        processingLocation: profile.processingLocation,
+        processingLocation: 'REMOTE',
         providerId: profile.profileId,
         profileGeneration: profile.generation,
       });
@@ -116,12 +110,12 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
       setNotice(t('settingsModelGrantSaved', locale));
     });
 
-  const stateText = (state: LlmModelProfileView['state']): string => {
+  const stateText = (state: ModelProfileView['state']): string => {
     if (state === 'verified') return t('settingsModelStateVerified', locale);
     if (state === 'active') return t('settingsModelStateActive', locale);
     return t('settingsModelStateCandidate', locale);
   };
-  const stateIcon = (state: LlmModelProfileView['state']): string => {
+  const stateIcon = (state: ModelProfileView['state']): string => {
     if (state === 'verified') return '◐';
     if (state === 'active') return '●';
     return '○';
@@ -152,7 +146,7 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
               aria-label={t('settingsModelEndpointLabel', locale)}
               type="text"
               value={endpointUrl}
-              placeholder="http://localhost:11434/v1/chat/completions"
+              placeholder="https://models.example.com/v1/chat/completions"
               onChange={(event) => setEndpointUrl(event.target.value)}
             />
           </label>
@@ -252,20 +246,19 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
                 <span aria-hidden="true">{stateIcon(profile.state)} </span>
                 {t('settingsModelFacts', locale)
                   .replace('{state}', stateText(profile.state))
-                  .replace('{location}', profile.processingLocation)
+                  .replace('{destination}', `${profile.destination.host}:${profile.destination.port}`)
                   .replace('{generation}', String(profile.generation))}
                 {profile.verifiedAtMs !== null
                   ? ` · ${t('settingsModelVerifiedAt', locale).replace('{time}', new Date(profile.verifiedAtMs).toLocaleString())}`
                   : ''}
               </p>
             ) : null}
-            {profile !== null && profile.processingLocation === 'REMOTE' && profile.state !== 'active' ? (
+            {profile !== null && profile.state !== 'active' ? (
               <p className={styles.scopeHint} data-testid="model-remote-grant-notice">
                 {t('settingsModelRemoteGrantNotice', locale)}
               </p>
             ) : null}
             {profile !== null &&
-            profile.processingLocation === 'REMOTE' &&
             profile.state === 'active' &&
             profile.remoteProcessingGranted === false ? (
               <p className={styles.scopeHint} data-testid="model-remote-grant-required">
@@ -276,30 +269,10 @@ export function ModelProfileCard({ locale }: { locale: Locale }) {
               </p>
             ) : null}
             {profile !== null &&
-            profile.processingLocation === 'REMOTE' &&
             profile.state === 'active' &&
             profile.remoteProcessingGranted === true ? (
               <p className={styles.scopeHint} data-testid="model-remote-granted">
                 {t('settingsModelRemoteGranted', locale)}
-              </p>
-            ) : null}
-            {profile !== null &&
-            profile.processingLocation === 'LOCAL' &&
-            profile.state === 'active' &&
-            profile.localProcessingGranted === false ? (
-              <p className={styles.scopeHint} data-testid="model-local-grant-required">
-                {t('settingsModelLocalGrantRequired', locale)}{' '}
-                <button type="button" disabled={busy !== null} onClick={() => void grantProcessing()}>
-                  {t('settingsModelGrantAction', locale)}
-                </button>
-              </p>
-            ) : null}
-            {profile !== null &&
-            profile.processingLocation === 'LOCAL' &&
-            profile.state === 'active' &&
-            profile.localProcessingGranted === true ? (
-              <p className={styles.scopeHint} data-testid="model-local-granted">
-                {t('settingsModelLocalGranted', locale)}
               </p>
             ) : null}
             {notice !== null ? <p className={styles.success}>{notice}</p> : null}

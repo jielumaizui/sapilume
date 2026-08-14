@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
+  canonicalModelDestinationJson,
   CognitionModelProfileSchema,
+  parseModelDestinationJson,
   type CognitionModelProfile,
 } from '../../modules/user-control/user-control-contract.js';
 import { UserControlStateCorrupt } from '../../modules/user-control/user-control.js';
@@ -9,23 +11,29 @@ import type { SqliteDatabase } from './database.js';
 
 interface ProfileRow {
   profile_id: string;
+  model_role: string;
   adapter_kind: string;
   endpoint_url: string;
   model_id: string;
-  processing_location: string;
+  destination_json: string;
   credential_ref: string | null;
   credential_fingerprint: string | null;
   input_budget_tokens: number;
   output_budget_tokens: number;
+  timeout_ms: number | null;
+  batch_size: number | null;
+  cost_ceiling_microunits: number | null;
+  capability_fingerprint: string | null;
   state: string;
   generation: number;
   created_at_ms: number;
   updated_at_ms: number;
 }
 
-const PROFILE_SELECT = `SELECT profile_id, adapter_kind, endpoint_url, model_id,
-       processing_location, credential_ref, credential_fingerprint,
-       input_budget_tokens, output_budget_tokens, state,
+const PROFILE_SELECT = `SELECT profile_id, model_role, adapter_kind, endpoint_url, model_id,
+       destination_json, credential_ref, credential_fingerprint,
+       input_budget_tokens, output_budget_tokens, timeout_ms, batch_size,
+       cost_ceiling_microunits, capability_fingerprint, state,
        generation, created_at_ms, updated_at_ms
   FROM uc_cognition_model_profiles`;
 
@@ -47,19 +55,25 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
   insertProfile(profile: CognitionModelProfile): void {
     const result = this.db.run(
       `INSERT INTO uc_cognition_model_profiles (
-         profile_id, adapter_kind, endpoint_url, model_id, processing_location,
+         profile_id, model_role, adapter_kind, endpoint_url, model_id, destination_json,
          credential_ref, credential_fingerprint, input_budget_tokens,
-         output_budget_tokens, state, generation, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         output_budget_tokens, timeout_ms, batch_size, cost_ceiling_microunits,
+         capability_fingerprint, state, generation, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       profile.profileId,
+      profile.role,
       profile.adapterKind,
       profile.endpointUrl,
       profile.modelId,
-      profile.processingLocation,
+      canonicalModelDestinationJson(profile.destination),
       profile.credentialRef,
       profile.credentialFingerprint,
       profile.inputBudgetTokens,
       profile.outputBudgetTokens,
+      profile.timeoutMs,
+      profile.batchSize,
+      profile.costCeilingMicrounits,
+      profile.capabilityFingerprint,
       profile.state,
       profile.generation,
       profile.createdAtMs,
@@ -81,7 +95,7 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
     profileId: string;
     endpointUrl: string;
     modelId: string;
-    processingLocation: 'LOCAL' | 'REMOTE';
+    destinationJson: string;
     credentialRef: string | null;
     credentialFingerprint: string | null;
     inputBudgetTokens: number;
@@ -92,14 +106,15 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
     return this.db.transaction(() => {
       const result = this.db.run(
         `UPDATE uc_cognition_model_profiles
-         SET endpoint_url = ?, model_id = ?, processing_location = ?,
+         SET endpoint_url = ?, model_id = ?, destination_json = ?,
              credential_ref = ?, credential_fingerprint = ?,
              input_budget_tokens = ?, output_budget_tokens = ?,
-             state = 'candidate', generation = generation + 1, updated_at_ms = ?
+             state = 'candidate', generation = generation + 1, updated_at_ms = ?,
+             capability_fingerprint = NULL
          WHERE profile_id = ? AND state IN ('candidate', 'verified', 'active') AND generation = ?`,
         input.endpointUrl,
         input.modelId,
-        input.processingLocation,
+        input.destinationJson,
         input.credentialRef,
         input.credentialFingerprint,
         input.inputBudgetTokens,
@@ -128,12 +143,14 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
     profileId: string;
     expectedGeneration: number;
     smokedAtMs: number;
+    capabilityFingerprint: string;
   }): boolean {
     const result = this.db.run(
       `UPDATE uc_cognition_model_profiles
-       SET state = 'verified', updated_at_ms = ?
+       SET state = 'verified', updated_at_ms = ?, capability_fingerprint = ?
        WHERE profile_id = ? AND state IN ('candidate', 'verified') AND generation = ?`,
       input.smokedAtMs,
+      input.capabilityFingerprint,
       input.profileId,
       input.expectedGeneration,
     );
@@ -148,9 +165,12 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
    */
   activateProfile(input: { profileId: string; expectedGeneration: number }): boolean {
     return this.db.transaction(() => {
+      const role = this.findProfileById(input.profileId)?.role;
+      if (role === undefined) throw new UserControlStateCorrupt();
       this.db.run(
         `UPDATE uc_cognition_model_profiles SET state = 'retired'
-         WHERE state = 'active' AND profile_id != ?`,
+         WHERE state = 'active' AND model_role = ? AND profile_id != ?`,
+        role,
         input.profileId,
       );
       const result = this.db.run(
@@ -310,14 +330,19 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
   private toProfile(row: ProfileRow): CognitionModelProfile {
     const parsed = CognitionModelProfileSchema.safeParse({
       profileId: row.profile_id,
+      role: row.model_role,
       adapterKind: row.adapter_kind,
       endpointUrl: row.endpoint_url,
       modelId: row.model_id,
-      processingLocation: row.processing_location,
+      destination: parseModelDestinationJson(row.destination_json),
       credentialRef: row.credential_ref,
       credentialFingerprint: row.credential_fingerprint,
       inputBudgetTokens: row.input_budget_tokens,
       outputBudgetTokens: row.output_budget_tokens,
+      timeoutMs: row.timeout_ms,
+      batchSize: row.batch_size,
+      costCeilingMicrounits: row.cost_ceiling_microunits,
+      capabilityFingerprint: row.capability_fingerprint,
       state: row.state,
       generation: row.generation,
       createdAtMs: row.created_at_ms,

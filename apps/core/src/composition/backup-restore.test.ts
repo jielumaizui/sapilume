@@ -224,6 +224,16 @@ describe('global backup restore reconciliation', () => {
     const credentials = new InMemorySecureCredentialStore();
     const archiveDir = temporaryDirectory();
     const archive = seededDatabase(archiveDir, 'archive-installation', 'granted');
+    archive.db.run(`INSERT INTO uc_cognition_model_profiles
+      (profile_id,model_role,adapter_kind,endpoint_url,model_id,destination_json,
+       credential_ref,credential_fingerprint,input_budget_tokens,output_budget_tokens,
+       timeout_ms,batch_size,cost_ceiling_microunits,capability_fingerprint,
+       state,generation,created_at_ms,updated_at_ms)
+      VALUES ('profile-archive','LLM','OPENAI_COMPATIBLE',
+       'https://models.example.com/v1/chat/completions','qwen3',
+       '{"scheme":"https","host":"models.example.com","port":443,"basePath":"/v1/chat/completions","tls":"required","proxy":"none","redirect":"deny","transport":"https-fetch/1"}',
+       'cred-archive','sha256:aa',4096,1024,NULL,NULL,NULL,'sha256:ff',
+       'active',1,1,1)`);
     const backup = await createBackup(
       { ...deps(archiveDir, credentials), installationId: 'archive-installation' },
       archive.db,
@@ -238,6 +248,17 @@ describe('global backup restore reconciliation', () => {
     });
     expect(result.outcome).toBe('default-deny');
     expect(staged.stagingDb.get('SELECT count(*) AS count FROM dl_data_use_grants')).toEqual({ count: 0 });
+    // Default-deny demotes the archived profile to an uncredentialed
+    // candidate; the archived capability fingerprint never survives (P2-02A m2).
+    expect(staged.stagingDb.get(
+      `SELECT state, credential_ref, credential_fingerprint, capability_fingerprint
+       FROM uc_cognition_model_profiles WHERE profile_id = 'profile-archive'`,
+    )).toEqual({
+      state: 'candidate',
+      credential_ref: null,
+      credential_fingerprint: null,
+      capability_fingerprint: null,
+    });
     expect(staged.stagingDb.get('SELECT installation_id FROM app_installations')).toEqual({
       installation_id: 'new-installation',
     });

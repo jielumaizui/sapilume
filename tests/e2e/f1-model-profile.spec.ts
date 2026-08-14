@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { createServer as createHttpServer, type Server } from 'node:http';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer as createHttpServer, type Server } from 'node:https';
 import { createServer as createTcpServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,10 +9,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * F1-04 E2E: the Settings model card walks candidate → synthetic smoke →
- * activate against a local contract server over real loopback TCP; failures
- * render in place; a REMOTE candidate explains its exact grant requirement.
- * Everything runs against a temporary data dir and synthetic input only.
+ * P2-02A E2E: the Settings LLM role card walks candidate → synthetic smoke →
+ * activate against a loopback contract server over real TLS (the Core trusts
+ * the test-only fixture certificate through the injected model transport);
+ * failures render in place; a remote candidate explains its exact grant
+ * requirement; a non-HTTPS endpoint is refused. Temporary data dir and
+ * synthetic input only.
  */
 
 let dataDir: string;
@@ -25,6 +27,20 @@ const credentialBrokerScript = fileURLToPath(
   new URL('./credential-broker.mjs', import.meta.url),
 );
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
+
+// P2-02A: model contract servers run over real loopback TLS with the
+// checked-in test-only certificate; the Core trusts it through the injected
+// e2e model transport (see command-worker.mjs).
+const E2E_TLS_IDENTITY = {
+  cert: readFileSync(
+    new URL('../../apps/core/test-fixtures/loopback-https/cert.pem', import.meta.url),
+    'utf8',
+  ),
+  key: readFileSync(
+    new URL('../../apps/core/test-fixtures/loopback-https/key.pem', import.meta.url),
+    'utf8',
+  ),
+};
 
 interface ProcessMessage {
   type: string;
@@ -215,7 +231,7 @@ class ModelContractServer {
   baseUrl = '';
 
   async start(): Promise<void> {
-    this.server = createHttpServer((request, response) => {
+    this.server = createHttpServer(E2E_TLS_IDENTITY, (request, response) => {
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
@@ -277,7 +293,7 @@ class ModelContractServer {
     });
     await new Promise<void>((resolveListen) => this.server?.listen(0, '127.0.0.1', resolveListen));
     const address = this.server.address() as AddressInfo;
-    this.baseUrl = `http://127.0.0.1:${address.port}`;
+    this.baseUrl = `https://127.0.0.1:${address.port}`;
   }
 
   async stop(): Promise<void> {
@@ -372,7 +388,7 @@ test('a failing smoke renders its code in place and never activates', async ({
   await contract.stop();
 });
 
-test('a REMOTE candidate explains its exact grant requirement before any real processing', async ({
+test('a remote candidate explains its exact grant requirement before any real processing', async ({
   browser,
 }: {
   browser: Browser;
@@ -383,7 +399,37 @@ test('a REMOTE candidate explains its exact grant requirement before any real pr
   await navigateTo(page, '/settings');
 
   await saveCandidate(page, 'https://models.example.com/v1/chat/completions');
-  await expect(page.getByTestId('model-profile-state')).toContainText('REMOTE');
+  await expect(page.getByTestId('model-profile-state')).toContainText('models.example.com:443');
   await expect(page.getByTestId('model-remote-grant-notice')).toBeVisible();
   await context.close();
+});
+
+test('a non-HTTPS endpoint is refused before any wire call', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const contract = new ModelContractServer();
+  await contract.start();
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await navigateTo(page, '/settings');
+
+  await page
+    .getByRole('textbox', { name: 'Endpoint URL', exact: true })
+    .fill(`${contract.baseUrl.replace('https://', 'http://')}/v1/chat/completions`);
+  await page.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
+  await page
+    .getByRole('combobox', { name: 'Credential action', exact: true })
+    .selectOption('clear');
+  await page.getByRole('button', { name: 'Save candidate', exact: true }).click();
+
+  await expect(page.getByTestId('model-profile-error')).toContainText(
+    'MODEL_PROFILE_ENDPOINT_INVALID',
+  );
+  await expect(page.getByText('Candidate saved.', { exact: true })).toHaveCount(0);
+  expect(contract.requestCount).toBe(0);
+  await context.close();
+  await contract.stop();
 });

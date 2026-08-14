@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { ProcessingLocationSchema } from '../../../modules/data-lifecycle/data-lifecycle-contract.js';
+import {
+  ModelDestinationPolicySchema,
+  ModelRoleSchema,
+} from '../../../modules/user-control/user-control-contract.js';
 
 export {
   F1_CONFIGURATION_KEYS,
@@ -85,37 +88,54 @@ export const ConfigurationHistoryResponseSchema = z
   .strict();
 export type ConfigurationHistoryResponse = z.infer<typeof ConfigurationHistoryResponseSchema>;
 
-/** LLM profile as the Settings model card renders it; the secret never appears. */
-export const LlmModelProfileViewSchema = z
+/** A role's model profile as the Settings card renders it; the secret never appears. */
+export const ModelProfileViewSchema = z
   .object({
     profileId: z.string().min(1),
+    role: ModelRoleSchema,
     adapterKind: z.literal('OPENAI_COMPATIBLE'),
     endpointUrl: z.string().min(1),
     modelId: z.string().min(1),
-    processingLocation: ProcessingLocationSchema,
+    destination: ModelDestinationPolicySchema,
     credentialSet: z.boolean(),
     credentialFingerprint: z.string().min(1).nullable(),
     inputBudgetTokens: z.number().int().min(1),
     outputBudgetTokens: z.number().int().min(1),
+    timeoutMs: z.number().int().min(1).nullable(),
+    batchSize: z.number().int().min(1).nullable(),
+    costCeilingMicrounits: z.number().int().nonnegative().nullable(),
+    capabilityFingerprint: z.string().min(1).nullable(),
     state: z.enum(['candidate', 'verified', 'active']),
     generation: z.number().int().min(1),
     verifiedAtMs: z.number().int().nonnegative().nullable(),
-    /** REMOTE active only: whether an exact model-processing grant matches (null otherwise). */
+    /** Active only: whether an exact remote model-processing grant matches (null otherwise). */
     remoteProcessingGranted: z.boolean().nullable(),
-    /** LOCAL active only: whether an exact model-processing grant matches (null otherwise). */
-    localProcessingGranted: z.boolean().nullable(),
     createdAtMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),
   })
   .strict();
-export type LlmModelProfileView = z.infer<typeof LlmModelProfileViewSchema>;
+export type ModelProfileView = z.infer<typeof ModelProfileViewSchema>;
 
-export const LlmModelProfileResponseSchema = z
-  .object({ profile: LlmModelProfileViewSchema.nullable() })
+export const ModelProfileResponseSchema = z
+  .object({ profile: ModelProfileViewSchema.nullable() })
   .strict();
-export type LlmModelProfileResponse = z.infer<typeof LlmModelProfileResponseSchema>;
+export type ModelProfileResponse = z.infer<typeof ModelProfileResponseSchema>;
 
-export const LlmModelProfilePutCommandSchema = z
+/** All three role cards; roles without a consumer report their honest null. */
+export const ModelProfilesOverviewResponseSchema = z
+  .object({
+    profiles: z
+      .object({
+        llm: ModelProfileViewSchema.nullable(),
+        embedding: ModelProfileViewSchema.nullable(),
+        reranker: ModelProfileViewSchema.nullable(),
+      })
+      .strict(),
+  })
+  .strict();
+export type ModelProfilesOverviewResponse = z.infer<typeof ModelProfilesOverviewResponseSchema>;
+
+export const ModelProfilePutCommandSchema = z
   .object({
     profileId: z.string().min(1).optional(),
     endpointUrl: z.string().min(1).max(2048),
@@ -129,22 +149,22 @@ export const LlmModelProfilePutCommandSchema = z
     outputBudgetTokens: z.number().int().min(1).max(1_000_000),
   })
   .strict();
-export type LlmModelProfilePutCommand = z.infer<typeof LlmModelProfilePutCommandSchema>;
+export type ModelProfilePutCommand = z.infer<typeof ModelProfilePutCommandSchema>;
 
 /** Synthetic smoke: only built-in synthetic text ever leaves the process. */
-export const LlmModelProfileSmokeCommandSchema = z
+export const ModelProfileSmokeCommandSchema = z
   .object({
     profileId: z.string().min(1),
     expectedGeneration: z.number().int().min(1).optional(),
   })
   .strict();
-export type LlmModelProfileSmokeCommand = z.infer<typeof LlmModelProfileSmokeCommandSchema>;
+export type ModelProfileSmokeCommand = z.infer<typeof ModelProfileSmokeCommandSchema>;
 
 /** Activation CAS: checks generation, same-generation receipt and capability; never grants. */
-export const LlmModelProfileActivateCommandSchema = z
+export const ModelProfileActivateCommandSchema = z
   .object({
     profileId: z.string().min(1),
     expectedGeneration: z.number().int().min(1),
   })
   .strict();
-export type LlmModelProfileActivateCommand = z.infer<typeof LlmModelProfileActivateCommandSchema>;
+export type ModelProfileActivateCommand = z.infer<typeof ModelProfileActivateCommandSchema>;

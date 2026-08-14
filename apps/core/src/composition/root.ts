@@ -73,6 +73,8 @@ export interface StartCoreOptions {
   codexPluginProbe?: CodexPluginProbe | undefined;
   /** Composition-injected ConversationHistoryReader instances (default: none). */
   conversationHistoryReaders?: readonly ConversationHistoryReader[] | undefined;
+  /** P2-02A test seam: an injected model transport for the e2e harness. */
+  modelTransport?: import('../adapters/cognition-model/openai-compatible-adapter.js').ModelTransport | undefined;
 }
 
 export interface RunningCore {
@@ -159,6 +161,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         codexProbe: options.codexProbe,
         codexPluginProbe: options.codexPluginProbe,
         conversationHistoryReaders: options.conversationHistoryReaders,
+        modelTransport: options.modelTransport,
       });
 
     const live: { stack: CoreStack } = { stack: buildStack(db) };

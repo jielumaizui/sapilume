@@ -2,8 +2,8 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer as createHttpServer, type Server } from 'node:http';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer, type Server } from 'node:https';
 import { createServer as createTcpServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -31,6 +31,20 @@ const credentialBrokerScript = fileURLToPath(
   new URL('./credential-broker.mjs', import.meta.url),
 );
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
+
+// P2-02A: model contract servers run over real loopback TLS with the
+// checked-in test-only certificate; the Core trusts it through the injected
+// e2e model transport (see command-worker.mjs).
+const E2E_TLS_IDENTITY = {
+  cert: readFileSync(
+    new URL('../../apps/core/test-fixtures/loopback-https/cert.pem', import.meta.url),
+    'utf8',
+  ),
+  key: readFileSync(
+    new URL('../../apps/core/test-fixtures/loopback-https/key.pem', import.meta.url),
+    'utf8',
+  ),
+};
 const connectorBridgeWorkerScript = fileURLToPath(
   new URL('./connector-bridge-worker.mjs', import.meta.url),
 );
@@ -272,7 +286,7 @@ class ModelContractServer {
   baseUrl = '';
 
   async start(): Promise<void> {
-    this.server = createHttpServer((request, response) => {
+    this.server = createHttpServer(E2E_TLS_IDENTITY, (request, response) => {
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
@@ -328,7 +342,7 @@ class ModelContractServer {
     });
     await new Promise<void>((resolveListen) => this.server?.listen(0, '127.0.0.1', resolveListen));
     const address = this.server.address() as AddressInfo;
-    this.baseUrl = `http://127.0.0.1:${address.port}`;
+    this.baseUrl = `https://127.0.0.1:${address.port}`;
   }
 
   async stop(): Promise<void> {
@@ -350,8 +364,8 @@ async function activateSyntheticModel(page: Page, contract: ModelContractServer)
   await expect(page.getByText('Synthetic smoke passed; ready to activate.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Activate', exact: true }).click();
   await expect(page.getByText('Profile activated.', { exact: true })).toBeVisible();
-  await page.getByTestId('model-local-grant-required').getByRole('button').click();
-  await expect(page.getByTestId('model-local-granted')).toBeVisible();
+  await page.getByTestId('model-remote-grant-required').getByRole('button').click();
+  await expect(page.getByTestId('model-remote-granted')).toBeVisible();
 }
 
 test.beforeEach(async () => {
@@ -553,7 +567,7 @@ test('import & distill enqueues the real chunked operation and Diagnostics shows
   const page = await context.newPage();
   await openReadyControlCenter(page);
 
-  // The LOCAL model and processing grant are committed through their real owners.
+  // The remote model and processing grant are committed through their real owners.
   await activateSyntheticModel(page, contract);
 
   // Import a real multi-paragraph markdown into the one global cognition space.

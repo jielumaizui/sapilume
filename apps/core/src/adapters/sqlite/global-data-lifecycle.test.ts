@@ -163,7 +163,6 @@ describe('global DataLifecycle owner', () => {
 
     for (const scope of [
       { operation: 'other-operation', processingLocation: 'REMOTE' as const, provider: 'provider-1', profileGeneration: 2 },
-      { operation: 'operation-1', processingLocation: 'LOCAL' as const, provider: 'provider-1', profileGeneration: 2 },
       { operation: 'operation-1', processingLocation: 'REMOTE' as const, provider: 'provider-2', profileGeneration: 2 },
       { operation: 'operation-1', processingLocation: 'REMOTE' as const, provider: 'provider-1', profileGeneration: 3 },
     ]) {
@@ -321,7 +320,7 @@ describe('global DataLifecycle owner', () => {
       'legacy-revoked', 'MODEL_PROCESSING', null, null, null, 'REMOTE', 'provider-1', 2, 'revoked', 2,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([8, 9, 10, 11, 12, 13]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([8, 9, 10, 11, 12, 13, 14]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.all<{ name: string }>(
       `SELECT name FROM pragma_table_info('dl_data_use_grants')`,
@@ -361,11 +360,6 @@ describe('global DataLifecycle owner', () => {
     expect(eligibility('MODEL_PROCESSING', exactDataUseScope({
       processingLocation: 'REMOTE',
       provider: 'provider-2',
-      profileGeneration: 2,
-    }))).toMatchObject({ eligible: false, matchedPermissionIds: [] });
-    expect(eligibility('MODEL_PROCESSING', exactDataUseScope({
-      processingLocation: 'LOCAL',
-      provider: 'provider-1',
       profileGeneration: 2,
     }))).toMatchObject({ eligible: false, matchedPermissionIds: [] });
     expect(eligibility('NEW_CONVERSATION_CAPTURE', exactDataUseScope({ agent: 'agent-1' })))

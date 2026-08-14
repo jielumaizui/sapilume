@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { classifyModelEndpoint } from '../../modules/user-control/user-control-contract.js';
+import {
+  freezeModelDestination,
+  modelDestinationMatches,
+  type ModelDestinationPolicy,
+} from '../../modules/user-control/user-control-contract.js';
 import {
   COGNITION_MODEL_MAX_STRUCTURED_REPAIRS,
   COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET,
@@ -28,12 +32,25 @@ import {
  * owner retries) or permanent (definite).
  */
 
+/** The outbound seam; production uses global fetch, tests inject a bounded fake. */
+export type ModelTransport = (url: string, init: {
+  method: string;
+  headers: Record<string, string>;
+  body: string;
+  signal: AbortSignal;
+  redirect: 'manual';
+}) => Promise<Response>;
+
 export interface OpenAiCompatibleAdapterConfig {
   /** The profile's complete /v1/chat/completions URL. */
   readonly endpointUrl: string;
   readonly modelId: string;
   /** Resolved by the caller from the SecureCredentialStore; never logged. */
   readonly credentialSecret: string | null;
+  /** The profile's frozen destination policy; a mismatch refuses before send. */
+  readonly destination: ModelDestinationPolicy;
+  /** P2-02A test seam: composition injects a transport; default is global fetch. */
+  readonly transport?: ModelTransport | undefined;
   readonly inputBudgetTokens: number;
   readonly outputBudgetTokens: number;
   /**
@@ -153,14 +170,22 @@ async function readBoundedResponseText(
 export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort {
   private readonly totalAttempts: number;
   private readonly maxStructuredRepairs: number;
+  private readonly transport: ModelTransport;
 
   constructor(private readonly adapterConfig: OpenAiCompatibleAdapterConfig) {
-    if (classifyModelEndpoint(adapterConfig.endpointUrl) === null) {
+    if (freezeModelDestination(adapterConfig.endpointUrl) === null) {
       throw new CognitionModelPermanentFailure(
         'MODEL_ENDPOINT_INVALID',
-        'endpoint must be a complete http(s) /v1/chat/completions URL without query, fragment or userinfo; REMOTE requires HTTPS',
+        'endpoint must be a complete HTTPS /v1/chat/completions URL without query, fragment or userinfo',
       );
     }
+    if (!modelDestinationMatches(adapterConfig.endpointUrl, adapterConfig.destination)) {
+      throw new CognitionModelPermanentFailure(
+        'MODEL_DESTINATION_DRIFT',
+        'the endpoint no longer matches the frozen destination policy; refusing before any body is sent',
+      );
+    }
+    this.transport = adapterConfig.transport ?? ((url, init) => fetch(url, init));
     if (
       adapterConfig.modelId.trim().length === 0 ||
       !Number.isInteger(adapterConfig.inputBudgetTokens) ||
@@ -387,8 +412,16 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
     if (this.adapterConfig.credentialSecret !== null) {
       headers['authorization'] = `Bearer ${this.adapterConfig.credentialSecret}`;
     }
+    // The send-time fence: the URL must still equal the frozen destination
+    // before any request body leaves the process.
+    if (!modelDestinationMatches(this.adapterConfig.endpointUrl, this.adapterConfig.destination)) {
+      throw new CognitionModelPermanentFailure(
+        'MODEL_DESTINATION_DRIFT',
+        'the endpoint drifted from the frozen destination policy before send',
+      );
+    }
     try {
-      const response = await fetch(this.adapterConfig.endpointUrl, {
+      const response = await this.transport(this.adapterConfig.endpointUrl, {
         method: 'POST',
         headers,
         body: JSON.stringify({

@@ -13,7 +13,7 @@ import type {
 } from '../../preferences/ui-preferences';
 import { useSession } from '../../session/SessionProvider';
 import { ConfigurationCatalogPanel } from './ConfigurationCatalogPanel';
-import { ModelProfileCard } from './ModelProfileCard';
+import { ModelRolesPanel } from './ModelRolesPanel';
 import styles from './settings.module.css';
 
 type CopyState = 'idle' | 'copied' | 'failed';
@@ -140,7 +140,7 @@ export default function SettingsPage({
         <p className={styles.scopeHint}>{t('settingsScopeHint', locale)}</p>
       </section>
 
-      <ModelProfileCard locale={locale} />
+      <ModelRolesPanel locale={locale} />
       <ConfigurationCatalogPanel locale={locale} />
 
       <div className={styles.secondaryGrid}>

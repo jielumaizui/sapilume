@@ -264,14 +264,29 @@ export interface CognitionTargetSpanRef {
   readonly sourceId: string;
 }
 
-/** The frozen permission facts of a started operation (no grant copies). */
-export interface CognitionPermissionSnapshot {
-  readonly generation: number;
-  readonly matchedPermissionIds: readonly string[];
-  readonly providerId: string;
-  readonly profileGeneration: number;
-  readonly processingLocation: 'LOCAL' | 'REMOTE';
-}
+/**
+ * The frozen permission and destination facts of a started operation. New
+ * work is REMOTE-only and binds the exact model capability that received the
+ * grant. LOCAL remains readable solely as an immutable pre-P2 historical
+ * fact; migration 0014 terminalizes every non-terminal LOCAL operation.
+ */
+export type CognitionPermissionSnapshot =
+  | {
+      readonly generation: number;
+      readonly matchedPermissionIds: readonly string[];
+      readonly providerId: string;
+      readonly profileGeneration: number;
+      readonly processingLocation: 'REMOTE';
+      readonly destinationFingerprint: string;
+      readonly capabilityFingerprint: string;
+    }
+  | {
+      readonly generation: number;
+      readonly matchedPermissionIds: readonly string[];
+      readonly providerId: string;
+      readonly profileGeneration: number;
+      readonly processingLocation: 'LOCAL';
+    };
 
 /** Statement text is NFC-normalized and whitespace-collapsed before digesting. */
 export function normalizeStatementText(statement: string): string {

@@ -1,0 +1,65 @@
+import type { CognitionDependencies } from '../modules/cognition/cognition-dependencies.js';
+import type { CognitionModelPort } from '../modules/cognition/cognition-model-port.js';
+import type { CognitionModelProfile } from '../modules/user-control/user-control-contract.js';
+import type { ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
+import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
+
+export interface CognitionModelAdapterInput {
+  readonly endpointUrl: string;
+  readonly modelId: string;
+  readonly credentialSecret: string | null;
+  readonly destination: ModelDestinationPolicy;
+  readonly inputBudgetTokens: number;
+  readonly outputBudgetTokens: number;
+}
+
+interface CognitionModelResolverDependencies {
+  readonly profiles: () => readonly CognitionModelProfile[];
+  readonly readCredential: (credentialRef: string) => Promise<string | null>;
+  readonly adapterFor: (input: CognitionModelAdapterInput) => CognitionModelPort;
+}
+
+/**
+ * Builds the single production resolver used by Cognition. A null snapshot
+ * selects the active LLM only long enough to freeze a new operation. Once a
+ * snapshot exists, every field must match that exact still-active profile;
+ * the resolver never substitutes a later active profile.
+ */
+export function createCognitionModelResolver(
+  dependencies: CognitionModelResolverDependencies,
+): CognitionDependencies['modelResolver'] {
+  return async (snapshot) => {
+    if (snapshot?.processingLocation === 'LOCAL') return null;
+    const profile = dependencies.profiles().find((candidate) =>
+      candidate.role === 'LLM' &&
+      candidate.state === 'active' &&
+      (snapshot === null || (
+        candidate.profileId === snapshot.providerId &&
+        candidate.generation === snapshot.profileGeneration &&
+        modelDestinationFingerprint(candidate.destination) === snapshot.destinationFingerprint &&
+        candidate.capabilityFingerprint === snapshot.capabilityFingerprint
+      )),
+    );
+    if (profile === undefined || profile.capabilityFingerprint === null) return null;
+
+    const credentialSecret = profile.credentialRef === null
+      ? null
+      : await dependencies.readCredential(profile.credentialRef);
+    if (profile.credentialRef !== null && credentialSecret === null) return null;
+
+    return {
+      adapter: dependencies.adapterFor({
+        endpointUrl: profile.endpointUrl,
+        modelId: profile.modelId,
+        credentialSecret,
+        destination: profile.destination,
+        inputBudgetTokens: profile.inputBudgetTokens,
+        outputBudgetTokens: profile.outputBudgetTokens,
+      }),
+      profileId: profile.profileId,
+      profileGeneration: profile.generation,
+      destinationFingerprint: modelDestinationFingerprint(profile.destination),
+      capabilityFingerprint: profile.capabilityFingerprint,
+    };
+  };
+}

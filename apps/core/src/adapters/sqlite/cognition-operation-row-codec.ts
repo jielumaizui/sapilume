@@ -20,13 +20,24 @@ const TargetSpanRefSchema = z.object({
   sourceId: z.string().min(1),
 }).strict();
 
-const PermissionSnapshotSchema = z.object({
-  generation: z.number().int().min(1),
-  matchedPermissionIds: z.array(z.string().min(1)),
-  providerId: z.string().min(1),
-  profileGeneration: z.number().int().min(1),
-  processingLocation: z.enum(['LOCAL', 'REMOTE']),
-}).strict();
+const PermissionSnapshotSchema = z.discriminatedUnion('processingLocation', [
+  z.object({
+    generation: z.number().int().min(1),
+    matchedPermissionIds: z.array(z.string().min(1)),
+    providerId: z.string().min(1),
+    profileGeneration: z.number().int().min(1),
+    processingLocation: z.literal('REMOTE'),
+    destinationFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+    capabilityFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  }).strict(),
+  z.object({
+    generation: z.number().int().min(1),
+    matchedPermissionIds: z.array(z.string().min(1)),
+    providerId: z.string().min(1),
+    profileGeneration: z.number().int().min(1),
+    processingLocation: z.literal('LOCAL'),
+  }).strict(),
+]);
 
 const WindowPlanSchema = z.object({
   coveredThroughSeq: z.number().int().nonnegative(),

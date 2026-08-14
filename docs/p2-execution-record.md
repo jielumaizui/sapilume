@@ -293,3 +293,57 @@ HTTP/Web/e2e 面。
 - Core vitest：635/635（90 文件；新增 finding-3 回归 1 条，路由/备份/锁既有测试全绿证明行为不变）。Codex Connector：73/73。Control Center：91/91。
 - `pnpm check:p1-global-invariants`：PASS（新增 0008/0009 门块实测全 true）。
 - e2e 单跑：`f2-exports.spec.ts` 3/3（fixture 收敛后复验）。
+
+## P2-02A：role-aware remote model profile 原位迁移
+
+### 分母与裁决
+
+- migration `0014_role_aware_model_profile_contract.sql`（schema 13→14，forward-only，0001—0013 逐字不动）：`uc_cognition_model_profiles` 原位重建——新增 `model_role`（LLM/EMBEDDING/RERANKER CHECK）、`destination_json`（冻结 destination policy：scheme/host/port/basePath/TLS/proxy/redirect/transport）、per-role `timeout_ms`/`batch_size`/`cost_ceiling_microunits`（首个 consumer 未声明前保持 NULL）与 `capability_fingerprint`（smoke 证明指纹）；删除 `processing_location` 列；REMOTE 既有行以 SQL 字符串解析原位迁移为 LLM+destination，LOCAL 行删除（LOCAL 语义归零）；单 active 唯一索引改 per-role。LOCAL-scoped grant 行删除。`cg_operations` 的终态 LOCAL permission snapshot 原文保留；非终态 LOCAL operation/command 原子终态化为 `MODEL_PROFILE_SNAPSHOT_STALE_MIGRATION`，不把旧授权事实改写为 REMOTE。`cg_model_calls.model_role` 保持 'INTERPRETATION'——该列是 Cognition 管线调用用途轴（非 SapilumeModelRole，profile 关联走 model_profile_fingerprint）；重建会把 cg_interpretations/cg_proposals FK 链拖进多表重写且零行为收益，裁决记录在此。
+- 合同（user-control-contract.ts）：`ModelRoleSchema` 三 role 类型代数；`ModelDestinationPolicySchema`（https/required/none/deny/https-fetch/1 全 literal）；`freezeModelDestination`（HTTPS-only、无 query/fragment/userinfo，loopback http 一律 null，无 LOCAL 分类）；`modelDestinationMatches` 发送前漂移检查；`canonicalModelDestinationJson` 固定键序。DataLifecycle `ProcessingLocationSchema` 收敛为 REMOTE-only。
+- owner：UserControl `saveCognitionModelProfileCandidate` 收 role、保存时冻结 destination、编辑任意 live profile 回 candidate+bump generation（同前）；`markCognitionModelProfileVerified` 写 capability fingerprint（destination+model+budgets 的 sha256，generation CAS 不变）；activate 保持 per-role 恰好一个 active。SQLite 叶 destination_json/role codec、per-role retire。
+- adapter（openai-compatible-adapter.ts）：构造与每次发送前双重 `modelDestinationMatches` 校验，漂移即 typed `MODEL_DESTINATION_DRIFT`（发送正文前拒绝）；redirect 仍 manual 拒绝；新增 `ModelTransport` 注入缝（生产默认 global fetch；测试注入）。新 operation 的 `CognitionPermissionSnapshot` 为 REMOTE，并冻结 exact profile generation、destination fingerprint 与 capability fingerprint；旧 LOCAL snapshot 只作为不可续跑的历史事实读取。
+- 服务（model-profiles.ts）：LlmModelProfileView 删除，`ModelProfileView`（role/destination/capabilityFingerprint/per-role 字段）替代；方法 role 化（currentModelProfile/saveModelProfile/smokeModelProfile/activateModelProfile）；EMBEDDING/RERANKER 无 consumer 无 adapter——save/smoke/activate 抛 typed `MODEL_ROLE_UNSUPPORTED`，卡片真实未配置；localProcessingGranted 删除，remoteProcessingGranted 仅 active 可查；grant scope 不加 role/destination 维度（留 02B）。
+- 测试缝（裁决 1）：adapter/服务单测与集成走 transport 注入；共享 `test-support/loopback-https.ts`（node:https 真 TLS + 透明解压 + 流式 body + abort 毁 socket）+ check-in 十年期测试专用自签证书 fixture（test-fixtures/loopback-https，README 声明测试专用）；e2e 经组合根 `StartCoreOptions.modelTransport` 注入（command-worker 自带 mjs 副本并注释互指）。生产路径零 http 口子。
+
+### Part 2（HTTP/Web/e2e 同切片）
+
+- HTTP：`GET /api/v1/model-profiles`（三 role 总览，未配置如实 null，GET 零写）+ LLM 既有 PUT/smoke/activate 路由接 role 化服务；wire contract 重命名 ModelProfileView*（含 destination/role/capabilityFingerprint），删 localProcessingGranted/processingLocation。
+- Web：Settings 三 ModelRole 卡共享 surface——LLM 完整工作（facts 行显示冻结 destination host:port、grant 引导 REMOTE-only），EMBEDDING/RERANKER 渲染真实未配置卡（ModelRoleUnavailableCard）；删 settingsModelLocal* i18n 键，新增 settingsModelRoleUnavailable；endpoint 占位改 https 示例。
+- e2e：f1-model-profile 合同服务器改 loopback HTTPS（E2E_TLS_IDENTITY），新增"非 HTTPS 端点在任何线路调用前拒绝"（MODEL_PROFILE_ENDPOINT_INVALID 可见 + 服务器零请求）；f1-data-use 的 LOCAL 断言改 Destination 断言；f1-cognition-loop 的 local grant testid 改 remote。
+
+### 门禁（本切片实测）
+
+- `pnpm build` / `pnpm typecheck`：PASS（四包 + e2e/performance tsconfig）。
+- Core vitest：637/637（90 文件，零 unhandled error；新增 model-profiles role-gate、adapter destination-drift/loopback-http fail-closed、global-schema 0014 REMOTE 迁移/LOCAL 归零证据）。Codex Connector：73/73。Control Center：91/91（vertical-clients profile fixture 改 role-aware）。
+- `pnpm check:p1-global-invariants`：PASS（新增 0014 `modelRoleContract` 门块：migration/合同/owner 引擎/测试证明/Part 2 HTTP 面含 GET 零写/Web 面/e2e 证明，analyzeRepository 实测全 true）。
+- e2e 单跑：f1-model-profile / f1-data-use / f1-cognition-loop 三 spec 14/14（含新增 destination 拒绝链路用例，合同服务器全程 loopback HTTPS）。
+
+### 明确未做（留后续切片）
+
+EMBEDDING/RERANKER 的保存/合成 smoke/激活（随首个真实 consumer，02B/02C/04B）；grant scope 的 role/destination 维度（02B）；真实内容 egress 的 real-data gate（02B，真实远程内容仍独立授权）。已知边界（i3）：pre-0014 备份还原到的库若含 LOCAL/不可迁移 profile 行，还原不重新跑 0014 的分类语义（迁移只在 migration 边界执行一次）——还原面走 reconcile 的 candidate 降级与 credential 清理，不重建 destination 解析。
+
+### 审核修复（独立审核 agent-26：2 major + 5 minor + 3 info，成批修复）
+
+- M1（迁移解析不等价）：0014 改三分类——普通 ASCII 域名（显式/默认端口）与 bracketed IPv6 正确迁移（bracket-aware authority 解析、host 小写化）；IDN/unicode（SQLite 无法 punycode）、空端口、非数字端口、空 host、畸形 authority 判不可迁移并删除（诚实有损，不写坏 destination_json）；新表 destination_json 加兜底 CHECK（json_valid + scheme/host/port/tls/proxy/redirect/transport 全钉死），未来写入路径 fail fast；头部注释改为真实行为陈述。对抗测试：IPv6 正确迁移、IDN/空端口/畸形删除、happy path 不变（global-schema.test.ts 0014 用例）。
+- M2（删除行孤儿 secret）：0014 为所有被删行（LOCAL + 不可迁移）的非 NULL credential_ref enqueue `uc_credential_cleanup_operations`（cleanup_id `migration-0014:<profile_id>`，PENDING，立即可 claim），测试逐行断言队列内容。
+- m1：core-stack modelResolver 与 distillation activeModelBudgets 的 active 查找都钉 `role === 'LLM'`。
+- m2：编辑回置 `capability_fingerprint = NULL`（updateCandidateProfile），还原 default-deny 降级同步清指纹（backup-restore-support）；回归断言：编辑后 fingerprint 为 null（model-profiles.test.ts）、archive active profile 还原后为无凭据 candidate 且指纹清零（backup-restore.test.ts default-deny 用例）。
+- m3（孤岛接线）：Settings 三 role 卡改由 `GET /api/v1/model-profiles` 真实 overview 驱动——新 `ModelRolesPanel` 一次读取，`ModelProfileCard` 收 initialProfile，`ModelRoleUnavailableCard` 渲染真实存储状态（本 build 恒未配置），GET 零写不变。
+- m5：command-worker 的 e2eModelTransport 补 content-encoding 透明解压与 cancel 后 closed guard，与 test-support/loopback-https.ts 对齐（注释互指）。
+- i1 原裁决（用 `json_replace` 把 LOCAL snapshot 改写为 REMOTE）已由 SYSTEM_AUDIT ISSUE-001 推翻并删除；历史事实不能靠换标签迁移。i2 不动。i3：见上"已知边界"。
+- 副产物：test transport 的 cancel 后 close 竞态（"Controller is already closed" unhandled error）在共享 shim 与 e2e 副本同步修复。
+
+### 门禁（修复后实测）
+
+- `pnpm build` / `pnpm typecheck`：PASS。Core vitest：637/637（90 文件，零 unhandled error；新增 0014 对抗样本与 m2 两条回归断言）。Codex Connector：73/73。Control Center：91/91。`pnpm check:p1-global-invariants`：PASS（0014 门块随 m3 接线同步演进，实测全 true）。e2e 单跑：f1-model-profile / f1-data-use / f1-cognition-loop 三 spec 14/14（约 1.7m）。
+
+### SYSTEM_AUDIT 2026-08-14 修复进度
+
+#### ISSUE-001（P0）：exact model snapshot owner
+
+- 裁决：对 Cognition model resolver 做有界重构，不给 migration 标签补丁续命。唯一生产 resolver 现在接收 `permissionSnapshot | null`：仅新 operation 可选当前 active LLM；已有 snapshot 只能解析同一 `profileId + generation + destination fingerprint + capability fingerprint` 且仍 active 的 profile，绝不回退到后来激活的 profile。
+- egress/commit：新 operation 在 eligibility 后冻结 exact snapshot，并在正文发送前再次 exact resolve；模型返回后、写入 model-call receipt/Cognition 前再次 exact resolve。任何 profile retire、generation、destination、capability 或 credential 漂移均以 `MODEL_PROFILE_SNAPSHOT_STALE` 终态失败，stale 结果不进入 Cognition。
+- migration：删除 LOCAL→REMOTE snapshot 改写。终态 LOCAL operation 保持原 `permission_snapshot_json`；非终态 LOCAL operation 与对应 command 原子终态化，明确记录 `MODEL_PROFILE_SNAPSHOT_STALE_MIGRATION`，不继承旧 grant，不重新出站。
+- 反证：resolver A→B 切换测试在解析旧 A snapshot 后断言 B adapter 实例化次数仍为 0；generation/destination/capability/credential/LOCAL 任一漂移均拒绝。migration 测试逐字断言终态 LOCAL JSON 不变，并断言非终态 LOCAL 的 operation/claim/command 全部终态化。
+- 本问题门禁：`pnpm build` PASS；`pnpm typecheck` PASS；聚焦 3 文件 19/19 PASS；Core 全量曾 639/639 PASS。随后一次误触发的全量复验为 638/639，唯一失败是已在本次总分母中的 ISSUE-009 `codex-plugin-installer` 临时目录清理竞态，与 ISSUE-001 路径无关且没有被隐藏。`check:p1-global-invariants` 的 19 条自测 PASS，但工作树总门仍因 ISSUE-012 的 >800 行分母为红。
+- standing：ISSUE-001 产品修复已闭合；P2-02A 和 SYSTEM_AUDIT 总体仍保持未闭合，直到其余问题与全量门归零。

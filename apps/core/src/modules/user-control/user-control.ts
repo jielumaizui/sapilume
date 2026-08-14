@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
-  classifyModelEndpoint,
+  canonicalModelDestinationJson,
+  freezeModelDestination,
   PRIMARY_AGENT_INSTANCE_KEY,
   type AgentInstanceKey,
   type AgentConnection,
@@ -8,7 +9,7 @@ import {
   type CognitionModelProfile,
   type LocalAgentBinding,
   type Locale,
-  type ModelProcessingLocation,
+  type ModelRole,
   type OnboardingStep,
   type SupportedAgentType,
   type UserControlState,
@@ -109,7 +110,7 @@ export interface ModelProfileRepository {
     profileId: string;
     endpointUrl: string;
     modelId: string;
-    processingLocation: ModelProcessingLocation;
+    destinationJson: string;
     credentialRef: string | null;
     credentialFingerprint: string | null;
     inputBudgetTokens: number;
@@ -121,6 +122,7 @@ export interface ModelProfileRepository {
     profileId: string;
     expectedGeneration: number;
     smokedAtMs: number;
+    capabilityFingerprint: string;
   }): boolean;
   activateProfile(input: { profileId: string; expectedGeneration: number }): boolean;
   enqueueCredentialCleanup(input: CredentialCleanupRequest): void;
@@ -204,16 +206,18 @@ export class UserControl implements UserControlAccessPort {
   }
 
   /**
-   * Creates or edits an LLM candidate profile. Editing any live profile
-   * (candidate, verified or active) returns it to the unverified candidate
-   * state and bumps the generation, so older scoped grants and smoke
-   * receipts stop matching; the changed profile must be verified and
-   * activated again (F1-04).
+   * Creates or edits a candidate profile for one SapilumeModelRole. Editing
+   * any live profile (candidate, verified or active) returns it to the
+   * unverified candidate state and bumps the generation, so older scoped
+   * grants and smoke receipts stop matching; the changed profile must be
+   * verified and activated again. The remote destination policy is frozen at
+   * save time; anything that is not a contract HTTPS endpoint is refused.
    */
   saveCognitionModelProfileCandidate(input: {
     profileId?: string | undefined;
     /** Explicit identity for a create (the credential account derives from it). */
     createId?: string | undefined;
+    role: ModelRole;
     endpointUrl: string;
     modelId: string;
     credentialRef: string | null;
@@ -223,10 +227,10 @@ export class UserControl implements UserControlAccessPort {
     credentialCleanup?: CredentialCleanupRequest | null;
   }): CognitionModelProfile {
     const repository = this.requireModelProfiles();
-    const endpoint = classifyModelEndpoint(input.endpointUrl);
-    if (endpoint === null) {
+    const destination = freezeModelDestination(input.endpointUrl);
+    if (destination === null) {
       throw new ModelProfileEndpointInvalid(
-        'expected http(s) without query, fragment or userinfo; REMOTE requires HTTPS',
+        'expected a complete HTTPS endpoint without query, fragment or userinfo',
       );
     }
     if (
@@ -248,14 +252,19 @@ export class UserControl implements UserControlAccessPort {
       const now = Date.now();
       const profile: CognitionModelProfile = {
         profileId: input.createId ?? randomUUID(),
+        role: input.role,
         adapterKind: 'OPENAI_COMPATIBLE',
         endpointUrl: input.endpointUrl,
         modelId: input.modelId,
-        processingLocation: endpoint.processingLocation,
+        destination,
         credentialRef: input.credentialRef,
         credentialFingerprint: input.credentialFingerprint,
         inputBudgetTokens: input.inputBudgetTokens,
         outputBudgetTokens: input.outputBudgetTokens,
+        timeoutMs: null,
+        batchSize: null,
+        costCeilingMicrounits: null,
+        capabilityFingerprint: null,
         state: 'candidate',
         generation: 1,
         createdAtMs: now,
@@ -268,6 +277,7 @@ export class UserControl implements UserControlAccessPort {
     const existing = repository.findProfileById(input.profileId);
     if (
       existing === null ||
+      existing.role !== input.role ||
       (existing.state !== 'candidate' &&
         existing.state !== 'verified' &&
         existing.state !== 'active')
@@ -278,7 +288,7 @@ export class UserControl implements UserControlAccessPort {
       profileId: input.profileId,
       endpointUrl: input.endpointUrl,
       modelId: input.modelId,
-      processingLocation: endpoint.processingLocation,
+      destinationJson: canonicalModelDestinationJson(destination),
       credentialRef: input.credentialRef,
       credentialFingerprint: input.credentialFingerprint,
       inputBudgetTokens: input.inputBudgetTokens,
@@ -307,15 +317,16 @@ export class UserControl implements UserControlAccessPort {
   }
 
   /**
-   * Writes the F1-04 verification receipt after a successful synthetic
-   * smoke: candidate (or re-smoked verified) → verified with a generation
-   * CAS and the smoke timestamp. Writing the receipt never bumps the
-   * generation, so it cannot invalidate itself.
+   * Writes the verification receipt after a successful synthetic smoke:
+   * candidate (or re-smoked verified) → verified with a generation CAS, the
+   * smoke timestamp and the proven capability fingerprint. Writing the
+   * receipt never bumps the generation, so it cannot invalidate itself.
    */
   markCognitionModelProfileVerified(input: {
     profileId: string;
     expectedGeneration: number;
     smokedAtMs: number;
+    capabilityFingerprint: string;
   }): CognitionModelProfile {
     const repository = this.requireModelProfiles();
     if (!repository.transitionProfileToVerified(input)) {
@@ -325,7 +336,8 @@ export class UserControl implements UserControlAccessPort {
     if (
       verified === null ||
       verified.state !== 'verified' ||
-      verified.generation !== input.expectedGeneration
+      verified.generation !== input.expectedGeneration ||
+      verified.capabilityFingerprint !== input.capabilityFingerprint
     ) {
       throw new UserControlStateCorrupt();
     }
@@ -334,9 +346,10 @@ export class UserControl implements UserControlAccessPort {
 
   /**
    * Activates a verified profile with a generation CAS: the current active
-   * profile retires and exactly one active remains. Activation only checks
-   * the candidate generation, the same-generation receipt and capability
-   * (the caller's part); it never creates a DataUse grant.
+   * profile of the same role retires and exactly one active per role
+   * remains. Activation only checks the candidate generation, the
+   * same-generation receipt and capability (the caller's part); it never
+   * creates a DataUse grant.
    */
   activateCognitionModelProfile(input: {
     profileId: string;

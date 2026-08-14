@@ -478,6 +478,19 @@ function performanceInventory(files) {
   const exportClient = files['apps/control-center/src/api/exports-client.ts'] ?? '';
   const dataPrivacyPage = files['apps/control-center/src/pages/DataPrivacyPage.tsx'] ?? '';
   const exportE2e = files['tests/e2e/f2-exports.spec.ts'] ?? '';
+  const modelRoleMigration = files['db/global-migrations/0014_role_aware_model_profile_contract.sql'] ?? '';
+  const modelRoleContract = files['apps/core/src/modules/user-control/user-control-contract.ts'] ?? '';
+  const modelAdapter = files['apps/core/src/adapters/cognition-model/openai-compatible-adapter.ts'] ?? '';
+  const modelAdapterTests = files[
+    'apps/core/src/adapters/cognition-model/openai-compatible-adapter.test.ts'
+  ] ?? '';
+  const modelProfileService = files['apps/core/src/application/model-profiles.ts'] ?? '';
+  const modelProfileTests = files['apps/core/src/application/model-profiles.test.ts'] ?? '';
+  const userControlRoutes = files['apps/core/src/adapters/loopback-http/user-control-routes.ts'] ?? '';
+  const settingsPage = `${files['apps/control-center/src/features/settings/SettingsPage.tsx'] ?? ''}\n${
+    files['apps/control-center/src/features/settings/ModelRolesPanel.tsx'] ?? ''}`;
+  const modelCard = files['apps/control-center/src/features/settings/ModelProfileCard.tsx'] ?? '';
+  const modelProfileE2e = files['tests/e2e/f1-model-profile.spec.ts'] ?? '';
   const commandWorker = files['tests/e2e/command-worker.mjs'] ?? '';
   const rootComposition = files['apps/core/src/composition/root.ts'] ?? '';
   const serverSource = files['apps/core/src/adapters/loopback-http/server.ts'] ?? '';
@@ -1068,6 +1081,92 @@ function performanceInventory(files) {
           };
         })(),
       },
+      modelRoleContract: {
+        migration:
+          /model_role TEXT NOT NULL CHECK \(model_role IN \('LLM', 'EMBEDDING', 'RERANKER'\)\)/
+            .test(modelRoleMigration) &&
+          /destination_json TEXT NOT NULL/.test(modelRoleMigration) &&
+          /ON uc_cognition_model_profiles \(model_role\) WHERE state = 'active'/.test(modelRoleMigration) &&
+          /'redirect', 'deny'/.test(modelRoleMigration) &&
+          /json_extract\(scope_json, '\$\.processingLocation\.value'\) = 'LOCAL'/.test(modelRoleMigration) &&
+          !/processing_location TEXT/.test(modelRoleMigration) &&
+          /schema_version = 14/.test(modelRoleMigration),
+        contract:
+          /ModelRoleSchema = z\.enum\(\['LLM', 'EMBEDDING', 'RERANKER'\]\)/.test(modelRoleContract) &&
+          /ModelDestinationPolicySchema/.test(modelRoleContract) &&
+          /freezeModelDestination/.test(modelRoleContract) &&
+          /modelDestinationMatches/.test(modelRoleContract) &&
+          /scheme: z\.literal\('https'\)/.test(modelRoleContract) &&
+          /redirect: z\.literal\('deny'\)/.test(modelRoleContract) &&
+          !/classifyModelEndpoint/.test(modelRoleContract) &&
+          !/ModelProcessingLocationSchema/.test(modelRoleContract) &&
+          /z\.enum\(\['REMOTE'\]\)/.test(lifecycleContract),
+        ownerEngine:
+          /role: ModelRole/.test(modelProfileService) &&
+          /requireSupportedRole/.test(modelProfileService) &&
+          /capabilityFingerprint/.test(modelProfileService) &&
+          /MODEL_DESTINATION_DRIFT/.test(modelAdapter) &&
+          /transport: ModelTransport/.test(modelAdapter) &&
+          /redirect: 'manual'/.test(modelAdapter) &&
+          /modelTransport/.test(coreStack) &&
+          /activateProfile/.test(
+            files['apps/core/src/adapters/sqlite/model-profile-repository.ts'] ?? '',
+          ) &&
+          /model_role = \?/.test(
+            files['apps/core/src/adapters/sqlite/model-profile-repository.ts'] ?? '',
+          ),
+        testProof:
+          /MODEL_DESTINATION_DRIFT/.test(modelAdapterTests) &&
+          /loopbackHttpsTransport/.test(modelAdapterTests) &&
+          /MODEL_ROLE_UNSUPPORTED/.test(modelProfileTests) &&
+          /capabilityFingerprint/.test(modelProfileTests) &&
+          /zeroes LOCAL semantics/.test(globalSchemaTests),
+        part2: (() => {
+          // GET handlers stay pure reads: every mutating call in the routes
+          // file belongs to a POST/PUT handler.
+          const mutatingCalls = [
+            ...userControlRoutes.matchAll(
+              /(?:\.saveModelProfile|\.smokeModelProfile|\.activateModelProfile|activityLog\.record)\(/g,
+            ),
+          ];
+          const getZeroWrite = mutatingCalls.every((match) => {
+            const before = userControlRoutes.slice(0, match.index);
+            const lastHandler = /app\.(get|post|put|patch|delete)\(/g;
+            let handler = null;
+            for (const handlerMatch of before.matchAll(lastHandler)) handler = handlerMatch[1];
+            return handler === 'post' || handler === 'put';
+          });
+          return {
+            httpSurface:
+              /app\.get\('\/api\/v1\/model-profiles'/.test(userControlRoutes) &&
+              /app\.put\('\/api\/v1\/model-profiles\/llm'/.test(userControlRoutes) &&
+              /app\.post\('\/api\/v1\/model-profiles\/llm\/smoke'/.test(userControlRoutes) &&
+              /app\.post\('\/api\/v1\/model-profiles\/llm\/activate'/.test(userControlRoutes) &&
+              /ModelProfilesOverviewResponseSchema/.test(userControlRoutes) &&
+              !/localProcessingGranted/.test(userControlRoutes) &&
+              getZeroWrite,
+            webSurface:
+              /ModelRolesPanel/.test(settingsPage) &&
+              /ModelRoleUnavailableCard/.test(settingsPage) &&
+              /modelProfilesOverview/.test(
+                files['apps/control-center/src/api/user-control-client.ts'] ?? '',
+              ) &&
+              /app\.get\('\/api\/v1\/model-profiles'/.test(userControlRoutes) &&
+              /role="EMBEDDING"/.test(settingsPage) &&
+              /role="RERANKER"/.test(settingsPage) &&
+              /settingsModelRoleUnavailable/.test(i18nMessages) &&
+              !/settingsModelLocalGrant/.test(i18nMessages) &&
+              !/localProcessingGranted/.test(modelCard) &&
+              /destination\.host/.test(modelCard),
+            e2eProof:
+              /E2E_TLS_IDENTITY/.test(modelProfileE2e) &&
+              /node:https/.test(modelProfileE2e) &&
+              /MODEL_PROFILE_ENDPOINT_INVALID/.test(modelProfileE2e) &&
+              /modelTransport/.test(commandWorker) &&
+              /models\.example\.com:443/.test(modelProfileE2e),
+          };
+        })(),
+      },
     },
     contextContract: {
       runner:
@@ -1529,6 +1628,19 @@ export function validateAnalysis(analysis) {
     }
     if (!humanExport.part2.webSurface || !humanExport.part2.e2eProof) {
       failures.push('export: Part 2 Web surface or e2e proof regressed');
+    }
+  }
+  if (global && entries.some((entry) => entry.version >= 14)) {
+    const modelRole = analysis.performance.sourceContract.modelRoleContract;
+    if (!modelRole.migration) failures.push('model: 0014 role/destination contract or LOCAL zeroing regressed');
+    if (!modelRole.contract) failures.push('model: role algebra or frozen destination policy regressed');
+    if (!modelRole.ownerEngine) failures.push('model: owner engine, adapter fence or transport seam regressed');
+    if (!modelRole.testProof) failures.push('model: owner-level proof is incomplete');
+    if (!modelRole.part2.httpSurface) {
+      failures.push('model: Part 2 HTTP surface or GET zero-write regressed');
+    }
+    if (!modelRole.part2.webSurface || !modelRole.part2.e2eProof) {
+      failures.push('model: Part 2 Web surface or e2e proof regressed');
     }
   }
   if (global && entries.some((entry) => entry.version >= 3)) {

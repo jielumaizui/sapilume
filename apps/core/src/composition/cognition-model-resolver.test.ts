@@ -1,0 +1,111 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { CognitionModelPort } from '../modules/cognition/cognition-model-port.js';
+import {
+  freezeModelDestination,
+  type CognitionModelProfile,
+} from '../modules/user-control/user-control-contract.js';
+import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
+import { createCognitionModelResolver } from './cognition-model-resolver.js';
+
+const destinationA = freezeModelDestination('https://a.example/v1/chat/completions')!;
+const destinationB = freezeModelDestination('https://b.example/v1/chat/completions')!;
+const adapter = {} as CognitionModelPort;
+
+function profile(input: {
+  id: string;
+  destination: typeof destinationA;
+  state: CognitionModelProfile['state'];
+  generation?: number;
+  capability?: string;
+}): CognitionModelProfile {
+  return {
+    profileId: input.id,
+    role: 'LLM',
+    adapterKind: 'OPENAI_COMPATIBLE',
+    endpointUrl: `https://${input.id}.example/v1/chat/completions`,
+    modelId: `model-${input.id}`,
+    destination: input.destination,
+    credentialRef: `credential-${input.id}`,
+    credentialFingerprint: `sha256:${'e'.repeat(64)}`,
+    inputBudgetTokens: 4096,
+    outputBudgetTokens: 1024,
+    timeoutMs: null,
+    batchSize: null,
+    costCeilingMicrounits: null,
+    capabilityFingerprint: input.capability ?? `sha256:${input.id.repeat(64).slice(0, 64)}`,
+    state: input.state,
+    generation: input.generation ?? 1,
+    createdAtMs: 1,
+    updatedAtMs: 1,
+  };
+}
+
+describe('Cognition exact model resolver', () => {
+  it('never substitutes the later active B for the frozen A snapshot', async () => {
+    const a = profile({ id: 'a', destination: destinationA, state: 'active' });
+    const b = profile({ id: 'b', destination: destinationB, state: 'candidate' });
+    let profiles = [a, b];
+    const adapterFor = vi.fn(() => adapter);
+    const resolver = createCognitionModelResolver({
+      profiles: () => profiles,
+      readCredential: async () => 'secret',
+      adapterFor,
+    });
+
+    const frozen = await resolver(null);
+    expect(frozen?.profileId).toBe('a');
+    const snapshot = {
+      generation: 1,
+      matchedPermissionIds: ['grant-a'],
+      providerId: 'a',
+      profileGeneration: 1,
+      processingLocation: 'REMOTE' as const,
+      destinationFingerprint: modelDestinationFingerprint(destinationA),
+      capabilityFingerprint: a.capabilityFingerprint!,
+    };
+
+    profiles = [
+      { ...a, state: 'retired' },
+      { ...b, state: 'active' },
+    ];
+    expect(await resolver(snapshot)).toBeNull();
+    expect(adapterFor).toHaveBeenCalledTimes(1);
+    expect(adapterFor).toHaveBeenLastCalledWith(expect.objectContaining({
+      endpointUrl: a.endpointUrl,
+    }));
+    expect((await resolver(null))?.profileId).toBe('b');
+    expect(adapterFor).toHaveBeenCalledTimes(2);
+    expect(adapterFor).toHaveBeenLastCalledWith(expect.objectContaining({
+      endpointUrl: b.endpointUrl,
+    }));
+  });
+
+  it('rejects generation, destination, capability, credential and legacy LOCAL drift', async () => {
+    const a = profile({ id: 'a', destination: destinationA, state: 'active' });
+    const resolver = createCognitionModelResolver({
+      profiles: () => [a],
+      readCredential: async () => null,
+      adapterFor: () => adapter,
+    });
+    const base = {
+      generation: 1,
+      matchedPermissionIds: ['grant-a'],
+      providerId: 'a',
+      profileGeneration: 1,
+      processingLocation: 'REMOTE' as const,
+      destinationFingerprint: modelDestinationFingerprint(destinationA),
+      capabilityFingerprint: a.capabilityFingerprint!,
+    };
+    expect(await resolver({ ...base, profileGeneration: 2 })).toBeNull();
+    expect(await resolver({ ...base, destinationFingerprint: modelDestinationFingerprint(destinationB) })).toBeNull();
+    expect(await resolver({ ...base, capabilityFingerprint: `sha256:${'f'.repeat(64)}` })).toBeNull();
+    expect(await resolver(base)).toBeNull();
+    expect(await resolver({
+      generation: 1,
+      matchedPermissionIds: ['grant-local'],
+      providerId: 'legacy-local',
+      profileGeneration: 1,
+      processingLocation: 'LOCAL',
+    })).toBeNull();
+  });
+});

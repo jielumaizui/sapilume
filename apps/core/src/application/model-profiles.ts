@@ -6,36 +6,44 @@ import {
 } from '../modules/cognition/cognition-model-port.js';
 import type { DataEligibilityPort } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import {
+  canonicalModelDestinationJson,
+  type ModelDestinationPolicy,
+  type ModelRole,
+} from '../modules/user-control/user-control-contract.js';
 import { ModelProfileUnknown } from '../modules/user-control/user-control.js';
 import type {
   CognitionModelProfile,
   UserControl,
 } from '../modules/user-control/user-control.js';
 
-/** The LLM profile as the browser Settings model card renders it. */
-export interface LlmModelProfileView {
+/** A model profile as the browser Settings role card renders it. */
+export interface ModelProfileView {
   readonly profileId: string;
+  readonly role: ModelRole;
   readonly adapterKind: 'OPENAI_COMPATIBLE';
   readonly endpointUrl: string;
   readonly modelId: string;
-  readonly processingLocation: 'LOCAL' | 'REMOTE';
+  readonly destination: ModelDestinationPolicy;
   readonly credentialSet: boolean;
   readonly credentialFingerprint: string | null;
   readonly inputBudgetTokens: number;
   readonly outputBudgetTokens: number;
+  readonly timeoutMs: number | null;
+  readonly batchSize: number | null;
+  readonly costCeilingMicrounits: number | null;
+  readonly capabilityFingerprint: string | null;
   readonly state: 'candidate' | 'verified' | 'active';
   readonly generation: number;
   /** Smoke timestamp of the valid verification receipt (null while unverified). */
   readonly verifiedAtMs: number | null;
-  /** REMOTE active only: whether an exact model-processing grant matches (null otherwise). */
+  /** Active only: whether an exact remote model-processing grant matches (null otherwise). */
   readonly remoteProcessingGranted: boolean | null;
-  /** LOCAL active only: whether an exact model-processing grant matches (null otherwise). */
-  readonly localProcessingGranted: boolean | null;
   readonly createdAtMs: number;
   readonly updatedAtMs: number;
 }
 
-export type LlmProfileCredentialCommand =
+export type ModelProfileCredentialCommand =
   | { readonly action: 'keep' }
   | { readonly action: 'set'; readonly secret: string }
   | { readonly action: 'clear' };
@@ -94,11 +102,22 @@ export class ModelContextCapabilityInsufficient extends Error {
   }
 }
 
+/** The role has no consumer or adapter in this build; its card stays unconfigured. */
+export class ModelRoleUnsupported extends Error {
+  readonly code = 'MODEL_ROLE_UNSUPPORTED';
+
+  constructor(readonly role: ModelRole) {
+    super(`The ${role} role has no model consumer in this build`);
+    this.name = 'ModelRoleUnsupported';
+  }
+}
+
 /** The adapter factory the composition wires; the service stays adapter-agnostic. */
 export type CognitionModelAdapterFactory = (input: {
   endpointUrl: string;
   modelId: string;
   credentialSecret: string | null;
+  destination: ModelDestinationPolicy;
   inputBudgetTokens: number;
   outputBudgetTokens: number;
 }) => CognitionModelPort;
@@ -138,12 +157,24 @@ function fingerprintOf(secret: string): string {
   return `sha256:${createHash('sha256').update(secret, 'utf8').digest('hex')}`;
 }
 
+/** What the smoke proved: destination, model identity and declared budgets. */
+function capabilityFingerprintOf(profile: CognitionModelProfile): string {
+  return `sha256:${createHash('sha256').update(JSON.stringify({
+    adapterKind: profile.adapterKind,
+    destination: canonicalModelDestinationJson(profile.destination),
+    modelId: profile.modelId,
+    inputBudgetTokens: profile.inputBudgetTokens,
+    outputBudgetTokens: profile.outputBudgetTokens,
+  }), 'utf8').digest('hex')}`;
+}
+
 /**
- * LLM profile coordination (F1-04): candidate editing, the synthetic
- * structured-output smoke and activation. The secret only ever enters the
- * SecureCredentialStore; SQLite keeps the account reference and the
- * irreversible fingerprint. Smoke never activates and activation never
- * creates a DataUse grant; a failed activation keeps the old active.
+ * Model profile coordination (P2-02A): per-role candidate editing, the
+ * synthetic structured-output smoke and activation. The secret only ever
+ * enters the SecureCredentialStore; SQLite keeps the account reference and
+ * the irreversible fingerprint. Smoke never activates and activation never
+ * creates a DataUse grant; a failed activation keeps the old active. The LLM
+ * role is the only real consumer; EMBEDDING/RERANKER have no save path.
  */
 export class ModelProfileService {
   constructor(
@@ -163,13 +194,19 @@ export class ModelProfileService {
     },
   ) {}
 
+  private requireSupportedRole(role: ModelRole): void {
+    if (role !== 'LLM') throw new ModelRoleUnsupported(role);
+  }
+
   /**
-   * The working profile for the Settings model card: the latest pending
+   * The working profile for one role's Settings card: the latest pending
    * candidate or verified profile, otherwise the active profile, otherwise
    * null. A verified profile must remain visible so Settings can activate it.
    */
-  currentLlmProfile(): LlmModelProfileView | null {
-    const profiles = this.dependencies.userControl.listCognitionModelProfiles();
+  currentModelProfile(role: ModelRole): ModelProfileView | null {
+    const profiles = this.dependencies.userControl
+      .listCognitionModelProfiles()
+      .filter((profile) => profile.role === role);
     const pending = profiles
       .filter((profile) => profile.state === 'candidate' || profile.state === 'verified')
       .sort((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
@@ -183,14 +220,16 @@ export class ModelProfileService {
    * again. Editing a verified or active profile returns it to candidate and
    * bumps the generation. The secret is never returned or logged.
    */
-  async saveLlmProfile(input: {
+  async saveModelProfile(input: {
     profileId?: string | undefined;
+    role: ModelRole;
     endpointUrl: string;
     modelId: string;
-    credential: LlmProfileCredentialCommand;
+    credential: ModelProfileCredentialCommand;
     inputBudgetTokens: number;
     outputBudgetTokens: number;
-  }): Promise<LlmModelProfileView> {
+  }): Promise<ModelProfileView> {
+    this.requireSupportedRole(input.role);
     const { credentials, credentialService, credentialAccountFor } = this.dependencies;
     const profileId = input.profileId ?? randomUUID();
     const existing =
@@ -230,6 +269,7 @@ export class ModelProfileService {
       const saved = this.dependencies.userControl.saveCognitionModelProfileCandidate({
         profileId: input.profileId,
         createId: input.profileId === undefined ? profileId : undefined,
+        role: input.role,
         endpointUrl: input.endpointUrl,
         modelId: input.modelId,
         credentialRef,
@@ -268,17 +308,19 @@ export class ModelProfileService {
   }
 
   /**
-   * The synthetic structured-output smoke (plan §9.3): built-in synthetic
-   * span/revision IDs only, never user content. On success the verification
-   * receipt is written with a generation CAS; on failure the profile stays
-   * exactly as it was. Smoke never activates anything and never creates a
-   * DataUse grant — a REMOTE smoke still sends only synthetic text.
+   * The synthetic structured-output smoke: built-in synthetic span/revision
+   * IDs only, never user content. On success the verification receipt is
+   * written with a generation CAS and the proven capability fingerprint; on
+   * failure the profile stays exactly as it was. Smoke never activates
+   * anything and never creates a DataUse grant — a smoke still sends only
+   * synthetic text to the frozen HTTPS destination.
    */
-  async smokeLlmProfile(input: {
+  async smokeModelProfile(input: {
     profileId: string;
     expectedGeneration?: number | undefined;
-  }): Promise<LlmModelProfileView> {
+  }): Promise<ModelProfileView> {
     const profile = this.requireProfile(input.profileId);
+    this.requireSupportedRole(profile.role);
     if (profile.state !== 'candidate' && profile.state !== 'verified') {
       throw new ModelProfileStateInvalid('only a candidate or verified profile can be smoked');
     }
@@ -299,6 +341,7 @@ export class ModelProfileService {
       endpointUrl: profile.endpointUrl,
       modelId: profile.modelId,
       credentialSecret,
+      destination: profile.destination,
       inputBudgetTokens: profile.inputBudgetTokens,
       outputBudgetTokens: profile.outputBudgetTokens,
     });
@@ -313,6 +356,7 @@ export class ModelProfileService {
       profileId: profile.profileId,
       expectedGeneration: profile.generation,
       smokedAtMs: Date.now(),
+      capabilityFingerprint: capabilityFingerprintOf(profile),
     });
     return this.toView(verified);
   }
@@ -320,15 +364,16 @@ export class ModelProfileService {
   /**
    * Activates a verified profile: checks the candidate generation, the
    * same-generation receipt and the AUTO capability floor. A failed
-   * activation keeps the old active; exactly one active exists after a
-   * success. No DataUse grant is created here — a REMOTE active without an
-   * exact grant reports MODEL_PERMISSION_REQUIRED to real MODEL work.
+   * activation keeps the old active; exactly one active per role exists
+   * after a success. No DataUse grant is created here — an active profile
+   * without an exact grant reports MODEL_PERMISSION_REQUIRED to real work.
    */
-  async activateLlmProfile(input: {
+  async activateModelProfile(input: {
     profileId: string;
     expectedGeneration: number;
-  }): Promise<LlmModelProfileView> {
+  }): Promise<ModelProfileView> {
     const profile = this.requireProfile(input.profileId);
+    this.requireSupportedRole(profile.role);
     if (input.expectedGeneration !== profile.generation) {
       throw new ModelProfileGenerationConflict(input.profileId);
     }
@@ -367,58 +412,47 @@ export class ModelProfileService {
     return profile;
   }
 
-  /** The REMOTE grant hint, resolved against the real scoped eligibility truth. */
+  /** The remote grant hint, resolved against the real scoped eligibility truth. */
   private remoteProcessingGranted(profile: CognitionModelProfile): boolean | null {
-    if (profile.state !== 'active' || profile.processingLocation !== 'REMOTE') {
+    if (profile.state !== 'active') {
       return null;
     }
-    return this.processingGranted(profile, 'REMOTE');
-  }
-
-  /** The LOCAL grant fact (F1-06): real LOCAL work runs only with an exact grant. */
-  private localProcessingGranted(profile: CognitionModelProfile): boolean | null {
-    if (profile.state !== 'active' || profile.processingLocation !== 'LOCAL') {
-      return null;
-    }
-    return this.processingGranted(profile, 'LOCAL');
-  }
-
-  private processingGranted(
-    profile: CognitionModelProfile,
-    processingLocation: 'LOCAL' | 'REMOTE',
-  ): boolean {
     return this.dependencies.dataLifecycle.checkEligibility({
       useKind: 'MODEL_PROCESSING',
       userId: this.dependencies.userControl.getState().userId,
       scope: exactDataUseScope({
-        processingLocation,
+        processingLocation: 'REMOTE',
         provider: profile.profileId,
         profileGeneration: profile.generation,
       }),
     }).eligible;
   }
 
-  private toView(profile: CognitionModelProfile): LlmModelProfileView {
+  private toView(profile: CognitionModelProfile): ModelProfileView {
     if (profile.state === 'retired') {
       // Retired profiles are history: the working card never renders them.
       throw new ModelProfileUnknown(profile.profileId);
     }
     return {
       profileId: profile.profileId,
+      role: profile.role,
       adapterKind: profile.adapterKind,
       endpointUrl: profile.endpointUrl,
       modelId: profile.modelId,
-      processingLocation: profile.processingLocation,
+      destination: profile.destination,
       credentialSet: profile.credentialRef !== null,
       credentialFingerprint: profile.credentialFingerprint,
       inputBudgetTokens: profile.inputBudgetTokens,
       outputBudgetTokens: profile.outputBudgetTokens,
+      timeoutMs: profile.timeoutMs,
+      batchSize: profile.batchSize,
+      costCeilingMicrounits: profile.costCeilingMicrounits,
+      capabilityFingerprint: profile.capabilityFingerprint,
       state: profile.state,
       generation: profile.generation,
       verifiedAtMs:
         profile.state === 'verified' || profile.state === 'active' ? profile.updatedAtMs : null,
       remoteProcessingGranted: this.remoteProcessingGranted(profile),
-      localProcessingGranted: this.localProcessingGranted(profile),
       createdAtMs: profile.createdAtMs,
       updatedAtMs: profile.updatedAtMs,
     };

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer } from 'node:https';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -19,13 +20,19 @@ import {
   COGNITION_MODEL_MAX_RESPONSE_CHOICES,
   OpenAiCompatibleCognitionModelAdapter,
 } from './openai-compatible-adapter.js';
+import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
+import {
+  loopbackHttpsCertificate,
+  loopbackHttpsTransport,
+} from '../../test-support/loopback-https.js';
 
 /**
- * F1-04 RED/GREEN: the bounded OpenAI-compatible adapter against a local
- * contract server (implementation plan §9.3 and the F1-04 negative list).
- * The contract server only ever sees synthetic smoke input; it records every
- * request so the tests can pin the exact wire shape, the shared attempt
- * budget and the absence of any fallback.
+ * The bounded OpenAI-compatible adapter against a loopback contract server
+ * over real TLS (P2-02A: the model path is HTTPS-only; the test fixture
+ * certificate is trusted only by the injected test transport). The contract
+ * server only ever sees synthetic smoke input; it records every request so
+ * the tests can pin the exact wire shape, the shared attempt budget, the
+ * frozen-destination fence and the absence of any fallback.
  */
 
 const FIXTURES_DIR = fileURLToPath(
@@ -122,7 +129,9 @@ class ContractServer {
   onRequest: ((body: Record<string, unknown>) => ScriptedResponse) | null = null;
 
   async start(): Promise<void> {
-    this.server = createServer((request: IncomingMessage, response: ServerResponse) => {
+    this.server = createServer(
+      loopbackHttpsCertificate(),
+      (request: IncomingMessage, response: ServerResponse) => {
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
@@ -182,12 +191,13 @@ class ContractServer {
           write();
         }
       });
-    });
+      },
+    );
     await new Promise<void>((resolveListen) => {
       this.server?.listen(0, '127.0.0.1', resolveListen);
     });
     const address = this.server.address() as AddressInfo;
-    this.baseUrl = `http://127.0.0.1:${address.port}`;
+    this.baseUrl = `https://127.0.0.1:${address.port}`;
   }
 
   async stop(): Promise<void> {
@@ -207,14 +217,29 @@ function adapterFor(
     credentialSecret: string | null;
     inputBudgetTokens: number;
     outputBudgetTokens: number;
+    totalAttempts: number;
+    maxStructuredRepairs: number;
+    destination: import('../../modules/user-control/user-control-contract.js').ModelDestinationPolicy | null;
   }> = {},
 ): OpenAiCompatibleCognitionModelAdapter {
+  // Out-of-contract fixture URLs get a valid stand-in destination so the
+  // constructor itself reports MODEL_ENDPOINT_INVALID.
+  const destination = overrides.destination !== undefined && overrides.destination !== null
+    ? overrides.destination
+    : (freezeModelDestination(endpointUrl)
+      ?? freezeModelDestination('https://fixture.invalid/v1/chat/completions'))!;
   return new OpenAiCompatibleCognitionModelAdapter({
     endpointUrl,
     modelId: overrides.modelId ?? 'qwen3-synthetic',
     credentialSecret: overrides.credentialSecret ?? null,
+    destination,
+    transport: loopbackHttpsTransport(),
     inputBudgetTokens: overrides.inputBudgetTokens ?? 4096,
     outputBudgetTokens: overrides.outputBudgetTokens ?? 1024,
+    ...(overrides.totalAttempts === undefined ? {} : { totalAttempts: overrides.totalAttempts }),
+    ...(overrides.maxStructuredRepairs === undefined
+      ? {}
+      : { maxStructuredRepairs: overrides.maxStructuredRepairs }),
   });
 }
 
@@ -385,6 +410,18 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     );
     const bad = adapterFor;
     expect(() => bad('https://api.example.com/v1/chat/completions')).not.toThrow();
+  });
+
+  it('refuses a frozen-destination mismatch at construction before any request', () => {
+    const drifted = freezeModelDestination('https://other.example.com/v1/chat/completions')!;
+    expect(() =>
+      adapterFor(`${server.baseUrl}/v1/chat/completions`, { destination: drifted }),
+    ).toThrowError(expect.objectContaining({ code: 'MODEL_DESTINATION_DRIFT' }));
+    expect(server.recorded).toHaveLength(0);
+    // Loopback http is outside the contract even for tests: the fixture fails closed.
+    expect(() => adapterFor('http://127.0.0.1:9/v1/chat/completions')).toThrow(
+      CognitionModelPermanentFailure,
+    );
   });
 
   it('never follows redirects: a 3xx is a definite failure with exactly one request', async () => {
@@ -769,7 +806,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
   });
 
   it('treats a network interruption as bounded transient, never as a fallback', async () => {
-    const adapter = adapterFor('http://127.0.0.1:1/v1/chat/completions');
+    const adapter = adapterFor('https://127.0.0.1:1/v1/chat/completions');
     const failure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
     expect(failure).toBeInstanceOf(CognitionModelTransientFailure);
     expect((failure as CognitionModelTransientFailure).code).toBe('MODEL_NETWORK_TRANSIENT');
@@ -789,12 +826,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
 
   it('consumes the configured total attempt budget: totalAttempts=1 issues no transient retry', async () => {
     server.respondWith([{ status: 500, body: { error: { message: 'broken' } } }]);
-    const adapter = new OpenAiCompatibleCognitionModelAdapter({
-      endpointUrl: `${server.baseUrl}/v1/chat/completions`,
-      modelId: 'qwen3-synthetic',
-      credentialSecret: null,
-      inputBudgetTokens: 4096,
-      outputBudgetTokens: 1024,
+    const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`, {
       totalAttempts: 1,
       maxStructuredRepairs: 0,
     });
@@ -806,12 +838,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
 
   it('consumes the configured repair bound: maxStructuredRepairs=0 fails invalid output without a repair call', async () => {
     server.respondWith([{ status: 200, body: chatCompletion(fixtureText('malformed-json.json')) }]);
-    const adapter = new OpenAiCompatibleCognitionModelAdapter({
-      endpointUrl: `${server.baseUrl}/v1/chat/completions`,
-      modelId: 'qwen3-synthetic',
-      credentialSecret: null,
-      inputBudgetTokens: 4096,
-      outputBudgetTokens: 1024,
+    const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`, {
       maxStructuredRepairs: 0,
     });
     const failure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
@@ -823,15 +850,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
 
   it('rejects out-of-range attempt budgets at construction instead of silently widening them', () => {
     const build = (totalAttempts: number, maxStructuredRepairs: number) => () =>
-      new OpenAiCompatibleCognitionModelAdapter({
-        endpointUrl: `${server.baseUrl}/v1/chat/completions`,
-        modelId: 'qwen3-synthetic',
-        credentialSecret: null,
-        inputBudgetTokens: 4096,
-        outputBudgetTokens: 1024,
-        totalAttempts,
-        maxStructuredRepairs,
-      });
+      adapterFor(`${server.baseUrl}/v1/chat/completions`, { totalAttempts, maxStructuredRepairs });
     expect(build(0, 1)).toThrow(CognitionModelPermanentFailure);
     expect(build(4, 1)).toThrow(CognitionModelPermanentFailure);
     expect(build(3, 2)).toThrow(CognitionModelPermanentFailure);

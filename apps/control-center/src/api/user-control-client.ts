@@ -1,8 +1,10 @@
 import {
   ConfigurationCatalogResponseSchema,
   ConfigurationHistoryResponseSchema,
-  LlmModelProfileResponseSchema,
-  type LlmModelProfileView,
+  ModelProfileResponseSchema,
+  ModelProfilesOverviewResponseSchema,
+  type ModelProfileView,
+  type ModelProfilesOverviewResponse,
 } from '@sapilume/core/control-center/user-control-contract';
 import { AgentsCommandResponseSchema } from '@sapilume/core/control-center/system-contract';
 import type { AgentConnectionPreference } from '@sapilume/core/user-control-contract';
@@ -88,9 +90,16 @@ export class UserControlClient {
     );
   }
 
-  llmModelProfile(): Promise<LlmModelProfileView | null> {
+  modelProfilesOverview(): Promise<ModelProfilesOverviewResponse['profiles']> {
     return this.transport.read(
-      LlmModelProfileResponseSchema,
+      ModelProfilesOverviewResponseSchema,
+      '/api/v1/model-profiles',
+    ).then((response) => response.profiles);
+  }
+
+  llmModelProfile(): Promise<ModelProfileView | null> {
+    return this.transport.read(
+      ModelProfileResponseSchema,
       '/api/v1/model-profiles/llm',
     ).then((response) => response.profile);
   }
@@ -105,7 +114,7 @@ export class UserControlClient {
       | { action: 'clear' };
     inputBudgetTokens: number;
     outputBudgetTokens: number;
-  }): Promise<LlmModelProfileView> {
+  }): Promise<ModelProfileView> {
     return this.profileCommand('/api/v1/model-profiles/llm', input, 'PUT', 'SAVE');
   }
 
@@ -136,9 +145,9 @@ export class UserControlClient {
     input: unknown,
     method: 'POST' | 'PUT',
     operation: 'SAVE' | 'SMOKE' | 'ACTIVATE',
-  ): Promise<LlmModelProfileView> {
+  ): Promise<ModelProfileView> {
     return this.transport.enqueueCommand('model-profile', async () => {
-      const { profile } = LlmModelProfileResponseSchema.parse(
+      const { profile } = ModelProfileResponseSchema.parse(
         await this.transport.command(path, input, method),
       );
       if (profile === null) {

@@ -11,6 +11,7 @@ import type { CognitionConfiguration } from './cognition-configuration.js';
 import type { DistillationConfiguration } from './distillation-configuration.js';
 import type { CognitionWorkshopRepository } from './cognition-workshop-contract.js';
 import type { CognitionOrganizationRepository } from './cognition-organization-contract.js';
+import type { CognitionPermissionSnapshot } from './cognition-contract.js';
 
 export interface CognitionDependencies {
   repository: CognitionRepository;
@@ -18,7 +19,10 @@ export interface CognitionDependencies {
   workshopRepository: CognitionWorkshopRepository;
   sourceEvidence: CognitionEvidencePort;
   dataLifecycle: CognitionEligibilityPort;
-  modelResolver: () => Promise<CognitionModelResolution | null>;
+  /** Null selects the current active LLM; a snapshot must resolve that exact frozen profile. */
+  modelResolver: (
+    snapshot: CognitionPermissionSnapshot | null,
+  ) => Promise<CognitionModelResolution | null>;
   configuration: CognitionConfiguration;
   distillation: DistillationConfiguration;
   relationCandidates: CognitionLexicalCandidatePort;

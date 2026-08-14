@@ -5,10 +5,11 @@ import {
   ConfigurationChangesCommandSchema,
   ConfigurationHistoryResponseSchema,
   ConfigurationResetCommandSchema,
-  LlmModelProfileActivateCommandSchema,
-  LlmModelProfilePutCommandSchema,
-  LlmModelProfileResponseSchema,
-  LlmModelProfileSmokeCommandSchema,
+  ModelProfileActivateCommandSchema,
+  ModelProfilePutCommandSchema,
+  ModelProfileResponseSchema,
+  ModelProfilesOverviewResponseSchema,
+  ModelProfileSmokeCommandSchema,
 } from './contracts/user-control.js';
 import { AgentsCommandResponseSchema } from './contracts/system.js';
 import type { SendError, VerticalRouteContext } from './route-context.js';
@@ -212,23 +213,34 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
     }
   });
 
+  app.get('/api/v1/model-profiles', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    return ModelProfilesOverviewResponseSchema.parse({
+      profiles: {
+        llm: options.modelProfiles.currentModelProfile('LLM'),
+        embedding: options.modelProfiles.currentModelProfile('EMBEDDING'),
+        reranker: options.modelProfiles.currentModelProfile('RERANKER'),
+      },
+    });
+  });
+
   app.get('/api/v1/model-profiles/llm', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    return LlmModelProfileResponseSchema.parse({ profile: options.modelProfiles.currentLlmProfile() });
+    return ModelProfileResponseSchema.parse({ profile: options.modelProfiles.currentModelProfile('LLM') });
   });
 
   app.put('/api/v1/model-profiles/llm', async (request, reply) => {
-    const parsed = LlmModelProfilePutCommandSchema.safeParse(request.body);
+    const parsed = ModelProfilePutCommandSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
     try {
-      const profile = await options.modelProfiles.saveLlmProfile(parsed.data);
+      const profile = await options.modelProfiles.saveModelProfile({ ...parsed.data, role: 'LLM' });
       options.activityLog.record(
         'MODEL_PROFILE_SAVED',
         'model_profile',
         profile.profileId,
-        `LLM candidate saved (${profile.processingLocation}, generation ${profile.generation})`,
+        `LLM candidate saved (generation ${profile.generation})`,
       );
-      return LlmModelProfileResponseSchema.parse({ profile });
+      return ModelProfileResponseSchema.parse({ profile });
     } catch (error) {
       if (error instanceof ModelProfileEndpointInvalid) return sendError(reply, 400, error.code);
       if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
@@ -239,17 +251,17 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
   });
 
   app.post('/api/v1/model-profiles/llm/smoke', async (request, reply) => {
-    const parsed = LlmModelProfileSmokeCommandSchema.safeParse(request.body);
+    const parsed = ModelProfileSmokeCommandSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
     try {
-      const profile = await options.modelProfiles.smokeLlmProfile(parsed.data);
+      const profile = await options.modelProfiles.smokeModelProfile(parsed.data);
       options.activityLog.record(
         'MODEL_PROFILE_VERIFIED',
         'model_profile',
         profile.profileId,
-        `LLM smoke passed (${profile.processingLocation}, generation ${profile.generation})`,
+        `LLM smoke passed (generation ${profile.generation})`,
       );
-      return LlmModelProfileResponseSchema.parse({ profile });
+      return ModelProfileResponseSchema.parse({ profile });
     } catch (error) {
       if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
         return sendError(reply, 404, error.code);
@@ -276,17 +288,17 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
   });
 
   app.post('/api/v1/model-profiles/llm/activate', async (request, reply) => {
-    const parsed = LlmModelProfileActivateCommandSchema.safeParse(request.body);
+    const parsed = ModelProfileActivateCommandSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
     try {
-      const profile = await options.modelProfiles.activateLlmProfile(parsed.data);
+      const profile = await options.modelProfiles.activateModelProfile(parsed.data);
       options.activityLog.record(
         'MODEL_PROFILE_ACTIVATED',
         'model_profile',
         profile.profileId,
-        `LLM profile activated (${profile.processingLocation}, generation ${profile.generation})`,
+        `LLM profile activated (generation ${profile.generation})`,
       );
-      return LlmModelProfileResponseSchema.parse({ profile });
+      return ModelProfileResponseSchema.parse({ profile });
     } catch (error) {
       if (error instanceof ModelProfileUnknown) return sendError(reply, 404, error.code);
       if (
