@@ -117,8 +117,15 @@ function setup(afterSelection?: (db: SqliteDatabase) => void): {
       candidateRefs: [{ revisionId: 'revision-1', cognitionId: 'cognition-1' }],
       retrievalTrace: {
         evaluatedAtMs: 30, cognitionWatermark: '0', contextWatermark: 0,
-        eligibleCount: 1, lexicalCandidateCount: 1, vectorCandidateCount: 0,
+        eligibilityDigest: '0'.repeat(64), deletionGeneration: 0,
+        rejectionCounts: {
+          DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0,
+          NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
+        },
+        eligibleCount: 1, lexicalCandidateCount: 1, lexicalState: 'USED',
+        vectorCandidateCount: 0,
         vectorState: 'DISABLED_INDEX' as const,
+        relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES' as const,
       },
       };
     },
@@ -145,7 +152,14 @@ describe('global discovery read model', () => {
         state: 'CURRENT',
         trace: {
           evaluatedAtMs: 30, cognitionWatermark: '0', contextWatermark: 0,
+          eligibilityDigest: '0'.repeat(64), deletionGeneration: 0,
+          rejectionCounts: {
+            DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0,
+            NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
+          },
           eligibleCount: 1, lexicalCandidateCount: 1, vectorCandidateCount: 0,
+          lexicalState: 'USED', relationCandidateCount: 0,
+          relationState: 'NOT_USED_NO_MATCHES',
           vectorState: 'DISABLED_INDEX',
         },
       },
@@ -164,6 +178,27 @@ describe('global discovery read model', () => {
     expect(result.cognitionRetrieval).toEqual({ state: 'INDEX_STALE', trace: null });
     expect(result.sources).toHaveLength(1);
     expect(result.workshopArtifacts).toHaveLength(1);
+  });
+
+  it('drops relation-ranked cognition results when the Context owner watermark drifts', async () => {
+    const { discovery } = setup((db) => {
+      db.run(`UPDATE cg_owner_state SET context_watermark = 1 WHERE owner_id = 1`);
+    });
+    const result = await discovery.search('architect', 8);
+    expect(result.cognitions).toEqual([]);
+    expect(result.cognitionRetrieval).toEqual({ state: 'INDEX_STALE', trace: null });
+  });
+
+  it('drops cognition results when the global deletion watermark drifts', async () => {
+    const { discovery } = setup((db) => {
+      db.run(
+        `UPDATE dl_owner_generation_watermarks SET deletion_generation = 1
+         WHERE metadata_id = 1`,
+      );
+    });
+    const result = await discovery.search('architect', 8);
+    expect(result.cognitions).toEqual([]);
+    expect(result.cognitionRetrieval).toEqual({ state: 'INDEX_STALE', trace: null });
   });
 
   it('counts canonical Garden facts and exact deliverable influence pairs', () => {

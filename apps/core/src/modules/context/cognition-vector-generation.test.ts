@@ -10,6 +10,7 @@ import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-
 import { SqliteModelProfileRepository } from '../../adapters/sqlite/model-profile-repository.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
 import {
+  CognitionVectorQueryCapacityExceeded,
   CognitionVectorStoreCorrupt,
   SqliteCognitionVectorStore,
 } from '../../adapters/sqlite/cognition-vector-store.js';
@@ -189,6 +190,19 @@ describe('CognitionVectorGeneration', () => {
       cognitionId: 'cognition-b',
       score: 0,
     }]);
+  });
+
+  it('reports the exact eligible-set byte bound as capacity, not owner corruption', () => {
+    const eligibleRevisionIds = Array.from(
+      { length: 70_000 },
+      (_, index) => String(index).padEnd(256, 'x'),
+    );
+    expect(() => new SqliteCognitionVectorStore(db).query({
+      generationId: 'not-read-after-capacity-check',
+      eligibleRevisionIds,
+      queryVector: Float32Array.from([1, 0]),
+      limit: 10,
+    })).toThrow(CognitionVectorQueryCapacityExceeded);
   });
 
   it('keeps the old active generation when a new build drifts before egress', async () => {

@@ -32,8 +32,15 @@ export class DeterministicContextPort implements ContextPort {
       contextWatermark: 0,
       retrievalTrace: {
         evaluatedAtMs: Date.now(), cognitionWatermark: '0', contextWatermark: 0,
-        eligibleCount: 0, lexicalCandidateCount: 0, vectorCandidateCount: 0,
+        eligibilityDigest: '0'.repeat(64), deletionGeneration: 0,
+        rejectionCounts: {
+          DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0,
+          NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
+        },
+        eligibleCount: 0, lexicalCandidateCount: 0, lexicalState: 'NOT_USED_EMPTY_QUERY',
+        vectorCandidateCount: 0,
         vectorState: 'DISABLED_INDEX',
+        relationCandidateCount: 0, relationState: 'NOT_USED_NO_SEEDS',
       },
       rendererVersion: 'test',
       items: [],

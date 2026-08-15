@@ -79,6 +79,23 @@ function searchProjectionState(response: GlobalSearchResponse | null) {
   return 'CURRENT';
 }
 
+function retrievalDegradationMessage(
+  trace: GlobalSearchResponse['cognitionRetrieval']['trace'],
+  locale: 'zh' | 'en',
+): string | null {
+  if (trace === null || trace.vectorState === 'USED') return null;
+  const messages = {
+    DISABLED_EMPTY_QUERY: ['查询没有可检索词；未使用向量阶段。', 'The query had no retrieval terms; the vector stage was not used.'],
+    DISABLED_PERMISSION: ['未授权远程查询向量；当前使用本地词法与关系检索。', 'Remote query embedding is not authorized; local lexical and relation retrieval remain active.'],
+    DISABLED_INDEX: ['没有可用的当前向量索引；当前使用本地词法与关系检索。', 'No current vector index is available; local lexical and relation retrieval remain active.'],
+    DISABLED_FAILURE: ['远程查询向量失败；当前使用本地词法与关系检索。', 'Remote query embedding failed; local lexical and relation retrieval remain active.'],
+    DISABLED_STALE: ['向量资格已变化；当前使用本地词法与关系检索。', 'Vector eligibility changed; local lexical and relation retrieval remain active.'],
+    DISABLED_CAPACITY: ['合资格集合超过本地向量查询上限；当前使用本地词法与关系检索。', 'The eligible set exceeds the local vector-query bound; local lexical and relation retrieval remain active.'],
+    UNAVAILABLE_HISTORICAL: ['历史检索阶段不可追溯。', 'Historical retrieval stages are unavailable.'],
+  } as const;
+  return messages[trace.vectorState][locale === 'zh' ? 0 : 1];
+}
+
 export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -174,10 +191,7 @@ export function AppShell() {
     ? (locale === 'zh' ? '认知索引正在更新；当前仍显示来源与形成过程结果。' : 'The cognition index is updating; Sources and Formation results remain available.')
     : searchResponse?.cognitionRetrieval.state === 'UNAVAILABLE'
       ? (locale === 'zh' ? '认知检索暂时不可用；当前仍显示来源与形成过程结果。' : 'Cognition retrieval is temporarily unavailable; Sources and Formation results remain available.')
-      : searchResponse?.cognitionRetrieval.trace !== null &&
-        searchResponse?.cognitionRetrieval.trace.vectorState !== 'USED'
-        ? (locale === 'zh' ? '认知结果当前使用本地词法检索；向量阶段未使用。' : 'Cognition results currently use local lexical retrieval; the vector stage was not used.')
-        : null;
+      : retrievalDegradationMessage(searchResponse?.cognitionRetrieval.trace ?? null, locale);
 
   return (
     <div className={styles.shell}>

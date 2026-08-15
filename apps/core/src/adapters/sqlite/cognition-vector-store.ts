@@ -65,6 +65,10 @@ export class CognitionVectorStoreCorrupt extends Error {
   readonly code = 'COGNITION_VECTOR_STORE_CORRUPT';
 }
 
+export class CognitionVectorQueryCapacityExceeded extends Error {
+  readonly code = 'COGNITION_VECTOR_QUERY_CAPACITY_EXCEEDED';
+}
+
 /** SQLite mechanics for the rebuildable vector generation; no owner decisions live here. */
 export class SqliteCognitionVectorStore {
   constructor(private readonly db: SqliteDatabase) {}
@@ -311,7 +315,7 @@ export class SqliteCognitionVectorStore {
     if (input.eligibleRevisionIds.length === 0) return [];
     const eligibleJson = JSON.stringify(input.eligibleRevisionIds);
     if (Buffer.byteLength(eligibleJson, 'utf8') > 16 * 1024 * 1024) {
-      throw new CognitionVectorStoreCorrupt('eligible revision set exceeds its byte bound');
+      throw new CognitionVectorQueryCapacityExceeded('eligible revision set exceeds its byte bound');
     }
     const queryBytes = Buffer.from(
       input.queryVector.buffer,

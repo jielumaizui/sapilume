@@ -1049,13 +1049,13 @@ describe('vertical clients F1-02 commands', () => {
           status: 'FROZEN',
           truncated: false,
           retrievalTrace: {
-            evaluatedAtMs: 1_700_000_000_000,
-            cognitionWatermark: '7',
-            contextWatermark: 1,
-            eligibleCount: 1,
-            lexicalCandidateCount: 1,
-            vectorCandidateCount: 0,
-            vectorState: 'DISABLED_INDEX',
+            evaluatedAtMs: 1_700_000_000_000, cognitionWatermark: '7', contextWatermark: 1, eligibilityDigest: '0'.repeat(64), deletionGeneration: 0,
+            rejectionCounts: {
+              DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0, NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
+            },
+            eligibleCount: 1, lexicalCandidateCount: 1, lexicalState: 'USED',
+            vectorCandidateCount: 0, vectorState: 'DISABLED_INDEX',
+            relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES',
           },
           decisions: [{
             cognitionId: 'cognition-1',

@@ -60,6 +60,9 @@ export function analyzeSourceContract(files, isProductionPath) {
   const modelDataUseMigration = files['db/global-migrations/0015_remote_model_data_use_contract.sql'] ?? '';
   const embeddingVectorMigration = files['db/global-migrations/0016_embedding_vector_generation.sql'] ?? '';
   const hybridRetrievalMigration = files['db/global-migrations/0017_hybrid_retrieval_trace.sql'] ?? '';
+  const retrievalSnapshotMigration = files[
+    'db/global-migrations/0023_retrieval_eligibility_snapshot.sql'
+  ] ?? '';
   const modelRoleContract = files['apps/core/src/modules/user-control/user-control-contract.ts'] ?? '';
   const modelAdapter = files['apps/core/src/adapters/cognition-model/openai-compatible-adapter.ts'] ?? '';
   const modelTransport = files['apps/core/src/adapters/remote-model/openai-compatible-transport.ts'] ?? '';
@@ -78,6 +81,9 @@ export function analyzeSourceContract(files, isProductionPath) {
     'apps/core/src/modules/context/worker/context-worker-protocol.ts'
   ] ?? '';
   const contextRepository = files['apps/core/src/adapters/sqlite/context-repository.ts'] ?? '';
+  const retrievalTraceWire = files[
+    'apps/core/src/adapters/loopback-http/contracts/retrieval-trace.ts'
+  ] ?? '';
   const globalDiscovery = files[
     'apps/core/src/support/read-models/global-discovery-read-model.ts'
   ] ?? '';
@@ -641,7 +647,13 @@ export function analyzeSourceContract(files, isProductionPath) {
         migration:
           /CREATE TABLE ct_context_retrieval_traces/.test(hybridRetrievalMigration) &&
           /UNAVAILABLE_HISTORICAL/.test(hybridRetrievalMigration) &&
-          /schema_version = 17/.test(hybridRetrievalMigration),
+          /schema_version = 17/.test(hybridRetrievalMigration) &&
+          /eligibility_digest TEXT/.test(retrievalSnapshotMigration) &&
+          /relation_state TEXT/.test(retrievalSnapshotMigration) &&
+          /DISABLED_CAPACITY/.test(retrievalSnapshotMigration) &&
+          /ct_context_retrieval_traces_live_insert/.test(retrievalSnapshotMigration) &&
+          /ct_context_retrieval_traces_immutable/.test(retrievalSnapshotMigration) &&
+          /schema_version = 23/.test(retrievalSnapshotMigration),
         exactQueryGrant:
           /EMBEDDING_QUERY_MODEL_PURPOSE/.test(embeddingQueryStage) &&
           (embeddingQueryStage.match(/this\.sameAccess\(/g)?.length ?? 0) >= 2 &&
@@ -650,19 +662,30 @@ export function analyzeSourceContract(files, isProductionPath) {
         filterFirstSelector:
           /consumer: z\.literal\('CONTEXT'\)/.test(retrievalProtocol) &&
           /consumer: z\.literal\('GLOBAL_SEARCH'\)/.test(retrievalProtocol) &&
-          /WITH eligible AS \(\$\{eligibility\.sql\}\)/.test(retrievalWorker) &&
-          /eligibleRevisionIds: eligible/.test(retrievalWorker) &&
-          /retrievalEligibilityPredicate\(request\.consumer === 'CONTEXT'\)/.test(retrievalWorker) &&
+          /return db\.transaction\(\(\) => selectFromSnapshot/.test(retrievalWorker) &&
+          /captureEligibilitySnapshot\(db, request\)/.test(retrievalWorker) &&
+          /function eligibilityEvaluation\(/.test(retrievalWorker) &&
+          (retrievalWorker.match(/LEFT JOIN cg_delivery_exceptions/g)?.length ?? 0) === 1 &&
+          /WITH eligible AS \(\$\{eligibleRelation\.sql\}\)/.test(retrievalWorker) &&
+          /eligibleRevisionIds: snapshot\.eligible\.map/.test(retrievalWorker) &&
+          /relation\.lifecycle_state = 'ACTIVE'/.test(retrievalWorker) &&
+          /JOIN eligible ON eligible\.revision_id = neighbours\.revision_id/.test(retrievalWorker) &&
+          /retrievalEligibilityDecision\(deliveryScoped\)/.test(retrievalWorker) &&
           /retrievalEligibilityPredicate\(true\)/.test(contextRepository) &&
           /retrievalEligibilityPredicate\(false\)/.test(globalDiscovery) &&
-          /EXISTS \([\s\S]{0,120}allowed_influence_json[\s\S]{0,80}RETRIEVAL/.test(retrievalEligibility) &&
+          /WHEN NOT EXISTS \([\s\S]{0,120}allowed_influence_json[\s\S]{0,80}RETRIEVAL/.test(retrievalEligibility) &&
           !/app_cognition_fts/.test(globalDiscovery),
         traceAndDegradation:
           /INSERT INTO ct_context_retrieval_traces/.test(contextRepository) &&
           /JOIN ct_context_retrieval_traces AS trace/.test(contextRepository) &&
+          /prepared\.retrievalTrace\.deletionGeneration/.test(contextRepository) &&
+          /selection\.retrievalTrace\.deletionGeneration/.test(globalDiscovery) &&
+          /owner\.context_watermark !== selection\.contextWatermark/.test(globalDiscovery) &&
+          /LiveRetrievalTraceResponseSchema/.test(retrievalTraceWire) &&
           /cognitionRetrieval/.test(globalDiscovery) &&
           /INDEX_STALE/.test(globalDiscovery) &&
-          /vectorState !== 'USED'/.test(files['apps/control-center/src/app/AppShell.tsx'] ?? '') &&
+          /retrievalDegradationMessage/.test(files['apps/control-center/src/app/AppShell.tsx'] ?? '') &&
+          /DISABLED_CAPACITY/.test(files['apps/control-center/src/app/AppShell.tsx'] ?? '') &&
           !/provider fallback/i.test(`${embeddingQueryStage}\n${hybridSelector}\n${retrievalWorker}`),
         performance:
           /test:performance:p2-hybrid/.test(defaultPerformanceRunner) &&
@@ -671,7 +694,9 @@ export function analyzeSourceContract(files, isProductionPath) {
           /maxEventLoopLagMs/.test(hybridPerformance) &&
           /CHILD_RSS_MAX_BYTES/.test(hybridPerformance) &&
           /CONTEXT_WORKER_IPC_MAX_BYTES/.test(hybridPerformance) &&
-          /eligibleCount: 9_999/.test(hybridPerformance),
+          /eligibleCount: 9_999/.test(hybridPerformance) &&
+          /installRelationFanout\(db, 320\)/.test(hybridPerformance) &&
+          /relationCandidateCount/.test(hybridPerformance),
       },
     };
 }

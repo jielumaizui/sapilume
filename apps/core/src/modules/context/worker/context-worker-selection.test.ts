@@ -83,7 +83,8 @@ describe('readonly Context candidate selection', () => {
     statement: string;
     type?: string;
     influence?: string[];
-    temporal?: 'STANDING' | 'EXPIRES_AT';
+    temporal?: 'STANDING' | 'EFFECTIVE_FROM' | 'EXPIRES_AT';
+    effectiveFromMs?: number | null;
     expiresAtMs?: number | null;
   }): void {
     const cognitionId = `cognition-${input.id}`;
@@ -115,7 +116,7 @@ describe('readonly Context candidate selection', () => {
          applicability_json, allowed_influence_json, temporal_validity,
          effective_from_ms, expires_at_ms, uncertainty, assertion_status,
          created_by_operation_id, lifecycle_state, created_at_ms
-       ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, NULL, ?, 0.1, 'USER_CONFIRMED', ?, 'ACTIVE', 1)`,
+       ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 0.1, 'USER_CONFIRMED', ?, 'ACTIVE', 1)`,
       input.id,
       cognitionId,
       input.statement,
@@ -126,6 +127,7 @@ describe('readonly Context candidate selection', () => {
       }),
       JSON.stringify(input.influence ?? ['RETRIEVAL']),
       input.temporal ?? 'STANDING',
+      input.effectiveFromMs ?? null,
       input.expiresAtMs ?? null,
       operationId,
     );
@@ -160,6 +162,31 @@ describe('readonly Context candidate selection', () => {
       `UPDATE cg_owner_state SET watermark = ?, context_watermark = ? WHERE owner_id = 1`,
       watermark,
       watermark,
+    );
+  }
+
+  function addRelation(fromRevisionId: string, toRevisionId: string): void {
+    database.run(
+      `INSERT INTO cg_admission_decisions (
+         admission_decision_id, operation_id, proposal_id, decision, reason_code,
+         result_cognition_id, result_revision_id, created_at_ms
+       ) VALUES (?, ?, NULL, 'ACCEPT', 'TEST_RELATION', ?, ?, 1)`,
+      `decision-${fromRevisionId}-${toRevisionId}`,
+      `operation-${fromRevisionId}`,
+      `cognition-${fromRevisionId}`,
+      fromRevisionId,
+    );
+    database.run(
+      `INSERT INTO cg_relations (
+         relation_id, from_revision_id, to_revision_id, relation_type,
+         admission_decision_id, created_by_operation_id, explanation,
+         lifecycle_state, created_at_ms
+       ) VALUES (?, ?, ?, 'SUPPORTS', ?, ?, NULL, 'ACTIVE', 1)`,
+      `relation-${fromRevisionId}-${toRevisionId}`,
+      fromRevisionId,
+      toRevisionId,
+      `decision-${fromRevisionId}-${toRevisionId}`,
+      `operation-${fromRevisionId}`,
     );
   }
 
@@ -279,18 +306,31 @@ describe('readonly Context candidate selection', () => {
     addRevision({ id: 'directive', statement: 'Always verify the canonical owner.', type: 'UserDirective' });
     addRevision({ id: 'matched', statement: 'Deployment requires a verified receipt.' });
     addRevision({ id: 'expired', statement: 'Old deployment rule.', temporal: 'EXPIRES_AT', expiresAtMs: 100 });
+    addRevision({
+      id: 'future', statement: 'Future deployment rule.',
+      temporal: 'EFFECTIVE_FROM', effectiveFromMs: 101,
+    });
     addRevision({ id: 'no-influence', statement: 'Deployment archive.', influence: ['EXPRESSION'] });
     database.run(
       `INSERT INTO cg_delivery_exceptions (
          cognition_id, agent_registration_id, decision, authorized_by_user_id, created_at_ms, updated_at_ms
        ) VALUES ('cognition-matched', 'agent-1', 'DENY', 'user-1', 1, 1)`,
     );
-    markProjectionCurrent(4);
+    markProjectionCurrent(5);
 
     const result = selectContextCandidates(database, request());
     expect(result).toMatchObject({
       outcome: 'READY',
       candidateRefs: [{ revisionId: 'directive', cognitionId: 'cognition-directive' }],
+      trace: {
+        eligibleCount: 1,
+        rejectionCounts: {
+          DELIVERY_DENIED: 1,
+          INFLUENCE_NOT_RETRIEVAL: 1,
+          NOT_YET_EFFECTIVE: 1,
+          TEMPORALLY_EXPIRED: 1,
+        },
+      },
     });
   });
 
@@ -309,6 +349,66 @@ describe('readonly Context candidate selection', () => {
       outcome: 'READY',
       candidateRefs: [{ revisionId: 'zzz-eligible', cognitionId: 'cognition-zzz-eligible' }],
     });
+  });
+
+  it('freezes one eligibility digest and expands only through accepted eligible relations', () => {
+    grant('agent-1');
+    addRevision({ id: 'seed', statement: 'Deployment root receipt.' });
+    addRevision({ id: 'neighbour', statement: 'Semantically connected guidance.' });
+    addRevision({ id: 'hidden', statement: 'Hidden semantic guidance.' });
+    addRevision({ id: 'historical', statement: 'Historical semantic guidance.' });
+    addRelation('seed', 'neighbour');
+    addRelation('seed', 'hidden');
+    addRelation('seed', 'historical');
+    database.run(
+      `UPDATE cg_relations SET lifecycle_state = 'HISTORICAL'
+       WHERE relation_id = 'relation-seed-historical'`,
+    );
+    database.run(
+      `INSERT INTO cg_delivery_exceptions (
+         cognition_id, agent_registration_id, decision, authorized_by_user_id,
+         created_at_ms, updated_at_ms
+       ) VALUES ('cognition-hidden', 'agent-1', 'DENY', 'user-1', 1, 1)`,
+    );
+    markProjectionCurrent(4);
+
+    const first = selectContextCandidates(database, request());
+    expect(first).toMatchObject({
+      outcome: 'READY',
+      candidateRefs: [
+        { revisionId: 'seed', cognitionId: 'cognition-seed' },
+        { revisionId: 'neighbour', cognitionId: 'cognition-neighbour' },
+      ],
+      trace: {
+        eligibleCount: 3,
+        rejectionCounts: { DELIVERY_DENIED: 1 },
+        lexicalState: 'USED',
+        relationCandidateCount: 1,
+        relationState: 'USED',
+      },
+    });
+    if (first.outcome !== 'READY') throw new Error('expected ready selection');
+    expect(first.trace.eligibilityDigest).toMatch(/^[0-9a-f]{64}$/u);
+
+    database.run(
+      `INSERT INTO cg_delivery_exceptions (
+         cognition_id, agent_registration_id, decision, authorized_by_user_id,
+         created_at_ms, updated_at_ms
+       ) VALUES ('cognition-neighbour', 'agent-1', 'DENY', 'user-1', 2, 2)`,
+    );
+    const second = selectContextCandidates(database, request());
+    expect(second).toMatchObject({
+      outcome: 'READY',
+      candidateRefs: [{ revisionId: 'seed', cognitionId: 'cognition-seed' }],
+      trace: {
+        eligibleCount: 2,
+        rejectionCounts: { DELIVERY_DENIED: 2 },
+        relationCandidateCount: 0,
+        relationState: 'NOT_USED_NO_MATCHES',
+      },
+    });
+    if (second.outcome !== 'READY') throw new Error('expected ready selection');
+    expect(second.trace.eligibilityDigest).not.toBe(first.trace.eligibilityDigest);
   });
 
   it('reports index lag as INDEX_STALE instead of timeout or empty', () => {

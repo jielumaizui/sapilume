@@ -101,10 +101,21 @@ function harness() {
             evaluatedAtMs: nowMs,
             cognitionWatermark: appliedWatermark,
             contextWatermark: 0,
+            eligibilityDigest: '0'.repeat(64),
+            deletionGeneration: 0,
+            rejectionCounts: {
+              DELIVERY_DENIED: 0,
+              INFLUENCE_NOT_RETRIEVAL: 0,
+              NOT_YET_EFFECTIVE: 0,
+              TEMPORALLY_EXPIRED: 0,
+            },
             eligibleCount: candidateRefs.length,
             lexicalCandidateCount: candidateRefs.length,
+            lexicalState: 'USED',
             vectorCandidateCount: 0,
             vectorState: 'DISABLED_INDEX',
+            relationCandidateCount: 0,
+            relationState: candidateRefs.length === 0 ? 'NOT_USED_NO_SEEDS' : 'NOT_USED_NO_MATCHES',
           },
         };
       },
@@ -237,6 +248,31 @@ describe('global Context owner', () => {
     setWatermarks('6', '7');
     await expect(context.prepare(request())).rejects.toThrow(ContextIndexStale);
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(0);
+  });
+
+  it('binds the eligibility snapshot global deletion watermark through commit', async () => {
+    const { database, context, setRevisions } = harness();
+    setRevisions([revision('deletion-cut')]);
+    const prepared = await context.prepare(request({ deletionGenerationObserved: 7 }));
+    database.run(
+      `UPDATE dl_owner_generation_watermarks SET deletion_generation = 1
+       WHERE metadata_id = 1`,
+    );
+    expect(() => context.commit(prepared, () => undefined)).toThrow(ContextIndexStale);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count)
+      .toBe(0);
+  });
+
+  it('keeps an exact Agent grant valid across unrelated grant-set generations', async () => {
+    const { database, context, setRevisions } = harness();
+    database.run(
+      `UPDATE dl_data_use_grants SET generation = 2 WHERE permission_id = 'context-grant'`,
+    );
+    setRevisions([revision('still-granted')]);
+    const prepared = await context.prepare(request({ contextPermissionGeneration: 3 }));
+    expect(() => context.commit(prepared, () => undefined)).not.toThrow();
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count)
+      .toBe(1);
   });
 
   it('rolls back a pack and its run commit when the cooperative deadline is crossed', async () => {

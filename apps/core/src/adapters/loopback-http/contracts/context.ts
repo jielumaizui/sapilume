@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RetrievalTraceResponseSchema } from './retrieval-trace.js';
 
 const ContextReasonCodeViewSchema = z.enum([
   'INCLUDED_APPLICABILITY_MATCH',
@@ -28,18 +29,7 @@ export const ContextPackExplanationResponseSchema = z.object({
   evaluatedAtMs: z.number().int().nonnegative(),
   status: z.enum(['FROZEN', 'HISTORICAL_DECISION_UNAVAILABLE']),
   truncated: z.boolean(),
-  retrievalTrace: z.object({
-    evaluatedAtMs: z.number().int().nonnegative(),
-    cognitionWatermark: z.string().regex(/^\d+$/),
-    contextWatermark: z.number().int().nonnegative(),
-    eligibleCount: z.number().int().nonnegative(),
-    lexicalCandidateCount: z.number().int().nonnegative(),
-    vectorCandidateCount: z.number().int().nonnegative(),
-    vectorState: z.enum([
-      'USED', 'DISABLED_EMPTY_QUERY', 'DISABLED_PERMISSION', 'DISABLED_INDEX',
-      'DISABLED_FAILURE', 'DISABLED_STALE', 'UNAVAILABLE_HISTORICAL',
-    ]),
-  }).strict(),
+  retrievalTrace: RetrievalTraceResponseSchema,
   decisions: z.array(z.object({
     cognitionId: z.string().min(1).nullable(),
     cognitiveRevisionId: z.string().min(1).nullable(),

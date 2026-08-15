@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_03E_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0022 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_04A_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0023 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -716,3 +716,40 @@ standing：`P2_03E_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
 - actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片 P2-04A 在本记录点尚未开始。
+
+## P2-04A：RetrievalEligibilitySnapshot 与统一 selector
+
+standing：`P2_04A_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0023 / CONNECTOR_V13`
+
+### 分母、owner 与重构裁决
+
+- requirement：Context 必须先从 UserControl、DataLifecycle、SourceEvidence 与 Cognition current truth 在同一 evaluated-at 冻结 exact eligible relation；lexical、vector 与 accepted-relation expansion 只能消费这一个集合。trace 必须解释 eligibility 拒绝、每条 lane 的使用/降级原因；Context commit 与 global Search display 前都从 canonical owners final recheck。
+- owner/consumer：Context 继续唯一拥有 eligibility snapshot、selector、trace 与 ContextPack；DataLifecycle、UserControl、SourceEvidence、Cognition 继续拥有 grant/delete/readability/current-head/time/influence/delivery-exception 真值；sqlite-vec、FTS、relation projection 和 Search 都只是同一 selector 的受界 consumer。P2-04B Reranker、P2-04C EvidenceSpan packaging 与 P2-04D Evidence Answer 均未提前实现。
+- 裁决：对 P2-02D selector 做有界原位重构，不建立第二 selector、post-filter、请求级权限缓存或兼容 wrapper。一个 readonly SQLite transaction 形成 snapshot 和三条 lane；所有候选、watermark、digest 与 rejection count 来自同一 eligibility SQL owner。
+
+### 实现、migration 与删除账
+
+- migration `0023_retrieval_eligibility_snapshot.sql` forward-only append：原位重建历史 retrieval trace，保留旧 content-free facts，并加入 snapshot digest、global deletion watermark、四类 rejection count、lexical/relation lane facts和 vector `DISABLED_CAPACITY`。历史行诚实标 unavailable；trigger 禁止 live row 缺 snapshot facts或伪装 historical。
+- canonical eligibility decision 只保留一份，稳定优先级为 `DELIVERY_DENIED → INFLUENCE_NOT_RETRIEVAL → NOT_YET_EFFECTIVE → TEMPORALLY_EXPIRED → ELIGIBLE`。worker 在一个 readonly transaction 中形成 exact member relation、owner/context/global-deletion watermarks 与 SHA-256 digest；lexical、vector 和一跳 active accepted-relation expansion 全部从同一 relation 读取，关系扩展要求 seed/target 均 eligible、状态 ACTIVE、结果 deterministic 且受界。
+- Context final commit 同事务重验 global deletion、当前 receiving-Agent exact grant、owner/context watermark 与全部 selected current eligible heads；global Search 同时重验 owner/context/global-deletion watermark 和结果 refs。exact Agent grant 不再被错误要求“创建于当前全局 permission generation”；无关 grant-set 变化不会撤销仍有效的 exact grant，global generation fence 仍单独生效。
+- vector store 的既有 16 MiB eligible-set byte cap 继续是唯一容量 owner；新增 typed `CognitionVectorQueryCapacityExceeded`，selector 只把该类型降为 `DISABLED_CAPACITY`，其他错误不吞掉、不误报 stale。wire 使用单一 retrieval-trace schema；live Search 必须携 live snapshot，历史 Context 才允许 historical trace。UI 精确显示 vector 容量降级且说明 lexical+relation 仍可用。
+- 同切片删除：旧重复 eligibility query skeleton、live Search 的 historical/null trace 兼容面、vector count 第二上限与泛异常吞并、exact grant generation 错误耦合、重复 wire trace schema均已归零。没有 direct Cognition FTS bypass、post-filter ANN、第二 selector、fallback、临时 wrapper、TODO/FIXME/HACK、废弃注释或孤岛测试。
+
+### 完整审核与批量根修
+
+- 先冻结全部 findings 后一次处理：eligibility SQL skeleton 重复；Search 缺 context watermark fence；live Search wire 可携 null/historical trace；vector capacity 被误标 stale 且存在第二 count bound；Context final recheck 混淆全局 generation 与 exact grant 自身 generation；Search deletion drift 与四类 rejection count 的行为证据缺口。
+- 另删除两条调查中发现但未进入最终实现的错误路线：把 100k eligible set 跨 IPC 完整 JSON roundtrip 会突破 5 秒且复制无必要数据，改为 owner 内 exact relation；把 source-specific deletion generation 与 snapshot global deletion watermark直接比较语义错误，改为各自 owner 的独立 fence。没有延长 timeout、放宽预算或增加补丁层。
+- invariant 静态 parser 曾把 exact grant query 与全局 generation check 的语句顺序偶然绑定；已改为分别验证两项真实合同，没有为了门禁重排生产代码。
+
+### 验证（2026-08-16，本地隔离环境）
+
+- `pnpm typecheck`、四 package build、`git diff --check` 与 bundle checker 7/7 PASS；initial graph 442,864 bytes raw / 138,155 bytes gzip，仍低于 450 KiB raw / 140 KiB gzip 冻结门。
+- `pnpm test`：Connector 73/73、Core 770/770、Control Center 119/119，共 962/962。
+- `pnpm check:p1-global-invariants`：静态自测 21/21；P2 adverse 44 个 executable files，Core 340 + Web 24；80/80 semantic mutations 在隔离 baseline 先绿后逐项被真实测试杀死。最终静态树 359 production files / 1491 imports / 0 SCC / 0 Project / 0 GET write / 0 live legacy / 0 cognition inheritance / 0 >800-line file。mutation 覆盖 grant-generation 语义、Search context/deletion fences、capacity typed classification 与 live Search historical spoof。
+- `pnpm test:e2e`：Chromium 53/53（约 4.9m，单 worker，无 retry/skip）。真实 DOM、权限/删除/Session、三阅读面、设置、a11y、布局与缩放分母全部保持。
+- `pnpm test:performance:p2-hybrid` 最终代码两次实测均通过：10k vector + 320 relation fanout 451/476ms，100k lexical 1165/1261ms。正式完整 aggregate 从头运行时先通过 2/8 GiB backup（2 GiB backup p95 5.63s、restore p95 3.48s；8 GiB 22.56s/12.93s），随后 Source cold event-loop p99 一次为 80.81ms，超过原 75ms 门并使 aggregate 诚实退出；未改代码、corpus、阈值或断言，隔离重跑同一完整 Source 文件为 cold/hot p99 55.05/51.41ms，并完成 300k exact-index p95 5.94s、Sources projection p95 23.04s、联合链 29.99s、32 并发 quote p95 81.66ms、cascade preview p95 281.52ms/confirm p95 1.027s。中断点之后的 Context、250k projection、200k Hive、Chromium 4/4、P2 consolidation/hybrid/quality 全部通过原 corpus/阈值；没有标题过滤、final projection seed、缩 corpus 或提高阈值。本记录因此不冒充一次未中断 aggregate PASS，同时确认所有正式组件在原门下闭合。
+
+### 未改变的外部边界
+
+- 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
+- actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片 P2-04B 在本记录点尚未开始。

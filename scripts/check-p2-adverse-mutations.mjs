@@ -132,11 +132,81 @@ const mutations = [
   {
     name: 'retrieval influence eligibility',
     target: 'apps/core/src/modules/context/retrieval-eligibility-sql.ts',
-    search: `AND EXISTS (
+    search: `WHEN NOT EXISTS (
       SELECT 1 FROM json_each(revision.allowed_influence_json) WHERE value = 'RETRIEVAL'
-    )`,
-    replacement: 'AND EXISTS (SELECT 1)',
+    ) THEN 'INFLUENCE_NOT_RETRIEVAL'`,
+    replacement: "WHEN 0 THEN 'INFLUENCE_NOT_RETRIEVAL'",
     suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+  },
+  {
+    name: 'retrieval snapshot digest membership',
+    target: 'apps/core/src/modules/context/worker/context-worker-selection.ts',
+    search: '    .update(eligibleRelationJson)\n',
+    replacement: "    .update('')\n",
+    suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+  },
+  {
+    name: 'retrieval relation final eligible identity',
+    target: 'apps/core/src/modules/context/worker/context-worker-selection.ts',
+    search: '     FROM bounded JOIN eligible USING (revision_id)\n',
+    replacement: '     FROM bounded JOIN eligible ON 1 = 1\n',
+    suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+  },
+  {
+    name: 'retrieval accepted relation lifecycle',
+    target: 'apps/core/src/modules/context/worker/context-worker-selection.ts',
+    search: "         ON relation.lifecycle_state = 'ACTIVE'\n",
+    replacement: '         ON 1 = 1\n',
+    suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+  },
+  {
+    name: 'retrieval deletion generation final fence',
+    target: 'apps/core/src/adapters/sqlite/context-repository.ts',
+    search: "    if (deletionGeneration !== prepared.retrievalTrace.deletionGeneration) return 'INDEX_STALE';",
+    replacement: "    if (false) return 'INDEX_STALE';",
+    suite: 'src/modules/context/global-context.test.ts',
+  },
+  {
+    name: 'context grant-set generation is not a grant creation generation',
+    target: 'apps/core/src/adapters/sqlite/context-repository.ts',
+    search: `         AND user_id = ?\`,
+      prepared.request.userId,
+    );`,
+    replacement: `         AND user_id = ? AND generation = ?\`,
+      prepared.request.userId,
+      prepared.request.contextPermissionGeneration,
+    );`,
+    suite: 'src/modules/context/global-context.test.ts',
+  },
+  {
+    name: 'global search context watermark final fence',
+    target: 'apps/core/src/support/read-models/global-discovery-read-model.ts',
+    search: 'owner.context_watermark !== selection.contextWatermark',
+    replacement: 'false',
+    suite: 'src/support/read-models/global-discovery-read-model.test.ts',
+  },
+  {
+    name: 'global search deletion watermark final fence',
+    target: 'apps/core/src/support/read-models/global-discovery-read-model.ts',
+    search: 'deletionGeneration !== selection.retrievalTrace.deletionGeneration',
+    replacement: 'false',
+    suite: 'src/support/read-models/global-discovery-read-model.test.ts',
+  },
+  {
+    name: 'vector eligible-set capacity classification',
+    target: 'apps/core/src/adapters/sqlite/cognition-vector-store.ts',
+    search: "throw new CognitionVectorQueryCapacityExceeded('eligible revision set exceeds its byte bound');",
+    replacement: "throw new CognitionVectorStoreCorrupt('eligible revision set exceeds its byte bound');",
+    suite: 'src/modules/context/cognition-vector-generation.test.ts',
+  },
+  {
+    name: 'live search retrieval trace cannot claim historical snapshot',
+    target: 'apps/core/src/adapters/loopback-http/contracts/retrieval-trace.ts',
+    search: `export const LiveRetrievalTraceResponseSchema = RetrievalTraceResponseSchema.extend({
+  eligibilityDigest: z.string().regex(/^[0-9a-f]{64}$/),`,
+    replacement: `export const LiveRetrievalTraceResponseSchema = RetrievalTraceResponseSchema.extend({
+  eligibilityDigest: z.string().regex(/^[0-9a-f]{64}$/).nullable(),`,
+    suite: 'src/adapters/loopback-http/global-wire-contract.test.ts',
   },
   {
     name: 'embedding query post-egress grant fence',
@@ -166,6 +236,18 @@ const mutations = [
     search: "       'UNAVAILABLE_HISTORICAL'\nFROM ct_context_packs;",
     replacement: "       'DISABLED_INDEX'\nFROM ct_context_packs;",
     suite: 'src/adapters/sqlite/global-schema-hybrid-retrieval-migration.test.ts',
+  },
+  {
+    name: 'live retrieval trace cannot claim historical unavailability',
+    target: 'db/global-migrations/0023_retrieval_eligibility_snapshot.sql',
+    search: `WHEN NEW.eligibility_digest IS NULL
+  OR NEW.deletion_generation IS NULL
+  OR NEW.rejection_counts_json IS NULL
+  OR NEW.lexical_state = 'UNAVAILABLE_HISTORICAL'
+  OR NEW.vector_state = 'UNAVAILABLE_HISTORICAL'
+  OR NEW.relation_state = 'UNAVAILABLE_HISTORICAL'`,
+    replacement: 'WHEN 0',
+    suite: 'src/adapters/sqlite/global-schema-retrieval-snapshot-migration.test.ts',
   },
   {
     name: 'consolidation post-egress grant generation fence',

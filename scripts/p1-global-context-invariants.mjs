@@ -18,7 +18,13 @@ export function analyzeContextContract(files, isProductionPath) {
   const contextPoolTests = files['apps/core/src/modules/context/context-worker-pool.test.ts'] ?? '';
   const contextRepository = files['apps/core/src/adapters/sqlite/context-repository.ts'] ?? '';
   const contextGrantRecheck = contextRepository.match(
-    /finalRecheck\([\s\S]{0,1600}?return 'INDEX_STALE'/,
+    /finalRecheck\([\s\S]{0,5000}?\n(?:  )?\}/,
+  )?.[0] ?? '';
+  const contextGrantQuery = contextGrantRecheck.match(
+    /SELECT scope_json FROM dl_data_use_grants[\s\S]{0,600}?`,\s*prepared\.request\.userId/,
+  )?.[0] ?? '';
+  const contextGrantScope = contextGrantRecheck.match(
+    /const (?:requestScope|scope) = exactDataUseScope[\s\S]{0,800}?(?:return 'REJECTED'|return;)/,
   )?.[0] ?? '';
   const dataLifecycleOwner = files['apps/core/src/modules/data-lifecycle/data-lifecycle.ts'] ?? '';
   const contextOwner = files['apps/core/src/modules/context/context.ts'] ?? '';
@@ -105,15 +111,17 @@ export function analyzeContextContract(files, isProductionPath) {
         /use_kind = 'CONTEXT_DELIVERY'/.test(contextRepository) &&
         /owner\.context_watermark !== prepared\.contextWatermark/.test(contextRepository),
       exactGrantRecheck:
-        /FROM dl_data_use_grants/.test(contextGrantRecheck) &&
-        /use_kind = 'CONTEXT_DELIVERY' AND state = 'granted'/.test(contextGrantRecheck) &&
-        /user_id = \?/.test(contextGrantRecheck) &&
-        /generation = \?/.test(contextGrantRecheck) &&
-        /dataUseGrantCovers\(\s*'CONTEXT_DELIVERY'/.test(contextGrantRecheck) &&
+        /FROM dl_data_use_grants/.test(contextGrantQuery) &&
+        /use_kind = 'CONTEXT_DELIVERY' AND state = 'granted'/.test(contextGrantQuery) &&
+        /user_id = \?/.test(contextGrantQuery) &&
+        !/generation = \?/.test(contextGrantQuery) &&
+        /SELECT current_generation FROM dl_data_use_generations/.test(contextGrantRecheck) &&
+        /permissionGeneration !== prepared\.request\.contextPermissionGeneration/.test(contextGrantRecheck) &&
+        /dataUseGrantCovers\(\s*'CONTEXT_DELIVERY'/.test(contextGrantScope) &&
         /prepared\.request\.userId/.test(contextGrantRecheck) &&
-        /prepared\.request\.agentRegistrationId/.test(contextGrantRecheck) &&
+        /prepared\.request\.agentRegistrationId/.test(contextGrantScope) &&
         /prepared\.request\.contextPermissionGeneration/.test(contextGrantRecheck) &&
-        !/agent_registration_id|IS NULL|IS \?|=== null \|\|/.test(contextGrantRecheck) &&
+        !/agent_registration_id|IS NULL|IS \?|=== null \|\|/.test(`${contextGrantQuery}\n${contextGrantScope}`) &&
         /dataUseGrantCovers\(/.test(dataLifecycleOwner) &&
         !/grant\.(?:agentRegistrationId|sourceId|operationId|processingLocation|providerId|profileGeneration)/.test(
           dataLifecycleOwner,

@@ -60,8 +60,15 @@ describe('Context worker pool', () => {
       candidateRefs: [{ revisionId: 'revision-1', cognitionId: 'cognition-1' }],
       retrievalTrace: {
         evaluatedAtMs: expect.any(Number), cognitionWatermark: '7', contextWatermark: 11,
-        eligibleCount: 1, lexicalCandidateCount: 1, vectorCandidateCount: 0,
+        eligibilityDigest: '0'.repeat(64), deletionGeneration: 0,
+        rejectionCounts: {
+          DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0,
+          NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
+        },
+        eligibleCount: 1, lexicalCandidateCount: 1, lexicalState: 'USED',
+        vectorCandidateCount: 0,
         vectorState: 'DISABLED_INDEX',
+        relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES',
       },
     });
   });

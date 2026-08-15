@@ -7,6 +7,7 @@ import {
 } from '@sapilume/contracts/connector-contract';
 import { ContextPackExplanationResponseSchema } from './contracts/context.js';
 import { DataUseGrantCommandSchema } from './contracts/data-lifecycle.js';
+import { GlobalSearchResponseSchema } from './contracts/discovery.js';
 import { HiveTileResponseSchema } from './contracts/hive.js';
 import { encodeHiveTileResponse } from './hive-routes.js';
 import { ReadModelMetaSchema } from './contracts/read-model.js';
@@ -362,12 +363,43 @@ describe('Project-free connector v13 wire', () => {
       truncated: false,
       retrievalTrace: {
         evaluatedAtMs: 1, cognitionWatermark: '1', contextWatermark: 0,
-        eligibleCount: 0, lexicalCandidateCount: 0, vectorCandidateCount: 0,
+        eligibilityDigest: '0'.repeat(64), deletionGeneration: 0,
+        rejectionCounts: {
+          DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0,
+          NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
+        },
+        eligibleCount: 0, lexicalCandidateCount: 0, lexicalState: 'USED',
+        vectorCandidateCount: 0,
         vectorState: 'DISABLED_INDEX',
+        relationCandidateCount: 0, relationState: 'NOT_USED_NO_SEEDS',
       },
       decisions: [],
     } as const;
     expect(ContextPackExplanationResponseSchema.safeParse(explanation).success).toBe(true);
     expect(ContextPackExplanationResponseSchema.safeParse({ ...explanation, projectId: 'legacy' }).success).toBe(false);
+    const search = {
+      query: 'owner',
+      groups: { cognitions: [], sources: [], workshopArtifacts: [] },
+      projections: {
+        cognitions: 'CURRENT', sources: currentReadModel, workshop: currentReadModel,
+      },
+      cognitionRetrieval: { state: 'CURRENT', trace: explanation.retrievalTrace },
+    } as const;
+    expect(GlobalSearchResponseSchema.safeParse(search).success).toBe(true);
+    expect(GlobalSearchResponseSchema.safeParse({
+      ...search,
+      cognitionRetrieval: { state: 'CURRENT', trace: null },
+    }).success).toBe(false);
+    expect(GlobalSearchResponseSchema.safeParse({
+      ...search,
+      cognitionRetrieval: { state: 'INDEX_STALE', trace: explanation.retrievalTrace },
+    }).success).toBe(false);
+    expect(GlobalSearchResponseSchema.safeParse({
+      ...search,
+      cognitionRetrieval: {
+        state: 'CURRENT',
+        trace: { ...explanation.retrievalTrace, eligibilityDigest: null },
+      },
+    }).success).toBe(false);
   });
 });

@@ -196,6 +196,30 @@ function installVectors(db: SqliteDatabase, size: number) {
   };
 }
 
+function installRelationFanout(db: SqliteDatabase, count: number): void {
+  db.run(
+    `INSERT INTO cg_admission_decisions (
+       admission_decision_id, operation_id, proposal_id, decision, reason_code,
+       result_cognition_id, result_revision_id, created_at_ms
+     ) VALUES ('performance-relation-decision', 'operation-performance', NULL,
+               'ACCEPT', 'PERFORMANCE_FIXTURE', 'cognition-000001',
+               'revision-000001', 1)`,
+  );
+  db.runMany(
+    `INSERT INTO cg_relations (
+       relation_id, from_revision_id, to_revision_id, relation_type,
+       admission_decision_id, created_by_operation_id, explanation,
+       lifecycle_state, created_at_ms
+     ) VALUES (?, ?, ?, 'SUPPORTS', 'performance-relation-decision',
+               'operation-performance', NULL, 'ACTIVE', 1)`,
+    Array.from({ length: count }, (_, index) => {
+      const source = String(index + 1).padStart(6, '0');
+      const target = String(index + 5_000).padStart(6, '0');
+      return [`relation-${source}`, `revision-${source}`, `revision-${target}`];
+    }),
+  );
+}
+
 function childRssBytes(): number {
   const result = spawnSync('/bin/ps', ['-axo', 'ppid=,rss=,command='], { encoding: 'utf8' });
   if (result.status !== 0) throw new Error(result.stderr || 'ps failed');
@@ -238,6 +262,7 @@ function poolFor(path: string): ContextWorkerPool {
 it('scores a 10k exact eligible vector relation inside IPC, RSS and event-loop bounds', async () => {
   const { db, path } = createCorpus(10_000);
   const vectorQuery = installVectors(db, 10_000);
+  installRelationFanout(db, 320);
   const pool = poolFor(path);
   const measured = await measuredSelection(() => pool.select({
     consumer: 'CONTEXT', userId: 'user-1', agentRegistrationId: 'agent-1',
@@ -247,7 +272,9 @@ it('scores a 10k exact eligible vector relation inside IPC, RSS and event-loop b
   }));
   expect(measured.result.retrievalTrace).toMatchObject({
     eligibleCount: 9_999, vectorState: 'USED', vectorCandidateCount: 320,
+    relationState: 'USED',
   });
+  expect(measured.result.retrievalTrace.relationCandidateCount).toBeGreaterThanOrEqual(300);
   expect(measured.result.candidateRefs.some((candidate) => candidate.cognitionId === 'cognition-000000'))
     .toBe(false);
   expect(measured.durationMs).toBeLessThan(1_500);

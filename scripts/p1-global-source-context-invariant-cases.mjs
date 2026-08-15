@@ -163,7 +163,7 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
 
   const grantMutations = [
     [" AND state = 'granted'", ''],
-    [' AND generation = ?', ' AND source_id IS NULL'],
+    [' AND user_id = ?', ' AND source_id IS NULL'],
     ["dataUseGrantCovers('CONTEXT_DELIVERY'", "dataUseGrantCovers('MODEL_PROCESSING'"],
     ['    prepared.request.userId,', ''],
   ];
@@ -190,6 +190,14 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
       "SELECT 'UNAVAILABLE_HISTORICAL';",
       'UPDATE sl_schema_metadata SET schema_version = 17;',
     ].join('\n'),
+    'db/global-migrations/0023_retrieval_eligibility_snapshot.sql': [
+      'eligibility_digest TEXT;',
+      'relation_state TEXT;',
+      "vector_state TEXT CHECK (vector_state IN ('DISABLED_CAPACITY'));",
+      'CREATE TRIGGER ct_context_retrieval_traces_live_insert;',
+      'CREATE TRIGGER ct_context_retrieval_traces_immutable;',
+      'UPDATE sl_schema_metadata SET schema_version = 23;',
+    ].join('\n'),
     'apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts':
       'return [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE];',
     'apps/core/src/modules/context/embedding-query-stage.ts': [
@@ -201,27 +209,38 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
     'apps/core/src/modules/context/worker/context-worker-protocol.ts':
       "consumer: z.literal('CONTEXT'); consumer: z.literal('GLOBAL_SEARCH');",
     'apps/core/src/modules/context/worker/context-worker-selection.ts': [
-      'retrievalEligibilityPredicate(request.consumer === \'CONTEXT\');',
-      'WITH eligible AS (${eligibility.sql})',
-      'eligibleRevisionIds: eligible',
+      'return db.transaction(() => selectFromSnapshot(db, request));',
+      'captureEligibilitySnapshot(db, request);',
+      'function eligibilityEvaluation() {}',
+      'LEFT JOIN cg_delivery_exceptions',
+      'WITH eligible AS (${eligibleRelation.sql})',
+      'eligibleRevisionIds: snapshot.eligible.map',
+      "relation.lifecycle_state = 'ACTIVE'",
+      'JOIN eligible ON eligible.revision_id = neighbours.revision_id',
+      'retrievalEligibilityDecision(deliveryScoped);',
     ].join('\n'),
     'apps/core/src/modules/context/retrieval-eligibility-sql.ts':
-      "EXISTS (SELECT 1 FROM json_each(revision.allowed_influence_json) WHERE value = 'RETRIEVAL')",
+      "WHEN NOT EXISTS (SELECT 1 FROM json_each(revision.allowed_influence_json) WHERE value = 'RETRIEVAL')",
     'apps/core/src/adapters/sqlite/context-repository.ts': [
       'retrievalEligibilityPredicate(true);',
+      'prepared.retrievalTrace.deletionGeneration;',
       'INSERT INTO ct_context_retrieval_traces',
       'JOIN ct_context_retrieval_traces AS trace',
     ].join('\n'),
     'apps/core/src/support/read-models/global-discovery-read-model.ts': [
       'retrievalEligibilityPredicate(false);',
+      'selection.retrievalTrace.deletionGeneration;',
+      'owner.context_watermark !== selection.contextWatermark;',
       'cognitionRetrieval INDEX_STALE',
     ].join('\n'),
-    'apps/control-center/src/app/AppShell.tsx': "trace.vectorState !== 'USED'",
+    'apps/core/src/adapters/loopback-http/contracts/retrieval-trace.ts':
+      'export const LiveRetrievalTraceResponseSchema = schema;',
+    'apps/control-center/src/app/AppShell.tsx': 'retrievalDegradationMessage DISABLED_CAPACITY',
     'apps/core/src/modules/context/hybrid-retrieval-selector.ts': 'one selector',
     'apps/core/performance/p2-hybrid-retrieval.test.ts': [
       'createCorpus(10_000); createCorpus(100_000);',
       'maxEventLoopLagMs; CHILD_RSS_MAX_BYTES; CONTEXT_WORKER_IPC_MAX_BYTES;',
-      'eligibleCount: 9_999',
+      'eligibleCount: 9_999; installRelationFanout(db, 320); relationCandidateCount;',
     ].join('\n'),
   });
   const hybrid = (files) => analyzeSourceContract(files, () => true).hybridRetrievalContract;
@@ -240,6 +259,10 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
   const noEligibility = fixture();
   noEligibility['apps/core/src/modules/context/retrieval-eligibility-sql.ts'] = 'SELECT 1';
   assert.equal(hybrid(noEligibility).filterFirstSelector, false);
+
+  const noSnapshot = fixture();
+  noSnapshot['db/global-migrations/0023_retrieval_eligibility_snapshot.sql'] = '';
+  assert.equal(hybrid(noSnapshot).migration, false);
 
   const noPostEgressFence = fixture();
   noPostEgressFence['apps/core/src/modules/context/embedding-query-stage.ts'] =

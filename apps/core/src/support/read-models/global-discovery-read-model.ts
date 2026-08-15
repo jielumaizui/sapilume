@@ -146,10 +146,15 @@ export class GlobalDiscoveryReadModel {
     selection: ContextCandidateSelection,
   ): readonly GlobalSearchResult[] | null {
     return this.db.transaction(() => {
-      const ownerWatermark = this.db.get<{ watermark: number }>(
-        `SELECT watermark FROM cg_owner_state WHERE owner_id = 1`,
-      )?.watermark;
-      if (ownerWatermark !== Number(selection.cognitionWatermark)) return null;
+      const owner = this.db.get<{ watermark: number; context_watermark: number }>(
+        `SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1`,
+      );
+      if (owner?.watermark !== Number(selection.cognitionWatermark) ||
+        owner.context_watermark !== selection.contextWatermark) return null;
+      const deletionGeneration = this.db.get<{ deletion_generation: number }>(
+        `SELECT deletion_generation FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
+      )?.deletion_generation;
+      if (deletionGeneration !== selection.retrievalTrace.deletionGeneration) return null;
       const rows = this.db.all<SearchRow>(
         `WITH selected AS (
            SELECT json_extract(value, '$.cognitionId') AS cognition_id,

@@ -170,11 +170,12 @@ export function p1r06Fixture() {
   ].join('\n');
   files['apps/core/src/adapters/sqlite/context-repository.ts'] = [
     'finalRecheck(prepared, committedAtMs) {',
+    "  const permissionGeneration = this.db.get(`SELECT current_generation FROM dl_data_use_generations WHERE use_kind = 'CONTEXT_DELIVERY'`);",
+    '  if (permissionGeneration !== prepared.request.contextPermissionGeneration) return;',
     '  const grants = this.db.all(`SELECT scope_json FROM dl_data_use_grants',
     "    WHERE use_kind = 'CONTEXT_DELIVERY' AND state = 'granted'",
-    '      AND user_id = ? AND generation = ?`,',
+    '      AND user_id = ?`,',
     '    prepared.request.userId,',
-    '    prepared.request.contextPermissionGeneration,',
     '  );',
     '  const scope = exactDataUseScope({ agent: prepared.request.agentRegistrationId });',
     "  if (!grants.some((row) => dataUseGrantCovers('CONTEXT_DELIVERY', parse(row), scope))) return;",

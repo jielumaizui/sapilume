@@ -13,6 +13,7 @@ const VectorStateSchema = z.enum([
   'DISABLED_INDEX',
   'DISABLED_FAILURE',
   'DISABLED_STALE',
+  'DISABLED_CAPACITY',
 ]);
 const RequestBaseSchema = z.object({
   kind: z.literal('SELECT'),
@@ -62,10 +63,21 @@ const RetrievalTraceSchema = z.object({
   evaluatedAtMs: z.number().int().nonnegative(),
   cognitionWatermark: z.number().int().nonnegative(),
   contextWatermark: z.number().int().nonnegative(),
+  eligibilityDigest: z.string().regex(/^[0-9a-f]{64}$/),
+  deletionGeneration: z.number().int().nonnegative(),
   eligibleCount: z.number().int().nonnegative(),
+  rejectionCounts: z.object({
+    DELIVERY_DENIED: z.number().int().nonnegative(),
+    INFLUENCE_NOT_RETRIEVAL: z.number().int().nonnegative(),
+    NOT_YET_EFFECTIVE: z.number().int().nonnegative(),
+    TEMPORALLY_EXPIRED: z.number().int().nonnegative(),
+  }).strict(),
   lexicalCandidateCount: z.number().int().nonnegative(),
+  lexicalState: z.enum(['USED', 'NOT_USED_EMPTY_QUERY']),
   vectorCandidateCount: z.number().int().nonnegative(),
   vectorState: VectorStateSchema,
+  relationCandidateCount: z.number().int().nonnegative(),
+  relationState: z.enum(['USED', 'NOT_USED_NO_SEEDS', 'NOT_USED_NO_MATCHES']),
 }).strict();
 
 export const ContextWorkerResponseSchema = z.discriminatedUnion('outcome', [

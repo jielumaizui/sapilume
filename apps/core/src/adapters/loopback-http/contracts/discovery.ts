@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ReadModelMetaSchema } from './read-model.js';
+import { LiveRetrievalTraceResponseSchema } from './retrieval-trace.js';
 
 const SearchResultSchema = z.object({
   id: z.string().min(1),
@@ -23,26 +24,10 @@ export const GlobalSearchResponseSchema = z.object({
     sources: ReadModelMetaSchema,
     workshop: ReadModelMetaSchema,
   }).strict(),
-  cognitionRetrieval: z.object({
-    state: z.enum(['CURRENT', 'INDEX_STALE', 'UNAVAILABLE']),
-    trace: z.object({
-      evaluatedAtMs: z.number().int().nonnegative(),
-      cognitionWatermark: z.string().regex(/^\d+$/),
-      contextWatermark: z.number().int().nonnegative(),
-      eligibleCount: z.number().int().nonnegative(),
-      lexicalCandidateCount: z.number().int().nonnegative(),
-      vectorCandidateCount: z.number().int().nonnegative(),
-      vectorState: z.enum([
-        'USED',
-        'DISABLED_EMPTY_QUERY',
-        'DISABLED_PERMISSION',
-        'DISABLED_INDEX',
-        'DISABLED_FAILURE',
-        'DISABLED_STALE',
-        'UNAVAILABLE_HISTORICAL',
-      ]),
-    }).strict().nullable(),
-  }).strict(),
+  cognitionRetrieval: z.discriminatedUnion('state', [
+    z.object({ state: z.literal('CURRENT'), trace: LiveRetrievalTraceResponseSchema }).strict(),
+    z.object({ state: z.enum(['INDEX_STALE', 'UNAVAILABLE']), trace: z.null() }).strict(),
+  ]),
 }).strict();
 export type GlobalSearchResponse = z.infer<typeof GlobalSearchResponseSchema>;
 

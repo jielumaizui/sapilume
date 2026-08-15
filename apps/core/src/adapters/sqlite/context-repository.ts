@@ -29,19 +29,23 @@ export class SqliteContextRepository implements ContextRepository {
     committedAtMs: number,
   ): 'OK' | 'INDEX_STALE' | 'REJECTED' {
     const cognitionWatermark = Number(prepared.cognitionWatermark);
+    const deletionGeneration = this.db.get<{ deletion_generation: number }>(
+      `SELECT deletion_generation FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
+    )?.deletion_generation;
+    if (deletionGeneration !== prepared.retrievalTrace.deletionGeneration) return 'INDEX_STALE';
     const permissionGeneration = this.db.get<{ current_generation: number }>(
       `SELECT current_generation FROM dl_data_use_generations
        WHERE use_kind = 'CONTEXT_DELIVERY'`,
     )?.current_generation;
     if (permissionGeneration !== prepared.request.contextPermissionGeneration) return 'REJECTED';
-    // Owner-direct recheck: the exact receiving-Agent grant the request was
-    // authorized under must still be granted at the same generation.
+    // Owner-direct recheck: the exact receiving-Agent grant must still be
+    // current. The use-wide generation fence above detects any grant-set
+    // change; a still-granted row need not have been created by that change.
     const grants = this.db.all<{ scope_json: string }>(
       `SELECT scope_json FROM dl_data_use_grants
        WHERE use_kind = 'CONTEXT_DELIVERY' AND state = 'granted'
-         AND user_id = ? AND generation = ?`,
+         AND user_id = ?`,
       prepared.request.userId,
-      prepared.request.contextPermissionGeneration,
     );
     const requestScope = exactDataUseScope({ agent: prepared.request.agentRegistrationId });
     if (!grants.some((row) => dataUseGrantCovers(
@@ -92,7 +96,11 @@ export class SqliteContextRepository implements ContextRepository {
       !Number.isSafeInteger(cognitionWatermark) || cognitionWatermark < 0 ||
       prepared.retrievalTrace.cognitionWatermark !== prepared.cognitionWatermark ||
       prepared.retrievalTrace.contextWatermark !== prepared.contextWatermark ||
-      prepared.retrievalTrace.evaluatedAtMs !== prepared.evaluatedAtMs
+      prepared.retrievalTrace.evaluatedAtMs !== prepared.evaluatedAtMs ||
+      prepared.retrievalTrace.eligibilityDigest === null ||
+      !/^[0-9a-f]{64}$/u.test(prepared.retrievalTrace.eligibilityDigest) ||
+      prepared.retrievalTrace.deletionGeneration === null ||
+      prepared.retrievalTrace.rejectionCounts === null
     ) {
       throw new ContextStateCorrupt();
     }
@@ -125,16 +133,24 @@ export class SqliteContextRepository implements ContextRepository {
     this.db.run(
       `INSERT INTO ct_context_retrieval_traces (
          pack_id, evaluated_at_ms, cognition_watermark, context_watermark,
-         eligible_count, lexical_candidate_count, vector_candidate_count, vector_state
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         eligibility_digest, deletion_generation, eligible_count,
+         rejection_counts_json, lexical_candidate_count, lexical_state,
+         vector_candidate_count, vector_state, relation_candidate_count, relation_state
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       prepared.packId,
       prepared.retrievalTrace.evaluatedAtMs,
       Number(prepared.retrievalTrace.cognitionWatermark),
       prepared.retrievalTrace.contextWatermark,
+      prepared.retrievalTrace.eligibilityDigest,
+      prepared.retrievalTrace.deletionGeneration,
       prepared.retrievalTrace.eligibleCount,
+      JSON.stringify(prepared.retrievalTrace.rejectionCounts),
       prepared.retrievalTrace.lexicalCandidateCount,
+      prepared.retrievalTrace.lexicalState,
       prepared.retrievalTrace.vectorCandidateCount,
       prepared.retrievalTrace.vectorState,
+      prepared.retrievalTrace.relationCandidateCount,
+      prepared.retrievalTrace.relationState,
     );
     for (const [ordinal, item] of prepared.items.entries()) {
       this.db.run(
@@ -237,18 +253,27 @@ export class SqliteContextRepository implements ContextRepository {
       trace_evaluated_at_ms: number;
       trace_cognition_watermark: number;
       trace_context_watermark: number;
+      eligibility_digest: string | null;
+      deletion_generation: number | null;
       eligible_count: number;
+      rejection_counts_json: string | null;
       lexical_candidate_count: number;
+      lexical_state: ContextPackExplanation['retrievalTrace']['lexicalState'];
       vector_candidate_count: number;
       vector_state: ContextPackExplanation['retrievalTrace']['vectorState'];
+      relation_candidate_count: number;
+      relation_state: ContextPackExplanation['retrievalTrace']['relationState'];
     }>(
       `SELECT pack.pack_id, pack.pack_identity, pack.run_id, pack.native_turn_id,
               pack.truncated, pack.evaluated_at_ms,
               trace.evaluated_at_ms AS trace_evaluated_at_ms,
               trace.cognition_watermark AS trace_cognition_watermark,
               trace.context_watermark AS trace_context_watermark,
-              trace.eligible_count, trace.lexical_candidate_count,
-              trace.vector_candidate_count, trace.vector_state
+              trace.eligibility_digest, trace.deletion_generation,
+              trace.eligible_count, trace.rejection_counts_json,
+              trace.lexical_candidate_count, trace.lexical_state,
+              trace.vector_candidate_count, trace.vector_state,
+              trace.relation_candidate_count, trace.relation_state
        FROM ct_context_packs AS pack
        JOIN ct_context_retrieval_traces AS trace ON trace.pack_id = pack.pack_id
        WHERE pack.pack_id = ? AND pack.invalidated_at_ms IS NULL`,
@@ -318,10 +343,18 @@ export class SqliteContextRepository implements ContextRepository {
         evaluatedAtMs: pack.trace_evaluated_at_ms,
         cognitionWatermark: String(pack.trace_cognition_watermark),
         contextWatermark: pack.trace_context_watermark,
+        eligibilityDigest: pack.eligibility_digest,
+        deletionGeneration: pack.deletion_generation,
         eligibleCount: pack.eligible_count,
+        rejectionCounts: pack.rejection_counts_json === null
+          ? null
+          : JSON.parse(pack.rejection_counts_json) as NonNullable<ContextPackExplanation['retrievalTrace']['rejectionCounts']>,
         lexicalCandidateCount: pack.lexical_candidate_count,
+        lexicalState: pack.lexical_state,
         vectorCandidateCount: pack.vector_candidate_count,
         vectorState: pack.vector_state,
+        relationCandidateCount: pack.relation_candidate_count,
+        relationState: pack.relation_state,
       },
       decisions,
     };

@@ -27,10 +27,21 @@ process.on('message', (request) => {
       evaluatedAtMs: request.evaluatedAtMs,
       cognitionWatermark: 7,
       contextWatermark: 11,
+      eligibilityDigest: '0'.repeat(64),
+      deletionGeneration: 0,
       eligibleCount: 1,
+      rejectionCounts: {
+        DELIVERY_DENIED: 0,
+        INFLUENCE_NOT_RETRIEVAL: 0,
+        NOT_YET_EFFECTIVE: 0,
+        TEMPORALLY_EXPIRED: 0,
+      },
       lexicalCandidateCount: 1,
+      lexicalState: 'USED',
       vectorCandidateCount: 0,
       vectorState: request.vectorState,
+      relationCandidateCount: 0,
+      relationState: 'NOT_USED_NO_MATCHES',
     },
   };
   if (mode === 'stale-first') {

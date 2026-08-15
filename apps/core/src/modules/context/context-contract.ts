@@ -53,7 +53,7 @@ export interface ContextCandidateSelection {
   readonly cognitionWatermark: string;
   readonly contextWatermark: number;
   readonly candidateRefs: readonly { readonly revisionId: string; readonly cognitionId: string }[];
-  readonly retrievalTrace: RetrievalTrace;
+  readonly retrievalTrace: LiveRetrievalTrace;
 }
 
 export type RetrievalVectorState =
@@ -63,8 +63,27 @@ export type RetrievalVectorState =
   | 'DISABLED_INDEX'
   | 'DISABLED_FAILURE'
   | 'DISABLED_STALE'
+  | 'DISABLED_CAPACITY'
   | 'UNAVAILABLE_HISTORICAL';
 export type LiveRetrievalVectorState = Exclude<RetrievalVectorState, 'UNAVAILABLE_HISTORICAL'>;
+
+export type RetrievalLexicalState =
+  | 'USED'
+  | 'NOT_USED_EMPTY_QUERY'
+  | 'UNAVAILABLE_HISTORICAL';
+
+export type RetrievalRelationState =
+  | 'USED'
+  | 'NOT_USED_NO_SEEDS'
+  | 'NOT_USED_NO_MATCHES'
+  | 'UNAVAILABLE_HISTORICAL';
+
+export interface RetrievalEligibilityRejectionCounts {
+  readonly DELIVERY_DENIED: number;
+  readonly INFLUENCE_NOT_RETRIEVAL: number;
+  readonly NOT_YET_EFFECTIVE: number;
+  readonly TEMPORALLY_EXPIRED: number;
+}
 
 /** Content-free facts from the one filter-first selector. Search returns this
  * directly; Context freezes it with the pack so historical explanations never
@@ -73,10 +92,36 @@ export interface RetrievalTrace {
   readonly evaluatedAtMs: number;
   readonly cognitionWatermark: string;
   readonly contextWatermark: number;
+  /** Null exists only on pre-P2-04A frozen historical packs. */
+  readonly eligibilityDigest: string | null;
+  /** Null exists only on pre-P2-04A frozen historical packs. */
+  readonly deletionGeneration: number | null;
   readonly eligibleCount: number;
+  /** Null exists only on pre-P2-04A frozen historical packs. */
+  readonly rejectionCounts: RetrievalEligibilityRejectionCounts | null;
   readonly lexicalCandidateCount: number;
+  readonly lexicalState: RetrievalLexicalState;
   readonly vectorCandidateCount: number;
   readonly vectorState: RetrievalVectorState;
+  readonly relationCandidateCount: number;
+  readonly relationState: RetrievalRelationState;
+}
+
+export interface LiveRetrievalTrace extends Omit<
+  RetrievalTrace,
+  | 'eligibilityDigest'
+  | 'deletionGeneration'
+  | 'rejectionCounts'
+  | 'lexicalState'
+  | 'vectorState'
+  | 'relationState'
+> {
+  readonly eligibilityDigest: string;
+  readonly deletionGeneration: number;
+  readonly rejectionCounts: RetrievalEligibilityRejectionCounts;
+  readonly lexicalState: Exclude<RetrievalLexicalState, 'UNAVAILABLE_HISTORICAL'>;
+  readonly vectorState: LiveRetrievalVectorState;
+  readonly relationState: Exclude<RetrievalRelationState, 'UNAVAILABLE_HISTORICAL'>;
 }
 
 export interface ContextCandidateSelectorPort {
@@ -122,7 +167,7 @@ export interface PreparedContextPack {
   readonly deadlineMs: number;
   readonly cognitionWatermark: string;
   readonly contextWatermark: number;
-  readonly retrievalTrace: RetrievalTrace;
+  readonly retrievalTrace: LiveRetrievalTrace;
   readonly rendererVersion: string;
   readonly items: readonly ContextPackItem[];
   /** Pack-level Source refs used only for invalidation and provenance health. */
