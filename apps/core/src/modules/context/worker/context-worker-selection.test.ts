@@ -14,6 +14,8 @@ import {
 import { ContextWorkerPool } from '../context-worker-pool.js';
 import type { ContextWorkerRequest } from './context-worker-protocol.js';
 import { selectContextCandidates } from './context-worker-selection.js';
+import { freezeModelDestination } from '../../user-control/user-control-contract.js';
+import { modelDestinationFingerprint } from '../../../support/model-destination-fingerprint.js';
 
 describe('readonly Context candidate selection', () => {
   let directory: string;
@@ -37,8 +39,11 @@ describe('readonly Context candidate selection', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
-  const request = (overrides: Partial<ContextWorkerRequest> = {}): ContextWorkerRequest => ({
+  const request = (
+    overrides: Partial<Extract<ContextWorkerRequest, { consumer: 'CONTEXT' }>> = {},
+  ): Extract<ContextWorkerRequest, { consumer: 'CONTEXT' }> => ({
     kind: 'SELECT',
+    consumer: 'CONTEXT',
     requestId: 'request-1',
     generation: 1,
     userId: 'user-1',
@@ -47,7 +52,14 @@ describe('readonly Context candidate selection', () => {
     terms: ['deployment'],
     evaluatedAtMs: 100,
     limit: 20,
+    vectorQuery: null,
+    vectorState: 'DISABLED_INDEX',
     ...overrides,
+  });
+  const searchRequest = (): Extract<ContextWorkerRequest, { consumer: 'GLOBAL_SEARCH' }> => ({
+    kind: 'SELECT', consumer: 'GLOBAL_SEARCH', requestId: 'search-1', generation: 1,
+    userId: 'user-1', terms: ['deployment'], evaluatedAtMs: 100, limit: 20,
+    vectorQuery: null, vectorState: 'DISABLED_PERMISSION',
   });
 
   function grant(agentRegistrationId: string | null): void {
@@ -151,12 +163,99 @@ describe('readonly Context candidate selection', () => {
     );
   }
 
+  function installVectorQuery() {
+    const destination = freezeModelDestination('https://models.example.com/v1/embeddings')!;
+    const destinationFingerprint = modelDestinationFingerprint(destination);
+    const capabilityFingerprint = `sha256:${'b'.repeat(64)}`;
+    database.run(
+      `INSERT INTO uc_cognition_model_profiles (
+         profile_id, model_role, adapter_kind, endpoint_url, model_id,
+         destination_json, limits_json, capability_fingerprint, state,
+         generation, created_at_ms, updated_at_ms
+       ) VALUES ('embedding-1', 'EMBEDDING', 'OPENAI_COMPATIBLE', ?, 'embed-1',
+                 ?, ?, ?, 'active', 1, 1, 1)`,
+      'https://models.example.com/v1/embeddings',
+      JSON.stringify(destination),
+      JSON.stringify({ kind: 'EMBEDDING', dimension: 2, timeoutMs: 1_000 }),
+      capabilityFingerprint,
+    );
+    database.run(
+      `UPDATE dl_data_use_generations SET current_generation = 2
+       WHERE use_kind = 'MODEL_PROCESSING'`,
+    );
+    for (const [permissionId, purpose, generation] of [
+      ['index-grant', 'EMBEDDING_INDEX', 1],
+      ['query-grant', 'EMBEDDING_QUERY', 2],
+    ] as const) {
+      database.run(
+        `INSERT INTO dl_data_use_grants (
+           permission_id, use_kind, user_id, scope_json, state, generation,
+           retention_policy, created_at_ms, updated_at_ms
+         ) VALUES (?, 'MODEL_PROCESSING', 'user-1', ?, 'granted', ?,
+                   'KEEP_UNTIL_USER_DELETES', 1, 1)`,
+        permissionId,
+        canonicalDataUseScopeJson(exactDataUseScope({
+          processingLocation: 'REMOTE', provider: 'embedding-1', profileGeneration: 1,
+          modelRole: 'EMBEDDING', modelPurpose: purpose, destinationFingerprint,
+        })),
+        generation,
+      );
+    }
+    database.run(
+      `INSERT INTO app_cognition_vector_generations (
+         generation_id, profile_id, profile_generation, destination_fingerprint,
+         capability_fingerprint, model_id, dimension, normalization, permission_id,
+         permission_generation, deletion_generation, cognition_watermark,
+         current_head_digest, expected_item_count, status, created_at_ms, activated_at_ms
+       ) VALUES ('vector-1', 'embedding-1', 1, ?, ?, 'embed-1', 2, 'L2',
+                 'index-grant', 2, 0, 2, ?, 2, 'ACTIVE', 1, 1)`,
+      destinationFingerprint,
+      capabilityFingerprint,
+      'a'.repeat(64),
+    );
+    for (const [ordinal, id, values] of [
+      [0, 'lexical', [0, 1]],
+      [1, 'semantic', [1, 0]],
+    ] as const) {
+      database.run(
+        `INSERT INTO app_cognition_vector_items (
+           generation_id, ordinal, cognition_id, revision_id, status,
+           vector, due_at_ms, completed_at_ms
+         ) VALUES ('vector-1', ?, ?, ?, 'COMPLETED', ?, 1, 1)`,
+        ordinal,
+        `cognition-${id}`,
+        id,
+        Buffer.from(Float32Array.from(values).buffer),
+      );
+    }
+    return {
+      vectorBase64: Buffer.from(Float32Array.from([1, 0]).buffer).toString('base64'),
+      generationId: 'vector-1', profileId: 'embedding-1', profileGeneration: 1,
+      destinationFingerprint, capabilityFingerprint, modelId: 'embed-1', dimension: 2,
+      indexPermissionId: 'index-grant', indexPermissionGeneration: 2,
+      queryPermissionId: 'query-grant', queryPermissionGeneration: 2,
+      deletionGeneration: 0, cognitionWatermark: 2, currentHeadDigest: 'a'.repeat(64),
+    };
+  }
+
   it('rejects legacy user-wide delivery permission and accepts only the exact receiving Agent', () => {
     grant(null);
     markProjectionCurrent(0);
     expect(selectContextCandidates(database, request())).toMatchObject({ outcome: 'REJECTED' });
     grant('agent-1');
     expect(selectContextCandidates(database, request())).toMatchObject({ outcome: 'READY' });
+  });
+
+  it('uses the same eligibility owner for local global Search without inventing a delivery grant', () => {
+    addRevision({ id: 'searchable', statement: 'Deployment receipt.' });
+    addRevision({ id: 'expression-only', statement: 'Deployment expression.', influence: ['EXPRESSION'] });
+    addRevision({ id: 'expired-search', statement: 'Deployment expired.', temporal: 'EXPIRES_AT', expiresAtMs: 100 });
+    markProjectionCurrent(3);
+    expect(selectContextCandidates(database, searchRequest())).toMatchObject({
+      outcome: 'READY',
+      candidateRefs: [{ revisionId: 'searchable', cognitionId: 'cognition-searchable' }],
+      trace: { eligibleCount: 1, lexicalCandidateCount: 1, vectorState: 'DISABLED_PERMISSION' },
+    });
   });
 
   it('never lets an item ALLOW create the receiving-Agent delivery channel', () => {
@@ -220,6 +319,51 @@ describe('readonly Context candidate selection', () => {
     expect(selectContextCandidates(database, request())).toMatchObject({ outcome: 'INDEX_STALE' });
   });
 
+  it('scores lexical and vector over the same exact eligible relation and degrades on revoke', () => {
+    grant('agent-1');
+    addRevision({ id: 'lexical', statement: 'Deployment receipt.' });
+    addRevision({ id: 'semantic', statement: 'Unrelated words.' });
+    markProjectionCurrent(2);
+    const vectorQuery = installVectorQuery();
+
+    expect(selectContextCandidates(database, request({
+      vectorQuery,
+      vectorState: 'USED',
+    }))).toMatchObject({
+      outcome: 'READY',
+      candidateRefs: [
+        { revisionId: 'lexical', cognitionId: 'cognition-lexical' },
+        { revisionId: 'semantic', cognitionId: 'cognition-semantic' },
+      ],
+      trace: { eligibleCount: 2, lexicalCandidateCount: 1, vectorCandidateCount: 2, vectorState: 'USED' },
+    });
+
+    database.run(
+      `INSERT INTO cg_delivery_exceptions (
+         cognition_id, agent_registration_id, decision, authorized_by_user_id, created_at_ms, updated_at_ms
+       ) VALUES ('cognition-semantic', 'agent-1', 'DENY', 'user-1', 2, 2)`,
+    );
+    expect(selectContextCandidates(database, request({
+      vectorQuery,
+      vectorState: 'USED',
+    }))).toMatchObject({
+      outcome: 'READY',
+      candidateRefs: [{ revisionId: 'lexical', cognitionId: 'cognition-lexical' }],
+      trace: { eligibleCount: 1, vectorCandidateCount: 1, vectorState: 'USED' },
+    });
+
+    database.run(`UPDATE dl_data_use_grants SET state = 'revoked' WHERE permission_id = 'query-grant'`);
+    database.run(`UPDATE dl_data_use_generations SET current_generation = 3 WHERE use_kind = 'MODEL_PROCESSING'`);
+    expect(selectContextCandidates(database, request({
+      vectorQuery,
+      vectorState: 'USED',
+    }))).toMatchObject({
+      outcome: 'READY',
+      candidateRefs: [{ revisionId: 'lexical', cognitionId: 'cognition-lexical' }],
+      trace: { lexicalCandidateCount: 1, vectorCandidateCount: 0, vectorState: 'DISABLED_STALE' },
+    });
+  });
+
   it('runs the compiled production entry against the same WAL database in readonly mode', async () => {
     grant('agent-1');
     addRevision({ id: 'matched', statement: 'Deployment receipt.' });
@@ -236,6 +380,7 @@ describe('readonly Context candidate selection', () => {
     pools.push(pool);
 
     await expect(pool.select({
+      consumer: 'CONTEXT',
       userId: 'user-1',
       agentRegistrationId: 'agent-1',
       contextPermissionGeneration: 1,
@@ -243,6 +388,8 @@ describe('readonly Context candidate selection', () => {
       evaluatedAtMs: 100,
       limit: 20,
       deadlineMs: performance.now() + 1_500,
+      vectorQuery: null,
+      vectorState: 'DISABLED_INDEX',
     })).resolves.toMatchObject({
       cognitionWatermark: '1',
       contextWatermark: 1,

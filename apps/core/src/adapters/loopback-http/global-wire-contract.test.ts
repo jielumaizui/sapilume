@@ -363,6 +363,11 @@ describe('Project-free connector v13 wire', () => {
       evaluatedAtMs: 1,
       status: 'FROZEN',
       truncated: false,
+      retrievalTrace: {
+        evaluatedAtMs: 1, cognitionWatermark: '1', contextWatermark: 0,
+        eligibleCount: 0, lexicalCandidateCount: 0, vectorCandidateCount: 0,
+        vectorState: 'DISABLED_INDEX',
+      },
       decisions: [],
     } as const;
     expect(ContextPackExplanationResponseSchema.safeParse(explanation).success).toBe(true);

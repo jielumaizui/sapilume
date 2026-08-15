@@ -28,6 +28,7 @@ function createPool(): ContextWorkerPool {
 
 function request(pool: ContextWorkerPool, mode: string, remainingMs = 1_000) {
   return pool.select({
+    consumer: 'CONTEXT',
     userId: 'user-1',
     agentRegistrationId: 'agent-1',
     contextPermissionGeneration: 1,
@@ -35,6 +36,8 @@ function request(pool: ContextWorkerPool, mode: string, remainingMs = 1_000) {
     evaluatedAtMs: Date.now(),
     limit: 20,
     deadlineMs: performance.now() + remainingMs,
+    vectorState: 'DISABLED_INDEX',
+    vectorQuery: null,
   });
 }
 
@@ -55,6 +58,11 @@ describe('Context worker pool', () => {
       cognitionWatermark: '7',
       contextWatermark: 11,
       candidateRefs: [{ revisionId: 'revision-1', cognitionId: 'cognition-1' }],
+      retrievalTrace: {
+        evaluatedAtMs: expect.any(Number), cognitionWatermark: '7', contextWatermark: 11,
+        eligibleCount: 1, lexicalCandidateCount: 1, vectorCandidateCount: 0,
+        vectorState: 'DISABLED_INDEX',
+      },
     });
   });
 

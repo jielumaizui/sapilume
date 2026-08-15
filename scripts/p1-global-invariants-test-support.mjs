@@ -144,7 +144,7 @@ export function p1r06Fixture() {
     '});',
   ].join('\n');
   files['apps/core/src/modules/context/worker/context-worker-protocol.ts'] = [
-    'export const CONTEXT_WORKER_IPC_MAX_BYTES = 64 * 1024;',
+    'export const CONTEXT_WORKER_IPC_MAX_BYTES = 128 * 1024;',
     'export const CONTEXT_WORKER_POOL_DEFAULT_SIZE = 1;',
     'export const CONTEXT_WORKER_POOL_MAX_SIZE = 2;',
     'export const response = { candidateRefs: z.array(ContextCandidateRefSchema).max(100) };',
@@ -195,7 +195,9 @@ export function p1r06Fixture() {
     ']);',
   ].join('\n');
   files['apps/core/src/composition/core-stack.ts'] =
-    'const selector = new ContextWorkerPool({ databasePath: deps.databasePath });\n';
+    'const selector = buildRetrievalStack();\n';
+  files['apps/core/src/composition/retrieval-stack.ts'] =
+    'const selector = new ContextWorkerPool({ databasePath: input.databasePath });\n';
   return files;
 }
 
@@ -349,7 +351,8 @@ export function p1r09Fixture() {
     'pnpm test:performance:p1-global:hive',
     'pnpm test:performance:p1-global:web',
   ].join(' && ');
-  definition.scripts['test:performance'] = 'pnpm test:performance:p1-global';
+  definition.scripts['test:performance'] =
+    'pnpm test:performance:p1-global && pnpm test:performance:p2-hybrid';
   files['package.json'] = JSON.stringify(definition);
   files['tests/performance/p1-global-web.spec.ts'] +=
     "\nconst garden = { kind: 'garden', endpoint: '/api/v1/garden-summary' };\n";

@@ -33,17 +33,19 @@ export interface EmbeddingAdapterFactory {
   }): EmbeddingModelPort;
 }
 
-export interface VectorEligibilitySnapshot {
-  readonly revisionIds: readonly string[];
+export interface VectorQueryAdmission {
+  readonly generationId: string;
+  readonly profileId: string;
+  readonly profileGeneration: number;
+  readonly destinationFingerprint: string;
+  readonly capabilityFingerprint: string;
+  readonly modelId: string;
+  readonly dimension: number;
+  readonly indexPermissionId: string;
+  readonly indexPermissionGeneration: number;
+  readonly deletionGeneration: number;
   readonly cognitionWatermark: number;
   readonly currentHeadDigest: string;
-  readonly deletionGeneration: number;
-}
-
-export interface CognitionVectorCandidate {
-  readonly revisionId: string;
-  readonly cognitionId: string;
-  readonly score: number;
 }
 
 interface VectorGenerationStatusView {
@@ -192,33 +194,27 @@ export class CognitionVectorGeneration implements OwnerWorkParticipant {
     }
   }
 
-  query(input: {
-    readonly eligibility: VectorEligibilitySnapshot;
-    readonly queryVector: Float32Array;
-    readonly limit: number;
-  }): readonly CognitionVectorCandidate[] {
+  /** Freezes the current vector/profile/index-permission identity before a
+   * query is allowed to leave Core. The readonly selector proves it again
+   * before scoring; sqlite-vec never decides admission. */
+  queryAdmission(): VectorQueryAdmission {
     const generation = this.dependencies.store.activeGeneration();
     if (generation === null) throw new VectorGenerationUnavailable();
     this.assertGenerationCurrent(generation);
-    let queryMagnitudeSquared = 0;
-    for (const value of input.queryVector) queryMagnitudeSquared += value * value;
-    if (
-      input.eligibility.cognitionWatermark !== generation.cognitionWatermark ||
-      input.eligibility.currentHeadDigest !== generation.currentHeadDigest ||
-      input.eligibility.deletionGeneration !== generation.deletionGeneration ||
-      input.queryVector.length !== generation.dimension ||
-      !Number.isFinite(queryMagnitudeSquared) || queryMagnitudeSquared <= 0 ||
-      !Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 1_000 ||
-      input.eligibility.revisionIds.length > 100_000 ||
-      input.eligibility.revisionIds.some((revisionId) => revisionId.length === 0) ||
-      new Set(input.eligibility.revisionIds).size !== input.eligibility.revisionIds.length
-    ) throw new VectorGenerationStale('query eligibility does not equal the frozen owner cut');
-    return this.dependencies.store.query({
+    return {
       generationId: generation.generationId,
-      eligibleRevisionIds: input.eligibility.revisionIds,
-      queryVector: input.queryVector,
-      limit: input.limit,
-    });
+      profileId: generation.profileId,
+      profileGeneration: generation.profileGeneration,
+      destinationFingerprint: generation.destinationFingerprint,
+      capabilityFingerprint: generation.capabilityFingerprint,
+      modelId: generation.modelId,
+      dimension: generation.dimension,
+      indexPermissionId: generation.permissionId,
+      indexPermissionGeneration: generation.permissionGeneration,
+      deletionGeneration: generation.deletionGeneration,
+      cognitionWatermark: generation.cognitionWatermark,
+      currentHeadDigest: generation.currentHeadDigest,
+    };
   }
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {

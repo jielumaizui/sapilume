@@ -165,31 +165,30 @@ describe('CognitionVectorGeneration', () => {
     }
   }
 
-  it('builds locally, atomically activates, and scores only the exact eligible owner cut', async () => {
+  it('builds locally and atomically activates one exact owner generation', async () => {
     await completeRebuild();
     const status = generation.status();
     expect(status).toMatchObject({ readiness: 'CURRENT', active: { expectedItemCount: 2 } });
-    const heads = source.cognitionHeadIdentity();
-    expect(generation.query({
-      eligibility: {
-        revisionIds: ['revision-a'],
-        cognitionWatermark: heads.watermark,
-        currentHeadDigest: heads.currentHeadDigest,
-        deletionGeneration: dataLifecycle.ownerGenerations().deletionGeneration,
-      },
-      queryVector: new Float32Array([1, 0]),
+    expect(generation.queryAdmission()).toMatchObject({
+      generationId: status.active?.generationId,
+      cognitionWatermark: source.cognitionHeadIdentity().watermark,
+      deletionGeneration: dataLifecycle.ownerGenerations().deletionGeneration,
+    });
+  });
+
+  it('scores only the exact revision relation supplied by the Context owner', async () => {
+    await completeRebuild();
+    const active = generation.status().active!;
+    expect(new SqliteCognitionVectorStore(db).query({
+      generationId: active.generationId,
+      eligibleRevisionIds: ['revision-b'],
+      queryVector: Float32Array.from([1, 0]),
       limit: 10,
-    })).toEqual([{ cognitionId: 'cognition-a', revisionId: 'revision-a', score: 1 }]);
-    expect(() => generation.query({
-      eligibility: {
-        revisionIds: ['revision-a', 'revision-a'],
-        cognitionWatermark: heads.watermark,
-        currentHeadDigest: heads.currentHeadDigest,
-        deletionGeneration: dataLifecycle.ownerGenerations().deletionGeneration,
-      },
-      queryVector: new Float32Array([1, 0]),
-      limit: 10,
-    })).toThrow(VectorGenerationStale);
+    })).toEqual([{
+      revisionId: 'revision-b',
+      cognitionId: 'cognition-b',
+      score: 0,
+    }]);
   });
 
   it('keeps the old active generation when a new build drifts before egress', async () => {
@@ -275,17 +274,6 @@ describe('CognitionVectorGeneration', () => {
       { model: 'embed-v1', input: ['alpha'], encoding_format: 'float' },
       { model: 'embed-v1', input: ['beta'], encoding_format: 'float' },
     ]);
-    const heads = source.cognitionHeadIdentity();
-    expect(generation.query({
-      eligibility: {
-        revisionIds: ['revision-a', 'revision-b'],
-        cognitionWatermark: heads.watermark,
-        currentHeadDigest: heads.currentHeadDigest,
-        deletionGeneration: dataLifecycle.ownerGenerations().deletionGeneration,
-      },
-      queryVector: new Float32Array([0.6, 0.8]),
-      limit: 1,
-    })).toEqual([{ cognitionId: 'cognition-a', revisionId: 'revision-a', score: 1 }]);
   });
 
   it('recovers an expired claim after a crash while retaining the old active generation', async () => {

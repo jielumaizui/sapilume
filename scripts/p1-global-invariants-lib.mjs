@@ -634,6 +634,18 @@ export function validateAnalysis(analysis) {
     if (!embeddingVector.httpWeb) failures.push('embedding: HTTP or Settings consumer regressed');
     if (!embeddingVector.noFallback) failures.push('embedding: local model or provider fallback returned');
   }
+  if (global && entries.some((entry) => entry.version >= 17)) {
+    const hybrid = analysis.performance.sourceContract.hybridRetrievalContract;
+    if (!hybrid.migration) failures.push('retrieval: 0017 trace migration regressed');
+    if (!hybrid.exactQueryGrant) failures.push('retrieval: exact Embedding Query grant fence regressed');
+    if (!hybrid.filterFirstSelector) {
+      failures.push('retrieval: shared filter-first selector or final owner recheck regressed');
+    }
+    if (!hybrid.traceAndDegradation) {
+      failures.push('retrieval: trace persistence or honest child-stage degradation regressed');
+    }
+    if (!hybrid.performance) failures.push('performance: P2 hybrid denominator or budgets regressed');
+  }
   if (global && entries.some((entry) => entry.version >= 3)) {
     const context = analysis.performance.contextContract;
     if (!context.runner || !context.executableDenominator) {

@@ -14,6 +14,7 @@ import type {
   PreparedContextPack,
 } from '../../modules/context/context-contract.js';
 import { ContextStateCorrupt } from '../../modules/context/context.js';
+import { retrievalEligibilityPredicate } from '../../modules/context/retrieval-eligibility-sql.js';
 
 /** Context persistence plus its atomic final reads from canonical owner facts. */
 export class SqliteContextRepository implements ContextRepository {
@@ -65,18 +66,7 @@ export class SqliteContextRepository implements ContextRepository {
            cognition.current_revision_id = revision.cognitive_revision_id
            AND cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'
            THEN 1 ELSE 0 END), 0) AS current_count,
-         COALESCE(SUM(CASE WHEN
-           cognition.current_revision_id = revision.cognitive_revision_id
-           AND cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'
-           AND COALESCE(exception.decision, 'INHERIT') != 'DENY'
-           AND EXISTS (
-             SELECT 1 FROM json_each(revision.allowed_influence_json)
-             WHERE value = 'RETRIEVAL'
-           )
-           AND (revision.temporal_validity NOT IN ('EFFECTIVE_FROM', 'EFFECTIVE_DURING')
-                OR revision.effective_from_ms <= ?)
-           AND (revision.temporal_validity NOT IN ('EXPIRES_AT', 'EFFECTIVE_DURING')
-                OR revision.expires_at_ms > ?)
+         COALESCE(SUM(CASE WHEN ${retrievalEligibilityPredicate(true)}
            THEN 1 ELSE 0 END), 0) AS eligible_count
        FROM json_each(?) AS requested
        JOIN cg_cognitions AS cognition
@@ -98,7 +88,12 @@ export class SqliteContextRepository implements ContextRepository {
 
   persist(prepared: PreparedContextPack): void {
     const cognitionWatermark = Number(prepared.cognitionWatermark);
-    if (!Number.isSafeInteger(cognitionWatermark) || cognitionWatermark < 0) {
+    if (
+      !Number.isSafeInteger(cognitionWatermark) || cognitionWatermark < 0 ||
+      prepared.retrievalTrace.cognitionWatermark !== prepared.cognitionWatermark ||
+      prepared.retrievalTrace.contextWatermark !== prepared.contextWatermark ||
+      prepared.retrievalTrace.evaluatedAtMs !== prepared.evaluatedAtMs
+    ) {
       throw new ContextStateCorrupt();
     }
     this.db.run(
@@ -126,6 +121,20 @@ export class SqliteContextRepository implements ContextRepository {
       prepared.truncated ? 1 : 0,
       prepared.evaluatedAtMs,
       Date.now(),
+    );
+    this.db.run(
+      `INSERT INTO ct_context_retrieval_traces (
+         pack_id, evaluated_at_ms, cognition_watermark, context_watermark,
+         eligible_count, lexical_candidate_count, vector_candidate_count, vector_state
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      prepared.packId,
+      prepared.retrievalTrace.evaluatedAtMs,
+      Number(prepared.retrievalTrace.cognitionWatermark),
+      prepared.retrievalTrace.contextWatermark,
+      prepared.retrievalTrace.eligibleCount,
+      prepared.retrievalTrace.lexicalCandidateCount,
+      prepared.retrievalTrace.vectorCandidateCount,
+      prepared.retrievalTrace.vectorState,
     );
     for (const [ordinal, item] of prepared.items.entries()) {
       this.db.run(
@@ -225,9 +234,24 @@ export class SqliteContextRepository implements ContextRepository {
       native_turn_id: string;
       truncated: number;
       evaluated_at_ms: number;
+      trace_evaluated_at_ms: number;
+      trace_cognition_watermark: number;
+      trace_context_watermark: number;
+      eligible_count: number;
+      lexical_candidate_count: number;
+      vector_candidate_count: number;
+      vector_state: ContextPackExplanation['retrievalTrace']['vectorState'];
     }>(
-      `SELECT pack_id, pack_identity, run_id, native_turn_id, truncated, evaluated_at_ms
-       FROM ct_context_packs WHERE pack_id = ? AND invalidated_at_ms IS NULL`,
+      `SELECT pack.pack_id, pack.pack_identity, pack.run_id, pack.native_turn_id,
+              pack.truncated, pack.evaluated_at_ms,
+              trace.evaluated_at_ms AS trace_evaluated_at_ms,
+              trace.cognition_watermark AS trace_cognition_watermark,
+              trace.context_watermark AS trace_context_watermark,
+              trace.eligible_count, trace.lexical_candidate_count,
+              trace.vector_candidate_count, trace.vector_state
+       FROM ct_context_packs AS pack
+       JOIN ct_context_retrieval_traces AS trace ON trace.pack_id = pack.pack_id
+       WHERE pack.pack_id = ? AND pack.invalidated_at_ms IS NULL`,
       packId,
     );
     if (pack === undefined) return null;
@@ -290,6 +314,15 @@ export class SqliteContextRepository implements ContextRepository {
       evaluatedAtMs: pack.evaluated_at_ms,
       status: 'FROZEN',
       truncated: pack.truncated === 1,
+      retrievalTrace: {
+        evaluatedAtMs: pack.trace_evaluated_at_ms,
+        cognitionWatermark: String(pack.trace_cognition_watermark),
+        contextWatermark: pack.trace_context_watermark,
+        eligibleCount: pack.eligible_count,
+        lexicalCandidateCount: pack.lexical_candidate_count,
+        vectorCandidateCount: pack.vector_candidate_count,
+        vectorState: pack.vector_state,
+      },
       decisions,
     };
   }

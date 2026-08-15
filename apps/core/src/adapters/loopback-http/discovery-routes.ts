@@ -23,14 +23,17 @@ export function registerDiscoveryRoutes(context: DiscoveryRouteContext): void {
       limit: z.coerce.number().int().min(1).max(20).default(8),
     }).strict().safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'SEARCH_QUERY_INVALID');
+    const results = await options.globalDiscoveryReadModel.search(parsed.data.q, parsed.data.limit);
+    const { cognitionRetrieval, ...groups } = results;
     return GlobalSearchResponseSchema.parse({
       query: parsed.data.q,
-      groups: options.globalDiscoveryReadModel.search(parsed.data.q, parsed.data.limit),
+      groups,
       projections: {
         cognitions: options.cognitionLexicalIndex.projectionStatus().readiness,
         sources: options.readModelStatus.status('sources'),
         workshop: options.readModelStatus.status('workshop'),
       },
+      cognitionRetrieval,
     });
   });
 

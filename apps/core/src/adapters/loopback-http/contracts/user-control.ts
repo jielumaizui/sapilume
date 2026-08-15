@@ -106,8 +106,10 @@ export const ModelProfileViewSchema = z
     state: z.enum(['candidate', 'verified', 'active']),
     generation: z.number().int().min(1),
     verifiedAtMs: z.number().int().nonnegative().nullable(),
-    /** Active only: whether an exact remote model-processing grant matches (null otherwise). */
-    remoteProcessingGranted: z.boolean().nullable(),
+    /** Active only: exact remote model-processing purposes granted (null otherwise). */
+    remoteProcessingGrants: z.array(z.enum([
+      'COGNITION_INTERPRETATION', 'EMBEDDING_INDEX', 'EMBEDDING_QUERY',
+    ])).max(2).nullable(),
     createdAtMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),
   })

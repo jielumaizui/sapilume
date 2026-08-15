@@ -8,6 +8,7 @@ import { COGNITION_INTERPRETATION_MODEL_PURPOSE } from '../modules/cognition/cog
 import type { DataEligibilityPort } from '../modules/data-lifecycle/data-lifecycle.js';
 import {
   EMBEDDING_INDEX_MODEL_PURPOSE,
+  EMBEDDING_QUERY_MODEL_PURPOSE,
   type EmbeddingModelPort,
 } from '../modules/context/embedding-model-port.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -44,8 +45,12 @@ export interface ModelProfileView {
   readonly generation: number;
   /** Smoke timestamp of the valid verification receipt (null while unverified). */
   readonly verifiedAtMs: number | null;
-  /** Active only: whether an exact remote model-processing grant matches (null otherwise). */
-  readonly remoteProcessingGranted: boolean | null;
+  /** Active only: exact remote purposes currently granted (null otherwise). */
+  readonly remoteProcessingGrants: readonly (
+    | 'COGNITION_INTERPRETATION'
+    | 'EMBEDDING_INDEX'
+    | 'EMBEDDING_QUERY'
+  )[] | null;
   readonly createdAtMs: number;
   readonly updatedAtMs: number;
 }
@@ -460,25 +465,26 @@ export class ModelProfileService {
     return profile;
   }
 
-  /** The remote grant hint, resolved against the real scoped eligibility truth. */
-  private remoteProcessingGranted(profile: CognitionModelProfile): boolean | null {
+  /** Exact-purpose grant hints, resolved against the real DataLifecycle truth. */
+  private remoteProcessingGrants(profile: CognitionModelProfile): ModelProfileView['remoteProcessingGrants'] {
     if (profile.state !== 'active') {
       return null;
     }
-    return this.dependencies.dataLifecycle.checkEligibility({
-      useKind: 'MODEL_PROCESSING',
-      userId: this.dependencies.userControl.getState().userId,
-      scope: exactDataUseScope({
-        processingLocation: 'REMOTE',
-        provider: profile.profileId,
-        profileGeneration: profile.generation,
-        modelRole: profile.role,
-        modelPurpose: profile.role === 'LLM'
-          ? COGNITION_INTERPRETATION_MODEL_PURPOSE
-          : EMBEDDING_INDEX_MODEL_PURPOSE,
-        destinationFingerprint: modelDestinationFingerprint(profile.destination),
-      }),
-    }).eligible;
+    const purposes = profile.role === 'LLM'
+      ? [COGNITION_INTERPRETATION_MODEL_PURPOSE] as const
+      : [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE] as const;
+    return purposes.filter((modelPurpose) => this.dependencies.dataLifecycle.checkEligibility({
+        useKind: 'MODEL_PROCESSING',
+        userId: this.dependencies.userControl.getState().userId,
+        scope: exactDataUseScope({
+          processingLocation: 'REMOTE',
+          provider: profile.profileId,
+          profileGeneration: profile.generation,
+          modelRole: profile.role,
+          modelPurpose,
+          destinationFingerprint: modelDestinationFingerprint(profile.destination),
+        }),
+      }).eligible);
   }
 
   private toView(profile: CognitionModelProfile): ModelProfileView {
@@ -502,7 +508,7 @@ export class ModelProfileService {
       generation: profile.generation,
       verifiedAtMs:
         profile.state === 'verified' || profile.state === 'active' ? profile.updatedAtMs : null,
-      remoteProcessingGranted: this.remoteProcessingGranted(profile),
+      remoteProcessingGrants: this.remoteProcessingGrants(profile),
       createdAtMs: profile.createdAtMs,
       updatedAtMs: profile.updatedAtMs,
     };

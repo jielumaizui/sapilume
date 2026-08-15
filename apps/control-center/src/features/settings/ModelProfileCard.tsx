@@ -150,8 +150,8 @@ export function ModelProfileCard({
       setNotice(t('settingsModelActivated', locale));
     });
 
-  const grantProcessing = () =>
-    run('grant', async () => {
+  const grantProcessing = (purpose: 'COGNITION_INTERPRETATION' | 'EMBEDDING_INDEX' | 'EMBEDDING_QUERY') =>
+    run(`grant-${purpose}`, async () => {
       if (profile === null) return;
       const common = {
         processingLocation: 'REMOTE',
@@ -159,7 +159,7 @@ export function ModelProfileCard({
         profileGeneration: profile.generation,
         destinationFingerprint: profile.destinationFingerprint,
       } as const;
-      await (role === 'LLM'
+      await (purpose === 'COGNITION_INTERPRETATION'
         ? dataLifecycleClient.grantDataUse('MODEL_PROCESSING', {
             ...common,
             modelRole: 'LLM',
@@ -168,12 +168,15 @@ export function ModelProfileCard({
         : dataLifecycleClient.grantDataUse('MODEL_PROCESSING', {
             ...common,
             modelRole: 'EMBEDDING',
-            modelPurpose: 'EMBEDDING_INDEX',
+            modelPurpose: purpose,
           }));
       const refreshed = role === 'LLM'
         ? await userControlClient.llmModelProfile()
         : await userControlClient.embeddingModelProfile();
       setEditor(modelProfileEditor(refreshed, role));
+      if (role === 'EMBEDDING') {
+        setVectorStatus(await userControlClient.vectorIndexStatus());
+      }
       setNotice(t('settingsModelGrantSaved', locale));
     });
 
@@ -196,6 +199,12 @@ export function ModelProfileCard({
     if (state === 'active') return '●';
     return '○';
   };
+  const interpretationGranted = profile?.remoteProcessingGrants?.includes('COGNITION_INTERPRETATION') ?? false;
+  const embeddingIndexGranted = profile?.remoteProcessingGrants?.includes('EMBEDDING_INDEX') ?? false;
+  const embeddingQueryGranted = profile?.remoteProcessingGrants?.includes('EMBEDDING_QUERY') ?? false;
+  const allPurposesGranted = role === 'LLM'
+    ? interpretationGranted
+    : embeddingIndexGranted && embeddingQueryGranted;
 
   return (
     <section
@@ -369,10 +378,10 @@ export function ModelProfileCard({
             ) : null}
             {profile !== null &&
             profile.state === 'active' &&
-            profile.remoteProcessingGranted === false ? (
+            role === 'LLM' && !interpretationGranted ? (
               <p className={styles.scopeHint} data-testid="model-remote-grant-required">
                 {t('settingsModelRemoteGrantRequired', locale)}{' '}
-                <button type="button" disabled={busy !== null} onClick={() => void grantProcessing()}>
+                <button type="button" disabled={busy !== null} onClick={() => void grantProcessing('COGNITION_INTERPRETATION')}>
                   {t('settingsModelGrantAction', locale)}
                 </button>
               </p>
@@ -380,7 +389,29 @@ export function ModelProfileCard({
             {role === 'EMBEDDING' &&
             profile !== null &&
             profile.state === 'active' &&
-            profile.remoteProcessingGranted === true ? (
+            !embeddingIndexGranted ? (
+              <p className={styles.scopeHint} data-testid="embedding-index-grant-required">
+                {t('settingsEmbeddingIndexGrantRequired', locale)}{' '}
+                <button type="button" disabled={busy !== null} onClick={() => void grantProcessing('EMBEDDING_INDEX')}>
+                  {t('settingsEmbeddingIndexGrantAction', locale)}
+                </button>
+              </p>
+            ) : null}
+            {role === 'EMBEDDING' &&
+            profile !== null &&
+            profile.state === 'active' &&
+            !embeddingQueryGranted ? (
+              <p className={styles.scopeHint} data-testid="embedding-query-grant-required">
+                {t('settingsEmbeddingQueryGrantRequired', locale)}{' '}
+                <button type="button" disabled={busy !== null} onClick={() => void grantProcessing('EMBEDDING_QUERY')}>
+                  {t('settingsEmbeddingQueryGrantAction', locale)}
+                </button>
+              </p>
+            ) : null}
+            {role === 'EMBEDDING' &&
+            profile !== null &&
+            profile.state === 'active' &&
+            embeddingIndexGranted ? (
               <p className={styles.scopeHint} data-testid="vector-index-status">
                 {t('settingsEmbeddingVectorLabel', locale)}
                 {vectorStatus?.readiness ?? 'UNAVAILABLE'}
@@ -397,7 +428,7 @@ export function ModelProfileCard({
             ) : null}
             {profile !== null &&
             profile.state === 'active' &&
-            profile.remoteProcessingGranted === true ? (
+            allPurposesGranted ? (
               <p className={styles.scopeHint} data-testid="model-remote-granted">
                 {t('settingsModelRemoteGranted', locale)}
               </p>

@@ -59,6 +59,7 @@ export function analyzeSourceContract(files, isProductionPath) {
   const modelRoleMigration = files['db/global-migrations/0014_role_aware_model_profile_contract.sql'] ?? '';
   const modelDataUseMigration = files['db/global-migrations/0015_remote_model_data_use_contract.sql'] ?? '';
   const embeddingVectorMigration = files['db/global-migrations/0016_embedding_vector_generation.sql'] ?? '';
+  const hybridRetrievalMigration = files['db/global-migrations/0017_hybrid_retrieval_trace.sql'] ?? '';
   const modelRoleContract = files['apps/core/src/modules/user-control/user-control-contract.ts'] ?? '';
   const modelAdapter = files['apps/core/src/adapters/cognition-model/openai-compatible-adapter.ts'] ?? '';
   const modelTransport = files['apps/core/src/adapters/remote-model/openai-compatible-transport.ts'] ?? '';
@@ -67,6 +68,20 @@ export function analyzeSourceContract(files, isProductionPath) {
   ] ?? '';
   const vectorGeneration = files['apps/core/src/modules/context/cognition-vector-generation.ts'] ?? '';
   const vectorStore = files['apps/core/src/adapters/sqlite/cognition-vector-store.ts'] ?? '';
+  const embeddingQueryStage = files['apps/core/src/modules/context/embedding-query-stage.ts'] ?? '';
+  const hybridSelector = files['apps/core/src/modules/context/hybrid-retrieval-selector.ts'] ?? '';
+  const retrievalEligibility = files['apps/core/src/modules/context/retrieval-eligibility-sql.ts'] ?? '';
+  const retrievalWorker = files[
+    'apps/core/src/modules/context/worker/context-worker-selection.ts'
+  ] ?? '';
+  const retrievalProtocol = files[
+    'apps/core/src/modules/context/worker/context-worker-protocol.ts'
+  ] ?? '';
+  const contextRepository = files['apps/core/src/adapters/sqlite/context-repository.ts'] ?? '';
+  const globalDiscovery = files[
+    'apps/core/src/support/read-models/global-discovery-read-model.ts'
+  ] ?? '';
+  const hybridPerformance = files['apps/core/performance/p2-hybrid-retrieval.test.ts'] ?? '';
   const backupRestore = files['apps/core/src/adapters/sqlite/backup-restore-support.ts'] ?? '';
   const uninstallCredentialCleanup = files[
     'apps/core/src/composition/uninstall-credential-cleanup.ts'
@@ -553,12 +568,13 @@ export function analyzeSourceContract(files, isProductionPath) {
           /contractVersion: z\.literal\(2\)/.test(cognitionSnapshotCodec),
         httpWeb:
           /modelDestinationFingerprint\(profile\.destination\)/.test(dataLifecycleRoutes) &&
-          /modelPurposeForProfileRole\(profile\.role\)/.test(dataLifecycleRoutes) &&
+          /modelPurposesForProfileRole\(profile\.role\)/.test(dataLifecycleRoutes) &&
           /EMBEDDING_INDEX_MODEL_PURPOSE/.test(dataLifecycleRoutes) &&
           /modelRole: 'LLM'/.test(modelCard) &&
           /modelPurpose: 'COGNITION_INTERPRETATION'/.test(modelCard) &&
           /modelRole: 'EMBEDDING'/.test(modelCard) &&
-          /modelPurpose: 'EMBEDDING_INDEX'/.test(modelCard) &&
+          /'EMBEDDING_INDEX' \| 'EMBEDDING_QUERY'/.test(modelCard) &&
+          /modelPurpose: purpose/.test(modelCard) &&
           /destinationFingerprint: profile\.destinationFingerprint/.test(modelCard),
         modelIdentity:
           /model: z\.string\(\)\.min\(1\)/.test(modelAdapter) &&
@@ -591,7 +607,7 @@ export function analyzeSourceContract(files, isProductionPath) {
           /latestFailedGeneration/.test(vectorStore) &&
           /status IN \('FAILED', 'RETIRED'\)/.test(vectorStore) &&
           /vec_distance_cosine\(item\.vector/.test(vectorStore) &&
-          /item\.revision_id = eligible\.value/.test(vectorStore) &&
+          /item\.revision_id IN \(SELECT CAST\(value AS TEXT\) FROM json_each\(\?\)\)/.test(vectorStore) &&
           /DELETE FROM app_cognition_vector_generations/.test(backupRestore),
         httpWeb:
           /model-profiles\/embedding/.test(userControlRoutes) &&
@@ -612,6 +628,42 @@ export function analyzeSourceContract(files, isProductionPath) {
           !/Transformers\.js|transformers\.js|local model|provider fallback/i.test(
             `${embeddingAdapter}\n${vectorGeneration}\n${vectorStore}`,
           ),
+      },
+      hybridRetrievalContract: {
+        migration:
+          /CREATE TABLE ct_context_retrieval_traces/.test(hybridRetrievalMigration) &&
+          /UNAVAILABLE_HISTORICAL/.test(hybridRetrievalMigration) &&
+          /schema_version = 17/.test(hybridRetrievalMigration),
+        exactQueryGrant:
+          /EMBEDDING_QUERY_MODEL_PURPOSE/.test(embeddingQueryStage) &&
+          (embeddingQueryStage.match(/this\.sameAccess\(/g)?.length ?? 0) >= 2 &&
+          /sameVectorAdmission\(current, admission\)/.test(embeddingQueryStage) &&
+          /EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE/.test(dataLifecycleRoutes),
+        filterFirstSelector:
+          /consumer: z\.literal\('CONTEXT'\)/.test(retrievalProtocol) &&
+          /consumer: z\.literal\('GLOBAL_SEARCH'\)/.test(retrievalProtocol) &&
+          /WITH eligible AS \(\$\{eligibility\.sql\}\)/.test(retrievalWorker) &&
+          /eligibleRevisionIds: eligible/.test(retrievalWorker) &&
+          /retrievalEligibilityPredicate\(request\.consumer === 'CONTEXT'\)/.test(retrievalWorker) &&
+          /retrievalEligibilityPredicate\(true\)/.test(contextRepository) &&
+          /retrievalEligibilityPredicate\(false\)/.test(globalDiscovery) &&
+          /EXISTS \([\s\S]{0,120}allowed_influence_json[\s\S]{0,80}RETRIEVAL/.test(retrievalEligibility) &&
+          !/app_cognition_fts/.test(globalDiscovery),
+        traceAndDegradation:
+          /INSERT INTO ct_context_retrieval_traces/.test(contextRepository) &&
+          /JOIN ct_context_retrieval_traces AS trace/.test(contextRepository) &&
+          /cognitionRetrieval/.test(globalDiscovery) &&
+          /INDEX_STALE/.test(globalDiscovery) &&
+          /vectorState !== 'USED'/.test(files['apps/control-center/src/app/AppShell.tsx'] ?? '') &&
+          !/provider fallback/i.test(`${embeddingQueryStage}\n${hybridSelector}\n${retrievalWorker}`),
+        performance:
+          /test:performance:p2-hybrid/.test(defaultPerformanceRunner) &&
+          /createCorpus\(10_000\)/.test(hybridPerformance) &&
+          /createCorpus\(100_000\)/.test(hybridPerformance) &&
+          /maxEventLoopLagMs/.test(hybridPerformance) &&
+          /CHILD_RSS_MAX_BYTES/.test(hybridPerformance) &&
+          /CONTEXT_WORKER_IPC_MAX_BYTES/.test(hybridPerformance) &&
+          /eligibleCount: 9_999/.test(hybridPerformance),
       },
     };
 }

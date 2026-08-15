@@ -16,9 +16,9 @@ import type {
   ContextPort,
   PreparedContextPack,
 } from './context-contract.js';
+import { extractRetrievalTerms } from './hybrid-retrieval-selector.js';
 
 const MAX_QUERY_CHARS = 1200;
-const MAX_QUERY_TERMS = 12;
 
 export class Context implements ContextPort {
   readonly participantName = 'CONTEXT_PACKS';
@@ -28,13 +28,14 @@ export class Context implements ContextPort {
   async prepare(request: ContextRequest): Promise<PreparedContextPack> {
     this.assertBeforeDeadline(request.deadlineMs);
     const query = request.taskText.slice(0, MAX_QUERY_CHARS);
-    const terms = extractTerms(`${query} ${(request.currentCwd ?? '').slice(0, 512)}`);
+    const terms = extractRetrievalTerms(`${query} ${(request.currentCwd ?? '').slice(0, 512)}`);
     const asOfMs = this.dependencies.nowMs();
     this.assertBeforeDeadline(request.deadlineMs);
     const selection = await this.dependencies.selector.select({
       userId: request.userId,
       agentRegistrationId: request.agentRegistrationId,
       contextPermissionGeneration: request.contextPermissionGeneration,
+      queryText: query,
       terms,
       evaluatedAtMs: asOfMs,
       limit: Math.max(this.dependencies.maxItems() * 4, 20),
@@ -150,6 +151,7 @@ export class Context implements ContextPort {
       deadlineMs: request.deadlineMs,
       cognitionWatermark: ownerWatermark,
       contextWatermark: selection.contextWatermark,
+      retrievalTrace: selection.retrievalTrace,
       rendererVersion: CONTEXT_RENDERER_VERSION,
       items,
       sourceIds: [...packSourceIds].sort(),
@@ -241,11 +243,6 @@ export class ContextStateCorrupt extends Error {
     super('The Context owner state is missing or invalid');
     this.name = 'ContextStateCorrupt';
   }
-}
-
-function extractTerms(taskText: string): string[] {
-  return [...new Set(taskText.normalize('NFC').toLocaleLowerCase().match(/[\p{L}\p{N}_-]{2,}/gu) ?? [])]
-    .slice(0, MAX_QUERY_TERMS);
 }
 
 type ContextEligibilityCandidate = Pick<

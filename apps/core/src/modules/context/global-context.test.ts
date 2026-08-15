@@ -93,7 +93,20 @@ function harness() {
     selector: {
       select: async () => {
         if (appliedWatermark !== ownerWatermark) throw new ContextIndexStale();
-        return { cognitionWatermark: appliedWatermark, contextWatermark: 0, candidateRefs };
+        return {
+          cognitionWatermark: appliedWatermark,
+          contextWatermark: 0,
+          candidateRefs,
+          retrievalTrace: {
+            evaluatedAtMs: nowMs,
+            cognitionWatermark: appliedWatermark,
+            contextWatermark: 0,
+            eligibleCount: candidateRefs.length,
+            lexicalCandidateCount: candidateRefs.length,
+            vectorCandidateCount: 0,
+            vectorState: 'DISABLED_INDEX',
+          },
+        };
       },
       close: async () => undefined,
     },

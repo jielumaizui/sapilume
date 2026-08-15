@@ -678,6 +678,16 @@ export const STRINGS = {
   settingsEmbeddingRebuild: { zh: '重建向量', en: 'Rebuild vectors' },
   settingsEmbeddingRebuildStarted: { zh: '向量重建已开始。', en: 'Vector rebuild started.' },
   settingsEmbeddingRebuildCompleted: { zh: '向量重建已完成。', en: 'Vector rebuild completed.' },
+  settingsEmbeddingIndexGrantRequired: {
+    zh: '索引语句的远程向量生成尚未授权：',
+    en: 'Remote vector generation for indexed statements is not authorized:',
+  },
+  settingsEmbeddingIndexGrantAction: { zh: '授权索引处理', en: 'Grant index processing' },
+  settingsEmbeddingQueryGrantRequired: {
+    zh: '搜索词与 Context 任务的远程向量生成尚未授权；未授权时只使用本地词法检索：',
+    en: 'Remote vector generation for search and Context queries is not authorized; local lexical retrieval remains active:',
+  },
+  settingsEmbeddingQueryGrantAction: { zh: '授权查询处理', en: 'Grant query processing' },
   settingsModelIdLabel: { zh: '模型 ID', en: 'Model ID' },
   settingsModelCredentialLabel: { zh: '凭据', en: 'Credential' },
   settingsModelCredentialSet: {

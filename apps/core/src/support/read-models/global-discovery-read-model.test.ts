@@ -9,7 +9,10 @@ import {
   canonicalDataUseScopeJson,
   exactDataUseScope,
 } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import { GlobalDiscoveryReadModel } from './global-discovery-read-model.js';
+import {
+  GlobalDiscoveryReadModel,
+  type GlobalRetrievalSelectorPort,
+} from './global-discovery-read-model.js';
 import { GardenSummaryReadModel } from './garden-summary-read-model.js';
 
 const directories: string[] = [];
@@ -20,7 +23,10 @@ afterEach(() => {
   while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
 });
 
-function setup(): { db: SqliteDatabase; discovery: GlobalDiscoveryReadModel } {
+function setup(afterSelection?: (db: SqliteDatabase) => void): {
+  db: SqliteDatabase;
+  discovery: GlobalDiscoveryReadModel;
+} {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-discovery-'));
   directories.push(directory);
   const db = openDatabase(join(directory, 'sapilume.db'), 1_000);
@@ -102,13 +108,28 @@ function setup(): { db: SqliteDatabase; discovery: GlobalDiscoveryReadModel } {
   const garden = new GardenSummaryReadModel(db);
   garden.applyOperations(['operation-1'], 30);
   garden.applyCognitions(['cognition-1'], 30);
-  return { db, discovery: new GlobalDiscoveryReadModel(db, garden) };
+  const selector: GlobalRetrievalSelectorPort = {
+    search: async () => {
+      afterSelection?.(db);
+      return {
+      cognitionWatermark: '0',
+      contextWatermark: 0,
+      candidateRefs: [{ revisionId: 'revision-1', cognitionId: 'cognition-1' }],
+      retrievalTrace: {
+        evaluatedAtMs: 30, cognitionWatermark: '0', contextWatermark: 0,
+        eligibleCount: 1, lexicalCandidateCount: 1, vectorCandidateCount: 0,
+        vectorState: 'DISABLED_INDEX' as const,
+      },
+      };
+    },
+  };
+  return { db, discovery: new GlobalDiscoveryReadModel(db, garden, selector, () => 'user-1') };
 }
 
 describe('global discovery read model', () => {
-  it('returns typed groups from three real indexed production paths', () => {
+  it('delegates cognition selection and reads the real Source and Workshop indexes', async () => {
     const { discovery } = setup();
-    expect(discovery.search('architect', 8)).toEqual({
+    await expect(discovery.search('architect', 8)).resolves.toEqual({
       cognitions: [{
         id: 'cognition-1', title: 'Architecture decisions stay canonical',
         detail: 'UserDirective', occurredAtMs: 22,
@@ -120,7 +141,29 @@ describe('global discovery read model', () => {
         id: 'proposal-1', operationId: 'operation-1', artifactKind: 'PROPOSAL',
         title: 'interpreting architecture proposal', detail: 'interpreting', occurredAtMs: 23,
       }],
+      cognitionRetrieval: {
+        state: 'CURRENT',
+        trace: {
+          evaluatedAtMs: 30, cognitionWatermark: '0', contextWatermark: 0,
+          eligibleCount: 1, lexicalCandidateCount: 1, vectorCandidateCount: 0,
+          vectorState: 'DISABLED_INDEX',
+        },
+      },
     });
+  });
+
+  it('drops a cognition result when canonical eligibility drifts after child selection', async () => {
+    const { discovery } = setup((db) => {
+      db.run(
+        `UPDATE cg_revisions SET allowed_influence_json = '["EXPRESSION"]'
+         WHERE cognitive_revision_id = 'revision-1'`,
+      );
+    });
+    const result = await discovery.search('architect', 8);
+    expect(result.cognitions).toEqual([]);
+    expect(result.cognitionRetrieval).toEqual({ state: 'INDEX_STALE', trace: null });
+    expect(result.sources).toHaveLength(1);
+    expect(result.workshopArtifacts).toHaveLength(1);
   });
 
   it('counts canonical Garden facts and exact deliverable influence pairs', () => {

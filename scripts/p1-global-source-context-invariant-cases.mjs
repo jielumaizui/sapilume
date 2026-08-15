@@ -7,6 +7,7 @@ import {
   p1r06Fixture,
   validateAnalysis,
 } from './p1-global-invariants-test-support.mjs';
+import { analyzeSourceContract } from './p1-global-source-invariants.mjs';
 
 test('a Source wiring mutation fails only the Source domain and the aggregate gate', () => {
   const baseline = analyzeRepository(p1r05Fixture());
@@ -116,7 +117,7 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
   const widerIpc = p1r06Fixture();
   widerIpc['apps/core/src/modules/context/worker/context-worker-protocol.ts'] = widerIpc[
     'apps/core/src/modules/context/worker/context-worker-protocol.ts'
-  ].replace('64 * 1024', '128 * 1024');
+  ].replace('128 * 1024', '256 * 1024');
   assert.match(failures(widerIpc).join('\n'), /budgets/);
 
   const noKillProof = p1r06Fixture();
@@ -177,4 +178,82 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
       `grant mutant survived: ${ownerClause}`,
     );
   }
+});
+
+test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale denominator', () => {
+  const fixture = () => ({
+    'package.json': JSON.stringify({ scripts: {
+      'test:performance': 'pnpm test:performance:p1-global && pnpm test:performance:p2-hybrid',
+    } }),
+    'db/global-migrations/0017_hybrid_retrieval_trace.sql': [
+      'CREATE TABLE ct_context_retrieval_traces (pack_id TEXT);',
+      "SELECT 'UNAVAILABLE_HISTORICAL';",
+      'UPDATE sl_schema_metadata SET schema_version = 17;',
+    ].join('\n'),
+    'apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts':
+      'return [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE];',
+    'apps/core/src/modules/context/embedding-query-stage.ts': [
+      'const purpose = EMBEDDING_QUERY_MODEL_PURPOSE;',
+      'this.sameAccess(admission);',
+      'this.sameAccess(admission);',
+      'sameVectorAdmission(current, admission);',
+    ].join('\n'),
+    'apps/core/src/modules/context/worker/context-worker-protocol.ts':
+      "consumer: z.literal('CONTEXT'); consumer: z.literal('GLOBAL_SEARCH');",
+    'apps/core/src/modules/context/worker/context-worker-selection.ts': [
+      'retrievalEligibilityPredicate(request.consumer === \'CONTEXT\');',
+      'WITH eligible AS (${eligibility.sql})',
+      'eligibleRevisionIds: eligible',
+    ].join('\n'),
+    'apps/core/src/modules/context/retrieval-eligibility-sql.ts':
+      "EXISTS (SELECT 1 FROM json_each(revision.allowed_influence_json) WHERE value = 'RETRIEVAL')",
+    'apps/core/src/adapters/sqlite/context-repository.ts': [
+      'retrievalEligibilityPredicate(true);',
+      'INSERT INTO ct_context_retrieval_traces',
+      'JOIN ct_context_retrieval_traces AS trace',
+    ].join('\n'),
+    'apps/core/src/support/read-models/global-discovery-read-model.ts': [
+      'retrievalEligibilityPredicate(false);',
+      'cognitionRetrieval INDEX_STALE',
+    ].join('\n'),
+    'apps/control-center/src/app/AppShell.tsx': "trace.vectorState !== 'USED'",
+    'apps/core/src/modules/context/hybrid-retrieval-selector.ts': 'one selector',
+    'apps/core/performance/p2-hybrid-retrieval.test.ts': [
+      'createCorpus(10_000); createCorpus(100_000);',
+      'maxEventLoopLagMs; CHILD_RSS_MAX_BYTES; CONTEXT_WORKER_IPC_MAX_BYTES;',
+      'eligibleCount: 9_999',
+    ].join('\n'),
+  });
+  const hybrid = (files) => analyzeSourceContract(files, () => true).hybridRetrievalContract;
+  assert.deepEqual(hybrid(fixture()), {
+    migration: true,
+    exactQueryGrant: true,
+    filterFirstSelector: true,
+    traceAndDegradation: true,
+    performance: true,
+  });
+
+  const bypass = fixture();
+  bypass['apps/core/src/support/read-models/global-discovery-read-model.ts'] += '\napp_cognition_fts';
+  assert.equal(hybrid(bypass).filterFirstSelector, false);
+
+  const noEligibility = fixture();
+  noEligibility['apps/core/src/modules/context/retrieval-eligibility-sql.ts'] = 'SELECT 1';
+  assert.equal(hybrid(noEligibility).filterFirstSelector, false);
+
+  const noPostEgressFence = fixture();
+  noPostEgressFence['apps/core/src/modules/context/embedding-query-stage.ts'] =
+    noPostEgressFence['apps/core/src/modules/context/embedding-query-stage.ts']
+      .replace('this.sameAccess(admission);\n', '');
+  assert.equal(hybrid(noPostEgressFence).exactQueryGrant, false);
+
+  const noTraceOwner = fixture();
+  noTraceOwner['apps/core/src/adapters/sqlite/context-repository.ts'] =
+    'retrievalEligibilityPredicate(true);';
+  assert.equal(hybrid(noTraceOwner).traceAndDegradation, false);
+
+  const smallerCorpus = fixture();
+  smallerCorpus['apps/core/performance/p2-hybrid-retrieval.test.ts'] =
+    smallerCorpus['apps/core/performance/p2-hybrid-retrieval.test.ts'].replace('100_000', '99_999');
+  assert.equal(hybrid(smallerCorpus).performance, false);
 });

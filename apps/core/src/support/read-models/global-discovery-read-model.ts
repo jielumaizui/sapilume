@@ -1,4 +1,12 @@
 import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
+import {
+  type ContextCandidateSelection,
+  ContextDeadlineExceeded,
+  ContextIndexStale,
+  ContextSelectionUnavailable,
+  type RetrievalTrace,
+} from '../../modules/context/context-contract.js';
+import { retrievalEligibilityPredicate } from '../../modules/context/retrieval-eligibility-sql.js';
 import { GardenSummaryReadModel, type GardenSummary } from './garden-summary-read-model.js';
 
 export interface GlobalSearchResult {
@@ -17,6 +25,10 @@ export interface GlobalSearchResults {
   readonly cognitions: readonly GlobalSearchResult[];
   readonly sources: readonly GlobalSearchResult[];
   readonly workshopArtifacts: readonly WorkshopSearchResult[];
+  readonly cognitionRetrieval: {
+    readonly state: 'CURRENT' | 'INDEX_STALE' | 'UNAVAILABLE';
+    readonly trace: RetrievalTrace | null;
+  };
 }
 
 interface SearchRow {
@@ -33,6 +45,16 @@ interface WorkshopSearchRow extends SearchRow {
 
 const SEARCH_TERM_LIMIT = 8;
 
+export interface GlobalRetrievalSelectorPort {
+  search(input: {
+    readonly userId: string;
+    readonly queryText: string;
+    readonly evaluatedAtMs: number;
+    readonly limit: number;
+    readonly deadlineMs: number;
+  }): Promise<ContextCandidateSelection>;
+}
+
 function ftsPrefixQuery(query: string): string | null {
   const terms = query.normalize('NFC').match(/[\p{L}\p{N}_-]+/gu)?.slice(0, SEARCH_TERM_LIMIT) ?? [];
   if (terms.length === 0) return null;
@@ -44,30 +66,46 @@ export class GlobalDiscoveryReadModel {
   constructor(
     private readonly db: SqliteDatabase,
     private readonly garden: GardenSummaryReadModel,
+    private readonly selector: GlobalRetrievalSelectorPort,
+    private readonly userId: () => string,
+    private readonly nowMs: () => number = () => Date.now(),
+    private readonly deadlineNowMs: () => number = () => performance.now(),
   ) {}
 
-  search(query: string, limit: number): GlobalSearchResults {
+  async search(query: string, limit: number): Promise<GlobalSearchResults> {
     const match = ftsPrefixQuery(query);
     if (match === null || limit < 1) {
-      return { cognitions: [], sources: [], workshopArtifacts: [] };
+      return {
+        cognitions: [], sources: [], workshopArtifacts: [],
+        cognitionRetrieval: { state: 'CURRENT', trace: null },
+      };
     }
-    const cognitions = this.db.all<SearchRow>(
-      `SELECT cognition.cognition_id AS id,
-              substr(revision.statement, 1, 512) AS title,
-              revision.cognition_type AS detail,
-              revision.created_at_ms AS occurred_at_ms
-       FROM app_cognition_fts AS lexical
-       JOIN cg_cognitions AS cognition ON cognition.cognition_id = lexical.cognition_id
-       JOIN cg_revisions AS revision ON revision.cognitive_revision_id = lexical.revision_id
-       WHERE app_cognition_fts MATCH ?
-         AND cognition.lifecycle_state = 'ACTIVE'
-         AND cognition.current_revision_id = revision.cognitive_revision_id
-         AND revision.lifecycle_state = 'ACTIVE'
-       ORDER BY bm25(app_cognition_fts), revision.created_at_ms DESC
-       LIMIT ?`,
-      match,
-      limit,
-    ).map(toSearchResult);
+    let cognitions: readonly GlobalSearchResult[] = [];
+    let cognitionRetrieval: GlobalSearchResults['cognitionRetrieval'];
+    try {
+      const selection = await this.selector.search({
+        userId: this.userId(),
+        queryText: query,
+        evaluatedAtMs: this.nowMs(),
+        limit,
+        deadlineMs: this.deadlineNowMs() + 1_500,
+      });
+      const current = this.readEligibleCognitions(selection);
+      if (current === null) throw new ContextIndexStale();
+      cognitions = current;
+      cognitionRetrieval = { state: 'CURRENT', trace: selection.retrievalTrace };
+    } catch (error) {
+      if (error instanceof ContextIndexStale) {
+        cognitionRetrieval = { state: 'INDEX_STALE', trace: null };
+      } else if (
+        error instanceof ContextSelectionUnavailable ||
+        error instanceof ContextDeadlineExceeded
+      ) {
+        cognitionRetrieval = { state: 'UNAVAILABLE', trace: null };
+      } else {
+        throw error;
+      }
+    }
     const sources = this.db.all<SearchRow>(
       `SELECT source.source_id AS id,
               COALESCE(source.display_name, source.folder_path, source.source_kind) AS title,
@@ -101,7 +139,42 @@ export class GlobalDiscoveryReadModel {
       operationId: row.operation_id,
       artifactKind: row.artifact_kind,
     }));
-    return { cognitions, sources, workshopArtifacts };
+    return { cognitions, sources, workshopArtifacts, cognitionRetrieval };
+  }
+
+  private readEligibleCognitions(
+    selection: ContextCandidateSelection,
+  ): readonly GlobalSearchResult[] | null {
+    return this.db.transaction(() => {
+      const ownerWatermark = this.db.get<{ watermark: number }>(
+        `SELECT watermark FROM cg_owner_state WHERE owner_id = 1`,
+      )?.watermark;
+      if (ownerWatermark !== Number(selection.cognitionWatermark)) return null;
+      const rows = this.db.all<SearchRow>(
+        `WITH selected AS (
+           SELECT json_extract(value, '$.cognitionId') AS cognition_id,
+                  json_extract(value, '$.revisionId') AS revision_id,
+                  CAST(key AS INTEGER) AS ordinal
+           FROM json_each(?)
+         )
+         SELECT cognition.cognition_id AS id,
+                substr(revision.statement, 1, 512) AS title,
+                revision.cognition_type AS detail,
+                revision.created_at_ms AS occurred_at_ms
+         FROM selected
+         JOIN cg_cognitions AS cognition
+           ON cognition.cognition_id = selected.cognition_id
+         JOIN cg_revisions AS revision
+           ON revision.cognitive_revision_id = selected.revision_id
+          AND revision.cognition_id = cognition.cognition_id
+         WHERE ${retrievalEligibilityPredicate(false)}
+         ORDER BY selected.ordinal`,
+        JSON.stringify(selection.candidateRefs),
+        selection.retrievalTrace.evaluatedAtMs,
+        selection.retrievalTrace.evaluatedAtMs,
+      );
+      return rows.length === selection.candidateRefs.length ? rows.map(toSearchResult) : null;
+    });
   }
 
   gardenSummary(): GardenSummary {

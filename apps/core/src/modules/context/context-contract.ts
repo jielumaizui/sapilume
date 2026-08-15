@@ -53,6 +53,30 @@ export interface ContextCandidateSelection {
   readonly cognitionWatermark: string;
   readonly contextWatermark: number;
   readonly candidateRefs: readonly { readonly revisionId: string; readonly cognitionId: string }[];
+  readonly retrievalTrace: RetrievalTrace;
+}
+
+export type RetrievalVectorState =
+  | 'USED'
+  | 'DISABLED_EMPTY_QUERY'
+  | 'DISABLED_PERMISSION'
+  | 'DISABLED_INDEX'
+  | 'DISABLED_FAILURE'
+  | 'DISABLED_STALE'
+  | 'UNAVAILABLE_HISTORICAL';
+export type LiveRetrievalVectorState = Exclude<RetrievalVectorState, 'UNAVAILABLE_HISTORICAL'>;
+
+/** Content-free facts from the one filter-first selector. Search returns this
+ * directly; Context freezes it with the pack so historical explanations never
+ * infer a past lane decision from current configuration. */
+export interface RetrievalTrace {
+  readonly evaluatedAtMs: number;
+  readonly cognitionWatermark: string;
+  readonly contextWatermark: number;
+  readonly eligibleCount: number;
+  readonly lexicalCandidateCount: number;
+  readonly vectorCandidateCount: number;
+  readonly vectorState: RetrievalVectorState;
 }
 
 export interface ContextCandidateSelectorPort {
@@ -60,6 +84,9 @@ export interface ContextCandidateSelectorPort {
     readonly userId: string;
     readonly agentRegistrationId: string;
     readonly contextPermissionGeneration: number;
+    /** Transient query content. It may leave Core only under an exact
+     * EMBEDDING_QUERY grant and is never sent to the readonly child or stored. */
+    readonly queryText: string;
     readonly terms: readonly string[];
     readonly evaluatedAtMs: number;
     readonly limit: number;
@@ -95,6 +122,7 @@ export interface PreparedContextPack {
   readonly deadlineMs: number;
   readonly cognitionWatermark: string;
   readonly contextWatermark: number;
+  readonly retrievalTrace: RetrievalTrace;
   readonly rendererVersion: string;
   readonly items: readonly ContextPackItem[];
   /** Pack-level Source refs used only for invalidation and provenance health. */
@@ -140,6 +168,7 @@ export interface ContextPackExplanation {
   readonly evaluatedAtMs: number;
   readonly status: 'FROZEN' | 'HISTORICAL_DECISION_UNAVAILABLE';
   readonly truncated: boolean;
+  readonly retrievalTrace: RetrievalTrace;
   readonly decisions: readonly ContextExplanationDecision[];
 }
 

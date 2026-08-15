@@ -29,7 +29,7 @@ export class DataLifecycleClient {
       destinationFingerprint: string;
     } & (
       | { modelRole: 'LLM'; modelPurpose: 'COGNITION_INTERPRETATION' }
-      | { modelRole: 'EMBEDDING'; modelPurpose: 'EMBEDDING_INDEX' }
+      | { modelRole: 'EMBEDDING'; modelPurpose: 'EMBEDDING_INDEX' | 'EMBEDDING_QUERY' }
     )),
   ): Promise<readonly DataUseOverview[]>;
   grantDataUse(

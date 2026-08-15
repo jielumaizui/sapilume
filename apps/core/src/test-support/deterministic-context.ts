@@ -30,6 +30,11 @@ export class DeterministicContextPort implements ContextPort {
       deadlineMs: request.deadlineMs,
       cognitionWatermark: 'test',
       contextWatermark: 0,
+      retrievalTrace: {
+        evaluatedAtMs: Date.now(), cognitionWatermark: '0', contextWatermark: 0,
+        eligibleCount: 0, lexicalCandidateCount: 0, vectorCandidateCount: 0,
+        vectorState: 'DISABLED_INDEX',
+      },
       rendererVersion: 'test',
       items: [],
       sourceIds: [],

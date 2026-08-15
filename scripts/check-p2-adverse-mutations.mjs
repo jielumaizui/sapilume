@@ -90,8 +90,8 @@ const mutations = [
   {
     name: 'embedding role purpose binding',
     target: 'apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts',
-    search: "if (role === 'EMBEDDING') return EMBEDDING_INDEX_MODEL_PURPOSE;",
-    replacement: "if (role === 'EMBEDDING') return COGNITION_INTERPRETATION_MODEL_PURPOSE;",
+    search: "if (role === 'EMBEDDING') return [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE];",
+    replacement: "if (role === 'EMBEDDING') return [EMBEDDING_INDEX_MODEL_PURPOSE];",
     suite: 'src/adapters/loopback-http/data-lifecycle-model-purpose.test.ts',
   },
   {
@@ -104,8 +104,8 @@ const mutations = [
   {
     name: 'vector exact eligible set',
     target: 'apps/core/src/adapters/sqlite/cognition-vector-store.ts',
-    search: 'JOIN app_cognition_vector_items AS item ON item.revision_id = eligible.value',
-    replacement: 'JOIN app_cognition_vector_items AS item ON 1 = 1',
+    search: 'AND item.revision_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))',
+    replacement: 'AND 1 = 1',
     suite: 'src/modules/context/cognition-vector-generation.test.ts',
   },
   {
@@ -128,6 +128,44 @@ const mutations = [
     search: "WHERE owner_kind = 'MODEL_PROFILE'",
     replacement: 'WHERE 0',
     suite: 'src/composition/uninstall-credential-cleanup.test.ts',
+  },
+  {
+    name: 'retrieval influence eligibility',
+    target: 'apps/core/src/modules/context/retrieval-eligibility-sql.ts',
+    search: `AND EXISTS (
+      SELECT 1 FROM json_each(revision.allowed_influence_json) WHERE value = 'RETRIEVAL'
+    )`,
+    replacement: 'AND EXISTS (SELECT 1)',
+    suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+  },
+  {
+    name: 'embedding query post-egress grant fence',
+    target: 'apps/core/src/modules/context/embedding-query-stage.ts',
+    search: `if (!this.sameAccess(admission, access.permissionId, access.permissionGeneration)) {
+        return { state: 'DISABLED_STALE', prepared: null };
+      }
+      return {
+        state: 'USED',`,
+    replacement: `if (false) {
+        return { state: 'DISABLED_STALE', prepared: null };
+      }
+      return {
+        state: 'USED',`,
+    suite: 'src/modules/context/embedding-query-stage.test.ts',
+  },
+  {
+    name: 'global search final eligibility recheck',
+    target: 'apps/core/src/support/read-models/global-discovery-read-model.ts',
+    search: 'if (current === null) throw new ContextIndexStale();',
+    replacement: 'if (false) throw new ContextIndexStale();',
+    suite: 'src/support/read-models/global-discovery-read-model.test.ts',
+  },
+  {
+    name: 'historical retrieval trace honesty',
+    target: 'db/global-migrations/0017_hybrid_retrieval_trace.sql',
+    search: "       'UNAVAILABLE_HISTORICAL'\nFROM ct_context_packs;",
+    replacement: "       'DISABLED_INDEX'\nFROM ct_context_packs;",
+    suite: 'src/adapters/sqlite/global-schema-hybrid-retrieval-migration.test.ts',
   },
 ];
 
@@ -167,6 +205,15 @@ function runSuite(root, suite) {
   );
 }
 
+function buildCore(root) {
+  return spawnSync(pnpm, ['--filter', '@sapilume/core', 'build'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0' },
+    maxBuffer: 16 * 1024 * 1024,
+  });
+}
+
 function replaceExactly(source, search, replacement, name) {
   const first = source.indexOf(search);
   if (first < 0 || source.indexOf(search, first + search.length) >= 0) {
@@ -178,6 +225,11 @@ function replaceExactly(source, search, replacement, name) {
 const scratch = mkdtempSync(join(tmpdir(), 'sapilume-p2-mutations-'));
 try {
   materialize(scratch);
+  const build = buildCore(scratch);
+  if (build.error !== undefined) throw build.error;
+  if (build.status !== 0) {
+    throw new Error(`isolated Core build failed\n${build.stdout}\n${build.stderr}`);
+  }
   for (const mutation of mutations) {
     const baseline = runSuite(scratch, mutation.suite);
     if (baseline.error !== undefined) throw baseline.error;

@@ -27,6 +27,7 @@ export function registerContextRoutes(context: ContextRouteContext): void {
       evaluatedAtMs: explanation.evaluatedAtMs,
       status: explanation.status,
       truncated: explanation.truncated,
+      retrievalTrace: explanation.retrievalTrace,
       decisions: explanation.decisions.map((decision) => ({
         cognitionId: decision.cognitionId,
         cognitiveRevisionId: decision.revisionId,

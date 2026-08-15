@@ -18,7 +18,7 @@ const VALIDATION_RATCHETS = new Map<string, { lines: number; reason: string }>([
     reason: 'one history import state machine matrix covers paging, fidelity, deadlines and cancellation',
   }],
   ['apps/control-center/src/api/vertical-clients.test.ts', {
-    lines: 1_133,
+    lines: 1_142,
     reason: 'one typed HTTP client conformance matrix validates the shared transport failure algebra',
   }],
   ['apps/core/src/adapters/sqlite/global-source-directory.test.ts', {

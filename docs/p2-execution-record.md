@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_02C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0016 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_02D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0017 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -530,3 +530,42 @@ standing：`P2_02C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 全部验证只使用临时 data-dir、SQLite、内存/隔离 credential store、synthetic input 与 test TLS server；未读取真实用户内容，未修改当前用户 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
 - actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片为 P2-02D，在本记录点尚未开始。
+
+## P2-02D：lexical + vector 首个真实 consumer 与审核
+
+standing：`P2_02D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0017 / CONNECTOR_V13`
+
+### 分母、owner 与重构裁决
+
+- requirement：Context 与 global Search 必须共用一个 filter-first selector 与 content-free trace；lexical/vector 只能在同一 exact eligible relation 内评分。`EMBEDDING_QUERY` 与 `EMBEDDING_INDEX` 分开授权；没有 Query grant、profile/index/grant drift 或远程失败时只关闭 vector child stage，合法 lexical 继续且 UI 解释真实降级。Context commit 与 Search display 前均做 owner final recheck。
+- owner/consumer：Context 继续唯一拥有 eligibility、selector、trace 与 ContextPack；DataLifecycle 继续唯一拥有 exact grant；UserControl 继续唯一拥有 active profile；Cognition/SourceEvidence 继续拥有 current head、influence、temporal 与删除事实；sqlite-vec 只对 Context 给出的 exact revision relation score。global Search 只是同一 selector 的 consumer，不再直接读取 Cognition FTS 绕过资格。
+- 裁决：在现有 Context child 上做有界重构，而不是叠第二 worker 或同步 fallback。抽出共享 retrieval predicate、Query stage、retrieval composition 与窄 Search port；P2-04 的 relation expansion、Reranker、EvidenceSpan packaging/Evidence QA 均未提前实现。
+
+### 实现与迁移
+
+- `0017_hybrid_retrieval_trace.sql` append 一对一 `ct_context_retrieval_traces`；新 pack 在同一 Context transaction 写一条 trace，旧 pack 只回填 `UNAVAILABLE_HISTORICAL`，不从当前配置伪造历史 lane。trace 只含 evaluated-at、owner watermarks、eligible/lexical/vector counts 与 vector state，不保存 query 或正文。
+- `EmbeddingQueryStage` 冻结 active Embedding profile、destination/capability、active vector generation 与独立 exact Query grant；credential read、正文 egress 前与 remote result 返回后均重验同一 identity。无 grant 为零 egress；撤权/profile/vector drift 丢弃结果并只降级 vector；无 provider fallback。
+- `HybridRetrievalSelector` 让 Context/global Search 共用一个 readonly child protocol。child 先建立 exact eligible SQL relation，再在同一集合内跑 lexical 与 sqlite-vec，最后有界 RRF/既有 Context tie-break；Context 额外执行 receiving-Agent grant/DENY，Search 不虚构 delivery grant。旧 global Search direct Cognition FTS 生产路径已删除。
+- Context repository 复用同一 retrieval predicate 做原子 final recheck并冻结 trace；global Search 在 child 后按同一 evaluated-at、owner watermark、current head、RETRIEVAL influence 与 temporal truth 再读，漂移则只隐藏 Cognition 组并显示 `INDEX_STALE`，Sources/Workshop 本地结果继续可用。
+- Settings 对 Embedding 分别提供 index/query grant；全 grant 后才显示完整 remote processing，vector rebuild 与 query readiness 分别可见。Search 显示 lexical-only、index stale 与 selector unavailable，不把降级伪装成空结果。
+
+### 审核发现与同根批次修复
+
+- 完整审核先冻结七项再批修：vector exact-set SQL 的 `json_each` 驱动计划形成近似 N×N 扫描；Search 缺 final eligibility recheck；静态门仍匹配旧 helper/旧低效 JOIN 且无 0017 contract；Search test 用 nominal cast fake 却声称三条真实路径；Query identity 依赖 JSON 字段顺序；E2E 仍点击已删除的通用 grant；mutation scratch 未先 build child，可能把缺失 `dist` 当产品失败。
+- 性能根因直接修 `SqliteCognitionVectorStore.query`：用 generation/status 主索引先收窄 item，再以 `revision_id IN (json_each exact set)` 评分，未提高 1.5s 门或降低 4× oversample。10k hybrid 从约 3.5s 降到正式 335ms；100k lexical 1140ms。
+- Search final recheck、显式 `sameVectorAdmission`、窄 selector port、准确测试标题/双 grant E2E 与 scratch build owner 均在原 owner 修复；无兼容 wrapper、第二 selector、direct FTS fallback、TODO/FIXME/HACK、废弃注释或孤岛 export。
+- 静态门新增 0017 migration、exact Query pre/post fence、Context/Search 共用 filter-first selector、final owner recheck、trace/degradation 与 10k/100k/memory/event-loop/IPC denominator；21 条自测覆盖删 eligibility、恢复 direct bypass、删 post-egress fence、删 trace 和缩小 corpus。
+
+### 验证（2026-08-15，本地隔离环境）
+
+- `pnpm typecheck`、`pnpm build`、`git diff --check`：PASS；Control Center initial graph 438,853 bytes raw / 137,314 bytes gzip，bundle checker 7/7，仍低于 450 KiB raw / 140 KiB gzip 冻结门。
+- `pnpm test`：Connector 73/73、Core 694/694、Control Center 106/106，共 873/873。
+- `pnpm check:p1-global-invariants`：静态自测 21/21，P2 adverse behavior 25 个 executable files，19/19 semantic mutation killed；新增 mutation 覆盖 retrieval influence、exact vector relation、Query post-egress revoke、Search final recheck 与 historical trace。
+- `pnpm test:performance:p2-hybrid`：真实 compiled readonly child + canonical tables/sqlite-vec；10k hybrid 335ms、100k lexical 1140ms，child RSS ≤256 MiB、main event-loop lag <100ms、request ≤128 KiB、response <64 KiB，DENY 的最高向量候选未进入结果。
+- `pnpm test:performance:p1-global`：8 GiB backup 22.71s/restore 13.10s；300k exact-index p95 6.11s、Sources p95 22.48s、联合链 28.75s、32 concurrent exact quote p95 77.8ms；cascade preview p99 291.5ms、10k confirm p99 1.024s；Context p99 18.2ms；250k projection p99 4.49ms；200k Hive cold p95 4.36s；Chromium performance 4/4。全部使用原阈值。
+- `pnpm test:e2e`：Chromium 53/53（4.8m，单 worker，无 retry/skip）。首轮 52/53 诚实暴露旧通用 grant 测试，修成 index/query 两个真实动作后失败用例单跑通过，完整矩阵从头重跑 53/53。
+
+### 未改变的外部边界
+
+- 全部验证只使用临时 data-dir、SQLite、隔离 credential broker、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前用户 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
+- actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片为 P2-03A，在本记录点尚未开始。

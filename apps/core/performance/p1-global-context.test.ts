@@ -225,6 +225,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     )),
   });
   const selectorProbe = await pool.select({
+    consumer: 'CONTEXT',
     userId: 'user-1',
     agentRegistrationId: 'agent-1',
     contextPermissionGeneration: grant.generation,
@@ -232,6 +233,8 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     evaluatedAtMs: Date.now(),
     limit: 80,
     deadlineMs: performance.now() + CONTEXT_DEADLINE_MS,
+    vectorQuery: null,
+    vectorState: 'DISABLED_INDEX',
   });
   expect(selectorProbe).toMatchObject({
     cognitionWatermark: String(cognitionRepository.cognitionHeadIdentity().watermark),
@@ -239,7 +242,21 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   });
   context = new Context({
     repository: new SqliteContextRepository(database),
-    selector: pool,
+    selector: {
+      select: (input) => pool.select({
+        consumer: 'CONTEXT',
+        userId: input.userId,
+        agentRegistrationId: input.agentRegistrationId,
+        contextPermissionGeneration: input.contextPermissionGeneration,
+        terms: input.terms,
+        evaluatedAtMs: input.evaluatedAtMs,
+        limit: input.limit,
+        deadlineMs: input.deadlineMs,
+        vectorQuery: null,
+        vectorState: 'DISABLED_INDEX',
+      }),
+      close: () => pool.close(),
+    },
     cognition,
     outputBudgetChars: () => 2_200,
     maxItems: () => 20,

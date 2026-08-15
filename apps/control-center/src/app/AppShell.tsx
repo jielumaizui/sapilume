@@ -170,6 +170,14 @@ export function AppShell() {
       : projectionState === 'UPDATING'
         ? t('searchProjectionUpdating', locale)
         : null;
+  const retrievalMessage = searchResponse?.cognitionRetrieval.state === 'INDEX_STALE'
+    ? (locale === 'zh' ? '认知索引正在更新；当前仍显示来源与形成过程结果。' : 'The cognition index is updating; Sources and Formation results remain available.')
+    : searchResponse?.cognitionRetrieval.state === 'UNAVAILABLE'
+      ? (locale === 'zh' ? '认知检索暂时不可用；当前仍显示来源与形成过程结果。' : 'Cognition retrieval is temporarily unavailable; Sources and Formation results remain available.')
+      : searchResponse?.cognitionRetrieval.trace !== null &&
+        searchResponse?.cognitionRetrieval.trace.vectorState !== 'USED'
+        ? (locale === 'zh' ? '认知结果当前使用本地词法检索；向量阶段未使用。' : 'Cognition results currently use local lexical retrieval; the vector stage was not used.')
+        : null;
 
   return (
     <div className={styles.shell}>
@@ -260,6 +268,7 @@ export function AppShell() {
                   {projectionMessage === null ? null : (
                     <p role={projectionState === 'FAILED' ? 'alert' : 'status'}>{projectionMessage}</p>
                   )}
+                  {retrievalMessage === null ? null : <p role="status">{retrievalMessage}</p>}
                   {!searchBusy && searchError === null && searchResponse !== null
                     && firstSearchResult(searchResponse) === undefined
                     ? <p>{locale === 'zh' ? '没有匹配的认知、来源或过程产物' : 'No matching cognition, source, or formation artifact'}</p>

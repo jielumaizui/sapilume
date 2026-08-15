@@ -21,14 +21,17 @@ import {
   ModelProfileUnknown,
 } from '../../modules/user-control/user-control.js';
 import { COGNITION_INTERPRETATION_MODEL_PURPOSE } from '../../modules/cognition/cognition-contract.js';
-import { EMBEDDING_INDEX_MODEL_PURPOSE } from '../../modules/context/embedding-model-port.js';
+import {
+  EMBEDDING_INDEX_MODEL_PURPOSE,
+  EMBEDDING_QUERY_MODEL_PURPOSE,
+} from '../../modules/context/embedding-model-port.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import type { ModelRole } from '../../modules/user-control/user-control-contract.js';
 
-export function modelPurposeForProfileRole(role: ModelRole): string | null {
-  if (role === 'LLM') return COGNITION_INTERPRETATION_MODEL_PURPOSE;
-  if (role === 'EMBEDDING') return EMBEDDING_INDEX_MODEL_PURPOSE;
-  return null;
+export function modelPurposesForProfileRole(role: ModelRole): readonly string[] {
+  if (role === 'LLM') return [COGNITION_INTERPRETATION_MODEL_PURPOSE];
+  if (role === 'EMBEDDING') return [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE];
+  return [];
 }
 
 type DataLifecycleRouteContext = VerticalRouteContext<
@@ -77,11 +80,11 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
           if (profile.state !== 'active' || profile.capabilityFingerprint === null) {
             throw new ModelProfileStateInvalid('model processing grants require an active verified profile');
           }
-          const expectedPurpose = modelPurposeForProfileRole(profile.role);
+          const expectedPurposes = modelPurposesForProfileRole(profile.role);
           if (
             profile.generation !== profileGeneration.value
             || profile.role !== modelRole.value
-            || modelPurpose.value !== expectedPurpose
+            || !expectedPurposes.includes(modelPurpose.value)
             || modelDestinationFingerprint(profile.destination) !== destinationFingerprint.value
           ) {
             throw new ModelProfileGenerationConflict(profile.profileId);

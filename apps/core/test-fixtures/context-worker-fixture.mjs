@@ -13,7 +13,7 @@ process.on('message', (request) => {
     return;
   }
   if (mode === 'oversize') {
-    process.send({ padding: 'x'.repeat(70 * 1024) });
+    process.send({ padding: 'x'.repeat(140 * 1024) });
     return;
   }
 
@@ -22,9 +22,16 @@ process.on('message', (request) => {
     requestId: request.requestId,
     generation: request.generation,
     outcome: 'READY',
-    cognitionWatermark: 7,
-    contextWatermark: 11,
     candidateRefs: [{ revisionId: 'revision-1', cognitionId: 'cognition-1' }],
+    trace: {
+      evaluatedAtMs: request.evaluatedAtMs,
+      cognitionWatermark: 7,
+      contextWatermark: 11,
+      eligibleCount: 1,
+      lexicalCandidateCount: 1,
+      vectorCandidateCount: 0,
+      vectorState: request.vectorState,
+    },
   };
   if (mode === 'stale-first') {
     process.send({ ...response, requestId: 'stale-request' });

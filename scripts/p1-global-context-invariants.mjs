@@ -33,6 +33,7 @@ export function analyzeContextContract(files, isProductionPath) {
     /CREATE TABLE ar_context_delivery_results \([\s\S]*?\n\);/,
   )?.[0] ?? '';
   const coreStack = files['apps/core/src/composition/core-stack.ts'] ?? '';
+  const retrievalStack = files['apps/core/src/composition/retrieval-stack.ts'] ?? '';
   const contextProduction = Object.entries(files)
     .filter(([path]) => isProductionPath(path) && (
       path.includes('/modules/context/') ||
@@ -57,7 +58,8 @@ export function analyzeContextContract(files, isProductionPath) {
         /executed = true;/.test(contextPerformance) &&
         /afterAll\([\s\S]*if \(!executed\)/.test(contextPerformance),
       productionPool:
-        /new ContextWorkerPool\(\{ databasePath: deps\.databasePath \}\)/.test(coreStack) &&
+        /buildRetrievalStack/.test(coreStack) &&
+        /new ContextWorkerPool\(\{ databasePath: input\.databasePath \}\)/.test(retrievalStack) &&
         /new ContextWorkerPool\(/.test(contextPerformance) &&
         /dist\/modules\/context\/worker\/context-worker-entry\.js/.test(contextPerformance) &&
         /CONTEXT_WORKER_POOL_DEFAULT_SIZE = 1/.test(contextProtocol) &&
@@ -80,7 +82,7 @@ export function analyzeContextContract(files, isProductionPath) {
         /rssBytes <= 256 \* 1024 \* 1024/.test(contextPerformance) &&
         /maxItems: \(\) => 20/.test(contextPerformance) &&
         /outputBudgetChars: \(\) => 2_200/.test(contextPerformance) &&
-        /CONTEXT_WORKER_IPC_MAX_BYTES = 64 \* 1024/.test(contextProtocol),
+        /CONTEXT_WORKER_IPC_MAX_BYTES = 128 \* 1024/.test(contextProtocol),
       faultProof:
         /process\.kill\(worker\.pid, 'SIGSTOP'\)/.test(contextPerformance) &&
         /toEqual\(\['TIMEOUT', 'TIMEOUT'\]\)/.test(contextPerformance) &&

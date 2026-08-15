@@ -34,7 +34,7 @@ function profile(
     state,
     generation,
     verifiedAtMs: state === 'candidate' ? null : 1_725_000_000_000,
-    remoteProcessingGranted: state === 'active' ? false : null,
+    remoteProcessingGrants: state === 'active' ? [] : null,
     createdAtMs: 1_724_000_000_000,
     updatedAtMs: 1_725_000_000_000,
   };

@@ -466,7 +466,8 @@ test('the Embedding card verifies, grants, and activates a zero-content vector g
   expect(contract.requestCount).toBe(1);
   await card.getByRole('button', { name: 'Activate', exact: true }).click();
   await expect(card.getByTestId('model-profile-state')).toContainText('Active');
-  await card.getByRole('button', { name: 'Grant model processing', exact: true }).click();
+  await card.getByRole('button', { name: 'Grant index processing', exact: true }).click();
+  await card.getByRole('button', { name: 'Grant query processing', exact: true }).click();
   await expect(card.getByTestId('model-remote-granted')).toBeVisible();
   await card.getByRole('button', { name: 'Rebuild vectors', exact: true }).click();
   await expect(card.getByText('Vector rebuild completed.', { exact: true })).toBeVisible();

@@ -321,13 +321,13 @@ export class SqliteCognitionVectorStore {
     return this.db.all<{ revision_id: string; cognition_id: string; distance: number }>(
       `SELECT item.revision_id, item.cognition_id,
               vec_distance_cosine(item.vector, ?) AS distance
-       FROM json_each(?) AS eligible
-       JOIN app_cognition_vector_items AS item ON item.revision_id = eligible.value
+       FROM app_cognition_vector_items AS item
        WHERE item.generation_id = ? AND item.status = 'COMPLETED'
+         AND item.revision_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
        ORDER BY distance, item.revision_id LIMIT ?`,
       queryBytes,
-      eligibleJson,
       input.generationId,
+      eligibleJson,
       input.limit,
     ).map((row) => ({
       revisionId: row.revision_id,

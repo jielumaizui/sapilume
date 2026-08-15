@@ -7,8 +7,9 @@ import {
   ContextSelectionRejected,
   ContextSelectionUnavailable,
   type ContextCandidateSelection,
-  type ContextCandidateSelectorPort,
+  type LiveRetrievalVectorState,
 } from './context-contract.js';
+import type { PreparedEmbeddingQuery } from './embedding-query-stage.js';
 import {
   CONTEXT_WORKER_IPC_MAX_BYTES,
   CONTEXT_WORKER_POOL_DEFAULT_SIZE,
@@ -42,8 +43,25 @@ export interface ContextWorkerPoolOptions {
   readonly deadlineNowMs?: (() => number) | undefined;
 }
 
+type RetrievalWorkerSelectionInput = {
+  readonly userId: string;
+  readonly terms: readonly string[];
+  readonly evaluatedAtMs: number;
+  readonly limit: number;
+  readonly deadlineMs: number;
+  readonly vectorState: LiveRetrievalVectorState;
+  readonly vectorQuery: PreparedEmbeddingQuery | null;
+} & (
+  | {
+      readonly consumer: 'CONTEXT';
+      readonly agentRegistrationId: string;
+      readonly contextPermissionGeneration: number;
+    }
+  | { readonly consumer: 'GLOBAL_SEARCH' }
+);
+
 /** Core-owned bounded child pool; no request ever falls back to the main thread. */
-export class ContextWorkerPool implements ContextCandidateSelectorPort {
+export class ContextWorkerPool {
   private static readonly RESTART_BACKOFF_MS = 100;
   private readonly slots = new Set<WorkerSlot>();
   private readonly entryPath: string;
@@ -79,7 +97,7 @@ export class ContextWorkerPool implements ContextCandidateSelectorPort {
     while (this.slots.size < this.defaultSize) this.spawn();
   }
 
-  select(input: Parameters<ContextCandidateSelectorPort['select']>[0]): Promise<ContextCandidateSelection> {
+  select(input: RetrievalWorkerSelectionInput): Promise<ContextCandidateSelection> {
     if (this.closing) return Promise.reject(new ContextSelectionUnavailable());
     try {
       this.start();
@@ -95,17 +113,35 @@ export class ContextWorkerPool implements ContextCandidateSelectorPort {
     let slot = [...this.slots].find((candidate) => candidate.pending === null && !candidate.retiring);
     if (slot === undefined && this.slots.size < this.maxSize) slot = this.spawn();
     if (slot === undefined) return Promise.reject(new ContextSelectionUnavailable());
-    const request: ContextWorkerRequest = {
-      kind: 'SELECT',
+    const vectorQuery = input.vectorQuery === null ? null : {
+      vectorBase64: Buffer.from(
+        input.vectorQuery.vector.buffer,
+        input.vectorQuery.vector.byteOffset,
+        input.vectorQuery.vector.byteLength,
+      ).toString('base64'),
+      ...input.vectorQuery.admission,
+      queryPermissionId: input.vectorQuery.queryPermissionId,
+      queryPermissionGeneration: input.vectorQuery.queryPermissionGeneration,
+    };
+    const common = {
+      kind: 'SELECT' as const,
       requestId: randomUUID(),
       generation: slot.generation,
       userId: input.userId,
-      agentRegistrationId: input.agentRegistrationId,
-      contextPermissionGeneration: input.contextPermissionGeneration,
       terms: [...input.terms],
       evaluatedAtMs: input.evaluatedAtMs,
       limit: input.limit,
+      vectorQuery,
+      vectorState: input.vectorState,
     };
+    const request: ContextWorkerRequest = input.consumer === 'CONTEXT'
+      ? {
+          ...common,
+          consumer: 'CONTEXT',
+          agentRegistrationId: input.agentRegistrationId,
+          contextPermissionGeneration: input.contextPermissionGeneration,
+        }
+      : { ...common, consumer: 'GLOBAL_SEARCH' };
     if (ipcBytes(request) > CONTEXT_WORKER_IPC_MAX_BYTES) {
       return Promise.reject(new ContextSelectionUnavailable());
     }
@@ -200,9 +236,13 @@ export class ContextWorkerPool implements ContextCandidateSelectorPort {
     }
     const result = parsed.data;
     pending.resolve({
-      cognitionWatermark: String(result.cognitionWatermark),
-      contextWatermark: result.contextWatermark,
+      cognitionWatermark: String(result.trace.cognitionWatermark),
+      contextWatermark: result.trace.contextWatermark,
       candidateRefs: result.candidateRefs,
+      retrievalTrace: {
+        ...result.trace,
+        cognitionWatermark: String(result.trace.cognitionWatermark),
+      },
     });
   }
 

@@ -19,7 +19,6 @@ import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-r
 import { SqliteCognitionVectorStore } from '../adapters/sqlite/cognition-vector-store.js';
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { SqliteContextRepository } from '../adapters/sqlite/context-repository.js';
-import { ContextWorkerPool } from '../modules/context/context-worker-pool.js';
 import { OfficeParseWorkerPool } from '../modules/source-evidence/office-worker-pool.js';
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
@@ -93,6 +92,7 @@ import { ReadModelMaintenance } from '../support/read-models/read-model-maintena
 import { GlobalDiscoveryReadModel } from '../support/read-models/global-discovery-read-model.js';
 import { GardenSummaryReadModel } from '../support/read-models/garden-summary-read-model.js';
 import { defaultCodexBridgeMainPath } from './paths.js';
+import { buildRetrievalStack } from './retrieval-stack.js';
 
 /** Every database-bound object, rebuilt atomically when a restore swaps the file. */
 export interface CoreStack {
@@ -373,9 +373,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       );
     },
   });
-  // F1-06: the Support lexical projection (rebuildable FTS, never a second
-  // Cognition truth). The Cognition owner is its projection source; the
-  // closure is only evaluated after both exist.
+  // Rebuildable Support FTS; its late-bound projection source is Cognition.
   const lexicalStore = new SqliteCognitionLexicalStore(database);
   const lexicalIndex: CognitionLexicalIndex = new CognitionLexicalIndex({
     store: lexicalStore,
@@ -397,9 +395,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       );
     },
   });
-  // The MODEL lane owner: cg_operations is its only durable truth. The model
-  // resolver reads the active profile and its Keychain-held secret per
-  // interpretation round; no profile means MODEL_SETUP_REQUIRED downstream.
+  // MODEL work owns cg_operations and resolves the active profile per round.
   const cognitionRepository = new SqliteCognitionRepository(database, readModelStore);
   const cognition: Cognition = new Cognition({
     repository: cognitionRepository,
@@ -459,9 +455,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceEvidence,
     activitySupport: supportProjection,
   });
-  // P2-01E Part 1: the human-readable export freezes its cross-owner cut in
-  // the DataLifecycle-owned preview table, then stages, independently
-  // reopens and atomically publishes through this one coordinator.
+  // Export freezes a DataLifecycle-owned cut before atomic publication.
   const humanReadableExport = new HumanReadableExportCoordinator({
     dataDir: deps.requestedDataDir,
     installationId: deps.installationId,
@@ -471,9 +465,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceEvidence,
     activitySupport: supportProjection,
   });
-  // P2-01C: directory scans run as MAINTENANCE owner-local work. Eligibility
-  // is the exact-binding DIRECTORY_SYNC grant; MISSING entries drain through
-  // the existing Source deletion chain.
+  // Directory scans require an exact binding grant; MISSING drains via deletion.
   const sourceDirectorySync = new SourceDirectorySyncService({
     transact: <T>(operation: () => T): T => database.transaction(operation),
     dataLifecycle,
@@ -557,10 +549,19 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     cognition,
     interactiveBudgetMs: config.cognitionCommandInteractiveBudgetMs.value,
   });
-  const contextWorkerPool = new ContextWorkerPool({ databasePath: deps.databasePath });
+  const retrieval = buildRetrievalStack({
+    databasePath: deps.databasePath,
+    vectors: cognitionVectorGeneration,
+    dataLifecycle,
+    profiles: () => userControl.listCognitionModelProfiles(),
+    userId: () => userControl.getState().userId,
+    credentials: deps.credentials,
+    credentialService: modelProfileCredentialService('EMBEDDING'),
+    adapterFactory: embeddingAdapterFactory,
+  });
   const context = new Context({
     repository: new SqliteContextRepository(database),
-    selector: contextWorkerPool,
+    selector: retrieval.selector,
     cognition,
     outputBudgetChars: () => configurationCatalog.effectiveContextOutputBudgetChars(),
     maxItems: () => configurationCatalog.effectiveContextMaxItems(),
@@ -568,8 +569,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     nowMs: () => Date.now(),
     deadlineNowMs: () => performance.now(),
   });
-  // Context-owned maintenance is explicit, never an incidental write in a
-  // delivery prepare path. The same stack rebuild path runs after restore.
+  // Context maintenance never writes from the delivery prepare path.
   context.purgeExpired();
   const agentRuntime = new AgentRuntime(
     new SqliteAgentRuntimeRepository(database),
@@ -624,13 +624,17 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     },
   });
 
-  // F1-09: the three Control Center spaces read only these rebuildable Support
-  // projections. Detail routes still ask SourceEvidence/Cognition owners again.
+  // Spaces read projections; detail routes re-read canonical owners.
   const sourceLibraryReadModel = new SourceLibraryReadModel(database);
   const cognitionWorkshopReadModel = new CognitionWorkshopReadModel(database);
   const cognitionHiveReadModel = new CognitionHiveReadModel(database);
   const gardenSummaryReadModel = new GardenSummaryReadModel(database);
-  const globalDiscoveryReadModel = new GlobalDiscoveryReadModel(database, gardenSummaryReadModel);
+  const globalDiscoveryReadModel = new GlobalDiscoveryReadModel(
+    database,
+    gardenSummaryReadModel,
+    retrieval.selector,
+    () => userControl.getState().userId,
+  );
   const readModelMaintenance = new ReadModelMaintenance({
     store: readModelStore,
     sources: sourceLibraryReadModel,
@@ -663,8 +667,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     ),
   });
 
-  // Restart recovery recycles only expired owner-work leases; nothing else
-  // reconstructs scheduling state at boot or after a restore switch.
+  // Restart recovery recycles only expired owner-work leases.
   sourceEvidence.connectorCapture.recoverExpired(Date.now());
   sourceEvidence.directorySync.recoverExpiredClaims(Date.now());
   sourceEvidence.conversationHistory.recoverExpiredClaims(Date.now());
@@ -675,8 +678,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   readModelMaintenance.recoverExpiredClaims(Date.now());
   modelCredentialCleanup.recoverExpiredClaims(Date.now());
   cognitionVectorGeneration.recoverExpiredClaims(Date.now());
-  // A terminally failed projection receipt fails every candidate read closed;
-  // boot self-heals by rebuilding the index from the owner truth.
+  // Failed projections rebuild from owner truth before candidate reads reopen.
   lexicalIndex.rebuildIfFailed(Date.now());
   sourceExactQuoteIndex.rebuildIfFailed(Date.now());
 
@@ -788,10 +790,10 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       Promise.all([context.close(), officeParsePool.close()]).then(() => undefined),
   };
   try {
-    contextWorkerPool.start();
+    retrieval.worker.start();
     return stack;
   } catch (error) {
-    contextWorkerPool.shutdown();
+    retrieval.worker.shutdown();
     officeParsePool.shutdown();
     throw error;
   }

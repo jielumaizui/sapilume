@@ -31,7 +31,7 @@ const LLM_PROFILE: ModelProfileView = {
   state: 'active',
   generation: 4,
   verifiedAtMs: 1_725_000_000_000,
-  remoteProcessingGranted: true,
+  remoteProcessingGrants: ['COGNITION_INTERPRETATION'],
   createdAtMs: 1_724_000_000_000,
   updatedAtMs: 1_725_000_000_000,
 };

@@ -33,7 +33,7 @@ const ACTIVE_PROFILE: ModelProfileView = {
   state: 'active',
   generation: 4,
   verifiedAtMs: 1_725_000_000_000,
-  remoteProcessingGranted: false,
+  remoteProcessingGrants: [],
   createdAtMs: 1_724_000_000_000,
   updatedAtMs: 1_725_000_000_000,
 };
@@ -51,7 +51,7 @@ const VERIFIED_PROFILE: ModelProfileView = {
 };
 const GRANTED_PROFILE: ModelProfileView = {
   ...ACTIVE_PROFILE,
-  remoteProcessingGranted: true,
+  remoteProcessingGrants: ['COGNITION_INTERPRETATION'],
 };
 const EMBEDDING_PROFILE: ModelProfileView = {
   ...ACTIVE_PROFILE,
@@ -61,7 +61,7 @@ const EMBEDDING_PROFILE: ModelProfileView = {
   modelId: 'embed-v1',
   destination: { ...ACTIVE_PROFILE.destination, basePath: '/v1/embeddings' },
   limits: { kind: 'EMBEDDING', dimension: 1536, timeoutMs: 30_000 },
-  remoteProcessingGranted: true,
+  remoteProcessingGrants: ['EMBEDDING_INDEX', 'EMBEDDING_QUERY'],
 };
 
 function control<T extends HTMLInputElement | HTMLSelectElement>(
@@ -236,6 +236,33 @@ describe('ModelProfileCard', () => {
     expect(rebuild).toHaveBeenCalledOnce();
     expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent)
       .toContain('BUILDING');
+  });
+
+  it('keeps Embedding Index and Query as two explicit exact grants', async () => {
+    vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({
+      readiness: 'UNAVAILABLE', active: null, building: null, failed: null,
+    });
+    const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
+    vi.spyOn(userControlClient, 'embeddingModelProfile')
+      .mockResolvedValueOnce({ ...EMBEDDING_PROFILE, remoteProcessingGrants: ['EMBEDDING_INDEX'] })
+      .mockResolvedValueOnce(EMBEDDING_PROFILE);
+    await act(async () => root.render(
+      <ModelProfileCard
+        locale="en"
+        role="EMBEDDING"
+        initialProfile={{ ...EMBEDDING_PROFILE, remoteProcessingGrants: [] }}
+      />,
+    ));
+
+    await click(button(container, 'Grant index processing'));
+    expect(grant).toHaveBeenNthCalledWith(1, 'MODEL_PROCESSING', expect.objectContaining({
+      modelRole: 'EMBEDDING', modelPurpose: 'EMBEDDING_INDEX',
+    }));
+    await click(button(container, 'Grant query processing'));
+    expect(grant).toHaveBeenNthCalledWith(2, 'MODEL_PROCESSING', expect.objectContaining({
+      modelRole: 'EMBEDDING', modelPurpose: 'EMBEDDING_QUERY',
+    }));
+    expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
   });
 
   it('polls a building vector generation and surfaces its terminal failure', async () => {

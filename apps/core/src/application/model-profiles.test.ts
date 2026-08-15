@@ -251,7 +251,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     expect(activated.state).toBe('active');
     expect(activated.generation).toBe(1);
     // An active profile without an exact remote grant reports it honestly.
-    expect(activated.remoteProcessingGranted).toBe(false);
+    expect(activated.remoteProcessingGrants).toEqual([]);
 
     // Exactly one active survives a second walk.
     const second = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
@@ -437,7 +437,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       expectedGeneration: 1,
     });
     expect(activated.state).toBe('active');
-    expect(activated.remoteProcessingGranted).toBe(false);
+    expect(activated.remoteProcessingGrants).toEqual([]);
 
     const userId = userControl.getState().userId;
     dataLifecycle.grantUse({
@@ -454,7 +454,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     });
     const hinted = service.currentModelProfile('LLM');
     expect(hinted?.state).toBe('active');
-    expect(hinted?.remoteProcessingGranted).toBe(true);
+    expect(hinted?.remoteProcessingGrants).toEqual(['COGNITION_INTERPRETATION']);
     // Editing the profile bumps the generation; the old grant stops matching.
     await service.saveModelProfile({
       role: 'LLM',
@@ -465,7 +465,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       credential: { action: 'keep' },
       limits: { kind: 'LLM', inputBudgetTokens: 4096, outputBudgetTokens: 1024, timeoutMs: 30_000 },
     });
-    expect(service.currentModelProfile('LLM')?.remoteProcessingGranted).toBeNull();
+    expect(service.currentModelProfile('LLM')?.remoteProcessingGrants).toBeNull();
     const edited = service.currentModelProfile('LLM')!;
     const eligibility = dataLifecycle.checkEligibility({
       useKind: 'MODEL_PROCESSING',
@@ -499,7 +499,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       profileId: verified.profileId,
       expectedGeneration: verified.generation,
     });
-    expect(active.remoteProcessingGranted).toBe(false);
+    expect(active.remoteProcessingGrants).toEqual([]);
     dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
       userId: userControl.getState().userId,
@@ -512,7 +512,18 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
         destinationFingerprint: active.destinationFingerprint,
       }),
     });
-    expect(service.currentModelProfile('EMBEDDING')?.remoteProcessingGranted).toBe(true);
+    expect(service.currentModelProfile('EMBEDDING')?.remoteProcessingGrants).toEqual(['EMBEDDING_INDEX']);
+    dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
+      userId: userControl.getState().userId,
+      scope: exactDataUseScope({
+        processingLocation: 'REMOTE', provider: active.profileId,
+        profileGeneration: active.generation, modelRole: 'EMBEDDING',
+        modelPurpose: 'EMBEDDING_QUERY', destinationFingerprint: active.destinationFingerprint,
+      }),
+    });
+    expect(service.currentModelProfile('EMBEDDING')?.remoteProcessingGrants)
+      .toEqual(['EMBEDDING_INDEX', 'EMBEDDING_QUERY']);
     await expect(service.saveModelProfile({
       role: 'RERANKER',
       endpointUrl: 'https://models.example.com/v1/rerank',
