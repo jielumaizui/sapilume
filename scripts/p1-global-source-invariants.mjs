@@ -94,6 +94,9 @@ export function analyzeSourceContract(files, isProductionPath) {
   const dataLifecycleRoutes = files['apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts'] ?? '';
   const cognitionCoordinator = files['apps/core/src/modules/cognition/cognition-explicit-coordinator.ts'] ?? '';
   const cognitionModelPermission = files['apps/core/src/modules/cognition/cognition-model-permission.ts'] ?? '';
+  const cognitionRemotePermissionFence = files[
+    'apps/core/src/modules/cognition/cognition-remote-permission-fence.ts'
+  ] ?? '';
   const cognitionSnapshotCodec = files['apps/core/src/adapters/sqlite/cognition-operation-row-codec.ts'] ?? '';
   const rootComposition = files['apps/core/src/composition/root.ts'] ?? '';
   const serverSource = files['apps/core/src/adapters/loopback-http/server.ts'] ?? '';
@@ -558,13 +561,18 @@ export function analyzeSourceContract(files, isProductionPath) {
           /dimensionCovers\(grantScope\.modelPurpose/.test(lifecycleContract) &&
           /dimensionCovers\(grantScope\.destinationFingerprint/.test(lifecycleContract),
         ownerWiring:
-          /cognitionModelPermissionScope\(model\)/.test(cognitionCoordinator) &&
-          /freezeCognitionModelPermission\(model, eligibility\)/.test(cognitionCoordinator) &&
+          /cognitionModelPurposeFor\(operation\.operationKind\)/.test(cognitionCoordinator) &&
+          /cognitionModelPermissionScope\(model, modelPurpose\)/.test(cognitionCoordinator) &&
+          /freezeCognitionModelPermission\(model, eligibility, modelPurpose\)/.test(cognitionCoordinator) &&
           /contractVersion: 2/.test(cognitionModelPermission) &&
           /permissionId: grant\.permissionId/.test(cognitionModelPermission) &&
           /permissionGeneration: grant\.generation/.test(cognitionModelPermission) &&
           /permissionScope: grant\.scope/.test(cognitionModelPermission) &&
-          /modelPurpose: COGNITION_INTERPRETATION_MODEL_PURPOSE/.test(cognitionModelPermission) &&
+          /COGNITION_CONSOLIDATION_MODEL_PURPOSE/.test(cognitionModelPermission) &&
+          /COGNITION_INTERPRETATION_MODEL_PURPOSE/.test(cognitionModelPermission) &&
+          /scope: snapshot\.permissionScope/.test(cognitionRemotePermissionFence) &&
+          /grant\?\.permissionId === snapshot\.permissionId/.test(cognitionRemotePermissionFence) &&
+          /grant\.generation === snapshot\.permissionGeneration/.test(cognitionRemotePermissionFence) &&
           /contractVersion: z\.literal\(2\)/.test(cognitionSnapshotCodec),
         httpWeb:
           /modelDestinationFingerprint\(profile\.destination\)/.test(dataLifecycleRoutes) &&

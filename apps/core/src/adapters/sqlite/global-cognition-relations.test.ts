@@ -221,6 +221,7 @@ describe('global Cognition relations', () => {
     });
     repository.insertOperation({
       operationId: 'cascade-operation',
+      operationKind: 'INTERPRETATION',
       triggerId: 'cascade-trigger',
       state: 'completed',
       inputDigest: 'sha256:test',
@@ -355,7 +356,8 @@ describe('global Cognition relations', () => {
       priority: 100, createdAtMs: 4, requestIdFingerprint: null,
     });
     repository.insertOperation({
-      operationId: 'batch-cascade-operation', triggerId: 'batch-cascade-trigger', state: 'completed',
+      operationId: 'batch-cascade-operation', operationKind: 'INTERPRETATION',
+      triggerId: 'batch-cascade-trigger', state: 'completed',
       inputDigest: 'sha256:batch', permissionSnapshot: null, interpretationRounds: 0,
       retryCount: 0, nextRunAtMs: null, waitingDeadlineMs: null, lastErrorCode: null,
       claimToken: null, claimedAtMs: null, leaseUntilMs: null, resultRevisionId: null,

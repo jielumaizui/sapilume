@@ -67,7 +67,8 @@ export class CognitionWorkshopReadModel {
          SELECT CAST(value AS TEXT) FROM json_each(?)
        )
        INSERT INTO app_workshop_fts (text, operation_id, artifact_kind, artifact_id)
-       SELECT trim(operation.state || ' ' || COALESCE(command.final_result, '') || ' ' ||
+       SELECT trim(operation.operation_kind || ' ' || operation.state || ' ' ||
+                   COALESCE(command.final_result, '') || ' ' ||
                    COALESCE(command.final_detail_code, '') || ' ' ||
                    COALESCE(operation.failure_code, '') || ' ' ||
                    COALESCE(operation.last_error_code, '')),
@@ -76,9 +77,16 @@ export class CognitionWorkshopReadModel {
        JOIN cg_operations AS operation USING (operation_id)
        LEFT JOIN cg_explicit_commands AS command USING (operation_id)
        UNION ALL
-       SELECT trim(call.model_role || ' ' || call.status || ' ' || COALESCE(call.error_code, '')),
+       SELECT trim(call.call_kind || ' ' || call.status || ' ' || COALESCE(call.error_code, '') ||
+                   ' ' || COALESCE(json_extract(call.consolidation_judgment_json, '$.decision'), '') ||
+                   ' ' || COALESCE(json_extract(call.consolidation_judgment_json, '$.reasonCode'), '')),
               call.operation_id, 'MODEL_CALL', call.model_call_id
        FROM selected JOIN cg_model_calls AS call USING (operation_id)
+       UNION ALL
+       SELECT trim('CONSOLIDATION_CUT ' || cut.episode_id || ' ' || cut.cut_seq || ' ' ||
+                   cut.allowed_influence_json),
+              cut.operation_id, 'CONSOLIDATION_CUT', cut.cut_id
+       FROM selected JOIN cg_consolidation_cuts AS cut USING (operation_id)
        UNION ALL
        SELECT trim(interpretation.proposed_type || ' ' ||
                    COALESCE(json_extract(interpretation.applicability_json, '$.summary'), '') || ' ' ||

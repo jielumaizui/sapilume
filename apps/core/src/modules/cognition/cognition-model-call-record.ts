@@ -13,11 +13,16 @@ export function cognitionModelCallRecord(input: {
   readonly latencyMs: number;
   readonly profileId: string;
   readonly profileGeneration: number;
+  readonly callKind?: CognitionModelCallInsert['callKind'];
   readonly outcome: ModelCallOutcome;
   readonly createdAtMs: number;
-}, window: Pick<CognitionModelCallInsert, 'windowContentResult' | 'windowBoundaryReview'> = {
+}, output: Partial<Pick<
+  CognitionModelCallInsert,
+  'windowContentResult' | 'windowBoundaryReview' | 'consolidationJudgment'
+>> = {
   windowContentResult: null,
   windowBoundaryReview: null,
+  consolidationJudgment: null,
 }): CognitionModelCallInsert {
   return {
     modelCallId: input.modelCallId,
@@ -28,11 +33,13 @@ export function cognitionModelCallRecord(input: {
       .update(`${input.profileId}\u0000${input.profileGeneration}`, 'utf8')
       .digest('hex'),
     ...input.outcome,
-    modelRole: 'INTERPRETATION',
+    callKind: input.callKind ?? 'INTERPRETATION',
     inputTokenCount: null,
     outputTokenCount: null,
     costMicrounits: null,
-    ...window,
+    windowContentResult: output.windowContentResult ?? null,
+    windowBoundaryReview: output.windowBoundaryReview ?? null,
+    consolidationJudgment: output.consolidationJudgment ?? null,
     createdAtMs: input.createdAtMs,
   };
 }

@@ -108,8 +108,9 @@ export const ModelProfileViewSchema = z
     verifiedAtMs: z.number().int().nonnegative().nullable(),
     /** Active only: exact remote model-processing purposes granted (null otherwise). */
     remoteProcessingGrants: z.array(z.enum([
-      'COGNITION_INTERPRETATION', 'EMBEDDING_INDEX', 'EMBEDDING_QUERY',
-    ])).max(2).nullable(),
+      'COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION',
+      'EMBEDDING_INDEX', 'EMBEDDING_QUERY',
+    ])).max(3).nullable(),
     createdAtMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),
   })

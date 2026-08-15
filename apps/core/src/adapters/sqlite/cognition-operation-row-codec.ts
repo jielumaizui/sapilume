@@ -3,10 +3,12 @@ import {
   CognitionChannelSchema,
   CognitionCommandKindSchema,
   CognitionOperationStateSchema,
+  CognitionOperationKindSchema,
   CognitionTargetHintSchema,
   CognitionTriggerKindSchema,
   ExplicitCommandResultSchema,
   CognitionStateCorrupt,
+  COGNITION_CONSOLIDATION_MODEL_PURPOSE,
   COGNITION_INTERPRETATION_MODEL_PURPOSE,
   type CognitionTargetSpanRef,
 } from '../../modules/cognition/cognition-contract.js';
@@ -29,7 +31,10 @@ const PermissionSnapshotSchema = z.union([
     permissionGeneration: z.number().int().min(1),
     permissionScope: DataUseScopeSchema,
     modelRole: z.literal('LLM'),
-    modelPurpose: z.literal(COGNITION_INTERPRETATION_MODEL_PURPOSE),
+    modelPurpose: z.enum([
+      COGNITION_INTERPRETATION_MODEL_PURPOSE,
+      COGNITION_CONSOLIDATION_MODEL_PURPOSE,
+    ]),
     providerId: z.string().min(1),
     profileGeneration: z.number().int().min(1),
     processingLocation: z.literal('REMOTE'),
@@ -68,6 +73,7 @@ const WindowPlanSchema = z.object({
 
 const OperationRecordSchema = z.object({
   operationId: z.string().min(1),
+  operationKind: CognitionOperationKindSchema,
   triggerId: z.string().min(1),
   state: CognitionOperationStateSchema,
   inputDigest: z.string().min(1),
@@ -121,6 +127,7 @@ const CommandRecordSchema = z.object({
 
 export interface OperationJoinRow {
   operation_id: string;
+  operation_kind: string;
   trigger_id: string;
   state: string;
   input_digest: string;
@@ -173,7 +180,7 @@ export interface CommandRow {
 }
 
 export const OPERATION_SELECT = `SELECT operation.operation_id, operation.trigger_id, operation.state,
-       operation.input_digest, operation.permission_snapshot_json,
+       operation.operation_kind, operation.input_digest, operation.permission_snapshot_json,
        operation.interpretation_rounds, operation.retry_count, operation.due_at_ms AS next_run_at_ms,
        operation.waiting_deadline_ms, operation.last_error_code, operation.claim_token,
        operation.claimed_at_ms, operation.lease_until_ms, operation.result_revision_id,
@@ -197,6 +204,7 @@ export function parseCognitionTargetSpanRefs(json: string | null): CognitionTarg
 export function operationFromRow(row: OperationJoinRow): CognitionOperationRecord {
   const parsed = OperationRecordSchema.safeParse({
     operationId: row.operation_id,
+    operationKind: row.operation_kind,
     triggerId: row.trigger_id,
     state: row.state,
     inputDigest: row.input_digest,

@@ -11,15 +11,6 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { routeFetchViaPage } from './browser-fetch';
 
-/**
- * F1-11 deterministic browser regression: a real markdown import enqueues
- * the real chunked DISTILL operation (never a whole-file model request),
- * its owner result drives the three Cognition spaces, and delete invalidates
- * the real browser cache. The local contract model protects the production
- * browser/owner path; isolated live Codex/model evidence is recorded
- * separately and is never replaced by this test.
- */
-
 let dataDir: string;
 let canonicalUrl: string;
 let credentialSocketPath: string;
@@ -31,10 +22,9 @@ const credentialBrokerScript = fileURLToPath(
   new URL('./credential-broker.mjs', import.meta.url),
 );
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
-
-// P2-02A: model contract servers run over real loopback TLS with the
-// checked-in test-only certificate; the Core trusts it through the injected
-// e2e model transport (see command-worker.mjs).
+// Test-only TLS exercises the same remote model transport contract.
+// It neither replaces isolated live-model evidence nor reads user content.
+// Responses echo only the bounded request window supplied by Core.
 const E2E_TLS_IDENTITY = {
   cert: readFileSync(
     new URL('../../apps/core/test-fixtures/loopback-https/cert.pem', import.meta.url),
@@ -274,12 +264,6 @@ async function navigateTo(page: Page, path: string) {
   await page.locator(`nav a[href="${path}"]`).click();
   await expect(page).toHaveURL(new URL(path, canonicalUrl).href);
 }
-
-/**
- * The local contract server: answers every request (synthetic smoke and the
- * real window requests alike) with a valid batch echoing the request window;
- * the type is WorldClaim because file evidence is DOCUMENT-role.
- */
 class ModelContractServer {
   readonly recordedSpanCounts: number[] = [];
   private server: Server | null = null;
@@ -596,10 +580,8 @@ test('import & distill enqueues the real chunked operation and Diagnostics shows
   const page = await context.newPage();
   await openReadyControlCenter(page);
 
-  // The remote model and processing grant are committed through their real owners.
   await activateSyntheticModel(page, contract);
 
-  // Import a real multi-paragraph markdown into the one global cognition space.
   await navigateTo(page, '/data-privacy');
   const text = Array.from(
     { length: 6 },
@@ -631,7 +613,6 @@ test('import & distill enqueues the real chunked operation and Diagnostics shows
       { timeout: 30_000 },
     )
     .toMatch(/coverage \/ holes\s*[1-9]\d*\s*\/\s*0/);
-  // Every model request carried a bounded span window — never the whole file.
   expect(Math.max(...contract.recordedSpanCounts)).toBeLessThanOrEqual(32);
   await context.close();
   await contract.stop();
@@ -704,9 +685,6 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
     .poll(
       async () => {
         await page.reload();
-        // Do not reload again while the lazy route is still resolving: that
-        // would continually cancel the page import rather than observe the
-        // background model worker.
         await expect(page.getByText('Opening page…', { exact: true })).toHaveCount(0);
         return cognitionButton.count();
       },

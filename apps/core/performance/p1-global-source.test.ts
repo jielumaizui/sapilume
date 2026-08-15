@@ -157,7 +157,6 @@ async function sourceReadinessThroughHttp(core: IsolatedCore): Promise<{
     sources: body.readModel!.readiness as 'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED',
   };
 }
-
 type SourceDerivation = 'exact-quote' | 'sources' | 'joint';
 type SourceConvergenceMetric = Awaited<ReturnType<typeof waitForSourceDerivation>>;
 
@@ -711,7 +710,8 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
       requestIdFingerprint: null,
     });
     cognitionRepository.insertOperation({
-      operationId: 'perf-operation', triggerId: 'perf-trigger', state: 'completed', inputDigest: 'perf',
+      operationId: 'perf-operation', operationKind: 'INTERPRETATION',
+      triggerId: 'perf-trigger', state: 'completed', inputDigest: 'perf',
       permissionSnapshot: null, interpretationRounds: 0, retryCount: 0, nextRunAtMs: null,
       waitingDeadlineMs: null, lastErrorCode: null, claimToken: null, claimedAtMs: null,
       leaseUntilMs: null, resultRevisionId: null, failureCode: null, createdAtMs: 1,

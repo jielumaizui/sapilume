@@ -98,6 +98,8 @@ export const COGNITION_EXPLICIT_COMMAND_PRIORITY = 100;
  * started request; it only decides the next claim. */
 export const COGNITION_MANUAL_FILE_PRIORITY = 50;
 export const COGNITION_AUTOMATIC_WINDOW_PRIORITY = 10;
+/** Closed-episode consolidation is bounded background work below live coverage. */
+export const COGNITION_CONSOLIDATION_PRIORITY = 5;
 
 /** `WAITING_FOR_EVIDENCE` is bounded at 30 seconds (implementation plan §11 F1-05). */
 export const COGNITION_EVIDENCE_WAIT_MAX_MS = 30_000;
@@ -267,6 +269,12 @@ export interface CognitionTargetSpanRef {
 
 /** The first real LLM DataUse purpose; later consumers add their own purpose. */
 export const COGNITION_INTERPRETATION_MODEL_PURPOSE = 'COGNITION_INTERPRETATION' as const;
+export const COGNITION_CONSOLIDATION_MODEL_PURPOSE = 'COGNITION_CONSOLIDATION' as const;
+export const CognitionOperationKindSchema = z.enum(['INTERPRETATION', 'CONSOLIDATION']);
+export type CognitionOperationKind = z.infer<typeof CognitionOperationKindSchema>;
+export type CognitionModelPurpose =
+  | typeof COGNITION_INTERPRETATION_MODEL_PURPOSE
+  | typeof COGNITION_CONSOLIDATION_MODEL_PURPOSE;
 
 /**
  * The frozen permission and destination facts of a started operation. New
@@ -281,7 +289,7 @@ export type CognitionPermissionSnapshot =
       readonly permissionGeneration: number;
       readonly permissionScope: DataUseScope;
       readonly modelRole: 'LLM';
-      readonly modelPurpose: typeof COGNITION_INTERPRETATION_MODEL_PURPOSE;
+      readonly modelPurpose: CognitionModelPurpose;
       readonly providerId: string;
       readonly profileGeneration: number;
       readonly processingLocation: 'REMOTE';

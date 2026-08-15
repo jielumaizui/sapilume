@@ -16,6 +16,7 @@ const longUtf8 = (scalar: string, bytes: number): string =>
 const process: CognitionWorkshopProcessPage = {
   operation: {
     operationId: 'operation-1',
+    operationKind: 'INTERPRETATION',
     triggerId: 'trigger-1',
     state: 'completed',
     inputDigest: 'SECRET_INPUT_DIGEST',
@@ -66,7 +67,8 @@ const process: CognitionWorkshopProcessPage = {
         httpAttempts: 2,
         latencyMs: 10,
         status: 'SUCCEEDED',
-        modelRole: 'INTERPRETATION',
+        callKind: 'INTERPRETATION',
+        consolidationJudgment: null,
         modelProfileFingerprint: 'f'.repeat(64),
         inputTokenCount: 20,
         outputTokenCount: 10,
@@ -162,6 +164,7 @@ const process: CognitionWorkshopProcessPage = {
     snapshot: {
       episodeHighRowId: '0',
       coverageWindowHighRowId: '0',
+      consolidationCutHighRowId: '0',
       modelCallHighRowId: '1',
       interpretationHighRowId: '1',
       proposalHighRowId: '1',

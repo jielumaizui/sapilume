@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
+  CognitionConsolidationJudgmentSchema,
+} from '../../modules/cognition/cognition-consolidation-contract.js';
+import {
   CognitionStateCorrupt,
   type CognitionTargetSpanRef,
 } from '../../modules/cognition/cognition-contract.js';
@@ -111,14 +114,15 @@ export class CognitionOperationStore {
     this.requireOne(
       this.db.run(
         `INSERT INTO cg_operations
-           (operation_id, trigger_id, state, input_digest, permission_snapshot_json,
+           (operation_id, trigger_id, operation_kind, state, input_digest, permission_snapshot_json,
             interpretation_rounds, retry_count, due_at_ms, waiting_deadline_ms,
             last_error_code, claim_token, claimed_at_ms, lease_until_ms,
             result_revision_id, failure_code, created_at_ms, updated_at_ms, terminal_at_ms,
             started_at_ms, finished_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
         record.operationId,
         record.triggerId,
+        record.operationKind,
         record.state,
         record.inputDigest,
         record.permissionSnapshot === null
@@ -489,10 +493,11 @@ export class CognitionOperationStore {
       this.db.run(
         `INSERT INTO cg_model_calls
            (model_call_id, operation_id, round_no, http_attempts, repair_used,
-            latency_ms, status, error_code, model_role, model_profile_fingerprint,
+            latency_ms, status, error_code, call_kind, model_profile_fingerprint,
             input_token_count, output_token_count, cost_microunits,
-            window_content_result_json, window_boundary_review_json, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            window_content_result_json, window_boundary_review_json,
+            consolidation_judgment_json, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.modelCallId,
         record.operationId,
         record.roundNo,
@@ -501,13 +506,14 @@ export class CognitionOperationStore {
         record.latencyMs,
         record.status,
         record.errorCode,
-        record.modelRole,
+        record.callKind,
         record.modelProfileFingerprint,
         record.inputTokenCount,
         record.outputTokenCount,
         record.costMicrounits,
         record.windowContentResult === null ? null : JSON.stringify(record.windowContentResult),
         record.windowBoundaryReview === null ? null : JSON.stringify(record.windowBoundaryReview),
+        record.consolidationJudgment === null ? null : JSON.stringify(record.consolidationJudgment),
         record.createdAtMs,
       ),
     );
@@ -519,8 +525,10 @@ export class CognitionOperationStore {
       round_no: number;
       window_content_result_json: string | null;
       window_boundary_review_json: string | null;
+      consolidation_judgment_json: string | null;
     }>(
-      `SELECT model_call_id, round_no, window_content_result_json, window_boundary_review_json
+      `SELECT model_call_id, round_no, window_content_result_json, window_boundary_review_json,
+              consolidation_judgment_json
        FROM cg_model_calls
        WHERE operation_id = ? AND status = 'SUCCEEDED'
        ORDER BY round_no DESC, created_at_ms DESC, model_call_id DESC
@@ -538,15 +546,22 @@ export class CognitionOperationStore {
       : CognitionWindowBoundaryReviewSchema.safeParse(
           JSON.parse(row.window_boundary_review_json) as unknown,
         );
+    const consolidation = row.consolidation_judgment_json === null
+      ? null
+      : CognitionConsolidationJudgmentSchema.safeParse(
+          JSON.parse(row.consolidation_judgment_json) as unknown,
+        );
     if (
       (content !== null && !content.success) ||
-      (boundary !== null && !boundary.success)
+      (boundary !== null && !boundary.success) ||
+      (consolidation !== null && !consolidation.success)
     ) throw new CognitionStateCorrupt();
     return {
       modelCallId: row.model_call_id,
       roundNo: row.round_no,
       windowContentResult: content === null ? null : content.data,
       windowBoundaryReview: boundary === null ? null : boundary.data,
+      consolidationJudgment: consolidation === null ? null : consolidation.data,
     };
   }
 

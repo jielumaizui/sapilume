@@ -52,7 +52,8 @@ describe('global Cognition owner', () => {
       createdAtMs: 4, requestIdFingerprint: null, subjectKey: null,
     });
     repository.insertOperation({
-      operationId: 'operation-2', triggerId: 'trigger-2', state: 'received',
+      operationId: 'operation-2', operationKind: 'INTERPRETATION',
+      triggerId: 'trigger-2', state: 'received',
       inputDigest: 'second', permissionSnapshot: null, interpretationRounds: 0,
       retryCount: 0, nextRunAtMs: 4, waitingDeadlineMs: null, lastErrorCode: null,
       claimToken: null, claimedAtMs: null, leaseUntilMs: null, resultRevisionId: null,
@@ -163,6 +164,7 @@ describe('global Cognition owner', () => {
         sourceRevisionId: subject.sourceRevisionId, processorVersion: 'p2-test', nowMs: 2,
       }),
       insertAutomaticOperation: () => { throw new Error('not used'); },
+      scheduleConsolidation: () => [],
       readLexicalProjection: () => null,
       renewClaim: () => false,
     } satisfies CognitionOrchestrationOwnerPort;
@@ -269,13 +271,14 @@ describe('global Cognition owner', () => {
       latencyMs: 10,
       status: 'SUCCEEDED',
       errorCode: null,
-      modelRole: 'INTERPRETATION',
+      callKind: 'INTERPRETATION',
       modelProfileFingerprint: null,
       inputTokenCount: null,
       outputTokenCount: null,
       costMicrounits: null,
       windowContentResult: null,
       windowBoundaryReview: null,
+      consolidationJudgment: null,
       createdAtMs: 2,
     });
     repository.insertInterpretation(candidate.interpretation);
@@ -329,13 +332,14 @@ describe('global Cognition owner', () => {
         latencyMs: index,
         status: 'SUCCEEDED',
         errorCode: null,
-        modelRole: 'INTERPRETATION',
+        callKind: 'INTERPRETATION',
         modelProfileFingerprint: 'f'.repeat(64),
         inputTokenCount: index,
         outputTokenCount: index,
         costMicrounits: null,
         windowContentResult: null,
         windowBoundaryReview: null,
+        consolidationJudgment: null,
         createdAtMs: index,
       });
     }
@@ -414,6 +418,7 @@ describe('global Cognition owner', () => {
         switch (artifact.kind) {
           case 'EPISODE': return artifact.record.episodeId;
           case 'COVERAGE_WINDOW': return artifact.record.segmentId;
+          case 'CONSOLIDATION_CUT': return artifact.record.cutId;
           case 'MODEL_CALL': return artifact.record.modelCallId;
           case 'INTERPRETATION': return artifact.record.interpretationId;
           case 'PROPOSAL': return artifact.record.proposalId;
@@ -439,13 +444,14 @@ describe('global Cognition owner', () => {
           latencyMs: 1,
           status: 'SUCCEEDED',
           errorCode: null,
-          modelRole: 'INTERPRETATION',
+          callKind: 'INTERPRETATION',
           modelProfileFingerprint: 'f'.repeat(64),
           inputTokenCount: 1,
           outputTokenCount: 1,
           costMicrounits: null,
           windowContentResult: null,
           windowBoundaryReview: null,
+          consolidationJudgment: null,
           createdAtMs: 1,
         });
       }

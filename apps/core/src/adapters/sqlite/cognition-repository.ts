@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import { CognitionStateCorrupt, type CognitionTargetSpanRef } from '../../modules/cognition/cognition-contract.js';
 import type {
   CognitionCommitInsert,
@@ -24,25 +23,16 @@ import { CognitionOperationStore } from './cognition-operation-store.js';
 import { CognitionSourceDeletionRepository } from './cognition-source-deletion-repository.js';
 import { CognitionExportRepository } from './cognition-export-repository.js';
 import { CognitionEpisodeRepository } from './cognition-episode-repository.js';
+import { CognitionConsolidationRepository } from './cognition-consolidation-repository.js';
+import { CognitionDistillationStateRepository } from './cognition-distillation-state-repository.js';
+import type {
+  CognitionConsolidationCutPlan,
+  CognitionConsolidationCutRecord,
+} from '../../modules/cognition/cognition-consolidation-contract.js';
 import { advanceCognitionContextWatermark } from './cognition-owner-state.js';
 import { temporalColumns } from './cognition-temporal-columns.js';
 import { decodeCognitionRevisionHead, type CognitionRevisionHeadRow } from './cognition-row-codec.js';
 const HIVE_RELATION_RECEIPT_BATCH_SIZE = 1_000;
-const DistillationStateSchema = z
-  .object({
-    subjectKey: z.string().min(1),
-    subjectKind: z.enum(['CONVERSATION_STREAM', 'FILE_DISTILLATION']),
-    agentRegistrationId: z.string().min(1).nullable(),
-    connectorInstallationId: z.string().min(1).nullable(),
-    nativeSessionId: z.string().min(1).nullable(),
-    sourceRevisionId: z.string().min(1).nullable(),
-    contiguousCoveredThroughSeq: z.number().int().nonnegative(),
-    partialCoveredThroughOrdinal: z.number().int().nonnegative(),
-    openTailRevisionId: z.string().min(1).nullable(),
-    lastCoveredTurnSourceId: z.string().min(1).nullable(),
-    processorVersion: z.string().min(1),
-  })
-  .strict();
 const REVISION_HEAD_SELECT = `SELECT revision.cognitive_revision_id, revision.cognition_id, revision.revision_no,
        revision.statement, revision.cognition_type, revision.applicability_json,
        revision.allowed_influence_json, revision.temporal_validity, revision.effective_from_ms,
@@ -56,12 +46,28 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
   private readonly sourceDeletion: CognitionSourceDeletionRepository;
   private readonly exportEnumeration: CognitionExportRepository;
   private readonly episodes: CognitionEpisodeRepository;
+  private readonly consolidations: CognitionConsolidationRepository;
+  private readonly distillationStates: CognitionDistillationStateRepository;
 
   constructor(db: SqliteDatabase, readModels: ReadModelStore) {
     super(db, readModels);
     this.sourceDeletion = new CognitionSourceDeletionRepository(db, readModels);
     this.exportEnumeration = new CognitionExportRepository(db);
     this.episodes = new CognitionEpisodeRepository(db);
+    this.consolidations = new CognitionConsolidationRepository(db);
+    this.distillationStates = new CognitionDistillationStateRepository(db);
+  }
+
+  planConsolidationCuts(input: { readonly episodeId: string; readonly subjectKey: string }): readonly CognitionConsolidationCutPlan[] {
+    return this.consolidations.planCuts(input.episodeId, input.subjectKey);
+  }
+  insertConsolidationCut(record: CognitionConsolidationCutRecord): void { this.consolidations.insert(record); }
+  getConsolidationCut(operationId: string): CognitionConsolidationCutRecord | null { return this.consolidations.get(operationId); }
+  currentConsolidationDeniedAgentIds(ids: readonly string[]): readonly string[] {
+    return this.consolidations.currentDeniedAgents(ids);
+  }
+  applyConsolidationDeniedAgents(cognitionId: string, agentIds: readonly string[], userId: string, nowMs: number): void {
+    this.consolidations.applyDeniedAgents(cognitionId, agentIds, userId, nowMs);
   }
 
   enumerateExportableRevisions(input: {
@@ -178,63 +184,11 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     readonly processorVersion: string;
     readonly nowMs: number;
   }): DistillationStateRecord {
-    this.db.run(
-      `INSERT OR IGNORE INTO cg_distillation_states
-         (subject_key, subject_kind, agent_registration_id, connector_installation_id,
-          native_session_id, source_revision_id, processor_version,
-          created_at_ms, updated_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      input.subjectKey,
-      input.subjectKind,
-      input.agentRegistrationId,
-      input.connectorInstallationId,
-      input.nativeSessionId,
-      input.sourceRevisionId,
-      input.processorVersion,
-      input.nowMs,
-      input.nowMs,
-    );
-    const state = this.getDistillationState(input.subjectKey);
-    if (state === null) {
-      throw new CognitionStateCorrupt();
-    }
-    return state;
+    return this.distillationStates.ensure(input);
   }
 
   getDistillationState(subjectKey: string): DistillationStateRecord | null {
-    const row = this.db.get<{
-      subject_key: string;
-      subject_kind: string;
-      agent_registration_id: string | null;
-      connector_installation_id: string | null;
-      native_session_id: string | null;
-      source_revision_id: string | null;
-      contiguous_covered_through_seq: number;
-      partial_covered_through_ordinal: number;
-      open_tail_revision_id: string | null;
-      last_covered_turn_source_id: string | null;
-      processor_version: string;
-    }>('SELECT * FROM cg_distillation_states WHERE subject_key = ?', subjectKey);
-    if (row === undefined) {
-      return null;
-    }
-    const parsed = DistillationStateSchema.safeParse({
-      subjectKey: row.subject_key,
-      subjectKind: row.subject_kind,
-      agentRegistrationId: row.agent_registration_id,
-      connectorInstallationId: row.connector_installation_id,
-      nativeSessionId: row.native_session_id,
-      sourceRevisionId: row.source_revision_id,
-      contiguousCoveredThroughSeq: row.contiguous_covered_through_seq,
-      partialCoveredThroughOrdinal: row.partial_covered_through_ordinal,
-      openTailRevisionId: row.open_tail_revision_id,
-      lastCoveredTurnSourceId: row.last_covered_turn_source_id,
-      processorVersion: row.processor_version,
-    });
-    if (!parsed.success) {
-      throw new CognitionStateCorrupt();
-    }
-    return parsed.data;
+    return this.distillationStates.get(subjectKey);
   }
 
   updateDistillationState(
@@ -247,31 +201,7 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     },
     updatedAtMs: number,
   ): void {
-    const assignments: string[] = ['updated_at_ms = ?'];
-    const parameters: Array<string | number | null> = [updatedAtMs];
-    const push = (column: string, value: string | number | null | undefined): void => {
-      if (value !== undefined) {
-        assignments.push(`${column} = ?`);
-        parameters.push(value);
-      }
-    };
-    push('contiguous_covered_through_seq', patch.contiguousCoveredThroughSeq);
-    push('partial_covered_through_ordinal', patch.partialCoveredThroughOrdinal);
-    if (patch.openTailRevisionId !== undefined) {
-      assignments.push('open_tail_revision_id = ?');
-      parameters.push(patch.openTailRevisionId);
-    }
-    if (patch.lastCoveredTurnSourceId !== undefined) {
-      assignments.push('last_covered_turn_source_id = ?');
-      parameters.push(patch.lastCoveredTurnSourceId);
-    }
-    this.requireOne(
-      this.db.run(
-        `UPDATE cg_distillation_states SET ${assignments.join(', ')} WHERE subject_key = ?`,
-        ...parameters,
-        subjectKey,
-      ),
-    );
+    this.distillationStates.update(subjectKey, patch, updatedAtMs);
   }
 
   insertCoverageSegment(record: CoverageSegmentInsert): void {

@@ -352,7 +352,7 @@ export function p1r09Fixture() {
     'pnpm test:performance:p1-global:web',
   ].join(' && ');
   definition.scripts['test:performance'] =
-    'pnpm test:performance:p1-global && pnpm test:performance:p2-hybrid';
+    'pnpm test:performance:p1-global && pnpm test:performance:p2-consolidation && pnpm test:performance:p2-hybrid';
   files['package.json'] = JSON.stringify(definition);
   files['tests/performance/p1-global-web.spec.ts'] +=
     "\nconst garden = { kind: 'garden', endpoint: '/api/v1/garden-summary' };\n";

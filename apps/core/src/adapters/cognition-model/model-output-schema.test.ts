@@ -234,6 +234,19 @@ describe('cognition model output schema (F1-04)', () => {
       .toEqual({ type: 'null' });
   });
 
+  it('requires only the strict judgment for a consolidation request', () => {
+    const schema = createCognitionInterpretationBatchJsonSchema({
+      ...buildProfileSmokeRequest('consolidation-contract'),
+      triggerKind: 'CONSOLIDATION',
+    });
+    const properties = schema['properties'] as Record<string, Record<string, unknown>>;
+    expect(schema['required']).toContain('consolidationJudgment');
+    expect(properties['consolidationJudgment']).toBeDefined();
+    expect(properties['windowContentResult']).toBeUndefined();
+    expect(properties['windowBoundaryReview']).toBeUndefined();
+    expect(properties['interpretations']?.['minItems']).toBe(0);
+  });
+
   it('permits relation references only from the request candidate window', () => {
     const schema = createCognitionInterpretationBatchJsonSchema({
       ...buildProfileSmokeRequest('candidate-window'),

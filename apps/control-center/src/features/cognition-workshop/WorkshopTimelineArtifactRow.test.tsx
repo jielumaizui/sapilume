@@ -41,4 +41,23 @@ describe('Workshop cognition timeline rows', () => {
     expect(markup).toContain('model failed');
     expect(markup).not.toContain('MODEL_FAILED');
   });
+
+  it('renders the frozen consolidation denominator without evidence content', () => {
+    const markup = renderToStaticMarkup(
+      <WorkshopTimelineArtifactRow
+        locale="zh"
+        artifact={{
+          kind: 'CONSOLIDATION_CUT', cutId: 'cut-1', episodeId: 'episode-1', cutSeq: 1,
+          inputRevisionIds: ['revision-1', 'revision-2'], evidenceSpanIds: ['span-1'],
+          allowedInfluence: ['RETRIEVAL'], deniedAgentIds: ['agent-1'], createdAtMs: 4,
+        }}
+      />,
+    );
+    expect(markup).toContain('data-workshop-artifact="consolidation-cut"');
+    expect(markup).toContain('整合切片 #1');
+    expect(markup).toContain('输入认知 2');
+    expect(markup).toContain('证据片段 1');
+    expect(markup).toContain('DENY 1');
+    expect(markup).not.toContain('revision-1');
+  });
 });

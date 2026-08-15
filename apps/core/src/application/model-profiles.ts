@@ -4,7 +4,10 @@ import {
   buildProfileSmokeRequest,
   type CognitionModelPort,
 } from '../modules/cognition/cognition-model-port.js';
-import { COGNITION_INTERPRETATION_MODEL_PURPOSE } from '../modules/cognition/cognition-contract.js';
+import {
+  COGNITION_CONSOLIDATION_MODEL_PURPOSE,
+  COGNITION_INTERPRETATION_MODEL_PURPOSE,
+} from '../modules/cognition/cognition-contract.js';
 import type { DataEligibilityPort } from '../modules/data-lifecycle/data-lifecycle.js';
 import {
   EMBEDDING_INDEX_MODEL_PURPOSE,
@@ -48,6 +51,7 @@ export interface ModelProfileView {
   /** Active only: exact remote purposes currently granted (null otherwise). */
   readonly remoteProcessingGrants: readonly (
     | 'COGNITION_INTERPRETATION'
+    | 'COGNITION_CONSOLIDATION'
     | 'EMBEDDING_INDEX'
     | 'EMBEDDING_QUERY'
   )[] | null;
@@ -471,7 +475,7 @@ export class ModelProfileService {
       return null;
     }
     const purposes = profile.role === 'LLM'
-      ? [COGNITION_INTERPRETATION_MODEL_PURPOSE] as const
+      ? [COGNITION_INTERPRETATION_MODEL_PURPOSE, COGNITION_CONSOLIDATION_MODEL_PURPOSE] as const
       : [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE] as const;
     return purposes.filter((modelPurpose) => this.dependencies.dataLifecycle.checkEligibility({
         useKind: 'MODEL_PROCESSING',

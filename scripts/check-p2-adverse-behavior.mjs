@@ -21,10 +21,14 @@ const suites = [
     'src/composition/export-composer.test.ts',
     'src/adapters/loopback-http/export-routes.test.ts',
     'src/adapters/cognition-model/openai-compatible-adapter.test.ts',
+    'src/adapters/cognition-model/openai-compatible-consolidation.test.ts',
+    'src/adapters/cognition-model/model-output-schema.test.ts',
     'src/adapters/remote-model/openai-compatible-embedding-adapter.test.ts',
     'src/application/model-profiles.test.ts',
     'src/adapters/loopback-http/data-lifecycle-model-purpose.test.ts',
     'src/adapters/sqlite/global-schema-embedding-migration.test.ts',
+    'src/adapters/sqlite/global-schema-consolidation-migration.test.ts',
+    'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
     'src/modules/context/cognition-vector-generation.test.ts',
     'src/composition/backup-restore.test.ts',
     'src/composition/uninstall-credential-cleanup.test.ts',
@@ -34,6 +38,7 @@ const suites = [
     'src/features/conversation-history/conversation-history-model.test.ts',
     'src/features/directory-sync/directory-sync-model.test.tsx',
     'src/features/settings/ModelProfileCard.test.tsx',
+    'src/features/cognition-workshop/WorkshopTimelineArtifactRow.test.tsx',
   ]],
 ];
 

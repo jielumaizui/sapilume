@@ -213,6 +213,19 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
         { type: 'null' },
       ],
     },
+    consolidationJudgment: {
+      anyOf: [
+        ...['NO_CHANGE', 'PROPOSE'].map((decision) => ({
+          type: 'object', additionalProperties: false,
+          required: ['decision', 'reasonCode'],
+          properties: {
+            decision: { enum: [decision] },
+            reasonCode: { type: 'string', pattern: COGNITION_WINDOW_REASON_CODE_PATTERN },
+          },
+        })),
+        { type: 'null' },
+      ],
+    },
   },
 };
 
@@ -269,10 +282,16 @@ export function createCognitionInterpretationBatchJsonSchema(
       const spanIds = uniqueStrings(request.spans.map((span) => span.spanId));
       openClaims['items'] = { type: 'string', minLength: 1, enum: spanIds };
     }
+    delete rootProperties['consolidationJudgment'];
+  } else if (request.triggerKind === 'CONSOLIDATION') {
+    required.push('consolidationJudgment');
+    delete rootProperties['windowContentResult'];
+    delete rootProperties['windowBoundaryReview'];
   } else {
     interpretations['minItems'] = 1;
     delete rootProperties['windowContentResult'];
     delete rootProperties['windowBoundaryReview'];
+    delete rootProperties['consolidationJudgment'];
   }
 
   const allowedTypes = uniqueStrings(request.allowedTypes);

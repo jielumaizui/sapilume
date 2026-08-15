@@ -233,7 +233,7 @@ export function analyzeReadModelContracts(files) {
     p1r09Contract: {
       aggregateRunner:
         defaultPerformanceRunner ===
-          'pnpm test:performance:p1-global && pnpm test:performance:p2-hybrid' &&
+          'pnpm test:performance:p1-global && pnpm test:performance:p2-consolidation && pnpm test:performance:p2-hybrid' &&
         aggregateRunner === [
           'pnpm test:performance:p1-global:backup-large',
           'pnpm test:performance:p1-global:source',

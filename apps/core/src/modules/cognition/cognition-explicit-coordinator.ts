@@ -24,12 +24,15 @@ import type { CognitionOperationRecord } from './cognition-persistence-contract.
 import type { CognitionDependencies } from './cognition-dependencies.js';
 import type { CognitionDirectCommandCoordinator } from './cognition-direct-command-coordinator.js';
 import type { CognitionAutomaticWorker } from './cognition-automatic-worker.js';
+import type { CognitionConsolidationWorker } from './cognition-consolidation-worker.js';
 import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import type { CognitionRelationPolicy } from './cognition-relation-policy.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 import { cognitionModelCallRecord } from './cognition-model-call-record.js';
+import { cognitionRemotePermissionStillValid } from './cognition-remote-permission-fence.js';
 import {
   cognitionModelPermissionScope,
+  cognitionModelPurposeFor,
   freezeCognitionModelPermission,
 } from './cognition-model-permission.js';
 import {
@@ -53,6 +56,7 @@ export class CognitionExplicitCoordinator {
     private readonly owner: CognitionOrchestrationOwnerPort,
     private readonly admission: CognitionAdmissionPolicy,
     private readonly automatic: CognitionAutomaticWorker,
+    private readonly consolidation: CognitionConsolidationWorker,
     private readonly direct: CognitionDirectCommandCoordinator,
     private readonly relations: CognitionRelationPolicy,
     private readonly provenance: CognitionSourceProvenancePolicy,
@@ -65,8 +69,9 @@ export class CognitionExplicitCoordinator {
       if (current === null || current.claimToken !== claim.claimToken) {
         return;
       }
-      const automatic = current.triggerKind === 'AUTOMATIC_WINDOW';
-      const command = automatic
+      const consolidating = current.operationKind === 'CONSOLIDATION';
+      const automatic = !consolidating && current.triggerKind === 'AUTOMATIC_WINDOW';
+      const command = automatic || consolidating
         ? null
         : this.dependencies.repository.findCommandByOperationId(current.operationId);
       switch (current.state) {
@@ -74,6 +79,8 @@ export class CognitionExplicitCoordinator {
         case 'waiting_for_evidence':
           if (automatic) {
             this.automatic.planWindowPhase(claim.claimToken, current);
+          } else if (consolidating) {
+            this.consolidation.preparePhase(claim.claimToken, current);
           } else if (command !== null && isDirectCognitionCommand(command.kind)) {
             this.direct.applyDirectCommandPhase(claim.claimToken, current);
           } else {
@@ -85,8 +92,11 @@ export class CognitionExplicitCoordinator {
           await this.interpretPhase(claim, current, signal);
           continue;
         case 'applying':
+          if (!(await cognitionRemotePermissionStillValid(this.dependencies, this.admission, current))) return;
           if (automatic) {
             this.automatic.applyAutomaticPhase(claim.claimToken, current);
+          } else if (consolidating) {
+            this.consolidation.applyPhase(claim, current);
           } else {
             this.applyPhase(claim.claimToken, current);
           }
@@ -98,7 +108,6 @@ export class CognitionExplicitCoordinator {
     throw new CognitionWorkInvariantViolation(claim.workId);
   }
 
-    /** received / waiting_for_evidence → target_resolved | waiting | needs_target. */
   private async resolveTargetPhase(
     claimToken: string,
     operation: CognitionOperationRecord,
@@ -130,9 +139,6 @@ export class CognitionExplicitCoordinator {
       });
     };
     const resolveTo = (refs: readonly CognitionTargetSpanRef[]): void => {
-      // The barrier observation was frozen at submit: any barrier — older
-      // than the command or landing right now — refuses the work instead of
-      // resurrecting deleted content into a cognition.
       if (this.provenance.barrierTripped(refs, operation.observedDeletionGeneration)) {
         terminateAs('discarded_deleted_generation', 'DISCARDED_DELETED_GENERATION');
         return;
@@ -266,7 +272,6 @@ export class CognitionExplicitCoordinator {
       });
       return;
     }
-    // The delete barrier precedes any model call, unconditionally.
     if (this.provenance.barrierTripped(refs, operation.observedDeletionGeneration)) {
       this.admission.terminate(operation, claim.claimToken, {
         state: 'discarded_deleted_generation',
@@ -285,16 +290,15 @@ export class CognitionExplicitCoordinator {
       });
       return;
     }
-    // Prospective permission: a started operation keeps its frozen snapshot;
-    // a never-started one is re-judged now.
     if (snapshot === null) {
-      const permissionScope = cognitionModelPermissionScope(model);
+      const modelPurpose = cognitionModelPurposeFor(operation.operationKind);
+      const permissionScope = cognitionModelPermissionScope(model, modelPurpose);
       const eligibility = this.dependencies.dataLifecycle.checkEligibility({
         useKind: 'MODEL_PROCESSING',
         userId: this.dependencies.userId(),
         scope: permissionScope,
       });
-      snapshot = freezeCognitionModelPermission(model, eligibility);
+      snapshot = freezeCognitionModelPermission(model, eligibility, modelPurpose);
       if (snapshot === null) {
         this.admission.terminate(operation, claim.claimToken, {
           state: 'blocked_permission',
@@ -303,7 +307,6 @@ export class CognitionExplicitCoordinator {
         });
         return;
       }
-      // Close the active-profile race before any body leaves the process.
       model = await this.dependencies.modelResolver(snapshot);
       if (model === null) {
         this.admission.terminate(operation, claim.claimToken, {
@@ -314,11 +317,21 @@ export class CognitionExplicitCoordinator {
         return;
       }
     }
+    const permittedOperation = { ...operation, permissionSnapshot: snapshot };
+    if (!(await cognitionRemotePermissionStillValid(
+      this.dependencies, this.admission, permittedOperation,
+    ))) return;
+    if (operation.operationKind === 'CONSOLIDATION' &&
+      !this.consolidation.cutFenceStillValid(operation, claim.claimToken)) return;
     const round = operation.interpretationRounds + 1;
     const spansBundle = this.dependencies.sourceEvidence.read({
       mode: 'EXACT_SPANS',
       purpose:
-        operation.triggerKind === 'AUTOMATIC_WINDOW' ? 'AUTOMATIC_COVERAGE' : 'EXPLICIT_COMMAND',
+        operation.operationKind === 'CONSOLIDATION'
+          ? 'COGNITION_CONSOLIDATION'
+          : operation.triggerKind === 'AUTOMATIC_WINDOW'
+            ? 'AUTOMATIC_COVERAGE'
+            : 'EXPLICIT_COMMAND',
       evidenceSpanIds: [...operation.targetSpanRefs, ...operation.contextSpanRefs].map(
         (ref) => ref.evidenceSpanId,
       ),
@@ -326,13 +339,11 @@ export class CognitionExplicitCoordinator {
     if (spansBundle.spans.length !== operation.targetSpanRefs.length + operation.contextSpanRefs.length) {
       throw new CognitionStateCorrupt();
     }
-    // Current global heads the model may judge relations against after the
-    // owner has revalidated typed applicability and temporal validity.
-    // against. The recall fails closed while the lexical watermark lags —
-    // before the model call, so no round is burned on a stale index.
     let requestCandidates: CognitionModelCandidateRevision[];
     try {
-      requestCandidates = this.relations.recallRequestCandidates(operation, spansBundle);
+      requestCandidates = operation.operationKind === 'CONSOLIDATION'
+        ? (this.consolidation.requestCandidates(operation, claim.claimToken) ?? [])
+        : this.relations.recallRequestCandidates(operation, spansBundle);
     } catch (error) {
       if (error instanceof CognitionLexicalIndexStale) {
         this.admission.deferInterpretForStaleLexicalIndex(operation, claim.claimToken);
@@ -340,6 +351,7 @@ export class CognitionExplicitCoordinator {
       }
       throw error;
     }
+    if (operation.operationKind === 'CONSOLIDATION' && requestCandidates.length === 0) return;
     const request = this.admission.buildModelRequest(command, operation, spansBundle, round, requestCandidates);
     this.dependencies.repository.transitionOperation(operation.operationId, claim.claimToken, {
       state: 'interpreting',
@@ -349,37 +361,23 @@ export class CognitionExplicitCoordinator {
     });
     const startedAtMs = Date.now();
     const deadlineMs = startedAtMs + model.timeoutMs;
-    // A work lease protects exclusive ownership; it is not the user-configured
-    // HTTP deadline. Before outbound I/O, extend the exact held claim through
-    // the configured model window and retain the original lease duration for
-    // the post-response owner transaction. Without this CAS renewal, a valid
-    // 120s model timeout is silently clipped by the normal 30s work lease.
+    // Extend the exact claim through the model deadline and settlement transaction.
     const settlementLeaseMs = Math.max(1, claim.leaseUntilMs - startedAtMs);
     if (!this.owner.renewClaim(claim, deadlineMs + settlementLeaseMs)) {
-      // Another owner/recovery path won the claim before model I/O. It owns
-      // the next transition; never send a duplicated request under a stale
-      // token.
+      // Another owner won before egress; never send under a stale claim.
       return;
     }
     try {
       const result = await model.adapter.interpret(request, { deadlineMs, signal });
-      // A profile edit/retire during the request invalidates the result. The
-      // call may finish under prospective permission, but stale output never
-      // enters Cognition or becomes a reusable model-call success receipt.
-      if (await this.dependencies.modelResolver(snapshot) === null) {
-        throw new CognitionModelPermanentFailure(
-          'MODEL_PROFILE_SNAPSHOT_STALE',
-          'the frozen model profile changed before the result could commit',
-          null,
-          result.httpAttempts,
-        );
-      }
+      if (!(await cognitionRemotePermissionStillValid(
+        this.dependencies, this.admission, permittedOperation,
+      ))) return;
+      if (operation.operationKind === 'CONSOLIDATION' &&
+        !this.consolidation.cutFenceStillValid(operation, claim.claimToken)) return;
       const batch = this.admission.validateModelBatch(result.batch, request, result.httpAttempts);
       const latencyMs = Date.now() - startedAtMs;
       const modelCallId = randomUUID();
-      // Claim-lost rollback: a delete sweep that landed mid-call wins; the
-      // whole post-call write (model call record, interpretations, applying
-      // transition) rolls back together.
+      // A mid-call delete/claim loss rolls back the whole post-call owner transaction.
       this.dependencies.repository.transact(() => {
         const transitioned = this.dependencies.repository.transitionOperation(
           operation.operationId,
@@ -396,6 +394,7 @@ export class CognitionExplicitCoordinator {
           latencyMs,
           profileId: model.profileId,
           profileGeneration: model.profileGeneration,
+          callKind: operation.operationKind,
           outcome: {
             httpAttempts: result.httpAttempts, repairUsed: result.repairsUsed,
             status: 'SUCCEEDED', errorCode: null,
@@ -404,6 +403,7 @@ export class CognitionExplicitCoordinator {
         }, {
           windowContentResult: batch.windowContentResult ?? null,
           windowBoundaryReview: batch.windowBoundaryReview ?? null,
+          consolidationJudgment: batch.consolidationJudgment ?? null,
         }));
         for (const interpretation of batch.interpretations) {
           this.dependencies.repository.insertInterpretation({
@@ -444,6 +444,7 @@ export class CognitionExplicitCoordinator {
             latencyMs,
             profileId: model.profileId,
             profileGeneration: model.profileGeneration,
+            callKind: operation.operationKind,
             outcome: {
               httpAttempts: aborted ? 0 : error.attemptsUsed, repairUsed: 0,
               status: aborted ? 'ABORTED' : 'TRANSIENT_FAILURE', errorCode: error.code,
@@ -469,6 +470,7 @@ export class CognitionExplicitCoordinator {
             latencyMs,
             profileId: model.profileId,
             profileGeneration: model.profileGeneration,
+            callKind: operation.operationKind,
             outcome: {
               httpAttempts: error.attemptsUsed, repairUsed: 0,
               status: 'PERMANENT_FAILURE', errorCode: error.code,

@@ -52,6 +52,12 @@ export const COGNITION_WORKSHOP_OPERATION_REASON_CODES = [
   'MODEL_RESPONSE_TOO_LARGE',
   'MODEL_OUTPUT_INVALID',
   'MODEL_CALL_ABORTED',
+  'MODEL_PROFILE_SNAPSHOT_STALE',
+  'MODEL_PERMISSION_SNAPSHOT_STALE',
+  'CONSOLIDATION_HEAD_CUT_STALE',
+  'CONSOLIDATION_EVIDENCE_CUT_STALE',
+  'CONSOLIDATION_DENY_CUT_UNBOUNDED',
+  'CONSOLIDATION_NO_ADMISSIBLE_JUDGMENT',
   'COGNITION_OPERATION_LEASE_EXPIRED',
   'DISCARDED_BY_RESTORE',
   'OPERATION_FAILED_UNCLASSIFIED',
@@ -70,6 +76,7 @@ export function cognitionWorkshopOperationReasonCode(
 export const COGNITION_WORKSHOP_ARTIFACT_KINDS = [
   'EPISODE',
   'COVERAGE_WINDOW',
+  'CONSOLIDATION_CUT',
   'MODEL_CALL',
   'INTERPRETATION',
   'PROPOSAL',
@@ -81,6 +88,7 @@ export type CognitionWorkshopArtifactKind = typeof COGNITION_WORKSHOP_ARTIFACT_K
 export interface CognitionWorkshopSnapshot {
   readonly episodeHighRowId: string;
   readonly coverageWindowHighRowId: string;
+  readonly consolidationCutHighRowId: string;
   readonly modelCallHighRowId: string;
   readonly interpretationHighRowId: string;
   readonly proposalHighRowId: string;
@@ -123,6 +131,17 @@ export interface CognitionWorkshopCoverageWindowRecord {
   readonly createdAtMs: number;
 }
 
+export interface CognitionWorkshopConsolidationCutRecord {
+  readonly cutId: string;
+  readonly episodeId: string;
+  readonly cutSeq: number;
+  readonly inputRevisionIds: readonly string[];
+  readonly evidenceSpanIds: readonly string[];
+  readonly allowedInfluence: readonly AllowedInfluence[];
+  readonly deniedAgentIds: readonly string[];
+  readonly createdAtMs: number;
+}
+
 export interface CognitionWorkshopCursor {
   readonly version: 1;
   readonly operationId: string;
@@ -138,7 +157,8 @@ export interface CognitionWorkshopModelCallRecord {
   readonly httpAttempts: number;
   readonly latencyMs: number;
   readonly status: 'SUCCEEDED' | 'TRANSIENT_FAILURE' | 'PERMANENT_FAILURE' | 'ABORTED';
-  readonly modelRole: 'INTERPRETATION';
+  readonly callKind: 'INTERPRETATION' | 'CONSOLIDATION';
+  readonly consolidationJudgment: { readonly decision: 'NO_CHANGE' | 'PROPOSE'; readonly reasonCode: string } | null;
   readonly modelProfileFingerprint: string | null;
   readonly inputTokenCount: number | null;
   readonly outputTokenCount: number | null;
@@ -191,6 +211,7 @@ export interface CognitionWorkshopAdmissionRecord {
 export type CognitionWorkshopArtifactRecord =
   | { readonly kind: 'EPISODE'; readonly record: CognitionWorkshopEpisodeRecord }
   | { readonly kind: 'COVERAGE_WINDOW'; readonly record: CognitionWorkshopCoverageWindowRecord }
+  | { readonly kind: 'CONSOLIDATION_CUT'; readonly record: CognitionWorkshopConsolidationCutRecord }
   | { readonly kind: 'MODEL_CALL'; readonly record: CognitionWorkshopModelCallRecord }
   | { readonly kind: 'INTERPRETATION'; readonly record: CognitionInterpretationRecord }
   | { readonly kind: 'PROPOSAL'; readonly record: CognitionWorkshopProposalRecord }
@@ -220,10 +241,12 @@ export interface BoundedWorkshopText {
 export type CognitionWorkshopArtifact =
   | ({ readonly kind: 'EPISODE' } & CognitionWorkshopEpisodeRecord)
   | ({ readonly kind: 'COVERAGE_WINDOW' } & CognitionWorkshopCoverageWindowRecord)
+  | ({ readonly kind: 'CONSOLIDATION_CUT' } & CognitionWorkshopConsolidationCutRecord)
   | {
       readonly kind: 'MODEL_CALL';
       readonly modelCallId: string;
-      readonly role: 'INTERPRETATION';
+      readonly callKind: 'INTERPRETATION' | 'CONSOLIDATION';
+      readonly consolidationJudgment: CognitionWorkshopModelCallRecord['consolidationJudgment'];
       readonly modelProfileFingerprint: string | null;
       readonly attempt: number;
       readonly durationMs: number;
@@ -289,7 +312,7 @@ export interface CognitionWorkshopDetail {
     readonly requestIdFingerprint: string | null;
   };
   readonly operation: {
-    readonly kind: CognitionOperationRecord['triggerKind'];
+    readonly kind: CognitionOperationRecord['operationKind'];
     readonly state: CognitionOperationRecord['state'];
     readonly attempt: number;
     readonly createdAtMs: number;

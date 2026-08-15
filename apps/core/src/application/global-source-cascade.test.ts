@@ -76,7 +76,8 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
     requestIdFingerprint: null,
   });
   repository.insertOperation({
-    operationId: 'seed-operation', triggerId: 'seed-trigger', state: 'completed', inputDigest: 'seed',
+    operationId: 'seed-operation', operationKind: 'INTERPRETATION',
+    triggerId: 'seed-trigger', state: 'completed', inputDigest: 'seed',
     permissionSnapshot: null, interpretationRounds: 0, retryCount: 0, nextRunAtMs: null,
     waitingDeadlineMs: null, lastErrorCode: null, claimToken: null, claimedAtMs: null,
     leaseUntilMs: null, resultRevisionId: null, failureCode: null, createdAtMs: 2,

@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_03A_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0018 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_03B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0019 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -598,3 +598,32 @@ standing：`P2_03A_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
 - actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片为 P2-03B，在本记录点尚未开始。
+
+## P2-03B：Consolidation cut 与严格 judgment owner
+
+standing：`P2_03B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0019 / CONNECTOR_V13`
+
+### 分母、owner 与重构裁决
+
+- requirement：在既有 Cognition owner 内以固定 2—8 个 current heads 形成 immutable consolidation cut，经 `COGNITION_CONSOLIDATION` exact remote DataUse、active LLM profile 与全部 drift fence 后，只产出严格 `NO_CHANGE` 或 `PROPOSE` judgment；后者仍进入既有 interpretation/proposal/admission/current-head 责任链，不能直接写 head、合并或建立第二状态机。
+- 完整审核先冻结十二类根因：cut/head/evidence/delete/grant/profile identity、DENY 动静态并集与硬上限、allowed influence 交集、pre/post-egress 与 commit-time drift、SourceRevision/CognitionRevision 类型边界、终态原因可见性、Workshop operation/cut/judgment 投影、restore reconciliation、性能分母和旧单 purpose 静态门。
+- 裁决：对现有 Cognition operation 与 automatic worker 做有界重构。consolidation 复用 `cg_operations`、owner-local work lane、唯一 `cg_distillation_states` cursor、existing proposal/admission/head owner；只新增 immutable cut fact，不新增 cursor、job、coverage、merge 或 read/write owner。
+
+### 实现、迁移与清理
+
+- `0019_cognition_consolidation_operation.sql` 把 `cg_operations` 明确为 `INTERPRETATION / CONSOLIDATION` 两类 operation，保留命名 historical model role，并新增 immutable `cg_consolidation_cuts`；heads 2—8、evidence spans 1—16、allowed influences 1—5、DENY revisions ≤64 均由 schema 与应用层双重约束，cut 禁止 UPDATE。
+- episode close 在现有原子 transaction 中调度 consolidation；request 冻结 head/evidence/delete generation、profile、grant、destination/capability/credential、allowed influence 与 DENY union。egress 前、response 后、apply 前分别重验；任一 head/evidence/delete/profile/grant drift 使整 cut terminal stale，零 interpretation/proposal/head 业务写入。DENY 超界不截断、不调用模型。
+- production OpenAI-compatible adapter 使用冻结 revision ids 与严格 judgment schema；`NO_CHANGE` 必须零 interpretation，`PROPOSE` 必须至少一个。返回内容只有通过 post-response fence 后才能进入 persistence；retry 在 grant 改变后不会产生第二次 egress。
+- Workshop 只读 operation kind、immutable cut counts/ids、strict judgment 与 content-free failure code，并纳入 FTS；不展示 evidence body。backup/restore 丢弃 in-flight operation 但保留 immutable cut。旧 `model_role` 活动语义、单-purpose 静态门、第二 distillation-state repository 实现与失真测试 fixture 均在原 owner 清理或抽取，没有 compatibility wrapper、fallback、TODO/FIXME/HACK、废弃注释或孤岛 export。
+
+### 验证（2026-08-15，本地隔离环境）
+
+- `pnpm test`：Connector 73/73、Core 727/727、Control Center 109/109，共 909/909；四 package build、strict typecheck 与 bundle 7/7 PASS。
+- `pnpm check:p1-global-invariants`：静态自测 21/21；P2 adverse 30 个 executable files，Core 259 + Web 18；29/29 semantic mutation killed；active migration `0001`—`0019` 连续，production file size ratchet PASS。
+- owner/adverse 覆盖 pre-model head drift 零 egress、post-response head/evidence/grant/profile/delete drift 零业务写入、late DENY growth 整 cut stale、64 hard bound、allowed-influence intersection、restart/retry、严格 judgment、SourceRevision exact boundary、restore discard/retain 与 Workshop stable projection。
+- `pnpm test:e2e`：Chromium 53/53（4.9m，单 worker，无 retry/skip）。`pnpm test:performance:p2-consolidation` 在 4096 heads / 512 immutable cuts 下 381ms；P2 hybrid 10k/100k、2/8 GiB backup、300k Source、Context、250k projection、200k Hive 与 Chromium 4/4 全门通过，阈值未提高。完整性能聚合首轮仅 Sources event-loop p99 在高系统负载下 52.658ms 超过 50ms；未放宽门，隔离重跑完整 Source 分母 p99 45.646ms，联合链 48.529ms，通过原门。
+
+### 未改变的外部边界
+
+- 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
+- actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片为 P2-03C，在本记录点尚未开始。

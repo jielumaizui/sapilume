@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import {
+  COGNITION_CONSOLIDATION_MAX_DENIED_AGENTS,
+} from '../../../modules/cognition/cognition-consolidation-contract.js';
+import {
   COGNITION_ORGANIZATION_CURSOR_MAX_CHARS,
   COGNITION_ORGANIZATION_PAGE_MAX,
 } from '../../../modules/cognition/cognition-organization-contract.js';
@@ -12,6 +15,7 @@ import {
 } from '@sapilume/contracts/cognition-command-contract';
 import {
   CognitionOperationStateSchema,
+  CognitionOperationKindSchema,
   CognitionTriggerKindSchema,
   ExplicitCommandResultSchema,
 } from '../../../modules/cognition/cognition-contract.js';
@@ -93,13 +97,24 @@ const WorkshopArtifactSchema = z.discriminatedUnion('kind', [
   }).strict(),
   z.object({
     kind: z.literal('MODEL_CALL'), modelCallId: WorkshopIdSchema,
-    role: z.literal('INTERPRETATION'),
+    callKind: z.enum(['INTERPRETATION', 'CONSOLIDATION']),
+    consolidationJudgment: z.object({
+      decision: z.enum(['NO_CHANGE', 'PROPOSE']), reasonCode: z.string().min(1).max(256),
+    }).strict().nullable(),
     modelProfileFingerprint: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
     attempt: z.number().int().nonnegative(), durationMs: z.number().int().nonnegative(),
     outcome: z.enum(['SUCCEEDED', 'TRANSIENT_FAILURE', 'PERMANENT_FAILURE', 'ABORTED']),
     inputTokenCount: z.number().int().nonnegative().nullable(),
     outputTokenCount: z.number().int().nonnegative().nullable(),
     costMicrounits: z.number().int().nonnegative().nullable(),
+  }).strict(),
+  z.object({
+    kind: z.literal('CONSOLIDATION_CUT'), cutId: WorkshopIdSchema, episodeId: WorkshopIdSchema,
+    cutSeq: z.number().int().min(1), inputRevisionIds: z.array(WorkshopIdSchema).min(2).max(8),
+    evidenceSpanIds: z.array(WorkshopIdSchema).min(1).max(16),
+    allowedInfluence: z.array(AllowedInfluenceSchema).min(1).max(5),
+    deniedAgentIds: z.array(WorkshopIdSchema).max(COGNITION_CONSOLIDATION_MAX_DENIED_AGENTS),
+    createdAtMs: z.number().int().nonnegative(),
   }).strict(),
   z.object({
     kind: z.literal('INTERPRETATION'), interpretationId: WorkshopIdSchema,
@@ -150,7 +165,7 @@ export const WorkshopDetailResponseSchema = z.object({
     requestIdFingerprint: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
   }).strict(),
   operation: z.object({
-    kind: CognitionTriggerKindSchema, state: CognitionOperationStateSchema,
+    kind: CognitionOperationKindSchema, state: CognitionOperationStateSchema,
     attempt: z.number().int().min(1), createdAtMs: z.number().int().nonnegative(),
     startedAtMs: z.number().int().nonnegative().nullable(),
     finishedAtMs: z.number().int().nonnegative().nullable(),

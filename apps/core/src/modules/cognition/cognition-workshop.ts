@@ -22,6 +22,7 @@ const CursorSchema = z.object({
   snapshot: z.object({
     episodeHighRowId: RowIdSchema,
     coverageWindowHighRowId: RowIdSchema,
+    consolidationCutHighRowId: RowIdSchema,
     modelCallHighRowId: RowIdSchema,
     interpretationHighRowId: RowIdSchema,
     proposalHighRowId: RowIdSchema,
@@ -110,7 +111,7 @@ export class CognitionWorkshop {
         requestIdFingerprint: operation.requestIdFingerprint,
       },
       operation: {
-        kind: operation.triggerKind,
+        kind: operation.operationKind,
         state: operation.state,
         attempt,
         createdAtMs: operation.createdAtMs,
@@ -133,11 +134,14 @@ export class CognitionWorkshop {
             return { kind: artifact.kind, ...artifact.record };
           case 'COVERAGE_WINDOW':
             return { kind: artifact.kind, ...artifact.record };
+          case 'CONSOLIDATION_CUT':
+            return { kind: artifact.kind, ...artifact.record };
           case 'MODEL_CALL':
             return {
               kind: artifact.kind,
               modelCallId: artifact.record.modelCallId,
-              role: artifact.record.modelRole,
+              callKind: artifact.record.callKind,
+              consolidationJudgment: artifact.record.consolidationJudgment,
               modelProfileFingerprint: artifact.record.modelProfileFingerprint,
               attempt: artifact.record.httpAttempts,
               durationMs: artifact.record.latencyMs,

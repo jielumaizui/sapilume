@@ -447,6 +447,9 @@ export class CognitionAutomaticWorker {
             close: boundaryReview.decision === 'CLOSE',
             updatedAtMs: now,
           });
+          if (boundaryReview.decision === 'CLOSE') {
+            this.owner.scheduleConsolidation(plan.episodeId, state.subjectKey, now);
+          }
         }
         if (!waiting) {
           const contiguous = state.subjectKind === 'CONVERSATION_STREAM'

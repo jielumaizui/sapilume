@@ -35,6 +35,7 @@ export interface CognitionOrchestrationOwnerPort {
     priority: number,
     sourceRevisionId: string | null,
   ): string;
+  scheduleConsolidation(episodeId: string, subjectKey: string, nowMs: number): readonly string[];
   readLexicalProjection(revisionId: string): CognitionLexicalProjection | null;
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean;
 }

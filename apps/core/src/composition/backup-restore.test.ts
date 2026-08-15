@@ -93,9 +93,23 @@ describe('global backup restore reconciliation', () => {
       (trigger_id,kind,source_id,source_revision_id,request_id_fingerprint,target_span_refs_json,
        context_span_refs_json,observed_deletion_generation,processor_version,priority,subject_key,window_plan_json,created_at_ms)
       VALUES ('trigger-1','AUTOMATIC_WINDOW','source-1','revision-1',NULL,'[]','[]',0,'v1',0,NULL,NULL,1)`);
+    archive.db.run(`INSERT INTO cg_distillation_states
+      (subject_key,subject_kind,processor_version,created_at_ms,updated_at_ms)
+      VALUES ('restore-subject','CONVERSATION_STREAM','v1',1,1)`);
+    archive.db.run(`INSERT INTO cg_conversation_episodes
+      (episode_id,subject_key,episode_seq,status,start_seq,end_seq,boundary_reason_code,
+       open_claim_span_refs_json,processor_version,created_at_ms,updated_at_ms,closed_at_ms)
+      VALUES ('restore-episode','restore-subject',1,'CLOSED',1,1,'RESTORE_TEST','[]','v1',1,1,1)`);
     archive.db.run(`INSERT INTO cg_operations
-      (operation_id,trigger_id,state,input_digest,priority,created_at_ms,updated_at_ms)
-      VALUES ('operation-1','trigger-1','received','digest',0,1,1)`);
+      (operation_id,operation_kind,trigger_id,state,input_digest,priority,created_at_ms,updated_at_ms)
+      VALUES ('operation-1','CONSOLIDATION','trigger-1','received','sha256:${'d'.repeat(64)}',0,1,1)`);
+    archive.db.run(`INSERT INTO cg_consolidation_cuts
+      (cut_id,operation_id,episode_id,subject_key,cut_seq,cut_digest,input_revision_ids_json,
+       evidence_span_refs_json,allowed_influence_json,denied_agent_ids_json,created_at_ms)
+      VALUES ('restore-cut','operation-1','restore-episode','restore-subject',1,
+       'sha256:${'d'.repeat(64)}','["cognition-revision-1","other-revision"]',
+       '[{"evidenceSpanId":"restore-span","sourceRevisionId":"revision-1","sourceId":"source-1"}]',
+       '["RETRIEVAL"]','[]',1)`);
     new SqliteCognitionRepository(archive.db, new ReadModelStore(archive.db))
       .insertCognitionWithFirstRevision({
         cognitionId: 'cognition-1',
@@ -182,6 +196,9 @@ describe('global backup restore reconciliation', () => {
     });
     expect(staged.stagingDb.get('SELECT payload FROM se_content_objects')).toEqual({ payload: null });
     expect(staged.stagingDb.get('SELECT state FROM cg_operations')).toEqual({ state: 'discarded_by_restore' });
+    expect(staged.stagingDb.get(
+      `SELECT cut_id AS cutId, operation_id AS operationId FROM cg_consolidation_cuts`,
+    )).toEqual({ cutId: 'restore-cut', operationId: 'operation-1' });
     expect(staged.stagingDb.get(
       `SELECT
          (SELECT count(*) FROM app_cognition_vector_generations) AS generations,

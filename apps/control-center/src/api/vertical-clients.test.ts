@@ -972,7 +972,7 @@ describe('vertical clients F1-02 commands', () => {
         requestIdFingerprint: null,
       },
       operation: {
-        kind: 'EXPLICIT_COMMAND',
+        kind: 'INTERPRETATION',
         state: 'completed',
         attempt: 1,
         createdAtMs: 1,

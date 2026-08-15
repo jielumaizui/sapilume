@@ -179,7 +179,7 @@ describe('sapilume-global-v1 adverse migrations', () => {
        VALUES ('revision-chat', 'source-chat', 1, 'USER_PROMPT_SUBMITTED', 'COMPLETE', 1, 0, 10)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
 
     const representations = database.all<{
       source_revision_id: string;

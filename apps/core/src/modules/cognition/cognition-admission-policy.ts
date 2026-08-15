@@ -176,12 +176,7 @@ export class CognitionAdmissionPolicy {
     return proposalId;
   }
 
-  /**
-   * Applies one decision inside the caller's transaction: the canonical
-   * revision truth, the COMMITTED proposal and the content-free lexical
-   * receipt commit together; the head moves by CAS only. Returns the applied
-   * revision id (null for a NO_CHANGE convergence).
-   */
+  /** Applies one decision atomically; the head moves by CAS. */
   applyProposalDecision(
     operation: CognitionOperationRecord,
     decision: ProposalDecision,
@@ -291,16 +286,7 @@ export class CognitionAdmissionPolicy {
     return decision.revisionId;
   }
 
-  /**
-   * Applies a reinforcement with the F1-07 semantic rebase (design §13.4):
-   * when the head moved underneath this transaction (a window batch mate
-   * reinforced the same cognition), the successor is re-planned onto the
-   * moved head — re-reading it, re-checking that the statement still
-   * converges and re-verifying the basis — at most
-   * `cognition.semantic_rebase.max` times per operation; exhaustion (or a
-   * head that no longer converges) lands the operation in the explicit
-   * conflict state instead of a last-write-wins.
-   */
+  /** Rebase a moved head only while it still converges; otherwise surface a CAS conflict. */
   private applyReinforcementDecision(
     operation: CognitionOperationRecord,
     decision: ProposalDecisionReinforced,
@@ -593,23 +579,25 @@ export class CognitionAdmissionPolicy {
       );
     }
     const spanWindow = new Set(request.spans.map((span) => span.spanId));
-    const revisionWindow = new Set([
-      ...request.spans.map((span) => span.sourceRevisionId),
-      ...request.candidateRevisions.map((candidate) => candidate.revisionId),
-    ]);
+    const revisionWindow = new Set(request.spans.map((span) => span.sourceRevisionId));
     const candidateWindow = new Set(
       request.candidateRevisions.map((candidate) => candidate.revisionId),
     );
     const typeWindow = new Set(request.allowedTypes);
     const content = parsed.data.windowContentResult ?? null;
     const boundary = parsed.data.windowBoundaryReview ?? null;
+    const consolidation = parsed.data.consolidationJudgment ?? null;
     const automatic = request.triggerKind === 'AUTOMATIC_WINDOW';
+    const consolidating = request.triggerKind === 'CONSOLIDATION';
     const boundaryExpected = request.windowBoundaryConstraint !== undefined;
     const waiting = boundary?.decision === 'WAIT_FOR_CONTEXT';
     if (
       automatic !== (content !== null) ||
+      consolidating !== (consolidation !== null) ||
       boundaryExpected !== (boundary !== null) ||
-      (!automatic && parsed.data.interpretations.length === 0) ||
+      (!automatic && !consolidating && parsed.data.interpretations.length === 0) ||
+      (consolidating && (consolidation?.decision === 'PROPOSE') !==
+        (parsed.data.interpretations.length > 0)) ||
       (request.windowBoundaryConstraint === 'MUST_KEEP_OPEN' && boundary?.decision !== 'KEEP_OPEN') ||
       (boundary !== null &&
         boundary.openClaimSpanIds.some((spanId) => !spanWindow.has(spanId))) ||
@@ -651,15 +639,28 @@ export class CognitionAdmissionPolicy {
     round: number,
     candidates: readonly CognitionModelCandidateRevision[],
   ): CognitionModelRequest {
-    const allowedTypes = [
-      ...new Set(
-        bundle.spans.flatMap((span) => [...SOURCE_ROLE_ALLOWED_TYPES[span.role]]),
-      ),
-    ];
+    const sourceAllowedTypes = [...new Set(bundle.spans.flatMap(
+      (span) => [...SOURCE_ROLE_ALLOWED_TYPES[span.role]],
+    ))];
+    const cut = operation.operationKind === 'CONSOLIDATION'
+      ? this.dependencies.repository.getConsolidationCut(operation.operationId)
+      : null;
+    if (operation.operationKind === 'CONSOLIDATION' && cut === null) {
+      throw new CognitionStateCorrupt();
+    }
+    const influenceCaps = Object.fromEntries(
+      Object.entries(TYPE_ALLOWED_INFLUENCE).map(([type, values]) => [
+        type,
+        cut === null ? values : values.filter((value) => cut.allowedInfluence.includes(value)),
+      ]),
+    ) as typeof TYPE_ALLOWED_INFLUENCE;
+    const allowedTypes = sourceAllowedTypes.filter((type) => influenceCaps[type].length > 0);
     return {
       requestId: `${operation.operationId}:${round}`,
       referenceTimeMs: operation.createdAtMs,
-      triggerKind: operation.triggerKind === 'AUTOMATIC_WINDOW' ? 'AUTOMATIC_WINDOW' : 'EXPLICIT_COMMAND',
+      triggerKind: operation.operationKind === 'CONSOLIDATION'
+        ? 'CONSOLIDATION' : operation.triggerKind === 'AUTOMATIC_WINDOW'
+          ? 'AUTOMATIC_WINDOW' : 'EXPLICIT_COMMAND',
       spans: bundle.spans.map((span) => {
         const role = this.modelRoleFor(span.role);
         if (role === null) {
@@ -671,9 +672,7 @@ export class CognitionAdmissionPolicy {
           capturedAtMs: span.capturedAtMs,
           receivedAtMs: span.receivedAtMs,
         });
-        if (!evidenceTime.success) {
-          throw new CognitionStateCorrupt();
-        }
+        if (!evidenceTime.success) throw new CognitionStateCorrupt();
         return {
           spanId: span.evidenceSpanId,
           sourceRevisionId: span.sourceRevisionId,
@@ -684,7 +683,7 @@ export class CognitionAdmissionPolicy {
       }),
       candidateRevisions: [...candidates],
       allowedTypes,
-      allowedInfluenceCaps: TYPE_ALLOWED_INFLUENCE,
+      allowedInfluenceCaps: influenceCaps,
       windowBoundaryConstraint:
         operation.triggerKind === 'AUTOMATIC_WINDOW' &&
         operation.windowPlan !== null && operation.windowPlan.episodeId !== null
@@ -697,6 +696,7 @@ export class CognitionAdmissionPolicy {
               operation: command.kind as 'REMEMBER' | 'DISTILL',
               commandText: command.commandText,
             },
+      consolidationRevisionIds: cut?.inputRevisionIds,
     };
   }
 
@@ -734,7 +734,7 @@ export class CognitionAdmissionPolicy {
     const now = Date.now();
     this.dependencies.repository.transitionOperation(operation.operationId, claimToken, {
       state: finalization.state,
-      failureCode: finalization.state === 'failed' ? finalization.detailCode : null,
+      failureCode: finalization.state === 'completed' ? null : finalization.detailCode,
       resultRevisionId: finalization.resultRevisionId ?? null,
       terminalAtMs: now,
       nextRunAtMs: null,

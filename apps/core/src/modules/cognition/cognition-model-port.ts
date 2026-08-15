@@ -14,6 +14,7 @@ import {
   type ProposedCognitionType,
   type TemporalValidity,
 } from './cognition-domain-contract.js';
+import { CognitionConsolidationJudgmentSchema } from './cognition-consolidation-contract.js';
 
 /**
  * CognitionModelPort (detailed design §9.3, implementation plan §9.3): the
@@ -51,6 +52,7 @@ export type CognitionModelEvidenceTime = z.infer<typeof CognitionModelEvidenceTi
 export const CognitionModelTriggerKindSchema = z.enum([
   'EXPLICIT_COMMAND',
   'AUTOMATIC_WINDOW',
+  'CONSOLIDATION',
   'USER_REVISION',
   'PROFILE_SMOKE',
 ]);
@@ -101,6 +103,8 @@ export interface CognitionModelRequest {
   /** Owner-proven native boundary fact for automatic windows. */
   readonly windowBoundaryConstraint?: 'MAY_CLOSE' | 'MUST_KEEP_OPEN' | undefined;
   readonly explicitCommand?: CognitionModelExplicitCommand | undefined;
+  /** Exact current-head identities frozen by one owner-local consolidation cut. */
+  readonly consolidationRevisionIds?: readonly string[] | undefined;
 }
 
 export interface CognitionModelCallOptions {
@@ -225,6 +229,7 @@ export const CognitionInterpretationBatchSchema = z
       .max(COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS),
     windowContentResult: CognitionWindowContentResultSchema.nullable().optional(),
     windowBoundaryReview: CognitionWindowBoundaryReviewSchema.nullable().optional(),
+    consolidationJudgment: CognitionConsolidationJudgmentSchema.nullable().optional(),
   })
   .strict();
 export type CognitionInterpretationBatch = z.infer<typeof CognitionInterpretationBatchSchema>;

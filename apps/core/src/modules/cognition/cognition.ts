@@ -32,6 +32,7 @@ import type { CognitionDependencies } from './cognition-dependencies.js';
 import { CognitionExplicitCoordinator } from './cognition-explicit-coordinator.js';
 import { CognitionDirectCommandCoordinator } from './cognition-direct-command-coordinator.js';
 import { CognitionAutomaticWorker } from './cognition-automatic-worker.js';
+import { CognitionConsolidationWorker, scheduleConsolidationCuts } from './cognition-consolidation-worker.js';
 import { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import { CognitionRelationPolicy } from './cognition-relation-policy.js';
 import { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
@@ -45,9 +46,7 @@ import type {
   CognitionOrganizationView,
   CognitionTopic,
 } from './cognition-organization-contract.js';
-import {
-  type CognitionOrchestrationOwnerPort,
-} from './cognition-orchestration-internals.js';
+import type { CognitionOrchestrationOwnerPort } from './cognition-orchestration-internals.js';
 
 export type { CognitionDependencies } from './cognition-dependencies.js';
 import type {
@@ -92,8 +91,6 @@ export type {
   CognitionModelResolution,
   CognitionTerminalFailure,
 } from './cognition-persistence-contract.js';
-
-
 export {
   COGNITION_CONFIGURATION_KEY_LIST,
   COGNITION_INTERPRETATION_MAX_ROUNDS_KEY,
@@ -107,12 +104,6 @@ export {
   type CognitionConfigurationKey,
   type CognitionConfigurationView,
 } from './cognition-configuration.js';
-
-
-// ---------------------------------------------------------------------------
-// Cognition: the explicit command pipeline and the MODEL lane owner
-// ---------------------------------------------------------------------------
-
 /**
  * Cognition (detailed design §9, implementation plan §11 F1-05): the single
  * owner of cg_* truth. Browser, Codex MCP and Hook-detected explicit intent
@@ -130,6 +121,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   private readonly relations: CognitionRelationPolicy;
   private readonly admission: CognitionAdmissionPolicy;
   private readonly automatic: CognitionAutomaticWorker;
+  private readonly consolidation: CognitionConsolidationWorker;
   private readonly direct: CognitionDirectCommandCoordinator;
   private readonly explicit: CognitionExplicitCoordinator;
   private readonly organization: CognitionOrganization;
@@ -140,6 +132,9 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       ensureSubject: (ref) => this.ensureSubject(ref),
       insertAutomaticOperation: (subjectKey, priority, sourceRevisionId) =>
         this.insertAutomaticOperation(subjectKey, priority, sourceRevisionId),
+      scheduleConsolidation: (episodeId, subjectKey, nowMs) => scheduleConsolidationCuts(
+        dependencies, episodeId, subjectKey, nowMs,
+      ),
       readLexicalProjection: (revisionId) => this.readLexicalProjection(revisionId),
       renewClaim: (claim, leaseUntilMs) => this.renewClaim(claim, leaseUntilMs),
     };
@@ -157,6 +152,12 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       this.relations,
       this.provenance,
     );
+    this.consolidation = new CognitionConsolidationWorker(
+      dependencies,
+      this.admission,
+      this.relations,
+      this.provenance,
+    );
     this.direct = new CognitionDirectCommandCoordinator(
       dependencies,
       this.admission,
@@ -166,6 +167,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       owner,
       this.admission,
       this.automatic,
+      this.consolidation,
       this.direct,
       this.relations,
       this.provenance,
@@ -193,8 +195,6 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   ): CognitionCollection {
     return this.organization.createCollection(displayName, cognitionId, idempotencyKey);
   }
-
-
   removeCollectionItem(collectionId: string, cognitionId: string): void {
     this.organization.removeCollectionItem(collectionId, cognitionId);
   }
@@ -247,6 +247,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     });
     this.dependencies.repository.insertOperation({
       operationId: input.operationId,
+      operationKind: 'INTERPRETATION',
       triggerId,
       state: 'completed',
       inputDigest: `sha256:${input.inputDigest}`,
@@ -330,6 +331,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       });
       this.dependencies.repository.insertOperation({
         operationId,
+        operationKind: 'INTERPRETATION',
         triggerId,
         state: 'received',
         inputDigest: `sha256:${createHash('sha256')
@@ -585,6 +587,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     });
     this.repository.insertOperation({
       operationId,
+      operationKind: 'INTERPRETATION',
       triggerId,
       state: 'received',
       inputDigest: `sha256:${createHash('sha256').update(subjectKey, 'utf8').digest('hex')}`,

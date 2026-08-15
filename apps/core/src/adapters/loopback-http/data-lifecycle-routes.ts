@@ -20,7 +20,10 @@ import {
   AgentRegistrationUnknown,
   ModelProfileUnknown,
 } from '../../modules/user-control/user-control.js';
-import { COGNITION_INTERPRETATION_MODEL_PURPOSE } from '../../modules/cognition/cognition-contract.js';
+import {
+  COGNITION_CONSOLIDATION_MODEL_PURPOSE,
+  COGNITION_INTERPRETATION_MODEL_PURPOSE,
+} from '../../modules/cognition/cognition-contract.js';
 import {
   EMBEDDING_INDEX_MODEL_PURPOSE,
   EMBEDDING_QUERY_MODEL_PURPOSE,
@@ -29,7 +32,10 @@ import { modelDestinationFingerprint } from '../../support/model-destination-fin
 import type { ModelRole } from '../../modules/user-control/user-control-contract.js';
 
 export function modelPurposesForProfileRole(role: ModelRole): readonly string[] {
-  if (role === 'LLM') return [COGNITION_INTERPRETATION_MODEL_PURPOSE];
+  if (role === 'LLM') return [
+    COGNITION_INTERPRETATION_MODEL_PURPOSE,
+    COGNITION_CONSOLIDATION_MODEL_PURPOSE,
+  ];
   if (role === 'EMBEDDING') return [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE];
   return [];
 }

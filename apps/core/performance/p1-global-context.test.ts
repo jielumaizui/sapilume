@@ -126,6 +126,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   });
   cognitionRepository.insertOperation({
     operationId: 'performance-operation',
+    operationKind: 'INTERPRETATION',
     triggerId: 'performance-trigger',
     state: 'completed',
     inputDigest: 'performance',

@@ -61,7 +61,8 @@ export function createGlobalCognitionTestHarness() {
       createdAtMs: 1, requestIdFingerprint: null, subjectKey: null,
     });
     repository.insertOperation({
-      operationId: 'operation-1', triggerId: 'trigger-1', state: 'applying',
+      operationId: 'operation-1', operationKind: 'INTERPRETATION',
+      triggerId: 'trigger-1', state: 'applying',
       inputDigest: 'input-digest', permissionSnapshot: null, interpretationRounds: 1, retryCount: 0,
       nextRunAtMs: null, waitingDeadlineMs: null, lastErrorCode: null, claimToken: 'claim-1',
       claimedAtMs: 1, leaseUntilMs: 10, resultRevisionId: null, failureCode: null,

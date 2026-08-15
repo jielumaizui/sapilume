@@ -128,6 +128,7 @@ function artifactKey(artifact: WorkshopArtifact): string {
   switch (artifact.kind) {
     case 'EPISODE': return `${artifact.kind}:${artifact.episodeId}`;
     case 'COVERAGE_WINDOW': return `${artifact.kind}:${artifact.segmentId}`;
+    case 'CONSOLIDATION_CUT': return `${artifact.kind}:${artifact.cutId}`;
     case 'MODEL_CALL': return `${artifact.kind}:${artifact.modelCallId}`;
     case 'INTERPRETATION': return `${artifact.kind}:${artifact.interpretationId}`;
     case 'PROPOSAL': return `${artifact.kind}:${artifact.proposalId}`;
@@ -158,7 +159,7 @@ function WorkshopArtifactRow({
   artifact: WorkshopArtifact;
   locale: 'en' | 'zh';
 }) {
-  if (artifact.kind === 'EPISODE' || artifact.kind === 'COVERAGE_WINDOW') {
+  if (artifact.kind === 'EPISODE' || artifact.kind === 'COVERAGE_WINDOW' || artifact.kind === 'CONSOLIDATION_CUT') {
     return <WorkshopTimelineArtifactRow artifact={artifact} locale={locale} />;
   }
   return <InspectableWorkshopArtifactRow artifact={artifact} locale={locale} />;
@@ -166,7 +167,7 @@ function WorkshopArtifactRow({
 
 type WorkshopTimelineArtifact = Extract<
   WorkshopArtifact,
-  { readonly kind: 'EPISODE' | 'COVERAGE_WINDOW' }
+  { readonly kind: 'EPISODE' | 'COVERAGE_WINDOW' | 'CONSOLIDATION_CUT' }
 >;
 
 const TIMELINE_LABELS_ZH: Readonly<Record<string, string>> = {
@@ -207,6 +208,16 @@ export function WorkshopTimelineArtifactRow({
       </p>
     );
   }
+  if (artifact.kind === 'CONSOLIDATION_CUT') {
+    return (
+      <p data-workshop-artifact="consolidation-cut">
+        {locale === 'zh' ? '整合切片' : 'Consolidation cut'} #{artifact.cutSeq} · {' '}
+        {locale === 'zh' ? '输入认知' : 'input revisions'} {artifact.inputRevisionIds.length} · {' '}
+        {locale === 'zh' ? '证据片段' : 'evidence spans'} {artifact.evidenceSpanIds.length} · {' '}
+        {artifact.allowedInfluence.join(', ')} · DENY {artifact.deniedAgentIds.length}
+      </p>
+    );
+  }
   return (
     <p data-workshop-artifact="coverage-window">
       {locale === 'zh' ? '覆盖窗口' : 'Coverage window'} · {' '}
@@ -232,7 +243,8 @@ function InspectableWorkshopArtifactRow({
     case 'MODEL_CALL':
       return (
         <p>
-          {locale === 'zh' ? '模型调用' : 'Model call'} · {artifact.outcome} · {artifact.durationMs}ms · {' '}
+          {locale === 'zh' ? '模型调用' : 'Model call'} · {artifact.callKind} · {artifact.outcome} · {artifact.durationMs}ms · {' '}
+          {artifact.consolidationJudgment === null ? '' : `${artifact.consolidationJudgment.decision}/${artifact.consolidationJudgment.reasonCode} · `}
           attempt {artifact.attempt} · {artifact.modelProfileFingerprint ?? '—'} · {' '}
           tokens {artifact.inputTokenCount ?? '—'}/{artifact.outputTokenCount ?? '—'} · {' '}
           cost {artifact.costMicrounits ?? '—'} μ

@@ -15,12 +15,17 @@ import type {
   CognitionChannel,
   CognitionCommandKind,
   CognitionOperationState,
+  CognitionOperationKind,
   CognitionPermissionSnapshot,
   CognitionTargetHint,
   CognitionTargetSpanRef,
   ExplicitCommandResult,
   CognitionTriggerKind,
 } from './cognition-contract.js';
+import type {
+  CognitionConsolidationJudgment,
+  CognitionConsolidationPersistence,
+} from './cognition-consolidation-contract.js';
 import type {
   ApplicabilityProfile,
   AllowedInfluence,
@@ -32,11 +37,6 @@ import type {
   TemporalValidity,
 } from './cognition-domain-contract.js';
 import type { CognitionModelPort } from './cognition-model-port.js';
-
-// ---------------------------------------------------------------------------
-// Cognition persistence seam: record shapes and the repository interface.
-// Implementations may only mutate cg_* state.
-// ---------------------------------------------------------------------------
 
 export interface CognitionTriggerInsert {
   readonly triggerId: string;
@@ -53,6 +53,7 @@ export interface CognitionTriggerInsert {
 
 export interface CognitionOperationInsert {
   readonly operationId: string;
+  readonly operationKind: CognitionOperationKind;
   readonly triggerId: string;
   readonly state: CognitionOperationState;
   readonly inputDigest: string;
@@ -90,9 +91,9 @@ export interface CognitionExplicitCommandInsert {
   readonly finalizedAtMs: number | null;
 }
 
-/** The operation row joined with its trigger facts. */
 export interface CognitionOperationRecord {
   readonly operationId: string;
+  readonly operationKind: CognitionOperationKind;
   readonly triggerId: string;
   readonly state: CognitionOperationState;
   readonly inputDigest: string;
@@ -185,13 +186,14 @@ export interface CognitionModelCallInsert {
   readonly status: 'SUCCEEDED' | 'TRANSIENT_FAILURE' | 'PERMANENT_FAILURE' | 'ABORTED';
   readonly errorCode: string | null;
   /** The pipeline call-purpose axis (not a SapilumeModelRole; the profile link is the fingerprint). */
-  readonly modelRole: 'INTERPRETATION';
+  readonly callKind: CognitionOperationKind;
   readonly modelProfileFingerprint: string | null;
   readonly inputTokenCount: number | null;
   readonly outputTokenCount: number | null;
   readonly costMicrounits: number | null;
   readonly windowContentResult: import('./cognition-model-port.js').CognitionWindowContentResult | null;
   readonly windowBoundaryReview: import('./cognition-model-port.js').CognitionWindowBoundaryReview | null;
+  readonly consolidationJudgment: CognitionConsolidationJudgment | null;
   readonly createdAtMs: number;
 }
 
@@ -200,6 +202,7 @@ export interface CognitionSuccessfulModelCallRecord {
   readonly roundNo: number;
   readonly windowContentResult: import('./cognition-model-port.js').CognitionWindowContentResult | null;
   readonly windowBoundaryReview: import('./cognition-model-port.js').CognitionWindowBoundaryReview | null;
+  readonly consolidationJudgment: CognitionConsolidationJudgment | null;
 }
 
 export interface CognitionInterpretationInsert {
@@ -288,10 +291,6 @@ export interface CognitionCommitInsert {
   readonly basisSpanRefs: readonly (CognitionTargetSpanRef & { readonly ordinal: number })[];
   readonly createdAtMs: number;
 }
-
-// ---------------------------------------------------------------------------
-// F1-06: distillation state, coverage segments and revision succession.
-// ---------------------------------------------------------------------------
 
 /** The durable distillation subject row (cg_distillation_states). */
 export interface DistillationStateRecord {
@@ -545,7 +544,7 @@ export interface CognitionRelationCandidateInsert {
   readonly createdAtMs: number;
 }
 
-export interface CognitionRepository {
+export interface CognitionRepository extends CognitionConsolidationPersistence {
   /** Runs the callback inside one database transaction. */
   transact<T>(operation: () => T): T;
   /** Complete incrementally maintained identity used for Source cascade CAS. */

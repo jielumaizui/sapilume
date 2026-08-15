@@ -86,6 +86,7 @@ async function setup() {
   });
   cognition.insertOperation({
     operationId: 'operation-1',
+    operationKind: 'INTERPRETATION',
     triggerId: 'trigger-1',
     state: 'completed',
     inputDigest: 'input-digest',
@@ -130,7 +131,6 @@ async function setup() {
     }],
     createdAtMs: 12,
   });
-
   const sources = new SourceLibraryReadModel(database);
   const workshop = new CognitionWorkshopReadModel(database);
   const hive = new CognitionHiveReadModel(database);
@@ -185,7 +185,6 @@ describe('global Support read models', () => {
       backlogCount: batchSize + 1,
     });
   });
-
   it('holds one projection batch at a time while a runner quantum drains the owner', async () => {
     const { database, store, maintenance } = await setup();
     await drainReadModels(maintenance, 20);
@@ -224,7 +223,6 @@ describe('global Support read models', () => {
       )).toEqual({ count: 0 });
     }
   });
-
   it('projects all four global surfaces from owner identities without request-side writes', async () => {
     const { database, imported, store, sources, workshop, hive, garden, maintenance } = await setup();
     expect(store.status('sources')).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
@@ -570,6 +568,7 @@ describe('global Support read models', () => {
 
     cognition.insertOperation({
       operationId: 'operation-after-snapshot',
+      operationKind: 'INTERPRETATION',
       triggerId: 'trigger-1',
       state: 'failed',
       inputDigest: 'later-input-digest',
@@ -743,6 +742,7 @@ describe('global Support read models', () => {
     });
     cognition.insertOperation({
       operationId: 'operation-0',
+      operationKind: 'INTERPRETATION',
       triggerId: 'trigger-0',
       state: 'completed',
       inputDigest: 'input-digest-0',
