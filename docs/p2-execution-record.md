@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_04B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0024 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_04C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0025 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -783,3 +783,32 @@ standing：`P2_04B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
 - actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片 P2-04C 在本记录点尚未开始。
+
+## P2-04C：Cognition → exact EvidenceSpan packaging
+
+standing：`P2_04C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0025 / CONNECTOR_V13`
+
+### 分母、owner 与重构裁决
+
+- requirement：Reranker 后的每个 Cognition candidate 必须回到实际 SourceRevision/EvidenceSpan；snippet、statement 截断和 DisplayCache 都不能充当 evidence。delete、current-head、source-revision 或可读性 drift 使整个 child stage stale；ContextPack commit 与 Search result 必须在同一 owner snapshot 内完成最终复核。
+- owner/consumer：Cognition 继续唯一拥有 current head 与 immutable evidence links；SourceEvidence 继续唯一拥有 exact span、quote、坐标、hash、Source lifecycle 与 content readability；Context 只拥有无正文的冻结收据与组合时序。Context 与 global Search 共用一个 stateless `ContextEvidencePackager`，UI 通过既有 Source Inspector 打开精确 span。
+- 裁决：删除 Context 的 `inspectContextCandidate` 单条补读与 Search 的 `substr(revision.statement...)` 第二 materialization；不在 Context、Search、wire、UI 或 SQLite 复制 quote，不建立第二 evidence owner、兼容读或临时 wrapper。SourceEvidence 的 bounded exact-read helper 是唯一批量 transport owner。
+
+### 实现、migration 与同切片清理
+
+- `0025_context_exact_evidence_packaging.sql` 为 item 增 `PACKAGED | UNAVAILABLE_HISTORICAL`，旧 pack 默认诚实不可用；normalized receipt 冻结 span/source-revision/source identity、revision/fragment、link/evidence role、byte/line coordinates 与 quote hash，不保存 quote。新 live item 必须显式 PACKAGED，insert trigger 对照 Cognition link 与 SourceEvidence canonical facts，收据与 availability state 均不可变。
+- packager 批量读取 Cognition current heads/links，再以每批最多 100 个 span 调用 SourceEvidence；重复 candidate/link、缺失/额外/重复返回、source-revision mismatch、不可读 span、空证据或单 candidate 超 100 均 fail closed。Context prepare 使用收据，commit 在事务内重新打包并逐字段比较后再做 eligibility final recheck；Search 在同一 readonly transaction 内复核 owner/context/deletion watermark、canonical eligibility count 与 exact packaging。
+- frozen explanation 与 Search wire 共用一个 exact-span schema；live item 必须 1—100 个收据，历史 item 必须 0 个。Context Inspector 的真实 DOM 点击把 `sourceId + evidenceSpanId` 交给既有 Source Inspector，后者由 Source owner 精确读取与聚焦；Search 只显示 exact span 数，不把列表摘要伪装正文。
+- 同切片删除：旧 Cognition inspection port/implementation、Context 的 inspection fallback、Search 的 statement SQL materialization、prepared pack 的手写 sourceIds、重复 wire max 与硬编码 UI 文案均已归零。i18n 与 P2-04C mutation cases 按既有主题清单拆分，使主文件分别回落至 796/737 行；没有废弃注释、孤岛、compatibility 分支、fallback、wrapper 或新 SCC。
+
+### 完整审核、假绿根修与验证（2026-08-16，本地隔离环境）
+
+- 全量审核先冻结后统一根修：两阶段 exact read 的 owner 边界、receipt 完整性/历史诚实性、commit/Search 原子性、quote 泄露、wire 第二上限、UI exact navigation、文件封顶债务与真实 consumer 证据。Search 原测试用手写 packager 桩，绕过 packaging 的 mutation 仍可假绿；已改为真实 SQLite Cognition + SourceEvidence + packager 组合，并新增选择后 content removal → `INDEX_STALE`，未改 mutation 判定或加例外。
+- `pnpm test`：Connector 73/73、Core 809/809、Control Center 127/127，共 1009/1009；strict typecheck、四 package build、bundle checker 7/7、Control Center exact-links 文件 100% coverage、800 行硬门与 `git diff --check` 通过。initial graph 447,991 bytes raw / 139,702 bytes gzip，原预算未提高。
+- `pnpm check:p1-global-invariants`：静态自测 22/22；P2 adverse 44 个 executable files，Core 340 + Web 25；104/104 mutations 在隔离 baseline 后逐项被真实测试杀死。最终静态树 368 files / 1537 dependency edges / 0 SCC / 0 Project / 0 GET write / 0 live legacy / 0 cognition inheritance / 0 >800-line file；active migration `0001`—`0025` 连续。
+- `pnpm test:e2e`：Chromium 55/55（5.1m，单 worker，无 retry/skip）。`pnpm test:performance` 一次未中断完整通过原 corpus/阈值：2/8 GiB backup、10 MiB/300k Source、10k cascade、exact Context、250k projection、200k Hive、Chromium 4/4、P2 consolidation/hybrid/quality。接入真实 SourceEvidence + packager 后 Context normal p50 19.22ms / p95 20.59ms，timeout replacement 1503ms；未缩 corpus、抬阈值或直 seed 最终投影。
+
+### 未改变的外部边界
+
+- 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
+- actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片 P2-04D 在本记录点尚未开始。

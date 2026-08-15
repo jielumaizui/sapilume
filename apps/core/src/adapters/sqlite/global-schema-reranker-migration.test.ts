@@ -106,7 +106,11 @@ describe('migration 0024 remote Reranker', () => {
       );
     `);
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([24]);
+    copyFileSync(
+      join(defaultMigrationsDir, '0024_remote_reranker.sql'),
+      join(v23Directory, '0024_remote_reranker.sql'),
+    );
+    expect(runMigrations(database, v23Directory)).toEqual([24]);
     expect(database.get(
       `SELECT model_role, limits_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-llm'`,
     )).toEqual({

@@ -23,7 +23,6 @@ import {
   type CognitionReadPort,
   type CognitionSubmitReceipt,
   type CognitionTargetSpanRef,
-  type ContextCandidateInspection,
   type CurrentCognitionRevision,
   type DistillationSubjectRef,
 } from './cognition-contract.js';
@@ -669,10 +668,6 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
    */
   readCurrent(revisionIds: readonly string[]): readonly CurrentCognitionRevision[] {
     return this.contextReads.readCurrent(revisionIds);
-  }
-
-  inspectContextCandidate(revisionId: string): ContextCandidateInspection | null {
-    return this.contextReads.inspectCandidate(revisionId);
   }
 
   // ---- OwnerWorkParticipant (MODEL lane) ----

@@ -43,6 +43,8 @@ export function registerContextRoutes(context: ContextRouteContext): void {
           temporalSummary: decision.item.temporalSummary,
           uncertainty: decision.item.uncertainty,
           provenanceHealth: decision.item.provenanceHealth,
+          evidenceState: decision.item.evidenceState,
+          evidenceSpans: decision.item.evidenceSpans,
         },
       })),
     });

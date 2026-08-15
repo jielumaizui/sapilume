@@ -9,6 +9,7 @@ import { EXPORT_STRINGS } from './exports';
 import { NEEDS_ATTENTION_STRINGS } from './needs-attention';
 import { COGNITION_MOC_STRINGS } from './cognition-moc';
 import { COGNITION_QUALITY_STRINGS } from './cognition-quality';
+import { CONTEXT_EVIDENCE_STRINGS } from './context-evidence';
 
 export const STRINGS = {
   ...DIRECTORY_SYNC_STRINGS,
@@ -17,6 +18,7 @@ export const STRINGS = {
   ...NEEDS_ATTENTION_STRINGS,
   ...COGNITION_MOC_STRINGS,
   ...COGNITION_QUALITY_STRINGS,
+  ...CONTEXT_EVIDENCE_STRINGS,
   appName: { zh: 'Sapilume 总控中心', en: 'Sapilume Control Center' },
   appTagline: { zh: '认知，在本机安静生长', en: 'Cognition, growing quietly on your Mac' },
   navigationToday: { zh: '今日', en: 'Today' },

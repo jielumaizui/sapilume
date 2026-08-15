@@ -1,6 +1,5 @@
 import type {
   CognitionTargetSpanRef,
-  ContextCandidateInspection,
   CurrentCognitionRevision,
 } from './cognition-contract.js';
 import type {
@@ -9,6 +8,7 @@ import type {
   CognitionContextHeadRecord,
   CognitionContextRepository,
 } from './cognition-context-read-port.js';
+import { readExactEvidenceSpans } from '../source-evidence/read-exact-evidence-spans.js';
 
 /** Current-head judgment plus dynamic BASIS readability; no suspension/cache truth. */
 export class CognitionContextReadFacade {
@@ -44,30 +44,13 @@ export class CognitionContextReadFacade {
     ));
   }
 
-  inspectCandidate(revisionId: string): ContextCandidateInspection | null {
-    const head = this.dependencies.repository.getRevisionHead(revisionId);
-    if (head === null) return null;
-    if (!head.isCurrentHead || head.lifecycle !== 'ACTIVE') {
-      return {
-        kind: 'EXCLUDED',
-        cognitionId: head.cognitionId,
-        revisionId: head.revisionId,
-        reasonCode: 'EXCLUDED_RETRACTED',
-      };
-    }
-    const links = this.dependencies.repository.listRevisionEvidenceRefs(revisionId);
-    const refsBySpan = this.resolveRefs(links.map((link) => link.evidenceSpanId));
-    const conflicted = this.dependencies.repository.listConflictedRevisionIds([revisionId]).length > 0;
-    return { kind: 'CURRENT', revision: this.toCurrentRevision(head, links, refsBySpan, conflicted) };
-  }
-
   private resolveRefs(spanIds: readonly string[]): ReadonlyMap<string, CognitionTargetSpanRef> {
     if (spanIds.length === 0) return new Map();
-    const spans = this.dependencies.sourceEvidence.read({
-      mode: 'EXACT_SPANS',
-      purpose: 'AUTOMATIC_COVERAGE',
-      evidenceSpanIds: [...new Set(spanIds)],
-    }).spans;
+    const spans = readExactEvidenceSpans(
+      this.dependencies.sourceEvidence,
+      'CONTEXT_ELIGIBILITY',
+      [...new Set(spanIds)],
+    );
     return new Map(spans.filter((span) => span.eligibleForContext).map((span) => [span.evidenceSpanId, {
       evidenceSpanId: span.evidenceSpanId,
       sourceRevisionId: span.sourceRevisionId,
@@ -109,6 +92,7 @@ export class CognitionContextReadFacade {
       conflictNotice: conflicted ? 'CONFLICTING_CURRENT_COGNITION' : null,
       revisionCreatedAtMs: head.revisionCreatedAtMs,
       sourceIds: [...new Set(validRefs.map((ref) => ref.sourceId))],
+      evidenceRefs: links.map((link) => ({ ...link })),
     };
   }
 }

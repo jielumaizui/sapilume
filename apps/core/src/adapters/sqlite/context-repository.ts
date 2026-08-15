@@ -5,6 +5,7 @@ import {
   parseDataUseScopeJson,
 } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { SqliteDatabase } from './database.js';
+import { CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX } from '../../modules/context/context-contract.js';
 import type {
   ContextExplanationSummary,
   ContextPackExplanation,
@@ -19,6 +20,15 @@ import {
   canonicalRetrievalRerankReceiptJson,
   parseRetrievalRerankReceiptJson,
 } from '../../modules/context/retrieval-rerank-receipt.js';
+
+function evidenceReceiptShapeIsValid(
+  state: ContextPackItem['evidenceState'],
+  spans: ContextPackItem['evidenceSpans'],
+): boolean {
+  return state === 'PACKAGED'
+    ? spans.length >= 1 && spans.length <= CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX
+    : spans.length === 0;
+}
 
 /** Context persistence plus its atomic final reads from canonical owner facts. */
 export class SqliteContextRepository implements ContextRepository {
@@ -108,6 +118,11 @@ export class SqliteContextRepository implements ContextRepository {
     ) {
       throw new ContextStateCorrupt();
     }
+    if (prepared.items.some((item) =>
+      item.evidenceState !== 'PACKAGED' ||
+      !evidenceReceiptShapeIsValid(item.evidenceState, item.evidenceSpans))) {
+      throw new ContextStateCorrupt();
+    }
     this.db.run(
       `INSERT INTO ct_context_packs (
          pack_id, pack_identity, request_identity, run_id, agent_registration_id,
@@ -167,8 +182,9 @@ export class SqliteContextRepository implements ContextRepository {
         `INSERT INTO ct_context_pack_items (
            pack_id, ordinal, cognition_id, cognitive_revision_id, cognition_type,
            statement, applicability_summary, allowed_influence_json, temporal_summary,
-           uncertainty, conflict_notice, provenance_health, inclusion_codes_json
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           uncertainty, conflict_notice, provenance_health, inclusion_codes_json,
+           evidence_state
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         prepared.packId,
         ordinal,
         item.cognitionId,
@@ -182,9 +198,38 @@ export class SqliteContextRepository implements ContextRepository {
         item.conflictNotice,
         item.provenanceHealth,
         JSON.stringify(item.inclusionCodes),
+        item.evidenceState,
       );
+      for (const [evidenceOrdinal, span] of item.evidenceSpans.entries()) {
+        this.db.run(
+          `INSERT INTO ct_context_pack_evidence_spans (
+             pack_id, item_ordinal, evidence_ordinal, evidence_span_id,
+             source_revision_id, source_id, revision_seq, fragment_ordinal,
+             evidence_role, link_role, link_ordinal, start_utf8_byte,
+             end_utf8_byte, quote_sha256, line_start, line_end
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          prepared.packId,
+          ordinal,
+          evidenceOrdinal,
+          span.evidenceSpanId,
+          span.sourceRevisionId,
+          span.sourceId,
+          span.revisionSeq,
+          span.fragmentOrdinal,
+          span.role,
+          span.linkRole,
+          span.linkOrdinal,
+          span.startUtf8Byte,
+          span.endUtf8Byte,
+          span.quoteSha256,
+          span.lineStart,
+          span.lineEnd,
+        );
+      }
     }
-    for (const sourceId of prepared.sourceIds) {
+    const sourceIds = new Set(prepared.items.flatMap(({ evidenceSpans }) =>
+      evidenceSpans.map(({ sourceId }) => sourceId)));
+    for (const sourceId of [...sourceIds].sort()) {
       this.db.run(
         `INSERT INTO ct_context_pack_sources (pack_id, source_id) VALUES (?, ?)`,
         prepared.packId,
@@ -295,6 +340,7 @@ export class SqliteContextRepository implements ContextRepository {
     );
     if (pack === undefined) return null;
     const itemRows = this.db.all<{
+      ordinal: number;
       cognition_id: string;
       cognitive_revision_id: string;
       cognition_type: string;
@@ -306,13 +352,64 @@ export class SqliteContextRepository implements ContextRepository {
       conflict_notice: string | null;
       provenance_health: 'HEALTHY' | 'DEGRADED' | 'MISSING';
       inclusion_codes_json: string;
+      evidence_state: ContextPackItem['evidenceState'];
     }>(
-      `SELECT cognition_id, cognitive_revision_id, cognition_type, statement,
+      `SELECT ordinal, cognition_id, cognitive_revision_id, cognition_type, statement,
               applicability_summary, allowed_influence_json, temporal_summary,
-              uncertainty, conflict_notice, provenance_health, inclusion_codes_json
+              uncertainty, conflict_notice, provenance_health, inclusion_codes_json,
+              evidence_state
        FROM ct_context_pack_items WHERE pack_id = ? ORDER BY ordinal`,
       pack.pack_id,
     );
+    const evidenceByItem = new Map<number, ContextPackItem['evidenceSpans'][number][]>();
+    for (const row of this.db.all<{
+      item_ordinal: number;
+      evidence_span_id: string;
+      source_revision_id: string;
+      source_id: string;
+      revision_seq: number;
+      fragment_ordinal: number;
+      evidence_role: ContextPackItem['evidenceSpans'][number]['role'];
+      link_role: ContextPackItem['evidenceSpans'][number]['linkRole'];
+      link_ordinal: number;
+      start_utf8_byte: number;
+      end_utf8_byte: number;
+      quote_sha256: string;
+      line_start: number | null;
+      line_end: number | null;
+    }>(
+      `SELECT item_ordinal, evidence_span_id, source_revision_id, source_id,
+              revision_seq, fragment_ordinal, evidence_role, link_role,
+              link_ordinal, start_utf8_byte, end_utf8_byte, quote_sha256,
+              line_start, line_end
+       FROM ct_context_pack_evidence_spans
+       WHERE pack_id = ? ORDER BY item_ordinal, evidence_ordinal`,
+      pack.pack_id,
+    )) {
+      const spans = evidenceByItem.get(row.item_ordinal) ?? [];
+      spans.push({
+        evidenceSpanId: row.evidence_span_id,
+        sourceRevisionId: row.source_revision_id,
+        sourceId: row.source_id,
+        revisionSeq: row.revision_seq,
+        fragmentOrdinal: row.fragment_ordinal,
+        role: row.evidence_role,
+        linkRole: row.link_role,
+        linkOrdinal: row.link_ordinal,
+        startUtf8Byte: row.start_utf8_byte,
+        endUtf8Byte: row.end_utf8_byte,
+        quoteSha256: row.quote_sha256,
+        lineStart: row.line_start,
+        lineEnd: row.line_end,
+      });
+      evidenceByItem.set(row.item_ordinal, spans);
+    }
+    for (const row of itemRows) {
+      if (!evidenceReceiptShapeIsValid(
+        row.evidence_state,
+        evidenceByItem.get(row.ordinal) ?? [],
+      )) throw new ContextStateCorrupt();
+    }
     const items = new Map<string, ContextPackItem>(itemRows.map((row) => [
       row.cognitive_revision_id,
       {
@@ -326,6 +423,8 @@ export class SqliteContextRepository implements ContextRepository {
         uncertainty: row.uncertainty,
         conflictNotice: row.conflict_notice,
         provenanceHealth: row.provenance_health,
+        evidenceState: row.evidence_state,
+        evidenceSpans: evidenceByItem.get(row.ordinal) ?? [],
         inclusionCodes: JSON.parse(row.inclusion_codes_json) as ContextPackItem['inclusionCodes'],
       },
     ]));

@@ -471,19 +471,18 @@ export interface CurrentCognitionRevision {
   readonly revisionCreatedAtMs: number;
   /** Source ids are Context invalidation facts, not a second provenance store. */
   readonly sourceIds: readonly string[];
+  /** Immutable Cognition-owned links. SourceEvidence remains the owner of the
+   * referenced span, coordinates, quote and current readability. */
+  readonly evidenceRefs: readonly {
+    readonly evidenceSpanId: string;
+    readonly sourceRevisionId: string;
+    readonly linkRole: 'BASIS' | 'COMMENT' | 'CONTEXT' | 'RELATION';
+    readonly ordinal: number;
+  }[];
 }
 
 /** Context's narrow explanation read. It receives the same current-head and
  * tombstone judgment as Context build, never direct cg_* or se_* SQL. */
-export type ContextCandidateInspection =
-  | { readonly kind: 'CURRENT'; readonly revision: CurrentCognitionRevision }
-  | {
-      readonly kind: 'EXCLUDED';
-      readonly cognitionId: string;
-      readonly revisionId: string | null;
-      readonly reasonCode: 'EXCLUDED_RETRACTED' | 'EXCLUDED_SOURCE_DELETED';
-    };
-
 /**
  * The narrow bulk read Context (F1-08) uses to confirm current heads after
  * the lexical candidate query. `cg_cognitions.current_revision_id` is the
@@ -494,7 +493,6 @@ export type ContextCandidateInspection =
  */
 export interface CognitionReadPort {
   readCurrent(revisionIds: readonly string[]): readonly CurrentCognitionRevision[];
-  inspectContextCandidate(revisionId: string): ContextCandidateInspection | null;
 }
 
 export class CognitionCommandInvalid extends Error {

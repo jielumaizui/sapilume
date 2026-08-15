@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,6 +9,7 @@ import { SqliteAgentRuntimeRepository } from '../src/adapters/sqlite/agent-runti
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
 import { SqliteContextRepository } from '../src/adapters/sqlite/context-repository.js';
 import { SqliteDataLifecycleRepository } from '../src/adapters/sqlite/data-lifecycle-repository.js';
+import { SqliteSourceEvidenceRepository } from '../src/adapters/sqlite/source-evidence-repository.js';
 import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
@@ -26,6 +28,8 @@ import {
 } from '../src/modules/context/cognition-vector-generation.js';
 import { RerankerStage } from '../src/modules/context/reranker-stage.js';
 import { Context } from '../src/modules/context/context.js';
+import { ContextEvidencePackager } from '../src/modules/context/context-evidence-packager.js';
+import { SourceEvidence } from '../src/modules/source-evidence/source-evidence.js';
 import { DataLifecycle } from '../src/modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../src/modules/data-lifecycle/data-lifecycle-contract.js';
 import { CognitionLexicalIndex } from '../src/support/lexical-index/cognition-lexical-index.js';
@@ -120,6 +124,45 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     scope: exactDataUseScope({ agent: 'agent-1' }),
   });
   const cognitionRepository = new SqliteCognitionRepository(database, readModels);
+  const sourceEvidence = new SourceEvidence(
+    new SqliteSourceEvidenceRepository(database, readModels),
+    dataLifecycle,
+  );
+  const evidencePayload = Buffer.from('canonical evidence');
+  const evidenceDigest = createHash('sha256').update(evidencePayload).digest('hex');
+  database.run(
+    `INSERT INTO se_sources VALUES (
+       'source-performance', 'user-1', 'FILE', x'01', NULL, NULL, NULL,
+       1, 'ACTIVE', 1
+     )`,
+  );
+  database.run(
+    `INSERT INTO se_content_objects VALUES ('content-performance', ?, ?, ?, 1, NULL)`,
+    evidenceDigest, evidencePayload.byteLength, evidencePayload,
+  );
+  database.run(
+    `INSERT INTO se_source_revisions (
+       source_revision_id, source_id, parent_source_revision_id, revision_seq,
+       revision_kind, completeness, content_id, cwd_hint, native_turn_id,
+       permission_generation_observed, deletion_generation_observed,
+       occurred_at_ms, captured_at_ms, committed_at_ms
+     ) VALUES (
+       'source-revision-performance', 'source-performance', NULL, 1,
+       'FILE_IMPORTED', 'COMPLETE', 'content-performance', NULL, NULL,
+       0, 0, 1, 1, 1
+     )`,
+  );
+  database.run(
+    `INSERT INTO se_evidence VALUES (
+       'evidence-performance', 'source-revision-performance', 'DOCUMENT', 0, NULL, 1
+     )`,
+  );
+  database.run(
+    `INSERT INTO se_evidence_spans VALUES (
+       'span-performance', 'evidence-performance', 0, ?, ?, 1, 1, 1
+     )`,
+    evidencePayload.byteLength, evidenceDigest,
+  );
   const lexicalStore = new SqliteCognitionLexicalStore(database);
   cognitionRepository.insertTrigger({
     triggerId: 'performance-trigger',
@@ -172,7 +215,12 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
         uncertainty: (index % 1_000) / 1_000,
         assertion: 'USER_CONFIRMED',
         createdByOperationId: 'performance-operation',
-        basisSpanRefs: [],
+        basisSpanRefs: [{
+          evidenceSpanId: 'span-performance',
+          sourceRevisionId: 'source-revision-performance',
+          sourceId: 'source-performance',
+          ordinal: 0,
+        }],
         createdAtMs: index + 2,
       });
       lexicalStore.recordProjectionWork({
@@ -219,12 +267,12 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
 
   const contextReads = new CognitionContextReadFacade({
     repository: cognitionRepository,
-    sourceEvidence: { read: () => { throw new Error('performance Cognitions have no evidence refs'); } },
+    sourceEvidence,
   });
   const cognition: CognitionReadPort = {
     readCurrent: (revisionIds) => contextReads.readCurrent(revisionIds),
-    inspectContextCandidate: (revisionId) => contextReads.inspectCandidate(revisionId),
   };
+  const evidencePackager = new ContextEvidencePackager({ cognition, sourceEvidence });
   const pool = new ContextWorkerPool({
     databasePath: dbPath,
     workerEntryPath: fileURLToPath(new URL(
@@ -279,7 +327,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   context = new Context({
     repository: new SqliteContextRepository(database),
     selector,
-    cognition,
+    evidencePackager,
     outputBudgetChars: () => 2_200,
     maxItems: () => 20,
     retentionDays: () => 30,

@@ -4,6 +4,7 @@ import type {
   DeletionRetryPolicy,
 } from '../modules/data-lifecycle/data-lifecycle.js';
 import type { NeedsAttention } from '../support/needs-attention.js';
+import type { ContextEvidencePackagerPort } from '../modules/context/context-contract.js';
 import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
 import { CognitionMocReadModel } from '../support/read-models/cognition-moc-read-model.js';
 import { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
@@ -22,6 +23,7 @@ export function buildReadModelStack(input: {
   readonly database: SqliteDatabase;
   readonly store: ReadModelStore;
   readonly selector: GlobalRetrievalSelectorPort;
+  readonly evidencePackager: ContextEvidencePackagerPort;
   readonly userId: () => string;
   readonly ownerGenerations: () => DataLifecycleOwnerGenerations;
   readonly needsAttention: NeedsAttention;
@@ -42,6 +44,7 @@ export function buildReadModelStack(input: {
       input.database,
       garden,
       input.selector,
+      input.evidencePackager,
       input.userId,
     ),
     status: new ReadModelStatusReader(input.store, input.ownerGenerations),

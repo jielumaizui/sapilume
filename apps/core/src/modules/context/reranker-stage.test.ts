@@ -36,6 +36,10 @@ const revision = (revisionId: string, statement: string): CurrentCognitionRevisi
   conflictNotice: null,
   revisionCreatedAtMs: 1,
   sourceIds: ['source-1'],
+  evidenceRefs: [{
+    evidenceSpanId: `span-${revisionId}`, sourceRevisionId: `source-${revisionId}`,
+    linkRole: 'BASIS', ordinal: 0,
+  }],
 });
 
 describe('RerankerStage exact-purpose InputCut', () => {
@@ -104,7 +108,6 @@ describe('RerankerStage exact-purpose InputCut', () => {
   const stage = () => new RerankerStage({
     cognition: {
       readCurrent: (ids) => currentCandidates.filter(({ revisionId }) => ids.includes(revisionId)),
-      inspectContextCandidate: () => null,
     },
     dataLifecycle,
     profiles: () => [profile],

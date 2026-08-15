@@ -17,6 +17,7 @@ import type {
   PreparedContextPack,
 } from './context-contract.js';
 import { extractRetrievalTerms } from './hybrid-retrieval-selector.js';
+import { sameContextEvidenceSpans } from './context-evidence-packager.js';
 
 const MAX_QUERY_CHARS = 1200;
 
@@ -44,36 +45,22 @@ export class Context implements ContextPort {
     const candidateRefs = selection.candidateRefs;
     const ownerWatermark = selection.cognitionWatermark;
     this.assertBeforeDeadline(request.deadlineMs);
-    const confirmed = this.dependencies.cognition.readCurrent(candidateRefs.map((candidate) => candidate.revisionId));
+    const packaged = this.dependencies.evidencePackager.package(candidateRefs);
     this.assertBeforeDeadline(request.deadlineMs);
     const items: ContextPackItem[] = [];
-    const packSourceIds = new Set<string>();
     const decisions: Array<{
       cognitionId: string | null;
       revisionId: string | null;
       outcome: 'INCLUDED' | 'EXCLUDED';
       reasonCodes: readonly ContextReasonCode[];
     }> = [];
-    const currentByRevision = new Map(confirmed.map((candidate) => [candidate.revisionId, candidate]));
-    const candidates: CurrentCognitionRevision[] = [];
-    for (const candidateRef of candidateRefs) {
+    const candidates: Array<(typeof packaged)[number]> = [];
+    for (const packagedCandidate of packaged) {
       this.assertBeforeDeadline(request.deadlineMs);
-      const candidate = currentByRevision.get(candidateRef.revisionId);
-      if (candidate === undefined) {
-        const inspection = this.dependencies.cognition.inspectContextCandidate(candidateRef.revisionId);
-        if (inspection?.kind === 'EXCLUDED') {
-          decisions.push({
-            cognitionId: inspection.cognitionId,
-            revisionId: inspection.revisionId,
-            outcome: 'EXCLUDED',
-            reasonCodes: [inspection.reasonCode],
-          });
-        }
-        continue;
-      }
+      const candidate = packagedCandidate.revision;
       const exclusion = exclusionReason(candidate, terms.length > 0, asOfMs);
       if (exclusion === null) {
-        candidates.push(candidate);
+        candidates.push(packagedCandidate);
         continue;
       }
       decisions.push({
@@ -86,8 +73,9 @@ export class Context implements ContextPort {
     this.assertBeforeDeadline(request.deadlineMs);
     let rendered = 'Sapilume cognition:\n';
     let truncated = false;
-    for (const candidate of candidates) {
+    for (const packagedCandidate of candidates) {
       this.assertBeforeDeadline(request.deadlineMs);
+      const candidate = packagedCandidate.revision;
       const inclusionCodes: ContextReasonCode[] = [
         'INCLUDED_APPLICABILITY_MATCH',
         'INCLUDED_TEMPORAL_MATCH',
@@ -105,8 +93,6 @@ export class Context implements ContextPort {
         truncated = true;
         continue;
       }
-      const sourceIds = candidate.sourceIds ?? [];
-      sourceIds.forEach((sourceId) => packSourceIds.add(sourceId));
       items.push({
         cognitionId: candidate.cognitionId,
         revisionId: candidate.revisionId,
@@ -118,6 +104,8 @@ export class Context implements ContextPort {
         uncertainty: candidate.uncertainty,
         conflictNotice: candidate.conflictNotice,
         provenanceHealth: candidate.provenanceHealth,
+        evidenceState: 'PACKAGED',
+        evidenceSpans: packagedCandidate.evidenceSpans,
         inclusionCodes,
       });
       decisions.push({
@@ -154,7 +142,6 @@ export class Context implements ContextPort {
       retrievalTrace: selection.retrievalTrace,
       rendererVersion: CONTEXT_RENDERER_VERSION,
       items,
-      sourceIds: [...packSourceIds].sort(),
       decisions,
       renderedContent: rendered,
       truncated,
@@ -164,6 +151,15 @@ export class Context implements ContextPort {
   commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T): T {
     this.assertBeforeDeadline(prepared.deadlineMs);
     return this.dependencies.repository.transact(() => {
+      const currentEvidence = this.dependencies.evidencePackager.package(
+        prepared.items.map(({ revisionId, cognitionId }) => ({ revisionId, cognitionId })),
+      );
+      if (currentEvidence.length !== prepared.items.length || currentEvidence.some(
+        (candidate, index) => !sameContextEvidenceSpans(
+          candidate.evidenceSpans,
+          prepared.items[index]?.evidenceSpans ?? [],
+        ),
+      )) throw new ContextIndexStale();
       const recheck = this.dependencies.repository.finalRecheck(
         prepared,
         this.dependencies.nowMs(),

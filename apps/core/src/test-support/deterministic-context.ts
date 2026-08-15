@@ -45,7 +45,6 @@ export class DeterministicContextPort implements ContextPort {
       },
       rendererVersion: 'test',
       items: [],
-      sourceIds: [],
       decisions: [],
       renderedContent: this.content,
       truncated: false,

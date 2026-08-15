@@ -41,6 +41,7 @@ import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import { Context } from '../modules/context/context.js';
+import { ContextEvidencePackager } from '../modules/context/context-evidence-packager.js';
 import { ContextConfiguration } from '../modules/context/context-configuration.js';
 import { CognitionVectorGeneration } from '../modules/context/cognition-vector-generation.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
@@ -518,10 +519,11 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     rerankerCredentialService: modelProfileCredentialService('RERANKER'),
     rerankerAdapterFactory,
   });
+  const contextEvidencePackager = new ContextEvidencePackager({ cognition, sourceEvidence });
   const context = new Context({
     repository: new SqliteContextRepository(database),
     selector: retrieval.selector,
-    cognition,
+    evidencePackager: contextEvidencePackager,
     outputBudgetChars: () => configurationCatalog.effectiveContextOutputBudgetChars(),
     maxItems: () => configurationCatalog.effectiveContextMaxItems(),
     retentionDays: () => configurationCatalog.effectiveContextPackReceiptRetentionDays(),
@@ -587,6 +589,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     database,
     store: readModelStore,
     selector: retrieval.selector,
+    evidencePackager: contextEvidencePackager,
     userId: () => userControl.getState().userId,
     ownerGenerations: () => dataLifecycle.ownerGenerations(),
     needsAttention,

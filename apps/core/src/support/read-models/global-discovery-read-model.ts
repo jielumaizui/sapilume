@@ -2,6 +2,8 @@ import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
 import {
   type ContextCandidateSelection,
   ContextDeadlineExceeded,
+  type ContextEvidencePackagerPort,
+  type ContextEvidenceSpan,
   ContextIndexStale,
   ContextSelectionUnavailable,
   type RetrievalTrace,
@@ -16,13 +18,17 @@ export interface GlobalSearchResult {
   readonly occurredAtMs: number;
 }
 
+export interface CognitionSearchResult extends GlobalSearchResult {
+  readonly evidenceSpans: readonly ContextEvidenceSpan[];
+}
+
 export interface WorkshopSearchResult extends GlobalSearchResult {
   readonly operationId: string;
   readonly artifactKind: string;
 }
 
 export interface GlobalSearchResults {
-  readonly cognitions: readonly GlobalSearchResult[];
+  readonly cognitions: readonly CognitionSearchResult[];
   readonly sources: readonly GlobalSearchResult[];
   readonly workshopArtifacts: readonly WorkshopSearchResult[];
   readonly cognitionRetrieval: {
@@ -67,6 +73,7 @@ export class GlobalDiscoveryReadModel {
     private readonly db: SqliteDatabase,
     private readonly garden: GardenSummaryReadModel,
     private readonly selector: GlobalRetrievalSelectorPort,
+    private readonly evidencePackager: ContextEvidencePackagerPort,
     private readonly userId: () => string,
     private readonly nowMs: () => number = () => Date.now(),
     private readonly deadlineNowMs: () => number = () => performance.now(),
@@ -80,7 +87,7 @@ export class GlobalDiscoveryReadModel {
         cognitionRetrieval: { state: 'CURRENT', trace: null },
       };
     }
-    let cognitions: readonly GlobalSearchResult[] = [];
+    let cognitions: readonly CognitionSearchResult[] = [];
     let cognitionRetrieval: GlobalSearchResults['cognitionRetrieval'];
     try {
       const selection = await this.selector.search({
@@ -144,7 +151,7 @@ export class GlobalDiscoveryReadModel {
 
   private readEligibleCognitions(
     selection: ContextCandidateSelection,
-  ): readonly GlobalSearchResult[] | null {
+  ): readonly CognitionSearchResult[] | null {
     return this.db.transaction(() => {
       const owner = this.db.get<{ watermark: number; context_watermark: number }>(
         `SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1`,
@@ -155,30 +162,33 @@ export class GlobalDiscoveryReadModel {
         `SELECT deletion_generation FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
       )?.deletion_generation;
       if (deletionGeneration !== selection.retrievalTrace.deletionGeneration) return null;
-      const rows = this.db.all<SearchRow>(
+      const count = this.db.get<{ eligible_count: number }>(
         `WITH selected AS (
            SELECT json_extract(value, '$.cognitionId') AS cognition_id,
                   json_extract(value, '$.revisionId') AS revision_id,
                   CAST(key AS INTEGER) AS ordinal
            FROM json_each(?)
          )
-         SELECT cognition.cognition_id AS id,
-                substr(revision.statement, 1, 512) AS title,
-                revision.cognition_type AS detail,
-                revision.created_at_ms AS occurred_at_ms
+         SELECT COUNT(*) AS eligible_count
          FROM selected
          JOIN cg_cognitions AS cognition
            ON cognition.cognition_id = selected.cognition_id
          JOIN cg_revisions AS revision
            ON revision.cognitive_revision_id = selected.revision_id
           AND revision.cognition_id = cognition.cognition_id
-         WHERE ${retrievalEligibilityPredicate(false)}
-         ORDER BY selected.ordinal`,
+         WHERE ${retrievalEligibilityPredicate(false)}`,
         JSON.stringify(selection.candidateRefs),
         selection.retrievalTrace.evaluatedAtMs,
         selection.retrievalTrace.evaluatedAtMs,
       );
-      return rows.length === selection.candidateRefs.length ? rows.map(toSearchResult) : null;
+      if (count?.eligible_count !== selection.candidateRefs.length) return null;
+      return this.evidencePackager.package(selection.candidateRefs).map(({ revision, evidenceSpans }) => ({
+        id: revision.cognitionId,
+        title: revision.statement.slice(0, 512),
+        detail: revision.type,
+        occurredAtMs: revision.revisionCreatedAtMs,
+        evidenceSpans,
+      }));
     });
   }
 

@@ -378,9 +378,70 @@ describe('Project-free connector v13 wire', () => {
     } as const;
     expect(ContextPackExplanationResponseSchema.safeParse(explanation).success).toBe(true);
     expect(ContextPackExplanationResponseSchema.safeParse({ ...explanation, projectId: 'legacy' }).success).toBe(false);
+    const exactSpan = {
+      evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', sourceId: 'source-1',
+      revisionSeq: 1, fragmentOrdinal: 0, role: 'DOCUMENT', linkRole: 'BASIS', linkOrdinal: 0,
+      startUtf8Byte: 0, endUtf8Byte: 12, quoteSha256: 'a'.repeat(64), lineStart: 1, lineEnd: 1,
+    } as const;
+    const evidenceExplanation = {
+      ...explanation,
+      decisions: [{
+        cognitionId: 'cognition-1', cognitiveRevisionId: 'revision-1', outcome: 'INCLUDED',
+        reasonCodes: ['INCLUDED_APPLICABILITY_MATCH'],
+        item: {
+          cognitionId: 'cognition-1', cognitiveRevisionId: 'revision-1',
+          statement: 'Canonical owner', type: 'UserDirective', applicabilitySummary: 'global',
+          allowedInfluence: ['RETRIEVAL'], temporalSummary: '{"kind":"STANDING"}',
+          uncertainty: 0, provenanceHealth: 'HEALTHY', evidenceState: 'PACKAGED',
+          evidenceSpans: [exactSpan],
+        },
+      }],
+    } as const;
+    expect(ContextPackExplanationResponseSchema.safeParse(evidenceExplanation).success).toBe(true);
+    expect(ContextPackExplanationResponseSchema.safeParse({
+      ...evidenceExplanation,
+      decisions: [{
+        ...evidenceExplanation.decisions[0],
+        item: { ...evidenceExplanation.decisions[0].item, evidenceSpans: [] },
+      }],
+    }).success).toBe(false);
+    expect(ContextPackExplanationResponseSchema.safeParse({
+      ...evidenceExplanation,
+      decisions: [{
+        ...evidenceExplanation.decisions[0],
+        item: {
+          ...evidenceExplanation.decisions[0].item,
+          evidenceState: 'UNAVAILABLE_HISTORICAL',
+          evidenceSpans: [],
+        },
+      }],
+    }).success).toBe(true);
+    expect(ContextPackExplanationResponseSchema.safeParse({
+      ...evidenceExplanation,
+      decisions: [{
+        ...evidenceExplanation.decisions[0],
+        item: {
+          ...evidenceExplanation.decisions[0].item,
+          evidenceState: 'UNAVAILABLE_HISTORICAL',
+        },
+      }],
+    }).success).toBe(false);
+    expect(ContextPackExplanationResponseSchema.safeParse({
+      ...evidenceExplanation,
+      decisions: [{
+        ...evidenceExplanation.decisions[0],
+        item: { ...evidenceExplanation.decisions[0].item, evidenceSpans: [{ ...exactSpan, quote: 'forbidden copy' }] },
+      }],
+    }).success).toBe(false);
     const search = {
       query: 'owner',
-      groups: { cognitions: [], sources: [], workshopArtifacts: [] },
+      groups: {
+        cognitions: [{
+          id: 'cognition-1', title: 'Canonical owner', detail: 'UserDirective',
+          occurredAtMs: 1, evidenceSpans: [exactSpan],
+        }],
+        sources: [], workshopArtifacts: [],
+      },
       projections: {
         cognitions: 'CURRENT', sources: currentReadModel, workshop: currentReadModel,
       },

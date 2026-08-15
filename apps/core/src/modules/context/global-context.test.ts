@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -59,7 +60,11 @@ function revision(
     provenanceHealth: 'HEALTHY',
     conflictNotice: null,
     revisionCreatedAtMs: 1,
-    sourceIds: [],
+    sourceIds: ['source-1'],
+    evidenceRefs: [{
+      evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1',
+      linkRole: 'BASIS', ordinal: 0,
+    }],
     ...overrides,
   };
 }
@@ -72,6 +77,33 @@ function harness() {
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+  const payload = Buffer.from('x');
+  database.run(
+    `INSERT INTO se_sources (
+       source_id, user_id, source_kind, stable_origin_key, source_generation,
+       lifecycle_state, created_at_ms
+     ) VALUES ('source-1', 'user-1', 'FILE', x'01', 1, 'ACTIVE', 1)`,
+  );
+  database.run(
+    `INSERT INTO se_content_objects VALUES ('content-1', ?, 1, ?, 1, NULL)`,
+    createHash('sha256').update(payload).digest('hex'), payload,
+  );
+  database.run(
+    `INSERT INTO se_source_revisions (
+       source_revision_id, source_id, parent_source_revision_id, revision_seq,
+       revision_kind, completeness, content_id, cwd_hint, native_turn_id,
+       permission_generation_observed, deletion_generation_observed,
+       occurred_at_ms, captured_at_ms, committed_at_ms
+     ) VALUES (
+       'source-revision-1', 'source-1', NULL, 1, 'FILE_IMPORTED', 'COMPLETE',
+       'content-1', NULL, NULL, 0, 0, 1, 1, 1
+     )`,
+  );
+  database.run(`INSERT INTO se_evidence VALUES ('evidence-1', 'source-revision-1', 'DOCUMENT', 0, NULL, 1)`);
+  database.run(
+    `INSERT INTO se_evidence_spans VALUES ('span-1', 'evidence-1', 0, 1, ?, 1, 1, 1)`,
+    createHash('sha256').update(payload).digest('hex'),
+  );
   database.run(`UPDATE dl_data_use_generations SET current_generation = 3 WHERE use_kind = 'CONTEXT_DELIVERY'`);
   database.run(
     `INSERT INTO dl_data_use_grants (
@@ -124,12 +156,30 @@ function harness() {
       },
       close: async () => undefined,
     },
-    cognition: {
-      readCurrent: (ids) => revisions.filter((entry) => ids.includes(entry.revisionId)),
-      inspectContextCandidate: (revisionId) => {
-        const entry = revisions.find((candidate) => candidate.revisionId === revisionId);
-        return entry === undefined ? null : { kind: 'CURRENT', revision: entry };
-      },
+    evidencePackager: {
+      package: (refs) => refs.map((ref) => {
+        const entry = revisions.find(({ revisionId, cognitionId }) =>
+          revisionId === ref.revisionId && cognitionId === ref.cognitionId);
+        if (entry === undefined) throw new ContextIndexStale();
+        return {
+          revision: entry,
+          evidenceSpans: entry.evidenceRefs.map((link) => ({
+            evidenceSpanId: link.evidenceSpanId,
+            sourceRevisionId: link.sourceRevisionId,
+            sourceId: 'source-1',
+            revisionSeq: 1,
+            fragmentOrdinal: 0,
+            role: 'DOCUMENT' as const,
+            linkRole: link.linkRole,
+            linkOrdinal: link.ordinal,
+            startUtf8Byte: 0,
+            endUtf8Byte: 1,
+            quoteSha256: createHash('sha256').update(payload).digest('hex'),
+            lineStart: 1,
+            lineEnd: 1,
+          })),
+        };
+      }),
     },
     outputBudgetChars: () => 2200,
     maxItems: () => 20,
@@ -185,6 +235,18 @@ function harness() {
           entry.revisionId,
           entry.cognitionId,
         );
+        for (const link of entry.evidenceRefs) {
+          database.run(
+            `INSERT OR IGNORE INTO cg_revision_evidence (
+               cognitive_revision_id, evidence_span_id, source_revision_id, link_role, ordinal
+             ) VALUES (?, ?, ?, ?, ?)`,
+            entry.revisionId,
+            link.evidenceSpanId,
+            link.sourceRevisionId,
+            link.linkRole,
+            link.ordinal,
+          );
+        }
       }
       candidateRefs = value.map((entry) => ({
         revisionId: entry.revisionId,
@@ -225,6 +287,14 @@ describe('global Context owner', () => {
     const prepared = await context.prepare(request());
     expect(prepared.items.map((item) => item.revisionId)).toEqual(['directive']);
     expect(prepared.items[0]?.conflictNotice).toBe('CONFLICTING_CURRENT_COGNITION');
+    expect(prepared.items[0]).toMatchObject({
+      evidenceState: 'PACKAGED',
+      evidenceSpans: [{
+        evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', sourceId: 'source-1',
+        linkRole: 'BASIS', linkOrdinal: 0,
+      }],
+    });
+    expect(JSON.stringify(prepared)).not.toContain('"quote"');
     expect(prepared.decisions).toEqual(expect.arrayContaining([
       expect.objectContaining({ revisionId: 'expired', reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'] }),
       expect.objectContaining({ revisionId: 'no-influence', reasonCodes: ['EXCLUDED_INFLUENCE_NOT_APPLICABLE'] }),
@@ -261,6 +331,16 @@ describe('global Context owner', () => {
       `UPDATE dl_owner_generation_watermarks SET deletion_generation = 1
        WHERE metadata_id = 1`,
     );
+    expect(() => context.commit(prepared, () => undefined)).toThrow(ContextIndexStale);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count)
+      .toBe(0);
+  });
+
+  it('repackages exact evidence inside the commit transaction and rejects head drift', async () => {
+    const { database, context, setRevisions } = harness();
+    setRevisions([revision('evidence-drift')]);
+    const prepared = await context.prepare(request());
+    setRevisions([]);
     expect(() => context.commit(prepared, () => undefined)).toThrow(ContextIndexStale);
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count)
       .toBe(0);
@@ -377,14 +457,7 @@ describe('global Context owner', () => {
 
   it('rolls back a failed run write and invalidates the frozen pack by normalized Source identity', async () => {
     const { database, context, setRevisions } = harness();
-    database.run(
-      `INSERT INTO se_sources (
-         source_id, user_id, source_kind, stable_origin_key, source_generation,
-         lifecycle_state, created_at_ms
-       ) VALUES ('source-1', 'user-1', 'FILE', ?, 1, 'ACTIVE', 1)`,
-      Buffer.from('source-origin'),
-    );
-    setRevisions([revision('source-backed', { sourceIds: ['source-1'] })]);
+    setRevisions([revision('source-backed')]);
     const prepared = await context.prepare(request());
     expect(() => context.commit(prepared, () => { throw new Error('run write failed'); }))
       .toThrow('run write failed');

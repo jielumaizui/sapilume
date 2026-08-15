@@ -21,6 +21,7 @@ import { useSession } from '../../session/SessionProvider';
 import { useInspector } from '../../inspector/InspectorProvider';
 import { pathForRoute } from '../../app/route-paths';
 import { observeDurableOperation } from '../durable-operation-observation';
+import { ContextEvidenceLinks } from './ContextEvidenceLinks';
 
 type DirectAction = 'CORRECT' | 'FORGET';
 type CognitionCommandReceipt = Awaited<ReturnType<typeof workshopClient.submitCognitionCommand>>;
@@ -286,6 +287,9 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
                 <div key={decision.cognitiveRevisionId ?? 'query'}>
                   <strong>{decision.outcome === 'INCLUDED' ? t('contextExplanationIncluded', locale) : t('contextExplanationExcluded', locale)}</strong>
                   <p>{decision.reasonCodes.map((code) => t(CONTEXT_REASON_LABELS[code], locale)).join(' · ')}</p>
+                  {decision.item === null ? null : (
+                    <ContextEvidenceLinks item={decision.item} locale={locale} />
+                  )}
                 </div>
               ))}
             </div>

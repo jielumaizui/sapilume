@@ -1,4 +1,5 @@
 import { runP2AdverseMutationGate } from './p2-adverse-mutation-runner.mjs';
+import { contextEvidenceMutations } from './p2-adverse-mutations/context-evidence.mjs';
 
 const mutations = [
   {
@@ -730,6 +731,7 @@ const mutations = [
     replacement: '      .sort((left, right) => left.localeCompare(right))',
     suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
   },
+  ...contextEvidenceMutations,
 ];
 
 runP2AdverseMutationGate(mutations);

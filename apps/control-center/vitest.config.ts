@@ -38,6 +38,12 @@ export default defineConfig({
           functions: 60,
           lines: 80,
         },
+        'src/features/cognition-hive/ContextEvidenceLinks.tsx': {
+          statements: 100,
+          branches: 100,
+          functions: 100,
+          lines: 100,
+        },
         'src/features/cognition-workshop/WorkshopQualityPanel.tsx': {
           statements: 90,
           branches: 60,

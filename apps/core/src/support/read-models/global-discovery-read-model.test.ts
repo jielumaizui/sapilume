@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -5,18 +6,26 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
+import { SqliteCognitionRepository } from '../../adapters/sqlite/cognition-repository.js';
+import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
+import { CognitionContextReadFacade } from '../../modules/cognition/cognition-context-read-facade.js';
+import { ContextEvidencePackager } from '../../modules/context/context-evidence-packager.js';
 import {
   canonicalDataUseScopeJson,
   exactDataUseScope,
 } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import {
   GlobalDiscoveryReadModel,
   type GlobalRetrievalSelectorPort,
 } from './global-discovery-read-model.js';
 import { GardenSummaryReadModel } from './garden-summary-read-model.js';
+import { ReadModelStore } from './read-model-store.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
+const EVIDENCE_TEXT = 'Architecture decisions stay canonical';
+const EVIDENCE_DIGEST = createHash('sha256').update(EVIDENCE_TEXT).digest('hex');
 
 afterEach(() => {
   while (databases.length > 0) databases.pop()?.close();
@@ -65,7 +74,7 @@ function setup(afterSelection?: (db: SqliteDatabase) => void): {
       lifecycle_state, created_at_ms
     ) VALUES (
       'revision-1', 'cognition-1', 1, 'Architecture decisions stay canonical',
-      'UserDirective', '{"summary":"coding"}', '["RETRIEVAL","EXPRESSION"]',
+      'UserDirective', '{"summary":"coding","activities":[],"objects":[],"toolsTechnologies":[],"environments":[],"audiences":[]}', '["RETRIEVAL","EXPRESSION"]',
       'STANDING', NULL, NULL, 0.1, 'USER_CONFIRMED', 'operation-1', 'ACTIVE', 22
     );
     UPDATE cg_cognitions SET current_revision_id='revision-1' WHERE cognition_id='cognition-1';
@@ -86,6 +95,39 @@ function setup(afterSelection?: (db: SqliteDatabase) => void): {
     ) VALUES ('operation-1', 'interpreting', 20, 23, 23);
     INSERT INTO app_workshop_fts VALUES (
       'interpreting architecture proposal', 'operation-1', 'PROPOSAL', 'proposal-1'
+    );
+  `);
+  const evidencePayload = Buffer.from(EVIDENCE_TEXT);
+  db.run(
+    `INSERT INTO se_content_objects VALUES ('content-1', ?, ?, ?, 10, NULL)`,
+    EVIDENCE_DIGEST,
+    evidencePayload.byteLength,
+    evidencePayload,
+  );
+  db.run(
+    `INSERT INTO se_source_revisions (
+       source_revision_id, source_id, parent_source_revision_id, revision_seq,
+       revision_kind, completeness, content_id, cwd_hint, native_turn_id,
+       permission_generation_observed, deletion_generation_observed,
+       occurred_at_ms, captured_at_ms, committed_at_ms
+     ) VALUES (
+       'revision-source-1', 'source-1', NULL, 1, 'FILE_IMPORTED', 'COMPLETE',
+       'content-1', NULL, NULL, 0, 0, 10, 10, 10
+     )`,
+  );
+  db.exec(`
+    INSERT INTO se_evidence VALUES (
+      'evidence-1', 'revision-source-1', 'DOCUMENT', 0, NULL, 10
+    );
+  `);
+  db.run(
+    `INSERT INTO se_evidence_spans VALUES ('span-1', 'evidence-1', 0, ?, ?, 1, 1, 10)`,
+    evidencePayload.byteLength,
+    EVIDENCE_DIGEST,
+  );
+  db.exec(`
+    INSERT INTO cg_revision_evidence VALUES (
+      'revision-1', 'span-1', 'revision-source-1', 'BASIS', 0
     );
   `);
   db.exec(`
@@ -132,7 +174,25 @@ function setup(afterSelection?: (db: SqliteDatabase) => void): {
       };
     },
   };
-  return { db, discovery: new GlobalDiscoveryReadModel(db, garden, selector, () => 'user-1') };
+  const readModels = new ReadModelStore(db);
+  const sourceEvidence = new SourceEvidence(
+    new SqliteSourceEvidenceRepository(db, readModels),
+    { deletionBarrierFor: () => null },
+  );
+  const cognition = new CognitionContextReadFacade({
+    repository: new SqliteCognitionRepository(db, readModels),
+    sourceEvidence,
+  });
+  return {
+    db,
+    discovery: new GlobalDiscoveryReadModel(
+      db,
+      garden,
+      selector,
+      new ContextEvidencePackager({ cognition, sourceEvidence }),
+      () => 'user-1',
+    ),
+  };
 }
 
 describe('global discovery read model', () => {
@@ -142,6 +202,13 @@ describe('global discovery read model', () => {
       cognitions: [{
         id: 'cognition-1', title: 'Architecture decisions stay canonical',
         detail: 'UserDirective', occurredAtMs: 22,
+        evidenceSpans: [{
+          evidenceSpanId: 'span-1', sourceRevisionId: 'revision-source-1', sourceId: 'source-1',
+          revisionSeq: 1, fragmentOrdinal: 0, role: 'DOCUMENT', linkRole: 'BASIS', linkOrdinal: 0,
+          startUtf8Byte: 0, endUtf8Byte: Buffer.byteLength(EVIDENCE_TEXT),
+          quoteSha256: EVIDENCE_DIGEST,
+          lineStart: 1, lineEnd: 1,
+        }],
       }],
       sources: [{
         id: 'source-1', title: 'Architecture notes', detail: 'FILE · Research', occurredAtMs: 10,
@@ -199,6 +266,18 @@ describe('global discovery read model', () => {
       db.run(
         `UPDATE dl_owner_generation_watermarks SET deletion_generation = 1
          WHERE metadata_id = 1`,
+      );
+    });
+    const result = await discovery.search('architect', 8);
+    expect(result.cognitions).toEqual([]);
+    expect(result.cognitionRetrieval).toEqual({ state: 'INDEX_STALE', trace: null });
+  });
+
+  it('drops cognition results when exact SourceEvidence becomes unreadable after selection', async () => {
+    const { discovery } = setup((db) => {
+      db.run(
+        `UPDATE se_content_objects SET payload = NULL, removed_at_ms = 31
+         WHERE content_id = 'content-1'`,
       );
     });
     const result = await discovery.search('architect', 8);

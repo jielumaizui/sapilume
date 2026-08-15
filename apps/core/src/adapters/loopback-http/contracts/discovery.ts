@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ReadModelMetaSchema } from './read-model.js';
 import { LiveRetrievalTraceResponseSchema } from './retrieval-trace.js';
+import { PackagedContextEvidenceSpansResponseSchema } from './context.js';
 
 const SearchResultSchema = z.object({
   id: z.string().min(1),
@@ -9,10 +10,14 @@ const SearchResultSchema = z.object({
   occurredAtMs: z.number().int().nonnegative(),
 }).strict();
 
+const CognitionSearchResultSchema = SearchResultSchema.extend({
+  evidenceSpans: PackagedContextEvidenceSpansResponseSchema,
+}).strict();
+
 export const GlobalSearchResponseSchema = z.object({
   query: z.string().min(1).max(256),
   groups: z.object({
-    cognitions: z.array(SearchResultSchema).max(20),
+    cognitions: z.array(CognitionSearchResultSchema).max(20),
     sources: z.array(SearchResultSchema).max(20),
     workshopArtifacts: z.array(SearchResultSchema.extend({
       operationId: z.string().min(1),

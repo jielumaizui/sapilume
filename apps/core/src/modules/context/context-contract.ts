@@ -1,11 +1,13 @@
 import type { AllowedInfluence, CognitionType } from '../cognition/cognition-domain-contract.js';
-import type { CognitionReadPort } from '../cognition/cognition-contract.js';
+import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
+import type { EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
 
 export const CONTEXT_RENDERER_VERSION = 'global-context-v1';
 export const CONTEXT_HARD_TIMEOUT_MS_DEFAULT = 1500;
 export const CONTEXT_OUTPUT_BUDGET_CHARS_DEFAULT = 2200;
 export const CONTEXT_MAX_ITEMS_DEFAULT = 20;
 export const CONTEXT_PACK_RECEIPT_RETENTION_DAYS_DEFAULT = 30;
+export const CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX = 100;
 
 export const CONTEXT_HARD_TIMEOUT_MS_KEY = 'context.hard_timeout_ms';
 export const CONTEXT_OUTPUT_BUDGET_CHARS_KEY = 'context.output_budget_chars';
@@ -186,7 +188,38 @@ export interface ContextPackItem {
   readonly uncertainty: number;
   readonly conflictNotice: string | null;
   readonly provenanceHealth: 'HEALTHY' | 'DEGRADED' | 'MISSING';
+  readonly evidenceState: 'PACKAGED' | 'UNAVAILABLE_HISTORICAL';
+  /** Frozen exact identities and coordinates; SourceEvidence remains the
+   * quote/content owner and Context never persists a copy of the quote. */
+  readonly evidenceSpans: readonly ContextEvidenceSpan[];
   readonly inclusionCodes: readonly ContextReasonCode[];
+}
+
+export interface ContextEvidenceSpan {
+  readonly evidenceSpanId: string;
+  readonly sourceRevisionId: string;
+  readonly sourceId: string;
+  readonly revisionSeq: number;
+  readonly fragmentOrdinal: number;
+  readonly role: EvidenceSpanView['role'];
+  readonly linkRole: CurrentCognitionRevision['evidenceRefs'][number]['linkRole'];
+  readonly linkOrdinal: number;
+  readonly startUtf8Byte: number;
+  readonly endUtf8Byte: number;
+  readonly quoteSha256: string;
+  readonly lineStart: number | null;
+  readonly lineEnd: number | null;
+}
+
+export interface PackagedContextCandidate {
+  readonly revision: CurrentCognitionRevision;
+  readonly evidenceSpans: readonly ContextEvidenceSpan[];
+}
+
+export interface ContextEvidencePackagerPort {
+  package(
+    candidateRefs: readonly { readonly revisionId: string; readonly cognitionId: string }[],
+  ): readonly PackagedContextCandidate[];
 }
 
 export interface PreparedContextPack {
@@ -205,8 +238,6 @@ export interface PreparedContextPack {
   readonly retrievalTrace: LiveRetrievalTrace;
   readonly rendererVersion: string;
   readonly items: readonly ContextPackItem[];
-  /** Pack-level Source refs used only for invalidation and provenance health. */
-  readonly sourceIds: readonly string[];
   readonly decisions: readonly {
     readonly cognitionId: string | null;
     readonly revisionId: string | null;
@@ -285,7 +316,7 @@ export interface ContextPort {
 export interface ContextDependencies {
   readonly repository: ContextRepository;
   readonly selector: ContextCandidateSelectorPort;
-  readonly cognition: CognitionReadPort;
+  readonly evidencePackager: ContextEvidencePackagerPort;
   readonly outputBudgetChars: () => number;
   readonly maxItems: () => number;
   readonly retentionDays: () => number;

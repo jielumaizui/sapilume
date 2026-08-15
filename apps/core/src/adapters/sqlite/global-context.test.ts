@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
+import type { PreparedContextPack } from '../../modules/context/context-contract.js';
+import { ContextStateCorrupt } from '../../modules/context/context.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 import { SqliteContextRepository } from './context-repository.js';
@@ -31,8 +33,50 @@ describe('global Context repository', () => {
        ) VALUES ('source-1', 'user-1', 'FILE', ?, 1, 'ACTIVE', 1)`,
       Buffer.from('origin-1'),
     );
+    database.exec(`
+      INSERT INTO se_content_objects VALUES ('content-1', '${'a'.repeat(64)}', 1, x'78', 1, NULL);
+      INSERT INTO se_source_revisions (
+        source_revision_id, source_id, parent_source_revision_id, revision_seq,
+        revision_kind, completeness, content_id, cwd_hint, native_turn_id,
+        permission_generation_observed, deletion_generation_observed,
+        occurred_at_ms, captured_at_ms, committed_at_ms
+      ) VALUES (
+        'source-revision-1', 'source-1', NULL, 1, 'FILE_IMPORTED', 'COMPLETE',
+        'content-1', NULL, NULL, 0, 0, 1, 1, 1
+      );
+      INSERT INTO se_evidence VALUES (
+        'evidence-1', 'source-revision-1', 'DOCUMENT', 0, NULL, 1
+      );
+      INSERT INTO se_evidence_spans VALUES (
+        'span-1', 'evidence-1', 0, 1, '${'a'.repeat(64)}', 1, 1, 1
+      );
+      INSERT INTO cg_triggers (
+        trigger_id, kind, observed_deletion_generation, processor_version, priority, created_at_ms
+      ) VALUES ('trigger-1', 'EXPLICIT_COMMAND', 0, 'test', 1, 1);
+      INSERT INTO cg_operations (
+        operation_id, trigger_id, state, input_digest, due_at_ms, created_at_ms,
+        updated_at_ms, terminal_at_ms
+      ) VALUES ('operation-1', 'trigger-1', 'completed', 'test', 1, 1, 1, 1);
+      INSERT INTO cg_cognitions (
+        cognition_id, current_revision_id, lifecycle_state, created_at_ms
+      ) VALUES ('cognition-1', NULL, 'ACTIVE', 1);
+      INSERT INTO cg_revisions (
+        cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
+        applicability_json, allowed_influence_json, temporal_validity, uncertainty,
+        assertion_status, created_by_operation_id, lifecycle_state, created_at_ms
+      ) VALUES (
+        'cognition-revision-1', 'cognition-1', 1, 'Canonical owner', 'UserDirective',
+        '{"summary":"global"}', '["RETRIEVAL"]', 'STANDING', 0,
+        'USER_CONFIRMED', 'operation-1', 'ACTIVE', 1
+      );
+      UPDATE cg_cognitions SET current_revision_id = 'cognition-revision-1'
+      WHERE cognition_id = 'cognition-1';
+      INSERT INTO cg_revision_evidence VALUES (
+        'cognition-revision-1', 'span-1', 'source-revision-1', 'BASIS', 0
+      );
+    `);
     const repository = new SqliteContextRepository(database);
-    repository.persist({
+    const prepared: PreparedContextPack = {
       packId: 'pack-1',
       packIdentity: 'pack-identity-1',
       requestIdentity: 'request-identity-1',
@@ -84,12 +128,39 @@ describe('global Context repository', () => {
         },
       },
       rendererVersion: 'test-v1',
-      items: [],
-      sourceIds: ['source-1'],
+      items: [{
+        cognitionId: 'cognition-1',
+        revisionId: 'cognition-revision-1',
+        type: 'UserDirective',
+        applicabilitySummary: 'global',
+        statement: 'Canonical owner',
+        allowedInfluence: ['RETRIEVAL'],
+        temporalSummary: '{"kind":"STANDING"}',
+        uncertainty: 0,
+        conflictNotice: null,
+        provenanceHealth: 'HEALTHY',
+        evidenceState: 'PACKAGED',
+        evidenceSpans: [{
+          evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', sourceId: 'source-1',
+          revisionSeq: 1, fragmentOrdinal: 0, role: 'DOCUMENT', linkRole: 'BASIS', linkOrdinal: 0,
+          startUtf8Byte: 0, endUtf8Byte: 1, quoteSha256: 'a'.repeat(64), lineStart: 1, lineEnd: 1,
+        }],
+        inclusionCodes: ['INCLUDED_APPLICABILITY_MATCH'],
+      }],
       decisions: [],
       renderedContent: '',
       truncated: false,
-    });
+    };
+    expect(() => repository.persist({
+      ...prepared,
+      packId: 'pack-invalid',
+      items: prepared.items.map((item) => ({
+        ...item,
+        evidenceState: 'UNAVAILABLE_HISTORICAL',
+        evidenceSpans: [],
+      })),
+    })).toThrow(ContextStateCorrupt);
+    repository.persist(prepared);
 
     expect(repository.readFrozen({
       runId: 'run-1',
@@ -105,6 +176,18 @@ describe('global Context repository', () => {
         candidateDigest: 'c'.repeat(64),
       },
     });
+    expect(repository.readExplanation('pack-1')?.decisions).toEqual([]);
+    expect(database.get('SELECT source_id FROM ct_context_pack_evidence_spans')).toEqual({ source_id: 'source-1' });
+    expect(() => database.run(
+      `INSERT INTO ct_context_pack_evidence_spans
+       SELECT pack_id, item_ordinal, 100, evidence_span_id, source_revision_id,
+              source_id, revision_seq, fragment_ordinal, evidence_role, link_role,
+              link_ordinal, start_utf8_byte, end_utf8_byte, quote_sha256,
+              line_start, line_end
+       FROM ct_context_pack_evidence_spans WHERE pack_id = 'pack-1'`,
+    )).toThrow();
+    database.run(`DELETE FROM ct_context_pack_evidence_spans WHERE pack_id = 'pack-1'`);
+    expect(() => repository.readExplanation('pack-1')).toThrow(ContextStateCorrupt);
     expect(repository.invalidateSource('source-1', 2)).toBe(1);
     expect(repository.readFrozen({
       runId: 'run-1',

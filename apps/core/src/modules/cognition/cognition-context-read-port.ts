@@ -26,12 +26,11 @@ export interface CognitionContextEvidenceRef {
   readonly evidenceSpanId: string;
   readonly sourceRevisionId: string;
   readonly linkRole: 'BASIS' | 'COMMENT' | 'CONTEXT' | 'RELATION';
+  readonly ordinal: number;
 }
 
 export interface CognitionContextRepository {
-  getRevisionHead(revisionId: string): CognitionContextHeadRecord | null;
   listRevisionHeads(revisionIds: readonly string[]): readonly CognitionContextHeadRecord[];
-  listRevisionEvidenceRefs(revisionId: string): readonly CognitionContextEvidenceRef[];
   listRevisionEvidenceRefsForRevisions(revisionIds: readonly string[]): readonly (
     CognitionContextEvidenceRef & { readonly revisionId: string }
   )[];

@@ -290,7 +290,10 @@ export function AppShell() {
                           >
                             <span>{group.index}</span>
                             <strong>{result.title}</strong>
-                            <small>{result.detail}</small>
+                            <small>{result.detail}{'evidenceSpans' in result
+                              ? ` · ${t('searchExactEvidenceCount', locale)
+                                .replace('{count}', String(result.evidenceSpans.length))}`
+                              : ''}</small>
                           </button>
                         ))}
                       </section>
