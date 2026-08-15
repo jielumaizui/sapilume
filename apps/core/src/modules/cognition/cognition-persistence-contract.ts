@@ -30,12 +30,21 @@ import type {
   ApplicabilityProfile,
   AllowedInfluence,
   CognitionAdmissionReasonCode,
-  CognitionRelationJudgmentKind,
+  CognitionRelationJudgment,
   CognitionRelationType,
   CognitionType,
   ProposedCognitionType,
   TemporalValidity,
 } from './cognition-domain-contract.js';
+import type {
+  CognitionMultiHeadMergeInsert,
+  CognitionSuccessorInsert,
+} from './cognition-revision-commit-contract.js';
+export type {
+  CognitionMultiHeadMergeInsert,
+  CognitionRevisionEvidenceLinkInsert,
+  CognitionSuccessorInsert,
+} from './cognition-revision-commit-contract.js';
 import type { CognitionModelPort } from './cognition-model-port.js';
 
 export interface CognitionTriggerInsert {
@@ -220,11 +229,8 @@ export interface CognitionInterpretationInsert {
   readonly rationaleSummary: string;
   readonly targetSpanIds: readonly string[];
   readonly sourceRevisionIds: readonly string[];
-  /** F1-07: the model's relation claim (all-or-nothing pair, may both be null). */
-  readonly relationKind: CognitionRelationJudgmentKind | null;
-  readonly relationRevisionId: string | null;
-  readonly relationConfidence: number | null;
-  readonly relationExplanation: string | null;
+  /** Bounded semantic judgments; one canonical owner handles duplicate/relation/merge. */
+  readonly relationJudgments: readonly CognitionRelationJudgment[];
   readonly createdAtMs: number;
 }
 
@@ -389,33 +395,6 @@ export interface WindowPlanFacts {
   /** Full native unit to skip if this planned call terminally fails. */
   readonly failureScanThroughSeq: number;
   readonly failureSourceRevisionRefs: readonly string[];
-}
-
-/** One immutable successor revision of a reinforced cognition (F1-06). */
-export interface CognitionSuccessorInsert {
-  readonly revisionId: string;
-  readonly cognitionId: string;
-  readonly revisionNo: number;
-  readonly statement: string;
-  readonly type: CognitionType;
-  readonly applicability: ApplicabilityProfile;
-  readonly allowedInfluence: readonly AllowedInfluence[];
-  readonly temporalValidity: TemporalValidity;
-  readonly uncertainty: number;
-  readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
-  readonly createdByOperationId: string;
-  readonly parentRevisionId: string;
-  readonly parentRelation: 'REVISES' | 'MERGES' | 'RETRACTS';
-  readonly revisionLifecycle: 'ACTIVE' | 'RETRACTED';
-  readonly basisSpanRefs: readonly CognitionRevisionEvidenceLinkInsert[];
-  readonly supportSpanRefs?: readonly CognitionRevisionEvidenceLinkInsert[];
-  readonly createdAtMs: number;
-}
-
-export interface CognitionRevisionEvidenceLinkInsert {
-  readonly evidenceSpanId: string;
-  readonly sourceRevisionId: string;
-  readonly ordinal: number;
 }
 
 /** One persisted provenance link, including its semantic role. */
@@ -705,6 +684,8 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   listConflictedRevisionIds(revisionIds: readonly string[]): readonly string[];
   /** Immutable successor + parent link + merged BASIS links, in one call. */
   insertRevisionSuccessor(record: CognitionSuccessorInsert): void;
+  /** One all-or-nothing successor with every current parent and secondary head withdrawn. */
+  commitMultiHeadMerge(record: CognitionMultiHeadMergeInsert): void;
   /** The current-head CAS: false means the head moved underneath us. */
   compareAndSwapHead(
     cognitionId: string,

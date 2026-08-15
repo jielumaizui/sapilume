@@ -14,6 +14,7 @@ import {
   type CognitionSourceProvenancePolicy,
 } from './global-cognition-test-support.js';
 import { distillationSubjectKey } from '../../modules/cognition/cognition-contract.js';
+import { TYPE_ALLOWED_INFLUENCE } from '../../modules/cognition/cognition-domain-contract.js';
 
 const harness = createGlobalCognitionTestHarness();
 const { setup } = harness;
@@ -121,6 +122,44 @@ describe('global Cognition owner', () => {
     expect(secondHead.currentHeadDigest).not.toBe(firstHead.currentHeadDigest);
   });
 
+  it('rolls back every merge write when one secondary parent is no longer current', () => {
+    const { database, repository } = setup();
+    insertFinalRevision(repository, 'merge-a', 'merge-a-r1', 'WorldClaim');
+    insertFinalRevision(repository, 'merge-b', 'merge-b-r1', 'WorldClaim');
+    repository.insertRevisionSuccessor({
+      revisionId: 'merge-b-r2', cognitionId: 'merge-b', revisionNo: 2,
+      statement: 'moved claim', type: 'WorldClaim', applicability: broadApplicability,
+      allowedInfluence: ['RETRIEVAL'], temporalValidity: { kind: 'STANDING' },
+      uncertainty: 0.1, assertion: 'AUTO_DERIVED', createdByOperationId: 'operation-1',
+      parentRevisionId: 'merge-b-r1', parentRelation: 'REVISES', revisionLifecycle: 'ACTIVE',
+      basisSpanRefs: [{ evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', ordinal: 0 }],
+      createdAtMs: 3,
+    });
+    expect(repository.compareAndSwapHead('merge-b', 'merge-b-r1', 'merge-b-r2')).toBe(true);
+    expect(() => repository.transact(() => repository.commitMultiHeadMerge({
+      revisionId: 'merge-result', cognitionId: 'merge-a', revisionNo: 2,
+      statement: 'merged claim', type: 'WorldClaim', applicability: broadApplicability,
+      allowedInfluence: ['RETRIEVAL'], temporalValidity: { kind: 'STANDING' },
+      uncertainty: 0.1, assertion: 'AUTO_DERIVED', createdByOperationId: 'operation-1',
+      parents: [
+        { cognitionId: 'merge-a', revisionId: 'merge-a-r1' },
+        { cognitionId: 'merge-b', revisionId: 'merge-b-r1' },
+      ],
+      basisSpanRefs: [{ evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', ordinal: 0 }],
+      createdAtMs: 4,
+    }))).toThrow();
+    expect(database.get(
+      `SELECT COUNT(*) AS count FROM cg_revisions WHERE cognitive_revision_id='merge-result'`,
+    )).toEqual({ count: 0 });
+    expect(database.all(
+      `SELECT cognition_id AS id,lifecycle_state AS lifecycle,current_revision_id AS revision
+       FROM cg_cognitions WHERE cognition_id LIKE 'merge-%' ORDER BY cognition_id`,
+    )).toEqual([
+      { id: 'merge-a', lifecycle: 'ACTIVE', revision: 'merge-a-r1' },
+      { id: 'merge-b', lifecycle: 'ACTIVE', revision: 'merge-b-r2' },
+    ]);
+  });
+
   it('persists an explicit resolved target with an empty context window', () => {
     const { database, repository } = setup();
     database.run(
@@ -202,6 +241,39 @@ describe('global Cognition owner', () => {
     });
   });
 
+  it('rejects a multi-head SAME set outside the consolidation operation kind', () => {
+    const policy = new CognitionAdmissionPolicy(
+      {} as CognitionDependencies,
+      {} as CognitionOrchestrationOwnerPort,
+      {} as CognitionSourceProvenancePolicy,
+    );
+    expect(() => policy.validateModelBatch({
+      interpretations: [{
+        statement: 'one claim', type: 'WorldClaim', targetSpanIds: ['span-1'],
+        sourceRevisionIds: ['source-revision-1'], applicability: broadApplicability,
+        allowedInfluence: ['RETRIEVAL'], temporalValidity: { kind: 'STANDING' },
+        assertionStatus: 'AUTO_DERIVED', confidence: 0.9, rationaleSummary: 'test',
+        relations: [
+          { revisionId: 'head-a', kind: 'SAME', confidence: 0.9, explanation: null },
+          { revisionId: 'head-b', kind: 'SAME', confidence: 0.9, explanation: null },
+        ],
+      }],
+    }, {
+      requestId: 'explicit:1', referenceTimeMs: 1, triggerKind: 'EXPLICIT_COMMAND',
+      spans: [{
+        spanId: 'span-1', sourceRevisionId: 'source-revision-1', role: 'USER',
+        evidenceTime: { occurredAtMs: null, capturedAtMs: null, receivedAtMs: 1 },
+        bodyText: 'one claim',
+      }],
+      candidateRevisions: [
+        { revisionId: 'head-a', statement: 'one claim', temporalValidity: { kind: 'STANDING' } },
+        { revisionId: 'head-b', statement: 'one claim', temporalValidity: { kind: 'STANDING' } },
+      ],
+      allowedTypes: ['WorldClaim'], allowedInfluenceCaps: TYPE_ALLOWED_INFLUENCE,
+      explicitCommand: { operation: 'REMEMBER', commandText: 'remember' },
+    }, 1)).toThrow();
+  });
+
   it('admits exactly six final types and keeps ProcedureHypothesis out of final truth', () => {
     const { database, repository } = setup();
     COGNITION_TYPES.forEach((type, index) => {
@@ -252,10 +324,7 @@ describe('global Cognition owner', () => {
         rationaleSummary: 'candidate procedure',
         targetSpanIds: ['span-1'],
         sourceRevisionIds: ['source-revision-1'],
-        relationKind: null,
-        relationRevisionId: null,
-        relationConfidence: null,
-        relationExplanation: null,
+        relationJudgments: [],
         createdAtMs: 2,
       },
       citedSpanIds: ['span-1'],
@@ -358,10 +427,7 @@ describe('global Cognition owner', () => {
       rationaleSummary: 'same timestamp as its model call',
       targetSpanIds: ['span-1'],
       sourceRevisionIds: ['source-revision-1'],
-      relationKind: null,
-      relationRevisionId: null,
-      relationConfidence: null,
-      relationExplanation: null,
+      relationJudgments: [],
       createdAtMs: 2,
     });
     repository.insertProposal({

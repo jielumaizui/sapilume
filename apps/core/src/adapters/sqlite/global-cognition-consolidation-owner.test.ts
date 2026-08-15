@@ -19,6 +19,7 @@ import type { DataEligibilityRequest } from '../../modules/data-lifecycle/data-l
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { CognitionWorkshopReadModel } from '../../support/read-models/cognition-workshop-read-model.js';
+import { CognitionHiveReadModel } from '../../support/read-models/cognition-hive-read-model.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
 import { broadApplicability } from './global-cognition-test-support.js';
 import { SqliteConfigurationRepository } from './configuration-repository.js';
@@ -56,11 +57,43 @@ function proposal(request: CognitionModelRequest, count = 1): CognitionInterpret
     assertionStatus: 'SOURCE_ASSERTED_UNVERIFIED' as const,
     confidence: 0.95,
     rationaleSummary: 'bounded evidence supports one durable synthesis',
-    relation: null,
+    relations: [],
   });
   return {
     interpretations: Array.from({ length: count }, (_, index) => interpretation(index + 1)),
     consolidationJudgment: { decision: 'PROPOSE', reasonCode: 'DURABLE_SYNTHESIS_FOUND' },
+  };
+}
+
+function mergeProposal(request: CognitionModelRequest): CognitionInterpretationBatch {
+  const batch = proposal(request);
+  return {
+    ...batch,
+    interpretations: batch.interpretations.map((interpretation) => ({
+      ...interpretation,
+      relations: request.candidateRevisions.map((candidate) => ({
+        revisionId: candidate.revisionId,
+        kind: 'SAME' as const,
+        confidence: 0.99,
+        explanation: 'The frozen heads describe one durable fact.',
+      })),
+    })),
+  };
+}
+
+function multiRelationProposal(request: CognitionModelRequest): CognitionInterpretationBatch {
+  const batch = proposal(request);
+  return {
+    ...batch,
+    interpretations: batch.interpretations.map((interpretation) => ({
+      ...interpretation,
+      relations: request.candidateRevisions.map((candidate, index) => ({
+        revisionId: candidate.revisionId,
+        kind: index === 0 ? 'SUPPORTS' as const : 'CONTRADICTS' as const,
+        confidence: 0.9,
+        explanation: 'Bounded semantic relation.',
+      })),
+    })),
   };
 }
 
@@ -124,8 +157,7 @@ async function setup(
       temporalValidity: { kind: 'STANDING' }, uncertainty: 0.1,
       assertionStatus: 'SOURCE_ASSERTED_UNVERIFIED', rationaleSummary: 'seed',
       targetSpanIds: [file.evidenceSpanId], sourceRevisionIds: [file.sourceRevisionId],
-      relationKind: null, relationRevisionId: null, relationConfidence: null,
-      relationExplanation: null, createdAtMs: 3,
+      relationJudgments: [], createdAtMs: 3,
     });
     repository.insertCognitionWithFirstRevision({
       cognitionId, revisionId, statement: `Seed durable claim ${index + 1}`, type: 'WorldClaim',
@@ -297,7 +329,7 @@ describe('P2-03B Cognition consolidation owner', () => {
   });
 
   it('routes PROPOSE through Proposal/Admission and preserves influence intersection plus DENY union', async () => {
-    const harness = await setup((request) => proposal(request));
+    const harness = await setup((request) => mergeProposal(request));
     harness.repository.applyConsolidationDeniedAgents('seed-cognition-1', ['agent-a'], 'user-1', 4);
     harness.mutateAfterResponse(() => {
       harness.repository.applyConsolidationDeniedAgents('seed-cognition-2', ['agent-b'], 'user-1', 5);
@@ -324,8 +356,144 @@ describe('P2-03B Cognition consolidation owner', () => {
     )?.count).toBe(1);
   });
 
+  it('atomically merges every named current head through existing lineage and admission owners', async () => {
+    const harness = await setup((request) => mergeProposal(request));
+    harness.repository.insertAdmissionDecision({
+      admissionDecisionId: 'seed-relation-decision', operationId: 'seed-operation',
+      proposalId: 'seed-proposal-1', decision: 'ACCEPT', reasonCode: 'ADMITTED_NEW_COGNITION',
+      explanation: null, resultCognitionId: 'seed-cognition-1',
+      resultRevisionId: 'seed-revision-1', createdAtMs: 4,
+    });
+    harness.repository.insertSemanticRelation({
+      relationId: 'seed-relation', fromRevisionId: 'seed-revision-1',
+      toRevisionId: 'seed-revision-2', relation: 'SUPPORTS', explanation: 'seed',
+      admissionDecisionId: 'seed-relation-decision', createdByOperationId: 'seed-operation',
+      createdAtMs: 4,
+    });
+    const [operationId] = harness.schedule();
+    await harness.drain();
+    const result = operationState(harness.database, operationId!);
+    expect(result).toMatchObject({ state: 'completed' });
+    expect(result?.result).not.toBeNull();
+    expect(harness.database.all(
+      `SELECT parent_revision_id AS parentRevisionId, relation
+       FROM cg_revision_parents WHERE cognitive_revision_id=? ORDER BY parent_revision_id`,
+      result!.result!,
+    )).toEqual([
+      { parentRevisionId: 'seed-revision-1', relation: 'MERGES' },
+      { parentRevisionId: 'seed-revision-2', relation: 'MERGES' },
+    ]);
+    expect(harness.database.all(
+      `SELECT cognition_id AS cognitionId,current_revision_id AS revisionId,
+              lifecycle_state AS lifecycle
+       FROM cg_cognitions ORDER BY cognition_id`,
+    )).toEqual([
+      { cognitionId: 'seed-cognition-1', revisionId: result!.result!, lifecycle: 'ACTIVE' },
+      { cognitionId: 'seed-cognition-2', revisionId: 'seed-revision-2', lifecycle: 'WITHDRAWN' },
+    ]);
+    expect(harness.database.get('SELECT active_head_count AS count FROM cg_owner_state'))
+      .toEqual({ count: 1 });
+    expect(harness.database.get(
+      `SELECT lifecycle_state AS lifecycle FROM cg_relations WHERE relation_id='seed-relation'`,
+    )).toEqual({ lifecycle: 'HISTORICAL' });
+    expect(harness.database.get(
+      `SELECT decision,reason_code AS reasonCode,result_revision_id AS revisionId
+       FROM cg_admission_decisions WHERE operation_id=?`,
+      operationId!,
+    )).toEqual({
+      decision: 'MERGE', reasonCode: 'MULTI_HEAD_SEMANTIC_MERGE',
+      revisionId: result!.result!,
+    });
+    new CognitionHiveReadModel(harness.database).applyCognitions(
+      ['seed-cognition-1', 'seed-cognition-2'],
+      6,
+    );
+    expect(harness.database.all(
+      `SELECT cognition_id AS cognitionId,cognitive_revision_id AS revisionId
+       FROM app_cognition_hive_cells ORDER BY cognition_id`,
+    )).toEqual([{ cognitionId: 'seed-cognition-1', revisionId: result!.result! }]);
+    const process = harness.workshopRepository.readWorkshopProcess(operationId!, null, 100);
+    expect(process?.artifacts.some((artifact) =>
+      artifact.kind === 'ADMISSION' && artifact.record.reasonCode === 'MULTI_HEAD_SEMANTIC_MERGE'
+    )).toBe(true);
+    expect(harness.database.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('admits multiple non-SAME semantic relations from one interpretation without a second owner', async () => {
+    const harness = await setup((request) => multiRelationProposal(request));
+    const [operationId] = harness.schedule();
+    await harness.drain();
+    expect(operationState(harness.database, operationId!)).toMatchObject({ state: 'completed' });
+    expect(harness.database.all(
+      `SELECT relation_type AS relationType,state
+       FROM cg_relation_candidates WHERE operation_id=? ORDER BY relation_type`,
+      operationId!,
+    )).toEqual([
+      { relationType: 'CONTRADICTS', state: 'ACCEPTED' },
+      { relationType: 'SUPPORTS', state: 'ACCEPTED' },
+    ]);
+    expect(harness.database.all(
+      `SELECT relation_type AS relationType,lifecycle_state AS lifecycle
+       FROM cg_relations WHERE created_by_operation_id=? ORDER BY relation_type`,
+      operationId!,
+    )).toEqual([
+      { relationType: 'CONTRADICTS', lifecycle: 'ACTIVE' },
+      { relationType: 'SUPPORTS', lifecycle: 'ACTIVE' },
+    ]);
+    expect(harness.database.get('SELECT active_head_count AS count FROM cg_owner_state'))
+      .toEqual({ count: 3 });
+  });
+
+  it('rejects mixed SAME and non-SAME judgments at the owner boundary with zero interpretation writes', async () => {
+    const harness = await setup((request) => {
+      const batch = mergeProposal(request);
+      return {
+        ...batch,
+        interpretations: [{
+          ...batch.interpretations[0]!,
+          relations: [
+            batch.interpretations[0]!.relations[0]!,
+            { ...batch.interpretations[0]!.relations[1]!, kind: 'SUPPORTS' as const },
+          ],
+        }],
+      };
+    });
+    const [operationId] = harness.schedule();
+    await harness.drain();
+    expect(operationState(harness.database, operationId!)).toEqual({
+      state: 'failed', failure: 'MODEL_OUTPUT_INVALID', result: null,
+    });
+    expect(harness.database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM cg_interpretations WHERE operation_id=?`, operationId!,
+    )?.count).toBe(0);
+  });
+
+  it('rejects overlapping merge groups before any interpretation or lineage write', async () => {
+    const harness = await setup((request) => {
+      const batch = mergeProposal(request);
+      return {
+        ...batch,
+        interpretations: [
+          batch.interpretations[0]!,
+          { ...batch.interpretations[0]!, statement: 'Overlapping second synthesis' },
+        ],
+      };
+    });
+    const [operationId] = harness.schedule();
+    await harness.drain();
+    expect(operationState(harness.database, operationId!)).toEqual({
+      state: 'failed', failure: 'MODEL_OUTPUT_INVALID', result: null,
+    });
+    expect(harness.database.get(
+      `SELECT COUNT(*) AS count FROM cg_interpretations WHERE operation_id=?`, operationId!,
+    )).toEqual({ count: 0 });
+    expect(harness.database.get(
+      `SELECT COUNT(*) AS count FROM cg_revision_parents WHERE relation='MERGES'`,
+    )).toEqual({ count: 0 });
+  });
+
   it('stales a prepared cut whose head moves before any model request leaves Core', async () => {
-    const harness = await setup((request) => proposal(request));
+    const harness = await setup((request) => mergeProposal(request));
     const [operationId] = harness.schedule();
     const claim = harness.cognition.claimDue(Date.now() + 60_000, 1)[0]!;
     const operation = harness.repository.getOperation(operationId!)!;
@@ -365,7 +533,7 @@ describe('P2-03B Cognition consolidation owner', () => {
     ['grant', 'MODEL_PERMISSION_SNAPSHOT_STALE'],
     ['profile', 'MODEL_PROFILE_SNAPSHOT_STALE'],
   ] as const)('commits zero business facts when the frozen %s drifts after model I/O', async (kind, code) => {
-    const harness = await setup((request) => proposal(request));
+    const harness = await setup((request) => mergeProposal(request));
     harness.mutateAfterResponse(() => {
       if (kind === 'head cut') {
         const file = harness.files[0]!;

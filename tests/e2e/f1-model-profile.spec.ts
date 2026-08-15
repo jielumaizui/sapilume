@@ -296,7 +296,7 @@ class ModelContractServer {
                         assertionStatus: 'AUTO_DERIVED',
                         confidence: 0.9,
                         rationaleSummary: 'Directly supported by the synthetic span.',
-                        relation: null,
+                        relations: [],
                       },
                     ],
                   }),

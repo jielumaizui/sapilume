@@ -23,6 +23,7 @@ import {
   type ProposalDecisionBatch,
   type ProposalDecisionNew,
   type ProposalDecisionReinforced,
+  type ProposalDecisionMerged,
 } from './cognition-orchestration-internals.js';
 import type {
   CognitionOperationRecord,
@@ -148,14 +149,41 @@ export class CognitionRelationPolicy {
     if (admitted.interpretation.proposedType === 'ProcedureHypothesis') {
       throw new CognitionStateCorrupt();
     }
+    const finalType = admitted.interpretation.proposedType;
+    const claims = admitted.interpretation.relationJudgments;
+    const sameClaims = claims.filter((claim) => claim.kind === 'SAME');
+    if (sameClaims.length > 0) {
+      if (sameClaims.length !== claims.length) throw new CognitionStateCorrupt();
+      const verifiedParents = sameClaims.map((claim) => {
+        const verified = this.verifiedCandidateHead(
+          claim.revisionId,
+          finalType,
+          admitted.interpretation.temporalValidity,
+        );
+        if (verified === null) throw new CognitionStateCorrupt();
+        return verified;
+      });
+      if (verifiedParents.length === 1) {
+        const parent = verifiedParents[0]!;
+        const decision = this.planReinforcement(
+          parent.head, parent.basisRefs, input, identity, existing,
+        );
+        batch.byIdentity.set(identity, parent.head.cognitionId);
+        return decision;
+      }
+      if (input.operation.operationKind !== 'CONSOLIDATION') throw new CognitionStateCorrupt();
+      const decision = this.planMerge(verifiedParents, input, identity, existing);
+      batch.byIdentity.set(identity, decision.cognitionId);
+      return decision;
+    }
     for (const candidate of this.dependencies.relationCandidates.relationCandidates({
       statement: admitted.interpretation.statement,
-      type: admitted.interpretation.proposedType,
+      type: finalType,
       limit: COGNITION_RELATION_CANDIDATE_LIMIT,
     })) {
       const verified = this.verifiedCandidateHead(
         candidate.revisionId,
-        admitted.interpretation.proposedType,
+        finalType,
         admitted.interpretation.temporalValidity,
       );
       if (verified === null || digestOfStatement(verified.head.statement) !== statementDigest) continue;
@@ -163,39 +191,14 @@ export class CognitionRelationPolicy {
       batch.byIdentity.set(identity, verified.head.cognitionId);
       return decision;
     }
-    const claim =
-      admitted.interpretation.relationKind !== null &&
-      admitted.interpretation.relationRevisionId !== null &&
-      admitted.interpretation.relationConfidence !== null
-        ? {
-            kind: admitted.interpretation.relationKind,
-            revisionId: admitted.interpretation.relationRevisionId,
-            confidence: admitted.interpretation.relationConfidence,
-            explanation: admitted.interpretation.relationExplanation,
-          }
-        : null;
-    let relationCandidate: ProposalDecisionNew['relationCandidate'] = null;
-    if (claim !== null) {
+    const relationCandidates: ProposalDecisionNew['relationCandidates'][number][] = [];
+    for (const claim of claims) {
+      if (claim.kind === 'SAME') throw new CognitionStateCorrupt();
       const target = this.dependencies.repository.getRevisionHead(claim.revisionId);
       const verified = this.verifiedCurrentHead(claim.revisionId);
-      if (verified !== null) {
-        if (claim.kind === 'SAME' &&
-          verified.head.type === admitted.interpretation.proposedType &&
-          temporalValidityEquals(verified.head.temporalValidity, admitted.interpretation.temporalValidity)) {
-          const decision = this.planReinforcement(
-            verified.head,
-            verified.basisRefs,
-            input,
-            identity,
-            existing,
-          );
-          batch.byIdentity.set(identity, verified.head.cognitionId);
-          return decision;
-        }
-      }
-      if (claim.kind !== 'SAME' && target !== null) {
+      if (target !== null) {
         const admissible = verified !== null && relationAdmissible(claim.kind, admitted, verified.head);
-        relationCandidate = {
+        relationCandidates.push({
           candidateId: randomUUID(),
           kind: claim.kind,
           relatedRevisionId: target.revisionId,
@@ -207,7 +210,7 @@ export class CognitionRelationPolicy {
             : verified === null
               ? 'RELATION_TARGET_NOT_CURRENT_OR_READABLE'
               : 'RELATION_TYPE_INADMISSIBLE',
-        };
+        });
       }
     }
     const basisRefs = new Map<string, CognitionTargetSpanRef>();
@@ -227,7 +230,7 @@ export class CognitionRelationPolicy {
       assertion: input.assertion,
       basisRefs,
       citedRevisionIds: new Set(admitted.citedRevisionIds),
-      relationCandidate,
+      relationCandidates,
     };
     batch.byIdentity.set(identity, decision.cognitionId);
     batch.byDigest.set(digestKey, decision);
@@ -264,6 +267,51 @@ export class CognitionRelationPolicy {
     };
   }
 
+  private planMerge(
+    verifiedParents: readonly {
+      readonly head: CognitionRevisionHeadRecord;
+      readonly basisRefs: readonly CognitionTargetSpanRef[];
+    }[],
+    input: {
+      readonly admitted: AdmittedInterpretation;
+      readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+      readonly refsById: ReadonlyMap<string, CognitionTargetSpanRef>;
+    },
+    identity: string,
+    existingProposal: CognitionProposalRecord | null,
+  ): ProposalDecisionMerged {
+    const parents = [...verifiedParents].map((entry) => entry.head)
+      .sort((left, right) => left.revisionId.localeCompare(right.revisionId));
+    if (new Set(parents.map((parent) => parent.cognitionId)).size !== parents.length) {
+      throw new CognitionStateCorrupt();
+    }
+    const basis = new Map<string, CognitionTargetSpanRef>();
+    for (const entry of verifiedParents) {
+      for (const ref of entry.basisRefs) basis.set(ref.evidenceSpanId, ref);
+    }
+    for (const spanId of input.admitted.citedSpanIds) {
+      const ref = input.refsById.get(spanId);
+      if (ref === undefined) throw new CognitionStateCorrupt();
+      basis.set(ref.evidenceSpanId, ref);
+    }
+    // Consolidation admission already intersects the immutable cut's parent
+    // capabilities; this policy consumes that one owner-proven result.
+    const effectiveInfluence = input.admitted.influence;
+    if (effectiveInfluence.length === 0) throw new CognitionStateCorrupt();
+    return {
+      outcome: 'MERGED',
+      cognitionId: parents[0]!.cognitionId,
+      successorRevisionId: randomUUID(),
+      identity,
+      existingProposal,
+      admitted: input.admitted,
+      parents,
+      mergedBasisRefs: [...basis.values()],
+      effectiveInfluence,
+      inputAssertion: input.assertion,
+    };
+  }
+
   recallRequestCandidates(
     operation: CognitionOperationRecord,
     bundle: EvidenceBundle,
@@ -296,7 +344,7 @@ export class CognitionRelationPolicy {
 }
 
 function relationAdmissible(
-  relation: Exclude<AdmittedInterpretation['interpretation']['relationKind'], 'SAME' | null>,
+  relation: Exclude<AdmittedInterpretation['interpretation']['relationJudgments'][number]['kind'], 'SAME'>,
   admitted: AdmittedInterpretation,
   target: CognitionRevisionHeadRecord,
 ): boolean {

@@ -63,7 +63,7 @@ describe('cognition model output schema (F1-04)', () => {
             assertionStatus: 'AUTO_DERIVED',
             confidence: 2,
             rationaleSummary: '',
-            relation: null,
+            relations: [],
           },
         ],
       }).success,
@@ -162,19 +162,19 @@ describe('cognition model output schema (F1-04)', () => {
     expect(COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA['type']).toBe('object');
     expect(COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA['additionalProperties']).toBe(false);
     expect(COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA['required']).toEqual(['interpretations']);
-    // F1-07: every interpretation carries a nullable relation judgment whose
-    // revision reference must be one of the request's listed candidates.
+    // P2-03C: every interpretation carries one bounded judgment set whose
+    // revision references must be unique members of the request candidate window.
     const interpretations = (
       COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA['properties'] as Record<string, unknown>
     )['interpretations'] as Record<string, unknown>;
     const items = interpretations['items'] as Record<string, unknown>;
-    expect(items['required']).toContain('relation');
+    expect(items['required']).toContain('relations');
     expect(items['required']).toContain('temporalValidity');
-    const relation = (items['properties'] as Record<string, unknown>)['relation'] as Record<
+    const relations = (items['properties'] as Record<string, unknown>)['relations'] as Record<
       string,
       unknown
     >;
-    expect(relation['anyOf']).toHaveLength(2);
+    expect(relations).toMatchObject({ type: 'array', maxItems: 8, uniqueItems: true });
     const temporalValidity = (items['properties'] as Record<string, unknown>)[
       'temporalValidity'
     ] as Record<string, unknown>;
@@ -200,7 +200,11 @@ describe('cognition model output schema (F1-04)', () => {
       minLength: 1,
       enum: ['smoke-revision-1'],
     });
-    expect(properties['relation']).toEqual({ type: 'null' });
+    expect(properties['relations']).toMatchObject({
+      type: 'array',
+      maxItems: 0,
+      uniqueItems: true,
+    });
   });
 
   it('requires boundary review only for automatic windows and keeps explicit output non-empty', () => {
@@ -265,8 +269,8 @@ describe('cognition model output schema (F1-04)', () => {
     const properties = (interpretations['items'] as Record<string, unknown>)[
       'properties'
     ] as Record<string, unknown>;
-    const relation = properties['relation'] as { anyOf: Array<Record<string, unknown>> };
-    const relationObject = relation.anyOf[0] as Record<string, unknown>;
+    const relations = properties['relations'] as Record<string, unknown>;
+    const relationObject = relations['items'] as Record<string, unknown>;
     const relationProperties = relationObject['properties'] as Record<string, unknown>;
 
     expect(properties['type']).toEqual({ enum: ['OperationalLearning'] });
@@ -289,19 +293,31 @@ describe('cognition model output schema (F1-04)', () => {
       minimum: 0,
       maximum: 1,
     });
-    expect(relation.anyOf[1]).toEqual({ type: 'null' });
+    expect(relations['maxItems']).toBe(1);
+    expect(relations['uniqueItems']).toBe(true);
   });
 
   it('enforces relation explanation by UTF-8 bytes, not JavaScript characters', () => {
     const batch = fixture('valid-batch.json') as {
       interpretations: Array<Record<string, unknown>>;
     };
-    batch.interpretations[0]!.relation = {
+    batch.interpretations[0]!.relations = [{
       revisionId: 'candidate-revision-1',
       kind: 'RELATED',
       confidence: 0.5,
       explanation: '界'.repeat(342),
+    }];
+    expect(CognitionInterpretationBatchSchema.safeParse(batch).success).toBe(false);
+  });
+
+  it('rejects duplicate revision identities even when their relation kinds differ', () => {
+    const batch = fixture('valid-batch.json') as {
+      interpretations: Array<Record<string, unknown>>;
     };
+    batch.interpretations[0]!.relations = [
+      { revisionId: 'candidate-1', kind: 'SUPPORTS', confidence: 0.8, explanation: null },
+      { revisionId: 'candidate-1', kind: 'RELATED', confidence: 0.7, explanation: null },
+    ];
     expect(CognitionInterpretationBatchSchema.safeParse(batch).success).toBe(false);
   });
 });

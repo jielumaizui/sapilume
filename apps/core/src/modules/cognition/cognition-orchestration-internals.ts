@@ -121,7 +121,7 @@ export interface ProposalDecisionNew {
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
   readonly basisRefs: Map<string, CognitionTargetSpanRef>;
   readonly citedRevisionIds: Set<string>;
-  readonly relationCandidate: {
+  readonly relationCandidates: readonly {
     readonly candidateId: string;
     readonly kind: CognitionRelationType;
     readonly relatedRevisionId: string;
@@ -129,7 +129,7 @@ export interface ProposalDecisionNew {
     readonly confidence: number;
     readonly admitted: boolean;
     readonly rejectionReasonCode: string | null;
-  } | null;
+  }[];
 }
 
 export interface ProposalDecisionReinforced {
@@ -144,10 +144,24 @@ export interface ProposalDecisionReinforced {
   readonly inputAssertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
 }
 
+export interface ProposalDecisionMerged {
+  outcome: 'MERGED';
+  readonly cognitionId: string;
+  readonly successorRevisionId: string;
+  readonly identity: string;
+  readonly existingProposal: CognitionProposalRecord | null;
+  readonly admitted: AdmittedInterpretation;
+  readonly parents: readonly CognitionRevisionHeadRecord[];
+  readonly mergedBasisRefs: readonly CognitionTargetSpanRef[];
+  readonly effectiveInfluence: readonly import('./cognition-domain-contract.js').AllowedInfluence[];
+  readonly inputAssertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
+}
+
 export type ProposalDecision =
   | { readonly outcome: 'NO_CHANGE'; readonly cognitionId: string }
   | ProposalDecisionNew
-  | ProposalDecisionReinforced;
+  | ProposalDecisionReinforced
+  | ProposalDecisionMerged;
 
 export interface ProposalDecisionBatch {
   readonly byIdentity: Map<string, string>;

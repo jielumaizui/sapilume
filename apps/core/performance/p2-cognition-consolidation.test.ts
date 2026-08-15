@@ -14,6 +14,7 @@ const EPISODES = 64;
 const HEADS_PER_EPISODE = 64;
 const EXPECTED_CUTS = EPISODES * (HEADS_PER_EPISODE / 8);
 const SCHEDULE_BUDGET_MS = 5_000;
+const MERGE_BUDGET_MS = 5_000;
 const directory = mkdtempSync(join(tmpdir(), 'sapilume-consolidation-performance-'));
 const database = openDatabase(join(directory, 'sapilume.db'), 5_000);
 let repository: SqliteCognitionRepository;
@@ -98,6 +99,10 @@ beforeAll(() => {
         `cognition-${id}`);
       }
     }
+    database.run(
+      `UPDATE cg_owner_state SET active_head_count=? WHERE owner_id=1`,
+      EPISODES * HEADS_PER_EPISODE,
+    );
   });
   repository = new SqliteCognitionRepository(database, new ReadModelStore(database));
 }, 30_000);
@@ -107,8 +112,8 @@ afterAll(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-describe('P2-03B consolidation backlog performance', () => {
-  it('materializes the fixed closed-episode corpus into bounded owner work', () => {
+describe('P2-03B/C consolidation and semantic merge backlog performance', () => {
+  it('materializes bounded cuts and atomically merges every eight-head group', () => {
     const dependencies = { repository };
     const started = performance.now();
     let cuts = 0;
@@ -129,5 +134,49 @@ describe('P2-03B consolidation backlog performance', () => {
        FROM cg_consolidation_cuts`,
     )).toEqual({ maxHeads: 8, maxSpans: 1 });
     expect(durationMs).toBeLessThan(SCHEDULE_BUDGET_MS);
+
+    const planned = database.all<{
+      operation_id: string;
+      input_revision_ids_json: string;
+    }>(`SELECT operation_id,input_revision_ids_json FROM cg_consolidation_cuts ORDER BY cut_id`);
+    const mergeStarted = performance.now();
+    repository.transact(() => {
+      planned.forEach((cut, index) => {
+        const revisionIds = JSON.parse(cut.input_revision_ids_json) as string[];
+        const heads = new Map(
+          repository.listRevisionHeads(revisionIds).map((head) => [head.revisionId, head]),
+        );
+        const parents = revisionIds.map((revisionId) => {
+          const head = heads.get(revisionId);
+          if (head === undefined) throw new Error('PERFORMANCE_HEAD_MISSING');
+          return { cognitionId: head.cognitionId, revisionId };
+        });
+        repository.commitMultiHeadMerge({
+          revisionId: `merged-revision-${index}`,
+          cognitionId: parents[0]!.cognitionId,
+          revisionNo: 2,
+          statement: `merged performance claim ${index}`,
+          type: 'WorldClaim',
+          applicability: {
+            summary: 'performance', activities: [], objects: [], toolsTechnologies: [],
+            environments: [], audiences: [],
+          },
+          allowedInfluence: ['RETRIEVAL'], temporalValidity: { kind: 'STANDING' },
+          uncertainty: 0.1, assertion: 'AUTO_DERIVED',
+          createdByOperationId: cut.operation_id, parents,
+          basisSpanRefs: [{
+            evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', ordinal: 0,
+          }],
+          createdAtMs: 3,
+        });
+      });
+    });
+    const mergeDurationMs = performance.now() - mergeStarted;
+    expect(database.get('SELECT active_head_count AS count FROM cg_owner_state'))
+      .toEqual({ count: EXPECTED_CUTS });
+    expect(database.get(
+      `SELECT COUNT(*) AS count FROM cg_revision_parents WHERE relation='MERGES'`,
+    )).toEqual({ count: EPISODES * HEADS_PER_EPISODE });
+    expect(mergeDurationMs).toBeLessThan(MERGE_BUDGET_MS);
   }, 20_000);
 });

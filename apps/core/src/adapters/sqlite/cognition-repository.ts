@@ -3,6 +3,7 @@ import type {
   CognitionCommitInsert,
   CognitionExportRevisionPage,
   CognitionHeadIdentity,
+  CognitionMultiHeadMergeInsert,
   CognitionRepository,
   CognitionRevisionEvidenceRef,
   CognitionRevisionHeadRecord,
@@ -32,6 +33,7 @@ import type {
 import { advanceCognitionContextWatermark } from './cognition-owner-state.js';
 import { temporalColumns } from './cognition-temporal-columns.js';
 import { decodeCognitionRevisionHead, type CognitionRevisionHeadRow } from './cognition-row-codec.js';
+import { CognitionSemanticMergeStore } from './cognition-semantic-merge-store.js';
 const HIVE_RELATION_RECEIPT_BATCH_SIZE = 1_000;
 const REVISION_HEAD_SELECT = `SELECT revision.cognitive_revision_id, revision.cognition_id, revision.revision_no,
        revision.statement, revision.cognition_type, revision.applicability_json,
@@ -48,6 +50,7 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
   private readonly episodes: CognitionEpisodeRepository;
   private readonly consolidations: CognitionConsolidationRepository;
   private readonly distillationStates: CognitionDistillationStateRepository;
+  private readonly semanticMerges: CognitionSemanticMergeStore;
 
   constructor(db: SqliteDatabase, readModels: ReadModelStore) {
     super(db, readModels);
@@ -56,6 +59,7 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     this.episodes = new CognitionEpisodeRepository(db);
     this.consolidations = new CognitionConsolidationRepository(db);
     this.distillationStates = new CognitionDistillationStateRepository(db);
+    this.semanticMerges = new CognitionSemanticMergeStore(db);
   }
 
   planConsolidationCuts(input: { readonly episodeId: string; readonly subjectKey: string }): readonly CognitionConsolidationCutPlan[] {
@@ -459,6 +463,15 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     }
   }
 
+  commitMultiHeadMerge(record: CognitionMultiHeadMergeInsert): void {
+    const parents = this.semanticMerges.commit(record);
+    this.advanceActiveHeadCount(-(parents.length - 1));
+    for (const parent of parents) this.historicizeRelations(parent.revisionId, record.createdAtMs);
+    this.advanceOwnerWatermark();
+    for (const parent of parents) this.recordHiveChange(parent.cognitionId, record.createdAtMs);
+    advanceCognitionContextWatermark(this.db);
+  }
+
   compareAndSwapHead(
     cognitionId: string,
     expectedCurrentRevisionId: string,
@@ -489,7 +502,8 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     return changed;
   }
 
-  private advanceActiveHeadCount(delta: 1 | -1): void {
+  private advanceActiveHeadCount(delta: number): void {
+    if (!Number.isSafeInteger(delta) || delta === 0) throw new CognitionStateCorrupt();
     if (this.db.run(
       `UPDATE cg_owner_state SET active_head_count = active_head_count + ?
        WHERE owner_id = 1 AND active_head_count + ? >= 0`,

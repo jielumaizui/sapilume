@@ -12,6 +12,7 @@ import {
   type CognitionModelSpanRole,
 } from './cognition-model-port.js';
 import { temporalValidityEquals } from './cognition-domain-contract.js';
+import { applySemanticMerge, commitCognitionProposal } from './cognition-admission-commit.js';
 import {
   COGNITION_AUTOMATIC_WINDOW_PRIORITY,
   COGNITION_MANUAL_FILE_PRIORITY,
@@ -26,7 +27,6 @@ import type {
   CognitionCommandRecord,
   CognitionInterpretationRecord,
   CognitionOperationRecord,
-  CognitionProposalRecord,
   CognitionRevisionHeadRecord,
   DistillationStateRecord,
 } from './cognition-persistence-contract.js';
@@ -41,6 +41,7 @@ import {
   type AdmittedInterpretation,
   type ProposalDecision,
   type ProposalDecisionReinforced,
+  type ProposalDecisionMerged,
   type TerminalFinalization,
   type CognitionOrchestrationOwnerPort,
 } from './cognition-orchestration-internals.js';
@@ -189,6 +190,9 @@ export class CognitionAdmissionPolicy {
     if (decision.outcome === 'REINFORCED') {
       return this.applyReinforcementDecision(operation, decision, nowMs, rebaseBudget);
     }
+    if (decision.outcome === 'MERGED') {
+      return this.applyMergeDecision(operation, decision, nowMs);
+    }
     const finalType = decision.admitted.interpretation.proposedType;
     if (finalType === 'ProcedureHypothesis') throw new CognitionStateCorrupt();
     const basisRefs = [...decision.basisRefs.values()];
@@ -214,14 +218,11 @@ export class CognitionAdmissionPolicy {
       basisSpanRefs: basisRefs.map((ref, ordinal) => ({ ...ref, ordinal })),
       createdAtMs: nowMs,
     });
-    const proposalId = this.insertCommittedProposalRow(
-      identity,
-      decision.existingProposal,
-      decision.admitted,
-      operation.operationId,
-      decision.cognitionId,
-      nowMs,
-    );
+    const proposalId = commitCognitionProposal({
+      repository: this.dependencies.repository, identity,
+      existing: decision.existingProposal, admitted: decision.admitted,
+      operationId: operation.operationId, cognitionId: decision.cognitionId, nowMs,
+    });
     const admissionDecisionId = randomUUID();
     this.dependencies.repository.insertAdmissionDecision({
       admissionDecisionId,
@@ -235,8 +236,7 @@ export class CognitionAdmissionPolicy {
       createdAtMs: nowMs,
     });
     this.dependencies.repository.attachProposalAdmissionDecision(proposalId, admissionDecisionId);
-    const candidate = decision.relationCandidate;
-    if (candidate !== null) {
+    for (const candidate of decision.relationCandidates) {
       this.dependencies.repository.insertRelationCandidate({
         candidateId: candidate.candidateId,
         interpretationId: decision.admitted.interpretation.interpretationId,
@@ -255,7 +255,7 @@ export class CognitionAdmissionPolicy {
     }
     // An admitted candidate lands as one revision-bound relation alongside
     // the new cognition. Admission remains the only final-decision owner.
-    if (candidate?.admitted) {
+    for (const candidate of decision.relationCandidates.filter((entry) => entry.admitted)) {
       const relationId = randomUUID();
       this.dependencies.repository.insertSemanticRelation({
         relationId,
@@ -284,6 +284,14 @@ export class CognitionAdmissionPolicy {
       createdAtMs: nowMs,
     });
     return decision.revisionId;
+  }
+
+  private applyMergeDecision(
+    operation: CognitionOperationRecord,
+    decision: ProposalDecisionMerged,
+    nowMs: number,
+  ): string {
+    return applySemanticMerge({ dependencies: this.dependencies, operation, decision, nowMs });
   }
 
   /** Rebase a moved head only while it still converges; otherwise surface a CAS conflict. */
@@ -335,14 +343,11 @@ export class CognitionAdmissionPolicy {
           // head); kept as the honest guard against a moved head.
           throw new CognitionHeadConflict();
         }
-        const proposalId = this.insertCommittedProposalRow(
-          decision.identity,
-          decision.existingProposal,
-          decision.admitted,
-          operation.operationId,
-          decision.cognitionId,
-          nowMs,
-        );
+        const proposalId = commitCognitionProposal({
+          repository: this.dependencies.repository, identity: decision.identity,
+          existing: decision.existingProposal, admitted: decision.admitted,
+          operationId: operation.operationId, cognitionId: decision.cognitionId, nowMs,
+        });
         const admissionDecisionId = randomUUID();
         this.dependencies.repository.insertAdmissionDecision({
           admissionDecisionId,
@@ -413,40 +418,6 @@ export class CognitionAdmissionPolicy {
     }
   }
 
-  /** The COMMITTED proposal row: a fresh identity inserts; a DEFERRED-held identity converges. */
-  private insertCommittedProposalRow(
-    identity: string,
-    existing: CognitionProposalRecord | null,
-    admitted: AdmittedInterpretation,
-    operationId: string,
-    cognitionId: string,
-    nowMs: number,
-  ): string {
-    if (existing !== null) {
-      // The identity is durably owned already; converge it to the commit.
-      this.dependencies.repository.commitExistingProposal(existing.proposalId, cognitionId, nowMs);
-      return existing.proposalId;
-    }
-    const proposalId = randomUUID();
-    this.dependencies.repository.insertProposal({
-      proposalId,
-      proposalIdentity: identity,
-      operationId,
-      interpretationId: admitted.interpretation.interpretationId,
-      canonicalStatement: admitted.interpretation.statement,
-      statementDigest: digestOfStatement(admitted.interpretation.statement),
-      type: admitted.interpretation.proposedType,
-      applicability: admitted.interpretation.applicability,
-      effectiveAllowedInfluence: [...admitted.influence],
-      temporalValidity: admitted.interpretation.temporalValidity,
-      uncertainty: admitted.interpretation.uncertainty,
-      assertionStatus: admitted.interpretation.assertionStatus,
-      disposition: 'COMMITTED',
-      cognitionId,
-      createdAtMs: nowMs,
-    });
-    return proposalId;
-  }
   /**
    * EXPLICIT segments: the handled target is recorded per durable subject as
    * a non-contiguous segment. The AUTOMATIC cursor never moves here, and the
@@ -614,12 +585,21 @@ export class CognitionAdmissionPolicy {
         attemptsUsed,
       );
     }
+    const claimedMergeParents = new Set<string>();
     for (const interpretation of parsed.data.interpretations) {
+      const sameCount = interpretation.relations.filter(
+        (relation) => relation.kind === 'SAME',
+      ).length;
+      const overlapsMerge = sameCount > 1 && interpretation.relations.some(
+        (relation) => claimedMergeParents.has(relation.revisionId),
+      );
       if (
         !typeWindow.has(interpretation.type) ||
         interpretation.targetSpanIds.some((spanId) => !spanWindow.has(spanId)) ||
         interpretation.sourceRevisionIds.some((revisionId) => !revisionWindow.has(revisionId)) ||
-        (interpretation.relation !== null && !candidateWindow.has(interpretation.relation.revisionId))
+        interpretation.relations.some((relation) => !candidateWindow.has(relation.revisionId)) ||
+        (sameCount > 0 && sameCount !== interpretation.relations.length) ||
+        (sameCount > 1 && !consolidating) || overlapsMerge
       ) {
         throw new CognitionModelPermanentFailure(
           'MODEL_OUTPUT_INVALID',
@@ -627,6 +607,11 @@ export class CognitionAdmissionPolicy {
           null,
           attemptsUsed,
         );
+      }
+      if (sameCount > 1) {
+        for (const relation of interpretation.relations) {
+          claimedMergeParents.add(relation.revisionId);
+        }
       }
     }
     return parsed.data;

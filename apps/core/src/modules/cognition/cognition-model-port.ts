@@ -200,7 +200,8 @@ export type CognitionWindowBoundaryReview = z.infer<
  * One structured candidate the model returned. Applicability and
  * AllowedInfluence proposals join admission: code intersects them with
  * type/role caps before anything is saved.
- * The nullable relation judgment (F1-07) names one listed candidate.
+ * Relation judgments name a bounded unique set of listed candidates. This is
+ * the single semantic input for duplicate, conflict, successor and merge.
  */
 export const CognitionInterpretationSchema = z
   .object({
@@ -217,7 +218,12 @@ export const CognitionInterpretationSchema = z
     assertionStatus: CognitionAssertionStatusSchema,
     confidence: z.number().min(0).max(1),
     rationaleSummary: z.string().max(512),
-    relation: CognitionRelationJudgmentSchema.nullable(),
+    relations: z.array(CognitionRelationJudgmentSchema).max(8).superRefine((relations, context) => {
+      const ids = relations.map((relation) => relation.revisionId);
+      if (new Set(ids).size !== ids.length) {
+        context.addIssue({ code: 'custom', message: 'relation revision references must be unique' });
+      }
+    }),
   })
   .strict();
 export type CognitionInterpretation = z.infer<typeof CognitionInterpretationSchema>;

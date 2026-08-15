@@ -627,3 +627,32 @@ standing：`P2_03B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
 - actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片为 P2-03C，在本记录点尚未开始。
+
+## P2-03C：bounded semantic relations 与原子多头合并
+
+standing：`P2_03C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0020 / CONNECTOR_V13`
+
+### 分母、owner 与重构裁决
+
+- requirement：模型在同一 bounded candidate window 内可返回多个语义关系；单个 `SAME` 继续强化现有 head，两个及以上 `SAME` 只能在 `CONSOLIDATION` operation 中把 2—8 个 current heads 原子合为一个 successor。所有 parent/head/evidence/delete/grant/profile fence 必须只验证一次并在一个 transaction 提交；不得循环调用单头路径、建立第二 merge 状态或第二 Cognition store。
+- 完整审核先冻结十一类根因：关系输出 cardinality/identity/kind/schema、SAME 与非 SAME 混合、consolidation-only、merge group 重叠、parent/current/readability/temporal/grant/delete/profile fence、每 parent lineage、主次 head 收敛、多个 relation candidate/admitted relation 写入、旧单关系字段的历史退役、transaction rollback、Workshop/Hive consumer 与 4096-head 性能分母。
+- 裁决：重构 canonical Cognition admission/repository 边界，而不是给单头 commit 套循环。既有 proposal/admission/head/lineage/relation/operation/cursor owner 不变；只抽出无状态 commit contract 与 SQLite-local atomic semantic merge store，避免 admission/repository 继续膨胀或复制业务状态。
+
+### 实现、迁移与清理
+
+- `0020_semantic_relation_multi_head_merge.sql` 把活动 interpretation judgment 原位升级为最多 8 个、revision identity 唯一的 `relation_judgments_json`；旧单关系值只在命名 `historical_relation_*` 列保存且新 INSERT/UPDATE 均拒绝。relation candidate 唯一性改为 `(interpretation_id, to_revision_id, relation_type)`，允许一个 interpretation 提交多个合法候选，没有 compatibility reader 或双写。
+- model schema/adapter 强制每个 relation 含 exact revision id、七种 relation kind、有限 confidence 与有界 explanation；candidate window 为空时关系数组必须为空。mixed SAME/non-SAME、consolidation 外多 SAME、重复 identity 与重叠 merge group 在任何 interpretation/lineage 写入前拒绝。
+- 单 SAME 仍走 reinforcement；多个非 SAME 由同一 admission transaction 写入多个 candidate/relation；多 SAME 复用现有 proposal/admission，给每个 parent 写 `MERGES` lineage、仅 primary head 切 successor、secondary heads 同事务 withdraw，并重新生成既有 relation/read-model facts。任一 secondary 已 stale 时所有 lineage/admission/head/relation 写入一起回滚。
+- `cognition-admission-commit.ts`、`cognition-revision-commit-contract.ts` 与 SQLite-local merge store 是职责抽取，不持久化第二状态、不选 owner；admission/repository/explicit/persistence 均保持 800 行硬门内。旧活动 singular relation path、循环单头 workaround、重复 merge state、死 `MERGED` 输出分支均归零；无 fallback、wrapper、TODO/FIXME/HACK、废弃注释或孤岛 export。
+
+### 验证（2026-08-15，本地隔离环境）
+
+- `pnpm typecheck`、四 package build、`git diff --check` 与 bundle checker 7/7 PASS；Control Center initial graph 438,879 bytes raw / 137,318 bytes gzip。
+- `pnpm test`：Connector 73/73、Core 736/736、Control Center 109/109，共 918/918。migration/owner adverse 证明合法旧 judgment 保真、非法历史只留 inert history、历史列不可新增/改写、多个候选/关系、every-parent `MERGES`、一个 surviving primary、secondary withdraw、active head count 收敛、Workshop admission 与 Hive successor，以及 stale secondary 全事务零写入。
+- `pnpm check:p1-global-invariants`：静态自测 21/21；P2 adverse 33 个 executable files，Core 280 + Web 18；40/40 semantic mutations killed。最终 343 production files / 1393 imports / 0 SCC / 0 Project / 0 GET write / 0 live legacy / 0 cognition inheritance / 0 >800-line production file；active migration `0001`—`0020` 连续。
+- `pnpm test:e2e`：Chromium 53/53（4.9m，单 worker，无 retry/skip）。`pnpm test:performance` 全门 PASS：2 GiB backup p95 4.417s/restore p95 2.892s，8 GiB 22.687s/12.559s；300k exact-index p95 6.129s、Sources p95 22.663s、联合链 28.904s、32 concurrent quote p95 79.7ms；10k cascade confirm p95 1.040s；Context p95 17.7ms；250k work p95 0.984ms；200k Hive cold p95 4.392s；四路 Chromium cold p95 839.7—860.9ms、hot p95 833.4—836.7ms、long task 0；P2 4096 heads → 512 个八头原子 merge 共 4096 parent lineage 在 3.03s 内完成，10k vector 与 100k lexical 继续通过。全部阈值保持原值。
+
+### 未改变的外部边界
+
+- 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
+- actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片为 P2-03D，在本记录点尚未开始。

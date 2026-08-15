@@ -317,7 +317,7 @@ class ModelContractServer {
                         assertionStatus: 'AUTO_DERIVED',
                         confidence: 0.9,
                         rationaleSummary: 'Directly supported by the cited span.',
-                        relation: null,
+                        relations: [],
                       },
                     ],
                     ...(payload.triggerKind === 'AUTOMATIC_WINDOW'

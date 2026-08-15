@@ -421,10 +421,7 @@ export class CognitionExplicitCoordinator {
             rationaleSummary: interpretation.rationaleSummary,
             targetSpanIds: [...interpretation.targetSpanIds],
             sourceRevisionIds: [...interpretation.sourceRevisionIds],
-            relationKind: interpretation.relation?.kind ?? null,
-            relationRevisionId: interpretation.relation?.revisionId ?? null,
-            relationConfidence: interpretation.relation?.confidence ?? null,
-            relationExplanation: interpretation.relation?.explanation ?? null,
+            relationJudgments: [...interpretation.relations],
             createdAtMs: Date.now(),
           });
         }
@@ -642,6 +639,7 @@ export class CognitionExplicitCoordinator {
         },
         { byIdentity: new Map(), byDigest: new Map() },
       );
+      if (decision.outcome === 'MERGED') throw new CognitionStateCorrupt();
       const appliedRevisionId = this.admission.applyProposalDecision(operation, decision, now, {
         spent: 0,
         max: this.dependencies.configuration.effective(COGNITION_SEMANTIC_REBASE_MAX_KEY),

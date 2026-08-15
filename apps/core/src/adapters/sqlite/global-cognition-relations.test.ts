@@ -28,12 +28,12 @@ describe('global Cognition relations', () => {
          interpretation_id, operation_id, model_call_id, round_no, statement,
          proposed_type, applicability_json, allowed_influence_json, temporal_validity,
          uncertainty, assertion_status, rationale_summary, target_span_refs_json,
-         source_revision_refs_json, relation_kind, relation_revision_id, created_at_ms
+         source_revision_refs_json, relation_judgments_json, created_at_ms
        ) VALUES (
          'interpretation-1', 'operation-1', 'model-call-1', 1, 'candidate statement',
          'WorldClaim', ?, '["RETRIEVAL"]', 'STANDING', 0.1, 'AUTO_DERIVED',
          'supports target', '["span-1"]', '["source-revision-1"]',
-         'SUPPORTS', 'revision-b', 3
+         '[{"revisionId":"revision-b","kind":"SUPPORTS","confidence":0.9,"explanation":"supports target"}]', 3
        )`,
       JSON.stringify(broadApplicability),
     );

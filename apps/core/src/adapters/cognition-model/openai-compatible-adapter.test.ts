@@ -107,7 +107,7 @@ function echoingValidBatch(requestBody: Record<string, unknown>): Record<string,
           assertionStatus: 'AUTO_DERIVED',
           confidence: 0.9,
           rationaleSummary: 'Synthetic echo.',
-          relation: null,
+          relations: [],
         },
       ],
     }),
@@ -301,7 +301,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
       minLength: 1,
       enum: ['smoke-span-1', 'smoke-span-2'],
     });
-    expect(interpretationProperties['relation']).toEqual({ type: 'null' });
+    expect(interpretationProperties['relations']).toMatchObject({ type: 'array', maxItems: 0, uniqueItems: true });
     const messages = sent?.body['messages'] as Array<{ role: string; content: string }>;
     expect(messages.map((message) => message.role)).toEqual(['system', 'user']);
     // The input/output budgets are named for the model; the synthetic spans
@@ -355,7 +355,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
             assertionStatus: 'AUTO_DERIVED',
             confidence: 0.9,
             rationaleSummary: 'Synthetic cap test.',
-            relation: null,
+            relations: [],
           },
         ],
       }),
@@ -503,12 +503,12 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
               assertionStatus: 'AUTO_DERIVED',
               confidence: 0.9,
               rationaleSummary: 'Synthetic relation test.',
-              relation: {
+              relations: [{
                 revisionId: 'candidate-revision-1',
                 kind: 'SAME',
                 confidence: 0.98,
                 explanation: 'The statements are equivalent.',
-              },
+              }],
             },
           ],
         }),
@@ -526,12 +526,12 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
       ],
     };
     const result = await adapter.interpret(request, callOptions());
-    expect(result.batch.interpretations[0]?.relation).toEqual({
+    expect(result.batch.interpretations[0]?.relations).toEqual([{
       revisionId: 'candidate-revision-1',
       kind: 'SAME',
       confidence: 0.98,
       explanation: 'The statements are equivalent.',
-    });
+    }]);
     expect(result.repairsUsed).toBe(0);
   });
 
@@ -550,12 +550,12 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
             assertionStatus: 'AUTO_DERIVED',
             confidence: 0.9,
             rationaleSummary: 'Synthetic invalid relation test.',
-            relation: {
+            relations: [{
               revisionId: 'never-listed-revision',
               kind: 'SAME',
               confidence: 0.98,
               explanation: null,
-            },
+            }],
           },
         ],
       }),

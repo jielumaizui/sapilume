@@ -2,7 +2,7 @@ import { z } from 'zod';
 import {
   AllowedInfluenceSchema,
   ApplicabilityProfileSchema,
-  CognitionRelationJudgmentKindSchema,
+  CognitionRelationJudgmentSchema,
   ProposedCognitionTypeSchema,
   TemporalValiditySchema,
 } from '../../modules/cognition/cognition-domain-contract.js';
@@ -27,10 +27,7 @@ export interface CognitionInterpretationRow {
   rationale_summary: string;
   target_span_refs_json: string;
   source_revision_refs_json: string;
-  relation_kind: string | null;
-  relation_revision_id: string | null;
-  relation_confidence: number | null;
-  relation_explanation: string | null;
+  relation_judgments_json: string;
   created_at_ms: number;
 }
 
@@ -49,24 +46,9 @@ const InterpretationRecordSchema = z.object({
   rationaleSummary: z.string().max(512),
   targetSpanIds: z.array(z.string().min(1)).min(1),
   sourceRevisionIds: z.array(z.string().min(1)),
-  relationKind: CognitionRelationJudgmentKindSchema.nullable(),
-  relationRevisionId: z.string().min(1).nullable(),
-  relationConfidence: z.number().min(0).max(1).nullable(),
-  relationExplanation: z.string().max(1024).nullable(),
+  relationJudgments: z.array(CognitionRelationJudgmentSchema).max(8),
   createdAtMs: z.number().int(),
-}).strict().superRefine((record, context) => {
-  if (
-    (record.relationKind === null) !== (record.relationRevisionId === null)
-    || (record.relationKind === null
-      && (record.relationConfidence !== null || record.relationExplanation !== null))
-  ) {
-    context.addIssue({
-      code: 'custom',
-      path: ['relationKind'],
-      message: 'relation kind and revision id must be set together',
-    });
-  }
-});
+}).strict();
 
 export function decodeCognitionInterpretationRow(
   row: CognitionInterpretationRow,
@@ -91,10 +73,7 @@ export function decodeCognitionInterpretationRow(
       rationaleSummary: row.rationale_summary,
       targetSpanIds: JSON.parse(row.target_span_refs_json),
       sourceRevisionIds: JSON.parse(row.source_revision_refs_json),
-      relationKind: row.relation_kind,
-      relationRevisionId: row.relation_revision_id,
-      relationConfidence: row.relation_confidence,
-      relationExplanation: row.relation_explanation,
+      relationJudgments: JSON.parse(row.relation_judgments_json),
       createdAtMs: row.created_at_ms,
     });
     if (parsed.success) return parsed.data;

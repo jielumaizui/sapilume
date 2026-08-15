@@ -388,7 +388,7 @@ export class CognitionAutomaticWorker {
           this.admission.applyProposalDecision(operation, decision, now, rebaseBudget);
           if (decision.outcome === 'NO_CHANGE') {
             noChangeCount += 1;
-          } else if (decision.outcome === 'REINFORCED') {
+          } else if (decision.outcome === 'REINFORCED' || decision.outcome === 'MERGED') {
             reinforcedIds.push(decision.cognitionId);
           } else {
             committedIds.push(decision.cognitionId);

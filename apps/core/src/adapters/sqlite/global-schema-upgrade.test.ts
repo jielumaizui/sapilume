@@ -205,8 +205,8 @@ describe('sapilume-global-v1 upgrade path', () => {
       ),
     };
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 19 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 20 });
     expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
       { version: 1 },
       { version: 2 },
@@ -227,6 +227,7 @@ describe('sapilume-global-v1 upgrade path', () => {
       { version: 17 },
       { version: 18 },
       { version: 19 },
+      { version: 20 },
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'se_source_folders'"))
@@ -263,13 +264,16 @@ describe('sapilume-global-v1 upgrade path', () => {
     });
     expect(database.get('SELECT COUNT(*) AS count FROM cg_relation_candidates')).toEqual({ count: 0 });
     expect(database.get(
-      `SELECT relation_kind, relation_revision_id, relation_confidence, relation_explanation
+      `SELECT historical_relation_kind, historical_relation_revision_id,
+              historical_relation_confidence, historical_relation_explanation,
+              relation_judgments_json
        FROM cg_interpretations WHERE interpretation_id = 'interpretation-1'`,
     )).toEqual({
-      relation_kind: 'NARROWS',
-      relation_revision_id: 'cognition-revision-2',
-      relation_confidence: null,
-      relation_explanation: null,
+      historical_relation_kind: 'NARROWS',
+      historical_relation_revision_id: 'cognition-revision-2',
+      historical_relation_confidence: null,
+      historical_relation_explanation: null,
+      relation_judgments_json: '[]',
     });
     expect(database.get('SELECT COUNT(*) AS count FROM cg_topics')).toEqual({ count: 0 });
     expect(database.get('SELECT COUNT(*) AS count FROM cg_collections')).toEqual({ count: 0 });

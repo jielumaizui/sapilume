@@ -11,7 +11,7 @@
       "assertionStatus": "AUTO_DERIVED",
       "confidence": 0.9,
       "rationaleSummary": "Synthetic type test.",
-      "relation": null
+      "relations": []
     }
   ]
 }

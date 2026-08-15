@@ -17,13 +17,13 @@ function validSnapshot() {
       status: {
         current_slice: CURRENT_P2_SLICE,
         next_slice: CURRENT_NEXT_SLICE,
-        migration: 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0019_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY',
+        migration: 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0020_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY',
         connector_contract: CURRENT_CONNECTOR,
         current_product_head: 'abc1234',
       },
     },
     productHead: 'abc123456789',
-    migrationIds: Array.from({ length: 19 }, (_, index) => index + 1),
+    migrationIds: Array.from({ length: 20 }, (_, index) => index + 1),
     connectorVersion: 13,
     currentDocuments: {
       readme: projected,
@@ -40,7 +40,7 @@ test('accepts one canonical standing projected by current documents', () => {
 
 test('rejects a document drifted back to migration 0011', () => {
   const snapshot = validSnapshot();
-  snapshot.currentDocuments.readme = snapshot.currentDocuments.readme.replace('0019', '0011');
+  snapshot.currentDocuments.readme = snapshot.currentDocuments.readme.replace('0020', '0011');
   assert.match(validateP2Standing(snapshot).join('\n'), /does not project the canonical standing/u);
 });
 
@@ -63,7 +63,7 @@ test('rejects repository head, migration and historical-marker drift', () => {
   snapshot.historicalDocuments.oldDesign = 'unmarked';
   assert.deepEqual(validateP2Standing(snapshot), [
     'manifest current_product_head does not match the product repository',
-    'active migrations are not the consecutive 0001-0019 range',
+    'active migrations are not the consecutive 0001-0020 range',
     'oldDesign lacks a visible superseded marker',
   ]);
 });

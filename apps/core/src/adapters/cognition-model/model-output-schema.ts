@@ -16,8 +16,8 @@ import {
 /**
  * The structured-output contract of the OpenAI-compatible adapter (F1-04,
  * The global family exposes typed applicability and AllowedInfluence proposals
- * to admission, plus the nullable relation judgment
- * the owner verifies before any relation write). The Zod schema is the
+ * to admission, plus bounded semantic relation judgments
+ * the owner verifies before any relation or lineage write). The Zod schema is the
  * validation truth after `choices[0].message.content` is JSON-parsed; the
  * JSON Schema below is sent as `response_format.json_schema.schema` so
  * OpenAI-compatible providers enforce the same shape server-side. The two
@@ -106,7 +106,7 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
           'assertionStatus',
           'confidence',
           'rationaleSummary',
-          'relation',
+          'relations',
         ],
         properties: {
           statement: {
@@ -137,26 +137,26 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
           assertionStatus: { enum: ['AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED'] },
           confidence: { type: 'number', minimum: 0, maximum: 1 },
           rationaleSummary: { type: 'string', maxLength: 512 },
-          relation: {
-            anyOf: [
-              {
-                type: 'object',
-                additionalProperties: false,
-                  required: ['revisionId', 'kind', 'confidence', 'explanation'],
-                  properties: {
-                    revisionId: { type: 'string', minLength: 1 },
-                    kind: { enum: [...COGNITION_RELATION_JUDGMENT_KINDS] },
-                    confidence: { type: 'number', minimum: 0, maximum: 1 },
-                    explanation: {
-                      anyOf: [
-                        { type: 'string', maxLength: 1024 },
-                        { type: 'null' },
-                      ],
-                    },
-                  },
+          relations: {
+            type: 'array',
+            maxItems: 8,
+            uniqueItems: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['revisionId', 'kind', 'confidence', 'explanation'],
+              properties: {
+                revisionId: { type: 'string', minLength: 1 },
+                kind: { enum: [...COGNITION_RELATION_JUDGMENT_KINDS] },
+                confidence: { type: 'number', minimum: 0, maximum: 1 },
+                explanation: {
+                  anyOf: [
+                    { type: 'string', maxLength: 1024 },
+                    { type: 'null' },
+                  ],
+                },
               },
-              { type: 'null' },
-            ],
+            },
           },
         },
       },
@@ -318,29 +318,26 @@ export function createCognitionInterpretationBatchJsonSchema(
   const candidateRevisionIds = uniqueStrings(
     request.candidateRevisions.map((candidate) => candidate.revisionId),
   );
+  const relations = properties['relations'] as JsonSchemaObject;
   if (candidateRevisionIds.length === 0) {
-    properties['relation'] = { type: 'null' };
+    relations['maxItems'] = 0;
   } else {
-    properties['relation'] = {
-      anyOf: [
-        {
-          type: 'object',
-          additionalProperties: false,
-          required: ['revisionId', 'kind', 'confidence', 'explanation'],
-          properties: {
-            revisionId: { type: 'string', minLength: 1, enum: candidateRevisionIds },
-            kind: { enum: [...COGNITION_RELATION_JUDGMENT_KINDS] },
-            confidence: { type: 'number', minimum: 0, maximum: 1 },
-            explanation: {
-              anyOf: [
-                { type: 'string', maxLength: 1024 },
-                { type: 'null' },
-              ],
-            },
-          },
+    relations['maxItems'] = Math.min(8, candidateRevisionIds.length);
+    relations['items'] = {
+      type: 'object',
+      additionalProperties: false,
+      required: ['revisionId', 'kind', 'confidence', 'explanation'],
+      properties: {
+        revisionId: { type: 'string', minLength: 1, enum: candidateRevisionIds },
+        kind: { enum: [...COGNITION_RELATION_JUDGMENT_KINDS] },
+        confidence: { type: 'number', minimum: 0, maximum: 1 },
+        explanation: {
+          anyOf: [
+            { type: 'string', maxLength: 1024 },
+            { type: 'null' },
+          ],
         },
-        { type: 'null' },
-      ],
+      },
     };
   }
 

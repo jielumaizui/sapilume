@@ -566,13 +566,6 @@ export class CognitionOperationStore {
   }
 
   insertInterpretation(record: CognitionInterpretationInsert): void {
-    if (
-      (record.relationKind === null) !== (record.relationRevisionId === null) ||
-      (record.relationKind === null) !== (record.relationConfidence === null) ||
-      (record.relationKind === null && record.relationExplanation !== null)
-    ) {
-      throw new CognitionStateCorrupt();
-    }
     const temporal = temporalColumns(record.temporalValidity);
     this.requireOne(
       this.db.run(
@@ -582,9 +575,8 @@ export class CognitionOperationStore {
             temporal_validity, effective_from_ms, expires_at_ms, uncertainty,
             assertion_status, rationale_summary,
             target_span_refs_json, source_revision_refs_json,
-            relation_kind, relation_revision_id, relation_confidence,
-            relation_explanation, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            relation_judgments_json, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.interpretationId,
         record.operationId,
         record.modelCallId,
@@ -601,10 +593,7 @@ export class CognitionOperationStore {
         record.rationaleSummary,
         JSON.stringify(record.targetSpanIds),
         JSON.stringify(record.sourceRevisionIds),
-        record.relationKind,
-        record.relationRevisionId,
-        record.relationConfidence,
-        record.relationExplanation,
+        JSON.stringify(record.relationJudgments),
         record.createdAtMs,
       ),
     );

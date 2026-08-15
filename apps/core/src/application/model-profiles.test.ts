@@ -115,7 +115,7 @@ class SmokeContractServer {
                   assertionStatus: 'AUTO_DERIVED',
                   confidence: 0.9,
                   rationaleSummary: 'synthetic contract response',
-                  relation: null,
+                  relations: [],
                 },
               ],
             }),
