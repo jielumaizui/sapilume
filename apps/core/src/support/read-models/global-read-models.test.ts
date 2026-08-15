@@ -28,6 +28,23 @@ afterEach(() => {
 });
 
 describe('global Support read models', () => {
+  it('rejects a foreign-owner claim at the ReadModel maintenance boundary', async () => {
+    const { database, maintenance } = await setup();
+    const claim = maintenance.claimDue(20, 1)[0]!;
+    const foreign = { ...claim, ownerId: 'cognition-quality' };
+
+    expect(() => maintenance.renewClaim(foreign, 2_000)).toThrow('not held by this owner');
+    expect(() => maintenance.executeClaim(foreign, new AbortController().signal))
+      .toThrow('not held by this owner');
+    expect(() => maintenance.failClaim(foreign, { errorCode: 'FOREIGN_OWNER' }))
+      .toThrow('not held by this owner');
+    expect(database.get(
+      `SELECT COUNT(*) AS count
+       FROM app_projection_work_receipts WHERE status='processing'`,
+    )).toEqual({ count: 1 });
+    await maintenance.executeClaim(claim, new AbortController().signal);
+  });
+
   it('recovers quality finding delivery through the durable production projection chain', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(20);

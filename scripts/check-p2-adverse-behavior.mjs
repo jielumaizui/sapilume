@@ -30,6 +30,7 @@ const suites = [
     'src/adapters/sqlite/global-schema-consolidation-migration.test.ts',
     'src/adapters/sqlite/global-schema-semantic-merge-migration.test.ts',
     'src/adapters/sqlite/global-schema-quality-moc-migration.test.ts',
+    'src/adapters/sqlite/global-schema-model-receipt-binding-migration.test.ts',
     'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
     'src/adapters/sqlite/global-cognition-relations.test.ts',
     'src/adapters/sqlite/global-cognition-owner.test.ts',
@@ -38,6 +39,7 @@ const suites = [
     'src/adapters/loopback-http/server-security.test.ts',
     'src/architecture/p2-quality-boundaries.test.ts',
     'src/support/read-models/global-read-models.test.ts',
+    'src/support/durable-work/durable-work-runner.test.ts',
     'src/adapters/sqlite/global-cognition-organization.test.ts',
     'src/modules/context/cognition-vector-generation.test.ts',
     'src/composition/backup-restore.test.ts',
@@ -50,6 +52,7 @@ const suites = [
     'src/features/settings/ModelProfileCard.test.tsx',
     'src/features/cognition-workshop/WorkshopTimelineArtifactRow.test.tsx',
     'src/features/needs-attention/NeedsAttentionPanel.test.tsx',
+    'src/session/SessionProvider.test.tsx',
   ]],
 ];
 

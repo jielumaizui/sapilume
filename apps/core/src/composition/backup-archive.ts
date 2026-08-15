@@ -9,7 +9,7 @@ import {
   GLOBAL_SCHEMA_FAMILY,
   GLOBAL_SCHEMA_PAYLOAD_KIND,
 } from '../adapters/sqlite/migrations.js';
-import { canonicalJson as canonicalJsonShared } from './canonical-json.js';
+import { canonicalJson as canonicalJsonShared } from '../support/canonical-json.js';
 
 export const BACKUP_KEY_SERVICE = 'com.sapilume.backup';
 export const BACKUP_KEY_ACCOUNT = 'local-backup-key/v1';

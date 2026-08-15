@@ -28,7 +28,7 @@ import type { CognitionConsolidationWorker } from './cognition-consolidation-wor
 import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import type { CognitionRelationPolicy } from './cognition-relation-policy.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
-import { cognitionModelCallRecord } from './cognition-model-call-record.js';
+import { cognitionModelCallRecord, resumeSuccessfulModelOutput } from './cognition-model-call-record.js';
 import { cognitionRemotePermissionStillValid } from './cognition-remote-permission-fence.js';
 import {
   cognitionModelPermissionScope,
@@ -88,8 +88,10 @@ export class CognitionExplicitCoordinator {
           }
           continue;
         case 'target_resolved':
-        case 'retry_pending':
           await this.interpretPhase(claim, current, signal);
+          continue;
+        case 'retry_pending':
+          if (!resumeSuccessfulModelOutput(this.dependencies.repository, current.operationId, claim.claimToken)) await this.interpretPhase(claim, current, signal);
           continue;
         case 'applying':
           if (!(await cognitionRemotePermissionStillValid(this.dependencies, this.admission, current))) return;
@@ -496,9 +498,9 @@ export class CognitionExplicitCoordinator {
     const command = this.admission.requireCommand(operation.operationId);
     const refs = operation.targetSpanRefs;
     const refsById = new Map(refs.map((ref) => [ref.evidenceSpanId, ref]));
-    const rounds = this.dependencies.repository.listInterpretations(operation.operationId);
-    const latestRound = Math.max(...rounds.map((entry) => entry.roundNo));
-    const interpretations = rounds.filter((entry) => entry.roundNo === latestRound);
+    const modelOutput = this.dependencies.repository.successfulModelOutput(operation.operationId);
+    if (modelOutput === null) throw new CognitionStateCorrupt();
+    const interpretations = modelOutput.interpretations;
     if (interpretations.length === 0) {
       throw new CognitionStateCorrupt();
     }

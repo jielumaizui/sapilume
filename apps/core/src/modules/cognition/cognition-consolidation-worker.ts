@@ -146,13 +146,15 @@ export class CognitionConsolidationWorker {
 
   applyPhase(claim: OwnerWorkClaim, operation: CognitionOperationRecord): void {
     const cut = this.requireCut(operation);
-    const call = this.dependencies.repository.latestSuccessfulModelCall(operation.operationId);
-    if (call?.consolidationJudgment === null || call?.consolidationJudgment === undefined) {
+    const modelOutput = this.dependencies.repository.successfulModelOutput(operation.operationId);
+    if (
+      modelOutput?.consolidationJudgment === null ||
+      modelOutput?.consolidationJudgment === undefined
+    ) {
       throw new CognitionStateCorrupt();
     }
-    const rounds = this.dependencies.repository.listInterpretations(operation.operationId);
-    const interpretations = rounds.filter((entry) => entry.roundNo === call.roundNo);
-    if (call.consolidationJudgment.decision === 'NO_CHANGE') {
+    const interpretations = modelOutput.interpretations;
+    if (modelOutput.consolidationJudgment.decision === 'NO_CHANGE') {
       if (interpretations.length !== 0) throw new CognitionStateCorrupt();
       try {
         this.completeNoChange(claim, operation, cut.inputRevisionIds, cut.evidenceSpanRefs);

@@ -10,7 +10,6 @@ import type { ReadModelStore } from '../../support/read-models/read-model-store.
 import { SqliteCognitionQualityCurrentIndex } from './cognition-quality-current-index.js';
 import { CognitionEpisodeRepository } from './cognition-episode-repository.js';
 import {
-  canonicalJson,
   CognitionQualityStateCorrupt,
   digest,
   findingBatch,
@@ -24,6 +23,7 @@ import {
   type FindingRow,
   type QualityEvaluationStage,
 } from './cognition-quality-store-model.js';
+import { canonicalJson } from '../../support/canonical-json.js';
 import type { SqliteDatabase } from './database.js';
 
 export { CognitionQualityStateCorrupt } from './cognition-quality-store-model.js';

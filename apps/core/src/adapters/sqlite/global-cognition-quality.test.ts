@@ -15,6 +15,7 @@ import {
   insertFinalRevision,
 } from './global-cognition-test-support.js';
 import { SqliteCognitionQualityStore } from './cognition-quality-store.js';
+import { canonicalJson } from '../../support/canonical-json.js';
 import type { SqliteDatabase } from './database.js';
 
 const harness = createGlobalCognitionTestHarness();
@@ -64,6 +65,12 @@ function qualityRuntime(database: SqliteDatabase) {
 }
 
 describe('P2-03D Cognition quality owner', () => {
+  it('uses UTF-16 code-unit canonical JSON and rejects unsupported values', () => {
+    expect(canonicalJson({ 'ä': 1, z: 2 })).toBe('{"z":2,"ä":1}');
+    expect(canonicalJson({ '\uE000': 1, '😀': 2 })).toBe('{"😀":2,"":1}');
+    expect(() => canonicalJson({ invalid: undefined })).toThrow();
+  });
+
   it('restarts a multi-claim sweep before resolution when an owner watermark drifts', () => {
     const { database, repository } = setup();
     for (let index = 0; index < 129; index += 1) {

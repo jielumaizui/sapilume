@@ -479,6 +479,74 @@ const mutations = [
     replacement: 'AND finding.finding_version=(SELECT finding_version FROM cg_quality_finding_heads WHERE finding_key=issue.object_key)',
     suite: 'src/support/needs-attention.test.ts',
   },
+  {
+    name: 'model receipt operation round uniqueness',
+    target: 'db/global-migrations/0022_cognition_model_receipt_binding.sql',
+    search: 'CREATE UNIQUE INDEX cg_model_calls_operation_round',
+    replacement: 'CREATE INDEX cg_model_calls_operation_round',
+    suite: 'src/adapters/sqlite/global-schema-model-receipt-binding-migration.test.ts',
+  },
+  {
+    name: 'interpretation exact model receipt binding',
+    target: 'db/global-migrations/0022_cognition_model_receipt_binding.sql',
+    search: '      AND call.operation_id = NEW.operation_id\n      AND call.round_no = NEW.round_no',
+    replacement: '      AND 1 = 1\n      AND call.round_no = NEW.round_no',
+    suite: 'src/adapters/sqlite/global-schema-model-receipt-binding-migration.test.ts',
+  },
+  {
+    name: 'successful model output exact call selection',
+    target: 'apps/core/src/adapters/sqlite/cognition-operation-store.ts',
+    search: '           WHERE operation_id = ? AND model_call_id = ?',
+    replacement: '           WHERE operation_id = ? OR model_call_id = ?',
+    suite: 'src/adapters/sqlite/global-schema-model-receipt-binding-migration.test.ts',
+  },
+  {
+    name: 'apply crash reuses successful model receipt',
+    target: 'apps/core/src/modules/cognition/cognition-model-call-record.ts',
+    search: '  if (repository.successfulModelOutput(operationId) === null) return false;',
+    replacement: '  return false;',
+    suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
+  },
+  {
+    name: 'durable runner foreign owner rejection',
+    target: 'apps/core/src/support/durable-work/durable-work-runner.ts',
+    search: '        claim.ownerId !== participant.participantId ||',
+    replacement: '        false ||',
+    suite: 'src/support/durable-work/durable-work-runner.test.ts',
+  },
+  {
+    name: 'read model foreign owner rejection',
+    target: 'apps/core/src/support/read-models/read-model-maintenance.ts',
+    search: '      claim.ownerId !== this.participantId ||',
+    replacement: '      false ||',
+    suite: 'src/support/read-models/global-read-models.test.ts',
+  },
+  {
+    name: 'session command invalidates older refresh',
+    target: 'apps/control-center/src/session/SessionProvider.tsx',
+    search: `  const replaceUserControl = useCallback((next: UserControlState) => {
+    sessionEpoch.current += 1;`,
+    replacement: `  const replaceUserControl = useCallback((next: UserControlState) => {`,
+    package: '@sapilume/control-center',
+    suite: 'src/session/SessionProvider.test.tsx',
+  },
+  {
+    name: 'diagnostics command invalidates older refresh',
+    target: 'apps/control-center/src/session/SessionProvider.tsx',
+    search: `  const runDiagnosticsChecks = useCallback(async () => {
+    const epoch = ++sessionEpoch.current;`,
+    replacement: `  const runDiagnosticsChecks = useCallback(async () => {
+    const epoch = sessionEpoch.current;`,
+    package: '@sapilume/control-center',
+    suite: 'src/session/SessionProvider.test.tsx',
+  },
+  {
+    name: 'canonical JSON code-unit key order',
+    target: 'apps/core/src/support/canonical-json.ts',
+    search: '      .sort()',
+    replacement: '      .sort((left, right) => left.localeCompare(right))',
+    suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
+  },
 ];
 
 function repositoryPaths() {

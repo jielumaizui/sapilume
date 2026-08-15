@@ -19,7 +19,7 @@ function productionSources(): string[] {
   return files;
 }
 
-describe('P2-03D quality projection boundaries', () => {
+describe('P2-03E cognition milestone boundaries', () => {
   it('keeps startup and HTTP consumers on the bounded NeedsAttention page owner', () => {
     const support = read('apps/core/src/support/needs-attention.ts');
     const server = read('apps/core/src/adapters/loopback-http/server.ts');
@@ -34,7 +34,9 @@ describe('P2-03D quality projection boundaries', () => {
     );
     const organizationStore = read('apps/core/src/adapters/sqlite/cognition-organization-store.ts');
     const qualityStore = read('apps/core/src/adapters/sqlite/cognition-quality-store.ts');
+    const qualityModel = read('apps/core/src/adapters/sqlite/cognition-quality-store-model.ts');
     const migration = read('db/global-migrations/0021_cognition_quality_moc.sql');
+    const receiptBinding = read('db/global-migrations/0022_cognition_model_receipt_binding.sql');
 
     expect(support).toContain('pageOpen(input:');
     expect(support).toContain('LIMIT ?`');
@@ -55,6 +57,10 @@ describe('P2-03D quality projection boundaries', () => {
     expect(workshop).toContain('ON CONFLICT(finding_key, finding_version) DO NOTHING');
     expect(workshop).not.toContain('MAX(finding_version)');
     expect(qualityStore).toContain('FROM cg_quality_finding_heads AS head');
+    expect(qualityStore).toContain("from '../../support/canonical-json.js'");
+    expect(qualityModel).not.toContain('function canonicalJson');
+    expect(receiptBinding).toContain('CREATE UNIQUE INDEX cg_model_calls_operation_round');
+    expect(receiptBinding).toContain('cg_interpretations_model_receipt_binding_insert');
     expect(migration).toContain(
       'ON app_needs_attention (state, updated_at_ms DESC, issue_id DESC)',
     );

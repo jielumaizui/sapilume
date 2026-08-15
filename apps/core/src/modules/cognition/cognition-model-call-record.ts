@@ -1,10 +1,27 @@
 import { createHash } from 'node:crypto';
-import type { CognitionModelCallInsert } from './cognition-persistence-contract.js';
+import { CognitionWorkInvariantViolation } from './cognition-contract.js';
+import type {
+  CognitionModelCallInsert,
+  CognitionRepository,
+} from './cognition-persistence-contract.js';
 
 type ModelCallOutcome = Pick<
   CognitionModelCallInsert,
   'status' | 'errorCode' | 'httpAttempts' | 'repairUsed'
 >;
+
+/** Retry after an apply crash reuses the persisted success; it never re-egresses. */
+export function resumeSuccessfulModelOutput(
+  repository: CognitionRepository,
+  operationId: string,
+  claimToken: string,
+): boolean {
+  if (repository.successfulModelOutput(operationId) === null) return false;
+  if (!repository.transitionOperation(operationId, claimToken, {
+    state: 'applying', nextRunAtMs: null, lastErrorCode: null,
+  })) throw new CognitionWorkInvariantViolation(operationId);
+  return true;
+}
 
 export function cognitionModelCallRecord(input: {
   readonly modelCallId: string;

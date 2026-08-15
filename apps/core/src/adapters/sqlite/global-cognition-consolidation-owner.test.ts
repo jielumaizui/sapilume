@@ -648,7 +648,7 @@ describe('P2-03B Cognition consolidation owner', () => {
     });
   });
 
-  it('rolls back the whole proposal batch when a later owner write fails', async () => {
+  it('reuses the exact successful model receipt after an apply crash and restart', async () => {
     const harness = await setup((request) => proposal(request, 2));
     let writes = 0;
     const original = harness.repository.applyConsolidationDeniedAgents.bind(harness.repository);
@@ -667,6 +667,16 @@ describe('P2-03B Cognition consolidation owner', () => {
     expect(harness.database.get<{ count: number }>(
       `SELECT COUNT(*) AS count FROM cg_cognitions WHERE created_at_ms > 3`,
     )?.count).toBe(0);
+    harness.cognition.failClaim(claim!, { errorCode: 'SYNTHETIC_APPLY_CRASH' });
+    harness.repository.applyConsolidationDeniedAgents = original;
+    await harness.drain(new Cognition(harness.dependencies));
+
+    expect(harness.requests).toHaveLength(1);
+    expect(operationState(harness.database, operationId!)).toMatchObject({ state: 'completed' });
+    expect(harness.database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM cg_model_calls
+       WHERE operation_id = ? AND status='SUCCEEDED'`, operationId!,
+    )?.count).toBe(1);
   });
 
   it('refuses to plan an unbounded DENY union instead of truncating it', async () => {

@@ -308,12 +308,12 @@ export class CognitionAutomaticWorker {
     const refsById = new Map(
       [...refs, ...operation.contextSpanRefs].map((ref) => [ref.evidenceSpanId, ref] as const),
     );
-    const modelCall = this.repository.latestSuccessfulModelCall(operation.operationId);
-    if (modelCall === null) {
+    const modelOutput = this.repository.successfulModelOutput(operation.operationId);
+    if (modelOutput === null) {
       throw new CognitionStateCorrupt();
     }
-    const windowContentResult = modelCall.windowContentResult;
-    const boundaryReview = modelCall.windowBoundaryReview;
+    const windowContentResult = modelOutput.windowContentResult;
+    const boundaryReview = modelOutput.windowBoundaryReview;
     if (
       windowContentResult === null ||
       (state.subjectKind === 'CONVERSATION_STREAM' &&
@@ -322,8 +322,7 @@ export class CognitionAutomaticWorker {
     ) {
       throw new CognitionStateCorrupt();
     }
-    const rounds = this.dependencies.repository.listInterpretations(operation.operationId);
-    const interpretations = rounds.filter((entry) => entry.roundNo === modelCall.roundNo);
+    const interpretations = modelOutput.interpretations;
     const spanRoles = new Map(
       this.dependencies.sourceEvidence
         .read({

@@ -22,7 +22,7 @@ import type {
   CognitionInterpretationPageCursor,
   CognitionInterpretationRecord,
   CognitionModelCallInsert,
-  CognitionSuccessfulModelCallRecord,
+  CognitionSuccessfulModelOutput,
   CognitionOperationClaim,
   CognitionOperationInsert,
   CognitionOperationRecord,
@@ -519,7 +519,7 @@ export class CognitionOperationStore {
     );
   }
 
-  latestSuccessfulModelCall(operationId: string): CognitionSuccessfulModelCallRecord | null {
+  successfulModelOutput(operationId: string): CognitionSuccessfulModelOutput | null {
     const row = this.db.get<{
       model_call_id: string;
       round_no: number;
@@ -556,12 +556,24 @@ export class CognitionOperationStore {
       (boundary !== null && !boundary.success) ||
       (consolidation !== null && !consolidation.success)
     ) throw new CognitionStateCorrupt();
-    return {
+    const modelCall = {
       modelCallId: row.model_call_id,
       roundNo: row.round_no,
       windowContentResult: content === null ? null : content.data,
       windowBoundaryReview: boundary === null ? null : boundary.data,
       consolidationJudgment: consolidation === null ? null : consolidation.data,
+    };
+    return {
+      ...modelCall,
+      interpretations: this.db
+        .all<CognitionInterpretationRow>(
+          `SELECT * FROM cg_interpretations
+           WHERE operation_id = ? AND model_call_id = ?
+           ORDER BY round_no, created_at_ms, interpretation_id`,
+          operationId,
+          modelCall.modelCallId,
+        )
+        .map(decodeCognitionInterpretationRow),
     };
   }
 

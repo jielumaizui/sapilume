@@ -1,14 +1,13 @@
-/**
- * Fixed-key-order canonical JSON (JCS-style): the one persisted manifest
- * encoding shared by the backup archive and the human-readable export. Each
- * publisher maps malformed values to its own typed error family.
- */
-export function canonicalJson(value: unknown, invalid: (detail: string) => Error): string {
+/** Fixed-key-order canonical JSON shared by every persisted manifest/digest owner. */
+export function canonicalJson(
+  value: unknown,
+  invalid: (detail: string) => Error = (detail) => new TypeError(detail),
+): string {
   if (value === null || typeof value === 'boolean' || typeof value === 'string') {
     return JSON.stringify(value);
   }
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw invalid('manifest contains a non-finite number');
+    if (!Number.isFinite(value)) throw invalid('canonical JSON contains a non-finite number');
     return JSON.stringify(value);
   }
   if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry, invalid)).join(',')}]`;
@@ -19,5 +18,5 @@ export function canonicalJson(value: unknown, invalid: (detail: string) => Error
       .map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key], invalid)}`)
       .join(',')}}`;
   }
-  throw invalid('manifest contains an unsupported value');
+  throw invalid('canonical JSON contains an unsupported value');
 }

@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_03D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0021 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_03E_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0022 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -686,3 +686,33 @@ standing：`P2_03D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
 - actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。P2-03E 尚未开始，本轮到此停止。
+
+## P2-03E：Cognition 里程碑审核与批量根修
+
+standing：`P2_03E_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0022 / CONNECTOR_V13`
+
+### 冻结分母与归属裁决
+
+- 本切片先冻结 P2-03A—03D 的 owner→consumer→schema/restore→HTTP/Web→crash/restart/lease/retry→乱序/重放/foreign ID→撤权/删除/head drift→equivalence/performance/mutation 全分母，再统一修复；未按“发现一个修一个”推进。
+- 三项点名缺陷均是 **P2-03D-origin、P2-03E-delivered**：P2-03D quality store 复制了仓内 canonical JSON 算法，形成第二 owner；ReadModel maintenance 只核对 workId、未在 participant 本层核对 ownerId；中央 session refresh 的旧响应可覆盖命令后的新快照。P2-03D 的历史提交不改写，修复、回归证据与 milestone closure 归 P2-03E。
+- 同批深挖另确认一个共同 model-receipt 根因：interpretation consumer 只按 round 取值而未绑定 exact successful modelCallId；apply 已持久成功输出后若崩溃并进入 retry，旧路径会再次远程 egress。两者作为同一个“成功模型回执不是唯一可恢复事实”根因一起修复。
+
+### 根修与删除账
+
+- canonical JSON 算法迁至唯一 `support/canonical-json.ts` owner；quality、backup、export 只调用该 owner 并保留各自 typed error mapping。P2-03D 重复实现及旧 composition 文件在同一切片删除，无兼容分支、转发文件或废弃注释。
+- migration `0022_cognition_model_receipt_binding.sql` 在升级前拒绝既有 operation/round replay、call-kind 错绑和 foreign/non-success interpretation；新 schema 以 unique index 与 immutable binding trigger 强制一 round 一 receipt、interpretation 精确绑定同一 successful call。三个 Cognition consumer 统一读取 exact successful output；apply crash/restart 复用该成功回执进入 applying，不再次调用远程模型。
+- ReadModel maintenance 在自身 `validateIdentity` 同时验证 ownerId 与 workId；中央 durable runner 保留对全部 participant claim 形状的调度边界校验，但不替代 owner-local 合同。
+- Control Center 单一 Session owner 用单调 epoch 裁决 refresh、cache reconciliation、命令回执和 load-more；命令后的新状态不会再被旧 refresh 成功或失败覆盖。直接写 session 的 diagnostics 也纳入同一合同，没有组件级 timer、第二 session owner 或临时 wrapper。
+- exact model output 查询下沉到 SQLite `(operationId, modelCallId)`，不加载整个 operation 的历史 interpretations 再后置过滤。被替代的 round-only consumer、重复 canonical owner 与旧文件均已归零。
+
+### 反向证据与正式门
+
+- 红灯证据先于根修：foreign-owner runner claim 曾进入 execute；ReadModel foreign owner 本层未拒绝；非 ASCII canonical key 使用 locale 排序；同一 operation/round 可插入第二 receipt；foreign operation/round interpretation 可落库；apply crash/retry 产生第二次远程请求；真实 DOM 时序中旧 refresh 把命令后的 `zh` 覆盖回 `en`。修复后均由行为测试和 mutation 反向证明。
+- `pnpm test`：Connector 73/73、Core 763/763、Control Center 119/119，共 955/955；四 package build、strict typecheck、bundle budget 7/7 与 production file-size ratchet 通过，initial graph 440,778 bytes raw / 137,606 bytes gzip。
+- P2 adverse 行为门：44 个 executable files，Core 339 + Web 24；70/70 mutations 从隔离副本逐项被真实测试杀死。global invariants 自测 21/21；最终静态树为 358 production files / 1489 imports / 0 SCC / 0 Project / 0 GET write / 0 live legacy / 0 cognition inheritance / 0 >800-line production file，active migration `0001`—`0022` 连续。最终 Chromium 53/53，单 worker、无 retry/skip。
+- 正式 `pnpm test:performance` 一次完整通过：2/8 GiB backup、10 MiB/300k Source 与 50k cascade、Context deadline/recovery、250k projection、200k Hive、Chromium cold/hot/字节/DOM/长任务/1000 项键盘与 axe，以及 P2 consolidation/hybrid/quality 全部保持原 corpus 与原阈值。10k MOC projection 76.44ms、page p99 0.0863ms、event-loop lag p99 2.67ms；没有缩 corpus 或抬阈值。
+
+### 未改变的外部边界
+
+- 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
+- actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片 P2-04A 在本记录点尚未开始。

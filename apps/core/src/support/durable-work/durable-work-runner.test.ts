@@ -226,6 +226,21 @@ describe('DurableWorkRunner scheduling only', () => {
     expect(failures).toEqual([{ workId: 'one', errorCode: 'MODEL_FAILED' }]);
   });
 
+  it('rejects a claim whose declared owner is foreign before executing it', async () => {
+    let executed = false;
+    const foreignClaim = participant({
+      id: 'cognition',
+      lane: 'MODEL',
+      execute: async () => { executed = true; },
+    });
+    foreignClaim.claimDue = () => [claim('read-models', 'one')];
+
+    await expect(runner([foreignClaim]).runDueNow()).rejects.toMatchObject({
+      code: 'OWNER_WORK_CLAIM_INVALID',
+    });
+    expect(executed).toBe(false);
+  });
+
   it('contains a structurally broken participant while letting its lane siblings advance', async () => {
     const trace: string[] = [];
     const broken: OwnerWorkParticipant = {

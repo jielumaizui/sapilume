@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { CognitionExportRevision } from '../modules/cognition/cognition-persistence-contract.js';
 import type { ExportEvidenceSpan } from '../modules/source-evidence/source-evidence-contract.js';
-import { canonicalJson as canonicalJsonShared } from './canonical-json.js';
+import { canonicalJson as canonicalJsonShared } from '../support/canonical-json.js';
 import { ExportIntegrityViolation } from './export-contract.js';
 
 /** The export manifest's canonical form (the shared JCS-style encoding). */

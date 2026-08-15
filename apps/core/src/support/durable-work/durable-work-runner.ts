@@ -17,6 +17,15 @@ export interface RunDueNowOptions {
   readonly lanes?: readonly OwnerWorkLane[];
 }
 
+export class OwnerWorkClaimInvalid extends Error {
+  readonly code = 'OWNER_WORK_CLAIM_INVALID';
+
+  constructor(participantId: string) {
+    super(`owner work participant ${participantId} returned a foreign or malformed claim`);
+    this.name = 'OwnerWorkClaimInvalid';
+  }
+}
+
 /**
  * One runner for the owners' durable work, split into three isolated lanes.
  * CAPTURE/MODEL/MAINTENANCE are scheduling categories only: every owner
@@ -165,7 +174,7 @@ export class DurableWorkRunner {
           ? await this.runMaintenanceQuantum(participant, signal, config.claimLimit)
           : await this.executeClaims(
               participant,
-              participant.claimDue(Date.now(), config.claimLimit),
+              this.claimDue(participant, Date.now(), config.claimLimit),
               signal,
               config.concurrency,
             );
@@ -196,7 +205,7 @@ export class DurableWorkRunner {
   ): Promise<number> {
     let attempted = 0;
     while (attempted < quantum && !signal.aborted) {
-      const claims = participant.claimDue(Date.now(), 1);
+      const claims = this.claimDue(participant, Date.now(), 1);
       if (claims.length > 1) {
         throw new Error('MAINTENANCE_PARTICIPANT_PRECLAIMED_WORK');
       }
@@ -250,6 +259,26 @@ export class DurableWorkRunner {
     );
     await Promise.all(workers);
     return attempted;
+  }
+
+  private claimDue(
+    participant: OwnerWorkParticipant,
+    nowMs: number,
+    limit: number,
+  ): readonly OwnerWorkClaim[] {
+    const claims = participant.claimDue(nowMs, limit);
+    for (const claim of claims) {
+      if (
+        claim.ownerId !== participant.participantId ||
+        claim.workId.length === 0 ||
+        claim.claimToken.length === 0 ||
+        !Number.isSafeInteger(claim.leaseUntilMs) ||
+        !Number.isSafeInteger(claim.deadlineMs)
+      ) {
+        throw new OwnerWorkClaimInvalid(participant.participantId);
+      }
+    }
+    return claims;
   }
 
   private reportFailure(lane: OwnerWorkLane, errorCode: string): void {

@@ -504,7 +504,7 @@ describe('global Cognition owner', () => {
         repository.insertModelCall({
           modelCallId: 'model-call-00',
           operationId: 'operation-1',
-          roundNo: 1,
+          roundNo: 18,
           httpAttempts: 1,
           repairUsed: 0,
           latencyMs: 1,

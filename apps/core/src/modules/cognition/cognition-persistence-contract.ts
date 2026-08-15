@@ -214,6 +214,10 @@ export interface CognitionSuccessfulModelCallRecord {
   readonly consolidationJudgment: CognitionConsolidationJudgment | null;
 }
 
+export interface CognitionSuccessfulModelOutput extends CognitionSuccessfulModelCallRecord {
+  readonly interpretations: readonly CognitionInterpretationRecord[];
+}
+
 export interface CognitionInterpretationInsert {
   readonly interpretationId: string;
   readonly operationId: string;
@@ -590,7 +594,7 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   /** Delete sweep: discard a non-terminal operation and clear any live claim. */
   discardOperationForDeletedSource(operationId: string, terminalAtMs: number): boolean;
   insertModelCall(record: CognitionModelCallInsert): void;
-  latestSuccessfulModelCall(operationId: string): CognitionSuccessfulModelCallRecord | null;
+  successfulModelOutput(operationId: string): CognitionSuccessfulModelOutput | null;
   insertInterpretation(record: CognitionInterpretationInsert): void;
   listInterpretations(
     operationId: string,

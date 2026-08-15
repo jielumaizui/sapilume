@@ -159,7 +159,10 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
   }
 
   private validateIdentity(claim: OwnerWorkClaim): void {
-    if (claim.workId !== `${WORK_ID_PREFIX}${claim.claimToken}`) {
+    if (
+      claim.ownerId !== this.participantId ||
+      claim.workId !== `${WORK_ID_PREFIX}${claim.claimToken}`
+    ) {
       throw new ReadModelWorkInvariantViolation(claim.workId);
     }
   }

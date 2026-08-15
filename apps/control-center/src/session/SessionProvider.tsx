@@ -61,15 +61,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const attentionRequest = useRef<{ cursor: string; request: Promise<boolean> } | null>(null);
 
   const refresh = useCallback(async () => {
+    const epoch = ++sessionEpoch.current;
     try {
       const next = await systemClient.loadSession();
+      if (sessionEpoch.current !== epoch) return;
       try {
         await reconcileSessionCache(next);
+        if (sessionEpoch.current !== epoch) return;
         setCacheMaintenanceFailed(false);
       } catch {
+        if (sessionEpoch.current !== epoch) return;
         setCacheMaintenanceFailed(true);
       }
-      sessionEpoch.current += 1;
       setSession(next);
       hasStableSession.current = true;
       setLoadState('ready');
@@ -77,6 +80,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setRefreshFailed(false);
       setRefreshedAtMs(Date.now());
     } catch (error) {
+      if (sessionEpoch.current !== epoch) return;
       if (!hasStableSession.current) {
         setLoadFailure(classifySessionLoadFailure(error));
         setLoadState('failed');
@@ -125,16 +129,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const replaceUserControl = useCallback((next: UserControlState) => {
+    sessionEpoch.current += 1;
     setSession((current) => (current === null ? current : withUserControl(current, next)));
   }, []);
   const replaceAgents = useCallback((result: AgentsCommandResponse) => {
+    sessionEpoch.current += 1;
     setSession((current) => (current === null ? current : withAgents(current, result)));
   }, []);
   const replaceDataUses = useCallback((next: readonly DataUseOverview[]) => {
+    sessionEpoch.current += 1;
     setSession((current) => (current === null ? current : withDataUses(current, next)));
   }, []);
   const runDiagnosticsChecks = useCallback(async () => {
+    const epoch = ++sessionEpoch.current;
     const receipt = await systemClient.recheckDiagnostics();
+    if (sessionEpoch.current !== epoch) return receipt;
     setSession((current) => current === null
       ? current
       : { ...current, diagnostics: receipt.diagnostics });
