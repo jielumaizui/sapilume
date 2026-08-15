@@ -31,6 +31,8 @@ import type {
   WindowPlanFacts,
 } from './cognition-persistence-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
+import { clearedOpenTail, streamHasRevisionAfter } from './cognition-coverage-progress.js';
+import { recordStructuralCoverageHole } from './cognition-failure-coverage.js';
 import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 import type { CognitionRelationPolicy } from './cognition-relation-policy.js';
@@ -85,23 +87,47 @@ export class CognitionAutomaticWorker {
     ) {
       throw new CognitionStateCorrupt();
     }
+    const scan = this.repository.coverageScanProgress(state.subjectKey);
     const window = this.dependencies.sourceEvidence.readConversationStreamWindow({
       agentRegistrationId: state.agentRegistrationId,
       connectorInstallationId: state.connectorInstallationId,
       nativeSessionId: state.nativeSessionId,
-      afterAcceptanceSeq: state.contiguousCoveredThroughSeq,
+      afterAcceptanceSeq: scan.scanThroughSeq,
       limit: STREAM_WINDOW_REVISION_READ_LIMIT,
     });
-    const turns: CoverageTurnFacts[] = window.turns
-      .filter((turn) => turn.complete)
+    const blockingTurnIndex = window.turns.findIndex((turn) => turn.integrity !== 'COMPLETE');
+    const eligibleTurns = blockingTurnIndex < 0
+      ? window.turns
+      : window.turns.slice(0, blockingTurnIndex);
+    if (eligibleTurns.length === 0 && blockingTurnIndex >= 0) {
+      this.repository.transact(() => {
+        const blocked = window.turns[blockingTurnIndex];
+        if (blocked === undefined) throw new CognitionStateCorrupt();
+        if (blocked.integrity === 'INVALID_ORDER') {
+          this.recordStreamIntegrityHole(state, blocked, operation.operationId);
+        } else {
+          this.recordOpenTailIfPresent(state, window, operation.operationId);
+        }
+        this.admission.transitionTerminalLocked(operation, claimToken, null, {
+          state: 'completed', finalResult: 'NO_CHANGE', detailCode: null,
+        });
+        if (streamHasRevisionAfter(this.dependencies, state, blocked.lastAcceptanceSeq)) {
+          this.owner.insertAutomaticOperation(
+            state.subjectKey, COGNITION_AUTOMATIC_WINDOW_PRIORITY, null,
+          );
+        }
+      });
+      return;
+    }
+    const turns: CoverageTurnFacts[] = eligibleTurns
       .map((turn) => ({
         sourceId: turn.sourceId,
         revisions: turn.revisions.map((revision) => this.canonicalUnitOf(revision)),
       }));
     const plan = planStreamWindow({
       turns,
-      currentCursor: state.contiguousCoveredThroughSeq,
-      partialThroughOrdinal: state.partialCoveredThroughOrdinal,
+      currentCursor: scan.scanThroughSeq,
+      partialThroughOrdinal: scan.partialThroughOrdinal,
       targetTokens,
       maxSpans: DISTILLATION_WINDOW_MAX_SPANS,
       splitRevision: (unit) => this.paragraphUnitsOf(unit),
@@ -119,28 +145,62 @@ export class CognitionAutomaticWorker {
     }
     if (plan.kind === 'STRUCTURAL_HOLE') {
       this.repository.transact(() => {
-        this.recordStructuralHole(state, plan.unit, operation.operationId);
+        recordStructuralCoverageHole({
+          repository: this.repository, state, unit: plan.unit,
+          operationId: operation.operationId, scanThroughSeq: plan.scanThroughSeq,
+          sourceUnits: plan.turnUnits,
+        });
         this.admission.transitionTerminalLocked(operation, claimToken, null, {
           state: 'completed',
           finalResult: 'NO_CHANGE',
           detailCode: null,
         });
+        if (streamHasRevisionAfter(this.dependencies, state, plan.scanThroughSeq)) {
+          this.owner.insertAutomaticOperation(
+            state.subjectKey, COGNITION_AUTOMATIC_WINDOW_PRIORITY, null,
+          );
+        }
       });
       return;
     }
     const overlapRefs = this.overlapRefsFor(state);
+    const lastPlannedRevisionId = plan.units.at(-1)?.sourceRevisionId;
+    const lastPlannedTurnIndex = eligibleTurns.findIndex(
+      (turn) => turn.revisions.some(
+        (revision) => revision.sourceRevisionId === lastPlannedRevisionId,
+      ),
+    );
+    if (lastPlannedTurnIndex < 0) throw new CognitionStateCorrupt();
+    const failureTurns = eligibleTurns.slice(0, lastPlannedTurnIndex + 1);
+    const failureScanThroughSeq = failureTurns.at(-1)?.lastAcceptanceSeq ?? plan.coveredThroughSeq;
+    const failureSourceRevisionRefs = failureTurns.flatMap((turn) =>
+      turn.revisions.map((revision) => revision.sourceRevisionId),
+    );
     this.repository.transact(() => {
+      const startSeq = plan.units[0]?.sequence ?? scan.scanThroughSeq;
+      const episode = this.repository.getOpenConversationEpisode(state.subjectKey) ??
+        this.repository.createConversationEpisode({
+          episodeId: randomUUID(),
+          subjectKey: state.subjectKey,
+          startSeq,
+          processorVersion: state.processorVersion,
+          createdAtMs: Date.now(),
+        });
       this.repository.updateTriggerWindowPlan(
         operation.triggerId,
         plan.units.map((unit) => this.refOfUnit(unit)),
         overlapRefs,
         operation.observedDeletionGeneration,
         {
+          episodeId: episode.episodeId,
           coveredThroughSeq: plan.coveredThroughSeq,
           partialThroughOrdinal: plan.partialThroughOrdinal,
+          boundaryCloseAllowed: plan.boundaryCloseAllowed,
           lastTurnSourceId: plan.lastTurnSourceId,
-          startSeq: plan.units[0]?.sequence ?? state.contiguousCoveredThroughSeq,
-          endSeq: plan.units[plan.units.length - 1]?.sequence ?? state.contiguousCoveredThroughSeq,
+          startSeq,
+          endSeq: plan.units[plan.units.length - 1]?.sequence ?? scan.scanThroughSeq,
+          failureScanThroughSeq,
+          failureSourceRevisionRefs,
         },
       );
       this.repository.transitionOperation(operation.operationId, claimToken, {
@@ -161,7 +221,8 @@ export class CognitionAutomaticWorker {
     if (state.sourceRevisionId === null) {
       throw new CognitionStateCorrupt();
     }
-    const file = this.dependencies.sourceEvidence.readFileDistillationWindow(state.sourceRevisionId);
+    const sourceRevisionId = state.sourceRevisionId;
+    const file = this.dependencies.sourceEvidence.readFileDistillationWindow(sourceRevisionId);
     if (file === null) {
       this.admission.terminate(operation, claimToken, {
         state: 'failed',
@@ -176,8 +237,9 @@ export class CognitionAutomaticWorker {
       return;
     }
     const units = this.fileUnitsOf(file);
+    const scan = this.repository.coverageScanProgress(state.subjectKey);
     const plan = planFileWindow({
-      units: units.slice(state.contiguousCoveredThroughSeq),
+      units: units.slice(scan.scanThroughSeq),
       targetTokens,
       maxSpans: DISTILLATION_WINDOW_MAX_SPANS,
     });
@@ -191,12 +253,20 @@ export class CognitionAutomaticWorker {
     }
     if (plan.kind === 'STRUCTURAL_HOLE') {
       this.repository.transact(() => {
-        this.recordStructuralHole(state, plan.unit, operation.operationId);
+        recordStructuralCoverageHole({
+          repository: this.repository, state, unit: plan.unit,
+          operationId: operation.operationId,
+        });
         this.admission.transitionTerminalLocked(operation, claimToken, null, {
           state: 'completed',
           finalResult: 'NO_CHANGE',
           detailCode: null,
         });
+        if (plan.unit.sequence < units.length) {
+          this.owner.insertAutomaticOperation(
+            state.subjectKey, COGNITION_MANUAL_FILE_PRIORITY, state.sourceRevisionId,
+          );
+        }
       });
       return;
     }
@@ -207,11 +277,15 @@ export class CognitionAutomaticWorker {
         [],
         operation.observedDeletionGeneration,
         {
-          coveredThroughSeq: state.contiguousCoveredThroughSeq + plan.coveredCount,
+          episodeId: null,
+          coveredThroughSeq: scan.scanThroughSeq + plan.coveredCount,
           partialThroughOrdinal: 0,
+          boundaryCloseAllowed: false,
           lastTurnSourceId: null,
-          startSeq: state.contiguousCoveredThroughSeq + 1,
-          endSeq: state.contiguousCoveredThroughSeq + plan.coveredCount,
+          startSeq: scan.scanThroughSeq + 1,
+          endSeq: scan.scanThroughSeq + plan.coveredCount,
+          failureScanThroughSeq: scan.scanThroughSeq + plan.coveredCount,
+          failureSourceRevisionRefs: [sourceRevisionId],
         },
       );
       this.repository.transitionOperation(operation.operationId, claimToken, {
@@ -234,12 +308,22 @@ export class CognitionAutomaticWorker {
     const refsById = new Map(
       [...refs, ...operation.contextSpanRefs].map((ref) => [ref.evidenceSpanId, ref] as const),
     );
-    const rounds = this.dependencies.repository.listInterpretations(operation.operationId);
-    const latestRound = Math.max(...rounds.map((entry) => entry.roundNo));
-    const interpretations = rounds.filter((entry) => entry.roundNo === latestRound);
-    if (interpretations.length === 0) {
+    const modelCall = this.repository.latestSuccessfulModelCall(operation.operationId);
+    if (modelCall === null) {
       throw new CognitionStateCorrupt();
     }
+    const windowContentResult = modelCall.windowContentResult;
+    const boundaryReview = modelCall.windowBoundaryReview;
+    if (
+      windowContentResult === null ||
+      (state.subjectKind === 'CONVERSATION_STREAM' &&
+        (boundaryReview === null || plan.episodeId === null)) ||
+      (state.subjectKind === 'FILE_DISTILLATION' && boundaryReview !== null)
+    ) {
+      throw new CognitionStateCorrupt();
+    }
+    const rounds = this.dependencies.repository.listInterpretations(operation.operationId);
+    const interpretations = rounds.filter((entry) => entry.roundNo === modelCall.roundNo);
     const spanRoles = new Map(
       this.dependencies.sourceEvidence
         .read({
@@ -313,45 +397,75 @@ export class CognitionAutomaticWorker {
         for (const candidate of workshop) {
           this.admission.deferWorkshopProposal(operation, candidate, now);
         }
-        // The window result, the WindowContentResult and the coverage cursor
-        // commit in this one Cognition transaction.
+        const proposedResult = {
+          kind: 'PROPOSED' as const,
+          proposalCount: interpretations.length,
+          committedCognitionIds: committedIds,
+          reinforcedCognitionIds: reinforcedIds,
+          noChangeCount,
+          deferredCount: workshop.length,
+        };
+        const contentResult = windowContentResult.kind === 'PROPOSED'
+          ? proposedResult
+          : windowContentResult;
+        const waiting = boundaryReview?.decision === 'WAIT_FOR_CONTEXT';
+        // Episode, window result and the only durable coverage cursor commit
+        // atomically. A WAITING window remains an open tail and never advances
+        // contiguous coverage.
         this.repository.insertCoverageSegment({
           segmentId: randomUUID(),
           subjectKey: state.subjectKey,
+          episodeId: state.subjectKind === 'CONVERSATION_STREAM' ? plan.episodeId : null,
+          contractVersion:
+            state.subjectKind === 'CONVERSATION_STREAM' ? 'P2_EPISODE_V1' : 'P2_FILE_V1',
           channel: 'AUTOMATIC',
-          kind: 'COVERED',
+          kind: waiting ? 'OPEN_TAIL' : 'COVERED',
           startSeq: plan.startSeq,
           endSeq: plan.endSeq,
+          scanThroughSeq: plan.coveredThroughSeq,
+          partialThroughOrdinal: plan.partialThroughOrdinal,
           sourceRevisionRefs: [...new Set(refs.map((ref) => ref.sourceRevisionId))],
           evidenceSpanRefs: refs.map((ref) => ref.evidenceSpanId),
           overlapRevisionRefs:
             operation.contextSpanRefs.length === 0
               ? null
               : [...new Set(operation.contextSpanRefs.map((ref) => ref.sourceRevisionId))],
-          windowStatus:
-            committedIds.length + reinforcedIds.length + noChangeCount + workshop.length > 0
-              ? 'COVERED'
-              : 'COVERED_NO_ADMISSIBLE',
-          windowResult: {
-            committedCognitionIds: committedIds,
-            reinforcedCognitionIds: reinforcedIds,
-            noChangeCount,
-            deferredCount: workshop.length,
-          },
+          windowStatus: waiting ? 'WAITING_FOR_CONTEXT' : 'COVERED',
+          windowResult: contentResult,
+          boundaryReview: state.subjectKind === 'CONVERSATION_STREAM' ? boundaryReview : null,
+          revisitTrigger: waiting ? (boundaryReview?.revisitTrigger ?? null) : null,
+          gapCode: waiting ? 'OPEN_CLAIMS' : null,
           operationId: operation.operationId,
           createdAtMs: now,
         });
-        this.repository.updateDistillationState(
-          state.subjectKey,
-          {
-            contiguousCoveredThroughSeq: plan.coveredThroughSeq,
-            partialCoveredThroughOrdinal: plan.partialThroughOrdinal,
-            lastCoveredTurnSourceId: plan.lastTurnSourceId,
-            openTailRevisionId: this.clearedOpenTail(state, plan.coveredThroughSeq),
-          },
-          now,
-        );
-        if (this.moreCoverageRemain(state, plan)) {
+        if (plan.episodeId !== null && boundaryReview !== null) {
+          this.repository.updateConversationEpisode({
+            episodeId: plan.episodeId,
+            endSeq: plan.endSeq,
+            boundaryReasonCode: boundaryReview.reasonCode,
+            openClaimSpanRefs: boundaryReview.openClaimSpanIds,
+            close: boundaryReview.decision === 'CLOSE',
+            updatedAtMs: now,
+          });
+        }
+        if (!waiting) {
+          const contiguous = state.subjectKind === 'CONVERSATION_STREAM'
+            ? this.repository.contiguousCoveredThroughSeq(state.subjectKey, plan.coveredThroughSeq)
+            : plan.coveredThroughSeq;
+          this.repository.updateDistillationState(
+            state.subjectKey,
+            {
+              contiguousCoveredThroughSeq: contiguous,
+              partialCoveredThroughOrdinal: plan.partialThroughOrdinal,
+              lastCoveredTurnSourceId: plan.boundaryCloseAllowed
+                ? plan.lastTurnSourceId
+                : state.lastCoveredTurnSourceId,
+              openTailRevisionId: clearedOpenTail(this.dependencies, state, contiguous),
+            },
+            now,
+          );
+        }
+        if (!waiting && this.moreCoverageRemain(state, plan)) {
           this.owner.insertAutomaticOperation(
             state.subjectKey,
             state.subjectKind === 'FILE_DISTILLATION'
@@ -426,6 +540,7 @@ export class CognitionAutomaticWorker {
   private paragraphUnitsOf(unit: CoverageUnitFacts): readonly CoverageUnitFacts[] {
     return this.dependencies.sourceEvidence
       .ensureParagraphSpans(unit.sourceRevisionId)
+      .filter((span) => span.evidenceSpanId !== unit.spanId)
       .map((span) => ({
         spanId: span.evidenceSpanId,
         sourceRevisionId: unit.sourceRevisionId,
@@ -509,92 +624,104 @@ export class CognitionAutomaticWorker {
     window: ConversationStreamWindow,
     operationId: string,
   ): void {
-    const latest = window.latestRevision;
+    const tail = window.turns
+      .find((turn) => turn.integrity === 'OPEN_TAIL')
+      ?.revisions.find((revision) => revision.revisionKind === 'USER_PROMPT_SUBMITTED');
     if (
-      latest === null ||
-      latest.kind !== 'USER_PROMPT_SUBMITTED' ||
-      state.openTailRevisionId === latest.sourceRevisionId
-    ) {
-      return;
-    }
-    const tailTurn = window.turns.find(
-      (turn) =>
-        !turn.complete &&
-        turn.revisions.some((revision) => revision.sourceRevisionId === latest.sourceRevisionId),
-    );
+      tail === undefined ||
+      state.openTailRevisionId === tail.sourceRevisionId ||
+      this.repository.hasCoverageSegment(
+        state.subjectKey, 'OPEN_TAIL', 'OPEN_TAIL', tail.acceptanceSeq,
+      )
+    ) return;
+    const canonical = tail.spans
+      .filter((span) => span.startUtf8Byte === 0)
+      .sort((left, right) => right.endUtf8Byte - left.endUtf8Byte)[0];
+    if (canonical === undefined) throw new CognitionStateCorrupt();
+    const evidenceSpanRefs = [canonical.evidenceSpanId];
+    const now = Date.now();
+    const episode = this.repository.getOpenConversationEpisode(state.subjectKey) ??
+      this.repository.createConversationEpisode({
+        episodeId: randomUUID(), subjectKey: state.subjectKey,
+        startSeq: tail.acceptanceSeq, processorVersion: state.processorVersion,
+        createdAtMs: now,
+      });
+    const boundaryReview = {
+      decision: 'WAIT_FOR_CONTEXT' as const,
+      reasonCode: 'INCOMPLETE_TURN',
+      openClaimSpanIds: evidenceSpanRefs,
+      revisitTrigger: 'NEXT_COMPLETE_TURN' as const,
+    };
+    const windowResult = {
+      kind: 'DEFERRED' as const,
+      reasonCode: 'INCOMPLETE_TURN',
+      revisitTrigger: 'NEXT_COMPLETE_TURN' as const,
+    };
     this.repository.insertCoverageSegment({
       segmentId: randomUUID(),
       subjectKey: state.subjectKey,
+      episodeId: episode.episodeId,
+      contractVersion: 'P2_EPISODE_V1',
       channel: 'AUTOMATIC',
       kind: 'OPEN_TAIL',
-      startSeq: latest.acceptanceSeq,
-      endSeq: latest.acceptanceSeq,
-      sourceRevisionRefs: [latest.sourceRevisionId],
-      evidenceSpanRefs:
-        tailTurn?.revisions
-          .find((revision) => revision.sourceRevisionId === latest.sourceRevisionId)
-          ?.spans.map((span) => span.evidenceSpanId) ?? [],
+      startSeq: tail.acceptanceSeq,
+      endSeq: tail.acceptanceSeq,
+      scanThroughSeq: tail.acceptanceSeq,
+      partialThroughOrdinal: 0,
+      sourceRevisionRefs: [tail.sourceRevisionId],
+      evidenceSpanRefs,
       overlapRevisionRefs: null,
-      windowStatus: 'OPEN_TAIL',
-      windowResult: null,
+      windowStatus: 'WAITING_FOR_CONTEXT',
+      windowResult,
+      boundaryReview,
+      revisitTrigger: 'NEXT_COMPLETE_TURN',
+      gapCode: 'OPEN_TAIL',
       operationId,
-      createdAtMs: Date.now(),
+      createdAtMs: now,
+    });
+    this.repository.updateConversationEpisode({
+      episodeId: episode.episodeId,
+      endSeq: tail.acceptanceSeq,
+      boundaryReasonCode: boundaryReview.reasonCode,
+      openClaimSpanRefs: evidenceSpanRefs,
+      close: false,
+      updatedAtMs: now,
     });
     this.repository.updateDistillationState(
       state.subjectKey,
-      { openTailRevisionId: latest.sourceRevisionId },
-      Date.now(),
+      { openTailRevisionId: tail.sourceRevisionId },
+      now,
     );
   }
 
-  /** A permanent structural hole (an unsplittable oversized unit), recorded once. */
-  private recordStructuralHole(
+  private recordStreamIntegrityHole(
     state: DistillationStateRecord,
-    unit: CoverageUnitFacts,
+    turn: ConversationStreamWindow['turns'][number],
     operationId: string,
   ): void {
-    if (
-      this.repository.hasCoverageSegment(
-        state.subjectKey,
-        'HOLE',
-        'CHUNK_EXCEEDS_BUDGET',
-        unit.sequence,
-      )
-    ) {
-      return;
-    }
+    if (this.repository.hasCoverageSegment(
+      state.subjectKey, 'HOLE', 'TURN_EVENT_ORDER_INVALID', turn.firstAcceptanceSeq,
+    )) return;
+    const now = Date.now();
+    const episode = this.repository.getOpenConversationEpisode(state.subjectKey) ??
+      this.repository.createConversationEpisode({
+        episodeId: randomUUID(), subjectKey: state.subjectKey,
+        startSeq: turn.firstAcceptanceSeq, processorVersion: state.processorVersion,
+        createdAtMs: now,
+      });
     this.repository.insertCoverageSegment({
-      segmentId: randomUUID(),
-      subjectKey: state.subjectKey,
-      channel: 'AUTOMATIC',
-      kind: 'HOLE',
-      startSeq: unit.sequence,
-      endSeq: unit.sequence,
-      sourceRevisionRefs: [unit.sourceRevisionId],
-      evidenceSpanRefs: [unit.spanId],
-      overlapRevisionRefs: null,
-      windowStatus: 'CHUNK_EXCEEDS_BUDGET',
-      windowResult: null,
-      operationId,
-      createdAtMs: Date.now(),
+      segmentId: randomUUID(), subjectKey: state.subjectKey,
+      episodeId: episode.episodeId, contractVersion: 'P2_EPISODE_V1',
+      channel: 'AUTOMATIC', kind: 'HOLE',
+      startSeq: turn.firstAcceptanceSeq, endSeq: turn.lastAcceptanceSeq,
+      scanThroughSeq: turn.lastAcceptanceSeq, partialThroughOrdinal: 0,
+      sourceRevisionRefs: turn.revisions.map((revision) => revision.sourceRevisionId),
+      evidenceSpanRefs: turn.revisions.flatMap((revision) =>
+        revision.spans.map((span) => span.evidenceSpanId)),
+      overlapRevisionRefs: null, windowStatus: 'FAILED', windowResult: null,
+      boundaryReview: null, revisitTrigger: null, gapCode: 'TURN_EVENT_ORDER_INVALID',
+      operationId, createdAtMs: now,
     });
-  }
-
-  /** The tail is cleared once the contiguous cursor covers its prompt revision. */
-  private clearedOpenTail(
-    state: DistillationStateRecord,
-    coveredThroughSeq: number,
-  ): string | null | undefined {
-    if (state.openTailRevisionId === null) {
-      return undefined;
-    }
-    const context = this.dependencies.sourceEvidence.distillationSubjectForRevision(
-      state.openTailRevisionId,
-    );
-    if (context !== null && context.acceptanceSeq <= coveredThroughSeq) {
-      return null;
-    }
-    return undefined;
   }
 
   /** Whether uncovered content remains after this window (the chained wake). */
@@ -606,24 +733,7 @@ export class CognitionAutomaticWorker {
       const file = this.dependencies.sourceEvidence.readFileDistillationWindow(state.sourceRevisionId);
       return file !== null && plan.coveredThroughSeq < this.fileUnitsOf(file).length;
     }
-    if (
-      state.agentRegistrationId === null ||
-      state.connectorInstallationId === null ||
-      state.nativeSessionId === null
-    ) {
-      throw new CognitionStateCorrupt();
-    }
-    const window = this.dependencies.sourceEvidence.readConversationStreamWindow({
-      agentRegistrationId: state.agentRegistrationId,
-      connectorInstallationId: state.connectorInstallationId,
-      nativeSessionId: state.nativeSessionId,
-      afterAcceptanceSeq: plan.coveredThroughSeq,
-      limit: 1,
-    });
-    return (
-      window.latestRevision !== null &&
-      window.latestRevision.acceptanceSeq > plan.coveredThroughSeq
-    );
+    return streamHasRevisionAfter(this.dependencies, state, plan.coveredThroughSeq);
   }
 
   /** Stale lexical index: bounded retry in place; never a model re-call. */

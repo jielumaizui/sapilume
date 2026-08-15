@@ -59,8 +59,16 @@ export type StreamWindowPlan =
       /** Paragraph units covered inside the still-open first revision (0 when none). */
       readonly partialThroughOrdinal: number;
       readonly lastTurnSourceId: string;
+      /** True only when the window ends after a complete native turn. */
+      readonly boundaryCloseAllowed: boolean;
     }
-  | { readonly kind: 'STRUCTURAL_HOLE'; readonly unit: CoverageUnitFacts }
+  | {
+      readonly kind: 'STRUCTURAL_HOLE';
+      readonly unit: CoverageUnitFacts;
+      /** The whole native turn is unprocessable, not only the offending span. */
+      readonly turnUnits: readonly CoverageUnitFacts[];
+      readonly scanThroughSeq: number;
+    }
   | { readonly kind: 'NO_WORK' };
 
 export type FileWindowPlan =
@@ -128,6 +136,7 @@ export function planStreamWindow(input: {
     coveredThroughSeq: lastRevision.sequence,
     partialThroughOrdinal: 0,
     lastTurnSourceId: lastTurn.sourceId,
+    boundaryCloseAllowed: true,
   };
 }
 
@@ -240,6 +249,7 @@ function chunkOversizedTurn(
       picked.push(unit);
       tokens += unit.estimatedTokens;
       cursor = unit.sequence;
+      partial = 0;
       continue;
     }
     // The oversized revision: only ever the first unpacked one.
@@ -248,14 +258,20 @@ function chunkOversizedTurn(
     }
     const splitFrom = index === 0 ? input.partialThroughOrdinal : 0;
     const subUnits = input.splitRevision(unit);
-    if (subUnits.length <= splitFrom) {
-      return { kind: 'STRUCTURAL_HOLE', unit };
+    if (subUnits.length < splitFrom) {
+      return structuralTurnHole(turn, unit);
+    }
+    if (subUnits.length === splitFrom) {
+      // The preceding window consumed every paragraph of this revision but
+      // intentionally kept the cursor before it until the native turn's Stop
+      // can be handled. Continue with the next revision of the same turn.
+      continue;
     }
     for (let ordinal = splitFrom; ordinal < subUnits.length; ordinal += 1) {
       const subUnit = subUnits[ordinal] as CoverageUnitFacts;
       if (subUnit.estimatedTokens > input.targetTokens) {
         if (picked.length === 0) {
-          return { kind: 'STRUCTURAL_HOLE', unit: subUnit };
+          return structuralTurnHole(turn, subUnit);
         }
         return {
           kind: 'WINDOW',
@@ -263,6 +279,7 @@ function chunkOversizedTurn(
           coveredThroughSeq: cursor,
           partialThroughOrdinal: ordinal,
           lastTurnSourceId: turn.sourceId,
+          boundaryCloseAllowed: false,
         };
       }
       if (tokens + subUnit.estimatedTokens > input.targetTokens || picked.length >= input.maxSpans) {
@@ -272,15 +289,23 @@ function chunkOversizedTurn(
           coveredThroughSeq: cursor,
           partialThroughOrdinal: ordinal,
           lastTurnSourceId: turn.sourceId,
+          boundaryCloseAllowed: false,
         };
       }
       picked.push(subUnit);
       tokens += subUnit.estimatedTokens;
       partial = ordinal + 1;
     }
-    // The split revision completed inside this window.
-    cursor = unit.sequence;
-    partial = 0;
+    // When later native revisions remain, retain the paragraph ordinal and
+    // cursor-before-revision identity. That lets the next window reread this
+    // prompt and continue into its Stop without fabricating an invalid-order
+    // turn. A later whole revision resets `partial` in the fits branch.
+    if (index === revisions.length - 1) {
+      cursor = unit.sequence;
+      partial = 0;
+    } else {
+      partial = subUnits.length;
+    }
   }
   if (picked.length === 0) {
     return { kind: 'NO_WORK' };
@@ -291,5 +316,19 @@ function chunkOversizedTurn(
     coveredThroughSeq: cursor,
     partialThroughOrdinal: partial,
     lastTurnSourceId: turn.sourceId,
+    boundaryCloseAllowed:
+      partial === 0 && cursor === turn.revisions.at(-1)?.sequence,
+  };
+}
+
+function structuralTurnHole(
+  turn: CoverageTurnFacts,
+  unit: CoverageUnitFacts,
+): Extract<StreamWindowPlan, { readonly kind: 'STRUCTURAL_HOLE' }> {
+  return {
+    kind: 'STRUCTURAL_HOLE',
+    unit,
+    turnUnits: turn.revisions,
+    scanThroughSeq: turn.revisions.at(-1)?.sequence ?? unit.sequence,
   };
 }

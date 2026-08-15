@@ -2,6 +2,8 @@ import {
   COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS,
   COGNITION_MODEL_OUTPUT_MAX_REFERENCES,
   COGNITION_MODEL_OUTPUT_MAX_STATEMENT_CHARS,
+  COGNITION_WINDOW_REASON_CODE_PATTERN,
+  COGNITION_WINDOW_REVISIT_TRIGGERS,
   CognitionInterpretationBatchSchema as CognitionInterpretationBatchOwnerSchema,
   type CognitionModelRequest,
 } from '../../modules/cognition/cognition-model-port.js';
@@ -88,7 +90,7 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
   properties: {
     interpretations: {
       type: 'array',
-      minItems: 1,
+      minItems: 0,
       maxItems: COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS,
       items: {
         type: 'object',
@@ -159,6 +161,58 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
         },
       },
     },
+    windowContentResult: {
+      oneOf: [
+        {
+          type: 'object', additionalProperties: false, required: ['kind'],
+          properties: { kind: { enum: ['PROPOSED'] } },
+        },
+        ...['EVIDENCE_ONLY', 'NO_DURABLE_VALUE', 'COVERED_NO_CANDIDATE'].map((kind) => ({
+          type: 'object', additionalProperties: false, required: ['kind', 'reasonCode'],
+          properties: {
+            kind: { enum: [kind] },
+            reasonCode: { type: 'string', pattern: COGNITION_WINDOW_REASON_CODE_PATTERN },
+          },
+        })),
+        {
+          type: 'object', additionalProperties: false,
+          required: ['kind', 'reasonCode', 'revisitTrigger'],
+          properties: {
+            kind: { enum: ['DEFERRED'] },
+            reasonCode: { type: 'string', pattern: COGNITION_WINDOW_REASON_CODE_PATTERN },
+            revisitTrigger: { enum: [...COGNITION_WINDOW_REVISIT_TRIGGERS] },
+          },
+        },
+      ],
+    },
+    windowBoundaryReview: {
+      anyOf: [
+        {
+          type: 'object',
+          additionalProperties: false,
+          required: [
+            'decision',
+            'reasonCode',
+            'openClaimSpanIds',
+            'revisitTrigger',
+          ],
+          properties: {
+            decision: { enum: ['CLOSE', 'KEEP_OPEN', 'WAIT_FOR_CONTEXT'] },
+            reasonCode: { type: 'string', pattern: COGNITION_WINDOW_REASON_CODE_PATTERN },
+            openClaimSpanIds: {
+              type: 'array',
+              maxItems: COGNITION_MODEL_OUTPUT_MAX_REFERENCES,
+              uniqueItems: true,
+              items: { type: 'string', minLength: 1 },
+            },
+            revisitTrigger: {
+              anyOf: [{ enum: [...COGNITION_WINDOW_REVISIT_TRIGGERS] }, { type: 'null' }],
+            },
+          },
+        },
+        { type: 'null' },
+      ],
+    },
   },
 };
 
@@ -187,12 +241,39 @@ function narrowedStringItems(values: readonly string[]): JsonSchemaObject | null
  * before a costly repair round. Local validation remains mandatory.
  */
 export function createCognitionInterpretationBatchJsonSchema(
-  request: Pick<CognitionModelRequest, 'allowedTypes' | 'spans' | 'candidateRevisions'>,
+  request: Pick<
+    CognitionModelRequest,
+    'triggerKind' | 'allowedTypes' | 'spans' | 'candidateRevisions' | 'windowBoundaryConstraint'
+  >,
 ): JsonSchemaObject {
   const schema = JSON.parse(
     JSON.stringify(COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA),
   ) as JsonSchemaObject;
   const properties = interpretationProperties(schema);
+  const rootProperties = schema['properties'] as JsonSchemaObject;
+  const required = schema['required'] as string[];
+  const interpretations = rootProperties['interpretations'] as JsonSchemaObject;
+  if (request.triggerKind === 'AUTOMATIC_WINDOW') {
+    required.push('windowContentResult', 'windowBoundaryReview');
+    if (request.windowBoundaryConstraint === undefined) {
+      rootProperties['windowBoundaryReview'] = { type: 'null' };
+    } else {
+      const review = rootProperties['windowBoundaryReview'] as JsonSchemaObject;
+      const reviewObject = (review['anyOf'] as JsonSchemaObject[])[0];
+      if (reviewObject === undefined) throw new Error('window boundary schema is missing');
+      const reviewProperties = reviewObject['properties'] as JsonSchemaObject;
+      if (request.windowBoundaryConstraint === 'MUST_KEEP_OPEN') {
+        reviewProperties['decision'] = { enum: ['KEEP_OPEN'] };
+      }
+      const openClaims = reviewProperties['openClaimSpanIds'] as JsonSchemaObject;
+      const spanIds = uniqueStrings(request.spans.map((span) => span.spanId));
+      openClaims['items'] = { type: 'string', minLength: 1, enum: spanIds };
+    }
+  } else {
+    interpretations['minItems'] = 1;
+    delete rootProperties['windowContentResult'];
+    delete rootProperties['windowBoundaryReview'];
+  }
 
   const allowedTypes = uniqueStrings(request.allowedTypes);
   if (allowedTypes.length > 0) {

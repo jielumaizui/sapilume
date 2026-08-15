@@ -126,6 +126,8 @@ type WorkshopArtifact = WorkshopDetailResponse['artifacts'][number];
 
 function artifactKey(artifact: WorkshopArtifact): string {
   switch (artifact.kind) {
+    case 'EPISODE': return `${artifact.kind}:${artifact.episodeId}`;
+    case 'COVERAGE_WINDOW': return `${artifact.kind}:${artifact.segmentId}`;
     case 'MODEL_CALL': return `${artifact.kind}:${artifact.modelCallId}`;
     case 'INTERPRETATION': return `${artifact.kind}:${artifact.interpretationId}`;
     case 'PROPOSAL': return `${artifact.kind}:${artifact.proposalId}`;
@@ -154,6 +156,75 @@ function WorkshopArtifactRow({
   locale,
 }: {
   artifact: WorkshopArtifact;
+  locale: 'en' | 'zh';
+}) {
+  if (artifact.kind === 'EPISODE' || artifact.kind === 'COVERAGE_WINDOW') {
+    return <WorkshopTimelineArtifactRow artifact={artifact} locale={locale} />;
+  }
+  return <InspectableWorkshopArtifactRow artifact={artifact} locale={locale} />;
+}
+
+type WorkshopTimelineArtifact = Extract<
+  WorkshopArtifact,
+  { readonly kind: 'EPISODE' | 'COVERAGE_WINDOW' }
+>;
+
+const TIMELINE_LABELS_ZH: Readonly<Record<string, string>> = {
+  OPEN: '开放', CLOSED: '已闭合', COVERED: '已覆盖',
+  WAITING_FOR_CONTEXT: '等待上下文', FAILED: '失败', HOLE: '缺口',
+  OPEN_TAIL: '开放尾部', CLOSE: '闭合', KEEP_OPEN: '保持开放',
+  WAIT_FOR_CONTEXT: '等待上下文', PROPOSED: '提案已处理',
+  EVIDENCE_ONLY: '仅保留证据', NO_DURABLE_VALUE: '无持久价值',
+  DEFERRED: '延后处理', COVERED_NO_CANDIDATE: '未形成候选',
+  EXPLICIT_HANDLED: '显式处理完成', HISTORICAL_UNAVAILABLE: '历史结果不可用',
+  WINDOW_STARTED: '窗口开始', INCOMPLETE_TURN: '原生轮次尚未完成',
+  OPEN_CLAIMS: '仍有未决主张', CHUNK_EXCEEDS_BUDGET: '单元超过处理预算',
+  TURN_EVENT_ORDER_INVALID: '原生事件顺序无效', MODEL_FAILED: '模型处理失败',
+  F1_OPEN_TAIL: '历史开放尾部',
+};
+
+function timelineLabel(code: string | null, locale: 'en' | 'zh'): string {
+  if (code === null) return '—';
+  return locale === 'zh'
+    ? (TIMELINE_LABELS_ZH[code] ?? code)
+    : code.toLowerCase().replaceAll('_', ' ');
+}
+
+export function WorkshopTimelineArtifactRow({
+  artifact,
+  locale,
+}: {
+  artifact: WorkshopTimelineArtifact;
+  locale: 'en' | 'zh';
+}) {
+  if (artifact.kind === 'EPISODE') {
+    return (
+      <p data-workshop-artifact="episode">
+        {locale === 'zh' ? '认知片段' : 'Episode'} #{artifact.episodeSeq} · {' '}
+        {timelineLabel(artifact.status, locale)} · {artifact.startSeq}–{artifact.endSeq} · {' '}
+        {timelineLabel(artifact.boundaryReasonCode, locale)} · {' '}
+        {locale === 'zh' ? '未决主张' : 'open claims'} {artifact.openClaimSpanIds.length}
+      </p>
+    );
+  }
+  return (
+    <p data-workshop-artifact="coverage-window">
+      {locale === 'zh' ? '覆盖窗口' : 'Coverage window'} · {' '}
+      {timelineLabel(artifact.windowKind, locale)}/{timelineLabel(artifact.status, locale)} · {' '}
+      {artifact.startSeq}–{artifact.endSeq} → {artifact.scanThroughSeq}
+      {artifact.partialThroughOrdinal === 0 ? '' : `:${artifact.partialThroughOrdinal}`} · {' '}
+      {timelineLabel(artifact.resultKind ?? artifact.gapCode, locale)} · {' '}
+      {timelineLabel(artifact.boundaryDecision, locale)} {' '}
+      {timelineLabel(artifact.boundaryReasonCode ?? artifact.resultReasonCode, locale)}
+    </p>
+  );
+}
+
+function InspectableWorkshopArtifactRow({
+  artifact,
+  locale,
+}: {
+  artifact: Exclude<WorkshopArtifact, WorkshopTimelineArtifact>;
   locale: 'en' | 'zh';
 }) {
   const { openInspector } = useInspector();

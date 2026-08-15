@@ -14,6 +14,8 @@ import {
   type CognitionWorkshopArtifactKind,
   type CognitionWorkshopArtifactRecord,
   type CognitionWorkshopCursor,
+  type CognitionWorkshopEpisodeRecord,
+  type CognitionWorkshopCoverageWindowRecord,
   type CognitionWorkshopModelCallRecord,
   type CognitionWorkshopProcessPage,
   type CognitionWorkshopProposalRecord,
@@ -40,6 +42,8 @@ const KIND_ORDER = new Map(
 
 function artifactId(artifact: CognitionWorkshopArtifactRecord): string {
   switch (artifact.kind) {
+    case 'EPISODE': return artifact.record.episodeId;
+    case 'COVERAGE_WINDOW': return artifact.record.segmentId;
     case 'MODEL_CALL': return artifact.record.modelCallId;
     case 'INTERPRETATION': return artifact.record.interpretationId;
     case 'PROPOSAL': return artifact.record.proposalId;
@@ -103,6 +107,10 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
       const snapshot = cursor?.snapshot ?? this.snapshot(operationId);
       const queryLimit = limit + 1;
       const artifacts: CognitionWorkshopArtifactRecord[] = [
+        ...this.episodes(operationId, cursor, snapshot.episodeHighRowId, queryLimit),
+        ...this.coverageWindows(
+          operationId, cursor, snapshot.coverageWindowHighRowId, queryLimit,
+        ),
         ...this.modelCalls(operationId, cursor, snapshot.modelCallHighRowId, queryLimit),
         ...this.interpretations(operationId, cursor, snapshot.interpretationHighRowId, queryLimit),
         ...this.proposals(operationId, cursor, snapshot.proposalHighRowId, queryLimit),
@@ -143,6 +151,8 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
 
   private snapshot(operationId: string): CognitionWorkshopSnapshot {
     const row = this.db.get<{
+      episode: string;
+      coverage_window: string;
       model_call: string;
       interpretation: string;
       proposal: string;
@@ -150,6 +160,12 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
       admission: string;
     }>(
       `SELECT
+         CAST(COALESCE((SELECT MAX(episode.rowid)
+           FROM cg_conversation_episodes AS episode
+           JOIN cg_coverage_segments AS segment USING (episode_id)
+           WHERE segment.operation_id = ?), 0) AS TEXT) AS episode,
+         CAST(COALESCE((SELECT MAX(rowid) FROM cg_coverage_segments
+           WHERE operation_id = ?), 0) AS TEXT) AS coverage_window,
          CAST(COALESCE((SELECT MAX(rowid) FROM cg_model_calls WHERE operation_id = ?), 0) AS TEXT)
            AS model_call,
          CAST(COALESCE((SELECT MAX(rowid) FROM cg_interpretations WHERE operation_id = ?), 0) AS TEXT)
@@ -165,15 +181,96 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
       operationId,
       operationId,
       operationId,
+      operationId,
+      operationId,
     );
     if (row === undefined) throw new CognitionStateCorrupt();
     return {
+      episodeHighRowId: row.episode,
+      coverageWindowHighRowId: row.coverage_window,
       modelCallHighRowId: row.model_call,
       interpretationHighRowId: row.interpretation,
       proposalHighRowId: row.proposal,
       relationCandidateHighRowId: row.relation_candidate,
       admissionHighRowId: row.admission,
     };
+  }
+
+  private episodes(
+    operationId: string,
+    cursor: CognitionWorkshopCursor | null,
+    highRowId: string,
+    limit: number,
+  ) {
+    const after = afterCursor(cursor, 'EPISODE', 'episode.episode_id', 'episode.created_at_ms');
+    return this.db.all<{
+      episode_id: string; episode_seq: number; status: CognitionWorkshopEpisodeRecord['status'];
+      start_seq: number; end_seq: number; boundary_reason_code: string;
+      open_claim_span_refs_json: string; processor_version: string;
+      created_at_ms: number; updated_at_ms: number; closed_at_ms: number | null;
+    }>(
+      `SELECT DISTINCT episode.episode_id, episode.episode_seq, episode.status,
+              episode.start_seq, episode.end_seq, episode.boundary_reason_code,
+              episode.open_claim_span_refs_json, episode.processor_version,
+              episode.created_at_ms, episode.updated_at_ms, episode.closed_at_ms
+       FROM cg_conversation_episodes AS episode
+       JOIN cg_coverage_segments AS segment USING (episode_id)
+       WHERE segment.operation_id = ? AND episode.rowid <= CAST(? AS INTEGER)${after.sql}
+       ORDER BY episode.created_at_ms, episode.episode_id LIMIT ?`,
+      operationId, highRowId, ...after.parameters, limit,
+    ).map((row) => ({ kind: 'EPISODE' as const, record: {
+      episodeId: row.episode_id, episodeSeq: row.episode_seq, status: row.status,
+      startSeq: row.start_seq, endSeq: row.end_seq,
+      boundaryReasonCode: row.boundary_reason_code,
+      openClaimSpanIds: z.array(z.string().min(1)).max(16)
+        .parse(JSON.parse(row.open_claim_span_refs_json)),
+      processorVersion: row.processor_version, createdAtMs: row.created_at_ms,
+      updatedAtMs: row.updated_at_ms, closedAtMs: row.closed_at_ms,
+    }}));
+  }
+
+  private coverageWindows(
+    operationId: string,
+    cursor: CognitionWorkshopCursor | null,
+    highRowId: string,
+    limit: number,
+  ) {
+    const after = afterCursor(cursor, 'COVERAGE_WINDOW', 'segment_id');
+    return this.db.all<{
+      segment_id: string; episode_id: string | null;
+      contract_version: CognitionWorkshopCoverageWindowRecord['contractVersion'];
+      channel: CognitionWorkshopCoverageWindowRecord['channel'];
+      kind: CognitionWorkshopCoverageWindowRecord['windowKind'];
+      start_seq: number; end_seq: number; scan_through_seq: number;
+      partial_through_ordinal: number; window_status: CognitionWorkshopCoverageWindowRecord['status'];
+      result_kind: string | null; result_reason_code: string | null;
+      boundary_decision: CognitionWorkshopCoverageWindowRecord['boundaryDecision'];
+      boundary_reason_code: string | null; open_claims_json: string | null;
+      revisit_trigger: string | null; gap_code: string | null; created_at_ms: number;
+    }>(
+      `SELECT segment_id, episode_id, contract_version, channel, kind, start_seq, end_seq,
+              scan_through_seq, partial_through_ordinal, window_status,
+              json_extract(window_result_json, '$.kind') AS result_kind,
+              json_extract(window_result_json, '$.reasonCode') AS result_reason_code,
+              json_extract(boundary_review_json, '$.decision') AS boundary_decision,
+              json_extract(boundary_review_json, '$.reasonCode') AS boundary_reason_code,
+              json_extract(boundary_review_json, '$.openClaimSpanIds') AS open_claims_json,
+              revisit_trigger, gap_code, created_at_ms
+       FROM cg_coverage_segments
+       WHERE operation_id = ? AND rowid <= CAST(? AS INTEGER)${after.sql}
+       ORDER BY created_at_ms, segment_id LIMIT ?`,
+      operationId, highRowId, ...after.parameters, limit,
+    ).map((row) => ({ kind: 'COVERAGE_WINDOW' as const, record: {
+      segmentId: row.segment_id, episodeId: row.episode_id,
+      contractVersion: row.contract_version, channel: row.channel, windowKind: row.kind,
+      startSeq: row.start_seq, endSeq: row.end_seq, scanThroughSeq: row.scan_through_seq,
+      partialThroughOrdinal: row.partial_through_ordinal, status: row.window_status,
+      resultKind: row.result_kind, resultReasonCode: row.result_reason_code,
+      boundaryDecision: row.boundary_decision, boundaryReasonCode: row.boundary_reason_code,
+      openClaimSpanIds: row.open_claims_json === null ? []
+        : z.array(z.string().min(1)).max(16).parse(JSON.parse(row.open_claims_json)),
+      revisitTrigger: row.revisit_trigger, gapCode: row.gap_code, createdAtMs: row.created_at_ms,
+    }}));
   }
 
   private modelCalls(

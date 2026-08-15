@@ -19,6 +19,7 @@ import type {
   CognitionInterpretationPageCursor,
   CognitionInterpretationRecord,
   CognitionModelCallInsert,
+  CognitionSuccessfulModelCallRecord,
   CognitionOperationClaim,
   CognitionOperationInsert,
   CognitionOperationRecord,
@@ -27,6 +28,10 @@ import type {
   CognitionProposalRecord,
   CognitionTriggerInsert,
 } from '../../modules/cognition/cognition-persistence-contract.js';
+import {
+  CognitionWindowBoundaryReviewSchema,
+  CognitionWindowContentResultSchema,
+} from '../../modules/cognition/cognition-model-port.js';
 import type { SqliteDatabase } from './database.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { temporalColumns, temporalValidityFromRow } from './cognition-temporal-columns.js';
@@ -485,8 +490,9 @@ export class CognitionOperationStore {
         `INSERT INTO cg_model_calls
            (model_call_id, operation_id, round_no, http_attempts, repair_used,
             latency_ms, status, error_code, model_role, model_profile_fingerprint,
-            input_token_count, output_token_count, cost_microunits, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            input_token_count, output_token_count, cost_microunits,
+            window_content_result_json, window_boundary_review_json, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.modelCallId,
         record.operationId,
         record.roundNo,
@@ -500,9 +506,48 @@ export class CognitionOperationStore {
         record.inputTokenCount,
         record.outputTokenCount,
         record.costMicrounits,
+        record.windowContentResult === null ? null : JSON.stringify(record.windowContentResult),
+        record.windowBoundaryReview === null ? null : JSON.stringify(record.windowBoundaryReview),
         record.createdAtMs,
       ),
     );
+  }
+
+  latestSuccessfulModelCall(operationId: string): CognitionSuccessfulModelCallRecord | null {
+    const row = this.db.get<{
+      model_call_id: string;
+      round_no: number;
+      window_content_result_json: string | null;
+      window_boundary_review_json: string | null;
+    }>(
+      `SELECT model_call_id, round_no, window_content_result_json, window_boundary_review_json
+       FROM cg_model_calls
+       WHERE operation_id = ? AND status = 'SUCCEEDED'
+       ORDER BY round_no DESC, created_at_ms DESC, model_call_id DESC
+       LIMIT 1`,
+      operationId,
+    );
+    if (row === undefined) return null;
+    const content = row.window_content_result_json === null
+      ? null
+      : CognitionWindowContentResultSchema.safeParse(
+          JSON.parse(row.window_content_result_json) as unknown,
+        );
+    const boundary = row.window_boundary_review_json === null
+      ? null
+      : CognitionWindowBoundaryReviewSchema.safeParse(
+          JSON.parse(row.window_boundary_review_json) as unknown,
+        );
+    if (
+      (content !== null && !content.success) ||
+      (boundary !== null && !boundary.success)
+    ) throw new CognitionStateCorrupt();
+    return {
+      modelCallId: row.model_call_id,
+      roundNo: row.round_no,
+      windowContentResult: content === null ? null : content.data,
+      windowBoundaryReview: boundary === null ? null : boundary.data,
+    };
   }
 
   insertInterpretation(record: CognitionInterpretationInsert): void {

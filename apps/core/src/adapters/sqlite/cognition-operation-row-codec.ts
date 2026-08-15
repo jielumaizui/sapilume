@@ -55,11 +55,15 @@ const PermissionSnapshotSchema = z.union([
 ]);
 
 const WindowPlanSchema = z.object({
+  episodeId: z.string().min(1).nullable(),
   coveredThroughSeq: z.number().int().nonnegative(),
   partialThroughOrdinal: z.number().int().nonnegative(),
+  boundaryCloseAllowed: z.boolean(),
   lastTurnSourceId: z.string().min(1).nullable(),
   startSeq: z.number().int().nonnegative(),
   endSeq: z.number().int().nonnegative(),
+  failureScanThroughSeq: z.number().int().nonnegative(),
+  failureSourceRevisionRefs: z.array(z.string().min(1)),
 }).strict();
 
 const OperationRecordSchema = z.object({

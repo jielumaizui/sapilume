@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_02D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0017 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_03A_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0018 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -569,3 +569,32 @@ standing：`P2_02D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 全部验证只使用临时 data-dir、SQLite、隔离 credential broker、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前用户 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
 - actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片为 P2-03A，在本记录点尚未开始。
+
+## P2-03A：ConversationEpisode 与长对话 coverage owner
+
+standing：`P2_03A_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0018 / CONNECTOR_V13`
+
+### 分母、owner 与重构裁决
+
+- requirement：在既有 Cognition coverage owner 内完成长对话 episode、budget window、overlap、open tail、hole、乱序/gap、restart/replay 与 content-free outcome；Workshop 只能读取 canonical episode/window facts。完整审核先冻结九类根因：旧 F1 migration 形状和多段游标、超长 native turn 分块边界、结构 hole 范围、模型失败范围与续跑、原因码/未决引用泄露和上限、显式回执失真、Workshop 新时间线的本地化与 DOM 证据。
+- 裁决：对现有 coverage owner 做有界重构。`cg_distillation_states` 继续是唯一 durable contiguous cursor；immutable segment 推导 scan frontier，`cg_conversation_episodes` 只分组窗口，不建立第二 cursor。模型内容结果与 conversation boundary review 分开；文件窗口没有 episode/boundary，partial native turn 不能关闭 episode。
+
+### 实现、迁移与清理
+
+- `0018_conversation_episode_contract.sql` 新增 episode，并把 permissive F1 coverage table 原位替换为严格 contract/status/result/boundary/gap/scan facts；旧 status/result exact bytes 只入命名 historical 列。旧在途 WindowPlan 原子退回唯一 planning owner 重规划；终态历史计划只补只读 fail-close 形状，不建立 compatibility consumer。
+- SourceEvidence 以 64-revision page + one lookahead 形成 `COMPLETE / OPEN_TAIL / INVALID_ORDER` native-turn projection。超长 revision 只沿现有 paragraph span 分块；最后 paragraph 与 Stop 跨窗口时保留 `(scan seq, partial ordinal)`，unsplittable hole 和 terminal model failure 都消费完整 native unit，后续已存在范围继续调度。
+- automatic window 可返回零 interpretation；严格记录 `PROPOSED / EVIDENCE_ONLY / NO_DURABLE_VALUE / DEFERRED / COVERED_NO_CANDIDATE`。reason code 只允许 content-free uppercase identifier，open claim ID 唯一且 ≤16；prompt-only open tail 只持有 canonical full-body span。显式路径改记实际 `EXPLICIT_HANDLED` cognition/review counts，不再伪造一个 proposal。
+- Workshop store/HTTP/Web 只读 episode/window facts；新增中英文时间线行，不依赖 Inspector context。旧 E2E 合成模型 server 同步为 P2 output contract；生产 schema 未放宽。无第二 owner、兼容分支、fallback、临时 wrapper、TODO/FIXME/HACK、废弃注释或孤岛 export。
+
+### 验证（2026-08-15，本地隔离环境）
+
+- `pnpm test`：Connector 73/73、Core 709/709、Control Center 108/108，共 890/890；`pnpm typecheck` 与四 package build PASS；Control Center initial graph 438,853 bytes raw / 137,314 bytes gzip，bundle 7/7。
+- `pnpm check:p1-global-invariants`：静态自测 21/21；P2 adverse Core 229 + Web 15；19/19 semantic mutation killed；335 production files / 1346 imports / 0 SCC / 0 Project / 0 live legacy / 0 >800-line production file。
+- migration/owner adverse 覆盖 exact F1 WindowPlan、多个旧 COVERED segment、在途 replan、精确预算 32-paragraph+Stop、restart、prompt-only tail、open claim replay、permanent model failure hole + later range continuation、explicit outcome 与 Workshop stable pagination。
+- `pnpm test:e2e`：首次全门 50/53，三个失败都定位到合成 ModelContractServer 仍返回旧 F1 batch；修复测试 owner 后 focused 3/3，再从头完整重跑 Chromium 53/53（4.8m，单 worker，无 retry/skip）。
+- `pnpm test:performance` 全门 PASS：2 GiB backup p95 4.41s/restore p95 2.78s，8 GiB 21.88s/11.96s；300k exact-index p95 6.075s、Sources p95 22.46s、联合链 28.69s、32 concurrent quote p95 75.7ms；10k cascade confirm p95 1.007s；Context p95 18.1ms；250k work p95 0.83ms；200k Hive cold p95 4.374s；Workshop Chromium cold/hot p95 856.8/831.6ms、DOM 186、long task 0；P2 10k vector 与 100k lexical PASS。
+
+### 未改变的外部边界
+
+- 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
+- actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片为 P2-03B，在本记录点尚未开始。

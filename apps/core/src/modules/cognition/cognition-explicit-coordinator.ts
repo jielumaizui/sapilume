@@ -401,6 +401,9 @@ export class CognitionExplicitCoordinator {
             status: 'SUCCEEDED', errorCode: null,
           },
           createdAtMs: Date.now(),
+        }, {
+          windowContentResult: batch.windowContentResult ?? null,
+          windowBoundaryReview: batch.windowBoundaryReview ?? null,
         }));
         for (const interpretation of batch.interpretations) {
           this.dependencies.repository.insertInterpretation({
@@ -665,8 +668,6 @@ export class CognitionExplicitCoordinator {
         });
         return 'DONE';
       }
-      // A handled explicit target is recorded as a non-contiguous EXPLICIT
-      // segment; it never advances the AUTOMATIC cursor.
       this.admission.recordExplicitSegments(
         winner.citedSpanIds.map((spanId) => {
           const ref = refsById.get(spanId);
@@ -677,6 +678,12 @@ export class CognitionExplicitCoordinator {
         }),
         operation.operationId,
         now,
+        {
+          kind: 'EXPLICIT_HANDLED',
+          committedCognitionIds: outcome.outcome === 'COMMITTED_NEW' ? [outcome.cognitionId] : [],
+          reinforcedCognitionIds: outcome.outcome === 'REINFORCED' ? [outcome.cognitionId] : [],
+          reviewCandidateCount: workshop.length + rest.length,
+        },
       );
       // Procedure hypotheses and non-winning admissible interpretations remain
       // reviewable Workshop proposals with an immutable admission trace.
@@ -685,14 +692,8 @@ export class CognitionExplicitCoordinator {
       }
       this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
         state: 'completed',
-        finalResult:
-          outcome.outcome === 'REINFORCED'
-            ? 'SAVED'
-            : 'SAVED',
-        detailCode:
-          outcome.outcome === 'REINFORCED'
-            ? 'REINFORCED_EXISTING_COGNITION'
-            : null,
+        finalResult: 'SAVED',
+        detailCode: outcome.outcome === 'REINFORCED' ? 'REINFORCED_EXISTING_COGNITION' : null,
         cognitionId: outcome.cognitionId,
         resultRevisionId: outcome.revisionId,
       });
@@ -780,6 +781,12 @@ export class CognitionExplicitCoordinator {
         }),
         operation.operationId,
         now,
+        {
+          kind: 'EXPLICIT_HANDLED',
+          committedCognitionIds: [],
+          reinforcedCognitionIds: [],
+          reviewCandidateCount: workshop.length,
+        },
       );
       this.admission.transitionTerminalLocked(current, claimToken, commandId, {
         state: 'completed',

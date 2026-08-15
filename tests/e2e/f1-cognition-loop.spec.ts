@@ -295,7 +295,11 @@ class ModelContractServer {
         };
         const payload = JSON.parse(
           body.messages.find((message) => message.role === 'user')?.content ?? '{}',
-        ) as { spans: Array<{ spanId: string; sourceRevisionId: string }> };
+        ) as {
+          triggerKind: string;
+          windowBoundaryConstraint?: 'MAY_CLOSE' | 'MUST_KEEP_OPEN';
+          spans: Array<{ spanId: string; sourceRevisionId: string }>;
+        };
         this.recordedSpanCounts.push(payload.spans.length);
         const firstSpan = payload.spans[0];
         response.writeHead(200, { 'content-type': 'application/json' });
@@ -332,6 +336,24 @@ class ModelContractServer {
                         relation: null,
                       },
                     ],
+                    ...(payload.triggerKind === 'AUTOMATIC_WINDOW'
+                      ? {
+                          windowContentResult: { kind: 'PROPOSED' },
+                          windowBoundaryReview:
+                            payload.windowBoundaryConstraint === undefined
+                              ? null
+                              : {
+                                  decision: payload.windowBoundaryConstraint === 'MAY_CLOSE'
+                                    ? 'CLOSE'
+                                    : 'KEEP_OPEN',
+                                  reasonCode: payload.windowBoundaryConstraint === 'MAY_CLOSE'
+                                    ? 'NATIVE_TURN_COMPLETE'
+                                    : 'PARTIAL_NATIVE_TURN',
+                                  openClaimSpanIds: [],
+                                  revisitTrigger: null,
+                                },
+                        }
+                      : {}),
                   }),
                 },
                 finish_reason: 'stop',

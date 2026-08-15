@@ -68,6 +68,8 @@ export function cognitionWorkshopOperationReasonCode(
 }
 
 export const COGNITION_WORKSHOP_ARTIFACT_KINDS = [
+  'EPISODE',
+  'COVERAGE_WINDOW',
   'MODEL_CALL',
   'INTERPRETATION',
   'PROPOSAL',
@@ -77,11 +79,48 @@ export const COGNITION_WORKSHOP_ARTIFACT_KINDS = [
 export type CognitionWorkshopArtifactKind = typeof COGNITION_WORKSHOP_ARTIFACT_KINDS[number];
 
 export interface CognitionWorkshopSnapshot {
+  readonly episodeHighRowId: string;
+  readonly coverageWindowHighRowId: string;
   readonly modelCallHighRowId: string;
   readonly interpretationHighRowId: string;
   readonly proposalHighRowId: string;
   readonly relationCandidateHighRowId: string;
   readonly admissionHighRowId: string;
+}
+
+export interface CognitionWorkshopEpisodeRecord {
+  readonly episodeId: string;
+  readonly episodeSeq: number;
+  readonly status: 'OPEN' | 'CLOSED';
+  readonly startSeq: number;
+  readonly endSeq: number;
+  readonly boundaryReasonCode: string;
+  readonly openClaimSpanIds: readonly string[];
+  readonly processorVersion: string;
+  readonly createdAtMs: number;
+  readonly updatedAtMs: number;
+  readonly closedAtMs: number | null;
+}
+
+export interface CognitionWorkshopCoverageWindowRecord {
+  readonly segmentId: string;
+  readonly episodeId: string | null;
+  readonly contractVersion: 'F1_LEGACY' | 'P2_EXPLICIT_V1' | 'P2_FILE_V1' | 'P2_EPISODE_V1';
+  readonly channel: 'EXPLICIT' | 'AUTOMATIC';
+  readonly windowKind: 'COVERED' | 'HOLE' | 'OPEN_TAIL';
+  readonly startSeq: number;
+  readonly endSeq: number;
+  readonly scanThroughSeq: number;
+  readonly partialThroughOrdinal: number;
+  readonly status: 'COVERED' | 'WAITING_FOR_CONTEXT' | 'FAILED';
+  readonly resultKind: string | null;
+  readonly resultReasonCode: string | null;
+  readonly boundaryDecision: 'CLOSE' | 'KEEP_OPEN' | 'WAIT_FOR_CONTEXT' | null;
+  readonly boundaryReasonCode: string | null;
+  readonly openClaimSpanIds: readonly string[];
+  readonly revisitTrigger: string | null;
+  readonly gapCode: string | null;
+  readonly createdAtMs: number;
 }
 
 export interface CognitionWorkshopCursor {
@@ -150,6 +189,8 @@ export interface CognitionWorkshopAdmissionRecord {
 }
 
 export type CognitionWorkshopArtifactRecord =
+  | { readonly kind: 'EPISODE'; readonly record: CognitionWorkshopEpisodeRecord }
+  | { readonly kind: 'COVERAGE_WINDOW'; readonly record: CognitionWorkshopCoverageWindowRecord }
   | { readonly kind: 'MODEL_CALL'; readonly record: CognitionWorkshopModelCallRecord }
   | { readonly kind: 'INTERPRETATION'; readonly record: CognitionInterpretationRecord }
   | { readonly kind: 'PROPOSAL'; readonly record: CognitionWorkshopProposalRecord }
@@ -177,6 +218,8 @@ export interface BoundedWorkshopText {
 }
 
 export type CognitionWorkshopArtifact =
+  | ({ readonly kind: 'EPISODE' } & CognitionWorkshopEpisodeRecord)
+  | ({ readonly kind: 'COVERAGE_WINDOW' } & CognitionWorkshopCoverageWindowRecord)
   | {
       readonly kind: 'MODEL_CALL';
       readonly modelCallId: string;

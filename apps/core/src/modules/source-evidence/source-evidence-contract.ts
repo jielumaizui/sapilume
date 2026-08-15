@@ -371,6 +371,7 @@ export interface StreamWindowRevision {
 export interface ConversationStreamWindowTurn {
   readonly sourceId: string;
   readonly complete: boolean;
+  readonly integrity: 'COMPLETE' | 'OPEN_TAIL' | 'INVALID_ORDER';
   readonly firstAcceptanceSeq: number;
   readonly lastAcceptanceSeq: number;
   readonly revisions: readonly StreamWindowRevision[];
@@ -378,6 +379,7 @@ export interface ConversationStreamWindowTurn {
 
 export interface ConversationStreamWindow {
   readonly turns: readonly ConversationStreamWindowTurn[];
+  readonly pageComplete: boolean;
   readonly latestRevision: {
     readonly sourceRevisionId: string;
     readonly acceptanceSeq: number;

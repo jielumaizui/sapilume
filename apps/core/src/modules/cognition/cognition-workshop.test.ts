@@ -160,6 +160,8 @@ const process: CognitionWorkshopProcessPage = {
     version: 1,
     operationId: 'operation-1',
     snapshot: {
+      episodeHighRowId: '0',
+      coverageWindowHighRowId: '0',
       modelCallHighRowId: '1',
       interpretationHighRowId: '1',
       proposalHighRowId: '1',

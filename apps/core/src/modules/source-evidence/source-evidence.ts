@@ -11,7 +11,6 @@ import {
   FILE_MAX_SIZE_MIB_MIN,
   EXPORT_SPAN_READ_MAX_REFS,
   type ConversationStreamWindow,
-  type ConversationStreamWindowTurn,
   type DeletionBarrierPort,
   type EvidenceBundle,
   type EvidenceReadRequest,
@@ -29,7 +28,6 @@ import {
   type SourceOrganizationRecord,
   type SourceRecord,
   type SourceRevisionRecord,
-  type StreamWindowRevision,
 } from './source-evidence-contract.js';
 import { SourceSpanNativeLocatorSchema, type SourceSpanNativeLocator } from './source-span-locators.js';
 import type { SourceSpanCursor } from './source-evidence-persistence-contract.js';
@@ -41,6 +39,7 @@ import type {
 import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
 import { SourceConnectorCapture } from './source-connector-capture.js';
 import { SourceConversationHistory } from './source-conversation-history.js';
+import { conversationStreamWindow } from './conversation-stream-window.js';
 import { SourceDirectorySync } from './source-directory-bindings.js';
 import { SourceFileCommitService } from './source-file-commit-service.js';
 import type { OfficeParsePort } from './source-parsers.js';
@@ -390,47 +389,13 @@ export class SourceEvidence {
     afterAcceptanceSeq: number;
     limit: number;
   }): ConversationStreamWindow {
-    if (!Number.isInteger(input.limit) || input.limit < 1) {
-      throw new SourceEvidenceReadInvalid('stream window limit must be positive');
-    }
-    const revisions = this.repository.findStreamRevisionsAfter(input);
-    const groups = new Map<string, ConversationStreamWindowTurn>();
-    for (const revision of revisions) {
-      const key = revision.nativeTurnId ?? revision.sourceRevisionId;
-      const streamRevision: StreamWindowRevision = {
-        sourceRevisionId: revision.sourceRevisionId,
-        sourceId: revision.sourceId,
-        revisionKind: revision.revisionKind,
-        acceptanceSeq: revision.acceptanceSeq,
-        spans: this.read({
-          mode: 'EXACT_SPANS',
-          purpose: 'AUTOMATIC_COVERAGE',
-          evidenceSpanIds: this.repository
-            .findSpanJoinsByRevisionIds([revision.sourceRevisionId])
-            .map((span) => span.evidenceSpanId),
-        }).spans,
-      };
-      const current = groups.get(key);
-      groups.set(key, {
-        sourceId: revision.sourceId,
-        complete: (current?.complete ?? false) || revision.revisionKind === 'ASSISTANT_STOP_OBSERVED',
-        firstAcceptanceSeq: current?.firstAcceptanceSeq ?? revision.acceptanceSeq,
-        lastAcceptanceSeq: revision.acceptanceSeq,
-        revisions: [...(current?.revisions ?? []), streamRevision],
-      });
-    }
-    const latest = this.repository.findLatestStreamRevision(input);
-    return {
-      turns: [...groups.values()],
-      latestRevision:
-        latest === null
-          ? null
-          : {
-              sourceRevisionId: latest.sourceRevisionId,
-              acceptanceSeq: latest.acceptanceSeq,
-              kind: latest.revisionKind,
-            },
-    };
+    return conversationStreamWindow({
+      ...input,
+      repository: this.repository,
+      readSpans: (evidenceSpanIds) => this.read({
+        mode: 'EXACT_SPANS', purpose: 'AUTOMATIC_COVERAGE', evidenceSpanIds: [...evidenceSpanIds],
+      }).spans,
+    });
   }
 
   readFileDistillationWindow(sourceRevisionId: string): FileDistillationWindow | null {

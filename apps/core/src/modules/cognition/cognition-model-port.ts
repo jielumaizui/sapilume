@@ -98,6 +98,8 @@ export interface CognitionModelRequest {
   readonly allowedTypes: readonly ProposedCognitionType[];
   /** Exact per-type capability caps; the model proposes inside these bounds only. */
   readonly allowedInfluenceCaps: CognitionModelAllowedInfluenceCaps;
+  /** Owner-proven native boundary fact for automatic windows. */
+  readonly windowBoundaryConstraint?: 'MAY_CLOSE' | 'MUST_KEEP_OPEN' | undefined;
   readonly explicitCommand?: CognitionModelExplicitCommand | undefined;
 }
 
@@ -111,6 +113,84 @@ export interface CognitionModelCallOptions {
 export const COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS = 8;
 export const COGNITION_MODEL_OUTPUT_MAX_REFERENCES = 16;
 export const COGNITION_MODEL_OUTPUT_MAX_STATEMENT_CHARS = 2000;
+export const COGNITION_WINDOW_REASON_CODE_PATTERN = '^[A-Z][A-Z0-9_]{0,127}$';
+export const CognitionWindowReasonCodeSchema = z.string().regex(
+  new RegExp(COGNITION_WINDOW_REASON_CODE_PATTERN),
+);
+
+export const COGNITION_WINDOW_REVISIT_TRIGGERS = [
+  'NEXT_COMPLETE_TURN',
+  'SESSION_IDLE',
+  'GAP_RESOLVED',
+  'WORKSHOP_DECISION',
+  'PROCESSOR_CHANGE',
+  'USER_REQUEST',
+] as const;
+export const CognitionWindowRevisitTriggerSchema = z.enum(
+  COGNITION_WINDOW_REVISIT_TRIGGERS,
+);
+export type CognitionWindowRevisitTrigger = z.infer<
+  typeof CognitionWindowRevisitTriggerSchema
+>;
+
+export const CognitionWindowContentResultSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('PROPOSED') }).strict(),
+  z.object({
+    kind: z.literal('EVIDENCE_ONLY'),
+    reasonCode: CognitionWindowReasonCodeSchema,
+  }).strict(),
+  z.object({
+    kind: z.literal('NO_DURABLE_VALUE'),
+    reasonCode: CognitionWindowReasonCodeSchema,
+  }).strict(),
+  z.object({
+    kind: z.literal('DEFERRED'),
+    reasonCode: CognitionWindowReasonCodeSchema,
+    revisitTrigger: CognitionWindowRevisitTriggerSchema,
+  }).strict(),
+  z.object({
+    kind: z.literal('COVERED_NO_CANDIDATE'),
+    reasonCode: CognitionWindowReasonCodeSchema,
+  }).strict(),
+]);
+export type CognitionWindowContentResult = z.infer<
+  typeof CognitionWindowContentResultSchema
+>;
+
+export const CognitionWindowBoundaryReviewSchema = z
+  .object({
+    decision: z.enum(['CLOSE', 'KEEP_OPEN', 'WAIT_FOR_CONTEXT']),
+    reasonCode: CognitionWindowReasonCodeSchema,
+    openClaimSpanIds: z
+      .array(z.string().min(1))
+      .max(COGNITION_MODEL_OUTPUT_MAX_REFERENCES),
+    revisitTrigger: CognitionWindowRevisitTriggerSchema.nullable(),
+  })
+  .strict()
+  .superRefine((review, context) => {
+    const waiting = review.decision === 'WAIT_FOR_CONTEXT';
+    if (waiting !== (review.revisitTrigger !== null)) {
+      context.addIssue({
+        code: 'custom',
+        message: 'WAIT_FOR_CONTEXT must carry exactly one revisit trigger',
+      });
+    }
+    if (waiting !== (review.openClaimSpanIds.length > 0)) {
+      context.addIssue({
+        code: 'custom',
+        message: 'WAIT_FOR_CONTEXT must name one or more open claim spans',
+      });
+    }
+    if (new Set(review.openClaimSpanIds).size !== review.openClaimSpanIds.length) {
+      context.addIssue({
+        code: 'custom',
+        message: 'open claim span references must be unique',
+      });
+    }
+  });
+export type CognitionWindowBoundaryReview = z.infer<
+  typeof CognitionWindowBoundaryReviewSchema
+>;
 
 /**
  * One structured candidate the model returned. Applicability and
@@ -142,8 +222,9 @@ export const CognitionInterpretationBatchSchema = z
   .object({
     interpretations: z
       .array(CognitionInterpretationSchema)
-      .min(1)
       .max(COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS),
+    windowContentResult: CognitionWindowContentResultSchema.nullable().optional(),
+    windowBoundaryReview: CognitionWindowBoundaryReviewSchema.nullable().optional(),
   })
   .strict();
 export type CognitionInterpretationBatch = z.infer<typeof CognitionInterpretationBatchSchema>;

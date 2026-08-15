@@ -190,7 +190,16 @@ export interface CognitionModelCallInsert {
   readonly inputTokenCount: number | null;
   readonly outputTokenCount: number | null;
   readonly costMicrounits: number | null;
+  readonly windowContentResult: import('./cognition-model-port.js').CognitionWindowContentResult | null;
+  readonly windowBoundaryReview: import('./cognition-model-port.js').CognitionWindowBoundaryReview | null;
   readonly createdAtMs: number;
+}
+
+export interface CognitionSuccessfulModelCallRecord {
+  readonly modelCallId: string;
+  readonly roundNo: number;
+  readonly windowContentResult: import('./cognition-model-port.js').CognitionWindowContentResult | null;
+  readonly windowBoundaryReview: import('./cognition-model-port.js').CognitionWindowBoundaryReview | null;
 }
 
 export interface CognitionInterpretationInsert {
@@ -301,45 +310,86 @@ export interface DistillationStateRecord {
 
 export type CoverageSegmentChannel = 'EXPLICIT' | 'AUTOMATIC';
 export type CoverageSegmentKind = 'COVERED' | 'HOLE' | 'OPEN_TAIL';
-export type CoverageWindowStatus =
-  | 'COVERED'
-  | 'COVERED_NO_ADMISSIBLE'
-  | 'EXPLICIT_TARGET'
-  | 'MODEL_FAILED'
-  | 'CHUNK_EXCEEDS_BUDGET'
-  | 'OPEN_TAIL';
+export type CoverageWindowStatus = 'COVERED' | 'WAITING_FOR_CONTEXT' | 'FAILED';
 
 /** The content-free window outcome (ids and counts only). */
-export interface WindowContentResult {
+export type WindowContentResult =
+  | {
+      readonly kind: 'PROPOSED';
+      readonly proposalCount: number;
+      readonly committedCognitionIds: readonly string[];
+      readonly reinforcedCognitionIds: readonly string[];
+      readonly noChangeCount: number;
+      readonly deferredCount: number;
+    }
+  | { readonly kind: 'EVIDENCE_ONLY'; readonly reasonCode: string }
+  | { readonly kind: 'NO_DURABLE_VALUE'; readonly reasonCode: string }
+  | {
+      readonly kind: 'DEFERRED';
+      readonly reasonCode: string;
+      readonly revisitTrigger: import('./cognition-model-port.js').CognitionWindowRevisitTrigger;
+    }
+  | { readonly kind: 'COVERED_NO_CANDIDATE'; readonly reasonCode: string };
+
+/** Explicit work is not a model window; record its actual owner outcome. */
+export interface ExplicitCoverageResult {
+  readonly kind: 'EXPLICIT_HANDLED';
   readonly committedCognitionIds: readonly string[];
   readonly reinforcedCognitionIds: readonly string[];
-  readonly noChangeCount: number;
-  readonly deferredCount: number;
+  readonly reviewCandidateCount: number;
+}
+
+export interface ConversationEpisodeRecord {
+  readonly episodeId: string;
+  readonly subjectKey: string;
+  readonly episodeSeq: number;
+  readonly status: 'OPEN' | 'CLOSED';
+  readonly startSeq: number;
+  readonly endSeq: number;
+  readonly boundaryReasonCode: string;
+  readonly openClaimSpanRefs: readonly string[];
+  readonly processorVersion: string;
+  readonly createdAtMs: number;
+  readonly updatedAtMs: number;
+  readonly closedAtMs: number | null;
 }
 
 export interface CoverageSegmentInsert {
   readonly segmentId: string;
   readonly subjectKey: string;
+  readonly episodeId: string | null;
+  readonly contractVersion: 'P2_EXPLICIT_V1' | 'P2_FILE_V1' | 'P2_EPISODE_V1';
   readonly channel: CoverageSegmentChannel;
   readonly kind: CoverageSegmentKind;
   readonly startSeq: number;
   readonly endSeq: number;
+  /** Durable scan frontier after this window; may precede endSeq while a revision is split. */
+  readonly scanThroughSeq: number;
+  readonly partialThroughOrdinal: number;
   readonly sourceRevisionRefs: readonly string[];
   readonly evidenceSpanRefs: readonly string[];
   readonly overlapRevisionRefs: readonly string[] | null;
   readonly windowStatus: CoverageWindowStatus;
-  readonly windowResult: WindowContentResult | null;
+  readonly windowResult: WindowContentResult | ExplicitCoverageResult | null;
+  readonly boundaryReview: import('./cognition-model-port.js').CognitionWindowBoundaryReview | null;
+  readonly revisitTrigger: import('./cognition-model-port.js').CognitionWindowRevisitTrigger | null;
+  readonly gapCode: string | null;
   readonly operationId: string | null;
   readonly createdAtMs: number;
 }
 
 /** The durable window plan carried from the planning phase to the commit. */
 export interface WindowPlanFacts {
+  readonly episodeId: string | null;
   readonly coveredThroughSeq: number;
   readonly partialThroughOrdinal: number;
+  readonly boundaryCloseAllowed: boolean;
   readonly lastTurnSourceId: string | null;
   readonly startSeq: number;
   readonly endSeq: number;
+  /** Full native unit to skip if this planned call terminally fails. */
+  readonly failureScanThroughSeq: number;
+  readonly failureSourceRevisionRefs: readonly string[];
 }
 
 /** One immutable successor revision of a reinforced cognition (F1-06). */
@@ -562,6 +612,7 @@ export interface CognitionRepository {
   /** Delete sweep: discard a non-terminal operation and clear any live claim. */
   discardOperationForDeletedSource(operationId: string, terminalAtMs: number): boolean;
   insertModelCall(record: CognitionModelCallInsert): void;
+  latestSuccessfulModelCall(operationId: string): CognitionSuccessfulModelCallRecord | null;
   insertInterpretation(record: CognitionInterpretationInsert): void;
   listInterpretations(
     operationId: string,
@@ -597,11 +648,32 @@ export interface CognitionRepository {
     updatedAtMs: number,
   ): void;
   insertCoverageSegment(record: CoverageSegmentInsert): void;
+  getOpenConversationEpisode(subjectKey: string): ConversationEpisodeRecord | null;
+  createConversationEpisode(input: {
+    readonly episodeId: string;
+    readonly subjectKey: string;
+    readonly startSeq: number;
+    readonly processorVersion: string;
+    readonly createdAtMs: number;
+  }): ConversationEpisodeRecord;
+  updateConversationEpisode(input: {
+    readonly episodeId: string;
+    readonly endSeq: number;
+    readonly boundaryReasonCode: string;
+    readonly openClaimSpanRefs: readonly string[];
+    readonly close: boolean;
+    readonly updatedAtMs: number;
+  }): void;
+  coverageScanProgress(subjectKey: string): {
+    readonly scanThroughSeq: number;
+    readonly partialThroughOrdinal: number;
+  };
+  contiguousCoveredThroughSeq(subjectKey: string, candidateEndSeq: number): number;
   /** Idempotence probe for open-tail and structural-hole segments. */
   hasCoverageSegment(
     subjectKey: string,
     kind: CoverageSegmentKind,
-    windowStatus: CoverageWindowStatus,
+    gapCode: string,
     startSeq: number,
   ): boolean;
   /** A live automatic/file operation of this subject, if one exists. */

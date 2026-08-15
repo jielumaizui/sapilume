@@ -105,8 +105,32 @@ describe('coverage window planning (F1-06)', () => {
     }
   });
 
+  it('retains the prompt identity when its final paragraph leaves the native Stop for the next window', () => {
+    const bigTurn = turn('t1', 1, [900, 20]);
+    const paragraphs = [unit(1, 256, 'p1'), unit(1, 256, 'p2')];
+    const promptWindow = planStreamWindow({
+      turns: [bigTurn], currentCursor: 0, partialThroughOrdinal: 0,
+      targetTokens: 512, maxSpans: 32, splitRevision: () => paragraphs,
+    });
+    expect(promptWindow).toMatchObject({
+      kind: 'WINDOW', coveredThroughSeq: 0, partialThroughOrdinal: 2,
+      boundaryCloseAllowed: false,
+    });
+    const stopWindow = planStreamWindow({
+      turns: [bigTurn], currentCursor: 0, partialThroughOrdinal: 2,
+      targetTokens: 512, maxSpans: 32, splitRevision: () => paragraphs,
+    });
+    expect(stopWindow).toMatchObject({
+      kind: 'WINDOW', coveredThroughSeq: 2, partialThroughOrdinal: 0,
+      boundaryCloseAllowed: true,
+    });
+    if (stopWindow.kind === 'WINDOW') {
+      expect(stopWindow.units.map((entry) => entry.spanId)).toEqual(['t1-span-1']);
+    }
+  });
+
   it('a single paragraph beyond the budget is a structural hole, never a character cut', () => {
-    const bigTurn = turn('t1', 1, [900]);
+    const bigTurn = turn('t1', 1, [900, 20]);
     const plan = planStreamWindow({
       turns: [bigTurn],
       currentCursor: 0,
@@ -116,6 +140,10 @@ describe('coverage window planning (F1-06)', () => {
       splitRevision: () => [unit(1, 900, 'only-paragraph')],
     });
     expect(plan.kind).toBe('STRUCTURAL_HOLE');
+    if (plan.kind === 'STRUCTURAL_HOLE') {
+      expect(plan.scanThroughSeq).toBe(2);
+      expect(plan.turnUnits).toHaveLength(2);
+    }
   });
 
   it('packs the overlap as whole revisions within the overlap budget', () => {

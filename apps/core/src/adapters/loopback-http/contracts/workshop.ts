@@ -66,6 +66,32 @@ const WorkshopText1024Schema = boundedWorkshopTextSchema(1_024);
 const WorkshopText4096Schema = boundedWorkshopTextSchema(4_096);
 const WorkshopArtifactSchema = z.discriminatedUnion('kind', [
   z.object({
+    kind: z.literal('EPISODE'), episodeId: WorkshopIdSchema,
+    episodeSeq: z.number().int().min(1), status: z.enum(['OPEN', 'CLOSED']),
+    startSeq: z.number().int().nonnegative(), endSeq: z.number().int().nonnegative(),
+    boundaryReasonCode: z.string().min(1).max(256),
+    openClaimSpanIds: z.array(WorkshopIdSchema).max(16), processorVersion: WorkshopIdSchema,
+    createdAtMs: z.number().int().nonnegative(), updatedAtMs: z.number().int().nonnegative(),
+    closedAtMs: z.number().int().nonnegative().nullable(),
+  }).strict(),
+  z.object({
+    kind: z.literal('COVERAGE_WINDOW'), segmentId: WorkshopIdSchema,
+    episodeId: WorkshopIdSchema.nullable(),
+    contractVersion: z.enum(['F1_LEGACY', 'P2_EXPLICIT_V1', 'P2_FILE_V1', 'P2_EPISODE_V1']),
+    channel: z.enum(['EXPLICIT', 'AUTOMATIC']),
+    windowKind: z.enum(['COVERED', 'HOLE', 'OPEN_TAIL']),
+    startSeq: z.number().int().nonnegative(), endSeq: z.number().int().nonnegative(),
+    scanThroughSeq: z.number().int().nonnegative(), partialThroughOrdinal: z.number().int().nonnegative(),
+    status: z.enum(['COVERED', 'WAITING_FOR_CONTEXT', 'FAILED']),
+    resultKind: z.string().min(1).max(128).nullable(),
+    resultReasonCode: z.string().min(1).max(256).nullable(),
+    boundaryDecision: z.enum(['CLOSE', 'KEEP_OPEN', 'WAIT_FOR_CONTEXT']).nullable(),
+    boundaryReasonCode: z.string().min(1).max(256).nullable(),
+    openClaimSpanIds: z.array(WorkshopIdSchema).max(16),
+    revisitTrigger: z.string().min(1).max(128).nullable(),
+    gapCode: z.string().min(1).max(256).nullable(), createdAtMs: z.number().int().nonnegative(),
+  }).strict(),
+  z.object({
     kind: z.literal('MODEL_CALL'), modelCallId: WorkshopIdSchema,
     role: z.literal('INTERPRETATION'),
     modelProfileFingerprint: z.string().regex(/^[0-9a-f]{64}$/).nullable(),

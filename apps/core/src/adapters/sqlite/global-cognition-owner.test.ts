@@ -13,6 +13,7 @@ import {
   type CognitionOrchestrationOwnerPort,
   type CognitionSourceProvenancePolicy,
 } from './global-cognition-test-support.js';
+import { distillationSubjectKey } from '../../modules/cognition/cognition-contract.js';
 
 const harness = createGlobalCognitionTestHarness();
 const { setup } = harness;
@@ -152,6 +153,53 @@ describe('global Cognition owner', () => {
     });
   });
 
+  it('records the actual explicit handling outcome without advancing automatic coverage', () => {
+    const { database, repository } = setup();
+    const subject = { kind: 'FILE_DISTILLATION' as const, sourceRevisionId: 'source-revision-1' };
+    const owner = {
+      ensureSubject: () => repository.ensureDistillationState({
+        subjectKey: distillationSubjectKey(subject), subjectKind: subject.kind,
+        agentRegistrationId: null, connectorInstallationId: null, nativeSessionId: null,
+        sourceRevisionId: subject.sourceRevisionId, processorVersion: 'p2-test', nowMs: 2,
+      }),
+      insertAutomaticOperation: () => { throw new Error('not used'); },
+      readLexicalProjection: () => null,
+      renewClaim: () => false,
+    } satisfies CognitionOrchestrationOwnerPort;
+    const policy = new CognitionAdmissionPolicy(
+      {
+        repository,
+        sourceEvidence: {
+          distillationSubjectForRevision: () => ({ sourceKind: 'FILE', acceptanceSeq: 1 }),
+        },
+      } as unknown as CognitionDependencies,
+      owner,
+      {} as CognitionSourceProvenancePolicy,
+    );
+    policy.recordExplicitSegments(
+      [{ evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', sourceId: 'source-1' }],
+      'operation-1', 3,
+      {
+        kind: 'EXPLICIT_HANDLED', committedCognitionIds: ['cognition-1'],
+        reinforcedCognitionIds: [], reviewCandidateCount: 2,
+      },
+    );
+
+    expect(database.get(
+      `SELECT contract_version AS contractVersion, channel,
+              json_extract(window_result_json, '$.kind') AS resultKind,
+              json_extract(window_result_json, '$.committedCognitionIds[0]') AS cognitionId,
+              json_extract(window_result_json, '$.reviewCandidateCount') AS reviewCount
+       FROM cg_coverage_segments`,
+    )).toEqual({
+      contractVersion: 'P2_EXPLICIT_V1', channel: 'EXPLICIT',
+      resultKind: 'EXPLICIT_HANDLED', cognitionId: 'cognition-1', reviewCount: 2,
+    });
+    expect(repository.getDistillationState(distillationSubjectKey(subject))).toMatchObject({
+      contiguousCoveredThroughSeq: 0,
+    });
+  });
+
   it('admits exactly six final types and keeps ProcedureHypothesis out of final truth', () => {
     const { database, repository } = setup();
     COGNITION_TYPES.forEach((type, index) => {
@@ -226,6 +274,8 @@ describe('global Cognition owner', () => {
       inputTokenCount: null,
       outputTokenCount: null,
       costMicrounits: null,
+      windowContentResult: null,
+      windowBoundaryReview: null,
       createdAtMs: 2,
     });
     repository.insertInterpretation(candidate.interpretation);
@@ -284,6 +334,8 @@ describe('global Cognition owner', () => {
         inputTokenCount: index,
         outputTokenCount: index,
         costMicrounits: null,
+        windowContentResult: null,
+        windowBoundaryReview: null,
         createdAtMs: index,
       });
     }
@@ -360,6 +412,8 @@ describe('global Cognition owner', () => {
       expect(process).not.toBeNull();
       artifactIds.push(...process!.artifacts.map((artifact) => {
         switch (artifact.kind) {
+          case 'EPISODE': return artifact.record.episodeId;
+          case 'COVERAGE_WINDOW': return artifact.record.segmentId;
           case 'MODEL_CALL': return artifact.record.modelCallId;
           case 'INTERPRETATION': return artifact.record.interpretationId;
           case 'PROPOSAL': return artifact.record.proposalId;
@@ -390,6 +444,8 @@ describe('global Cognition owner', () => {
           inputTokenCount: 1,
           outputTokenCount: 1,
           costMicrounits: null,
+          windowContentResult: null,
+          windowBoundaryReview: null,
           createdAtMs: 1,
         });
       }

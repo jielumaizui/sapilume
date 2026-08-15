@@ -45,7 +45,7 @@ describe('cognition model output schema (F1-04)', () => {
     );
   });
 
-  it('rejects extra keys, empty interpretations and out-of-range confidence', () => {
+  it('rejects extra keys and out-of-range confidence', () => {
     expect(
       CognitionInterpretationBatchSchema.safeParse({ interpretations: [], unexpected: 1 }).success,
     ).toBe(false);
@@ -68,6 +68,48 @@ describe('cognition model output schema (F1-04)', () => {
         ],
       }).success,
     ).toBe(false);
+  });
+
+  it('represents a zero-candidate automatic window without inventing cognition', () => {
+    expect(CognitionInterpretationBatchSchema.safeParse({
+      interpretations: [],
+      windowContentResult: { kind: 'NO_DURABLE_VALUE', reasonCode: 'TRANSIENT_TASK_DETAIL' },
+      windowBoundaryReview: {
+        decision: 'CLOSE', reasonCode: 'COHERENT_UNIT_COMPLETE',
+        openClaimSpanIds: [], revisitTrigger: null,
+      },
+    }).success).toBe(true);
+    expect(CognitionInterpretationBatchSchema.safeParse({
+      interpretations: [],
+      windowContentResult: { kind: 'DEFERRED', reasonCode: 'OPEN_REFERENCE', revisitTrigger: 'NEXT_COMPLETE_TURN' },
+      windowBoundaryReview: {
+        decision: 'WAIT_FOR_CONTEXT', reasonCode: 'OPEN_REFERENCE',
+        openClaimSpanIds: ['span-1'], revisitTrigger: null,
+      },
+    }).success).toBe(false);
+  });
+
+  it('rejects evidence-shaped reason text and duplicate open-claim references', () => {
+    const base = {
+      interpretations: [],
+      windowContentResult: { kind: 'DEFERRED', reasonCode: 'OPEN_REFERENCE', revisitTrigger: 'NEXT_COMPLETE_TURN' },
+      windowBoundaryReview: {
+        decision: 'WAIT_FOR_CONTEXT', reasonCode: 'OPEN_REFERENCE',
+        openClaimSpanIds: ['span-1'], revisitTrigger: 'NEXT_COMPLETE_TURN',
+      },
+    } as const;
+    expect(CognitionInterpretationBatchSchema.safeParse(base).success).toBe(true);
+    expect(CognitionInterpretationBatchSchema.safeParse({
+      ...base,
+      windowContentResult: {
+        kind: 'DEFERRED', reasonCode: 'user said their secret is 123',
+        revisitTrigger: 'NEXT_COMPLETE_TURN',
+      },
+    }).success).toBe(false);
+    expect(CognitionInterpretationBatchSchema.safeParse({
+      ...base,
+      windowBoundaryReview: { ...base.windowBoundaryReview, openClaimSpanIds: ['span-1', 'span-1'] },
+    }).success).toBe(false);
   });
 
   it('requires a structurally valid, ordered temporal fact', () => {
@@ -159,6 +201,37 @@ describe('cognition model output schema (F1-04)', () => {
       enum: ['smoke-revision-1'],
     });
     expect(properties['relation']).toEqual({ type: 'null' });
+  });
+
+  it('requires boundary review only for automatic windows and keeps explicit output non-empty', () => {
+    const base = buildProfileSmokeRequest('window-contract');
+    const explicit = createCognitionInterpretationBatchJsonSchema(base);
+    const explicitProperties = explicit['properties'] as Record<string, Record<string, unknown>>;
+    expect(explicitProperties['interpretations']?.['minItems']).toBe(1);
+    expect(explicitProperties['windowContentResult']).toBeUndefined();
+    expect(explicitProperties['windowBoundaryReview']).toBeUndefined();
+
+    const automatic = createCognitionInterpretationBatchJsonSchema({
+      ...base, triggerKind: 'AUTOMATIC_WINDOW', windowBoundaryConstraint: 'MUST_KEEP_OPEN',
+    });
+    const automaticProperties = automatic['properties'] as Record<string, Record<string, unknown>>;
+    expect(automatic['required']).toContain('windowContentResult');
+    expect(automatic['required']).toContain('windowBoundaryReview');
+    expect(automaticProperties['interpretations']?.['minItems']).toBe(0);
+    const review = automaticProperties['windowBoundaryReview']?.['anyOf'] as
+      | Array<Record<string, unknown>> | undefined;
+    const reviewProperties = review?.[0]?.['properties'] as Record<string, Record<string, unknown>>;
+    expect(reviewProperties['decision']).toEqual({ enum: ['KEEP_OPEN'] });
+    expect(reviewProperties['openClaimSpanIds']?.['items']).toMatchObject({
+      enum: ['smoke-span-1', 'smoke-span-2'],
+    });
+    expect(reviewProperties['openClaimSpanIds']?.['uniqueItems']).toBe(true);
+    expect(reviewProperties['reasonCode']?.['pattern']).toBe('^[A-Z][A-Z0-9_]{0,127}$');
+    const file = createCognitionInterpretationBatchJsonSchema({
+      ...base, triggerKind: 'AUTOMATIC_WINDOW', windowBoundaryConstraint: undefined,
+    });
+    expect((file['properties'] as Record<string, unknown>)['windowBoundaryReview'])
+      .toEqual({ type: 'null' });
   });
 
   it('permits relation references only from the request candidate window', () => {

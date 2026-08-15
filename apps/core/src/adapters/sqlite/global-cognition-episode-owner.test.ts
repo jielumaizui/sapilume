@@ -1,0 +1,426 @@
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { SqliteConfigurationRepository } from './configuration-repository.js';
+import { SqliteCognitionRepository } from './cognition-repository.js';
+import { CognitionOrganizationStore } from './cognition-organization-store.js';
+import { CognitionWorkshopStore } from './cognition-workshop-store.js';
+import { openDatabase, type SqliteDatabase } from './database.js';
+import { runMigrations } from './migrations.js';
+import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js';
+import { defaultMigrationsDir } from '../../composition/paths.js';
+import { Cognition } from '../../modules/cognition/cognition.js';
+import { CognitionConfiguration } from '../../modules/cognition/cognition-configuration.js';
+import { cognitionModelPermissionScope } from '../../modules/cognition/cognition-model-permission.js';
+import type {
+  CognitionInterpretationBatch,
+  CognitionModelPort,
+  CognitionModelRequest,
+} from '../../modules/cognition/cognition-model-port.js';
+import { CognitionModelPermanentFailure } from '../../modules/cognition/cognition-model-port.js';
+import {
+  DISTILLATION_TARGET_INPUT_TOKENS_KEY,
+  DistillationConfiguration,
+} from '../../modules/cognition/distillation-configuration.js';
+import type { DataEligibilityRequest } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
+
+const databases: SqliteDatabase[] = [];
+const directories: string[] = [];
+
+afterEach(() => {
+  while (databases.length > 0) databases.pop()?.close();
+  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+});
+
+function sha256(text: string): string {
+  return `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`;
+}
+
+function closed(reasonCode: string): CognitionInterpretationBatch {
+  return {
+    interpretations: [],
+    windowContentResult: { kind: 'COVERED_NO_CANDIDATE', reasonCode },
+    windowBoundaryReview: {
+      decision: 'CLOSE', reasonCode, openClaimSpanIds: [], revisitTrigger: null,
+    },
+  };
+}
+
+function waiting(request: CognitionModelRequest): CognitionInterpretationBatch {
+  const openClaim = request.spans.find((span) => span.role === 'USER')?.spanId;
+  if (openClaim === undefined) throw new Error('automatic test request has no user span');
+  return {
+    interpretations: [],
+    windowContentResult: {
+      kind: 'DEFERRED', reasonCode: 'CLAIM_CONTINUES', revisitTrigger: 'NEXT_COMPLETE_TURN',
+    },
+    windowBoundaryReview: {
+      decision: 'WAIT_FOR_CONTEXT', reasonCode: 'CLAIM_CONTINUES',
+      openClaimSpanIds: [openClaim], revisitTrigger: 'NEXT_COMPLETE_TURN',
+    },
+  };
+}
+
+function keepOpen(reasonCode: string): CognitionInterpretationBatch {
+  return {
+    interpretations: [],
+    windowContentResult: { kind: 'COVERED_NO_CANDIDATE', reasonCode },
+    windowBoundaryReview: {
+      decision: 'KEEP_OPEN', reasonCode, openClaimSpanIds: [], revisitTrigger: null,
+    },
+  };
+}
+
+function fileCovered(reasonCode: string): CognitionInterpretationBatch {
+  return {
+    interpretations: [],
+    windowContentResult: { kind: 'COVERED_NO_CANDIDATE', reasonCode },
+    windowBoundaryReview: null,
+  };
+}
+
+function setup(respond: (request: CognitionModelRequest, call: number) => CognitionInterpretationBatch) {
+  const directory = mkdtempSync(join(tmpdir(), 'sapilume-episode-owner-'));
+  directories.push(directory);
+  const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+  databases.push(database);
+  runMigrations(database, defaultMigrationsDir);
+  database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+  database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+  const readModels = new ReadModelStore(database);
+  const sourceEvidence = new SourceEvidence(
+    new SqliteSourceEvidenceRepository(database, readModels),
+    { deletionBarrierFor: () => null },
+  );
+  const repository = new SqliteCognitionRepository(database, readModels);
+  const requests: CognitionModelRequest[] = [];
+  const adapter: CognitionModelPort = {
+    interpret: async (request) => {
+      requests.push(request);
+      return { batch: respond(request, requests.length), httpAttempts: 1, repairsUsed: 0 };
+    },
+  };
+  const model = {
+    adapter,
+    profileId: 'test-profile',
+    profileGeneration: 1,
+    destinationFingerprint: `sha256:${'d'.repeat(64)}`,
+    capabilityFingerprint: `sha256:${'c'.repeat(64)}`,
+    timeoutMs: 30_000,
+  };
+  const dataLifecycle = {
+    checkEligibility: (request: DataEligibilityRequest) => ({
+      eligible: true,
+      generation: 1,
+      matchedGrants: [{
+        permissionId: 'grant-1', useKind: 'MODEL_PROCESSING' as const,
+        userId: request.userId, scope: request.scope, state: 'granted' as const,
+        generation: 1, retentionPolicy: 'KEEP_UNTIL_USER_DELETES' as const,
+        createdAtMs: 1, updatedAtMs: 1,
+      }],
+    }),
+    deletionBarrierFor: () => null,
+  };
+  const configurationStore = new SqliteConfigurationRepository(database);
+  const dependencies = {
+    repository,
+    organizationRepository: new CognitionOrganizationStore(database, readModels),
+    workshopRepository: new CognitionWorkshopStore(database, repository),
+    sourceEvidence,
+    dataLifecycle,
+    modelResolver: async () => model,
+    configuration: new CognitionConfiguration(configurationStore),
+    distillation: new DistillationConfiguration({
+      configurationStore,
+      activeModelBudgets: () => ({ inputBudgetTokens: 8_192, outputBudgetTokens: 4_096 }),
+    }),
+    relationCandidates: { relationCandidates: () => [] },
+    lexicalReceipts: { recordProjectionWork: () => undefined, writtenWatermark: () => 0 },
+    userId: () => 'user-1',
+    evidenceWaitMaxMs: () => 30_000,
+    retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+    claimLeaseMs: 30_000,
+  };
+  const cognition = new Cognition(dependencies);
+  let acceptance = 0;
+  const commit = (turnId: string, eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED', payload: string) => {
+    acceptance += 1;
+    const accepted = sourceEvidence.connectorCapture.accept({
+      agentRegistrationId: 'agent-1', connectorInstallationId: 'installation-1',
+      nativeSessionId: 'session-1', nativeTurnId: turnId, eventKind,
+      origin: 'LIVE', bridgeRequestId: `request-${acceptance}`, agentSessionGeneration: 1,
+      permissionGeneration: 1, deletionGenerationObserved: 0,
+      stopCycle: eventKind === 'ASSISTANT_STOP_OBSERVED' ? 1 : null,
+      stopHookActive: eventKind === 'ASSISTANT_STOP_OBSERVED' ? true : null,
+      payloadSha256: sha256(payload), payload, cwdHint: null,
+      occurredAtMs: acceptance, capturedAtMs: acceptance,
+    }, { maxPendingEvents: 100, maxPendingPayloadBytes: 100_000 });
+    const result = sourceEvidence.connectorCapture.capture({
+      connectorTurnId: accepted.connectorTurnId, userId: 'user-1',
+      agentRegistrationId: 'agent-1', connectorInstallationId: 'installation-1',
+      nativeSessionId: 'session-1', nativeTurnId: turnId, eventKind,
+      payload, payloadSha256: sha256(payload), cwdHint: null,
+      permissionGeneration: 1, deletionGenerationObserved: 0,
+      occurredAtMs: acceptance, capturedAtMs: acceptance, receivedAtMs: acceptance,
+    });
+    cognition.noteStreamEventCommitted({
+      agentRegistrationId: 'agent-1', connectorInstallationId: 'installation-1',
+      nativeSessionId: 'session-1',
+    });
+    return result;
+  };
+  const drain = async (owner = cognition) => {
+    for (let pass = 0; pass < 20; pass += 1) {
+      const claim = owner.claimDue(Date.now() + 60_000, 1)[0];
+      if (claim === undefined) return;
+      await owner.executeClaim(claim, new AbortController().signal);
+    }
+    throw new Error('automatic cognition work did not converge');
+  };
+  expect(cognitionModelPermissionScope(model).provider).toEqual({ mode: 'EXACT', value: 'test-profile' });
+  return { database, repository, sourceEvidence, cognition, dependencies, requests, commit, drain };
+}
+
+describe('P2-03A Cognition episode owner', () => {
+  it('records an honest file-window result without inventing a conversation boundary', async () => {
+    const harness = setup((request) => request.windowBoundaryConstraint === undefined
+      ? fileCovered('FILE_HAS_NO_DURABLE_CANDIDATE')
+      : closed('CONVERSATION_COMPLETE'));
+    const imported = await commitFileFixture(harness.sourceEvidence, {
+      importRequestId: 'file-import-1', fileOriginId: 'file-origin-1', userId: 'user-1',
+      mode: 'IMPORT_ONLY', displayName: 'notes.txt', permissionGeneration: 1,
+      originalBytes: Buffer.from('temporary file detail'), target: null, receivedAtMs: 1,
+    });
+    harness.cognition.enqueueFileDistillation({ sourceRevisionId: imported.sourceRevisionId });
+    await harness.drain();
+    expect(harness.requests).toHaveLength(1);
+    expect(harness.requests[0]?.windowBoundaryConstraint).toBeUndefined();
+    expect(harness.database.get(
+      `SELECT contract_version AS contractVersion, episode_id AS episodeId,
+              boundary_review_json AS boundary,
+              json_extract(window_result_json, '$.kind') AS result
+       FROM cg_coverage_segments WHERE contract_version = 'P2_FILE_V1'`,
+    )).toEqual({
+      contractVersion: 'P2_FILE_V1', episodeId: null, boundary: null,
+      result: 'COVERED_NO_CANDIDATE',
+    });
+    expect(harness.database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM cg_conversation_episodes`,
+    )?.count).toBe(0);
+  });
+
+  it('resumes a paragraph-split revision from immutable scan progress after restart', async () => {
+    const harness = setup((request) => request.windowBoundaryConstraint === 'MUST_KEEP_OPEN'
+      ? keepOpen('PARTIAL_NATIVE_TURN')
+      : closed('NATIVE_TURN_COMPLETE'));
+    const largePrompt = Array.from({ length: 32 }, (_, index) =>
+      `${index.toString().padStart(2, '0')} ${'x'.repeat(637)}`).join('\n\n');
+    harness.commit('turn-1', 'USER_PROMPT_SUBMITTED', largePrompt);
+    harness.commit('turn-1', 'ASSISTANT_STOP_OBSERVED', 'final answer');
+
+    const first = harness.cognition.claimDue(Date.now() + 60_000, 1)[0];
+    expect(first).toBeDefined();
+    await harness.cognition.executeClaim(first!, new AbortController().signal);
+    expect(harness.requests).toHaveLength(1);
+    expect(harness.requests[0]?.windowBoundaryConstraint).toBe('MUST_KEEP_OPEN');
+    const partial = harness.database.get<{
+      scan: number; ordinal: number; cursor: number; stateOrdinal: number;
+    }>(
+      `SELECT segment.scan_through_seq AS scan,
+              segment.partial_through_ordinal AS ordinal,
+              state.contiguous_covered_through_seq AS cursor,
+              state.partial_covered_through_ordinal AS stateOrdinal
+       FROM cg_coverage_segments AS segment
+       JOIN cg_distillation_states AS state USING (subject_key)
+       WHERE segment.contract_version = 'P2_EPISODE_V1'`,
+    );
+    expect(partial?.scan).toBe(0);
+    expect(partial?.cursor).toBe(0);
+    expect(partial?.ordinal).toBe(32);
+    expect(partial?.stateOrdinal).toBe(partial?.ordinal);
+    expect(harness.database.get(
+      `SELECT status FROM cg_conversation_episodes`,
+    )).toEqual({ status: 'OPEN' });
+
+    const restarted = new Cognition(harness.dependencies);
+    await harness.drain(restarted);
+    expect(harness.requests.length).toBeGreaterThan(1);
+    expect(harness.database.get(
+      `SELECT contiguous_covered_through_seq AS cursor,
+              partial_covered_through_ordinal AS partial
+       FROM cg_distillation_states`,
+    )).toEqual({ cursor: 2, partial: 0 });
+    expect(harness.database.get(
+      `SELECT status, end_seq AS endSeq FROM cg_conversation_episodes`,
+    )).toEqual({ status: 'CLOSED', endSeq: 2 });
+  });
+
+  it('records a prompt-only tail without model I/O and resolves it after its native Stop', async () => {
+    const harness = setup(() => closed('NATIVE_TURN_COMPLETE'));
+    const prompt = harness.commit(
+      'turn-1', 'USER_PROMPT_SUBMITTED',
+      Array.from({ length: 20 }, (_, index) => `paragraph ${index}`).join('\n\n'),
+    );
+    await harness.drain();
+    expect(harness.requests).toHaveLength(0);
+    expect(harness.database.get(
+      `SELECT contiguous_covered_through_seq AS cursor, open_tail_revision_id AS tail
+       FROM cg_distillation_states`,
+    )).toEqual({ cursor: 0, tail: prompt.sourceRevisionId });
+    expect(harness.database.get(
+      `SELECT kind, gap_code AS gap, revisit_trigger AS revisit
+       FROM cg_coverage_segments WHERE contract_version = 'P2_EPISODE_V1'`,
+    )).toEqual({ kind: 'OPEN_TAIL', gap: 'OPEN_TAIL', revisit: 'NEXT_COMPLETE_TURN' });
+    expect(harness.database.get(
+      `SELECT json_array_length(evidence_span_refs_json) AS evidenceRefs,
+              json_array_length(json_extract(boundary_review_json, '$.openClaimSpanIds')) AS openClaims
+       FROM cg_coverage_segments WHERE kind = 'OPEN_TAIL'`,
+    )).toEqual({ evidenceRefs: 1, openClaims: 1 });
+
+    harness.commit('turn-1', 'ASSISTANT_STOP_OBSERVED', 'answer one');
+    await harness.drain();
+    expect(harness.requests).toHaveLength(1);
+    expect(harness.database.get(
+      `SELECT contiguous_covered_through_seq AS cursor, open_tail_revision_id AS tail
+       FROM cg_distillation_states`,
+    )).toEqual({ cursor: 2, tail: null });
+    expect(harness.database.all(
+      `SELECT kind, start_seq AS startSeq, end_seq AS endSeq
+       FROM cg_coverage_segments WHERE contract_version = 'P2_EPISODE_V1'
+       ORDER BY created_at_ms, kind`,
+    )).toEqual([
+      { kind: 'OPEN_TAIL', startSeq: 1, endSeq: 1 },
+      { kind: 'COVERED', startSeq: 1, endSeq: 2 },
+    ]);
+  });
+
+  it('covers a complete stream with zero candidates and survives restart/replay without a model recall', async () => {
+    const harness = setup(() => closed('NO_DURABLE_CANDIDATE'));
+    harness.commit('turn-1', 'USER_PROMPT_SUBMITTED', 'question one');
+    harness.commit('turn-1', 'ASSISTANT_STOP_OBSERVED', 'answer one');
+    harness.commit('turn-2', 'USER_PROMPT_SUBMITTED', 'question two');
+    harness.commit('turn-2', 'ASSISTANT_STOP_OBSERVED', 'answer two');
+    await harness.drain();
+
+    expect(harness.requests).toHaveLength(1);
+    expect(harness.database.get(
+      `SELECT contiguous_covered_through_seq AS cursor, partial_covered_through_ordinal AS partial
+       FROM cg_distillation_states`,
+    )).toEqual({ cursor: 4, partial: 0 });
+    expect(harness.database.get(
+      `SELECT status, start_seq AS startSeq, end_seq AS endSeq,
+              boundary_reason_code AS reason FROM cg_conversation_episodes`,
+    )).toEqual({ status: 'CLOSED', startSeq: 1, endSeq: 4, reason: 'NO_DURABLE_CANDIDATE' });
+    expect(harness.database.get(
+      `SELECT kind, window_status AS status, scan_through_seq AS scan,
+              json_extract(window_result_json, '$.kind') AS result
+       FROM cg_coverage_segments WHERE contract_version = 'P2_EPISODE_V1'`,
+    )).toEqual({ kind: 'COVERED', status: 'COVERED', scan: 4, result: 'COVERED_NO_CANDIDATE' });
+    const operationId = harness.database.get<{ operation_id: string }>(
+      `SELECT operation_id FROM cg_coverage_segments WHERE contract_version = 'P2_EPISODE_V1'`,
+    )!.operation_id;
+    const detail = harness.cognition.inspectOperation(operationId, { limit: 10 });
+    expect(new Set(detail?.artifacts.map((artifact) => artifact.kind))).toEqual(new Set([
+      'EPISODE', 'MODEL_CALL', 'COVERAGE_WINDOW',
+    ]));
+    expect(detail?.artifacts.find((artifact) => artifact.kind === 'COVERAGE_WINDOW'))
+      .toMatchObject({
+        kind: 'COVERAGE_WINDOW', windowKind: 'COVERED', scanThroughSeq: 4,
+        resultKind: 'COVERED_NO_CANDIDATE', boundaryDecision: 'CLOSE',
+      });
+    const pagedKinds: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = harness.cognition.inspectOperation(operationId, { cursor, limit: 1 });
+      expect(page).not.toBeNull();
+      pagedKinds.push(...page!.artifacts.map((artifact) => artifact.kind));
+      cursor = page!.nextCursor;
+    } while (cursor !== null);
+    expect(pagedKinds).toHaveLength(3);
+    expect(new Set(pagedKinds)).toEqual(new Set(['EPISODE', 'MODEL_CALL', 'COVERAGE_WINDOW']));
+
+    const restarted = new Cognition(harness.dependencies);
+    restarted.noteStreamEventCommitted({
+      agentRegistrationId: 'agent-1', connectorInstallationId: 'installation-1',
+      nativeSessionId: 'session-1',
+    });
+    await harness.drain(restarted);
+    expect(harness.requests).toHaveLength(1);
+    expect(harness.database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM cg_coverage_segments WHERE contract_version = 'P2_EPISODE_V1'`,
+    )?.count).toBe(1);
+  });
+
+  it('retains an open claim and reprocesses the exact range when the next complete turn arrives', async () => {
+    const harness = setup((request, call) => call === 1 ? waiting(request) : closed('CLAIM_RESOLVED'));
+    harness.commit('turn-1', 'USER_PROMPT_SUBMITTED', 'question one');
+    harness.commit('turn-1', 'ASSISTANT_STOP_OBSERVED', 'answer one');
+    await harness.drain();
+    expect(harness.database.get(
+      `SELECT contiguous_covered_through_seq AS cursor, open_tail_revision_id AS tail
+       FROM cg_distillation_states`,
+    )).toMatchObject({ cursor: 0 });
+    expect(harness.database.get(
+      `SELECT kind, window_status AS status, revisit_trigger AS revisit
+       FROM cg_coverage_segments WHERE contract_version = 'P2_EPISODE_V1'`,
+    )).toEqual({ kind: 'OPEN_TAIL', status: 'WAITING_FOR_CONTEXT', revisit: 'NEXT_COMPLETE_TURN' });
+
+    harness.commit('turn-2', 'USER_PROMPT_SUBMITTED', 'question two');
+    harness.commit('turn-2', 'ASSISTANT_STOP_OBSERVED', 'answer two');
+    await harness.drain();
+    expect(harness.requests).toHaveLength(2);
+    expect(harness.database.get(
+      `SELECT contiguous_covered_through_seq AS cursor FROM cg_distillation_states`,
+    )).toEqual({ cursor: 4 });
+    expect(harness.database.all(
+      `SELECT kind, start_seq AS startSeq, end_seq AS endSeq
+       FROM cg_coverage_segments WHERE contract_version = 'P2_EPISODE_V1'
+       ORDER BY created_at_ms, kind`,
+    )).toEqual([
+      { kind: 'OPEN_TAIL', startSeq: 1, endSeq: 2 },
+      { kind: 'COVERED', startSeq: 1, endSeq: 4 },
+    ]);
+  });
+
+  it('records one failed native turn as a hole and continues an already-present later range', async () => {
+    const harness = setup((_request, call) => {
+      if (call === 1) {
+        throw new CognitionModelPermanentFailure(
+          'MODEL_OUTPUT_INVALID', 'synthetic permanent failure', null, 1,
+        );
+      }
+      return closed('LATER_TURN_COMPLETE');
+    });
+    harness.dependencies.distillation.configure(DISTILLATION_TARGET_INPUT_TOKENS_KEY, 512, 0);
+    harness.commit('turn-1', 'USER_PROMPT_SUBMITTED', 'a'.repeat(1_200));
+    harness.commit('turn-1', 'ASSISTANT_STOP_OBSERVED', 'first answer');
+    harness.commit('turn-2', 'USER_PROMPT_SUBMITTED', 'b'.repeat(1_200));
+    harness.commit('turn-2', 'ASSISTANT_STOP_OBSERVED', 'second answer');
+
+    await harness.drain();
+
+    expect(harness.requests).toHaveLength(2);
+    expect(harness.database.all(
+      `SELECT kind, start_seq AS startSeq, end_seq AS endSeq, scan_through_seq AS scan,
+              gap_code AS gap
+       FROM cg_coverage_segments WHERE contract_version = 'P2_EPISODE_V1'
+       ORDER BY start_seq`,
+    )).toEqual([
+      { kind: 'HOLE', startSeq: 1, endSeq: 2, scan: 2, gap: 'MODEL_FAILED' },
+      { kind: 'COVERED', startSeq: 3, endSeq: 4, scan: 4, gap: null },
+    ]);
+    expect(harness.repository.coverageScanProgress(
+      harness.database.get<{ subject_key: string }>(
+        `SELECT subject_key FROM cg_distillation_states`,
+      )!.subject_key,
+    )).toEqual({ scanThroughSeq: 4, partialThroughOrdinal: 0 });
+    expect(harness.database.get(
+      `SELECT contiguous_covered_through_seq AS cursor FROM cg_distillation_states`,
+    )).toEqual({ cursor: 0 });
+  });
+});

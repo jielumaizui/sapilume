@@ -20,6 +20,8 @@ const CursorSchema = z.object({
   version: z.literal(1),
   operationId: z.string().min(1).max(COGNITION_WORKSHOP_ID_MAX_CHARS),
   snapshot: z.object({
+    episodeHighRowId: RowIdSchema,
+    coverageWindowHighRowId: RowIdSchema,
     modelCallHighRowId: RowIdSchema,
     interpretationHighRowId: RowIdSchema,
     proposalHighRowId: RowIdSchema,
@@ -127,6 +129,10 @@ export class CognitionWorkshop {
       },
       artifacts: process.artifacts.map((artifact): CognitionWorkshopArtifact => {
         switch (artifact.kind) {
+          case 'EPISODE':
+            return { kind: artifact.kind, ...artifact.record };
+          case 'COVERAGE_WINDOW':
+            return { kind: artifact.kind, ...artifact.record };
           case 'MODEL_CALL':
             return {
               kind: artifact.kind,

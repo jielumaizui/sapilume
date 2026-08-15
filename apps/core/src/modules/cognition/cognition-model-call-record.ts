@@ -15,6 +15,9 @@ export function cognitionModelCallRecord(input: {
   readonly profileGeneration: number;
   readonly outcome: ModelCallOutcome;
   readonly createdAtMs: number;
+}, window: Pick<CognitionModelCallInsert, 'windowContentResult' | 'windowBoundaryReview'> = {
+  windowContentResult: null,
+  windowBoundaryReview: null,
 }): CognitionModelCallInsert {
   return {
     modelCallId: input.modelCallId,
@@ -29,6 +32,7 @@ export function cognitionModelCallRecord(input: {
     inputTokenCount: null,
     outputTokenCount: null,
     costMicrounits: null,
+    ...window,
     createdAtMs: input.createdAtMs,
   };
 }

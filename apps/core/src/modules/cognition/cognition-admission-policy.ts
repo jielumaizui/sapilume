@@ -13,6 +13,8 @@ import {
 } from './cognition-model-port.js';
 import { temporalValidityEquals } from './cognition-domain-contract.js';
 import {
+  COGNITION_AUTOMATIC_WINDOW_PRIORITY,
+  COGNITION_MANUAL_FILE_PRIORITY,
   CognitionStateCorrupt,
   SOURCE_ROLE_ALLOWED_TYPES,
   TYPE_ALLOWED_INFLUENCE,
@@ -29,6 +31,7 @@ import type {
   DistillationStateRecord,
 } from './cognition-persistence-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
+import { recordModelFailureHole } from './cognition-failure-coverage.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 import {
   CognitionHeadConflict,
@@ -458,8 +461,6 @@ export class CognitionAdmissionPolicy {
     });
     return proposalId;
   }
-
-
   /**
    * EXPLICIT segments: the handled target is recorded per durable subject as
    * a non-contiguous segment. The AUTOMATIC cursor never moves here, and the
@@ -469,6 +470,7 @@ export class CognitionAdmissionPolicy {
     refs: readonly CognitionTargetSpanRef[],
     operationId: string,
     nowMs: number,
+    result: import('./cognition-persistence-contract.js').ExplicitCoverageResult,
   ): void {
     interface Group {
       readonly ref: DistillationSubjectRef;
@@ -513,22 +515,27 @@ export class CognitionAdmissionPolicy {
       this.repository.insertCoverageSegment({
         segmentId: randomUUID(),
         subjectKey,
+        episodeId: null,
+        contractVersion: 'P2_EXPLICIT_V1',
         channel: 'EXPLICIT',
         kind: 'COVERED',
         startSeq: Math.min(...group.seqs),
         endSeq: Math.max(...group.seqs),
+        scanThroughSeq: Math.max(...group.seqs),
+        partialThroughOrdinal: 0,
         sourceRevisionRefs: [...group.revisions],
         evidenceSpanRefs: group.spans,
         overlapRevisionRefs: null,
-        windowStatus: 'EXPLICIT_TARGET',
-        windowResult: null,
+        windowStatus: 'COVERED',
+        windowResult: result,
+        boundaryReview: null,
+        revisitTrigger: null,
+        gapCode: null,
         operationId,
         createdAtMs: nowMs,
       });
     }
   }
-
-  // ---- F1-06: window planning helpers ----
 
   /** The canonical full-body unit of one stream revision. */
   headVisible(head: CognitionRevisionHeadRecord): boolean {
@@ -594,6 +601,31 @@ export class CognitionAdmissionPolicy {
       request.candidateRevisions.map((candidate) => candidate.revisionId),
     );
     const typeWindow = new Set(request.allowedTypes);
+    const content = parsed.data.windowContentResult ?? null;
+    const boundary = parsed.data.windowBoundaryReview ?? null;
+    const automatic = request.triggerKind === 'AUTOMATIC_WINDOW';
+    const boundaryExpected = request.windowBoundaryConstraint !== undefined;
+    const waiting = boundary?.decision === 'WAIT_FOR_CONTEXT';
+    if (
+      automatic !== (content !== null) ||
+      boundaryExpected !== (boundary !== null) ||
+      (!automatic && parsed.data.interpretations.length === 0) ||
+      (request.windowBoundaryConstraint === 'MUST_KEEP_OPEN' && boundary?.decision !== 'KEEP_OPEN') ||
+      (boundary !== null &&
+        boundary.openClaimSpanIds.some((spanId) => !spanWindow.has(spanId))) ||
+      (content !== null &&
+        (content.kind === 'PROPOSED') !== (parsed.data.interpretations.length > 0)) ||
+      (boundary === null && content?.kind === 'DEFERRED') ||
+      (boundary !== null && waiting !== (content?.kind === 'DEFERRED')) ||
+      (content?.kind === 'DEFERRED' && content.revisitTrigger !== boundary?.revisitTrigger)
+    ) {
+      throw new CognitionModelPermanentFailure(
+        'MODEL_OUTPUT_INVALID',
+        'the model port returned a batch inconsistent with its request kind or window review',
+        null,
+        attemptsUsed,
+      );
+    }
     for (const interpretation of parsed.data.interpretations) {
       if (
         !typeWindow.has(interpretation.type) ||
@@ -653,6 +685,11 @@ export class CognitionAdmissionPolicy {
       candidateRevisions: [...candidates],
       allowedTypes,
       allowedInfluenceCaps: TYPE_ALLOWED_INFLUENCE,
+      windowBoundaryConstraint:
+        operation.triggerKind === 'AUTOMATIC_WINDOW' &&
+        operation.windowPlan !== null && operation.windowPlan.episodeId !== null
+        ? (operation.windowPlan?.boundaryCloseAllowed === true ? 'MAY_CLOSE' : 'MUST_KEEP_OPEN')
+        : undefined,
       explicitCommand:
         command === null
           ? undefined
@@ -715,48 +752,20 @@ export class CognitionAdmissionPolicy {
     }
   }
 
-  private recordModelFailureHole(operation: CognitionOperationRecord): void {
-    if (
-      operation.triggerKind !== 'AUTOMATIC_WINDOW' ||
-      operation.subjectKey === null ||
-      operation.windowPlan === null ||
-      operation.targetSpanRefs.length === 0 ||
-      this.repository.hasCoverageSegment(
-        operation.subjectKey,
-        'HOLE',
-        'MODEL_FAILED',
-        operation.windowPlan.startSeq,
-      )
-    ) {
-      return;
-    }
-    this.repository.insertCoverageSegment({
-      segmentId: randomUUID(),
-      subjectKey: operation.subjectKey,
-      channel: 'AUTOMATIC',
-      kind: 'HOLE',
-      startSeq: operation.windowPlan.startSeq,
-      endSeq: operation.windowPlan.endSeq,
-      sourceRevisionRefs: [...new Set(operation.targetSpanRefs.map((ref) => ref.sourceRevisionId))],
-      evidenceSpanRefs: operation.targetSpanRefs.map((ref) => ref.evidenceSpanId),
-      overlapRevisionRefs: null,
-      windowStatus: 'MODEL_FAILED',
-      windowResult: null,
-      operationId: operation.operationId,
-      createdAtMs: Date.now(),
-    });
-  }
-
   terminate(
     operation: CognitionOperationRecord,
     claimToken: string,
     finalization: TerminalFinalization,
   ): void {
     this.dependencies.repository.transact(() => {
-      if (finalization.state === 'failed') {
+      const continueAutomatic = finalization.state === 'failed' &&
+        operation.triggerKind === 'AUTOMATIC_WINDOW' &&
+        operation.subjectKey !== null && operation.windowPlan !== null;
+      if (continueAutomatic) {
         // A model/structural failure of a planned window becomes a HOLE; the
-        // contiguous cursor never advances past it.
-        this.recordModelFailureHole(operation);
+        // contiguous cursor never advances past it, while later ranges keep
+        // moving from the immutable scan frontier.
+        recordModelFailureHole(this.repository, operation);
       }
       const command = this.dependencies.repository.findCommandByOperationId(
         operation.operationId,
@@ -767,6 +776,15 @@ export class CognitionAdmissionPolicy {
         command?.commandId ?? null,
         finalization,
       );
+      if (continueAutomatic) {
+        this.owner.insertAutomaticOperation(
+          operation.subjectKey!,
+          operation.sourceRevisionId === null
+            ? COGNITION_AUTOMATIC_WINDOW_PRIORITY
+            : COGNITION_MANUAL_FILE_PRIORITY,
+          operation.sourceRevisionId,
+        );
+      }
     });
   }
 }

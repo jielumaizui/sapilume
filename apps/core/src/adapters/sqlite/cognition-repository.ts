@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import { type CognitionTargetSpanRef } from '../../modules/cognition/cognition-contract.js';
-import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
+import { CognitionStateCorrupt, type CognitionTargetSpanRef } from '../../modules/cognition/cognition-contract.js';
 import type {
   CognitionCommitInsert,
   CognitionExportRevisionPage,
@@ -12,6 +11,7 @@ import type {
   CognitionSemanticRelationInsert,
   CognitionSuccessorInsert,
   CoverageSegmentInsert,
+  ConversationEpisodeRecord,
   DistillationStateRecord,
   ExclusiveSourceCognition,
   ExclusiveSourceCognitionCandidatePage,
@@ -23,13 +23,10 @@ import type { ReadModelStore } from '../../support/read-models/read-model-store.
 import { CognitionOperationStore } from './cognition-operation-store.js';
 import { CognitionSourceDeletionRepository } from './cognition-source-deletion-repository.js';
 import { CognitionExportRepository } from './cognition-export-repository.js';
+import { CognitionEpisodeRepository } from './cognition-episode-repository.js';
 import { advanceCognitionContextWatermark } from './cognition-owner-state.js';
 import { temporalColumns } from './cognition-temporal-columns.js';
-import {
-  decodeCognitionRevisionHead,
-  type CognitionRevisionHeadRow,
-} from './cognition-row-codec.js';
-
+import { decodeCognitionRevisionHead, type CognitionRevisionHeadRow } from './cognition-row-codec.js';
 const HIVE_RELATION_RECEIPT_BATCH_SIZE = 1_000;
 const DistillationStateSchema = z
   .object({
@@ -46,7 +43,6 @@ const DistillationStateSchema = z
     processorVersion: z.string().min(1),
   })
   .strict();
-
 const REVISION_HEAD_SELECT = `SELECT revision.cognitive_revision_id, revision.cognition_id, revision.revision_no,
        revision.statement, revision.cognition_type, revision.applicability_json,
        revision.allowed_influence_json, revision.temporal_validity, revision.effective_from_ms,
@@ -59,11 +55,13 @@ const REVISION_HEAD_SELECT = `SELECT revision.cognitive_revision_id, revision.co
 export class SqliteCognitionRepository extends CognitionOperationStore implements CognitionRepository {
   private readonly sourceDeletion: CognitionSourceDeletionRepository;
   private readonly exportEnumeration: CognitionExportRepository;
+  private readonly episodes: CognitionEpisodeRepository;
 
   constructor(db: SqliteDatabase, readModels: ReadModelStore) {
     super(db, readModels);
     this.sourceDeletion = new CognitionSourceDeletionRepository(db, readModels);
     this.exportEnumeration = new CognitionExportRepository(db);
+    this.episodes = new CognitionEpisodeRepository(db);
   }
 
   enumerateExportableRevisions(input: {
@@ -277,46 +275,49 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
   }
 
   insertCoverageSegment(record: CoverageSegmentInsert): void {
-    this.requireOne(
-      this.db.run(
-        `INSERT INTO cg_coverage_segments
-           (segment_id, subject_key, channel, kind, start_seq, end_seq,
-            source_revision_refs_json, evidence_span_refs_json, overlap_revision_refs_json,
-            window_status, window_result_json, operation_id, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        record.segmentId,
-        record.subjectKey,
-        record.channel,
-        record.kind,
-        record.startSeq,
-        record.endSeq,
-        JSON.stringify(record.sourceRevisionRefs),
-        JSON.stringify(record.evidenceSpanRefs),
-        record.overlapRevisionRefs === null ? null : JSON.stringify(record.overlapRevisionRefs),
-        record.windowStatus,
-        record.windowResult === null ? null : JSON.stringify(record.windowResult),
-        record.operationId,
-        record.createdAtMs,
-      ),
-    );
+    this.episodes.insertSegment(record);
+  }
+
+  getOpenConversationEpisode(subjectKey: string): ConversationEpisodeRecord | null {
+    return this.episodes.getOpen(subjectKey);
+  }
+
+  createConversationEpisode(input: {
+    readonly episodeId: string;
+    readonly subjectKey: string;
+    readonly startSeq: number;
+    readonly processorVersion: string;
+    readonly createdAtMs: number;
+  }): ConversationEpisodeRecord {
+    return this.episodes.create(input);
+  }
+
+  updateConversationEpisode(input: {
+    readonly episodeId: string;
+    readonly endSeq: number;
+    readonly boundaryReasonCode: string;
+    readonly openClaimSpanRefs: readonly string[];
+    readonly close: boolean;
+    readonly updatedAtMs: number;
+  }): void {
+    this.episodes.update(input);
+  }
+
+  coverageScanProgress(subjectKey: string): { scanThroughSeq: number; partialThroughOrdinal: number } {
+    return this.episodes.scanProgress(subjectKey);
+  }
+
+  contiguousCoveredThroughSeq(subjectKey: string, candidateEndSeq: number): number {
+    return this.episodes.contiguousThrough(subjectKey, candidateEndSeq);
   }
 
   hasCoverageSegment(
     subjectKey: string,
     kind: string,
-    windowStatus: string,
+    gapCode: string,
     startSeq: number,
   ): boolean {
-    return (
-      this.db.get<{ present: number }>(
-        `SELECT 1 AS present FROM cg_coverage_segments
-         WHERE subject_key = ? AND kind = ? AND window_status = ? AND start_seq = ? LIMIT 1`,
-        subjectKey,
-        kind,
-        windowStatus,
-        startSeq,
-      ) !== undefined
-    );
+    return this.episodes.hasSegment(subjectKey, kind, gapCode, startSeq);
   }
 
   updateTriggerWindowPlan(
