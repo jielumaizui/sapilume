@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_04A_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0023 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_04B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0024 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -753,3 +753,33 @@ standing：`P2_04A_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
 - actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片 P2-04B 在本记录点尚未开始。
+
+## P2-04B：remote Reranker
+
+standing：`P2_04B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0024 / CONNECTOR_V13`
+
+### 分母、owner 与重构裁决
+
+- requirement：Context 的既有 eligible/pre-rerank order 是唯一输入；remote Reranker 只能在独立 active RERANKER profile 与 exact RERANK grant 下重排受界前缀，不能扩大集合、改变 eligibility、建立 provider fallback 或第二 ranking owner。query/text 是唯一可出域内容，所有真实 identity、grant、watermark、deletion 与 provenance 只留本地。
+- owner/consumer：Context 继续唯一拥有 selector、deadline、final recheck、InputCut digest 与 trace；Reranker adapter 只校验一个 OpenAI-compatible wire 并返回 request-local alias order。Context 与 global Search 共用同一 selector；Settings 是 profile/smoke/activate/grant consumer，Search UI 是降级解释 consumer。
+- 裁决：原位扩展 P2-04A selector，并把旧 LLM/Embedding 成对 HTTP/client/card 分支重构为一个 role descriptor/typed client/card。删除 `ModelRoleUnsupported`、`ModelRoleUnavailableCard` 与旧 role-specific client 方法，不保留 wrapper、兼容路由、双读或双写。
+
+### 实现、migration 与删除账
+
+- migration `0024_remote_reranker.sql` 开放 `{kind:'RERANKER', candidateLimit:1..100, timeoutMs:1000..120000}`，修复仍 granted 且可重建 vector generation 的 exact grant generation，revoked generation 保持 stale；同表重建把 rerank count/state/canonical receipt 并入 immutable retrieval trace，旧 trace 只标 `UNAVAILABLE_HISTORICAL`。
+- synthetic smoke、真实 rerank 与 grant hint 共用一个 role→purpose owner；exact grant 必须唯一匹配 profile/generation/role/purpose/destination，歧义、撤权、credential/profile/capability 漂移均 fail closed。共享 HTTPS transport 继续唯一拥有 destination equality、redirect deny、deadline/abort、2 MiB response 与错误分类。
+- 每次请求生成 256-bit namespace + 128-bit item entropy 的 opaque aliases；adapter 要求模型 identity、严格 envelope、完整且无重复的 exact alias set，并以 relevance score 为唯一 remote order。RerankerStage 在发送前后回到 readonly worker 重验 exact refs/owner/context/deletion/grant truth，任何 stale/deadline/typed failure 都丢弃远程结果并保持原本地顺序。
+- UI 以 exhaustive state→message owner 显示 vector/Reranker 可选阶段降级；真实 DOM 时序证明 stale remote response 不覆盖新状态。旧 unavailable card、第二 candidate max、第二 alias regex、`selectedAtMs` 全量重扫、误导性的 fallback 命名与未穷尽 UI state map 均已删除。
+
+### 完整审核、假绿根修与验证（2026-08-16，本地隔离环境）
+
+- 全量审核先冻结后统一根修：vector grant generation 误用 use-wide generation、exact grant 歧义、pre/post recheck deadline、重复 max/alias/purpose owner、Search 降级不可见、canonical model/plugin identity 缺行为证据。canonical identity mutation 原先只读源码字符串，其中 plugin 破坏可假绿；已改为 profile exact canonical bytes 与 plugin JSON 键序不变性的真实输出测试，静态测试只保留第二 owner/旧路径归零。
+- 96 条 mutation case 使单脚本达到 847 行时，没有登记豁免或抬 800 行门；按职责拆为 735 行 case 清单与 129 行隔离 materialize/build/run/restore engine，并用完整 mutation 门证明执行语义未变。
+- `pnpm test`：Connector 73/73、Core 796/796、Control Center 125/125，共 994/994；strict typecheck、四 package build、bundle checker 7/7、production/validation 800 行硬门与 `git diff --check` 均通过。initial graph 445,460 bytes raw / 138,888 bytes gzip，原 450 KiB/140 KiB 门未提高。
+- `pnpm check:p1-global-invariants`：静态自测 22/22；P2 adverse 44 个 executable files，Core 340 + Web 25；96/96 mutations 在隔离 baseline 后逐项被真实测试杀死。最终静态树 364 files / 1519 dependency edges / 0 SCC / 0 Project / 0 GET write / 0 live legacy / 0 cognition inheritance / 0 >800-line file；active migration `0001`—`0024` 连续。
+- `pnpm test:e2e`：Chromium 55/55（5.1m，单 worker，无 retry/skip）。`pnpm test:performance` 一次未中断完整通过：2/8 GiB backup、10 MiB/300k Source、10k cascade、Context deadline/recovery、250k projection、200k Hive、Chromium 4/4、P2 consolidation/hybrid/quality 均保持原 corpus 与阈值；P2 hybrid 为 10k vector 477ms、100k lexical 1289ms。
+
+### 未改变的外部边界
+
+- 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
+- actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片 P2-04C 在本记录点尚未开始。

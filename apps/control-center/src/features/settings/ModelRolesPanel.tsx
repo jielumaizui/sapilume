@@ -5,14 +5,12 @@ import { userControlClient } from '../../api/user-control-client';
 import { commandErrorText } from '../../api/command-error';
 import { translate as t } from '../../i18n';
 import { ModelProfileCard } from './ModelProfileCard';
-import { ModelRoleUnavailableCard } from './ModelRoleUnavailableCard';
 
 type Overview = ModelProfilesOverviewResponse['profiles'];
 
 /**
  * The three SapilumeModelRole cards (P2-02A), all driven by the real
- * GET /api/v1/model-profiles overview: LLM and Embedding are functional;
- * RERANKER remains honest and unavailable until its first consumer.
+ * GET /api/v1/model-profiles overview.
  */
 export function ModelRolesPanel({ locale }: { locale: Locale }) {
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -38,7 +36,7 @@ export function ModelRolesPanel({ locale }: { locale: Locale }) {
     <>
       <ModelProfileCard locale={locale} role="LLM" initialProfile={overview.llm} />
       <ModelProfileCard locale={locale} role="EMBEDDING" initialProfile={overview.embedding} />
-      <ModelRoleUnavailableCard locale={locale} role="RERANKER" profile={overview.reranker} />
+      <ModelProfileCard locale={locale} role="RERANKER" initialProfile={overview.reranker} />
     </>
   );
 }

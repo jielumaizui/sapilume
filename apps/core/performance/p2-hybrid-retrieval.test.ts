@@ -164,7 +164,7 @@ function installVectors(db: SqliteDatabase, size: number) {
        permission_generation, deletion_generation, cognition_watermark,
        current_head_digest, expected_item_count, status, created_at_ms, activated_at_ms
      ) VALUES ('vector-1', 'embedding-1', 1, ?, ?, 'embed-1', 2, 'L2',
-               'index-grant', 2, 0, ?, ?, ?, 'ACTIVE', 1, 1)`,
+               'index-grant', 1, 0, ?, ?, ?, 'ACTIVE', 1, 1)`,
     destinationFingerprint, capabilityFingerprint, size, 'a'.repeat(64), size,
   );
   db.transaction(() => {
@@ -189,7 +189,7 @@ function installVectors(db: SqliteDatabase, size: number) {
     admission: {
       generationId: 'vector-1', profileId: 'embedding-1', profileGeneration: 1,
       destinationFingerprint, capabilityFingerprint, modelId: 'embed-1', dimension: 2,
-      indexPermissionId: 'index-grant', indexPermissionGeneration: 2,
+      indexPermissionId: 'index-grant', indexPermissionGeneration: 1,
       deletionGeneration: 0, cognitionWatermark: size, currentHeadDigest: 'a'.repeat(64),
     },
     queryPermissionId: 'query-grant', queryPermissionGeneration: 2,
@@ -314,4 +314,21 @@ it('keeps 100k filter-first lexical selection off the main event loop', async ()
   expect(childRssBytes()).toBeGreaterThan(0);
   expect(childRssBytes()).toBeLessThanOrEqual(CHILD_RSS_MAX_BYTES);
   expect(process.memoryUsage().rss - beforeRss).toBeLessThan(512 * 1024 * 1024);
+
+  const rechecks = await measuredSelection(async () => {
+    const first = await pool.recheck({
+      consumer: 'CONTEXT', userId: 'user-1', agentRegistrationId: 'agent-1',
+      contextPermissionGeneration: 1, selection: measured.result,
+      recheckedAtMs: Date.now(), deadlineMs: performance.now() + 1_500,
+    });
+    const second = await pool.recheck({
+      consumer: 'CONTEXT', userId: 'user-1', agentRegistrationId: 'agent-1',
+      contextPermissionGeneration: 1, selection: measured.result,
+      recheckedAtMs: Date.now(), deadlineMs: performance.now() + 1_500,
+    });
+    return [first, second];
+  });
+  expect(rechecks.result).toEqual([true, true]);
+  expect(rechecks.durationMs).toBeLessThan(500);
+  expect(rechecks.maxEventLoopLagMs).toBeLessThan(100);
 }, 30_000);

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * P2-02A—02C E2E: Settings exercises LLM and Embedding candidate → synthetic
+ * P2-02A—P2-04B E2E: Settings exercises all three model roles through candidate → synthetic
  * smoke → activate over real loopback TLS. The empty-vector rebuild below
  * proves UI/composition and zero-content activation without real-content
  * egress; the non-empty real-adapter owner path is covered in the Core suite.
@@ -258,6 +258,21 @@ class ModelContractServer {
           }));
           return;
         }
+        if (request.url?.endsWith('/v1/rerank')) {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+            model: string;
+            candidates: Array<{ alias: string }>;
+          };
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({
+            model: body.model,
+            results: body.candidates.map(({ alias }, index) => ({
+              alias,
+              relevance_score: body.candidates.length - index,
+            })),
+          }));
+          return;
+        }
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
           messages: Array<{ role: string; content: string }>;
         };
@@ -481,6 +496,48 @@ test('the Embedding card verifies, grants, and activates a zero-content vector g
   await expect(reloadedCard.getByRole('spinbutton', { name: 'Vector dimension', exact: true }))
     .toHaveValue('2');
   await expect(reloadedCard.getByTestId('vector-index-status')).toContainText('CURRENT');
+  await context.close();
+  await contract.stop();
+});
+
+test('the Reranker card verifies, activates and grants only remote reranking', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const contract = new ModelContractServer();
+  await contract.start();
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await navigateTo(page, '/settings');
+  const card = page.getByTestId('model-profile-reranker');
+  const endpointUrl = `${contract.baseUrl}/v1/rerank`;
+
+  await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(endpointUrl);
+  await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('rerank-synthetic');
+  await card.getByRole('spinbutton', { name: 'Candidate limit', exact: true }).fill('32');
+  await card.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }).fill('30000');
+  await card.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('clear');
+  await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
+  await expect(card.getByTestId('model-profile-state')).toContainText('Candidate (unverified)');
+
+  await card.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
+  await expect(card.getByTestId('model-profile-state')).toContainText('Verified');
+  expect(contract.requestCount).toBe(1);
+  await card.getByRole('button', { name: 'Activate', exact: true }).click();
+  await expect(card.getByTestId('reranker-grant-required')).toBeVisible();
+  await card.getByRole('button', { name: 'Grant remote reranking', exact: true }).click();
+  await expect(card.getByTestId('model-remote-granted')).toBeVisible();
+
+  await page.reload();
+  const reloaded = page.getByTestId('model-profile-reranker');
+  await expect(reloaded.getByTestId('model-profile-state')).toContainText('Active');
+  await expect(reloaded.getByRole('textbox', { name: 'Endpoint URL', exact: true }))
+    .toHaveValue(endpointUrl);
+  await expect(reloaded.getByRole('spinbutton', { name: 'Candidate limit', exact: true }))
+    .toHaveValue('32');
+  await expect(reloaded.getByTestId('model-remote-granted')).toBeVisible();
   await context.close();
   await contract.stop();
 });

@@ -53,6 +53,7 @@ describe('model profile editor', () => {
         inputBudgetTokens: '8192',
         outputBudgetTokens: '1536',
         dimension: '1536',
+        candidateLimit: '50',
         timeoutMs: '45000',
         credentialAction: 'keep',
         secret: '',
@@ -71,11 +72,24 @@ describe('model profile editor', () => {
         inputBudgetTokens: '4096',
         outputBudgetTokens: '1024',
         dimension: '1536',
+        candidateLimit: '50',
         timeoutMs: '30000',
         credentialAction: 'keep',
         secret: '',
       },
     });
+  });
+
+  it('hydrates the Reranker candidate limit from its role-specific profile', () => {
+    const reranker = modelProfileEditor({
+      ...profile('active'),
+      profileId: 'reranker-primary',
+      role: 'RERANKER',
+      limits: { kind: 'RERANKER', candidateLimit: 32, timeoutMs: 12_000 },
+    }, 'RERANKER');
+
+    expect(reranker.draft.candidateLimit).toBe('32');
+    expect(reranker.draft.timeoutMs).toBe('12000');
   });
 
   it('hydrates a clean prop refresh atomically', () => {

@@ -189,6 +189,7 @@ export const MODEL_PROFILE_TIMEOUT_MS_MIN = 1_000;
 export const MODEL_PROFILE_TIMEOUT_MS_MAX = 120_000;
 export const EMBEDDING_DIMENSION_MIN = 1;
 export const EMBEDDING_DIMENSION_MAX = 16_384;
+export const RERANKER_CANDIDATE_LIMIT_MAX = 100;
 
 export const LlmModelProfileLimitsSchema = z
   .object({
@@ -207,9 +208,18 @@ export const EmbeddingModelProfileLimitsSchema = z
   })
   .strict();
 
+export const RerankerModelProfileLimitsSchema = z
+  .object({
+    kind: z.literal('RERANKER'),
+    candidateLimit: z.number().int().min(1).max(RERANKER_CANDIDATE_LIMIT_MAX),
+    timeoutMs: z.number().int().min(MODEL_PROFILE_TIMEOUT_MS_MIN).max(MODEL_PROFILE_TIMEOUT_MS_MAX),
+  })
+  .strict();
+
 export const ModelProfileLimitsSchema = z.discriminatedUnion('kind', [
   LlmModelProfileLimitsSchema,
   EmbeddingModelProfileLimitsSchema,
+  RerankerModelProfileLimitsSchema,
 ]);
 export type ModelProfileLimits = z.infer<typeof ModelProfileLimitsSchema>;
 
@@ -219,8 +229,9 @@ export type ModelProfileLimits = z.infer<typeof ModelProfileLimitsSchema>;
  * SecureCredentialStore. Editing provider/model/endpoint bumps the
  * generation so older scoped grants stop matching. Limits are discriminated
  * by the real role consumer: LLM owns token budgets, while Embedding owns its
- * response dimension. Timeout is enforced by both. Batch and billing limits
- * do not exist until a consumer can define and enforce them.
+ * response dimension, while Reranker bounds the eligible candidate cut.
+ * Timeout is enforced by every role. Batch and billing limits do not exist
+ * until a consumer can define and enforce them.
  */
 export const CognitionModelProfileSchema = z
   .object({

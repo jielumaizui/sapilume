@@ -33,13 +33,13 @@ export function agentBindingCredentialAccount(dataDir: string, agentType: string
  * secret's SHA-256 fingerprint; the secret itself never leaves the OS
  * credential store.
  */
-export function modelProfileCredentialService(role: 'LLM' | 'EMBEDDING'): string {
+export function modelProfileCredentialService(role: 'LLM' | 'EMBEDDING' | 'RERANKER'): string {
   return `com.sapilume.cognition-model.${role.toLowerCase()}`;
 }
 
 /** Immutable credential version inside one profile namespace. */
 export function modelProfileCredentialAccount(
-  role: 'LLM' | 'EMBEDDING',
+  role: 'LLM' | 'EMBEDDING' | 'RERANKER',
   profileId: string,
   credentialVersionId: string,
 ): string {

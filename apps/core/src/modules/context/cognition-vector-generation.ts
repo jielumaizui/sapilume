@@ -4,7 +4,11 @@ import type {
   OwnerWorkFailure,
   OwnerWorkParticipant,
 } from '../../support/durable-work/owner-work-contract.js';
-import type { DeletionRetryPolicy, DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
+import {
+  exactEligibleDataUseGrant,
+  type DeletionRetryPolicy,
+  type DataLifecycle,
+} from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CognitionLexicalProjectionPort } from '../cognition/cognition-contract.js';
 import type { CognitionHeadIdentity } from '../cognition/cognition-persistence-contract.js';
@@ -335,12 +339,11 @@ export class CognitionVectorGeneration implements OwnerWorkParticipant {
         destinationFingerprint: modelDestinationFingerprint(profile.destination),
       }),
     });
-    const grant = [...eligibility.matchedGrants]
-      .sort((left, right) => left.permissionId.localeCompare(right.permissionId))[0];
-    if (!eligibility.eligible || grant === undefined) {
+    const grant = exactEligibleDataUseGrant(eligibility);
+    if (grant === null) {
       throw new VectorGenerationUnavailable('an exact remote Embedding Index grant is required');
     }
-    return { permissionId: grant.permissionId, generation: eligibility.generation };
+    return { permissionId: grant.permissionId, generation: grant.generation };
   }
 
   private assertGenerationCurrent(generation: VectorGenerationRecord): void {

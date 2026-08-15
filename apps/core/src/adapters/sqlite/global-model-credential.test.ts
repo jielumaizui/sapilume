@@ -77,6 +77,7 @@ function setupHarness(): {
     distillationReserves: () => ({ systemReserveTokens: 1, outputReserveTokens: 1 }),
     cognitionAdapterFactory: () => { throw new Error('not used'); },
     embeddingAdapterFactory: () => { throw new Error('not used'); },
+    rerankerAdapterFactory: () => { throw new Error('not used'); },
   });
   return { database, userControl, credentials, service };
 }

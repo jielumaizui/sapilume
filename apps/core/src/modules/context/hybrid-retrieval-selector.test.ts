@@ -1,0 +1,69 @@
+import { describe, expect, it, vi } from 'vitest';
+import type {
+  ContextCandidateSelection,
+  PreRerankCandidateSelection,
+} from './context-contract.js';
+import { HybridRetrievalSelector } from './hybrid-retrieval-selector.js';
+
+const preRerankSelection = (): PreRerankCandidateSelection => ({
+  cognitionWatermark: '1',
+  contextWatermark: 2,
+  candidateRefs: [{ cognitionId: 'cognition-1', revisionId: 'revision-1' }],
+  retrievalTrace: {
+    evaluatedAtMs: 10, cognitionWatermark: '1', contextWatermark: 2,
+    eligibilityDigest: 'a'.repeat(64), deletionGeneration: 0, eligibleCount: 1,
+    rejectionCounts: {
+      DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0,
+      NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
+    },
+    lexicalCandidateCount: 1, lexicalState: 'USED',
+    vectorCandidateCount: 0, vectorState: 'DISABLED_INDEX',
+    relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES',
+  },
+});
+
+describe('HybridRetrievalSelector shared Reranker composition', () => {
+  it('routes both Context and global Search through the same post-worker Reranker stage', async () => {
+    const workerSelect = vi.fn(async () => preRerankSelection());
+    const workerRecheck = vi.fn(async () => true);
+    const rerank = vi.fn(async ({ selection, recheckEligibility }: {
+      selection: PreRerankCandidateSelection;
+      recheckEligibility: () => Promise<boolean>;
+    }) => ({
+      ...selection,
+      retrievalTrace: {
+        ...selection.retrievalTrace,
+        rerankCandidateCount: 0,
+        rerankState: 'DISABLED_PROFILE' as const,
+        rerankReceipt: null,
+      },
+      ...(await recheckEligibility() ? {} : { candidateRefs: [] }),
+    }) satisfies ContextCandidateSelection);
+    const selector = new HybridRetrievalSelector({
+      worker: { select: workerSelect, recheck: workerRecheck, close: async () => undefined },
+      embeddingQuery: {
+        prepare: async () => ({ state: 'DISABLED_INDEX' as const, prepared: null }),
+      },
+      reranker: { rerank },
+      deadlineNowMs: () => 0,
+      wallNowMs: () => 100,
+    });
+
+    await selector.select({
+      userId: 'user-1', agentRegistrationId: 'agent-1', contextPermissionGeneration: 1,
+      queryText: 'context query', terms: ['context'], evaluatedAtMs: 10,
+      limit: 20, deadlineMs: 1_000,
+    });
+    await selector.search({
+      userId: 'user-1', queryText: 'search query', evaluatedAtMs: 10,
+      limit: 20, deadlineMs: 1_000,
+    });
+
+    expect(workerSelect).toHaveBeenNthCalledWith(1, expect.objectContaining({ consumer: 'CONTEXT' }));
+    expect(workerSelect).toHaveBeenNthCalledWith(2, expect.objectContaining({ consumer: 'GLOBAL_SEARCH' }));
+    expect(rerank).toHaveBeenNthCalledWith(1, expect.objectContaining({ queryText: 'context query' }));
+    expect(rerank).toHaveBeenNthCalledWith(2, expect.objectContaining({ queryText: 'search query' }));
+    expect(workerRecheck).toHaveBeenNthCalledWith(1, expect.objectContaining({ consumer: 'CONTEXT' }));
+    expect(workerRecheck).toHaveBeenNthCalledWith(2, expect.objectContaining({ consumer: 'GLOBAL_SEARCH' }));
+  });
+});

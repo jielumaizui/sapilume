@@ -30,6 +30,7 @@ export class DataLifecycleClient {
     } & (
       | { modelRole: 'LLM'; modelPurpose: 'COGNITION_INTERPRETATION' }
       | { modelRole: 'EMBEDDING'; modelPurpose: 'EMBEDDING_INDEX' | 'EMBEDDING_QUERY' }
+      | { modelRole: 'RERANKER'; modelPurpose: 'RERANK' }
     )),
   ): Promise<readonly DataUseOverview[]>;
   grantDataUse(

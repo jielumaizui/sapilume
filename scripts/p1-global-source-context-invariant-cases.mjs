@@ -199,7 +199,9 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
       'UPDATE sl_schema_metadata SET schema_version = 23;',
     ].join('\n'),
     'apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts':
-      'return [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE];',
+      'modelPurposesForProfileRole(profile.role);',
+    'apps/core/src/application/model-profiles.ts':
+      'EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE;',
     'apps/core/src/modules/context/embedding-query-stage.ts': [
       'const purpose = EMBEDDING_QUERY_MODEL_PURPOSE;',
       'this.sameAccess(admission);',
@@ -235,13 +237,16 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
     ].join('\n'),
     'apps/core/src/adapters/loopback-http/contracts/retrieval-trace.ts':
       'export const LiveRetrievalTraceResponseSchema = schema;',
-    'apps/control-center/src/app/AppShell.tsx': 'retrievalDegradationMessage DISABLED_CAPACITY',
+    'apps/control-center/src/app/AppShell.tsx': 'retrievalDegradationMessage',
+    'apps/control-center/src/app/retrieval-degradation.ts':
+      'DISABLED_CAPACITY DISABLED_PROVENANCE RERANK_MESSAGES[trace.rerankState]',
     'apps/core/src/modules/context/hybrid-retrieval-selector.ts': 'one selector',
-    'apps/core/performance/p2-hybrid-retrieval.test.ts': [
-      'createCorpus(10_000); createCorpus(100_000);',
-      'maxEventLoopLagMs; CHILD_RSS_MAX_BYTES; CONTEXT_WORKER_IPC_MAX_BYTES;',
-      'eligibleCount: 9_999; installRelationFanout(db, 320); relationCandidateCount;',
-    ].join('\n'),
+      'apps/core/performance/p2-hybrid-retrieval.test.ts': [
+        'createCorpus(10_000); createCorpus(100_000);',
+        'maxEventLoopLagMs; CHILD_RSS_MAX_BYTES; CONTEXT_WORKER_IPC_MAX_BYTES;',
+        'eligibleCount: 9_999; installRelationFanout(db, 320); relationCandidateCount;',
+        'pool.recheck(); pool.recheck(); expect(rechecks.durationMs).toBeLessThan(500);',
+      ].join('\n'),
   });
   const hybrid = (files) => analyzeSourceContract(files, () => true).hybridRetrievalContract;
   assert.deepEqual(hybrid(fixture()), {
@@ -279,4 +284,84 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
   smallerCorpus['apps/core/performance/p2-hybrid-retrieval.test.ts'] =
     smallerCorpus['apps/core/performance/p2-hybrid-retrieval.test.ts'].replace('100_000', '99_999');
   assert.equal(hybrid(smallerCorpus).performance, false);
+});
+
+test('P2-04B reranker mutations fail for exact grant, eligibility fences, canonical wire and UI', () => {
+  const fixture = () => ({
+    'db/global-migrations/0024_remote_reranker.sql': [
+      "model_role TEXT NOT NULL CHECK (model_role IN ('LLM', 'EMBEDDING', 'RERANKER'));",
+      'rerank_state TEXT NOT NULL;',
+      "SELECT 'UNAVAILABLE_HISTORICAL';",
+      'UPDATE sl_schema_metadata SET schema_version = 24;',
+    ].join('\n'),
+    'apps/core/src/modules/context/reranker-stage.ts': [
+      'exactEligibleDataUseGrant(eligibility);',
+      'this.recheck(input.recheckEligibility);',
+      'this.recheck(input.recheckEligibility);',
+      'canonicalJson({ candidateDigest });',
+    ].join('\n'),
+    'apps/core/src/modules/context/worker/context-worker-protocol.ts':
+      "kind: z.literal('RECHECK');",
+    'apps/core/src/modules/context/worker/context-worker-selection.ts': [
+      'recheckContextCandidateSelection();',
+      'owner.watermark !== request.cognitionWatermark;',
+      'owner.context_watermark !== request.contextWatermark;',
+      'exactCandidateRefsEligible();',
+    ].join('\n'),
+    'apps/core/src/modules/context/hybrid-retrieval-selector.ts':
+      'recheckEligibility: () => worker.recheck();',
+    'apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts': [
+      'postOpenAiCompatibleJson();',
+      'MODEL_IDENTITY_DRIFT;',
+      'returnedAliases.some((alias) => !aliases.has(alias));',
+      'right.relevance_score - left.relevance_score;',
+    ].join('\n'),
+    'apps/core/src/modules/context/retrieval-rerank-receipt.ts': 'canonicalJson({ receipt });',
+    'apps/core/src/adapters/loopback-http/user-control-routes.ts': "segment: 'reranker';",
+    'apps/control-center/src/features/settings/ModelRolesPanel.tsx':
+      '<ModelProfileCard role="RERANKER" />',
+    'apps/control-center/src/i18n/messages.ts': 'settingsRerankerGrantRequired',
+    'apps/control-center/src/app/retrieval-degradation.ts':
+      'DISABLED_PROVENANCE RERANK_MESSAGES[trace.rerankState]',
+  });
+  const reranker = (files) => analyzeSourceContract(files, () => true).rerankerContract;
+  assert.deepEqual(reranker(fixture()), {
+    migration: true,
+    exactGrantAndEligibilityFence: true,
+    opaqueRemoteContract: true,
+    webAndNoFallback: true,
+  });
+
+  const noSecondFence = fixture();
+  noSecondFence['apps/core/src/modules/context/reranker-stage.ts'] =
+    noSecondFence['apps/core/src/modules/context/reranker-stage.ts']
+      .replace('this.recheck(input.recheckEligibility);\n', '');
+  assert.equal(reranker(noSecondFence).exactGrantAndEligibilityFence, false);
+
+  const fullSnapshotRecheck = fixture();
+  fullSnapshotRecheck['apps/core/src/modules/context/worker/context-worker-protocol.ts'] +=
+    '\nselectedAtMs: z.number();';
+  assert.equal(reranker(fullSnapshotRecheck).exactGrantAndEligibilityFence, false);
+
+  const noOwnerFence = fixture();
+  noOwnerFence['apps/core/src/modules/context/worker/context-worker-selection.ts'] =
+    noOwnerFence['apps/core/src/modules/context/worker/context-worker-selection.ts']
+      .replace('owner.context_watermark !== request.contextWatermark;', '');
+  assert.equal(reranker(noOwnerFence).exactGrantAndEligibilityFence, false);
+
+  const providerOrder = fixture();
+  providerOrder['apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts'] =
+    providerOrder['apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts']
+      .replace('right.relevance_score - left.relevance_score;', '0;');
+  assert.equal(reranker(providerOrder).opaqueRemoteContract, false);
+
+  const duplicateCanonicalOwner = fixture();
+  duplicateCanonicalOwner['apps/core/src/modules/context/retrieval-rerank-receipt.ts'] =
+    'JSON.stringify({ receipt });';
+  assert.equal(reranker(duplicateCanonicalOwner).opaqueRemoteContract, false);
+
+  const unavailableWrapper = fixture();
+  unavailableWrapper['apps/control-center/src/features/settings/ModelRolesPanel.tsx'] +=
+    '\n<ModelRoleUnavailableCard />';
+  assert.equal(reranker(unavailableWrapper).webAndNoFallback, false);
 });

@@ -19,8 +19,9 @@ import { modelDestinationFingerprint } from '../../../support/model-destination-
 import type { ModelDestinationPolicy } from '../../user-control/user-control-contract.js';
 import { retrievalEligibilityDecision } from '../retrieval-eligibility-sql.js';
 import type {
-  ContextWorkerRequest,
+  ContextWorkerRecheckRequest,
   ContextWorkerResponse,
+  ContextWorkerSelectionRequest,
 } from './context-worker-protocol.js';
 
 interface OwnerState {
@@ -32,6 +33,12 @@ interface RankedCandidate {
   revisionId: string;
   cognitionId: string;
   score: number;
+}
+
+interface ModelGrantRow {
+  readonly permission_id: string;
+  readonly scope_json: string;
+  readonly generation: number;
 }
 
 interface RetrievalEligibilitySnapshot {
@@ -57,14 +64,45 @@ const LANE_OVERSAMPLE = 4;
  * ANN output. */
 export function selectContextCandidates(
   db: SqliteDatabase,
-  request: ContextWorkerRequest,
+  request: ContextWorkerSelectionRequest,
 ): ContextWorkerResponse {
   return db.transaction(() => selectFromSnapshot(db, request));
 }
 
+/** Rechecks the same owner eligibility family immediately before and after
+ * remote reranking. It never re-scores and therefore cannot become a second
+ * ranking path. */
+export function recheckContextCandidateSelection(
+  db: SqliteDatabase,
+  request: ContextWorkerRecheckRequest,
+): ContextWorkerResponse {
+  return db.transaction(() => {
+    const base = {
+      kind: 'RESULT' as const,
+      requestId: request.requestId,
+      generation: request.generation,
+    };
+    if (request.consumer === 'CONTEXT' && !hasContextDelivery(db, request)) {
+      return { ...base, outcome: 'STALE' as const };
+    }
+    const owner = currentIndexOwner(db);
+    const deletionGeneration = db.get<{ deletion_generation: number }>(
+      `SELECT deletion_generation FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
+    )?.deletion_generation;
+    if (
+      owner === null ||
+      owner.watermark !== request.cognitionWatermark ||
+      owner.context_watermark !== request.contextWatermark ||
+      deletionGeneration !== request.deletionGeneration ||
+      !exactCandidateRefsEligible(db, request, request.recheckedAtMs)
+    ) return { ...base, outcome: 'STALE' as const };
+    return { ...base, outcome: 'CURRENT' as const };
+  });
+}
+
 function selectFromSnapshot(
   db: SqliteDatabase,
-  request: ContextWorkerRequest,
+  request: ContextWorkerSelectionRequest,
 ): ContextWorkerResponse {
   const base = {
     kind: 'RESULT' as const,
@@ -148,7 +186,10 @@ function selectFromSnapshot(
 
 function hasContextDelivery(
   db: SqliteDatabase,
-  request: Extract<ContextWorkerRequest, { consumer: 'CONTEXT' }>,
+  request: Extract<
+    ContextWorkerSelectionRequest | ContextWorkerRecheckRequest,
+    { consumer: 'CONTEXT' }
+  >,
 ): boolean {
   const permissionGeneration = db.get<{ current_generation: number }>(
     `SELECT current_generation FROM dl_data_use_generations
@@ -190,7 +231,7 @@ function currentIndexOwner(db: SqliteDatabase): OwnerState | null {
 
 function captureEligibilitySnapshot(
   db: SqliteDatabase,
-  request: ContextWorkerRequest,
+  request: EligibilityRequest,
 ): RetrievalEligibilitySnapshot | null {
   const owner = currentIndexOwner(db);
   const deletionGeneration = db.get<{ deletion_generation: number }>(
@@ -245,7 +286,20 @@ function captureEligibilitySnapshot(
   };
 }
 
-function eligibilityEvaluation(request: ContextWorkerRequest): {
+type EligibilityRequest =
+  | {
+      readonly consumer: 'CONTEXT';
+      readonly userId: string;
+      readonly agentRegistrationId: string;
+      readonly evaluatedAtMs: number;
+    }
+  | {
+      readonly consumer: 'GLOBAL_SEARCH';
+      readonly userId: string;
+      readonly evaluatedAtMs: number;
+    };
+
+function eligibilityEvaluation(request: EligibilityRequest): {
   readonly sql: string;
   readonly parameters: readonly SqliteValue[];
 } {
@@ -270,9 +324,33 @@ function eligibilityEvaluation(request: ContextWorkerRequest): {
   };
 }
 
+function exactCandidateRefsEligible(
+  db: SqliteDatabase,
+  request: ContextWorkerRecheckRequest,
+  evaluatedAtMs: number,
+): boolean {
+  if (new Set(request.candidateRefs.map(({ revisionId }) => revisionId)).size !== request.candidateRefs.length) {
+    return false;
+  }
+  const evaluation = eligibilityEvaluation({ ...request, evaluatedAtMs });
+  const count = db.get<{ eligible_count: number }>(
+    `WITH evaluated AS (${evaluation.sql}), requested AS (
+       SELECT json_extract(value, '$.revisionId') AS revision_id,
+              json_extract(value, '$.cognitionId') AS cognition_id
+       FROM json_each(?)
+     )
+     SELECT count(*) AS eligible_count
+     FROM requested JOIN evaluated USING (revision_id, cognition_id)
+     WHERE evaluated.decision = 'ELIGIBLE'`,
+    ...evaluation.parameters,
+    JSON.stringify(request.candidateRefs),
+  );
+  return count?.eligible_count === request.candidateRefs.length;
+}
+
 function lexicalCandidates(
   db: SqliteDatabase,
-  request: ContextWorkerRequest,
+  request: ContextWorkerSelectionRequest,
   eligibleRelation: RetrievalEligibilitySnapshot['relation'],
   limit: number,
 ): readonly RankedCandidate[] {
@@ -393,7 +471,7 @@ function relationCandidates(
 
 function validateVectorQuery(
   db: SqliteDatabase,
-  request: ContextWorkerRequest,
+  request: ContextWorkerSelectionRequest,
   owner: OwnerState,
 ): Float32Array | null {
   const proof = request.vectorQuery;
@@ -470,11 +548,6 @@ function validateVectorQuery(
     modelDestinationFingerprint(
       JSON.parse(profile.destination_json) as ModelDestinationPolicy,
     ) !== proof.destinationFingerprint) return null;
-  const currentPermissionGeneration = db.get<{ current_generation: number }>(
-    `SELECT current_generation FROM dl_data_use_generations WHERE use_kind = 'MODEL_PROCESSING'`,
-  )?.current_generation;
-  if (currentPermissionGeneration !== proof.indexPermissionGeneration ||
-    currentPermissionGeneration !== proof.queryPermissionGeneration) return null;
   const expectedBase = {
     processingLocation: 'REMOTE',
     provider: proof.profileId,
@@ -482,38 +555,45 @@ function validateVectorQuery(
     modelRole: 'EMBEDDING',
     destinationFingerprint: proof.destinationFingerprint,
   } as const;
-  return grantCovers(db, request.userId, proof.indexPermissionId, exactDataUseScope({
-    ...expectedBase,
-    modelPurpose: 'EMBEDDING_INDEX',
-  })) && grantCovers(db, request.userId, proof.queryPermissionId, exactDataUseScope({
-    ...expectedBase,
-    modelPurpose: 'EMBEDDING_QUERY',
-  })) ? vector : null;
+  const grants = db.all<ModelGrantRow>(
+    `SELECT permission_id, scope_json, generation FROM dl_data_use_grants
+     WHERE use_kind = 'MODEL_PROCESSING' AND user_id = ? AND state = 'granted'`,
+    request.userId,
+  );
+  return exactGrantCovers(
+    grants, proof.indexPermissionId, proof.indexPermissionGeneration,
+    exactDataUseScope({
+      ...expectedBase,
+      modelPurpose: 'EMBEDDING_INDEX',
+    }),
+  ) && exactGrantCovers(
+    grants, proof.queryPermissionId, proof.queryPermissionGeneration,
+    exactDataUseScope({
+      ...expectedBase,
+      modelPurpose: 'EMBEDDING_QUERY',
+    }),
+  ) ? vector : null;
 }
 
-function grantCovers(
-  db: SqliteDatabase,
-  userId: string,
+function exactGrantCovers(
+  grants: readonly ModelGrantRow[],
   permissionId: string,
+  generation: number,
   scope: ReturnType<typeof exactDataUseScope>,
 ): boolean {
-  const grant = db.get<{ scope_json: string }>(
-    `SELECT scope_json FROM dl_data_use_grants
-     WHERE permission_id = ? AND use_kind = 'MODEL_PROCESSING'
-       AND user_id = ? AND state = 'granted'`,
-    permissionId,
-    userId,
-  );
-  return grant !== undefined && dataUseGrantCovers(
+  const matching = grants.filter((grant) => dataUseGrantCovers(
     'MODEL_PROCESSING',
     parseDataUseScopeJson(grant.scope_json),
     scope,
-  );
+  ));
+  return matching.length === 1 &&
+    matching[0]!.permission_id === permissionId &&
+    matching[0]!.generation === generation;
 }
 
 function rankCandidates(
   db: SqliteDatabase,
-  request: ContextWorkerRequest,
+  request: ContextWorkerSelectionRequest,
   lexical: readonly RankedCandidate[],
   vector: readonly RankedCandidate[],
   relation: readonly RankedCandidate[],

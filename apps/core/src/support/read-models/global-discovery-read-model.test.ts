@@ -126,6 +126,8 @@ function setup(afterSelection?: (db: SqliteDatabase) => void): {
         vectorCandidateCount: 0,
         vectorState: 'DISABLED_INDEX' as const,
         relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES' as const,
+        rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE' as const,
+        rerankReceipt: null,
       },
       };
     },
@@ -161,6 +163,9 @@ describe('global discovery read model', () => {
           lexicalState: 'USED', relationCandidateCount: 0,
           relationState: 'NOT_USED_NO_MATCHES',
           vectorState: 'DISABLED_INDEX',
+          rerankCandidateCount: 0,
+          rerankState: 'DISABLED_PROFILE',
+          rerankReceipt: null,
         },
       },
     });

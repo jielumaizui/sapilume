@@ -71,6 +71,17 @@ describe('global Context repository', () => {
         vectorState: 'DISABLED_INDEX',
         relationCandidateCount: 0,
         relationState: 'NOT_USED_NO_SEEDS',
+        rerankCandidateCount: 2,
+        rerankState: 'USED',
+        rerankReceipt: {
+          profileId: 'reranker-1',
+          profileGeneration: 1,
+          permissionId: 'permission-1',
+          permissionGeneration: 1,
+          destinationFingerprint: `sha256:${'a'.repeat(64)}`,
+          capabilityFingerprint: `sha256:${'b'.repeat(64)}`,
+          candidateDigest: 'c'.repeat(64),
+        },
       },
       rendererVersion: 'test-v1',
       items: [],
@@ -85,6 +96,15 @@ describe('global Context repository', () => {
       nativeTurnId: 'turn-1',
       packIdentity: 'pack-identity-1',
     })).toEqual({ packIdentity: 'pack-identity-1', content: '', truncated: false });
+    expect(repository.readExplanation('pack-1')?.retrievalTrace).toMatchObject({
+      rerankCandidateCount: 2,
+      rerankState: 'USED',
+      rerankReceipt: {
+        profileId: 'reranker-1',
+        permissionId: 'permission-1',
+        candidateDigest: 'c'.repeat(64),
+      },
+    });
     expect(repository.invalidateSource('source-1', 2)).toBe(1);
     expect(repository.readFrozen({
       runId: 'run-1',

@@ -8,12 +8,20 @@ import {
   COGNITION_CONSOLIDATION_MODEL_PURPOSE,
   COGNITION_INTERPRETATION_MODEL_PURPOSE,
 } from '../modules/cognition/cognition-contract.js';
-import type { DataEligibilityPort } from '../modules/data-lifecycle/data-lifecycle.js';
+import {
+  exactEligibleDataUseGrant,
+  type DataEligibilityPort,
+} from '../modules/data-lifecycle/data-lifecycle.js';
 import {
   EMBEDDING_INDEX_MODEL_PURPOSE,
   EMBEDDING_QUERY_MODEL_PURPOSE,
   type EmbeddingModelPort,
 } from '../modules/context/embedding-model-port.js';
+import { createOpaqueModelRequestAliases } from '../modules/context/opaque-model-request-alias.js';
+import {
+  RERANK_MODEL_PURPOSE,
+  type RerankerModelPort,
+} from '../modules/context/reranker-model-port.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import {
   canonicalModelDestinationJson,
@@ -29,9 +37,17 @@ import type {
   CognitionModelProfile,
   UserControl,
 } from '../modules/user-control/user-control.js';
+import { canonicalJson } from '../support/canonical-json.js';
 import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
 
 /** A model profile as the browser Settings role card renders it. */
+export type ModelProcessingPurpose =
+  | 'COGNITION_INTERPRETATION'
+  | 'COGNITION_CONSOLIDATION'
+  | 'EMBEDDING_INDEX'
+  | 'EMBEDDING_QUERY'
+  | 'RERANK';
+
 export interface ModelProfileView {
   readonly profileId: string;
   readonly role: ModelRole;
@@ -49,12 +65,7 @@ export interface ModelProfileView {
   /** Smoke timestamp of the valid verification receipt (null while unverified). */
   readonly verifiedAtMs: number | null;
   /** Active only: exact remote purposes currently granted (null otherwise). */
-  readonly remoteProcessingGrants: readonly (
-    | 'COGNITION_INTERPRETATION'
-    | 'COGNITION_CONSOLIDATION'
-    | 'EMBEDDING_INDEX'
-    | 'EMBEDDING_QUERY'
-  )[] | null;
+  readonly remoteProcessingGrants: readonly ModelProcessingPurpose[] | null;
   readonly createdAtMs: number;
   readonly updatedAtMs: number;
 }
@@ -118,16 +129,6 @@ export class ModelContextCapabilityInsufficient extends Error {
   }
 }
 
-/** The role has no consumer or adapter in this build; its card stays unconfigured. */
-export class ModelRoleUnsupported extends Error {
-  readonly code = 'MODEL_ROLE_UNSUPPORTED';
-
-  constructor(readonly role: ModelRole) {
-    super(`The ${role} role has no model consumer in this build`);
-    this.name = 'ModelRoleUnsupported';
-  }
-}
-
 /** The adapter factory the composition wires; the service stays adapter-agnostic. */
 export type CognitionModelAdapterFactory = (input: {
   endpointUrl: string;
@@ -145,6 +146,23 @@ export type EmbeddingModelAdapterFactory = (input: {
   destination: ModelDestinationPolicy;
   dimension: number;
 }) => EmbeddingModelPort;
+
+export type RerankerModelAdapterFactory = (input: {
+  endpointUrl: string;
+  modelId: string;
+  credentialSecret: string | null;
+  destination: ModelDestinationPolicy;
+}) => RerankerModelPort;
+
+const MODEL_PURPOSES_BY_ROLE = {
+  LLM: [COGNITION_INTERPRETATION_MODEL_PURPOSE, COGNITION_CONSOLIDATION_MODEL_PURPOSE],
+  EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE],
+  RERANKER: [RERANK_MODEL_PURPOSE],
+} as const satisfies Record<ModelRole, readonly ModelProcessingPurpose[]>;
+
+export function modelPurposesForProfileRole(role: ModelRole): readonly ModelProcessingPurpose[] {
+  return MODEL_PURPOSES_BY_ROLE[role];
+}
 
 /** AUTO token formula (plan §9.5): the F1-06 distillation.* keys own the constants. */
 export {
@@ -183,7 +201,7 @@ function fingerprintOf(secret: string): string {
 
 /** What the smoke proved: destination, model identity and declared budgets. */
 function capabilityFingerprintOf(profile: CognitionModelProfile): string {
-  return `sha256:${createHash('sha256').update(JSON.stringify({
+  return `sha256:${createHash('sha256').update(canonicalJson({
     adapterKind: profile.adapterKind,
     destination: canonicalModelDestinationJson(profile.destination),
     modelId: profile.modelId,
@@ -196,8 +214,7 @@ function capabilityFingerprintOf(profile: CognitionModelProfile): string {
  * synthetic structured-output smoke and activation. The secret only ever
  * enters the SecureCredentialStore; SQLite keeps the account reference and
  * the irreversible fingerprint. Smoke never activates and activation never
- * creates a DataUse grant; a failed activation keeps the old active. LLM and
- * Embedding are live consumers; RERANKER remains unavailable until P2-04B.
+ * creates a DataUse grant; a failed activation keeps the old active.
  */
 export class ModelProfileService {
   constructor(
@@ -205,9 +222,9 @@ export class ModelProfileService {
       userControl: UserControl;
       dataLifecycle: DataEligibilityPort;
       credentials: SecureCredentialStore;
-      credentialServiceFor: (role: 'LLM' | 'EMBEDDING') => string;
+      credentialServiceFor: (role: ModelRole) => string;
       credentialAccountFor: (
-        role: 'LLM' | 'EMBEDDING',
+        role: ModelRole,
         profileId: string,
         credentialVersionId: string,
       ) => string;
@@ -218,12 +235,9 @@ export class ModelProfileService {
       };
       cognitionAdapterFactory: CognitionModelAdapterFactory;
       embeddingAdapterFactory: EmbeddingModelAdapterFactory;
+      rerankerAdapterFactory: RerankerModelAdapterFactory;
     },
   ) {}
-
-  private requireSupportedRole(role: ModelRole): asserts role is 'LLM' | 'EMBEDDING' {
-    if (role === 'RERANKER') throw new ModelRoleUnsupported(role);
-  }
 
   /**
    * The working profile for one role's Settings card: the latest pending
@@ -256,7 +270,6 @@ export class ModelProfileService {
     credential: ModelProfileCredentialCommand;
     limits: ModelProfileLimits;
   }): Promise<ModelProfileView> {
-    this.requireSupportedRole(input.role);
     if (input.limits.kind !== input.role) {
       throw new ModelProfileStateInvalid('the role and limits kind must match');
     }
@@ -362,11 +375,14 @@ export class ModelProfileService {
    * synthetic text to the frozen HTTPS destination.
    */
   async smokeModelProfile(input: {
+    role: ModelRole;
     profileId: string;
     expectedGeneration?: number | undefined;
   }): Promise<ModelProfileView> {
     const profile = this.requireProfile(input.profileId);
-    this.requireSupportedRole(profile.role);
+    if (profile.role !== input.role) {
+      throw new ModelProfileStateInvalid('the command role does not own this profile');
+    }
     if (profile.state !== 'candidate' && profile.state !== 'verified') {
       throw new ModelProfileStateInvalid('only a candidate or verified profile can be smoked');
     }
@@ -397,7 +413,7 @@ export class ModelProfileService {
         outputBudgetTokens: profile.limits.outputBudgetTokens,
       });
       await adapter.interpret(buildProfileSmokeRequest(randomUUID()), callOptions);
-    } else {
+    } else if (profile.limits.kind === 'EMBEDDING') {
       const adapter = this.dependencies.embeddingAdapterFactory({
         endpointUrl: profile.endpointUrl,
         modelId: profile.modelId,
@@ -406,6 +422,23 @@ export class ModelProfileService {
         dimension: profile.limits.dimension,
       });
       await adapter.embed('sapilume synthetic embedding smoke v1', callOptions);
+    } else {
+      const aliases = createOpaqueModelRequestAliases(2);
+      const order = await this.dependencies.rerankerAdapterFactory({
+        endpointUrl: profile.endpointUrl,
+        modelId: profile.modelId,
+        credentialSecret,
+        destination: profile.destination,
+      }).rerank({
+        query: 'sapilume synthetic reranker smoke v1',
+        candidates: [
+          { alias: aliases[0]!, text: 'synthetic relevant candidate' },
+          { alias: aliases[1]!, text: 'synthetic less relevant candidate' },
+        ],
+      }, callOptions);
+      if (order.length !== 2) {
+        throw new ModelProfileStateInvalid('reranker smoke did not return the exact candidate set');
+      }
     }
     const verified = this.dependencies.userControl.markCognitionModelProfileVerified({
       profileId: profile.profileId,
@@ -424,11 +457,14 @@ export class ModelProfileService {
    * without an exact grant reports MODEL_PERMISSION_REQUIRED to real work.
    */
   async activateModelProfile(input: {
+    role: ModelRole;
     profileId: string;
     expectedGeneration: number;
   }): Promise<ModelProfileView> {
     const profile = this.requireProfile(input.profileId);
-    this.requireSupportedRole(profile.role);
+    if (profile.role !== input.role) {
+      throw new ModelProfileStateInvalid('the command role does not own this profile');
+    }
     if (input.expectedGeneration !== profile.generation) {
       throw new ModelProfileGenerationConflict(input.profileId);
     }
@@ -474,10 +510,8 @@ export class ModelProfileService {
     if (profile.state !== 'active') {
       return null;
     }
-    const purposes = profile.role === 'LLM'
-      ? [COGNITION_INTERPRETATION_MODEL_PURPOSE, COGNITION_CONSOLIDATION_MODEL_PURPOSE] as const
-      : [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE] as const;
-    return purposes.filter((modelPurpose) => this.dependencies.dataLifecycle.checkEligibility({
+    return modelPurposesForProfileRole(profile.role).filter((modelPurpose) => exactEligibleDataUseGrant(
+      this.dependencies.dataLifecycle.checkEligibility({
         useKind: 'MODEL_PROCESSING',
         userId: this.dependencies.userControl.getState().userId,
         scope: exactDataUseScope({
@@ -488,7 +522,8 @@ export class ModelProfileService {
           modelPurpose,
           destinationFingerprint: modelDestinationFingerprint(profile.destination),
         }),
-      }).eligible);
+      }),
+    ) !== null);
   }
 
   private toView(profile: CognitionModelProfile): ModelProfileView {

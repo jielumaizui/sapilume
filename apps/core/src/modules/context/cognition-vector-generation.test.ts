@@ -15,6 +15,7 @@ import {
   SqliteCognitionVectorStore,
 } from '../../adapters/sqlite/cognition-vector-store.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { UserControl } from '../user-control/user-control.js';
 import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
@@ -112,6 +113,7 @@ describe('CognitionVectorGeneration', () => {
       distillationReserves: () => ({ systemReserveTokens: 1, outputReserveTokens: 1 }),
       cognitionAdapterFactory: () => { throw new Error('not used'); },
       embeddingAdapterFactory,
+      rerankerAdapterFactory: () => { throw new Error('not used'); },
     });
     const candidate = await profiles.saveModelProfile({
       role: 'EMBEDDING',
@@ -120,9 +122,9 @@ describe('CognitionVectorGeneration', () => {
       credential: { action: 'clear' },
       limits: { kind: 'EMBEDDING', dimension: 2, timeoutMs: 30_000 },
     });
-    const verified = await profiles.smokeModelProfile({ profileId: candidate.profileId });
+    const verified = await profiles.smokeModelProfile({ role: 'EMBEDDING', profileId: candidate.profileId });
     const active = await profiles.activateModelProfile({
-      profileId: verified.profileId,
+      role: 'EMBEDDING', profileId: verified.profileId,
       expectedGeneration: verified.generation,
     });
     const userId = userControl.getState().userId;
@@ -167,6 +169,17 @@ describe('CognitionVectorGeneration', () => {
   }
 
   it('builds locally and atomically activates one exact owner generation', async () => {
+    dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
+      userId: userControl.getState().userId,
+      scope: exactDataUseScope({
+        processingLocation: 'REMOTE', provider: userControl.listCognitionModelProfiles()[0]!.profileId,
+        profileGeneration: 1, modelRole: 'EMBEDDING', modelPurpose: 'EMBEDDING_QUERY',
+        destinationFingerprint: modelDestinationFingerprint(
+          userControl.listCognitionModelProfiles()[0]!.destination,
+        ),
+      }),
+    });
     await completeRebuild();
     const status = generation.status();
     expect(status).toMatchObject({ readiness: 'CURRENT', active: { expectedItemCount: 2 } });
@@ -174,6 +187,7 @@ describe('CognitionVectorGeneration', () => {
       generationId: status.active?.generationId,
       cognitionWatermark: source.cognitionHeadIdentity().watermark,
       deletionGeneration: dataLifecycle.ownerGenerations().deletionGeneration,
+      indexPermissionGeneration: 1,
     });
   });
 

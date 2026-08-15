@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { modelPurposesForProfileRole } from './data-lifecycle-routes.js';
+import { modelPurposesForProfileRole } from '../../application/model-profiles.js';
 
 describe('model processing role-purpose binding', () => {
   it('accepts only each live role consumer purpose', () => {
@@ -8,6 +8,6 @@ describe('model processing role-purpose binding', () => {
       'COGNITION_CONSOLIDATION',
     ]);
     expect(modelPurposesForProfileRole('EMBEDDING')).toEqual(['EMBEDDING_INDEX', 'EMBEDDING_QUERY']);
-    expect(modelPurposesForProfileRole('RERANKER')).toEqual([]);
+    expect(modelPurposesForProfileRole('RERANKER')).toEqual(['RERANK']);
   });
 });

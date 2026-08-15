@@ -1,4 +1,7 @@
-import type { DataEligibility } from '../data-lifecycle/data-lifecycle.js';
+import {
+  exactEligibleDataUseGrant,
+  type DataEligibility,
+} from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import {
   COGNITION_CONSOLIDATION_MODEL_PURPOSE,
@@ -29,9 +32,7 @@ export function freezeCognitionModelPermission(
   eligibility: DataEligibility,
   modelPurpose: CognitionModelPurpose = COGNITION_INTERPRETATION_MODEL_PURPOSE,
 ): CognitionPermissionSnapshot | null {
-  const grant = eligibility.eligible && eligibility.matchedGrants.length === 1
-    ? (eligibility.matchedGrants[0] ?? null)
-    : null;
+  const grant = exactEligibleDataUseGrant(eligibility);
   if (grant === null) return null;
   return {
     contractVersion: 2,

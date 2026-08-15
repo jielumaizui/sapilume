@@ -9,7 +9,7 @@ import {
   type VectorIndexStatusResponse,
 } from '@sapilume/core/control-center/user-control-contract';
 import { AgentsCommandResponseSchema } from '@sapilume/core/control-center/system-contract';
-import type { AgentConnectionPreference } from '@sapilume/core/user-control-contract';
+import type { AgentConnectionPreference, ModelRole } from '@sapilume/core/user-control-contract';
 import {
   UserControlCommandResponseSchema,
   type Locale,
@@ -99,14 +99,15 @@ export class UserControlClient {
     ).then((response) => response.profiles);
   }
 
-  llmModelProfile(): Promise<ModelProfileView | null> {
+  modelProfile(role: ModelRole): Promise<ModelProfileView | null> {
     return this.transport.read(
       ModelProfileResponseSchema,
-      '/api/v1/model-profiles/llm',
+      `/api/v1/model-profiles/${role.toLowerCase()}`,
     ).then((response) => response.profile);
   }
 
-  saveLlmModelProfile(input: {
+  saveModelProfile(input: {
+    role: 'LLM';
     profileId?: string | undefined;
     expectedGeneration?: number | undefined;
     endpointUrl: string;
@@ -118,26 +119,8 @@ export class UserControlClient {
     inputBudgetTokens: number;
     outputBudgetTokens: number;
     timeoutMs: number;
-  }): Promise<ModelProfileView> {
-    return this.profileCommand('/api/v1/model-profiles/llm', input, 'PUT', 'SAVE');
-  }
-
-  smokeLlmModelProfile(input: { profileId: string; expectedGeneration: number }) {
-    return this.profileCommand('/api/v1/model-profiles/llm/smoke', input, 'POST', 'SMOKE');
-  }
-
-  activateLlmModelProfile(input: { profileId: string; expectedGeneration: number }) {
-    return this.profileCommand('/api/v1/model-profiles/llm/activate', input, 'POST', 'ACTIVATE');
-  }
-
-  embeddingModelProfile(): Promise<ModelProfileView | null> {
-    return this.transport.read(
-      ModelProfileResponseSchema,
-      '/api/v1/model-profiles/embedding',
-    ).then((response) => response.profile);
-  }
-
-  saveEmbeddingModelProfile(input: {
+  } | {
+    role: 'EMBEDDING';
     profileId?: string | undefined;
     expectedGeneration?: number | undefined;
     endpointUrl: string;
@@ -148,16 +131,39 @@ export class UserControlClient {
       | { action: 'clear' };
     dimension: number;
     timeoutMs: number;
+  } | {
+    role: 'RERANKER';
+    profileId?: string | undefined;
+    expectedGeneration?: number | undefined;
+    endpointUrl: string;
+    modelId: string;
+    credential:
+      | { action: 'keep' }
+      | { action: 'set'; secret: string }
+      | { action: 'clear' };
+    candidateLimit: number;
+    timeoutMs: number;
   }): Promise<ModelProfileView> {
-    return this.profileCommand('/api/v1/model-profiles/embedding', input, 'PUT', 'SAVE');
+    const { role, ...command } = input;
+    return this.profileCommand(
+      `/api/v1/model-profiles/${role.toLowerCase()}`,
+      command,
+      'PUT',
+      'SAVE',
+      role,
+    );
   }
 
-  smokeEmbeddingModelProfile(input: { profileId: string; expectedGeneration: number }) {
-    return this.profileCommand('/api/v1/model-profiles/embedding/smoke', input, 'POST', 'SMOKE');
+  smokeModelProfile(role: ModelRole, input: { profileId: string; expectedGeneration: number }) {
+    return this.profileCommand(
+      `/api/v1/model-profiles/${role.toLowerCase()}/smoke`, input, 'POST', 'SMOKE', role,
+    );
   }
 
-  activateEmbeddingModelProfile(input: { profileId: string; expectedGeneration: number }) {
-    return this.profileCommand('/api/v1/model-profiles/embedding/activate', input, 'POST', 'ACTIVATE');
+  activateModelProfile(role: ModelRole, input: { profileId: string; expectedGeneration: number }) {
+    return this.profileCommand(
+      `/api/v1/model-profiles/${role.toLowerCase()}/activate`, input, 'POST', 'ACTIVATE', role,
+    );
   }
 
   vectorIndexStatus(): Promise<VectorIndexStatusResponse> {
@@ -191,8 +197,9 @@ export class UserControlClient {
     input: unknown,
     method: 'POST' | 'PUT',
     operation: 'SAVE' | 'SMOKE' | 'ACTIVATE',
+    role: ModelRole,
   ): Promise<ModelProfileView> {
-    return this.transport.enqueueCommand('model-profile', async () => {
+    return this.transport.enqueueCommand(`model-profile:${role}`, async () => {
       const { profile } = ModelProfileResponseSchema.parse(
         await this.transport.command(path, input, method),
       );

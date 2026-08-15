@@ -19,12 +19,19 @@ import {
 import { CognitionContextReadFacade } from '../src/modules/cognition/cognition-context-read-facade.js';
 import type { CognitionReadPort } from '../src/modules/cognition/cognition-contract.js';
 import { ContextWorkerPool } from '../src/modules/context/context-worker-pool.js';
+import { EmbeddingQueryStage } from '../src/modules/context/embedding-query-stage.js';
+import { HybridRetrievalSelector } from '../src/modules/context/hybrid-retrieval-selector.js';
+import {
+  VectorGenerationUnavailable,
+} from '../src/modules/context/cognition-vector-generation.js';
+import { RerankerStage } from '../src/modules/context/reranker-stage.js';
 import { Context } from '../src/modules/context/context.js';
 import { DataLifecycle } from '../src/modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../src/modules/data-lifecycle/data-lifecycle-contract.js';
 import { CognitionLexicalIndex } from '../src/support/lexical-index/cognition-lexical-index.js';
 import { SqliteCognitionLexicalStore } from '../src/support/lexical-index/cognition-lexical-store.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
+import { InMemorySecureCredentialStore } from '../src/platform/platform-adapter.js';
 
 const NORMAL_WARMUPS = 3;
 const NORMAL_SAMPLES = 30;
@@ -241,23 +248,37 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     cognitionWatermark: String(cognitionRepository.cognitionHeadIdentity().watermark),
     candidateRefs: expect.any(Array),
   });
+  const credentials = new InMemorySecureCredentialStore();
+  const selector = new HybridRetrievalSelector({
+    worker: pool,
+    embeddingQuery: new EmbeddingQueryStage({
+      vectors: {
+        queryAdmission: () => { throw new VectorGenerationUnavailable(); },
+      },
+      dataLifecycle,
+      profiles: () => [],
+      userId: () => 'user-1',
+      credentials,
+      credentialService: 'performance-embedding',
+      adapterFactory: () => { throw new Error('disabled Embedding adapter was called'); },
+    }),
+    reranker: new RerankerStage({
+      cognition,
+      dataLifecycle,
+      profiles: () => [],
+      userId: () => 'user-1',
+      credentials,
+      credentialService: 'performance-reranker',
+      adapterFactory: () => { throw new Error('disabled Reranker adapter was called'); },
+      deadlineNowMs: () => performance.now(),
+      wallNowMs: () => Date.now(),
+    }),
+    deadlineNowMs: () => performance.now(),
+    wallNowMs: () => Date.now(),
+  });
   context = new Context({
     repository: new SqliteContextRepository(database),
-    selector: {
-      select: (input) => pool.select({
-        consumer: 'CONTEXT',
-        userId: input.userId,
-        agentRegistrationId: input.agentRegistrationId,
-        contextPermissionGeneration: input.contextPermissionGeneration,
-        terms: input.terms,
-        evaluatedAtMs: input.evaluatedAtMs,
-        limit: input.limit,
-        deadlineMs: input.deadlineMs,
-        vectorQuery: null,
-        vectorState: 'DISABLED_INDEX',
-      }),
-      close: () => pool.close(),
-    },
+    selector,
     cognition,
     outputBudgetChars: () => 2_200,
     maxItems: () => 20,

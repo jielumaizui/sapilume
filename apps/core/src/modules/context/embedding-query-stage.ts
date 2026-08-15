@@ -5,11 +5,13 @@ import {
   CognitionModelPermanentFailure,
   CognitionModelTransientFailure,
 } from '../cognition/cognition-model-port.js';
-import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
+import {
+  exactEligibleDataUseGrant,
+  type DataEligibilityPort,
+} from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CognitionModelProfile } from '../user-control/user-control-contract.js';
 import {
-  type CognitionVectorGeneration,
   type EmbeddingAdapterFactory,
   type VectorQueryAdmission,
   VectorGenerationStale,
@@ -29,13 +31,17 @@ export type EmbeddingQueryPreparation =
   | { readonly state: 'USED'; readonly prepared: PreparedEmbeddingQuery }
   | { readonly state: Exclude<LiveRetrievalVectorState, 'USED'>; readonly prepared: null };
 
+export interface VectorQueryAdmissionPort {
+  queryAdmission(): VectorQueryAdmission;
+}
+
 /** Context-owned optional remote query stage. It has no eligibility or score
  * authority: it proves the exact QUERY grant, emits one bounded query, then
  * proves the same profile/grant/vector cut again before returning the vector. */
 export class EmbeddingQueryStage {
   constructor(private readonly dependencies: {
-    readonly vectors: CognitionVectorGeneration;
-    readonly dataLifecycle: DataLifecycle;
+    readonly vectors: VectorQueryAdmissionPort;
+    readonly dataLifecycle: DataEligibilityPort;
     readonly profiles: () => readonly CognitionModelProfile[];
     readonly userId: () => string;
     readonly credentials: SecureCredentialStore;
@@ -159,13 +165,12 @@ export class EmbeddingQueryStage {
         destinationFingerprint: modelDestinationFingerprint(profile.destination),
       }),
     });
-    const grant = [...eligibility.matchedGrants]
-      .sort((left, right) => left.permissionId.localeCompare(right.permissionId))[0];
-    if (!eligibility.eligible || grant === undefined) return null;
+    const grant = exactEligibleDataUseGrant(eligibility);
+    if (grant === null) return null;
     return {
       profile,
       permissionId: grant.permissionId,
-      permissionGeneration: eligibility.generation,
+      permissionGeneration: grant.generation,
     };
   }
 

@@ -124,6 +124,24 @@ enabled = true
     expect(status.definitionDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
   });
 
+  it('keeps the definition digest stable across semantically irrelevant JSON key order', async () => {
+    writeConfig(CONFIG_INSTALLED);
+    const pluginDir = writeCache('0.1.0');
+    const originalDigest = (await probe()).definitionDigest;
+
+    writeFileSync(
+      join(pluginDir, '.codex-plugin', 'plugin.json'),
+      JSON.stringify({
+        mcpServers: './.mcp.json',
+        hooks: './hooks/hooks.json',
+        version: '0.1.0',
+        name: 'sapilume',
+      }),
+    );
+
+    expect((await probe()).definitionDigest).toBe(originalDigest);
+  });
+
   it('reports a disabled plugin without rewriting it as uninstalled', async () => {
     writeConfig(CONFIG_INSTALLED.replace('enabled = true', 'enabled = false'));
     writeCache('0.1.0');

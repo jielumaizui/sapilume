@@ -6,6 +6,10 @@ export const CONTEXT_WORKER_POOL_MAX_SIZE = 2;
 export const CONTEXT_WORKER_RSS_MAX_BYTES = 256 * 1024 * 1024;
 
 const WorkerIdSchema = z.string().min(1).max(256);
+const ContextCandidateRefSchema = z.object({
+  revisionId: WorkerIdSchema,
+  cognitionId: WorkerIdSchema,
+}).strict();
 const VectorStateSchema = z.enum([
   'USED',
   'DISABLED_EMPTY_QUERY',
@@ -15,7 +19,7 @@ const VectorStateSchema = z.enum([
   'DISABLED_STALE',
   'DISABLED_CAPACITY',
 ]);
-const RequestBaseSchema = z.object({
+const SelectionRequestBaseSchema = z.object({
   kind: z.literal('SELECT'),
   requestId: WorkerIdSchema,
   generation: z.number().int().positive(),
@@ -42,23 +46,41 @@ const RequestBaseSchema = z.object({
   }).strict().nullable(),
   vectorState: VectorStateSchema,
 });
+const RecheckRequestBaseSchema = z.object({
+  kind: z.literal('RECHECK'),
+  requestId: WorkerIdSchema,
+  generation: z.number().int().positive(),
+  userId: WorkerIdSchema,
+  recheckedAtMs: z.number().int().nonnegative(),
+  cognitionWatermark: z.number().int().nonnegative(),
+  contextWatermark: z.number().int().nonnegative(),
+  deletionGeneration: z.number().int().nonnegative(),
+  candidateRefs: z.array(ContextCandidateRefSchema).max(100),
+});
 
 export const ContextWorkerRequestSchema = z.discriminatedUnion('consumer', [
-  RequestBaseSchema.extend({
+  SelectionRequestBaseSchema.extend({
     consumer: z.literal('CONTEXT'),
     agentRegistrationId: WorkerIdSchema,
     contextPermissionGeneration: z.number().int().nonnegative(),
   }).strict(),
-  RequestBaseSchema.extend({
+  SelectionRequestBaseSchema.extend({
     consumer: z.literal('GLOBAL_SEARCH'),
   }).strict(),
-]);
+]).or(z.discriminatedUnion('consumer', [
+  RecheckRequestBaseSchema.extend({
+    consumer: z.literal('CONTEXT'),
+    agentRegistrationId: WorkerIdSchema,
+    contextPermissionGeneration: z.number().int().nonnegative(),
+  }).strict(),
+  RecheckRequestBaseSchema.extend({
+    consumer: z.literal('GLOBAL_SEARCH'),
+  }).strict(),
+]));
 export type ContextWorkerRequest = z.infer<typeof ContextWorkerRequestSchema>;
+export type ContextWorkerSelectionRequest = Extract<ContextWorkerRequest, { kind: 'SELECT' }>;
+export type ContextWorkerRecheckRequest = Extract<ContextWorkerRequest, { kind: 'RECHECK' }>;
 
-const ContextCandidateRefSchema = z.object({
-  revisionId: WorkerIdSchema,
-  cognitionId: WorkerIdSchema,
-}).strict();
 const RetrievalTraceSchema = z.object({
   evaluatedAtMs: z.number().int().nonnegative(),
   cognitionWatermark: z.number().int().nonnegative(),
@@ -94,6 +116,12 @@ export const ContextWorkerResponseSchema = z.discriminatedUnion('outcome', [
     requestId: WorkerIdSchema,
     generation: z.number().int().positive(),
     outcome: z.enum(['INDEX_STALE', 'REJECTED']),
+  }).strict(),
+  z.object({
+    kind: z.literal('RESULT'),
+    requestId: WorkerIdSchema,
+    generation: z.number().int().positive(),
+    outcome: z.enum(['CURRENT', 'STALE']),
   }).strict(),
 ]);
 export type ContextWorkerResponse = z.infer<typeof ContextWorkerResponseSchema>;

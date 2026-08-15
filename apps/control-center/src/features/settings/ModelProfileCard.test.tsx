@@ -63,6 +63,16 @@ const EMBEDDING_PROFILE: ModelProfileView = {
   limits: { kind: 'EMBEDDING', dimension: 1536, timeoutMs: 30_000 },
   remoteProcessingGrants: ['EMBEDDING_INDEX', 'EMBEDDING_QUERY'],
 };
+const RERANKER_PROFILE: ModelProfileView = {
+  ...ACTIVE_PROFILE,
+  profileId: 'reranker-primary',
+  role: 'RERANKER',
+  endpointUrl: 'https://models.example.com/v1/rerank',
+  modelId: 'rerank-v1',
+  destination: { ...ACTIVE_PROFILE.destination, basePath: '/v1/rerank' },
+  limits: { kind: 'RERANKER', candidateLimit: 50, timeoutMs: 1_000 },
+  remoteProcessingGrants: [],
+};
 
 function control<T extends HTMLInputElement | HTMLSelectElement>(
   container: HTMLElement,
@@ -135,7 +145,7 @@ describe('ModelProfileCard', () => {
   });
 
   it('saves the edited candidate including the write-only credential action', async () => {
-    const save = vi.spyOn(userControlClient, 'saveLlmModelProfile')
+    const save = vi.spyOn(userControlClient, 'saveModelProfile')
       .mockResolvedValue(CANDIDATE_PROFILE);
     await act(async () => root.render(
       <ModelProfileCard locale="en" role="LLM" initialProfile={null} />,
@@ -151,6 +161,7 @@ describe('ModelProfileCard', () => {
     await click(button(container, 'Save candidate'));
 
     expect(save).toHaveBeenCalledWith({
+      role: 'LLM',
       endpointUrl: ACTIVE_PROFILE.endpointUrl,
       modelId: ACTIVE_PROFILE.modelId,
       credential: { action: 'set', secret: 'fixture-secret' },
@@ -163,23 +174,23 @@ describe('ModelProfileCard', () => {
   });
 
   it('runs candidate smoke, activation and exact remote grant as one stateful workflow', async () => {
-    const smoke = vi.spyOn(userControlClient, 'smokeLlmModelProfile')
+    const smoke = vi.spyOn(userControlClient, 'smokeModelProfile')
       .mockResolvedValue(VERIFIED_PROFILE);
-    const activate = vi.spyOn(userControlClient, 'activateLlmModelProfile')
+    const activate = vi.spyOn(userControlClient, 'activateModelProfile')
       .mockResolvedValue(ACTIVE_PROFILE);
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
-    const reload = vi.spyOn(userControlClient, 'llmModelProfile')
+    const reload = vi.spyOn(userControlClient, 'modelProfile')
       .mockResolvedValue(GRANTED_PROFILE);
     await act(async () => root.render(
       <ModelProfileCard locale="en" role="LLM" initialProfile={CANDIDATE_PROFILE} />,
     ));
 
     await click(button(container, 'Test with synthetic input'));
-    expect(smoke).toHaveBeenCalledWith({ profileId: 'llm-primary', expectedGeneration: 2 });
+    expect(smoke).toHaveBeenCalledWith('LLM', { profileId: 'llm-primary', expectedGeneration: 2 });
     expect(container.textContent).toContain('Synthetic smoke passed; ready to activate.');
 
     await click(button(container, 'Activate'));
-    expect(activate).toHaveBeenCalledWith({ profileId: 'llm-primary', expectedGeneration: 3 });
+    expect(activate).toHaveBeenCalledWith('LLM', { profileId: 'llm-primary', expectedGeneration: 3 });
     expect(container.textContent).toContain('Profile activated.');
 
     await click(button(container, 'Grant model processing'));
@@ -196,9 +207,9 @@ describe('ModelProfileCard', () => {
   });
 
   it('keeps a failed command visible and permits clearing an existing credential', async () => {
-    const smoke = vi.spyOn(userControlClient, 'smokeLlmModelProfile')
+    const smoke = vi.spyOn(userControlClient, 'smokeModelProfile')
       .mockRejectedValue(new Error('synthetic failure'));
-    const save = vi.spyOn(userControlClient, 'saveLlmModelProfile')
+    const save = vi.spyOn(userControlClient, 'saveModelProfile')
       .mockResolvedValue(CANDIDATE_PROFILE);
     await act(async () => root.render(
       <ModelProfileCard locale="en" role="LLM" initialProfile={CANDIDATE_PROFILE} />,
@@ -243,7 +254,7 @@ describe('ModelProfileCard', () => {
       readiness: 'UNAVAILABLE', active: null, building: null, failed: null,
     });
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
-    vi.spyOn(userControlClient, 'embeddingModelProfile')
+    vi.spyOn(userControlClient, 'modelProfile')
       .mockResolvedValueOnce({ ...EMBEDDING_PROFILE, remoteProcessingGrants: ['EMBEDDING_INDEX'] })
       .mockResolvedValueOnce(EMBEDDING_PROFILE);
     await act(async () => root.render(
@@ -261,6 +272,36 @@ describe('ModelProfileCard', () => {
     await click(button(container, 'Grant query processing'));
     expect(grant).toHaveBeenNthCalledWith(2, 'MODEL_PROCESSING', expect.objectContaining({
       modelRole: 'EMBEDDING', modelPurpose: 'EMBEDDING_QUERY',
+    }));
+    expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
+  });
+
+  it('edits the Reranker candidate limit and grants only the exact RERANK purpose', async () => {
+    const save = vi.spyOn(userControlClient, 'saveModelProfile')
+      .mockResolvedValue({ ...RERANKER_PROFILE, state: 'candidate' });
+    const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
+    vi.spyOn(userControlClient, 'modelProfile').mockResolvedValue({
+      ...RERANKER_PROFILE,
+      remoteProcessingGrants: ['RERANK'],
+    });
+    await act(async () => root.render(
+      <ModelProfileCard locale="en" role="RERANKER" initialProfile={{ ...RERANKER_PROFILE }} />,
+    ));
+
+    expect(control<HTMLInputElement>(container, 'Candidate limit').value).toBe('50');
+    expect(container.querySelector('[aria-label="Vector dimension"]')).toBeNull();
+    await change(control(container, 'Candidate limit'), '32');
+    await click(button(container, 'Save candidate'));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      role: 'RERANKER', candidateLimit: 32,
+    }));
+
+    await act(async () => root.render(
+      <ModelProfileCard locale="en" role="RERANKER" initialProfile={RERANKER_PROFILE} />,
+    ));
+    await click(button(container, 'Grant remote reranking'));
+    expect(grant).toHaveBeenCalledWith('MODEL_PROCESSING', expect.objectContaining({
+      modelRole: 'RERANKER', modelPurpose: 'RERANK',
     }));
     expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
   });

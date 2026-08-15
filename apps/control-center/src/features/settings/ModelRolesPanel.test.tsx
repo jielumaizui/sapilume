@@ -78,6 +78,8 @@ describe('ModelRolesPanel', () => {
       .toBe('qwen3-production');
     expect(container.textContent).toContain('EMBEDDING');
     expect(container.textContent).toContain('RERANKER');
+    expect(container.querySelector('[data-testid="model-profile-reranker"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="model-role-reranker-unconfigured"]')).toBeNull();
     expect(container.textContent).not.toContain('Connecting to the local service…');
   });
 

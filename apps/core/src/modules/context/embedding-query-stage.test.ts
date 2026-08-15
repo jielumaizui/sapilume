@@ -15,7 +15,7 @@ import {
 } from '../user-control/user-control-contract.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
-import type { CognitionVectorGeneration, VectorQueryAdmission } from './cognition-vector-generation.js';
+import type { VectorQueryAdmission } from './cognition-vector-generation.js';
 import { EmbeddingQueryStage } from './embedding-query-stage.js';
 
 describe('Embedding Query exact-purpose stage', () => {
@@ -61,7 +61,7 @@ describe('Embedding Query exact-purpose stage', () => {
 
   function stage(): EmbeddingQueryStage {
     return new EmbeddingQueryStage({
-      vectors: { queryAdmission: () => admission } as CognitionVectorGeneration,
+      vectors: { queryAdmission: () => admission },
       dataLifecycle,
       profiles: () => [profile],
       userId: () => 'user-1',
@@ -94,6 +94,16 @@ describe('Embedding Query exact-purpose stage', () => {
 
   it('returns a generation-bound vector only while profile and QUERY grant remain exact', async () => {
     const grant = grantQuery();
+    dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
+      userId: 'user-1',
+      scope: exactDataUseScope({
+        processingLocation: 'REMOTE', provider: profile.profileId,
+        profileGeneration: profile.generation, modelRole: 'EMBEDDING',
+        modelPurpose: 'EMBEDDING_INDEX',
+        destinationFingerprint: modelDestinationFingerprint(profile.destination),
+      }),
+    });
     const prepared = await stage().prepare({
       queryText: 'real user query', deadlineMs: Date.now() + 1_000,
       signal: new AbortController().signal,

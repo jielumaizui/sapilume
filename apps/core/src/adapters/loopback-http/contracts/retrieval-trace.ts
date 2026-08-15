@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RetrievalRerankReceiptSchema } from '../../../modules/context/retrieval-rerank-receipt.js';
 
 const RetrievalRejectionCountsSchema = z.object({
   DELIVERY_DENIED: z.number().int().nonnegative(),
@@ -28,6 +29,14 @@ export const RetrievalTraceResponseSchema = z.object({
   relationState: z.enum([
     'USED', 'NOT_USED_NO_SEEDS', 'NOT_USED_NO_MATCHES', 'UNAVAILABLE_HISTORICAL',
   ]),
+  rerankCandidateCount: z.number().int().nonnegative(),
+  rerankState: z.enum([
+    'USED', 'NOT_USED_NO_CANDIDATES', 'NOT_USED_EMPTY_QUERY',
+    'DISABLED_PROFILE', 'DISABLED_PERMISSION', 'DISABLED_PROVENANCE',
+    'DISABLED_DEADLINE', 'DISABLED_FAILURE', 'DISABLED_STALE',
+    'UNAVAILABLE_HISTORICAL',
+  ]),
+  rerankReceipt: RetrievalRerankReceiptSchema.nullable(),
 }).strict();
 
 export const LiveRetrievalTraceResponseSchema = RetrievalTraceResponseSchema.extend({
@@ -40,4 +49,9 @@ export const LiveRetrievalTraceResponseSchema = RetrievalTraceResponseSchema.ext
     'DISABLED_FAILURE', 'DISABLED_STALE', 'DISABLED_CAPACITY',
   ]),
   relationState: z.enum(['USED', 'NOT_USED_NO_SEEDS', 'NOT_USED_NO_MATCHES']),
+  rerankState: z.enum([
+    'USED', 'NOT_USED_NO_CANDIDATES', 'NOT_USED_EMPTY_QUERY',
+    'DISABLED_PROFILE', 'DISABLED_PERMISSION', 'DISABLED_PROVENANCE',
+    'DISABLED_DEADLINE', 'DISABLED_FAILURE', 'DISABLED_STALE',
+  ]),
 }).strict();

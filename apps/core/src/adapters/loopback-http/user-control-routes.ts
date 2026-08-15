@@ -11,6 +11,7 @@ import {
   ModelProfileResponseSchema,
   ModelProfilesOverviewResponseSchema,
   ModelProfileSmokeCommandSchema,
+  RerankerModelProfilePutCommandSchema,
   VectorIndexStatusResponseSchema,
 } from './contracts/user-control.js';
 import { AgentsCommandResponseSchema } from './contracts/system.js';
@@ -23,6 +24,7 @@ import {
   ModelProfileGenerationConflict,
   ModelProfileStateInvalid,
   ModelProfileVerificationStale,
+  type ModelProfileService,
 } from '../../application/model-profiles.js';
 import {
   CognitionModelCallAborted,
@@ -47,6 +49,7 @@ import {
   UserControlCommandResponseSchema,
   UserControlEmptyCommandSchema,
   UserControlLocaleCommandSchema,
+  type ModelRole,
 } from '../../modules/user-control/user-control-contract.js';
 import {
   VectorGenerationStale,
@@ -75,6 +78,47 @@ type UserControlRouteContext = VerticalRouteContext<
   | 'userControl',
   'requireWebSession'
 >;
+
+type ModelProfileSaveInput = Parameters<ModelProfileService['saveModelProfile']>[0];
+
+interface ModelProfileRouteDescriptor {
+  readonly segment: 'llm' | 'embedding' | 'reranker';
+  readonly role: ModelRole;
+  parseSave(body: unknown): ModelProfileSaveInput | null;
+}
+
+const MODEL_PROFILE_ROUTES: readonly ModelProfileRouteDescriptor[] = [
+  {
+    segment: 'llm',
+    role: 'LLM',
+    parseSave: (body) => {
+      const parsed = ModelProfilePutCommandSchema.safeParse(body);
+      if (!parsed.success) return null;
+      const { inputBudgetTokens, outputBudgetTokens, timeoutMs, ...profile } = parsed.data;
+      return { ...profile, role: 'LLM', limits: { kind: 'LLM', inputBudgetTokens, outputBudgetTokens, timeoutMs } };
+    },
+  },
+  {
+    segment: 'embedding',
+    role: 'EMBEDDING',
+    parseSave: (body) => {
+      const parsed = EmbeddingModelProfilePutCommandSchema.safeParse(body);
+      if (!parsed.success) return null;
+      const { dimension, timeoutMs, ...profile } = parsed.data;
+      return { ...profile, role: 'EMBEDDING', limits: { kind: 'EMBEDDING', dimension, timeoutMs } };
+    },
+  },
+  {
+    segment: 'reranker',
+    role: 'RERANKER',
+    parseSave: (body) => {
+      const parsed = RerankerModelProfilePutCommandSchema.safeParse(body);
+      if (!parsed.success) return null;
+      const { candidateLimit, timeoutMs, ...profile } = parsed.data;
+      return { ...profile, role: 'RERANKER', limits: { kind: 'RERANKER', candidateLimit, timeoutMs } };
+    },
+  },
+];
 
 export function registerUserControlRoutes(context: UserControlRouteContext): void {
   const { app, options, requireWebSession, sendError } = context;
@@ -232,192 +276,97 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
     });
   });
 
-  app.get('/api/v1/model-profiles/llm', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    return ModelProfileResponseSchema.parse({ profile: options.modelProfiles.currentModelProfile('LLM') });
-  });
-
-  app.put('/api/v1/model-profiles/llm', async (request, reply) => {
-    const parsed = ModelProfilePutCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
-    try {
-      const { inputBudgetTokens, outputBudgetTokens, timeoutMs, ...profileInput } = parsed.data;
-      const profile = await options.modelProfiles.saveModelProfile({
-        ...profileInput,
-        role: 'LLM',
-        limits: { kind: 'LLM', inputBudgetTokens, outputBudgetTokens, timeoutMs },
+  for (const descriptor of MODEL_PROFILE_ROUTES) {
+    const basePath = `/api/v1/model-profiles/${descriptor.segment}`;
+    app.get(basePath, async (request, reply) => {
+      if (!requireWebSession(request, reply)) return;
+      return ModelProfileResponseSchema.parse({
+        profile: options.modelProfiles.currentModelProfile(descriptor.role),
       });
-      options.activityLog.record(
-        'MODEL_PROFILE_SAVED',
-        'model_profile',
-        profile.profileId,
-        `LLM candidate saved (generation ${profile.generation})`,
-      );
-      return ModelProfileResponseSchema.parse({ profile });
-    } catch (error) {
-      if (error instanceof ModelProfileEndpointInvalid) return sendError(reply, 400, error.code);
-      if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
-        return sendError(reply, 404, error.code);
-      }
-      if (error instanceof ModelProfileGenerationConflict) return sendError(reply, 409, error.code);
-      throw error;
-    }
-  });
-
-  app.post('/api/v1/model-profiles/llm/smoke', async (request, reply) => {
-    const parsed = ModelProfileSmokeCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
-    try {
-      const profile = await options.modelProfiles.smokeModelProfile(parsed.data);
-      options.activityLog.record(
-        'MODEL_PROFILE_VERIFIED',
-        'model_profile',
-        profile.profileId,
-        `LLM smoke passed (generation ${profile.generation})`,
-      );
-      return ModelProfileResponseSchema.parse({ profile });
-    } catch (error) {
-      if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
-        return sendError(reply, 404, error.code);
-      }
-      if (error instanceof ModelProfileGenerationConflict) return sendError(reply, 409, error.code);
-      if (error instanceof ModelProfileStateInvalid || error instanceof ModelCredentialMissing) {
-        return sendError(reply, 409, error.code);
-      }
-      if (
-        error instanceof CognitionModelTransientFailure ||
-        error instanceof CognitionModelPermanentFailure
-      ) {
-        options.activityLog.record(
-          'MODEL_PROFILE_SMOKE_FAILED',
-          'model_profile',
-          parsed.data.profileId,
-          `LLM smoke failed (${error.code})`,
-        );
-        return sendError(reply, 502, error.code);
-      }
-      if (error instanceof CognitionModelCallAborted) return sendError(reply, 409, error.code);
-      throw error;
-    }
-  });
-
-  app.post('/api/v1/model-profiles/llm/activate', async (request, reply) => {
-    const parsed = ModelProfileActivateCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
-    try {
-      const profile = await options.modelProfiles.activateModelProfile(parsed.data);
-      options.activityLog.record(
-        'MODEL_PROFILE_ACTIVATED',
-        'model_profile',
-        profile.profileId,
-        `LLM profile activated (generation ${profile.generation})`,
-      );
-      return ModelProfileResponseSchema.parse({ profile });
-    } catch (error) {
-      if (error instanceof ModelProfileUnknown) return sendError(reply, 404, error.code);
-      if (
-        error instanceof ModelProfileGenerationConflict ||
-        error instanceof ModelProfileVerificationStale ||
-        error instanceof ModelContextCapabilityInsufficient
-      ) {
-        return sendError(reply, 409, error.code);
-      }
-      throw error;
-    }
-  });
-
-  app.get('/api/v1/model-profiles/embedding', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    return ModelProfileResponseSchema.parse({
-      profile: options.modelProfiles.currentModelProfile('EMBEDDING'),
     });
-  });
 
-  app.put('/api/v1/model-profiles/embedding', async (request, reply) => {
-    const parsed = EmbeddingModelProfilePutCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
-    try {
-      const { dimension, timeoutMs, ...profileInput } = parsed.data;
-      const profile = await options.modelProfiles.saveModelProfile({
-        ...profileInput,
-        role: 'EMBEDDING',
-        limits: { kind: 'EMBEDDING', dimension, timeoutMs },
-      });
-      options.activityLog.record(
-        'MODEL_PROFILE_SAVED',
-        'model_profile',
-        profile.profileId,
-        `EMBEDDING candidate saved (generation ${profile.generation})`,
-      );
-      return ModelProfileResponseSchema.parse({ profile });
-    } catch (error) {
-      if (error instanceof ModelProfileEndpointInvalid) return sendError(reply, 400, error.code);
-      if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
-        return sendError(reply, 404, error.code);
-      }
-      if (error instanceof ModelProfileGenerationConflict) return sendError(reply, 409, error.code);
-      throw error;
-    }
-  });
-
-  app.post('/api/v1/model-profiles/embedding/smoke', async (request, reply) => {
-    const parsed = ModelProfileSmokeCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
-    try {
-      const profile = await options.modelProfiles.smokeModelProfile(parsed.data);
-      options.activityLog.record(
-        'MODEL_PROFILE_VERIFIED',
-        'model_profile',
-        profile.profileId,
-        `EMBEDDING smoke passed (generation ${profile.generation})`,
-      );
-      return ModelProfileResponseSchema.parse({ profile });
-    } catch (error) {
-      if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
-        return sendError(reply, 404, error.code);
-      }
-      if (error instanceof ModelProfileGenerationConflict) return sendError(reply, 409, error.code);
-      if (error instanceof ModelProfileStateInvalid || error instanceof ModelCredentialMissing) {
-        return sendError(reply, 409, error.code);
-      }
-      if (
-        error instanceof CognitionModelTransientFailure ||
-        error instanceof CognitionModelPermanentFailure
-      ) {
+    app.put(basePath, async (request, reply) => {
+      const input = descriptor.parseSave(request.body);
+      if (input === null) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
+      try {
+        const profile = await options.modelProfiles.saveModelProfile(input);
         options.activityLog.record(
-          'MODEL_PROFILE_SMOKE_FAILED',
-          'model_profile',
-          parsed.data.profileId,
-          `EMBEDDING smoke failed (${error.code})`,
+          'MODEL_PROFILE_SAVED', 'model_profile', profile.profileId,
+          `${descriptor.role} candidate saved (generation ${profile.generation})`,
         );
-        return sendError(reply, 502, error.code);
+        return ModelProfileResponseSchema.parse({ profile });
+      } catch (error) {
+        if (error instanceof ModelProfileEndpointInvalid) return sendError(reply, 400, error.code);
+        if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
+          return sendError(reply, 404, error.code);
+        }
+        if (error instanceof ModelProfileGenerationConflict) return sendError(reply, 409, error.code);
+        throw error;
       }
-      if (error instanceof CognitionModelCallAborted) return sendError(reply, 409, error.code);
-      throw error;
-    }
-  });
+    });
 
-  app.post('/api/v1/model-profiles/embedding/activate', async (request, reply) => {
-    const parsed = ModelProfileActivateCommandSchema.safeParse(request.body);
-    if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
-    try {
-      const profile = await options.modelProfiles.activateModelProfile(parsed.data);
-      options.activityLog.record(
-        'MODEL_PROFILE_ACTIVATED',
-        'model_profile',
-        profile.profileId,
-        `EMBEDDING profile activated (generation ${profile.generation})`,
-      );
-      return ModelProfileResponseSchema.parse({ profile });
-    } catch (error) {
-      if (error instanceof ModelProfileUnknown) return sendError(reply, 404, error.code);
-      if (
-        error instanceof ModelProfileGenerationConflict ||
-        error instanceof ModelProfileVerificationStale
-      ) return sendError(reply, 409, error.code);
-      throw error;
-    }
-  });
+    app.post(`${basePath}/smoke`, async (request, reply) => {
+      const parsed = ModelProfileSmokeCommandSchema.safeParse(request.body);
+      if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
+      try {
+        const profile = await options.modelProfiles.smokeModelProfile({
+          ...parsed.data,
+          role: descriptor.role,
+        });
+        options.activityLog.record(
+          'MODEL_PROFILE_VERIFIED', 'model_profile', profile.profileId,
+          `${descriptor.role} smoke passed (generation ${profile.generation})`,
+        );
+        return ModelProfileResponseSchema.parse({ profile });
+      } catch (error) {
+        if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
+          return sendError(reply, 404, error.code);
+        }
+        if (
+          error instanceof ModelProfileGenerationConflict ||
+          error instanceof ModelProfileStateInvalid ||
+          error instanceof ModelCredentialMissing ||
+          error instanceof CognitionModelCallAborted
+        ) return sendError(reply, 409, error.code);
+        if (
+          error instanceof CognitionModelTransientFailure ||
+          error instanceof CognitionModelPermanentFailure
+        ) {
+          options.activityLog.record(
+            'MODEL_PROFILE_SMOKE_FAILED', 'model_profile', parsed.data.profileId,
+            `${descriptor.role} smoke failed (${error.code})`,
+          );
+          return sendError(reply, 502, error.code);
+        }
+        throw error;
+      }
+    });
+
+    app.post(`${basePath}/activate`, async (request, reply) => {
+      const parsed = ModelProfileActivateCommandSchema.safeParse(request.body);
+      if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
+      try {
+        const profile = await options.modelProfiles.activateModelProfile({
+          ...parsed.data,
+          role: descriptor.role,
+        });
+        options.activityLog.record(
+          'MODEL_PROFILE_ACTIVATED', 'model_profile', profile.profileId,
+          `${descriptor.role} profile activated (generation ${profile.generation})`,
+        );
+        return ModelProfileResponseSchema.parse({ profile });
+      } catch (error) {
+        if (error instanceof ModelProfileUnknown) return sendError(reply, 404, error.code);
+        if (
+          error instanceof ModelProfileGenerationConflict ||
+          error instanceof ModelProfileVerificationStale ||
+          error instanceof ModelProfileStateInvalid ||
+          error instanceof ModelContextCapabilityInsufficient
+        ) return sendError(reply, 409, error.code);
+        throw error;
+      }
+    });
+  }
 
   app.get('/api/v1/vector-index', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;

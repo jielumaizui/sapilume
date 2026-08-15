@@ -61,6 +61,7 @@ import {
   type ModelTransport,
 } from '../adapters/cognition-model/openai-compatible-adapter.js';
 import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
+import { OpenAiCompatibleRerankerAdapter } from '../adapters/remote-model/openai-compatible-reranker-adapter.js';
 import { type ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
 import { createCognitionModelResolver } from './cognition-model-resolver.js';
 import { ApplicationCommandRouter } from '../application/application-command-router.js';
@@ -294,6 +295,15 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     ...input,
     ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
   });
+  const rerankerAdapterFactory = (input: {
+    endpointUrl: string;
+    modelId: string;
+    credentialSecret: string | null;
+    destination: ModelDestinationPolicy;
+  }): OpenAiCompatibleRerankerAdapter => new OpenAiCompatibleRerankerAdapter({
+    ...input,
+    ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
+  });
   const modelProfiles = new ModelProfileService({
     userControl,
     dataLifecycle,
@@ -303,6 +313,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     distillationReserves: () => configurationCatalog.effectiveDistillationReserves(),
     cognitionAdapterFactory,
     embeddingAdapterFactory,
+    rerankerAdapterFactory,
   });
   const modelCredentialCleanup = new ModelCredentialCleanup({
     repository: modelProfileRepository,
@@ -497,12 +508,15 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const retrieval = buildRetrievalStack({
     databasePath: deps.databasePath,
     vectors: cognitionVectorGeneration,
+    cognition,
     dataLifecycle,
     profiles: () => userControl.listCognitionModelProfiles(),
     userId: () => userControl.getState().userId,
     credentials: deps.credentials,
-    credentialService: modelProfileCredentialService('EMBEDDING'),
-    adapterFactory: embeddingAdapterFactory,
+    embeddingCredentialService: modelProfileCredentialService('EMBEDDING'),
+    embeddingAdapterFactory,
+    rerankerCredentialService: modelProfileCredentialService('RERANKER'),
+    rerankerAdapterFactory,
   });
   const context = new Context({
     repository: new SqliteContextRepository(database),

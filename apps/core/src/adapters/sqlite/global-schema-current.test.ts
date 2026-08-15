@@ -20,6 +20,15 @@ const harness = createGlobalSchemaTestHarness();
 const { databaseAt, databaseAtVersion4, seedRun, temporaryDirectory } = harness;
 afterEach(harness.cleanup);
 
+const GLOBAL_MIGRATION_NAMES = [
+  'global_baseline', 'source_contract', 'cognition_context_contract', 'projection_hive_cache_contract',
+  'web_discovery_contract', 'garden_summary_contract', 'cognition_batch_head_contract', 'data_use_scope_v2_contract',
+  'source_representation_contract', 'native_locator_contract', 'directory_binding_contract', 'conversation_history_contract',
+  'human_readable_export_contract', 'role_aware_model_profile_contract', 'remote_model_data_use_contract', 'embedding_vector_generation',
+  'hybrid_retrieval_trace', 'conversation_episode_contract', 'cognition_consolidation_operation', 'semantic_relation_multi_head_merge',
+  'cognition_quality_moc', 'cognition_model_receipt_binding', 'retrieval_eligibility_snapshot', 'remote_reranker',
+] as const;
+
 describe('sapilume-global-v1 current schema', () => {
   it('creates one Project-free family and checksum ledger from a fresh database', () => {
     expect(createHash('sha256').update(
@@ -28,13 +37,13 @@ describe('sapilume-global-v1 current schema', () => {
     expect(basename(defaultMigrationsDir)).toBe('global-migrations');
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 23,
+      schema_version: 24,
     });
 
     const ledger = database.all<{
@@ -42,28 +51,8 @@ describe('sapilume-global-v1 current schema', () => {
       name: string;
       sha256: string;
     }>('SELECT version, name, sha256 FROM sl_schema_migrations ORDER BY version');
-    expect(ledger).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23].map((version) => {
-      const suffix = version === 1 ? 'global_baseline'
-        : version === 2 ? 'source_contract'
-          : version === 3 ? 'cognition_context_contract'
-            : version === 4 ? 'projection_hive_cache_contract'
-              : version === 5 ? 'web_discovery_contract'
-                : version === 6 ? 'garden_summary_contract'
-                  : version === 7 ? 'cognition_batch_head_contract'
-                    : version === 8 ? 'data_use_scope_v2_contract'
-                      : version === 9 ? 'source_representation_contract'
-                        : version === 10 ? 'native_locator_contract'
-                          : version === 11 ? 'directory_binding_contract'
-                            : version === 12 ? 'conversation_history_contract'
-                              : version === 13 ? 'human_readable_export_contract'
-                                : version === 14 ? 'role_aware_model_profile_contract'
-                                  : version === 15 ? 'remote_model_data_use_contract'
-                                    : version === 16 ? 'embedding_vector_generation'
-                                    : version === 17 ? 'hybrid_retrieval_trace'
-                                      : version === 18 ? 'conversation_episode_contract'
-                                        : version === 19 ? 'cognition_consolidation_operation'
-                                          : version === 20 ? 'semantic_relation_multi_head_merge' : version === 21
-                                            ? 'cognition_quality_moc' : version === 22 ? 'cognition_model_receipt_binding' : 'retrieval_eligibility_snapshot';
+    expect(ledger).toEqual(GLOBAL_MIGRATION_NAMES.map((suffix, index) => {
+      const version = index + 1;
       const name = `${String(version).padStart(4, '0')}_${suffix}.sql`;
       return {
         version,
@@ -427,7 +416,7 @@ describe('sapilume-global-v1 current schema', () => {
          ('operation-b', 'received', 10, 10, 10)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
     expect(database.all(
       `SELECT command_id, target_cognition_id, final_result, final_detail_code,
               finalized_at_ms IS NOT NULL AS finalized
@@ -624,7 +613,7 @@ describe('sapilume-global-v1 current schema', () => {
          latency_ms, status, error_code, created_at_ms
        ) VALUES ('model-call-1', 'operation-1', 1, 1, 0, 10, 'SUCCEEDED', NULL, 1)`,
     );
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.all(
       `SELECT profile_id, model_role, state, generation,

@@ -116,6 +116,9 @@ function harness() {
             vectorState: 'DISABLED_INDEX',
             relationCandidateCount: 0,
             relationState: candidateRefs.length === 0 ? 'NOT_USED_NO_SEEDS' : 'NOT_USED_NO_MATCHES',
+            rerankCandidateCount: 0,
+            rerankState: candidateRefs.length === 0 ? 'NOT_USED_NO_CANDIDATES' : 'DISABLED_PROFILE',
+            rerankReceipt: null,
           },
         };
       },

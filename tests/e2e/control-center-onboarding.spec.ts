@@ -354,6 +354,38 @@ test('global search exposes projection failure instead of presenting stale resul
   await context.close();
 });
 
+test('global search explains a discarded stale Reranker result while preserving local order', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await page.route((url) => url.pathname === '/api/v1/search', async (route) => {
+    const fetched = await routeFetchViaPage(page, route);
+    const body = fetched.body as {
+      cognitionRetrieval: {
+        trace: null | { rerankState: string; rerankCandidateCount: number };
+      };
+    };
+    if (body.cognitionRetrieval.trace === null) throw new Error('expected a live retrieval trace');
+    body.cognitionRetrieval.trace.rerankState = 'DISABLED_STALE';
+    body.cognitionRetrieval.trace.rerankCandidateCount = 1;
+    await route.fulfill({
+      status: fetched.status,
+      contentType: 'application/json',
+      body: JSON.stringify(body),
+    });
+  }, { times: 1 });
+
+  await page.getByRole('searchbox', { name: 'Global search' }).fill('rerank drift');
+  await expect(page.getByRole('status').filter({
+    hasText: 'Rerank eligibility changed; the remote result was discarded and the local order is preserved.',
+  })).toBeVisible();
+  await context.close();
+});
+
 test('the display cache recovers after a future external version without using old records', async ({
   browser,
 }: {

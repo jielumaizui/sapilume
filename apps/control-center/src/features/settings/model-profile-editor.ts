@@ -1,4 +1,5 @@
 import type { ModelProfileView } from '@sapilume/core/control-center/user-control-contract';
+import type { ModelRole } from '@sapilume/core/user-control-contract';
 
 export interface ModelProfileDraft {
   readonly endpointUrl: string;
@@ -6,6 +7,7 @@ export interface ModelProfileDraft {
   readonly inputBudgetTokens: string;
   readonly outputBudgetTokens: string;
   readonly dimension: string;
+  readonly candidateLimit: string;
   readonly timeoutMs: string;
   readonly credentialAction: 'keep' | 'set' | 'clear';
   readonly secret: string;
@@ -23,6 +25,7 @@ const EMPTY_DRAFT: ModelProfileDraft = {
   inputBudgetTokens: '4096',
   outputBudgetTokens: '1024',
   dimension: '1536',
+  candidateLimit: '50',
   timeoutMs: '30000',
   credentialAction: 'keep',
   secret: '',
@@ -31,7 +34,7 @@ const EMPTY_DRAFT: ModelProfileDraft = {
 /** Atomically derives every editable, non-secret fact from one server profile. */
 export function modelProfileEditor(
   profile: ModelProfileView | null,
-  role: 'LLM' | 'EMBEDDING' = 'LLM',
+  role: ModelRole = 'LLM',
 ): ModelProfileEditor {
   return {
     profile,
@@ -51,6 +54,9 @@ export function modelProfileEditor(
             dimension: profile.limits.kind === 'EMBEDDING'
               ? String(profile.limits.dimension)
               : EMPTY_DRAFT.dimension,
+            candidateLimit: profile.limits.kind === 'RERANKER'
+              ? String(profile.limits.candidateLimit)
+              : EMPTY_DRAFT.candidateLimit,
             timeoutMs: String(profile.limits.timeoutMs),
             credentialAction: 'keep',
             secret: '',
@@ -67,7 +73,7 @@ export function modelProfileEditor(
 export function refreshModelProfileEditor(
   editor: ModelProfileEditor,
   profile: ModelProfileView | null,
-  role: 'LLM' | 'EMBEDDING' = 'LLM',
+  role: ModelRole = 'LLM',
 ): ModelProfileEditor {
   return editor.dirty ? editor : modelProfileEditor(profile, role);
 }

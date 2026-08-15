@@ -15,6 +15,10 @@ import type {
 } from '../../modules/context/context-contract.js';
 import { ContextStateCorrupt } from '../../modules/context/context.js';
 import { retrievalEligibilityPredicate } from '../../modules/context/retrieval-eligibility-sql.js';
+import {
+  canonicalRetrievalRerankReceiptJson,
+  parseRetrievalRerankReceiptJson,
+} from '../../modules/context/retrieval-rerank-receipt.js';
 
 /** Context persistence plus its atomic final reads from canonical owner facts. */
 export class SqliteContextRepository implements ContextRepository {
@@ -135,8 +139,9 @@ export class SqliteContextRepository implements ContextRepository {
          pack_id, evaluated_at_ms, cognition_watermark, context_watermark,
          eligibility_digest, deletion_generation, eligible_count,
          rejection_counts_json, lexical_candidate_count, lexical_state,
-         vector_candidate_count, vector_state, relation_candidate_count, relation_state
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         vector_candidate_count, vector_state, relation_candidate_count, relation_state,
+         rerank_candidate_count, rerank_state, rerank_receipt_json
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       prepared.packId,
       prepared.retrievalTrace.evaluatedAtMs,
       Number(prepared.retrievalTrace.cognitionWatermark),
@@ -151,6 +156,11 @@ export class SqliteContextRepository implements ContextRepository {
       prepared.retrievalTrace.vectorState,
       prepared.retrievalTrace.relationCandidateCount,
       prepared.retrievalTrace.relationState,
+      prepared.retrievalTrace.rerankCandidateCount,
+      prepared.retrievalTrace.rerankState,
+      prepared.retrievalTrace.rerankReceipt === null
+        ? null
+        : canonicalRetrievalRerankReceiptJson(prepared.retrievalTrace.rerankReceipt),
     );
     for (const [ordinal, item] of prepared.items.entries()) {
       this.db.run(
@@ -263,6 +273,9 @@ export class SqliteContextRepository implements ContextRepository {
       vector_state: ContextPackExplanation['retrievalTrace']['vectorState'];
       relation_candidate_count: number;
       relation_state: ContextPackExplanation['retrievalTrace']['relationState'];
+      rerank_candidate_count: number;
+      rerank_state: ContextPackExplanation['retrievalTrace']['rerankState'];
+      rerank_receipt_json: string | null;
     }>(
       `SELECT pack.pack_id, pack.pack_identity, pack.run_id, pack.native_turn_id,
               pack.truncated, pack.evaluated_at_ms,
@@ -273,7 +286,8 @@ export class SqliteContextRepository implements ContextRepository {
               trace.eligible_count, trace.rejection_counts_json,
               trace.lexical_candidate_count, trace.lexical_state,
               trace.vector_candidate_count, trace.vector_state,
-              trace.relation_candidate_count, trace.relation_state
+              trace.relation_candidate_count, trace.relation_state,
+              trace.rerank_candidate_count, trace.rerank_state, trace.rerank_receipt_json
        FROM ct_context_packs AS pack
        JOIN ct_context_retrieval_traces AS trace ON trace.pack_id = pack.pack_id
        WHERE pack.pack_id = ? AND pack.invalidated_at_ms IS NULL`,
@@ -355,6 +369,11 @@ export class SqliteContextRepository implements ContextRepository {
         vectorState: pack.vector_state,
         relationCandidateCount: pack.relation_candidate_count,
         relationState: pack.relation_state,
+        rerankCandidateCount: pack.rerank_candidate_count,
+        rerankState: pack.rerank_state,
+        rerankReceipt: pack.rerank_receipt_json === null
+          ? null
+          : parseRetrievalRerankReceiptJson(pack.rerank_receipt_json),
       },
       decisions,
     };

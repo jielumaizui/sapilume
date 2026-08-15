@@ -4,7 +4,10 @@ import {
   ContextWorkerRequestSchema,
   ipcBytes,
 } from './context-worker-protocol.js';
-import { selectContextCandidates } from './context-worker-selection.js';
+import {
+  recheckContextCandidateSelection,
+  selectContextCandidates,
+} from './context-worker-selection.js';
 
 const databasePath = process.argv[2];
 if (databasePath === undefined || typeof process.send !== 'function') process.exit(64);
@@ -17,7 +20,9 @@ process.on('message', (message: unknown) => {
   if (!parsed.success) process.exit(65);
   busy = true;
   try {
-    const response = selectContextCandidates(db, parsed.data);
+    const response = parsed.data.kind === 'SELECT'
+      ? selectContextCandidates(db, parsed.data)
+      : recheckContextCandidateSelection(db, parsed.data);
     if (ipcBytes(response) > CONTEXT_WORKER_IPC_MAX_BYTES) process.exit(66);
     process.send?.(response, (error) => {
       busy = false;

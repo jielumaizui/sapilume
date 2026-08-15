@@ -647,6 +647,11 @@ export const STRINGS = {
     zh: '配置一个 OpenAI-compatible Embedding 端点，为本地认知索引生成向量。只接受 HTTPS 远程地址，保存后先用合成文本验证，再激活并单独授权真实内容与显式重建。',
     en: 'Configure an OpenAI-compatible Embedding endpoint for the local cognition index. Only HTTPS remote addresses are accepted; verify with synthetic text, then activate, grant real-content processing separately, and rebuild explicitly.',
   },
+  settingsRerankerTitle: { zh: 'Reranker 重排', en: 'Reranker ordering' },
+  settingsRerankerDescription: {
+    zh: '配置一个 OpenAI-compatible Reranker，只对已通过本地权限与删除校验的有界候选重排。远端只看到请求级匿名别名、查询和候选正文；失败时保留本地排序，不切换 provider。',
+    en: 'Configure an OpenAI-compatible Reranker that reorders only a bounded candidate set already cleared by local permission and deletion checks. The endpoint sees request-local aliases, the query, and candidate text only; failures preserve local ordering and never switch provider.',
+  },
   settingsModelEndpointLabel: { zh: '端点 URL', en: 'Endpoint URL' },
   settingsModelEndpointHint: {
     zh: '完整的 /v1/chat/completions 地址；不带查询、片段或用户信息。',
@@ -656,6 +661,16 @@ export const STRINGS = {
     zh: '完整的 /v1/embeddings 地址；不带查询、片段或用户信息。',
     en: 'Full /v1/embeddings URL; no query, fragment or user info.',
   },
+  settingsRerankerEndpointHint: {
+    zh: '完整的 /v1/rerank 地址；不带查询、片段或用户信息。',
+    en: 'Full /v1/rerank URL; no query, fragment or user info.',
+  },
+  settingsRerankerCandidateLimitLabel: { zh: '候选上限', en: 'Candidate limit' },
+  settingsRerankerGrantRequired: {
+    zh: '远程候选重排尚未授权；未授权时保留本地检索顺序：',
+    en: 'Remote candidate reranking is not authorized; local retrieval order remains active:',
+  },
+  settingsRerankerGrantAction: { zh: '授权远程重排', en: 'Grant remote reranking' },
   settingsEmbeddingDimensionLabel: { zh: '向量维度', en: 'Vector dimension' },
   settingsEmbeddingVectorLabel: { zh: '本地向量：', en: 'Local vectors: ' },
   settingsEmbeddingVectorFailure: { zh: '最近重建失败：{code}', en: 'Last rebuild failed: {code}' },
@@ -714,10 +729,6 @@ export const STRINGS = {
   settingsModelRemoteGranted: {
     zh: '远程处理已按当前 profile 与纪元授权。',
     en: 'Remote processing is granted for the current profile and generation.',
-  },
-  settingsModelRoleUnavailable: {
-    zh: '此角色在当前版本没有模型消费者，保持未配置；Reranker 设置随其首个真实消费者一同到来。',
-    en: 'This role has no model consumer in this build and stays unconfigured; its settings arrive with the first real consumer.',
   },
   settingsModelSmokeHint: {
     zh: '合成测试只发送内置标记文本，不读取也不发送任何真实对话或文件；激活不等于已授权远程数据用途。',

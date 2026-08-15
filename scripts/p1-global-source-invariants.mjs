@@ -63,6 +63,7 @@ export function analyzeSourceContract(files, isProductionPath) {
   const retrievalSnapshotMigration = files[
     'db/global-migrations/0023_retrieval_eligibility_snapshot.sql'
   ] ?? '';
+  const rerankerMigration = files['db/global-migrations/0024_remote_reranker.sql'] ?? '';
   const modelRoleContract = files['apps/core/src/modules/user-control/user-control-contract.ts'] ?? '';
   const modelAdapter = files['apps/core/src/adapters/cognition-model/openai-compatible-adapter.ts'] ?? '';
   const modelTransport = files['apps/core/src/adapters/remote-model/openai-compatible-transport.ts'] ?? '';
@@ -72,7 +73,17 @@ export function analyzeSourceContract(files, isProductionPath) {
   const vectorGeneration = files['apps/core/src/modules/context/cognition-vector-generation.ts'] ?? '';
   const vectorStore = files['apps/core/src/adapters/sqlite/cognition-vector-store.ts'] ?? '';
   const embeddingQueryStage = files['apps/core/src/modules/context/embedding-query-stage.ts'] ?? '';
+  const rerankerStage = files['apps/core/src/modules/context/reranker-stage.ts'] ?? '';
+  const rerankerAdapter = files[
+    'apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts'
+  ] ?? '';
+  const rerankerReceipt = files[
+    'apps/core/src/modules/context/retrieval-rerank-receipt.ts'
+  ] ?? '';
   const hybridSelector = files['apps/core/src/modules/context/hybrid-retrieval-selector.ts'] ?? '';
+  const retrievalDegradation = files[
+    'apps/control-center/src/app/retrieval-degradation.ts'
+  ] ?? '';
   const retrievalEligibility = files['apps/core/src/modules/context/retrieval-eligibility-sql.ts'] ?? '';
   const retrievalWorker = files[
     'apps/core/src/modules/context/worker/context-worker-selection.ts'
@@ -499,7 +510,7 @@ export function analyzeSourceContract(files, isProductionPath) {
           /z\.enum\(\['REMOTE'\]\)/.test(lifecycleContract),
         ownerWiring:
           /role: ModelRole/.test(modelProfileService) &&
-          /requireSupportedRole/.test(modelProfileService) &&
+          /rerankerAdapterFactory/.test(modelProfileService) &&
           /capabilityFingerprint/.test(modelProfileService) &&
           /postOpenAiCompatibleJson/.test(modelAdapter) &&
           /MODEL_DESTINATION_DRIFT/.test(modelTransport) &&
@@ -529,22 +540,27 @@ export function analyzeSourceContract(files, isProductionPath) {
           return {
             httpSurface:
               /app\.get\('\/api\/v1\/model-profiles'/.test(userControlRoutes) &&
-              /app\.put\('\/api\/v1\/model-profiles\/llm'/.test(userControlRoutes) &&
-              /app\.post\('\/api\/v1\/model-profiles\/llm\/smoke'/.test(userControlRoutes) &&
-              /app\.post\('\/api\/v1\/model-profiles\/llm\/activate'/.test(userControlRoutes) &&
+              /MODEL_PROFILE_ROUTES/.test(userControlRoutes) &&
+              /segment: 'llm'/.test(userControlRoutes) &&
+              /segment: 'embedding'/.test(userControlRoutes) &&
+              /segment: 'reranker'/.test(userControlRoutes) &&
+              /app\.put\(basePath/.test(userControlRoutes) &&
+              /app\.post\(`\$\{basePath\}\/smoke`/.test(userControlRoutes) &&
+              /app\.post\(`\$\{basePath\}\/activate`/.test(userControlRoutes) &&
               /ModelProfilesOverviewResponseSchema/.test(userControlRoutes) &&
               !/localProcessingGranted/.test(userControlRoutes) &&
               getZeroWrite,
             webSurface:
               /ModelRolesPanel/.test(settingsPage) &&
-              /ModelRoleUnavailableCard/.test(settingsPage) &&
+              !/ModelRoleUnavailableCard/.test(settingsPage) &&
               /modelProfilesOverview/.test(
                 files['apps/control-center/src/api/user-control-client.ts'] ?? '',
               ) &&
               /app\.get\('\/api\/v1\/model-profiles'/.test(userControlRoutes) &&
               /role="EMBEDDING"/.test(settingsPage) &&
               /role="RERANKER"/.test(settingsPage) &&
-              /settingsModelRoleUnavailable/.test(i18nMessages) &&
+              /settingsRerankerGrantRequired/.test(i18nMessages) &&
+              !/settingsModelRoleUnavailable/.test(i18nMessages) &&
               !/settingsModelLocalGrant/.test(i18nMessages) &&
               !/localProcessingGranted/.test(modelCard) &&
               /destination\.host/.test(modelCard),
@@ -583,11 +599,13 @@ export function analyzeSourceContract(files, isProductionPath) {
         httpWeb:
           /modelDestinationFingerprint\(profile\.destination\)/.test(dataLifecycleRoutes) &&
           /modelPurposesForProfileRole\(profile\.role\)/.test(dataLifecycleRoutes) &&
-          /EMBEDDING_INDEX_MODEL_PURPOSE/.test(dataLifecycleRoutes) &&
-          /modelRole: 'LLM'/.test(modelCard) &&
-          /modelPurpose: 'COGNITION_INTERPRETATION'/.test(modelCard) &&
-          /modelRole: 'EMBEDDING'/.test(modelCard) &&
-          /'EMBEDDING_INDEX' \| 'EMBEDDING_QUERY'/.test(modelCard) &&
+          /EMBEDDING_INDEX_MODEL_PURPOSE/.test(modelProfileService) &&
+          /RERANKER: \[RERANK_MODEL_PURPOSE\]/.test(modelProfileService) &&
+          /modelRole: 'LLM' as const/.test(modelCard) &&
+          /modelRole: 'RERANKER' as const/.test(modelCard) &&
+          /modelRole: 'EMBEDDING' as const/.test(modelCard) &&
+          /\| 'EMBEDDING_INDEX'/.test(modelCard) &&
+          /\| 'EMBEDDING_QUERY'/.test(modelCard) &&
           /modelPurpose: purpose/.test(modelCard) &&
           /destinationFingerprint: profile\.destinationFingerprint/.test(modelCard),
         modelIdentity:
@@ -624,9 +642,10 @@ export function analyzeSourceContract(files, isProductionPath) {
           /item\.revision_id IN \(SELECT CAST\(value AS TEXT\) FROM json_each\(\?\)\)/.test(vectorStore) &&
           /DELETE FROM app_cognition_vector_generations/.test(backupRestore),
         httpWeb:
-          /model-profiles\/embedding/.test(userControlRoutes) &&
+          /MODEL_PROFILE_ROUTES/.test(userControlRoutes) &&
+          /segment: 'embedding'/.test(userControlRoutes) &&
           /vector-index\/rebuild/.test(userControlRoutes) &&
-          /saveEmbeddingModelProfile/.test(
+          /saveModelProfile/.test(
             files['apps/control-center/src/api/user-control-client.ts'] ?? '',
           ) &&
           /role="EMBEDDING"/.test(settingsPage) &&
@@ -658,7 +677,7 @@ export function analyzeSourceContract(files, isProductionPath) {
           /EMBEDDING_QUERY_MODEL_PURPOSE/.test(embeddingQueryStage) &&
           (embeddingQueryStage.match(/this\.sameAccess\(/g)?.length ?? 0) >= 2 &&
           /sameVectorAdmission\(current, admission\)/.test(embeddingQueryStage) &&
-          /EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE/.test(dataLifecycleRoutes),
+          /EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE/.test(modelProfileService),
         filterFirstSelector:
           /consumer: z\.literal\('CONTEXT'\)/.test(retrievalProtocol) &&
           /consumer: z\.literal\('GLOBAL_SEARCH'\)/.test(retrievalProtocol) &&
@@ -685,7 +704,8 @@ export function analyzeSourceContract(files, isProductionPath) {
           /cognitionRetrieval/.test(globalDiscovery) &&
           /INDEX_STALE/.test(globalDiscovery) &&
           /retrievalDegradationMessage/.test(files['apps/control-center/src/app/AppShell.tsx'] ?? '') &&
-          /DISABLED_CAPACITY/.test(files['apps/control-center/src/app/AppShell.tsx'] ?? '') &&
+          /DISABLED_CAPACITY/.test(retrievalDegradation) &&
+          /DISABLED_PROVENANCE/.test(retrievalDegradation) &&
           !/provider fallback/i.test(`${embeddingQueryStage}\n${hybridSelector}\n${retrievalWorker}`),
         performance:
           /test:performance:p2-hybrid/.test(defaultPerformanceRunner) &&
@@ -696,7 +716,40 @@ export function analyzeSourceContract(files, isProductionPath) {
           /CONTEXT_WORKER_IPC_MAX_BYTES/.test(hybridPerformance) &&
           /eligibleCount: 9_999/.test(hybridPerformance) &&
           /installRelationFanout\(db, 320\)/.test(hybridPerformance) &&
-          /relationCandidateCount/.test(hybridPerformance),
+          /relationCandidateCount/.test(hybridPerformance) &&
+          (hybridPerformance.match(/pool\.recheck\(/g)?.length ?? 0) === 2 &&
+          /rechecks\.durationMs\)\.toBeLessThan\(500\)/.test(hybridPerformance),
+      },
+      rerankerContract: {
+        migration:
+          /model_role TEXT NOT NULL CHECK \(model_role IN \('LLM', 'EMBEDDING', 'RERANKER'\)\)/.test(rerankerMigration) &&
+          /rerank_state TEXT NOT NULL/.test(rerankerMigration) &&
+          /UNAVAILABLE_HISTORICAL/.test(rerankerMigration) &&
+          /schema_version = 24/.test(rerankerMigration),
+        exactGrantAndEligibilityFence:
+          /exactEligibleDataUseGrant\(eligibility\)/.test(rerankerStage) &&
+          (rerankerStage.match(/this\.recheck\(input\.recheckEligibility\)/g)?.length ?? 0) === 2 &&
+          /kind: z\.literal\('RECHECK'\)/.test(retrievalProtocol) &&
+          /recheckContextCandidateSelection/.test(retrievalWorker) &&
+          /owner\.watermark !== request\.cognitionWatermark/.test(retrievalWorker) &&
+          /owner\.context_watermark !== request\.contextWatermark/.test(retrievalWorker) &&
+          /exactCandidateRefsEligible/.test(retrievalWorker) &&
+          !/selectedAtMs/.test(retrievalProtocol) &&
+          /recheckEligibility: \(\) =>/.test(hybridSelector),
+        opaqueRemoteContract:
+          /postOpenAiCompatibleJson/.test(rerankerAdapter) &&
+          /MODEL_IDENTITY_DRIFT/.test(rerankerAdapter) &&
+          /returnedAliases\.some\(\(alias\) => !aliases\.has\(alias\)\)/.test(rerankerAdapter) &&
+          /right\.relevance_score - left\.relevance_score/.test(rerankerAdapter) &&
+          /canonicalJson\(/.test(rerankerReceipt) &&
+          /canonicalJson\(/.test(rerankerStage),
+        webAndNoFallback:
+          /segment: 'reranker'/.test(userControlRoutes) &&
+          /role="RERANKER"/.test(settingsPage) &&
+          /settingsRerankerGrantRequired/.test(i18nMessages) &&
+          /RERANK_MESSAGES\[trace\.rerankState\]/.test(retrievalDegradation) &&
+          !/ModelRoleUnavailableCard/.test(settingsPage) &&
+          !/provider fallback/i.test(`${rerankerAdapter}\n${rerankerStage}\n${hybridSelector}`),
       },
     };
 }

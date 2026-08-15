@@ -15,6 +15,7 @@ import {
 } from './route-registry';
 import { pathForRoute } from './route-paths';
 import { writeInspectorDescriptor, type InspectorDescriptor } from '../inspector/inspector-model';
+import { retrievalDegradationMessage } from './retrieval-degradation';
 import styles from './app-shell.module.css';
 
 const GROUP_ORDER: readonly NavigationGroup[] = ['today', 'cognition', 'run', 'system'];
@@ -77,23 +78,6 @@ function searchProjectionState(response: GlobalSearchResponse | null) {
   if (states.includes('DEGRADED')) return 'DEGRADED';
   if (states.includes('UPDATING')) return 'UPDATING';
   return 'CURRENT';
-}
-
-function retrievalDegradationMessage(
-  trace: GlobalSearchResponse['cognitionRetrieval']['trace'],
-  locale: 'zh' | 'en',
-): string | null {
-  if (trace === null || trace.vectorState === 'USED') return null;
-  const messages = {
-    DISABLED_EMPTY_QUERY: ['查询没有可检索词；未使用向量阶段。', 'The query had no retrieval terms; the vector stage was not used.'],
-    DISABLED_PERMISSION: ['未授权远程查询向量；当前使用本地词法与关系检索。', 'Remote query embedding is not authorized; local lexical and relation retrieval remain active.'],
-    DISABLED_INDEX: ['没有可用的当前向量索引；当前使用本地词法与关系检索。', 'No current vector index is available; local lexical and relation retrieval remain active.'],
-    DISABLED_FAILURE: ['远程查询向量失败；当前使用本地词法与关系检索。', 'Remote query embedding failed; local lexical and relation retrieval remain active.'],
-    DISABLED_STALE: ['向量资格已变化；当前使用本地词法与关系检索。', 'Vector eligibility changed; local lexical and relation retrieval remain active.'],
-    DISABLED_CAPACITY: ['合资格集合超过本地向量查询上限；当前使用本地词法与关系检索。', 'The eligible set exceeds the local vector-query bound; local lexical and relation retrieval remain active.'],
-    UNAVAILABLE_HISTORICAL: ['历史检索阶段不可追溯。', 'Historical retrieval stages are unavailable.'],
-  } as const;
-  return messages[trace.vectorState][locale === 'zh' ? 0 : 1];
 }
 
 export function AppShell() {

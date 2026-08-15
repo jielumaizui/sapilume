@@ -13,6 +13,7 @@ import {
   CODEX_PLUGIN_ID,
   CODEX_PLUGIN_NAME,
 } from '../gateway/local-agent-gateway/codex-plugin-identity.js';
+import { canonicalJson } from '../support/canonical-json.js';
 
 /**
  * Reads the exact TOML sections Sapilume's installer asks Codex to write.
@@ -93,23 +94,9 @@ export interface CodexPluginExpectation {
   readonly bridgeMainPath: string;
 }
 
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(canonicalize);
-  }
-  if (typeof value === 'object' && value !== null) {
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, child]) => [key, canonicalize(child)]),
-    );
-  }
-  return value;
-}
-
 function definitionDigest(definition: unknown): string {
   return `sha256:${createHash('sha256')
-    .update(JSON.stringify(canonicalize(definition)), 'utf8')
+    .update(canonicalJson(definition), 'utf8')
     .digest('hex')}`;
 }
 

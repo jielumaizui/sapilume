@@ -3,6 +3,7 @@ import {
   ModelDestinationPolicySchema,
   ModelProfileLimitsSchema,
   ModelRoleSchema,
+  RERANKER_CANDIDATE_LIMIT_MAX,
 } from '../../../modules/user-control/user-control-contract.js';
 
 export {
@@ -109,7 +110,7 @@ export const ModelProfileViewSchema = z
     /** Active only: exact remote model-processing purposes granted (null otherwise). */
     remoteProcessingGrants: z.array(z.enum([
       'COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION',
-      'EMBEDDING_INDEX', 'EMBEDDING_QUERY',
+      'EMBEDDING_INDEX', 'EMBEDDING_QUERY', 'RERANK',
     ])).max(3).nullable(),
     createdAtMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),
@@ -181,6 +182,15 @@ export const EmbeddingModelProfilePutCommandSchema = ModelProfileCommandBaseSche
   .strict()
   .superRefine(requireProfileCasPair);
 export type EmbeddingModelProfilePutCommand = z.infer<typeof EmbeddingModelProfilePutCommandSchema>;
+
+export const RerankerModelProfilePutCommandSchema = ModelProfileCommandBaseSchema
+  .extend({
+    candidateLimit: z.number().int().min(1).max(RERANKER_CANDIDATE_LIMIT_MAX),
+    timeoutMs: z.number().int().min(1_000).max(120_000),
+  })
+  .strict()
+  .superRefine(requireProfileCasPair);
+export type RerankerModelProfilePutCommand = z.infer<typeof RerankerModelProfilePutCommandSchema>;
 
 /** Synthetic smoke: only built-in synthetic text ever leaves the process. */
 export const ModelProfileSmokeCommandSchema = z

@@ -796,8 +796,8 @@ describe('vertical clients F1-02 commands', () => {
     vi.stubGlobal('fetch', request);
     const client = makeClients().userControl;
 
-    const profile = await client.saveLlmModelProfile({
-      profileId: 'profile-1',
+    const profile = await client.saveModelProfile({
+      role: 'LLM', profileId: 'profile-1',
       expectedGeneration: 1,
       endpointUrl: 'https://models.example.com/v1/chat/completions',
       modelId: 'qwen3',
@@ -1055,7 +1055,7 @@ describe('vertical clients F1-02 commands', () => {
             },
             eligibleCount: 1, lexicalCandidateCount: 1, lexicalState: 'USED',
             vectorCandidateCount: 0, vectorState: 'DISABLED_INDEX',
-            relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES',
+            relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES', rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE', rerankReceipt: null,
           },
           decisions: [{
             cognitionId: 'cognition-1',

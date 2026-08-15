@@ -372,6 +372,7 @@ describe('Project-free connector v13 wire', () => {
         vectorCandidateCount: 0,
         vectorState: 'DISABLED_INDEX',
         relationCandidateCount: 0, relationState: 'NOT_USED_NO_SEEDS',
+        rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE', rerankReceipt: null,
       },
       decisions: [],
     } as const;

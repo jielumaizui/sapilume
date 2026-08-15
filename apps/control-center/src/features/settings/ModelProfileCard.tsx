@@ -3,11 +3,16 @@ import type {
   ModelProfileView,
   VectorIndexStatusResponse,
 } from '@sapilume/core/control-center/user-control-contract';
-import type { Locale } from '@sapilume/core/user-control-contract';
+import {
+  RERANKER_CANDIDATE_LIMIT_MAX,
+  type Locale,
+  type ModelRole,
+} from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
 import { userControlClient } from '../../api/user-control-client';
 import { translate as t } from '../../i18n';
+import type { StringKey } from '../../i18n';
 import {
   editModelProfileDraft,
   modelProfileEditor,
@@ -16,13 +21,36 @@ import {
 } from './model-profile-editor';
 import styles from './settings.module.css';
 
+const MODEL_ROLE_COPY = {
+  LLM: {
+    title: 'settingsModelTitle', description: 'settingsModelDescription',
+    endpointHint: 'settingsModelEndpointHint',
+    endpointPlaceholder: 'https://models.example.com/v1/chat/completions',
+  },
+  EMBEDDING: {
+    title: 'settingsEmbeddingTitle', description: 'settingsEmbeddingDescription',
+    endpointHint: 'settingsEmbeddingEndpointHint',
+    endpointPlaceholder: 'https://models.example.com/v1/embeddings',
+  },
+  RERANKER: {
+    title: 'settingsRerankerTitle', description: 'settingsRerankerDescription',
+    endpointHint: 'settingsRerankerEndpointHint',
+    endpointPlaceholder: 'https://models.example.com/v1/rerank',
+  },
+} satisfies Record<ModelRole, {
+  title: StringKey;
+  description: StringKey;
+  endpointHint: StringKey;
+  endpointPlaceholder: string;
+}>;
+
 /**
  * Functional remote model role card: the shared surface with a 3px
  * sky semantic bar and a text+icon state badge. The user walks candidate →
  * synthetic smoke → activate; failures render in place; the secret is
  * write-only; an active profile explains its exact remote grant requirement
  * and the frozen destination. Embedding also exposes its explicit local
- * generation rebuild; RERANKER remains unavailable until its first consumer.
+ * generation rebuild.
  */
 export function ModelProfileCard({
   locale,
@@ -30,7 +58,7 @@ export function ModelProfileCard({
   initialProfile,
 }: {
   locale: Locale;
-  role: 'LLM' | 'EMBEDDING';
+  role: ModelRole;
   initialProfile: ModelProfileView | null;
 }) {
   const [editor, setEditor] = useState(() => modelProfileEditor(initialProfile, role));
@@ -97,14 +125,22 @@ export function ModelProfileCard({
         timeoutMs: Number(draft.timeoutMs),
       };
       const next = role === 'LLM'
-        ? await userControlClient.saveLlmModelProfile({
+        ? await userControlClient.saveModelProfile({
+            role,
             ...common,
             inputBudgetTokens: Number(draft.inputBudgetTokens),
             outputBudgetTokens: Number(draft.outputBudgetTokens),
           })
-        : await userControlClient.saveEmbeddingModelProfile({
+        : role === 'EMBEDDING'
+          ? await userControlClient.saveModelProfile({
+            role,
             ...common,
             dimension: Number(draft.dimension),
+          })
+          : await userControlClient.saveModelProfile({
+            role,
+            ...common,
+            candidateLimit: Number(draft.candidateLimit),
           });
       setEditor(modelProfileEditor(next, role));
       setNotice(t('settingsModelSaved', locale));
@@ -115,15 +151,10 @@ export function ModelProfileCard({
       if (profile === null) return;
       setEditor(
         modelProfileEditor(
-          await (role === 'LLM'
-            ? userControlClient.smokeLlmModelProfile({
-                profileId: profile.profileId,
-                expectedGeneration: profile.generation,
-              })
-            : userControlClient.smokeEmbeddingModelProfile({
-                profileId: profile.profileId,
-                expectedGeneration: profile.generation,
-              })),
+          await userControlClient.smokeModelProfile(role, {
+            profileId: profile.profileId,
+            expectedGeneration: profile.generation,
+          }),
           role,
         ),
       );
@@ -135,22 +166,21 @@ export function ModelProfileCard({
       if (profile === null) return;
       setEditor(
         modelProfileEditor(
-          await (role === 'LLM'
-            ? userControlClient.activateLlmModelProfile({
-                profileId: profile.profileId,
-                expectedGeneration: profile.generation,
-              })
-            : userControlClient.activateEmbeddingModelProfile({
-                profileId: profile.profileId,
-                expectedGeneration: profile.generation,
-              })),
+          await userControlClient.activateModelProfile(role, {
+            profileId: profile.profileId,
+            expectedGeneration: profile.generation,
+          }),
           role,
         ),
       );
       setNotice(t('settingsModelActivated', locale));
     });
 
-  const grantProcessing = (purpose: 'COGNITION_INTERPRETATION' | 'EMBEDDING_INDEX' | 'EMBEDDING_QUERY') =>
+  const grantProcessing = (purpose:
+    | 'COGNITION_INTERPRETATION'
+    | 'EMBEDDING_INDEX'
+    | 'EMBEDDING_QUERY'
+    | 'RERANK') =>
     run(`grant-${purpose}`, async () => {
       if (profile === null) return;
       const common = {
@@ -159,20 +189,17 @@ export function ModelProfileCard({
         profileGeneration: profile.generation,
         destinationFingerprint: profile.destinationFingerprint,
       } as const;
-      await (purpose === 'COGNITION_INTERPRETATION'
-        ? dataLifecycleClient.grantDataUse('MODEL_PROCESSING', {
-            ...common,
-            modelRole: 'LLM',
-            modelPurpose: 'COGNITION_INTERPRETATION',
-          })
-        : dataLifecycleClient.grantDataUse('MODEL_PROCESSING', {
-            ...common,
-            modelRole: 'EMBEDDING',
-            modelPurpose: purpose,
-          }));
-      const refreshed = role === 'LLM'
-        ? await userControlClient.llmModelProfile()
-        : await userControlClient.embeddingModelProfile();
+      const processingScope = purpose === 'COGNITION_INTERPRETATION'
+        ? { modelRole: 'LLM' as const, modelPurpose: purpose }
+        : purpose === 'RERANK'
+          ? { modelRole: 'RERANKER' as const, modelPurpose: purpose }
+          : { modelRole: 'EMBEDDING' as const, modelPurpose: purpose };
+      if (processingScope.modelRole !== role) throw new Error('model purpose does not belong to this role');
+      await dataLifecycleClient.grantDataUse('MODEL_PROCESSING', {
+        ...common,
+        ...processingScope,
+      });
+      const refreshed = await userControlClient.modelProfile(role);
       setEditor(modelProfileEditor(refreshed, role));
       if (role === 'EMBEDDING') {
         setVectorStatus(await userControlClient.vectorIndexStatus());
@@ -202,9 +229,13 @@ export function ModelProfileCard({
   const interpretationGranted = profile?.remoteProcessingGrants?.includes('COGNITION_INTERPRETATION') ?? false;
   const embeddingIndexGranted = profile?.remoteProcessingGrants?.includes('EMBEDDING_INDEX') ?? false;
   const embeddingQueryGranted = profile?.remoteProcessingGrants?.includes('EMBEDDING_QUERY') ?? false;
+  const rerankGranted = profile?.remoteProcessingGrants?.includes('RERANK') ?? false;
   const allPurposesGranted = role === 'LLM'
     ? interpretationGranted
-    : embeddingIndexGranted && embeddingQueryGranted;
+    : role === 'EMBEDDING'
+      ? embeddingIndexGranted && embeddingQueryGranted
+      : rerankGranted;
+  const copy = MODEL_ROLE_COPY[role];
 
   return (
     <section
@@ -218,25 +249,23 @@ export function ModelProfileCard({
         <h2 id={`model-profile-heading-${role.toLowerCase()}`}>
           <span className={styles.modelRoleName}>{role}</span>{' '}
           <span className={styles.modelRoleTitle}>
-            {t(role === 'LLM' ? 'settingsModelTitle' : 'settingsEmbeddingTitle', locale)}
+            {t(copy.title, locale)}
           </span>
         </h2>
-        <p>{t(role === 'LLM' ? 'settingsModelDescription' : 'settingsEmbeddingDescription', locale)}</p>
+        <p>{t(copy.description, locale)}</p>
       </div>
       <div className={styles.preferenceGrid}>
         <label>
             <span>{t('settingsModelEndpointLabel', locale)}</span>
             <small>{t(
-              role === 'LLM' ? 'settingsModelEndpointHint' : 'settingsEmbeddingEndpointHint',
+              copy.endpointHint,
               locale,
             )}</small>
             <input
               aria-label={t('settingsModelEndpointLabel', locale)}
               type="text"
               value={draft.endpointUrl}
-              placeholder={role === 'LLM'
-                ? 'https://models.example.com/v1/chat/completions'
-                : 'https://models.example.com/v1/embeddings'}
+              placeholder={copy.endpointPlaceholder}
               onChange={(event) => edit('endpointUrl', event.target.value)}
             />
         </label>
@@ -305,7 +334,7 @@ export function ModelProfileCard({
               onChange={(event) => edit('outputBudgetTokens', event.target.value)}
             />
         </label>
-        </> : (
+        </> : role === 'EMBEDDING' ? (
           <label>
             <span>{t('settingsEmbeddingDimensionLabel', locale)}</span>
             <input
@@ -316,6 +345,19 @@ export function ModelProfileCard({
               step={1}
               value={draft.dimension}
               onChange={(event) => edit('dimension', event.target.value)}
+            />
+          </label>
+        ) : (
+          <label>
+            <span>{t('settingsRerankerCandidateLimitLabel', locale)}</span>
+            <input
+              aria-label={t('settingsRerankerCandidateLimitLabel', locale)}
+              type="number"
+              min={1}
+              max={RERANKER_CANDIDATE_LIMIT_MAX}
+              step={1}
+              value={draft.candidateLimit}
+              onChange={(event) => edit('candidateLimit', event.target.value)}
             />
           </label>
         )}
@@ -394,6 +436,17 @@ export function ModelProfileCard({
                 {t('settingsEmbeddingIndexGrantRequired', locale)}{' '}
                 <button type="button" disabled={busy !== null} onClick={() => void grantProcessing('EMBEDDING_INDEX')}>
                   {t('settingsEmbeddingIndexGrantAction', locale)}
+                </button>
+              </p>
+            ) : null}
+            {role === 'RERANKER' &&
+            profile !== null &&
+            profile.state === 'active' &&
+            !rerankGranted ? (
+              <p className={styles.scopeHint} data-testid="reranker-grant-required">
+                {t('settingsRerankerGrantRequired', locale)}{' '}
+                <button type="button" disabled={busy !== null} onClick={() => void grantProcessing('RERANK')}>
+                  {t('settingsRerankerGrantAction', locale)}
                 </button>
               </p>
             ) : null}

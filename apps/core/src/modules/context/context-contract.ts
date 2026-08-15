@@ -56,6 +56,10 @@ export interface ContextCandidateSelection {
   readonly retrievalTrace: LiveRetrievalTrace;
 }
 
+export interface PreRerankCandidateSelection extends Omit<ContextCandidateSelection, 'retrievalTrace'> {
+  readonly retrievalTrace: PreRerankRetrievalTrace;
+}
+
 export type RetrievalVectorState =
   | 'USED'
   | 'DISABLED_EMPTY_QUERY'
@@ -77,6 +81,28 @@ export type RetrievalRelationState =
   | 'NOT_USED_NO_SEEDS'
   | 'NOT_USED_NO_MATCHES'
   | 'UNAVAILABLE_HISTORICAL';
+
+export type RetrievalRerankState =
+  | 'USED'
+  | 'NOT_USED_NO_CANDIDATES'
+  | 'NOT_USED_EMPTY_QUERY'
+  | 'DISABLED_PROFILE'
+  | 'DISABLED_PERMISSION'
+  | 'DISABLED_PROVENANCE'
+  | 'DISABLED_DEADLINE'
+  | 'DISABLED_FAILURE'
+  | 'DISABLED_STALE'
+  | 'UNAVAILABLE_HISTORICAL';
+
+export interface RetrievalRerankReceipt {
+  readonly profileId: string;
+  readonly profileGeneration: number;
+  readonly permissionId: string;
+  readonly permissionGeneration: number;
+  readonly destinationFingerprint: string;
+  readonly capabilityFingerprint: string;
+  readonly candidateDigest: string;
+}
 
 export interface RetrievalEligibilityRejectionCounts {
   readonly DELIVERY_DENIED: number;
@@ -105,6 +131,9 @@ export interface RetrievalTrace {
   readonly vectorState: RetrievalVectorState;
   readonly relationCandidateCount: number;
   readonly relationState: RetrievalRelationState;
+  readonly rerankCandidateCount: number;
+  readonly rerankState: RetrievalRerankState;
+  readonly rerankReceipt: RetrievalRerankReceipt | null;
 }
 
 export interface LiveRetrievalTrace extends Omit<
@@ -122,7 +151,13 @@ export interface LiveRetrievalTrace extends Omit<
   readonly lexicalState: Exclude<RetrievalLexicalState, 'UNAVAILABLE_HISTORICAL'>;
   readonly vectorState: LiveRetrievalVectorState;
   readonly relationState: Exclude<RetrievalRelationState, 'UNAVAILABLE_HISTORICAL'>;
+  readonly rerankState: Exclude<RetrievalRerankState, 'UNAVAILABLE_HISTORICAL'>;
 }
+
+export type PreRerankRetrievalTrace = Omit<
+  LiveRetrievalTrace,
+  'rerankCandidateCount' | 'rerankState' | 'rerankReceipt'
+>;
 
 export interface ContextCandidateSelectorPort {
   select(input: {

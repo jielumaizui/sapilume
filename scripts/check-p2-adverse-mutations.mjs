@@ -1,22 +1,5 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import {
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { runP2AdverseMutationGate } from './p2-adverse-mutation-runner.mjs';
 
-const repoRoot = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
-const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 const mutations = [
   {
     name: 'directory post-read identity',
@@ -75,7 +58,7 @@ const mutations = [
   },
   {
     name: 'embedding role limits',
-    target: 'db/global-migrations/0016_embedding_vector_generation.sql',
+    target: 'db/global-migrations/0024_remote_reranker.sql',
     search: "      model_role = 'EMBEDDING'\n      AND json_extract(limits_json, '$.kind') = 'EMBEDDING'",
     replacement: "      model_role = 'LLM'\n      AND json_extract(limits_json, '$.kind') = 'EMBEDDING'",
     suite: 'src/application/model-profiles.test.ts',
@@ -89,10 +72,31 @@ const mutations = [
   },
   {
     name: 'embedding role purpose binding',
-    target: 'apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts',
-    search: "if (role === 'EMBEDDING') return [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE];",
-    replacement: "if (role === 'EMBEDDING') return [EMBEDDING_INDEX_MODEL_PURPOSE];",
+    target: 'apps/core/src/application/model-profiles.ts',
+    search: '  EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE],',
+    replacement: '  EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE],',
     suite: 'src/adapters/loopback-http/data-lifecycle-model-purpose.test.ts',
+  },
+  {
+    name: 'reranker role purpose binding',
+    target: 'apps/core/src/application/model-profiles.ts',
+    search: '  RERANKER: [RERANK_MODEL_PURPOSE],',
+    replacement: '  RERANKER: [],',
+    suite: 'src/adapters/loopback-http/data-lifecycle-model-purpose.test.ts',
+  },
+  {
+    name: 'exact model grant ambiguity rejection',
+    target: 'apps/core/src/modules/data-lifecycle/data-lifecycle.ts',
+    search: 'eligibility.eligible && eligibility.matchedGrants.length === 1',
+    replacement: 'eligibility.eligible && eligibility.matchedGrants.length > 0',
+    suite: 'src/modules/cognition/cognition-model-permission.test.ts',
+  },
+  {
+    name: 'exact model grant creation generation',
+    target: 'apps/core/src/modules/data-lifecycle/data-lifecycle.ts',
+    search: '? (eligibility.matchedGrants[0] ?? null)',
+    replacement: '? ({ ...eligibility.matchedGrants[0]!, generation: eligibility.generation })',
+    suite: 'src/modules/context/embedding-query-stage.test.ts',
   },
   {
     name: 'vector head watermark fence',
@@ -224,6 +228,96 @@ const mutations = [
     suite: 'src/modules/context/embedding-query-stage.test.ts',
   },
   {
+    name: 'reranker pre-egress owner eligibility fence',
+    target: 'apps/core/src/modules/context/reranker-stage.ts',
+    search: `    const preEgress = await this.recheck(input.recheckEligibility);
+    if (preEgress !== 'CURRENT') return this.preserveLocalOrder(input.selection, preEgress);`,
+    replacement: `    const preEgress = 'CURRENT' as const;
+    void input.recheckEligibility;`,
+    suite: 'src/modules/context/reranker-stage.test.ts',
+  },
+  {
+    name: 'reranker post-egress owner eligibility fence',
+    target: 'apps/core/src/modules/context/reranker-stage.ts',
+    search: `      const postEgress = await this.recheck(input.recheckEligibility);
+      if (postEgress !== 'CURRENT') {
+        return this.preserveLocalOrder(input.selection, postEgress, candidates.length, receipt);
+      }`,
+    replacement: `      const postEgress = 'CURRENT' as const;`,
+    suite: 'src/modules/context/reranker-stage.test.ts',
+  },
+  {
+    name: 'reranker score is the order owner',
+    target: 'apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts',
+    search: 'right.relevance_score - left.relevance_score ||',
+    replacement: '0 ||',
+    suite: 'src/adapters/remote-model/openai-compatible-reranker-adapter.test.ts',
+  },
+  {
+    name: 'reranker exact response alias set',
+    target: 'apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts',
+    search: '      returnedAliases.some((alias) => !aliases.has(alias))',
+    replacement: '      false',
+    suite: 'src/adapters/remote-model/openai-compatible-reranker-adapter.test.ts',
+  },
+  {
+    name: 'reranker canonical receipt owner',
+    target: 'apps/core/src/modules/context/retrieval-rerank-receipt.ts',
+    search: '  return canonicalJson({',
+    replacement: '  return JSON.stringify({',
+    suite: 'src/modules/context/retrieval-rerank-receipt.test.ts',
+  },
+  {
+    name: 'model capability canonical JSON owner',
+    target: 'apps/core/src/application/model-profiles.ts',
+    search: '.update(canonicalJson({',
+    replacement: '.update(JSON.stringify({',
+    suite: 'src/application/model-profiles.test.ts',
+  },
+  {
+    name: 'Codex plugin definition canonical JSON owner',
+    target: 'apps/core/src/platform/macos-codex-plugin-probe.ts',
+    search: ".update(canonicalJson(definition), 'utf8')",
+    replacement: ".update(JSON.stringify(definition), 'utf8')",
+    suite: 'src/platform/macos-codex-plugin-probe.test.ts',
+  },
+  {
+    name: 'reranker current candidate eligibility',
+    target: 'apps/core/src/modules/context/worker/context-worker-selection.ts',
+    search: '      !exactCandidateRefsEligible(db, request, request.recheckedAtMs)',
+    replacement: '      false',
+    suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+  },
+  {
+    name: 'Reranker degradation remains visible in Search UI',
+    target: 'apps/control-center/src/app/retrieval-degradation.ts',
+    search: 'RERANK_MESSAGES[trace.rerankState]',
+    replacement: 'undefined',
+    suite: 'src/app/retrieval-degradation.test.ts',
+    package: '@sapilume/control-center',
+  },
+  {
+    name: 'vector exact grant generation fence',
+    target: 'apps/core/src/modules/context/worker/context-worker-selection.ts',
+    search: '    matching[0]!.generation === generation;',
+    replacement: '    true;',
+    suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+  },
+  {
+    name: 'vector exact grant ambiguity rejection',
+    target: 'apps/core/src/modules/context/worker/context-worker-selection.ts',
+    search: '  return matching.length === 1 &&',
+    replacement: '  return matching.length > 0 &&',
+    suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+  },
+  {
+    name: 'reranker migration keeps revoked vector proof stale',
+    target: 'db/global-migrations/0024_remote_reranker.sql',
+    search: "      AND grant.use_kind = 'MODEL_PROCESSING' AND grant.state = 'granted'\n  );",
+    replacement: "      AND grant.use_kind = 'MODEL_PROCESSING'\n  );",
+    suite: 'src/adapters/sqlite/global-schema-reranker-migration.test.ts',
+  },
+  {
     name: 'global search final eligibility recheck',
     target: 'apps/core/src/support/read-models/global-discovery-read-model.ts',
     search: 'if (current === null) throw new ContextIndexStale();',
@@ -248,6 +342,13 @@ const mutations = [
   OR NEW.relation_state = 'UNAVAILABLE_HISTORICAL'`,
     replacement: 'WHEN 0',
     suite: 'src/adapters/sqlite/global-schema-retrieval-snapshot-migration.test.ts',
+  },
+  {
+    name: 'historical rerank trace honesty',
+    target: 'db/global-migrations/0024_remote_reranker.sql',
+    search: "       relation_candidate_count, relation_state, 0, 'UNAVAILABLE_HISTORICAL', NULL",
+    replacement: "       relation_candidate_count, relation_state, 0, 'DISABLED_PROFILE', NULL",
+    suite: 'src/adapters/sqlite/global-schema-reranker-migration.test.ts',
   },
   {
     name: 'consolidation post-egress grant generation fence',
@@ -631,99 +732,4 @@ const mutations = [
   },
 ];
 
-function repositoryPaths() {
-  return execFileSync(
-    'git',
-    ['-C', repoRoot, '-c', 'core.quotepath=false', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
-    { encoding: 'utf8' },
-  ).split('\0').filter(Boolean);
-}
-
-function materialize(destination) {
-  for (const path of repositoryPaths()) {
-    const source = resolve(repoRoot, path);
-    if (!existsSync(source) || !lstatSync(source).isFile()) continue;
-    const target = resolve(destination, path);
-    mkdirSync(dirname(target), { recursive: true });
-    copyFileSync(source, target);
-  }
-  for (const relative of [
-    'node_modules',
-    'packages/contracts/node_modules',
-    'apps/core/node_modules',
-    'apps/control-center/node_modules',
-  ]) {
-    const target = resolve(destination, relative);
-    mkdirSync(dirname(target), { recursive: true });
-    symlinkSync(resolve(repoRoot, relative), target, process.platform === 'win32' ? 'junction' : 'dir');
-  }
-}
-
-function runSuite(root, mutation) {
-  const args = [
-    '--filter', mutation.package ?? '@sapilume/core',
-    'exec', 'vitest', 'run',
-    ...(mutation.coverage === true ? ['--coverage'] : []),
-    ...(mutation.suite === null ? [] : [mutation.suite]),
-  ];
-  return spawnSync(
-    pnpm,
-    args,
-    {
-      cwd: root,
-      encoding: 'utf8',
-      env: { ...process.env, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0' },
-      maxBuffer: 16 * 1024 * 1024,
-    },
-  );
-}
-
-function buildCore(root) {
-  return spawnSync(pnpm, ['--filter', '@sapilume/core', 'build'], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0' },
-    maxBuffer: 16 * 1024 * 1024,
-  });
-}
-
-function replaceExactly(source, search, replacement, name) {
-  const first = source.indexOf(search);
-  if (first < 0 || source.indexOf(search, first + search.length) >= 0) {
-    throw new Error(`${name}: mutation target must occur exactly once`);
-  }
-  return `${source.slice(0, first)}${replacement}${source.slice(first + search.length)}`;
-}
-
-const scratch = mkdtempSync(join(tmpdir(), 'sapilume-p2-mutations-'));
-try {
-  materialize(scratch);
-  const build = buildCore(scratch);
-  if (build.error !== undefined) throw build.error;
-  if (build.status !== 0) {
-    throw new Error(`isolated Core build failed\n${build.stdout}\n${build.stderr}`);
-  }
-  for (const mutation of mutations) {
-    const baseline = runSuite(scratch, mutation);
-    if (baseline.error !== undefined) throw baseline.error;
-    if (baseline.status !== 0) {
-      throw new Error(`${mutation.name}: isolated baseline failed\n${baseline.stdout}\n${baseline.stderr}`);
-    }
-    const target = resolve(scratch, mutation.target);
-    const original = readFileSync(target, 'utf8');
-    writeFileSync(target, replaceExactly(original, mutation.search, mutation.replacement, mutation.name));
-    const mutated = runSuite(scratch, mutation);
-    writeFileSync(target, original);
-    if (mutated.error !== undefined) throw mutated.error;
-    const output = `${mutated.stdout}\n${mutated.stderr}`;
-    const failurePattern = mutation.failurePattern ?? /Tests\s+\d+ failed/u;
-    if (mutated.status === 0 || !failurePattern.test(output)) {
-      throw new Error(`${mutation.name}: mutation did not cause an executable test failure\n${output}`);
-    }
-    console.log(`P2 mutation killed: ${mutation.name}`);
-  }
-} finally {
-  rmSync(scratch, { recursive: true, force: true });
-}
-
-console.log(`P2 adverse mutation gate: PASS (${mutations.length} mutations killed)`);
+runP2AdverseMutationGate(mutations);

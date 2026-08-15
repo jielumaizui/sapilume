@@ -2,6 +2,7 @@ import { CognitionStateCorrupt } from './cognition-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
 import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import type { CognitionOperationRecord } from './cognition-persistence-contract.js';
+import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 
 /** Rechecks the exact profile and grant immediately before egress or an owner write. */
 export async function cognitionRemotePermissionStillValid(
@@ -17,9 +18,7 @@ export async function cognitionRemotePermissionStillValid(
       useKind: 'MODEL_PROCESSING', userId: dependencies.userId(), scope: snapshot.permissionScope,
     }),
   ]);
-  const grant = eligibility.eligible && eligibility.matchedGrants.length === 1
-    ? eligibility.matchedGrants[0]
-    : undefined;
+  const grant = exactEligibleDataUseGrant(eligibility);
   if (model !== null && grant?.permissionId === snapshot.permissionId &&
     grant.generation === snapshot.permissionGeneration) return true;
   if (operation.claimToken !== null) {

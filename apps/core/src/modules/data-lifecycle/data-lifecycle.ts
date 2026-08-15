@@ -30,6 +30,14 @@ export interface DataEligibilityPort {
   checkEligibility(request: DataEligibilityRequest): DataEligibility;
 }
 
+/** Freezes one unambiguous exact grant. Security consumers must not choose
+ * among overlapping grants or substitute the use-wide generation. */
+export function exactEligibleDataUseGrant(eligibility: DataEligibility): DataUseGrant | null {
+  return eligibility.eligible && eligibility.matchedGrants.length === 1
+    ? (eligibility.matchedGrants[0] ?? null)
+    : null;
+}
+
 export interface DataUseOverview {
   readonly useKind: DataUseKind;
   readonly generation: number;

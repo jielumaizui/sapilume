@@ -15,30 +15,13 @@ import { DataUseGrantUnknown } from '../../modules/data-lifecycle/data-lifecycle
 import {
   ModelProfileGenerationConflict,
   ModelProfileStateInvalid,
+  modelPurposesForProfileRole,
 } from '../../application/model-profiles.js';
 import {
   AgentRegistrationUnknown,
   ModelProfileUnknown,
 } from '../../modules/user-control/user-control.js';
-import {
-  COGNITION_CONSOLIDATION_MODEL_PURPOSE,
-  COGNITION_INTERPRETATION_MODEL_PURPOSE,
-} from '../../modules/cognition/cognition-contract.js';
-import {
-  EMBEDDING_INDEX_MODEL_PURPOSE,
-  EMBEDDING_QUERY_MODEL_PURPOSE,
-} from '../../modules/context/embedding-model-port.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
-import type { ModelRole } from '../../modules/user-control/user-control-contract.js';
-
-export function modelPurposesForProfileRole(role: ModelRole): readonly string[] {
-  if (role === 'LLM') return [
-    COGNITION_INTERPRETATION_MODEL_PURPOSE,
-    COGNITION_CONSOLIDATION_MODEL_PURPOSE,
-  ];
-  if (role === 'EMBEDDING') return [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE];
-  return [];
-}
 
 type DataLifecycleRouteContext = VerticalRouteContext<
   'activityLog' | 'agentRuntime' | 'dataLifecycle' | 'transaction' | 'userControl',
@@ -90,7 +73,7 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
           if (
             profile.generation !== profileGeneration.value
             || profile.role !== modelRole.value
-            || !expectedPurposes.includes(modelPurpose.value)
+            || !expectedPurposes.some((purpose) => purpose === modelPurpose.value)
             || modelDestinationFingerprint(profile.destination) !== destinationFingerprint.value
           ) {
             throw new ModelProfileGenerationConflict(profile.profileId);
