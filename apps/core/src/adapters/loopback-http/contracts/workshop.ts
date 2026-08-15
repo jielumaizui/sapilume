@@ -33,6 +33,10 @@ import {
   COGNITION_WORKSHOP_PAGE_MAX,
 } from '../../../modules/cognition/cognition-workshop-contract.js';
 import { ReadModelMetaSchema } from './read-model.js';
+import {
+  COGNITION_QUALITY_FINDING_KINDS,
+  COGNITION_QUALITY_OBJECT_KINDS,
+} from '../../../modules/cognition/cognition-quality-contract.js';
 
 export const WorkshopRowSchema = z.object({
   operationId: z.string().min(1),
@@ -50,6 +54,25 @@ export const WorkshopResponseSchema = z.object({
   readModel: ReadModelMetaSchema,
 }).strict();
 export type WorkshopResponse = z.infer<typeof WorkshopResponseSchema>;
+export const WorkshopQualityFindingResponseSchema = z.object({
+  rows: z.array(z.object({
+    findingKey: z.string().length(64),
+    findingVersion: z.number().int().min(1),
+    findingKind: z.enum(COGNITION_QUALITY_FINDING_KINDS),
+    objectKind: z.enum(COGNITION_QUALITY_OBJECT_KINDS),
+    objectId: z.string().min(1),
+    cognitionIds: z.array(z.string().min(1)).max(8),
+    detail: z.record(z.string(), z.union([
+      z.string(), z.number(), z.boolean(), z.null(),
+    ])),
+    status: z.enum(['OPEN', 'RESOLVED']),
+    activeFromMs: z.number().int().nonnegative(),
+    evaluatedAtMs: z.number().int().nonnegative(),
+  }).strict()).max(100),
+  nextCursor: z.string().min(1).nullable(),
+  readModel: ReadModelMetaSchema,
+}).strict();
+export type WorkshopQualityFindingResponse = z.infer<typeof WorkshopQualityFindingResponseSchema>;
 const WorkshopIdSchema = z.string().min(1).max(COGNITION_WORKSHOP_ID_MAX_CHARS);
 const UTF8_ENCODER = new TextEncoder();
 const utf8Bytes = (value: string): number => UTF8_ENCODER.encode(value).byteLength;

@@ -1,9 +1,13 @@
 import {
   CognitionDetailResponseSchema,
   CognitionListResponseSchema,
+  CognitionMocNodeDetailResponseSchema,
+  CognitionMocNodesResponseSchema,
   HiveTileResponseSchema,
   type CognitionDetailResponse,
   type CognitionListResponse,
+  type CognitionMocNodeDetailResponse,
+  type CognitionMocNodesResponse,
   type HiveTileResponse,
 } from '@sapilume/core/control-center/hive-contract';
 import { BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
@@ -53,6 +57,36 @@ export class HiveClient {
     return this.transport.read(
       HiveTileResponseSchema,
       '/api/v1/cognition-hive/tiles',
+      queryOf(input),
+      signal,
+    );
+  }
+
+  cognitionMoc(
+    input: { cursor?: string | undefined; limit?: number | undefined } = {},
+    signal?: AbortSignal,
+  ): Promise<CognitionMocNodesResponse> {
+    return this.transport.read(
+      CognitionMocNodesResponseSchema,
+      '/api/v1/cognition-hive/moc',
+      queryOf(input),
+      signal,
+    );
+  }
+
+  cognitionMocNode(
+    nodeKind: 'TOPIC' | 'COLLECTION',
+    nodeId: string,
+    input: {
+      membershipCursor?: string | undefined;
+      collectionRelationCursor?: string | undefined;
+      limit?: number | undefined;
+    } = {},
+    signal?: AbortSignal,
+  ): Promise<CognitionMocNodeDetailResponse> {
+    return this.transport.read(
+      CognitionMocNodeDetailResponseSchema,
+      `/api/v1/cognition-hive/moc/${nodeKind}/${encodeURIComponent(nodeId)}`,
       queryOf(input),
       signal,
     );

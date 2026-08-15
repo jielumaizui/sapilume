@@ -87,6 +87,10 @@ export class DurableWorkRunner {
       }, intervalMs);
       timer.unref();
       this.timers.set(lane, timer);
+      // The listener and runtime record are already live when composition
+      // starts the runner. Admit the first bounded tick now instead of adding
+      // one polling interval to every cold catch-up.
+      this.startTick(lane, controller);
     }
   }
 

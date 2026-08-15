@@ -121,7 +121,7 @@ export class ReadModelStore {
         !Number.isSafeInteger(input.dueAtMs) || !Number.isSafeInteger(input.createdAtMs) ||
         !Number.isSafeInteger(input.summaryDelta) || Math.abs(input.summaryDelta) > 1 ||
         (input.summaryDelta !== 0 && (input.space !== 'sources' || input.ownerKind !== 'SOURCE')) ||
-        (input.dueAtMs > input.createdAtMs && input.space !== 'garden')
+        (input.dueAtMs > input.createdAtMs && !['garden', 'hive'].includes(input.space))
       ) throw new ReadModelStoreCorrupt();
       latestCreatedAtMs = Math.max(latestCreatedAtMs, input.createdAtMs);
     }
@@ -427,43 +427,45 @@ export class ReadModelStore {
     nowMs: number,
     receiptLimits: Readonly<Record<ReadModelSpace, number>>,
   ): void {
-    const projectionKind = DB_KIND.garden;
-    if (this.db.get(
-      `SELECT 1 FROM app_projection_work_receipts
-         INDEXED BY app_projection_work_scheduled
-       WHERE projection_kind = ? AND status = 'scheduled' AND due_at_ms <= ? LIMIT 1`,
-      projectionKind,
-      nowMs,
-    ) === undefined) return;
-    const count = this.db.run(
-      `UPDATE app_projection_work_receipts SET status = 'pending'
-       WHERE rowid IN (
-         SELECT rowid FROM app_projection_work_receipts
+    for (const space of ['hive', 'garden'] as const) {
+      const projectionKind = DB_KIND[space];
+      if (this.db.get(
+        `SELECT 1 FROM app_projection_work_receipts
            INDEXED BY app_projection_work_scheduled
-         WHERE projection_kind = ? AND status = 'scheduled' AND due_at_ms <= ?
-         ORDER BY due_at_ms, owner_watermark, receipt_id LIMIT ?
-       )`,
-      projectionKind,
-      nowMs,
-      receiptLimits.garden,
-    ).changes;
-    if (count < 1 || this.db.run(
-      `UPDATE app_projection_watermarks
-       SET backlog_count = backlog_count + ?, pending_count = pending_count + ?,
-           readiness = CASE WHEN failed_count > 0 THEN 'FAILED' ELSE 'UPDATING' END,
-           updated_at_ms = ?
-       WHERE projection_kind = ?`,
-      count,
-      count,
-      nowMs,
-      projectionKind,
-    ).changes !== 1) throw new ReadModelStoreCorrupt();
-    if (this.db.run(
-      `UPDATE app_display_cache_epochs SET epoch = epoch + 1, updated_at_ms = ?
-       WHERE space_kind = ?`,
-      nowMs,
-      projectionKind,
-    ).changes !== 1) throw new ReadModelStoreCorrupt();
+         WHERE projection_kind = ? AND status = 'scheduled' AND due_at_ms <= ? LIMIT 1`,
+        projectionKind,
+        nowMs,
+      ) === undefined) continue;
+      const count = this.db.run(
+        `UPDATE app_projection_work_receipts SET status = 'pending'
+         WHERE rowid IN (
+           SELECT rowid FROM app_projection_work_receipts
+             INDEXED BY app_projection_work_scheduled
+           WHERE projection_kind = ? AND status = 'scheduled' AND due_at_ms <= ?
+           ORDER BY due_at_ms, owner_watermark, receipt_id LIMIT ?
+         )`,
+        projectionKind,
+        nowMs,
+        receiptLimits[space],
+      ).changes;
+      if (count < 1 || this.db.run(
+        `UPDATE app_projection_watermarks
+         SET backlog_count = backlog_count + ?, pending_count = pending_count + ?,
+             readiness = CASE WHEN failed_count > 0 THEN 'FAILED' ELSE 'UPDATING' END,
+             updated_at_ms = ?
+         WHERE projection_kind = ?`,
+        count,
+        count,
+        nowMs,
+        projectionKind,
+      ).changes !== 1) throw new ReadModelStoreCorrupt();
+      if (this.db.run(
+        `UPDATE app_display_cache_epochs SET epoch = epoch + 1, updated_at_ms = ?
+         WHERE space_kind = ?`,
+        nowMs,
+        projectionKind,
+      ).changes !== 1) throw new ReadModelStoreCorrupt();
+    }
   }
 
   private advanceAppliedWatermark(space: ReadModelSpace): void {

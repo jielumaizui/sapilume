@@ -74,7 +74,7 @@ export interface CognitionOrganizationRepository {
     pageSize: number,
   ): CognitionOrganizationReadSlice | null;
   findTopic(topicId: string): CognitionTopic | null;
-  insertTopic(topic: CognitionTopic): void;
+  insertTopic(topic: CognitionTopic, initialCognitionId: string | null): void;
   confirmOrCorrectTopic(input: {
     readonly topicId: string;
     readonly displayName: string;
@@ -83,16 +83,16 @@ export interface CognitionOrganizationRepository {
     readonly updatedAtMs: number;
   }): boolean;
   addTopicMembership(topicId: string, cognitionId: string, createdAtMs: number): boolean;
-  removeTopicMembership(topicId: string, cognitionId: string): boolean;
+  removeTopicMembership(topicId: string, cognitionId: string, changedAtMs: number): boolean;
   findCollection(collectionId: string): CognitionCollection | null;
-  insertCollection(collection: CognitionCollection): void;
+  insertCollection(collection: CognitionCollection, initialCognitionId: string | null): void;
   renameCollection(collectionId: string, displayName: string, updatedAtMs: number): boolean;
   collectionEdgeWouldCycle(parentCollectionId: string, childCollectionId: string): boolean;
   addCollectionEdge(parentCollectionId: string, childCollectionId: string, createdAtMs: number): boolean;
-  removeCollectionEdge(parentCollectionId: string, childCollectionId: string): boolean;
+  removeCollectionEdge(parentCollectionId: string, childCollectionId: string, changedAtMs: number): boolean;
   addCollectionItem(collectionId: string, cognitionId: string, createdAtMs: number): boolean;
-  removeCollectionItem(collectionId: string, cognitionId: string): boolean;
-  deleteCollection(collectionId: string): boolean;
+  removeCollectionItem(collectionId: string, cognitionId: string, changedAtMs: number): boolean;
+  deleteCollection(collectionId: string, changedAtMs: number): boolean;
   deliveryException(cognitionId: string, agentRegistrationId: string): CognitionDeliveryException;
   setDeliveryException(input: {
     readonly cognitionId: string;

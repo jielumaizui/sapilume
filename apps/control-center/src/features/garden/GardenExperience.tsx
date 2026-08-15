@@ -48,7 +48,7 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
   const healthLabel = t(SYSTEM_HEALTH_LABELS[health], locale);
   const formingCount = currentSummary.formingOperations;
   const activeAgents = session.agents.filter((agent) => agent.observed.state === 'CONNECTED').length;
-  const attentionCount = session.needsAttention.length;
+  const attentionCount = session.needsAttention.totalCount;
   const nodes = gardenNodes(currentSummary, locale);
   const growth = gardenGrowthDetails({
     summary: currentSummary,

@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
+import { SqliteCognitionQualityStore } from '../src/adapters/sqlite/cognition-quality-store.js';
+import { CognitionQuality } from '../src/modules/cognition/cognition-quality.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 
 const INSERT_BATCH_SIZE = 1_000;
@@ -22,11 +24,17 @@ const HIVE_OWNER_TABLES = [
   ['cg_revisions', 'cognitive_revision_id'],
   ['cg_admission_decisions', 'admission_decision_id'],
   ['cg_relations', 'relation_id'],
+  ['cg_quality_finding_versions', 'finding_key, finding_version'],
+  ['cg_quality_finding_cognitions', 'finding_key, finding_version, cognition_id'],
+  ['cg_quality_finding_heads', 'finding_key'],
+  ['cg_quality_current_finding_cognitions', 'cognition_id, finding_key'],
+  ['cg_quality_cognition_summary', 'cognition_id'],
   ['cg_owner_state', 'owner_id'],
 ] as const;
 
-export function canonicalHiveOwnerDigest(database: SqliteDatabase): string {
+export async function canonicalHiveOwnerDigest(database: SqliteDatabase): Promise<string> {
   const digest = createHash('sha256');
+  let rowCount = 0;
   for (const [table, orderBy] of HIVE_OWNER_TABLES) {
     digest.update(`${table}\n`);
     for (const row of database.iterate<Record<string, unknown>>(
@@ -34,6 +42,10 @@ export function canonicalHiveOwnerDigest(database: SqliteDatabase): string {
     )) {
       digest.update(JSON.stringify(row));
       digest.update('\n');
+      rowCount += 1;
+      if (rowCount % 20_000 === 0) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
     }
   }
   return `sha256:${digest.digest('hex')}`;
@@ -177,11 +189,12 @@ export function appendCanonicalHiveComponent(input: {
   return nodes.map((node) => node.cognitionId);
 }
 
-export function buildCanonicalHiveCorpus(
+export async function buildCanonicalHiveCorpus(
   dataDir: string,
   count: number,
   relationKind: 'none' | 'chain' | 'star',
-): string {
+  qualityState: 'CURRENT' | 'PENDING',
+): Promise<string> {
   const database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
   try {
     runMigrations(database, defaultMigrationsDir);
@@ -208,6 +221,7 @@ export function buildCanonicalHiveCorpus(
       count,
       relationKind,
     });
+    if (qualityState === 'CURRENT') await convergeQualityOwner(database);
     if (database.get<{ count: number }>('SELECT COUNT(*) AS count FROM cg_cognitions')?.count !== count) {
       throw new Error('canonical Hive performance corpus is incomplete');
     }
@@ -215,8 +229,43 @@ export function buildCanonicalHiveCorpus(
     if (database.get<{ count: number }>('SELECT COUNT(*) AS count FROM cg_relations')?.count !== expectedRelations) {
       throw new Error('canonical Hive relation performance corpus is incomplete');
     }
-    return canonicalHiveOwnerDigest(database);
+    return await canonicalHiveOwnerDigest(database);
   } finally {
     database.close();
   }
+}
+
+async function convergeQualityOwner(database: SqliteDatabase): Promise<void> {
+  const store = new SqliteCognitionQualityStore(database, new ReadModelStore(database));
+  const quality = new CognitionQuality({ repository: store, claimLeaseMs: 60_000 });
+  for (let batch = 0; batch < 10_000; batch += 1) {
+    const nowMs = Date.now();
+    const claim = quality.claimDue(nowMs, 1)[0];
+    if (claim === undefined) {
+      const state = database.get<{
+        status: string;
+        due_at_ms: number;
+        sweep_stage: string;
+        lease_until_ms: number | null;
+      }>(
+        `SELECT status, due_at_ms, sweep_stage, lease_until_ms
+         FROM cg_quality_evaluation_state WHERE state_id=1`,
+      );
+      throw new Error(
+        `quality owner stopped before the canonical Hive corpus was current: ${JSON.stringify({
+          batch,
+          nowMs,
+          state,
+        })}`,
+      );
+    }
+    await quality.executeClaim(claim, new AbortController().signal);
+    if (database.get<{ sweep_stage: string }>(
+      'SELECT sweep_stage FROM cg_quality_evaluation_state WHERE state_id=1',
+    )?.sweep_stage === 'IDLE') return;
+    if (batch % 16 === 15) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  }
+  throw new Error('quality owner exceeded the canonical Hive corpus batch denominator');
 }

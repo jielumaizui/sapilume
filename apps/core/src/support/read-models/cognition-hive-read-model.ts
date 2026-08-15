@@ -3,6 +3,7 @@ import type {
   CognitionRelationType,
   CognitionType,
 } from '../../modules/cognition/cognition-domain-contract.js';
+import { cognitionFreshness } from '../../modules/cognition/cognition-quality-contract.js';
 import { hiveCoordinateForPosition, shortestHivePath } from './hive-layout.js';
 import type {
   HiveCell,
@@ -17,6 +18,9 @@ interface CurrentCognitionRow {
   statement: string;
   cognition_type: CognitionType;
   position_seq: number | null;
+  open_finding_count: number;
+  first_active_from_ms: number | null;
+  first_temporal_review_at_ms: number | null;
 }
 
 interface EdgeViewportRow {
@@ -37,6 +41,44 @@ const HIVE_EXTERNAL_LIMIT = 600;
 const HIVE_EDGE_PATH_LIMIT = 256;
 const HIVE_TOTAL_PATH_LIMIT = 8_192;
 const HIVE_WRITE_BATCH_SIZE = 1_000;
+
+interface HiveCellViewportQuery {
+  readonly sql: string;
+  readonly parameters: readonly number[];
+}
+
+export function hiveCellViewportQuery(input: {
+  readonly minTileQ: number;
+  readonly maxTileQ: number;
+  readonly minTileR: number;
+  readonly maxTileR: number;
+  readonly limit: number;
+}): HiveCellViewportQuery {
+  const qExact = input.minTileQ === input.maxTileQ;
+  const rExact = input.minTileR === input.maxTileR;
+  return {
+    sql: `SELECT cognition_id AS cognitionId,
+                 cognitive_revision_id AS cognitiveRevisionId,
+                 title, cognition_type AS cognitionType,
+                 axial_q AS axialQ, axial_r AS axialR,
+                 tile_q AS tileQ, tile_r AS tileR,
+                 layout_version AS layoutVersion,
+                 freshness_status AS freshnessStatus,
+                 quality_finding_count AS qualityFindingCount
+          FROM app_cognition_hive_cells
+          WHERE tile_q ${qExact ? '= ?' : 'BETWEEN ? AND ?'}
+            AND tile_r ${rExact ? '= ?' : 'BETWEEN ? AND ?'}
+          ORDER BY tile_q, tile_r, cognition_id LIMIT ?`,
+    parameters: [
+      input.minTileQ,
+      ...(qExact ? [] : [input.maxTileQ]),
+      input.minTileR,
+      ...(rExact ? [] : [input.maxTileR]),
+      Math.min(input.limit, HIVE_CELL_LIMIT),
+    ],
+  };
+}
+
 export const HIVE_VIEWPORT_EDGES_SQL = `WITH
   selected(cognition_id) AS MATERIALIZED (
     SELECT CAST(value AS TEXT) FROM json_each(?)
@@ -74,8 +116,15 @@ export const HIVE_VIEWPORT_EDGES_SQL = `WITH
   ORDER BY edge.relation_id LIMIT ?`;
 
 function shortTitle(statement: string): string {
-  const compact = statement.normalize('NFC').trim().replaceAll(/\s+/gu, ' ');
+  const trimmed = statement.normalize('NFC').trim();
+  const compact = /\s{2,}|[^\S ]/u.test(trimmed)
+    ? trimmed.replaceAll(/\s+/gu, ' ')
+    : trimmed;
   if (compact.length === 0) throw new Error('HIVE_CELL_TITLE_EMPTY');
+  // A string with at most 120 UTF-16 code units cannot exceed 120 Unicode
+  // scalars. Avoid allocating a scalar array for the overwhelmingly common
+  // short-title path; long strings still truncate by scalar, never code unit.
+  if (compact.length <= 120) return compact;
   const scalars = [...compact];
   return scalars.length <= 120 ? compact : `${scalars.slice(0, 117).join('')}…`;
 }
@@ -103,17 +152,31 @@ export class CognitionHiveReadModel {
     if (ids.length === 0) return;
     const payload = JSON.stringify(ids);
     const current = this.db.all<CurrentCognitionRow>(
-      `SELECT cognition.cognition_id, revision.cognitive_revision_id,
-              revision.statement, revision.cognition_type, cell.position_seq
-       FROM json_each(?) AS selected
-       JOIN cg_cognitions AS cognition ON cognition.cognition_id = CAST(selected.value AS TEXT)
+      `WITH selected(cognition_id) AS MATERIALIZED (
+         SELECT CAST(value AS TEXT) FROM json_each(?)
+       )
+       SELECT cognition.cognition_id, revision.cognitive_revision_id,
+              revision.statement, revision.cognition_type, cell.position_seq,
+              COALESCE(quality.open_finding_count, 0) AS open_finding_count,
+              quality.first_active_from_ms, quality.first_temporal_review_at_ms
+       FROM selected
+       JOIN cg_cognitions AS cognition ON cognition.cognition_id = selected.cognition_id
        JOIN cg_revisions AS revision ON revision.cognitive_revision_id = cognition.current_revision_id
        LEFT JOIN app_cognition_hive_cells AS cell ON cell.cognition_id = cognition.cognition_id
+       LEFT JOIN cg_quality_cognition_summary AS quality
+         ON quality.cognition_id = cognition.cognition_id
        WHERE cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'`,
       payload,
     );
-    const currentById = new Map(current.map((row) => [row.cognition_id, row]));
-    const missing = ids.filter((id) => !currentById.has(id));
+    const currentById = new Map<string, CurrentCognitionRow>();
+    for (const row of current) currentById.set(row.cognition_id, row);
+    const missing: string[] = [];
+    const newIds: string[] = [];
+    for (const id of ids) {
+      const row = currentById.get(id);
+      if (row === undefined) missing.push(id);
+      else if (row.position_seq === null) newIds.push(id);
+    }
     if (missing.length > 0) {
       this.db.run(
         `DELETE FROM app_cognition_hive_cells
@@ -122,13 +185,9 @@ export class CognitionHiveReadModel {
       );
     }
 
-    const persisted = new Map(current.flatMap((row) =>
-      row.position_seq === null ? [] : [[row.cognition_id, row.position_seq] as const],
-    ));
     // Receipt watermark order, not the current scheduler batch size, owns the
     // stable append order. Full rebuilds reset the layout epoch in migration/
     // restore; incremental projection never moves an existing cell.
-    const newIds = ids.filter((id) => currentById.has(id) && !persisted.has(id));
     const layout = newIds.length > 0
       ? this.db.get<{ layout_version: number; first_position: number }>(
         `UPDATE app_cognition_hive_layout_meta
@@ -144,11 +203,13 @@ export class CognitionHiveReadModel {
          FROM app_cognition_hive_layout_meta WHERE metadata_id = 1`,
       );
     if (layout === undefined) throw new Error('HIVE_LAYOUT_STATE_CORRUPT');
-    for (const [index, id] of newIds.entries()) persisted.set(id, layout.first_position + index);
+    for (const [index, id] of newIds.entries()) {
+      currentById.get(id)!.position_seq = layout.first_position + index;
+    }
 
     const rows = current.map((row) => {
-      const position = persisted.get(row.cognition_id);
-      if (position === undefined) throw new Error('HIVE_LAYOUT_STATE_CORRUPT');
+      const position = row.position_seq;
+      if (position === null) throw new Error('HIVE_LAYOUT_STATE_CORRUPT');
       const coordinate = hiveCoordinateForPosition(position);
       return {
         cognitionId: row.cognition_id,
@@ -161,24 +222,34 @@ export class CognitionHiveReadModel {
         tileR: Math.floor(coordinate.r / TILE_SIZE),
         layoutVersion: layout.layout_version,
         position,
+        freshnessStatus: cognitionFreshness({
+          openFindingCount: row.open_finding_count,
+          firstActiveFromMs: row.first_active_from_ms,
+          firstTemporalReviewAtMs: row.first_temporal_review_at_ms,
+        }, nowMs),
+        qualityFindingCount: row.open_finding_count,
       };
     });
     for (let offset = 0; offset < rows.length; offset += HIVE_WRITE_BATCH_SIZE) {
       this.db.run(
         `INSERT INTO app_cognition_hive_cells (
            cognition_id, cognitive_revision_id, title, cognition_type,
-           axial_q, axial_r, tile_q, tile_r, layout_version, row_updated_at_ms, position_seq
+           axial_q, axial_r, tile_q, tile_r, layout_version, row_updated_at_ms, position_seq,
+           freshness_status, quality_finding_count
          )
          SELECT json_extract(value, '$.cognitionId'), json_extract(value, '$.revisionId'),
                 json_extract(value, '$.title'), json_extract(value, '$.cognitionType'),
                 json_extract(value, '$.q'), json_extract(value, '$.r'),
                 json_extract(value, '$.tileQ'), json_extract(value, '$.tileR'),
-                json_extract(value, '$.layoutVersion'), ?, json_extract(value, '$.position')
+                json_extract(value, '$.layoutVersion'), ?, json_extract(value, '$.position'),
+                json_extract(value, '$.freshnessStatus'), json_extract(value, '$.qualityFindingCount')
          FROM json_each(?) WHERE 1
          ON CONFLICT(cognition_id) DO UPDATE SET
            cognitive_revision_id=excluded.cognitive_revision_id, title=excluded.title,
            cognition_type=excluded.cognition_type, layout_version=excluded.layout_version,
-           row_updated_at_ms=excluded.row_updated_at_ms`,
+           row_updated_at_ms=excluded.row_updated_at_ms,
+           freshness_status=excluded.freshness_status,
+           quality_finding_count=excluded.quality_finding_count`,
         nowMs,
         JSON.stringify(rows.slice(offset, offset + HIVE_WRITE_BATCH_SIZE)),
       );
@@ -239,21 +310,10 @@ export class CognitionHiveReadModel {
     const layoutVersion = this.db.get<{ layout_version: number }>(
       'SELECT layout_version FROM app_cognition_hive_layout_meta WHERE metadata_id = 1',
     )?.layout_version ?? 1;
+    const viewport = hiveCellViewportQuery(input);
     const cells = this.db.all<HiveCell>(
-      `SELECT cognition_id AS cognitionId,
-              cognitive_revision_id AS cognitiveRevisionId,
-              title, cognition_type AS cognitionType,
-              axial_q AS axialQ, axial_r AS axialR,
-              tile_q AS tileQ, tile_r AS tileR,
-              layout_version AS layoutVersion
-       FROM app_cognition_hive_cells
-       WHERE tile_q BETWEEN ? AND ? AND tile_r BETWEEN ? AND ?
-       ORDER BY tile_q, tile_r, cognition_id LIMIT ?`,
-      input.minTileQ,
-      input.maxTileQ,
-      input.minTileR,
-      input.maxTileR,
-      Math.min(input.limit, HIVE_CELL_LIMIT),
+      viewport.sql,
+      ...viewport.parameters,
     );
     const requestedEdgeLimit = Math.min(input.edgeLimit ?? HIVE_EDGE_LIMIT, HIVE_EDGE_LIMIT);
     if (cells.length === 0) return {
@@ -366,7 +426,9 @@ export class CognitionHiveReadModel {
               title, cognition_type AS cognitionType,
               axial_q AS axialQ, axial_r AS axialR,
               tile_q AS tileQ, tile_r AS tileR,
-              layout_version AS layoutVersion
+              layout_version AS layoutVersion,
+              freshness_status AS freshnessStatus,
+              quality_finding_count AS qualityFindingCount
        FROM app_cognition_hive_cells
        ${predicates.length === 0 ? '' : `WHERE ${predicates.join(' AND ')}`}
        ORDER BY cognition_id LIMIT ?`,
@@ -386,11 +448,14 @@ export class CognitionHiveReadModel {
               title, cognition_type AS cognitionType,
               axial_q AS axialQ, axial_r AS axialR,
               tile_q AS tileQ, tile_r AS tileR,
-              layout_version AS layoutVersion
+              layout_version AS layoutVersion,
+              freshness_status AS freshnessStatus,
+              quality_finding_count AS qualityFindingCount
        FROM app_cognition_hive_cells
        WHERE cognition_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
        ORDER BY cognition_id`,
       JSON.stringify(ids),
     );
   }
+
 }

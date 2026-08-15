@@ -198,6 +198,21 @@ describe('DurableWorkRunner scheduling only', () => {
     expect(executed).toBe(201);
   });
 
+  it('admits due owner work immediately when the live runtime starts', async () => {
+    vi.useFakeTimers();
+    const trace: string[] = [];
+    const work = runner([participant({
+      id: 'startup-capture',
+      lane: 'CAPTURE',
+      execute: async () => { trace.push('captured'); },
+    })]);
+
+    work.start(60_000, ['CAPTURE']);
+    await vi.waitFor(() => expect(trace).toEqual(['captured']));
+    expect(vi.getTimerCount()).toBe(1);
+    await work.stop();
+  });
+
   it('returns the original owner claim to failClaim without mutating owner state itself', async () => {
     const failures: Array<{ workId: string; errorCode: string }> = [];
     const failing = participant({

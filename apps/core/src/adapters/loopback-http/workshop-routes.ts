@@ -6,6 +6,7 @@ import {
   CognitionOrganizationCreateRequestSchema,
   CognitionOrganizationResponseSchema,
   WorkshopDetailResponseSchema,
+  WorkshopQualityFindingResponseSchema,
   WorkshopResponseSchema,
 } from './contracts/workshop.js';
 import type { VerticalRouteContext } from './route-context.js';
@@ -56,6 +57,32 @@ function decodeCursor(cursor: string | undefined) {
   } catch {
     return null;
   }
+}
+
+const qualityCursorSchema = z.object({
+  version: z.literal(1),
+  highSequence: z.number().int().nonnegative(),
+  beforeSequence: z.number().int().positive(),
+  statuses: z.array(z.enum(['OPEN', 'RESOLVED'])).max(2),
+}).strict();
+export function decodeQualityCursor(cursor: string | undefined) {
+  if (cursor === undefined) return null;
+  if (cursor.length > 512 || !/^[A-Za-z0-9_-]+$/u.test(cursor)) return null;
+  try {
+    const decoded = Buffer.from(cursor, 'base64url');
+    if (decoded.toString('base64url') !== cursor || decoded.byteLength > 384) return null;
+    const parsed = qualityCursorSchema.safeParse(JSON.parse(decoded.toString('utf8')));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function qualityCursorMatchesStatuses(
+  cursor: NonNullable<ReturnType<typeof decodeQualityCursor>>,
+  statuses: readonly ('OPEN' | 'RESOLVED')[],
+): boolean {
+  return JSON.stringify(cursor.statuses) === JSON.stringify(statuses);
 }
 
 type WorkshopRouteContext = VerticalRouteContext<
@@ -190,6 +217,52 @@ export function registerWorkshopRoutes(context: WorkshopRouteContext): void {
       }
       throw error;
     }
+  });
+
+  app.get('/api/v1/cognition-quality-findings', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = z.object({
+      cursor: z.string().min(1).max(512).optional(),
+      limit: z.coerce.number().int().min(1).max(100).default(50),
+      statuses: z.string().max(64).optional(),
+    }).strict().safeParse(request.query);
+    if (!parsed.success) return sendError(reply, 400, 'QUALITY_FINDING_QUERY_INVALID');
+    const cursor = decodeQualityCursor(parsed.data.cursor);
+    if (parsed.data.cursor !== undefined && cursor === null) {
+      return sendError(reply, 400, 'QUALITY_FINDING_CURSOR_INVALID');
+    }
+    const statuses = z.array(z.enum(['OPEN', 'RESOLVED'])).max(2).safeParse(
+      parsed.data.statuses?.split(',').filter(Boolean) ?? [],
+    );
+    if (!statuses.success) return sendError(reply, 400, 'QUALITY_FINDING_QUERY_INVALID');
+    const normalizedStatuses = [...new Set(statuses.data)].sort();
+    const currentHighSequence = options.cognitionWorkshopReadModel.qualityHighSequence();
+    if (cursor !== null && (
+      cursor.highSequence > currentHighSequence
+      || cursor.beforeSequence > cursor.highSequence + 1
+      || !qualityCursorMatchesStatuses(cursor, normalizedStatuses)
+    )) return sendError(reply, 400, 'QUALITY_FINDING_CURSOR_INVALID');
+    const highSequence = cursor?.highSequence ?? currentHighSequence;
+    const projected = options.cognitionWorkshopReadModel.listQualityFindings({
+      limit: parsed.data.limit + 1,
+      highSequence,
+      beforeSequence: cursor?.beforeSequence ?? highSequence + 1,
+      statuses: normalizedStatuses,
+    });
+    const rows = projected.slice(0, parsed.data.limit);
+    const last = rows.at(-1);
+    return WorkshopQualityFindingResponseSchema.parse({
+      rows: rows.map(({ projectionSequence: _, ...row }) => row),
+      nextCursor: projected.length > parsed.data.limit && last !== undefined
+        ? Buffer.from(JSON.stringify({
+            version: 1,
+            highSequence,
+            beforeSequence: last.projectionSequence,
+            statuses: normalizedStatuses,
+          }), 'utf8').toString('base64url')
+        : null,
+      readModel: options.readModelStatus.status('workshop'),
+    });
   });
 
   app.get('/api/v1/cognitions/:cognitionId/organization', async (request, reply) => {

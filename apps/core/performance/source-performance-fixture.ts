@@ -10,11 +10,13 @@ import { DataLifecycle } from '../src/modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../src/modules/source-evidence/source-evidence.js';
 import type { SourceFileImportCommit } from '../src/modules/source-evidence/source-evidence-contract.js';
 import { CognitionHiveReadModel } from '../src/support/read-models/cognition-hive-read-model.js';
+import { CognitionMocReadModel } from '../src/support/read-models/cognition-moc-read-model.js';
 import { CognitionWorkshopReadModel } from '../src/support/read-models/cognition-workshop-read-model.js';
 import { GardenSummaryReadModel } from '../src/support/read-models/garden-summary-read-model.js';
 import { ReadModelMaintenance } from '../src/support/read-models/read-model-maintenance.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 import { SourceLibraryReadModel } from '../src/support/read-models/source-library-read-model.js';
+import { NeedsAttention } from '../src/support/needs-attention.js';
 
 const SOURCE_OWNER_TABLES = [
   ['se_sources', 'source_id'],
@@ -124,7 +126,9 @@ export async function convergeCanonicalSourceDerivation(
           sources: new SourceLibraryReadModel(database),
           workshop: new CognitionWorkshopReadModel(database),
           hive: new CognitionHiveReadModel(database),
+          moc: new CognitionMocReadModel(database),
           garden: new GardenSummaryReadModel(database),
+          needsAttention: new NeedsAttention(database),
           retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
           claimLeaseMs: 60_000,
         });

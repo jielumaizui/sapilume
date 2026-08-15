@@ -3,10 +3,12 @@ import {
   CognitionOrganizationResponseSchema,
   WorkshopDetailResponseSchema,
   WorkshopResponseSchema,
+  WorkshopQualityFindingResponseSchema,
   type BrowserCognitionCommandResponse,
   type CognitionOrganizationResponse,
   type WorkshopDetailResponse,
   type WorkshopResponse,
+  type WorkshopQualityFindingResponse,
 } from '@sapilume/core/control-center/workshop-contract';
 import { BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
 
@@ -59,6 +61,22 @@ export class WorkshopClient {
     return this.transport.read(
       WorkshopResponseSchema,
       '/api/v1/cognition-operations',
+      queryOf(input),
+      signal,
+    );
+  }
+
+  cognitionQualityFindings(
+    input: {
+      cursor?: string | undefined;
+      limit?: number | undefined;
+      statuses?: string | undefined;
+    } = {},
+    signal?: AbortSignal,
+  ): Promise<WorkshopQualityFindingResponse> {
+    return this.transport.read(
+      WorkshopQualityFindingResponseSchema,
+      '/api/v1/cognition-quality-findings',
       queryOf(input),
       signal,
     );

@@ -19,6 +19,10 @@
       "types": "./src/gateway/local-agent-gateway/agent-connection-contract.ts",
       "import": "./dist/gateway/local-agent-gateway/agent-connection-contract.js"
     },
+    "./needs-attention-contract": {
+      "types": "./src/support/needs-attention-contract.ts",
+      "import": "./dist/support/needs-attention-contract.js"
+    },
     "./control-center/user-control-contract": {
       "types": "./src/adapters/loopback-http/contracts/user-control.ts",
       "import": "./dist/adapters/loopback-http/contracts/user-control.js"

@@ -8,10 +8,12 @@ import { hiveClient } from '../api/hive-client';
 import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
 import { HiveCanvas } from '../features/cognition-hive/HiveCanvas';
+import { CognitionMocPanel } from '../features/cognition-hive/CognitionMocPanel';
 import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
 import { centerHiveCell, fitHiveView, visibleHiveTileWindow, type HiveViewport } from '../features/cognition-hive/hive-viewport';
 import space from '../features/cognition-space/cognition-space.module.css';
 import { translate as t } from '../i18n';
+import { COGNITION_FRESHNESS_LABELS } from '../i18n/cognition-quality';
 import { useInspector } from '../inspector/InspectorProvider';
 import { useSession } from '../session/SessionProvider';
 import { useUiPreferences } from '../preferences/UiPreferencesProvider';
@@ -28,7 +30,6 @@ const INITIAL_VIEWPORT: HiveViewport = { width: 760, height: 520 };
 function hiveQueryKey(input: { minTileQ: number; maxTileQ: number; minTileR: number; maxTileR: number }): string {
   return [input.minTileQ, input.maxTileQ, input.minTileR, input.maxTileR].join(':');
 }
-
 export default function CognitionHivePage({ eyebrow, title, displayTitle }: PageEntryProps) {
   const { session } = useSession();
   const { resolvedTheme } = useUiPreferences();
@@ -109,7 +110,6 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
     void loadList(undefined, controller.signal);
     return () => controller.abort();
   }, [cacheRevision]);
-
   const cells = useMemo(() => tile?.cells ?? [], [tile]);
   const currentResponse = tile ?? list;
   const readState = globalReadState({
@@ -182,13 +182,16 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
                   className={`${space.listButton} ${cell.cognitionId === selectedId ? space.selected : ''}`}
                   aria-pressed={cell.cognitionId === selectedId}
                   onClick={(event) => select(cell.cognitionId, event.currentTarget)}
-                >{cell.title} · {cell.cognitionType}</button>
+                >{cell.title} · {cell.cognitionType} · {' '}
+                  {COGNITION_FRESHNESS_LABELS[cell.freshnessStatus][locale]}
+                  {cell.qualityFindingCount > 0 ? ` (${cell.qualityFindingCount})` : ''}</button>
               </li>
             ))}
           </ul>
           {list?.nextCursor ? <button type="button" className={space.loadMore} disabled={listBusy} onClick={() => void loadList(list.nextCursor ?? undefined)}>{t('cognitionLoadMore', locale)}</button> : null}
           {listBusy ? <p className={space.muted}>{t('cognitionLoading', locale)}</p> : null}
         </section>
+        <CognitionMocPanel locale={locale} revision={cacheRevision} />
       </section>
     </div>
   );

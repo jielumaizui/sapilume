@@ -16,12 +16,14 @@ type StackBoundServerOptions = Pick<ControlCenterServerOptions,
   | 'humanReadableExport'
   | 'sourceEvidence'
   | 'cognition'
+  | 'cognitionQuality'
   | 'cognitionLexicalIndex'
   | 'cognitionVectorGeneration'
   | 'context'
   | 'sourceLibraryReadModel'
   | 'cognitionWorkshopReadModel'
   | 'cognitionHiveReadModel'
+  | 'cognitionMocReadModel'
   | 'globalDiscoveryReadModel'
   | 'readModelStore'
   | 'readModelStatus'
@@ -48,12 +50,14 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     humanReadableExport: stack.humanReadableExport,
     sourceEvidence: stack.sourceEvidence,
     cognition: stack.cognition,
+    cognitionQuality: stack.cognitionQuality,
     cognitionLexicalIndex: stack.cognitionLexicalIndex,
     cognitionVectorGeneration: stack.cognitionVectorGeneration,
     context: stack.context,
     sourceLibraryReadModel: stack.sourceLibraryReadModel,
     cognitionWorkshopReadModel: stack.cognitionWorkshopReadModel,
     cognitionHiveReadModel: stack.cognitionHiveReadModel,
+    cognitionMocReadModel: stack.cognitionMocReadModel,
     globalDiscoveryReadModel: stack.globalDiscoveryReadModel,
     readModelStore: stack.readModelStore,
     readModelStatus: stack.readModelStatus,

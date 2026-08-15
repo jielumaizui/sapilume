@@ -2,17 +2,19 @@ import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../
 import type { DeletionRetryPolicy } from '../../modules/data-lifecycle/data-lifecycle.js';
 import type { ReadModelBatchClaim } from './read-model-contract.js';
 import { CognitionHiveReadModel } from './cognition-hive-read-model.js';
+import { CognitionMocReadModel } from './cognition-moc-read-model.js';
 import { CognitionWorkshopReadModel } from './cognition-workshop-read-model.js';
 import { GardenSummaryReadModel } from './garden-summary-read-model.js';
 import { ReadModelStore, ReadModelStoreCorrupt } from './read-model-store.js';
 import { SourceLibraryReadModel } from './source-library-read-model.js';
+import { NeedsAttention } from '../needs-attention.js';
 
 // Each projection has a different set-based apply cost. Production-shaped
 // profiling keeps every synchronous transaction below 50 ms while minimizing
 // total catch-up time; one store and one claim state machine still own all.
 export const READ_MODEL_RECEIPT_BATCH_LIMITS = {
   sources: 192,
-  workshop: 256,
+  workshop: 128,
   hive: 960,
   garden: 960,
 } as const;
@@ -41,7 +43,9 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
       sources: SourceLibraryReadModel;
       workshop: CognitionWorkshopReadModel;
       hive: CognitionHiveReadModel;
+      moc: CognitionMocReadModel;
       garden: GardenSummaryReadModel;
+      needsAttention: NeedsAttention;
       retryPolicy: DeletionRetryPolicy;
       claimLeaseMs: number;
     },
@@ -77,16 +81,22 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
     this.dependencies.store.completeBatch(batch, nowMs, (receipts) => {
       const sourceIds: string[] = [];
       const operationIds: string[] = [];
+      const qualityFindingVersions: string[] = [];
       const cognitionIds: string[] = [];
       const cognitionOperationIds: string[] = [];
       const relationIds: string[] = [];
+      const mocTopicIds: string[] = [];
+      const mocCollectionIds: string[] = [];
       let refreshDeliveryPolicy = false;
       for (const receipt of receipts) {
         if (receipt.space === 'sources' && receipt.ownerKind === 'SOURCE') sourceIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'workshop' && receipt.ownerKind === 'OPERATION') operationIds.push(receipt.ownerObjectId);
+        else if (receipt.space === 'workshop' && receipt.ownerKind === 'QUALITY_FINDING') qualityFindingVersions.push(receipt.ownerObjectId);
         else if (receipt.space === 'hive' && receipt.ownerKind === 'COGNITION') cognitionIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'hive' && receipt.ownerKind === 'COGNITION_OPERATION') cognitionOperationIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'hive' && receipt.ownerKind === 'RELATION') relationIds.push(receipt.ownerObjectId);
+        else if (receipt.space === 'hive' && receipt.ownerKind === 'MOC_TOPIC') mocTopicIds.push(receipt.ownerObjectId);
+        else if (receipt.space === 'hive' && receipt.ownerKind === 'MOC_COLLECTION') mocCollectionIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'garden' && receipt.ownerKind === 'OPERATION') operationIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'garden' && receipt.ownerKind === 'COGNITION') cognitionIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'garden' && receipt.ownerKind === 'COGNITION_OPERATION') cognitionOperationIds.push(receipt.ownerObjectId);
@@ -98,10 +108,15 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
         this.dependencies.hive.applyCognitionOperations(cognitionOperationIds, nowMs);
         this.dependencies.hive.applyCognitions(cognitionIds, nowMs);
         this.dependencies.hive.applyRelations(relationIds);
+        this.dependencies.moc.applyTopics(mocTopicIds);
+        this.dependencies.moc.applyCollections(mocCollectionIds);
+        this.dependencies.moc.applyCognitionVisibility(cognitionIds);
       } else if (space === 'sources') {
         this.dependencies.sources.applySources(sourceIds, nowMs);
       } else if (space === 'workshop') {
         this.dependencies.workshop.applyOperations(operationIds, nowMs);
+        this.dependencies.workshop.applyQualityFindingVersions(qualityFindingVersions);
+        this.dependencies.needsAttention.applyQualityFindingVersions(qualityFindingVersions);
       } else if (space === 'garden') {
         this.dependencies.garden.applyOperations(operationIds, nowMs);
         this.dependencies.garden.applyCognitionOperations(cognitionOperationIds, nowMs);

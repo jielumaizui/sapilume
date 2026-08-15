@@ -100,7 +100,7 @@ export function DiagnosticsSummary({
         <div><time>{timestamp}</time> <span>core.health</span> status={health} version={session.diagnostics.coreVersion}</div>
         <div><time>{timestamp}</time> <span>cognition.index</span> watermark={cognition.technical.lexicalWatermarkSeq} pending={cognition.technical.lexicalPendingReceipts} failed={cognition.technical.lexicalFailedReceipts} holes={cognition.technical.holeSegments}</div>
         <div><time>{timestamp}</time> <span>background.work</span> pending={session.diagnostics.pendingJobs} failed={session.diagnostics.failedJobs}</div>
-        <div><time>{timestamp}</time> <span>attention.owner</span> open={session.needsAttention.length}</div>
+        <div><time>{timestamp}</time> <span>attention.owner</span> open={session.needsAttention.totalCount}</div>
       </div>
 
       <aside className={styles.futureNote} data-future-note>

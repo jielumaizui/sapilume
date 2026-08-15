@@ -32,13 +32,11 @@ function sessionWith(input: {
       },
       recentActivity: [],
     },
-    needsAttention: Array.from({ length: input.openIssues ?? 0 }, (_, index) => ({
-      issueId: `issue-${index}`,
-      code: 'BACKGROUND_WORK_FAILED',
-      objectKey: `object-${index}`,
-      detail: 'failed',
-      updatedAtMs: index,
-    })),
+    needsAttention: {
+      issues: [],
+      totalCount: input.openIssues ?? 0,
+      nextCursor: null,
+    },
     agents: [
       {
         agentRegistrationId: 'agent-1',

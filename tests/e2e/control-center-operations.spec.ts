@@ -87,6 +87,15 @@ test('Needs Attention UI reconciles dismiss through the typed network contract',
   );
   await page.reload();
   const realSession = (await (await realSessionResponse).json()) as Record<string, unknown>;
+  const attentionIssue = (index: number) => ({
+    issueId: `ui-contract-issue-${index}`,
+    code: 'AGENT_REPROBE_FAILED',
+    objectKey: `codex-${index}`,
+    detail: `The post-restore probe ${index} needs review.`,
+    activeFromMs: 0,
+    updatedAtMs: 1_780_000_000_000 - index,
+  });
+  const attentionIssues = Array.from({ length: 25 }, (_, index) => attentionIssue(index));
   let issueOpen = true;
   await page.route('**/api/v1/session', async (route) => {
     await route.fulfill({
@@ -94,17 +103,23 @@ test('Needs Attention UI reconciles dismiss through the typed network contract',
       contentType: 'application/json',
       body: JSON.stringify({
         ...realSession,
-        needsAttention: issueOpen
-          ? [
-              {
-                issueId: 'ui-contract-issue',
-                code: 'AGENT_REPROBE_FAILED',
-                objectKey: 'codex',
-                detail: 'The post-restore probe needs review.',
-                updatedAtMs: 1_780_000_000_000,
-              },
-            ]
-          : [],
+        needsAttention: {
+          issues: issueOpen ? attentionIssues.slice(0, 20) : [],
+          totalCount: issueOpen ? attentionIssues.length : 0,
+          nextCursor: issueOpen ? 'ui-attention-page-two' : null,
+        },
+      }),
+    });
+  });
+  await page.route('**/api/v1/needs-attention?*', async (route) => {
+    expect(new URL(route.request().url()).searchParams.get('cursor')).toBe('ui-attention-page-two');
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        issues: attentionIssues.slice(20),
+        totalCount: attentionIssues.length,
+        nextCursor: null,
       }),
     });
   });
@@ -114,11 +129,14 @@ test('Needs Attention UI reconciles dismiss through the typed network contract',
   });
 
   await page.reload();
-  const attentionLink = page.getByRole('link', { name: 'Needs attention · 1' });
+  const attentionLink = page.getByRole('link', { name: 'Needs attention · 25' });
   await expect(attentionLink).toBeVisible();
   await expectLayoutIntegrity(page, 'Needs Attention topbar entry');
   await attentionLink.click();
-  await page.getByRole('button', { name: 'View details', exact: true }).click();
+  await expect(page.getByRole('status')).toHaveText('Showing 20 of 25.');
+  await page.getByRole('button', { name: 'Load more issues', exact: true }).click();
+  await expect(page.getByRole('status')).toHaveText('Showing 25 of 25.');
+  await page.getByRole('button', { name: 'View details', exact: true }).first().click();
   await expect(
     page.getByRole('dialog', { name: 'Agent re-detection failed after a restore' }),
   ).toBeVisible();

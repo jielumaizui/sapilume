@@ -84,7 +84,7 @@ export function resolveInspectorEntity(
     return value === undefined ? null : { kind: descriptor.kind, value };
   }
   if (descriptor.kind === 'needs-attention') {
-    const value = session.needsAttention.find((issue) => issue.issueId === descriptor.id);
+    const value = session.needsAttention.issues.find((issue) => issue.issueId === descriptor.id);
     return value === undefined ? null : { kind: descriptor.kind, value };
   }
   if (descriptor.kind !== 'diagnostic-activity') {

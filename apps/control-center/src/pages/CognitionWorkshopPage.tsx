@@ -8,6 +8,7 @@ import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
 import { VirtualWindow } from '../components/VirtualWindow';
 import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
+import { WorkshopQualityPanel } from '../features/cognition-workshop/WorkshopQualityPanel';
 import space from '../features/cognition-space/cognition-space.module.css';
 import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
@@ -139,6 +140,7 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
           {readState.kind === 'failed' ? <p role="alert">{typeof readState.error === 'string' ? readState.error : commandErrorText(readState.error, locale)}</p> : null}
           {readState.kind === 'loading' ? <p role="status">{t('cognitionLoading', locale)}</p> : null}
           {readState.kind === 'ready-empty' ? <p>{t('cognitionEmptyWorkshop', locale)}</p> : null}
+          <WorkshopQualityPanel locale={locale} revision={cacheRevision} />
           {rowsVisible ? <VirtualWindow
             items={rows}
             rowHeight={84}

@@ -318,6 +318,167 @@ const mutations = [
     replacement: 'for (const candidate of decision.relationCandidates.slice(0, 1).filter((entry) => entry.admitted)) {',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
   },
+  {
+    name: 'quality finding resolution from owner truth',
+    target: 'apps/core/src/adapters/sqlite/cognition-quality-store.ts',
+    search: "WHERE finding.status = 'OPEN' AND finding.finding_key > ? AND NOT EXISTS (",
+    replacement: "WHERE 0 AND finding.finding_key > ? AND NOT EXISTS (",
+    suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
+  },
+  {
+    name: 'future quality attention visibility',
+    target: 'apps/core/src/support/needs-attention.ts',
+    search: "WHERE issue.state = 'open' AND issue.active_from_ms <= ? AND issue.updated_at_ms <= ?",
+    replacement: "WHERE issue.state = 'open' AND issue.active_from_ms >= ? AND issue.updated_at_ms <= ?",
+    suite: 'src/support/needs-attention.test.ts',
+  },
+  {
+    name: 'NeedsAttention default page bound',
+    target: 'apps/core/src/support/needs-attention.ts',
+    search: 'const limit = input.limit ?? NEEDS_ATTENTION_PAGE_LIMIT;',
+    replacement: 'const limit = input.limit ?? 45;',
+    suite: 'src/support/needs-attention.test.ts',
+  },
+  {
+    name: 'NeedsAttention detail response bound',
+    target: 'apps/core/src/support/needs-attention.ts',
+    search: 'const NEEDS_ATTENTION_DETAIL_MAX_BYTES = 1_536;',
+    replacement: 'const NEEDS_ATTENTION_DETAIL_MAX_BYTES = 15_360;',
+    suite: 'src/support/needs-attention.test.ts',
+  },
+  {
+    name: 'NeedsAttention HTTP cursor propagation',
+    target: 'apps/core/src/adapters/loopback-http/system-routes.ts',
+    search: "parsed.data.cursor === undefined ? {} : { cursor: parsed.data.cursor },",
+    replacement: '{}',
+    suite: 'src/adapters/loopback-http/server-security.test.ts',
+  },
+  {
+    name: 'NeedsAttention visible keyset index',
+    target: 'db/global-migrations/0021_cognition_quality_moc.sql',
+    search: 'ON app_needs_attention (state, updated_at_ms DESC, issue_id DESC);',
+    replacement: 'ON app_needs_attention (state, active_from_ms, updated_at_ms DESC, issue_id DESC);',
+    suite: 'src/adapters/sqlite/global-schema-quality-moc-migration.test.ts',
+  },
+  {
+    name: 'quality conflict sparse-scan index',
+    target: 'db/global-migrations/0021_cognition_quality_moc.sql',
+    search: "WHERE lifecycle_state = 'ACTIVE' AND relation_type = 'CONTRADICTS';",
+    replacement: "WHERE lifecycle_state = 'ACTIVE' AND relation_type = 'SUPPORTS';",
+    suite: 'src/adapters/sqlite/global-schema-quality-moc-migration.test.ts',
+  },
+  {
+    name: 'unchanged quality sweep watermark shortcut',
+    target: 'apps/core/src/adapters/sqlite/cognition-quality-store.ts',
+    search: 'state.last_cognition_watermark === watermarks.cognition',
+    replacement: 'false',
+    suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
+  },
+  {
+    name: 'scheduled Hive receipt promotion',
+    target: 'apps/core/src/support/read-models/read-model-store.ts',
+    search: "for (const space of ['hive', 'garden'] as const)",
+    replacement: "for (const space of ['garden'] as const)",
+    suite: 'src/support/read-models/global-read-models.test.ts',
+  },
+  {
+    name: 'Hive quality summary consumer',
+    target: 'apps/core/src/support/read-models/cognition-hive-read-model.ts',
+    search: 'ON quality.cognition_id = cognition.cognition_id',
+    replacement: 'ON 1 = 0',
+    suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
+  },
+  {
+    name: 'future Hive receipt does not suppress current quality refresh',
+    target: 'apps/core/src/adapters/sqlite/cognition-quality-store.ts',
+    search: "WHERE receipt.status IN ('pending', 'scheduled') AND receipt.due_at_ms <= ?`",
+    replacement: "WHERE receipt.status IN ('pending', 'scheduled')`",
+    suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
+  },
+  {
+    name: 'quality current head advance',
+    target: 'apps/core/src/adapters/sqlite/cognition-quality-current-index.ts',
+    search: 'ON CONFLICT(finding_key) DO UPDATE SET finding_version=excluded.finding_version',
+    replacement: 'ON CONFLICT(finding_key) DO NOTHING',
+    suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
+  },
+  {
+    name: 'quality current membership immutable fact match',
+    target: 'db/global-migrations/0021_cognition_quality_moc.sql',
+    search: 'AND finding.status = NEW.status',
+    replacement: 'AND 1 = 1',
+    suite: 'src/adapters/sqlite/global-schema-quality-moc-migration.test.ts',
+  },
+  {
+    name: 'quality cognition summary membership match',
+    target: 'db/global-migrations/0021_cognition_quality_moc.sql',
+    search: 'expected.open_finding_count=NEW.open_finding_count',
+    replacement: '1 = 1',
+    suite: 'src/adapters/sqlite/global-schema-quality-moc-migration.test.ts',
+  },
+  {
+    name: 'MOC topic projection receipt',
+    target: 'apps/core/src/adapters/sqlite/cognition-organization-store.ts',
+    search: "ownerKind: 'MOC_TOPIC',",
+    replacement: "ownerKind: 'COGNITION',",
+    suite: 'src/adapters/sqlite/global-cognition-organization.test.ts',
+  },
+  {
+    name: 'quality finding immutability',
+    target: 'db/global-migrations/0021_cognition_quality_moc.sql',
+    search: 'BEFORE UPDATE ON cg_quality_finding_versions',
+    replacement: 'BEFORE DELETE ON cg_quality_finding_versions',
+    suite: 'src/adapters/sqlite/global-schema-quality-moc-migration.test.ts',
+  },
+  {
+    name: 'Hive active quality freshness',
+    target: 'apps/core/src/modules/cognition/cognition-quality-contract.ts',
+    search: 'summary.firstActiveFromMs <= evaluatedAtMs',
+    replacement: 'summary.firstActiveFromMs < evaluatedAtMs',
+    suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
+  },
+  {
+    name: 'MOC late detail invalidation',
+    target: 'apps/control-center/src/features/cognition-hive/CognitionMocPanel.tsx',
+    search: `  const loadDetail = async (
+    node: MocNode,
+    nextMembershipCursor: string | null,
+    nextRelationCursor: string | null,
+  ) => {
+    request.current?.abort();`,
+    replacement: `  const loadDetail = async (
+    node: MocNode,
+    nextMembershipCursor: string | null,
+    nextRelationCursor: string | null,
+  ) => {`,
+    package: '@sapilume/control-center',
+    suite: 'src/features/cognition-hive/CognitionMocPanel.test.tsx',
+  },
+  {
+    name: 'MOC active membership count refresh',
+    target: 'apps/core/src/support/read-models/cognition-moc-read-model.ts',
+    search: `  applyCognitionVisibility(cognitionIds: readonly string[]): void {
+    const ids = [...new Set(cognitionIds)];
+    if (ids.length === 0) return;`,
+    replacement: `  applyCognitionVisibility(cognitionIds: readonly string[]): void {
+    const ids = [...new Set(cognitionIds)];
+    return;`,
+    suite: 'src/adapters/sqlite/global-cognition-organization.test.ts',
+  },
+  {
+    name: 'quality immutable cognition membership binding',
+    target: 'db/global-migrations/0021_cognition_quality_moc.sql',
+    search: 'AND membership.cognition_id = NEW.cognition_id',
+    replacement: 'AND 1 = 1',
+    suite: 'src/adapters/sqlite/global-schema-quality-moc-migration.test.ts',
+  },
+  {
+    name: 'NeedsAttention exact projected quality version',
+    target: 'apps/core/src/support/needs-attention.ts',
+    search: 'AND finding.finding_version=issue.quality_finding_version',
+    replacement: 'AND finding.finding_version=(SELECT finding_version FROM cg_quality_finding_heads WHERE finding_key=issue.object_key)',
+    suite: 'src/support/needs-attention.test.ts',
+  },
 ];
 
 function repositoryPaths() {
@@ -336,17 +497,28 @@ function materialize(destination) {
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(source, target);
   }
-  for (const relative of ['node_modules', 'apps/core/node_modules']) {
+  for (const relative of [
+    'node_modules',
+    'packages/contracts/node_modules',
+    'apps/core/node_modules',
+    'apps/control-center/node_modules',
+  ]) {
     const target = resolve(destination, relative);
     mkdirSync(dirname(target), { recursive: true });
     symlinkSync(resolve(repoRoot, relative), target, process.platform === 'win32' ? 'junction' : 'dir');
   }
 }
 
-function runSuite(root, suite) {
+function runSuite(root, mutation) {
+  const args = [
+    '--filter', mutation.package ?? '@sapilume/core',
+    'exec', 'vitest', 'run',
+    ...(mutation.coverage === true ? ['--coverage'] : []),
+    ...(mutation.suite === null ? [] : [mutation.suite]),
+  ];
   return spawnSync(
     pnpm,
-    ['--filter', '@sapilume/core', 'exec', 'vitest', 'run', suite],
+    args,
     {
       cwd: root,
       encoding: 'utf8',
@@ -382,7 +554,7 @@ try {
     throw new Error(`isolated Core build failed\n${build.stdout}\n${build.stderr}`);
   }
   for (const mutation of mutations) {
-    const baseline = runSuite(scratch, mutation.suite);
+    const baseline = runSuite(scratch, mutation);
     if (baseline.error !== undefined) throw baseline.error;
     if (baseline.status !== 0) {
       throw new Error(`${mutation.name}: isolated baseline failed\n${baseline.stdout}\n${baseline.stderr}`);
@@ -390,11 +562,12 @@ try {
     const target = resolve(scratch, mutation.target);
     const original = readFileSync(target, 'utf8');
     writeFileSync(target, replaceExactly(original, mutation.search, mutation.replacement, mutation.name));
-    const mutated = runSuite(scratch, mutation.suite);
+    const mutated = runSuite(scratch, mutation);
     writeFileSync(target, original);
     if (mutated.error !== undefined) throw mutated.error;
     const output = `${mutated.stdout}\n${mutated.stderr}`;
-    if (mutated.status === 0 || !/Tests\s+\d+ failed/.test(output)) {
+    const failurePattern = mutation.failurePattern ?? /Tests\s+\d+ failed/u;
+    if (mutated.status === 0 || !failurePattern.test(output)) {
       throw new Error(`${mutation.name}: mutation did not cause an executable test failure\n${output}`);
     }
     console.log(`P2 mutation killed: ${mutation.name}`);

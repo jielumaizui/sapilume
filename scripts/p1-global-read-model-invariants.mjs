@@ -17,6 +17,7 @@ export function analyzeReadModelContracts(files) {
     'apps/core/src/support/read-models/cognition-hive-read-model.ts'
   ] ?? '';
   const hiveRoutes = files['apps/core/src/adapters/loopback-http/hive-routes.ts'] ?? '';
+  const hiveClient = files['apps/control-center/src/api/hive-client.ts'] ?? '';
   const displayCache = files[
     'apps/control-center/src/display-cache/indexed-display-cache.ts'
   ] ?? '';
@@ -150,7 +151,14 @@ export function analyzeReadModelContracts(files) {
         /forward AS \([\s\S]*ORDER BY edge\.relation_id[\s\S]*reverse AS \([\s\S]*ORDER BY edge\.relation_id/.test(
           hiveProjection,
         ) &&
-        /HiveTileResponseSchema\.parse/.test(hiveRoutes) &&
+        /const encode = [\s\S]{0,180}JSON\.stringify\(responseFor\(edgeCount, byteTrimmed\)\)/.test(
+          hiveRoutes,
+        ) &&
+        (hiveRoutes.match(/JSON\.stringify\(/g)?.length ?? 0) === 1 &&
+        !/HiveTileResponseSchema\.parse/.test(hiveRoutes) &&
+        /return this\.transport\.read\([\s\S]{0,80}HiveTileResponseSchema,[\s\S]{0,80}'\/api\/v1\/cognition-hive\/tiles'/.test(
+          hiveClient,
+        ) &&
         /permissionGeneration/.test(displayCache) &&
         /deletionGeneration/.test(displayCache) &&
         /sessionCacheRevision/.test(readModelCache) &&
@@ -233,7 +241,7 @@ export function analyzeReadModelContracts(files) {
     p1r09Contract: {
       aggregateRunner:
         defaultPerformanceRunner ===
-          'pnpm test:performance:p1-global && pnpm test:performance:p2-consolidation && pnpm test:performance:p2-hybrid' &&
+          'pnpm test:performance:p1-global && pnpm test:performance:p2-consolidation && pnpm test:performance:p2-hybrid && pnpm test:performance:p2-quality' &&
         aggregateRunner === [
           'pnpm test:performance:p1-global:backup-large',
           'pnpm test:performance:p1-global:source',

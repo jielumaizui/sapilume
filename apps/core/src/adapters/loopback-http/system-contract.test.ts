@@ -65,7 +65,7 @@ describe('Control Center runtime contract', () => {
             },
           },
         ],
-        needsAttention: [],
+        needsAttention: { issues: [], totalCount: 0, nextCursor: null },
         diagnostics: {
           coreVersion: '0.0.0',
           pendingJobs: 0,

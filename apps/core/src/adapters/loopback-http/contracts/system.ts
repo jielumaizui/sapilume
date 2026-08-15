@@ -3,6 +3,19 @@ import { AgentListEntrySchema } from '../../../gateway/local-agent-gateway/agent
 import { UserControlStateSchema } from '../../../modules/user-control/user-control-contract.js';
 import { DataUseOverviewSchema } from './data-lifecycle.js';
 import { ReadModelMetaSchema } from './read-model.js';
+import {
+  COGNITION_QUALITY_FINDING_KINDS,
+  COGNITION_QUALITY_OBJECT_KINDS,
+} from '../../../modules/cognition/cognition-quality-contract.js';
+
+const CognitionQualityIssueTargetSchema = z.object({
+  kind: z.literal('COGNITION_QUALITY_FINDING'),
+  findingVersion: z.number().int().min(1),
+  findingKind: z.enum(COGNITION_QUALITY_FINDING_KINDS),
+  objectKind: z.enum(COGNITION_QUALITY_OBJECT_KINDS),
+  objectId: z.string().min(1),
+  cognitionIds: z.array(z.string().min(1)).max(8),
+}).strict();
 
 export const NeedsAttentionIssueSchema = z
   .object({
@@ -10,10 +23,21 @@ export const NeedsAttentionIssueSchema = z
     code: z.string().min(1),
     objectKey: z.string().min(1),
     detail: z.string(),
+    target: CognitionQualityIssueTargetSchema.optional(),
+    activeFromMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),
   })
   .strict();
 export type NeedsAttentionIssue = z.infer<typeof NeedsAttentionIssueSchema>;
+
+export const NeedsAttentionPageSchema = z
+  .object({
+    issues: z.array(NeedsAttentionIssueSchema).max(50),
+    totalCount: z.number().int().nonnegative(),
+    nextCursor: z.string().min(1).max(4_096).nullable(),
+  })
+  .strict();
+export type NeedsAttentionPage = z.infer<typeof NeedsAttentionPageSchema>;
 
 export const DiagnosticsSummarySchema = z
   .object({
@@ -93,7 +117,7 @@ export const ControlCenterSessionSchema = z
     userControl: UserControlStateSchema,
     dataUses: z.array(DataUseOverviewSchema),
     agents: z.array(AgentListEntrySchema),
-    needsAttention: z.array(NeedsAttentionIssueSchema),
+    needsAttention: NeedsAttentionPageSchema,
     diagnostics: DiagnosticsSummarySchema,
     readModels: ReadModelDescriptorsSchema,
     controlCenterAddress: z.url(),
@@ -117,7 +141,7 @@ export type ControlCenterSessionBootstrap = z.infer<
 export const AgentsCommandResponseSchema = z
   .object({
     agents: z.array(AgentListEntrySchema),
-    needsAttention: z.array(NeedsAttentionIssueSchema),
+    needsAttention: NeedsAttentionPageSchema,
     diagnostics: DiagnosticsSummarySchema,
   })
   .strict();

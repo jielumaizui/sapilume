@@ -81,7 +81,7 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
   const agentsCommandPayload = () =>
     AgentsCommandResponseSchema.parse({
       agents: options.agentGateway.listAgents(),
-      needsAttention: options.needsAttention.listOpen(),
+      needsAttention: options.needsAttention.pageOpen(),
       diagnostics: options.diagnosticsReadModel.summary(),
     });
 
@@ -145,7 +145,7 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
     }
     return AgentsCommandResponseSchema.parse({
       agents: options.agentGateway.listAgents(),
-      needsAttention: options.needsAttention.listOpen(),
+      needsAttention: options.needsAttention.pageOpen(),
       diagnostics: options.diagnosticsReadModel.summary(),
     });
   });

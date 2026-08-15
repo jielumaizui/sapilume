@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { CognitionHiveReadModel } from '../../support/read-models/cognition-hive-read-model.js';
+import {
+  CognitionMocCursorInvalid,
+  CognitionMocReadModel,
+} from '../../support/read-models/cognition-moc-read-model.js';
 import {
   createGlobalCognitionTestHarness,
   broadApplicability,
@@ -16,6 +21,28 @@ const { setup } = harness;
 afterEach(harness.cleanup);
 
 describe('global Cognition organization', () => {
+  it('rolls back an organization mutation when its durable MOC receipt cannot commit', () => {
+    const { database, repository, organizationRepository } = setup();
+    insertFinalRevision(repository, 'atomic-cognition', 'atomic-r1', 'WorldClaim');
+    const organization = new CognitionOrganization(organizationRepository, () => 'user-1');
+    database.exec(`
+      CREATE TRIGGER reject_moc_receipt BEFORE INSERT ON app_projection_work_receipts
+      WHEN NEW.owner_kind = 'MOC_TOPIC'
+      BEGIN SELECT RAISE(ABORT, 'synthetic MOC receipt failure'); END;
+    `);
+
+    expect(() => organization.createTopic('atomic topic', 'atomic-cognition', 'atomic-topic-1'))
+      .toThrow('synthetic MOC receipt failure');
+    expect(organization.inspect('atomic-cognition')).toMatchObject({ topics: [] });
+
+    database.exec('DROP TRIGGER reject_moc_receipt');
+    expect(organization.createTopic('atomic topic', 'atomic-cognition', 'atomic-topic-1'))
+      .toMatchObject({ displayName: 'atomic topic' });
+    expect(organization.inspect('atomic-cognition')).toMatchObject({
+      topics: [expect.objectContaining({ displayName: 'atomic topic' })],
+    });
+  });
+
   it('accepts NARROWS only for a strict typed applicability subset', () => {
     expect(isStrictApplicabilityNarrowing(
       { ...broadApplicability, activities: ['coding'] },
@@ -253,4 +280,163 @@ describe('global Cognition organization', () => {
       ),
       head: repository.cognitionHeadIdentity(),
     }).toEqual(authorityBefore);
-  });});
+  });
+
+  it('projects Topic and Collection changes incrementally into a deletable MOC', () => {
+    const { database, repository, organizationRepository } = setup();
+    insertFinalRevision(repository, 'moc-cognition', 'moc-r1', 'WorldClaim');
+    const organization = new CognitionOrganization(organizationRepository, () => 'user-1');
+    const topic = organization.createTopic('systems', 'moc-cognition', 'moc-topic');
+    const parent = organization.createCollection('parent', 'moc-cognition', 'moc-parent');
+    const child = organization.createCollection('child', null, 'moc-child');
+    organization.nestCollection(parent.collectionId, child.collectionId);
+
+    expect(database.all<{ owner_kind: string }>(
+      `SELECT DISTINCT owner_kind FROM app_projection_work_receipts
+       WHERE projection_kind = 'HIVE' AND owner_kind LIKE 'MOC_%'
+       ORDER BY owner_kind`,
+    )).toEqual([{ owner_kind: 'MOC_COLLECTION' }, { owner_kind: 'MOC_TOPIC' }]);
+
+    const hive = new CognitionHiveReadModel(database);
+    hive.applyCognitions(['moc-cognition']);
+    const moc = new CognitionMocReadModel(database);
+    moc.applyTopics([topic.topicId]);
+    moc.applyCollections([parent.collectionId, child.collectionId]);
+    const first = moc.nodes({ limit: 100, cursor: null });
+    expect(first).toMatchObject({
+      nodes: expect.arrayContaining([
+        expect.objectContaining({ nodeKind: 'TOPIC', displayName: 'systems', directCognitionCount: 1 }),
+        expect.objectContaining({ nodeKind: 'COLLECTION', displayName: 'parent', directCognitionCount: 1 }),
+        expect.objectContaining({ nodeKind: 'COLLECTION', displayName: 'child', directCognitionCount: 0 }),
+      ]),
+    });
+    expect(moc.detail({
+      nodeKind: 'COLLECTION',
+      nodeId: parent.collectionId,
+      limit: 100,
+      membershipCursor: null,
+      collectionRelationCursor: null,
+    })).toMatchObject({
+      memberships: { rows: [expect.objectContaining({ cognitionId: 'moc-cognition' })] },
+      collectionRelations: {
+        rows: [{ direction: 'CHILD', collectionId: child.collectionId, displayName: 'child' }],
+      },
+    });
+
+    database.run('DELETE FROM app_cognition_moc_edges');
+    database.run('DELETE FROM app_cognition_moc_memberships');
+    database.run('DELETE FROM app_cognition_moc_nodes');
+    moc.applyTopics([topic.topicId]);
+    moc.applyCollections([parent.collectionId, child.collectionId]);
+    expect(moc.nodes({ limit: 100, cursor: null })).toEqual(first);
+
+    organization.removeCollectionItem(parent.collectionId, 'moc-cognition');
+    moc.applyCollections([parent.collectionId]);
+    expect(moc.nodes({ limit: 100, cursor: null }).nodes.find(
+      (node) => node.nodeId === parent.collectionId,
+    )?.directCognitionCount).toBe(0);
+    organization.deleteCollection(child.collectionId);
+    moc.applyCollections([child.collectionId, parent.collectionId]);
+    expect(moc.nodes({ limit: 100, cursor: null }).nodes.some(
+      (node) => node.nodeId === child.collectionId,
+    )).toBe(false);
+  });
+
+  it('keeps MOC membership pages snapshot-bounded, cursor-bound and current-only', () => {
+    const { database, repository, organizationRepository } = setup();
+    const organization = new CognitionOrganization(organizationRepository, () => 'user-1');
+    const cognitionIds = Array.from({ length: 205 }, (_, index) => `paged-cognition-${index}`);
+    for (const [index, cognitionId] of cognitionIds.entries()) {
+      insertFinalRevision(repository, cognitionId, `paged-r-${index}`, 'WorldClaim');
+    }
+    const collection = organization.createCollection('paged collection', null, 'paged-collection');
+    for (const cognitionId of cognitionIds) {
+      organization.addCollectionItem(collection.collectionId, cognitionId);
+    }
+    const hive = new CognitionHiveReadModel(database);
+    hive.applyCognitions(cognitionIds);
+    const moc = new CognitionMocReadModel(database);
+    moc.applyCollections([collection.collectionId]);
+
+    const first = moc.detail({
+      nodeKind: 'COLLECTION', nodeId: collection.collectionId, limit: 100,
+      membershipCursor: null, collectionRelationCursor: null,
+    })!;
+    const second = moc.detail({
+      nodeKind: 'COLLECTION', nodeId: collection.collectionId, limit: 100,
+      membershipCursor: first.memberships.nextCursor, collectionRelationCursor: null,
+    })!;
+    const forgedMembership = Buffer.from(JSON.stringify({
+      ...JSON.parse(Buffer.from(first.memberships.nextCursor!, 'base64url').toString('utf8')),
+      highSeq: Number.MAX_SAFE_INTEGER,
+    }), 'utf8').toString('base64url');
+    expect(() => moc.detail({
+      nodeKind: 'COLLECTION', nodeId: collection.collectionId, limit: 100,
+      membershipCursor: forgedMembership, collectionRelationCursor: null,
+    })).toThrow(CognitionMocCursorInvalid);
+    const third = moc.detail({
+      nodeKind: 'COLLECTION', nodeId: collection.collectionId, limit: 100,
+      membershipCursor: second.memberships.nextCursor, collectionRelationCursor: null,
+    })!;
+    const pagedIds = [...first.memberships.rows, ...second.memberships.rows, ...third.memberships.rows]
+      .map((membership) => membership.cognitionId);
+    expect([first.memberships.rows.length, second.memberships.rows.length, third.memberships.rows.length])
+      .toEqual([100, 100, 5]);
+    expect(new Set(pagedIds).size).toBe(205);
+    expect(third.memberships.nextCursor).toBeNull();
+    const other = organization.createCollection('other collection', null, 'other-collection');
+    moc.applyCollections([other.collectionId]);
+    expect(() => moc.detail({
+      nodeKind: 'COLLECTION', nodeId: other.collectionId, limit: 100,
+      membershipCursor: first.memberships.nextCursor, collectionRelationCursor: null,
+    })).toThrow(CognitionMocCursorInvalid);
+
+    database.run(
+      `UPDATE cg_cognitions SET lifecycle_state='WITHDRAWN' WHERE cognition_id=?`,
+      cognitionIds[0]!,
+    );
+    hive.applyCognitions([cognitionIds[0]!]);
+    moc.applyCognitionVisibility([cognitionIds[0]!]);
+    const refreshed = moc.detail({
+      nodeKind: 'COLLECTION', nodeId: collection.collectionId, limit: 100,
+      membershipCursor: null, collectionRelationCursor: null,
+    })!;
+    expect(refreshed.node.directCognitionCount).toBe(204);
+    expect(refreshed.memberships.rows.some(
+      (membership) => membership.cognitionId === cognitionIds[0],
+    )).toBe(false);
+  });
+
+  it('keeps MOC node pagination on one stable sequence snapshot', () => {
+    const { database, repository, organizationRepository } = setup();
+    insertFinalRevision(repository, 'node-page-cognition', 'node-page-r1', 'WorldClaim');
+    const organization = new CognitionOrganization(organizationRepository, () => 'user-1');
+    const topics = Array.from({ length: 101 }, (_, index) => organization.createTopic(
+      `topic ${String(index).padStart(3, '0')}`,
+      'node-page-cognition',
+      `node-page-topic-${index}`,
+    ));
+    const moc = new CognitionMocReadModel(database);
+    moc.applyTopics(topics.map((topic) => topic.topicId));
+
+    const first = moc.nodes({ limit: 100, cursor: null });
+    const forged = Buffer.from(JSON.stringify({
+      ...JSON.parse(Buffer.from(first.nextCursor!, 'base64url').toString('utf8')),
+      highSeq: Number.MAX_SAFE_INTEGER,
+    }), 'utf8').toString('base64url');
+    expect(() => moc.nodes({ limit: 100, cursor: forged })).toThrow(CognitionMocCursorInvalid);
+    expect(first.nodes).toHaveLength(100);
+    expect(first.nextCursor).not.toBeNull();
+    const late = organization.createTopic(
+      'late topic', 'node-page-cognition', 'node-page-late-topic',
+    );
+    moc.applyTopics([late.topicId]);
+    const second = moc.nodes({ limit: 100, cursor: first.nextCursor });
+    expect(second.nodes.map((node) => node.displayName)).toEqual(['topic 100']);
+    expect(second.nextCursor).toBeNull();
+
+    const freshFirst = moc.nodes({ limit: 100, cursor: null });
+    const freshSecond = moc.nodes({ limit: 100, cursor: freshFirst.nextCursor });
+    expect(freshSecond.nodes.map((node) => node.displayName)).toEqual(['topic 100', 'late topic']);
+  });
+});

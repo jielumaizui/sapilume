@@ -14,11 +14,14 @@ export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: P
   const {
     session,
     runDiagnosticsChecks,
+    loadMoreNeedsAttention,
     refreshFailed,
     cacheMaintenanceFailed,
     refreshedAtMs,
   } = useSession();
   const [checking, setChecking] = useState(false);
+  const [loadingAttention, setLoadingAttention] = useState(false);
+  const [attentionLoadFailed, setAttentionLoadFailed] = useState(false);
   const [checkOutcome, setCheckOutcome] = useState<'idle' | 'complete' | 'failed'>('idle');
   if (session === null) return null;
   const locale = session.userControl.locale ?? 'en';
@@ -32,6 +35,17 @@ export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: P
       setCheckOutcome('failed');
     } finally {
       setChecking(false);
+    }
+  };
+  const loadAttention = async () => {
+    setLoadingAttention(true);
+    setAttentionLoadFailed(false);
+    try {
+      await loadMoreNeedsAttention();
+    } catch {
+      setAttentionLoadFailed(true);
+    } finally {
+      setLoadingAttention(false);
     }
   };
   return (
@@ -62,7 +76,15 @@ export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: P
         ? <p role="alert">{t('displayCacheCleanupFailed', locale)}</p>
         : null}
       <DiagnosticsSummary session={session} locale={locale} observedAtMs={refreshedAtMs} />
-      <NeedsAttentionPanel issues={session.needsAttention} locale={locale} />
+      <NeedsAttentionPanel
+        issues={session.needsAttention.issues}
+        totalCount={session.needsAttention.totalCount}
+        hasMore={session.needsAttention.nextCursor !== null}
+        loadingMore={loadingAttention}
+        onLoadMore={() => void loadAttention()}
+        locale={locale}
+      />
+      {attentionLoadFailed ? <p role="alert">{t('needsAttentionLoadFailed', locale)}</p> : null}
       <RecentActivityPanel activity={session.diagnostics.recentActivity} locale={locale} />
     </div>
   );

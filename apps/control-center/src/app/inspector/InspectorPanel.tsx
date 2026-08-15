@@ -9,8 +9,8 @@ import {
 } from 'react';
 import {
   NEEDS_ATTENTION_REGISTRY,
-  type AgentConnectionReasonEntry,
-} from '@sapilume/core/agent-connection-contract';
+  type NeedsAttentionReasonEntry,
+} from '@sapilume/core/needs-attention-contract';
 import { userControlClient } from '../../api/user-control-client';
 import { commandErrorText } from '../../api/command-error';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
@@ -95,7 +95,7 @@ export function InspectorPanel() {
       return `${entity.value.displayName} ${t('inspectorDetailsSuffix', locale)}`;
     }
     if (entity?.kind === 'needs-attention') {
-      const entry = (NEEDS_ATTENTION_REGISTRY as Record<string, AgentConnectionReasonEntry>)[
+      const entry = (NEEDS_ATTENTION_REGISTRY as Record<string, NeedsAttentionReasonEntry>)[
         entity.value.code
       ]?.[locale];
       return entry?.title ?? t('needsAttentionDetailsTitle', locale);

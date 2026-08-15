@@ -6,11 +6,17 @@
 import { DIRECTORY_SYNC_STRINGS } from './directory-sync';
 import { CONVERSATION_HISTORY_STRINGS } from './conversation-history';
 import { EXPORT_STRINGS } from './exports';
+import { NEEDS_ATTENTION_STRINGS } from './needs-attention';
+import { COGNITION_MOC_STRINGS } from './cognition-moc';
+import { COGNITION_QUALITY_STRINGS } from './cognition-quality';
 
 export const STRINGS = {
   ...DIRECTORY_SYNC_STRINGS,
   ...CONVERSATION_HISTORY_STRINGS,
   ...EXPORT_STRINGS,
+  ...NEEDS_ATTENTION_STRINGS,
+  ...COGNITION_MOC_STRINGS,
+  ...COGNITION_QUALITY_STRINGS,
   appName: { zh: 'Sapilume 总控中心', en: 'Sapilume Control Center' },
   appTagline: { zh: '认知，在本机安静生长', en: 'Cognition, growing quietly on your Mac' },
   navigationToday: { zh: '今日', en: 'Today' },
@@ -445,28 +451,6 @@ export const STRINGS = {
     zh: '此项目已不在 Core 当前确认的状态快照中。',
     en: 'This item is no longer in the current Core snapshot.',
   },
-  needsAttentionTitle: { zh: '需要处理', en: 'Needs attention' },
-  needsAttentionDismiss: { zh: '忽略', en: 'Dismiss' },
-  needsAttentionEmpty: { zh: '没有待处理事项。', en: 'Nothing needs your attention.' },
-  needsAttentionDetailsTitle: { zh: '待处理事项详情', en: 'Needs attention details' },
-  needsAttentionDismissHint: {
-    zh: '忽略只关闭当前提示；如果底层问题发生变化或再次出现，Core 会重新打开它。',
-    en: 'Dismiss hides this notice only. Core reopens it if the underlying problem changes or recurs.',
-  },
-  issueImpactTitle: { zh: '影响', en: 'Impact' },
-  issueReasonTitle: { zh: '当前原因', en: 'Current reason' },
-  issuePreferredActionTitle: { zh: '首选动作', en: 'Preferred action' },
-  issueImpactUnknown: {
-    zh: '当前没有已登记的影响说明。',
-    en: 'No registered impact description is available.',
-  },
-  issueActionUnknown: {
-    zh: '运行 sapilume doctor 查看本机诊断。',
-    en: 'Run sapilume doctor for local diagnostics.',
-  },
-  issueCodeLabel: { zh: '问题代码', en: 'Issue code' },
-  issueObjectLabel: { zh: '对象', en: 'Object' },
-  issueUpdatedLabel: { zh: '更新时间', en: 'Updated' },
   agentsReprobe: { zh: '重新检测', en: 'Re-detect' },
   agentInstalledVersion: { zh: '已安装版本', en: 'Installed version' },
   agentPluginVersion: { zh: '插件版本', en: 'Plugin version' },

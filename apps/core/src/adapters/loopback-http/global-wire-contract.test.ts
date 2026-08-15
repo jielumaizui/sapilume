@@ -302,6 +302,8 @@ describe('Project-free connector v13 wire', () => {
         tileQ: 0,
         tileR: 0,
         layoutVersion: 1,
+        freshnessStatus: 'FRESH',
+        qualityFindingCount: 0,
       }],
     }).success).toBe(false);
 
@@ -328,6 +330,7 @@ describe('Project-free connector v13 wire', () => {
     } as const;
     const completeTile = encodeHiveTileResponse(ownerTile, currentReadModel);
     expect(completeTile).not.toBeNull();
+    expect(HiveTileResponseSchema.safeParse(JSON.parse(completeTile!)).success).toBe(true);
     const byteLimit = Buffer.byteLength(completeTile!) - 1;
     const byteBoundTile = encodeHiveTileResponse(ownerTile, currentReadModel, byteLimit);
     expect(byteBoundTile).not.toBeNull();
@@ -340,20 +343,14 @@ describe('Project-free connector v13 wire', () => {
         omissionReasons: ['RESPONSE_BYTE_BUDGET'],
       },
     });
-    expect(() => encodeHiveTileResponse({
-      ...ownerTile,
+    expect(HiveTileResponseSchema.safeParse({
+      ...tile,
       cells: [{
-        cognitionId: 'cognition-1',
-        cognitiveRevisionId: 'revision-1',
-        title: '',
-        cognitionType: 'WorldClaim',
-        axialQ: 0,
-        axialR: 0,
-        tileQ: 0,
-        tileR: 0,
-        layoutVersion: 1,
+        cognitionId: 'cognition-1', cognitiveRevisionId: 'revision-1', title: '',
+        cognitionType: 'WorldClaim', axialQ: 0, axialR: 0, tileQ: 0, tileR: 0,
+        layoutVersion: 1, freshnessStatus: 'FRESH', qualityFindingCount: 0,
       }],
-    }, currentReadModel)).toThrow();
+    }).success).toBe(false);
 
     const explanation = {
       packId: 'pack-1',

@@ -1,5 +1,4 @@
 import { createServer as createTcpServer } from 'node:net';
-import { request as httpRequest } from 'node:http';
 import {
   existsSync,
   mkdirSync,
@@ -10,7 +9,6 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { bootstrapCredentialAccount } from '@sapilume/contracts/credential-account';
 import {
@@ -39,34 +37,12 @@ import {
   ControlCenterPortConflict,
   ControlCenterPortInvalid,
 } from './control-center-port-selection.js';
-
-const NOT_DETECTED_PROBE = {
-  probeCodex: () =>
-    Promise.resolve({
-      cli: { version: null, error: null },
-      desktop: { version: null, error: null },
-      ideExtensionDetected: false,
-      ideExtensionError: null,
-      codexInstallationId: null,
-      codexInstallationIdError: null,
-    }),
-};
-
-const PLUGIN_NOT_INSTALLED_PROBE = {
-  probeCodexPlugin: () =>
-    Promise.resolve({
-      marketplaceRegistered: false,
-      marketplaceSource: null,
-      pluginRegistered: false,
-      cachePresent: false,
-      pluginInstalled: false,
-      pluginEnabled: false,
-      installedVersion: null,
-      mcpServerConfigured: false,
-      definitionDigest: null,
-      error: null,
-    }),
-};
+import {
+  freePort,
+  NOT_DETECTED_PROBE,
+  PLUGIN_NOT_INSTALLED_PROBE,
+  urlHttp as http,
+} from '../test-support/core-start-fixture.js';
 
 const tempDirs: string[] = [];
 const running: RunningCore[] = [];
@@ -86,17 +62,6 @@ function makeDataDir(): string {
   return dir;
 }
 
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createTcpServer();
-    server.listen(0, '127.0.0.1', () => {
-      const port = (server.address() as AddressInfo).port;
-      server.close(() => resolve(port));
-    });
-    server.on('error', reject);
-  });
-}
-
 function occupyPort(port: number): Promise<() => Promise<void>> {
   return new Promise((resolve, reject) => {
     const server = createTcpServer();
@@ -109,38 +74,6 @@ function occupyPort(port: number): Promise<() => Promise<void>> {
       );
     });
     server.on('error', reject);
-  });
-}
-
-interface HttpResult {
-  status: number;
-  headers: Record<string, string | string[] | undefined>;
-  body: string;
-}
-
-function http(
-  method: string,
-  url: string,
-  headers: Record<string, string> = {},
-  body?: string,
-): Promise<HttpResult> {
-  return new Promise((resolve, reject) => {
-    const req = httpRequest(url, { method, headers, agent: false }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on('data', (chunk: Buffer) => chunks.push(chunk));
-      res.on('end', () =>
-        resolve({
-          status: res.statusCode ?? 0,
-          headers: res.headers,
-          body: Buffer.concat(chunks).toString('utf8'),
-        }),
-      );
-    });
-    req.on('error', reject);
-    if (body !== undefined) {
-      req.write(body);
-    }
-    req.end();
   });
 }
 

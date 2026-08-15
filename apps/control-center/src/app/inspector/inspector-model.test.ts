@@ -9,7 +9,7 @@ import {
 
 const session = {
   agents: [{ agentRegistrationId: 'agent/one' }],
-  needsAttention: [{ issueId: 'issue one' }],
+  needsAttention: { issues: [{ issueId: 'issue one' }], totalCount: 1, nextCursor: null },
   diagnostics: { recentActivity: [{ entryId: 'activity?one' }] },
 } as Pick<ControlCenterSession, 'agents' | 'diagnostics' | 'needsAttention'>;
 

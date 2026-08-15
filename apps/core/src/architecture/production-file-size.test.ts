@@ -18,7 +18,7 @@ const VALIDATION_RATCHETS = new Map<string, { lines: number; reason: string }>([
     reason: 'one history import state machine matrix covers paging, fidelity, deadlines and cancellation',
   }],
   ['apps/control-center/src/api/vertical-clients.test.ts', {
-    lines: 1_142,
+    lines: 1_092,
     reason: 'one typed HTTP client conformance matrix validates the shared transport failure algebra',
   }],
   ['apps/core/src/adapters/sqlite/global-source-directory.test.ts', {
@@ -26,20 +26,16 @@ const VALIDATION_RATCHETS = new Map<string, { lines: number; reason: string }>([
     reason: 'one directory reconciliation owner matrix covers ScanCut, identity drift and terminal outcomes',
   }],
   ['apps/core/src/composition/root.test.ts', {
-    lines: 1_032,
+    lines: 965,
     reason: 'one root composition lifecycle matrix proves startup, shutdown, restore and credential ownership',
   }],
   ['apps/core/performance/p1-global-source.test.ts', {
     lines: 1_017,
     reason: 'one fixed Source performance corpus shares expensive setup and paired source/cascade mutations',
   }],
-  ['apps/core/src/support/read-models/global-read-models.test.ts', {
-    lines: 1_002,
-    reason: 'one read-model maintenance transaction matrix covers all projections under the same owner loop',
-  }],
   ['tests/e2e/f1-cognition-loop.spec.ts', {
-    lines: 1_032,
-    reason: 'one browser cognition loop proves the continuous import, model, workshop, context and deletion journey',
+    lines: 991,
+    reason: 'one browser cognition loop proves import, model, workshop, MOC, context and deletion as one journey',
   }],
   ['apps/core/src/composition/export-composer.test.ts', {
     lines: 983,

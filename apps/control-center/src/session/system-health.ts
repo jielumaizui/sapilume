@@ -39,7 +39,7 @@ export function deriveSystemHealth(
   session: Pick<ControlCenterSession, 'agents' | 'diagnostics' | 'needsAttention'>,
 ): SystemHealth {
   if (session.diagnostics.failedJobs > 0) return 'failed';
-  if (session.needsAttention.length > 0) return 'needs-attention';
+  if (session.needsAttention.totalCount > 0) return 'needs-attention';
   if (
     session.agents.some(
       (agent) =>

@@ -90,8 +90,7 @@ export class CognitionOrganization {
         this.requireMatchingReplay(replay.commandKind, replay.payloadDigest, 'CREATE_TOPIC', payloadDigest);
         return this.requireTopic(replay.resultObjectId);
       }
-      this.repository.insertTopic(topic);
-      this.repository.addTopicMembership(topic.topicId, cognitionId, nowMs);
+      this.repository.insertTopic(topic, cognitionId);
       this.repository.insertCreateReceipt({
         idempotencyKey: key,
         commandKind: 'CREATE_TOPIC',
@@ -115,7 +114,7 @@ export class CognitionOrganization {
       updatedAtMs: nowMs,
     };
     return this.repository.transact(() => {
-      this.repository.insertTopic(topic);
+      this.repository.insertTopic(topic, null);
       this.repository.advanceContextWatermark();
       return topic;
     });
@@ -147,9 +146,9 @@ export class CognitionOrganization {
     this.repository.transact(() => {
       this.requireTopic(topicId);
       this.requireCognition(cognitionId);
-      this.advanceContextOnChange(
-        this.repository.addTopicMembership(topicId, cognitionId, Date.now()),
-      );
+      const nowMs = Date.now();
+      const changed = this.repository.addTopicMembership(topicId, cognitionId, nowMs);
+      this.advanceContextOnChange(changed);
     });
   }
 
@@ -157,9 +156,9 @@ export class CognitionOrganization {
     this.repository.transact(() => {
       this.requireTopic(topicId);
       this.requireCognition(cognitionId);
-      this.advanceContextOnChange(
-        this.repository.removeTopicMembership(topicId, cognitionId),
-      );
+      const nowMs = Date.now();
+      const changed = this.repository.removeTopicMembership(topicId, cognitionId, nowMs);
+      this.advanceContextOnChange(changed);
     });
   }
 
@@ -191,10 +190,7 @@ export class CognitionOrganization {
         );
         return this.requireCollection(replay.resultObjectId);
       }
-      this.repository.insertCollection(collection);
-      if (cognitionId !== null) {
-        this.repository.addCollectionItem(collection.collectionId, cognitionId, nowMs);
-      }
+      this.repository.insertCollection(collection, cognitionId);
       this.repository.insertCreateReceipt({
         idempotencyKey: key,
         commandKind: 'CREATE_COLLECTION',
@@ -227,9 +223,9 @@ export class CognitionOrganization {
       if (this.repository.collectionEdgeWouldCycle(parentCollectionId, childCollectionId)) {
         throw new CognitionOrganizationConflict('collection nesting would create a cycle');
       }
-      this.advanceContextOnChange(
-        this.repository.addCollectionEdge(parentCollectionId, childCollectionId, Date.now()),
-      );
+      const nowMs = Date.now();
+      const changed = this.repository.addCollectionEdge(parentCollectionId, childCollectionId, nowMs);
+      this.advanceContextOnChange(changed);
     });
   }
 
@@ -237,9 +233,9 @@ export class CognitionOrganization {
     this.repository.transact(() => {
       this.requireCollection(parentCollectionId);
       this.requireCollection(childCollectionId);
-      this.advanceContextOnChange(
-        this.repository.removeCollectionEdge(parentCollectionId, childCollectionId),
-      );
+      const nowMs = Date.now();
+      const changed = this.repository.removeCollectionEdge(parentCollectionId, childCollectionId, nowMs);
+      this.advanceContextOnChange(changed);
     });
   }
 
@@ -247,9 +243,9 @@ export class CognitionOrganization {
     this.repository.transact(() => {
       this.requireCollection(collectionId);
       this.requireCognition(cognitionId);
-      this.advanceContextOnChange(
-        this.repository.addCollectionItem(collectionId, cognitionId, Date.now()),
-      );
+      const nowMs = Date.now();
+      const changed = this.repository.addCollectionItem(collectionId, cognitionId, nowMs);
+      this.advanceContextOnChange(changed);
     });
   }
 
@@ -257,15 +253,16 @@ export class CognitionOrganization {
     this.repository.transact(() => {
       this.requireCollection(collectionId);
       this.requireCognition(cognitionId);
-      this.advanceContextOnChange(
-        this.repository.removeCollectionItem(collectionId, cognitionId),
-      );
+      const nowMs = Date.now();
+      const changed = this.repository.removeCollectionItem(collectionId, cognitionId, nowMs);
+      this.advanceContextOnChange(changed);
     });
   }
 
   deleteCollection(collectionId: string): void {
     this.repository.transact(() => {
-      if (!this.repository.deleteCollection(collectionId)) {
+      const nowMs = Date.now();
+      if (!this.repository.deleteCollection(collectionId, nowMs)) {
         throw new CognitionOrganizationConflict('collection does not exist');
       }
       this.repository.advanceContextWatermark();

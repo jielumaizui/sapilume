@@ -1,0 +1,155 @@
+// @vitest-environment happy-dom
+
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { systemClient } from '../api/system-client';
+import { sessionFixture } from '../test-support/session-fixture';
+import { SessionProvider, useSession } from './SessionProvider';
+
+vi.mock('../display-cache/read-model-cache', () => ({
+  reconcileSessionCache: vi.fn().mockResolvedValue(undefined),
+}));
+
+const issue = (index: number) => ({
+  issueId: `issue-${index}`,
+  code: 'BACKGROUND_WORK_FAILED',
+  objectKey: `work-${index}`,
+  detail: `failure ${index}`,
+  activeFromMs: 0,
+  updatedAtMs: index,
+});
+
+function Probe() {
+  const { session, loadMoreNeedsAttention, refresh } = useSession();
+  return <>
+    <output data-count={session?.needsAttention.issues.length ?? -1}
+      data-watermark={session?.readModels.hive.ownerWatermark ?? -1} />
+    <button type="button" onClick={() => {
+      void loadMoreNeedsAttention();
+      void loadMoreNeedsAttention();
+    }}>load twice</button>
+    <button type="button" onClick={() => void refresh()}>refresh</button>
+  </>;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((next) => { resolve = next; });
+  return { promise, resolve };
+}
+
+describe('SessionProvider attention and revalidation owner', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('deduplicates concurrent load-more and rejects its response after a refresh cut', async () => {
+    const first = { ...sessionFixture(), needsAttention: {
+      issues: Array.from({ length: 20 }, (_, index) => issue(index)),
+      totalCount: 25,
+      nextCursor: 'page-two',
+    } };
+    const refreshed = {
+      ...sessionFixture(),
+      needsAttention: { issues: [issue(100)], totalCount: 1, nextCursor: null },
+    };
+    vi.spyOn(systemClient, 'loadSession')
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(refreshed);
+    const nextPage = deferred<Awaited<ReturnType<typeof systemClient.needsAttention>>>();
+    const loadMore = vi.spyOn(systemClient, 'needsAttention').mockReturnValue(nextPage.promise);
+    await act(async () => {
+      root.render(<SessionProvider><Probe /></SessionProvider>);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      (container.querySelectorAll('button')[0] as HTMLButtonElement).click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(loadMore).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      (container.querySelectorAll('button')[1] as HTMLButtonElement).click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      nextPage.resolve({
+        issues: Array.from({ length: 5 }, (_, index) => issue(index + 20)),
+        totalCount: 25,
+        nextCursor: null,
+      });
+      await nextPage.promise;
+    });
+    expect(container.querySelector('output')?.getAttribute('data-count')).toBe('1');
+  });
+
+  it('revalidates one central session cut on the bounded visible timer', async () => {
+    vi.useFakeTimers();
+    const first = sessionFixture();
+    const baseline = sessionFixture();
+    const updated = {
+      ...baseline,
+      readModels: {
+        ...baseline.readModels,
+        hive: { ...baseline.readModels.hive, ownerWatermark: 7 },
+      },
+    };
+    vi.spyOn(systemClient, 'loadSession')
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(updated);
+    await act(async () => {
+      root.render(<SessionProvider><Probe /></SessionProvider>);
+      await Promise.resolve();
+    });
+    expect(container.querySelector('output')?.getAttribute('data-watermark')).toBe('0');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(container.querySelector('output')?.getAttribute('data-watermark')).toBe('7');
+  });
+
+  it('does not poll while hidden and catches up once when visibility returns', async () => {
+    vi.useFakeTimers();
+    const first = sessionFixture();
+    const updated = {
+      ...first,
+      readModels: {
+        ...first.readModels,
+        hive: { ...first.readModels.hive, ownerWatermark: 9 },
+      },
+    };
+    const loadSession = vi.spyOn(systemClient, 'loadSession')
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(updated);
+    await act(async () => {
+      root.render(<SessionProvider><Probe /></SessionProvider>);
+      await Promise.resolve();
+    });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(45_000);
+    });
+    expect(loadSession).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+    });
+    expect(loadSession).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('output')?.getAttribute('data-watermark')).toBe('9');
+  });
+});

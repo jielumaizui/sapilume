@@ -1,16 +1,9 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { SqliteCognitionRepository } from '../../adapters/sqlite/cognition-repository.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SqliteCognitionQualityStore } from '../../adapters/sqlite/cognition-quality-store.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
 import { CognitionOrganizationStore } from '../../adapters/sqlite/cognition-organization-store.js';
-import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
-import { runMigrations } from '../../adapters/sqlite/migrations.js';
-import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
-import { defaultMigrationsDir } from '../../composition/paths.js';
-import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { CognitionQuality } from '../../modules/cognition/cognition-quality.js';
 import {
   canonicalDataUseScopeJson,
   dataUseGrantCovers,
@@ -18,150 +11,171 @@ import {
   exactDataUseScope,
   type DataUseScope,
 } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
-import {
-  CognitionHiveReadModel,
-  HIVE_VIEWPORT_EDGES_SQL,
-} from './cognition-hive-read-model.js';
-import { CognitionWorkshopReadModel } from './cognition-workshop-read-model.js';
-import {
-  DELIVERY_GRANT_EXISTS,
-  GardenSummaryReadModel,
-} from './garden-summary-read-model.js';
+import { DELIVERY_GRANT_EXISTS } from './garden-summary-read-model.js';
 import {
   READ_MODEL_RECEIPT_BATCH_LIMITS,
   ReadModelMaintenance,
 } from './read-model-maintenance.js';
 import { ReadModelStore } from './read-model-store.js';
 import { ReadModelStatusReader } from './read-model-status.js';
-import { SourceLibraryReadModel } from './source-library-read-model.js';
+import { createGlobalReadModelsTestHarness } from './global-read-models-test-support.js';
 
-const directories: string[] = [];
-const databases: SqliteDatabase[] = [];
-
+const harness = createGlobalReadModelsTestHarness();
+const { setup, drainReadModels } = harness;
 afterEach(() => {
-  while (databases.length > 0) databases.pop()?.close();
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  vi.useRealTimers();
+  harness.cleanup();
 });
 
-async function setup() {
-  const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-read-models-'));
-  directories.push(directory);
-  const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-  databases.push(database);
-  runMigrations(database, defaultMigrationsDir);
-  database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
-  const store = new ReadModelStore(database);
-  const readModelStatus = new ReadModelStatusReader(
-    store,
-    () => new SqliteDataLifecycleRepository(database, new ReadModelStore(database)).ownerGenerations(),
-  );
-
-  const sourceEvidence = new SourceEvidence(
-    new SqliteSourceEvidenceRepository(database, store),
-    { deletionBarrierFor: () => null },
-  );
-  const imported = await commitFileFixture(sourceEvidence, {
-    importRequestId: 'import-1',
-    fileOriginId: 'file-origin-1',
-    userId: 'user-1',
-    mode: 'IMPORT_AND_DISTILL',
-    displayName: 'global.md',
-    permissionGeneration: 1,
-    originalBytes: Buffer.from('global knowledge'),
-    target: null,
-    receivedAtMs: 10,
-  });
-  const cognition = new SqliteCognitionRepository(database, store);
-  cognition.insertTrigger({
-    triggerId: 'trigger-1',
-    kind: 'EXPLICIT_COMMAND',
-    sourceRevisionId: imported.sourceRevisionId,
-    observedDeletionGeneration: 0,
-    processorVersion: 'test-v1',
-    priority: 1,
-    createdAtMs: 11,
-    requestIdFingerprint: null,
-    subjectKey: null,
-  });
-  cognition.insertOperation({
-    operationId: 'operation-1',
-    operationKind: 'INTERPRETATION',
-    triggerId: 'trigger-1',
-    state: 'completed',
-    inputDigest: 'input-digest',
-    permissionSnapshot: null,
-    interpretationRounds: 1,
-    retryCount: 0,
-    nextRunAtMs: null,
-    waitingDeadlineMs: null,
-    lastErrorCode: null,
-    claimToken: null,
-    claimedAtMs: null,
-    leaseUntilMs: null,
-    resultRevisionId: 'revision-1',
-    failureCode: null,
-    createdAtMs: 11,
-    updatedAtMs: 12,
-    terminalAtMs: 12,
-  });
-  cognition.insertCognitionWithFirstRevision({
-    cognitionId: 'cognition-1',
-    revisionId: 'revision-1',
-    statement: 'One user has one global cognition space.',
-    type: 'UserDecision',
-    applicability: {
-      summary: 'Sapilume architecture',
-      activities: ['architecture'],
-      objects: [],
-      toolsTechnologies: ['Sapilume'],
-      environments: [],
-      audiences: [],
-    },
-    allowedInfluence: ['RETRIEVAL'],
-    temporalValidity: { kind: 'STANDING' },
-    uncertainty: 0,
-    assertion: 'USER_CONFIRMED',
-    createdByOperationId: 'operation-1',
-    basisSpanRefs: [{
-      evidenceSpanId: imported.evidenceSpanId,
-      sourceRevisionId: imported.sourceRevisionId,
-      sourceId: imported.sourceId,
-      ordinal: 0,
-    }],
-    createdAtMs: 12,
-  });
-  const sources = new SourceLibraryReadModel(database);
-  const workshop = new CognitionWorkshopReadModel(database);
-  const hive = new CognitionHiveReadModel(database);
-  const garden = new GardenSummaryReadModel(database);
-  const maintenance = new ReadModelMaintenance({
-    store,
-    sources,
-    workshop,
-    hive,
-    garden,
-    retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
-    claimLeaseMs: 1_000,
-  });
-  return {
-    database, imported, cognition, sourceEvidence, store, readModelStatus,
-    sources, workshop, hive, garden, maintenance,
-  };
-}
-
-async function drainReadModels(
-  maintenance: ReadModelMaintenance,
-  nowMs = Number.MAX_SAFE_INTEGER,
-): Promise<void> {
-  for (;;) {
-    const claim = maintenance.claimDue(nowMs, 1)[0];
-    if (claim === undefined) return;
-    await maintenance.executeClaim(claim, new AbortController().signal);
-  }
-}
-
 describe('global Support read models', () => {
+  it('recovers quality finding delivery through the durable production projection chain', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(20);
+    const { database, store, workshop, needsAttention, maintenance } = await setup();
+    database.run(
+      `UPDATE cg_revisions
+       SET temporal_validity='EFFECTIVE_WINDOW', expires_at_ms=19
+       WHERE cognitive_revision_id='revision-1'`,
+    );
+    const quality = new CognitionQuality({
+      repository: new SqliteCognitionQualityStore(database, store),
+      claimLeaseMs: 1_000,
+    });
+    for (let batch = 0; batch < 32; batch += 1) {
+      const claim = quality.claimDue(20, 1)[0];
+      if (claim === undefined) break;
+      await quality.executeClaim(claim, new AbortController().signal);
+    }
+
+    expect(needsAttention.pageOpen().issues).toEqual([]);
+    expect(workshop.listQualityFindings({ limit: 10, highSequence: 0, beforeSequence: 1, statuses: [] })).toEqual([]);
+    await drainReadModels(maintenance, 20);
+    expect(workshop.listQualityFindings({ limit: 10, highSequence: workshop.qualityHighSequence(), beforeSequence: Number.MAX_SAFE_INTEGER, statuses: [] }))
+      .toEqual([expect.objectContaining({ findingKind: 'TEMPORAL_REVIEW', status: 'OPEN' })]);
+    expect(needsAttention.pageOpen().issues)
+      .toEqual([expect.objectContaining({ code: 'COGNITION_QUALITY_FINDING' })]);
+  });
+
+  it('rolls back every quality projection and retries the same durable receipt after a crash', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(20);
+    const { database, store, workshop, needsAttention, maintenance } = await setup();
+    await drainReadModels(maintenance, 20);
+    database.run(
+      `UPDATE cg_revisions
+       SET temporal_validity='EFFECTIVE_WINDOW', expires_at_ms=19
+       WHERE cognitive_revision_id='revision-1'`,
+    );
+    const quality = new CognitionQuality({
+      repository: new SqliteCognitionQualityStore(database, store),
+      claimLeaseMs: 1_000,
+    });
+    for (let batch = 0; batch < 32; batch += 1) {
+      const qualityClaim = quality.claimDue(20, 1)[0];
+      if (qualityClaim === undefined) break;
+      await quality.executeClaim(qualityClaim, new AbortController().signal);
+    }
+    database.exec(
+      `CREATE TRIGGER reject_quality_attention
+       BEFORE INSERT ON app_needs_attention
+       WHEN NEW.code='COGNITION_QUALITY_FINDING'
+       BEGIN SELECT RAISE(ABORT, 'synthetic quality projection crash'); END`,
+    );
+
+    let projectionClaim: ReturnType<ReadModelMaintenance['claimDue']>[number] | undefined;
+    for (let batch = 0; batch < 32; batch += 1) {
+      const claim = maintenance.claimDue(20, 1)[0];
+      if (claim === undefined) break;
+      try {
+        await maintenance.executeClaim(claim, new AbortController().signal);
+      } catch (error) {
+        expect(error).toEqual(expect.objectContaining({
+          message: expect.stringContaining('synthetic quality projection crash'),
+        }));
+        projectionClaim = claim;
+        break;
+      }
+    }
+    expect(projectionClaim).toBeDefined();
+    expect(workshop.listQualityFindings({ limit: 10, highSequence: 0, beforeSequence: 1, statuses: [] })).toEqual([]);
+    expect(needsAttention.pageOpen().issues).toEqual([]);
+    expect(database.get<{ status: string }>(
+      `SELECT status FROM app_projection_work_receipts
+       WHERE owner_kind='QUALITY_FINDING'`,
+    )).toEqual({ status: 'processing' });
+
+    maintenance.failClaim(projectionClaim!, { errorCode: 'SYNTHETIC_PROJECTION_CRASH' });
+    database.exec('DROP TRIGGER reject_quality_attention');
+    const retry = maintenance.claimDue(Number.MAX_SAFE_INTEGER, 1)[0]!;
+    await maintenance.executeClaim(retry, new AbortController().signal);
+
+    expect(workshop.listQualityFindings({ limit: 10, highSequence: workshop.qualityHighSequence(), beforeSequence: Number.MAX_SAFE_INTEGER, statuses: [] }))
+      .toEqual([expect.objectContaining({ findingKind: 'TEMPORAL_REVIEW', status: 'OPEN' })]);
+    expect(needsAttention.pageOpen().issues)
+      .toEqual([expect.objectContaining({ code: 'COGNITION_QUALITY_FINDING' })]);
+    expect(database.get<{ status: string }>(
+      `SELECT status FROM app_projection_work_receipts
+       WHERE owner_kind='QUALITY_FINDING'`,
+    )).toEqual({ status: 'done' });
+  });
+
+  it('keeps every immutable quality version inside one stable Workshop timeline cut', async () => {
+    const { database, workshop } = await setup();
+    const findingKey = 'd'.repeat(64);
+    const insert = (version: number, status: 'OPEN' | 'RESOLVED') => database.run(
+      `INSERT INTO cg_quality_finding_versions (
+         finding_key, finding_version, finding_kind, object_kind, object_id,
+         cognition_ids_json, status, active_from_ms, condition_digest, detail_json,
+         evaluated_at_ms
+       ) VALUES (?, ?, 'COVERAGE_GAP', 'COVERAGE_SEGMENT', 'timeline-gap',
+                 '[]', ?, 0, ?, '{}', ?)`,
+      findingKey,
+      version,
+      status,
+      String(version).repeat(64),
+      version,
+    );
+    insert(1, 'OPEN');
+    insert(2, 'RESOLVED');
+    workshop.applyQualityFindingVersions([`${findingKey}:1`, `${findingKey}:2`]);
+    const highSequence = workshop.qualityHighSequence();
+    const first = workshop.listQualityFindings({
+      limit: 1,
+      highSequence,
+      beforeSequence: highSequence + 1,
+      statuses: [],
+    });
+    expect(first).toEqual([expect.objectContaining({ findingVersion: 2, status: 'RESOLVED' })]);
+
+    insert(3, 'OPEN');
+    workshop.applyQualityFindingVersions([`${findingKey}:3`]);
+    expect(workshop.listQualityFindings({
+      limit: 10,
+      highSequence,
+      beforeSequence: first[0]!.projectionSequence,
+      statuses: [],
+    })).toEqual([expect.objectContaining({ findingVersion: 1, status: 'OPEN' })]);
+  });
+
+  it('promotes a due Hive freshness receipt without making future work current early', async () => {
+    const { store, maintenance, hive } = await setup();
+    await drainReadModels(maintenance, 20);
+    store.recordOwnerChange({
+      space: 'hive',
+      ownerKind: 'COGNITION',
+      ownerObjectId: 'cognition-1',
+      dueAtMs: 100,
+      createdAtMs: 20,
+      summaryDelta: 0,
+    });
+
+    expect(store.status('hive', 99)).toMatchObject({ readiness: 'CURRENT', backlogCount: 0 });
+    expect(store.status('hive', 100)).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
+    await drainReadModels(maintenance, 100);
+    expect(store.status('hive', 100)).toMatchObject({ readiness: 'CURRENT', backlogCount: 0 });
+    expect(hive.cell('cognition-1')).not.toBeNull();
+  });
+
   it('records a six-figure owner batch atomically without an unbounded SQL payload', async () => {
     const { database, store, readModelStatus } = await setup();
     const batchSize = 150_001;
@@ -723,280 +737,4 @@ describe('global Support read models', () => {
     )).toEqual({ count: 1 });
   });
 
-  it('projects one Hive cognition without moving an unrelated persisted cell', async () => {
-    const { imported, cognition, hive, maintenance } = await setup();
-    await drainReadModels(maintenance);
-    const original = hive.cell('cognition-1')!;
-    const longUnicodeStatement = `${'a'.repeat(116)}😀😀😀😀😀`;
-
-    cognition.insertTrigger({
-      triggerId: 'trigger-0',
-      kind: 'EXPLICIT_COMMAND',
-      sourceRevisionId: imported.sourceRevisionId,
-      observedDeletionGeneration: 0,
-      processorVersion: 'test-v1',
-      priority: 1,
-      createdAtMs: 21,
-      requestIdFingerprint: null,
-      subjectKey: null,
-    });
-    cognition.insertOperation({
-      operationId: 'operation-0',
-      operationKind: 'INTERPRETATION',
-      triggerId: 'trigger-0',
-      state: 'completed',
-      inputDigest: 'input-digest-0',
-      permissionSnapshot: null,
-      interpretationRounds: 1,
-      retryCount: 0,
-      nextRunAtMs: null,
-      waitingDeadlineMs: null,
-      lastErrorCode: null,
-      claimToken: null,
-      claimedAtMs: null,
-      leaseUntilMs: null,
-      resultRevisionId: 'revision-0',
-      failureCode: null,
-      createdAtMs: 21,
-      updatedAtMs: 22,
-      terminalAtMs: 22,
-    });
-    cognition.insertCognitionWithFirstRevision({
-      cognitionId: 'cognition-0',
-      revisionId: 'revision-0',
-      statement: longUnicodeStatement,
-      type: 'UserDecision',
-      applicability: {
-        summary: 'Hive stability',
-        activities: [],
-        objects: [],
-        toolsTechnologies: ['Sapilume'],
-        environments: [],
-        audiences: [],
-      },
-      allowedInfluence: ['RETRIEVAL'],
-      temporalValidity: { kind: 'STANDING' },
-      uncertainty: 0,
-      assertion: 'USER_CONFIRMED',
-      createdByOperationId: 'operation-0',
-      basisSpanRefs: [{
-        evidenceSpanId: imported.evidenceSpanId,
-        sourceRevisionId: imported.sourceRevisionId,
-        sourceId: imported.sourceId,
-        ordinal: 0,
-      }],
-      createdAtMs: 22,
-    });
-    await drainReadModels(maintenance);
-
-    expect(hive.cell('cognition-0')).toMatchObject({
-      title: `${'a'.repeat(116)}😀…`,
-    });
-    expect(hive.cell('cognition-1')).toMatchObject({
-      axialQ: original.axialQ,
-      axialR: original.axialR,
-      cognitiveRevisionId: original.cognitiveRevisionId,
-      layoutVersion: original.layoutVersion,
-    });
-  });
-
-  it('keeps cell positions stable while accepted relations project independently', async () => {
-    const { database, imported, cognition, hive, maintenance } = await setup();
-    await drainReadModels(maintenance);
-    const insertCognition = (cognitionId: string, revisionId: string) => {
-      cognition.insertCognitionWithFirstRevision({
-        cognitionId,
-        revisionId,
-        statement: cognitionId,
-        type: 'WorldClaim',
-        applicability: {
-          summary: 'Hive relation layout',
-          activities: [],
-          objects: [],
-          toolsTechnologies: ['Sapilume'],
-          environments: [],
-          audiences: [],
-        },
-        allowedInfluence: ['RETRIEVAL'],
-        temporalValidity: { kind: 'STANDING' },
-        uncertainty: 0,
-        assertion: 'AUTO_DERIVED',
-        createdByOperationId: 'operation-1',
-        basisSpanRefs: [{
-          evidenceSpanId: imported.evidenceSpanId,
-          sourceRevisionId: imported.sourceRevisionId,
-          sourceId: imported.sourceId,
-          ordinal: 0,
-        }],
-        createdAtMs: 30,
-      });
-    };
-    insertCognition('z-hub', 'revision-hub');
-    insertCognition('a-isolated', 'revision-isolated');
-    insertCognition('m-leaf', 'revision-leaf');
-    database.run(
-      `INSERT INTO cg_admission_decisions (
-         admission_decision_id, operation_id, proposal_id, decision, reason_code,
-         explanation, result_cognition_id, result_revision_id, created_at_ms
-       ) VALUES (
-         'decision-layout', 'operation-1', NULL, 'ACCEPT', 'TEST_LAYOUT',
-         NULL, 'z-hub', 'revision-hub', 30
-       )`,
-    );
-    cognition.insertSemanticRelation({
-      relationId: 'relation-layout',
-      fromRevisionId: 'revision-hub',
-      toRevisionId: 'revision-leaf',
-      relation: 'RELATED',
-      admissionDecisionId: 'decision-layout',
-      createdByOperationId: 'operation-1',
-      explanation: null,
-      createdAtMs: 30,
-    });
-    expect(database.all(
-      `SELECT owner_kind, COUNT(*) AS count
-       FROM app_projection_work_receipts
-       WHERE projection_kind = 'HIVE' AND status = 'pending'
-       GROUP BY owner_kind ORDER BY owner_kind`,
-    )).toEqual([
-      { owner_kind: 'COGNITION', count: 3 },
-      { owner_kind: 'RELATION', count: 1 },
-    ]);
-    await drainReadModels(maintenance);
-
-    const hub = hive.cell('z-hub')!;
-    expect(database.all(
-      `SELECT cognition_id FROM app_cognition_hive_cells
-       WHERE cognition_id IN ('z-hub', 'a-isolated', 'm-leaf')
-       ORDER BY position_seq`,
-    )).toEqual([
-      { cognition_id: 'z-hub' },
-      { cognition_id: 'a-isolated' },
-      { cognition_id: 'm-leaf' },
-    ]);
-    expect(database.get(
-      `SELECT relation_id, cognition_id, related_cognition_id
-       FROM app_cognition_hive_edges WHERE relation_id = 'relation-layout'`,
-    )).toEqual({
-      relation_id: 'relation-layout',
-      cognition_id: 'z-hub',
-      related_cognition_id: 'm-leaf',
-    });
-
-    cognition.insertRevisionSuccessor({
-      revisionId: 'revision-hub-2',
-      cognitionId: 'z-hub',
-      revisionNo: 2,
-      statement: 'updated hub',
-      type: 'WorldClaim',
-      applicability: {
-        summary: 'Hive relation layout',
-        activities: [],
-        objects: [],
-        toolsTechnologies: ['Sapilume'],
-        environments: [],
-        audiences: [],
-      },
-      allowedInfluence: ['RETRIEVAL'],
-      temporalValidity: { kind: 'STANDING' },
-      uncertainty: 0,
-      assertion: 'AUTO_DERIVED',
-      createdByOperationId: 'operation-1',
-      parentRevisionId: 'revision-hub',
-      parentRelation: 'REVISES',
-      revisionLifecycle: 'ACTIVE',
-      basisSpanRefs: [{
-        evidenceSpanId: imported.evidenceSpanId,
-        sourceRevisionId: imported.sourceRevisionId,
-        ordinal: 0,
-      }],
-      createdAtMs: 31,
-    });
-    expect(cognition.compareAndSwapHead('z-hub', 'revision-hub', 'revision-hub-2')).toBe(true);
-    await drainReadModels(maintenance);
-    expect(hive.cell('z-hub')).toMatchObject({ axialQ: hub.axialQ, axialR: hub.axialR });
-    expect(database.get(
-      `SELECT relation_id FROM app_cognition_hive_edges WHERE relation_id = 'relation-layout'`,
-    )).toBeUndefined();
-  });
-
-  it('keeps the 600 external-endpoint budget separate from the 2,400 edge budget', async () => {
-    const { database, hive } = await setup();
-    const cells = Array.from({ length: 701 }, (_, index) => ({
-      id: `dense-${index.toString().padStart(4, '0')}`,
-      revision: `dense-revision-${index.toString().padStart(4, '0')}`,
-      q: 1_000 + index,
-      tileQ: Math.floor((1_000 + index) / 8),
-      position: 10_000 + index,
-    }));
-    database.run(
-      `INSERT INTO app_cognition_hive_cells (
-         cognition_id, cognitive_revision_id, title, cognition_type,
-         axial_q, axial_r, tile_q, tile_r, layout_version, row_updated_at_ms, position_seq
-       )
-       SELECT json_extract(value, '$.id'), json_extract(value, '$.revision'),
-              json_extract(value, '$.id'), 'WorldClaim', json_extract(value, '$.q'), 0,
-              json_extract(value, '$.tileQ'), 0, 1, 1, json_extract(value, '$.position')
-       FROM json_each(?)`,
-      JSON.stringify(cells),
-    );
-    database.run(
-      `INSERT INTO app_cognition_hive_edges (
-         relation_id, cognition_id, related_cognition_id, relation_type
-       )
-       SELECT 'dense-relation-' || key,
-              json_extract(value, '$.id'),
-              json_extract(json_extract(?, '$[' || (CAST(key AS INTEGER) + 1) || ']'), '$.id'),
-              'RELATED'
-       FROM json_each(?) WHERE CAST(key AS INTEGER) < 700`,
-      JSON.stringify(cells),
-      JSON.stringify(cells),
-    );
-
-    const tile = hive.tile({
-      minTileQ: 125, maxTileQ: 213, minTileR: 0, maxTileR: 0,
-      limit: 1_200, edgeLimit: 2_400,
-    });
-    expect(tile.edges).toHaveLength(700);
-    expect(tile.edgeWindow).toMatchObject({ hasMore: false, returnedCount: 700 });
-  });
-
-  it('chooses the same bounded relation window regardless of selected-cell input order', async () => {
-    const { database } = await setup();
-    const cells = ['a', 'b', 'x1', 'x2', 'x3', 'x4'];
-    database.run(
-      `INSERT INTO app_cognition_hive_cells (
-         cognition_id, cognitive_revision_id, title, cognition_type,
-         axial_q, axial_r, tile_q, tile_r, layout_version, row_updated_at_ms, position_seq
-       ) SELECT value, 'revision-' || value, value, 'WorldClaim', key, 0, 0, 0, 1, 1, 100 + key
-         FROM json_each(?)`,
-      JSON.stringify(cells),
-    );
-    database.run(
-      `INSERT INTO app_cognition_hive_edges (
-         relation_id, cognition_id, related_cognition_id, relation_type
-       ) VALUES
-         ('relation-10', 'a', 'x1', 'RELATED'),
-         ('relation-30', 'a', 'x2', 'RELATED'),
-         ('relation-20', 'b', 'x3', 'RELATED'),
-         ('relation-40', 'b', 'x4', 'RELATED')`,
-    );
-    const relationIds = (selected: readonly string[]) => database.all<{ relation_id: string }>(
-      HIVE_VIEWPORT_EDGES_SQL,
-      JSON.stringify(selected),
-      2,
-      2,
-      2,
-    ).map((row) => row.relation_id);
-    expect(relationIds(['a', 'b'])).toEqual(['relation-10', 'relation-20']);
-    expect(relationIds(['b', 'a'])).toEqual(['relation-10', 'relation-20']);
-  });
-
-  it('fails a Hive projection instead of publishing an empty normalized title', async () => {
-    const { database, hive } = await setup();
-    database.run(
-      `UPDATE cg_revisions SET statement = ' \n\t ' WHERE cognitive_revision_id = 'revision-1'`,
-    );
-    expect(() => hive.applyCognitions(['cognition-1'], 20)).toThrow('HIVE_CELL_TITLE_EMPTY');
-  });
 });

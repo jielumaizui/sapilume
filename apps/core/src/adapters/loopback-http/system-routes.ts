@@ -10,6 +10,7 @@ import {
   ControlCenterSessionBootstrapSchema,
   DiagnosticsRecheckResponseSchema,
   F1DiagnosticsResponseSchema,
+  NeedsAttentionPageSchema,
 } from './contracts/system.js';
 import type { SendError, VerticalRouteContext } from './route-context.js';
 import { openTicketUrl } from '../../composition/web-session-bootstrap.js';
@@ -28,6 +29,7 @@ import {
   BackupSecurityReconciliationFailed,
   RestoreSwitchFailed,
 } from '../../composition/backup-restore.js';
+import { NeedsAttentionCursorInvalid } from '../../support/needs-attention.js';
 
 function backupErrorResponse(
   reply: FastifyReply,
@@ -120,6 +122,24 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
       );
     }
     return sessionPayload(existing);
+  });
+
+  app.get('/api/v1/needs-attention', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = z.object({ cursor: z.string().min(1).max(4_096).optional() })
+      .strict()
+      .safeParse(request.query);
+    if (!parsed.success) return sendError(reply, 400, 'NEEDS_ATTENTION_CURSOR_INVALID');
+    try {
+      return NeedsAttentionPageSchema.parse(options.needsAttention.pageOpen(
+        parsed.data.cursor === undefined ? {} : { cursor: parsed.data.cursor },
+      ));
+    } catch (error) {
+      if (error instanceof NeedsAttentionCursorInvalid) {
+        return sendError(reply, 400, 'NEEDS_ATTENTION_CURSOR_INVALID');
+      }
+      throw error;
+    }
   });
 
   app.post('/api/v1/needs-attention/dismiss', async (request, reply) => {

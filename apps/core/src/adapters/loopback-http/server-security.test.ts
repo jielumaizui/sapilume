@@ -1,41 +1,21 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { request as httpRequest } from 'node:http';
-import { createServer as createTcpServer } from 'node:net';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { openDatabase } from '../sqlite/database.js';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../../composition/root.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
+import { NeedsAttention } from '../../support/needs-attention.js';
+import {
+  freePort,
+  loopbackHttp as http,
+  NOT_DETECTED_PROBE,
+  PLUGIN_NOT_INSTALLED_PROBE,
+  type TestHttpResult,
+} from '../../test-support/core-start-fixture.js';
 import { buildControlCenterServer, NonLoopbackBindRejected } from './server.js';
 import type { ControlCenterServerOptions } from './server-dependencies.js';
-
-const NOT_DETECTED_PROBE = {
-  probeCodex: () => Promise.resolve({
-    cli: { version: null, error: null },
-    desktop: { version: null, error: null },
-    ideExtensionDetected: false,
-    ideExtensionError: null,
-    codexInstallationId: null,
-    codexInstallationIdError: null,
-  }),
-};
-
-const PLUGIN_NOT_INSTALLED_PROBE = {
-  probeCodexPlugin: () => Promise.resolve({
-    marketplaceRegistered: false,
-    marketplaceSource: null,
-    pluginRegistered: false,
-    cachePresent: false,
-    pluginInstalled: false,
-    pluginEnabled: false,
-    installedVersion: null,
-    mcpServerConfigured: false,
-    definitionDigest: null,
-    error: null,
-  }),
-};
 
 const tempDirectories: string[] = [];
 const runningCores: RunningCore[] = [];
@@ -47,54 +27,7 @@ afterEach(async () => {
   }
 });
 
-interface HttpResult {
-  status: number;
-  headers: Record<string, string | string[] | undefined>;
-  body: string;
-}
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createTcpServer();
-    server.listen(0, '127.0.0.1', () => {
-      const port = (server.address() as AddressInfo).port;
-      server.close(() => resolve(port));
-    });
-    server.on('error', reject);
-  });
-}
-
-function http(input: {
-  port: number;
-  path: string;
-  method?: string;
-  headers?: Record<string, string>;
-  body?: string;
-}): Promise<HttpResult> {
-  return new Promise((resolve, reject) => {
-    const request = httpRequest({
-      hostname: '127.0.0.1',
-      port: input.port,
-      path: input.path,
-      method: input.method ?? 'GET',
-      headers: input.headers,
-      agent: false,
-    }, (response) => {
-      const chunks: Buffer[] = [];
-      response.on('data', (chunk: Buffer) => chunks.push(chunk));
-      response.on('end', () => resolve({
-        status: response.statusCode ?? 0,
-        headers: response.headers,
-        body: Buffer.concat(chunks).toString('utf8'),
-      }));
-    });
-    request.on('error', reject);
-    if (input.body !== undefined) request.write(input.body);
-    request.end();
-  });
-}
-
-function expectBrowserIsolationHeaders(result: HttpResult): void {
+function expectBrowserIsolationHeaders(result: TestHttpResult): void {
   expect(result.headers['content-security-policy']).toContain("frame-ancestors 'none'");
   expect(result.headers['content-security-policy']).toContain("script-src 'self'");
   expect(result.headers['x-content-type-options']).toBe('nosniff');
@@ -332,6 +265,64 @@ describe('Control Center loopback HTTP boundary', () => {
     expect(invalidWorkshopCursor.status).toBe(400);
     expect(JSON.parse(invalidWorkshopCursor.body)).toEqual({
       error: { code: 'WORKSHOP_CURSOR_INVALID' },
+    });
+
+    const invalidMocCursor = await http({
+      port: core.port,
+      path: '/api/v1/cognition-hive/moc?cursor=not-a-cursor',
+      headers: sessionHeaders,
+    });
+    expect(invalidMocCursor.status).toBe(400);
+    expect(JSON.parse(invalidMocCursor.body)).toEqual({
+      error: { code: 'HIVE_MOC_CURSOR_INVALID' },
+    });
+
+    const seedDatabase = openDatabase(join(fixture.dataDir, 'sapilume.db'), 5_000);
+    const attention = new NeedsAttention(seedDatabase);
+    for (let index = 0; index < 45; index += 1) {
+      attention.open('BACKGROUND_WORK_FAILED', `http-page-${index}`, `issue ${index}`);
+    }
+    seedDatabase.close();
+    const firstAttentionPage = await http({
+      port: core.port,
+      path: '/api/v1/needs-attention',
+      headers: sessionHeaders,
+    });
+    expect(firstAttentionPage.status).toBe(200);
+    const firstAttentionBody = JSON.parse(firstAttentionPage.body) as {
+      issues: { issueId: string }[];
+      totalCount: number;
+      nextCursor: string | null;
+    };
+    expect(firstAttentionBody).toMatchObject({ totalCount: 45 });
+    expect(firstAttentionBody.issues).toHaveLength(20);
+    expect(firstAttentionBody.nextCursor).not.toBeNull();
+
+    const secondAttentionPage = await http({
+      port: core.port,
+      path: `/api/v1/needs-attention?cursor=${encodeURIComponent(firstAttentionBody.nextCursor!)}`,
+      headers: sessionHeaders,
+    });
+    expect(secondAttentionPage.status).toBe(200);
+    const secondAttentionBody = JSON.parse(secondAttentionPage.body) as {
+      issues: { issueId: string }[];
+      totalCount: number;
+    };
+    expect(secondAttentionBody).toMatchObject({ totalCount: 45 });
+    expect(secondAttentionBody.issues).toHaveLength(20);
+    expect(new Set([
+      ...firstAttentionBody.issues,
+      ...secondAttentionBody.issues,
+    ].map((issue) => issue.issueId)).size).toBe(40);
+
+    const invalidAttentionCursor = await http({
+      port: core.port,
+      path: `/api/v1/needs-attention?cursor=${firstAttentionBody.nextCursor!}x`,
+      headers: sessionHeaders,
+    });
+    expect(invalidAttentionCursor.status).toBe(400);
+    expect(JSON.parse(invalidAttentionCursor.body)).toEqual({
+      error: { code: 'NEEDS_ATTENTION_CURSOR_INVALID' },
     });
 
     for (const path of [

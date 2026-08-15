@@ -254,7 +254,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       userControl: options.userControl.getState(),
       dataUses: dataUseOverviews(options.dataLifecycle),
       agents: options.agentGateway.listAgents(),
-      needsAttention: options.needsAttention.listOpen(),
+      needsAttention: options.needsAttention.pageOpen(),
       diagnostics: options.diagnosticsReadModel.summary(),
       readModels,
       controlCenterAddress: canonicalAddress,

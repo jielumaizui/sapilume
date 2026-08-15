@@ -2,14 +2,21 @@ import { z } from 'zod';
 import {
   CognitionDetailResponseSchema,
   CognitionListResponseSchema,
-  HiveTileResponseSchema,
+  CognitionMocNodeDetailResponseSchema,
+  CognitionMocNodesResponseSchema,
   type HiveTileResponse,
 } from './contracts/hive.js';
 import type { VerticalRouteContext } from './route-context.js';
-import type { ReadModelStatus, HiveTile } from '../../support/read-models/read-model-contract.js';
+import {
+  COGNITION_MOC_CURSOR_MAX_CHARS,
+  COGNITION_MOC_PAGE_LIMIT_MAX,
+  type ReadModelStatus,
+  type HiveTile,
+} from '../../support/read-models/read-model-contract.js';
+import { CognitionMocCursorInvalid } from '../../support/read-models/cognition-moc-read-model.js';
 
 type HiveRouteContext = VerticalRouteContext<
-  'cognition' | 'cognitionHiveReadModel' | 'context' | 'readModelStatus',
+  'cognition' | 'cognitionQuality' | 'cognitionHiveReadModel' | 'cognitionMocReadModel' | 'context' | 'readModelStatus',
   'requireWebSession'
 >;
 
@@ -42,11 +49,9 @@ export function encodeHiveTileResponse(
       readModel,
     };
   };
-  const encodeUnchecked = (edgeCount: number, byteTrimmed: boolean) =>
+  const encode = (edgeCount: number, byteTrimmed: boolean) =>
     JSON.stringify(responseFor(edgeCount, byteTrimmed));
-  const encodeValidated = (edgeCount: number, byteTrimmed: boolean) =>
-    JSON.stringify(HiveTileResponseSchema.parse(responseFor(edgeCount, byteTrimmed)));
-  const complete = encodeValidated(tile.edges.length, false);
+  const complete = encode(tile.edges.length, false);
   if (Buffer.byteLength(complete) <= byteLimit) return complete;
 
   let low = 0;
@@ -54,7 +59,7 @@ export function encodeHiveTileResponse(
   let fittedEdgeCount: number | null = null;
   while (low <= high) {
     const middle = Math.floor((low + high) / 2);
-    const candidate = encodeUnchecked(middle, true);
+    const candidate = encode(middle, true);
     if (Buffer.byteLength(candidate) <= byteLimit) {
       fittedEdgeCount = middle;
       low = middle + 1;
@@ -63,7 +68,7 @@ export function encodeHiveTileResponse(
     }
   }
   if (fittedEdgeCount === null) return null;
-  const fitted = encodeValidated(fittedEdgeCount, true);
+  const fitted = encode(fittedEdgeCount, true);
   return Buffer.byteLength(fitted) <= byteLimit ? fitted : null;
 }
 
@@ -112,6 +117,7 @@ export function registerHiveRoutes(context: HiveRouteContext): void {
       createdByOperationId: detail.createdByOperationId,
       evidenceRefs: detail.basis,
       contextPackId: options.context.latestPackForCognition(detail.revision.cognitionId),
+      quality: options.cognitionQuality.inspectCognition(detail.revision.cognitionId),
     });
   });
 
@@ -136,6 +142,61 @@ export function registerHiveRoutes(context: HiveRouteContext): void {
     );
     if (encoded === null) return sendError(reply, 503, 'HIVE_TILE_RESPONSE_BUDGET_EXHAUSTED');
     return reply.type('application/json; charset=utf-8').send(encoded);
+  });
+
+  app.get('/api/v1/cognition-hive/moc', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = z.object({
+      cursor: z.string().min(1).max(COGNITION_MOC_CURSOR_MAX_CHARS).optional(),
+      limit: z.coerce.number().int().min(1).max(COGNITION_MOC_PAGE_LIMIT_MAX).default(50),
+    }).strict().safeParse(request.query);
+    if (!parsed.success) return sendError(reply, 400, 'HIVE_MOC_QUERY_INVALID');
+    try {
+      return CognitionMocNodesResponseSchema.parse({
+        ...options.cognitionMocReadModel.nodes({
+          cursor: parsed.data.cursor ?? null,
+          limit: parsed.data.limit,
+        }),
+        readModel: options.readModelStatus.status('hive'),
+      });
+    } catch (error) {
+      if (error instanceof CognitionMocCursorInvalid) {
+        return sendError(reply, 400, 'HIVE_MOC_CURSOR_INVALID');
+      }
+      throw error;
+    }
+  });
+
+  app.get('/api/v1/cognition-hive/moc/:nodeKind/:nodeId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z.object({
+      nodeKind: z.enum(['TOPIC', 'COLLECTION']),
+      nodeId: z.string().min(1),
+    }).strict().safeParse(request.params);
+    const query = z.object({
+      membershipCursor: z.string().min(1).max(COGNITION_MOC_CURSOR_MAX_CHARS).optional(),
+      collectionRelationCursor: z.string().min(1).max(COGNITION_MOC_CURSOR_MAX_CHARS).optional(),
+      limit: z.coerce.number().int().min(1).max(COGNITION_MOC_PAGE_LIMIT_MAX).default(50),
+    }).strict().safeParse(request.query);
+    if (!params.success || !query.success) return sendError(reply, 400, 'HIVE_MOC_QUERY_INVALID');
+    try {
+      const detail = options.cognitionMocReadModel.detail({
+        ...params.data,
+        limit: query.data.limit,
+        membershipCursor: query.data.membershipCursor ?? null,
+        collectionRelationCursor: query.data.collectionRelationCursor ?? null,
+      });
+      if (detail === null) return sendError(reply, 404, 'HIVE_MOC_NODE_NOT_FOUND');
+      return CognitionMocNodeDetailResponseSchema.parse({
+        ...detail,
+        readModel: options.readModelStatus.status('hive'),
+      });
+    } catch (error) {
+      if (error instanceof CognitionMocCursorInvalid) {
+        return sendError(reply, 400, 'HIVE_MOC_CURSOR_INVALID');
+      }
+      throw error;
+    }
   });
 
 }

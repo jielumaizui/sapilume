@@ -25,6 +25,10 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
       'apps/core/src/gateway/local-agent-gateway/agent-connection-contract.ts',
     ],
     [
+      '@sapilume/core/needs-attention-contract',
+      'apps/core/src/support/needs-attention-contract.ts',
+    ],
+    [
       '@sapilume/core/control-center/user-control-contract',
       'apps/core/src/adapters/loopback-http/contracts/user-control.ts',
     ],

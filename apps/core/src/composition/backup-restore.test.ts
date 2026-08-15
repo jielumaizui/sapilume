@@ -28,6 +28,13 @@ import {
   dataUseScopeAllAny,
 } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
+import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
+import { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
+import { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
+import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
+import { CognitionMocReadModel } from '../support/read-models/cognition-moc-read-model.js';
+import { GardenSummaryReadModel } from '../support/read-models/garden-summary-read-model.js';
+import { NeedsAttention } from '../support/needs-attention.js';
 
 const directories: string[] = [];
 const openDatabases: SqliteDatabase[] = [];
@@ -84,6 +91,28 @@ function deps(dataDir: string, credentials: InMemorySecureCredentialStore) {
   };
 }
 
+async function drainRestoredReadModels(database: SqliteDatabase, nowMs: number) {
+  const store = new ReadModelStore(database);
+  const workshop = new CognitionWorkshopReadModel(database);
+  const moc = new CognitionMocReadModel(database);
+  const maintenance = new ReadModelMaintenance({
+    store,
+    sources: new SourceLibraryReadModel(database),
+    workshop,
+    hive: new CognitionHiveReadModel(database),
+    moc,
+    garden: new GardenSummaryReadModel(database),
+    needsAttention: new NeedsAttention(database),
+    retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+    claimLeaseMs: 10_000,
+  });
+  for (;;) {
+    const claim = maintenance.claimDue(nowMs, 1)[0];
+    if (claim === undefined) return { workshop, moc };
+    await maintenance.executeClaim(claim, new AbortController().signal);
+  }
+}
+
 describe('global backup restore reconciliation', () => {
   it('keeps current authorization, unions tombstones, discards archive work, and switches atomically', async () => {
     const credentials = new InMemorySecureCredentialStore();
@@ -132,6 +161,52 @@ describe('global backup restore reconciliation', () => {
         basisSpanRefs: [],
         createdAtMs: 2,
       });
+    const qualityKey = 'e'.repeat(64);
+    archive.db.run(
+      `INSERT INTO cg_quality_finding_versions (
+         finding_key, finding_version, finding_kind, object_kind, object_id,
+         cognition_ids_json, status, active_from_ms, condition_digest, detail_json,
+         evaluated_at_ms
+       ) VALUES (?, 1, 'TEMPORAL_REVIEW', 'COGNITION_REVISION',
+                 'cognition-revision-1', '["cognition-1"]', 'OPEN', 9000000000500,
+                 ?, '{}', 2)`,
+      qualityKey,
+      'f'.repeat(64),
+    );
+    archive.db.run(
+      `INSERT INTO cg_quality_finding_cognitions VALUES (?, 1, 'cognition-1')`,
+      qualityKey,
+    );
+    archive.db.run(`INSERT INTO cg_quality_finding_heads VALUES (?, 1)`, qualityKey);
+    archive.db.run(
+      `INSERT INTO cg_quality_current_finding_cognitions
+       VALUES ('cognition-1', ?, 1, 'TEMPORAL_REVIEW', 'OPEN', 9000000000500)`,
+      qualityKey,
+    );
+    archive.db.run(
+      `INSERT INTO cg_quality_cognition_summary VALUES ('cognition-1', 1, 9000000000500, 9000000000500)`,
+    );
+    archive.db.exec(
+      `INSERT INTO cg_topics VALUES ('restore-topic', 'Restored topic', 'CONFIRMED', NULL, 'user-1', 2, 2);
+       INSERT INTO cg_topic_memberships (topic_id, cognition_id, created_at_ms)
+       VALUES ('restore-topic', 'cognition-1', 2);
+       INSERT INTO cg_collections VALUES ('restore-collection', 'Restored collection', 'user-1', 2, 2);
+       INSERT INTO cg_collection_items (collection_id, cognition_id, created_at_ms)
+       VALUES ('restore-collection', 'cognition-1', 2);
+       INSERT INTO app_cognition_workshop_findings (
+         finding_key, finding_version, finding_kind, object_kind, object_id,
+         cognition_ids_json, detail_json, status, active_from_ms, evaluated_at_ms
+       ) VALUES ('stale-quality', 9, 'COVERAGE_GAP', 'COVERAGE_SEGMENT', 'stale',
+                 '[]', '{}', 'OPEN', 0, 1);
+       INSERT INTO app_cognition_moc_nodes
+         (node_kind, node_id, display_name, state, direct_cognition_count, updated_at_ms)
+       VALUES ('TOPIC', 'stale-topic', 'Stale topic', 'CONFIRMED', 99, 1);
+       UPDATE cg_quality_evaluation_state
+       SET status='PROCESSING', claim_token='stale-claim', lease_until_ms=9999999999999,
+           sweep_token='stale-sweep', sweep_stage='TEMPORAL_REVIEW'
+       WHERE state_id=1;
+       INSERT INTO cg_quality_evaluation_seen VALUES ('stale-seen', 'stale-sweep')`,
+    );
     archive.db.run(`INSERT INTO app_garden_operation_contributions
       VALUES ('operation-1', 1, 3)`);
     archive.db.run(`INSERT INTO app_garden_cognition_contributions
@@ -232,6 +307,56 @@ describe('global backup restore reconciliation', () => {
       `SELECT readiness, backlog_count, pending_count
        FROM app_projection_watermarks WHERE projection_kind = 'GARDEN'`,
     )).toEqual({ readiness: 'UPDATING', backlog_count: 2, pending_count: 2 });
+    expect(staged.stagingDb.get(
+      `SELECT status, sweep_stage, claim_token,
+              (SELECT COUNT(*) FROM cg_quality_evaluation_seen) AS seen_count
+       FROM cg_quality_evaluation_state WHERE state_id=1`,
+    )).toEqual({ status: 'PENDING', sweep_stage: 'IDLE', claim_token: null, seen_count: 0 });
+    expect(staged.stagingDb.get(
+      `SELECT
+         (SELECT COUNT(*) FROM app_cognition_workshop_findings) AS workshop,
+         (SELECT COUNT(*) FROM app_cognition_moc_nodes) AS moc_nodes`,
+    )).toEqual({ workshop: 0, moc_nodes: 0 });
+    expect(staged.stagingDb.all(
+      `SELECT projection_kind, owner_kind, owner_object_id, status, due_at_ms
+       FROM app_projection_work_receipts
+       WHERE owner_kind IN ('QUALITY_FINDING', 'MOC_TOPIC', 'MOC_COLLECTION')
+          OR (projection_kind='HIVE' AND owner_kind='COGNITION' AND status='scheduled'
+              AND due_at_ms=9000000000500)
+       ORDER BY projection_kind, owner_kind, status`,
+    )).toEqual([
+      {
+        projection_kind: 'HIVE', owner_kind: 'COGNITION', owner_object_id: 'cognition-1',
+        status: 'scheduled', due_at_ms: 9_000_000_000_500,
+      },
+      {
+        projection_kind: 'HIVE', owner_kind: 'MOC_COLLECTION',
+        owner_object_id: 'restore-collection', status: 'pending',
+        due_at_ms: expect.any(Number),
+      },
+      {
+        projection_kind: 'HIVE', owner_kind: 'MOC_TOPIC',
+        owner_object_id: 'restore-topic', status: 'pending', due_at_ms: expect.any(Number),
+      },
+      {
+        projection_kind: 'WORKSHOP', owner_kind: 'QUALITY_FINDING',
+        owner_object_id: `${qualityKey}:1`, status: 'pending', due_at_ms: expect.any(Number),
+      },
+    ]);
+    const restored = await drainRestoredReadModels(staged.stagingDb, Date.now() + 1_000);
+    expect(restored.workshop.listQualityFindings({
+      limit: 10,
+      highSequence: restored.workshop.qualityHighSequence(),
+      beforeSequence: Number.MAX_SAFE_INTEGER,
+      statuses: [],
+    })).toEqual([expect.objectContaining({ findingKey: qualityKey, findingVersion: 1 })]);
+    expect(restored.moc.nodes({ limit: 10, cursor: null }).nodes.map((node) => node.nodeId).sort())
+      .toEqual(['restore-collection', 'restore-topic']);
+    expect(staged.stagingDb.get(
+      `SELECT state, quality_finding_version FROM app_needs_attention
+       WHERE code='COGNITION_QUALITY_FINDING' AND object_key=?`,
+      qualityKey,
+    )).toEqual({ state: 'open', quality_finding_version: 1 });
     expect(staged.stagingDb.all(
       `SELECT cleanup_id,account,status,claim_token,lease_until_ms,last_error_code
        FROM uc_credential_cleanup_operations ORDER BY cleanup_id`,

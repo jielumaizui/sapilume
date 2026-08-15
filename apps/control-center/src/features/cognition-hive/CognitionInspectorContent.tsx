@@ -13,6 +13,10 @@ import { ApiCommandError } from '../../api/transport';
 import { Dialog } from '../../components/Dialog';
 import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
+import {
+  COGNITION_FRESHNESS_LABELS,
+  QUALITY_FINDING_LABELS,
+} from '../../i18n/cognition-quality';
 import { useSession } from '../../session/SessionProvider';
 import { useInspector } from '../../inspector/InspectorProvider';
 import { pathForRoute } from '../../app/route-paths';
@@ -238,8 +242,24 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
         <dt>Applicability</dt><dd>{detail.applicability.summary}</dd>
         <dt>{t('detailInfluence', locale)}</dt><dd>{detail.allowedInfluence.join(', ')}</dd>
         <dt>Provenance</dt><dd>{detail.provenanceHealth}</dd>
+        <dt>{locale === 'zh' ? '新鲜度' : 'Freshness'}</dt>
+        <dd>{COGNITION_FRESHNESS_LABELS[detail.quality.freshness][locale]} · {' '}
+          {detail.quality.findingCount}</dd>
         <dt>{t('detailSources', locale)}</dt><dd>{detail.sourceIds.length}</dd>
       </dl>
+      {detail.quality.findings.length === 0 ? null : <section className={inspector.stack}>
+        <h3>{locale === 'zh' ? '质量发现' : 'Quality findings'}</h3>
+        <ul>
+          {detail.quality.findings.map((finding) => (
+            <li key={`${finding.findingKey}:${finding.version}`}>
+              {QUALITY_FINDING_LABELS[finding.kind][locale]} · v{finding.version}
+            </li>
+          ))}
+        </ul>
+        {detail.quality.findingsTruncated
+          ? <p>{locale === 'zh' ? '其余发现请在 Workshop 查看。' : 'See Workshop for the remaining findings.'}</p>
+          : null}
+      </section>}
       <section className={inspector.stack}>
         <h3>{t('cognitionProvenance', locale)}</h3>
         <p>{t('cognitionProvenanceSummary', locale).replace('{count}', String(detail.evidenceRefs.length))}</p>

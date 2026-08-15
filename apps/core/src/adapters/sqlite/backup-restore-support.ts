@@ -365,8 +365,21 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
   db.run('DELETE FROM app_workshop_fts');
   db.run('DELETE FROM app_source_library_rows');
   db.run('DELETE FROM app_cognition_workshop_rows');
+  db.run('DELETE FROM app_cognition_workshop_findings');
   db.run('DELETE FROM app_cognition_hive_edges');
   db.run('DELETE FROM app_cognition_hive_cells');
+  db.run('DELETE FROM app_cognition_moc_edges');
+  db.run('DELETE FROM app_cognition_moc_memberships');
+  db.run('DELETE FROM app_cognition_moc_nodes');
+  db.run(`DELETE FROM app_needs_attention WHERE code='COGNITION_QUALITY_FINDING'`);
+  db.run('DELETE FROM cg_quality_evaluation_seen');
+  db.run(`UPDATE cg_quality_evaluation_state
+    SET status='PENDING', due_at_ms=?, claim_token=NULL, lease_until_ms=NULL,
+        last_evaluated_at_ms=NULL, last_error_code='RESTORED_REEVALUATION_REQUIRED',
+        sweep_token=NULL, sweep_stage='IDLE', scan_after_key=NULL,
+        sweep_cognition_watermark=NULL, sweep_source_watermark=NULL,
+        last_cognition_watermark=NULL, last_source_watermark=NULL
+    WHERE state_id=1`, now);
   db.run('DELETE FROM app_garden_operation_contributions');
   db.run('DELETE FROM app_garden_cognition_contributions');
   db.run(`UPDATE app_garden_summary
@@ -379,22 +392,59 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
     (projection_kind, receipt_id, owner_kind, owner_object_id, owner_watermark, status, due_at_ms, created_at_ms)
     SELECT 'SOURCES', 'restore-source:' || source_id, 'SOURCE', source_id,
            row_number() OVER (ORDER BY source_id), 'pending', ?, ? FROM se_sources`, now, now);
-  db.run(`INSERT INTO app_projection_work_receipts
-    (projection_kind, receipt_id, owner_kind, owner_object_id, owner_watermark, status, due_at_ms, created_at_ms)
-    SELECT 'WORKSHOP', 'restore-operation:' || operation_id, 'OPERATION', operation_id,
-           row_number() OVER (ORDER BY operation_id), 'pending', ?, ? FROM cg_operations`, now, now);
-  db.run(`INSERT INTO app_projection_work_receipts
-    (projection_kind, receipt_id, owner_kind, owner_object_id, owner_watermark, status, due_at_ms, created_at_ms)
-    SELECT 'HIVE', 'restore-cognition:' || cognition_id, 'COGNITION', cognition_id,
-           row_number() OVER (ORDER BY cognition_id), 'pending', ?, ? FROM cg_cognitions
-    WHERE lifecycle_state='ACTIVE'`, now, now);
-  db.run(`INSERT INTO app_projection_work_receipts
-    (projection_kind, receipt_id, owner_kind, owner_object_id, owner_watermark, status, due_at_ms, created_at_ms)
-    SELECT 'HIVE', 'restore-relation:' || relation_id, 'RELATION', relation_id,
-           (SELECT count(*) FROM cg_cognitions WHERE lifecycle_state='ACTIVE')
-             + row_number() OVER (ORDER BY relation_id),
-           'pending', ?, ? FROM cg_relations
-    WHERE lifecycle_state='ACTIVE'`, now, now);
+  db.run(`WITH changes(receipt_id, owner_kind, owner_object_id, sort_group, sort_key) AS (
+      SELECT 'restore-operation:' || operation_id, 'OPERATION', operation_id, 0, operation_id
+      FROM cg_operations
+      UNION ALL
+      SELECT 'restore-quality:' || finding_key || ':' || finding_version,
+             'QUALITY_FINDING', finding_key || ':' || finding_version, 1,
+             printf('%020d:%s', finding_version, finding_key)
+      FROM cg_quality_finding_versions
+    ), numbered AS (
+      SELECT *, row_number() OVER (ORDER BY sort_group, sort_key) AS watermark FROM changes
+    )
+    INSERT INTO app_projection_work_receipts
+      (projection_kind, receipt_id, owner_kind, owner_object_id, owner_watermark,
+       status, due_at_ms, created_at_ms)
+    SELECT 'WORKSHOP', receipt_id, owner_kind, owner_object_id, watermark, 'pending', ?, ?
+    FROM numbered`, now, now);
+  db.run(`WITH clock(now_ms) AS (SELECT ?),
+    changes(receipt_id, owner_kind, owner_object_id, status, due_at_ms, sort_group) AS (
+      SELECT 'restore-cognition:' || cognition.cognition_id,
+             'COGNITION', cognition.cognition_id, 'pending', clock.now_ms, 0
+      FROM cg_cognitions AS cognition CROSS JOIN clock
+      WHERE cognition.lifecycle_state='ACTIVE'
+      UNION ALL
+      SELECT 'restore-relation:' || relation.relation_id,
+             'RELATION', relation.relation_id, 'pending', clock.now_ms, 1
+      FROM cg_relations AS relation CROSS JOIN clock
+      WHERE relation.lifecycle_state='ACTIVE'
+      UNION ALL
+      SELECT 'restore-topic:' || topic.topic_id,
+             'MOC_TOPIC', topic.topic_id, 'pending', clock.now_ms, 2
+      FROM cg_topics AS topic CROSS JOIN clock
+      UNION ALL
+      SELECT 'restore-collection:' || collection.collection_id,
+             'MOC_COLLECTION', collection.collection_id, 'pending', clock.now_ms, 3
+      FROM cg_collections AS collection CROSS JOIN clock
+      UNION ALL
+      SELECT 'restore-quality-boundary:' || membership.cognition_id || ':' || finding.active_from_ms,
+             'COGNITION', membership.cognition_id, 'scheduled', finding.active_from_ms, 4
+      FROM cg_quality_finding_heads AS head
+      JOIN cg_quality_finding_versions AS finding USING (finding_key, finding_version)
+      JOIN cg_quality_finding_cognitions AS membership USING (finding_key, finding_version)
+      CROSS JOIN clock
+      WHERE finding.status='OPEN' AND finding.active_from_ms > clock.now_ms
+      GROUP BY membership.cognition_id, finding.active_from_ms
+    ), numbered AS (
+      SELECT *, row_number() OVER (ORDER BY sort_group, due_at_ms, receipt_id) AS watermark
+      FROM changes
+    )
+    INSERT INTO app_projection_work_receipts
+      (projection_kind, receipt_id, owner_kind, owner_object_id, owner_watermark,
+       status, due_at_ms, created_at_ms)
+    SELECT 'HIVE', receipt_id, owner_kind, owner_object_id, watermark,
+           status, due_at_ms, ? FROM numbered`, now, now);
   db.run(`WITH clock(now_ms) AS (SELECT ?),
     changes(receipt_id, owner_kind, owner_object_id, status, due_at_ms, created_at_ms, sort_group) AS (
       SELECT 'restore-garden-operation:' || operation.operation_id,

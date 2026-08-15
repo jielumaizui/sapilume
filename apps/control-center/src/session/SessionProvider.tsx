@@ -16,6 +16,7 @@ import type {
 import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import type { UserControlState } from '@sapilume/core/user-control-contract';
 import {
+  ApiCommandError,
   classifySessionLoadFailure,
   type SessionLoadFailure,
 } from '../api/transport';
@@ -28,6 +29,7 @@ import {
 } from './session-state';
 
 type SessionLoadState = 'loading' | 'ready' | 'failed';
+const SESSION_REVALIDATE_MS = 15_000;
 
 interface SessionContextValue {
   session: ControlCenterSession | null;
@@ -39,6 +41,7 @@ interface SessionContextValue {
   refreshedAtMs: number | null;
   refresh(): Promise<void>;
   runDiagnosticsChecks(): Promise<DiagnosticsRecheckResponse>;
+  loadMoreNeedsAttention(): Promise<boolean>;
   replaceUserControl(next: UserControlState): void;
   replaceAgents(result: AgentsCommandResponse): void;
   replaceDataUses(next: readonly DataUseOverview[]): void;
@@ -54,6 +57,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [cacheMaintenanceFailed, setCacheMaintenanceFailed] = useState(false);
   const [refreshedAtMs, setRefreshedAtMs] = useState<number | null>(null);
   const hasStableSession = useRef(false);
+  const sessionEpoch = useRef(0);
+  const attentionRequest = useRef<{ cursor: string; request: Promise<boolean> } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -64,6 +69,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       } catch {
         setCacheMaintenanceFailed(true);
       }
+      sessionEpoch.current += 1;
       setSession(next);
       hasStableSession.current = true;
       setLoadState('ready');
@@ -85,6 +91,39 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     void refresh().catch(() => undefined);
   }, [refresh]);
 
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+    const clearTimer = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    };
+    const schedule = () => {
+      clearTimer();
+      if (!disposed && document.visibilityState === 'visible') {
+        timer = setTimeout(revalidate, SESSION_REVALIDATE_MS);
+      }
+    };
+    const revalidate = () => {
+      if (disposed || document.visibilityState !== 'visible') return;
+      clearTimer();
+      void refresh().catch(() => undefined).finally(schedule);
+    };
+    const visibilityChanged = () => {
+      if (document.visibilityState === 'visible') revalidate();
+      else clearTimer();
+    };
+    schedule();
+    document.addEventListener('visibilitychange', visibilityChanged);
+    window.addEventListener('focus', revalidate);
+    return () => {
+      disposed = true;
+      clearTimer();
+      document.removeEventListener('visibilitychange', visibilityChanged);
+      window.removeEventListener('focus', revalidate);
+    };
+  }, [refresh]);
+
   const replaceUserControl = useCallback((next: UserControlState) => {
     setSession((current) => (current === null ? current : withUserControl(current, next)));
   }, []);
@@ -103,6 +142,43 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setRefreshedAtMs(receipt.checkedAtMs);
     return receipt;
   }, []);
+  const loadMoreNeedsAttention = useCallback(async () => {
+    const cursor = session?.needsAttention.nextCursor;
+    if (cursor === null || cursor === undefined) return false;
+    if (attentionRequest.current?.cursor === cursor) return attentionRequest.current.request;
+    const epoch = sessionEpoch.current;
+    const request = systemClient.needsAttention(cursor).then((page) => {
+      setSession((current) => {
+        if (sessionEpoch.current !== epoch || current === null
+          || current.needsAttention.nextCursor !== cursor) return current;
+        const seen = new Set(current.needsAttention.issues.map((issue) => issue.issueId));
+        return {
+          ...current,
+          needsAttention: {
+            issues: [
+              ...current.needsAttention.issues,
+              ...page.issues.filter((issue) => !seen.has(issue.issueId)),
+            ],
+            totalCount: page.totalCount,
+            nextCursor: page.nextCursor,
+          },
+        };
+      });
+      return page.issues.length > 0;
+    });
+    attentionRequest.current = { cursor, request };
+    try {
+      return await request;
+    } catch (error) {
+      if (error instanceof ApiCommandError && error.code === 'NEEDS_ATTENTION_CURSOR_INVALID') {
+        await refresh();
+        return false;
+      }
+      throw error;
+    } finally {
+      if (attentionRequest.current?.request === request) attentionRequest.current = null;
+    }
+  }, [refresh, session?.needsAttention.nextCursor]);
 
   const value = useMemo<SessionContextValue>(
     () => ({
@@ -113,6 +189,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       cacheMaintenanceFailed,
       refresh,
       runDiagnosticsChecks,
+      loadMoreNeedsAttention,
       replaceUserControl,
       replaceAgents,
       replaceDataUses,
@@ -123,6 +200,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       loadFailure,
       refresh,
       runDiagnosticsChecks,
+      loadMoreNeedsAttention,
       refreshFailed,
       cacheMaintenanceFailed,
       refreshedAtMs,

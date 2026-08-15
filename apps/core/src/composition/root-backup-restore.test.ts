@@ -1,42 +1,17 @@
-import { createServer as createTcpServer } from 'node:net';
-import { request as httpRequest } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { openControlCenter } from './control-center-launcher.js';
 import { startCore, type RunningCore } from './root.js';
-
-const NOT_DETECTED_PROBE = {
-  probeCodex: () =>
-    Promise.resolve({
-      cli: { version: null, error: null },
-      desktop: { version: null, error: null },
-      ideExtensionDetected: false,
-      ideExtensionError: null,
-      codexInstallationId: null,
-      codexInstallationIdError: null,
-    }),
-};
-
-const PLUGIN_NOT_INSTALLED_PROBE = {
-  probeCodexPlugin: () =>
-    Promise.resolve({
-      marketplaceRegistered: false,
-      marketplaceSource: null,
-      pluginRegistered: false,
-      cachePresent: false,
-      pluginInstalled: false,
-      pluginEnabled: false,
-      installedVersion: null,
-      mcpServerConfigured: false,
-      definitionDigest: null,
-      error: null,
-    }),
-};
+import {
+  freePort,
+  NOT_DETECTED_PROBE,
+  PLUGIN_NOT_INSTALLED_PROBE,
+  urlHttp as http,
+} from '../test-support/core-start-fixture.js';
 
 const tempDirs: string[] = [];
 const running: RunningCore[] = [];
@@ -54,49 +29,6 @@ function makeDataDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'sapilume-backup-e2e-'));
   tempDirs.push(dir);
   return dir;
-}
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createTcpServer();
-    server.listen(0, '127.0.0.1', () => {
-      const port = (server.address() as AddressInfo).port;
-      server.close(() => resolve(port));
-    });
-    server.on('error', reject);
-  });
-}
-
-interface HttpResult {
-  status: number;
-  headers: Record<string, string | string[] | undefined>;
-  body: string;
-}
-
-function http(
-  method: string,
-  url: string,
-  headers: Record<string, string> = {},
-  body?: string | Buffer,
-): Promise<HttpResult> {
-  return new Promise((resolve, reject) => {
-    const req = httpRequest(url, { method, headers, agent: false }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on('data', (chunk: Buffer) => chunks.push(chunk));
-      res.on('end', () =>
-        resolve({
-          status: res.statusCode ?? 0,
-          headers: res.headers,
-          body: Buffer.concat(chunks).toString('utf8'),
-        }),
-      );
-    });
-    req.on('error', reject);
-    if (body !== undefined) {
-      req.write(body);
-    }
-    req.end();
-  });
 }
 
 interface BrowserSession {
@@ -427,8 +359,9 @@ describe('online backup/restore through the loopback API', () => {
     const warnedSession = await http('GET', `${session.base}/api/v1/session`, session.headers);
     expect(warnedSession.status).toBe(200);
     expect(
-      (JSON.parse(warnedSession.body) as { needsAttention: Array<{ code: string }> })
-        .needsAttention,
+      (JSON.parse(warnedSession.body) as {
+        needsAttention: { issues: Array<{ code: string }> };
+      }).needsAttention.issues,
     ).toContainEqual(expect.objectContaining({ code: 'ACTIVITY_LOG_WRITE_FAILED' }));
 
     const repairedDatabase = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
@@ -447,8 +380,9 @@ describe('online backup/restore through the loopback API', () => {
     expect(JSON.parse(second.body)).toMatchObject({ supportWarning: null });
     const recoveredSession = await http('GET', `${session.base}/api/v1/session`, session.headers);
     expect(
-      (JSON.parse(recoveredSession.body) as { needsAttention: Array<{ code: string }> })
-        .needsAttention,
+      (JSON.parse(recoveredSession.body) as {
+        needsAttention: { issues: Array<{ code: string }> };
+      }).needsAttention.issues,
     ).not.toContainEqual(expect.objectContaining({ code: 'ACTIVITY_LOG_WRITE_FAILED' }));
   });
 

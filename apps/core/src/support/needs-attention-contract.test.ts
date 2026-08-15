@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import {
-  NEEDS_ATTENTION_CODES,
-  NEEDS_ATTENTION_REGISTRY,
-} from './agent-connection-contract.js';
+import { NEEDS_ATTENTION_CODES, NEEDS_ATTENTION_REGISTRY } from './needs-attention-contract.js';
 
 describe('needs-attention code registry', () => {
-  it('has a bilingual title/impact/action entry for every producible code', () => {
+  it('has a bilingual title, impact and action for every producible code', () => {
     expect(Object.keys(NEEDS_ATTENTION_REGISTRY).sort()).toEqual(
       [...NEEDS_ATTENTION_CODES].sort(),
     );

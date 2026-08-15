@@ -13,6 +13,7 @@ import {
   SqliteSettingsRepository,
 } from '../adapters/sqlite/installation-repository.js';
 import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
+import { SqliteCognitionQualityStore } from '../adapters/sqlite/cognition-quality-store.js';
 import { CognitionOrganizationStore } from '../adapters/sqlite/cognition-organization-store.js';
 import { CognitionWorkshopStore } from '../adapters/sqlite/cognition-workshop-store.js';
 import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
@@ -44,6 +45,7 @@ import { ContextConfiguration } from '../modules/context/context-configuration.j
 import { CognitionVectorGeneration } from '../modules/context/cognition-vector-generation.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { Cognition } from '../modules/cognition/cognition.js';
+import { CognitionQuality } from '../modules/cognition/cognition-quality.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition-configuration.js';
 import {
   COGNITION_COMMAND_TEXT_MAX_CHARS,
@@ -59,9 +61,7 @@ import {
   type ModelTransport,
 } from '../adapters/cognition-model/openai-compatible-adapter.js';
 import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
-import {
-  type ModelDestinationPolicy,
-} from '../modules/user-control/user-control-contract.js';
+import { type ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
 import { createCognitionModelResolver } from './cognition-model-resolver.js';
 import { ApplicationCommandRouter } from '../application/application-command-router.js';
 import { SourceIngestion } from '../application/source-ingestion.js';
@@ -83,16 +83,18 @@ import {
   type ActivitySupportProjection,
 } from '../support/activity-log-support.js';
 import { supportErrorCode } from '../support/error-code.js';
-import { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
-import { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
-import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
+import type { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
+import type { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
+import type { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
+import type { CognitionMocReadModel } from '../support/read-models/cognition-moc-read-model.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
-import { ReadModelStatusReader } from '../support/read-models/read-model-status.js';
-import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
-import { GlobalDiscoveryReadModel } from '../support/read-models/global-discovery-read-model.js';
-import { GardenSummaryReadModel } from '../support/read-models/garden-summary-read-model.js';
+import type { ReadModelStatusReader } from '../support/read-models/read-model-status.js';
+import type { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
+import type { GlobalDiscoveryReadModel } from '../support/read-models/global-discovery-read-model.js';
 import { defaultCodexBridgeMainPath } from './paths.js';
 import { buildRetrievalStack } from './retrieval-stack.js';
+import { buildReadModelStack } from './read-model-stack.js';
+import { buildFailureProjection } from './failure-projection.js';
 
 /** Every database-bound object, rebuilt atomically when a restore swaps the file. */
 export interface CoreStack {
@@ -110,6 +112,7 @@ export interface CoreStack {
   configurationCatalog: ConfigurationCatalog;
   modelProfiles: ModelProfileService;
   cognition: Cognition;
+  cognitionQuality: CognitionQuality;
   context: Context;
   contextConfiguration: ContextConfiguration;
   cognitionConfiguration: CognitionConfiguration;
@@ -119,6 +122,7 @@ export interface CoreStack {
   sourceLibraryReadModel: SourceLibraryReadModel;
   cognitionWorkshopReadModel: CognitionWorkshopReadModel;
   cognitionHiveReadModel: CognitionHiveReadModel;
+  cognitionMocReadModel: CognitionMocReadModel;
   globalDiscoveryReadModel: GlobalDiscoveryReadModel;
   readModelStore: ReadModelStore;
   readModelStatus: ReadModelStatusReader;
@@ -185,10 +189,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     new SqliteDataLifecycleRepository(database, readModelStore),
   );
   const configurationStore = new SqliteConfigurationRepository(database);
-  const readModelStatus = new ReadModelStatusReader(
-    readModelStore,
-    () => dataLifecycle.ownerGenerations(),
-  );
   const sourceEvidenceRepository = new SqliteSourceEvidenceRepository(database, readModelStore);
   // P2-01B: office/pdf/html parsing runs only in the bounded worker pool;
   // original bytes are staged as bounded temp files inside the data dir.
@@ -227,65 +227,12 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     needsAttention,
   };
 
-  const synchronizeDeletionFailureProjection = (): void => {
-    const failures = dataLifecycle.failedDeletionOperations();
-    const latest = failures.at(-1);
-    needsAttention.synchronize(
-      'SOURCE_DELETION_FAILED',
-      'source-deletion',
-      latest === undefined
-        ? null
-        : `${failures.length} source deletion(s) failed; latest owner ${latest.participantName} exhausted ${latest.attempts} attempts (${latest.errorCode})`,
-    );
-  };
-  const synchronizeConnectorFailureProjection = (): void => {
-    const summary = sourceEvidence.connectorCapture.failureSummary();
-    needsAttention.synchronize(
-      'CONNECTOR_EVENT_FAILED',
-      'codex',
-      summary === null
-        ? null
-        : `${summary.count} accepted event(s) failed; latest ${summary.latestEventKind} exhausted ${summary.latestAttempts} attempts (${summary.latestErrorCode})`,
-    );
-  };
-  const synchronizeExactQuoteFailureProjection = (): void => {
-    needsAttention.synchronize(
-      'BACKGROUND_WORK_FAILED',
-      'source-exact-quote-index',
-      sourceEvidenceRepository.exactQuoteIndex.readiness() === 'FAILED'
-        ? 'Source exact quote indexing has terminally failed and exact targeting is unavailable'
-        : null,
-    );
-  };
-  const synchronizeHistoryImportFailureProjection = (): void => {
-    const failures = sourceEvidence.conversationHistory.failedHistoryImportOperations();
-    const latest = failures.at(-1);
-    needsAttention.synchronize(
-      'BACKGROUND_WORK_FAILED',
-      'source-conversation-history',
-      latest === undefined
-        ? null
-        : `${failures.length} history import(s) failed; latest exhausted ${latest.attemptCount} attempts (${latest.lastErrorCode ?? 'unknown'})`,
-    );
-  };
-  const safelySynchronizeFailureProjection = (
-    owner: string,
-    synchronize: () => void,
-  ): void => {
-    try {
-      synchronize();
-    } catch (error) {
-      process.stderr.write(
-        `[sapilume] ${owner} failure projection failed (${supportErrorCode(error)})\n`,
-      );
-    }
-  };
-  const synchronizeFailureProjection = (): void => {
-    synchronizeDeletionFailureProjection();
-    synchronizeConnectorFailureProjection();
-    synchronizeExactQuoteFailureProjection();
-    synchronizeHistoryImportFailureProjection();
-  };
+  const failureProjection = buildFailureProjection({
+    dataLifecycle,
+    sourceEvidence,
+    sourceRepository: sourceEvidenceRepository,
+    needsAttention,
+  });
   const sourceExactQuoteIndex = new SourceExactQuoteIndexWork({
     repository: sourceEvidenceRepository.exactQuoteIndex,
     retryPolicy: durableRetryPolicy,
@@ -298,10 +245,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
         failure.receiptId,
         `Exact quote indexing exhausted ${failure.attempts} attempts (${failure.errorCode})`,
       );
-      safelySynchronizeFailureProjection(
-        'source exact quote',
-        synchronizeExactQuoteFailureProjection,
-      );
+      failureProjection.exactQuote();
     },
   });
   const cognitionConfiguration = new CognitionConfiguration(configurationStore);
@@ -427,6 +371,10 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       );
     },
   });
+  const cognitionQuality = new CognitionQuality({
+    repository: new SqliteCognitionQualityStore(database, readModelStore),
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+  });
   const cognitionVectorGeneration = new CognitionVectorGeneration({
     store: new SqliteCognitionVectorStore(database),
     source: cognition,
@@ -539,10 +487,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
         failure.operationId,
         `history import exhausted ${failure.attempts} attempts (${failure.errorCode})`,
       );
-      safelySynchronizeFailureProjection(
-        'conversation history',
-        synchronizeHistoryImportFailureProjection,
-      );
+      failureProjection.history();
     },
   });
   const commandRouter = new ApplicationCommandRouter({
@@ -623,24 +568,14 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       }
     },
   });
-
   // Spaces read projections; detail routes re-read canonical owners.
-  const sourceLibraryReadModel = new SourceLibraryReadModel(database);
-  const cognitionWorkshopReadModel = new CognitionWorkshopReadModel(database);
-  const cognitionHiveReadModel = new CognitionHiveReadModel(database);
-  const gardenSummaryReadModel = new GardenSummaryReadModel(database);
-  const globalDiscoveryReadModel = new GlobalDiscoveryReadModel(
+  const readModels = buildReadModelStack({
     database,
-    gardenSummaryReadModel,
-    retrieval.selector,
-    () => userControl.getState().userId,
-  );
-  const readModelMaintenance = new ReadModelMaintenance({
     store: readModelStore,
-    sources: sourceLibraryReadModel,
-    workshop: cognitionWorkshopReadModel,
-    hive: cognitionHiveReadModel,
-    garden: gardenSummaryReadModel,
+    selector: retrieval.selector,
+    userId: () => userControl.getState().userId,
+    ownerGenerations: () => dataLifecycle.ownerGenerations(),
+    needsAttention,
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
   });
@@ -661,10 +596,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
         `${failure.participantName} exhausted bounded retries (${failure.errorCode})`,
       );
     },
-    onFailureStateChange: () => safelySynchronizeFailureProjection(
-      'source deletion',
-      synchronizeDeletionFailureProjection,
-    ),
+    onFailureStateChange: failureProjection.deletion,
   });
 
   // Restart recovery recycles only expired owner-work leases.
@@ -674,8 +606,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   sourceExactQuoteIndex.recoverExpiredClaims(Date.now());
   dataLifecycle.recoverExpiredClaims(Date.now());
   cognition.recoverExpiredClaims(Date.now());
+  cognitionQuality.recoverExpiredClaims(Date.now());
   lexicalIndex.recoverExpiredClaims(Date.now());
-  readModelMaintenance.recoverExpiredClaims(Date.now());
+  readModels.maintenance.recoverExpiredClaims(Date.now());
   modelCredentialCleanup.recoverExpiredClaims(Date.now());
   cognitionVectorGeneration.recoverExpiredClaims(Date.now());
   // Failed projections rebuild from owner truth before candidate reads reopen.
@@ -696,15 +629,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
         failure.inboxId,
         `${failure.eventKind} exhausted ${failure.attempts} attempts (${failure.errorCode})`,
       );
-      safelySynchronizeFailureProjection(
-        'connector inbox',
-        synchronizeConnectorFailureProjection,
-      );
+      failureProjection.connector();
     },
-    onTerminalPurge: () => safelySynchronizeFailureProjection(
-      'connector inbox',
-      synchronizeConnectorFailureProjection,
-    ),
+    onTerminalPurge: failureProjection.connector,
   });
   const ownerWorkRegistry = new OwnerWorkRegistry();
   ownerWorkRegistry.register(captureWork);
@@ -712,10 +639,11 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   ownerWorkRegistry.register(sourceEvidence.conversationHistory);
   ownerWorkRegistry.register(sourceExactQuoteIndex);
   ownerWorkRegistry.register(cognition);
+  ownerWorkRegistry.register(cognitionQuality);
   ownerWorkRegistry.register(cognitionVectorGeneration);
   ownerWorkRegistry.register(dataLifecycle);
   ownerWorkRegistry.register(lexicalIndex);
-  ownerWorkRegistry.register(readModelMaintenance);
+  ownerWorkRegistry.register(readModels.maintenance);
   ownerWorkRegistry.register(modelCredentialCleanup);
   const durableWorkRunner = new DurableWorkRunner({
     registry: ownerWorkRegistry,
@@ -748,8 +676,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       );
     },
   });
-
-  const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModelStatus);
+  const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModels.status);
   const stack: CoreStack = {
     db: database,
     installations,
@@ -767,27 +694,28 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     agentGateway,
     agentRuntime,
     cognition,
+    cognitionQuality,
     context,
     contextConfiguration,
     cognitionConfiguration,
     cognitionLexicalIndex: lexicalIndex,
     cognitionVectorGeneration,
-    sourceLibraryReadModel,
-    cognitionWorkshopReadModel,
-    cognitionHiveReadModel,
-    globalDiscoveryReadModel,
+    sourceLibraryReadModel: readModels.sources,
+    cognitionWorkshopReadModel: readModels.workshop,
+    cognitionHiveReadModel: readModels.hive,
+    cognitionMocReadModel: readModels.moc,
+    globalDiscoveryReadModel: readModels.discovery,
     readModelStore,
-    readModelStatus,
-    readModelMaintenance,
+    readModelStatus: readModels.status,
+    readModelMaintenance: readModels.maintenance,
     commandRouter,
     ownerWorkRegistry,
     durableWorkRunner,
     activityLog,
     needsAttention,
     diagnosticsReadModel,
-    synchronizeFailureProjection,
-    closeDatabaseReaders: () =>
-      Promise.all([context.close(), officeParsePool.close()]).then(() => undefined),
+    synchronizeFailureProjection: failureProjection.synchronize,
+    closeDatabaseReaders: () => Promise.all([context.close(), officeParsePool.close()]).then(() => undefined),
   };
   try {
     retrieval.worker.start();

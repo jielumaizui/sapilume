@@ -12,6 +12,8 @@ const cell = (axialQ: number, axialR: number): HiveCell => ({
   tileQ: Math.floor(axialQ / 8),
   tileR: Math.floor(axialR / 8),
   layoutVersion: 1,
+  freshnessStatus: 'FRESH',
+  qualityFindingCount: 0,
 });
 
 describe('Hive viewport', () => {

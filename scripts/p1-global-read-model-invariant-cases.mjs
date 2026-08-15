@@ -65,6 +65,16 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
     'apps/control-center/src/display-cache/read-model-cache.ts'
   ].replace("!== 'CURRENT'", "!== 'FAILED'");
   assert.match(failures(cachesUpdating).join('\n'), /bounded owner\/cache production path/);
+
+  const duplicateWireOwner = p1r07Fixture();
+  duplicateWireOwner['apps/core/src/adapters/loopback-http/hive-routes.ts'] =
+    'const encoded = JSON.stringify(HiveTileResponseSchema.parse(responseFor(edgeCount, byteTrimmed)));\n';
+  assert.match(failures(duplicateWireOwner).join('\n'), /bounded owner\/cache production path/);
+
+  const unvalidatedHiveConsumer = p1r07Fixture();
+  unvalidatedHiveConsumer['apps/control-center/src/api/hive-client.ts'] =
+    "return this.transport.read(z.unknown(), '/api/v1/cognition-hive/tiles');\n";
+  assert.match(failures(unvalidatedHiveConsumer).join('\n'), /bounded owner\/cache production path/);
 });
 
 test('P1R-08 mutations fail for false browser denominators, wider budgets and duplicate owners', () => {
@@ -177,6 +187,14 @@ test('P1R-09 mutations fail for incomplete aggregate performance or a missing Ga
   missingChild['package.json'] = JSON.stringify(missingDefinition);
   assert.match(failures(missingChild).join('\n'), /aggregate runner/);
 
+  const missingQuality = p1r09Fixture();
+  const missingQualityDefinition = JSON.parse(missingQuality['package.json']);
+  missingQualityDefinition.scripts['test:performance'] = missingQualityDefinition.scripts[
+    'test:performance'
+  ].replace(' && pnpm test:performance:p2-quality', '');
+  missingQuality['package.json'] = JSON.stringify(missingQualityDefinition);
+  assert.match(failures(missingQuality).join('\n'), /aggregate runner/);
+
   const oldDefault = p1r09Fixture();
   const oldDefinition = JSON.parse(oldDefault['package.json']);
   oldDefinition.scripts['test:performance'] = 'pnpm test:performance:p1-global:backup-large';
@@ -220,4 +238,3 @@ test('P1R-09 mutations fail for incomplete aggregate performance or a missing Ga
     "\ndatabase.run('INSERT INTO app_garden_summary VALUES (?)');\n";
   assert.equal(analyzeRepository(seededProjection).performance.limitations.seedsFinalTables, true);
 });
-

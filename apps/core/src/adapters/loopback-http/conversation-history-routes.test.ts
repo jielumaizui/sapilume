@@ -1,7 +1,4 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { request as httpRequest } from 'node:http';
-import { createServer as createTcpServer } from 'node:net';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,32 +9,12 @@ import type {
   ConversationHistoryRangeReport,
   ConversationHistoryReader,
 } from '../../modules/source-evidence/source-conversation-history-contract.js';
-
-const NOT_DETECTED_PROBE = {
-  probeCodex: () => Promise.resolve({
-    cli: { version: null, error: null },
-    desktop: { version: null, error: null },
-    ideExtensionDetected: false,
-    ideExtensionError: null,
-    codexInstallationId: null,
-    codexInstallationIdError: null,
-  }),
-};
-
-const PLUGIN_NOT_INSTALLED_PROBE = {
-  probeCodexPlugin: () => Promise.resolve({
-    marketplaceRegistered: false,
-    marketplaceSource: null,
-    pluginRegistered: false,
-    cachePresent: false,
-    pluginInstalled: false,
-    pluginEnabled: false,
-    installedVersion: null,
-    mcpServerConfigured: false,
-    definitionDigest: null,
-    error: null,
-  }),
-};
+import {
+  freePort,
+  loopbackHttp as http,
+  NOT_DETECTED_PROBE,
+  PLUGIN_NOT_INSTALLED_PROBE,
+} from '../../test-support/core-start-fixture.js';
 
 const tempDirectories: string[] = [];
 const runningCores: RunningCore[] = [];
@@ -46,51 +23,6 @@ afterEach(async () => {
   while (runningCores.length > 0) await runningCores.pop()?.close();
   while (tempDirectories.length > 0) rmSync(tempDirectories.pop()!, { recursive: true, force: true });
 });
-
-interface HttpResult {
-  status: number;
-  body: string;
-}
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createTcpServer();
-    server.listen(0, '127.0.0.1', () => {
-      const port = (server.address() as AddressInfo).port;
-      server.close(() => resolve(port));
-    });
-    server.on('error', reject);
-  });
-}
-
-function http(input: {
-  port: number;
-  path: string;
-  method?: string;
-  headers?: Record<string, string>;
-  body?: string;
-}): Promise<HttpResult> {
-  return new Promise((resolve, reject) => {
-    const request = httpRequest({
-      hostname: '127.0.0.1',
-      port: input.port,
-      path: input.path,
-      method: input.method ?? 'GET',
-      headers: input.headers,
-      agent: false,
-    }, (response) => {
-      const chunks: Buffer[] = [];
-      response.on('data', (chunk: Buffer) => chunks.push(chunk));
-      response.on('end', () => resolve({
-        status: response.statusCode ?? 0,
-        body: Buffer.concat(chunks).toString('utf8'),
-      }));
-    });
-    request.on('error', reject);
-    if (input.body !== undefined) request.write(input.body);
-    request.end();
-  });
-}
 
 /** Synthetic transcript fixture; the composition resolves it by reader identity. */
 class RouteTestHistoryReader implements ConversationHistoryReader {

@@ -9,18 +9,12 @@ interface CubeCoordinate {
   readonly z: number;
 }
 
-const DIRECTIONS: readonly AxialCoordinate[] = [
-  { q: 1, r: 0 },
-  { q: 1, r: -1 },
-  { q: 0, r: -1 },
-  { q: -1, r: 0 },
-  { q: -1, r: 1 },
-  { q: 0, r: 1 },
-];
-
-function add(origin: AxialCoordinate, direction: AxialCoordinate, distance = 1): AxialCoordinate {
-  return { q: origin.q + direction.q * distance, r: origin.r + direction.r * distance };
-}
+const RING_SIDE_ORIGINS = [
+  [-1, 1], [0, 1], [1, 0], [1, -1], [0, -1], [-1, 0],
+] as const;
+const RING_SIDE_DIRECTIONS = [
+  [1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1],
+] as const;
 
 /** Stable clockwise axial spiral. Position zero is the origin. */
 export function hiveCoordinateForPosition(position: number): AxialCoordinate {
@@ -29,15 +23,15 @@ export function hiveCoordinateForPosition(position: number): AxialCoordinate {
   const ring = Math.ceil((Math.sqrt(1 + (4 * position) / 3) - 1) / 2);
   const before = 1 + 3 * (ring - 1) * ring;
   const offset = position - before;
-  let clockwiseOffset = ring % 2 === 1 ? offset : 6 * ring - 1 - offset;
-  let point = add({ q: 0, r: 0 }, DIRECTIONS[4]!, ring);
-  for (const direction of DIRECTIONS) {
-    const steps = Math.min(ring, clockwiseOffset);
-    point = add(point, direction, steps);
-    clockwiseOffset -= steps;
-    if (clockwiseOffset === 0) return point;
-  }
-  return point;
+  const clockwiseOffset = ring % 2 === 1 ? offset : 6 * ring - 1 - offset;
+  const side = Math.floor(clockwiseOffset / ring);
+  const steps = clockwiseOffset % ring;
+  const origin = RING_SIDE_ORIGINS[side]!;
+  const direction = RING_SIDE_DIRECTIONS[side]!;
+  return {
+    q: origin[0] * ring + direction[0] * steps,
+    r: origin[1] * ring + direction[1] * steps,
+  };
 }
 
 function axialToCube({ q, r }: AxialCoordinate): CubeCoordinate {

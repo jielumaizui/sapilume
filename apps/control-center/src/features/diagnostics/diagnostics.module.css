@@ -144,9 +144,30 @@
 .timeline li > div { display: grid; min-width: 0; gap: 3px; }
 .timeline span { color: var(--muted); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
 
+.pageSummary {
+  margin: 12px 0 6px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.attentionRow {
+  display: grid;
+  min-width: 0;
+  height: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+
+.attentionRow > div { display: grid; min-width: 0; gap: 3px; }
+.attentionRow span { color: var(--muted); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+
 @media (max-width: 700px) {
   .sectionHeader,
-  .timeline li { grid-template-columns: 1fr; }
+  .timeline li,
+  .attentionRow { grid-template-columns: 1fr; }
   .sectionHeader { display: grid; }
   .sectionStatus { text-align: left; }
 }

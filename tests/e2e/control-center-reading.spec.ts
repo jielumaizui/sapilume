@@ -38,7 +38,10 @@ test('Garden does not prefetch the three cognition reading surfaces', async ({ b
   const reads: string[] = [];
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if (['/api/v1/sources', '/api/v1/cognition-operations', '/api/v1/cognitions', '/api/v1/cognition-hive/tiles'].includes(path)) {
+    if ([
+      '/api/v1/sources', '/api/v1/cognition-operations', '/api/v1/cognition-quality-findings',
+      '/api/v1/cognitions', '/api/v1/cognition-hive/tiles', '/api/v1/cognition-hive/moc',
+    ].includes(path)) {
       reads.push(path);
     }
   });

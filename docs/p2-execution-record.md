@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_03B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0019 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_03D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0021 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -656,3 +656,33 @@ standing：`P2_03C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
 - actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片为 P2-03D，在本记录点尚未开始。
+
+## P2-03D：typed quality finding 与 MOC
+
+standing：`P2_03D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0021 / CONNECTOR_V13`
+
+### 分母、owner 与重构裁决
+
+- requirement：Cognition 以 immutable version + current head 表达 coverage gap、evidence drift、unresolved conflict、temporal review 与 consolidation failure；NeedsAttention 只做可操作入口，Workshop 保存版本时间线，Hive 投影 freshness/数量，MOC 提供 Topic/Collection 组织视图。dismiss 不得冒充修复，任何 projection、cursor 或 UI cache 都不成为认知真值。
+- 审核在修改前冻结 owner→consumer→restore→HTTP/Web→性能→mutation 全分母。确认需要整体重构而非局部补丁：质量 finding receipt 必须携 exact version；Workshop/NeedsAttention 必须在同一个 maintenance transaction 消费；MOC receipt 必须由 SQLite mutation adapter 原子生成；restore 必须重建 owner work、未来 freshness boundary 与全部派生投影；三个分页族都必须绑定服务端 snapshot/filter/generation。
+- 被替代的 `AttentionSink`、organization 手工 projection 双写、gateway 内 NeedsAttention 合同、mutable Workshop current-head 行、相关兼容分支与重复测试 helper 已随切片删除，没有第二 owner、临时 wrapper、旧生产路径或孤岛注释残留。
+
+### 实现、性能与体验
+
+- migration `0021_cognition_quality_moc.sql` 新增 immutable quality versions/memberships、current heads/summary、唯一 evaluation state/seen、stage-specific partial indexes、immutable Workshop version timeline、exact-version NeedsAttention projection、MOC node/edge/membership 与 materialized direct count；schema trigger 约束 current membership 必须属于同一 immutable finding。
+- quality owner 使用 bounded staged keyset sweep 与 owner watermark drift restart。consolidation failure 只在同一 subject 出现后继 successful cut 时 resolve；无关 success 不误解。future finding 生成 scheduled Hive receipt，跨生效点后 freshness 与 NeedsAttention 由同一 durable chain 推进。
+- Workshop、NeedsAttention、Hive、MOC 均只读 canonical facts。quality receipt 重放不倒退，NeedsAttention 精确 join 已投影 version；游标拒绝未来观察值、未来 high sequence、filter/view/node 交叉复用和 generation 漂移。幂等 issue 同步不写库、不使合法分页游标失效。
+- Web 新增有界虚拟化 MOC/quality/NeedsAttention 视图、typed target 与中英文本地化；中央 Session owner 在 visible/focus 下每 15 秒重验，hidden tab 停止轮询，恢复后追平 scheduled freshness；load-more 去重并丢弃 stale response，没有组件各自 timer。
+
+### 根因审核与验证（2026-08-15，本地隔离环境）
+
+- 全轴审核一次冻结并根修：quality crash consistency、immutable timeline、exact-version tear、restore omission、forged cursor、MOC 双写/race/high-fanout、sparse scan/index mismatch、consolidation never-resolved、浏览器跨 freshness boundary 不更新、测试 mutation 假绿与性能 harness owner backlog 混测。修复均落在原 owner 或统一 composition boundary，没有读取时过滤、异常吞掉或阈值放宽。
+- `pnpm typecheck`、四 package build、`git diff --check` 与 bundle 7/7 PASS；Control Center initial graph 440,595 bytes raw / 137,585 bytes gzip。`pnpm test` 串行复验：Connector 73/73、Core 757/757、Control Center 117/117，共 947/947。一次与完整 mutation 门并发的 Connector 文件轮转测试触发原 5 秒超时；不改阈值，独立原测试 575ms 通过，随后完整聚合原阈值通过。
+- `pnpm check:p1-global-invariants`：静态自测 21/21；P2 adverse 41 个 executable files，Core 322 + Web 19；61/61 mutations killed。最终 358 production files / 1487 imports / 0 SCC / 0 Project / 0 GET write / 0 live legacy / 0 cognition inheritance / 0 >800-line production file；active migration `0001`—`0021` 连续。
+- Chromium 53/53（单 worker，无 retry/skip）。P2 quality：10k MOC projection 89.78ms、page p99 0.0846ms、event-loop lag 0.9257ms。200k Hive 完整重跑：cold p95 4.651s，pan p99 24.12ms，remote tile p99 20.27ms，100k star p99 26.61ms，incremental p95 14.73ms；正式 browser 4/4、4096→512 consolidation 3.086s、10k vector/100k lexical、backup/Source/Context/projection 均通过原预算。
+- 性能 aggregate 首轮 Context worker-recovery 出现一次 `UNAVAILABLE`，未改代码/门限后按同一完整 Context 文件隔离重跑通过（normal p99 17.708ms、recovery 1503ms、RSS 79MB）。Hive 的两次 remote tile p99 约 33ms 根因是测试在 Workshop 仍消费 200k quality receipts 时提前测 hot tile；测试改为通过真实 Workshop GET readiness 等待同一 owner chain 收敛，没有删 receipt、直 seed 投影、缩 corpus 或提高 30ms 门，随后完整 200k 分母通过。因此本切片记录为“所有正式性能组件在根修 harness 隔离后通过”，不冒充一次未中断的 aggregate PASS。
+
+### 未改变的外部边界
+
+- 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
+- actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。P2-03E 尚未开始，本轮到此停止。

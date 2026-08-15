@@ -211,7 +211,7 @@ export class CognitionOrganizationStore implements CognitionOrganizationReposito
     return row === undefined ? null : topicFromRow(row);
   }
 
-  insertTopic(topic: CognitionTopic): void {
+  insertTopic(topic: CognitionTopic, initialCognitionId: string | null): void {
     this.requireOne(this.db.run(
       `INSERT INTO cg_topics (
          topic_id, display_name, state, suggested_by_operation_id,
@@ -225,6 +225,25 @@ export class CognitionOrganizationStore implements CognitionOrganizationReposito
       topic.createdAtMs,
       topic.updatedAtMs,
     ).changes);
+    if (initialCognitionId !== null) this.requireOne(this.db.run(
+      `INSERT INTO cg_topic_memberships (topic_id, cognition_id, created_at_ms)
+       VALUES (?, ?, ?)`,
+      topic.topicId,
+      initialCognitionId,
+      topic.createdAtMs,
+    ).changes);
+    this.scheduleMocTopicProjection(topic.topicId, topic.updatedAtMs);
+  }
+
+  private scheduleMocTopicProjection(topicId: string, changedAtMs: number): void {
+    this.readModels.recordOwnerChange({
+      space: 'hive',
+      ownerKind: 'MOC_TOPIC',
+      ownerObjectId: topicId,
+      dueAtMs: changedAtMs,
+      createdAtMs: changedAtMs,
+      summaryDelta: 0,
+    });
   }
 
   confirmOrCorrectTopic(input: {
@@ -234,7 +253,7 @@ export class CognitionOrganizationStore implements CognitionOrganizationReposito
     readonly authorizedByUserId: string;
     readonly updatedAtMs: number;
   }): boolean {
-    return this.db.run(
+    const changed = this.db.run(
       `UPDATE cg_topics
        SET display_name = ?, state = ?, authorized_by_user_id = ?, updated_at_ms = ?
        WHERE topic_id = ?`,
@@ -244,24 +263,30 @@ export class CognitionOrganizationStore implements CognitionOrganizationReposito
       input.updatedAtMs,
       input.topicId,
     ).changes === 1;
+    if (changed) this.scheduleMocTopicProjection(input.topicId, input.updatedAtMs);
+    return changed;
   }
 
   addTopicMembership(topicId: string, cognitionId: string, createdAtMs: number): boolean {
-    return this.db.run(
+    const changed = this.db.run(
       `INSERT OR IGNORE INTO cg_topic_memberships (topic_id, cognition_id, created_at_ms)
        VALUES (?, ?, ?)`,
       topicId,
       cognitionId,
       createdAtMs,
     ).changes === 1;
+    if (changed) this.scheduleMocTopicProjection(topicId, createdAtMs);
+    return changed;
   }
 
-  removeTopicMembership(topicId: string, cognitionId: string): boolean {
-    return this.db.run(
+  removeTopicMembership(topicId: string, cognitionId: string, changedAtMs: number): boolean {
+    const changed = this.db.run(
       'DELETE FROM cg_topic_memberships WHERE topic_id = ? AND cognition_id = ?',
       topicId,
       cognitionId,
     ).changes === 1;
+    if (changed) this.scheduleMocTopicProjection(topicId, changedAtMs);
+    return changed;
   }
 
   findCollection(collectionId: string): CognitionCollection | null {
@@ -273,7 +298,7 @@ export class CognitionOrganizationStore implements CognitionOrganizationReposito
     return row === undefined ? null : collectionFromRow(row);
   }
 
-  insertCollection(collection: CognitionCollection): void {
+  insertCollection(collection: CognitionCollection, initialCognitionId: string | null): void {
     this.requireOne(this.db.run(
       `INSERT INTO cg_collections (
          collection_id, display_name, authorized_by_user_id, created_at_ms, updated_at_ms
@@ -284,15 +309,39 @@ export class CognitionOrganizationStore implements CognitionOrganizationReposito
       collection.createdAtMs,
       collection.updatedAtMs,
     ).changes);
+    if (initialCognitionId !== null) this.requireOne(this.db.run(
+      `INSERT INTO cg_collection_items (collection_id, cognition_id, created_at_ms)
+       VALUES (?, ?, ?)`,
+      collection.collectionId,
+      initialCognitionId,
+      collection.createdAtMs,
+    ).changes);
+    this.scheduleMocCollectionProjections([collection.collectionId], collection.updatedAtMs);
+  }
+
+  private scheduleMocCollectionProjections(
+    collectionIds: readonly string[],
+    changedAtMs: number,
+  ): void {
+    this.readModels.recordOwnerChanges([...new Set(collectionIds)].sort().map((collectionId) => ({
+      space: 'hive' as const,
+      ownerKind: 'MOC_COLLECTION',
+      ownerObjectId: collectionId,
+      dueAtMs: changedAtMs,
+      createdAtMs: changedAtMs,
+      summaryDelta: 0,
+    })));
   }
 
   renameCollection(collectionId: string, displayName: string, updatedAtMs: number): boolean {
-    return this.db.run(
+    const changed = this.db.run(
       'UPDATE cg_collections SET display_name = ?, updated_at_ms = ? WHERE collection_id = ?',
       displayName,
       updatedAtMs,
       collectionId,
     ).changes === 1;
+    if (changed) this.scheduleMocCollectionProjections([collectionId], updatedAtMs);
+    return changed;
   }
 
   collectionEdgeWouldCycle(parentCollectionId: string, childCollectionId: string): boolean {
@@ -312,7 +361,7 @@ export class CognitionOrganizationStore implements CognitionOrganizationReposito
   }
 
   addCollectionEdge(parentCollectionId: string, childCollectionId: string, createdAtMs: number): boolean {
-    return this.db.run(
+    const changed = this.db.run(
       `INSERT OR IGNORE INTO cg_collection_edges (
          parent_collection_id, child_collection_id, created_at_ms
        ) VALUES (?, ?, ?)`,
@@ -320,37 +369,60 @@ export class CognitionOrganizationStore implements CognitionOrganizationReposito
       childCollectionId,
       createdAtMs,
     ).changes === 1;
+    if (changed) this.scheduleMocCollectionProjections(
+      [parentCollectionId, childCollectionId],
+      createdAtMs,
+    );
+    return changed;
   }
 
-  removeCollectionEdge(parentCollectionId: string, childCollectionId: string): boolean {
-    return this.db.run(
+  removeCollectionEdge(
+    parentCollectionId: string,
+    childCollectionId: string,
+    changedAtMs: number,
+  ): boolean {
+    const changed = this.db.run(
       `DELETE FROM cg_collection_edges
        WHERE parent_collection_id = ? AND child_collection_id = ?`,
       parentCollectionId,
       childCollectionId,
     ).changes === 1;
+    if (changed) this.scheduleMocCollectionProjections(
+      [parentCollectionId, childCollectionId],
+      changedAtMs,
+    );
+    return changed;
   }
 
   addCollectionItem(collectionId: string, cognitionId: string, createdAtMs: number): boolean {
-    return this.db.run(
+    const changed = this.db.run(
       `INSERT OR IGNORE INTO cg_collection_items (collection_id, cognition_id, created_at_ms)
        VALUES (?, ?, ?)`,
       collectionId,
       cognitionId,
       createdAtMs,
     ).changes === 1;
+    if (changed) this.scheduleMocCollectionProjections([collectionId], createdAtMs);
+    return changed;
   }
 
-  removeCollectionItem(collectionId: string, cognitionId: string): boolean {
-    return this.db.run(
+  removeCollectionItem(collectionId: string, cognitionId: string, changedAtMs: number): boolean {
+    const changed = this.db.run(
       'DELETE FROM cg_collection_items WHERE collection_id = ? AND cognition_id = ?',
       collectionId,
       cognitionId,
     ).changes === 1;
+    if (changed) this.scheduleMocCollectionProjections([collectionId], changedAtMs);
+    return changed;
   }
 
-  deleteCollection(collectionId: string): boolean {
-    return this.db.run('DELETE FROM cg_collections WHERE collection_id = ?', collectionId).changes === 1;
+  deleteCollection(collectionId: string, changedAtMs: number): boolean {
+    const changed = this.db.run(
+      'DELETE FROM cg_collections WHERE collection_id = ?',
+      collectionId,
+    ).changes === 1;
+    if (changed) this.scheduleMocCollectionProjections([collectionId], changedAtMs);
+    return changed;
   }
 
   deliveryException(cognitionId: string, agentRegistrationId: string): CognitionDeliveryException {

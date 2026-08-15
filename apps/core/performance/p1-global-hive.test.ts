@@ -5,12 +5,14 @@ import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
 import { CognitionHiveReadModel, HIVE_VIEWPORT_EDGES_SQL } from '../src/support/read-models/cognition-hive-read-model.js';
+import { CognitionMocReadModel } from '../src/support/read-models/cognition-moc-read-model.js';
 import { CognitionWorkshopReadModel } from '../src/support/read-models/cognition-workshop-read-model.js';
 import { GardenSummaryReadModel } from '../src/support/read-models/garden-summary-read-model.js';
 import { hiveCoordinateForPosition } from '../src/support/read-models/hive-layout.js';
 import { ReadModelMaintenance } from '../src/support/read-models/read-model-maintenance.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 import { SourceLibraryReadModel } from '../src/support/read-models/source-library-read-model.js';
+import { NeedsAttention } from '../src/support/needs-attention.js';
 import {
   expectLatency,
   measureConcurrentHttp,
@@ -75,6 +77,36 @@ async function cognitionReadiness(core: IsolatedCore): Promise<{
   return { bytes: bytes.byteLength, readiness: readiness as 'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED' };
 }
 
+async function workshopReadiness(core: IsolatedCore): Promise<
+  'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED'
+> {
+  const response = await fetch(
+    `${core.origin}/api/v1/cognition-quality-findings?limit=1&statuses=OPEN%2CRESOLVED`,
+    { headers: { origin: core.origin, 'x-sapilume-web-session': core.sessionToken } },
+  );
+  const bytes = Buffer.from(await response.arrayBuffer());
+  expect(response.status, bytes.toString('utf8')).toBe(200);
+  const body = JSON.parse(bytes.toString('utf8')) as { readModel?: { readiness?: unknown } };
+  const readiness = body.readModel?.readiness;
+  if (!['CURRENT', 'UPDATING', 'DEGRADED', 'FAILED'].includes(String(readiness))) {
+    throw new Error('Workshop readiness response is invalid');
+  }
+  return readiness as 'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED';
+}
+
+async function waitForWorkshopProjection(core: IsolatedCore, label: string): Promise<void> {
+  const startedAtMs = performance.now();
+  for (;;) {
+    const readiness = await workshopReadiness(core);
+    if (readiness === 'FAILED') throw new Error(`${label} Workshop projection convergence failed`);
+    if (readiness === 'CURRENT') return;
+    if (performance.now() - startedAtMs > 60_000) {
+      throw new Error(`${label} Workshop projection convergence exceeded 60 seconds`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 async function waitForHiveProjection(core: IsolatedCore, run: number) {
   expect(core.bindMs, '200k Hive Core HTTP bind').toBeLessThanOrEqual(1_000);
   const pid = core.child.pid;
@@ -95,7 +127,34 @@ async function waitForHiveProjection(core: IsolatedCore, run: number) {
       if (status.readiness === 'FAILED') throw new Error('Hive projection convergence failed');
       if (status.readiness === 'CURRENT') break;
       if (performance.now() - core.startedAtMs > 10_000) {
-        throw new Error(`Hive projection convergence run ${run} exceeded 10 seconds`);
+        const observer = openDatabase(join(core.dataDir, 'sapilume.db'), 5_000);
+        try {
+          const cells = observer.get<{ count: number }>(
+            'SELECT COUNT(*) AS count FROM app_cognition_hive_cells',
+          )?.count ?? -1;
+          const projections = observer.all<{
+            projection_kind: string;
+            pending_count: number;
+            processing_count: number;
+            backlog_count: number;
+          }>(
+            `SELECT projection_kind, pending_count, processing_count, backlog_count
+             FROM app_projection_watermarks ORDER BY projection_kind`,
+          );
+          const quality = observer.get<{ status: string; sweep_stage: string; due_at_ms: number }>(
+            `SELECT status, sweep_stage, due_at_ms
+             FROM cg_quality_evaluation_state WHERE state_id=1`,
+          );
+          throw new Error(
+            `Hive projection convergence run ${run} exceeded 10 seconds: ${JSON.stringify({
+              cells,
+              projections,
+              quality,
+            })}`,
+          );
+        } finally {
+          observer.close();
+        }
       }
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
@@ -169,7 +228,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
   roots.push(root);
   const corpusDataDir = join(root, 'corpus');
   mkdirSync(corpusDataDir);
-  const corpusOwnerDigest = buildCanonicalHiveCorpus(corpusDataDir, 200_000, 'none');
+  const corpusOwnerDigest = await buildCanonicalHiveCorpus(corpusDataDir, 200_000, 'none', 'CURRENT');
 
   const convergence = [];
   const observedOwnerDigests: string[] = [];
@@ -184,6 +243,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
       convergence.push(metric);
       console.info(`200k Hive cold run ${run}: ${JSON.stringify(metric)}`);
       if (run === 5) {
+        await waitForWorkshopProjection(core, '200k hot Hive');
         hotCore = core;
         hotDataDir = dataDir;
       } else {
@@ -196,7 +256,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
     if (run !== 5) {
       const verified = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
       try {
-        observedOwnerDigests.push(canonicalHiveOwnerDigest(verified));
+        observedOwnerDigests.push(await canonicalHiveOwnerDigest(verified));
       } finally {
         verified.close();
       }
@@ -238,12 +298,13 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
 
   const starCorpusDataDir = join(root, 'star-corpus');
   mkdirSync(starCorpusDataDir);
-  const starOwnerDigest = buildCanonicalHiveCorpus(starCorpusDataDir, 100_001, 'star');
+  const starOwnerDigest = await buildCanonicalHiveCorpus(starCorpusDataDir, 100_001, 'star', 'CURRENT');
   const starDataDir = join(root, 'star-hot');
   mkdirSync(starDataDir);
   copyFileSync(join(starCorpusDataDir, 'sapilume.db'), join(starDataDir, 'sapilume.db'));
   starCore = await startIsolatedCore(starDataDir);
   const starConvergence = await waitForHiveProjection(starCore, 6);
+  await waitForWorkshopProjection(starCore, '100k star Hive');
   const activeStarCore = starCore;
   const starMetrics = await measureConcurrentHttp(
     activeStarCore,
@@ -257,7 +318,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
   starCore = null;
   const starVerified = openDatabase(join(starDataDir, 'sapilume.db'), 5_000);
   try {
-    observedOwnerDigests.push(canonicalHiveOwnerDigest(starVerified));
+    observedOwnerDigests.push(await canonicalHiveOwnerDigest(starVerified));
   } finally {
     starVerified.close();
   }
@@ -266,7 +327,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
 
   const database = openDatabase(join(hotDataDir, 'sapilume.db'), 5_000);
   databases.push(database);
-  observedOwnerDigests.push(canonicalHiveOwnerDigest(database));
+  observedOwnerDigests.push(await canonicalHiveOwnerDigest(database));
   expect(database.get('SELECT COUNT(*) AS count FROM app_cognition_hive_cells'))
     .toEqual({ count: 200_000 });
   expect(database.get('SELECT COUNT(*) AS count FROM app_cognition_hive_edges'))
@@ -295,7 +356,9 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
     sources: new SourceLibraryReadModel(database),
     workshop: new CognitionWorkshopReadModel(database),
     hive,
+    moc: new CognitionMocReadModel(database),
     garden: new GardenSummaryReadModel(database),
+    needsAttention: new NeedsAttention(database),
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 60_000,
   });
@@ -309,7 +372,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
     for (let sample = 0; sample < INCREMENTAL_SAMPLES; sample += 1) {
       appendIncrementalComponent(reference, referenceStore, sample);
     }
-    expectedIncrementalOwnerDigest = canonicalHiveOwnerDigest(reference);
+    expectedIncrementalOwnerDigest = await canonicalHiveOwnerDigest(reference);
   } finally {
     reference.close();
   }
@@ -343,7 +406,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
     corpusOwnerDigest,
   ]);
   expect(
-    canonicalHiveOwnerDigest(database),
+    await canonicalHiveOwnerDigest(database),
     'incremental Hive projection must not mutate canonical Cognition owners',
   ).toBe(expectedIncrementalOwnerDigest);
   expect(cold.p95).toBeLessThanOrEqual(5_000);
@@ -379,5 +442,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
   expect(hive.cell('cold-cognition-000000')).toMatchObject({
     axialQ: stableHub.axialQ,
     axialR: stableHub.axialR,
+    freshnessStatus: 'NEEDS_ATTENTION',
+    qualityFindingCount: 1,
   });
 });

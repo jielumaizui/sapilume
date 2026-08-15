@@ -3,9 +3,17 @@ import {
   CognitionRelationTypeSchema,
   CognitionTypeSchema,
 } from '../../../modules/cognition/cognition-domain-contract.js';
-import { HIVE_EDGE_OMISSION_REASONS } from '../../../support/read-models/read-model-contract.js';
+import {
+  COGNITION_MOC_CURSOR_MAX_CHARS,
+  COGNITION_MOC_PAGE_LIMIT_MAX,
+  HIVE_EDGE_OMISSION_REASONS,
+} from '../../../support/read-models/read-model-contract.js';
 import { EvidenceCoordinatesSchema } from './sources.js';
 import { ReadModelMetaSchema } from './read-model.js';
+import {
+  COGNITION_QUALITY_FINDING_KINDS,
+  COGNITION_QUALITY_OBJECT_KINDS,
+} from '../../../modules/cognition/cognition-quality-contract.js';
 
 export const HiveCellSchema = z.object({
   cognitionId: z.string().min(1),
@@ -17,6 +25,8 @@ export const HiveCellSchema = z.object({
   tileQ: z.number().int(),
   tileR: z.number().int(),
   layoutVersion: z.number().int().min(1),
+  freshnessStatus: z.enum(['FRESH', 'REVIEW_SCHEDULED', 'NEEDS_ATTENTION', 'EXPIRED']),
+  qualityFindingCount: z.number().int().nonnegative(),
 }).strict();
 export type HiveCell = z.infer<typeof HiveCellSchema>;
 export const HiveEdgeSchema = z.object({
@@ -88,5 +98,64 @@ export const CognitionDetailResponseSchema = z.object({
   createdByOperationId: z.string().min(1),
   evidenceRefs: z.array(EvidenceCoordinatesSchema.extend({ sourceId: z.string().min(1) }).strict()),
   contextPackId: z.string().min(1).nullable(),
+  quality: z.object({
+    freshness: z.enum(['FRESH', 'REVIEW_SCHEDULED', 'NEEDS_ATTENTION', 'EXPIRED']),
+    findings: z.array(z.object({
+      findingKey: z.string().length(64),
+      version: z.number().int().min(1),
+      kind: z.enum(COGNITION_QUALITY_FINDING_KINDS),
+      objectKind: z.enum(COGNITION_QUALITY_OBJECT_KINDS),
+      objectId: z.string().min(1),
+      cognitionIds: z.array(z.string().min(1)).max(8),
+      status: z.enum(['OPEN', 'RESOLVED']),
+      activeFromMs: z.number().int().nonnegative(),
+      conditionDigest: z.string().length(64),
+      detail: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
+      evaluatedAtMs: z.number().int().nonnegative(),
+    }).strict()).max(100),
+    findingCount: z.number().int().nonnegative(),
+    findingsTruncated: z.boolean(),
+    evaluatedAtMs: z.number().int().nonnegative(),
+  }).strict(),
 }).strict();
 export type CognitionDetailResponse = z.infer<typeof CognitionDetailResponseSchema>;
+
+const CognitionMocNodeSchema = z.object({
+  nodeKind: z.enum(['TOPIC', 'COLLECTION']),
+  nodeId: z.string().min(1),
+  displayName: z.string().min(1),
+  state: z.string().min(1).nullable(),
+  directCognitionCount: z.number().int().nonnegative(),
+  updatedAtMs: z.number().int().nonnegative(),
+}).strict();
+const MocCursorSchema = z.string().min(1).max(COGNITION_MOC_CURSOR_MAX_CHARS).nullable();
+
+export const CognitionMocNodesResponseSchema = z.object({
+  nodes: z.array(CognitionMocNodeSchema).max(COGNITION_MOC_PAGE_LIMIT_MAX),
+  nextCursor: MocCursorSchema,
+  readModel: ReadModelMetaSchema,
+}).strict();
+export type CognitionMocNodesResponse = z.infer<typeof CognitionMocNodesResponseSchema>;
+
+export const CognitionMocNodeDetailResponseSchema = z.object({
+  node: CognitionMocNodeSchema,
+  memberships: z.object({
+    rows: z.array(z.object({
+      cognitionId: z.string().min(1),
+      title: z.string().min(1),
+      cognitionType: CognitionTypeSchema,
+      freshnessStatus: z.enum(['FRESH', 'REVIEW_SCHEDULED', 'NEEDS_ATTENTION', 'EXPIRED']),
+    }).strict()).max(COGNITION_MOC_PAGE_LIMIT_MAX),
+    nextCursor: MocCursorSchema,
+  }).strict(),
+  collectionRelations: z.object({
+    rows: z.array(z.object({
+      direction: z.enum(['PARENT', 'CHILD']),
+      collectionId: z.string().min(1),
+      displayName: z.string().min(1),
+    }).strict()).max(COGNITION_MOC_PAGE_LIMIT_MAX),
+    nextCursor: MocCursorSchema,
+  }).strict(),
+  readModel: ReadModelMetaSchema,
+}).strict();
+export type CognitionMocNodeDetailResponse = z.infer<typeof CognitionMocNodeDetailResponseSchema>;

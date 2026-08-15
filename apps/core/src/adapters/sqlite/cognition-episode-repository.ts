@@ -5,6 +5,16 @@ import type {
 } from '../../modules/cognition/cognition-persistence-contract.js';
 import type { SqliteDatabase } from './database.js';
 
+export interface UnresolvedCoverageSegment {
+  readonly segment_id: string;
+  readonly operation_id: string | null;
+  readonly subject_key: string;
+  readonly start_seq: number;
+  readonly end_seq: number;
+  readonly created_at_ms: number;
+  readonly gap_code: string;
+}
+
 /** Owner-local persistence for episode grouping and coverage-frontier derivation. */
 export class CognitionEpisodeRepository {
   constructor(private readonly db: SqliteDatabase) {}
@@ -34,6 +44,27 @@ export class CognitionEpisodeRepository {
       `SELECT 1 AS present FROM cg_coverage_segments
        WHERE subject_key = ? AND kind = ? AND gap_code = ? AND start_seq = ? LIMIT 1`,
       subjectKey, kind, gapCode, startSeq) !== undefined;
+  }
+
+  unresolvedSegments(
+    kind: 'HOLE' | 'OPEN_TAIL',
+    afterSegmentId: string,
+    limit: number,
+  ): readonly UnresolvedCoverageSegment[] {
+    return this.db.all<UnresolvedCoverageSegment>(
+      `SELECT gap.segment_id, gap.operation_id, gap.subject_key,
+              gap.start_seq, gap.end_seq, gap.created_at_ms, gap.gap_code
+       FROM cg_coverage_segments AS gap
+       WHERE gap.kind = ? AND gap.segment_id > ? AND NOT EXISTS (
+         SELECT 1 FROM cg_coverage_segments AS covered
+         WHERE covered.subject_key = gap.subject_key AND covered.channel = gap.channel
+           AND covered.kind = 'COVERED' AND covered.created_at_ms >= gap.created_at_ms
+           AND covered.start_seq <= gap.start_seq AND covered.end_seq >= gap.end_seq
+       ) ORDER BY gap.segment_id LIMIT ?`,
+      kind,
+      afterSegmentId,
+      limit,
+    );
   }
 
   getOpen(subjectKey: string): ConversationEpisodeRecord | null {

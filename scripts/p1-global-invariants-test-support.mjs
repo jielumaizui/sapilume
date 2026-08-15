@@ -254,7 +254,13 @@ export function p1r07Fixture() {
     'reverse AS (SELECT relation_id FROM edge ORDER BY edge.relation_id LIMIT 1)`;',
   ].join('\n');
   files['apps/core/src/adapters/loopback-http/hive-routes.ts'] =
-    'const response = HiveTileResponseSchema.parse(value);\n';
+    'const encode = (edgeCount, byteTrimmed) => JSON.stringify(responseFor(edgeCount, byteTrimmed));\n';
+  files['apps/control-center/src/api/hive-client.ts'] = [
+    'return this.transport.read(',
+    '  HiveTileResponseSchema,',
+    "  '/api/v1/cognition-hive/tiles',",
+    ');',
+  ].join('\n');
   files['apps/control-center/src/display-cache/indexed-display-cache.ts'] =
     'const key = { permissionGeneration, deletionGeneration };\n';
   files['apps/control-center/src/display-cache/read-model-cache.ts'] =
@@ -352,7 +358,7 @@ export function p1r09Fixture() {
     'pnpm test:performance:p1-global:web',
   ].join(' && ');
   definition.scripts['test:performance'] =
-    'pnpm test:performance:p1-global && pnpm test:performance:p2-consolidation && pnpm test:performance:p2-hybrid';
+    'pnpm test:performance:p1-global && pnpm test:performance:p2-consolidation && pnpm test:performance:p2-hybrid && pnpm test:performance:p2-quality';
   files['package.json'] = JSON.stringify(definition);
   files['tests/performance/p1-global-web.spec.ts'] +=
     "\nconst garden = { kind: 'garden', endpoint: '/api/v1/garden-summary' };\n";

@@ -3,6 +3,8 @@ import { Link } from 'react-router';
 import { pathForRoute } from '../../app/route-paths';
 import { StatusBadge } from '../../components/StatusBadge';
 import { translate as t } from '../../i18n';
+import { QUALITY_FINDING_LABELS } from '../../i18n/cognition-quality';
+import { NEEDS_ATTENTION_REGISTRY } from '@sapilume/core/needs-attention-contract';
 import type { SystemHealthTone } from '../../session/system-health';
 import { GardenIllustration } from './GardenIllustration';
 import type { GardenGrowthDetail, GardenGrowthKey, GardenNode } from './garden-growth';
@@ -82,7 +84,14 @@ export function GardenLowerPanels({ session, locale, formingCount }: {
   readonly formingCount: number;
 }) {
   const cognition = session.diagnostics.cognition;
-  const attentionCount = session.needsAttention.length;
+  const attentionCount = session.needsAttention.totalCount;
+  const firstIssue = session.needsAttention.issues[0];
+  const firstQuality = firstIssue?.target?.kind === 'COGNITION_QUALITY_FINDING'
+    ? firstIssue.target
+    : null;
+  const firstGuidance = firstIssue === undefined
+    ? null
+    : NEEDS_ATTENTION_REGISTRY[firstIssue.code as keyof typeof NEEDS_ATTENTION_REGISTRY]?.[locale];
   return (
     <div className={styles.homeLower}>
       <section className={styles.panel}>
@@ -92,7 +101,14 @@ export function GardenLowerPanels({ session, locale, formingCount }: {
       </section>
       <section className={styles.panel}>
         <h2>{t('needsAttentionTitle', locale)}</h2>
-        {attentionCount === 0 ? <p className={styles.emptyAttention}>{locale === 'zh' ? '当前没有等待处理的事项。' : 'Nothing currently needs attention.'}</p> : <div className={styles.notice}><b>{session.needsAttention[0]?.code}</b><small>{session.needsAttention[0]?.detail}</small></div>}
+        {attentionCount === 0 ? <p className={styles.emptyAttention}>{locale === 'zh' ? '当前没有等待处理的事项。' : 'Nothing currently needs attention.'}</p> : <div className={styles.notice}>
+          <b>{firstQuality === null
+            ? (firstGuidance?.impact ?? t('needsAttentionTitle', locale))
+            : QUALITY_FINDING_LABELS[firstQuality.findingKind][locale]}</b>
+          <small>{firstQuality === null
+            ? (firstGuidance?.action ?? t('issueActionUnknown', locale))
+            : t('qualityOpenWorkshop', locale)}</small>
+        </div>}
         <Link className={styles.linkButton} to={pathForRoute('dataPrivacy')}>DataUsePermission</Link>
       </section>
     </div>

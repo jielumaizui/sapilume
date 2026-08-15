@@ -13,6 +13,8 @@ import type {
 /** Support-owned contracts for the rebuildable global reading surfaces. */
 
 export const READ_MODEL_SCHEMA_VERSION = 1;
+export const COGNITION_MOC_CURSOR_MAX_CHARS = 2_048;
+export const COGNITION_MOC_PAGE_LIMIT_MAX = 100;
 export const READ_MODEL_SPACES = ['sources', 'workshop', 'hive', 'garden'] as const;
 export type ReadModelSpace = (typeof READ_MODEL_SPACES)[number];
 export type ReadModelReadiness = 'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED';
@@ -76,6 +78,20 @@ export interface WorkshopRow {
   readonly updatedAtMs: number;
 }
 
+export interface WorkshopQualityFinding {
+  readonly projectionSequence: number;
+  readonly findingKey: string;
+  readonly findingVersion: number;
+  readonly findingKind: string;
+  readonly objectKind: string;
+  readonly objectId: string;
+  readonly cognitionIds: readonly string[];
+  readonly detail: Readonly<Record<string, string | number | boolean | null>>;
+  readonly status: 'OPEN' | 'RESOLVED';
+  readonly activeFromMs: number;
+  readonly evaluatedAtMs: number;
+}
+
 export interface HiveCell {
   readonly cognitionId: string;
   readonly cognitiveRevisionId: string;
@@ -86,6 +102,46 @@ export interface HiveCell {
   readonly tileQ: number;
   readonly tileR: number;
   readonly layoutVersion: number;
+  readonly freshnessStatus: 'FRESH' | 'REVIEW_SCHEDULED' | 'NEEDS_ATTENTION' | 'EXPIRED';
+  readonly qualityFindingCount: number;
+}
+
+export interface CognitionMocNode {
+  readonly nodeKind: 'TOPIC' | 'COLLECTION';
+  readonly nodeId: string;
+  readonly displayName: string;
+  readonly state: string | null;
+  readonly directCognitionCount: number;
+  readonly updatedAtMs: number;
+}
+
+export interface CognitionMocNodePage {
+  readonly nodes: readonly CognitionMocNode[];
+  readonly nextCursor: string | null;
+}
+
+export interface CognitionMocMembership {
+  readonly cognitionId: string;
+  readonly title: string;
+  readonly cognitionType: CognitionType;
+  readonly freshnessStatus: HiveCell['freshnessStatus'];
+}
+
+export interface CognitionMocCollectionRelation {
+  readonly direction: 'PARENT' | 'CHILD';
+  readonly collectionId: string;
+  readonly displayName: string;
+}
+
+export interface CognitionMocRelatedPage<T> {
+  readonly rows: readonly T[];
+  readonly nextCursor: string | null;
+}
+
+export interface CognitionMocNodeDetail {
+  readonly node: CognitionMocNode;
+  readonly memberships: CognitionMocRelatedPage<CognitionMocMembership>;
+  readonly collectionRelations: CognitionMocRelatedPage<CognitionMocCollectionRelation>;
 }
 
 export interface HiveEdge {

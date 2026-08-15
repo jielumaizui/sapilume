@@ -4,6 +4,7 @@ import {
   BackupRestoreResponseSchema,
   DiagnosticsRecheckResponseSchema,
   F1DiagnosticsResponseSchema,
+  NeedsAttentionPageSchema,
   type ControlCenterSession,
   type DiagnosticsRecheckResponse,
 } from '@sapilume/core/control-center/system-contract';
@@ -78,6 +79,15 @@ export class SystemClient {
 
   f1Diagnostics(signal?: AbortSignal) {
     return this.transport.read(F1DiagnosticsResponseSchema, '/api/v1/diagnostics/f1', undefined, signal);
+  }
+
+  needsAttention(cursor?: string, signal?: AbortSignal) {
+    return this.transport.read(
+      NeedsAttentionPageSchema,
+      '/api/v1/needs-attention',
+      cursor === undefined ? undefined : { cursor },
+      signal,
+    );
   }
 
   async dismissNeedsAttention(issueId: string): Promise<void> {

@@ -42,7 +42,7 @@ describe('materializeGapMarkers', () => {
     const count = materializeGapMarkers(dir, db, needsAttention, activityLog);
 
     expect(count).toBe(3);
-    const issues = needsAttention.listOpen();
+    const issues = needsAttention.pageOpen({ limit: 50 }).issues;
     expect(issues).toHaveLength(1);
     expect(issues[0]).toMatchObject({ code: 'CONNECTOR_GAP' });
     expect(issues[0]?.detail).toContain('CORE_UNREACHABLE ×2');
@@ -65,7 +65,7 @@ describe('materializeGapMarkers', () => {
     ]);
 
     expect(materializeGapMarkers(dir, db, needsAttention, activityLog)).toBe(3);
-    const detail = needsAttention.listOpen()[0]?.detail;
+    const detail = needsAttention.pageOpen({ limit: 50 }).issues[0]?.detail;
     expect(detail).toContain('CORE_UNREACHABLE ×2');
     expect(detail).toContain('GAP_MARKER_CORRUPT ×1');
   });
@@ -76,12 +76,12 @@ describe('materializeGapMarkers', () => {
     ]);
 
     expect(materializeGapMarkers(dir, db, needsAttention, activityLog)).toBe(1);
-    expect(needsAttention.listOpen()[0]?.detail).toContain('GAP_MARKER_CORRUPT ×1');
+    expect(needsAttention.pageOpen({ limit: 50 }).issues[0]?.detail).toContain('GAP_MARKER_CORRUPT ×1');
   });
 
   it('does nothing when no diagnostics file exists', () => {
     expect(materializeGapMarkers(dir, db, needsAttention, activityLog)).toBe(0);
-    expect(needsAttention.listOpen()).toEqual([]);
+    expect(needsAttention.pageOpen({ limit: 50 }).issues).toEqual([]);
   });
 
   it('reopens the issue with fresh detail on a second outage', () => {
@@ -89,7 +89,7 @@ describe('materializeGapMarkers', () => {
       JSON.stringify({ markerId: 'marker-outage-1', atMs: 1, eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_UNREACHABLE' }),
     ]);
     materializeGapMarkers(dir, db, needsAttention, activityLog);
-    const first = needsAttention.listOpen()[0];
+    const first = needsAttention.pageOpen({ limit: 50 }).issues[0];
     needsAttention.dismiss(first?.issueId as string);
 
     writeMarkers([
@@ -97,7 +97,7 @@ describe('materializeGapMarkers', () => {
     ]);
     materializeGapMarkers(dir, db, needsAttention, activityLog);
 
-    const reopened = needsAttention.listOpen();
+    const reopened = needsAttention.pageOpen({ limit: 50 }).issues;
     expect(reopened).toHaveLength(1);
     expect(reopened[0]?.detail).toContain('CAPTURE_BACKPRESSURE');
   });
@@ -114,7 +114,7 @@ describe('materializeGapMarkers', () => {
     );
 
     expect(materializeGapMarkers(dir, db, needsAttention, activityLog)).toBe(1);
-    expect(needsAttention.listOpen()[0]?.detail).toContain('CORE_UNREACHABLE ×1');
+    expect(needsAttention.pageOpen({ limit: 50 }).issues[0]?.detail).toContain('CORE_UNREACHABLE ×1');
   });
 
   it('deduplicates a claim replayed after database commit but before file removal', () => {
@@ -150,15 +150,15 @@ describe('materializeGapMarkers', () => {
     ]);
 
     expect(materializeGapMarkers(dir, db, needsAttention, activityLog)).toBe(2);
-    expect(needsAttention.listOpen()[0]?.detail).toContain('CORE_UNREACHABLE ×1');
-    expect(needsAttention.listOpen()[0]?.detail).toContain('CAPTURE_BACKPRESSURE ×1');
+    expect(needsAttention.pageOpen({ limit: 50 }).issues[0]?.detail).toContain('CORE_UNREACHABLE ×1');
+    expect(needsAttention.pageOpen({ limit: 50 }).issues[0]?.detail).toContain('CAPTURE_BACKPRESSURE ×1');
   });
 
   it('projects an explicit failure fact when an existing marker claim is unreadable', () => {
     mkdirSync(join(dir, 'platform-diagnostics.jsonl.projecting-unreadable'));
 
     expect(materializeGapMarkers(dir, db, needsAttention, activityLog)).toBe(1);
-    expect(needsAttention.listOpen()[0]?.detail).toContain('GAP_MARKER_UNREADABLE ×1');
+    expect(needsAttention.pageOpen({ limit: 50 }).issues[0]?.detail).toContain('GAP_MARKER_UNREADABLE ×1');
     expect(activityLog.recent(1)[0]?.summary).toContain('GAP_MARKER_UNREADABLE ×1');
   });
 });

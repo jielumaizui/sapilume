@@ -4,12 +4,12 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer, type Server } from 'node:https';
-import { createServer as createTcpServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { routeFetchViaPage } from './browser-fetch';
+import { freePort, waitForProcessMessage, type ProcessMessage } from './process-message';
 
 let dataDir: string;
 let canonicalUrl: string;
@@ -39,66 +39,6 @@ const connectorBridgeWorkerScript = fileURLToPath(
   new URL('./connector-bridge-worker.mjs', import.meta.url),
 );
 const isolatedCodexInstallationId = 'sapilume-e2e-codex-installation';
-
-interface ProcessMessage {
-  type: string;
-  canonicalUrl?: string;
-  url?: string;
-  error?: { code?: string; message: string };
-}
-
-function freePort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const server = createTcpServer();
-    server.listen(0, '127.0.0.1', () => {
-      const free = (server.address() as AddressInfo).port;
-      server.close(() => resolvePort(free));
-    });
-    server.on('error', reject);
-  });
-}
-
-function waitForProcessMessage(
-  child: ChildProcess,
-  expectedType: string,
-  forbiddenTypes: string[] = [],
-): Promise<ProcessMessage> {
-  return new Promise((resolveMessage, rejectMessage) => {
-    const cleanup = () => {
-      child.off('message', onMessage);
-      child.off('error', onError);
-      child.off('exit', onExit);
-    };
-    const onMessage = (rawMessage: unknown) => {
-      const message = rawMessage as ProcessMessage;
-      if (message.type === 'fatal') {
-        cleanup();
-        rejectMessage(
-          new Error(
-            `${message.error?.code ?? 'E2E_COMMAND_FAILED'}: ${message.error?.message ?? 'unknown error'}`,
-          ),
-        );
-      } else if (forbiddenTypes.includes(message.type)) {
-        cleanup();
-        rejectMessage(new Error(`unexpected ${message.type} from command process`));
-      } else if (message.type === expectedType) {
-        cleanup();
-        resolveMessage(message);
-      }
-    };
-    const onError = (error: Error) => {
-      cleanup();
-      rejectMessage(error);
-    };
-    const onExit = (code: number | null) => {
-      cleanup();
-      rejectMessage(new Error(`command process exited before ${expectedType}: ${code ?? 'signal'}`));
-    };
-    child.on('message', onMessage);
-    child.once('error', onError);
-    child.once('exit', onExit);
-  });
-}
 
 async function startCoreInstance(explicitPort?: number): Promise<void> {
   const child = spawn(
@@ -702,6 +642,9 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
   await expect(page).toHaveURL(/\/hive\?[^#]*inspect=cognition/u);
   const inspector = page.getByRole('dialog', { name: 'Cognition Hive' });
   await expect(inspector.getByText('Synthetic E2E distill statement.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Map of content', exact: true })).toBeVisible();
+  await expect(inspector.getByText('Freshness', { exact: true })).toBeVisible();
+  await expect(inspector.getByText('Fresh · 0', { exact: true })).toBeVisible();
   const modelRequestsBeforeDirectActions = contract.recordedSpanCounts.length;
 
   // The provenance trail is a real, refresh-safe browser-history chain:
@@ -709,6 +652,13 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
   await inspector.getByRole('button', { name: 'View its creation in Workshop', exact: true }).click();
   await expect(page).toHaveURL(/\/workshop\?[^#]*inspect=cognition-operation/u);
   const workshopInspector = page.getByRole('dialog', { name: 'Cognition Workshop' });
+  await workshopInspector.getByLabel('Topic', { exact: true }).fill('E2E cognition topic');
+  await workshopInspector.getByRole('button', { name: 'Add topic', exact: true }).click();
+  await expect(workshopInspector.getByRole('button', { name: 'E2E cognition topic ×' }))
+    .toBeVisible();
+  await workshopInspector.getByLabel('Collection', { exact: true }).fill('E2E cognition collection');
+  await workshopInspector.getByRole('button', { name: 'Add collection', exact: true }).click();
+  await expect(workshopInspector.getByRole('button', { name: 'E2E cognition collection ×' })).toBeVisible();
   await expect(workshopInspector.getByRole('button', { name: /Open source span 1/u })).toBeVisible();
   await workshopInspector.getByRole('button', { name: /Open source span 1/u }).click();
   await expect(page).toHaveURL(/\/sources\?[^#]*inspect=source[^#]*evidenceSpanId=/u);
@@ -800,7 +750,16 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
   await expect(page.getByRole('button', { name: 'AllowedInfluence: 0. Approved scope only' })).toBeVisible();
 
   await navigateTo(page, '/hive');
-  await page.getByRole('button', { name: /Corrected direct-action cognition\./ }).click();
+  const moc = page.getByRole('region', { name: 'Map of content', exact: true });
+  const mocLoaded = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/v1/cognition-hive/moc' && response.status() === 200);
+  await page.reload();
+  await mocLoaded;
+  await expect(page.getByText('Opening page…', { exact: true })).toHaveCount(0);
+  await expect(moc.getByRole('button', { name: /E2E cognition topic/u })).toHaveCount(1);
+  await expect(moc.getByRole('button', { name: /E2E cognition collection/u })).toBeVisible();
+  await moc.getByRole('button', { name: /E2E cognition topic/u }).click();
+  await moc.getByRole('button', { name: /Corrected direct-action cognition\./ }).click();
   await expect(inspector.getByText('Corrected direct-action cognition.', { exact: true })).toBeVisible();
 
   await inspector.getByRole('button', { name: 'Forget', exact: true }).click();

@@ -301,9 +301,9 @@ export function AppShell() {
                 </div>
               )}
             </form>
-            {session.needsAttention.length > 0 ? (
+            {session.needsAttention.totalCount > 0 ? (
               <Link className={styles.attentionLink} to={pathForRoute('system')}>
-                {t('needsAttentionTitle', locale)} · {session.needsAttention.length}
+                {t('needsAttentionTitle', locale)} · {session.needsAttention.totalCount}
               </Link>
             ) : null}
             <button
