@@ -11,6 +11,7 @@ import {
 } from './codex-conversation-history-reader.js';
 import { CodexNativeHistorySource } from './codex-native-history-source.js';
 import { CodexRolloutHistorySource } from './codex-rollout-history-source.js';
+import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 
 export interface CodexHistoryDiscovery {
   discoverSessions(input: {
@@ -41,6 +42,7 @@ export function createCodexHistoryIntegration(input: {
     );
   const reader = new CodexConversationHistoryReader(source);
   const integration: CodexHistoryDiscovery & {
+    readonly agentType: typeof CODEX_AGENT_TYPE;
     reader: CodexConversationHistoryReader;
     observeSession(observation: {
       readonly agentRegistrationId: string;
@@ -48,10 +50,11 @@ export function createCodexHistoryIntegration(input: {
       readonly nativeSessionId: string;
     }): void;
   } = {
+    agentType: CODEX_AGENT_TYPE,
     reader,
     async discoverSessions(discovery) {
       const registration = input.registration(discovery.agentRegistrationId);
-      if (registration?.agentType !== 'codex' || registration.connectorInstallationId === null) {
+      if (registration?.agentType !== CODEX_AGENT_TYPE || registration.connectorInstallationId === null) {
         throw new ConversationHistoryRegistrationInvalid();
       }
       const userId = input.userId();

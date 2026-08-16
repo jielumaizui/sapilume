@@ -1,11 +1,11 @@
 # Sapilume 代码仓库
 
-> 当前活动状态：P2-01、P2-02A—02D、P2-03A—03E、P2-04A—04E 与 P2-05A 已闭合。P2-05A 建立开放 text `AgentTypeId`、build-time 九 Agent catalog 和 adapter registry，并以 Codex 作为首个完整纵切交付原生 surface 探测、官方 app-server/rollout 历史、exact grant generation InputCut、原始范围导入、descriptor-driven Control Center、POSIX/Windows 平台实现与可执行验证；被替代的 shared-Core Codex 分支、第二 UI/history owner、compat/fallback/wrapper 与失真测试已随切片删除。活动 schema 为 `sapilume-global-v1` migration `0001`—`0027`，Connector 仍为 v13；P2-05B 才以 Claude Code 完整纵切原子切到 vNext，不保留双轨。当前 standing：`P2_05A_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0027 / CONNECTOR_V13`。P2 产品事实的唯一记录是 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner；真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。
+> 当前活动状态：P2-01、P2-02A—02D、P2-03A—03E、P2-04A—04E、P2-05A 与 P2-05B 已闭合。P2-05B 以 Claude Code 完整纵切将 Codex/Claude 的最小共同连接合同原子升级到 v14：两个无状态 bridge 共享唯一 wire/安全 I/O，SourceEvidence 持久化 cursor/gap，Context 在 final commit 与 replay 复核 exact grant generation，Control Center 按 descriptor 显示两个真实 adapter；v13 producer/consumer、shared-Core Codex 第二 owner、compat/fallback/wrapper 与失真 E2E 已同切片删除。活动 schema 为 `sapilume-global-v1` migration `0001`—`0028`；当前 standing：`P2_05B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。P2 产品事实的唯一记录是 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner；真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。
 > P1 最终代码树门禁记录：Connector `73/73`、Core `516/516`、Control Center `83/83`（合计 `672/672`）、Chromium `43/43`、global invariant `19/19`、完整审计门 `22/22`；P2-01A 后实测数字见 `docs/p2-execution-record.md`。
 
 ## 普通使用说明
 
-- 安装：`node apps/core/dist/main.js install`（注册 Codex 插件、加载 LaunchAgent、首次自动打开一次 Control Center；Hook 信任在 Codex 官方交互中完成一次）。
+- 安装：`node apps/core/dist/main.js install`（当前仅 macOS：注册 Codex 插件、Claude Code Hook、加载 LaunchAgent，并在首次 core start 自动打开一次 Control Center）。Windows 整体 Core lifecycle 属 P2-06，当前命令会在改动任何 Agent 配置前明确拒绝。
 - 打开：`node apps/core/dist/main.js open`（浏览器打开稳定本机地址，可收藏）。
 - 诊断：`node apps/core/dist/main.js doctor`（离线可读）。
 - 备份/恢复：Control Center「数据与隐私 → 备份与恢复」区；core 无法启动时用 `node apps/core/dist/main.js restore --backup FILE [--confirm-reintroduce-old-data]`。

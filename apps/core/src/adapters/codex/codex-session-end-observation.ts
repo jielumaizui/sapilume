@@ -25,7 +25,7 @@ export function buildSessionEndWatcher(
       const leaseId = `session-end-watch:${randomUUID()}`;
       await requestGate.enter(leaseId);
       try {
-        currentStack().codexAdapter.handleSessionEnded(request);
+        currentStack().codexAdapter.handleExtensionSessionEnded(request);
       } finally {
         requestGate.leave(leaseId);
       }

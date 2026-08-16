@@ -336,7 +336,7 @@ test.beforeEach(async () => {
   await startCoreInstance(await freePort());
 });
 
-test('two stateless v13 bridge processes compose through Core, SQLite and Context across restart', async ({
+test('two stateless v14 bridge processes compose through Core, SQLite and Context across restart', async ({
   browser,
 }: {
   browser: Browser;
@@ -356,7 +356,7 @@ test('two stateless v13 bridge processes compose through Core, SQLite and Contex
     .getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: 'Context delivery', exact: true }) });
   await captureCard.getByRole('button', { name: 'Turn on', exact: true }).click();
-  await contextCard.getByRole('button', { name: / · Turn on$/ }).click();
+  await contextCard.getByRole('button', { name: 'Codex · Turn on', exact: true }).click();
   await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
   await expect(contextCard.getByText('On', { exact: true })).toBeVisible();
   await activateSyntheticModel(page, contract);
@@ -395,7 +395,7 @@ test('two stateless v13 bridge processes compose through Core, SQLite and Contex
   await mcp.connect(mcpTransport);
   try {
     const status = await mcp.callTool({ name: 'connector_status', arguments: {} });
-    expect(status.structuredContent).toMatchObject({ contractVersion: 13, binding: 'active' });
+    expect(status.structuredContent).toMatchObject({ contractVersion: 14, binding: 'active' });
     const submitted = await mcp.callTool({
       name: 'cognition_command',
       arguments: {

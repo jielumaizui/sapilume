@@ -2,11 +2,13 @@ import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyMultipart from '@fastify/multipart';
+import { AGENT_CONNECTOR_WIRE_MAX_BYTES } from '@sapilume/contracts/agent-connector-contract';
 import {
   ControlCenterSessionSchema,
   WEB_SESSION_HEADER,
 } from './contracts/system.js';
-import { registerCodexV13Routes } from '../codex/codex-v13-routes.js';
+import { registerAgentConnectorRoutes } from './agent-connector-routes.js';
+import { registerCodexExtensionRoutes } from '../codex/codex-extension-routes.js';
 import { registerContextRoutes } from './context-routes.js';
 import { registerDataLifecycleRoutes } from './data-lifecycle-routes.js';
 import { registerDiscoveryRoutes } from './discovery-routes.js';
@@ -91,7 +93,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     throw new NonLoopbackBindRejected(options.host);
   }
 
-  const app = Fastify({ logger: false });
+  const app = Fastify({ logger: false, bodyLimit: AGENT_CONNECTOR_WIRE_MAX_BYTES });
   // Bounded multipart for the manual file import. The registered byte limit
   // is the catalog hard boundary; the HOT effective limit is enforced by the
   // application against the streamed bytes. No parser is written by hand.
@@ -135,7 +137,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     const directControlPath =
       path === '/health/live' ||
       path === '/api/v1/session/open-ticket' ||
-      path.startsWith('/internal/v1/');
+      path.startsWith('/internal/v2/');
     if (
       !host ||
       (host !== canonicalHost && !(directControlPath && directLoopbackHosts.has(host)))
@@ -215,7 +217,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     const path = requestPath(request);
     // Internal connector routes carry their own credential checks and never
     // accept browser session headers; they bypass the web write guard entirely.
-    if (path.startsWith('/internal/v1/')) {
+    if (path.startsWith('/internal/v2/')) {
       done();
       return;
     }
@@ -278,11 +280,19 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
 
   app.get('/health/live', async () => ({ status: 'ok' as const, runtimeId: options.runtimeId }));
 
-  registerCodexV13Routes({
+  registerAgentConnectorRoutes({
+    app,
+    options: {
+      connectorBootstrapCredential: options.connectorBootstrapCredential,
+      connectorFor: (agentType) => options.agentGateway.connectorFor(agentType),
+    },
+    requestSignal,
+    sendError,
+  });
+  registerCodexExtensionRoutes({
     app,
     options,
     sendError,
-    requestSignal,
   });
 
 

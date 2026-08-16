@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { canonicalProcessStartMarker } from '@sapilume/contracts/connector-contract';
+import { canonicalProcessStartMarker } from '@sapilume/contracts/codex-connector-extension-contract';
 import {
   ProcessStartMarkerProbeFailed,
   type ProcessStartMarkerProbe,

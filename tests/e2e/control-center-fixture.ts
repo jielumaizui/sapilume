@@ -6,7 +6,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appendGapMarker } from '../../apps/codex-connector/src/diagnostics.js';
+import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
 import {
   expectInspectorGeometry,
   expectFixedGardenHeroLines,
@@ -30,6 +30,19 @@ let credentialSocketPath: string;
 let credentialBroker: ChildProcess | null = null;
 let coreProcess: ChildProcess | null = null;
 let processOwner: TestProcessResourceOwner;
+
+/** Creates a vNext Codex producer record through the shared bridge owner. */
+function appendGapMarker(
+  targetDataDir: string,
+  marker: { readonly eventKind: string; readonly errorCode: string },
+): boolean {
+  return appendAgentConnectorGapMarker(targetDataDir, {
+    agentType: 'codex',
+    source: 'codex-hook-bridge',
+    eventKind: marker.eventKind,
+    errorCode: marker.errorCode,
+  });
+}
 
 const credentialBrokerScript = fileURLToPath(
   new URL('./credential-broker.mjs', import.meta.url),
@@ -139,6 +152,11 @@ export async function openControlCenter(
 
 export async function htmlLang(page: Page): Promise<string> {
   return page.locator('html').getAttribute('lang').then((value) => value ?? '');
+}
+
+/** Stable semantic scope for an installed adapter card, independent of catalog order. */
+export function agentCard(page: Page, agentType: string) {
+  return page.locator(`[data-agent-type="${agentType}"]`);
 }
 
 export async function expectNoSeriousAccessibilityViolations(page: Page, label: string): Promise<void> {

@@ -33,18 +33,19 @@ describe('shared local Agent gateway boundary', () => {
     expect(contract).not.toMatch(/AgentListDescriptorSchema|agentType:\s*AgentTypeIdSchema/);
   });
 
-  it('keeps Codex behavior and v13 wire behind one explicit loopback composition seam', () => {
+  it('keeps shared vNext and Codex-only extension wires behind explicit loopback seams', () => {
     const violations = productionFiles(gatewayRoot).flatMap((path) => {
       const source = readFileSync(path, 'utf8');
       return basename(path).startsWith('codex-') ||
-        /@sapilume\/contracts\/connector-contract|CODEX_AGENT_TYPE|codexInstallationId|(?:class|interface|type)\s+(?:Codex|Connector(?:Ingress|Exchange))/.test(source)
+        /@sapilume\/contracts\/connector-contract|(?:CODEX|CLAUDE_CODE)_AGENT_TYPE|(?:codex|claudeCode)InstallationId|(?:class|interface|type)\s+(?:Codex|Claude|Connector(?:Ingress|Exchange))/.test(source)
         ? [relative(coreRoot, path)]
         : [];
     });
     expect(violations).toEqual([]);
 
     const loopbackCodexReferences = productionFiles(loopbackRoot).flatMap((path) =>
-      /Codex|codex|CONNECTOR_CONTRACT_VERSION|connector-contract/u.test(readFileSync(path, 'utf8'))
+      /Codex|codex|Claude|claude|\bCONNECTOR_CONTRACT_VERSION\b|@sapilume\/contracts\/connector-contract/u
+        .test(readFileSync(path, 'utf8'))
         ? [relative(coreRoot, path)]
         : [],
     );
@@ -53,10 +54,11 @@ describe('shared local Agent gateway boundary', () => {
       'adapters/loopback-http/server.ts',
     ]);
     const server = readFileSync(join(loopbackRoot, 'server.ts'), 'utf8');
-    expect(server).toContain(
-      "import { registerCodexV13Routes } from '../codex/codex-v13-routes.js';",
-    );
-    expect(server).toContain('registerCodexV13Routes({');
+    expect(server).toContain("import { registerAgentConnectorRoutes } from './agent-connector-routes.js';");
+    expect(server).toContain("import { registerCodexExtensionRoutes } from '../codex/codex-extension-routes.js';");
+    expect(server).toContain('registerAgentConnectorRoutes({');
+    expect(server).toContain('registerCodexExtensionRoutes({');
+    expect(server).not.toMatch(/v13|internal\/v1/u);
     expect(server).not.toMatch(
       /@sapilume\/contracts\/connector-contract|codexInstallationId|CONNECTOR_CONTRACT_VERSION/u,
     );
@@ -68,13 +70,16 @@ describe('shared local Agent gateway boundary', () => {
   });
 
   it('has no shared Core branch that selects behavior from a Codex literal', () => {
-    const adapterRoot = join(coreRoot, 'adapters', 'codex');
+    const adapterRoots = [
+      join(coreRoot, 'adapters', 'codex'),
+      join(coreRoot, 'adapters', 'claude-code'),
+    ];
     const violations = productionFiles(coreRoot).flatMap((path) => {
-      if (path.startsWith(adapterRoot) || path.endsWith(join('user-control', 'agent-catalog.ts'))) {
+      if (adapterRoots.some((root) => path.startsWith(root)) || path.endsWith(join('user-control', 'agent-catalog.ts'))) {
         return [];
       }
       const source = readFileSync(path, 'utf8');
-      return /(?:agentType\s*={2,3}|case)\s*['"]codex['"]/.test(source)
+      return /(?:agentType\s*={2,3}|case)\s*['"](?:codex|claude-code)['"]/.test(source)
         ? [relative(coreRoot, path)]
         : [];
     });
@@ -89,7 +94,7 @@ describe('shared local Agent gateway boundary', () => {
     ];
     const violations = sharedDomainFiles.flatMap((path) => {
       if (path.endsWith(join('user-control', 'agent-catalog.ts'))) return [];
-      return /\bcodex\b/iu.test(readFileSync(path, 'utf8'))
+      return /\b(?:codex|claude(?:[ -]code)?)\b/iu.test(readFileSync(path, 'utf8'))
         ? [relative(coreRoot, path)]
         : [];
     });

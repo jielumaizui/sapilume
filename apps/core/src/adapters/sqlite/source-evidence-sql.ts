@@ -77,7 +77,8 @@ export const CONNECTOR_INBOX_SELECT = `SELECT inbox.acceptance_seq, inbox.inbox_
        turn.native_session_id, turn.native_turn_id, turn.event_kind,
        turn.agent_session_generation_observed, turn.permission_generation_observed,
        turn.deletion_generation_observed, turn.stop_cycle, turn.stop_hook_active,
-       turn.origin, turn.payload_sha256, inbox.payload, turn.cwd_hint, turn.occurred_at_ms,
+       turn.origin, turn.native_cursor, turn.continuity_gap_code, turn.continuity_gap_after_cursor,
+       turn.payload_sha256, inbox.payload, turn.cwd_hint, turn.occurred_at_ms,
        turn.captured_at_ms, turn.source_revision_id, inbox.received_at_ms,
        inbox.status, inbox.retry_count, inbox.due_at_ms, inbox.last_error_code,
        inbox.claim_token, inbox.claimed_at_ms, inbox.lease_until_ms

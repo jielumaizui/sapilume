@@ -50,6 +50,20 @@ export function validateP2Standing(snapshot) {
       'canonical connector contract does not match the product repository',
     );
   }
+  const connectorRuntime = snapshot.connectorRuntime;
+  addError(
+    errors,
+      connectorRuntime !== undefined &&
+      connectorRuntime.sharedContract.includes('AGENT_CONNECTOR_CONTRACT_VERSION') &&
+      connectorRuntime.genericRoutes.includes("'/internal/v2/connector/events'") &&
+      connectorRuntime.codexHook.includes('@sapilume/agent-connector-bridge/core-client') &&
+      connectorRuntime.codexHook.includes('client.event(') &&
+      connectorRuntime.claudeCodeHook.includes('@sapilume/agent-connector-bridge/core-client') &&
+      connectorRuntime.claudeCodeHook.includes('client.event(') &&
+      !Object.values(connectorRuntime).some((source) =>
+        /@sapilume\/contracts\/connector-contract|codex-v13|internal\/v1|\bv13\b/u.test(source)),
+    'connector vNext runtime is incomplete or retains a v13 compatibility path',
+  );
 
   for (const [name, text] of Object.entries(snapshot.currentDocuments)) {
     addError(errors, text.includes(canonicalStanding), `${name} does not project the canonical standing`);

@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
+import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
 import { agentBindingCredentialAccount, bootstrapCredentialAccount } from '@sapilume/contracts/credential-account';
 import { CodexPluginInstaller } from '../adapters/codex/codex-plugin-installer.js';
 import { ProcessCodexCliRunner } from '../adapters/codex/codex-cli-process.js';
@@ -19,11 +19,11 @@ import {
   InstallerUninstallIncomplete,
   RuntimeFileCoreSupervision,
   SapilumeInstaller,
-  rotateCoreLogs,
   type CoreSupervision,
   type InstallerPorts,
   type PluginInstallPort,
 } from './installer.js';
+import { rotateCoreLogs } from './core-log-rotation.js';
 import {
   InstallLayoutInvalid,
   resolveInstallLayout,
@@ -34,7 +34,6 @@ import { InstallerOperationInProgress } from './installer-operation-lock.js';
 import { codexPluginTemplatesDir } from './paths.js';
 
 const tempDirs: string[] = [];
-
 afterEach(() => {
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop() as string, { recursive: true, force: true });
@@ -59,6 +58,7 @@ function makeLayout(homeDir: string): InstallLayout {
     homeDir,
     dataDir,
     codexHome: join(homeDir, '.codex'),
+    claudeCodeHome: join(homeDir, '.claude'), claudeCodeBridgeMainPath: bridgeMainPath,
     nodePath: process.execPath,
     coreMainPath,
     bridgeMainPath,

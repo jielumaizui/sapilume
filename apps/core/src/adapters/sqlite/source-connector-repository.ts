@@ -53,7 +53,8 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
               turn.native_session_id, turn.native_turn_id, turn.event_kind,
               turn.agent_session_generation_observed, turn.permission_generation_observed,
               turn.deletion_generation_observed, turn.stop_cycle, turn.stop_hook_active,
-              turn.origin, turn.payload_sha256, turn.cwd_hint, turn.occurred_at_ms,
+              turn.origin, turn.native_cursor, turn.continuity_gap_code, turn.continuity_gap_after_cursor,
+              turn.payload_sha256, turn.cwd_hint, turn.occurred_at_ms,
               turn.captured_at_ms, turn.source_revision_id
        FROM se_connector_turns AS turn
        LEFT JOIN se_connector_inbox AS inbox USING (connector_turn_id)
@@ -89,9 +90,10 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
          (connector_turn_id, agent_registration_id, connector_installation_id,
           native_session_id, native_turn_id, event_kind,
           agent_session_generation_observed, permission_generation_observed,
-          deletion_generation_observed, stop_cycle, origin, payload_sha256, cwd_hint,
+          deletion_generation_observed, stop_cycle, origin, native_cursor,
+          continuity_gap_code, continuity_gap_after_cursor, payload_sha256, cwd_hint,
           stop_hook_active, occurred_at_ms, captured_at_ms, accepted_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       connectorTurnId,
       input.agentRegistrationId,
       input.connectorInstallationId,
@@ -103,6 +105,9 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
       input.deletionGenerationObserved,
       input.stopCycle,
       input.origin,
+      input.nativeCursor ?? null,
+      input.continuityGap?.code ?? null,
+      input.continuityGap?.afterCursor ?? null,
       input.payloadSha256.replace(/^sha256:/, ''),
       input.cwdHint,
       input.stopHookActive === null ? null : input.stopHookActive ? 1 : 0,

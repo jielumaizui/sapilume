@@ -1,0 +1,296 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+
+/**
+ * The first multi-Agent connector wire. It contains only facts every native
+ * adapter must be able to prove; adapter-private hook/process details stop at
+ * the adapter boundary before this contract is entered.
+ */
+export const AGENT_CONNECTOR_CONTRACT_VERSION = 14;
+
+/** Complete JSON request budget shared by every bridge and the loopback server. */
+export const AGENT_CONNECTOR_WIRE_MAX_BYTES = 8 * 1024 * 1024;
+/** Reserves envelope fields so an accepted Hook payload always fits the wire budget. */
+export const AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES = AGENT_CONNECTOR_WIRE_MAX_BYTES - (64 * 1024);
+
+/** Shared secure-store namespaces; credentials never enter any wire payload. */
+export const CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE = 'com.sapilume.connector.bootstrap';
+export const AGENT_BINDING_CREDENTIAL_SERVICE = 'com.sapilume.agent-binding';
+
+const NonEmptyTextSchema = z.string().min(1).max(4_096);
+const AgentTypeSchema = z.string().min(1).max(128).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u);
+const SurfaceIdSchema = z.string().min(1).max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u);
+
+export const AgentConnectorIdentitySchema = z.object({
+  agentType: AgentTypeSchema,
+  surfaceId: SurfaceIdSchema,
+  connectorInstallationId: NonEmptyTextSchema,
+  /** A deterministic protocol/surface fingerprint, never a secret or path. */
+  capabilityFingerprint: z.string().regex(/^[0-9a-f]{64}$/u),
+}).strict();
+export type AgentConnectorIdentity = z.infer<typeof AgentConnectorIdentitySchema>;
+
+/**
+ * A bounded, content-free outage marker written by an adapter bridge while
+ * Core is unavailable. It is intentionally separate from the durable event
+ * envelope: a bridge must never retain prompt content or native identities
+ * merely to report a continuity gap.
+ */
+export const AgentConnectorGapMarkerSchema = z.object({
+  markerId: z.string().uuid(),
+  atMs: z.number().int().nonnegative(),
+  agentType: AgentTypeSchema,
+  source: z.string().min(1).max(128),
+  eventKind: z.string().min(1).max(128),
+  errorCode: z.string().min(1).max(128).regex(/^[A-Z0-9_]+$/u),
+  contractVersion: z.literal(AGENT_CONNECTOR_CONTRACT_VERSION),
+}).strict();
+export type AgentConnectorGapMarker = z.infer<typeof AgentConnectorGapMarkerSchema>;
+
+/**
+ * Both producer and Core derive the same immutable identity fingerprint. It
+ * prevents accidental cross-surface or stale-contract binding without making
+ * the catalog a runtime protocol switch.
+ */
+export function agentConnectorCapabilityFingerprint(input: {
+  readonly agentType: string;
+  readonly surfaceId: string;
+}): string {
+  return createHash('sha256')
+    .update(`sapilume-agent-connector/${AGENT_CONNECTOR_CONTRACT_VERSION}\n`, 'utf8')
+    .update(input.agentType, 'utf8')
+    .update('\n', 'utf8')
+    .update(input.surfaceId, 'utf8')
+    .digest('hex');
+}
+
+export const AgentConnectorEventKindSchema = z.enum([
+  'USER_PROMPT_SUBMITTED',
+  'ASSISTANT_STOP_OBSERVED',
+]);
+export type AgentConnectorEventKind = z.infer<typeof AgentConnectorEventKindSchema>;
+
+export const AgentConnectorRoleSchema = z.enum(['USER', 'ASSISTANT']);
+export type AgentConnectorRole = z.infer<typeof AgentConnectorRoleSchema>;
+
+export const AgentConnectorFinalitySchema = z.enum([
+  'TERMINAL',
+  'CONTINUATION_REQUESTED',
+  'UNKNOWN',
+]);
+export type AgentConnectorFinality = z.infer<typeof AgentConnectorFinalitySchema>;
+
+const AgentConnectorEventIdentitySchema = AgentConnectorIdentitySchema.extend({
+  nativeSessionId: NonEmptyTextSchema,
+  nativeTurnId: NonEmptyTextSchema,
+}).strict();
+
+/** Content-free first contact; no prompt is examined before this response. */
+export const AgentConnectorBootstrapRequestSchema = AgentConnectorIdentitySchema.extend({
+  nativeSessionId: NonEmptyTextSchema,
+  lifecycleSource: z.enum(['STARTUP', 'RESUME', 'CLEAR', 'COMPACT']).nullable(),
+}).strict();
+export type AgentConnectorBootstrapRequest = z.infer<typeof AgentConnectorBootstrapRequestSchema>;
+
+export const AgentConnectorBootstrapResponseSchema = z.object({
+  contractVersion: z.literal(AGENT_CONNECTOR_CONTRACT_VERSION),
+  outcome: z.enum(['CONNECTED', 'AGENT_DISABLED', 'REBIND_REQUIRED']),
+  reasonCode: z.enum(['BINDING_AUTO_REPAIRED', 'BINDING_CONFLICT', 'AGENT_DISABLED']).nullable(),
+  bindingKeychainAccount: NonEmptyTextSchema.nullable(),
+  sessionGeneration: z.number().int().min(1).nullable(),
+  preference: z.enum(['enabled', 'disabled']),
+}).strict();
+export type AgentConnectorBootstrapResponse = z.infer<typeof AgentConnectorBootstrapResponseSchema>;
+
+export const AgentConnectorSessionEndedRequestSchema = AgentConnectorIdentitySchema.extend({
+  nativeSessionId: NonEmptyTextSchema,
+  reason: NonEmptyTextSchema,
+}).strict();
+export type AgentConnectorSessionEndedRequest = z.infer<typeof AgentConnectorSessionEndedRequestSchema>;
+
+export const AgentConnectorSessionEndedResponseSchema = z.object({
+  contractVersion: z.literal(AGENT_CONNECTOR_CONTRACT_VERSION),
+  outcome: z.enum(['ENDED', 'NO_OPEN_TURN', 'REBIND_REQUIRED', 'AGENT_DISABLED']),
+}).strict();
+export type AgentConnectorSessionEndedResponse = z.infer<typeof AgentConnectorSessionEndedResponseSchema>;
+
+export const AgentConnectorPreflightRequestSchema = AgentConnectorIdentitySchema.extend({
+  nativeSessionId: NonEmptyTextSchema,
+  eventKind: AgentConnectorEventKindSchema,
+  /**
+   * Some official hook surfaces expose a stable native turn ID only in the
+   * transcript written after the content-free authorization check. The event
+   * wire itself never permits a null ID.
+   */
+  nativeTurnId: NonEmptyTextSchema.nullable(),
+  cwdHint: NonEmptyTextSchema.nullable(),
+}).strict();
+export type AgentConnectorPreflightRequest = z.infer<typeof AgentConnectorPreflightRequestSchema>;
+
+export const AgentConnectorPreflightResponseSchema = z.object({
+  contractVersion: z.literal(AGENT_CONNECTOR_CONTRACT_VERSION),
+  outcome: z.enum([
+    'ELIGIBLE',
+    'DATA_USE_DENIED',
+    'AGENT_DISABLED',
+    'STALE_AGENT_SESSION',
+  ]),
+  captureEligible: z.boolean(),
+  contextEligible: z.boolean(),
+  captureGeneration: z.number().int().min(1).nullable(),
+  contextGeneration: z.number().int().min(1).nullable(),
+  deletionGeneration: z.number().int().nonnegative(),
+  userAction: z.object({ zh: NonEmptyTextSchema, en: NonEmptyTextSchema }).strict().nullable(),
+}).strict();
+export type AgentConnectorPreflightResponse = z.infer<typeof AgentConnectorPreflightResponseSchema>;
+
+/**
+ * The shared durable content envelope. `cursor` and `gap` preserve an
+ * adapter's continuity claim without manufacturing a timestamp sequence.
+ */
+export const AgentConnectorEventEnvelopeSchema = AgentConnectorEventIdentitySchema.extend({
+  schemaVersion: z.literal(2),
+  eventKind: AgentConnectorEventKindSchema,
+  role: AgentConnectorRoleSchema,
+  finality: AgentConnectorFinalitySchema.nullable(),
+  bridgeRequestId: NonEmptyTextSchema,
+  cursor: NonEmptyTextSchema.nullable(),
+  gap: z.object({ code: NonEmptyTextSchema, afterCursor: NonEmptyTextSchema.nullable() })
+    .strict()
+    .nullable(),
+  cwdHint: NonEmptyTextSchema.nullable(),
+  payload: z.string().min(1).refine(
+    (payload) => new TextEncoder().encode(payload).byteLength <= AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
+    `payload exceeds ${AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES} bytes`,
+  ),
+  occurredAtMs: z.number().int().nonnegative().nullable(),
+  capturedAtMs: z.number().int().nonnegative(),
+}).strict().superRefine((event, context) => {
+  const expectedRole = event.eventKind === 'USER_PROMPT_SUBMITTED' ? 'USER' : 'ASSISTANT';
+  if (event.role !== expectedRole) {
+    context.addIssue({
+      code: 'custom',
+      path: ['role'],
+      message: 'role does not match event kind',
+    });
+  }
+  if ((event.eventKind === 'ASSISTANT_STOP_OBSERVED') !== (event.finality !== null)) {
+    context.addIssue({
+      code: 'custom',
+      path: ['finality'],
+      message: 'assistant observations require finality and user prompts cannot carry it',
+    });
+  }
+  if (event.gap !== null && event.cursor !== null) {
+    context.addIssue({
+      code: 'custom',
+      path: ['gap'],
+      message: 'a gap report cannot also claim a continuous cursor',
+    });
+  }
+});
+export type AgentConnectorEventEnvelope = z.infer<typeof AgentConnectorEventEnvelopeSchema>;
+
+export const AgentConnectorAcceptanceSchema = z.object({
+  contractVersion: z.literal(AGENT_CONNECTOR_CONTRACT_VERSION),
+  outcome: z.enum([
+    'ACCEPTED',
+    'NO_CHANGE_IDEMPOTENT',
+    'SOURCE_EVENT_CONFLICT',
+    'DATA_USE_DENIED',
+    'AGENT_DISABLED',
+    'CAPTURE_BACKPRESSURE',
+    'DISCARDED_DELETED_GENERATION',
+    'STALE_AGENT_SESSION',
+  ]),
+  inboxId: NonEmptyTextSchema.nullable(),
+  stopCycle: z.number().int().min(1).nullable(),
+}).strict();
+export type AgentConnectorAcceptance = z.infer<typeof AgentConnectorAcceptanceSchema>;
+
+export const AgentConnectorContextDeliveryRequestSchema = AgentConnectorEventIdentitySchema.extend({
+  taskText: z.string().min(1).refine(
+    (taskText) => new TextEncoder().encode(taskText).byteLength <= AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
+    `task text exceeds ${AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES} bytes`,
+  ),
+  cwdHint: NonEmptyTextSchema.nullable(),
+}).strict();
+export type AgentConnectorContextDeliveryRequest = z.infer<
+  typeof AgentConnectorContextDeliveryRequestSchema
+>;
+
+export const AgentConnectorContextReplayRequestSchema = AgentConnectorIdentitySchema.extend({
+  nativeSessionId: NonEmptyTextSchema,
+}).strict();
+export type AgentConnectorContextReplayRequest = z.infer<
+  typeof AgentConnectorContextReplayRequestSchema
+>;
+
+export const AgentConnectorContextDeliveryResponseSchema = z.object({
+  contractVersion: z.literal(AGENT_CONNECTOR_CONTRACT_VERSION),
+  outcome: z.enum([
+    'PREPARED',
+    'EMPTY',
+    'TIMEOUT',
+    'INDEX_STALE',
+    'UNAVAILABLE',
+    'REJECTED',
+    'AGENT_DISABLED',
+    'DISCARDED_DELETED_GENERATION',
+    'STALE_AGENT_SESSION',
+  ]),
+  contextText: z.string().nullable(),
+  contextPackIdentity: NonEmptyTextSchema.nullable(),
+  runId: NonEmptyTextSchema.nullable(),
+  explanationSummary: z.object({
+    includedCount: z.number().int().nonnegative(),
+    excludedCount: z.number().int().nonnegative(),
+    truncated: z.boolean(),
+    reasonCodes: z.array(NonEmptyTextSchema).max(16),
+  }).strict().nullable(),
+}).strict().superRefine((response, context) => {
+  const hasFrozenPack = response.outcome === 'PREPARED' || response.outcome === 'EMPTY';
+  const carriesFrozenPack = response.contextText !== null &&
+    response.contextPackIdentity !== null &&
+    response.runId !== null &&
+    response.explanationSummary !== null;
+  if (hasFrozenPack !== carriesFrozenPack) {
+    context.addIssue({
+      code: 'custom',
+      message: hasFrozenPack
+        ? 'a Context delivery requires frozen content, identity, run and explanation'
+        : 'a non-delivery Context result cannot carry frozen Context data',
+    });
+  }
+});
+export type AgentConnectorContextDeliveryResponse = z.infer<
+  typeof AgentConnectorContextDeliveryResponseSchema
+>;
+
+export const AgentConnectorStatusResponseSchema = z.object({
+  contractVersion: z.literal(AGENT_CONNECTOR_CONTRACT_VERSION),
+  agentType: AgentTypeSchema,
+  registration: z.object({
+    agentRegistrationId: NonEmptyTextSchema,
+    preference: z.enum(['enabled', 'disabled']),
+  }).strict().nullable(),
+  state: z.enum([
+    'WAITING_FOR_AGENT',
+    'CONNECTING',
+    'CONNECTED',
+    'DETACHED',
+    'REBIND_REQUIRED',
+    'INCOMPATIBLE',
+    'ERROR',
+  ]).nullable(),
+  reasonCode: NonEmptyTextSchema.nullable(),
+  binding: z.enum(['active', 'conflict', 'missing']),
+  sessionGeneration: z.number().int().min(1).nullable(),
+}).strict();
+export type AgentConnectorStatusResponse = z.infer<typeof AgentConnectorStatusResponseSchema>;
+
+/** Bootstrap status is content-free but still explicitly scoped to one adapter. */
+export const AgentConnectorStatusRequestSchema = z.object({
+  agentType: AgentTypeSchema,
+}).strict();
+export type AgentConnectorStatusRequest = z.infer<typeof AgentConnectorStatusRequestSchema>;

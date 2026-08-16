@@ -59,10 +59,9 @@ export const mutations = [
     name: 'Uninstall does not treat every catalog account as installation-owned',
     target: 'apps/core/src/composition/uninstall-credential-cleanup.ts',
     search: [
-      '  add(',
-      '    AGENT_BINDING_CREDENTIAL_SERVICE,',
-      '    agentBindingCredentialAccount(layout.dataDir, installedAgentType),',
-      '  );',
+      '  for (const agentType of installedAgentTypes) {',
+      '    add(AGENT_BINDING_CREDENTIAL_SERVICE, agentBindingCredentialAccount(layout.dataDir, agentType));',
+      '  }',
     ].join('\n'),
     replacement: [
       '  for (const account of scopedBindingAccounts) {',

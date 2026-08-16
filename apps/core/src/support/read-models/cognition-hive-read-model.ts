@@ -257,7 +257,7 @@ export class CognitionHiveReadModel {
 
   }
 
-  /** Project accepted revision relations independently from cell changes. */
+  /** Applies accepted revision relations independently from cell changes. */
   applyRelations(relationIds: readonly string[]): void {
     const ids = [...new Set(relationIds)];
     if (ids.length === 0) return;

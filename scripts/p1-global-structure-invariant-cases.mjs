@@ -81,6 +81,10 @@ test('distinguishes retired Project authority from projection implementation ter
     const analysis = analyzeRepository(mutated);
     assert.equal(analysis.projects.occurrenceCount, 1, authority);
   }
+
+  const nativePath = fixture();
+  nativePath['apps/core/src/a.ts'] += "\nimport { join } from 'node:path';\nexport const transcriptRoot = join(root, 'projects');\n";
+  assert.equal(analyzeRepository(nativePath).projects.occurrenceCount, 0);
 });
 
 test('parses static, type-only, export and dynamic imports and rejects a new SCC', () => {
@@ -153,4 +157,3 @@ test('performance metadata mutations fail for skip, missing corpus and zero deno
   delete missingRunner['tests/performance/f1-control-center-benchmark.spec.ts'];
   assert.match(failures(missingRunner).join('\n'), /runner denominator/);
 });
-

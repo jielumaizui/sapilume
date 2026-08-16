@@ -230,8 +230,8 @@ function migrationInventory(productFiles) {
 }
 
 function connectorContractVersion() {
-  const source = readContainedRegularFile(repoRoot, 'packages/contracts/src/connector-contract.ts', 'utf8');
-  const match = /export const CONNECTOR_CONTRACT_VERSION = (\d+);/.exec(source);
+  const source = readContainedRegularFile(repoRoot, 'packages/contracts/src/agent-connector-contract.ts', 'utf8');
+  const match = /export const AGENT_CONNECTOR_CONTRACT_VERSION = (\d+);/.exec(source);
   return match === null ? null : Number.parseInt(match[1], 10);
 }
 

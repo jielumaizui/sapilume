@@ -15,10 +15,10 @@ import type {
 } from '../adapters/codex/codex-observation.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
-import { materializeGapMarkers } from '../adapters/codex/codex-v13-gap-projection.js';
+import { materializeAgentConnectorGapMarkers } from '../adapters/agent-connector/agent-connector-gap-projection.js';
 import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { supportErrorCode } from '../support/error-code.js';
-import { rotateCoreLogs } from './installer.js';
+import { rotateCoreLogs } from './core-log-rotation.js';
 import {
   recoverInterruptedSwitch,
   sweepBackupScratchFiles,
@@ -32,6 +32,8 @@ import {
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
 import type { CodexHistorySource } from '../adapters/codex/codex-conversation-history-reader.js';
+import type { ClaudeCodeHistorySource } from '../adapters/claude-code/claude-code-conversation-history-reader.js';
+import type { ClaudeCodeHookProbe, ClaudeCodeInstallationProbe } from '../adapters/claude-code/claude-code-observation.js';
 import {
   buildCoreStack,
   type CoreStack,
@@ -72,9 +74,12 @@ export interface StartCoreOptions {
   migrationsDir?: string | undefined;
   codexProbe?: CodexInstallationProbe | undefined;
   codexPluginProbe?: CodexPluginProbe | undefined;
+  claudeCodeProbe?: ClaudeCodeInstallationProbe | undefined;
+  claudeCodeHookProbe?: ClaudeCodeHookProbe | undefined;
   /** Composition-injected ConversationHistoryReader instances (default: none). */
   conversationHistoryReaders?: readonly ConversationHistoryReader[] | undefined;
   codexHistorySource?: CodexHistorySource | undefined;
+  claudeCodeHistorySource?: ClaudeCodeHistorySource | undefined;
   /** P2-02A test seam: an injected model transport for the e2e harness. */
   modelTransport?: import('../adapters/cognition-model/openai-compatible-adapter.js').ModelTransport | undefined;
 }
@@ -162,8 +167,11 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         credentials: registeredCredentials,
         codexProbe: options.codexProbe,
         codexPluginProbe: options.codexPluginProbe,
+        claudeCodeProbe: options.claudeCodeProbe,
+        claudeCodeHookProbe: options.claudeCodeHookProbe,
         conversationHistoryReaders: options.conversationHistoryReaders,
         codexHistorySource: options.codexHistorySource,
+        claudeCodeHistorySource: options.claudeCodeHistorySource,
         modelTransport: options.modelTransport,
       });
 
@@ -189,7 +197,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value, ['CAPTURE']);
     startedJobRunner = live.stack.durableWorkRunner;
     // Materialize any bridge GapMarkers recorded while the core was down.
-    materializeGapMarkers(
+    materializeAgentConnectorGapMarkers(
       dataDir,
       live.stack.db,
       live.stack.needsAttention,

@@ -316,7 +316,7 @@ export interface ContextExplanationSummary {
 }
 
 /** Full, local-browser explanation of a frozen Context decision. This stays
- * inside Context; the v13 connector surface remains a bounded summary. */
+ * inside Context; the connector surface remains a bounded summary. */
 export interface ContextExplanationDecision {
   readonly cognitionId: string | null;
   readonly revisionId: string | null;

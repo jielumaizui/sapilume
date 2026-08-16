@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { basename } from 'node:path';
 import {
   canonicalProcessStartMarker,
-  type HostProcessIdentity,
-} from '@sapilume/contracts/connector-contract';
+  type CodexHostProcessIdentity,
+} from '@sapilume/contracts/codex-connector-extension-contract';
 
 const PROCESS_PROBE_TIMEOUT_MS = 1000;
 const WINDOWS_PROCESS_RECORD_SCRIPT = Buffer.from(`
@@ -126,7 +126,7 @@ function isCodexExecutable(commandName: string): boolean {
 export function resolveCodexHostProcessIdentity(
   bridgeParentPid: number,
   readProcess: ProcessRecordReader,
-): HostProcessIdentity | null {
+): CodexHostProcessIdentity | null {
   const parent = readProcess(bridgeParentPid);
   if (parent === null) return null;
   if (isCodexExecutable(parent.commandName)) {
@@ -138,6 +138,6 @@ export function resolveCodexHostProcessIdentity(
   return { pid: host.pid, startedAt: host.startedAt };
 }
 
-export function readCodexHostProcessIdentity(): HostProcessIdentity | null {
+export function readCodexHostProcessIdentity(): CodexHostProcessIdentity | null {
   return resolveCodexHostProcessIdentity(process.ppid, readProcessRecord);
 }

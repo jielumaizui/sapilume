@@ -9,6 +9,7 @@ import {
 import type { AgentObservedState } from './agent-connection-contract.js';
 import type { AgentSessionRecord } from './agent-session-store.js';
 import type { LocalAgentBinding } from '../../modules/user-control/user-control-contract.js';
+import type { AgentConnectorPort } from './agent-connector-port.js';
 
 export interface AgentProviderLink {
   readonly binding: LocalAgentBinding | null;
@@ -29,6 +30,7 @@ export interface AgentProvider {
   observe(): Promise<AgentProviderObservation>;
   commitObservation(observation: AgentProviderObservation): void;
   currentObservation(): AgentProviderObservation;
+  connectorPort(): AgentConnectorPort;
   rebindAgent(agentRegistrationId: string, onCommit?: () => void): Promise<void>;
 }
 
@@ -84,5 +86,10 @@ export class AgentProviderRegistry {
 
   resolve(agentType: AgentTypeId): RegisteredAgentProvider | null {
     return this.providers.get(agentType) ?? null;
+  }
+
+  connectorFor(agentType: string): AgentConnectorPort | null {
+    const provider = this.providers.get(agentType as AgentTypeId)?.provider ?? null;
+    return provider === null ? null : provider.connectorPort();
   }
 }

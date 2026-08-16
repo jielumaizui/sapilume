@@ -1,20 +1,8 @@
 import {
-  CONNECTOR_CONTRACT_VERSION,
-  type BootstrapHandshakeRequest,
-  type BootstrapHandshakeResponse,
-  type ConnectorAcceptance,
-  type ConnectorEventEnvelope,
-  type ConnectorStatusResponse,
-  type ContextDeliveryRequest,
-  type ContextDeliveryResponse,
-  type ContextReplayRequest,
-  type ExchangeHandshakeRequest,
-  type ExchangeHandshakeResponse,
-  type ExchangePreflightRequest,
-  type ExchangePreflightResponse,
-  type SessionEndedRequest,
-  type SessionEndedResponse,
-} from '@sapilume/contracts/connector-contract';
+  AGENT_CONNECTOR_CONTRACT_VERSION,
+  agentConnectorCapabilityFingerprint,
+  type AgentConnectorStatusResponse,
+} from '@sapilume/contracts/agent-connector-contract';
 import type { SqliteDatabase } from '../sqlite/database.js';
 import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
@@ -47,11 +35,9 @@ import {
   type CodexProbes,
   type CodexSurfaceProbe,
 } from './codex-observation.js';
-import { CodexV13Binding } from './codex-v13-binding.js';
-import { CodexV13ContextExchange } from './codex-v13-context-exchange.js';
-import { CodexV13Ingress } from './codex-v13-ingress.js';
-import { CodexV13StatusAdapter } from './codex-v13-status-adapter.js';
 import { CODEX_GAP_ISSUE_OBJECT_KEYS } from './codex-support-identity.js';
+import { AgentConnectorService } from '../agent-connector/agent-connector-service.js';
+import type { AgentConnectorPort } from '../../gateway/local-agent-gateway/agent-connector-port.js';
 
 const ABSENT_SURFACE: CodexSurfaceProbe = { version: null, error: null };
 
@@ -88,21 +74,18 @@ export interface CodexAgentAdapterDependencies {
 }
 
 /**
- * The complete Codex adapter seam. Codex v13 wire, binding, live capture,
- * Context exchange and probe interpretation stay behind this one interface.
+ * The complete Codex adapter seam. Its native hooks normalize at the shared
+ * Agent connector port; process observation and probing remain Codex-local.
  */
 export class CodexAgentAdapter implements AgentProvider {
   private readonly adapterDescriptor = AgentAdapterDescriptorSchema.parse({
     agentType: CODEX_AGENT_TYPE,
     surfaceId: 'tui',
-    contractVersion: String(CONNECTOR_CONTRACT_VERSION),
+    contractVersion: String(AGENT_CONNECTOR_CONTRACT_VERSION),
     gapIssueObjectKeys: CODEX_GAP_ISSUE_OBJECT_KEYS,
   });
   private observation: AgentProviderObservation | null = null;
-  private readonly binding: CodexV13Binding;
-  private readonly ingress: CodexV13Ingress;
-  private readonly contextExchange: CodexV13ContextExchange;
-  private readonly statusAdapter: CodexV13StatusAdapter;
+  private readonly vNextConnector: AgentConnectorService;
 
   constructor(private readonly dependencies: CodexAgentAdapterDependencies) {
     const purgeClosedTurnRuntimeState = (agentRegistrationId?: string): void => {
@@ -118,41 +101,22 @@ export class CodexAgentAdapter implements AgentProvider {
         activeNativeSessionIds: session?.activeNativeSessionIds ?? [],
       });
     };
-    this.binding = new CodexV13Binding({
+    this.vNextConnector = new AgentConnectorService({
+      agentType: CODEX_AGENT_TYPE,
+      surfaceId: 'tui',
       userControl: dependencies.userControl,
       sessions: dependencies.sessions,
       credentials: dependencies.credentials,
       bindingCredentialAccount: dependencies.bindingCredentialAccount,
       observeHistorySession: dependencies.observeHistorySession,
-      database: dependencies.database,
-      pluginDefinitionDigest: () => this.requireObservation().definitionDigest,
-      purgeClosedTurnRuntimeState,
-    });
-    this.ingress = new CodexV13Ingress({
-      userControl: dependencies.userControl,
-      sessions: dependencies.sessions,
-      dataLifecycle: dependencies.dataLifecycle,
       sourceEvidence: dependencies.sourceEvidence,
-      limits: dependencies.limits,
-      binding: this.binding,
-    });
-    this.contextExchange = new CodexV13ContextExchange({
-      userControl: dependencies.userControl,
-      dataLifecycle: dependencies.dataLifecycle,
-      sourceEvidence: dependencies.sourceEvidence,
-      sessions: dependencies.sessions,
       agentRuntime: dependencies.agentRuntime,
-      authenticateBinding: (agentRegistrationId, installationId, secret) => {
-        this.binding.authenticateBinding(agentRegistrationId, installationId, secret);
-      },
-      ensureOpenSession: (agentRegistrationId, installationId, nativeSessionId) =>
-        this.binding.ensureOpenSession(agentRegistrationId, installationId, nativeSessionId),
-      notSynced: () => new LocalAgentGatewayNotSynced(),
-    });
-    this.statusAdapter = new CodexV13StatusAdapter({
-      observation: () => this.requireObservation(),
-      userControl: dependencies.userControl,
-      sessions: dependencies.sessions,
+      dataLifecycle: dependencies.dataLifecycle,
+      limits: dependencies.limits,
+      database: dependencies.database,
+      integrationDigest: () => this.requireObservation().definitionDigest,
+      purgeClosedTurnRuntimeState,
+      status: () => this.vNextStatus(),
     });
   }
 
@@ -173,7 +137,7 @@ export class CodexAgentAdapter implements AgentProvider {
       installationId: detection.codexInstallationId,
       installationIdError: detection.codexInstallationIdError,
       definitionDigest: plugin.definitionDigest,
-      integration: { kind: 'codex-v13', detection, plugin },
+      integration: { kind: 'codex-vnext', detection, plugin },
       connection: (link) =>
         codexObservedState(detection, plugin, CODEX_COMPATIBILITY_POLICY, link),
     };
@@ -190,78 +154,91 @@ export class CodexAgentAdapter implements AgentProvider {
   }
 
   rebindAgent(agentRegistrationId: string, onCommit?: () => void): Promise<void> {
-    return this.binding.rebindAgent(agentRegistrationId, onCommit);
+    return this.vNextConnector.rebindAgent(agentRegistrationId, onCommit);
   }
 
-  connectorStatus(): ConnectorStatusResponse {
-    return this.statusAdapter.status();
+  connectorPort(): AgentConnectorPort {
+    return this.vNextConnector;
   }
 
-  handleBootstrapHandshake(
-    request: BootstrapHandshakeRequest,
-  ): Promise<BootstrapHandshakeResponse> {
-    return this.binding.handleBootstrapHandshake(request);
+  /** Codex-only host-exit observer delegates closure to the shared protocol owner. */
+  handleExtensionSessionEnded(input: {
+    readonly connectorInstallationId: string;
+    readonly nativeSessionId: string;
+    readonly reason: string;
+  }) {
+    return this.vNextConnector.sessionEnded({
+      ...this.vNextIdentity(input.connectorInstallationId),
+      nativeSessionId: input.nativeSessionId,
+      reason: input.reason,
+    });
   }
 
-  handleExchangeHandshake(
-    request: ExchangeHandshakeRequest,
-    presentedSecret: string | undefined,
-  ): Promise<ExchangeHandshakeResponse> {
-    return this.binding.handleExchangeHandshake(request, presentedSecret);
+  isExtensionNativeSessionActive(input: {
+    readonly connectorInstallationId: string;
+    readonly nativeSessionId: string;
+  }): boolean {
+    return this.vNextConnector.isNativeSessionActive({
+      ...this.vNextIdentity(input.connectorInstallationId),
+      nativeSessionId: input.nativeSessionId,
+    });
   }
 
-  handleSessionEnded(request: SessionEndedRequest): SessionEndedResponse {
-    return this.binding.handleSessionEnded(request);
-  }
-
-  isNativeSessionActive(
-    request: Pick<
-      SessionEndedRequest,
-      'agentType' | 'codexInstallationId' | 'nativeSessionId'
-    >,
-  ): boolean {
-    return this.binding.isNativeSessionActive(request);
-  }
-
-  handleExchangePreflight(
-    request: ExchangePreflightRequest,
-    presentedSecret: string | undefined,
-  ): Promise<ExchangePreflightResponse> {
-    return this.ingress.handleExchangePreflight(request, presentedSecret);
-  }
-
-  handleExchangeEvent(
-    envelope: ConnectorEventEnvelope,
-    presentedSecret: string | undefined,
-  ): Promise<ConnectorAcceptance> {
-    return this.ingress.handleExchangeEvent(envelope, presentedSecret);
-  }
-
-  handleContextDelivery(
-    request: ContextDeliveryRequest,
-    presentedSecret: string | undefined,
-    signal: AbortSignal,
-  ): Promise<ContextDeliveryResponse> {
-    return this.contextExchange.deliver(request, presentedSecret, signal);
-  }
-
-  handleContextReplay(
-    request: ContextReplayRequest,
-    presentedSecret: string | undefined,
-  ): Promise<ContextDeliveryResponse> {
-    return this.contextExchange.replay(request, presentedSecret);
-  }
-
-  authenticateCognitionBinding(
-    codexInstallationId: string,
+  authenticateExtensionCognitionBinding(
+    connectorInstallationId: string,
     presentedSecret: string | undefined,
   ): { agentRegistrationId: string; preference: 'enabled' | 'disabled' } {
-    return this.binding.authenticateCognitionBinding(codexInstallationId, presentedSecret);
+    return this.vNextConnector.authenticateCurrentBinding(
+      this.vNextIdentity(connectorInstallationId),
+      presentedSecret,
+    );
   }
 
   private requireObservation(): AgentProviderObservation {
     if (this.observation === null) throw new LocalAgentGatewayNotSynced();
     return this.observation;
+  }
+
+  private vNextStatus(): AgentConnectorStatusResponse {
+    const observation = this.requireObservation();
+    const connection = this.dependencies.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
+    const binding = connection === null
+      ? null
+      : this.dependencies.userControl.getActiveLocalAgentBinding(connection.agentRegistrationId);
+    const session = connection === null
+      ? null
+      : this.dependencies.sessions.findOpen(connection.agentRegistrationId);
+    const observed = observation.connection({ binding, session });
+    return {
+      contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+      agentType: CODEX_AGENT_TYPE,
+      registration: connection === null
+        ? null
+        : {
+            agentRegistrationId: connection.agentRegistrationId,
+            preference: connection.preference,
+          },
+      state: observed.state,
+      reasonCode: observed.reason?.code ?? null,
+      binding: binding === null
+        ? 'missing'
+        : observation.installationId !== null && binding.agentInstallationId !== observation.installationId
+          ? 'conflict'
+          : 'active',
+      sessionGeneration: session?.generation ?? null,
+    };
+  }
+
+  private vNextIdentity(connectorInstallationId: string) {
+    return {
+      agentType: CODEX_AGENT_TYPE,
+      surfaceId: 'tui',
+      connectorInstallationId,
+      capabilityFingerprint: agentConnectorCapabilityFingerprint({
+        agentType: CODEX_AGENT_TYPE,
+        surfaceId: 'tui',
+      }),
+    } as const;
   }
 
   private async probeInstallation(

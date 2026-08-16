@@ -56,7 +56,7 @@ function AgentCard({
   };
 
   return (
-    <li className={styles.agentCard}>
+    <li className={styles.agentCard} data-agent-type={agent.agentType}>
       <header className={styles.agentHeader}>
         <div>
           <div className={styles.agentTitleRow}><h2>{agent.displayName}</h2></div>

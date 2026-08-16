@@ -272,6 +272,12 @@ test('conversation history fidelity and the compressed gate are honest in the br
   const page = await context.newPage();
   await openReadyControlCenter(page);
   await navigateTo(page, '/sources');
+  // The catalog now exposes both real adapters. This fixture seeds a Codex
+  // stream, so select that actual stream owner instead of relying on catalog
+  // order to choose an unrelated Claude Code surface.
+  await page.getByRole('region', { name: 'Conversation history', exact: true })
+    .getByRole('combobox', { name: 'Agent', exact: true })
+    .selectOption({ label: 'Codex' });
 
   // The one top-level history panel lists registered streams independently of
   // whether their conversation Source has already been imported.

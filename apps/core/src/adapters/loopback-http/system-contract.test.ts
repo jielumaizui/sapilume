@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 import { ControlCenterSessionSchema } from './contracts/system.js';
 import { SUPPORTED_AGENT_CATALOG } from '../../modules/user-control/agent-catalog.js';
 
@@ -54,7 +54,7 @@ describe('Control Center runtime contract', () => {
             adapter: {
               agentType: agent.agentType,
               surfaceId: 'tui',
-              contractVersion: String(CONNECTOR_CONTRACT_VERSION),
+              contractVersion: String(AGENT_CONNECTOR_CONTRACT_VERSION),
             },
             agentRegistrationId: 'registration-1',
             preference: 'enabled',

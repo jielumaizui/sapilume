@@ -6,10 +6,12 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import {
   AGENT_BINDING_CREDENTIAL_SERVICE,
-  type ConnectorCognitionCommandResponse,
-  type ConnectorCognitionCommandStatusResponse,
-  type ConnectorStatusResponse,
-} from '@sapilume/contracts/connector-contract';
+  type AgentConnectorStatusResponse,
+} from '@sapilume/contracts/agent-connector-contract';
+import {
+  type CodexCognitionCommandResponse,
+  type CodexCognitionCommandStatusResponse,
+} from '@sapilume/contracts/codex-connector-extension-contract';
 import {
   COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS,
   COGNITION_COMMAND_TARGET_REFS_MAX,
@@ -19,12 +21,13 @@ import {
 } from '@sapilume/contracts/cognition-command-contract';
 import { agentBindingCredentialAccount } from '@sapilume/contracts/credential-account';
 import {
-  CoreClient,
+  AgentConnectorCoreClient,
   CoreClientError,
   defaultConnectorDataDir,
-  readKeychainCredential,
+  defaultCredentialReader,
   type CredentialReader,
-} from './core-client.js';
+} from '@sapilume/agent-connector-bridge/core-client';
+import { CodexExtensionClient } from './codex-extension-client.js';
 import { readCodexInstallationId } from './hook-main.js';
 
 /** MCP envelope around the shared command intent; the Core remains the state owner. */
@@ -61,13 +64,13 @@ export const CognitionCommandToolInputSchema = z
 export type CognitionCommandToolInput = z.infer<typeof CognitionCommandToolInputSchema>;
 
 export interface ConnectorMcpHandlers {
-  readonly connectorStatus: () => Promise<ConnectorStatusResponse>;
+  readonly connectorStatus: () => Promise<AgentConnectorStatusResponse>;
   readonly cognitionCommand: (
     input: CognitionCommandToolInput,
-  ) => Promise<ConnectorCognitionCommandResponse>;
+  ) => Promise<CodexCognitionCommandResponse>;
   readonly cognitionCommandStatus: (
     operationId: string,
-  ) => Promise<ConnectorCognitionCommandStatusResponse>;
+  ) => Promise<CodexCognitionCommandStatusResponse>;
 }
 
 function toolErrorPayload(error: unknown): {
@@ -85,7 +88,7 @@ function toolErrorPayload(error: unknown): {
 }
 
 function cognitionResponseText(
-  response: ConnectorCognitionCommandResponse | ConnectorCognitionCommandStatusResponse,
+  response: CodexCognitionCommandResponse | CodexCognitionCommandStatusResponse,
 ): string {
   const receipt = JSON.stringify(response, null, 2);
   return response.detailCode === 'TARGET_QUOTE_TOO_SHORT'
@@ -183,10 +186,12 @@ export interface McpBridgeEnvironment {
 export async function runMcpMain(environment?: McpBridgeEnvironment): Promise<void> {
   const dataDir = environment?.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? defaultConnectorDataDir();
   const codexHome = environment?.codexHome ?? process.env['CODEX_HOME'] ?? join(homedir(), '.codex');
-  const credentialReader = environment?.credentialReader ?? readKeychainCredential;
+  const credentialReader = environment?.credentialReader ?? defaultCredentialReader();
 
-  const connectClient = (): Promise<CoreClient> =>
-    CoreClient.connect({ dataDir, credentialReader });
+  const connectAgentClient = (): Promise<AgentConnectorCoreClient> =>
+    AgentConnectorCoreClient.connect({ dataDir, credentialReader });
+  const connectExtensionClient = (): Promise<CodexExtensionClient> =>
+    CodexExtensionClient.connect({ dataDir, credentialReader });
 
   /**
    * Reads the Binding secret from the deterministic Keychain account of this
@@ -219,17 +224,16 @@ export async function runMcpMain(environment?: McpBridgeEnvironment): Promise<vo
 
   const server = buildConnectorMcpServer({
     connectorStatus: async () => {
-      const client = await connectClient();
-      return client.connectorStatus();
+      const client = await connectAgentClient();
+      return client.status('codex');
     },
     cognitionCommand: async (input) => {
-      const client = await connectClient();
+      const client = await connectExtensionClient();
       const codexInstallationId = requireCodexInstallationId();
       const bindingSecret = await readBindingSecret();
       return client.cognitionCommand(
         {
-          agentType: 'codex',
-          codexInstallationId,
+          connectorInstallationId: codexInstallationId,
           operation: input.operation,
           commandText: input.commandText,
           evidenceRefs: input.evidenceRefs === undefined ? null : [...input.evidenceRefs],
@@ -243,13 +247,12 @@ export async function runMcpMain(environment?: McpBridgeEnvironment): Promise<vo
       );
     },
     cognitionCommandStatus: async (operationId) => {
-      const client = await connectClient();
+      const client = await connectExtensionClient();
       const codexInstallationId = requireCodexInstallationId();
       const bindingSecret = await readBindingSecret();
       return client.cognitionCommandStatus(
         {
-          agentType: 'codex',
-          codexInstallationId,
+          connectorInstallationId: codexInstallationId,
           operationId,
         },
         bindingSecret,

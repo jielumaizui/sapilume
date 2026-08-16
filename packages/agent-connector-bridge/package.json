@@ -1,0 +1,33 @@
+{
+  "name": "@sapilume/agent-connector-bridge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./core-client": {
+      "types": "./src/core-client.ts",
+      "import": "./dist/core-client.js"
+    },
+    "./gap-diagnostics": {
+      "types": "./src/gap-diagnostics.ts",
+      "import": "./dist/gap-diagnostics.js"
+    },
+    "./safe-files": {
+      "types": "./src/safe-files.ts",
+      "import": "./dist/safe-files.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sapilume/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

@@ -12,8 +12,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
-import { appendGapMarker } from './diagnostics.js';
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
+import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
 import { evaluateUserPrompt, handleUserPromptEvent, type HookBridgeEnvironment } from './hook-main.js';
 import { deferCodexHookContent, parseCodexHookMetadata } from './codex-codec.js';
 
@@ -68,13 +68,13 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
           body,
           bindingHeader: request.headers['x-sapilume-agent-binding'] as string | undefined,
         });
-        const isBootstrap = request.url === '/internal/v1/bootstrap/handshake';
+        const isBootstrap = request.url === '/internal/v2/connector/bootstrap';
         const credHeader = request.headers['x-sapilume-connector-bootstrap'];
         if (isBootstrap && credHeader !== BINDING_CREDENTIAL) {
           response.writeHead(401).end(JSON.stringify({ error: { code: 'INVALID' } }));
           return;
         }
-        if (request.url === '/internal/v1/exchange/context') {
+        if (request.url === '/internal/v2/connector/context') {
           if (contextFails) {
             response.writeHead(200, { 'content-type': 'application/json' });
             response.end(JSON.stringify({ garbage: true }));
@@ -83,7 +83,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
           response.writeHead(200, { 'content-type': 'application/json' });
           response.end(
             JSON.stringify({
-              contractVersion: CONNECTOR_CONTRACT_VERSION,
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
               outcome: 'PREPARED',
               contextText: 'bounded synthetic context',
               contextPackIdentity: 'pack-test-1',
@@ -98,7 +98,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
           );
           return;
         }
-        if (request.url === '/internal/v1/exchange/events') {
+        if (request.url === '/internal/v2/connector/events') {
           if (request.headers['x-sapilume-agent-binding'] !== BINDING_SECRET) {
             response.writeHead(401).end(JSON.stringify({ error: { code: 'AGENT_BINDING_INVALID' } }));
             return;
@@ -106,7 +106,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
           response.writeHead(200, { 'content-type': 'application/json' });
           response.end(
             JSON.stringify({
-              contractVersion: CONNECTOR_CONTRACT_VERSION,
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
               outcome: eventOutcome,
               inboxId: 'inbox-1',
               stopCycle: null,
@@ -114,7 +114,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
           );
           return;
         }
-        if (request.url === '/internal/v1/exchange/preflight') {
+        if (request.url === '/internal/v2/connector/preflight') {
           if (request.headers['x-sapilume-agent-binding'] !== BINDING_SECRET) {
             response.writeHead(401).end(JSON.stringify({ error: { code: 'AGENT_BINDING_INVALID' } }));
             return;
@@ -122,7 +122,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
           response.writeHead(200, { 'content-type': 'application/json' });
           response.end(
             JSON.stringify({
-              contractVersion: CONNECTOR_CONTRACT_VERSION,
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
               outcome: preflightOutcome,
               captureEligible: preflightOutcome === 'ELIGIBLE',
               contextEligible,
@@ -140,7 +140,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(
           JSON.stringify({
-            contractVersion: CONNECTOR_CONTRACT_VERSION,
+            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
             outcome: 'CONNECTED',
             reasonCode: null,
             bindingKeychainAccount: 'binding-reg-1',
@@ -232,8 +232,8 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
 
     expect(reads).toBe(0);
     expect(calls.map((call) => call.path)).toEqual([
-      '/internal/v1/bootstrap/handshake',
-      '/internal/v1/exchange/preflight',
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
     ]);
   });
 
@@ -247,8 +247,8 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
       ),
     ).rejects.toThrow('invalid deferred content');
     expect(calls.map((call) => call.path)).toEqual([
-      '/internal/v1/bootstrap/handshake',
-      '/internal/v1/exchange/preflight',
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
     ]);
   });
 
@@ -256,7 +256,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     await evaluateUserPrompt(promptEvent(), environment());
 
     const paths = calls.map((call) => call.path);
-    expect(paths).toEqual(['/internal/v1/bootstrap/handshake', '/internal/v1/exchange/preflight']);
+    expect(paths).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
     for (const call of calls) {
       expect(JSON.stringify(call.body)).not.toContain('Reply with exactly: ok');
     }
@@ -293,7 +293,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
 
     await evaluateUserPrompt(stopEvent(null), environment());
 
-    expect(calls.map((call) => call.path)).not.toContain('/internal/v1/exchange/events');
+    expect(calls.map((call) => call.path)).not.toContain('/internal/v2/connector/events');
     const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')
       .trim()
       .split('\n')
@@ -311,7 +311,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
       code: 'CODEX_PAYLOAD_INVALID',
     });
 
-    expect(calls.map((call) => call.path)).not.toContain('/internal/v1/exchange/events');
+    expect(calls.map((call) => call.path)).not.toContain('/internal/v2/connector/events');
     const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')
       .trim()
       .split('\n')
@@ -330,8 +330,8 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     await evaluateUserPrompt(promptEvent(), environment());
 
     const paths = calls.map((call) => call.path);
-    expect(paths).toContain('/internal/v1/exchange/context');
-    expect(paths).toContain('/internal/v1/exchange/events');
+    expect(paths).toContain('/internal/v2/connector/context');
+    expect(paths).toContain('/internal/v2/connector/events');
     const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')
       .trim()
       .split('\n')
@@ -346,9 +346,9 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     const result = await evaluateUserPrompt(promptEvent(), environment());
 
     const paths = calls.map((call) => call.path);
-    expect(paths).toContain('/internal/v1/exchange/context');
+    expect(paths).toContain('/internal/v2/connector/context');
     expect(result?.contextText).toBe('bounded synthetic context');
-    const contextCall = calls.find((call) => call.path === '/internal/v1/exchange/context');
+    const contextCall = calls.find((call) => call.path === '/internal/v2/connector/context');
     expect(contextCall?.body).toMatchObject({
       nativeTurnId: promptEvent().turnId,
       taskText: 'Reply with exactly: ok',
@@ -362,13 +362,14 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
 
     const paths = calls.map((call) => call.path);
     expect(paths).toEqual([
-      '/internal/v1/bootstrap/handshake',
-      '/internal/v1/exchange/preflight',
-      '/internal/v1/exchange/events',
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/events',
     ]);
     const event = calls[2];
     expect(event?.body).toMatchObject({
-      connectorType: 'codex',
+      agentType: 'codex',
+      surfaceId: 'tui',
       eventKind: 'USER_PROMPT_SUBMITTED',
       nativeTurnId: promptEvent().turnId,
       payload: 'Reply with exactly: ok',
@@ -416,7 +417,9 @@ describe('GapMarker rotation', () => {
     try {
       for (let index = 0; index < 5000; index += 1) {
         expect(
-          appendGapMarker(dir, {
+          appendAgentConnectorGapMarker(dir, {
+            agentType: 'codex',
+            source: 'test-bridge',
             eventKind: 'USER_PROMPT_SUBMITTED',
             errorCode: 'CORE_UNREACHABLE',
           }),
@@ -439,7 +442,9 @@ describe('GapMarker rotation', () => {
       mkdirSync(join(dir, 'platform-diagnostics.jsonl.lock'));
 
       expect(
-        appendGapMarker(dir, {
+        appendAgentConnectorGapMarker(dir, {
+          agentType: 'codex',
+          source: 'test-bridge',
           eventKind: 'USER_PROMPT_SUBMITTED',
           errorCode: 'CORE_UNREACHABLE',
         }),
@@ -472,7 +477,9 @@ describe('GapMarker rotation', () => {
       }
 
       expect(
-        appendGapMarker(dir, {
+        appendAgentConnectorGapMarker(dir, {
+          agentType: 'codex',
+          source: 'test-bridge',
           eventKind: 'USER_PROMPT_SUBMITTED',
           errorCode: 'CORE_UNREACHABLE',
         }),
@@ -492,7 +499,9 @@ describe('GapMarker rotation', () => {
     try {
       writeFileSync(join(dir, 'platform-diagnostics.jsonl.lock'), 'not-a-lock-directory');
       expect(
-        appendGapMarker(dir, {
+        appendAgentConnectorGapMarker(dir, {
+          agentType: 'codex',
+          source: 'test-bridge',
           eventKind: 'USER_PROMPT_SUBMITTED',
           errorCode: 'CORE_UNREACHABLE',
         }),
@@ -513,7 +522,9 @@ describe('GapMarker rotation', () => {
       const notADirectory = join(dir, 'ordinary-file');
       writeFileSync(notADirectory, 'not a directory');
       expect(
-        appendGapMarker(notADirectory, {
+        appendAgentConnectorGapMarker(notADirectory, {
+          agentType: 'codex',
+          source: 'test-bridge',
           eventKind: 'USER_PROMPT_SUBMITTED',
           errorCode: 'CORE_UNREACHABLE',
         }),

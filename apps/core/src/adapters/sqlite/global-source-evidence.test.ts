@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { SourceExactQuoteIndexWork } from '../../modules/source-evidence/source-exact-quote-index-work.js';
-import { SourceFileImportDeleted } from '../../modules/source-evidence/source-evidence-values.js';
+import {
+  SourceEvidenceEventConflict,
+  SourceFileImportDeleted,
+} from '../../modules/source-evidence/source-evidence-values.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
@@ -189,6 +192,54 @@ describe('global SourceEvidence owner', () => {
       purpose: 'USER_INSPECTION',
       evidenceSpanIds: [committed.evidenceSpanId],
     }).spans[0]).toMatchObject({ quote: payload, eligibleForCognition: true });
+  });
+
+  it('persists an adapter continuity cursor or typed gap with the canonical connector turn', () => {
+    const { sourceEvidence } = harness();
+    const common = {
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'native-turn-1',
+      eventKind: 'USER_PROMPT_SUBMITTED' as const,
+      origin: 'LIVE' as const,
+      bridgeRequestId: 'request-continuity',
+      agentSessionGeneration: 1,
+      permissionGeneration: 1,
+      deletionGenerationObserved: 0,
+      stopCycle: null,
+      stopHookActive: null,
+      payloadSha256: sha256('prompt'),
+      payload: 'prompt',
+      cwdHint: null,
+      occurredAtMs: null,
+      capturedAtMs: 1,
+    };
+
+    const accepted = sourceEvidence.connectorCapture.accept({ ...common, nativeCursor: 'cursor-9' }, {
+      maxPendingEvents: 10,
+      maxPendingPayloadBytes: 10_000,
+    });
+    expect(sourceEvidence.connectorCapture.findEvent(common)).toMatchObject({
+      connectorTurnId: accepted.connectorTurnId,
+      nativeCursor: 'cursor-9',
+      continuityGap: null,
+    });
+    sourceEvidence.connectorCapture.accept({
+      ...common,
+      nativeTurnId: 'native-turn-gap',
+      bridgeRequestId: 'request-gap',
+      nativeCursor: null,
+      continuityGap: { code: 'CORE_UNREACHABLE', afterCursor: 'cursor-9' },
+    }, { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
+    expect(sourceEvidence.connectorCapture.findEvent({ ...common, nativeTurnId: 'native-turn-gap' })).toMatchObject({
+      nativeCursor: null,
+      continuityGap: { code: 'CORE_UNREACHABLE', afterCursor: 'cursor-9' },
+    });
+    expect(() => sourceEvidence.connectorCapture.accept({
+      ...common,
+      continuityGap: { code: 'CORE_UNREACHABLE', afterCursor: 'cursor-8' },
+    }, { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 })).toThrow(SourceEvidenceEventConflict);
   });
 
   it('orders one native turn before its Stop and recovers an expired owner claim', () => {

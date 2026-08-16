@@ -24,6 +24,12 @@ function validSnapshot({ slice = 'P2_04D_IMPLEMENTED', migrationMax = 26, connec
     productHead: 'abc123456789',
     migrationIds: Array.from({ length: migrationMax }, (_, index) => index + 1),
     connectorVersion: connector,
+    connectorRuntime: {
+      sharedContract: 'AGENT_CONNECTOR_CONTRACT_VERSION',
+      genericRoutes: "'/internal/v2/connector/events'",
+      codexHook: "@sapilume/agent-connector-bridge/core-client client.event(",
+      claudeCodeHook: "@sapilume/agent-connector-bridge/core-client client.event(",
+    },
     currentDocuments: {
       readme: projected,
       agents: projected,
@@ -68,7 +74,7 @@ test('rejects repository head, migration and historical-marker drift', () => {
 });
 
 test('derives a future standing from the manifest without another per-slice owner', () => {
-  assert.deepEqual(validateP2Standing(validSnapshot({ slice: 'P2_05A_IMPLEMENTED', migrationMax: 27, connector: 14 })), []);
+  assert.deepEqual(validateP2Standing(validSnapshot({ slice: 'P2_05B_IMPLEMENTED', migrationMax: 28, connector: 14 })), []);
 });
 
 test('rejects manifest projections and runtime contracts that disagree with the canonical fields', () => {
@@ -81,4 +87,16 @@ test('rejects manifest projections and runtime contracts that disagree with the 
     'manifest product_source does not project current_slice',
     'canonical connector contract does not match the product repository',
   ]);
+});
+
+test('rejects a vNext contract that leaves either producer or a v13 path behind', () => {
+  const snapshot = validSnapshot({ slice: 'P2_05B_IMPLEMENTED', migrationMax: 28, connector: 14 });
+  snapshot.connectorRuntime.claudeCodeHook = "@sapilume/agent-connector-bridge/core-client '/internal/v1/connector/events'";
+  assert.match(validateP2Standing(snapshot).join('\n'), /vNext runtime is incomplete/u);
+});
+
+test('rejects the retired contract specifier without rejecting the canonical v14 contract name', () => {
+  const snapshot = validSnapshot({ slice: 'P2_05B_IMPLEMENTED', migrationMax: 28, connector: 14 });
+  snapshot.connectorRuntime.codexHook = "@sapilume/contracts/connector-contract client.event(";
+  assert.match(validateP2Standing(snapshot).join('\n'), /vNext runtime is incomplete/u);
 });

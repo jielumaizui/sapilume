@@ -1,0 +1,239 @@
+import { createServer, type Server } from 'node:http';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
+import { CLAUDE_CODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/claude-code-connector-extension-contract';
+import {
+  evaluateClaudeCodeUserPrompt,
+  reportClaudeCodeSessionEnd,
+  reportClaudeCodeSessionStart,
+  type ClaudeCodeHookBridgeEnvironment,
+} from './hook-main.js';
+import { deferClaudeCodeUserPrompt, parseClaudeCodeHookMetadata } from './claude-code-codec.js';
+
+const BOOTSTRAP_CREDENTIAL = 'bootstrap-credential-long-enough';
+const BINDING_SECRET = 'binding-secret-long-enough';
+
+interface Call {
+  readonly path: string;
+  readonly body: unknown;
+  readonly headers: Record<string, string | string[] | undefined>;
+}
+
+describe('Claude Code Hook bridge', () => {
+  let root: string;
+  let dataDir: string;
+  let claudeDir: string;
+  let transcriptPath: string;
+  let server: Server;
+  let calls: Call[];
+  let preflightEligible: boolean;
+  let contextEligible: boolean;
+  let port: number;
+
+  beforeEach(async () => {
+    root = mkdtempSync(join(tmpdir(), 'sapilume-claude-hook-bridge-'));
+    dataDir = join(root, 'data');
+    claudeDir = join(root, 'claude');
+    transcriptPath = join(claudeDir, 'projects', 'project', 'session.jsonl');
+    mkdirSync(join(claudeDir, 'projects', 'project'), { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME), 'b65d7bf4-a68f-4a55-bc9b-c733a7b9600d\n');
+    writeFileSync(transcriptPath, `${JSON.stringify({
+      type: 'user', sessionId: 'session-1', uuid: 'native-turn-1', message: { content: 'private prompt' },
+    })}\n`);
+    calls = [];
+    preflightEligible = false;
+    contextEligible = false;
+    server = createServer((request, response) => {
+      if (request.url === '/health/live') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' }));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as unknown;
+        calls.push({ path: request.url ?? '', body, headers: request.headers });
+        const path = request.url ?? '';
+        const bootstrapPath = path === '/internal/v2/connector/bootstrap' || path === '/internal/v2/connector/session-ended';
+        if (bootstrapPath && request.headers['x-sapilume-connector-bootstrap'] !== BOOTSTRAP_CREDENTIAL) {
+          response.writeHead(401).end(JSON.stringify({ error: { code: 'CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID' } }));
+          return;
+        }
+        if (!bootstrapPath && request.headers['x-sapilume-agent-binding'] !== BINDING_SECRET) {
+          response.writeHead(401).end(JSON.stringify({ error: { code: 'AGENT_BINDING_INVALID' } }));
+          return;
+        }
+        response.writeHead(200, { 'content-type': 'application/json' });
+        if (path === '/internal/v2/connector/preflight') {
+          response.end(JSON.stringify({
+            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+            outcome: preflightEligible || contextEligible ? 'ELIGIBLE' : 'DATA_USE_DENIED',
+            captureEligible: preflightEligible,
+            contextEligible,
+            captureGeneration: preflightEligible ? 1 : null,
+            contextGeneration: contextEligible ? 1 : null,
+            deletionGeneration: 0,
+            userAction: null,
+          }));
+          return;
+        }
+        if (path === '/internal/v2/connector/context') {
+          response.end(JSON.stringify({
+            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+            outcome: 'PREPARED',
+            contextText: 'frozen Claude context',
+            contextPackIdentity: 'pack-1',
+            runId: 'run-1',
+            explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: ['INCLUDED'] },
+          }));
+          return;
+        }
+        if (path === '/internal/v2/connector/events') {
+          response.end(JSON.stringify({
+            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+            outcome: 'ACCEPTED', inboxId: 'inbox-1', stopCycle: null,
+          }));
+          return;
+        }
+        if (path === '/internal/v2/connector/session-ended') {
+          response.end(JSON.stringify({ contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'ENDED' }));
+          return;
+        }
+        response.end(JSON.stringify({
+          contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+          outcome: 'CONNECTED', reasonCode: null, bindingKeychainAccount: 'binding-account', sessionGeneration: 1, preference: 'enabled',
+        }));
+      });
+    });
+    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    port = (server.address() as AddressInfo).port;
+    writeFileSync(join(dataDir, 'control-center.runtime.json'), JSON.stringify({
+      schemaVersion: 2,
+      runtimeId: 'runtime-1',
+      installationId: 'installation-1',
+      bootstrapCredentialAccount: 'bootstrap-account',
+      pid: process.pid,
+      port,
+      canonicalUrl: `http://sapilume-test.localhost:${port}/`,
+      startedAtMs: Date.now(),
+    }));
+  });
+
+  afterEach(async () => {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function environment(): ClaudeCodeHookBridgeEnvironment {
+    return {
+      dataDir,
+      claudeDir,
+      launchAgentPlistPath: join(root, 'absent.plist'),
+      credentialReader: (service) => Promise.resolve(service.includes('agent-binding') ? BINDING_SECRET : BOOTSTRAP_CREDENTIAL),
+      bridgeRequestId: 'bridge-request-1',
+    };
+  }
+
+  function userPrompt() {
+    const raw = JSON.stringify({
+      hook_event_name: 'UserPromptSubmit',
+      session_id: 'session-1',
+      transcript_path: transcriptPath,
+      cwd: '/workspace',
+      prompt: 'private prompt',
+    });
+    const metadata = parseClaudeCodeHookMetadata(raw);
+    if (metadata.kind !== 'USER_PROMPT_SUBMITTED') throw new Error('fixture mismatch');
+    return deferClaudeCodeUserPrompt(raw, metadata);
+  }
+
+  it('does not decode prompt content while extracting routing metadata', () => {
+    const raw = JSON.stringify({
+      hook_event_name: 'UserPromptSubmit',
+      session_id: 'session-1',
+      transcript_path: transcriptPath,
+      cwd: '/workspace',
+      prompt: 'private prompt',
+    });
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      const metadata = parseClaudeCodeHookMetadata(raw);
+      expect(metadata).toMatchObject({ kind: 'USER_PROMPT_SUBMITTED', sessionId: 'session-1' });
+      expect(parse.mock.calls.map(([value]) => String(value))).not.toContain('private prompt');
+
+      expect(deferClaudeCodeUserPrompt(raw, metadata as Extract<typeof metadata, { kind: 'USER_PROMPT_SUBMITTED' }>).readPrompt()).toBe('private prompt');
+      expect(parse.mock.calls.map(([value]) => String(value))).toContain('"private prompt"');
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('preflights with no prompt or fabricated turn identity when both uses are denied', async () => {
+    const event = userPrompt();
+    let reads = 0;
+    await evaluateClaudeCodeUserPrompt({ ...event, readPrompt: () => { reads += 1; throw new Error('must not read'); } }, environment());
+
+    expect(reads).toBe(0);
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+    ]);
+    expect(calls[1]?.body).toMatchObject({ agentType: 'claude-code', nativeTurnId: null, cwdHint: '/workspace' });
+    expect(JSON.stringify(calls[1]?.body)).not.toContain('private prompt');
+  });
+
+  it('resolves the official transcript UUID only after eligibility, then delivers Context and captures the event', async () => {
+    preflightEligible = true;
+    contextEligible = true;
+
+    const result = await evaluateClaudeCodeUserPrompt(userPrompt(), environment());
+
+    expect(result?.contextText).toBe('frozen Claude context');
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/context',
+      '/internal/v2/connector/events',
+    ]);
+    expect(calls[2]?.body).toMatchObject({ nativeTurnId: 'native-turn-1', taskText: 'private prompt' });
+    expect(calls[3]?.body).toMatchObject({
+      agentType: 'claude-code', nativeTurnId: 'native-turn-1', eventKind: 'USER_PROMPT_SUBMITTED', payload: 'private prompt',
+    });
+  });
+
+  it('creates a content-free typed gap rather than sending Context or capture without a native transcript turn', async () => {
+    preflightEligible = true;
+    writeFileSync(transcriptPath, `${JSON.stringify({
+      type: 'user', sessionId: 'session-1', uuid: 'native-turn-1', message: { content: 'different prompt' },
+    })}\n`);
+
+    await evaluateClaudeCodeUserPrompt(userPrompt(), environment());
+
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+    ]);
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
+    expect(markers).toContain('CLAUDE_TRANSCRIPT_TURN_UNAVAILABLE');
+    expect(markers).not.toContain('private prompt');
+    expect(markers).not.toContain('session-1');
+  });
+
+  it('uses generic bootstrap and end routes for lifecycle without a second Claude protocol', async () => {
+    await reportClaudeCodeSessionStart({ sessionId: 'session-1' }, environment());
+    await reportClaudeCodeSessionEnd({ sessionId: 'session-1', reason: 'user_exit' }, environment());
+
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/session-ended',
+    ]);
+    expect(calls[0]?.body).toMatchObject({ agentType: 'claude-code', lifecycleSource: 'STARTUP' });
+    expect(calls[1]?.body).toMatchObject({ agentType: 'claude-code', nativeSessionId: 'session-1', reason: 'user_exit' });
+  });
+});

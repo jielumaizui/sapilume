@@ -29,6 +29,8 @@ export class SourceConnectorCapture {
     input: SourceConnectorAcceptanceInput,
     limits: { readonly maxPendingEvents: number; readonly maxPendingPayloadBytes: number },
   ): SourceConnectorAcceptance {
+    const nativeCursor = input.nativeCursor ?? null;
+    const continuityGap = input.continuityGap ?? null;
     const payload = Buffer.from(input.payload, 'utf8');
     if (`sha256:${sourceDigest(payload)}` !== input.payloadSha256) throw new SourceEvidenceEventConflict();
     if (
@@ -38,12 +40,25 @@ export class SourceConnectorCapture {
       !Number.isSafeInteger(input.capturedAtMs) || input.capturedAtMs < 0 ||
       (input.eventKind === 'USER_PROMPT_SUBMITTED'
         ? input.stopCycle !== null || input.stopHookActive !== null
-        : input.stopCycle === null || input.stopCycle < 1 || input.stopHookActive === null)
+        : input.stopCycle === null || input.stopCycle < 1 || input.stopHookActive === null) ||
+      (nativeCursor !== null && continuityGap !== null) ||
+      (nativeCursor !== null && (nativeCursor.length === 0 || nativeCursor.length > 4_096)) ||
+      (continuityGap !== null && (
+        continuityGap.code.length === 0 || continuityGap.code.length > 4_096 ||
+        (continuityGap.afterCursor !== null && (
+          continuityGap.afterCursor.length === 0 || continuityGap.afterCursor.length > 4_096
+        ))
+      ))
     ) throw new SourceEvidenceStateCorrupt();
     return this.repository.transact(() => {
       const existing = this.repository.findConnectorTurnByIdentity(input);
       if (existing !== null) {
-        if (existing.payloadSha256 !== input.payloadSha256) throw new SourceEvidenceEventConflict();
+        if (
+          existing.payloadSha256 !== input.payloadSha256 ||
+          existing.nativeCursor !== nativeCursor ||
+          existing.continuityGap?.code !== continuityGap?.code ||
+          existing.continuityGap?.afterCursor !== continuityGap?.afterCursor
+        ) throw new SourceEvidenceEventConflict();
         return {
           outcome: 'NO_CHANGE_IDEMPOTENT',
           inboxId: existing.inboxId,

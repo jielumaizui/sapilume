@@ -4,6 +4,7 @@ import { ConnectorInboxDrainer } from './connector-inbox-drainer.js';
 import type { LocalAgentGatewayDependencies } from './local-agent-gateway-dependencies.js';
 import { LocalAgentGatewayNotSynced } from './local-agent-gateway-contract.js';
 import type { AgentTypeId } from '../../modules/user-control/user-control-contract.js';
+import type { AgentConnectorPort } from './agent-connector-port.js';
 
 export type { AgentSessionStore, GatewayDataLifecyclePort } from './gateway-ports.js';
 export type { LocalAgentGatewayDependencies } from './local-agent-gateway-dependencies.js';
@@ -52,6 +53,10 @@ export class LocalAgentGateway {
 
   listAgents(): AgentListEntry[] {
     return this.catalog.listAgents();
+  }
+
+  connectorFor(agentType: string): AgentConnectorPort | null {
+    return this.dependencies.providers.connectorFor(agentType);
   }
 
   drainInboxEvent(

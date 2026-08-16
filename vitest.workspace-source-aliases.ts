@@ -9,6 +9,30 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
   const source = (path: string): string => fileURLToPath(new URL(path, repositoryRoot));
   const aliases: ReadonlyArray<readonly [string, string]> = [
     ['@sapilume/contracts/connector-contract', 'packages/contracts/src/connector-contract.ts'],
+    [
+      '@sapilume/contracts/agent-connector-contract',
+      'packages/contracts/src/agent-connector-contract.ts',
+    ],
+    [
+      '@sapilume/contracts/codex-connector-extension-contract',
+      'packages/contracts/src/codex-connector-extension-contract.ts',
+    ],
+    [
+      '@sapilume/contracts/claude-code-connector-extension-contract',
+      'packages/contracts/src/claude-code-connector-extension-contract.ts',
+    ],
+    [
+      '@sapilume/agent-connector-bridge/core-client',
+      'packages/agent-connector-bridge/src/core-client.ts',
+    ],
+    [
+      '@sapilume/agent-connector-bridge/gap-diagnostics',
+      'packages/agent-connector-bridge/src/gap-diagnostics.ts',
+    ],
+    [
+      '@sapilume/agent-connector-bridge/safe-files',
+      'packages/agent-connector-bridge/src/safe-files.ts',
+    ],
     ['@sapilume/contracts/runtime-descriptor', 'packages/contracts/src/runtime-descriptor.ts'],
     ['@sapilume/contracts/credential-account', 'packages/contracts/src/credential-account.ts'],
     [

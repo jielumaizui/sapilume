@@ -190,13 +190,13 @@ export interface CodexProbes {
 }
 
 export interface CodexProviderIntegration {
-  readonly kind: 'codex-v13';
+  readonly kind: 'codex-vnext';
   readonly detection: CodexProbeResult;
   readonly plugin: CodexPluginStatus;
 }
 
 const CodexProviderIntegrationSchema = z.object({
-  kind: z.literal('codex-v13'),
+  kind: z.literal('codex-vnext'),
   detection: CodexProbeResultSchema,
   plugin: CodexPluginStatusSchema,
 }).strict();

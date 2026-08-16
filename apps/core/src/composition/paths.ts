@@ -17,3 +17,10 @@ export const defaultCodexBridgeMainPath = join(
   'dist',
   'main.js',
 );
+export const defaultClaudeCodeBridgeMainPath = join(
+  repoRootDir,
+  'apps',
+  'claude-code-connector',
+  'dist',
+  'main.js',
+);

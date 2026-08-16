@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  assertInstallLifecyclePlatformSupported,
   createCoreShutdownHandler,
   formatInstallLifecycleTargets,
   isInvokedAsScript,
@@ -93,6 +94,15 @@ describe('cli arguments', () => {
 });
 
 describe('install lifecycle target report', () => {
+  it('rejects unsupported platforms before any installer can mutate an Agent configuration', () => {
+    expect(() => assertInstallLifecyclePlatformSupported('darwin')).not.toThrow();
+    for (const platform of ['win32', 'linux'] as const) {
+      expect(() => assertInstallLifecyclePlatformSupported(platform)).toThrow(
+        'SAPILUME_INSTALL_LIFECYCLE_UNSUPPORTED_PLATFORM',
+      );
+    }
+  });
+
   it('names every external mutation and preservation boundary before F0-12 actions', () => {
     const layout = resolveInstallLayout(
       { HOME: '/tmp/sapilume-report-home', CODEX_HOME: '/tmp/sapilume-report-codex' },

@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_05A_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0027 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_05B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -901,3 +901,27 @@ standing：`P2_05A_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 全部产品验证使用临时 data-dir/SQLite、isolated CODEX_HOME/credential broker、synthetic history、local Chromium/test server；没有读取真实用户正文，没有修改当前用户 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，也没有调用真实远程模型处理用户内容。
 - Windows x64/ARM64 实现与 remote CI workflow 已写入并由静态、跨平台单测和 mutation 约束，但本地不是 Windows，workflow 本轮未在远端执行，因此 Windows-real 仍 pending。actual reset、macOS-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 同样未执行并保持独立授权边界。下一依赖切片 P2-05B 在本记录点尚未开始。
+
+## P2-05B：Claude Code 完整纵切与 Connector v14 原子切换
+
+standing：`P2_05B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
+
+### 冻结分母、根因裁决与同切片删除
+
+- 冻结 Claude Hook/transcript/history/Context、Codex 既有 v13 consumer、SourceEvidence continuity、诊断投影、payload budget、Control Center、macOS/Windows adapter 窄口、E2E、性能与 adverse/mutation 的 owner→consumer 分母。审核先找全后确认共同根因：v13 的 Codex 专有 bridge owner 无法承载第二真实 adapter，跨路径文件读写各自实现且存在 symlink/TOCTOU 边界，Context final commit 没有复核 grant generation，cursor/gap 只停在 transient envelope。
+- 裁决为一次性提取无业务状态的 `agent-connector-bridge` 与 v14 common wire；Core 继续唯一持有 SQLite，UserControl/DataLifecycle/SourceEvidence/Context/AgentRuntime 继续各自持有真值。没有 universal adapter、九路 switch、双读/双写、降级协议、兼容 wrapper 或第二 diagnostics/history/continuity owner。
+- 同提交删除 Codex v13 core-client/diagnostics、`codex-v13-*` binding/context/ingress/routes/status 路径、旧 contract，以及依赖 catalog 顺序或全页单一 Agent 文案的 E2E。运行时没有 `internal/v1`、v13 producer/consumer、legacy connector-contract import、fallback 或已替代注释。
+
+### 完整实现与安全/连续性修复
+
+- Claude Code adapter 以官方 Hook 与 projects transcript owner 实现稳定 installation identity、content-free preflight、live capture、history page/read、Context injection、exact grant/revoke/delete recheck、repair/uninstall/residue 和 descriptor-driven Agents UI；Codex 与 Claude 同时使用 v14 generic routes 与 shared core client。
+- `0028_p2_connector_continuity.sql` 让 SourceEvidence 的 ConnectorTurn 接收 cursor 与 typed gap（code/after-cursor）作为 durable continuity facts，并把它们纳入 idempotence；NeedsAttention 只保留无内容的投影摘要，不再覆盖或代替 owner 事实。
+- no-follow descriptor I/O 成为 bridge/config/transcript/history/runtime descriptor/diagnostics 的共同安全边界：拒绝 symlink root、非 regular file、替换及同名 drift；读通过同一 fd 的 fstat/read/fstat，诊断 append 不跟随目标。Claude repair/uninstall 只删除 Sapilume command，保留同一 matcher 内的用户 Hook。
+- Content-free Claude preflight 采用有界 metadata parser，拒绝授权不会 materialize prompt；wire/body 预算集中为 8 MiB，Hook/Core/contract 同一上限并覆盖 max/max+1。Core 的整机 install/repair/uninstall 当前只属于 macOS LaunchAgent composition：Windows 在 layout/installer/Agent config 之前 fail-closed，Claude Windows Hook/filesystem 窄路径由 x64/ARM64 remote-CI workflow 验证；整体 Windows lifecycle 仍属于 P2-06，未伪称已完成。
+- Context 交付的 final commit 和 frozen replay 都复核 exact Context grant generation；在途 revoke 只能得到 `REJECTED`，不能保存或重放 ContextPack。Claude status 将“Hook 已配置但缺 binding”明确映射为 rebind，而不诱导用户反复 repair Hook。
+
+### 验证与未改变边界
+
+- `pnpm build`、`pnpm typecheck`、`pnpm test` 通过；最终全量单测为 Core 153 files / 927 passed / 3 platform-gated skips，Control Center 37 files / 148 passed，未出现 unhandled rejection。`pnpm test:performance:p2-agents` 通过：20,000-range corpus 的单个 500-range discovery page 707ms，无缩小 corpus 或阈值放宽。
+- Claude/Codex 受影响 E2E 34/34 通过：真实 Chromium 覆盖 v14 双 bridge → Core → SQLite → Context 跨重启、grant/revoke、history fidelity、gap、A11y、多语言、150% zoom 与 descriptor scoped Agent action；最终全量 `pnpm test:e2e` Chromium 58/58 通过（约 5.4 分钟，单 worker、无 retry/skip）。
+- 全部验证使用临时 data-dir/SQLite、isolated profiles/credential broker、synthetic transcript/history 与本地 Chromium；未读真实用户内容、未修改当前用户 Claude/Codex profile、Hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未执行 actual reset、macOS/Windows-real、cutover、release 或 push。下一依赖切片 P2-05C 尚未开始。

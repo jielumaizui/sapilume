@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
+import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
 import {
   agentBindingCredentialAccount,
   bootstrapCredentialAccount,
@@ -29,7 +29,7 @@ interface CredentialCleanupFailure {
 export async function deleteOwnedRuntimeCredentials(
   layout: InstallLayout,
   credentials: SecureCredentialStore,
-  installedAgentType: AgentTypeId,
+  installedAgentTypes: readonly AgentTypeId[],
   failures: CredentialCleanupFailure[],
 ): Promise<void> {
   const runtimeFiles = new ControlCenterRuntimeFiles(layout.dataDir);
@@ -154,10 +154,9 @@ export async function deleteOwnedRuntimeCredentials(
   const scopedBindingAccounts = new Set(bindingAccountByAgentType.values());
   add(CONTROL_CENTER_BOOTSTRAP_SERVICE, scopedAccount);
   add(CONNECTOR_BOOTSTRAP_SERVICE, scopedAccount);
-  add(
-    AGENT_BINDING_CREDENTIAL_SERVICE,
-    agentBindingCredentialAccount(layout.dataDir, installedAgentType),
-  );
+  for (const agentType of installedAgentTypes) {
+    add(AGENT_BINDING_CREDENTIAL_SERVICE, agentBindingCredentialAccount(layout.dataDir, agentType));
+  }
   const scopedModelAccounts = new Set(
     databaseModelAccounts.map(({ service, account }) => `${service}\u0000${account}`),
   );

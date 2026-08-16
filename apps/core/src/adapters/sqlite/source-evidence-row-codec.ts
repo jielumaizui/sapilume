@@ -128,6 +128,9 @@ export interface ConnectorInboxRow {
   deletion_generation_observed: number;
   stop_cycle: number | null;
   stop_hook_active: number | null;
+  native_cursor: string | null;
+  continuity_gap_code: string | null;
+  continuity_gap_after_cursor: string | null;
   origin: string;
   payload_sha256: string;
   payload: Buffer | null;
@@ -158,6 +161,9 @@ export interface ConnectorTurnRow {
   deletion_generation_observed: number;
   stop_cycle: number | null;
   stop_hook_active: number | null;
+  native_cursor: string | null;
+  continuity_gap_code: string | null;
+  continuity_gap_after_cursor: string | null;
   origin: string;
   payload_sha256: string;
   cwd_hint: string | null;
@@ -354,6 +360,10 @@ export function connectorInboxFromRow(
     stopCycle: row.stop_cycle,
     stopHookActive: row.stop_hook_active === null ? null : row.stop_hook_active === 1,
     origin: originFromRow(row.origin),
+    nativeCursor: row.native_cursor,
+    continuityGap: row.continuity_gap_code === null
+      ? null
+      : { code: row.continuity_gap_code, afterCursor: row.continuity_gap_after_cursor },
     payloadSha256: `sha256:${row.payload_sha256}`,
     payload: row.payload?.toString('utf8') ?? null,
     cwdHint: row.cwd_hint,
@@ -393,6 +403,10 @@ export function connectorTurnFromRow(
     stopCycle: row.stop_cycle,
     stopHookActive: row.stop_hook_active === null ? null : row.stop_hook_active === 1,
     origin: originFromRow(row.origin),
+    nativeCursor: row.native_cursor,
+    continuityGap: row.continuity_gap_code === null
+      ? null
+      : { code: row.continuity_gap_code, afterCursor: row.continuity_gap_after_cursor },
     payloadSha256: `sha256:${row.payload_sha256}`,
     cwdHint: row.cwd_hint,
     occurredAtMs: row.occurred_at_ms,

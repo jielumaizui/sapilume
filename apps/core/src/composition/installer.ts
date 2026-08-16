@@ -18,6 +18,13 @@ import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { acquireInstallerOperationLock } from './installer-operation-lock.js';
 import { deleteOwnedRuntimeCredentials } from './uninstall-credential-cleanup.js';
 import type { InstallLayout } from './install-layout.js';
+import {
+  installOrRepairClaudeCodeHooks,
+  uninstallClaudeCodeHooks,
+  type ClaudeCodeHookInstallPort,
+} from './claude-code-hook-lifecycle.js';
+
+export type { ClaudeCodeHookInstallPort } from './claude-code-hook-lifecycle.js';
 
 /**
  * Installer / repair / uninstall orchestration. Codex registration and the
@@ -83,7 +90,7 @@ export class InstallerUninstallIncomplete extends Error {
 }
 
 export interface ExternalChangeEntry {
-  readonly kind: 'codex-marketplace' | 'codex-plugin' | 'core-launch-agent';
+  readonly kind: 'codex-marketplace' | 'codex-plugin' | 'claude-code-hooks' | 'claude-code-installation-identity' | 'core-launch-agent';
   /** The precise external object: absolute path, plugin id or launchd label. */
   readonly objectRef: string;
   /** What Sapilume did to it. */
@@ -102,6 +109,8 @@ const INVENTORY_FILENAME = 'external-change-inventory.json';
 const EXTERNAL_CHANGE_KINDS = new Set<ExternalChangeEntry['kind']>([
   'codex-marketplace',
   'codex-plugin',
+  'claude-code-hooks',
+  'claude-code-installation-identity',
   'core-launch-agent',
 ]);
 
@@ -322,6 +331,7 @@ export class RuntimeFileCoreSupervision implements CoreSupervision {
 export interface InstallerPorts {
   launcher: CoreLauncher;
   pluginInstaller: PluginInstallPort;
+  claudeCodeHooks?: ClaudeCodeHookInstallPort | undefined;
   supervision: CoreSupervision;
   /** Read-only probe used to keep the inventory crash-accurate. */
   probePlugin(): Promise<CodexPluginStatus>;
@@ -335,29 +345,6 @@ export interface PluginInstallPort {
   readonly agentType: AgentTypeId;
   install(codexHome: string, marketplaceDir: string): Promise<unknown>;
   uninstall(codexHome: string): Promise<void>;
-}
-
-/**
- * Rotates launchd-captured core logs at process start, bounding their growth
- * even under a KeepAlive crash loop: at most one `.prev` plus the live file.
- */
-export function rotateCoreLogs(dataDir: string): void {
-  for (const name of ['core.stdout.log', 'core.stderr.log']) {
-    const path = join(dataDir, 'logs', name);
-    try {
-      if (statSync(path).size > config.coreLogMaxBytes.value) {
-        renameSync(path, `${path}.prev`);
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        // Rotation is the owner of the bounded-log guarantee. Permission,
-        // type and rename failures must remain visible instead of starting a
-        // crash-looping core with silently unbounded logs.
-        throw error;
-      }
-      // A log that has never been created needs no rotation.
-    }
-  }
 }
 
 export class SapilumeInstaller {
@@ -398,6 +385,9 @@ export class SapilumeInstaller {
       { path: this.layout.bridgeMainPath, kind: 'file' as const },
       { path: this.layout.templatesDir, kind: 'directory' as const },
     ];
+    if (this.ports.claudeCodeHooks !== undefined) {
+      required.push({ path: this.ports.claudeCodeHooks.bridgeMainPath, kind: 'file' as const });
+    }
     const missing = required.flatMap((entry) => {
       try {
         const stat = statSync(entry.path);
@@ -471,6 +461,16 @@ export class SapilumeInstaller {
     }
   }
 
+  private installOrRepairClaudeCodeHooks(inventory: ExternalChangeInventory): Promise<void> {
+    const hooks = this.ports.claudeCodeHooks;
+    if (hooks === undefined) return Promise.resolve();
+    return this.step(
+      'claude-code-hooks',
+      'Resolve the reported Claude Code settings error, then re-run `sapilume repair`.',
+      () => installOrRepairClaudeCodeHooks(hooks, inventory),
+    );
+  }
+
   async install(): Promise<void> {
     const lock = acquireInstallerOperationLock(this.layout.dataDir);
     try {
@@ -511,6 +511,7 @@ export class SapilumeInstaller {
         cause,
       );
     }
+    await this.installOrRepairClaudeCodeHooks(inventory);
 
     inventory.upsert(this.launchAgentEntry('LaunchAgent installation started; the object may already exist'));
     await this.step('core-launch-agent', 'Run `sapilume repair` to rewrite and reload the LaunchAgent.', async () => {
@@ -581,6 +582,7 @@ export class SapilumeInstaller {
         cause,
       );
     }
+    await this.installOrRepairClaudeCodeHooks(inventory);
     inventory.upsert(this.launchAgentEntry('LaunchAgent repair started; the object may already exist'));
     let launcherReinstalled = false;
     await this.step('core-launch-agent', 'Resolve the reported launchctl error, then re-run `sapilume repair`.', async () => {
@@ -730,12 +732,28 @@ export class SapilumeInstaller {
       }
     }
 
+    const claudeCodeHooks = this.ports.claudeCodeHooks;
+    if (claudeCodeHooks !== undefined) {
+      try {
+        uninstallClaudeCodeHooks(claudeCodeHooks, inventory);
+      } catch (error) {
+        failures.push({
+          step: 'claude-code-hooks',
+          message: error instanceof Error ? error.message : String(error),
+          recoveryAction: 'remove only Sapilume-owned Claude Code Hook entries and the Sapilume installation identity, then re-run `sapilume uninstall`',
+        });
+      }
+    }
+
     // The backup key deliberately stays: archived backup restorability depends
     // on it. The credential component removes only installation-owned accounts.
     await deleteOwnedRuntimeCredentials(
       this.layout,
       this.ports.credentials,
-      this.ports.pluginInstaller.agentType,
+      [
+        this.ports.pluginInstaller.agentType,
+        ...(claudeCodeHooks === undefined ? [] : [claudeCodeHooks.agentType]),
+      ],
       failures,
     );
 

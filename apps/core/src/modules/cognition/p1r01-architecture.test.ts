@@ -66,7 +66,7 @@ describe('P1R-01 architecture boundary', () => {
 
   it('has one explicit-command semantic refinement owner', () => {
     const owner = read('packages/contracts/src/cognition-command-contract.ts');
-    const connector = read('packages/contracts/src/connector-contract.ts');
+    const connector = read('packages/contracts/src/codex-connector-extension-contract.ts');
     const mcp = read('apps/codex-connector/src/mcp-main.ts');
     const domain = read('apps/core/src/modules/cognition/cognition-contract.ts');
     const browserContract = read(

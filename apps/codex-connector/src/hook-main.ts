@@ -4,9 +4,11 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   AGENT_BINDING_CREDENTIAL_SERVICE,
-  type ExchangePreflightResponse,
-  type HostProcessIdentity,
-} from '@sapilume/contracts/connector-contract';
+  AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
+  agentConnectorCapabilityFingerprint,
+  type AgentConnectorPreflightResponse,
+} from '@sapilume/contracts/agent-connector-contract';
+import { type CodexHostProcessIdentity } from '@sapilume/contracts/codex-connector-extension-contract';
 import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
 import {
   CodexPayloadInvalid,
@@ -16,14 +18,15 @@ import {
   type DeferredCodexContentHook,
 } from './codex-codec.js';
 import {
-  CoreClient,
+  AgentConnectorCoreClient,
   CoreClientError,
+  defaultCredentialReader,
   defaultConnectorDataDir,
-  readKeychainCredential,
-  withCoreKickstart,
+  withDesktopCoreAvailability,
   type CredentialReader,
-} from './core-client.js';
-import { appendGapMarker } from './diagnostics.js';
+} from '@sapilume/agent-connector-bridge/core-client';
+import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
+import { CodexExtensionClient } from './codex-extension-client.js';
 import { readCodexHostProcessIdentity } from './codex-host-process.js';
 
 /**
@@ -31,16 +34,30 @@ import { readCodexHostProcessIdentity } from './codex-host-process.js';
  * real hook payloads are expected to be much smaller than this hard safety
  * ceiling.
  */
-export const HOOK_PAYLOAD_MAX_BYTES = 8 * 1024 * 1024;
+export const HOOK_PAYLOAD_MAX_BYTES = AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES;
 
 const EMPTY_HOOK_RESPONSE = '{}';
+const CODEX_CONNECTOR_IDENTITY = {
+  agentType: 'codex',
+  surfaceId: 'tui',
+  capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'tui' }),
+} as const;
+
+function lifecycleSource(source: SessionStartEvent['source']): 'STARTUP' | 'RESUME' | 'CLEAR' | 'COMPACT' {
+  return source.toUpperCase() as 'STARTUP' | 'RESUME' | 'CLEAR' | 'COMPACT';
+}
 
 function recordGapMarker(
   environment: HookBridgeEnvironment,
   eventKind: string,
   errorCode: string,
 ): void {
-  if (!appendGapMarker(environment.dataDir, { eventKind, errorCode })) {
+  if (!appendAgentConnectorGapMarker(environment.dataDir, {
+    agentType: CODEX_CONNECTOR_IDENTITY.agentType,
+    source: 'codex-hook-bridge',
+    eventKind,
+    errorCode,
+  })) {
     // The Hook remains fail-open, but a filesystem failure must not turn an
     // unrecorded event gap into silence. launchd/Codex retains stderr.
     process.stderr.write(
@@ -74,7 +91,7 @@ export interface HookBridgeEnvironment {
   readonly launchAgentPlistPath?: string | undefined;
   readonly credentialReader?: CredentialReader;
   /** Content-free exact identity of the Codex process that owns this Hook. */
-  readonly hostProcessIdentityReader: () => HostProcessIdentity | null;
+  readonly hostProcessIdentityReader: () => CodexHostProcessIdentity | null;
   /** One id per bridge process; internal retries reuse it (stop-cycle dedupe). */
   readonly bridgeRequestId: string;
 }
@@ -137,21 +154,21 @@ export async function reportSessionStart(
       'codex installation identity is unavailable',
     );
   }
-  return withCoreKickstart(
+  return withDesktopCoreAvailability(
     {
       dataDir: environment.dataDir,
       launchAgentPlistPath: environment.launchAgentPlistPath,
     },
     async () => {
-      const client = await CoreClient.connect({
+      const client = await AgentConnectorCoreClient.connect({
         dataDir: environment.dataDir,
-        credentialReader: environment.credentialReader,
+        credentialReader: environment.credentialReader ?? defaultCredentialReader(),
       });
-      const handshake = await client.bootstrapHandshake({
-        agentType: 'codex',
-        codexInstallationId,
+      const handshake = await client.bootstrap({
+        ...CODEX_CONNECTOR_IDENTITY,
+        connectorInstallationId: codexInstallationId,
         nativeSessionId: event.sessionId,
-        sessionStartSource: event.source,
+        lifecycleSource: lifecycleSource(event.source),
       });
       if (
         event.source !== 'compact' ||
@@ -160,7 +177,7 @@ export async function reportSessionStart(
       ) {
         return null;
       }
-      const credentialReader = environment.credentialReader ?? readKeychainCredential;
+      const credentialReader = environment.credentialReader ?? defaultCredentialReader();
       const bindingSecret = await credentialReader(
         AGENT_BINDING_CREDENTIAL_SERVICE,
         handshake.bindingKeychainAccount,
@@ -171,10 +188,10 @@ export async function reportSessionStart(
           'the binding secret is missing from the secure store',
         );
       }
-      const replay = await client.contextReplay(
+      const replay = await client.replayContext(
         {
-          agentType: 'codex',
-          codexInstallationId,
+          ...CODEX_CONNECTOR_IDENTITY,
+          connectorInstallationId: codexInstallationId,
           nativeSessionId: event.sessionId,
         },
         bindingSecret,
@@ -196,19 +213,19 @@ export async function reportSessionEnd(
       'codex installation identity is unavailable',
     );
   }
-  await withCoreKickstart(
+  await withDesktopCoreAvailability(
     {
       dataDir: environment.dataDir,
       launchAgentPlistPath: environment.launchAgentPlistPath,
     },
     async () => {
-      const client = await CoreClient.connect({
+      const client = await AgentConnectorCoreClient.connect({
         dataDir: environment.dataDir,
-        credentialReader: environment.credentialReader,
+        credentialReader: environment.credentialReader ?? defaultCredentialReader(),
       });
       await client.sessionEnded({
-        agentType: 'codex',
-        codexInstallationId,
+        ...CODEX_CONNECTOR_IDENTITY,
+        connectorInstallationId: codexInstallationId,
         nativeSessionId: event.sessionId,
         reason: event.reason,
       });
@@ -219,7 +236,7 @@ export async function reportSessionEnd(
 /** Registers a content-free Core-owned fallback for surfaces missing SessionEnd. */
 async function reportSessionEndWatch(
   event: { readonly sessionId: string },
-  hostProcess: HostProcessIdentity,
+  hostProcess: CodexHostProcessIdentity,
   environment: HookBridgeEnvironment,
 ): Promise<void> {
   const codexInstallationId = readCodexInstallationId(environment.codexHome);
@@ -229,19 +246,18 @@ async function reportSessionEndWatch(
       'codex installation identity is unavailable',
     );
   }
-  await withCoreKickstart(
+  await withDesktopCoreAvailability(
     {
       dataDir: environment.dataDir,
       launchAgentPlistPath: environment.launchAgentPlistPath,
     },
     async () => {
-      const client = await CoreClient.connect({
+      const client = await CodexExtensionClient.connect({
         dataDir: environment.dataDir,
         credentialReader: environment.credentialReader,
       });
       await client.watchSessionEnd({
-        agentType: 'codex',
-        codexInstallationId,
+        connectorInstallationId: codexInstallationId,
         nativeSessionId: event.sessionId,
         hostProcess,
       });
@@ -320,7 +336,7 @@ export async function handleUserPromptEvent(
 export async function evaluateUserPrompt(
   event: DeferredCodexContentHook,
   environment: HookBridgeEnvironment,
-): Promise<{ decision: ExchangePreflightResponse; contextText: string | null } | null> {
+): Promise<{ decision: AgentConnectorPreflightResponse; contextText: string | null } | null> {
   const codexInstallationId = readCodexInstallationId(environment.codexHome);
   if (codexInstallationId === null) {
     throw new CoreClientError(
@@ -328,27 +344,27 @@ export async function evaluateUserPrompt(
       'codex installation identity is unavailable',
     );
   }
-  return withCoreKickstart(
+  return withDesktopCoreAvailability(
     {
       dataDir: environment.dataDir,
       launchAgentPlistPath: environment.launchAgentPlistPath,
     },
     async () => {
-      const client = await CoreClient.connect({
+      const client = await AgentConnectorCoreClient.connect({
         dataDir: environment.dataDir,
-        credentialReader: environment.credentialReader,
+        credentialReader: environment.credentialReader ?? defaultCredentialReader(),
       });
-      const handshake = await client.bootstrapHandshake({
-        agentType: 'codex',
-        codexInstallationId,
+      const handshake = await client.bootstrap({
+        ...CODEX_CONNECTOR_IDENTITY,
+        connectorInstallationId: codexInstallationId,
         nativeSessionId: event.sessionId,
-        sessionStartSource: null,
+        lifecycleSource: null,
       });
       if (handshake.outcome !== 'CONNECTED' || handshake.bindingKeychainAccount === null) {
         return null;
       }
       let contextText: string | null = null;
-      const credentialReader = environment.credentialReader ?? readKeychainCredential;
+      const credentialReader = environment.credentialReader ?? defaultCredentialReader();
       const bindingSecret = await credentialReader(
         AGENT_BINDING_CREDENTIAL_SERVICE,
         handshake.bindingKeychainAccount,
@@ -359,10 +375,10 @@ export async function evaluateUserPrompt(
           'the binding secret is missing from the secure store',
         );
       }
-      const decision = await client.exchangePreflight(
+      const decision = await client.preflight(
         {
-          agentType: 'codex',
-          codexInstallationId,
+          ...CODEX_CONNECTOR_IDENTITY,
+          connectorInstallationId: codexInstallationId,
           nativeSessionId: event.sessionId,
           eventKind: event.kind,
           nativeTurnId: event.turnId,
@@ -390,10 +406,10 @@ export async function evaluateUserPrompt(
       // for a new user prompt. Failures degrade fail-open.
       if (decision.contextEligible && event.kind === 'USER_PROMPT_SUBMITTED') {
         try {
-          const delivery = await client.contextDelivery(
+          const delivery = await client.deliverContext(
             {
-              agentType: 'codex',
-              codexInstallationId,
+              ...CODEX_CONNECTOR_IDENTITY,
+              connectorInstallationId: codexInstallationId,
               nativeSessionId: event.sessionId,
               nativeTurnId: event.turnId,
               taskText: payload as string,
@@ -416,16 +432,21 @@ export async function evaluateUserPrompt(
       // Only an eligible event with real content crosses to the core; the
       // acceptance path re-checks everything and durably accepts it.
       if (decision.captureEligible && payload !== null && payload.length > 0) {
-        const acceptance = await client.exchangeEvent(
+        const acceptance = await client.event(
           {
-            schemaVersion: 1,
-            connectorType: 'codex',
-            codexInstallationId,
+            schemaVersion: 2,
+            ...CODEX_CONNECTOR_IDENTITY,
+            connectorInstallationId: codexInstallationId,
             nativeSessionId: event.sessionId,
             nativeTurnId: event.turnId,
             eventKind: event.kind,
+            role: event.kind === 'USER_PROMPT_SUBMITTED' ? 'USER' : 'ASSISTANT',
+            finality: event.kind === 'ASSISTANT_STOP_OBSERVED'
+              ? (event.stopHookActive ? 'CONTINUATION_REQUESTED' : 'TERMINAL')
+              : null,
             bridgeRequestId: environment.bridgeRequestId,
-            stopHookActive: event.kind === 'ASSISTANT_STOP_OBSERVED' ? event.stopHookActive : null,
+            cursor: null,
+            gap: null,
             cwdHint: event.cwd,
             payload,
             occurredAtMs: null,

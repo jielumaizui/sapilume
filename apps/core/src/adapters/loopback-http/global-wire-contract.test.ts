@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CONNECTOR_CONTRACT_VERSION,
-  ConnectorEventEnvelopeSchema,
-  ExchangePreflightRequestSchema,
-  ExchangePreflightResponseSchema,
-} from '@sapilume/contracts/connector-contract';
+  AGENT_CONNECTOR_CONTRACT_VERSION,
+  AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
+  AgentConnectorEventEnvelopeSchema,
+  AgentConnectorPreflightRequestSchema,
+  AgentConnectorPreflightResponseSchema,
+  agentConnectorCapabilityFingerprint,
+} from '@sapilume/contracts/agent-connector-contract';
 import {
   ContextPackExplanationResponseSchema,
   EvidenceAnswerQualificationStatusResponseSchema,
@@ -42,14 +44,20 @@ const currentReadModel = {
   lastErrorCode: null,
 } as const;
 
-describe('Project-free connector v13 wire', () => {
-  it('uses v13 without Project resolution fields', () => {
-    expect(CONNECTOR_CONTRACT_VERSION).toBe(13);
+const identity = {
+  agentType: 'codex',
+  surfaceId: 'tui',
+  connectorInstallationId: 'installation-1',
+  capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'tui' }),
+} as const;
+
+describe('Project-free multi-Agent connector wire', () => {
+  it('uses the shared v2 wire without Project resolution fields', () => {
+    expect(AGENT_CONNECTOR_CONTRACT_VERSION).toBe(14);
 
     expect(
-      ExchangePreflightRequestSchema.parse({
-        agentType: 'codex',
-        codexInstallationId: 'installation-1',
+      AgentConnectorPreflightRequestSchema.parse({
+        ...identity,
         nativeSessionId: 'session-1',
         eventKind: 'USER_PROMPT_SUBMITTED',
         nativeTurnId: 'turn-1',
@@ -58,8 +66,8 @@ describe('Project-free connector v13 wire', () => {
     ).not.toHaveProperty('projectHint');
 
     expect(
-      ExchangePreflightResponseSchema.parse({
-        contractVersion: 13,
+      AgentConnectorPreflightResponseSchema.parse({
+        contractVersion: 14,
         outcome: 'ELIGIBLE',
         captureEligible: true,
         contextEligible: true,
@@ -73,32 +81,54 @@ describe('Project-free connector v13 wire', () => {
 
   it('strictly rejects every legacy Project field', () => {
     const preflight = {
-      agentType: 'codex',
-      codexInstallationId: 'installation-1',
+      ...identity,
       nativeSessionId: 'session-1',
       eventKind: 'USER_PROMPT_SUBMITTED',
       nativeTurnId: 'turn-1',
       cwdHint: null,
     } as const;
-    expect(ExchangePreflightRequestSchema.safeParse({ ...preflight, projectHint: null }).success).toBe(false);
+    expect(AgentConnectorPreflightRequestSchema.safeParse({ ...preflight, projectHint: null }).success).toBe(false);
 
     const event = {
-      schemaVersion: 1,
-      connectorType: 'codex',
-      codexInstallationId: 'installation-1',
+      schemaVersion: 2,
+      ...identity,
       nativeSessionId: 'session-1',
       nativeTurnId: 'turn-1',
       eventKind: 'USER_PROMPT_SUBMITTED',
+      role: 'USER',
+      finality: null,
       bridgeRequestId: 'request-1',
+      cursor: null,
+      gap: null,
       cwdHint: null,
-      stopHookActive: null,
       payload: 'synthetic payload',
       occurredAtMs: 1,
       capturedAtMs: 2,
     } as const;
-    expect(ConnectorEventEnvelopeSchema.safeParse(event).success).toBe(true);
-    expect(ConnectorEventEnvelopeSchema.safeParse({ ...event, projectHint: null }).success).toBe(false);
-    expect(ConnectorEventEnvelopeSchema.safeParse({ ...event, projectId: 'legacy' }).success).toBe(false);
+    expect(AgentConnectorEventEnvelopeSchema.safeParse(event).success).toBe(true);
+    expect(AgentConnectorEventEnvelopeSchema.safeParse({ ...event, projectHint: null }).success).toBe(false);
+    expect(AgentConnectorEventEnvelopeSchema.safeParse({ ...event, projectId: 'legacy' }).success).toBe(false);
+  });
+
+  it('accepts the shared maximum UTF-8 payload and rejects one byte more', () => {
+    const event = {
+      schemaVersion: 2,
+      ...identity,
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'turn-1',
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      role: 'USER',
+      finality: null,
+      bridgeRequestId: 'request-payload-boundary',
+      cursor: null,
+      gap: null,
+      cwdHint: null,
+      occurredAtMs: null,
+      capturedAtMs: 1,
+    } as const;
+    const maximum = 'x'.repeat(AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES);
+    expect(AgentConnectorEventEnvelopeSchema.safeParse({ ...event, payload: maximum }).success).toBe(true);
+    expect(AgentConnectorEventEnvelopeSchema.safeParse({ ...event, payload: `${maximum}x` }).success).toBe(false);
   });
 
   it('freezes Project-free browser commands and global read surfaces', () => {

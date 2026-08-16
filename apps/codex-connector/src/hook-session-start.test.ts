@@ -5,7 +5,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
+import {
+  AGENT_CONNECTOR_CONTRACT_VERSION,
+  agentConnectorCapabilityFingerprint,
+} from '@sapilume/contracts/agent-connector-contract';
+import { CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION } from '@sapilume/contracts/codex-connector-extension-contract';
 import { CORE_UNINSTALL_MARKER_FILENAME } from '@sapilume/contracts/runtime-descriptor';
 import { deferCodexHookContent, parseCodexHookMetadata } from './codex-codec.js';
 import {
@@ -55,39 +59,48 @@ describe('hook bridge SessionStart handshake', () => {
           body: JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'),
         });
         const path = request.url ?? '';
-        const expectedCredentialHeader = path.startsWith('/internal/v1/bootstrap/')
+        if (path === '/internal/v2/agents/codex/session-end-watch') {
+          if (
+            request.headers['x-sapilume-connector-bootstrap'] !== TEST_CREDENTIAL ||
+            request.headers['x-sapilume-codex-extension-version'] !==
+              String(CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION)
+          ) {
+            response.writeHead(401).end(JSON.stringify({ error: { code: 'INVALID' } }));
+            return;
+          }
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({
+            extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
+            outcome: 'WATCHING',
+          }));
+          return;
+        }
+        const expectedCredentialHeader =
+          path === '/internal/v2/connector/bootstrap' ||
+          path === '/internal/v2/connector/session-ended'
           ? 'x-sapilume-connector-bootstrap'
           : 'x-sapilume-agent-binding';
         if (
           request.headers[expectedCredentialHeader] !== TEST_CREDENTIAL ||
-          request.headers['x-sapilume-contract-version'] !== String(CONNECTOR_CONTRACT_VERSION)
+          request.headers['x-sapilume-contract-version'] !== String(AGENT_CONNECTOR_CONTRACT_VERSION)
         ) {
           response.writeHead(401).end(JSON.stringify({ error: { code: 'INVALID' } }));
           return;
         }
         response.writeHead(200, { 'content-type': 'application/json' });
-        if (path === '/internal/v1/bootstrap/session-end-watch') {
+        if (path === '/internal/v2/connector/session-ended') {
           response.end(
             JSON.stringify({
-              contractVersion: CONNECTOR_CONTRACT_VERSION,
-              outcome: 'WATCHING',
-            }),
-          );
-          return;
-        }
-        if (path === '/internal/v1/bootstrap/session-ended') {
-          response.end(
-            JSON.stringify({
-              contractVersion: CONNECTOR_CONTRACT_VERSION,
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
               outcome: 'ENDED',
             }),
           );
           return;
         }
-        if (path === '/internal/v1/exchange/context/replay') {
+        if (path === '/internal/v2/connector/context/replay') {
           response.end(
             JSON.stringify({
-              contractVersion: CONNECTOR_CONTRACT_VERSION,
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
               outcome: 'PREPARED',
               contextText: 'frozen compact context',
               contextPackIdentity: 'context-pack-1',
@@ -104,7 +117,7 @@ describe('hook bridge SessionStart handshake', () => {
         }
         response.end(
           JSON.stringify({
-            contractVersion: CONNECTOR_CONTRACT_VERSION,
+            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
             outcome: 'CONNECTED',
             reasonCode: null,
             bindingKeychainAccount: 'binding-reg-1',
@@ -199,12 +212,14 @@ describe('hook bridge SessionStart handshake', () => {
     await reportSessionStart(sessionStartEvent(), environment());
 
     expect(received).toHaveLength(1);
-    expect(received[0]?.path).toBe('/internal/v1/bootstrap/handshake');
+    expect(received[0]?.path).toBe('/internal/v2/connector/bootstrap');
     expect(received[0]?.body).toEqual({
       agentType: 'codex',
-      codexInstallationId: 'codex-installation-xyz',
+      surfaceId: 'tui',
+      connectorInstallationId: 'codex-installation-xyz',
+      capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'tui' }),
       nativeSessionId: sessionStartEvent().sessionId,
-      sessionStartSource: 'startup',
+      lifecycleSource: 'STARTUP',
     });
   });
 
@@ -214,7 +229,7 @@ describe('hook bridge SessionStart handshake', () => {
     await expect(watchSessionEndForObservation(event, environment())).resolves.toBe(true);
 
     expect(received).toHaveLength(1);
-    expect(received[0]?.path).toBe('/internal/v1/bootstrap/session-end-watch');
+    expect(received[0]?.path).toBe('/internal/v2/agents/codex/session-end-watch');
     expect(received[0]?.body).toMatchObject({
       nativeSessionId: event.sessionId,
       hostProcess: { pid: 300, startedAt: 'Wed Aug 6 05:20:00 2026' },
@@ -225,10 +240,12 @@ describe('hook bridge SessionStart handshake', () => {
     await reportSessionEnd(sessionEndEvent(), environment());
 
     expect(received).toHaveLength(1);
-    expect(received[0]?.path).toBe('/internal/v1/bootstrap/session-ended');
+    expect(received[0]?.path).toBe('/internal/v2/connector/session-ended');
     expect(received[0]?.body).toEqual({
       agentType: 'codex',
-      codexInstallationId: 'codex-installation-xyz',
+      surfaceId: 'tui',
+      connectorInstallationId: 'codex-installation-xyz',
+      capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'tui' }),
       nativeSessionId: sessionEndEvent().sessionId,
       reason: sessionEndEvent().reason,
     });
@@ -240,10 +257,9 @@ describe('hook bridge SessionStart handshake', () => {
     await expect(watchSessionEndForObservation(event, environment())).resolves.toBe(true);
 
     expect(received).toHaveLength(1);
-    expect(received[0]?.path).toBe('/internal/v1/bootstrap/session-end-watch');
+    expect(received[0]?.path).toBe('/internal/v2/agents/codex/session-end-watch');
     expect(received[0]?.body).toEqual({
-      agentType: 'codex',
-      codexInstallationId: 'codex-installation-xyz',
+      connectorInstallationId: 'codex-installation-xyz',
       nativeSessionId: event.sessionId,
       hostProcess: {
         pid: 300,
@@ -259,8 +275,8 @@ describe('hook bridge SessionStart handshake', () => {
     await expect(watchSessionEndForObservation(event, environment())).resolves.toBe(true);
 
     expect(received.map((request) => request.path)).toEqual([
-      '/internal/v1/bootstrap/session-end-watch',
-      '/internal/v1/bootstrap/session-end-watch',
+      '/internal/v2/agents/codex/session-end-watch',
+      '/internal/v2/agents/codex/session-end-watch',
     ]);
   });
 
@@ -280,12 +296,14 @@ describe('hook bridge SessionStart handshake', () => {
 
     expect(contextText).toBe('frozen compact context');
     expect(received.map((request) => request.path)).toEqual([
-      '/internal/v1/bootstrap/handshake',
-      '/internal/v1/exchange/context/replay',
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/context/replay',
     ]);
     expect(received[1]?.body).toEqual({
       agentType: 'codex',
-      codexInstallationId: 'codex-installation-xyz',
+      surfaceId: 'tui',
+      connectorInstallationId: 'codex-installation-xyz',
+      capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'tui' }),
       nativeSessionId: sessionStartEvent('compact').sessionId,
     });
   });
@@ -332,7 +350,7 @@ const server = createServer((req, res) => {
     appendFileSync(${JSON.stringify(stubLog)}, body + '\\n');
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({
-      contractVersion: ${CONNECTOR_CONTRACT_VERSION}, outcome: 'CONNECTED', reasonCode: null,
+      contractVersion: ${AGENT_CONNECTOR_CONTRACT_VERSION}, outcome: 'CONNECTED', reasonCode: null,
       bindingKeychainAccount: 'binding-reg-1', sessionGeneration: 1,
       preference: 'enabled',
     }));
@@ -376,8 +394,9 @@ server.listen(${port}, '127.0.0.1', () => {
     expect(stubRequests).toHaveLength(1);
     expect(JSON.parse(stubRequests[0] as string)).toMatchObject({
       agentType: 'codex',
-      codexInstallationId: 'codex-installation-xyz',
-      sessionStartSource: 'startup',
+      surfaceId: 'tui',
+      connectorInstallationId: 'codex-installation-xyz',
+      lifecycleSource: 'STARTUP',
     });
     server = createServer(); // placeholder for afterEach
   });

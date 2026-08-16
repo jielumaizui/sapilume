@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { SessionEndedRequest, SessionEndWatchRequest } from '@sapilume/contracts/connector-contract';
+import type { CodexSessionEndWatchRequest } from '@sapilume/contracts/codex-connector-extension-contract';
 import { SessionEndWatcher, type ProcessStartMarkerProbe } from './codex-session-end-watcher.js';
 
 class FakeProbe implements ProcessStartMarkerProbe {
@@ -21,9 +21,8 @@ class FakeProbe implements ProcessStartMarkerProbe {
   }
 }
 
-const REQUEST: SessionEndWatchRequest = {
-  agentType: 'codex',
-  codexInstallationId: 'installation-1',
+const REQUEST: CodexSessionEndWatchRequest = {
+  connectorInstallationId: 'installation-1',
   nativeSessionId: 'session-1',
   hostProcess: { pid: 123, startedAt: 'start-a' },
 };
@@ -31,7 +30,7 @@ const REQUEST: SessionEndWatchRequest = {
 function harness() {
   const probe = new FakeProbe();
   probe.markers.set(123, 'start-a');
-  const ended: SessionEndedRequest[] = [];
+  const ended: Array<{ connectorInstallationId: string; nativeSessionId: string; reason: string }> = [];
   const watcher = new SessionEndWatcher(probe, 10_000, 2, (request) => {
     ended.push(request);
   });
@@ -51,8 +50,7 @@ describe('SessionEndWatcher', () => {
     await watcher.pollNow();
     expect(ended).toEqual([
       {
-        agentType: 'codex',
-        codexInstallationId: 'installation-1',
+        connectorInstallationId: 'installation-1',
         nativeSessionId: 'session-1',
         reason: 'codex_host_process_exited',
       },
@@ -78,7 +76,7 @@ describe('SessionEndWatcher', () => {
     const { probe, ended, watcher } = harness();
     await watcher.register(REQUEST);
     probe.markers.set(456, 'start-b');
-    const replacement: SessionEndWatchRequest = {
+    const replacement: CodexSessionEndWatchRequest = {
       ...REQUEST,
       hostProcess: { pid: 456, startedAt: 'start-b' },
     };

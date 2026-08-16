@@ -4,9 +4,17 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./connector-contract": {
-      "types": "./src/connector-contract.ts",
-      "import": "./dist/connector-contract.js"
+    "./agent-connector-contract": {
+      "types": "./src/agent-connector-contract.ts",
+      "import": "./dist/agent-connector-contract.js"
+    },
+    "./codex-connector-extension-contract": {
+      "types": "./src/codex-connector-extension-contract.ts",
+      "import": "./dist/codex-connector-extension-contract.js"
+    },
+    "./claude-code-connector-extension-contract": {
+      "types": "./src/claude-code-connector-extension-contract.ts",
+      "import": "./dist/claude-code-connector-extension-contract.js"
     },
     "./runtime-descriptor": {
       "types": "./src/runtime-descriptor.ts",

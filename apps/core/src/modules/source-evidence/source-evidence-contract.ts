@@ -205,6 +205,8 @@ export interface ConnectorEventIdentity {
 export interface SourceConnectorAcceptanceInput extends ConnectorEventIdentity {
   readonly origin: ConversationOrigin;
   readonly bridgeRequestId: string;
+  readonly nativeCursor?: string | null;
+  readonly continuityGap?: { readonly code: string; readonly afterCursor: string | null } | null;
   readonly agentSessionGeneration: number;
   readonly permissionGeneration: number;
   readonly deletionGenerationObserved: number;
@@ -221,6 +223,8 @@ export interface SourceConnectorTurnRecord extends ConnectorEventIdentity {
   readonly connectorTurnId: string;
   readonly inboxId: string | null;
   readonly origin: ConversationOrigin;
+  readonly nativeCursor: string | null;
+  readonly continuityGap: { readonly code: string; readonly afterCursor: string | null } | null;
   readonly agentSessionGeneration: number;
   readonly permissionGeneration: number;
   readonly deletionGenerationObserved: number;

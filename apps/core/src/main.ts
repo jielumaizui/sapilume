@@ -22,6 +22,8 @@ import {
 } from './adapters/codex/codex-plugin-installer.js';
 import { ProcessCodexCliRunner } from './adapters/codex/codex-cli-process.js';
 import { FileCodexPluginProbe } from './adapters/codex/codex-plugin-probe.js';
+import { ClaudeCodeHookInstaller } from './adapters/claude-code/claude-code-hook-installer.js';
+import { CLAUDE_CODE_AGENT_TYPE, CODEX_AGENT_TYPE } from './modules/user-control/agent-catalog.js';
 import { MacosCoreLauncher, ProcessLaunchctlRunner } from './platform/macos-launcher.js';
 import { config } from './config.js';
 import {
@@ -35,12 +37,12 @@ import {
   agentBindingCredentialAccount,
   bootstrapCredentialAccount,
 } from '@sapilume/contracts/credential-account';
-import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
+import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
+import { CLAUDE_CODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/claude-code-connector-extension-contract';
 import {
   CODEX_MARKETPLACE_NAME,
   CODEX_PLUGIN_ID,
 } from './adapters/codex/codex-plugin-identity.js';
-import { CODEX_AGENT_TYPE } from './modules/user-control/agent-catalog.js';
 import {
   CONNECTOR_BOOTSTRAP_SERVICE,
   CONTROL_CENTER_BOOTSTRAP_SERVICE,
@@ -175,9 +177,9 @@ function usage(): string {
     '  sapilume open   [--data-dir DIR]',
     '  sapilume doctor [--data-dir DIR]',
     '  sapilume restore --backup FILE [--data-dir DIR]',
-    '  sapilume install [--data-dir DIR]',
-    '  sapilume repair [--data-dir DIR]',
-    '  sapilume uninstall [--data-dir DIR]',
+    '  sapilume install [--data-dir DIR]    (macOS)',
+    '  sapilume repair [--data-dir DIR]     (macOS)',
+    '  sapilume uninstall [--data-dir DIR]  (macOS)',
     '  sapilume dev reset-test-data --data-dir DIR --plan',
     '  sapilume dev reset-test-data --data-dir DIR --execute --plan-digest SHA256',
   ].join('\n');
@@ -276,16 +278,43 @@ export function executeRestoreCommand(
   });
 }
 
+/**
+ * Core lifecycle ownership is currently a macOS LaunchAgent. Reject before
+ * resolving the layout or constructing any installer so unsupported hosts
+ * cannot mutate an Agent configuration and then fail at launchctl.
+ */
+export function assertInstallLifecyclePlatformSupported(
+  runtimePlatform: NodeJS.Platform = process.platform,
+): void {
+  if (runtimePlatform !== 'darwin') {
+    throw new Error(
+      'SAPILUME_INSTALL_LIFECYCLE_UNSUPPORTED_PLATFORM: install, repair, and uninstall require macOS; no Agent configuration was changed.',
+    );
+  }
+}
+
 /** Builds the production installer for the resolved layout. */
 function buildInstaller(
   layout: InstallLayout,
   platform: PlatformAdapter,
 ): SapilumeInstaller {
+  const claudeCodeHooks = new ClaudeCodeHookInstaller(layout.claudeCodeHome, {
+    nodePath: layout.nodePath,
+    bridgeMainPath: layout.claudeCodeBridgeMainPath,
+  });
   return new SapilumeInstaller(layout, {
     launcher: new MacosCoreLauncher(
       { plistPath: layout.launcherPlistPath, label: layout.launcherLabel },
       new ProcessLaunchctlRunner(config.launchctlTimeoutMs.value),
     ),
+    claudeCodeHooks: {
+      agentType: CLAUDE_CODE_AGENT_TYPE,
+      claudeDir: layout.claudeCodeHome,
+      bridgeMainPath: layout.claudeCodeBridgeMainPath,
+      installOrRepair: () => claudeCodeHooks.installOrRepair(),
+      uninstall: () => claudeCodeHooks.uninstall(),
+      residue: () => claudeCodeHooks.residue(),
+    },
     pluginInstaller: new CodexPluginInstaller(
       {
         templatesDir: layout.templatesDir,
@@ -308,10 +337,12 @@ export function executeInstallCommand(
   flags: CliFlags,
   platform: PlatformAdapter,
 ): Promise<void> {
+  assertInstallLifecyclePlatformSupported();
   return buildInstaller(resolveInstallLayout(process.env, flags.dataDir), platform).install();
 }
 
 export function executeRepairCommand(flags: CliFlags, platform: PlatformAdapter): Promise<void> {
+  assertInstallLifecyclePlatformSupported();
   return buildInstaller(resolveInstallLayout(process.env, flags.dataDir), platform).repair();
 }
 
@@ -319,6 +350,7 @@ export function executeUninstallCommand(
   flags: CliFlags,
   platform: PlatformAdapter,
 ): Promise<void> {
+  assertInstallLifecyclePlatformSupported();
   return buildInstaller(resolveInstallLayout(process.env, flags.dataDir), platform).uninstall();
 }
 
@@ -392,6 +424,7 @@ async function commandInstallLifecycle(
   command: 'install' | 'repair' | 'uninstall',
   flags: CliFlags,
 ): Promise<void> {
+  assertInstallLifecyclePlatformSupported();
   const platform = new MacosPlatformAdapter();
   const layout = resolveInstallLayout(process.env, flags.dataDir);
   console.log(formatInstallLifecycleTargets(command, layout));
@@ -399,15 +432,15 @@ async function commandInstallLifecycle(
     await executeInstallCommand(flags, platform);
     console.log(
       'Sapilume installed: Codex plugin registered and the core LaunchAgent loaded. ' +
-        'The Control Center opens once automatically on the first core start; hook trust completes in Codex itself.',
+        'Claude Code Hooks are installed, and the Control Center opens once automatically on the first core start; hook trust completes in Codex itself.',
     );
   } else if (command === 'repair') {
     await executeRepairCommand(flags, platform);
-    console.log('Sapilume repair complete: plugin and LaunchAgent verified or restored.');
+    console.log('Sapilume repair complete: Codex plugin, Claude Code Hooks, and LaunchAgent verified or restored.');
   } else {
     await executeUninstallCommand(flags, platform);
     console.log(
-      'Sapilume uninstalled: LaunchAgent and Codex plugin removed. Your data directory was kept.',
+      'Sapilume uninstalled: LaunchAgent, Codex plugin, and Sapilume-owned Claude Code Hooks removed. Your data directory was kept.',
     );
   }
 }
@@ -419,6 +452,7 @@ export function formatInstallLifecycleTargets(
 ): string {
   const bootstrapAccount = bootstrapCredentialAccount(layout.dataDir);
   const bindingAccount = agentBindingCredentialAccount(layout.dataDir, CODEX_AGENT_TYPE);
+  const claudeBindingAccount = agentBindingCredentialAccount(layout.dataDir, CLAUDE_CODE_AGENT_TYPE);
   const bootstrapAction = command === 'uninstall' ? 'delete' : 'core start creates or verifies';
   const bindingAction =
     command === 'uninstall' ? 'delete' : 'verified Codex Hook binding may create or verify';
@@ -432,12 +466,16 @@ export function formatInstallLifecycleTargets(
     `- Codex profile: ${layout.codexHome}`,
     `- Codex marketplace: ${CODEX_MARKETPLACE_NAME} -> ${join(layout.dataDir, 'codex-marketplace')}`,
     `- Codex plugin: ${CODEX_PLUGIN_ID}`,
+    `- Claude Code profile: ${layout.claudeCodeHome}`,
+    `- Claude Code Hook entries: ${join(layout.claudeCodeHome, 'settings.json')} (SessionStart · UserPromptSubmit · SessionEnd only)`,
+    `- Claude Code installation identity: ${join(layout.claudeCodeHome, CLAUDE_CODE_INSTALLATION_ID_FILENAME)}`,
     `- LaunchAgent: ${layout.launcherLabel} -> ${layout.launcherPlistPath}`,
     `- Keychain ${bootstrapAction}: ${CONTROL_CENTER_BOOTSTRAP_SERVICE} / ${bootstrapAccount}`,
     `- Keychain ${bootstrapAction}: ${CONNECTOR_BOOTSTRAP_SERVICE} / ${bootstrapAccount}`,
     `- Keychain ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${bindingAccount}`,
+    `- Keychain ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${claudeBindingAccount}`,
     `- Keychain preserved: ${BACKUP_KEY_SERVICE} / ${BACKUP_KEY_ACCOUNT} (keeps existing backups restorable)`,
-    `- Runtime references (read-only): node ${layout.nodePath} · core ${layout.coreMainPath} · bridge ${layout.bridgeMainPath} · templates ${layout.templatesDir}`,
+    `- Runtime references (read-only): node ${layout.nodePath} · core ${layout.coreMainPath} · Codex bridge ${layout.bridgeMainPath} · Claude bridge ${layout.claudeCodeBridgeMainPath} · templates ${layout.templatesDir}`,
   ].join('\n');
 }
 

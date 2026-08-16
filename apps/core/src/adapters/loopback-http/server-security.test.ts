@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AGENT_CONNECTOR_WIRE_MAX_BYTES } from '@sapilume/contracts/agent-connector-contract';
 import { openDatabase } from '../sqlite/database.js';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../../composition/root.js';
@@ -78,6 +79,33 @@ describe('Control Center loopback HTTP boundary', () => {
     expect(() => buildControlCenterServer({
       host: '0.0.0.0',
     } as ControlCenterServerOptions)).toThrow(NonLoopbackBindRejected);
+  });
+
+  it('rejects a connector body above the shared wire budget before route processing', async () => {
+    const fixture = makeFixture();
+    const core = await startCore({
+      dataDir: fixture.dataDir,
+      uiDir: fixture.uiDir,
+      platform: fixture.platform,
+      port: await freePort(),
+      autoOpen: false,
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+    });
+    runningCores.push(core);
+
+    const result = await http({
+      port: core.port,
+      path: '/internal/v2/connector/events',
+      method: 'POST',
+      headers: {
+        host: `127.0.0.1:${core.port}`,
+        'content-type': 'application/json',
+        'x-sapilume-contract-version': '14',
+      },
+      body: JSON.stringify({ payload: 'x'.repeat(AGENT_CONNECTOR_WIRE_MAX_BYTES) }),
+    });
+    expect(result.status).toBe(413);
   });
 
   it('enforces Host, static containment, browser isolation and immutable asset policy', async () => {

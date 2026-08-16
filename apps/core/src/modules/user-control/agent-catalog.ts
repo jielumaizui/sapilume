@@ -1,4 +1,4 @@
-import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 import {
   agentTypeId,
   type AgentTypeId,
@@ -111,19 +111,18 @@ function surface(
 }
 
 export const CODEX_AGENT_TYPE = agentTypeId('codex');
+export const CLAUDE_CODE_AGENT_TYPE = agentTypeId('claude-code');
 
 export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
   {
-    agentType: agentTypeId('claude-code'),
+    agentType: CLAUDE_CODE_AGENT_TYPE,
     displayName: 'Claude Code',
     surfaces: [surface('tui', 'TUI', [
       ...exactEvidence('2.1.231', 'IMPLEMENTED_VERIFICATION_PENDING', MACOS, [
-        'FULL_ADAPTER_PENDING',
-      ]),
+      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
       ...exactEvidence('2.1.231', 'IMPLEMENTED_VERIFICATION_PENDING', WINDOWS, [
-        'FULL_ADAPTER_PENDING',
         'WINDOWS_REAL_VALIDATION_PENDING',
-      ]),
+      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
     ])],
   },
   {
@@ -132,14 +131,14 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     surfaces: [surface('tui', 'TUI', [
       ...exactEvidence('0.147.0', 'IMPLEMENTED_VERIFICATION_PENDING', MACOS, [
         'HISTORY_VERSION_PINNED',
-      ], String(CONNECTOR_CONTRACT_VERSION)),
+      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
       ...exactEvidence('0.147.0', 'IMPLEMENTED_VERIFICATION_PENDING', WINDOWS, [
         'HISTORY_VERSION_PINNED',
         'WINDOWS_REAL_VALIDATION_PENDING',
-      ], String(CONNECTOR_CONTRACT_VERSION)),
+      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
       ...exactEvidence('0.147.0', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', LINUX, [
         'HISTORY_VERSION_PINNED',
-      ], String(CONNECTOR_CONTRACT_VERSION)),
+      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
     ])],
   },
   {

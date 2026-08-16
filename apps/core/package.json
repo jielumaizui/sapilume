@@ -76,6 +76,7 @@
   },
   "dependencies": {
     "@fastify/multipart": "^9.4.0",
+    "@sapilume/agent-connector-bridge": "workspace:*",
     "@sapilume/contracts": "workspace:*",
     "better-sqlite3": "^12.4.1",
     "fast-xml-parser": "5.10.1",

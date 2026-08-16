@@ -1,6 +1,7 @@
 import {
   appendGapMarker,
   canonicalUrl,
+  agentCard,
   chromium,
   dataDir,
   expect,
@@ -304,15 +305,15 @@ test('global routing and Agent state remain coherent across pages and a Core res
   await expect(page.getByText('Global', { exact: true })).toBeVisible();
 
   await navigateTo(page, '/agents');
-  await page.getByRole('button', { name: 'Disable', exact: true }).click();
+  await agentCard(page, 'codex').getByRole('button', { name: 'Disable', exact: true }).click();
   await page.getByRole('button', { name: 'Re-detect', exact: true }).click();
-  const details = page.getByRole('button', { name: 'View details', exact: true }).first();
+  const details = agentCard(page, 'codex').getByRole('button', { name: 'View details', exact: true });
   await details.click();
   await expect(page.getByRole('dialog', { name: 'Codex details' })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(new URL('/agents', canonicalUrl).href);
   await page.reload();
-  await expect(page.getByText('Disabled', { exact: true })).toBeVisible();
+  await expect(agentCard(page, 'codex').getByText('Disabled', { exact: true })).toBeVisible();
 
   await navigateTo(page, '/data-privacy');
   await expect(page.getByText('Off', { exact: true })).toHaveCount(6);
@@ -342,9 +343,9 @@ test('global routing and Agent state remain coherent across pages and a Core res
   await expect(page.getByText('Cognition space', { exact: true })).toBeVisible();
   await expect(page.getByText('Global', { exact: true })).toBeVisible();
   await navigateTo(page, '/agents');
-  await expect(page.getByText('Disabled', { exact: true })).toBeVisible();
+  await expect(agentCard(page, 'codex').getByText('Disabled', { exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Enable', exact: true }).click();
+  await agentCard(page, 'codex').getByRole('button', { name: 'Enable', exact: true }).click();
   await context.close();
 });
 
@@ -412,7 +413,7 @@ test('desktop layout matrix stays intact across widths, languages and themes', a
 
       if (configurationIndex === 0 && (width === 1024 || width === 1920)) {
         await navigateTo(page, '/agents');
-        await page.getByRole('button', { name: 'View details', exact: true }).first().click();
+        await agentCard(page, 'codex').getByRole('button', { name: 'View details', exact: true }).click();
         await expect(page.getByRole('dialog', { name: 'Codex details' })).toBeVisible();
         await expectInspectorGeometry(page, `${width}px`);
         await expectLayoutIntegrity(page, `${width}px Inspector`);

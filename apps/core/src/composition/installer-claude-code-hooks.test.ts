@@ -1,0 +1,152 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { CLAUDE_CODE_AGENT_TYPE, CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
+import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
+import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
+import {
+  ExternalChangeInventory,
+  InstallerUninstallIncomplete,
+  SapilumeInstaller,
+  type ClaudeCodeHookInstallPort,
+  type CoreSupervision,
+  type InstallerPorts,
+  type PluginInstallPort,
+} from './installer.js';
+import type { InstallLayout } from './install-layout.js';
+import { codexPluginTemplatesDir } from './paths.js';
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+});
+
+function makeLayout(): InstallLayout {
+  const homeDir = mkdtempSync(join(tmpdir(), 'sapilume-claude-hooks-'));
+  tempDirs.push(homeDir);
+  const runtimeDir = join(homeDir, 'runtime');
+  mkdirSync(runtimeDir, { recursive: true });
+  const bridgeMainPath = join(runtimeDir, 'bridge-main.js');
+  writeFileSync(join(runtimeDir, 'core-main.js'), '// core');
+  writeFileSync(bridgeMainPath, '// bridge');
+  return {
+    homeDir,
+    dataDir: join(homeDir, 'Library', 'Application Support', 'Sapilume'),
+    codexHome: join(homeDir, '.codex'),
+    claudeCodeHome: join(homeDir, '.claude'),
+    nodePath: process.execPath,
+    coreMainPath: join(runtimeDir, 'core-main.js'),
+    bridgeMainPath,
+    claudeCodeBridgeMainPath: bridgeMainPath,
+    templatesDir: codexPluginTemplatesDir,
+    launcherLabel: 'com.sapilume.core',
+    launcherPlistPath: join(homeDir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist'),
+  };
+}
+
+class FakeClaudeCodeHooks implements ClaudeCodeHookInstallPort {
+  readonly agentType = CLAUDE_CODE_AGENT_TYPE;
+  readonly calls: string[] = [];
+  residualAfterUninstall: readonly string[] = [];
+  private installed = false;
+
+  constructor(readonly claudeDir: string, readonly bridgeMainPath: string) {}
+
+  async installOrRepair(): Promise<string> {
+    this.calls.push('installOrRepair');
+    this.installed = true;
+    return 'claude-installation-id';
+  }
+
+  uninstall(): void {
+    this.calls.push('uninstall');
+    this.installed = false;
+  }
+
+  residue(): readonly string[] {
+    return this.installed ? ['settings.json:SessionStart'] : this.residualAfterUninstall;
+  }
+}
+
+function makePorts(layout: InstallLayout): InstallerPorts {
+  let installedPlist: string | null = null;
+  const launcher: CoreLauncher = {
+    plistPath: layout.launcherPlistPath,
+    label: layout.launcherLabel,
+    renderPlist: (descriptor: CoreLaunchDescriptor) => JSON.stringify(descriptor),
+    readInstalledPlist: () => installedPlist,
+    install: async (descriptor) => { installedPlist = JSON.stringify(descriptor); },
+    kickstart: async () => {},
+    unload: async () => { installedPlist = null; },
+    removePlist: () => { installedPlist = null; },
+    uninstall: async () => { installedPlist = null; },
+    isLoaded: async () => installedPlist !== null,
+    loadedPid: async () => installedPlist === null ? null : 4242,
+  };
+  const pluginInstaller: PluginInstallPort = {
+    agentType: CODEX_AGENT_TYPE,
+    install: async () => ({}),
+    uninstall: async () => {},
+  };
+  const supervision: CoreSupervision = {
+    waitUntilHealthy: async () => {},
+    waitUntilDown: async () => {},
+    healthyCorePid: async () => 4242,
+  };
+  return {
+    launcher,
+    pluginInstaller,
+    supervision,
+    credentials: new InMemorySecureCredentialStore(),
+    probePlugin: async () => ({
+      marketplaceRegistered: false,
+      marketplaceSource: null,
+      pluginRegistered: false,
+      cachePresent: false,
+      pluginInstalled: false,
+      pluginEnabled: false,
+      installedVersion: null,
+      mcpServerConfigured: false,
+      definitionDigest: null,
+      error: null,
+    }),
+  };
+}
+
+describe('SapilumeInstaller Claude Code Hook lifecycle', () => {
+  it('journals install and repair, then removes the exact Hook inventory after a clean uninstall', async () => {
+    const layout = makeLayout();
+    const ports = makePorts(layout);
+    const hooks = new FakeClaudeCodeHooks(layout.claudeCodeHome, layout.claudeCodeBridgeMainPath);
+    ports.claudeCodeHooks = hooks;
+    const installer = new SapilumeInstaller(layout, ports);
+
+    await installer.install();
+    expect(ExternalChangeInventory.load(layout.dataDir).list().map((entry) => entry.kind).sort()).toEqual([
+      'claude-code-hooks', 'claude-code-installation-identity', 'codex-marketplace', 'codex-plugin', 'core-launch-agent',
+    ]);
+    await installer.repair();
+    await installer.uninstall();
+
+    expect(hooks.calls).toEqual(['installOrRepair', 'installOrRepair', 'uninstall']);
+    expect(ExternalChangeInventory.load(layout.dataDir).list()).toEqual([]);
+  });
+
+  it('retains both Hook inventory entries when uninstall cannot prove zero residue', async () => {
+    const layout = makeLayout();
+    const ports = makePorts(layout);
+    const hooks = new FakeClaudeCodeHooks(layout.claudeCodeHome, layout.claudeCodeBridgeMainPath);
+    ports.claudeCodeHooks = hooks;
+    const installer = new SapilumeInstaller(layout, ports);
+    await installer.install();
+    hooks.residualAfterUninstall = ['settings.json:SessionEnd'];
+
+    const failure = await installer.uninstall().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(InstallerUninstallIncomplete);
+    const remaining = ExternalChangeInventory.load(layout.dataDir).list().map(({ kind }) => kind);
+    expect(remaining).toContain('claude-code-hooks');
+    expect(remaining).toContain('claude-code-installation-identity');
+  });
+});

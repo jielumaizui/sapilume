@@ -167,8 +167,8 @@ test('dependency cycle detector treats a self import as an SCC', () => {
 
 test('workspace export resolver maps cross-package imports to production source files', () => {
   const targets = workspaceExportTargets();
-  assert.match(targets.get('@sapilume/contracts/connector-contract') ?? '', /packages\/contracts\/src\/connector-contract\.ts$/);
-  assert.match(targets.get('@sapilume/core/control-center-contract') ?? '', /apps\/core\/src\/adapters\/loopback-http\/control-center-contract\.ts$/);
+  assert.match(targets.get('@sapilume/contracts/agent-connector-contract') ?? '', /packages\/contracts\/src\/agent-connector-contract\.ts$/);
+  assert.match(targets.get('@sapilume/contracts/codex-connector-extension-contract') ?? '', /packages\/contracts\/src\/codex-connector-extension-contract\.ts$/);
 });
 
 test('blueprint checksum parser rejects an empty denominator and parent traversal', () => {

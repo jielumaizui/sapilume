@@ -4,6 +4,7 @@ import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor'
 import {
   codexPluginTemplatesDir,
   corePackageDir,
+  defaultClaudeCodeBridgeMainPath,
   defaultCodexBridgeMainPath,
 } from './paths.js';
 
@@ -11,9 +12,11 @@ export interface InstallLayout {
   readonly homeDir: string;
   readonly dataDir: string;
   readonly codexHome: string;
+  readonly claudeCodeHome: string;
   readonly nodePath: string;
   readonly coreMainPath: string;
   readonly bridgeMainPath: string;
+  readonly claudeCodeBridgeMainPath: string;
   readonly templatesDir: string;
   readonly launcherLabel: string;
   readonly launcherPlistPath: string;
@@ -47,13 +50,19 @@ export function resolveInstallLayout(
     'data directory',
   );
   const codexHome = absoluteLayoutPath(env['CODEX_HOME'] ?? join(homeDir, '.codex'), 'CODEX_HOME');
+  const claudeCodeHome = absoluteLayoutPath(
+    env['CLAUDE_CONFIG_DIR'] ?? join(homeDir, '.claude'),
+    'CLAUDE_CONFIG_DIR',
+  );
   return {
     homeDir,
     dataDir,
     codexHome,
+    claudeCodeHome,
     nodePath: process.execPath,
     coreMainPath: join(corePackageDir, 'dist', 'main.js'),
     bridgeMainPath: defaultCodexBridgeMainPath,
+    claudeCodeBridgeMainPath: defaultClaudeCodeBridgeMainPath,
     templatesDir: codexPluginTemplatesDir,
     launcherLabel: CORE_LAUNCHER_LABEL,
     launcherPlistPath: join(homeDir, 'Library', 'LaunchAgents', `${CORE_LAUNCHER_LABEL}.plist`),

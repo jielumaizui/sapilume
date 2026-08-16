@@ -1,0 +1,60 @@
+name: P2 Claude Code Windows
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/p2-claude-code-windows.yml'
+      - 'apps/core/src/main.ts'
+      - 'apps/claude-code-connector/**'
+      - 'apps/core/src/adapters/claude-code/**'
+      - 'apps/core/src/adapters/agent-connector/**'
+      - 'apps/core/src/adapters/loopback-http/agent-connector-routes*'
+      - 'packages/agent-connector-bridge/**'
+      - 'packages/contracts/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  claude-code-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - windows-2022
+          - windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      SAPILUME_ALLOW_WINDOWS_CI: '1'
+      CLAUDE_CONFIG_DIR: ${{ runner.temp }}/sapilume-claude-config
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.30.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: npm install --global @anthropic-ai/claude-code@2.1.231
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm --filter @sapilume/claude-code-connector test
+      - name: Claude Code Windows native adapter matrix
+        run: >-
+          pnpm --filter @sapilume/core exec vitest run
+          src/adapters/claude-code/claude-code-hook-installer.test.ts
+          src/adapters/claude-code/claude-code-conversation-history-reader.test.ts
+          src/adapters/claude-code/claude-code-native-history-source.test.ts
+          src/adapters/claude-code/platform/claude-code-windows-ci.integration.test.ts
+          src/adapters/agent-connector/agent-connector-binding.integration.test.ts
+          src/adapters/agent-connector/agent-connector-gap-projection.test.ts
+          src/adapters/loopback-http/agent-connector-routes.test.ts
+          src/main.test.ts
+          src/architecture/p2-agent-adapter-boundaries.test.ts
+          src/architecture/import-cycles.test.ts

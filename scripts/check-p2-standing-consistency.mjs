@@ -12,9 +12,9 @@ const blueprintRoot = process.env.SAPILUME_BLUEPRINT_ROOT
 const readProduct = (path) => readFileSync(resolve(repoRoot, path), 'utf8');
 const readBlueprint = (path) => readFileSync(resolve(blueprintRoot, path), 'utf8');
 
-const connectorSource = readProduct('packages/contracts/src/connector-contract.ts');
-const connectorMatch = connectorSource.match(/CONNECTOR_CONTRACT_VERSION\s*=\s*(\d+)/u);
-if (!connectorMatch) throw new Error('CONNECTOR_CONTRACT_VERSION is missing');
+const connectorSource = readProduct('packages/contracts/src/agent-connector-contract.ts');
+const connectorMatch = connectorSource.match(/AGENT_CONNECTOR_CONTRACT_VERSION\s*=\s*(\d+)/u);
+if (!connectorMatch) throw new Error('AGENT_CONNECTOR_CONTRACT_VERSION is missing');
 
 const snapshot = {
   manifest: JSON.parse(readBlueprint('manifest.json')),
@@ -25,6 +25,12 @@ const snapshot = {
     .map(Number)
     .sort((left, right) => left - right),
   connectorVersion: Number(connectorMatch[1]),
+  connectorRuntime: {
+    sharedContract: connectorSource,
+    genericRoutes: readProduct('apps/core/src/adapters/loopback-http/agent-connector-routes.ts'),
+    codexHook: readProduct('apps/codex-connector/src/hook-main.ts'),
+    claudeCodeHook: readProduct('apps/claude-code-connector/src/hook-main.ts'),
+  },
   currentDocuments: {
     productReadme: readProduct('README.md'),
     productAgents: readProduct('AGENTS.md'),

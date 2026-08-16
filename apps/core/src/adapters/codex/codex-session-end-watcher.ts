@@ -1,9 +1,8 @@
 import {
-  CONNECTOR_CONTRACT_VERSION,
-  type SessionEndedRequest,
-  type SessionEndWatchRequest,
-  type SessionEndWatchResponse,
-} from '@sapilume/contracts/connector-contract';
+  CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
+  type CodexSessionEndWatchRequest,
+  type CodexSessionEndWatchResponse,
+} from '@sapilume/contracts/codex-connector-extension-contract';
 
 export interface ProcessStartMarkerProbe {
   /** One bounded platform read for every currently watched PID. */
@@ -38,19 +37,16 @@ export class SessionEndWatcherClosed extends Error {
 }
 
 interface SessionWatch {
-  readonly request: SessionEndWatchRequest;
+  readonly request: CodexSessionEndWatchRequest;
 }
 
 function watchKey(
-  request: Pick<
-    SessionEndWatchRequest,
-    'agentType' | 'codexInstallationId' | 'nativeSessionId'
-  >,
+  request: Pick<CodexSessionEndWatchRequest, 'connectorInstallationId' | 'nativeSessionId'>,
 ): string {
-  return `${request.agentType}\u0000${request.codexInstallationId}\u0000${request.nativeSessionId}`;
+  return `${request.connectorInstallationId}\u0000${request.nativeSessionId}`;
 }
 
-function sameProcess(left: SessionWatch, right: SessionEndWatchRequest): boolean {
+function sameProcess(left: SessionWatch, right: CodexSessionEndWatchRequest): boolean {
   return (
     left.request.hostProcess.pid === right.hostProcess.pid &&
     left.request.hostProcess.startedAt === right.hostProcess.startedAt
@@ -74,25 +70,32 @@ export class SessionEndWatcher {
     private readonly probe: ProcessStartMarkerProbe,
     private readonly pollIntervalMs: number,
     private readonly maxWatches: number,
-    private readonly onHostExited: (request: SessionEndedRequest) => Promise<void> | void,
+    private readonly onHostExited: (request: {
+      readonly connectorInstallationId: string;
+      readonly nativeSessionId: string;
+      readonly reason: string;
+    }) => Promise<void> | void,
     private readonly onError: (error: unknown) => Promise<void> | void = () => undefined,
     private readonly onRecovered: () => Promise<void> | void = () => undefined,
   ) {}
 
-  async register(request: SessionEndWatchRequest): Promise<SessionEndWatchResponse> {
+  async register(request: CodexSessionEndWatchRequest): Promise<CodexSessionEndWatchResponse> {
     if (this.closed) throw new SessionEndWatcherClosed();
 
     const markers = await this.probe.readStartMarkers([request.hostProcess.pid]);
     const observedMarker = markers.get(request.hostProcess.pid) ?? null;
     if (this.closed) throw new SessionEndWatcherClosed();
     if (observedMarker !== request.hostProcess.startedAt) {
-      return { contractVersion: CONNECTOR_CONTRACT_VERSION, outcome: 'ENDED' };
+      return { extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION, outcome: 'ENDED' };
     }
 
     const key = watchKey(request);
     const existing = this.watches.get(key);
     if (existing !== undefined && sameProcess(existing, request)) {
-      return { contractVersion: CONNECTOR_CONTRACT_VERSION, outcome: 'ALREADY_WATCHING' };
+      return {
+        extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
+        outcome: 'ALREADY_WATCHING',
+      };
     }
     if (existing === undefined && this.watches.size >= this.maxWatches) {
       throw new SessionEndWatchCapacityExceeded();
@@ -101,17 +104,14 @@ export class SessionEndWatcher {
     this.watches.set(key, { request });
     this.ensureTimer();
     return {
-      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
       outcome: existing === undefined ? 'WATCHING' : 'WATCH_REPLACED',
     };
   }
 
   /** A real SessionEnd owns closure and retires the supplemental host-exit watch. */
   async cancel(
-    request: Pick<
-      SessionEndWatchRequest,
-      'agentType' | 'codexInstallationId' | 'nativeSessionId'
-    >,
+    request: Pick<CodexSessionEndWatchRequest, 'connectorInstallationId' | 'nativeSessionId'>,
   ): Promise<void> {
     this.watches.delete(watchKey(request));
     this.clearTimerWhenIdle();
@@ -199,11 +199,10 @@ export class SessionEndWatcher {
     return true;
   }
 
-  private endSession(request: SessionEndWatchRequest): Promise<void> {
+  private endSession(request: CodexSessionEndWatchRequest): Promise<void> {
     return Promise.resolve(
       this.onHostExited({
-        agentType: request.agentType,
-        codexInstallationId: request.codexInstallationId,
+        connectorInstallationId: request.connectorInstallationId,
         nativeSessionId: request.nativeSessionId,
         reason: 'codex_host_process_exited',
       }),

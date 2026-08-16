@@ -6,7 +6,10 @@ on:
     paths:
       - '.github/workflows/p2-codex-windows.yml'
       - 'apps/codex-connector/**'
+      - 'packages/agent-connector-bridge/**'
       - 'apps/core/src/adapters/codex/**'
+      - 'apps/core/src/adapters/agent-connector/**'
+      - 'apps/core/src/adapters/loopback-http/agent-connector-routes*'
       - 'packages/contracts/**'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
@@ -52,10 +55,9 @@ jobs:
           src/adapters/codex/codex-native-history-source.test.ts
           src/adapters/codex/codex-rollout-history-source.test.ts
           src/adapters/codex/codex-session-end-watcher.test.ts
-          src/adapters/codex/codex-v13-context-exchange.test.ts
-          src/adapters/codex/codex-v13-gap-projection.test.ts
-          src/adapters/codex/codex-v13-ingress.integration.test.ts
-          src/adapters/codex/codex-v13-routes.test.ts
+          src/adapters/agent-connector/agent-connector-binding.integration.test.ts
+          src/adapters/agent-connector/agent-connector-gap-projection.test.ts
+          src/adapters/loopback-http/agent-connector-routes.test.ts
           src/adapters/codex/platform/windows-codex-probe.test.ts
           src/adapters/codex/platform/windows-process-identity.test.ts
           src/adapters/codex/codex-app-server-thread-client.test.ts

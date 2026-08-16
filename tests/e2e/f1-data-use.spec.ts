@@ -364,25 +364,25 @@ test('the six data uses stay independent and grant/revoke persists across reload
   await captureCard.getByRole('button', { name: 'Turn off', exact: true }).click();
   await expect(page.getByText('Off', { exact: true })).toHaveCount(6);
 
-  const contextToggle = contextCard.getByRole('button', { name: / · Turn on$/ });
+  const contextToggle = contextCard.getByRole('button', { name: 'Codex · Turn on', exact: true });
   await contextToggle.click();
   await expect(contextCard.getByText('On', { exact: true })).toBeVisible();
   await expect(historyCard.getByText('Off', { exact: true })).toBeVisible();
-  await expect(contextCard.getByRole('button', { name: / · Turn off$/ })).toBeEnabled();
+  await expect(contextCard.getByRole('button', { name: 'Codex · Turn off', exact: true })).toBeEnabled();
   await page.reload();
-  await expect(contextCard.getByRole('button', { name: / · Turn off$/ })).toBeEnabled();
-  await contextCard.getByRole('button', { name: / · Turn off$/ }).click();
+  await expect(contextCard.getByRole('button', { name: 'Codex · Turn off', exact: true })).toBeEnabled();
+  await contextCard.getByRole('button', { name: 'Codex · Turn off', exact: true }).click();
   await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(contextCard.getByRole('button', { name: / · Turn on$/ })).toBeEnabled();
+  await expect(contextCard.getByRole('button', { name: 'Codex · Turn on', exact: true })).toBeEnabled();
 
-  const historyToggle = historyCard.getByRole('button', { name: / · Turn on$/ });
+  const historyToggle = historyCard.getByRole('button', { name: 'Codex · Turn on', exact: true });
   await historyToggle.click();
   await expect(historyCard.getByText('On', { exact: true })).toBeVisible();
   await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(historyCard.getByRole('button', { name: / · Turn off$/ })).toBeEnabled();
-  await historyCard.getByRole('button', { name: / · Turn off$/ }).click();
+  await expect(historyCard.getByRole('button', { name: 'Codex · Turn off', exact: true })).toBeEnabled();
+  await historyCard.getByRole('button', { name: 'Codex · Turn off', exact: true }).click();
   await expect(historyCard.getByText('Off', { exact: true })).toBeVisible();
   await context.close();
 });

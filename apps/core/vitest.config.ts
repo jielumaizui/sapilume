@@ -8,6 +8,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    setupFiles: ['src/test-support/isolated-agent-config.ts'],
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],

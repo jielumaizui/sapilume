@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
+    "@sapilume/agent-connector-bridge": "workspace:*",
     "@sapilume/contracts": "workspace:*",
     "zod": "^4.4.3"
   },

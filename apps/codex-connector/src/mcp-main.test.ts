@@ -1,37 +1,25 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import {
-  CONNECTOR_CONTRACT_VERSION,
-  type ConnectorCognitionCommandResponse,
-  type ConnectorCognitionCommandStatusResponse,
-  type ConnectorStatusResponse,
-} from '@sapilume/contracts/connector-contract';
+  AGENT_CONNECTOR_CONTRACT_VERSION,
+  type AgentConnectorStatusResponse,
+} from '@sapilume/contracts/agent-connector-contract';
+import {
+  CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
+  type CodexCognitionCommandResponse,
+  type CodexCognitionCommandStatusResponse,
+} from '@sapilume/contracts/codex-connector-extension-contract';
 import { describe, expect, it } from 'vitest';
-import { CoreClientError } from './core-client.js';
+import { CoreClientError } from '@sapilume/agent-connector-bridge/core-client';
 import { buildConnectorMcpServer, type ConnectorMcpHandlers } from './mcp-main.js';
 
-function statusPayload(): ConnectorStatusResponse {
+function statusPayload(): AgentConnectorStatusResponse {
   return {
-    contractVersion: CONNECTOR_CONTRACT_VERSION,
+    contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
     agentType: 'codex',
     registration: { agentRegistrationId: 'reg-1', preference: 'enabled' },
-    observed: {
-      state: 'CONNECTING',
-      reasonCode: 'CODEX_HOOK_TRUST_REQUIRED',
-      cliVersion: '0.142.0',
-      desktopVersion: null,
-      ideExtensionDetected: false,
-      pluginInstalled: true,
-      pluginVersion: '0.1.0',
-      mcpServerConfigured: true,
-    },
-    plugin: {
-      marketplaceRegistered: true,
-      installed: true,
-      enabled: true,
-      installedVersion: '0.1.0',
-      mcpServerConfigured: true,
-    },
+    state: 'CONNECTING',
+    reasonCode: 'CODEX_HOOK_TRUST_REQUIRED',
     binding: 'active',
     sessionGeneration: 1,
   };
@@ -64,7 +52,7 @@ describe('connector MCP bridge', () => {
     const result = await client.callTool({ name: 'connector_status', arguments: {} });
     expect(result.structuredContent).toMatchObject({
       agentType: 'codex',
-      observed: { reasonCode: 'CODEX_HOOK_TRUST_REQUIRED' },
+      reasonCode: 'CODEX_HOOK_TRUST_REQUIRED',
     });
     expect(result.isError).toBeUndefined();
   });
@@ -105,8 +93,8 @@ describe('connector MCP bridge', () => {
 
   it('runs a cognition_command call through the wired handler and returns its honest receipt', async () => {
     const seen: unknown[] = [];
-    const response: ConnectorCognitionCommandResponse = {
-      contractVersion: CONNECTOR_CONTRACT_VERSION,
+    const response: CodexCognitionCommandResponse = {
+      extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
       outcome: 'PROCESSING',
       operationId: 'operation-1',
       commandId: 'command-1',
@@ -182,7 +170,7 @@ describe('connector MCP bridge', () => {
         cognitionCommand: (input) => {
           seen.push(input);
           return Promise.resolve({
-            contractVersion: CONNECTOR_CONTRACT_VERSION,
+            extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
             outcome: 'FINAL',
             operationId: 'operation-correct',
             commandId: 'command-correct',
@@ -233,8 +221,8 @@ describe('connector MCP bridge', () => {
   });
 
   it('returns the cognition operation status through the status tool', async () => {
-    const status: ConnectorCognitionCommandStatusResponse = {
-      contractVersion: CONNECTOR_CONTRACT_VERSION,
+    const status: CodexCognitionCommandStatusResponse = {
+      extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
       outcome: 'FINAL',
       operationId: 'operation-1',
       commandId: 'command-1',
@@ -259,7 +247,7 @@ describe('connector MCP bridge', () => {
   it('tells the Agent how to recover from an exact quote below the owner minimum', async () => {
     const server = buildConnectorMcpServer(handlers({
       cognitionCommandStatus: () => Promise.resolve({
-        contractVersion: CONNECTOR_CONTRACT_VERSION,
+        extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
         outcome: 'FINAL',
         operationId: 'operation-short',
         commandId: 'command-short',

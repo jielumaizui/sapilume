@@ -1,8 +1,4 @@
-import {
-  agentBindingCredentialAccount,
-  modelProfileCredentialAccount,
-  modelProfileCredentialService,
-} from '@sapilume/contracts/credential-account';
+import { modelProfileCredentialAccount, modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 import { join } from 'node:path';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { SqliteAgentRuntimeRepository } from '../adapters/sqlite/agent-runtime-repository.js';
@@ -26,16 +22,13 @@ import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-rep
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
 import { config } from '../config.js';
 import { LocalAgentGateway } from '../gateway/local-agent-gateway/local-agent-gateway.js';
+import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
 import type { CodexInstallationProbe, CodexPluginProbe } from '../adapters/codex/codex-observation.js';
 import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
 import type { CodexHistorySource } from '../adapters/codex/codex-conversation-history-reader.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
 import { readDirectoryFileAtCut } from '../modules/source-evidence/source-directory-scan-fs.js';
 import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
-import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
-import { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';
-import { PosixCodexProbe } from '../adapters/codex/platform/posix-codex-probe.js';
-import { WindowsCodexProbe } from '../adapters/codex/platform/windows-codex-probe.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -80,10 +73,12 @@ import { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import { ModelProfileService } from '../application/model-profiles.js';
 import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
 import { UserControl } from '../modules/user-control/user-control.js';
-import { CODEX_AGENT_TYPE, SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.js';
+import { SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.js';
 import { AgentProviderRegistry } from '../gateway/local-agent-gateway/agent-provider-registry.js';
-import { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';
-import type { CodexHistoryDiscovery } from '../adapters/codex/codex-history-integration.js';
+import type { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';
+import type { ClaudeCodeAgentAdapter } from '../adapters/claude-code/claude-code-agent-adapter.js';
+import type { ClaudeCodeInstallationProbe } from '../adapters/claude-code/claude-code-observation.js';
+import type { ClaudeCodeHookProbe } from '../adapters/claude-code/claude-code-observation.js';
 import { ActivityLog } from '../support/activity-log.js';
 import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
 import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
@@ -100,11 +95,11 @@ import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import type { ReadModelStatusReader } from '../support/read-models/read-model-status.js';
 import type { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
 import type { GlobalDiscoveryReadModel } from '../support/read-models/global-discovery-read-model.js';
-import { defaultCodexBridgeMainPath } from './paths.js';
 import { buildRetrievalStack } from './retrieval-stack.js';
 import { buildReadModelStack } from './read-model-stack.js';
 import { buildFailureProjection } from './failure-projection.js';
-import { buildConversationHistoryStack } from './source-conversation-history-stack.js';
+import { buildConversationHistoryStack, type ConversationHistoryDiscovery } from './source-conversation-history-stack.js';
+import { buildAgentAdapterStack } from './agent-adapter-stack.js';
 
 /** Every database-bound object, rebuilt atomically when a restore swaps the file. */
 export interface CoreStack {
@@ -140,7 +135,8 @@ export interface CoreStack {
   commandRouter: ApplicationCommandRouter;
   agentGateway: LocalAgentGateway;
   codexAdapter: CodexAgentAdapter;
-  conversationHistoryDiscovery: CodexHistoryDiscovery;
+  claudeCodeAdapter: ClaudeCodeAgentAdapter;
+  conversationHistoryDiscovery: ConversationHistoryDiscovery;
   agentRuntime: AgentRuntime;
   ownerWorkRegistry: OwnerWorkRegistry;
   durableWorkRunner: DurableWorkRunner;
@@ -161,10 +157,13 @@ export interface CoreStackDeps {
   credentials: SecureCredentialStore;
   codexProbe?: CodexInstallationProbe | undefined;
   codexPluginProbe?: CodexPluginProbe | undefined;
+  claudeCodeProbe?: ClaudeCodeInstallationProbe | undefined;
+  claudeCodeHookProbe?: ClaudeCodeHookProbe | undefined;
   /** Additional isolated readers used by test compositions. */
   conversationHistoryReaders?: readonly ConversationHistoryReader[] | undefined;
   /** Isolated native-history source used only by test compositions. */
   codexHistorySource?: CodexHistorySource | undefined;
+  claudeCodeHistorySource?: import('../adapters/claude-code/claude-code-conversation-history-reader.js').ClaudeCodeHistorySource | undefined;
   /**
    * P2-02A test seam: an injected model transport (loopback HTTPS harness).
    * Production never sets this; the adapter then uses global fetch.
@@ -461,12 +460,13 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
   });
-  const codexHistory = buildConversationHistoryStack({
+  const history = buildConversationHistoryStack({
     sourceEvidence,
     userControl,
     dataLifecycle,
     additionalReaders: deps.conversationHistoryReaders ?? [],
     codexHistorySource: deps.codexHistorySource,
+    claudeCodeHistorySource: deps.claudeCodeHistorySource,
     drain: (input) => agentGateway.drainClaimedInboxEvent(input),
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
@@ -553,37 +553,24 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     () => configurationCatalog.effectiveContextHardTimeoutMs(),
   );
   const agentSessions = new InMemoryAgentSessionStore();
-  const codexAdapter = new CodexAgentAdapter({
-    probes: {
-      installation:
-        deps.codexProbe ?? (process.platform === 'win32'
-          ? new WindowsCodexProbe(config.codexProbeTimeoutMs.value)
-          : new PosixCodexProbe(config.codexProbeTimeoutMs.value)),
-      plugin:
-        deps.codexPluginProbe ??
-        new FileCodexPluginProbe(undefined, {
-          nodePath: process.execPath,
-          bridgeMainPath: defaultCodexBridgeMainPath,
-        }),
-    },
+  const { codexAdapter, claudeCodeAdapter } = buildAgentAdapterStack({
+    database,
+    requestedDataDir: deps.requestedDataDir,
+    credentials: deps.credentials,
     userControl,
     sessions: agentSessions,
-    credentials: deps.credentials,
-    bindingCredentialAccount: () =>
-      agentBindingCredentialAccount(deps.requestedDataDir, CODEX_AGENT_TYPE),
-    observeHistorySession: (observation) => codexHistory.observeSession(observation),
+    history,
     sourceEvidence,
     agentRuntime,
     dataLifecycle,
-    limits: {
-      inboxMaxPendingEvents: config.inboxMaxPendingEvents.value,
-      inboxMaxPendingPayloadBytes: config.inboxMaxPendingPayloadBytes.value,
-    },
-    database,
+    codexProbe: deps.codexProbe,
+    codexPluginProbe: deps.codexPluginProbe,
+    claudeCodeProbe: deps.claudeCodeProbe,
+    claudeCodeHookProbe: deps.claudeCodeHookProbe,
   });
   const agentGateway = new LocalAgentGateway({
     userControl,
-    providers: new AgentProviderRegistry([codexAdapter], agentCatalog),
+    providers: new AgentProviderRegistry([codexAdapter, claudeCodeAdapter], agentCatalog),
     sessions: agentSessions,
     sourceEvidence,
     dataLifecycle,
@@ -739,7 +726,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     modelProfiles,
     agentGateway,
     codexAdapter,
-    conversationHistoryDiscovery: codexHistory,
+    claudeCodeAdapter,
+    conversationHistoryDiscovery: history.discovery,
     agentRuntime,
     cognition,
     cognitionQuality,

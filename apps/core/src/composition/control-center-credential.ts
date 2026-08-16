@@ -1,4 +1,4 @@
-import { CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
+import { CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
 
 export const CONTROL_CENTER_BOOTSTRAP_SERVICE = 'com.sapilume.control-center.bootstrap';
 

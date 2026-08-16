@@ -230,6 +230,9 @@ describe('LocalAgentGateway catalog sync', () => {
       observe: async () => observation,
       commitObservation: () => {},
       currentObservation: () => observation,
+      connectorPort: () => {
+        throw new Error('future catalog fixture does not expose a connector port');
+      },
       rebindAgent: async () => {},
     };
     const futureUserControl = new UserControl(

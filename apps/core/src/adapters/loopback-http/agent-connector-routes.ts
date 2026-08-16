@@ -1,0 +1,184 @@
+import { timingSafeEqual } from 'node:crypto';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import {
+  AGENT_CONNECTOR_CONTRACT_VERSION,
+  AgentConnectorAcceptanceSchema,
+  AgentConnectorBootstrapRequestSchema,
+  AgentConnectorBootstrapResponseSchema,
+  AgentConnectorContextDeliveryRequestSchema,
+  AgentConnectorContextDeliveryResponseSchema,
+  AgentConnectorContextReplayRequestSchema,
+  AgentConnectorEventEnvelopeSchema,
+  AgentConnectorPreflightRequestSchema,
+  AgentConnectorPreflightResponseSchema,
+  AgentConnectorSessionEndedRequestSchema,
+  AgentConnectorSessionEndedResponseSchema,
+  AgentConnectorStatusRequestSchema,
+  AgentConnectorStatusResponseSchema,
+} from '@sapilume/contracts/agent-connector-contract';
+import type { AgentConnectorPort } from '../../gateway/local-agent-gateway/agent-connector-port.js';
+import {
+  AgentBindingInvalid,
+  LocalAgentGatewayNotSynced,
+} from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
+
+interface AgentConnectorRouteOptions {
+  readonly connectorBootstrapCredential: string;
+  readonly connectorFor: (agentType: string) => AgentConnectorPort | null;
+}
+
+interface AgentConnectorRouteContext {
+  readonly app: FastifyInstance;
+  readonly options: AgentConnectorRouteOptions;
+  readonly requestSignal: (request: FastifyRequest) => AbortSignal;
+  readonly sendError: (
+    reply: FastifyReply,
+    statusCode: number,
+    code: string,
+    details?: Record<string, unknown>,
+  ) => FastifyReply;
+}
+
+function bindingSecret(request: FastifyRequest): string | undefined {
+  const value = request.headers['x-sapilume-agent-binding'];
+  return Array.isArray(value) ? value[0] : value;
+}
+
+/**
+ * The shared vNext route family. It resolves a registered adapter by the
+ * payload's build-time AgentTypeId and has no Agent-specific branch.
+ */
+export function registerAgentConnectorRoutes({
+  app,
+  options,
+  requestSignal,
+  sendError,
+}: AgentConnectorRouteContext): void {
+  const checkContractVersion = (request: FastifyRequest, reply: FastifyReply): boolean => {
+    const version = request.headers['x-sapilume-contract-version'];
+    const provided = Array.isArray(version) ? version[0] : version;
+    if (provided !== String(AGENT_CONNECTOR_CONTRACT_VERSION)) {
+      sendError(reply, 409, 'AGENT_CONNECTOR_CONTRACT_VERSION_MISMATCH');
+      return false;
+    }
+    return true;
+  };
+  const checkBootstrap = (request: FastifyRequest, reply: FastifyReply): boolean => {
+    const header = request.headers['x-sapilume-connector-bootstrap'];
+    const provided = Array.isArray(header) ? header[0] : header;
+    const expected = Buffer.from(options.connectorBootstrapCredential, 'utf8');
+    const presented = Buffer.from(provided ?? '', 'utf8');
+    if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) {
+      sendError(reply, 401, 'CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID');
+      return false;
+    }
+    return checkContractVersion(request, reply);
+  };
+  const connectorFor = (agentType: string, reply: FastifyReply): AgentConnectorPort | null => {
+    const connector = options.connectorFor(agentType);
+    if (connector === null) {
+      sendError(reply, 404, 'AGENT_CONNECTOR_UNAVAILABLE');
+      return null;
+    }
+    return connector;
+  };
+  const handleError = (error: unknown, reply: FastifyReply): never | FastifyReply => {
+    if (error instanceof AgentBindingInvalid) return sendError(reply, 401, error.code);
+    if (error instanceof LocalAgentGatewayNotSynced) return sendError(reply, 503, error.code);
+    throw error;
+  };
+
+  app.get('/internal/v2/connector/status/:agentType', async (request, reply) => {
+    if (!checkBootstrap(request, reply)) return;
+    const parsed = AgentConnectorStatusRequestSchema.safeParse(request.params);
+    if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    const connector = connectorFor(parsed.data.agentType, reply);
+    return connector === null ? undefined : AgentConnectorStatusResponseSchema.parse(connector.status());
+  });
+
+  app.post('/internal/v2/connector/bootstrap', async (request, reply) => {
+    if (!checkBootstrap(request, reply)) return;
+    const parsed = AgentConnectorBootstrapRequestSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    const connector = connectorFor(parsed.data.agentType, reply);
+    if (connector === null) return;
+    try {
+      return AgentConnectorBootstrapResponseSchema.parse(await connector.bootstrap(parsed.data));
+    } catch (error) {
+      return handleError(error, reply);
+    }
+  });
+
+  app.post('/internal/v2/connector/session-ended', async (request, reply) => {
+    if (!checkBootstrap(request, reply)) return;
+    const parsed = AgentConnectorSessionEndedRequestSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    const connector = connectorFor(parsed.data.agentType, reply);
+    if (connector === null) return;
+    try {
+      return AgentConnectorSessionEndedResponseSchema.parse(connector.sessionEnded(parsed.data));
+    } catch (error) {
+      return handleError(error, reply);
+    }
+  });
+
+  app.post('/internal/v2/connector/preflight', async (request, reply) => {
+    if (!checkContractVersion(request, reply)) return;
+    const parsed = AgentConnectorPreflightRequestSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    const connector = connectorFor(parsed.data.agentType, reply);
+    if (connector === null) return;
+    try {
+      return AgentConnectorPreflightResponseSchema.parse(
+        await connector.exchangePreflight(parsed.data, bindingSecret(request)),
+      );
+    } catch (error) {
+      return handleError(error, reply);
+    }
+  });
+
+  app.post('/internal/v2/connector/events', async (request, reply) => {
+    if (!checkContractVersion(request, reply)) return;
+    const parsed = AgentConnectorEventEnvelopeSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    const connector = connectorFor(parsed.data.agentType, reply);
+    if (connector === null) return;
+    try {
+      return AgentConnectorAcceptanceSchema.parse(
+        await connector.exchangeEvent(parsed.data, bindingSecret(request)),
+      );
+    } catch (error) {
+      return handleError(error, reply);
+    }
+  });
+
+  app.post('/internal/v2/connector/context', async (request, reply) => {
+    if (!checkContractVersion(request, reply)) return;
+    const parsed = AgentConnectorContextDeliveryRequestSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    const connector = connectorFor(parsed.data.agentType, reply);
+    if (connector === null) return;
+    try {
+      return AgentConnectorContextDeliveryResponseSchema.parse(
+        await connector.deliverContext(parsed.data, bindingSecret(request), requestSignal(request)),
+      );
+    } catch (error) {
+      return handleError(error, reply);
+    }
+  });
+
+  app.post('/internal/v2/connector/context/replay', async (request, reply) => {
+    if (!checkContractVersion(request, reply)) return;
+    const parsed = AgentConnectorContextReplayRequestSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    const connector = connectorFor(parsed.data.agentType, reply);
+    if (connector === null) return;
+    try {
+      return AgentConnectorContextDeliveryResponseSchema.parse(
+        await connector.replayContext(parsed.data, bindingSecret(request)),
+      );
+    } catch (error) {
+      return handleError(error, reply);
+    }
+  });
+}

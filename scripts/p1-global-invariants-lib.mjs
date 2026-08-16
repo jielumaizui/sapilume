@@ -6,7 +6,8 @@ import { analyzeContextContract } from './p1-global-context-invariants.mjs';
 import { analyzeReadModelContracts } from './p1-global-read-model-invariants.mjs';
 import { analyzeSourceContract } from './p1-global-source-invariants.mjs';
 
-// Match the retired Project domain authority, not ordinary projection vocabulary.
+// Match the retired Project domain authority, not ordinary projection vocabulary
+// or a native Agent filesystem segment passed to node:path.
 // The negative lookaheads keep the gate usable in Support/read-model code while
 // the remaining branches still catch Project, projects, project_id, projectId,
 // ProjectDecision and their SCREAMING_SNAKE_CASE forms.
@@ -115,13 +116,19 @@ function ownerFor(path) {
 function projectOccurrences(path, source) {
   if (!SOURCE_EXTENSIONS.has(extname(path))) return [...source.matchAll(PROJECT_TOKEN)].length;
   const kind = path.endsWith('.tsx') || path.endsWith('.jsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const sourceFile = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, kind);
+  const sourceFile = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, kind);
   let occurrences = 0;
   const count = (text) => {
     occurrences += [...text.matchAll(PROJECT_TOKEN)].length;
   };
+  const isFilesystemPathSegment = (node) => {
+    if (!ts.isStringLiteralLike(node) || node.text !== 'projects' || !ts.isCallExpression(node.parent)) return false;
+    const expression = node.parent.expression;
+    return (ts.isIdentifier(expression) && (expression.text === 'join' || expression.text === 'resolve')) ||
+      (ts.isPropertyAccessExpression(expression) && (expression.name.text === 'join' || expression.name.text === 'resolve'));
+  };
   const visit = (node) => {
-    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isJsxText(node)) count(node.text);
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isJsxText(node)) && !isFilesystemPathSegment(node)) count(node.text);
     // Comments and regular-expression literals are deliberately excluded: they
     // cannot carry runtime authority. Identifiers, object keys, routes, SQL and
     // user-visible strings remain in the denominator.

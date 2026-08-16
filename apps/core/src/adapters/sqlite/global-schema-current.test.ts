@@ -28,7 +28,7 @@ const GLOBAL_MIGRATION_NAMES = [
   'hybrid_retrieval_trace', 'conversation_episode_contract', 'cognition_consolidation_operation', 'semantic_relation_multi_head_merge',
   'cognition_quality_moc', 'cognition_model_receipt_binding', 'retrieval_eligibility_snapshot', 'remote_reranker',
   'context_exact_evidence_packaging', 'evidence_answer_qualification',
-  'conversation_history_discovery',
+  'conversation_history_discovery', 'p2_connector_continuity',
 ] as const;
 
 describe('sapilume-global-v1 current schema', () => {
@@ -39,13 +39,13 @@ describe('sapilume-global-v1 current schema', () => {
     expect(basename(defaultMigrationsDir)).toBe('global-migrations');
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 27,
+      schema_version: 28,
     });
 
     const ledger = database.all<{
@@ -62,6 +62,15 @@ describe('sapilume-global-v1 current schema', () => {
         sha256: createHash('sha256').update(readFileSync(join(defaultMigrationsDir, name))).digest('hex'),
       };
     }));
+    expect(database.all<{ name: string }>(
+      `SELECT name FROM pragma_table_info('se_connector_turns')
+       WHERE name IN ('native_cursor', 'continuity_gap_code', 'continuity_gap_after_cursor')
+       ORDER BY name`,
+    )).toEqual([
+      { name: 'continuity_gap_after_cursor' },
+      { name: 'continuity_gap_code' },
+      { name: 'native_cursor' },
+    ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.get(
       `SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'app_projection_changes'`,
@@ -418,7 +427,7 @@ describe('sapilume-global-v1 current schema', () => {
          ('operation-b', 'received', 10, 10, 10)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]);
     expect(database.all(
       `SELECT command_id, target_cognition_id, final_result, final_detail_code,
               finalized_at_ms IS NOT NULL AS finalized
@@ -482,7 +491,7 @@ describe('sapilume-global-v1 current schema', () => {
   });
 
   it('migrates REMOTE profiles to role-aware destinations and zeroes LOCAL semantics (0014)', () => {
-    const v13Directory = temporaryDirectory();
+    const migrationDirectory = temporaryDirectory();
     for (const name of [
       '0001_global_baseline.sql',
       '0002_source_contract.sql',
@@ -498,10 +507,10 @@ describe('sapilume-global-v1 current schema', () => {
       '0012_conversation_history_contract.sql',
       '0013_human_readable_export_contract.sql',
     ]) {
-      copyFileSync(join(defaultMigrationsDir, name), join(v13Directory, name));
+      copyFileSync(join(defaultMigrationsDir, name), join(migrationDirectory, name));
     }
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
-    expect(runMigrations(database, v13Directory)).toEqual(
+    expect(runMigrations(database, migrationDirectory)).toEqual(
       [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
     );
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
@@ -615,7 +624,7 @@ describe('sapilume-global-v1 current schema', () => {
          latency_ms, status, error_code, created_at_ms
        ) VALUES ('model-call-1', 'operation-1', 1, 1, 0, 10, 'SUCCEEDED', NULL, 1)`,
     );
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.all(
       `SELECT profile_id, model_role, state, generation,

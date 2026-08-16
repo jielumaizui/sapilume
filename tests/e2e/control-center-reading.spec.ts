@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   canonicalUrl,
+  agentCard,
   expect,
   expectGardenHealthy,
   expectNoSeriousAccessibilityViolations,
@@ -70,7 +71,7 @@ test('Inspector code loads only when requested and only for its active kind', as
 
   await navigateTo(page, '/agents');
   expect(requestedAssets.has(panelAsset)).toBe(false);
-  await page.getByRole('button', { name: 'View details', exact: true }).first().click();
+  await agentCard(page, 'codex').getByRole('button', { name: 'View details', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Codex details' })).toBeVisible();
   expect(requestedAssets.has(panelAsset)).toBe(true);
   expect(domainAssets.some((asset) => requestedAssets.has(asset))).toBe(false);
@@ -105,7 +106,7 @@ test('representative pages, Inspector and restore Dialog have no serious accessi
   }
 
   await navigateTo(page, '/agents');
-  await page.getByRole('button', { name: 'View details', exact: true }).first().click();
+  await agentCard(page, 'codex').getByRole('button', { name: 'View details', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Codex details' })).toBeVisible();
   await expectNoSeriousAccessibilityViolations(page, 'Agent Inspector');
   await page.keyboard.press('Escape');
@@ -335,28 +336,29 @@ test('the detected Codex is enabled by default and the toggle persists', async (
   // mutation remains an isolated fixture.
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
   await expect(page.getByText('Codex', { exact: true })).toBeVisible();
-  await expect(page.getByText('Installed version')).toBeVisible();
-  await expect(page.getByText('Enabled', { exact: true })).toBeVisible();
-  await expect(page.getByText('Connecting · Waiting for the Sapilume Codex plugin')).toBeVisible();
+  const codex = agentCard(page, 'codex');
+  await expect(codex.getByText('Installed version')).toBeVisible();
+  await expect(codex.getByText('Enabled', { exact: true })).toBeVisible();
+  await expect(codex.getByText('Connecting · Waiting for the Sapilume Codex plugin')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Disable', exact: true }).click();
-  await expect(page.getByText('Disabled', { exact: true })).toBeVisible();
+  await codex.getByRole('button', { name: 'Disable', exact: true }).click();
+  await expect(codex.getByText('Disabled', { exact: true })).toBeVisible();
 
   await page.reload();
-  await expect(page.getByText('Disabled', { exact: true })).toBeVisible();
+  await expect(codex.getByText('Disabled', { exact: true })).toBeVisible();
 
   await navigateTo(page, '/settings');
   await page.getByRole('button', { name: '中文', exact: true }).click();
   await navigateTo(page, '/agents');
-  await expect(page.getByText('已关闭接入', { exact: true })).toBeVisible();
-  await expect(page.getByText('等待安装 Sapilume Codex 插件')).toBeVisible();
-  await page.getByRole('button', { name: '开启接入', exact: true }).click();
-  await expect(page.getByText('已开启接入', { exact: true })).toBeVisible();
+  await expect(codex.getByText('已关闭接入', { exact: true })).toBeVisible();
+  await expect(codex.getByText('等待安装 Sapilume Codex 插件')).toBeVisible();
+  await codex.getByRole('button', { name: '开启接入', exact: true }).click();
+  await expect(codex.getByText('已开启接入', { exact: true })).toBeVisible();
 
   await navigateTo(page, '/settings');
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await navigateTo(page, '/agents');
-  await expect(page.getByText('Enabled', { exact: true })).toBeVisible();
+  await expect(codex.getByText('Enabled', { exact: true })).toBeVisible();
   await context.close();
 });
 
@@ -442,7 +444,7 @@ test('Inspector keeps one URL, history and focus lifecycle across management pag
   await openReadyControlCenter(page);
   await navigateTo(page, '/agents');
 
-  const agentDetails = page.getByRole('button', { name: 'View details', exact: true }).first();
+  const agentDetails = agentCard(page, 'codex').getByRole('button', { name: 'View details', exact: true });
   await agentDetails.click();
   await expect(page).toHaveURL(/\/agents\?inspect=agent&agentId=/);
   const inspector = page.getByRole('dialog', { name: 'Codex details' });
@@ -495,7 +497,7 @@ test('Inspector keeps one URL, history and focus lifecycle across management pag
   await setInterfaceConfiguration(page, 'en', 'dawn', '100', 'reduced');
   await navigateTo(page, '/agents');
   await expect(page.locator('[data-page-stack]')).toHaveCSS('animation-duration', '0.12s');
-  await page.getByRole('button', { name: 'View details', exact: true }).first().click();
+  await agentCard(page, 'codex').getByRole('button', { name: 'View details', exact: true }).click();
   const reducedInspector = page.getByRole('dialog', { name: 'Codex details' });
   await expect(reducedInspector).toHaveCSS('animation-duration', '0.12s');
   await expect(reducedInspector).toHaveCSS('animation-timing-function', 'ease-out');

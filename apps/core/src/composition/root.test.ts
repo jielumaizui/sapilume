@@ -861,7 +861,6 @@ describe('core lifecycle', () => {
         codexInstallationIdError: null,
       }),
   };
-
   async function fetchAgents(
     dataDir: string,
     platform: FakePlatformAdapter,

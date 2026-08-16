@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 import {
   AgentTypeIdSchema,
   agentTypeId,
@@ -28,7 +28,7 @@ const EXPECTED_AGENT_TYPES = [
 function provider(
   id: string,
   surfaceId = 'tui',
-  contractVersion = id === 'codex' ? String(CONNECTOR_CONTRACT_VERSION) : 'test-v1',
+  contractVersion = id === 'codex' ? String(AGENT_CONNECTOR_CONTRACT_VERSION) : 'test-v1',
 ): AgentProvider {
   const observation = {
     usable: false,
@@ -54,6 +54,9 @@ function provider(
     observe: async () => observation,
     commitObservation: () => {},
     currentObservation: () => observation,
+    connectorPort: () => {
+      throw new Error('catalog fixture does not expose a connector port');
+    },
   };
 }
 
@@ -124,7 +127,7 @@ describe('open AgentTypeId and build-time catalog', () => {
     expect(evidence('codex', 'LINUX').every((entry) =>
       entry.evidenceGrade === 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED')).toBe(true);
     expect(catalog.get('codex')!.surfaces.flatMap(({ evidence: entries }) => entries)
-      .every(({ contractVersion }) => contractVersion === String(CONNECTOR_CONTRACT_VERSION)))
+      .every(({ contractVersion }) => contractVersion === String(AGENT_CONNECTOR_CONTRACT_VERSION)))
       .toBe(true);
     expect(evidence('openclaw', 'MACOS').some((entry) =>
       entry.evidenceGrade === 'NATIVE_GATEWAY_CONTEXT_VERIFIED')).toBe(true);
