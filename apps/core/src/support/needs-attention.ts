@@ -157,6 +157,19 @@ export class NeedsAttention {
     );
   }
 
+  countOpen(code: NeedsAttentionCode, objectKeys: readonly string[]): number {
+    const uniqueKeys = [...new Set(objectKeys)];
+    if (uniqueKeys.length === 0) return 0;
+    return this.db.get<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM app_needs_attention AS issue
+       JOIN json_each(?) AS selected ON selected.value=issue.object_key
+       WHERE issue.code=? AND issue.state='open' AND issue.active_from_ms <= ?`,
+      JSON.stringify(uniqueKeys),
+      code,
+      Date.now(),
+    )?.n ?? 0;
+  }
+
   /**
    * Reconciles one aggregate issue with its current owner-state summary.
    * Dismissal remains respected while the detail is unchanged; a changed or

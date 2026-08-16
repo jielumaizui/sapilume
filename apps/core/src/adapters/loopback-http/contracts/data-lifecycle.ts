@@ -39,11 +39,12 @@ export const DataUseGrantCommandSchema = z.object({
   destinationFingerprint: scopeShape.destinationFingerprint.default(DATA_USE_DIMENSION_ANY),
 }).strict().superRefine((command, context) => {
   const isModel = command.useKind === 'MODEL_PROCESSING';
-  if (command.useKind === 'CONTEXT_DELIVERY' && command.agent.mode !== 'EXACT') {
+  if ((command.useKind === 'CONTEXT_DELIVERY' ||
+    command.useKind === 'CONVERSATION_HISTORY_READ') && command.agent.mode !== 'EXACT') {
     context.addIssue({
       code: 'custom',
       path: ['agent'],
-      message: 'context delivery requires one receiving Agent registration',
+      message: 'this data use requires one exact Agent registration',
     });
   }
   const completeModelScope = command.processingLocation.mode === 'EXACT'

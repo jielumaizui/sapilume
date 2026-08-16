@@ -4,7 +4,6 @@ import { commandErrorText } from '../../api/command-error';
 import { Dialog } from '../../components/Dialog';
 import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
-import { ConversationHistorySection } from '../conversation-history/ConversationHistorySection';
 import type {
   DeleteDialogState,
   DeleteOperation,
@@ -150,9 +149,6 @@ export function SourceInspectorView(input: {
       <button type="button" disabled={input.busy} onClick={input.onSaveOrganization}>{locale === 'zh' ? '保存整理' : 'Save organization'}</button>
     </section>}
     {detail.sourceKind !== 'FILE' || detail.latestRevision === null ? null : <label>{locale === 'zh' ? '更新此文件来源' : 'Update this file Source'}<input type="file" accept={SOURCE_IMPORT_ACCEPT} disabled={input.busy} onChange={(event) => input.onUpdateFile(event.currentTarget.files?.[0])} /></label>}
-    {detail.sourceKind !== 'AGENT_CONVERSATION' || detail.conversation === null ? null : (
-      <ConversationHistorySection conversation={detail.conversation} locale={locale} />
-    )}
     {displayedSpans.map((span) => {
       const focused = span.evidenceSpanId === detail.focusedSpanId;
       return <section key={span.evidenceSpanId} ref={focused ? input.focusedSpan : undefined} className={focused ? inspector.focusedEvidence : undefined} data-evidence-span-id={span.evidenceSpanId} tabIndex={focused ? -1 : undefined} aria-label={focused ? t('sourceFocusedEvidence', locale) : undefined}><h3>{span.role}</h3>{focused ? <strong>{t('sourceFocusedEvidence', locale)}</strong> : null}<p>{span.quote}</p></section>;

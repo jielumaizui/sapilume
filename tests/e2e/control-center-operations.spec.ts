@@ -315,7 +315,7 @@ test('global routing and Agent state remain coherent across pages and a Core res
   await expect(page.getByText('Disabled', { exact: true })).toBeVisible();
 
   await navigateTo(page, '/data-privacy');
-  await expect(page.getByText('Off', { exact: true })).toHaveCount(5);
+  await expect(page.getByText('Off', { exact: true })).toHaveCount(6);
   await navigateTo(page, '/system');
   const activityDetails = page.getByRole('button', { name: 'View activity details' }).first();
   await activityDetails.click();
@@ -513,7 +513,7 @@ test('125% text, system preferences and a 150% effective viewport survive reload
   await context.close();
 });
 
-test('Chrome at a real 150% browser zoom keeps every F0 route readable', async () => {
+test('Chrome at a real 150% browser zoom keeps every product route readable', async () => {
   const profile = mkdtempSync(join(tmpdir(), 'sapilume-browser-zoom-'));
   const context = await chromium.launchPersistentContext(profile, {
     channel: 'chrome',

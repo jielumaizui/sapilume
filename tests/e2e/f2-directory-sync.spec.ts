@@ -1,11 +1,18 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer as createTcpServer } from 'node:net';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  freePort,
+  runE2ECleanup,
+  shutdownCredentialBroker,
+  spawnOwnedE2EProcess,
+  TestProcessResourceOwner,
+  type ProcessMessage,
+  waitForProcessMessage,
+} from './process-message';
 
 /**
  * P2-01C E2E: directory binding authorization, first and follow-up scans,
@@ -20,75 +27,16 @@ let canonicalUrl: string;
 let credentialSocketPath: string;
 let credentialBroker: ChildProcess | null = null;
 let coreProcess: ChildProcess | null = null;
+let processOwner: TestProcessResourceOwner;
 
 const credentialBrokerScript = fileURLToPath(
   new URL('./credential-broker.mjs', import.meta.url),
 );
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
 
-interface ProcessMessage {
-  type: string;
-  canonicalUrl?: string;
-  url?: string;
-  error?: { code?: string; message: string };
-}
-
-function freePort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const server = createTcpServer();
-    server.listen(0, '127.0.0.1', () => {
-      const free = (server.address() as AddressInfo).port;
-      server.close(() => resolvePort(free));
-    });
-    server.on('error', reject);
-  });
-}
-
-function waitForProcessMessage(
-  child: ChildProcess,
-  expectedType: string,
-  forbiddenTypes: string[] = [],
-): Promise<ProcessMessage> {
-  return new Promise((resolveMessage, rejectMessage) => {
-    const cleanup = () => {
-      child.off('message', onMessage);
-      child.off('error', onError);
-      child.off('exit', onExit);
-    };
-    const onMessage = (rawMessage: unknown) => {
-      const message = rawMessage as ProcessMessage;
-      if (message.type === 'fatal') {
-        cleanup();
-        rejectMessage(
-          new Error(
-            `${message.error?.code ?? 'E2E_COMMAND_FAILED'}: ${message.error?.message ?? 'unknown error'}`,
-          ),
-        );
-      } else if (forbiddenTypes.includes(message.type)) {
-        cleanup();
-        rejectMessage(new Error(`unexpected ${message.type} from command process`));
-      } else if (message.type === expectedType) {
-        cleanup();
-        resolveMessage(message);
-      }
-    };
-    const onError = (error: Error) => {
-      cleanup();
-      rejectMessage(error);
-    };
-    const onExit = (code: number | null) => {
-      cleanup();
-      rejectMessage(new Error(`command process exited before ${expectedType}: ${code ?? 'signal'}`));
-    };
-    child.on('message', onMessage);
-    child.once('error', onError);
-    child.once('exit', onExit);
-  });
-}
-
 async function startCoreInstance(explicitPort?: number): Promise<void> {
-  const child = spawn(
-    process.execPath,
+  const child = spawnOwnedE2EProcess(
+    processOwner,
     [
       commandWorkerScript,
       'core',
@@ -123,8 +71,8 @@ async function stopCoreInstance(): Promise<void> {
 }
 
 async function openControlCenter(page: Page): Promise<void> {
-  const child = spawn(
-    process.execPath,
+  const child = spawnOwnedE2EProcess(
+    processOwner,
     [commandWorkerScript, 'open', dataDir, credentialSocketPath],
     {
       env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
@@ -204,11 +152,12 @@ async function navigateTo(page: Page, path: string) {
 }
 
 test.beforeEach(async () => {
+  processOwner = new TestProcessResourceOwner();
   dataDir = mkdtempSync(join(tmpdir(), 'sapilume-f201c-e2e-'));
   fixtureRoot = join(dataDir, 'directory-fixture');
   mkdirSync(fixtureRoot, { recursive: true });
   credentialSocketPath = join(dataDir, 'credential.sock');
-  credentialBroker = spawn(process.execPath, [credentialBrokerScript, credentialSocketPath], {
+  credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
   await waitForProcessMessage(credentialBroker, 'credential-broker-ready');
@@ -216,15 +165,14 @@ test.beforeEach(async () => {
 });
 
 test.afterEach(async () => {
-  await stopCoreInstance();
-  if (credentialBroker !== null) {
-    const broker = credentialBroker;
-    credentialBroker = null;
-    const exited = new Promise<void>((resolveExit) => broker.once('exit', () => resolveExit()));
-    broker.send?.({ type: 'shutdown' });
-    await exited;
-  }
-  rmSync(dataDir, { recursive: true, force: true });
+  const broker = credentialBroker;
+  credentialBroker = null;
+  await runE2ECleanup('P2 directory sync', [
+    stopCoreInstance,
+    () => shutdownCredentialBroker(broker),
+    () => processOwner.close(),
+    () => rmSync(dataDir, { recursive: true, force: true }),
+  ]);
 });
 
 test('directory authorization, scans, outcomes and retire run through the browser', async ({

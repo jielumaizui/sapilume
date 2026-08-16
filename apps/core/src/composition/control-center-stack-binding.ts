@@ -7,6 +7,8 @@ type StackBoundServerOptions = Pick<ControlCenterServerOptions,
   | 'dataLifecycle'
   | 'agentRuntime'
   | 'agentGateway'
+  | 'codexAdapter'
+  | 'conversationHistoryDiscovery'
   | 'needsAttention'
   | 'activityLog'
   | 'diagnosticsReadModel'
@@ -41,6 +43,8 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     dataLifecycle: stack.dataLifecycle,
     agentRuntime: stack.agentRuntime,
     agentGateway: stack.agentGateway,
+    codexAdapter: stack.codexAdapter,
+    conversationHistoryDiscovery: stack.conversationHistoryDiscovery,
     needsAttention: stack.needsAttention,
     activityLog: stack.activityLog,
     diagnosticsReadModel: stack.diagnosticsReadModel,

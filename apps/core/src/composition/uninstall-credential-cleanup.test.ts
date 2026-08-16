@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
 import {
+  agentBindingCredentialAccount,
   modelProfileCredentialAccount,
   modelProfileCredentialService,
 } from '@sapilume/contracts/credential-account';
@@ -14,24 +16,33 @@ import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { resolveInstallLayout } from './install-layout.js';
 import { defaultMigrationsDir } from './paths.js';
 import { deleteOwnedRuntimeCredentials } from './uninstall-credential-cleanup.js';
+import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 
 const directories: string[] = [];
 afterEach(() => {
   while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
 });
 
-describe('uninstall model credential ownership', () => {
+function createFixture(prefix: string, installationId: string) {
+  const homeDir = mkdtempSync(join(tmpdir(), prefix));
+  directories.push(homeDir);
+  const dataDir = join(homeDir, 'data');
+  mkdirSync(dataDir, { recursive: true });
+  const layout = resolveInstallLayout({ HOME: homeDir, CODEX_HOME: join(homeDir, '.codex') }, dataDir);
+  const runtimeFiles = new ControlCenterRuntimeFiles(dataDir);
+  runtimeFiles.ensureInstallationIdentity(installationId);
+  const database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
+  runMigrations(database, defaultMigrationsDir);
+  new SqliteInstallationRepository(database).create(43119, installationId);
+  return { dataDir, database, layout, runtimeFiles };
+}
+
+describe('uninstall credential ownership', () => {
   it('deletes current and superseded database-proven model credentials', async () => {
-    const homeDir = mkdtempSync(join(tmpdir(), 'sapilume-model-credential-cleanup-'));
-    directories.push(homeDir);
-    const dataDir = join(homeDir, 'data');
-    mkdirSync(dataDir, { recursive: true });
-    const layout = resolveInstallLayout({ HOME: homeDir, CODEX_HOME: join(homeDir, '.codex') }, dataDir);
-    const runtimeFiles = new ControlCenterRuntimeFiles(dataDir);
-    runtimeFiles.ensureInstallationIdentity('installation-model-credentials');
-    const database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
-    runMigrations(database, defaultMigrationsDir);
-    new SqliteInstallationRepository(database).create(43119, 'installation-model-credentials');
+    const { database, layout, runtimeFiles } = createFixture(
+      'sapilume-model-credential-cleanup-',
+      'installation-model-credentials',
+    );
     const credentials = new InMemorySecureCredentialStore();
     const destination = '{"scheme":"https","host":"models.example.com","port":443,"basePath":"/v1/models","tls":"required","proxy":"none","redirect":"deny","transport":"https-fetch/1"}';
     const rows = [
@@ -73,7 +84,7 @@ describe('uninstall model credential ownership', () => {
     database.close();
 
     const failures: Array<{ step: string; message: string; recoveryAction: string }> = [];
-    await deleteOwnedRuntimeCredentials(layout, credentials, failures);
+    await deleteOwnedRuntimeCredentials(layout, credentials, CODEX_AGENT_TYPE, failures);
 
     expect(failures).toEqual([]);
     for (const [role, profileId, versionId] of rows) {
@@ -83,5 +94,65 @@ describe('uninstall model credential ownership', () => {
       )).resolves.toBeNull();
     }
     await expect(credentials.read(supersededService, supersededAccount)).resolves.toBeNull();
+  });
+
+  it('requires registry or exact registration-bound database proof for Agent credentials', async () => {
+    const { dataDir, database, layout, runtimeFiles } = createFixture(
+      'sapilume-agent-credential-cleanup-',
+      'installation-agent-credentials',
+    );
+    const account = (agentType: string) => agentBindingCredentialAccount(dataDir, agentType);
+    database.run(
+      `INSERT INTO uc_agent_registrations
+         (agent_registration_id, agent_type, agent_instance_key, created_at_ms, updated_at_ms)
+       VALUES ('codex-primary', 'codex', 'primary', 1, 1),
+              ('hermes-mismatched', 'hermes', 'mismatched', 1, 1)`,
+    );
+    database.run(
+      `INSERT INTO uc_local_agent_bindings
+         (binding_id, agent_registration_id, agent_installation_id, keychain_account,
+          secret_hash, status, created_at_ms)
+       VALUES ('binding-codex', 'codex-primary', 'codex-installation', ?, 'sha256:codex', 'active', 1),
+              ('binding-mismatched', 'hermes-mismatched', 'hermes-installation', ?,
+               'sha256:mismatched', 'active', 1)`,
+      account('codex'),
+      account('antigravity-ide'),
+    );
+    runtimeFiles.recordCredentialAccount(AGENT_BINDING_CREDENTIAL_SERVICE, account('qwen-code'));
+    database.close();
+
+    const credentials = new InMemorySecureCredentialStore();
+    for (const agentType of ['codex', 'qwen-code', 'cline', 'antigravity-ide']) {
+      await credentials.create(
+        AGENT_BINDING_CREDENTIAL_SERVICE,
+        account(agentType),
+        `secret-${agentType}`,
+      );
+    }
+    const failures: Array<{ step: string; message: string; recoveryAction: string }> = [];
+    await deleteOwnedRuntimeCredentials(layout, credentials, CODEX_AGENT_TYPE, failures);
+
+    await expect(credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      account('codex'),
+    )).resolves.toBeNull();
+    await expect(credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      account('qwen-code'),
+    )).resolves.toBeNull();
+    await expect(credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      account('cline'),
+    )).resolves.toBe('secret-cline');
+    await expect(credentials.read(
+      AGENT_BINDING_CREDENTIAL_SERVICE,
+      account('antigravity-ide'),
+    )).resolves.toBe('secret-antigravity-ide');
+    expect(failures).toEqual([
+      expect.objectContaining({
+        step: 'installation-identity',
+        message: expect.stringContaining('database binding for hermes'),
+      }),
+    ]);
   });
 });

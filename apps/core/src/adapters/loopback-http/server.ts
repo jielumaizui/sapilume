@@ -2,13 +2,11 @@ import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyMultipart from '@fastify/multipart';
-import { timingSafeEqual } from 'node:crypto';
-import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
 import {
   ControlCenterSessionSchema,
   WEB_SESSION_HEADER,
 } from './contracts/system.js';
-import { registerConnectorRoutes } from './connector-routes.js';
+import { registerCodexV13Routes } from '../codex/codex-v13-routes.js';
 import { registerContextRoutes } from './context-routes.js';
 import { registerDataLifecycleRoutes } from './data-lifecycle-routes.js';
 import { registerDiscoveryRoutes } from './discovery-routes.js';
@@ -280,33 +278,9 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
 
   app.get('/health/live', async () => ({ status: 'ok' as const, runtimeId: options.runtimeId }));
 
-  const checkConnectorBootstrap = (request: FastifyRequest, reply: FastifyReply): boolean => {
-    const credentialHeader = request.headers['x-sapilume-connector-bootstrap'];
-    const provided = Array.isArray(credentialHeader) ? credentialHeader[0] : credentialHeader;
-    const expected = Buffer.from(options.connectorBootstrapCredential, 'utf8');
-    const providedBuffer = Buffer.from(provided ?? '', 'utf8');
-    if (providedBuffer.length !== expected.length || !timingSafeEqual(providedBuffer, expected)) {
-      sendError(reply, 401, 'CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID');
-      return false;
-    }
-    return checkContractVersion(request, reply);
-  };
-
-  const checkContractVersion = (request: FastifyRequest, reply: FastifyReply): boolean => {
-    const versionHeader = request.headers['x-sapilume-contract-version'];
-    const providedVersion = Array.isArray(versionHeader) ? versionHeader[0] : versionHeader;
-    if (providedVersion !== String(CONNECTOR_CONTRACT_VERSION)) {
-      sendError(reply, 409, 'CONNECTOR_CONTRACT_VERSION_MISMATCH');
-      return false;
-    }
-    return true;
-  };
-
-  registerConnectorRoutes({
+  registerCodexV13Routes({
     app,
     options,
-    checkConnectorBootstrap,
-    checkContractVersion,
     sendError,
     requestSignal,
   });

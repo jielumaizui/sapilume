@@ -209,9 +209,9 @@ export function canonicalProcessStartMarker(value: string): string {
  */
 export const HostProcessIdentitySchema = z
   .object({
-    // Darwin's pid_max is 99,999; bounding here also prevents one malformed
-    // bootstrap request from invalidating the whole batched `ps -p` probe.
-    pid: z.number().int().min(2).max(99_999),
+    // Windows process identifiers are unsigned 32-bit values. Platform probes
+    // still validate the exact PID + immutable creation marker before use.
+    pid: z.number().int().min(2).max(0xffff_ffff),
     startedAt: z
       .string()
       .min(1)
@@ -253,7 +253,7 @@ export const SessionEndWatchResponseSchema = z
   .strict();
 export type SessionEndWatchResponse = z.infer<typeof SessionEndWatchResponseSchema>;
 
-/** Connector event kinds exchanged between bridge and core (F0-06+). */
+/** Connector event kinds exchanged between the Codex bridge and Core. */
 export const ConnectorEventKindSchema = z.enum([
   'SESSION_STARTED',
   'SESSION_RESUMED',

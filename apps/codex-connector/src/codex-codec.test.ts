@@ -111,7 +111,7 @@ describe('codex hook codec', () => {
     // Contract pin for the verified "no stable invocation/retry identity"
     // fact: the codec itself must not synthesize retry or invocation ids, so
     // a bridge-internal retry yields an equal event and each new Codex
-    // invocation becomes a distinct observation downstream (F0-07).
+    // invocation becomes a distinct observation downstream.
     const raw = fixture('stop.json');
     const first = parseCodexHookMetadata(raw);
     const second = parseCodexHookMetadata(raw);

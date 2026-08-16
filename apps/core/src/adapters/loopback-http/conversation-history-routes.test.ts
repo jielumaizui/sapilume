@@ -5,9 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../../composition/root.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
-import type {
-  ConversationHistoryRangeReport,
-  ConversationHistoryReader,
+import {
+  historyEventContentCut,
+  type ConversationHistoryRangeReport,
+  type ConversationHistoryReader,
 } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import {
   freePort,
@@ -15,6 +16,9 @@ import {
   NOT_DETECTED_PROBE,
   PLUGIN_NOT_INSTALLED_PROBE,
 } from '../../test-support/core-start-fixture.js';
+import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
+import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import type { CodexHistorySource } from '../codex/codex-conversation-history-reader.js';
 
 const tempDirectories: string[] = [];
 const runningCores: RunningCore[] = [];
@@ -40,11 +44,22 @@ class RouteTestHistoryReader implements ConversationHistoryReader {
     occurredAtMs: number | null;
     stopCycle: number | null;
   }[]>();
+  readonly describeCalls: Array<string | null> = [];
 
   async describeRanges(input: Parameters<ConversationHistoryReader['describeRanges']>[0]) {
+    this.describeCalls.push(input.cursor);
     const page = this.pages.shift();
     if (page === undefined) return { ranges: [], nextCursor: input.cursor, complete: true };
-    return { ranges: [...page.ranges], nextCursor: page.nextCursor, complete: page.complete };
+    return {
+      ranges: page.ranges.map((range) => {
+        const rangeEvents = this.events.get(range.nativeRangeKey);
+        return rangeEvents === undefined || range.fidelity === 'UNAVAILABLE'
+          ? range
+          : { ...range, ...historyEventContentCut(rangeEvents) };
+      }),
+      nextCursor: page.nextCursor,
+      complete: page.complete,
+    };
   }
 
   async readRangeEvents(input: Parameters<ConversationHistoryReader['readRangeEvents']>[0]) {
@@ -61,6 +76,9 @@ function rangeReport(
   fidelity: ConversationHistoryRangeReport['fidelity'],
   plannedEventCount: number,
 ): ConversationHistoryRangeReport {
+  const contentCut = fidelity === 'UNAVAILABLE'
+    ? { contentSha256: null, contentByteLength: 0 }
+    : historyEventContentCut([]);
   return {
     nativeRangeKey,
     fidelity,
@@ -70,10 +88,11 @@ function rangeReport(
     compressionSource: fidelity === 'COMPRESSED' ? 'native compaction marker' : null,
     estimatedLossNote: fidelity === 'COMPRESSED' ? 'tool outputs folded into the summary' : null,
     plannedEventCount,
+    ...contentCut,
   };
 }
 
-async function fixture(reader: RouteTestHistoryReader) {
+async function fixture(reader: RouteTestHistoryReader, codexHistorySource?: CodexHistorySource) {
   const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-history-http-'));
   tempDirectories.push(dataDir);
   const uiDir = join(dataDir, 'ui');
@@ -89,6 +108,7 @@ async function fixture(reader: RouteTestHistoryReader) {
     codexProbe: NOT_DETECTED_PROBE,
     codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
     conversationHistoryReaders: [reader],
+    codexHistorySource,
   });
   runningCores.push(core);
   const canonical = new URL(core.url);
@@ -123,19 +143,27 @@ async function fixture(reader: RouteTestHistoryReader) {
 
 /** Registers one agent + one history stream through the composition's own owner APIs. */
 async function seedStream(core: RunningCore, reader: RouteTestHistoryReader, complete = true) {
-  const registration = core.stack.userControl.registerAgent('codex', 'enabled');
+  const registration = core.stack.userControl.registerAgent(CODEX_AGENT_TYPE, 'enabled');
+  core.stack.dataLifecycle.grantUse({
+    useKind: 'CONVERSATION_HISTORY_READ',
+    userId: core.stack.userControl.getState().userId,
+    scope: exactDataUseScope({ agent: registration.agentRegistrationId }),
+  });
   const history = core.stack.sourceEvidence.conversationHistory;
   const stream = history.registerHistoryStream({
     userId: core.stack.userControl.getState().userId,
     agentRegistrationId: registration.agentRegistrationId,
     connectorInstallationId: 'installation-1',
-    surfaceId: 'native-tui',
+    surfaceId: 'tui',
     nativeSessionId: 'session-1',
     readerId: reader.readerId,
     readerVersion: reader.readerVersion,
   });
   for (;;) {
-    const synced = await history.syncHistoryRanges({ historyStreamId: stream.historyStreamId, reader });
+    const synced = await history.discoverHistoryRanges({
+      historyStreamId: stream.historyStreamId,
+      restart: false,
+    });
     if (synced.complete || !complete) return { stream, registration };
     if (reader.pages.length === 0) return { stream, registration };
   }
@@ -161,6 +189,83 @@ async function operationTerminal(
 }
 
 describe('conversation history routes', () => {
+  it('discovers prior native sessions through the production composition after explicit authorization', async () => {
+    const reader = new RouteTestHistoryReader();
+    const source: CodexHistorySource = {
+      listSessions: async () => [{
+        nativeSessionId: 'prior-session',
+        archived: false,
+        updatedAtMs: 1,
+      }],
+      read: async ({ nativeSessionId }) => ({
+        nativeSessionId,
+        source: 'THREAD_READ',
+        turns: [],
+      }),
+    };
+    const { core, commandHeaders, readHeaders } = await fixture(reader, source);
+    const registration = core.stack.userControl.registerAgent(CODEX_AGENT_TYPE, 'enabled');
+    core.stack.userControl.createLocalAgentBinding({
+      agentRegistrationId: registration.agentRegistrationId,
+      agentInstallationId: 'installation-history',
+      keychainAccount: 'isolated-test-account',
+      secretHash: 'isolated-test-secret-hash',
+      observedPluginDefinitionDigest: null,
+    });
+    core.stack.dataLifecycle.grantUse({
+      useKind: 'CONVERSATION_HISTORY_READ',
+      userId: core.stack.userControl.getState().userId,
+      scope: exactDataUseScope({ agent: registration.agentRegistrationId }),
+    });
+
+    const discovered = await http({
+      port: core.port,
+      path: '/api/v1/conversation-history/session-discoveries',
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ agentRegistrationId: registration.agentRegistrationId }),
+    });
+    expect(discovered.status).toBe(200);
+    expect(JSON.parse(discovered.body)).toEqual({ discoveredSessionCount: 1 });
+    const listed = await http({
+      port: core.port,
+      path: `/api/v1/conversation-history/streams?agentRegistrationId=${registration.agentRegistrationId}`,
+      headers: readHeaders,
+    });
+    expect(JSON.parse(listed.body).streams).toEqual([
+      expect.objectContaining({
+        nativeSessionId: 'prior-session',
+        connectorInstallationId: 'installation-history',
+      }),
+    ]);
+  });
+
+  it('requires the exact history grant at the range-discovery HTTP boundary', async () => {
+    const reader = new RouteTestHistoryReader();
+    reader.pages.push({
+      ranges: [rangeReport('rollout-0', 'ORIGINAL_COMPLETE', 1)],
+      nextCursor: 'cursor-1',
+      complete: false,
+    });
+    const { core, commandHeaders } = await fixture(reader);
+    const { stream } = await seedStream(core, reader, false);
+    const overview = core.stack.dataLifecycle.listUseOverviews()
+      .find(({ useKind }) => useKind === 'CONVERSATION_HISTORY_READ')!;
+    const grant = overview.grants.find(({ state }) => state === 'granted')!;
+    core.stack.dataLifecycle.revokeGrant(grant.permissionId);
+    reader.pages.push({ ranges: [], nextCursor: null, complete: true });
+
+    const rejected = await http({
+      port: core.port,
+      path: `/api/v1/conversation-history/streams/${stream.historyStreamId}/discovery`,
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ restart: false }),
+    });
+    expect(rejected.status).toBe(403);
+    expect(reader.describeCalls).toEqual([null]);
+  });
+
   it('lists streams, pages ranges and rejects unknown or unauthorized reads', async () => {
     const reader = new RouteTestHistoryReader();
     reader.pages.push({
@@ -193,7 +298,7 @@ describe('conversation history routes', () => {
     expect(listed.streams).toHaveLength(1);
     expect(listed.streams[0]).toMatchObject({
       historyStreamId: stream.historyStreamId,
-      surfaceId: 'native-tui',
+      surfaceId: 'tui',
       nativeSessionId: 'session-1',
       readerId: reader.readerId,
       state: 'COMPLETED',
@@ -367,7 +472,7 @@ describe('conversation history routes', () => {
     expect(previewBody.display).toEqual({
       agentRegistrationId: previewBody.display.agentRegistrationId,
       connectorInstallationId: 'installation-1',
-      surfaceId: 'native-tui',
+      surfaceId: 'tui',
       nativeSessionId: 'session-1',
       ranges: [{
         nativeRangeKey: 'compacted',

@@ -4,14 +4,14 @@ import { z } from 'zod';
  * Inbound Codex Hook payloads, verified against real Codex CLI 0.142.0
  * captures (test-fixtures/*-startup.json, *-resume.json,
  * user-prompt-submit.json) and the official hooks reference (Stop/SessionEnd
- * fixtures are doc-derived until the F0-12 authenticated acceptance run).
+ * fixtures remain doc-derived and are not presented as native captures).
  *
  * Verified contract fact: the Codex Hook schema (0.142.0) provides NO stable
  * invocation/retry identity. The fixed retry semantics (detailed design
  * §10.2) are therefore: retries within one bridge process reuse the same
  * bridge_request_id and are idempotent, while every new Hook invocation is a
- * new observation that the core assigns the next stop_cycle to (F0-07 owns
- * that counter). This codec is pure: parsing never invents, derives or
+ * new observation that the Core turn owner assigns the next stop_cycle to.
+ * This codec is pure: parsing never invents, derives or
  * mutates identity, so a replayed payload always produces the equal event.
  *
  * Unknown fields are stripped (Codex may add fields over time); content

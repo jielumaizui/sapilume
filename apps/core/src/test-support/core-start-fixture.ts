@@ -2,6 +2,10 @@ import { request } from 'node:http';
 import type { RequestOptions } from 'node:http';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
+import {
+  hasAgentProvider,
+  type AgentListEntry,
+} from '../gateway/local-agent-gateway/agent-connection-contract.js';
 
 export interface TestHttpResult {
   readonly status: number;
@@ -42,6 +46,17 @@ export const PLUGIN_NOT_INSTALLED_PROBE = {
     error: null,
   }),
 };
+
+export function requireAgentProvider(
+  agents: readonly AgentListEntry[],
+  agentType: string,
+) {
+  const entry = agents.find((agent) => agent.agentType === agentType);
+  if (entry === undefined || !hasAgentProvider(entry)) {
+    throw new Error(`${agentType} provider is unavailable`);
+  }
+  return entry.provider;
+}
 
 export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

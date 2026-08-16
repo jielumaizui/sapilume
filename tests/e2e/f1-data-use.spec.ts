@@ -1,11 +1,18 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer as createTcpServer } from 'node:net';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  freePort,
+  runE2ECleanup,
+  shutdownCredentialBroker,
+  spawnOwnedE2EProcess,
+  TestProcessResourceOwner,
+  type ProcessMessage,
+  waitForProcessMessage,
+} from './process-message';
 
 /**
  * F1-02 E2E: real manual file import, scoped grant separation and Settings
@@ -18,75 +25,16 @@ let canonicalUrl: string;
 let credentialSocketPath: string;
 let credentialBroker: ChildProcess | null = null;
 let coreProcess: ChildProcess | null = null;
+let processOwner: TestProcessResourceOwner;
 
 const credentialBrokerScript = fileURLToPath(
   new URL('./credential-broker.mjs', import.meta.url),
 );
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
 
-interface ProcessMessage {
-  type: string;
-  canonicalUrl?: string;
-  url?: string;
-  error?: { code?: string; message: string };
-}
-
-function freePort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const server = createTcpServer();
-    server.listen(0, '127.0.0.1', () => {
-      const free = (server.address() as AddressInfo).port;
-      server.close(() => resolvePort(free));
-    });
-    server.on('error', reject);
-  });
-}
-
-function waitForProcessMessage(
-  child: ChildProcess,
-  expectedType: string,
-  forbiddenTypes: string[] = [],
-): Promise<ProcessMessage> {
-  return new Promise((resolveMessage, rejectMessage) => {
-    const cleanup = () => {
-      child.off('message', onMessage);
-      child.off('error', onError);
-      child.off('exit', onExit);
-    };
-    const onMessage = (rawMessage: unknown) => {
-      const message = rawMessage as ProcessMessage;
-      if (message.type === 'fatal') {
-        cleanup();
-        rejectMessage(
-          new Error(
-            `${message.error?.code ?? 'E2E_COMMAND_FAILED'}: ${message.error?.message ?? 'unknown error'}`,
-          ),
-        );
-      } else if (forbiddenTypes.includes(message.type)) {
-        cleanup();
-        rejectMessage(new Error(`unexpected ${message.type} from command process`));
-      } else if (message.type === expectedType) {
-        cleanup();
-        resolveMessage(message);
-      }
-    };
-    const onError = (error: Error) => {
-      cleanup();
-      rejectMessage(error);
-    };
-    const onExit = (code: number | null) => {
-      cleanup();
-      rejectMessage(new Error(`command process exited before ${expectedType}: ${code ?? 'signal'}`));
-    };
-    child.on('message', onMessage);
-    child.once('error', onError);
-    child.once('exit', onExit);
-  });
-}
-
 async function startCoreInstance(explicitPort?: number): Promise<void> {
-  const child = spawn(
-    process.execPath,
+  const child = spawnOwnedE2EProcess(
+    processOwner,
     [
       commandWorkerScript,
       'core',
@@ -121,8 +69,8 @@ async function stopCoreInstance(): Promise<void> {
 }
 
 async function openControlCenter(page: Page, initialPath: string = '/'): Promise<void> {
-  const child = spawn(
-    process.execPath,
+  const child = spawnOwnedE2EProcess(
+    processOwner,
     [commandWorkerScript, 'open', dataDir, credentialSocketPath],
     {
       env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
@@ -207,9 +155,10 @@ async function navigateTo(page: Page, path: string) {
 }
 
 test.beforeEach(async () => {
+  processOwner = new TestProcessResourceOwner();
   dataDir = mkdtempSync(join(tmpdir(), 'sapilume-f102-e2e-'));
   credentialSocketPath = join(dataDir, 'credential.sock');
-  credentialBroker = spawn(process.execPath, [credentialBrokerScript, credentialSocketPath], {
+  credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
   await waitForProcessMessage(credentialBroker, 'credential-broker-ready');
@@ -217,15 +166,14 @@ test.beforeEach(async () => {
 });
 
 test.afterEach(async () => {
-  await stopCoreInstance();
-  if (credentialBroker !== null) {
-    const broker = credentialBroker;
-    credentialBroker = null;
-    const exited = new Promise<void>((resolveExit) => broker.once('exit', () => resolveExit()));
-    broker.send?.({ type: 'shutdown' });
-    await exited;
-  }
-  rmSync(dataDir, { recursive: true, force: true });
+  const broker = credentialBroker;
+  credentialBroker = null;
+  await runE2ECleanup('F1 data use', [
+    stopCoreInstance,
+    () => shutdownCredentialBroker(broker),
+    () => processOwner.close(),
+    () => rmSync(dataDir, { recursive: true, force: true }),
+  ]);
 });
 
 test('a real markdown file imports through Data & privacy with honest facts', async ({
@@ -367,7 +315,7 @@ test('a real docx file imports through the bounded office worker with parsed fac
   await context.close();
 });
 
-test('the five data uses stay independent and grant/revoke persists across reload', async ({
+test('the six data uses stay independent and grant/revoke persists across reload', async ({
   browser,
 }: {
   browser: Browser;
@@ -383,6 +331,9 @@ test('the five data uses stay independent and grant/revoke persists across reloa
   const contextCard = page
     .getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: 'Context delivery', exact: true }) });
+  const historyCard = page
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('heading', { name: 'Conversation history read', exact: true }) });
   const manualCard = page
     .getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: 'Manual file import', exact: true }) });
@@ -393,8 +344,9 @@ test('the five data uses stay independent and grant/revoke persists across reloa
     .getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: 'Directory sync', exact: true }) });
 
-  await expect(page.getByText('Off', { exact: true })).toHaveCount(5);
-  // Only capture/context expose a standing toggle; the other three never do.
+  await expect(page.getByText('Off', { exact: true })).toHaveCount(6);
+  // Capture has one standing toggle; Context and history are Agent-scoped.
+  // File, model and directory uses never acquire a broad toggle.
   await expect(manualCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
   await expect(modelCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
   await expect(directoryCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
@@ -402,18 +354,20 @@ test('the five data uses stay independent and grant/revoke persists across reloa
   await captureCard.getByRole('button', { name: 'Turn on', exact: true }).click();
   await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
   await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
-  await expect(page.getByText('Off', { exact: true })).toHaveCount(4);
+  await expect(historyCard.getByText('Off', { exact: true })).toBeVisible();
+  await expect(page.getByText('Off', { exact: true })).toHaveCount(5);
 
   await page.reload();
   await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
   await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
 
   await captureCard.getByRole('button', { name: 'Turn off', exact: true }).click();
-  await expect(page.getByText('Off', { exact: true })).toHaveCount(5);
+  await expect(page.getByText('Off', { exact: true })).toHaveCount(6);
 
   const contextToggle = contextCard.getByRole('button', { name: / · Turn on$/ });
   await contextToggle.click();
   await expect(contextCard.getByText('On', { exact: true })).toBeVisible();
+  await expect(historyCard.getByText('Off', { exact: true })).toBeVisible();
   await expect(contextCard.getByRole('button', { name: / · Turn off$/ })).toBeEnabled();
   await page.reload();
   await expect(contextCard.getByRole('button', { name: / · Turn off$/ })).toBeEnabled();
@@ -421,6 +375,15 @@ test('the five data uses stay independent and grant/revoke persists across reloa
   await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
   await page.reload();
   await expect(contextCard.getByRole('button', { name: / · Turn on$/ })).toBeEnabled();
+
+  const historyToggle = historyCard.getByRole('button', { name: / · Turn on$/ });
+  await historyToggle.click();
+  await expect(historyCard.getByText('On', { exact: true })).toBeVisible();
+  await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(historyCard.getByRole('button', { name: / · Turn off$/ })).toBeEnabled();
+  await historyCard.getByRole('button', { name: / · Turn off$/ }).click();
+  await expect(historyCard.getByText('Off', { exact: true })).toBeVisible();
   await context.close();
 });
 

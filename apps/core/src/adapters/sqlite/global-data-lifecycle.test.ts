@@ -132,6 +132,7 @@ describe('global DataLifecycle owner', () => {
       grants: grants.length,
     }))).toEqual([
       { useKind: 'NEW_CONVERSATION_CAPTURE', generation: 0, grants: 0 },
+      { useKind: 'CONVERSATION_HISTORY_READ', generation: 0, grants: 0 },
       { useKind: 'NEW_FILE_IMPORT', generation: 0, grants: 0 },
       { useKind: 'MODEL_PROCESSING', generation: 0, grants: 0 },
       { useKind: 'CONTEXT_DELIVERY', generation: 0, grants: 0 },
@@ -332,7 +333,7 @@ describe('global DataLifecycle owner', () => {
       'legacy-revoked', 'MODEL_PROCESSING', null, null, null, 'REMOTE', 'provider-1', 2, 'revoked', 2,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.all<{ name: string }>(
       `SELECT name FROM pragma_table_info('dl_data_use_grants')`,

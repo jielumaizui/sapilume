@@ -25,18 +25,17 @@ import { OfficeParseWorkerPool } from '../modules/source-evidence/office-worker-
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
 import { config } from '../config.js';
-import {
-  LocalAgentGateway,
-  type CodexInstallationProbe,
-  type CodexPluginProbe,
-} from '../gateway/local-agent-gateway/local-agent-gateway.js';
+import { LocalAgentGateway } from '../gateway/local-agent-gateway/local-agent-gateway.js';
+import type { CodexInstallationProbe, CodexPluginProbe } from '../adapters/codex/codex-observation.js';
 import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
+import type { CodexHistorySource } from '../adapters/codex/codex-conversation-history-reader.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
 import { readDirectoryFileAtCut } from '../modules/source-evidence/source-directory-scan-fs.js';
 import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
-import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
-import { MacosCodexProbe } from '../platform/macos-codex-probe.js';
+import { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';
+import { PosixCodexProbe } from '../adapters/codex/platform/posix-codex-probe.js';
+import { WindowsCodexProbe } from '../adapters/codex/platform/windows-codex-probe.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -81,16 +80,17 @@ import { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import { ModelProfileService } from '../application/model-profiles.js';
 import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
 import { UserControl } from '../modules/user-control/user-control.js';
+import { CODEX_AGENT_TYPE, SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.js';
+import { AgentProviderRegistry } from '../gateway/local-agent-gateway/agent-provider-registry.js';
+import { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';
+import type { CodexHistoryDiscovery } from '../adapters/codex/codex-history-integration.js';
 import { ActivityLog } from '../support/activity-log.js';
 import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
 import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import { BoundedRetryPolicy } from '../support/durable-work/bounded-retry-policy.js';
 import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
 import { NeedsAttention } from '../support/needs-attention.js';
-import {
-  recordActivityWithAttention,
-  type ActivitySupportProjection,
-} from '../support/activity-log-support.js';
+import { recordActivityWithAttention, type ActivitySupportProjection } from '../support/activity-log-support.js';
 import { supportErrorCode } from '../support/error-code.js';
 import type { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
 import type { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
@@ -104,6 +104,7 @@ import { defaultCodexBridgeMainPath } from './paths.js';
 import { buildRetrievalStack } from './retrieval-stack.js';
 import { buildReadModelStack } from './read-model-stack.js';
 import { buildFailureProjection } from './failure-projection.js';
+import { buildConversationHistoryStack } from './source-conversation-history-stack.js';
 
 /** Every database-bound object, rebuilt atomically when a restore swaps the file. */
 export interface CoreStack {
@@ -125,7 +126,7 @@ export interface CoreStack {
   context: Context;
   contextConfiguration: ContextConfiguration;
   cognitionConfiguration: CognitionConfiguration;
-  /** F1-06: the Support lexical projection adapter (rebuildable FTS). */
+  /** Support lexical projection adapter (rebuildable FTS). */
   cognitionLexicalIndex: CognitionLexicalIndex;
   cognitionVectorGeneration: CognitionVectorGeneration;
   sourceLibraryReadModel: SourceLibraryReadModel;
@@ -138,6 +139,8 @@ export interface CoreStack {
   readModelMaintenance: ReadModelMaintenance;
   commandRouter: ApplicationCommandRouter;
   agentGateway: LocalAgentGateway;
+  codexAdapter: CodexAgentAdapter;
+  conversationHistoryDiscovery: CodexHistoryDiscovery;
   agentRuntime: AgentRuntime;
   ownerWorkRegistry: OwnerWorkRegistry;
   durableWorkRunner: DurableWorkRunner;
@@ -158,12 +161,10 @@ export interface CoreStackDeps {
   credentials: SecureCredentialStore;
   codexProbe?: CodexInstallationProbe | undefined;
   codexPluginProbe?: CodexPluginProbe | undefined;
-  /**
-   * ConversationHistoryReader instances the composition knows (P2-01D). The
-   * default is zero readers: the first production reader ships with its Agent
-   * adapter; in-process harnesses inject a synthetic reader here.
-   */
+  /** Additional isolated readers used by test compositions. */
   conversationHistoryReaders?: readonly ConversationHistoryReader[] | undefined;
+  /** Isolated native-history source used only by test compositions. */
+  codexHistorySource?: CodexHistorySource | undefined;
   /**
    * P2-02A test seam: an injected model transport (loopback HTTPS harness).
    * Production never sets this; the adapter then uses global fetch.
@@ -174,7 +175,7 @@ export interface CoreStackDeps {
 export { recordActivityWithAttention } from '../support/activity-log-support.js';
 
 /**
- * The one rebuild function for every DB-bound owner (F1-03). First boot and
+ * The one rebuild function for every DB-bound owner. First boot and
  * the atomic restore switch build their owner graph here through the same
  * lifecycle and owner-work registries; there is no second, hardcoded owner
  * path. Building never activates the
@@ -190,9 +191,11 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const sessions = new SqliteWebSessionRepository(database, config.webSessionTtlMs.value);
   const modelProfileRepository = new SqliteModelProfileRepository(database);
   const readModelStore = new ReadModelStore(database);
+  const agentCatalog = SUPPORTED_AGENT_CATALOG;
   const userControl = new UserControl(
     new SqliteUserControlRepository(database),
     modelProfileRepository,
+    agentCatalog,
   );
   const dataLifecycle = new DataLifecycle(
     new SqliteDataLifecycleRepository(database, readModelStore),
@@ -458,42 +461,15 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
   });
-  // P2-01D Part 1: history import is MAINTENANCE owner-local work authorized
-  // by an operation+agent double-EXACT NEW_CONVERSATION_CAPTURE grant. No
-  // production ConversationHistoryReader exists yet (the first real reader
-  // ships with its Agent adapter); composition-injected readers (today: only
-  // in-process harnesses) resolve by readerId@readerVersion.
-  const conversationHistoryReaders = new Map(
-    (deps.conversationHistoryReaders ?? []).map((reader) => [
-      `${reader.readerId}@${reader.readerVersion}`,
-      reader,
-    ] as const),
-  );
-  sourceEvidence.conversationHistory.attach({
-    readerFor: (readerId, readerVersion) =>
-      conversationHistoryReaders.get(`${readerId}@${readerVersion}`) ?? null,
-    grantHistoryImportUse: ({ userId, operationId, agentRegistrationId }) => {
-      const grant = dataLifecycle.grantUse({
-        useKind: 'NEW_CONVERSATION_CAPTURE',
-        userId,
-        scope: exactDataUseScope({ operation: operationId, agent: agentRegistrationId }),
-      });
-      return { permissionId: grant.permissionId, generation: grant.generation };
-    },
-    eligibility: {
-      check: ({ userId, permissionId }) => {
-        const grant = dataLifecycle.dataUseGrant(permissionId);
-        return {
-          granted: grant !== null && grant.userId === userId && grant.state === 'granted',
-          generation: grant?.generation ?? null,
-        };
-      },
-    },
+  const codexHistory = buildConversationHistoryStack({
+    sourceEvidence,
+    userControl,
+    dataLifecycle,
+    additionalReaders: deps.conversationHistoryReaders ?? [],
+    codexHistorySource: deps.codexHistorySource,
     drain: (input) => agentGateway.drainClaimedInboxEvent(input),
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
-    previewTtlMs: 10 * 60 * 1000,
-    importDeadlineMs: 5 * 60 * 1000,
     inboxLimits: {
       maxPendingEvents: config.inboxMaxPendingEvents.value,
       maxPendingPayloadBytes: config.inboxMaxPendingPayloadBytes.value,
@@ -576,35 +552,48 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     context,
     () => configurationCatalog.effectiveContextHardTimeoutMs(),
   );
-  const agentGateway = new LocalAgentGateway({
-    userControl,
+  const agentSessions = new InMemoryAgentSessionStore();
+  const codexAdapter = new CodexAgentAdapter({
     probes: {
-      codex: {
-        installation:
-          deps.codexProbe ?? new MacosCodexProbe(config.codexProbeTimeoutMs.value),
-        plugin:
-          deps.codexPluginProbe ??
-          new MacosCodexPluginProbe(undefined, {
-            nodePath: process.execPath,
-            bridgeMainPath: defaultCodexBridgeMainPath,
-          }),
-      },
+      installation:
+        deps.codexProbe ?? (process.platform === 'win32'
+          ? new WindowsCodexProbe(config.codexProbeTimeoutMs.value)
+          : new PosixCodexProbe(config.codexProbeTimeoutMs.value)),
+      plugin:
+        deps.codexPluginProbe ??
+        new FileCodexPluginProbe(undefined, {
+          nodePath: process.execPath,
+          bridgeMainPath: defaultCodexBridgeMainPath,
+        }),
     },
-    sessions: new InMemoryAgentSessionStore(),
+    userControl,
+    sessions: agentSessions,
     credentials: deps.credentials,
-    bindingCredentialAccount: (agentType) =>
-      agentBindingCredentialAccount(deps.requestedDataDir, agentType),
+    bindingCredentialAccount: () =>
+      agentBindingCredentialAccount(deps.requestedDataDir, CODEX_AGENT_TYPE),
+    observeHistorySession: (observation) => codexHistory.observeSession(observation),
     sourceEvidence,
+    agentRuntime,
     dataLifecycle,
     limits: {
       inboxMaxPendingEvents: config.inboxMaxPendingEvents.value,
       inboxMaxPendingPayloadBytes: config.inboxMaxPendingPayloadBytes.value,
     },
+    database,
+  });
+  const agentGateway = new LocalAgentGateway({
+    userControl,
+    providers: new AgentProviderRegistry([codexAdapter], agentCatalog),
+    sessions: agentSessions,
+    sourceEvidence,
+    dataLifecycle,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    countOpenConnectorGaps: (objectKeys) =>
+      needsAttention.countOpen('CONNECTOR_GAP', objectKeys),
     agentRuntime,
     database,
-    // F1-06: Stop/prompt commits wake the automatic coverage work, and an
-    // explicit cognition imperative in a captured user prompt enters the one
+    // Stop/prompt commits wake automatic coverage work, and an explicit
+    // cognition imperative in a captured user prompt enters the one
     // Cognition.submit (HOOK channel) — idempotent per captured event.
     conversationCommitHook: (input) => {
       cognition.noteStreamEventCommitted(input);
@@ -706,8 +695,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     registry: ownerWorkRegistry,
     lanes: {
       CAPTURE: { claimLimit: 100, concurrency: 1 },
-      // F1-05 (plan §9.5): cognition.model.concurrency is a real value (F1
-      // allows exactly 1); the runner independently refuses anything else.
+      // Cognition model concurrency is a real configured value; the runner
+      // independently enforces the supported bound.
       MODEL: { claimLimit: 1, concurrency: configurationCatalog.effectiveModelConcurrency() },
       MAINTENANCE: { claimLimit: 16, concurrency: 1 },
     },
@@ -749,6 +738,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     configurationCatalog,
     modelProfiles,
     agentGateway,
+    codexAdapter,
+    conversationHistoryDiscovery: codexHistory,
     agentRuntime,
     cognition,
     cognitionQuality,

@@ -9,7 +9,7 @@ import {
   type LocalAgentBinding,
   type Locale,
   type OnboardingStep,
-  type SupportedAgentType,
+  type AgentTypeId,
 } from '../../modules/user-control/user-control-contract.js';
 import {
   UserControlStateCorrupt,
@@ -121,7 +121,7 @@ export class SqliteUserControlRepository implements UserControlRepository {
   }
 
   findAgentConnection(
-    agentType: SupportedAgentType,
+    agentType: AgentTypeId,
     agentInstanceKey: AgentInstanceKey,
   ): AgentConnection | null {
     const row = this.db.get<AgentConnectionRow>(`
@@ -146,7 +146,7 @@ export class SqliteUserControlRepository implements UserControlRepository {
   }
 
   insertAgentRegistration(
-    agentType: SupportedAgentType,
+    agentType: AgentTypeId,
     agentInstanceKey: AgentInstanceKey,
     preference: AgentConnectionPreference,
   ): AgentConnection {

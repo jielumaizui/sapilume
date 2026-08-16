@@ -60,12 +60,20 @@ server.listen(socketPath, () => {
   process.send?.({ type: 'credential-broker-ready' });
 });
 
+let closing = false;
+function close(exitCode) {
+  if (closing) return;
+  closing = true;
+  server.close(() => process.exit(exitCode));
+}
+
 process.on('message', (message) => {
   if (message?.type === 'shutdown') {
-    server.close(() => process.exit(0));
+    close(0);
   }
 });
+process.on('disconnect', () => close(1));
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => server.close(() => process.exit(1)));
+  process.on(signal, () => close(1));
 }

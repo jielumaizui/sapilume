@@ -54,6 +54,13 @@ export interface SourceHistoryRepository {
     nativeSessionId: string;
   }): ConversationHistoryStreamRecord | null;
   listHistoryStreams(userId: string): ConversationHistoryStreamRecord[];
+  listHistoryStreamsPage(input: {
+    userId: string;
+    agentRegistrationId: string | null;
+    afterCreatedAtMs: number | null;
+    afterHistoryStreamId: string | null;
+    limit: number;
+  }): ConversationHistoryStreamRecord[];
   insertHistoryStream(record: ConversationHistoryStreamRecord): void;
   updateHistoryStreamDiscovery(input: {
     historyStreamId: string;
@@ -61,7 +68,13 @@ export interface SourceHistoryRepository {
     state: ConversationHistoryStreamRecord['state'];
     nowMs: number;
   }): void;
+  restartHistoryStreamDiscovery(historyStreamId: string, nowMs: number): void;
   listHistoryRanges(historyStreamId: string): ConversationHistoryRangeRecord[];
+  findHistoryRangesByNativeKeys(input: {
+    historyStreamId: string;
+    nativeRangeKeys: readonly string[];
+  }): ConversationHistoryRangeRecord[];
+  nextHistoryRangeSequence(historyStreamId: string): number;
   listHistoryRangesPage(input: {
     historyStreamId: string;
     afterRangeSeq: number | null;
@@ -71,6 +84,15 @@ export interface SourceHistoryRepository {
   /** Terminally failed import operations, oldest first; the failure projection reads these. */
   listFailedHistoryImportOperations(): HistoryImportOperationRecord[];
   insertHistoryRange(record: ConversationHistoryRangeRecord): void;
+  observeExistingHistoryRange(input: {
+    historyRangeId: string;
+    expectedPriorGeneration: number;
+    discoveryGeneration: number;
+    contentSha256: string | null;
+    contentByteLength: number;
+    nowMs: number;
+  }): boolean;
+  countHistoryRangesNotObserved(historyStreamId: string, discoveryGeneration: number): number;
   /** Binds importable ranges to one operation (and releases the COMPRESSED gate); CAS count. */
   bindHistoryRangesToOperation(input: {
     operationId: string;

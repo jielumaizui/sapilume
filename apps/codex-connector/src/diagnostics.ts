@@ -17,7 +17,7 @@ import { PLATFORM_DIAGNOSTICS_FILENAME } from '@sapilume/contracts/runtime-descr
  * the stateless bridge writes when core cannot accept or evaluate an event.
  * It records time, event kind, error type and contract version only — never
  * prompts, native identities, digests or reversible summaries. Core
- * materializes these in Needs Attention when it recovers (F0-09).
+ * materializes these in Needs Attention when it recovers.
  */
 export interface GapMarker {
   readonly atMs: number;

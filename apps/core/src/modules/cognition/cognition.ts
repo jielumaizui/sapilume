@@ -105,7 +105,7 @@ export {
 } from './cognition-configuration.js';
 /**
  * Cognition (detailed design §9, implementation plan §11 F1-05): the single
- * owner of cg_* truth. Browser, Codex MCP and Hook-detected explicit intent
+ * owner of cg_* truth. Browser and Agent-adapter detected explicit intent
  * all enter through `submit`; the MODEL lane owns cg_operations, and the
  * delete-barrier participant discards in-flight work of a deleted source.
  * The model call never holds a SQLite transaction; the

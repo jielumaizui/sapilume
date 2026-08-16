@@ -291,10 +291,10 @@ const inlineMutations = [
   },
   {
     name: 'Codex plugin definition canonical JSON owner',
-    target: 'apps/core/src/platform/macos-codex-plugin-probe.ts',
+    target: 'apps/core/src/adapters/codex/codex-plugin-probe.ts',
     search: ".update(canonicalJson(definition), 'utf8')",
     replacement: ".update(JSON.stringify(definition), 'utf8')",
-    suite: 'src/platform/macos-codex-plugin-probe.test.ts',
+    suite: 'src/adapters/codex/codex-plugin-probe.test.ts',
   },
   {
     name: 'reranker current candidate eligibility',

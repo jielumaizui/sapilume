@@ -2,11 +2,15 @@ import {
   ConfirmHistoryImportPreviewResponseSchema,
   ConversationHistoryStreamDetailResponseSchema,
   ConversationHistoryStreamsResponseSchema,
+  DiscoverConversationHistoryRangesResponseSchema,
+  DiscoverConversationHistorySessionsResponseSchema,
   HistoryImportOperationResponseSchema,
   HistoryImportPreviewResponseSchema,
   type ConfirmHistoryImportPreviewResponse,
   type ConversationHistoryStreamDetailResponse,
   type ConversationHistoryStreamsResponse,
+  type DiscoverConversationHistoryRangesResponse,
+  type DiscoverConversationHistorySessionsResponse,
   type HistoryImportOperationResponse,
   type HistoryImportPreviewResponse,
 } from '@sapilume/core/control-center/conversation-history-contract';
@@ -16,13 +20,51 @@ import { BrowserSessionTransport, browserSessionTransport, queryOf } from './tra
 export class ConversationHistoryClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
 
-  conversationHistoryStreams(signal?: AbortSignal): Promise<ConversationHistoryStreamsResponse> {
+  conversationHistoryStreams(
+    input: {
+      agentRegistrationId?: string | undefined;
+      cursor?: string | undefined;
+      limit?: number | undefined;
+    } = {},
+    signal?: AbortSignal,
+  ): Promise<ConversationHistoryStreamsResponse> {
     return this.transport.read(
       ConversationHistoryStreamsResponseSchema,
       '/api/v1/conversation-history/streams',
-      undefined,
+      queryOf(input),
       signal,
     );
+  }
+
+  discoverSessions(
+    agentRegistrationId: string,
+    signal?: AbortSignal,
+  ): Promise<DiscoverConversationHistorySessionsResponse> {
+    return this.transport.enqueueCommand(`history-session-discovery:${agentRegistrationId}`, async () =>
+      DiscoverConversationHistorySessionsResponseSchema.parse(
+        await this.transport.command(
+          '/api/v1/conversation-history/session-discoveries',
+          { agentRegistrationId },
+          'POST',
+          signal,
+        ),
+      ));
+  }
+
+  discoverRanges(
+    streamId: string,
+    restart: boolean,
+    signal?: AbortSignal,
+  ): Promise<DiscoverConversationHistoryRangesResponse> {
+    return this.transport.enqueueCommand(`history-range-discovery:${streamId}`, async () =>
+      DiscoverConversationHistoryRangesResponseSchema.parse(
+        await this.transport.command(
+          `/api/v1/conversation-history/streams/${encodeURIComponent(streamId)}/discovery`,
+          { restart },
+          'POST',
+          signal,
+        ),
+      ));
   }
 
   conversationHistoryStream(

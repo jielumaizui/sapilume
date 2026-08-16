@@ -9,7 +9,7 @@ describe('P2-04B Reranker ownership boundaries', () => {
   it('keeps shared model contracts on one owner and removes superseded paths', () => {
     const modelProfiles = read('apps/core/src/application/model-profiles.ts');
     const dataLifecycleRoutes = read('apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts');
-    const codexPluginProbe = read('apps/core/src/platform/macos-codex-plugin-probe.ts');
+    const codexPluginProbe = read('apps/core/src/adapters/codex/codex-plugin-probe.ts');
     const userControlContract = read('apps/core/src/modules/user-control/user-control-contract.ts');
     const rerankerPort = read('apps/core/src/modules/context/reranker-model-port.ts');
     const aliasOwner = read('apps/core/src/modules/context/opaque-model-request-alias.ts');
@@ -19,9 +19,10 @@ describe('P2-04B Reranker ownership boundaries', () => {
     const modelCard = read('apps/control-center/src/features/settings/ModelProfileCard.tsx');
     const workerProtocol = read('apps/core/src/modules/context/worker/context-worker-protocol.ts');
 
-    expect(modelProfiles).toContain("from '../support/canonical-json.js'");
+    const canonicalJsonImport = /from ['"](?:\.\.\/)+support\/canonical-json\.js['"]/;
+    expect(modelProfiles).toMatch(canonicalJsonImport);
     expect(modelProfiles).not.toContain('function canonicalJson(');
-    expect(codexPluginProbe).toContain("from '../support/canonical-json.js'");
+    expect(codexPluginProbe).toMatch(canonicalJsonImport);
     expect(codexPluginProbe).not.toContain('function canonicalJson(');
     expect(codexPluginProbe).not.toContain('function canonicalize(');
 

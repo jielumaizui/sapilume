@@ -14,8 +14,8 @@ const VALIDATION_FILE_LIMIT = 800;
  */
 const VALIDATION_RATCHETS = new Map<string, { lines: number; reason: string }>([
   ['apps/core/src/modules/source-evidence/source-conversation-history.test.ts', {
-    lines: 1_212,
-    reason: 'one history import state machine matrix covers paging, fidelity, deadlines and cancellation',
+    lines: 1_211,
+    reason: 'one history state machine matrix covers immutable cuts, authorization generations, paging, deadlines and cancellation',
   }],
   ['apps/control-center/src/api/vertical-clients.test.ts', {
     lines: 1_092,
@@ -26,7 +26,7 @@ const VALIDATION_RATCHETS = new Map<string, { lines: number; reason: string }>([
     reason: 'one directory reconciliation owner matrix covers ScanCut, identity drift and terminal outcomes',
   }],
   ['apps/core/src/composition/root.test.ts', {
-    lines: 965,
+    lines: 963,
     reason: 'one root composition lifecycle matrix proves startup, shutdown, restore and credential ownership',
   }],
   ['apps/core/performance/p1-global-source.test.ts', {

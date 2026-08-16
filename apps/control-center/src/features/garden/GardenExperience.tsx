@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { GardenSummaryResponse } from '@sapilume/core/control-center/discovery-contract';
+import { hasAgentProvider } from '@sapilume/core/agent-connection-contract';
 import { translate as t } from '../../i18n';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
 import { useSession } from '../../session/SessionProvider';
@@ -47,7 +48,9 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
   const health = deriveSystemHealth(session);
   const healthLabel = t(SYSTEM_HEALTH_LABELS[health], locale);
   const formingCount = currentSummary.formingOperations;
-  const activeAgents = session.agents.filter((agent) => agent.observed.state === 'CONNECTED').length;
+  const activeAgents = session.agents.filter(
+    (agent) => hasAgentProvider(agent) && agent.provider.observed.state === 'CONNECTED',
+  ).length;
   const attentionCount = session.needsAttention.totalCount;
   const nodes = gardenNodes(currentSummary, locale);
   const growth = gardenGrowthDetails({

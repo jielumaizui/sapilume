@@ -17,8 +17,10 @@ import type { CognitionLexicalIndex } from '../../support/lexical-index/cognitio
 import type { ContextPort } from '../../modules/context/context-contract.js';
 import type { CognitionVectorGeneration } from '../../modules/context/cognition-vector-generation.js';
 import type { RequestQuiescenceGate } from '../../support/request-quiescence.js';
-import type { SessionEndWatcher } from '../../support/session-end-watcher.js';
+import type { SessionEndWatcher } from '../codex/codex-session-end-watcher.js';
 import type { LocalAgentGateway } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
+import type { CodexAgentAdapter } from '../codex/codex-agent-adapter.js';
+import type { CodexHistoryDiscovery } from '../codex/codex-history-integration.js';
 import type { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
@@ -60,6 +62,8 @@ export interface ControlCenterServerOptions {
   dataLifecycle: DataLifecycle;
   agentRuntime: AgentRuntime;
   agentGateway: LocalAgentGateway;
+  codexAdapter: CodexAgentAdapter;
+  conversationHistoryDiscovery: CodexHistoryDiscovery;
   uiDir: string;
   canonicalHostname: string;
   sessionBootstrap: WebSessionBootstrap;

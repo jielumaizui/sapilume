@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_04E_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0026 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_05A_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0027 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -870,3 +870,34 @@ standing：`P2_04E_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，也未调用真实远程模型处理用户内容。
 - actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片 P2-05A 在本记录点尚未开始。
+
+## P2-05A：开放 Agent registry 与 Codex 完整纵切
+
+standing：`P2_05A_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0027 / CONNECTOR_V13`
+
+### 冻结分母、审核发现与重构裁决
+
+- 开工前冻结 catalog/registry、surface capability evidence、native history discovery/read/import、DataUse、Control Center、POSIX/Windows、v13 保留边界、性能与 mutation 的完整 owner→consumer→adverse 分母。一次审核共确认十四类问题：shared UI 存在 Codex literal；adapter 自报能力可冒充 catalog evidence；Desktop-only 被混为 TUI；history InputCut 缺 content digest/bytes 与 exact grant generation；range discovery 为 O(n²)；app-server list 只读性与完整性不足；rollout 存 symlink/replace race；app-server process tree 清理不完整；snapshot cache 可达 512 MiB；UI 50×100 并发且无界；history permission summary 缺失；Windows 路径是假 marker 验证；`native-tui`/`tui` 命名漂移；Agent performance/mutation 分母缺失。
+- 共同根因是 Agent 目录、能力证据、history owner 与平台生命周期仍被旧 Codex 专用 composition 分散持有。裁决为在 canonical UserControl catalog/registry、SourceEvidence history、Codex adapter/process 与 descriptor-driven UI 上做有界原位重构；不增加万能 adapter、compat wrapper、fallback、第二状态 owner 或九路 switch，也不提前切 vNext。
+- 审核末轮又冻结 rollout inventory 目录身份，发现“readdir 后、逐项 pin 期间父目录可被替换”的同名文件竞态；已在 canonical reader 增最终父目录 identity check，并以确定性目录替换反例与 mutation 固化。没有用路径字符串复查或忽略错误掩盖根因。
+
+### 交付、删除账与真实责任链
+
+- UserControl 以开放 text `AgentTypeId`、build-time 九 Agent `SupportedAgentCatalog` 和 `AgentProviderRegistry` 分离产品证据与 adapter observation；registry 拒绝 catalog 未声明 surface、缺 capability evidence、重复 descriptor/evidence。共享 Core/UI 不含 Codex 行为分支，首轮排除项只出现在反例测试。
+- Codex 完整纵切使用 CLI/TUI 0.147.0 的正式 capability evidence；Desktop-only 明确 unsupported。原生 session 是 app-server `thread/list(useStateDbOnly:true)` 与官方 `sessions`/`archived_sessions` rollout 的去重并集，detail 优先官方 `thread/read`，只在该原始接口不可用时读取同一官方 rollout，不读取私有聊天数据库、不猜日志、不以另一个 Agent fallback。
+- rollout 读取拒绝 symlink、非 regular file、目录/entry/file identity drift、重复 session identity、无界 entry/bytes、非法 UTF-8/JSON/schema；app-server 使用 POSIX process group 与 Windows process tree 关闭，64 MiB byte-bounded LRU 替代 512 MiB snapshot 上限。Windows x64/ARM64 workflow 安装真实打包 Sapilume plugin/hook 到隔离 profile 并执行真实 lifecycle，不再以 marker 文件伪造通过。
+- `0027_conversation_history_discovery.sql` 为 history read 建独立 permission，stream/range 固化 reader/surface/version/capability、grant id/generation、content SHA-256/bytes、单调 observation generation 与查询索引。SourceEvidence 在任何写入前完成全操作 read、内容校验及授权 final recheck；同尺寸内容漂移、在途撤权或 generation 漂移均零部分写入。
+- Control Center 的 Agent 目录、能力、授权和 history selector 全部由 descriptor 驱动；history permission 独立汇总，detail 只读取选中 session，range 以 5,000 项真实分母虚拟化。Agent inspector 与 discovery client 按需加载，startup graph 降到 448,503 bytes raw / 139,386 bytes gzip，未提高既有预算。
+- 同切片删除旧 `connector-routes`、shared-Core Codex catalog/plugin/gateway/session watcher/probe/gap owner、旧 conversation history section、重复 session-end observation、过期 compatibility tests 与失真 Windows marker 路径；删除后没有 live second owner、compat/fallback/wrapper、废弃注释、TODO/FIXME/HACK 或孤岛 production import。Connector v13 producer/consumer 保持单轨，P2-05B 才允许原子切 vNext。
+
+### 完整验证（2026-08-16，本地隔离环境）
+
+- `pnpm test` 在最终代码树通过：Connector 73/73、Core 902/902、Control Center 148/148，共 1123/1123；四 package build、strict typecheck 与原 bundle 门同步通过。Core 中 6 个 skip 仅为 3 个平台限定文件：真实 app-server opt-in、Windows-only probe/process/lifecycle；没有业务 skip、retry 或弱化断言。
+- `pnpm check:p1-global-invariants`：静态自测 22/22；P2 adverse 89 个 executable files；159/159 mutations 在隔离 baseline 后逐项被真实测试杀死。最终静态树 397 production files / 1676 dependency edges / 138 workspace edges / 0 SCC / 0 Project / 0 GET write / 0 live legacy / 0 cognition inheritance / 0 >800-line file；migration `0001`—`0027` 连续。
+- `pnpm test:e2e`：Chromium 58/58，单 worker、无 retry/skip；Agent catalog、descriptor UI、授权、session/range、original import、5,000 range 虚拟窗口与现有产品串联通过。`pnpm test:coverage` 全量通过，Core 85.11% statements / 77.70% branches / 87.92% functions，Agent directory/inspector owner coverage hard gate 生效。
+- `pnpm test:performance` 一次未中断完整通过既有全部 P1/P2 责任分母及新增 20,000 history / 500-page Agent workload；未缩 corpus、提高预算或 seed 最终 projection。隔离 `SAPILUME_ALLOW_CODEX_APP_SERVER_REAL=1` 的真实 Codex 0.147.0 app-server 读取 1/1 通过。
+
+### 未改变的外部边界
+
+- 全部产品验证使用临时 data-dir/SQLite、isolated CODEX_HOME/credential broker、synthetic history、local Chromium/test server；没有读取真实用户正文，没有修改当前用户 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，也没有调用真实远程模型处理用户内容。
+- Windows x64/ARM64 实现与 remote CI workflow 已写入并由静态、跨平台单测和 mutation 约束，但本地不是 Windows，workflow 本轮未在远端执行，因此 Windows-real 仍 pending。actual reset、macOS-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 同样未执行并保持独立授权边界。下一依赖切片 P2-05B 在本记录点尚未开始。

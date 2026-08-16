@@ -3,6 +3,7 @@ import { z } from 'zod';
 /** Every durable use of user-owned data. New kinds join with their first consumer. */
 export const DataUseKindSchema = z.enum([
   'NEW_CONVERSATION_CAPTURE',
+  'CONVERSATION_HISTORY_READ',
   'NEW_FILE_IMPORT',
   'MODEL_PROCESSING',
   'CONTEXT_DELIVERY',
@@ -207,6 +208,18 @@ export const GrantDataUseCommandSchema = z
         code: 'custom',
         path: ['scope', 'agent'],
         message: 'context delivery requires one receiving Agent registration',
+      });
+    }
+    if (
+      command.useKind === 'CONVERSATION_HISTORY_READ' &&
+      (command.scope.agent.mode !== 'EXACT' ||
+        Object.entries(command.scope).some(([key, value]) =>
+          key !== 'agent' && value.mode !== 'ANY'))
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['scope'],
+        message: 'conversation history read requires exactly one Agent and no implicit secondary scope',
       });
     }
     const exactRemoteModel = command.scope.processingLocation.mode === 'EXACT'

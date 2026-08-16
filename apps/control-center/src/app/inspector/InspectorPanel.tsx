@@ -14,7 +14,6 @@ import {
 import { userControlClient } from '../../api/user-control-client';
 import { commandErrorText } from '../../api/command-error';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
-import { AgentInspectorContent } from '../../features/agents/AgentInspectorContent';
 import { DiagnosticActivityInspectorContent } from '../../features/diagnostics/DiagnosticActivityInspectorContent';
 import { NeedsAttentionInspectorContent } from '../../features/needs-attention/NeedsAttentionInspectorContent';
 import { translate as t } from '../../i18n';
@@ -36,6 +35,11 @@ const FOCUSABLE = [
 const SourceInspectorContent = lazy(() =>
   import('../../features/sources/SourceInspectorContent').then((module) => ({
     default: module.SourceInspectorContent,
+  })),
+);
+const AgentInspectorContent = lazy(() =>
+  import('../../features/agents/AgentInspectorContent').then((module) => ({
+    default: module.AgentInspectorContent,
   })),
 );
 const WorkshopInspectorContent = lazy(() =>
@@ -192,7 +196,11 @@ export function InspectorPanel() {
         <div className={styles.body}>
           <Suspense fallback={<p role="status">{t('loading', locale)}</p>}>
             {entity?.kind === 'agent' ? (
-              <AgentInspectorContent agent={entity.value} locale={locale} />
+              <AgentInspectorContent
+                agent={entity.value}
+                locale={locale}
+                dataUses={session.dataUses}
+              />
             ) : entity?.kind === 'needs-attention' ? (
               <NeedsAttentionInspectorContent
                 issue={entity.value}

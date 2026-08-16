@@ -40,12 +40,17 @@ export function analyzeSourceContract(files, isProductionPath) {
     'apps/core/src/modules/source-evidence/source-conversation-history-contract.ts'
   ] ?? '';
   const historyEngine = files['apps/core/src/modules/source-evidence/source-conversation-history.ts'] ?? '';
+  const historyImportEvent = files[
+    'apps/core/src/modules/source-evidence/source-conversation-history-import-event.ts'
+  ] ?? '';
   const historyRoutes = files['apps/core/src/adapters/loopback-http/conversation-history-routes.ts'] ?? '';
   const historyClient = files['apps/control-center/src/api/conversation-history-client.ts'] ?? '';
   const historyModel = files[
     'apps/control-center/src/features/conversation-history/conversation-history-model.ts'
   ] ?? '';
-  const inspectorView = files['apps/control-center/src/features/sources/SourceInspectorView.tsx'] ?? '';
+  const historyPanel = files[
+    'apps/control-center/src/features/conversation-history/ConversationHistoryPanel.tsx'
+  ] ?? '';
   const sourcesWireContract = files['apps/core/src/adapters/loopback-http/contracts/sources.ts'] ?? '';
   const connectorCapture = files['apps/core/src/modules/source-evidence/source-connector-capture.ts'] ?? '';
   const historyRepo = files['apps/core/src/adapters/sqlite/source-history-repository.ts'] ?? '';
@@ -122,6 +127,9 @@ export function analyzeSourceContract(files, isProductionPath) {
   const sourceFacade = files['apps/core/src/modules/source-evidence/source-evidence.ts'] ?? '';
   const dataLifecycleOwner = files['apps/core/src/modules/data-lifecycle/data-lifecycle.ts'] ?? '';
   const coreStack = files['apps/core/src/composition/core-stack.ts'] ?? '';
+  const historyComposition = files[
+    'apps/core/src/composition/source-conversation-history-stack.ts'
+  ] ?? '';
   // The main-process bundle must never load a parsing library; only the
   // worker entry's parsing module may. Tests and fixtures are not production.
   const parseLibraryOutsideWorker = Object.entries(files)
@@ -376,11 +384,11 @@ export function analyzeSourceContract(files, isProductionPath) {
           /'MAINTENANCE' as const/.test(historyEngine) &&
           /AWAITING_CONFIRMATION/.test(historyEngine) &&
           /historyRangeImportStateFor/.test(historyEngine) &&
-          /origin: 'HISTORY_BACKFILL'/.test(historyEngine) &&
-          /deletionGenerationObserved: 0/.test(historyEngine) &&
+          /origin: 'HISTORY_BACKFILL'/.test(historyImportEvent) &&
+          /deletionGenerationObserved: 0/.test(historyImportEvent) &&
           /authorization_permission_id/.test(historyMigration) &&
           /operation\.authorizationPermissionId/.test(historyEngine) &&
-          /existing\.payloadSha256 !== payloadSha256/.test(historyEngine) &&
+          /existing\.payloadSha256 !== payloadSha256/.test(historyImportEvent) &&
           /HISTORY_IMPORT_COUNT_DRIFT/.test(historyEngine) &&
           /ConversationHistoryReaderReportInvalid/.test(historyEngine) &&
           /callHistoryReader/.test(historyEngine) &&
@@ -392,14 +400,15 @@ export function analyzeSourceContract(files, isProductionPath) {
           /expireHistoryImportPreviews/.test(historyEngine) &&
           /readonly conversationHistory: SourceConversationHistory/.test(sourceFacade) &&
           /ownerWorkRegistry\.register\(sourceEvidence\.conversationHistory\)/.test(coreStack) &&
-          /exactDataUseScope\(\{ operation: operationId, agent: agentRegistrationId \}\)/.test(coreStack) &&
-          /readerFor/.test(coreStack),
+          /useKind: 'CONVERSATION_HISTORY_READ'/.test(historyComposition) &&
+          /exactDataUseScope\(\{ agent: agentRegistrationId \}\)/.test(historyComposition) &&
+          /readerFor/.test(historyComposition),
         part2: (() => {
           // GET handlers stay pure reads: every mutating owner/activity call
           // in the routes file belongs to a POST handler.
           const mutatingCalls = [
             ...historyRoutes.matchAll(
-              /(?:createHistoryImportPreview|confirmHistoryImportPreview|requestHistoryImport|activityLog\.record)\(/g,
+              /(?:discoverSessions|discoverHistoryRanges|createHistoryImportPreview|confirmHistoryImportPreview|requestHistoryImport|activityLog\.record)\(/g,
             ),
           ];
           const getZeroWrite = mutatingCalls.every((match) => {
@@ -412,6 +421,8 @@ export function analyzeSourceContract(files, isProductionPath) {
           return {
             httpSurface:
               /app\.get\('\/api\/v1\/conversation-history\/streams'/.test(historyRoutes) &&
+              /app\.post\('\/api\/v1\/conversation-history\/session-discoveries'/.test(historyRoutes) &&
+              /app\.post\('\/api\/v1\/conversation-history\/streams\/:streamId\/discovery'/.test(historyRoutes) &&
               /app\.get\('\/api\/v1\/conversation-history\/streams\/:streamId'/.test(historyRoutes) &&
               /app\.post\('\/api\/v1\/conversation-history\/streams\/:streamId\/import-previews'/.test(historyRoutes) &&
               /app\.post\('\/api\/v1\/conversation-history\/import-previews\/:requestId\/confirm'/.test(historyRoutes) &&
@@ -422,7 +433,11 @@ export function analyzeSourceContract(files, isProductionPath) {
               /conversation: z\.object/.test(sourcesWireContract) &&
               getZeroWrite,
             webSurface:
-              /ConversationHistorySection/.test(inspectorView) &&
+              /ConversationHistoryPanel/.test(sourcesPage) &&
+              /discoverSessions/.test(historyPanel) &&
+              /discoverRanges/.test(historyPanel) &&
+              /refreshEpoch/.test(historyPanel) &&
+              /AbortController/.test(historyPanel) &&
               /conversationHistoryStreams/.test(historyClient) &&
               /createHistoryImportPreview/.test(historyClient) &&
               /confirmHistoryImportPreview/.test(historyClient) &&

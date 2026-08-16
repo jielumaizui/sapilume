@@ -1,38 +1,117 @@
 import { z } from 'zod';
 import {
-  AgentObservedStateSchema,
-  type AgentConnectionReasonCode,
-  type AgentConnectionState,
-} from '@sapilume/contracts/connector-contract';
-import {
   AgentConnectionPreferenceSchema,
-  SupportedAgentTypeSchema,
 } from '../../modules/user-control/user-control-contract.js';
-
-// The state/reason/observed wire vocabulary is owned by @sapilume/contracts
-// (shared with the Codex bridges); this module re-exports it so browser and
-// core consumers keep one definition.
-export {
-  AgentConnectionReasonCodeSchema,
-  AgentConnectionStateSchema,
-  AgentObservedStateSchema,
-} from '@sapilume/contracts/connector-contract';
+import {
+  AgentAdapterIdentitySchema,
+  SupportedAgentDescriptorSchema,
+} from '../../modules/user-control/agent-catalog-contract.js';
 export type {
-  AgentConnectionReasonCode,
-  AgentConnectionState,
-  AgentObservedState,
-} from '@sapilume/contracts/connector-contract';
+  AgentEvidenceGrade,
+  AgentEvidenceLimitation,
+} from '../../modules/user-control/agent-catalog-contract.js';
 
-export const AgentListEntrySchema = z
-  .object({
+export const AgentConnectionStateSchema = z.enum([
+  'WAITING_FOR_AGENT',
+  'CONNECTING',
+  'CONNECTED',
+  'DETACHED',
+  'REBIND_REQUIRED',
+  'INCOMPATIBLE',
+  'ERROR',
+]);
+export type AgentConnectionState = z.infer<typeof AgentConnectionStateSchema>;
+
+export const AgentConnectionReasonCodeSchema = z
+  .string()
+  .min(1)
+  .max(96)
+  .regex(/^[A-Z0-9]+(?:_[A-Z0-9]+)*$/);
+export type AgentConnectionReasonCode = z.infer<typeof AgentConnectionReasonCodeSchema>;
+
+export const AgentConnectionReasonTextSchema = z.object({
+  title: z.string().min(1),
+  impact: z.string().min(1),
+  action: z.string().min(1),
+}).strict();
+
+export const AgentConnectionReasonSchema = z.object({
+  code: AgentConnectionReasonCodeSchema,
+  zh: AgentConnectionReasonTextSchema,
+  en: AgentConnectionReasonTextSchema,
+}).strict();
+export type AgentConnectionReason = z.infer<typeof AgentConnectionReasonSchema>;
+
+export const AgentSurfaceObservationSchema = z.object({
+  surfaceId: z.string().min(1),
+  displayName: z.string().min(1),
+  version: z.string().min(1).nullable(),
+  detected: z.boolean(),
+  error: z.string().min(1).nullable(),
+}).strict();
+
+export const AgentIntegrationObservationSchema = z.object({
+  kind: z.string().min(1),
+  displayName: z.object({ zh: z.string().min(1), en: z.string().min(1) }).strict(),
+  configurationName: z.object({ zh: z.string().min(1), en: z.string().min(1) }).strict(),
+  installed: z.boolean(),
+  version: z.string().min(1).nullable(),
+  configured: z.boolean(),
+}).strict();
+
+export const AgentObservedStateSchema = z.object({
+  state: AgentConnectionStateSchema,
+  reason: AgentConnectionReasonSchema.nullable(),
+  surfaces: z.array(AgentSurfaceObservationSchema),
+  integration: AgentIntegrationObservationSchema.nullable(),
+}).strict();
+export type AgentObservedState = z.infer<typeof AgentObservedStateSchema>;
+
+export const AgentListEntrySchema = SupportedAgentDescriptorSchema.unwrap().extend({
+  provider: z.object({
+    adapter: AgentAdapterIdentitySchema,
     agentRegistrationId: z.string().min(1),
-    agentType: SupportedAgentTypeSchema,
-    displayName: z.string().min(1),
     preference: AgentConnectionPreferenceSchema,
     observed: AgentObservedStateSchema,
-  })
-  .strict();
+    openGapCount: z.number().int().nonnegative(),
+  }).strict().nullable(),
+}).strict().superRefine((entry, context) => {
+  if (entry.provider === null) return;
+  if (entry.provider.adapter.agentType !== entry.agentType) {
+    context.addIssue({
+      code: 'custom',
+      path: ['provider', 'adapter', 'agentType'],
+      message: 'provider adapter must belong to the catalog entry',
+    });
+  }
+  if (!entry.surfaces.some(({ surfaceId }) => surfaceId === entry.provider?.adapter.surfaceId)) {
+    context.addIssue({
+      code: 'custom',
+      path: ['provider', 'adapter', 'surfaceId'],
+      message: 'provider adapter surface must belong to the catalog entry',
+    });
+  }
+  const providerSurface = entry.surfaces.find(
+    ({ surfaceId }) => surfaceId === entry.provider?.adapter.surfaceId,
+  );
+  if (!providerSurface?.evidence.some(
+    ({ contractVersion }) => contractVersion === entry.provider?.adapter.contractVersion,
+  )) {
+    context.addIssue({
+      code: 'custom',
+      path: ['provider', 'adapter', 'contractVersion'],
+      message: 'provider adapter contract must have catalog capability evidence',
+    });
+  }
+}).readonly();
 export type AgentListEntry = z.infer<typeof AgentListEntrySchema>;
+export type ProviderAgentListEntry = AgentListEntry & {
+  readonly provider: NonNullable<AgentListEntry['provider']>;
+};
+
+export function hasAgentProvider(agent: AgentListEntry): agent is ProviderAgentListEntry {
+  return agent.provider !== null;
+}
 
 export interface AgentConnectionStateText {
   readonly zh: string;
@@ -50,158 +129,4 @@ export const AGENT_CONNECTION_STATE_TEXT: Record<
   REBIND_REQUIRED: { zh: '需要重新绑定', en: 'Rebind required' },
   INCOMPATIBLE: { zh: '不兼容', en: 'Incompatible' },
   ERROR: { zh: '错误', en: 'Error' },
-};
-
-export interface AgentConnectionReasonText {
-  readonly title: string;
-  readonly impact: string;
-  readonly action: string;
-}
-
-export interface AgentConnectionReasonEntry {
-  readonly zh: AgentConnectionReasonText;
-  readonly en: AgentConnectionReasonText;
-}
-
-/**
- * Single reason/action registry: bilingual title, user impact and one
- * preferred next action per reason code. The UI renders from this registry
- * and never translates business states on its own.
- */
-export const AGENT_CONNECTION_REASON_REGISTRY: Record<
-  AgentConnectionReasonCode,
-  AgentConnectionReasonEntry
-> = {
-  CODEX_NOT_FOUND: {
-    zh: {
-      title: '未检测到 Codex CLI 或桌面端',
-      impact: 'Sapilume 不会采集对话或提供 Context。',
-      action: '安装或启动 Codex CLI/桌面端后重启 Sapilume 即可重新检测。',
-    },
-    en: {
-      title: 'No Codex CLI or desktop app detected',
-      impact: 'Sapilume does not capture conversations or deliver context.',
-      action: 'Install or start the Codex CLI/desktop app, then restart Sapilume to detect again.',
-    },
-  },
-  CODEX_PROBE_FAILED: {
-    zh: {
-      title: 'Codex 检测失败',
-      impact: '暂时无法判断本机 Codex 是否可接入。',
-      action: '重启 Sapilume 以重新检测。',
-    },
-    en: {
-      title: 'Codex detection failed',
-      impact: 'Sapilume cannot tell whether Codex is available right now.',
-      action: 'Restart Sapilume to probe again.',
-    },
-  },
-  CODEX_VERSION_UNSUPPORTED: {
-    zh: {
-      title: 'Codex 版本不受支持',
-      impact: '当前 Codex 版本缺少 Sapilume 所需的稳定 Hook/Plugin 能力，无法接入。',
-      action: '升级 Codex 后重启 Sapilume 重新检测。',
-    },
-    en: {
-      title: 'Unsupported Codex version',
-      impact: 'This Codex version lacks the stable Hook/Plugin surface Sapilume needs.',
-      action: 'Upgrade Codex, then restart Sapilume to detect again.',
-    },
-  },
-  CODEX_SURFACE_UNSUPPORTED: {
-    zh: {
-      title: '仅检测到不受支持的 Codex IDE 扩展',
-      impact: 'IDE 扩展没有可用的 Hook 接入面，Sapilume 不会通过它采集或提供 Context。',
-      action: '请使用 Codex CLI 或桌面端；IDE 支持将在后续版本评估。',
-    },
-    en: {
-      title: 'Only an unsupported Codex IDE extension was found',
-      impact: 'The IDE extension has no Hook surface; Sapilume will not capture or deliver through it.',
-      action: 'Use the Codex CLI or desktop app; IDE support will be evaluated in a later release.',
-    },
-  },
-  CODEX_PLUGIN_NOT_INSTALLED: {
-    zh: {
-      title: '等待安装 Sapilume Codex 插件',
-      impact: '尚未建立连接，不会采集对话、读取历史或提供 Context。',
-      action: '插件安装与 Hook 信任确认随 Connector 设置提供。',
-    },
-    en: {
-      title: 'Waiting for the Sapilume Codex plugin',
-      impact: 'Not connected yet; no conversation capture, history read or context delivery.',
-      action: 'Plugin installation and the Hook trust prompt arrive with connector setup.',
-    },
-  },
-  CODEX_PLUGIN_DAMAGED: {
-    zh: {
-      title: 'Sapilume Codex 插件不完整或被修改',
-      impact: '插件清单、Hook 或 MCP 命令与当前 Sapilume 不一致，连接不会被标记为可用。',
-      action: '通过 Connector 设置修复插件，然后在 Codex 中重新确认 Hook 信任。',
-    },
-    en: {
-      title: 'Sapilume Codex plugin is incomplete or modified',
-      impact: 'Its manifest, hooks or MCP command does not match this Sapilume build.',
-      action: 'Repair the plugin from connector setup, then confirm Hook trust again in Codex.',
-    },
-  },
-  CODEX_PLUGIN_DISABLED: {
-    zh: {
-      title: 'Sapilume Codex 插件已被禁用',
-      impact: '插件在 Codex 中被关闭，Hook 不会运行，不会采集对话或提供 Context。',
-      action: '在 Codex 的 /plugins 中重新启用 Sapilume 插件。',
-    },
-    en: {
-      title: 'Sapilume Codex plugin is disabled',
-      impact: 'The plugin is turned off in Codex; hooks do not run and nothing is captured.',
-      action: 'Re-enable the Sapilume plugin under /plugins in Codex.',
-    },
-  },
-  CODEX_PLUGIN_VERSION_MISMATCH: {
-    zh: {
-      title: 'Sapilume Codex 插件版本不匹配',
-      impact: '已安装的插件版本与当前 Sapilume 期望的版本不一致，无法保证接入行为正确。',
-      action: '通过 Connector 设置修复插件后重启 Sapilume。',
-    },
-    en: {
-      title: 'Sapilume Codex plugin version mismatch',
-      impact: 'The installed plugin version differs from what this Sapilume build expects.',
-      action: 'Repair the plugin from connector setup, then restart Sapilume.',
-    },
-  },
-  CODEX_HOOK_TRUST_REQUIRED: {
-    zh: {
-      title: '需要在 Codex 中确认 Hook 信任',
-      impact: '信任确认前 Codex 会跳过 Sapilume 的 Hook，不会采集对话或提供 Context。',
-      action: '在 Codex 中打开 /hooks，审查并信任 Sapilume 插件的 Hook；插件更新后需重新确认一次。',
-    },
-    en: {
-      title: 'Hook trust confirmation required in Codex',
-      impact: 'Until trusted, Codex skips the Sapilume hooks; nothing is captured or delivered.',
-      action: 'Open /hooks in Codex, review and trust the Sapilume plugin hooks. Plugin updates ask once again.',
-    },
-  },
-  BINDING_AUTO_REPAIRED: {
-    zh: {
-      title: '本机绑定已自动修复',
-      impact: '丢失的绑定凭据已为同一台已知 Codex 安装重新签发，无需任何操作。',
-      action: '无需操作。',
-    },
-    en: {
-      title: 'Local binding repaired automatically',
-      impact: 'A lost binding credential was re-issued for the same known Codex installation.',
-      action: 'No action needed.',
-    },
-  },
-  BINDING_CONFLICT: {
-    zh: {
-      title: 'Codex 安装身份冲突',
-      impact: '当前 Codex 安装与已保存的绑定不一致，Sapilume 已停止自动重连，不会采集或提供 Context。',
-      action: '确认这是你的 Codex 安装后，在下方执行"重新绑定"。',
-    },
-    en: {
-      title: 'Codex installation identity conflict',
-      impact: 'This Codex installation does not match the saved binding; automatic reconnect is stopped.',
-      action: 'Confirm this is your Codex installation, then choose "Rebind" below.',
-    },
-  },
 };

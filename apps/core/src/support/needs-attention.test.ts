@@ -99,6 +99,25 @@ describe('NeedsAttention owner-state synchronization', () => {
       .toThrow(NeedsAttentionCursorInvalid);
   });
 
+  it('counts selected open issues across the complete projection, not one page', () => {
+    for (let index = 0; index < 25; index += 1) {
+      needsAttention.open('CONNECTOR_GAP', `gap-${index}`, `gap ${index}`);
+    }
+    needsAttention.open('BACKGROUND_WORK_FAILED', 'gap-0', 'different issue family');
+    needsAttention.dismiss(
+      needsAttention.pageOpen({ limit: 50 }).issues.find(
+        (issue) => issue.code === 'CONNECTOR_GAP' && issue.objectKey === 'gap-0',
+      )!.issueId,
+    );
+
+    expect(needsAttention.countOpen(
+      'CONNECTOR_GAP',
+      Array.from({ length: 25 }, (_, index) => `gap-${index}`),
+    )).toBe(24);
+    expect(needsAttention.countOpen('CONNECTOR_GAP', ['gap-1', 'gap-1', 'unknown'])).toBe(1);
+    expect(needsAttention.countOpen('CONNECTOR_GAP', [])).toBe(0);
+  });
+
   it('bounds user-facing summaries without hiding authoritative changes', () => {
     const firstDetail = `prefix-${'界'.repeat(2_000)}-one`;
     needsAttention.synchronize('CONNECTOR_EVENT_FAILED', 'large', firstDetail);

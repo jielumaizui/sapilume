@@ -94,7 +94,7 @@ function cognitionResponseText(
 }
 
 /**
- * The F1-10 MCP surface: `connector_status` (content-free) plus the explicit
+ * The Codex MCP surface: `connector_status` (content-free) plus the explicit
  * cognition command tools. The cognition tools are a content surface: they
  * only ever use the Binding credential, never the bootstrap credential.
  * Direct actions target a supplied cognition id; they never guess a Source

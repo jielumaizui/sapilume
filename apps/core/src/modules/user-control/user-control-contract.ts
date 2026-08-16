@@ -39,9 +39,21 @@ export type UserControlCommandResponse = z.infer<
   typeof UserControlCommandResponseSchema
 >;
 
-/** Supported agent types with a production Connector (catalog grows per release). */
-export const SupportedAgentTypeSchema = z.enum(['codex']);
-export type SupportedAgentType = z.infer<typeof SupportedAgentTypeSchema>;
+/**
+ * Open, stable identifier for an external Agent product. Release support is
+ * owned by the build-time catalog, never by this vocabulary schema.
+ */
+export const AgentTypeIdSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  .brand<'AgentTypeId'>();
+export type AgentTypeId = z.infer<typeof AgentTypeIdSchema>;
+
+export function agentTypeId(value: string): AgentTypeId {
+  return AgentTypeIdSchema.parse(value);
+}
 
 /** Stable local-instance identity for one registration of an Agent type. */
 export const AgentInstanceKeySchema = z.string().min(1).max(128);
@@ -56,7 +68,7 @@ export type AgentConnectionPreference = z.infer<typeof AgentConnectionPreference
 export const AgentConnectionSchema = z
   .object({
     agentRegistrationId: z.string().min(1),
-    agentType: SupportedAgentTypeSchema,
+    agentType: AgentTypeIdSchema,
     agentInstanceKey: AgentInstanceKeySchema,
     preference: AgentConnectionPreferenceSchema,
   })

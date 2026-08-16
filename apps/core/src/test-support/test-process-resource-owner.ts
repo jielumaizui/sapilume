@@ -88,6 +88,7 @@ export class TestProcessResourceOwner {
     }
     let closed = false;
     const done = () => { closed = true; };
+    child.once('exit', done);
     child.once('close', done);
     child.once('error', done);
     this.children.set(child, {

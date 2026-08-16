@@ -5,12 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-contract';
-import {
-  agentBindingCredentialAccount,
-  bootstrapCredentialAccount,
-} from '@sapilume/contracts/credential-account';
-import { CodexPluginInstaller, ProcessCodexCliRunner } from '../gateway/local-agent-gateway/codex-plugin-installer.js';
-import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
+import { agentBindingCredentialAccount, bootstrapCredentialAccount } from '@sapilume/contracts/credential-account';
+import { CodexPluginInstaller } from '../adapters/codex/codex-plugin-installer.js';
+import { ProcessCodexCliRunner } from '../adapters/codex/codex-cli-process.js';
+import { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';
+import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
 import {
@@ -180,6 +179,7 @@ class FakeSupervision implements CoreSupervision {
 }
 
 class FakePluginInstaller implements PluginInstallPort {
+  readonly agentType = CODEX_AGENT_TYPE;
   calls: string[] = [];
   failOnInstall: Error | null = null;
   failOnUninstall: Error | null = null;
@@ -857,12 +857,12 @@ describe('SapilumeInstaller (real Codex CLI, isolated CODEX_HOME)', () => {
       ...ports,
       pluginInstaller,
       probePlugin: () =>
-        new MacosCodexPluginProbe(layout.codexHome, {
+        new FileCodexPluginProbe(layout.codexHome, {
           nodePath: layout.nodePath,
           bridgeMainPath: layout.bridgeMainPath,
         }).probeCodexPlugin(),
     });
-    const probe = new MacosCodexPluginProbe(layout.codexHome, {
+    const probe = new FileCodexPluginProbe(layout.codexHome, {
       nodePath: layout.nodePath,
       bridgeMainPath: layout.bridgeMainPath,
     });

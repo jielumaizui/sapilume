@@ -152,7 +152,7 @@ export interface RunStopResult {
 /**
  * One canonical RunCoordinationRecord for a Context result completed before its
  * deadline. TIMEOUT stays transient and leaves no Pack, Run or Delivery row.
- * This module never stores prompt content or pretends to control Codex internals.
+ * This module never stores prompt content or pretends to control an external Agent's internals.
  */
 export class AgentRuntime {
   private readonly inFlightTurns = new Map<
@@ -466,16 +466,12 @@ export class AgentRuntime {
     };
   }
 
-  /**
-   * RunStop for a Codex turn: the Codex connector cannot interrupt an
-   * in-flight turn (RUN_BOUNDARY only), so the result is the honest
-   * capability limitation, recorded on the run.
-   */
+  /** Records the honest RUN_BOUNDARY limitation for a non-interruptible connector. */
   requestRunStop(runId: string): RunStopResult {
     const result: RunStopResult = {
       outcome: 'UNSUPPORTED_BY_CONNECTOR',
       detail:
-        'The Codex connector observes turns but cannot interrupt an in-flight turn (RUN_BOUNDARY). To stop work, interrupt it in Codex directly.',
+        "This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.",
     };
     if (!this.repository.recordRunStopResult(runId, result.outcome)) throw new AgentRuntimeRunUnknown(runId);
     return result;

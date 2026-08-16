@@ -312,7 +312,7 @@ export async function handleUserPromptEvent(
 }
 
 /**
- * The F0-06 default-deny boundary on the bridge side. The prompt stays in
+ * The bridge-side default-deny boundary. The prompt stays in
  * this process's short-lived memory: the bridge reconciles the binding and
  * asks the content-free preflight before content is validated or extracted.
  * A denied or failed evaluation leaves nothing behind.
@@ -387,8 +387,7 @@ export async function evaluateUserPrompt(
         recordGapMarker(environment, event.kind, 'ASSISTANT_FRAGMENT_MISSING');
       }
       // Context delivery is a separate data use from capture and only runs
-      // for a new user prompt. The F0 seam always returns an empty pack;
-      // failures degrade fail-open.
+      // for a new user prompt. Failures degrade fail-open.
       if (decision.contextEligible && event.kind === 'USER_PROMPT_SUBMITTED') {
         try {
           const delivery = await client.contextDelivery(
@@ -500,7 +499,7 @@ export async function runHookMain(
       }
       const { userAction, contextText } = result;
       if (contextText !== null && event.kind === 'USER_PROMPT_SUBMITTED') {
-        // The F0 seam always answers null; F1 packs real content here.
+        // Only an eligible prompt with a nonempty Context pack writes Hook output.
         process.stdout.write(
           `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: contextText } })}\n`,
         );

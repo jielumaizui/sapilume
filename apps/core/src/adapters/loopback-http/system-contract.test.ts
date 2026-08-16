@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
 import { ControlCenterSessionSchema } from './contracts/system.js';
+import { SUPPORTED_AGENT_CATALOG } from '../../modules/user-control/agent-catalog.js';
 
 describe('Control Center runtime contract', () => {
   it('composes the UserControl state schema without redeclaring a projection', () => {
-    expect(
-      ControlCenterSessionSchema.safeParse({
+    const result = ControlCenterSessionSchema.safeParse({
         sessionId: 'session-1',
         csrfToken: 'csrf-1',
         installationId: 'installation-1',
@@ -47,24 +48,42 @@ describe('Control Center runtime contract', () => {
             ],
           },
         ],
-        agents: [
-          {
+        agents: SUPPORTED_AGENT_CATALOG.list().map((agent) => ({
+          ...agent,
+          provider: agent.agentType === 'codex' ? {
+            adapter: {
+              agentType: agent.agentType,
+              surfaceId: 'tui',
+              contractVersion: String(CONNECTOR_CONTRACT_VERSION),
+            },
             agentRegistrationId: 'registration-1',
-            agentType: 'codex',
-            displayName: 'Codex',
             preference: 'enabled',
+            openGapCount: 0,
             observed: {
               state: 'CONNECTING',
-              reasonCode: 'CODEX_PLUGIN_NOT_INSTALLED',
-              cliVersion: '0.142.0',
-              desktopVersion: null,
-              ideExtensionDetected: false,
-              pluginInstalled: false,
-              pluginVersion: null,
-              mcpServerConfigured: false,
+              reason: {
+                code: 'CODEX_PLUGIN_NOT_INSTALLED',
+                zh: { title: '等待安装', impact: '尚未连接', action: '安装插件' },
+                en: { title: 'Waiting for install', impact: 'Not connected', action: 'Install plugin' },
+              },
+              surfaces: [{
+                surfaceId: 'cli',
+                displayName: 'CLI',
+                version: '0.142.0',
+                detected: true,
+                error: null,
+              }],
+              integration: {
+                kind: 'codex-plugin',
+                displayName: { zh: 'Sapilume 插件', en: 'Sapilume plugin' },
+                configurationName: { zh: 'MCP', en: 'MCP' },
+                installed: false,
+                version: null,
+                configured: false,
+              },
             },
-          },
-        ],
+          } : null,
+        })),
         needsAttention: { issues: [], totalCount: 0, nextCursor: null },
         diagnostics: {
           coreVersion: '0.0.0',
@@ -100,8 +119,9 @@ describe('Control Center runtime contract', () => {
           lastErrorCode: null,
         }])),
         controlCenterAddress: 'http://sapilume-test.localhost:23117/',
-      }).success,
-    ).toBe(true);
+      });
+
+    expect(result.success, result.success ? undefined : result.error.message).toBe(true);
   });
 
   it('rejects a malformed session instead of trusting a TypeScript assertion', () => {

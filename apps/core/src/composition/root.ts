@@ -12,10 +12,10 @@ import { config } from '../config.js';
 import type {
   CodexInstallationProbe,
   CodexPluginProbe,
-} from '../gateway/local-agent-gateway/local-agent-gateway.js';
+} from '../adapters/codex/codex-observation.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
-import { materializeGapMarkers } from '../support/gap-projection.js';
+import { materializeGapMarkers } from '../adapters/codex/codex-v13-gap-projection.js';
 import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { supportErrorCode } from '../support/error-code.js';
 import { rotateCoreLogs } from './installer.js';
@@ -31,6 +31,7 @@ import {
 } from './paths.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
+import type { CodexHistorySource } from '../adapters/codex/codex-conversation-history-reader.js';
 import {
   buildCoreStack,
   type CoreStack,
@@ -52,7 +53,7 @@ import {
   bindCoreStackToServerOptions,
   coreStackServerOptions,
 } from './control-center-stack-binding.js';
-import { buildSessionEndWatcher } from './session-end-observation.js';
+import { buildSessionEndWatcher } from '../adapters/codex/codex-session-end-observation.js';
 import { createOnlineBackupRestore } from './online-backup-restore.js';
 import {
   ControlCenterPortConflict,
@@ -73,6 +74,7 @@ export interface StartCoreOptions {
   codexPluginProbe?: CodexPluginProbe | undefined;
   /** Composition-injected ConversationHistoryReader instances (default: none). */
   conversationHistoryReaders?: readonly ConversationHistoryReader[] | undefined;
+  codexHistorySource?: CodexHistorySource | undefined;
   /** P2-02A test seam: an injected model transport for the e2e harness. */
   modelTransport?: import('../adapters/cognition-model/openai-compatible-adapter.js').ModelTransport | undefined;
 }
@@ -161,6 +163,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         codexProbe: options.codexProbe,
         codexPluginProbe: options.codexPluginProbe,
         conversationHistoryReaders: options.conversationHistoryReaders,
+        codexHistorySource: options.codexHistorySource,
         modelTransport: options.modelTransport,
       });
 
@@ -198,7 +201,11 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     await live.stack.agentGateway.syncCatalog({
       initialDeploymentSync: initialCatalogSync,
       // A successful boot sync also retires any stale post-restore reprobe issue.
-      onCommit: () => live.stack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex'),
+      onCommit: (agentTypes) => {
+        for (const agentType of agentTypes) {
+          live.stack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', agentType);
+        }
+      },
     });
     if (initialCatalogSync) {
       live.stack.settings.set(AGENT_CATALOG_SYNC_SETTING_KEY, String(Date.now()));

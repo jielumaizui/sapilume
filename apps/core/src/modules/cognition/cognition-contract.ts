@@ -20,10 +20,10 @@ export { TYPE_ALLOWED_INFLUENCE } from './cognition-domain-contract.js';
 
 /**
  * Cognition domain contract (F1-05, detailed design §9/§10/§12/§13). The
- * explicit command pipeline — browser route, Codex MCP and (F1-06) the
- * Hook-detected explicit intent — enters through the one `Cognition.submit`;
- * channel and request ids never enter the proposal identity, so a Hook/MCP
- * race converges instead of duplicating a cognition.
+ * explicit command pipeline — browser route and Agent-adapter detected intent —
+ * enters through the one `Cognition.submit`; channel and request ids never enter
+ * the proposal identity, so concurrent adapter channels converge instead of
+ * duplicating a cognition.
  */
 
 export const CognitionChannelSchema = z.enum(['BROWSER', 'MCP', 'HOOK']);

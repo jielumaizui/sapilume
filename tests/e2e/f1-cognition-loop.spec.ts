@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { routeFetchViaPage } from './browser-fetch';
-import { freePort, waitForProcessMessage, type ProcessMessage } from './process-message';
+import { freePort, runE2ECleanup, shutdownCredentialBroker, spawnOwnedE2EProcess,
+  TestProcessResourceOwner, waitForProcessMessage, type ProcessMessage } from './process-message';
 
 let dataDir: string;
 let canonicalUrl: string;
@@ -17,13 +18,12 @@ let credentialSocketPath: string;
 let codexHome: string;
 let credentialBroker: ChildProcess | null = null;
 let coreProcess: ChildProcess | null = null;
-
+let processOwner: TestProcessResourceOwner;
 const credentialBrokerScript = fileURLToPath(
   new URL('./credential-broker.mjs', import.meta.url),
 );
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
-// Test-only TLS exercises the same remote model transport contract.
-// It neither replaces isolated live-model evidence nor reads user content.
+// Test-only TLS exercises the same remote model transport; it neither replaces isolated evidence nor reads user content.
 // Responses echo only the bounded request window supplied by Core.
 const E2E_TLS_IDENTITY = {
   cert: readFileSync(
@@ -41,8 +41,8 @@ const connectorBridgeWorkerScript = fileURLToPath(
 const isolatedCodexInstallationId = 'sapilume-e2e-codex-installation';
 
 async function startCoreInstance(explicitPort?: number): Promise<void> {
-  const child = spawn(
-    process.execPath,
+  const child = spawnOwnedE2EProcess(
+    processOwner,
     [
       commandWorkerScript,
       'core',
@@ -68,8 +68,8 @@ async function startCoreInstance(explicitPort?: number): Promise<void> {
 }
 
 async function runHook(payload: Record<string, unknown>, bridgeRequestId: string): Promise<Record<string, unknown>> {
-  const child = spawn(
-    process.execPath,
+  const child = spawnOwnedE2EProcess(
+    processOwner,
     [
       connectorBridgeWorkerScript,
       'hook',
@@ -125,8 +125,8 @@ async function stopCoreInstance(): Promise<void> {
 }
 
 async function openControlCenter(page: Page, initialPath: string = '/'): Promise<void> {
-  const child = spawn(
-    process.execPath,
+  const child = spawnOwnedE2EProcess(
+    processOwner,
     [commandWorkerScript, 'open', dataDir, credentialSocketPath],
     {
       env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
@@ -322,13 +322,14 @@ async function activateSyntheticModel(
 }
 
 test.beforeEach(async () => {
+  processOwner = new TestProcessResourceOwner();
   dataDir = mkdtempSync(join(tmpdir(), 'sapilume-f106-e2e-'));
   codexHome = join(dataDir, 'codex-home');
   mkdirSync(codexHome, { recursive: true });
   mkdirSync(join(dataDir, 'isolated-work'), { recursive: true });
   writeFileSync(join(codexHome, 'installation_id'), `${isolatedCodexInstallationId}\n`);
   credentialSocketPath = join(dataDir, 'credential.sock');
-  credentialBroker = spawn(process.execPath, [credentialBrokerScript, credentialSocketPath], {
+  credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
   await waitForProcessMessage(credentialBroker, 'credential-broker-ready');
@@ -465,7 +466,7 @@ test('two stateless v13 bridge processes compose through Core, SQLite and Contex
   await navigateTo(page, '/data-privacy');
   await page.getByRole('button', { name: 'Request stop', exact: true }).first().click();
   await expect(page.getByText(
-    'The Codex Connector observes run boundaries but cannot interrupt active Codex work. Stop it directly in Codex.',
+    "This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.",
     { exact: true },
   ).first()).toBeVisible();
 
@@ -488,7 +489,7 @@ test('two stateless v13 bridge processes compose through Core, SQLite and Contex
 
   await navigateTo(page, '/data-privacy');
   await expect(page.getByText(
-    'The Codex Connector observes run boundaries but cannot interrupt active Codex work. Stop it directly in Codex.',
+    "This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.",
     { exact: true },
   )).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Request stop', exact: true })).toHaveCount(1);
@@ -498,15 +499,14 @@ test('two stateless v13 bridge processes compose through Core, SQLite and Contex
 });
 
 test.afterEach(async () => {
-  await stopCoreInstance();
-  if (credentialBroker !== null) {
-    const broker = credentialBroker;
-    credentialBroker = null;
-    const exited = new Promise<void>((resolveExit) => broker.once('exit', () => resolveExit()));
-    broker.send?.({ type: 'shutdown' });
-    await exited;
-  }
-  rmSync(dataDir, { recursive: true, force: true });
+  const broker = credentialBroker;
+  credentialBroker = null;
+  await runE2ECleanup('F1 cognition loop', [
+    stopCoreInstance,
+    () => shutdownCredentialBroker(broker),
+    () => processOwner.close(),
+    () => rmSync(dataDir, { recursive: true, force: true }),
+  ]);
 });
 
 test('import & distill enqueues the real chunked operation and Diagnostics shows honest coverage', async ({

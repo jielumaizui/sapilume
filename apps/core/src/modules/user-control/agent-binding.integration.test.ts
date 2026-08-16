@@ -7,6 +7,7 @@ import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { UserControl } from './user-control.js';
+import { CODEX_AGENT_TYPE } from './agent-catalog.js';
 
 function thrownBy(operation: () => unknown): unknown {
   try {
@@ -35,7 +36,7 @@ describe('UserControl local agent bindings', () => {
   });
 
   function registeredAgentId(): string {
-    return userControl.registerAgent('codex', 'enabled').agentRegistrationId;
+    return userControl.registerAgent(CODEX_AGENT_TYPE, 'enabled').agentRegistrationId;
   }
 
   function bindingInput(agentRegistrationId: string) {

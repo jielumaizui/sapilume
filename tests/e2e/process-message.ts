@@ -1,11 +1,14 @@
-import type { ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { createServer as createTcpServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
+import { TestProcessResourceOwner } from '../../apps/core/src/test-support/test-process-resource-owner.js';
 
 export interface ProcessMessage {
   type: string;
   canonicalUrl?: string;
   url?: string;
+  cognitionCount?: number;
+  sourceId?: string | null;
   error?: { code?: string; message: string };
 }
 
@@ -59,3 +62,44 @@ export function waitForProcessMessage(
     child.once('exit', onExit);
   });
 }
+
+export function spawnOwnedE2EProcess(
+  owner: TestProcessResourceOwner,
+  args: readonly string[],
+  options: SpawnOptions,
+): ChildProcess {
+  const ownsProcessGroup = process.platform !== 'win32';
+  return owner.trackChild(spawn(process.execPath, [...args], {
+    ...options,
+    detached: ownsProcessGroup,
+  }), ownsProcessGroup);
+}
+
+export async function shutdownCredentialBroker(child: ChildProcess | null): Promise<void> {
+  if (child === null || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise<void>((resolveExit, rejectExit) => {
+    child.once('error', rejectExit);
+    child.once('exit', () => resolveExit());
+  });
+  child.send?.({ type: 'shutdown' });
+  await exited;
+}
+
+export async function runE2ECleanup(
+  label: string,
+  cleanups: readonly (() => void | Promise<void>)[],
+): Promise<void> {
+  const failures: unknown[] = [];
+  for (const cleanup of cleanups) {
+    try {
+      await cleanup();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) {
+    throw new AggregateError(failures, `${label} cleanup failed`);
+  }
+}
+
+export { TestProcessResourceOwner };

@@ -155,6 +155,7 @@ export class BrowserSessionTransport {
     path: ApiPath,
     body?: unknown,
     method: 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'POST',
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const response = await this.fetchBounded(path, {
       method,
@@ -164,6 +165,7 @@ export class BrowserSessionTransport {
         'x-sapilume-csrf': this.csrfToken ?? '',
       },
       body: JSON.stringify(body ?? {}),
+      ...(signal === undefined ? {} : { signal }),
     }, true);
     if (!response.ok) {
       const failure = await commandFailure(response);

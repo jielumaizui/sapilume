@@ -4,7 +4,6 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { translate as t } from '../i18n';
 import { userControlClient } from '../api/user-control-client';
 import { commandErrorText } from '../api/command-error';
-import { discoveryClient } from '../api/discovery-client';
 import { useUiPreferences } from '../preferences/UiPreferencesProvider';
 import { useSession } from '../session/SessionProvider';
 import {
@@ -133,7 +132,9 @@ export function AppShell() {
     setSearchError(null);
     const timeout = globalThis.setTimeout(() => {
       setSearchBusy(true);
-      void discoveryClient.search(normalized, controller.signal).then(
+      void import('../api/discovery-client')
+        .then(({ discoveryClient }) => discoveryClient.search(normalized, controller.signal))
+        .then(
         (response) => !controller.signal.aborted && setSearchResponse(response),
         (failure) => !controller.signal.aborted && setSearchError(failure),
       ).finally(() => !controller.signal.aborted && setSearchBusy(false));

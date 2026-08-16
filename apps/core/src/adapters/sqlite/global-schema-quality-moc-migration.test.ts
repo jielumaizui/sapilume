@@ -15,7 +15,7 @@ afterEach(harness.cleanup);
 describe('migration 0021 Cognition quality and MOC projections', () => {
   it('installs stable keyset identities and indexed node-local MOC reads', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
-    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(26);
+    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(27);
 
     const columns = (table: string): string[] => database
       .all<{ name: string }>(`PRAGMA table_info(${table})`)
@@ -106,9 +106,9 @@ describe('migration 0021 Cognition quality and MOC projections', () => {
        FROM app_projection_watermarks WHERE projection_kind = 'HIVE'`,
     )!;
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([21, 22, 23, 24, 25, 26]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([21, 22, 23, 24, 25, 26, 27]);
     expect(database.get('SELECT schema_version FROM sl_schema_metadata'))
-      .toEqual({ schema_version: 26 });
+      .toEqual({ schema_version: 27 });
     expect(database.all(
       `SELECT owner_kind, owner_object_id, status
        FROM app_projection_work_receipts

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { WorkshopDetailResponse } from '@sapilume/core/control-center/workshop-contract';
+import { hasAgentProvider } from '@sapilume/core/agent-connection-contract';
 import { workshopClient } from '../../api/workshop-client';
 import { commandErrorText } from '../../api/command-error';
 import inspector from '../../components/inspector-content.module.css';
@@ -116,7 +117,10 @@ export function WorkshopInspectorContent({ operationId }: { operationId: string 
         : <CognitionOrganizationSection
             cognitionId={resultCognitionId}
             locale={locale}
-            agents={session?.agents ?? []}
+            agents={(session?.agents ?? []).filter(hasAgentProvider).map((agent) => ({
+              agentRegistrationId: agent.provider.agentRegistrationId,
+              displayName: agent.displayName,
+            }))}
           />}
     </div>
   );

@@ -56,7 +56,20 @@ describe('global AgentRuntime repository', () => {
       record: { runId: 'run-1', turnId: 'turn-1' },
       delivery: { outcome: 'INDEX_STALE', contextPackIdentity: null },
     });
-    expect(repository.listOpenRuns(10)).toEqual([delivered.record]);
+    expect(new AgentRuntime(
+      repository,
+      new DeterministicContextPort('context'),
+      1_500,
+    ).requestRunStop('run-1')).toEqual({
+      outcome: 'UNSUPPORTED_BY_CONNECTOR',
+      detail:
+        "This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.",
+    });
+    expect(repository.findRunById('run-1')?.runStopResult).toBe('UNSUPPORTED_BY_CONNECTOR');
+    expect(repository.listOpenRuns(10)).toEqual([{
+      ...delivered.record,
+      runStopResult: 'UNSUPPORTED_BY_CONNECTOR',
+    }]);
     for (let index = 2; index <= 102; index += 1) {
       repository.insertRunWithDelivery({
         runId: `run-${index}`,

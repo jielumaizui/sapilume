@@ -69,6 +69,39 @@
   align-items: start;
 }
 
+.descriptorMeta {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0 0;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+}
+
+.evidenceList {
+  display: grid;
+  gap: 8px;
+}
+
+.evidenceList .descriptorMeta + .descriptorMeta {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.descriptorMeta div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.descriptorMeta dt {
+  font-weight: 650;
+}
+
+.descriptorMeta dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .agentTitleRow {
   justify-content: flex-start;
   flex-wrap: wrap;

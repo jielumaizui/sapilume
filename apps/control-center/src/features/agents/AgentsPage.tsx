@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import type { AgentsCommandResponse } from '@sapilume/core/control-center/system-contract';
+import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import {
-  AGENT_CONNECTION_REASON_REGISTRY,
   AGENT_CONNECTION_STATE_TEXT,
+  hasAgentProvider,
   type AgentListEntry,
+  type ProviderAgentListEntry,
 } from '@sapilume/core/agent-connection-contract';
 import type { AgentConnectionPreference, Locale } from '@sapilume/core/user-control-contract';
 import { userControlClient } from '../../api/user-control-client';
@@ -12,9 +14,17 @@ import { useInspector } from '../../inspector/InspectorProvider';
 import { PageHeader } from '../../components/PageHeader';
 import { StatusBadge } from '../../components/StatusBadge';
 import primitives from '../../components/primitives.module.css';
-import { translate as t } from '../../i18n';
+import { translate as sharedT } from '../../i18n';
+import { translateAgent as t } from '../../i18n/agents';
 import { useSession } from '../../session/SessionProvider';
-import { agentObservedTone } from './agent-presentation';
+import {
+  agentAvailableVersion,
+  agentEvidenceSummaries,
+  agentGapCount,
+  agentObservedTone,
+  agentPermissionSummary,
+  agentReason,
+} from './agent-presentation';
 import styles from './agents.module.css';
 
 function AgentCard({
@@ -22,24 +32,27 @@ function AgentCard({
   locale,
   busy,
   failure,
+  dataUses,
   runCommand,
 }: {
-  agent: AgentListEntry;
+  agent: ProviderAgentListEntry;
   locale: Locale;
   busy: boolean;
   failure: unknown | null;
+  dataUses: readonly DataUseOverview[];
   runCommand(command: () => Promise<AgentsCommandResponse>): void;
 }) {
   const { openInspector } = useInspector();
-  const enabled = agent.preference === 'enabled';
-  const reason = agent.observed.reasonCode === null
-    ? null
-    : AGENT_CONNECTION_REASON_REGISTRY[agent.observed.reasonCode][locale];
-  const stateText = AGENT_CONNECTION_STATE_TEXT[agent.observed.state][locale];
-  const version = agent.observed.cliVersion ?? agent.observed.desktopVersion;
+  const { provider } = agent;
+  const enabled = provider.preference === 'enabled';
+  const reason = agentReason(agent, locale);
+  const stateText = AGENT_CONNECTION_STATE_TEXT[provider.observed.state][locale];
+  const version = agentAvailableVersion(agent);
+  const permission = agentPermissionSummary(dataUses, provider.agentRegistrationId);
+  const gaps = agentGapCount(agent);
   const toggle = (): void => {
     const preference: AgentConnectionPreference = enabled ? 'disabled' : 'enabled';
-    runCommand(() => userControlClient.setAgentConnectionPreference(agent.agentRegistrationId, preference));
+    runCommand(() => userControlClient.setAgentConnectionPreference(provider.agentRegistrationId, preference));
   };
 
   return (
@@ -50,20 +63,21 @@ function AgentCard({
           {version === null ? null : (
             <p className={primitives.hint}>{t('agentInstalledVersion', locale)} {version}</p>
           )}
+          <AgentDescriptorMeta agent={agent} locale={locale} />
         </div>
         <button
           type="button"
           onClick={(event) => openInspector(
-            { kind: 'agent', id: agent.agentRegistrationId },
+            { kind: 'agent', id: provider.agentRegistrationId },
             event.currentTarget,
           )}
         >
-          {t('viewDetails', locale)}
+          {sharedT('viewDetails', locale)}
         </button>
       </header>
       <div className={styles.connectionGrid}>
-        <section aria-labelledby={`expected-${agent.agentRegistrationId}`}>
-          <p className={primitives.eyebrow} id={`expected-${agent.agentRegistrationId}`}>
+        <section aria-labelledby={`expected-${provider.agentRegistrationId}`}>
+          <p className={primitives.eyebrow} id={`expected-${provider.agentRegistrationId}`}>
             {t('agentExpectedConnection', locale)}
           </p>
           <strong>{enabled ? t('agentPreferenceOn', locale) : t('agentPreferenceOff', locale)}</strong>
@@ -71,29 +85,93 @@ function AgentCard({
             {enabled ? t('agentDisable', locale) : t('agentEnable', locale)}
           </button>
         </section>
-        <section aria-labelledby={`observed-${agent.agentRegistrationId}`}>
-          <p className={primitives.eyebrow} id={`observed-${agent.agentRegistrationId}`}>
+        <section aria-labelledby={`observed-${provider.agentRegistrationId}`}>
+          <p className={primitives.eyebrow} id={`observed-${provider.agentRegistrationId}`}>
             {t('agentObservedConnection', locale)}
           </p>
-          <StatusBadge tone={agentObservedTone(agent.observed.state)}>{stateText}</StatusBadge>
+          <StatusBadge tone={agentObservedTone(provider.observed.state)}>{stateText}</StatusBadge>
           <p>{reason === null ? stateText : `${stateText} · ${reason.title}`}</p>
-          {agent.observed.state === 'REBIND_REQUIRED' ? (
+          {provider.observed.state === 'REBIND_REQUIRED' ? (
             <button
               type="button"
               disabled={busy}
-              onClick={() => runCommand(() => userControlClient.rebindAgent(agent.agentRegistrationId))}
+              onClick={() => runCommand(() => userControlClient.rebindAgent(provider.agentRegistrationId))}
             >
               {t('agentRebind', locale)}
             </button>
           ) : null}
         </section>
       </div>
+      <div className={styles.connectionGrid}>
+        <section>
+          <p className={primitives.eyebrow}>{t('agentPermissions', locale)}</p>
+          <p>
+            {t('agentCapturePermission', locale)}{' '}
+            <strong>{permission.capture
+              ? t('valueGranted', locale)
+              : t('valueNotGranted', locale)}</strong>
+          </p>
+          <p>
+            {t('agentHistoryReadPermission', locale)}{' '}
+            <strong>{permission.historyRead
+              ? t('valueGranted', locale)
+              : t('valueNotGranted', locale)}</strong>
+          </p>
+          <p>
+            {t('agentContextPermission', locale)}{' '}
+            <strong>{permission.contextDelivery
+              ? t('valueGranted', locale)
+              : t('valueNotGranted', locale)}</strong>
+          </p>
+        </section>
+        <section>
+          <p className={primitives.eyebrow}>{t('agentGapsAndRepair', locale)}</p>
+          <p>{gaps === 0
+            ? t('agentNoOpenGaps', locale)
+            : `${gaps} ${t('agentOpenGaps', locale)}`}</p>
+          <p>{reason === null ? t('agentNoRepairNeeded', locale) : reason.action}</p>
+        </section>
+      </div>
       {failure === null ? null : <p role="alert">{commandErrorText(failure, locale)}</p>}
       <p className={styles.boundaryNote}>
-        {locale === 'zh'
-          ? 'Agent 连接只控制接入状态；数据用途授权仍由 DataLifecycle 单独判断。'
-          : 'Agent connection controls access only; DataLifecycle evaluates data-use permission separately.'}
+        {t('agentConnectionPermissionBoundary', locale)}
       </p>
+    </li>
+  );
+}
+
+function AgentDescriptorMeta({ agent, locale }: { agent: AgentListEntry; locale: Locale }) {
+  const evidence = agentEvidenceSummaries(agent, locale);
+  return (
+    <div className={styles.evidenceList}>
+      {evidence.map((item) => (
+        <dl className={styles.descriptorMeta} key={item.key}>
+          <div><dt>{t('agentSurfaceKinds', locale)}</dt><dd>{item.surface}</dd></div>
+          <div><dt>{t('agentEvidenceVersion', locale)}</dt><dd>{item.version}</dd></div>
+          <div><dt>{t('agentPlatformScope', locale)}</dt><dd>{item.platforms}</dd></div>
+          <div><dt>{t('agentEvidenceGrade', locale)}</dt><dd>{item.grade}</dd></div>
+          <div><dt>{t('agentEvidenceContract', locale)}</dt><dd>{item.contractVersion ?? t('agentNoConnectorContract', locale)}</dd></div>
+          {item.limitations.length === 0 ? null : (
+            <div><dt>{t('agentPlatformLimits', locale)}</dt><dd>{item.limitations.join(' · ')}</dd></div>
+          )}
+        </dl>
+      ))}
+    </div>
+  );
+}
+
+function CatalogOnlyAgentCard({ agent, locale }: { agent: AgentListEntry; locale: Locale }) {
+  return (
+    <li className={styles.agentCard}>
+      <header className={styles.agentHeader}>
+        <div>
+          <div className={styles.agentTitleRow}><h2>{agent.displayName}</h2></div>
+          <AgentDescriptorMeta agent={agent} locale={locale} />
+        </div>
+        <StatusBadge tone="limited">
+          {t('agentCatalogUnavailable', locale)}
+        </StatusBadge>
+      </header>
     </li>
   );
 }
@@ -139,8 +217,11 @@ export default function AgentsPage({ eyebrow, title, displayTitle }: {
       }
     })();
   };
-  const expected = session.agents.filter((agent) => agent.preference === 'enabled').length;
-  const connected = session.agents.filter((agent) => agent.observed.state === 'CONNECTED').length;
+  const providerAgents = session.agents.filter(hasAgentProvider);
+  const expected = providerAgents.filter((agent) => agent.provider.preference === 'enabled').length;
+  const connected = providerAgents.filter(
+    (agent) => agent.provider.observed.state === 'CONNECTED',
+  ).length;
 
   return (
     <div className={primitives.pageStack} data-page-stack>
@@ -152,8 +233,8 @@ export default function AgentsPage({ eyebrow, title, displayTitle }: {
         action={<button type="button" disabled={busy} onClick={runReprobe}>{t('agentsReprobe', locale)}</button>}
       />
       {reprobeError === null ? null : <p role="alert">{commandErrorText(reprobeError, locale)}</p>}
-      <section className={styles.summary} aria-label={t('agentsTitle', locale)}>
-        <div><span>{t('agentsDetectedSummary', locale)}</span><strong>{session.agents.length}</strong></div>
+      <section className={styles.summary} aria-label={sharedT('agentsTitle', locale)}>
+        <div><span>{t('agentsDetectedSummary', locale)}</span><strong>{providerAgents.length}</strong></div>
         <div><span>{t('agentsExpectedSummary', locale)}</span><strong>{expected}</strong></div>
         <div><span>{t('agentsObservedSummary', locale)}</span><strong>{connected}</strong></div>
       </section>
@@ -162,16 +243,22 @@ export default function AgentsPage({ eyebrow, title, displayTitle }: {
       ) : (
         <ul className={styles.agentList} aria-label={t('agentsListLabel', locale)}>
           {session.agents.map((agent) => (
-            <AgentCard
-              key={agent.agentRegistrationId}
-              agent={agent}
-              locale={locale}
-              busy={busy}
-              failure={agentFailure?.agentRegistrationId === agent.agentRegistrationId
-                ? agentFailure.error
-                : null}
-              runCommand={(command) => runAgentCommand(agent.agentRegistrationId, command)}
-            />
+            hasAgentProvider(agent) ? (
+              <AgentCard
+                key={agent.provider.agentRegistrationId}
+                agent={agent}
+                locale={locale}
+                busy={busy}
+                dataUses={session.dataUses}
+                failure={agentFailure?.agentRegistrationId === agent.provider.agentRegistrationId
+                  ? agentFailure.error
+                  : null}
+                runCommand={(command) => runAgentCommand(
+                  agent.provider.agentRegistrationId,
+                  command,
+                )}
+              />
+            ) : <CatalogOnlyAgentCard key={agent.agentType} agent={agent} locale={locale} />
           ))}
         </ul>
       )}

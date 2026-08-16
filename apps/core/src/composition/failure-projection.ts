@@ -26,7 +26,7 @@ export function buildFailureProjection(input: {
     const summary = input.sourceEvidence.connectorCapture.failureSummary();
     input.needsAttention.synchronize(
       'CONNECTOR_EVENT_FAILED',
-      'codex',
+      'source-connector-inbox',
       summary === null
         ? null
         : `${summary.count} accepted event(s) failed; latest ${summary.latestEventKind} exhausted ${summary.latestAttempts} attempts (${summary.latestErrorCode})`,

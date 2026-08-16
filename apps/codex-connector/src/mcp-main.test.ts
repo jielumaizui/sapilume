@@ -83,7 +83,7 @@ describe('connector MCP bridge', () => {
     expect(JSON.parse(text)).toMatchObject({ error: { code: 'CORE_UNREACHABLE' } });
   });
 
-  it('lists exactly the three F1 tools and advertises every implemented cognition action', async () => {
+  it('lists exactly the three connector tools and advertises every implemented cognition action', async () => {
     const server = buildConnectorMcpServer(handlers());
     const client = await connectClient(server);
 

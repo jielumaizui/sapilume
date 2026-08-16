@@ -10,7 +10,7 @@ import {
 
 /**
  * Application command router (F1-05): the one seam every explicit-command
- * entry point (browser route, Codex MCP, and the F1-06 Hook-detected intent)
+ * entry point (browser route and Agent-adapter detected intent)
  * funnels through into `Cognition.submit`. There is no per-channel pipeline
  * and no transport shortcut that answers early: the interactive wait drives
  * the real owner work and reports only the honest final result or

@@ -7,32 +7,9 @@ import {
   historyStreamStateLabelKey,
   rangeIsDirectlyImportable,
   rangeNeedsConfirmation,
-  streamMatchesConversation,
 } from './conversation-history-model';
 
-const conversation = {
-  agentRegistrationId: 'agent-1',
-  connectorInstallationId: 'installation-1',
-  nativeSessionId: 'session-1',
-};
-
 describe('conversation history model', () => {
-  it('matches streams on the three shared conversation identity axes only', () => {
-    expect(streamMatchesConversation(conversation, conversation)).toBe(true);
-    expect(streamMatchesConversation(
-      { ...conversation, nativeSessionId: 'session-2' },
-      conversation,
-    )).toBe(false);
-    expect(streamMatchesConversation(
-      { ...conversation, agentRegistrationId: 'agent-2' },
-      conversation,
-    )).toBe(false);
-    expect(streamMatchesConversation(
-      { ...conversation, connectorInstallationId: 'installation-2' },
-      conversation,
-    )).toBe(false);
-  });
-
   it('maps every fidelity, import state, stream state and operation state to a label key', () => {
     expect(historyFidelityLabelKey('ORIGINAL_COMPLETE')).toBe('historyFidelityOriginalComplete');
     expect(historyFidelityLabelKey('ORIGINAL_PARTIAL')).toBe('historyFidelityOriginalPartial');

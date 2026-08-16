@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import { deriveSystemHealth, SYSTEM_HEALTH_TONES } from './system-health';
+import { providerAgentFixture } from '../test-support/agent-fixture';
 
 function sessionWith(input: {
   failedJobs?: number;
   pendingJobs?: number;
   openIssues?: number;
-  agentState?: ControlCenterSession['agents'][number]['observed']['state'];
+  agentState?: NonNullable<ControlCenterSession['agents'][number]['provider']>['observed']['state'];
 }): Pick<ControlCenterSession, 'agents' | 'diagnostics' | 'needsAttention'> {
   const agentState = input.agentState ?? 'CONNECTED';
   return {
@@ -38,22 +39,30 @@ function sessionWith(input: {
       nextCursor: null,
     },
     agents: [
-      {
-        agentRegistrationId: 'agent-1',
-        agentType: 'codex',
+      providerAgentFixture({
+        id: 'codex',
         displayName: 'Codex',
-        preference: 'enabled',
+        registrationId: 'agent-1',
         observed: {
-          state: agentState,
-          reasonCode: agentState === 'INCOMPATIBLE' ? 'CODEX_VERSION_UNSUPPORTED' : null,
-          cliVersion: '0.142.0',
-          desktopVersion: null,
-          ideExtensionDetected: false,
-          pluginInstalled: true,
-          pluginVersion: '0.0.0',
-          mcpServerConfigured: true,
+            state: agentState,
+            reason: null,
+            surfaces: [{
+              surfaceId: 'cli',
+              displayName: 'CLI',
+              version: '0.142.0',
+              detected: true,
+              error: null,
+            }],
+            integration: {
+              kind: 'codex-plugin',
+              displayName: { zh: 'Sapilume 插件', en: 'Sapilume plugin' },
+              configurationName: { zh: 'MCP', en: 'MCP' },
+              installed: true,
+              version: '0.0.0',
+              configured: true,
+            },
         },
-      },
+      }),
     ],
   };
 }
@@ -89,7 +98,7 @@ describe('deriveSystemHealth', () => {
 
   it('does not turn a user-disabled agent into a system limitation', () => {
     const session = sessionWith({ agentState: 'DETACHED' });
-    session.agents[0]!.preference = 'disabled';
+    session.agents[0]!.provider!.preference = 'disabled';
     expect(deriveSystemHealth(session)).toBe('healthy');
   });
 });

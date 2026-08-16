@@ -1,10 +1,25 @@
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, realpathSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+
+function testFilesUnder(workspace, root) {
+  const workspaceRoot = resolve(repoRoot, workspace);
+  const visit = (directory) => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = resolve(directory, entry.name);
+    if (entry.isDirectory()) return visit(path);
+    return /\.test\.tsx?$/u.test(entry.name)
+      ? [relative(workspaceRoot, path).replaceAll('\\', '/')]
+      : [];
+  });
+  return visit(resolve(workspaceRoot, root)).sort();
+}
+
+const codexAdapterTests = testFilesUnder('apps/core', 'src/adapters/codex');
+const agentUiTests = testFilesUnder('apps/control-center', 'src/features/agents');
 const suites = [
   ['@sapilume/core', [
     'src/adapters/sqlite/global-data-lifecycle.test.ts',
@@ -51,7 +66,6 @@ const suites = [
     'src/modules/context/reranker-stage.test.ts',
     'src/modules/context/context-evidence-packager.test.ts',
     'src/modules/context/evidence-answer-stage.test.ts',
-    'src/adapters/loopback-http/connector-routes.test.ts',
     'src/adapters/loopback-http/context-routes.test.ts',
     'src/modules/context/global-context.test.ts',
     'src/support/read-models/global-discovery-read-model.test.ts',
@@ -60,6 +74,9 @@ const suites = [
     'src/composition/backup-restore.test.ts',
     'src/composition/uninstall-credential-cleanup.test.ts',
     'src/modules/cognition/cognition-model-permission.test.ts',
+    'src/modules/user-control/agent-catalog.test.ts',
+    'src/architecture/p2-agent-adapter-boundaries.test.ts',
+    ...codexAdapterTests,
   ]],
   ['@sapilume/control-center', [
     'src/features/conversation-history/conversation-history-model.test.ts',
@@ -72,6 +89,7 @@ const suites = [
     'src/app/retrieval-degradation.test.ts',
     'src/app/EvidenceAnswerResults.test.tsx',
     'src/features/cognition-hive/ContextEvidenceLinks.test.tsx',
+    ...agentUiTests,
   ]],
 ];
 

@@ -6,9 +6,8 @@ import { z } from 'zod';
  * reports native per-Agent history as streams of ranges with an honest
  * per-range fidelity; the SourceEvidence owner persists the report and is the
  * only writer of the se_conversation_history_* / se_history_import_* tables.
- * Readers never write owner tables. There is no production reader yet — the
- * first real reader ships with its Agent adapter; the preview/import flow is
- * the port's only consumer and tests drive it with a synthetic reader.
+ * Readers never write owner tables. Each real Agent reader ships inside its
+ * adapter; preview/import is the only consumer of this port.
  */
 
 export type ConversationHistoryStreamState = 'ACTIVE' | 'COMPLETED';
@@ -43,6 +42,7 @@ export interface ConversationHistoryStreamRecord {
   readonly readerVersion: number;
   readonly cursorJson: string | null;
   readonly state: ConversationHistoryStreamState;
+  readonly discoveryGeneration: number;
   readonly createdAtMs: number;
   readonly updatedAtMs: number;
 }
@@ -57,9 +57,14 @@ export interface ConversationHistoryRangeRecord {
   readonly compressionSource: string | null;
   readonly estimatedLossNote: string | null;
   readonly plannedEventCount: number;
+  /** SHA-256 over the reader's canonical native event identities and payloads. */
+  readonly contentSha256: string | null;
+  /** Total UTF-8 payload bytes covered by contentSha256. */
+  readonly contentByteLength: number;
   readonly importedEventCount: number;
   readonly importState: ConversationHistoryRangeImportState;
   readonly importOperationId: string | null;
+  readonly lastObservedGeneration: number;
   readonly createdAtMs: number;
   readonly updatedAtMs: number;
 }
@@ -72,8 +77,9 @@ export interface HistoryImportOperationRecord {
   readonly leaseUntilMs: number | null;
   readonly attemptCount: number;
   readonly nextRetryAtMs: number | null;
-  /** The operation's own exact NEW_CONVERSATION_CAPTURE grant; the recheck identity. */
+  /** The exact Agent-scoped CONVERSATION_HISTORY_READ grant frozen by the operation. */
   readonly authorizationPermissionId: string;
+  readonly authorizationGeneration: number;
   readonly rangeSetDigest: string;
   readonly readerId: string;
   readonly readerVersion: number;
@@ -128,6 +134,8 @@ export const ConversationHistoryRangeReportSchema = z.object({
   compressionSource: nullableDetail,
   estimatedLossNote: nullableDetail,
   plannedEventCount: z.number().int().min(0).max(HISTORY_IMPORT_MAX_PLANNED_EVENTS),
+  contentSha256: z.string().regex(/^[0-9a-f]{64}$/u).nullable(),
+  contentByteLength: z.number().int().min(0).max(HISTORY_IMPORT_MAX_BUFFERED_BYTES),
 }).strict().superRefine((range, context) => {
   const metadata = [range.missingReason, range.compressionSource, range.estimatedLossNote];
   const valid =
@@ -140,6 +148,12 @@ export const ConversationHistoryRangeReportSchema = z.object({
       range.compressionSource === null && range.estimatedLossNote === null &&
       range.plannedEventCount === 0);
   if (!valid) context.addIssue({ code: 'custom', message: 'fidelity metadata is inconsistent' });
+  if ((range.fidelity === 'UNAVAILABLE') !== (range.contentSha256 === null)) {
+    context.addIssue({ code: 'custom', message: 'content cut does not match fidelity' });
+  }
+  if (range.fidelity === 'UNAVAILABLE' && range.contentByteLength !== 0) {
+    context.addIssue({ code: 'custom', message: 'unavailable range cannot report content bytes' });
+  }
 });
 export type ConversationHistoryRangeReport = z.infer<typeof ConversationHistoryRangeReportSchema>;
 
@@ -156,6 +170,23 @@ export const ConversationHistoryEventSchema = z.object({
   }
 });
 export type ConversationHistoryEvent = z.infer<typeof ConversationHistoryEventSchema>;
+
+/** Canonical content cut shared by every history reader and the Source owner. */
+export function historyEventContentCut(
+  events: readonly ConversationHistoryEvent[],
+): { readonly contentSha256: string; readonly contentByteLength: number } {
+  const hash = createHash('sha256');
+  let contentByteLength = 0;
+  for (const event of events) {
+    lengthPrefixUpdate(hash, event.nativeTurnId);
+    lengthPrefixUpdate(hash, event.eventKind);
+    lengthPrefixUpdate(hash, event.payload);
+    lengthPrefixUpdate(hash, event.occurredAtMs === null ? '' : String(event.occurredAtMs));
+    lengthPrefixUpdate(hash, event.stopCycle === null ? '' : String(event.stopCycle));
+    contentByteLength += Buffer.byteLength(event.payload, 'utf8');
+  }
+  return { contentSha256: hash.digest('hex'), contentByteLength };
+}
 
 const readerCursor = utf8String(1, HISTORY_CURSOR_MAX_BYTES).nullable();
 export const ConversationHistoryRangePageSchema = z.object({
@@ -219,21 +250,19 @@ export interface ConversationHistoryEligibilityPort {
   }): {
     /** True only while this exact grant row exists for the user and stays granted. */
     readonly granted: boolean;
-    /** The grant's recorded use-kind generation (observation fact for accepted turns). */
+    /** The exact grant generation frozen by discovery/import. */
     readonly generation: number | null;
   };
 }
 
 /** The ports the history owner needs from composition (attach-time wiring). */
 export interface ConversationHistoryPorts {
-  /** No production reader exists yet; composition returns null until the first adapter ships one. */
   readonly readerFor: (readerId: string, readerVersion: number) => ConversationHistoryReader | null;
-  /** Creates the operation+agent double-EXACT NEW_CONVERSATION_CAPTURE grant. */
-  readonly grantHistoryImportUse: (input: {
+  /** Resolves the single current exact Agent-scoped history-read grant. */
+  readonly historyReadGrant: (input: {
     userId: string;
-    operationId: string;
     agentRegistrationId: string;
-  }) => { readonly permissionId: string; readonly generation: number };
+  }) => { readonly permissionId: string; readonly generation: number } | null;
   readonly eligibility: ConversationHistoryEligibilityPort;
   /** The same inbox drain the live CAPTURE lane uses. */
   readonly drain: (input: {
@@ -269,6 +298,11 @@ export interface HistoryImportPreviewDisplayRange {
   readonly plannedEventCount: number;
 }
 
+export interface HistoryRangeCutFacts extends HistoryImportPreviewDisplayRange {
+  readonly contentSha256: string | null;
+  readonly contentByteLength: number;
+}
+
 /** Everything the confirmation surface shows; never event content. */
 export interface HistoryImportPreviewDisplay {
   readonly agentRegistrationId: string;
@@ -296,7 +330,7 @@ export function historyRangeSetDigest(
     surfaceId: string;
     nativeSessionId: string;
   },
-  ranges: readonly HistoryImportPreviewDisplayRange[],
+  ranges: readonly HistoryRangeCutFacts[],
 ): string {
   const hash = createHash('sha256');
   lengthPrefixUpdate(hash, stream.agentRegistrationId);
@@ -313,6 +347,8 @@ export function historyRangeSetDigest(
     lengthPrefixUpdate(hash, range.compressionSource ?? '');
     lengthPrefixUpdate(hash, range.estimatedLossNote ?? '');
     lengthPrefixUpdate(hash, String(range.plannedEventCount));
+    lengthPrefixUpdate(hash, range.contentSha256 ?? '');
+    lengthPrefixUpdate(hash, String(range.contentByteLength));
   }
   return hash.digest('hex');
 }
@@ -365,6 +401,31 @@ export class ConversationHistoryReaderDrift extends Error {
   constructor(readonly historyStreamId: string) {
     super(`Conversation history stream ${historyStreamId} is bound to a different reader`);
     this.name = 'ConversationHistoryReaderDrift';
+  }
+}
+
+export class ConversationHistoryReadUnauthorized extends Error {
+  readonly code = 'CONVERSATION_HISTORY_READ_UNAUTHORIZED';
+  constructor() {
+    super('Reading this Agent history requires an active exact history-read permission');
+    this.name = 'ConversationHistoryReadUnauthorized';
+  }
+}
+
+export class ConversationHistoryRegistrationInvalid extends Error {
+  readonly code = 'CONVERSATION_HISTORY_REGISTRATION_INVALID';
+
+  constructor() {
+    super('The selected Agent registration has no native history integration');
+    this.name = 'ConversationHistoryRegistrationInvalid';
+  }
+}
+
+export class ConversationHistoryDiscoveryGap extends Error {
+  readonly code = 'CONVERSATION_HISTORY_DISCOVERY_GAP';
+  constructor(readonly missingRangeCount: number) {
+    super(`The native history rescan omitted ${missingRangeCount} previously observed range(s)`);
+    this.name = 'ConversationHistoryDiscoveryGap';
   }
 }
 

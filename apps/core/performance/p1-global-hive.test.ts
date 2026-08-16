@@ -162,8 +162,11 @@ async function waitForHiveProjection(core: IsolatedCore, run: number) {
     sampling = false;
     await samplingLoop;
   }
+  const elapsedMs = performance.now() - core.startedAtMs;
   return {
-    elapsedMs: performance.now() - core.startedAtMs,
+    elapsedMs,
+    bindMs: core.bindMs,
+    projectionAfterBindMs: elapsedMs - core.bindMs,
     peakRssBytes,
     lagP99Ms: await core.readLagP99Ms(),
     maxResponseBytes,

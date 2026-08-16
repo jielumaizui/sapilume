@@ -23,6 +23,7 @@ interface StreamRow {
   reader_version: number;
   cursor_json: string | null;
   state: string;
+  discovery_generation: number;
   created_at_ms: number;
   updated_at_ms: number;
 }
@@ -37,9 +38,12 @@ interface RangeRow {
   compression_source: string | null;
   estimated_loss_note: string | null;
   planned_event_count: number;
+  content_sha256: string | null;
+  content_byte_length: number;
   imported_event_count: number;
   import_state: string;
   import_operation_id: string | null;
+  last_observed_generation: number;
   created_at_ms: number;
   updated_at_ms: number;
 }
@@ -53,6 +57,7 @@ interface OperationRow {
   attempt_count: number;
   next_retry_at_ms: number | null;
   authorization_permission_id: string;
+  authorization_generation: number;
   range_set_digest: string;
   reader_id: string;
   reader_version: number;
@@ -84,14 +89,15 @@ interface PreviewRow {
 
 const STREAM_COLUMNS = `history_stream_id, user_id, agent_registration_id,
   connector_installation_id, surface_id, native_session_id, reader_id, reader_version,
-  cursor_json, state, created_at_ms, updated_at_ms`;
+  cursor_json, state, discovery_generation, created_at_ms, updated_at_ms`;
 
 const RANGE_COLUMNS = `history_range_id, history_stream_id, native_range_key, range_seq,
   fidelity, missing_reason, compression_source, estimated_loss_note, planned_event_count,
-  imported_event_count, import_state, import_operation_id, created_at_ms, updated_at_ms`;
+  content_sha256, content_byte_length, imported_event_count, import_state, import_operation_id, last_observed_generation,
+  created_at_ms, updated_at_ms`;
 
 const OPERATION_COLUMNS = `operation_id, history_stream_id, state, claim_token, lease_until_ms,
-  attempt_count, next_retry_at_ms, authorization_permission_id, range_set_digest, reader_id,
+  attempt_count, next_retry_at_ms, authorization_permission_id, authorization_generation, range_set_digest, reader_id,
   reader_version, deadline_at_ms, planned_event_count, imported_event_count, last_error_code,
   started_at_ms, finished_at_ms, created_at_ms, updated_at_ms`;
 
@@ -122,6 +128,7 @@ function streamFromRow(row: StreamRow | undefined): ConversationHistoryStreamRec
     readerVersion: row.reader_version,
     cursorJson: row.cursor_json,
     state: streamStateFromRow(row.state),
+    discoveryGeneration: row.discovery_generation,
     createdAtMs: row.created_at_ms,
     updatedAtMs: row.updated_at_ms,
   };
@@ -143,9 +150,12 @@ function rangeFromRow(row: RangeRow | undefined): ConversationHistoryRangeRecord
     compressionSource: row.compression_source,
     estimatedLossNote: row.estimated_loss_note,
     plannedEventCount: row.planned_event_count,
+    contentSha256: row.content_sha256,
+    contentByteLength: row.content_byte_length,
     importedEventCount: row.imported_event_count,
     importState: row.import_state as ConversationHistoryRangeRecord['importState'],
     importOperationId: row.import_operation_id,
+    lastObservedGeneration: row.last_observed_generation,
     createdAtMs: row.created_at_ms,
     updatedAtMs: row.updated_at_ms,
   };
@@ -165,6 +175,7 @@ function operationFromRow(row: OperationRow | undefined): HistoryImportOperation
     attemptCount: row.attempt_count,
     nextRetryAtMs: row.next_retry_at_ms,
     authorizationPermissionId: row.authorization_permission_id,
+    authorizationGeneration: row.authorization_generation,
     rangeSetDigest: row.range_set_digest,
     readerId: row.reader_id,
     readerVersion: row.reader_version,
@@ -241,10 +252,40 @@ export abstract class SqliteSourceHistoryRepository
       });
   }
 
+  listHistoryStreamsPage(input: {
+    userId: string;
+    agentRegistrationId: string | null;
+    afterCreatedAtMs: number | null;
+    afterHistoryStreamId: string | null;
+    limit: number;
+  }): ConversationHistoryStreamRecord[] {
+    const filters = ['user_id = ?'];
+    const values: Array<string | number> = [input.userId];
+    if (input.agentRegistrationId !== null) {
+      filters.push('agent_registration_id = ?');
+      values.push(input.agentRegistrationId);
+    }
+    if (input.afterCreatedAtMs !== null && input.afterHistoryStreamId !== null) {
+      filters.push('(created_at_ms > ? OR (created_at_ms = ? AND history_stream_id > ?))');
+      values.push(input.afterCreatedAtMs, input.afterCreatedAtMs, input.afterHistoryStreamId);
+    }
+    values.push(input.limit);
+    return this.db.all<StreamRow>(
+      `SELECT ${STREAM_COLUMNS} FROM se_conversation_history_streams
+       WHERE ${filters.join(' AND ')}
+       ORDER BY created_at_ms, history_stream_id LIMIT ?`,
+      ...values,
+    ).map((row) => {
+      const stream = streamFromRow(row);
+      if (stream === null) throw new SourceEvidenceStateCorrupt();
+      return stream;
+    });
+  }
+
   insertHistoryStream(record: ConversationHistoryStreamRecord): void {
     this.db.run(
       `INSERT INTO se_conversation_history_streams (${STREAM_COLUMNS})
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       record.historyStreamId,
       record.userId,
       record.agentRegistrationId,
@@ -255,9 +296,21 @@ export abstract class SqliteSourceHistoryRepository
       record.readerVersion,
       record.cursorJson,
       record.state,
+      record.discoveryGeneration,
       record.createdAtMs,
       record.updatedAtMs,
     );
+  }
+
+  restartHistoryStreamDiscovery(historyStreamId: string, nowMs: number): void {
+    if (this.db.run(
+      `UPDATE se_conversation_history_streams
+       SET cursor_json = NULL, state = 'ACTIVE',
+           discovery_generation = discovery_generation + 1, updated_at_ms = ?
+       WHERE history_stream_id = ?`,
+      nowMs,
+      historyStreamId,
+    ).changes !== 1) throw new SourceEvidenceStateCorrupt();
   }
 
   updateHistoryStreamDiscovery(input: {
@@ -312,6 +365,37 @@ export abstract class SqliteSourceHistoryRepository
       });
   }
 
+  findHistoryRangesByNativeKeys(input: {
+    historyStreamId: string;
+    nativeRangeKeys: readonly string[];
+  }): ConversationHistoryRangeRecord[] {
+    if (input.nativeRangeKeys.length === 0) return [];
+    const keys = [...new Set(input.nativeRangeKeys)];
+    const placeholders = keys.map(() => '?').join(', ');
+    return this.db.all<RangeRow>(
+      `SELECT ${RANGE_COLUMNS} FROM se_conversation_history_ranges
+       WHERE history_stream_id = ? AND native_range_key IN (${placeholders})`,
+      input.historyStreamId,
+      ...keys,
+    ).map((row) => {
+      const range = rangeFromRow(row);
+      if (range === null) throw new SourceEvidenceStateCorrupt();
+      return range;
+    });
+  }
+
+  nextHistoryRangeSequence(historyStreamId: string): number {
+    const row = this.db.get<{ next_sequence: number }>(
+      `SELECT COALESCE(MAX(range_seq) + 1, 0) AS next_sequence
+       FROM se_conversation_history_ranges WHERE history_stream_id = ?`,
+      historyStreamId,
+    );
+    if (row === undefined || !Number.isSafeInteger(row.next_sequence)) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    return row.next_sequence;
+  }
+
   countHistoryRanges(historyStreamId: string): number {
     const count = this.db.get<{ count: number }>(
       `SELECT COUNT(*) AS count FROM se_conversation_history_ranges WHERE history_stream_id = ?`,
@@ -337,7 +421,7 @@ export abstract class SqliteSourceHistoryRepository
   insertHistoryRange(record: ConversationHistoryRangeRecord): void {
     this.db.run(
       `INSERT INTO se_conversation_history_ranges (${RANGE_COLUMNS})
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       record.historyRangeId,
       record.historyStreamId,
       record.nativeRangeKey,
@@ -347,12 +431,50 @@ export abstract class SqliteSourceHistoryRepository
       record.compressionSource,
       record.estimatedLossNote,
       record.plannedEventCount,
+      record.contentSha256,
+      record.contentByteLength,
       record.importedEventCount,
       record.importState,
       record.importOperationId,
+      record.lastObservedGeneration,
       record.createdAtMs,
       record.updatedAtMs,
     );
+  }
+
+  observeExistingHistoryRange(input: {
+    historyRangeId: string;
+    expectedPriorGeneration: number;
+    discoveryGeneration: number;
+    contentSha256: string | null;
+    contentByteLength: number;
+    nowMs: number;
+  }): boolean {
+    return this.db.run(
+      `UPDATE se_conversation_history_ranges
+       SET last_observed_generation = ?,
+           content_sha256 = COALESCE(content_sha256, ?),
+           content_byte_length = CASE WHEN content_sha256 IS NULL THEN ? ELSE content_byte_length END,
+           updated_at_ms = ?
+       WHERE history_range_id = ? AND last_observed_generation = ?`,
+      input.discoveryGeneration,
+      input.contentSha256,
+      input.contentByteLength,
+      input.nowMs,
+      input.historyRangeId,
+      input.expectedPriorGeneration,
+    ).changes === 1;
+  }
+
+  countHistoryRangesNotObserved(historyStreamId: string, discoveryGeneration: number): number {
+    const count = this.db.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM se_conversation_history_ranges
+       WHERE history_stream_id = ? AND last_observed_generation < ?`,
+      historyStreamId,
+      discoveryGeneration,
+    )?.count;
+    if (count === undefined) throw new SourceEvidenceStateCorrupt();
+    return count;
   }
 
   bindHistoryRangesToOperation(input: {
@@ -418,7 +540,7 @@ export abstract class SqliteSourceHistoryRepository
   insertHistoryImportOperation(record: HistoryImportOperationRecord): void {
     this.db.run(
       `INSERT INTO se_history_import_operations (${OPERATION_COLUMNS})
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       record.operationId,
       record.historyStreamId,
       record.state,
@@ -427,6 +549,7 @@ export abstract class SqliteSourceHistoryRepository
       record.attemptCount,
       record.nextRetryAtMs,
       record.authorizationPermissionId,
+      record.authorizationGeneration,
       record.rangeSetDigest,
       record.readerId,
       record.readerVersion,

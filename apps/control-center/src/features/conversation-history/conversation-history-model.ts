@@ -5,27 +5,7 @@ import type {
 } from '@sapilume/core/control-center/conversation-history-contract';
 import type { StringKey } from '../../i18n';
 
-/** Pure ConversationHistorySection decisions, extracted for direct unit tests. */
-
-/** The native conversation identity a history block binds to one Source detail. */
-export interface ConversationIdentity {
-  readonly agentRegistrationId: string;
-  readonly connectorInstallationId: string;
-  readonly nativeSessionId: string;
-}
-
-/** A stream belongs to this Source's history block on the three shared identity axes. */
-export function streamMatchesConversation(
-  stream: Pick<
-    ConversationHistoryStreamView,
-    'agentRegistrationId' | 'connectorInstallationId' | 'nativeSessionId'
-  >,
-  conversation: ConversationIdentity,
-): boolean {
-  return stream.agentRegistrationId === conversation.agentRegistrationId &&
-    stream.connectorInstallationId === conversation.connectorInstallationId &&
-    stream.nativeSessionId === conversation.nativeSessionId;
-}
+/** Pure conversation-history display and action decisions. */
 
 export function historyFidelityLabelKey(
   fidelity: ConversationHistoryRangeView['fidelity'],

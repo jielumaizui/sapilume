@@ -62,8 +62,29 @@ export type ConversationHistoryRangeView = z.infer<typeof ConversationHistoryRan
 
 export const ConversationHistoryStreamsResponseSchema = z.object({
   streams: z.array(ConversationHistoryStreamViewSchema),
+  nextCursor: z.string().min(1).nullable(),
 }).strict();
 export type ConversationHistoryStreamsResponse = z.infer<typeof ConversationHistoryStreamsResponseSchema>;
+
+export const DiscoverConversationHistorySessionsCommandSchema = z.object({
+  agentRegistrationId: z.string().min(1),
+}).strict();
+export const DiscoverConversationHistorySessionsResponseSchema = z.object({
+  discoveredSessionCount: z.number().int().nonnegative(),
+}).strict();
+export type DiscoverConversationHistorySessionsResponse =
+  z.infer<typeof DiscoverConversationHistorySessionsResponseSchema>;
+
+export const DiscoverConversationHistoryRangesCommandSchema = z.object({
+  restart: z.boolean(),
+}).strict();
+export const DiscoverConversationHistoryRangesResponseSchema = z.object({
+  stream: ConversationHistoryStreamViewSchema,
+  upserted: z.number().int().nonnegative(),
+  complete: z.boolean(),
+}).strict();
+export type DiscoverConversationHistoryRangesResponse =
+  z.infer<typeof DiscoverConversationHistoryRangesResponseSchema>;
 
 export const ConversationHistoryStreamDetailResponseSchema = z.object({
   stream: ConversationHistoryStreamViewSchema,

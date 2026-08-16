@@ -1,16 +1,27 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer as createTcpServer } from 'node:net';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  historyEventContentCut,
+  type ConversationHistoryEvent,
+} from '../../apps/core/src/modules/source-evidence/source-conversation-history-contract.js';
+import {
+  freePort,
+  runE2ECleanup,
+  shutdownCredentialBroker,
+  spawnOwnedE2EProcess,
+  TestProcessResourceOwner,
+  type ProcessMessage,
+  waitForProcessMessage,
+} from './process-message';
 
 /**
  * P2-01D E2E: conversation history fidelity, the COMPRESSED preview → confirm
- * gate and UNAVAILABLE ranges through the production browser surface. There is
- * no production reader yet, so the harness injects a synthetic
+ * gate and UNAVAILABLE ranges through the production browser surface. The
+ * harness replaces native I/O with a synthetic
  * ConversationHistoryReader through the composition and seeds the stream via
  * owner APIs inside the Core process (command-worker seed-history); nothing
  * touches the database directly.
@@ -21,24 +32,45 @@ let canonicalUrl: string;
 let credentialSocketPath: string;
 let credentialBroker: ChildProcess | null = null;
 let coreProcess: ChildProcess | null = null;
+let processOwner: TestProcessResourceOwner;
 
 const credentialBrokerScript = fileURLToPath(
   new URL('./credential-broker.mjs', import.meta.url),
 );
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
 
-interface ProcessMessage {
-  type: string;
-  canonicalUrl?: string;
-  url?: string;
-  historyStreamId?: string;
-  error?: { code?: string; message: string };
-}
+const HISTORY_EVENTS = {
+  'rollout-0': [
+    {
+      nativeTurnId: 'turn-0',
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      payload: 'older prompt from history',
+      occurredAtMs: 1,
+      stopCycle: null,
+    },
+    {
+      nativeTurnId: 'turn-0',
+      eventKind: 'ASSISTANT_STOP_OBSERVED',
+      payload: 'older answer from history',
+      occurredAtMs: 2,
+      stopCycle: 1,
+    },
+  ],
+  compacted: [
+    {
+      nativeTurnId: 'turn-summary',
+      eventKind: 'ASSISTANT_STOP_OBSERVED',
+      payload: 'native summary of the compacted span',
+      occurredAtMs: 3,
+      stopCycle: 1,
+    },
+  ],
+} as const satisfies Record<string, readonly ConversationHistoryEvent[]>;
 
 const HISTORY_FIXTURE = {
   stream: {
     connectorInstallationId: 'e2e-installation',
-    surfaceId: 'native-tui',
+    surfaceId: 'tui',
     nativeSessionId: 'e2e-session',
   },
   liveEvents: [
@@ -59,6 +91,7 @@ const HISTORY_FIXTURE = {
           compressionSource: null,
           estimatedLossNote: null,
           plannedEventCount: 2,
+          ...historyEventContentCut(HISTORY_EVENTS['rollout-0']),
         },
         {
           nativeRangeKey: 'compacted',
@@ -67,6 +100,7 @@ const HISTORY_FIXTURE = {
           compressionSource: 'native compaction marker',
           estimatedLossNote: 'tool outputs folded into the summary',
           plannedEventCount: 1,
+          ...historyEventContentCut(HISTORY_EVENTS.compacted),
         },
         {
           nativeRangeKey: 'lost',
@@ -75,97 +109,20 @@ const HISTORY_FIXTURE = {
           compressionSource: null,
           estimatedLossNote: null,
           plannedEventCount: 0,
+          contentSha256: null,
+          contentByteLength: 0,
         },
       ],
       nextCursor: null,
       complete: true,
     },
   ],
-  events: {
-    'rollout-0': [
-      {
-        nativeTurnId: 'turn-0',
-        eventKind: 'USER_PROMPT_SUBMITTED',
-        payload: 'older prompt from history',
-        occurredAtMs: 1,
-        stopCycle: null,
-      },
-      {
-        nativeTurnId: 'turn-0',
-        eventKind: 'ASSISTANT_STOP_OBSERVED',
-        payload: 'older answer from history',
-        occurredAtMs: 2,
-        stopCycle: 1,
-      },
-    ],
-    compacted: [
-      {
-        nativeTurnId: 'turn-summary',
-        eventKind: 'ASSISTANT_STOP_OBSERVED',
-        payload: 'native summary of the compacted span',
-        occurredAtMs: 3,
-        stopCycle: 1,
-      },
-    ],
-  },
+  events: HISTORY_EVENTS,
 };
 
-function freePort(): Promise<number> {
-  return new Promise((resolvePort, rejectPort) => {
-    const server = createTcpServer();
-    server.listen(0, '127.0.0.1', () => {
-      const free = (server.address() as AddressInfo).port;
-      server.close(() => resolvePort(free));
-    });
-    server.on('error', rejectPort);
-  });
-}
-
-function waitForProcessMessage(
-  child: ChildProcess,
-  expectedType: string,
-  forbiddenTypes: string[] = [],
-): Promise<ProcessMessage> {
-  return new Promise((resolveMessage, rejectMessage) => {
-    const cleanup = () => {
-      child.off('message', onMessage);
-      child.off('error', onError);
-      child.off('exit', onExit);
-    };
-    const onMessage = (rawMessage: unknown) => {
-      const message = rawMessage as ProcessMessage;
-      if (message.type === 'fatal') {
-        cleanup();
-        rejectMessage(
-          new Error(
-            `${message.error?.code ?? 'E2E_COMMAND_FAILED'}: ${message.error?.message ?? 'unknown error'}`,
-          ),
-        );
-      } else if (forbiddenTypes.includes(message.type)) {
-        cleanup();
-        rejectMessage(new Error(`unexpected ${message.type} from command process`));
-      } else if (message.type === expectedType) {
-        cleanup();
-        resolveMessage(message);
-      }
-    };
-    const onError = (error: Error) => {
-      cleanup();
-      rejectMessage(error);
-    };
-    const onExit = (code: number | null) => {
-      cleanup();
-      rejectMessage(new Error(`command process exited before ${expectedType}: ${code ?? 'signal'}`));
-    };
-    child.on('message', onMessage);
-    child.once('error', onError);
-    child.once('exit', onExit);
-  });
-}
-
 async function startCoreInstance(historyFixturePath: string): Promise<void> {
-  const child = spawn(
-    process.execPath,
+  const child = spawnOwnedE2EProcess(
+    processOwner,
     [commandWorkerScript, 'core', dataDir, credentialSocketPath, String(await freePort())],
     {
       env: {
@@ -197,8 +154,8 @@ async function stopCoreInstance(): Promise<void> {
 }
 
 async function openControlCenter(page: Page): Promise<void> {
-  const child = spawn(
-    process.execPath,
+  const child = spawnOwnedE2EProcess(
+    processOwner,
     [commandWorkerScript, 'open', dataDir, credentialSocketPath],
     {
       env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
@@ -278,10 +235,11 @@ async function navigateTo(page: Page, path: string) {
 }
 
 test.beforeEach(async () => {
+  processOwner = new TestProcessResourceOwner();
   dataDir = mkdtempSync(join(tmpdir(), 'sapilume-f201d-e2e-'));
   mkdirSync(dataDir, { recursive: true });
   credentialSocketPath = join(dataDir, 'credential.sock');
-  credentialBroker = spawn(process.execPath, [credentialBrokerScript, credentialSocketPath], {
+  credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
   await waitForProcessMessage(credentialBroker, 'credential-broker-ready');
@@ -294,15 +252,14 @@ test.beforeEach(async () => {
 });
 
 test.afterEach(async () => {
-  await stopCoreInstance();
-  if (credentialBroker !== null) {
-    const broker = credentialBroker;
-    credentialBroker = null;
-    const exited = new Promise<void>((resolveExit) => broker.once('exit', () => resolveExit()));
-    broker.send?.({ type: 'shutdown' });
-    await exited;
-  }
-  rmSync(dataDir, { recursive: true, force: true });
+  const broker = credentialBroker;
+  credentialBroker = null;
+  await runE2ECleanup('P2 conversation history', [
+    stopCoreInstance,
+    () => shutdownCredentialBroker(broker),
+    () => processOwner.close(),
+    () => rmSync(dataDir, { recursive: true, force: true }),
+  ]);
 });
 
 test('conversation history fidelity and the compressed gate are honest in the browser', async ({
@@ -316,12 +273,8 @@ test('conversation history fidelity and the compressed gate are honest in the br
   await openReadyControlCenter(page);
   await navigateTo(page, '/sources');
 
-  // The seeded live turn is an ordinary conversation Source.
-  const row = page.getByRole('button', { name: /AGENT_CONVERSATION/ });
-  await expect(row).toBeVisible({ timeout: 30_000 });
-  await row.click();
-
-  // The history block lists every registered range with its honest fidelity.
+  // The one top-level history panel lists registered streams independently of
+  // whether their conversation Source has already been imported.
   const originalRange = page.getByTestId('history-range-rollout-0');
   const compressedRange = page.getByTestId('history-range-compacted');
   const unavailableRange = page.getByTestId('history-range-lost');

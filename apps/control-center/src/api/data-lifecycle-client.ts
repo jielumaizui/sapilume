@@ -17,7 +17,7 @@ export class DataLifecycleClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
 
   grantDataUse(
-    useKind: 'CONTEXT_DELIVERY',
+    useKind: 'CONTEXT_DELIVERY' | 'CONVERSATION_HISTORY_READ',
     scope: { agentRegistrationId: string },
   ): Promise<readonly DataUseOverview[]>;
   grantDataUse(
@@ -37,7 +37,10 @@ export class DataLifecycleClient {
     )),
   ): Promise<readonly DataUseOverview[]>;
   grantDataUse(
-    useKind: Exclude<DataUseOverview['useKind'], 'CONTEXT_DELIVERY' | 'MODEL_PROCESSING'>,
+    useKind: Exclude<
+      DataUseOverview['useKind'],
+      'CONTEXT_DELIVERY' | 'CONVERSATION_HISTORY_READ' | 'MODEL_PROCESSING'
+    >,
     scope?: {
       agentRegistrationId?: string | undefined;
     },
@@ -54,8 +57,9 @@ export class DataLifecycleClient {
       destinationFingerprint?: string | undefined;
     },
   ): Promise<readonly DataUseOverview[]> {
-    if (useKind === 'CONTEXT_DELIVERY' && scope?.agentRegistrationId === undefined) {
-      throw new Error('context delivery requires one receiving Agent registration');
+    if ((useKind === 'CONTEXT_DELIVERY' || useKind === 'CONVERSATION_HISTORY_READ') &&
+      scope?.agentRegistrationId === undefined) {
+      throw new Error('this data use requires one exact Agent registration');
     }
     return this.transport.enqueueCommand(
       'data-use',

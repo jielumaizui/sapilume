@@ -2,6 +2,10 @@ import { useEffect, useState } from 'react';
 import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
+import {
+  hasAgentProvider,
+  type ProviderAgentListEntry,
+} from '@sapilume/core/agent-connection-contract';
 import { commandErrorText } from '../../api/command-error';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
 import { directoryBindingsClient } from '../../api/directory-bindings-client';
@@ -21,6 +25,10 @@ const DATA_USE_PRESENTATION = {
   NEW_CONVERSATION_CAPTURE: {
     label: 'dataUseCapture',
     description: 'dataUseCaptureDescription',
+  },
+  CONVERSATION_HISTORY_READ: {
+    label: 'dataUseHistoryRead',
+    description: 'dataUseHistoryReadDescription',
   },
   CONTEXT_DELIVERY: {
     label: 'dataUseContext',
@@ -80,7 +88,7 @@ function grantScope(
   overview: DataUseOverview,
   grant: GrantView,
   locale: Locale,
-  agents: readonly ControlCenterSession['agents'][number][],
+  agents: readonly ProviderAgentListEntry[],
   bindingRootPaths: ReadonlyMap<string, string>,
 ): string {
   if (SCOPE_DIMENSIONS.every((dimension) => grant.scope[dimension].mode === 'ANY')) {
@@ -95,7 +103,7 @@ function grantScope(
   const agent = grant.scope.agent;
   return [
     dimensionText('dataUseGrantAgent', agent, (agentRegistrationId) =>
-      agents.find((candidate) => candidate.agentRegistrationId === agentRegistrationId)?.displayName
+      agents.find((candidate) => candidate.provider.agentRegistrationId === agentRegistrationId)?.displayName
       ?? agentRegistrationId),
     dimensionText('dataUseGrantSource', grant.scope.source),
     dimensionText('dataUseGrantOperation', grant.scope.operation),
@@ -135,7 +143,7 @@ export function DataUsePanel({
   const [runError, setRunError] = useState<unknown | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
   const [bindingRootPaths, setBindingRootPaths] = useState<ReadonlyMap<string, string>>(new Map());
-  const agents = session?.agents ?? [];
+  const agents = session?.agents.filter(hasAgentProvider) ?? [];
 
   useEffect(() => {
     let active = true;
@@ -254,26 +262,32 @@ export function DataUsePanel({
                     </ul>
                   )}
                 </div>
-                {overview.useKind === 'CONTEXT_DELIVERY' ? (
+                {overview.useKind === 'CONTEXT_DELIVERY' ||
+                overview.useKind === 'CONVERSATION_HISTORY_READ' ? (
                   <div className={styles.grantSummary}>
-                    {agents.length === 0 ? <p>{t('dataUseNoGrants', locale)}</p> : agents.map((agent) => {
+                    {agents.length === 0 ? <p>{t('dataUseNoGrants', locale)}</p> :
+                    agents.map((agent) => {
                       const grant = overview.grants.find((candidate) =>
                         candidate.state === 'granted'
                         && candidate.scope.agent.mode === 'EXACT'
-                        && candidate.scope.agent.value === agent.agentRegistrationId,
+                        && candidate.scope.agent.value === agent.provider.agentRegistrationId,
                       );
                       return (
                         <button
                           type="button"
-                          key={agent.agentRegistrationId}
+                          key={agent.provider.agentRegistrationId}
                           disabled={busyKind !== null}
                           onClick={() => void run(
                             () => grant === undefined
-                              ? dataLifecycleClient.grantDataUse('CONTEXT_DELIVERY', {
-                                  agentRegistrationId: agent.agentRegistrationId,
-                                })
+                              ? overview.useKind === 'CONVERSATION_HISTORY_READ'
+                                ? dataLifecycleClient.grantDataUse('CONVERSATION_HISTORY_READ', {
+                                    agentRegistrationId: agent.provider.agentRegistrationId,
+                                  })
+                                : dataLifecycleClient.grantDataUse('CONTEXT_DELIVERY', {
+                                    agentRegistrationId: agent.provider.agentRegistrationId,
+                                  })
                               : dataLifecycleClient.revokeDataUse(grant.permissionId),
-                            agent.agentRegistrationId,
+                            agent.provider.agentRegistrationId,
                           )}
                         >
                           {agent.displayName} · {t(grant === undefined ? 'dataUseTurnOn' : 'dataUseTurnOff', locale)}

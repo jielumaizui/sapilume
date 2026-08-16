@@ -98,7 +98,11 @@ export function createOnlineBackupRestore(input: {
             nextStack.agentGateway.beginCoreEpoch();
             await nextStack.agentGateway.syncCatalog({
               initialDeploymentSync: false,
-              onCommit: () => nextStack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex'),
+              onCommit: (agentTypes) => {
+                for (const agentType of agentTypes) {
+                  nextStack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', agentType);
+                }
+              },
             });
             await nextStack.durableWorkRunner.runDueNow();
             const issue = restorableDatabaseLogicalIssue(opened, input.installationId);

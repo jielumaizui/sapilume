@@ -43,7 +43,9 @@ export function deriveSystemHealth(
   if (
     session.agents.some(
       (agent) =>
-        agent.preference === 'enabled' && LIMITED_AGENT_STATES.has(agent.observed.state),
+        agent.provider !== null
+        && agent.provider.preference === 'enabled'
+        && LIMITED_AGENT_STATES.has(agent.provider.observed.state),
     )
   ) {
     return 'limited';

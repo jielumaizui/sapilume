@@ -402,9 +402,11 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
     }
     await options.agentGateway.syncCatalog({
       initialDeploymentSync: false,
-      onCommit: () => {
-        options.needsAttention.resolveFor('AGENT_REPROBE_FAILED', 'codex');
-        options.activityLog.record('AGENT_REPROBED', 'connector', 'codex', 'catalog re-synced');
+      onCommit: (agentTypes) => {
+        for (const agentType of agentTypes) {
+          options.needsAttention.resolveFor('AGENT_REPROBE_FAILED', agentType);
+          options.activityLog.record('AGENT_REPROBED', 'agent', agentType, 'catalog re-synced');
+        }
       },
     });
     return agentsCommandPayload();

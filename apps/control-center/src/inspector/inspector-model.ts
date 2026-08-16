@@ -2,7 +2,7 @@ import type {
   ControlCenterSession,
   NeedsAttentionIssue,
 } from '@sapilume/core/control-center/system-contract';
-import type { AgentListEntry } from '@sapilume/core/agent-connection-contract';
+import type { ProviderAgentListEntry } from '@sapilume/core/agent-connection-contract';
 
 /** Serializable, non-sensitive identity carried in browser history. */
 export type InspectorDescriptor =
@@ -16,7 +16,7 @@ export type InspectorDescriptor =
 type DiagnosticActivity = ControlCenterSession['diagnostics']['recentActivity'][number];
 
 type InspectorEntity =
-  | { readonly kind: 'agent'; readonly value: AgentListEntry }
+  | { readonly kind: 'agent'; readonly value: ProviderAgentListEntry }
   | { readonly kind: 'needs-attention'; readonly value: NeedsAttentionIssue }
   | { readonly kind: 'diagnostic-activity'; readonly value: DiagnosticActivity };
 
@@ -80,7 +80,10 @@ export function resolveInspectorEntity(
   descriptor: InspectorDescriptor,
 ): InspectorEntity | null {
   if (descriptor.kind === 'agent') {
-    const value = session.agents.find((agent) => agent.agentRegistrationId === descriptor.id);
+    const value = session.agents.find(
+      (agent): agent is ProviderAgentListEntry =>
+        agent.provider?.agentRegistrationId === descriptor.id,
+    );
     return value === undefined ? null : { kind: descriptor.kind, value };
   }
   if (descriptor.kind === 'needs-attention') {

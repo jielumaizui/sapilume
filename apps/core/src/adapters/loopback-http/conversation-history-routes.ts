@@ -4,6 +4,10 @@ import {
   ConfirmHistoryImportPreviewResponseSchema,
   ConversationHistoryStreamDetailResponseSchema,
   ConversationHistoryStreamsResponseSchema,
+  DiscoverConversationHistoryRangesCommandSchema,
+  DiscoverConversationHistoryRangesResponseSchema,
+  DiscoverConversationHistorySessionsCommandSchema,
+  DiscoverConversationHistorySessionsResponseSchema,
   CreateHistoryImportPreviewCommandSchema,
   HistoryImportOperationResponseSchema,
   HistoryImportPreviewDisplaySchema,
@@ -23,16 +27,38 @@ import type {
 } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import {
   ConversationHistoryPreviewInvalid,
+  ConversationHistoryDiscoveryGap,
   ConversationHistoryRangeNotImportable,
+  ConversationHistoryReadUnauthorized,
+  ConversationHistoryRegistrationInvalid,
   ConversationHistoryStreamUnknown,
 } from '../../modules/source-evidence/source-conversation-history-contract.js';
 
 type ConversationHistoryRouteContext = VerticalRouteContext<
   | 'activityLog'
+  | 'conversationHistoryDiscovery'
   | 'sourceEvidence'
   | 'userControl',
-  'requireWebSession'
+  'requireWebSession' | 'requestSignal'
 >;
+
+const encodeStreamCursor = (createdAtMs: number, historyStreamId: string): string =>
+  Buffer.from(JSON.stringify([createdAtMs, historyStreamId]), 'utf8').toString('base64url');
+const decodeStreamCursor = (cursor: string | undefined): {
+  createdAtMs: number;
+  historyStreamId: string;
+} | null => {
+  if (cursor === undefined) return null;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    if (!Array.isArray(parsed) || parsed.length !== 2 ||
+      !Number.isSafeInteger(parsed[0]) || parsed[0] < 0 ||
+      typeof parsed[1] !== 'string' || parsed[1].length === 0) return null;
+    return { createdAtMs: parsed[0], historyStreamId: parsed[1] };
+  } catch {
+    return null;
+  }
+};
 
 const encodeRangeCursor = (rangeSeq: number): string =>
   Buffer.from(String(rangeSeq), 'utf8').toString('base64url');
@@ -108,13 +134,11 @@ function previewView(preview: HistoryImportPreviewRecord): HistoryImportPreviewV
 }
 
 /**
- * Conversation history routes (P2-01D Part 2). Discovery stays with the
- * reader/owner path (never HTTP); these routes operate on streams a reader
- * already registered. Every GET is a pure owner read (zero writes); the
- * preview/confirm/import commands are the only mutations.
+ * Conversation history routes. Discovery commands delegate to the registered
+ * adapter and SourceEvidence owner; every GET remains a pure owner read.
  */
 export function registerConversationHistoryRoutes(context: ConversationHistoryRouteContext): void {
-  const { app, options, requireWebSession, sendError } = context;
+  const { app, options, requireWebSession, requestSignal, sendError } = context;
 
   const previewErrorStatus = (error: ConversationHistoryPreviewInvalid): 404 | 409 | 410 => {
     if (error.reason === 'NOT_FOUND') return 404;
@@ -124,11 +148,76 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
 
   app.get('/api/v1/conversation-history/streams', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const streams = options.sourceEvidence.conversationHistory
-      .listHistoryStreams(options.userControl.getState().userId);
+    const query = z.object({
+      agentRegistrationId: z.string().min(1).optional(),
+      cursor: z.string().min(1).max(4_096).optional(),
+      limit: z.coerce.number().int().min(1).max(100).default(50),
+    }).strict().safeParse(request.query);
+    if (!query.success) return sendError(reply, 400, 'CONVERSATION_HISTORY_QUERY_INVALID');
+    const cursor = decodeStreamCursor(query.data.cursor);
+    if (query.data.cursor !== undefined && cursor === null) {
+      return sendError(reply, 400, 'CONVERSATION_HISTORY_CURSOR_INVALID');
+    }
+    const page = options.sourceEvidence.conversationHistory.historyStreamsPage({
+      userId: options.userControl.getState().userId,
+      agentRegistrationId: query.data.agentRegistrationId ?? null,
+      afterCreatedAtMs: cursor?.createdAtMs ?? null,
+      afterHistoryStreamId: cursor?.historyStreamId ?? null,
+      limit: query.data.limit + 1,
+    });
+    const streams = page.slice(0, query.data.limit);
+    const last = streams.at(-1);
     return ConversationHistoryStreamsResponseSchema.parse({
       streams: streams.map(streamView),
+      nextCursor: page.length > query.data.limit && last !== undefined
+        ? encodeStreamCursor(last.createdAtMs, last.historyStreamId)
+        : null,
     });
+  });
+
+  app.post('/api/v1/conversation-history/session-discoveries', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = DiscoverConversationHistorySessionsCommandSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'CONVERSATION_HISTORY_SESSION_DISCOVERY_INVALID');
+    }
+    try {
+      const result = await options.conversationHistoryDiscovery.discoverSessions({
+        agentRegistrationId: parsed.data.agentRegistrationId,
+        signal: requestSignal(request),
+        deadlineAtMs: Date.now() + 15_000,
+      });
+      return DiscoverConversationHistorySessionsResponseSchema.parse(result);
+    } catch (error) {
+      if (error instanceof ConversationHistoryReadUnauthorized) return sendError(reply, 403, error.code);
+      if (error instanceof ConversationHistoryRegistrationInvalid) return sendError(reply, 409, error.code);
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/conversation-history/streams/:streamId/discovery', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z.object({ streamId: z.string().min(1) }).strict().safeParse(request.params);
+    const parsed = DiscoverConversationHistoryRangesCommandSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) {
+      return sendError(reply, 400, 'CONVERSATION_HISTORY_RANGE_DISCOVERY_INVALID');
+    }
+    try {
+      const result = await options.sourceEvidence.conversationHistory.discoverHistoryRanges({
+        historyStreamId: params.data.streamId,
+        restart: parsed.data.restart,
+        signal: requestSignal(request),
+      });
+      return DiscoverConversationHistoryRangesResponseSchema.parse({
+        ...result,
+        stream: streamView(result.stream),
+      });
+    } catch (error) {
+      if (error instanceof ConversationHistoryStreamUnknown) return sendError(reply, 404, error.code);
+      if (error instanceof ConversationHistoryReadUnauthorized) return sendError(reply, 403, error.code);
+      if (error instanceof ConversationHistoryDiscoveryGap) return sendError(reply, 409, error.code);
+      throw error;
+    }
   });
 
   app.get('/api/v1/conversation-history/streams/:streamId', async (request, reply) => {

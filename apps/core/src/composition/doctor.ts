@@ -5,7 +5,7 @@ import {
   RUNTIME_DESCRIPTOR_FILENAME,
   RuntimeDescriptorSchema,
 } from '@sapilume/contracts/runtime-descriptor';
-import { MacosCodexPluginProbe } from '../platform/macos-codex-plugin-probe.js';
+import { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';
 import { config } from '../config.js';
 import { verifyCoreLiveness } from '../support/core-liveness.js';
 import { defaultCodexBridgeMainPath } from './paths.js';
@@ -72,7 +72,7 @@ export async function runDoctor(dataDir: string): Promise<DoctorReport> {
   let mcpConfigured: boolean | null = null;
   let pluginError: string | null = null;
   try {
-    const pluginStatus = await new MacosCodexPluginProbe(undefined, {
+    const pluginStatus = await new FileCodexPluginProbe(undefined, {
       nodePath: process.execPath,
       bridgeMainPath: defaultCodexBridgeMainPath,
     }).probeCodexPlugin();

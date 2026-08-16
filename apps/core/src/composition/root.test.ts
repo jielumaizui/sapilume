@@ -29,10 +29,7 @@ import {
 import { openControlCenter } from './control-center-launcher.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { defaultMigrationsDir } from './paths.js';
-import {
-  startCore,
-  type RunningCore,
-} from './root.js';
+import { startCore, type RunningCore } from './root.js';
 import {
   ControlCenterPortConflict,
   ControlCenterPortInvalid,
@@ -41,8 +38,10 @@ import {
   freePort,
   NOT_DETECTED_PROBE,
   PLUGIN_NOT_INSTALLED_PROBE,
+  requireAgentProvider,
   urlHttp as http,
 } from '../test-support/core-start-fixture.js';
+import type { AgentListEntry } from '../gateway/local-agent-gateway/agent-connection-contract.js';
 
 const tempDirs: string[] = [];
 const running: RunningCore[] = [];
@@ -867,7 +866,7 @@ describe('core lifecycle', () => {
     dataDir: string,
     platform: FakePlatformAdapter,
     port: number,
-  ): Promise<Array<Record<string, unknown>>> {
+  ): Promise<AgentListEntry[]> {
     const browserSession = await bootstrapBrowserSession(dataDir, platform);
     const canonical = new URL(browserSession.canonicalUrl);
     const response = await http('GET', `http://127.0.0.1:${port}/api/v1/session`, {
@@ -875,7 +874,7 @@ describe('core lifecycle', () => {
       'x-sapilume-web-session': browserSession.sessionToken,
     });
     expect(response.status).toBe(200);
-    return (JSON.parse(response.body) as { agents: Array<Record<string, unknown>> }).agents;
+    return (JSON.parse(response.body) as { agents: AgentListEntry[] }).agents;
   }
 
   it('enables a detected compatible Codex only at the first deployment sync', async () => {
@@ -893,11 +892,10 @@ describe('core lifecycle', () => {
     running.push(core);
 
     const agents = await fetchAgents(dataDir, platform, port);
-    expect(agents).toHaveLength(1);
-    expect(agents[0]).toMatchObject({
-      agentType: 'codex',
+    expect(agents).toHaveLength(9);
+    expect(requireAgentProvider(agents, 'codex')).toMatchObject({
       preference: 'enabled',
-      observed: { state: 'CONNECTING', reasonCode: 'CODEX_PLUGIN_NOT_INSTALLED' },
+      observed: { state: 'CONNECTING', reason: { code: 'CODEX_PLUGIN_NOT_INSTALLED' } },
     });
   });
 
@@ -914,7 +912,7 @@ describe('core lifecycle', () => {
       autoOpen: false,
     });
     running.push(first);
-    expect((await fetchAgents(dataDir, platform, port))[0]).toMatchObject({
+    expect(requireAgentProvider(await fetchAgents(dataDir, platform, port), 'codex')).toMatchObject({
       preference: 'disabled',
       observed: { state: 'WAITING_FOR_AGENT' },
     });
@@ -925,9 +923,9 @@ describe('core lifecycle', () => {
     // the preference stays disabled.
     const second = await startCore({ codexProbe: DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform });
     running.push(second);
-    expect((await fetchAgents(dataDir, platform, second.port))[0]).toMatchObject({
+    expect(requireAgentProvider(await fetchAgents(dataDir, platform, second.port), 'codex')).toMatchObject({
       preference: 'disabled',
-      observed: { state: 'CONNECTING', reasonCode: 'CODEX_PLUGIN_NOT_INSTALLED' },
+      observed: { state: 'CONNECTING', reason: { code: 'CODEX_PLUGIN_NOT_INSTALLED' } },
     });
     await second.close();
     running.pop();
@@ -939,7 +937,7 @@ describe('core lifecycle', () => {
     const canonical = new URL(browserSession.canonicalUrl);
     const directBase = `http://127.0.0.1:${third.port}`;
     const agentsBefore = await fetchAgents(dataDir, platform, third.port);
-    const registrationId = agentsBefore[0]?.['agentRegistrationId'] as string;
+    const registrationId = requireAgentProvider(agentsBefore, 'codex').agentRegistrationId;
     const toggle = await http(
       'POST',
       `${directBase}/api/v1/user-control/agents/preference`,
@@ -958,7 +956,7 @@ describe('core lifecycle', () => {
 
     const fourth = await startCore({ codexProbe: DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform });
     running.push(fourth);
-    expect((await fetchAgents(dataDir, platform, fourth.port))[0]).toMatchObject({
+    expect(requireAgentProvider(await fetchAgents(dataDir, platform, fourth.port), 'codex')).toMatchObject({
       preference: 'enabled',
     });
   });

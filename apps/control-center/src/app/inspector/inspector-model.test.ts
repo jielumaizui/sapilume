@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
+import { sessionFixture } from '../../test-support/session-fixture';
+import { providerAgentFixture } from '../../test-support/agent-fixture';
 import {
   parseInspectorDescriptor,
   removeInspectorDescriptor,
@@ -7,11 +8,30 @@ import {
   writeInspectorDescriptor,
 } from '../../inspector/inspector-model';
 
-const session = {
-  agents: [{ agentRegistrationId: 'agent/one' }],
-  needsAttention: { issues: [{ issueId: 'issue one' }], totalCount: 1, nextCursor: null },
-  diagnostics: { recentActivity: [{ entryId: 'activity?one' }] },
-} as Pick<ControlCenterSession, 'agents' | 'diagnostics' | 'needsAttention'>;
+const session = sessionFixture();
+session.agents = [providerAgentFixture({
+  id: 'codex',
+  displayName: 'Codex',
+  registrationId: 'agent/one',
+})];
+session.needsAttention = {
+  issues: [{
+    issueId: 'issue one',
+    code: 'TEST_ISSUE',
+    objectKey: 'test:one',
+    detail: 'test issue',
+    activeFromMs: 1,
+    updatedAtMs: 1,
+  }],
+  totalCount: 1,
+  nextCursor: null,
+};
+session.diagnostics.recentActivity = [{
+  entryId: 'activity?one',
+  kind: 'test',
+  summary: 'test activity',
+  createdAtMs: 1,
+}];
 
 describe('Inspector query model', () => {
   it('round-trips only an opaque kind-specific id and preserves unrelated query state', () => {

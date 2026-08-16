@@ -9,8 +9,9 @@ import {
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { config } from '../config.js';
-import { SUPPORTED_AGENT_CATALOG } from '../gateway/local-agent-gateway/catalog.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import { SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.js';
+import type { AgentTypeId } from '../modules/user-control/user-control-contract.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import {
   CONTROL_CENTER_BOOTSTRAP_SERVICE,
@@ -28,6 +29,7 @@ interface CredentialCleanupFailure {
 export async function deleteOwnedRuntimeCredentials(
   layout: InstallLayout,
   credentials: SecureCredentialStore,
+  installedAgentType: AgentTypeId,
   failures: CredentialCleanupFailure[],
 ): Promise<void> {
   const runtimeFiles = new ControlCenterRuntimeFiles(layout.dataDir);
@@ -45,7 +47,7 @@ export async function deleteOwnedRuntimeCredentials(
   }
 
   let databaseInstallationId: string | null = null;
-  let databaseBindingAccounts: string[] = [];
+  let databaseBindings: Array<{ agentType: string; account: string }> = [];
   let databaseModelAccounts: Array<{ service: string; account: string }> = [];
   let databaseUnreadable = false;
   const dbPath = join(layout.dataDir, 'sapilume.db');
@@ -54,11 +56,12 @@ export async function deleteOwnedRuntimeCredentials(
       const db = openDatabase(dbPath, config.sqliteBusyTimeoutMs.value);
       try {
         databaseInstallationId = new SqliteInstallationRepository(db).get()?.installationId ?? null;
-        databaseBindingAccounts = db
-          .all<{ keychain_account: string }>(
-            'SELECT DISTINCT keychain_account FROM uc_local_agent_bindings',
-          )
-          .map((row) => row.keychain_account);
+        databaseBindings = db.all<{ agent_type: string; keychain_account: string }>(
+          `SELECT DISTINCT registration.agent_type, binding.keychain_account
+           FROM uc_local_agent_bindings AS binding
+           JOIN uc_agent_registrations AS registration
+             ON registration.agent_registration_id = binding.agent_registration_id`,
+        ).map((row) => ({ agentType: row.agent_type, account: row.keychain_account }));
         const acceptModelAccount = (
           service: string,
           account: string,
@@ -142,13 +145,19 @@ export async function deleteOwnedRuntimeCredentials(
     accounts.set(`${service}\u0000${account}`, { service, account });
   };
   const scopedAccount = bootstrapCredentialAccount(layout.dataDir);
-  const scopedBindingAccounts = new Set(
-    SUPPORTED_AGENT_CATALOG.map((descriptor) =>
-      agentBindingCredentialAccount(layout.dataDir, descriptor.agentType)),
+  const bindingAccountByAgentType = new Map<string, string>(
+    SUPPORTED_AGENT_CATALOG.list().map(({ agentType }) => [
+      agentType,
+      agentBindingCredentialAccount(layout.dataDir, agentType),
+    ]),
   );
+  const scopedBindingAccounts = new Set(bindingAccountByAgentType.values());
   add(CONTROL_CENTER_BOOTSTRAP_SERVICE, scopedAccount);
   add(CONNECTOR_BOOTSTRAP_SERVICE, scopedAccount);
-  for (const account of scopedBindingAccounts) add(AGENT_BINDING_CREDENTIAL_SERVICE, account);
+  add(
+    AGENT_BINDING_CREDENTIAL_SERVICE,
+    agentBindingCredentialAccount(layout.dataDir, installedAgentType),
+  );
   const scopedModelAccounts = new Set(
     databaseModelAccounts.map(({ service, account }) => `${service}\u0000${account}`),
   );
@@ -173,13 +182,14 @@ export async function deleteOwnedRuntimeCredentials(
   }
 
   if (!identityMismatch && !databaseUnreadable) {
-    for (const account of databaseBindingAccounts) {
-      if (scopedBindingAccounts.has(account)) {
-        add(AGENT_BINDING_CREDENTIAL_SERVICE, account);
+    for (const binding of databaseBindings) {
+      const expectedAccount = bindingAccountByAgentType.get(binding.agentType);
+      if (expectedAccount === binding.account) {
+        add(AGENT_BINDING_CREDENTIAL_SERVICE, binding.account);
       } else {
         failures.push({
           step: 'installation-identity',
-          message: `database contains an unrecognized binding credential account ${account}`,
+          message: `database binding for ${binding.agentType} contains an unrecognized credential account ${binding.account}`,
           recoveryAction: 'repair the binding credential ownership before retrying uninstall',
         });
       }

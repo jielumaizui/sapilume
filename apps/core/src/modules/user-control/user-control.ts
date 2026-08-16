@@ -13,9 +13,13 @@ import {
   type ModelRole,
   type ModelProfileLimits,
   type OnboardingStep,
-  type SupportedAgentType,
+  type AgentTypeId,
   type UserControlState,
 } from './user-control-contract.js';
+import {
+  SUPPORTED_AGENT_CATALOG,
+  type SupportedAgentCatalog,
+} from './agent-catalog.js';
 
 export type { CognitionModelProfile } from './user-control-contract.js';
 
@@ -33,12 +37,12 @@ export interface UserControlRepository {
   completeOnboarding(userId: string, locale: Locale): boolean;
   listAgentConnections(): AgentConnection[];
   findAgentConnection(
-    agentType: SupportedAgentType,
+    agentType: AgentTypeId,
     agentInstanceKey: AgentInstanceKey,
   ): AgentConnection | null;
   getAgentConnection(agentRegistrationId: string): AgentConnection | null;
   insertAgentRegistration(
-    agentType: SupportedAgentType,
+    agentType: AgentTypeId,
     agentInstanceKey: AgentInstanceKey,
     preference: AgentConnectionPreference,
   ): AgentConnection;
@@ -100,6 +104,15 @@ export class AgentRegistrationUnknown extends Error {
   constructor(readonly agentRegistrationId: string) {
     super(`No AgentRegistration with id ${agentRegistrationId}`);
     this.name = 'AgentRegistrationUnknown';
+  }
+}
+
+export class AgentTypeNotSupported extends Error {
+  readonly code = 'AGENT_TYPE_NOT_SUPPORTED';
+
+  constructor(agentType: AgentTypeId) {
+    super(`Agent type is not in the current build catalog: ${agentType}`);
+    this.name = 'AgentTypeNotSupported';
   }
 }
 
@@ -207,7 +220,15 @@ export class UserControl implements UserControlAccessPort {
   constructor(
     private readonly repository: UserControlRepository,
     private readonly modelProfiles: ModelProfileRepository | null = null,
+    private readonly agentCatalog: SupportedAgentCatalog = SUPPORTED_AGENT_CATALOG,
   ) {}
+
+  private currentCatalogConnection(connection: AgentConnection): AgentConnection {
+    if (this.agentCatalog.descriptor(connection.agentType) === null) {
+      throw new UserControlStateCorrupt();
+    }
+    return connection;
+  }
 
   /** Every stored CognitionModelProfile (non-secret state). */
   listCognitionModelProfiles(): CognitionModelProfile[] {
@@ -451,9 +472,12 @@ export class UserControl implements UserControlAccessPort {
    * by the user) is never reset by re-registration.
    */
   registerAgent(
-    agentType: SupportedAgentType,
+    agentType: AgentTypeId,
     preference: AgentConnectionPreference,
   ): AgentConnection {
+    if (this.agentCatalog.descriptor(agentType) === null) {
+      throw new AgentTypeNotSupported(agentType);
+    }
     const existing = this.repository.findAgentConnection(agentType, PRIMARY_AGENT_INSTANCE_KEY);
     if (existing !== null) {
       return existing;
@@ -466,16 +490,20 @@ export class UserControl implements UserControlAccessPort {
   }
 
   listAgentConnections(): AgentConnection[] {
-    return this.repository.listAgentConnections();
+    return this.repository.listAgentConnections().map(
+      (connection) => this.currentCatalogConnection(connection),
+    );
   }
 
   /** Production Connector paths are intentionally pinned to P1's primary instance. */
-  getPrimaryAgentConnection(agentType: SupportedAgentType): AgentConnection | null {
-    return this.repository.findAgentConnection(agentType, PRIMARY_AGENT_INSTANCE_KEY);
+  getPrimaryAgentConnection(agentType: AgentTypeId): AgentConnection | null {
+    const connection = this.repository.findAgentConnection(agentType, PRIMARY_AGENT_INSTANCE_KEY);
+    return connection === null ? null : this.currentCatalogConnection(connection);
   }
 
   getAgentConnection(agentRegistrationId: string): AgentConnection | null {
-    return this.repository.getAgentConnection(agentRegistrationId);
+    const connection = this.repository.getAgentConnection(agentRegistrationId);
+    return connection === null ? null : this.currentCatalogConnection(connection);
   }
 
   setAgentConnectionPreference(

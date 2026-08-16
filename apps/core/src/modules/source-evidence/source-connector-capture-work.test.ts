@@ -14,6 +14,7 @@ import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contr
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { UserControl } from '../user-control/user-control.js';
+import { CODEX_AGENT_TYPE } from '../user-control/agent-catalog.js';
 import { SourceEvidence } from './source-evidence.js';
 import {
   SourceConnectorCaptureWork,
@@ -32,7 +33,7 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
     database = openDatabase(join(directory, 'test.db'), 5_000);
     runMigrations(database, defaultMigrationsDir);
     const userControl = new UserControl(new SqliteUserControlRepository(database));
-    agentRegistrationId = userControl.registerAgent('codex', 'enabled').agentRegistrationId;
+    agentRegistrationId = userControl.registerAgent(CODEX_AGENT_TYPE, 'enabled').agentRegistrationId;
     sourceEvidence = new SourceEvidence(
       new SqliteSourceEvidenceRepository(database, new ReadModelStore(database)),
       new DataLifecycle(new SqliteDataLifecycleRepository(database, new ReadModelStore(database))),

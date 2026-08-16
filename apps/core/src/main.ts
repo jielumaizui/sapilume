@@ -19,9 +19,9 @@ import {
 import { resolveInstallLayout, type InstallLayout } from './composition/install-layout.js';
 import {
   CodexPluginInstaller,
-  ProcessCodexCliRunner,
-} from './gateway/local-agent-gateway/codex-plugin-installer.js';
-import { MacosCodexPluginProbe } from './platform/macos-codex-plugin-probe.js';
+} from './adapters/codex/codex-plugin-installer.js';
+import { ProcessCodexCliRunner } from './adapters/codex/codex-cli-process.js';
+import { FileCodexPluginProbe } from './adapters/codex/codex-plugin-probe.js';
 import { MacosCoreLauncher, ProcessLaunchctlRunner } from './platform/macos-launcher.js';
 import { config } from './config.js';
 import {
@@ -39,7 +39,8 @@ import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/connector-
 import {
   CODEX_MARKETPLACE_NAME,
   CODEX_PLUGIN_ID,
-} from './gateway/local-agent-gateway/codex-plugin-identity.js';
+} from './adapters/codex/codex-plugin-identity.js';
+import { CODEX_AGENT_TYPE } from './modules/user-control/agent-catalog.js';
 import {
   CONNECTOR_BOOTSTRAP_SERVICE,
   CONTROL_CENTER_BOOTSTRAP_SERVICE,
@@ -295,7 +296,7 @@ function buildInstaller(
     ),
     supervision: new RuntimeFileCoreSupervision(layout.dataDir),
     probePlugin: () =>
-      new MacosCodexPluginProbe(layout.codexHome, {
+      new FileCodexPluginProbe(layout.codexHome, {
         nodePath: layout.nodePath,
         bridgeMainPath: layout.bridgeMainPath,
       }).probeCodexPlugin(),
@@ -411,13 +412,13 @@ async function commandInstallLifecycle(
   }
 }
 
-/** Exact F0-12 mutation boundary, printed before install/repair/uninstall starts. */
+/** Exact mutation boundary printed before install, repair or uninstall starts. */
 export function formatInstallLifecycleTargets(
   command: 'install' | 'repair' | 'uninstall',
   layout: InstallLayout,
 ): string {
   const bootstrapAccount = bootstrapCredentialAccount(layout.dataDir);
-  const bindingAccount = agentBindingCredentialAccount(layout.dataDir, 'codex');
+  const bindingAccount = agentBindingCredentialAccount(layout.dataDir, CODEX_AGENT_TYPE);
   const bootstrapAction = command === 'uninstall' ? 'delete' : 'core start creates or verifies';
   const bindingAction =
     command === 'uninstall' ? 'delete' : 'verified Codex Hook binding may create or verify';

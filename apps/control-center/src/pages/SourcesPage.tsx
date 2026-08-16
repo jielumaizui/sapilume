@@ -4,12 +4,14 @@ import {
   type SourceFolder,
   type SourceLibraryResponse,
 } from '@sapilume/core/control-center/sources-contract';
+import { hasAgentProvider } from '@sapilume/core/agent-connection-contract';
 import { sourcesClient } from '../api/sources-client';
 import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
 import { VirtualWindow } from '../components/VirtualWindow';
 import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
 import { DirectorySyncPanel } from '../features/directory-sync/DirectorySyncPanel';
+import { ConversationHistoryPanel } from '../features/conversation-history/ConversationHistoryPanel';
 import space from '../features/cognition-space/cognition-space.module.css';
 import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
@@ -275,7 +277,12 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
             <label><span className={space.muted}>Agent</span>
               <select value={originAgentId} onChange={(event) => setOriginAgentId(event.target.value)}>
                 <option value="">{locale === 'zh' ? '全部 Agent' : 'All Agents'}</option>
-                {session.agents.map((agent) => <option key={agent.agentRegistrationId} value={agent.agentRegistrationId}>{agent.displayName}</option>)}
+                {session.agents.filter(hasAgentProvider).map((agent) => (
+                  <option
+                    key={agent.provider.agentRegistrationId}
+                    value={agent.provider.agentRegistrationId}
+                  >{agent.displayName}</option>
+                ))}
               </select>
             </label>
             <label><span className={space.muted}>{locale === 'zh' ? '接收时间起点' : 'Received after'}</span>
@@ -346,6 +353,15 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
           {busy ? <p className={space.muted}>{t('cognitionLoading', locale)}</p> : null}
         </div>
       </section>
+      <ConversationHistoryPanel
+        locale={locale}
+        agents={session.agents
+          .filter(hasAgentProvider)
+          .map((agent) => ({
+            agentRegistrationId: agent.provider.agentRegistrationId,
+            displayName: agent.displayName,
+          }))}
+      />
       <DirectorySyncPanel locale={locale} />
     </div>
   );

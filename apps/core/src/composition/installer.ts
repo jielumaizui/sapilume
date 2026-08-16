@@ -6,21 +6,22 @@ import { config } from '../config.js';
 import { verifyCoreLiveness } from '../support/core-liveness.js';
 import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import type { AgentTypeId } from '../modules/user-control/user-control-contract.js';
 import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
 import {
   CODEX_MARKETPLACE_NAME,
   CODEX_PLUGIN_ID,
-} from '../gateway/local-agent-gateway/codex-plugin-identity.js';
-import type { CodexPluginStatus } from '../gateway/local-agent-gateway/local-agent-gateway.js';
-import { marketplaceRenderArtifactPaths } from '../gateway/local-agent-gateway/codex-plugin-installer.js';
+} from '../adapters/codex/codex-plugin-identity.js';
+import type { CodexPluginStatus } from '../adapters/codex/codex-observation.js';
+import { marketplaceRenderArtifactPaths } from '../adapters/codex/codex-plugin-installer.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { acquireInstallerOperationLock } from './installer-operation-lock.js';
 import { deleteOwnedRuntimeCredentials } from './uninstall-credential-cleanup.js';
 import type { InstallLayout } from './install-layout.js';
 
 /**
- * F0-11 installer / repair / uninstall orchestration. Codex registration and
- * the current-user LaunchAgent are recorded in the external change inventory;
+ * Installer / repair / uninstall orchestration. Codex registration and the
+ * current-user LaunchAgent are recorded in the external change inventory;
  * Keychain ownership is recorded separately in installation.identity.json.
  * Every step has a repair/uninstall dual.
  * The data directory's user content (SourceEvidence and backups) is
@@ -330,6 +331,8 @@ export interface InstallerPorts {
 
 /** The plugin install/repair/remove seam (CodexPluginInstaller satisfies it). */
 export interface PluginInstallPort {
+  /** Agent whose external installation this port owns. */
+  readonly agentType: AgentTypeId;
   install(codexHome: string, marketplaceDir: string): Promise<unknown>;
   uninstall(codexHome: string): Promise<void>;
 }
@@ -729,7 +732,12 @@ export class SapilumeInstaller {
 
     // The backup key deliberately stays: archived backup restorability depends
     // on it. The credential component removes only installation-owned accounts.
-    await deleteOwnedRuntimeCredentials(this.layout, this.ports.credentials, failures);
+    await deleteOwnedRuntimeCredentials(
+      this.layout,
+      this.ports.credentials,
+      this.ports.pluginInstaller.agentType,
+      failures,
+    );
 
     if (failures.length === 0) {
       try {

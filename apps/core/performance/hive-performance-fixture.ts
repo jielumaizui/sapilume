@@ -239,22 +239,26 @@ async function convergeQualityOwner(database: SqliteDatabase): Promise<void> {
   const store = new SqliteCognitionQualityStore(database, new ReadModelStore(database));
   const quality = new CognitionQuality({ repository: store, claimLeaseMs: 60_000 });
   for (let batch = 0; batch < 10_000; batch += 1) {
-    const nowMs = Date.now();
-    const claim = quality.claimDue(nowMs, 1)[0];
+    const state = database.get<{
+      status: string;
+      due_at_ms: number;
+      sweep_stage: string;
+      lease_until_ms: number | null;
+    }>(
+      `SELECT status, due_at_ms, sweep_stage, lease_until_ms
+       FROM cg_quality_evaluation_state WHERE state_id=1`,
+    );
+    const wallClockMs = Date.now();
+    const claimAtMs = state?.status === 'PENDING' && state.lease_until_ms === null
+      ? Math.max(wallClockMs, state.due_at_ms)
+      : wallClockMs;
+    const claim = quality.claimDue(claimAtMs, 1)[0];
     if (claim === undefined) {
-      const state = database.get<{
-        status: string;
-        due_at_ms: number;
-        sweep_stage: string;
-        lease_until_ms: number | null;
-      }>(
-        `SELECT status, due_at_ms, sweep_stage, lease_until_ms
-         FROM cg_quality_evaluation_state WHERE state_id=1`,
-      );
       throw new Error(
         `quality owner stopped before the canonical Hive corpus was current: ${JSON.stringify({
           batch,
-          nowMs,
+          wallClockMs,
+          claimAtMs,
           state,
         })}`,
       );

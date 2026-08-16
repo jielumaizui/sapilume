@@ -3,6 +3,7 @@ import {
   toStartCoreOptions,
 } from '../../apps/core/dist/main.js';
 import { startCore } from '../../apps/core/dist/composition/root.js';
+import { exactDataUseScope } from '../../apps/core/dist/modules/data-lifecycle/data-lifecycle-contract.js';
 
 import { SqliteCognitionRepository } from '../../apps/core/dist/adapters/sqlite/cognition-repository.js';
 import { ReadModelStore } from '../../apps/core/dist/support/read-models/read-model-store.js';
@@ -227,6 +228,11 @@ async function seedConversationHistory(core, fixture, reader) {
     if (accepted.inboxId !== null) stack.agentGateway.drainInboxEvent(accepted.inboxId);
   }
   const history = stack.sourceEvidence.conversationHistory;
+  stack.dataLifecycle.grantUse({
+    useKind: 'CONVERSATION_HISTORY_READ',
+    userId,
+    scope: exactDataUseScope({ agent: registration.agentRegistrationId }),
+  });
   const stream = history.registerHistoryStream({
     userId,
     agentRegistrationId: registration.agentRegistrationId,
@@ -237,7 +243,10 @@ async function seedConversationHistory(core, fixture, reader) {
     readerVersion: reader.readerVersion,
   });
   for (;;) {
-    const synced = await history.syncHistoryRanges({ historyStreamId: stream.historyStreamId, reader });
+    const synced = await history.discoverHistoryRanges({
+      historyStreamId: stream.historyStreamId,
+      restart: false,
+    });
     if (synced.complete) break;
   }
   return { historyStreamId: stream.historyStreamId };
@@ -352,12 +361,30 @@ async function runCore(platform) {
     ...(historyReader === null ? {} : { conversationHistoryReaders: [historyReader] }),
   });
   send({ type: 'core-ready', canonicalUrl: core.url });
+  let closing = false;
+  const close = async (exitCode, notifyParent) => {
+    if (closing) return;
+    closing = true;
+    try {
+      await core.close();
+      if (notifyParent) send({ type: 'core-stopped' });
+      setImmediate(() => process.exit(exitCode));
+    } catch (error) {
+      if (notifyParent) {
+        send({
+          type: 'fatal',
+          error: {
+            code: error?.code,
+            message: error instanceof Error ? error.message : String(error),
+          },
+        });
+      }
+      setImmediate(() => process.exit(1));
+    }
+  };
   process.on('message', async (message) => {
     if (message?.type === 'stop') {
-      void core.close().then(() => {
-        send({ type: 'core-stopped' });
-        setImmediate(() => process.exit(0));
-      });
+      void close(0, true);
     } else if (message?.type === 'seed-history' && historyReader !== null) {
       try {
         send({
@@ -386,6 +413,9 @@ async function runCore(platform) {
         }));
     }
   });
+  process.on('disconnect', () => void close(1, false));
+  process.on('SIGINT', () => void close(1, false));
+  process.on('SIGTERM', () => void close(1, false));
 }
 
 async function runLauncher(platform) {
