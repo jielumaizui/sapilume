@@ -40,10 +40,14 @@ process.on('message', (request) => {
       lexicalState: 'USED',
       vectorCandidateCount: 0,
       vectorState: request.vectorState,
+      vectorReceipt: null,
       relationCandidateCount: 0,
       relationState: 'NOT_USED_NO_MATCHES',
     },
   };
+  if (mode === 'used-without-receipt') {
+    response.trace.vectorState = 'USED';
+  }
   if (mode === 'stale-first') {
     process.send({ ...response, requestId: 'stale-request' });
     setTimeout(() => process.send(response), 10);

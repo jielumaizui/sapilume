@@ -2,29 +2,28 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  CURRENT_CONNECTOR,
-  CURRENT_NEXT_SLICE,
-  CURRENT_P2_SLICE,
-  CURRENT_STANDING,
   SUPERSEDED_MARKER,
+  canonicalStandingFromManifest,
   validateP2Standing,
 } from './p2-standing-consistency-lib.mjs';
 
-function validSnapshot() {
-  const projected = `standing: ${CURRENT_STANDING}`;
+function validSnapshot({ slice = 'P2_04D_IMPLEMENTED', migrationMax = 26, connector = 13 } = {}) {
+  const migrationSuffix = String(migrationMax).padStart(4, '0');
+  const status = {
+    phase: `${slice}_NEXT_SLICE_NOT_STARTED`,
+    product_source: `${slice}_VISUAL_SIGNOFF_PENDING`,
+    current_slice: slice,
+    next_slice: 'NEXT_SLICE_NOT_STARTED',
+    migration: `SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_${migrationSuffix}_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY`,
+    connector_contract: `CONNECTOR_V${connector}`,
+    current_product_head: 'abc1234',
+  };
+  const projected = `standing: ${canonicalStandingFromManifest(status)}`;
   return {
-    manifest: {
-      status: {
-        current_slice: CURRENT_P2_SLICE,
-        next_slice: CURRENT_NEXT_SLICE,
-        migration: 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0025_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY',
-        connector_contract: CURRENT_CONNECTOR,
-        current_product_head: 'abc1234',
-      },
-    },
+    manifest: { status },
     productHead: 'abc123456789',
-    migrationIds: Array.from({ length: 25 }, (_, index) => index + 1),
-    connectorVersion: 13,
+    migrationIds: Array.from({ length: migrationMax }, (_, index) => index + 1),
+    connectorVersion: connector,
     currentDocuments: {
       readme: projected,
       agents: projected,
@@ -40,7 +39,7 @@ test('accepts one canonical standing projected by current documents', () => {
 
 test('rejects a document drifted back to migration 0011', () => {
   const snapshot = validSnapshot();
-  snapshot.currentDocuments.readme = snapshot.currentDocuments.readme.replace('0025', '0011');
+  snapshot.currentDocuments.readme = snapshot.currentDocuments.readme.replace('0026', '0011');
   assert.match(validateP2Standing(snapshot).join('\n'), /does not project the canonical standing/u);
 });
 
@@ -63,7 +62,23 @@ test('rejects repository head, migration and historical-marker drift', () => {
   snapshot.historicalDocuments.oldDesign = 'unmarked';
   assert.deepEqual(validateP2Standing(snapshot), [
     'manifest current_product_head does not match the product repository',
-    'active migrations are not the consecutive 0001-0025 range',
+    'active migrations are not the consecutive 0001-0026 range',
     'oldDesign lacks a visible superseded marker',
+  ]);
+});
+
+test('derives a future standing from the manifest without another per-slice owner', () => {
+  assert.deepEqual(validateP2Standing(validSnapshot({ slice: 'P2_05A_IMPLEMENTED', migrationMax: 27, connector: 14 })), []);
+});
+
+test('rejects manifest projections and runtime contracts that disagree with the canonical fields', () => {
+  const snapshot = validSnapshot();
+  snapshot.manifest.status.phase = 'P2_04C_IMPLEMENTED_NEXT_SLICE_NOT_STARTED';
+  snapshot.manifest.status.product_source = 'P2_04C_IMPLEMENTED';
+  snapshot.connectorVersion = 12;
+  assert.deepEqual(validateP2Standing(snapshot), [
+    'manifest phase does not project current_slice',
+    'manifest product_source does not project current_slice',
+    'canonical connector contract does not match the product repository',
   ]);
 });

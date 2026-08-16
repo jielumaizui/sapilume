@@ -16,6 +16,11 @@ import type {
   ContextPort,
   PreparedContextPack,
 } from './context-contract.js';
+import type {
+  EvidenceAnswer,
+  EvidenceAnswerModelIdentityKind,
+  EvidenceQaQualificationStatus,
+} from './evidence-answer-contract.js';
 import { extractRetrievalTerms } from './hybrid-retrieval-selector.js';
 import { sameContextEvidenceSpans } from './context-evidence-packager.js';
 
@@ -71,8 +76,9 @@ export class Context implements ContextPort {
       });
     }
     this.assertBeforeDeadline(request.deadlineMs);
-    let rendered = 'Sapilume cognition:\n';
+    let evidenceList = 'Sapilume cognition:\n';
     let truncated = false;
+    const includedCandidates: Array<(typeof packaged)[number]> = [];
     for (const packagedCandidate of candidates) {
       this.assertBeforeDeadline(request.deadlineMs);
       const candidate = packagedCandidate.revision;
@@ -83,7 +89,7 @@ export class Context implements ContextPort {
         ...(candidate.type === 'UserDirective' ? (['INCLUDED_USER_DIRECTIVE_PRIORITY'] as const) : []),
       ];
       const line = renderLine(candidate);
-      if (items.length >= this.dependencies.maxItems() || rendered.length + line.length > this.dependencies.outputBudgetChars()) {
+      if (items.length >= this.dependencies.maxItems() || evidenceList.length + line.length > this.dependencies.outputBudgetChars()) {
         decisions.push({
           cognitionId: candidate.cognitionId,
           revisionId: candidate.revisionId,
@@ -108,19 +114,20 @@ export class Context implements ContextPort {
         evidenceSpans: packagedCandidate.evidenceSpans,
         inclusionCodes,
       });
+      includedCandidates.push(packagedCandidate);
       decisions.push({
         cognitionId: candidate.cognitionId,
         revisionId: candidate.revisionId,
         outcome: 'INCLUDED',
         reasonCodes: inclusionCodes,
       });
-      rendered += line;
+      evidenceList += line;
     }
     if (query.length < request.taskText.length) {
       decisions.push({ cognitionId: null, revisionId: null, outcome: 'EXCLUDED', reasonCodes: ['QUERY_TRUNCATED'] });
     }
     if (items.length === 0) {
-      rendered = '';
+      evidenceList = '';
     }
     this.assertBeforeDeadline(request.deadlineMs);
     const {
@@ -129,7 +136,7 @@ export class Context implements ContextPort {
       deadlineMs: _deadlineMs,
       ...identity
     } = request;
-    return {
+    const base: PreparedContextPack = {
       packId: randomUUID(),
       packIdentity: randomUUID(),
       requestIdentity: contextRequestIdentity(identity, ownerWatermark),
@@ -140,36 +147,53 @@ export class Context implements ContextPort {
       cognitionWatermark: ownerWatermark,
       contextWatermark: selection.contextWatermark,
       retrievalTrace: selection.retrievalTrace,
+      evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'NO_EVIDENCE' },
       rendererVersion: CONTEXT_RENDERER_VERSION,
       items,
       decisions,
-      renderedContent: rendered,
+      renderedContent: evidenceList,
       truncated,
+    };
+    const evidenceAnswer = await this.dependencies.evidenceAnswer.answer({
+      question: query,
+      retrievalTrace: selection.retrievalTrace,
+      candidates: includedCandidates,
+      deadlineMs: request.deadlineMs,
+      recheck: async () => this.dependencies.repository.transact(() =>
+        this.evidenceStillCurrent(base.items) &&
+        this.dependencies.repository.finalRecheck(base, this.dependencies.nowMs()) === 'OK'),
+    });
+    this.assertBeforeDeadline(request.deadlineMs);
+    const rendered = renderContextContent(
+      evidenceAnswer,
+      evidenceList,
+      this.dependencies.outputBudgetChars(),
+    );
+    return {
+      ...base,
+      evidenceAnswer: rendered.answer,
+      renderedContent: rendered.content,
+      truncated: truncated || rendered.truncated,
     };
   }
 
   commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T): T {
     this.assertBeforeDeadline(prepared.deadlineMs);
     return this.dependencies.repository.transact(() => {
-      const currentEvidence = this.dependencies.evidencePackager.package(
-        prepared.items.map(({ revisionId, cognitionId }) => ({ revisionId, cognitionId })),
-      );
-      if (currentEvidence.length !== prepared.items.length || currentEvidence.some(
-        (candidate, index) => !sameContextEvidenceSpans(
-          candidate.evidenceSpans,
-          prepared.items[index]?.evidenceSpans ?? [],
-        ),
-      )) throw new ContextIndexStale();
+      if (!this.evidenceStillCurrent(prepared.items)) throw new ContextIndexStale();
+      const current = this.dependencies.evidenceAnswer.isCurrent(prepared.evidenceAnswer)
+        ? prepared
+        : downgradeStaleAnswer(prepared);
       const recheck = this.dependencies.repository.finalRecheck(
-        prepared,
+        current,
         this.dependencies.nowMs(),
       );
       if (recheck === 'INDEX_STALE') throw new ContextIndexStale();
       if (recheck === 'REJECTED') throw new ContextCommitRejected();
-      this.dependencies.repository.persist(prepared);
-      this.assertBeforeDeadline(prepared.deadlineMs);
-      const result = committer(prepared);
-      this.assertBeforeDeadline(prepared.deadlineMs);
+      this.dependencies.repository.persist(current);
+      this.assertBeforeDeadline(current.deadlineMs);
+      const result = committer(current);
+      this.assertBeforeDeadline(current.deadlineMs);
       return result;
     });
   }
@@ -202,6 +226,17 @@ export class Context implements ContextPort {
     return this.dependencies.repository.findLatestPackForCognition(cognitionId);
   }
 
+  async qualifyEvidenceAnswer(input: {
+    readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
+  }): Promise<EvidenceQaQualificationStatus> {
+    await this.dependencies.evidenceAnswer.qualify(input);
+    return this.dependencies.evidenceAnswer.status();
+  }
+
+  evidenceAnswerQualificationStatus(): EvidenceQaQualificationStatus {
+    return this.dependencies.evidenceAnswer.status();
+  }
+
   close(): Promise<void> {
     return this.dependencies.selector.close();
   }
@@ -222,6 +257,18 @@ export class Context implements ContextPort {
     if (this.dependencies.deadlineNowMs() >= deadlineMs) {
       throw new ContextDeadlineExceeded();
     }
+  }
+
+  private evidenceStillCurrent(items: PreparedContextPack['items']): boolean {
+    const currentEvidence = this.dependencies.evidencePackager.package(
+      items.map(({ revisionId, cognitionId }) => ({ revisionId, cognitionId })),
+    );
+    return currentEvidence.length === items.length && currentEvidence.every(
+      (candidate, index) => sameContextEvidenceSpans(
+        candidate.evidenceSpans,
+        items[index]?.evidenceSpans ?? [],
+      ),
+    );
   }
 }
 
@@ -281,6 +328,41 @@ function exclusionReason(
 
 function renderLine(candidate: CurrentCognitionRevision): string {
   return `- [${candidate.type}; ${candidate.applicability.summary}] ${candidate.statement}\n`;
+}
+
+function renderContextContent(
+  answer: EvidenceAnswer,
+  evidenceList: string,
+  budget: number,
+): { readonly answer: EvidenceAnswer; readonly content: string; readonly truncated: boolean } {
+  if (answer.kind === 'EVIDENCE_LIST_ONLY') return { answer, content: evidenceList, truncated: false };
+  const answerContent = answer.kind === 'ABSTAIN'
+    ? 'Sapilume evidence answer: insufficient evidence.\n'
+    : `Sapilume evidence answer:\n${answer.claims.map((claim) =>
+        `- ${claim.text} [${claim.evidenceSpanIds.map((id) => `evidence:${id}`).join(', ')}]\n`).join('')}`;
+  if (answerContent.length + evidenceList.length <= budget) {
+    return { answer, content: answerContent + evidenceList, truncated: false };
+  }
+  if (answerContent.length <= budget) return { answer, content: answerContent, truncated: evidenceList.length > 0 };
+  return {
+    answer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OUTPUT_BUDGET' },
+    content: evidenceList,
+    truncated: true,
+  };
+}
+
+function downgradeStaleAnswer(prepared: PreparedContextPack): PreparedContextPack {
+  const evidenceList = prepared.items.length === 0
+    ? ''
+    : `Sapilume cognition:\n${prepared.items.map((item) =>
+        `- [${item.type}; ${item.applicabilitySummary}] ${item.statement}\n`).join('')}`;
+  return {
+    ...prepared,
+    evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' },
+    renderedContent: evidenceList,
+    truncated: prepared.decisions.some((decision) =>
+      decision.reasonCodes.includes('EXCLUDED_TRUNCATED_BY_BUDGET')),
+  };
 }
 
 function contextRequestIdentity(

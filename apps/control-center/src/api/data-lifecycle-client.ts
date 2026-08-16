@@ -28,7 +28,10 @@ export class DataLifecycleClient {
       profileGeneration: number;
       destinationFingerprint: string;
     } & (
-      | { modelRole: 'LLM'; modelPurpose: 'COGNITION_INTERPRETATION' }
+      | {
+          modelRole: 'LLM';
+          modelPurpose: 'COGNITION_INTERPRETATION' | 'COGNITION_CONSOLIDATION' | 'EVIDENCE_ANSWER';
+        }
       | { modelRole: 'EMBEDDING'; modelPurpose: 'EMBEDDING_INDEX' | 'EMBEDDING_QUERY' }
       | { modelRole: 'RERANKER'; modelPurpose: 'RERANK' }
     )),

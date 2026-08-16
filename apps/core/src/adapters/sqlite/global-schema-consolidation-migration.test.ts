@@ -34,7 +34,7 @@ describe('migration 0019 Cognition consolidation operation', () => {
     database.run(`INSERT INTO cg_model_calls
       (model_call_id,operation_id,round_no,http_attempts,repair_used,latency_ms,status,created_at_ms)
       VALUES ('call-1','operation-1',1,1,0,1,'SUCCEEDED',1)`);
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([19, 20, 21, 22, 23, 24, 25]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([19, 20, 21, 22, 23, 24, 25, 26]);
     expect(database.get(
       `SELECT operation_kind AS operationKind FROM cg_operations WHERE operation_id='operation-1'`,
     )).toEqual({ operationKind: 'INTERPRETATION' });

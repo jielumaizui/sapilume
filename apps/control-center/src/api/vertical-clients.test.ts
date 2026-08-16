@@ -1054,9 +1054,10 @@ describe('vertical clients F1-02 commands', () => {
               DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0, NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
             },
             eligibleCount: 1, lexicalCandidateCount: 1, lexicalState: 'USED',
-            vectorCandidateCount: 0, vectorState: 'DISABLED_INDEX',
+            vectorCandidateCount: 0, vectorState: 'DISABLED_INDEX', vectorReceipt: null,
             relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES', rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE', rerankReceipt: null,
           },
+          evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'PROFILE_UNAVAILABLE' },
           decisions: [{
             cognitionId: 'cognition-1',
             cognitiveRevisionId: 'revision-1',
@@ -1069,7 +1070,6 @@ describe('vertical clients F1-02 commands', () => {
       ),
     );
     vi.stubGlobal('fetch', request);
-
     const explanation = await makeClients().context.contextPackExplanation(
       'pack-1',
       'cognition-1',

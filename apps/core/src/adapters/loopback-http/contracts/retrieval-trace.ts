@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { RetrievalRerankReceiptSchema } from '../../../modules/context/retrieval-rerank-receipt.js';
+import { RetrievalVectorReceiptSchema } from '../../../modules/context/retrieval-vector-receipt.js';
+import { retrievalExecutionReceiptsAreConsistent } from '../../../modules/context/context-contract.js';
 
 const RetrievalRejectionCountsSchema = z.object({
   DELIVERY_DENIED: z.number().int().nonnegative(),
@@ -25,6 +27,7 @@ export const RetrievalTraceResponseSchema = z.object({
     'DISABLED_FAILURE', 'DISABLED_STALE', 'DISABLED_CAPACITY',
     'UNAVAILABLE_HISTORICAL',
   ]),
+  vectorReceipt: RetrievalVectorReceiptSchema.nullable(),
   relationCandidateCount: z.number().int().nonnegative(),
   relationState: z.enum([
     'USED', 'NOT_USED_NO_SEEDS', 'NOT_USED_NO_MATCHES', 'UNAVAILABLE_HISTORICAL',
@@ -54,4 +57,6 @@ export const LiveRetrievalTraceResponseSchema = RetrievalTraceResponseSchema.ext
     'DISABLED_PROFILE', 'DISABLED_PERMISSION', 'DISABLED_PROVENANCE',
     'DISABLED_DEADLINE', 'DISABLED_FAILURE', 'DISABLED_STALE',
   ]),
-}).strict();
+}).strict().refine(retrievalExecutionReceiptsAreConsistent, {
+  message: 'live retrieval execution receipts must match their used states',
+});

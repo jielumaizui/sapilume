@@ -271,7 +271,8 @@ export const COGNITION_MODEL_MAX_STRUCTURED_REPAIRS = 1;
 export type CognitionModelTransientCode =
   | 'MODEL_REQUEST_TIMEOUT'
   | 'MODEL_NETWORK_TRANSIENT'
-  | 'MODEL_HTTP_TRANSIENT';
+  | 'MODEL_HTTP_TRANSIENT'
+  | 'MODEL_CREDENTIAL_UNAVAILABLE';
 
 /** Bounded transient failure (429/408/5xx/network/timeout): the operation owner may retry later. */
 export class CognitionModelTransientFailure extends Error {

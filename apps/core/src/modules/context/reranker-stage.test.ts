@@ -101,6 +101,7 @@ describe('RerankerStage exact-purpose InputCut', () => {
       },
       lexicalCandidateCount: 2, lexicalState: 'USED',
       vectorCandidateCount: 0, vectorState: 'DISABLED_PERMISSION',
+      vectorReceipt: null,
       relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES',
     },
   });

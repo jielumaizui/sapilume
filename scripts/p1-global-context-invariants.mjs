@@ -1,3 +1,25 @@
+function hasAtomicContextCommit(contextOwner) {
+  const transactionBodies = [...contextOwner.matchAll(
+    /(?:this\.dependencies\.)?repository\.transact\(\(\) => \{([\s\S]*?)\n\s*\}\)/g,
+  )].map((match) => match[1] ?? '');
+  const body = transactionBodies.find((candidate) => candidate.includes('finalRecheck('));
+  if (body === undefined || /\b(?:setImmediate|queueMicrotask)\s*\(/.test(contextOwner)) return false;
+  const value = body.match(
+    /const\s+([A-Za-z_$][\w$]*)\s*=\s*this\.dependencies\.evidenceAnswer\.isCurrent\(prepared\.evidenceAnswer\)\s*\?\s*prepared\s*:\s*downgradeStaleAnswer\(prepared\)\s*;/,
+  )?.[1];
+  if (value === undefined) return false;
+  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const calls = [
+    new RegExp(`(?:this\\.dependencies\\.)?repository\\.finalRecheck\\(\\s*${escaped}\\s*,\\s*this\\.dependencies\\.nowMs\\(\\)\\s*,?\\s*\\)`),
+    new RegExp(`(?:this\\.dependencies\\.)?repository\\.persist\\(\\s*${escaped}\\s*\\)`),
+    new RegExp(`committer\\(\\s*${escaped}\\s*\\)`),
+  ];
+  const positions = calls.map((pattern) => body.search(pattern));
+  return positions.every((position) => position >= 0) &&
+    positions[0] < positions[1] && positions[1] < positions[2] &&
+    calls.every((pattern) => (body.match(new RegExp(pattern.source, 'g'))?.length ?? 0) === 1);
+}
+
 export function analyzeContextContract(files, isProductionPath) {
   let definition = {};
   try {
@@ -103,10 +125,7 @@ export function analyzeContextContract(files, isProductionPath) {
         /'crash'/.test(contextPoolTests) &&
         /ContextSelectionUnavailable/.test(contextPoolTests),
       atomicOwner:
-        /repository\.transact\(\(\) => \{[\s\S]*finalRecheck\(\s*prepared\s*,\s*this\.dependencies\.nowMs\(\)\s*,?\s*\)[\s\S]*repository\.persist\(prepared\)[\s\S]*committer\(prepared\)/.test(
-          contextOwner,
-        ) &&
-        !/\b(?:setImmediate|queueMicrotask)\s*\(/.test(contextOwner) &&
+        hasAtomicContextCommit(contextOwner) &&
         /insertRunWithDeliveryInContextTransaction/.test(agentRuntime) &&
         /use_kind = 'CONTEXT_DELIVERY'/.test(contextRepository) &&
         /owner\.context_watermark !== prepared\.contextWatermark/.test(contextRepository),

@@ -94,6 +94,14 @@ export class ContextEvidencePackager implements ContextEvidencePackagerPort {
           lineEnd: span.lineEnd,
         };
       }),
+      evidenceContents: revision.evidenceRefs.map((link) => {
+        const span = spansById.get(link.evidenceSpanId)!;
+        return {
+          evidenceSpanId: span.evidenceSpanId,
+          quoteSha256: span.quoteSha256,
+          quote: span.quote,
+        };
+      }),
     }));
   }
 }

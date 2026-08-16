@@ -463,7 +463,12 @@ describe('readonly Context candidate selection', () => {
         { revisionId: 'lexical', cognitionId: 'cognition-lexical' },
         { revisionId: 'semantic', cognitionId: 'cognition-semantic' },
       ],
-      trace: { eligibleCount: 2, lexicalCandidateCount: 1, vectorCandidateCount: 2, vectorState: 'USED' },
+      trace: {
+        eligibleCount: 2, lexicalCandidateCount: 1, vectorCandidateCount: 2, vectorState: 'USED',
+        vectorReceipt: expect.objectContaining({
+          generationId: 'vector-1', profileId: 'embedding-1', queryPermissionId: 'query-grant',
+        }),
+      },
     });
 
     database.run(
@@ -477,7 +482,10 @@ describe('readonly Context candidate selection', () => {
     }))).toMatchObject({
       outcome: 'READY',
       candidateRefs: [{ revisionId: 'lexical', cognitionId: 'cognition-lexical' }],
-      trace: { eligibleCount: 1, vectorCandidateCount: 1, vectorState: 'USED' },
+      trace: {
+        eligibleCount: 1, vectorCandidateCount: 1, vectorState: 'USED',
+        vectorReceipt: expect.objectContaining({ generationId: 'vector-1' }),
+      },
     });
 
     database.run(`UPDATE dl_data_use_grants SET state = 'revoked' WHERE permission_id = 'query-grant'`);
@@ -488,7 +496,7 @@ describe('readonly Context candidate selection', () => {
     }))).toMatchObject({
       outcome: 'READY',
       candidateRefs: [{ revisionId: 'lexical', cognitionId: 'cognition-lexical' }],
-      trace: { lexicalCandidateCount: 1, vectorCandidateCount: 0, vectorState: 'DISABLED_STALE' },
+      trace: { lexicalCandidateCount: 1, vectorCandidateCount: 0, vectorState: 'DISABLED_STALE', vectorReceipt: null },
     });
   });
 

@@ -5,6 +5,7 @@ import type {
 } from '../modules/data-lifecycle/data-lifecycle.js';
 import type { NeedsAttention } from '../support/needs-attention.js';
 import type { ContextEvidencePackagerPort } from '../modules/context/context-contract.js';
+import type { EvidenceAnswerStage } from '../modules/context/evidence-answer-stage.js';
 import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
 import { CognitionMocReadModel } from '../support/read-models/cognition-moc-read-model.js';
 import { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
@@ -24,6 +25,7 @@ export function buildReadModelStack(input: {
   readonly store: ReadModelStore;
   readonly selector: GlobalRetrievalSelectorPort;
   readonly evidencePackager: ContextEvidencePackagerPort;
+  readonly evidenceAnswer: EvidenceAnswerStage;
   readonly userId: () => string;
   readonly ownerGenerations: () => DataLifecycleOwnerGenerations;
   readonly needsAttention: NeedsAttention;
@@ -45,6 +47,7 @@ export function buildReadModelStack(input: {
       garden,
       input.selector,
       input.evidencePackager,
+      input.evidenceAnswer,
       input.userId,
     ),
     status: new ReadModelStatusReader(input.store, input.ownerGenerations),

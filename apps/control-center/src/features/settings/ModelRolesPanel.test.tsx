@@ -48,6 +48,10 @@ describe('ModelRolesPanel', () => {
     vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({
       readiness: 'UNAVAILABLE', active: null, building: null, failed: null,
     });
+    vi.spyOn(userControlClient, 'evidenceAnswerQualificationStatus').mockResolvedValue({
+      state: 'UNQUALIFIED', qualifiedModes: 0, executableModes: 1,
+      modelIdentityKind: null, expiresAtMs: null,
+    });
   });
 
   afterEach(async () => {

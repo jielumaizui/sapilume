@@ -328,6 +328,15 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     repository: new SqliteContextRepository(database),
     selector,
     evidencePackager,
+    evidenceAnswer: {
+      answer: async () => ({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' }),
+      qualify: async () => undefined,
+      status: () => ({
+        state: 'UNQUALIFIED', qualifiedModes: 0, executableModes: 1,
+        modelIdentityKind: null, expiresAtMs: null,
+      }),
+      isCurrent: () => true,
+    },
     outputBudgetChars: () => 2_200,
     maxItems: () => 20,
     retentionDays: () => 30,

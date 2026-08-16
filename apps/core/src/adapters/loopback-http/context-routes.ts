@@ -1,6 +1,15 @@
 import { z } from 'zod';
-import { ContextPackExplanationResponseSchema } from './contracts/context.js';
+import {
+  ContextPackExplanationResponseSchema,
+  EvidenceAnswerQualificationCommandSchema,
+  EvidenceAnswerQualificationStatusResponseSchema,
+} from './contracts/context.js';
 import type { VerticalRouteContext } from './route-context.js';
+import {
+  CognitionModelCallAborted,
+  CognitionModelPermanentFailure,
+  CognitionModelTransientFailure,
+} from '../../modules/cognition/cognition-model-port.js';
 
 type ContextRouteContext = VerticalRouteContext<'context', 'requireWebSession'>;
 
@@ -28,6 +37,7 @@ export function registerContextRoutes(context: ContextRouteContext): void {
       status: explanation.status,
       truncated: explanation.truncated,
       retrievalTrace: explanation.retrievalTrace,
+      evidenceAnswer: explanation.evidenceAnswer,
       decisions: explanation.decisions.map((decision) => ({
         cognitionId: decision.cognitionId,
         cognitiveRevisionId: decision.revisionId,
@@ -48,5 +58,27 @@ export function registerContextRoutes(context: ContextRouteContext): void {
         },
       })),
     });
+  });
+
+  app.get('/api/v1/evidence-answer/qualification', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    return EvidenceAnswerQualificationStatusResponseSchema.parse(
+      options.context.evidenceAnswerQualificationStatus(),
+    );
+  });
+
+  app.post('/api/v1/evidence-answer/qualification', async (request, reply) => {
+    const parsed = EvidenceAnswerQualificationCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'EVIDENCE_ANSWER_QUALIFICATION_COMMAND_INVALID');
+    try {
+      const status = await options.context.qualifyEvidenceAnswer(parsed.data);
+      return EvidenceAnswerQualificationStatusResponseSchema.parse(status);
+    } catch (error) {
+      if (error instanceof CognitionModelCallAborted) return sendError(reply, 409, error.code);
+      if (error instanceof CognitionModelPermanentFailure || error instanceof CognitionModelTransientFailure) {
+        return sendError(reply, 502, error.code);
+      }
+      throw error;
+    }
   });
 }

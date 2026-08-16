@@ -15,6 +15,10 @@ import {
   type Locale,
 } from '@sapilume/core/user-control-contract';
 import {
+  EvidenceAnswerQualificationStatusResponseSchema,
+  type EvidenceAnswerQualificationStatusResponse,
+} from '@sapilume/core/control-center/context-contract';
+import {
   ApiCommandError,
   BrowserSessionTransport,
   browserSessionTransport,
@@ -174,6 +178,29 @@ export class UserControlClient {
     return this.transport.enqueueCommand('vector-index', async () =>
       VectorIndexStatusResponseSchema.parse(
         await this.transport.command('/api/v1/vector-index/rebuild', {}),
+      ),
+    );
+  }
+
+  evidenceAnswerQualificationStatus(
+    signal?: AbortSignal,
+  ): Promise<EvidenceAnswerQualificationStatusResponse> {
+    return this.transport.read(
+      EvidenceAnswerQualificationStatusResponseSchema,
+      '/api/v1/evidence-answer/qualification',
+      undefined,
+      signal,
+    );
+  }
+
+  qualifyEvidenceAnswer(
+    modelIdentityKind: 'IMMUTABLE_REVISION' | 'MUTABLE_ALIAS',
+  ): Promise<EvidenceAnswerQualificationStatusResponse> {
+    return this.transport.enqueueCommand('evidence-answer-qualification', async () =>
+      EvidenceAnswerQualificationStatusResponseSchema.parse(
+        await this.transport.command('/api/v1/evidence-answer/qualification', {
+          modelIdentityKind,
+        }),
       ),
     );
   }

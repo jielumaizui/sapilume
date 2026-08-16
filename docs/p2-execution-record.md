@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_04C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0025 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_04D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0026 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -812,3 +812,32 @@ standing：`P2_04C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未调用真实远程模型处理用户内容。
 - actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片 P2-04D 在本记录点尚未开始。
+
+## P2-04D：Evidence Answer qualification
+
+standing：`P2_04D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0026 / CONNECTOR_V13`
+
+### 分母、owner 与重构裁决
+
+- requirement：所有 Search/Context 先保留 evidence-list-only；只有当前 LLM profile、精确 `EVIDENCE_ANSWER` 远程 DataUse grant、当前执行 retrieval mode 与冻结 human-labeled benchmark qualification 同时有效时，才把已打包 exact span 的 opaque alias + quote 发给唯一 Evidence Answer adapter。每个 claim 必须引用本次返回的 exact span；证据不足只能结构化 abstain。
+- owner/consumer：Context 的 `EvidenceAnswerStage` 是 answer/qualification/binding/currentness 唯一 owner；SourceEvidence 仍独占 quote 与 span 真值，Cognition 仍独占 current head/links，DataLifecycle/UserControl 分别独占授权与 profile。ContextPack、global Search、HTTP、Settings 与 UI 只消费同一 typed contract；canonical JSON 继续只由 `support/canonical-json.ts` 实现，不复制第二算法。
+- 裁决：qualification 是 content-free、按 adapter/model/prompt/schema/packaging/serializer/validator/renderer/retrieval policy 与实际 vector/reranker binding 冻结的条件事实，不是授权、trust/verifier 或第二状态机。mutable alias 必须有 provider artifact fingerprint 且 24h 到期；immutable revision 不伪造过期时间。任何 profile/artifact/grant/evidence/retrieval drift 均在 outbound 前或最终提交前降级为明确 evidence list，不换 provider、不走兼容路径。
+
+### 实现、migration 与同切片清理
+
+- `0026_evidence_answer_qualification.sql` 为 live retrieval trace 增加 actual vector execution receipt，并把旧 live trigger 原位升级为唯一综合 trigger；新增 immutable、content-free qualification receipt 与 ContextPack 的 ANSWER/ABSTAIN/list-only receipt/claim/citation 结构。历史 pack 明确 `UNAVAILABLE_HISTORICAL`，qualification 最新项按单调 sequence 而非时间/UUID 选择，claim citation 必须属于同一已打包 pack。
+- OpenAI-compatible adapter 只发送 opaque alias、question、exact quote 和 bounded retrieval mode；标准 provider envelope 的未消费 metadata 可存在，但被消费的 model/content/output/citation 仍严格校验。真实内容调用在凭证读取等异步边界后立即复核完整 executed binding、精确 grant 与 owner snapshot，返回后再次复核；credential 缺失/失败、预算、qualification、模型失败与 stale 各自保留精确降级原因。
+- global Search 与 Context 共用 stage 和 exact packager；Search 在返回前重新读取/打包 owner snapshot，Context 在 commit transaction 内再次验证 qualification/grant 与 citations。UI 显示 answer/abstain/精确 list-only reason，citation 打开既有 Source Inspector；Settings 将 interpretation/consolidation/evidence-answer grants 分开，并将 qualification 与真实内容授权分开。
+- 同切片删除/归零：重复 answer/status schema、第二 live trace trigger、旧通用 grant 文案、任何 persisted quote、手写 canonical JSON、旧 refresh 可回写路径和无效测试桩均不存在；中央 Search 与 profile qualification 两个异步读均以 AbortSignal + terminal guard 拒绝旧响应。bounded qualification matrix 为有限迭代，无递归、动态自调用、新 SCC、compatibility branch、临时 wrapper 或孤岛 owner。
+
+### 完整审核、根因批修与验证（2026-08-16，本地隔离环境）
+
+- 审核先冻结完整 owner→consumer→test 分母，再一次成批根修：Search wire 嵌套错误、历史 vector receipt 诚实性、同毫秒 qualification 排序、重复 schema owner、伪 late-result 测试、UI 隐藏降级原因、执行 mode/receipt 绑定、标点查询 500、标准 provider envelope 误拒绝、credential 异步边界撤权、credential failure 泄漏、status 组合不变量、双 live trigger、profile refresh 旧响应、死 i18n、qualification matrix 绑定漂移、answer egress 前 vector/reranker binding 漂移，以及 P1R-06 静态门把原子提交值硬编码为旧 `prepared`、无法识别同事务 stale-answer 降级值的假红。最后一项没有倒退生产代码迎合门：门改为验证同一 `current` 值依次贯穿 final recheck、persist 与 AgentRuntime committer，并新增 persist/committer 值错配及异步拆事务 mutation。每项均修在 canonical owner，没有用旁路或放宽断言掩盖。
+- 双仓同步门随后暴露第 19 项治理根因：`p2-standing-consistency-lib.mjs` 把上一切片 `04C/0025/v13` 固化成 manifest 之外的第二状态 owner，导致 manifest 正确推进后仍假红。没有把常量叠补成 `04D/0026`；已删除全部 per-slice standing 常量，由 manifest 的 current slice/migration/Connector 派生唯一 canonical standing，再分别核对 manifest 内部投影、产品 HEAD、连续 migration、真实 Connector 常量和所有当前文档。测试增加未来 slice/migration/Connector 无需改 gate 的证明，以及 manifest phase/product_source/runtime contract drift 反例。
+- `pnpm typecheck` 与四 package build PASS；`pnpm test`：Connector 73/73、Core 838/838、Control Center 134/134，共 1045/1045。真实测试覆盖 HTTP session/CSRF + qualification composition、DB trigger/读回 corruption、exact grant/revoke/profile/artifact/vector binding drift、late owner result、opaque citation、标准 provider envelope、Context commit/Search final recheck、Source Inspector navigation、中央 Search 与 profile refresh DOM 时序。
+- `pnpm check:p1-global-invariants`：静态自测 22/22；P2 adverse 44 个 executable files，Core 340 + Web 27；104/104 mutations 在隔离 baseline 后逐项被真实测试杀死。最终静态树 376 production files / 1585 imports / 0 SCC / 0 Project / 0 GET write / 0 live legacy / 0 cognition inheritance / 0 >800-line file；`atomicOwner` 与其他 Context 合同项全部为真。全量套件内 `import-cycles`、production 800-line hard gate、Evidence Answer ownership boundary 与 `git diff --check` 亦通过；新生产文件最大 538 行。P2-04E 将在本切片已闭合的实现上继续执行 redirect/body replay、deadline/cancel/cost、unsupported claim/citation tamper/no-answer、a11y/performance 与 P1 全回归，不把这些里程碑门伪记为 04D 已完成证据。
+
+### 未改变的外部边界
+
+- 全部证据使用临时 data-dir/SQLite、内存 credential broker、synthetic benchmark/input 与本地 mock transport；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，也未调用真实远程模型处理用户内容。
+- actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片 P2-04E 在本记录点尚未开始。

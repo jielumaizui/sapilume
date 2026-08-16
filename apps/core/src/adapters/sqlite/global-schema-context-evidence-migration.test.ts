@@ -7,6 +7,7 @@ import {
   join,
   runMigrations,
 } from './global-schema-test-support.js';
+import { SqliteContextRepository } from './context-repository.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
@@ -14,13 +15,13 @@ afterEach(harness.cleanup);
 
 describe('migration 0025 Context exact EvidenceSpan packaging', () => {
   it('keeps historical packs explicit and opens one normalized exact-ref receipt', () => {
-    const v24Directory = temporaryDirectory();
+    const v23Directory = temporaryDirectory();
     for (const name of readdirSync(defaultMigrationsDir)
-      .filter((entry) => entry.endsWith('.sql') && entry.slice(0, 4) <= '0024')) {
-      copyFileSync(join(defaultMigrationsDir, name), join(v24Directory, name));
+      .filter((entry) => entry.endsWith('.sql') && entry.slice(0, 4) <= '0023')) {
+      copyFileSync(join(defaultMigrationsDir, name), join(v23Directory, name));
     }
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
-    expect(runMigrations(database, v24Directory)).toHaveLength(24);
+    expect(runMigrations(database, v23Directory)).toHaveLength(23);
     database.exec(`
       INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1);
       INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1);
@@ -63,13 +64,30 @@ describe('migration 0025 Context exact EvidenceSpan packaging', () => {
         'global', '["RETRIEVAL"]', '{"kind":"STANDING"}', 0, NULL, 'HEALTHY',
         '["INCLUDED_APPLICABILITY_MATCH"]'
       );
+      INSERT INTO ct_context_retrieval_traces (
+        pack_id, evaluated_at_ms, cognition_watermark, context_watermark,
+        eligibility_digest, deletion_generation, eligible_count, rejection_counts_json,
+        lexical_candidate_count, lexical_state, vector_candidate_count, vector_state,
+        relation_candidate_count, relation_state
+      ) VALUES (
+        'pack-old', 1, 0, 0, '${'a'.repeat(64)}', 0, 1,
+        '{"DELIVERY_DENIED":0,"INFLUENCE_NOT_RETRIEVAL":0,"NOT_YET_EFFECTIVE":0,"TEMPORALLY_EXPIRED":0}',
+        1, 'USED', 1, 'USED', 0, 'NOT_USED_NO_MATCHES'
+      );
     `);
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([25]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 25 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([24, 25, 26]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 26 });
     expect(database.all('SELECT * FROM ct_context_pack_evidence_spans')).toEqual([]);
     expect(database.get(
       `SELECT evidence_state FROM ct_context_pack_items WHERE pack_id = 'pack-old'`,
     )).toEqual({ evidence_state: 'UNAVAILABLE_HISTORICAL' });
+    expect(database.get(
+      `SELECT evidence_answer_state FROM ct_context_packs WHERE pack_id = 'pack-old'`,
+    )).toEqual({ evidence_answer_state: 'UNAVAILABLE_HISTORICAL' });
+    expect(new SqliteContextRepository(database).readExplanation('pack-old')).toMatchObject({
+      evidenceAnswer: { kind: 'UNAVAILABLE_HISTORICAL' },
+      retrievalTrace: { vectorState: 'USED', vectorReceipt: null },
+    });
     expect(database.get<{ sql: string }>(
       `SELECT sql FROM sqlite_schema WHERE type = 'table'
        AND name = 'ct_context_pack_evidence_spans'`,

@@ -10,6 +10,7 @@ import { NEEDS_ATTENTION_STRINGS } from './needs-attention';
 import { COGNITION_MOC_STRINGS } from './cognition-moc';
 import { COGNITION_QUALITY_STRINGS } from './cognition-quality';
 import { CONTEXT_EVIDENCE_STRINGS } from './context-evidence';
+import { EVIDENCE_ANSWER_STRINGS } from './evidence-answer';
 
 export const STRINGS = {
   ...DIRECTORY_SYNC_STRINGS,
@@ -19,6 +20,7 @@ export const STRINGS = {
   ...COGNITION_MOC_STRINGS,
   ...COGNITION_QUALITY_STRINGS,
   ...CONTEXT_EVIDENCE_STRINGS,
+  ...EVIDENCE_ANSWER_STRINGS,
   appName: { zh: 'Sapilume 总控中心', en: 'Sapilume Control Center' },
   appTagline: { zh: '认知，在本机安静生长', en: 'Cognition, growing quietly on your Mac' },
   navigationToday: { zh: '今日', en: 'Today' },
@@ -722,11 +724,6 @@ export const STRINGS = {
     zh: '远程端点：激活后，真实模型处理前还需要在「数据与隐私」授予精确的远程处理授权；合成测试不发送任何真实内容。',
     en: 'Remote endpoint: after activation, real model processing still needs an exact remote-processing grant in Data & privacy; the synthetic test never sends real content.',
   },
-  settingsModelRemoteGrantRequired: {
-    zh: '真实模型处理尚未授权（MODEL_PERMISSION_REQUIRED）。授予当前 profile 与纪元的精确远程处理授权：',
-    en: 'Real model processing is not authorized yet (MODEL_PERMISSION_REQUIRED). Grant exact remote processing for the current profile and generation:',
-  },
-  settingsModelGrantAction: { zh: '授予模型处理', en: 'Grant model processing' },
   settingsModelGrantSaved: { zh: '模型处理已授权。', en: 'Model processing granted.' },
   settingsModelRemoteGranted: {
     zh: '远程处理已按当前 profile 与纪元授权。',

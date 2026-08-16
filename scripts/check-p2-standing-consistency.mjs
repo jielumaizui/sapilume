@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { CURRENT_STANDING, validateP2Standing } from './p2-standing-consistency-lib.mjs';
+import { canonicalStandingFromManifest, validateP2Standing } from './p2-standing-consistency-lib.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const blueprintRoot = process.env.SAPILUME_BLUEPRINT_ROOT
@@ -43,9 +43,10 @@ const snapshot = {
 };
 
 const errors = validateP2Standing(snapshot);
+const standing = canonicalStandingFromManifest(snapshot.manifest.status);
 if (errors.length > 0) {
-  console.error(JSON.stringify({ standing: CURRENT_STANDING, errors }, null, 2));
+  console.error(JSON.stringify({ standing, errors }, null, 2));
   process.exitCode = 1;
 } else {
-  console.log(JSON.stringify({ standing: CURRENT_STANDING, status: 'PASS' }, null, 2));
+  console.log(JSON.stringify({ standing, status: 'PASS' }, null, 2));
 }

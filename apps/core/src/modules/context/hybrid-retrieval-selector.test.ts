@@ -18,6 +18,7 @@ const preRerankSelection = (): PreRerankCandidateSelection => ({
     },
     lexicalCandidateCount: 1, lexicalState: 'USED',
     vectorCandidateCount: 0, vectorState: 'DISABLED_INDEX',
+    vectorReceipt: null,
     relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES',
   },
 });

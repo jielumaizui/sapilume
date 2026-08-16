@@ -16,6 +16,7 @@ import {
 import { pathForRoute } from './route-paths';
 import { writeInspectorDescriptor, type InspectorDescriptor } from '../inspector/inspector-model';
 import { retrievalDegradationMessage } from './retrieval-degradation';
+import { EvidenceAnswerResults } from './EvidenceAnswerResults';
 import styles from './app-shell.module.css';
 
 const GROUP_ORDER: readonly NavigationGroup[] = ['today', 'cognition', 'run', 'system'];
@@ -133,7 +134,7 @@ export function AppShell() {
     const timeout = globalThis.setTimeout(() => {
       setSearchBusy(true);
       void discoveryClient.search(normalized, controller.signal).then(
-        (response) => setSearchResponse(response),
+        (response) => !controller.signal.aborted && setSearchResponse(response),
         (failure) => !controller.signal.aborted && setSearchError(failure),
       ).finally(() => !controller.signal.aborted && setSearchBusy(false));
     }, 180);
@@ -260,13 +261,31 @@ export function AppShell() {
               />
               <kbd>/</kbd>
               {query.trim() === '' ? null : (
-                <div className={styles.searchResults} role="listbox">
+                <div
+                  className={styles.searchResults}
+                  role="region"
+                  aria-label={t('searchResultsLabel', locale)}
+                >
                   {searchBusy ? <p>{locale === 'zh' ? '正在搜索…' : 'Searching…'}</p> : null}
                   {searchError === null ? null : <p role="alert">{commandErrorText(searchError, locale)}</p>}
                   {projectionMessage === null ? null : (
                     <p role={projectionState === 'FAILED' ? 'alert' : 'status'}>{projectionMessage}</p>
                   )}
                   {retrievalMessage === null ? null : <p role="status">{retrievalMessage}</p>}
+                  {searchResponse === null ? null : (
+                    <EvidenceAnswerResults
+                      response={searchResponse}
+                      locale={locale}
+                      onOpenEvidence={(target) => {
+                        const parameters = writeInspectorDescriptor(new URLSearchParams(), {
+                          kind: 'source', id: target.sourceId,
+                          evidenceSpanId: target.evidenceSpanId,
+                        });
+                        void navigate(`${pathForRoute('sources')}?${parameters.toString()}`);
+                        setQuery('');
+                      }}
+                    />
+                  )}
                   {!searchBusy && searchError === null && searchResponse !== null
                     && firstSearchResult(searchResponse) === undefined
                     ? <p>{locale === 'zh' ? '没有匹配的认知、来源或过程产物' : 'No matching cognition, source, or formation artifact'}</p>
@@ -280,8 +299,6 @@ export function AppShell() {
                         {results.map((result) => (
                           <button
                             type="button"
-                            role="option"
-                            aria-selected="false"
                             key={`${group.key}:${result.id}`}
                             onClick={() => {
                               void navigate(searchResultPath({ group: group.key, result }));

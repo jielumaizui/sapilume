@@ -1,8 +1,13 @@
 import type { AllowedInfluence, CognitionType } from '../cognition/cognition-domain-contract.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type { EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
+import type {
+  EvidenceAnswer,
+  EvidenceAnswerModelIdentityKind,
+  EvidenceQaQualificationStatus,
+} from './evidence-answer-contract.js';
 
-export const CONTEXT_RENDERER_VERSION = 'global-context-v1';
+export const CONTEXT_RENDERER_VERSION = 'global-context-v2';
 export const CONTEXT_HARD_TIMEOUT_MS_DEFAULT = 1500;
 export const CONTEXT_OUTPUT_BUDGET_CHARS_DEFAULT = 2200;
 export const CONTEXT_MAX_ITEMS_DEFAULT = 20;
@@ -106,6 +111,20 @@ export interface RetrievalRerankReceipt {
   readonly candidateDigest: string;
 }
 
+export interface RetrievalVectorReceipt {
+  readonly generationId: string;
+  readonly profileId: string;
+  readonly profileGeneration: number;
+  readonly modelId: string;
+  readonly dimension: number;
+  readonly destinationFingerprint: string;
+  readonly capabilityFingerprint: string;
+  readonly indexPermissionId: string;
+  readonly indexPermissionGeneration: number;
+  readonly queryPermissionId: string;
+  readonly queryPermissionGeneration: number;
+}
+
 export interface RetrievalEligibilityRejectionCounts {
   readonly DELIVERY_DENIED: number;
   readonly INFLUENCE_NOT_RETRIEVAL: number;
@@ -131,11 +150,35 @@ export interface RetrievalTrace {
   readonly lexicalState: RetrievalLexicalState;
   readonly vectorCandidateCount: number;
   readonly vectorState: RetrievalVectorState;
+  /** Null whenever the vector lane was not actually used, and on historical
+   * traces that predate the P2-04D execution binding. */
+  readonly vectorReceipt: RetrievalVectorReceipt | null;
   readonly relationCandidateCount: number;
   readonly relationState: RetrievalRelationState;
   readonly rerankCandidateCount: number;
   readonly rerankState: RetrievalRerankState;
   readonly rerankReceipt: RetrievalRerankReceipt | null;
+}
+
+export function retrievalVectorReceiptMatchesState(trace: Pick<
+  RetrievalTrace,
+  'vectorState' | 'vectorReceipt'
+>): boolean {
+  return (trace.vectorState === 'USED') === (trace.vectorReceipt !== null);
+}
+
+export function retrievalRerankReceiptMatchesState(trace: Pick<
+  RetrievalTrace,
+  'rerankState' | 'rerankReceipt'
+>): boolean {
+  return (trace.rerankState === 'USED') === (trace.rerankReceipt !== null);
+}
+
+export function retrievalExecutionReceiptsAreConsistent(trace: Pick<
+  RetrievalTrace,
+  'vectorState' | 'vectorReceipt' | 'rerankState' | 'rerankReceipt'
+>): boolean {
+  return retrievalVectorReceiptMatchesState(trace) && retrievalRerankReceiptMatchesState(trace);
 }
 
 export interface LiveRetrievalTrace extends Omit<
@@ -214,6 +257,13 @@ export interface ContextEvidenceSpan {
 export interface PackagedContextCandidate {
   readonly revision: CurrentCognitionRevision;
   readonly evidenceSpans: readonly ContextEvidenceSpan[];
+  /** Transient exact quotes from the same SourceEvidence read. Never persisted
+   * in Context receipts or returned by the browser Search contract. */
+  readonly evidenceContents: readonly {
+    readonly evidenceSpanId: string;
+    readonly quoteSha256: string;
+    readonly quote: string;
+  }[];
 }
 
 export interface ContextEvidencePackagerPort {
@@ -236,6 +286,7 @@ export interface PreparedContextPack {
   readonly cognitionWatermark: string;
   readonly contextWatermark: number;
   readonly retrievalTrace: LiveRetrievalTrace;
+  readonly evidenceAnswer: EvidenceAnswer;
   readonly rendererVersion: string;
   readonly items: readonly ContextPackItem[];
   readonly decisions: readonly {
@@ -280,6 +331,7 @@ export interface ContextPackExplanation {
   readonly status: 'FROZEN' | 'HISTORICAL_DECISION_UNAVAILABLE';
   readonly truncated: boolean;
   readonly retrievalTrace: RetrievalTrace;
+  readonly evidenceAnswer: EvidenceAnswer | { readonly kind: 'UNAVAILABLE_HISTORICAL' };
   readonly decisions: readonly ContextExplanationDecision[];
 }
 
@@ -310,6 +362,10 @@ export interface ContextPort {
     cognitionId?: string | undefined;
   }): ContextPackExplanation | null;
   latestPackForCognition(cognitionId: string): string | null;
+  qualifyEvidenceAnswer(input: {
+    readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
+  }): Promise<EvidenceQaQualificationStatus>;
+  evidenceAnswerQualificationStatus(): EvidenceQaQualificationStatus;
   close(): Promise<void>;
 }
 
@@ -317,6 +373,18 @@ export interface ContextDependencies {
   readonly repository: ContextRepository;
   readonly selector: ContextCandidateSelectorPort;
   readonly evidencePackager: ContextEvidencePackagerPort;
+  readonly evidenceAnswer: {
+    answer(input: {
+      readonly question: string;
+      readonly retrievalTrace: LiveRetrievalTrace;
+      readonly candidates: readonly PackagedContextCandidate[];
+      readonly deadlineMs: number;
+      readonly recheck: () => Promise<boolean>;
+    }): Promise<EvidenceAnswer>;
+    qualify(input: { readonly modelIdentityKind: EvidenceAnswerModelIdentityKind }): Promise<void>;
+    status(): EvidenceQaQualificationStatus;
+    isCurrent(answer: EvidenceAnswer): boolean;
+  };
   readonly outputBudgetChars: () => number;
   readonly maxItems: () => number;
   readonly retentionDays: () => number;

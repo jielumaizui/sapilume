@@ -138,6 +138,33 @@ describe('Control Center API client', () => {
     expect((failure as ApiCommandError).code).toBe('USER_CONTROL_TRANSITION_INVALID');
   });
 
+  it('keeps evidence-answer qualification on one typed read and command surface', async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        state: 'UNQUALIFIED', qualifiedModes: 0, executableModes: 1,
+        modelIdentityKind: null, expiresAtMs: null,
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        state: 'QUALIFIED', qualifiedModes: 1, executableModes: 1,
+        modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: null,
+      }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', request);
+    const client = makeClients().userControl;
+
+    await expect(client.evidenceAnswerQualificationStatus()).resolves.toMatchObject({
+      state: 'UNQUALIFIED', qualifiedModes: 0,
+    });
+    await expect(client.qualifyEvidenceAnswer('IMMUTABLE_REVISION')).resolves.toMatchObject({
+      state: 'QUALIFIED', qualifiedModes: 1,
+    });
+    expect(request).toHaveBeenNthCalledWith(1, '/api/v1/evidence-answer/qualification',
+      expect.objectContaining({ headers: expect.any(Object), signal: expect.any(AbortSignal) }));
+    expect(request).toHaveBeenNthCalledWith(2, '/api/v1/evidence-answer/qualification',
+      expect.objectContaining({
+        method: 'POST', body: JSON.stringify({ modelIdentityKind: 'IMMUTABLE_REVISION' }),
+      }));
+  });
+
   it('preserves the stable SAPBK02 authentication error', async () => {
     vi.stubGlobal(
       'fetch',

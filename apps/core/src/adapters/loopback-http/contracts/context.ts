@@ -1,5 +1,11 @@
 import { z } from 'zod';
 import { CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX } from '../../../modules/context/context-contract.js';
+import {
+  EvidenceAnswerSchema,
+  EvidenceAnswerModelIdentityKindSchema,
+  EvidenceQaQualificationStatusSchema,
+  evidenceAnswerRetrievalMode,
+} from '../../../modules/context/evidence-answer-contract.js';
 import { RetrievalTraceResponseSchema } from './retrieval-trace.js';
 
 const ContextReasonCodeViewSchema = z.enum([
@@ -43,6 +49,8 @@ export const PackagedContextEvidenceSpansResponseSchema = z.array(ContextEvidenc
   .min(1)
   .max(CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX);
 
+export const EvidenceAnswerResponseSchema = EvidenceAnswerSchema;
+
 const ContextPackItemCoreResponseSchema = z.object({
   cognitionId: z.string().min(1),
   cognitiveRevisionId: z.string().min(1),
@@ -75,6 +83,10 @@ export const ContextPackExplanationResponseSchema = z.object({
   status: z.enum(['FROZEN', 'HISTORICAL_DECISION_UNAVAILABLE']),
   truncated: z.boolean(),
   retrievalTrace: RetrievalTraceResponseSchema,
+  evidenceAnswer: z.union([
+    EvidenceAnswerResponseSchema,
+    z.object({ kind: z.literal('UNAVAILABLE_HISTORICAL') }).strict(),
+  ]),
   decisions: z.array(z.object({
     cognitionId: z.string().min(1).nullable(),
     cognitiveRevisionId: z.string().min(1).nullable(),
@@ -82,5 +94,39 @@ export const ContextPackExplanationResponseSchema = z.object({
     reasonCodes: z.array(ContextReasonCodeViewSchema).min(1).max(16),
     item: ContextPackItemResponseSchema.nullable(),
   }).strict()).max(100),
-}).strict();
+}).strict().superRefine((explanation, context) => {
+  if (
+    explanation.evidenceAnswer.kind !== 'EVIDENCE_LIST_ONLY' &&
+    explanation.evidenceAnswer.kind !== 'UNAVAILABLE_HISTORICAL' &&
+    explanation.evidenceAnswer.retrievalMode !== evidenceAnswerRetrievalMode(explanation.retrievalTrace)
+  ) {
+    context.addIssue({
+      code: 'custom', path: ['evidenceAnswer', 'retrievalMode'],
+      message: 'answer retrieval mode does not match the frozen trace',
+    });
+  }
+  if (explanation.evidenceAnswer.kind !== 'ANSWER') return;
+  const evidenceSpanIds = new Set(explanation.decisions.flatMap(({ item }) =>
+    item?.evidenceState === 'PACKAGED'
+      ? item.evidenceSpans.map(({ evidenceSpanId }) => evidenceSpanId)
+      : []));
+  for (const [claimIndex, claim] of explanation.evidenceAnswer.claims.entries()) {
+    for (const [citationIndex, evidenceSpanId] of claim.evidenceSpanIds.entries()) {
+      if (!evidenceSpanIds.has(evidenceSpanId)) context.addIssue({
+        code: 'custom',
+        path: ['evidenceAnswer', 'claims', claimIndex, 'evidenceSpanIds', citationIndex],
+        message: 'answer citation is absent from the frozen Context evidence',
+      });
+    }
+  }
+});
 export type ContextPackExplanationResponse = z.infer<typeof ContextPackExplanationResponseSchema>;
+
+export const EvidenceAnswerQualificationStatusResponseSchema = EvidenceQaQualificationStatusSchema;
+export type EvidenceAnswerQualificationStatusResponse = z.infer<
+  typeof EvidenceAnswerQualificationStatusResponseSchema
+>;
+
+export const EvidenceAnswerQualificationCommandSchema = z.object({
+  modelIdentityKind: EvidenceAnswerModelIdentityKindSchema,
+}).strict();

@@ -10,6 +10,7 @@ import { SqliteCognitionRepository } from '../../adapters/sqlite/cognition-repos
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import { CognitionContextReadFacade } from '../../modules/cognition/cognition-context-read-facade.js';
 import { ContextEvidencePackager } from '../../modules/context/context-evidence-packager.js';
+import type { EvidenceAnswerStage } from '../../modules/context/evidence-answer-stage.js';
 import {
   canonicalDataUseScopeJson,
   exactDataUseScope,
@@ -32,7 +33,13 @@ afterEach(() => {
   while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
 });
 
-function setup(afterSelection?: (db: SqliteDatabase) => void): {
+function setup(
+  afterSelection?: (db: SqliteDatabase) => void,
+  evidenceAnswer: Pick<EvidenceAnswerStage, 'answer' | 'isCurrent'> = {
+    answer: async () => ({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' }),
+    isCurrent: () => true,
+  },
+): {
   db: SqliteDatabase;
   discovery: GlobalDiscoveryReadModel;
 } {
@@ -167,6 +174,7 @@ function setup(afterSelection?: (db: SqliteDatabase) => void): {
         eligibleCount: 1, lexicalCandidateCount: 1, lexicalState: 'USED',
         vectorCandidateCount: 0,
         vectorState: 'DISABLED_INDEX' as const,
+        vectorReceipt: null,
         relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES' as const,
         rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE' as const,
         rerankReceipt: null,
@@ -190,12 +198,58 @@ function setup(afterSelection?: (db: SqliteDatabase) => void): {
       garden,
       selector,
       new ContextEvidencePackager({ cognition, sourceEvidence }),
+      evidenceAnswer,
       () => 'user-1',
     ),
   };
 }
 
 describe('global discovery read model', () => {
+  it('returns a contract-valid unavailable trace when the query has no searchable term', async () => {
+    await expect(setup().discovery.search('!!!', 8)).resolves.toEqual({
+      cognitions: [], sources: [], workshopArtifacts: [],
+      cognitionRetrieval: { state: 'UNAVAILABLE', trace: null },
+      evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUESTION_UNAVAILABLE' },
+    });
+  });
+
+  it('feeds exact packaged evidence to the shared answer stage and returns its cited answer', async () => {
+    const discovery = setup(undefined, {
+      answer: async (input) => {
+        expect(input.question).toBe('architect');
+        expect(input.candidates[0]?.evidenceContents).toEqual([{
+          evidenceSpanId: 'span-1', quoteSha256: EVIDENCE_DIGEST, quote: EVIDENCE_TEXT,
+        }]);
+        return {
+          kind: 'ANSWER',
+          claims: [{ text: EVIDENCE_TEXT, evidenceSpanIds: ['span-1'] }],
+          qualificationId: 'qualification-1', bindingDigest: 'a'.repeat(64),
+          retrievalMode: 'L1V0N0R0', permissionId: 'permission-1', permissionGeneration: 1,
+        };
+      },
+      isCurrent: () => true,
+    }).discovery;
+    await expect(discovery.search('architect', 8)).resolves.toMatchObject({
+      evidenceAnswer: {
+        kind: 'ANSWER', claims: [{ text: EVIDENCE_TEXT, evidenceSpanIds: ['span-1'] }],
+      },
+    });
+  });
+
+  it('downgrades a cited answer when its final qualification or permission snapshot is stale', async () => {
+    const discovery = setup(undefined, {
+      answer: async () => ({
+        kind: 'ANSWER', claims: [{ text: EVIDENCE_TEXT, evidenceSpanIds: ['span-1'] }],
+        qualificationId: 'qualification-1', bindingDigest: 'a'.repeat(64),
+        retrievalMode: 'L1V0N0R0', permissionId: 'permission-1', permissionGeneration: 1,
+      }),
+      isCurrent: () => false,
+    }).discovery;
+    await expect(discovery.search('architect', 8)).resolves.toMatchObject({
+      evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' },
+    });
+  });
+
   it('delegates cognition selection and reads the real Source and Workshop indexes', async () => {
     const { discovery } = setup();
     await expect(discovery.search('architect', 8)).resolves.toEqual({
@@ -230,11 +284,13 @@ describe('global discovery read model', () => {
           lexicalState: 'USED', relationCandidateCount: 0,
           relationState: 'NOT_USED_NO_MATCHES',
           vectorState: 'DISABLED_INDEX',
+          vectorReceipt: null,
           rerankCandidateCount: 0,
           rerankState: 'DISABLED_PROFILE',
           rerankReceipt: null,
         },
       },
+      evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' },
     });
   });
 

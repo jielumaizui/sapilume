@@ -40,9 +40,11 @@ export class DeterministicContextPort implements ContextPort {
         eligibleCount: 0, lexicalCandidateCount: 0, lexicalState: 'NOT_USED_EMPTY_QUERY',
         vectorCandidateCount: 0,
         vectorState: 'DISABLED_INDEX',
+        vectorReceipt: null,
         relationCandidateCount: 0, relationState: 'NOT_USED_NO_SEEDS',
         rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE', rerankReceipt: null,
       },
+      evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' },
       rendererVersion: 'test',
       items: [],
       decisions: [],
@@ -77,6 +79,22 @@ export class DeterministicContextPort implements ContextPort {
 
   latestPackForCognition(): null {
     return null;
+  }
+
+  async qualifyEvidenceAnswer(
+    _input: Parameters<ContextPort['qualifyEvidenceAnswer']>[0],
+  ): Promise<ReturnType<ContextPort['evidenceAnswerQualificationStatus']>> {
+    return this.evidenceAnswerQualificationStatus();
+  }
+
+  evidenceAnswerQualificationStatus() {
+    return {
+      state: 'UNQUALIFIED' as const,
+      qualifiedModes: 0,
+      executableModes: 1,
+      modelIdentityKind: null,
+      expiresAtMs: null,
+    };
   }
 
   async close(): Promise<void> {}

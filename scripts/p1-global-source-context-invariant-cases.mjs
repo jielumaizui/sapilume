@@ -158,8 +158,23 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
   const splitCommit = p1r06Fixture();
   splitCommit['apps/core/src/modules/context/context.ts'] = splitCommit[
     'apps/core/src/modules/context/context.ts'
-  ].replace('committer(prepared);', 'setImmediate(() => committer(prepared));');
+  ].replace('committer(current);', 'setImmediate(() => committer(current));');
   assert.match(failures(splitCommit).join('\n'), /atomic final recheck/);
+
+  for (const [ownerCall, mismatchedCall] of [
+    ['repository.persist(current);', 'repository.persist(prepared);'],
+    ['committer(current);', 'committer(prepared);'],
+  ]) {
+    const mismatchedCommit = p1r06Fixture();
+    mismatchedCommit['apps/core/src/modules/context/context.ts'] = mismatchedCommit[
+      'apps/core/src/modules/context/context.ts'
+    ].replace(ownerCall, mismatchedCall);
+    assert.match(
+      failures(mismatchedCommit).join('\n'),
+      /atomic final recheck/,
+      `atomic owner accepted mismatched value: ${ownerCall}`,
+    );
+  }
 
   const grantMutations = [
     [" AND state = 'granted'", ''],

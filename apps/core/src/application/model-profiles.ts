@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import {
+  EVIDENCE_ANSWER_MODEL_PURPOSE,
+} from '../modules/context/evidence-answer-model-port.js';
+import {
   buildProfileSmokeRequest,
   type CognitionModelPort,
 } from '../modules/cognition/cognition-model-port.js';
@@ -46,7 +49,8 @@ export type ModelProcessingPurpose =
   | 'COGNITION_CONSOLIDATION'
   | 'EMBEDDING_INDEX'
   | 'EMBEDDING_QUERY'
-  | 'RERANK';
+  | 'RERANK'
+  | 'EVIDENCE_ANSWER';
 
 export interface ModelProfileView {
   readonly profileId: string;
@@ -155,7 +159,11 @@ export type RerankerModelAdapterFactory = (input: {
 }) => RerankerModelPort;
 
 const MODEL_PURPOSES_BY_ROLE = {
-  LLM: [COGNITION_INTERPRETATION_MODEL_PURPOSE, COGNITION_CONSOLIDATION_MODEL_PURPOSE],
+  LLM: [
+    COGNITION_INTERPRETATION_MODEL_PURPOSE,
+    COGNITION_CONSOLIDATION_MODEL_PURPOSE,
+    EVIDENCE_ANSWER_MODEL_PURPOSE,
+  ],
   EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE],
   RERANKER: [RERANK_MODEL_PURPOSE],
 } as const satisfies Record<ModelRole, readonly ModelProcessingPurpose[]>;

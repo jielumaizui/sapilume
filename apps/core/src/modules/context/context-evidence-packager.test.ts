@@ -71,6 +71,9 @@ describe('ContextEvidencePackager exact owner composition', () => {
           revisionSeq: 1, fragmentOrdinal: 0, role: 'USER', linkRole: 'BASIS', linkOrdinal: 0,
           startUtf8Byte: 0, endUtf8Byte: 24, quoteSha256: 'a'.repeat(64), lineStart: 1, lineEnd: 1,
         }],
+        evidenceContents: [{
+          evidenceSpanId: 'span-1', quoteSha256: 'a'.repeat(64), quote: 'Use the canonical owner.',
+        }],
       }]);
     expect(read).toHaveBeenCalledWith({
       mode: 'EXACT_SPANS', purpose: 'CONTEXT_PACKAGING', evidenceSpanIds: ['span-1'],

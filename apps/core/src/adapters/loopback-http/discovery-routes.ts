@@ -24,7 +24,7 @@ export function registerDiscoveryRoutes(context: DiscoveryRouteContext): void {
     }).strict().safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'SEARCH_QUERY_INVALID');
     const results = await options.globalDiscoveryReadModel.search(parsed.data.q, parsed.data.limit);
-    const { cognitionRetrieval, ...groups } = results;
+    const { cognitionRetrieval, evidenceAnswer, ...groups } = results;
     return GlobalSearchResponseSchema.parse({
       query: parsed.data.q,
       groups,
@@ -34,6 +34,7 @@ export function registerDiscoveryRoutes(context: DiscoveryRouteContext): void {
         workshop: options.readModelStatus.status('workshop'),
       },
       cognitionRetrieval,
+      evidenceAnswer,
     });
   });
 

@@ -20,6 +20,7 @@ import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-r
 import { SqliteCognitionVectorStore } from '../adapters/sqlite/cognition-vector-store.js';
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { SqliteContextRepository } from '../adapters/sqlite/context-repository.js';
+import { SqliteEvidenceQaQualificationRepository } from '../adapters/sqlite/evidence-qa-qualification-repository.js';
 import { OfficeParseWorkerPool } from '../modules/source-evidence/office-worker-pool.js';
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
@@ -42,8 +43,13 @@ import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-cont
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import { Context } from '../modules/context/context.js';
 import { ContextEvidencePackager } from '../modules/context/context-evidence-packager.js';
+import { EvidenceAnswerStage } from '../modules/context/evidence-answer-stage.js';
 import { ContextConfiguration } from '../modules/context/context-configuration.js';
-import { CognitionVectorGeneration } from '../modules/context/cognition-vector-generation.js';
+import {
+  CognitionVectorGeneration,
+  VectorGenerationStale,
+  VectorGenerationUnavailable,
+} from '../modules/context/cognition-vector-generation.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { Cognition } from '../modules/cognition/cognition.js';
 import { CognitionQuality } from '../modules/cognition/cognition-quality.js';
@@ -63,6 +69,7 @@ import {
 } from '../adapters/cognition-model/openai-compatible-adapter.js';
 import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
 import { OpenAiCompatibleRerankerAdapter } from '../adapters/remote-model/openai-compatible-reranker-adapter.js';
+import { OpenAiCompatibleEvidenceAnswerAdapter } from '../adapters/remote-model/openai-compatible-evidence-answer-adapter.js';
 import { type ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
 import { createCognitionModelResolver } from './cognition-model-resolver.js';
 import { ApplicationCommandRouter } from '../application/application-command-router.js';
@@ -520,10 +527,42 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     rerankerAdapterFactory,
   });
   const contextEvidencePackager = new ContextEvidencePackager({ cognition, sourceEvidence });
+  const evidenceAnswer = new EvidenceAnswerStage({
+    repository: new SqliteEvidenceQaQualificationRepository(database),
+    profiles: () => userControl.listCognitionModelProfiles(),
+    userId: () => userControl.getState().userId,
+    dataLifecycle,
+    credentials: deps.credentials,
+    credentialService: modelProfileCredentialService('LLM'),
+    adapterFactory: (input) => new OpenAiCompatibleEvidenceAnswerAdapter({
+      ...input,
+      ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
+    }),
+    vectorBinding: () => {
+      try {
+        const admission = cognitionVectorGeneration.queryAdmission();
+        return {
+          generationId: admission.generationId,
+          profileId: admission.profileId,
+          profileGeneration: admission.profileGeneration,
+          modelId: admission.modelId,
+          dimension: admission.dimension,
+          destinationFingerprint: admission.destinationFingerprint,
+          capabilityFingerprint: admission.capabilityFingerprint,
+        };
+      } catch (error) {
+        if (error instanceof VectorGenerationUnavailable || error instanceof VectorGenerationStale) return null;
+        throw error;
+      }
+    },
+    nowMs: () => Date.now(),
+    deadlineNowMs: () => performance.now(),
+  });
   const context = new Context({
     repository: new SqliteContextRepository(database),
     selector: retrieval.selector,
     evidencePackager: contextEvidencePackager,
+    evidenceAnswer,
     outputBudgetChars: () => configurationCatalog.effectiveContextOutputBudgetChars(),
     maxItems: () => configurationCatalog.effectiveContextMaxItems(),
     retentionDays: () => configurationCatalog.effectiveContextPackReceiptRetentionDays(),
@@ -590,6 +629,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     store: readModelStore,
     selector: retrieval.selector,
     evidencePackager: contextEvidencePackager,
+    evidenceAnswer,
     userId: () => userControl.getState().userId,
     ownerGenerations: () => dataLifecycle.ownerGenerations(),
     needsAttention,

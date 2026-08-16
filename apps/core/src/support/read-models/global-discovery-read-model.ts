@@ -5,9 +5,13 @@ import {
   type ContextEvidencePackagerPort,
   type ContextEvidenceSpan,
   ContextIndexStale,
+  type PackagedContextCandidate,
   ContextSelectionUnavailable,
   type RetrievalTrace,
 } from '../../modules/context/context-contract.js';
+import type { EvidenceAnswer } from '../../modules/context/evidence-answer-contract.js';
+import type { EvidenceAnswerStage } from '../../modules/context/evidence-answer-stage.js';
+import { sameContextEvidenceSpans } from '../../modules/context/context-evidence-packager.js';
 import { retrievalEligibilityPredicate } from '../../modules/context/retrieval-eligibility-sql.js';
 import { GardenSummaryReadModel, type GardenSummary } from './garden-summary-read-model.js';
 
@@ -35,6 +39,7 @@ export interface GlobalSearchResults {
     readonly state: 'CURRENT' | 'INDEX_STALE' | 'UNAVAILABLE';
     readonly trace: RetrievalTrace | null;
   };
+  readonly evidenceAnswer: EvidenceAnswer;
 }
 
 interface SearchRow {
@@ -74,6 +79,7 @@ export class GlobalDiscoveryReadModel {
     private readonly garden: GardenSummaryReadModel,
     private readonly selector: GlobalRetrievalSelectorPort,
     private readonly evidencePackager: ContextEvidencePackagerPort,
+    private readonly evidenceAnswer: Pick<EvidenceAnswerStage, 'answer' | 'isCurrent'>,
     private readonly userId: () => string,
     private readonly nowMs: () => number = () => Date.now(),
     private readonly deadlineNowMs: () => number = () => performance.now(),
@@ -84,31 +90,47 @@ export class GlobalDiscoveryReadModel {
     if (match === null || limit < 1) {
       return {
         cognitions: [], sources: [], workshopArtifacts: [],
-        cognitionRetrieval: { state: 'CURRENT', trace: null },
+        cognitionRetrieval: { state: 'UNAVAILABLE', trace: null },
+        evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUESTION_UNAVAILABLE' },
       };
     }
     let cognitions: readonly CognitionSearchResult[] = [];
     let cognitionRetrieval: GlobalSearchResults['cognitionRetrieval'];
+    let evidenceAnswer: EvidenceAnswer = { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'NO_EVIDENCE' };
     try {
+      const deadlineMs = this.deadlineNowMs() + 1_500;
       const selection = await this.selector.search({
         userId: this.userId(),
         queryText: query,
         evaluatedAtMs: this.nowMs(),
         limit,
-        deadlineMs: this.deadlineNowMs() + 1_500,
+        deadlineMs,
       });
       const current = this.readEligibleCognitions(selection);
       if (current === null) throw new ContextIndexStale();
-      cognitions = current;
+      evidenceAnswer = await this.evidenceAnswer.answer({
+        question: query,
+        retrievalTrace: selection.retrievalTrace,
+        candidates: current.candidates,
+        deadlineMs,
+        recheck: async () => this.selectionStillCurrent(selection, current.candidates),
+      });
+      if (!this.selectionStillCurrent(selection, current.candidates)) throw new ContextIndexStale();
+      if (!this.evidenceAnswer.isCurrent(evidenceAnswer)) {
+        evidenceAnswer = { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' };
+      }
+      cognitions = current.results;
       cognitionRetrieval = { state: 'CURRENT', trace: selection.retrievalTrace };
     } catch (error) {
       if (error instanceof ContextIndexStale) {
         cognitionRetrieval = { state: 'INDEX_STALE', trace: null };
+        evidenceAnswer = { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' };
       } else if (
         error instanceof ContextSelectionUnavailable ||
         error instanceof ContextDeadlineExceeded
       ) {
         cognitionRetrieval = { state: 'UNAVAILABLE', trace: null };
+        evidenceAnswer = { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'NO_EVIDENCE' };
       } else {
         throw error;
       }
@@ -146,12 +168,15 @@ export class GlobalDiscoveryReadModel {
       operationId: row.operation_id,
       artifactKind: row.artifact_kind,
     }));
-    return { cognitions, sources, workshopArtifacts, cognitionRetrieval };
+    return { cognitions, sources, workshopArtifacts, cognitionRetrieval, evidenceAnswer };
   }
 
   private readEligibleCognitions(
     selection: ContextCandidateSelection,
-  ): readonly CognitionSearchResult[] | null {
+  ): {
+    readonly results: readonly CognitionSearchResult[];
+    readonly candidates: readonly PackagedContextCandidate[];
+  } | null {
     return this.db.transaction(() => {
       const owner = this.db.get<{ watermark: number; context_watermark: number }>(
         `SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1`,
@@ -182,14 +207,29 @@ export class GlobalDiscoveryReadModel {
         selection.retrievalTrace.evaluatedAtMs,
       );
       if (count?.eligible_count !== selection.candidateRefs.length) return null;
-      return this.evidencePackager.package(selection.candidateRefs).map(({ revision, evidenceSpans }) => ({
-        id: revision.cognitionId,
-        title: revision.statement.slice(0, 512),
-        detail: revision.type,
-        occurredAtMs: revision.revisionCreatedAtMs,
-        evidenceSpans,
-      }));
+      const candidates = this.evidencePackager.package(selection.candidateRefs);
+      return {
+        candidates,
+        results: candidates.map(({ revision, evidenceSpans }) => ({
+          id: revision.cognitionId,
+          title: revision.statement.slice(0, 512),
+          detail: revision.type,
+          occurredAtMs: revision.revisionCreatedAtMs,
+          evidenceSpans,
+        })),
+      };
     });
+  }
+
+  private selectionStillCurrent(
+    selection: ContextCandidateSelection,
+    expected: readonly PackagedContextCandidate[],
+  ): boolean {
+    const current = this.readEligibleCognitions(selection);
+    return current !== null && current.candidates.length === expected.length &&
+      current.candidates.every((candidate, index) =>
+        candidate.revision.revisionId === expected[index]?.revision.revisionId &&
+        sameContextEvidenceSpans(candidate.evidenceSpans, expected[index]?.evidenceSpans ?? []));
   }
 
   gardenSummary(): GardenSummary {

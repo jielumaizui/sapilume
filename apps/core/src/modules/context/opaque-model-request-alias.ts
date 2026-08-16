@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { CognitionModelPermanentFailure } from '../cognition/cognition-model-port.js';
-import { RERANKER_CANDIDATE_LIMIT_MAX } from '../user-control/user-control-contract.js';
 
 export type ModelRequestEntropy = (size: number) => Uint8Array;
+export const OPAQUE_MODEL_REQUEST_ALIAS_LIMIT_MAX = 100;
 export const OPAQUE_MODEL_REQUEST_ALIAS_PATTERN = /^r1\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{22}$/u;
 
 function entropyToken(
@@ -32,7 +32,7 @@ export function createOpaqueModelRequestAliases(
   count: number,
   entropy: ModelRequestEntropy = randomBytes,
 ): readonly string[] {
-  if (!Number.isSafeInteger(count) || count < 1 || count > RERANKER_CANDIDATE_LIMIT_MAX) {
+  if (!Number.isSafeInteger(count) || count < 1 || count > OPAQUE_MODEL_REQUEST_ALIAS_LIMIT_MAX) {
     throw new CognitionModelPermanentFailure(
       'MODEL_REQUEST_ALIAS_INVALID',
       'opaque model request alias count is outside its bound',

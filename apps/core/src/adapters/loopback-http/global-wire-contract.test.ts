@@ -5,7 +5,10 @@ import {
   ExchangePreflightRequestSchema,
   ExchangePreflightResponseSchema,
 } from '@sapilume/contracts/connector-contract';
-import { ContextPackExplanationResponseSchema } from './contracts/context.js';
+import {
+  ContextPackExplanationResponseSchema,
+  EvidenceAnswerQualificationStatusResponseSchema,
+} from './contracts/context.js';
 import { DataUseGrantCommandSchema } from './contracts/data-lifecycle.js';
 import { GlobalSearchResponseSchema } from './contracts/discovery.js';
 import { HiveTileResponseSchema } from './contracts/hive.js';
@@ -371,9 +374,11 @@ describe('Project-free connector v13 wire', () => {
         eligibleCount: 0, lexicalCandidateCount: 0, lexicalState: 'USED',
         vectorCandidateCount: 0,
         vectorState: 'DISABLED_INDEX',
+        vectorReceipt: null,
         relationCandidateCount: 0, relationState: 'NOT_USED_NO_SEEDS',
         rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE', rerankReceipt: null,
       },
+      evidenceAnswer: { kind: 'UNAVAILABLE_HISTORICAL' },
       decisions: [],
     } as const;
     expect(ContextPackExplanationResponseSchema.safeParse(explanation).success).toBe(true);
@@ -398,6 +403,19 @@ describe('Project-free connector v13 wire', () => {
       }],
     } as const;
     expect(ContextPackExplanationResponseSchema.safeParse(evidenceExplanation).success).toBe(true);
+    const citedExplanation = { ...evidenceExplanation, evidenceAnswer: {
+      kind: 'ANSWER', claims: [{ text: 'Canonical owner', evidenceSpanIds: ['span-1'] }],
+      qualificationId: 'qualification-1', bindingDigest: 'b'.repeat(64),
+      retrievalMode: 'L1V0N0R0', permissionId: 'permission-1', permissionGeneration: 1,
+    } } as const;
+    expect(ContextPackExplanationResponseSchema.safeParse(citedExplanation).success).toBe(true);
+    expect(ContextPackExplanationResponseSchema.safeParse({
+      ...citedExplanation,
+      evidenceAnswer: {
+        ...citedExplanation.evidenceAnswer,
+        claims: [{ text: 'Unsupported', evidenceSpanIds: ['span-foreign'] }],
+      },
+    }).success).toBe(false);
     expect(ContextPackExplanationResponseSchema.safeParse({
       ...evidenceExplanation,
       decisions: [{
@@ -446,8 +464,43 @@ describe('Project-free connector v13 wire', () => {
         cognitions: 'CURRENT', sources: currentReadModel, workshop: currentReadModel,
       },
       cognitionRetrieval: { state: 'CURRENT', trace: explanation.retrievalTrace },
+      evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' },
     } as const;
     expect(GlobalSearchResponseSchema.safeParse(search).success).toBe(true);
+    const citedAnswer = {
+      kind: 'ANSWER', claims: [{ text: 'Canonical owner', evidenceSpanIds: ['span-1'] }],
+      qualificationId: 'qualification-1', bindingDigest: 'b'.repeat(64),
+      retrievalMode: 'L1V0N0R0', permissionId: 'permission-1', permissionGeneration: 1,
+    } as const;
+    expect(GlobalSearchResponseSchema.safeParse({ ...search, evidenceAnswer: citedAnswer }).success)
+      .toBe(true);
+    expect(GlobalSearchResponseSchema.safeParse({
+      ...search,
+      evidenceAnswer: { ...citedAnswer, retrievalMode: 'L1V1N0R0' },
+    }).success).toBe(false);
+    expect(GlobalSearchResponseSchema.safeParse({
+      ...search,
+      cognitionRetrieval: { state: 'INDEX_STALE', trace: null },
+      evidenceAnswer: citedAnswer,
+    }).success).toBe(false);
+    expect(GlobalSearchResponseSchema.safeParse({
+      ...search,
+      evidenceAnswer: {
+        ...citedAnswer,
+        claims: [{ text: 'Unsupported', evidenceSpanIds: ['span-foreign'] }],
+      },
+    }).success).toBe(false);
+    expect(GlobalSearchResponseSchema.safeParse({
+      ...search,
+      groups: {
+        ...search.groups,
+        cognitions: [...search.groups.cognitions, {
+          ...search.groups.cognitions[0],
+          id: 'cognition-2',
+          evidenceSpans: [{ ...exactSpan, sourceId: 'source-conflict' }],
+        }],
+      },
+    }).success).toBe(false);
     expect(GlobalSearchResponseSchema.safeParse({
       ...search,
       cognitionRetrieval: { state: 'CURRENT', trace: null },
@@ -462,6 +515,37 @@ describe('Project-free connector v13 wire', () => {
         state: 'CURRENT',
         trace: { ...explanation.retrievalTrace, eligibilityDigest: null },
       },
+    }).success).toBe(false);
+    expect(GlobalSearchResponseSchema.safeParse({
+      ...search,
+      cognitionRetrieval: {
+        state: 'CURRENT',
+        trace: { ...explanation.retrievalTrace, vectorState: 'USED', vectorReceipt: null },
+      },
+    }).success).toBe(false);
+    expect(GlobalSearchResponseSchema.safeParse({
+      ...search,
+      cognitionRetrieval: {
+        state: 'CURRENT',
+        trace: { ...explanation.retrievalTrace, rerankState: 'USED', rerankReceipt: null },
+      },
+    }).success).toBe(false);
+
+    expect(EvidenceAnswerQualificationStatusResponseSchema.safeParse({
+      state: 'QUALIFIED', qualifiedModes: 1, executableModes: 2,
+      modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: null,
+    }).success).toBe(false);
+    expect(EvidenceAnswerQualificationStatusResponseSchema.safeParse({
+      state: 'PROFILE_UNAVAILABLE', qualifiedModes: 0, executableModes: 0,
+      modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: null,
+    }).success).toBe(false);
+    expect(EvidenceAnswerQualificationStatusResponseSchema.safeParse({
+      state: 'QUALIFIED', qualifiedModes: 2, executableModes: 2,
+      modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: 100,
+    }).success).toBe(false);
+    expect(EvidenceAnswerQualificationStatusResponseSchema.safeParse({
+      state: 'QUALIFIED', qualifiedModes: 2, executableModes: 2,
+      modelIdentityKind: 'MUTABLE_ALIAS', expiresAtMs: null,
     }).success).toBe(false);
   });
 });

@@ -192,6 +192,8 @@ describe('global AgentRuntime repository', () => {
       explanationSummary: (input) => deterministic.explanationSummary(input),
       explain: () => null,
       latestPackForCognition: () => null,
+      qualifyEvidenceAnswer: (input) => deterministic.qualifyEvidenceAnswer(input),
+      evidenceAnswerQualificationStatus: () => deterministic.evidenceAnswerQualificationStatus(),
       close: () => Promise.resolve(),
     };
     const runtime = new AgentRuntime(
@@ -295,6 +297,8 @@ describe('global AgentRuntime repository', () => {
       explanationSummary: (input) => deterministic.explanationSummary(input),
       explain: () => null,
       latestPackForCognition: () => null,
+      qualifyEvidenceAnswer: (input) => deterministic.qualifyEvidenceAnswer(input),
+      evidenceAnswerQualificationStatus: () => deterministic.evidenceAnswerQualificationStatus(),
       close: () => Promise.resolve(),
     };
     const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, 1_500);

@@ -311,6 +311,24 @@
 
 .searchResults section { display: grid; gap: 2px; }
 
+.searchResults .evidenceAnswer {
+  gap: 6px;
+  padding: 5px 7px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.evidenceAnswer article { display: grid; gap: 5px; padding: 5px 3px; }
+.evidenceAnswer article > strong { font-size: 12px; line-height: 1.45; }
+.evidenceAnswer article > span { display: flex; flex-wrap: wrap; gap: 5px; }
+.evidenceAnswer article button {
+  display: inline-flex;
+  width: auto;
+  padding: 4px 7px;
+  border-color: var(--line);
+  color: var(--forest);
+  font-size: 10px;
+}
+
 .searchResults section > p {
   padding: 8px 10px 3px;
   color: var(--forest);

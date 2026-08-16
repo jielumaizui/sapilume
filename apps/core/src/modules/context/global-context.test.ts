@@ -13,9 +13,9 @@ import {
   exactDataUseScope,
 } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
-import type { ContextRequest } from './context-contract.js';
+import type { ContextDependencies, ContextRequest } from './context-contract.js';
 import { ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
-import { Context, ContextCommitRejected } from './context.js';
+import { Context, ContextCommitRejected, ContextStateCorrupt } from './context.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -69,7 +69,10 @@ function revision(
   };
 }
 
-function harness() {
+function harness(
+  evidenceAnswer?: ContextDependencies['evidenceAnswer'],
+  outputBudgetChars = 2_200,
+) {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-context-owner-'));
   directories.push(directory);
   const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
@@ -77,6 +80,35 @@ function harness() {
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+  database.run(
+    `INSERT INTO uc_cognition_model_profiles (
+       profile_id, model_role, adapter_kind, endpoint_url, model_id, destination_json,
+       credential_ref, credential_fingerprint, limits_json, capability_fingerprint,
+       state, generation, created_at_ms, updated_at_ms
+     ) VALUES ('llm-test', 'LLM', 'OPENAI_COMPATIBLE',
+       'https://models.example.test/v1/chat/completions', 'model-test', ?, NULL, NULL, ?, ?,
+       'active', 1, 1, 1)`,
+    JSON.stringify({
+      scheme: 'https', host: 'models.example.test', port: 443,
+      basePath: '/v1/chat/completions', tls: 'required', proxy: 'none',
+      redirect: 'deny', transport: 'https-fetch/1',
+    }),
+    JSON.stringify({ kind: 'LLM', inputBudgetTokens: 8_000, outputBudgetTokens: 1_000, timeoutMs: 5_000 }),
+    `sha256:${'a'.repeat(64)}`,
+  );
+  database.run(
+    `INSERT INTO ct_evidence_qa_qualifications (
+       qualification_id, binding_digest, retrieval_mode, profile_id, profile_generation,
+       model_id, model_identity_kind, provider_fingerprint, benchmark_version,
+       benchmark_digest, benchmark_threshold_permille, benchmark_case_count,
+       benchmark_passed_count, qualified_at_ms, expires_at_ms
+     ) VALUES (
+       'qualification-test', ?, 'L1V0N0R0', 'llm-test', 1, 'model-test',
+       'IMMUTABLE_REVISION', 'artifact-test', 'evidence-qa-human-labels-v1', ?,
+       1000, 4, 4, 1, NULL
+     )`,
+    'b'.repeat(64), 'c'.repeat(64),
+  );
   const payload = Buffer.from('x');
   database.run(
     `INSERT INTO se_sources (
@@ -146,6 +178,7 @@ function harness() {
             lexicalState: 'USED',
             vectorCandidateCount: 0,
             vectorState: 'DISABLED_INDEX',
+            vectorReceipt: null,
             relationCandidateCount: 0,
             relationState: candidateRefs.length === 0 ? 'NOT_USED_NO_SEEDS' : 'NOT_USED_NO_MATCHES',
             rerankCandidateCount: 0,
@@ -178,10 +211,24 @@ function harness() {
             lineStart: 1,
             lineEnd: 1,
           })),
+          evidenceContents: entry.evidenceRefs.map((link) => ({
+            evidenceSpanId: link.evidenceSpanId,
+            quoteSha256: createHash('sha256').update(payload).digest('hex'),
+            quote: payload.toString('utf8'),
+          })),
         };
       }),
     },
-    outputBudgetChars: () => 2200,
+    evidenceAnswer: evidenceAnswer ?? {
+      answer: async () => ({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' }),
+      qualify: async () => undefined,
+      status: () => ({
+        state: 'UNQUALIFIED', qualifiedModes: 0, executableModes: 1,
+        modelIdentityKind: null, expiresAtMs: null,
+      }),
+      isCurrent: () => true,
+    },
+    outputBudgetChars: () => outputBudgetChars,
     maxItems: () => 20,
     retentionDays: () => 30,
     nowMs: () => nowMs,
@@ -268,6 +315,79 @@ afterEach(() => {
 });
 
 describe('global Context owner', () => {
+  it('persists cited answers and downgrades a stale qualification before delivery', async () => {
+    let current = true;
+    const answer = {
+      kind: 'ANSWER' as const,
+      claims: [{
+        text: 'The exact source says x. The exact source says x. The exact source says x.',
+        evidenceSpanIds: ['span-1'],
+      }],
+      qualificationId: 'qualification-test', bindingDigest: 'b'.repeat(64),
+      retrievalMode: 'L1V0N0R0' as const,
+      permissionId: 'evidence-grant', permissionGeneration: 1,
+    };
+    const evidenceAnswer: ContextDependencies['evidenceAnswer'] = {
+      answer: async () => answer,
+      qualify: async () => undefined,
+      status: () => ({
+        state: 'QUALIFIED', qualifiedModes: 1, executableModes: 1,
+        modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: null,
+      }),
+      isCurrent: () => current,
+    };
+    const persisted = harness(evidenceAnswer);
+    persisted.setRevisions([revision('answered')]);
+    const prepared = await persisted.context.prepare(request());
+    expect(prepared.renderedContent).toContain('evidence:span-1');
+    persisted.context.commit(prepared, () => undefined);
+    expect(persisted.context.explain({ packId: prepared.packId })?.evidenceAnswer)
+      .toEqual(answer);
+    expect(persisted.database.get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM ct_context_evidence_answer_citations',
+    )?.count).toBe(1);
+
+    const stale = harness(evidenceAnswer, 160);
+    stale.setRevisions([revision('stale-answer')]);
+    const stalePrepared = await stale.context.prepare(request());
+    expect(stalePrepared.truncated).toBe(true);
+    current = false;
+    stale.context.commit(stalePrepared, () => undefined);
+    expect(stale.context.explain({ packId: stalePrepared.packId })?.evidenceAnswer).toEqual({
+      kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE',
+    });
+    expect(stale.context.readFrozen({
+      runId: 'run-1', nativeTurnId: 'turn-1', packIdentity: stalePrepared.packIdentity,
+    })).toMatchObject({ truncated: false, content: expect.stringContaining('blue policy') });
+    expect(stale.database.get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM ct_context_evidence_answer_claims',
+    )?.count).toBe(0);
+  });
+
+  it('rejects an answer citing evidence outside the prepared pack before persistence', async () => {
+    const foreignAnswer: ContextDependencies['evidenceAnswer'] = {
+      answer: async () => ({
+        kind: 'ANSWER', claims: [{ text: 'Unsupported', evidenceSpanIds: ['span-foreign'] }],
+        qualificationId: 'qualification-test', bindingDigest: 'b'.repeat(64),
+        retrievalMode: 'L1V0N0R0', permissionId: 'evidence-grant', permissionGeneration: 1,
+      }),
+      qualify: async () => undefined,
+      status: () => ({
+        state: 'QUALIFIED', qualifiedModes: 1, executableModes: 1,
+        modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: null,
+      }),
+      isCurrent: () => true,
+    };
+    const { context, database, setRevisions } = harness(foreignAnswer);
+    setRevisions([revision('foreign-citation')]);
+    const prepared = await context.prepare(request());
+    expect(() => context.commit(prepared, () => undefined)).toThrow(ContextStateCorrupt);
+    expect(database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM ct_context_packs WHERE pack_id = ?`,
+      prepared.packId,
+    )?.count).toBe(0);
+  });
+
   it('filters temporal and influence facts once and freezes content-safe explanations', async () => {
     const { database, context, setNow, setRevisions } = harness();
     const asOf = 1_700_000_000_000;

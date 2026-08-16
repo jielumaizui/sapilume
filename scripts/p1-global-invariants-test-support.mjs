@@ -162,10 +162,13 @@ export function p1r06Fixture() {
   files['apps/core/src/modules/context/context-worker-pool.test.ts'] =
     "const modes = ['slow', 'stale-first', 'crash']; const unavailable = ContextSelectionUnavailable;\n";
   files['apps/core/src/modules/context/context.ts'] = [
-    'repository.transact(() => {',
-    '  finalRecheck(prepared, this.dependencies.nowMs());',
-    '  repository.persist(prepared);',
-    '  committer(prepared);',
+    'this.dependencies.repository.transact(() => {',
+    '  const current = this.dependencies.evidenceAnswer.isCurrent(prepared.evidenceAnswer)',
+    '    ? prepared',
+    '    : downgradeStaleAnswer(prepared);',
+    '  this.dependencies.repository.finalRecheck(current, this.dependencies.nowMs());',
+    '  this.dependencies.repository.persist(current);',
+    '  committer(current);',
     '});',
   ].join('\n');
   files['apps/core/src/adapters/sqlite/context-repository.ts'] = [

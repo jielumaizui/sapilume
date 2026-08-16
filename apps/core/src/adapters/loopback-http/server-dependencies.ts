@@ -77,7 +77,13 @@ export interface ControlCenterServerOptions {
   cognitionQuality: CognitionQuality;
   cognitionLexicalIndex: CognitionLexicalIndex;
   cognitionVectorGeneration: CognitionVectorGeneration;
-  context: Pick<ContextPort, 'explain' | 'latestPackForCognition'>;
+  context: Pick<
+    ContextPort,
+    | 'explain'
+    | 'latestPackForCognition'
+    | 'qualifyEvidenceAnswer'
+    | 'evidenceAnswerQualificationStatus'
+  >;
   sourceLibraryReadModel: SourceLibraryReadModel;
   cognitionWorkshopReadModel: CognitionWorkshopReadModel;
   cognitionHiveReadModel: CognitionHiveReadModel;

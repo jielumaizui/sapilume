@@ -3,6 +3,7 @@ import type {
   ModelProfileView,
   VectorIndexStatusResponse,
 } from '@sapilume/core/control-center/user-control-contract';
+import type { EvidenceAnswerQualificationStatusResponse } from '@sapilume/core/control-center/context-contract';
 import {
   RERANKER_CANDIDATE_LIMIT_MAX,
   type Locale,
@@ -44,6 +45,56 @@ const MODEL_ROLE_COPY = {
   endpointPlaceholder: string;
 }>;
 
+type GrantPurpose =
+  | 'COGNITION_INTERPRETATION'
+  | 'COGNITION_CONSOLIDATION'
+  | 'EVIDENCE_ANSWER'
+  | 'EMBEDDING_INDEX'
+  | 'EMBEDDING_QUERY'
+  | 'RERANK';
+
+const REMOTE_GRANTS = {
+  LLM: [
+    {
+      purpose: 'COGNITION_INTERPRETATION',
+      required: 'settingsInterpretationGrantRequired', action: 'settingsInterpretationGrantAction',
+      testId: 'interpretation-grant-required',
+    },
+    {
+      purpose: 'COGNITION_CONSOLIDATION',
+      required: 'settingsConsolidationGrantRequired', action: 'settingsConsolidationGrantAction',
+      testId: 'consolidation-grant-required',
+    },
+    {
+      purpose: 'EVIDENCE_ANSWER',
+      required: 'settingsEvidenceAnswerGrantRequired', action: 'settingsEvidenceAnswerGrantAction',
+      testId: 'evidence-answer-grant-required',
+    },
+  ],
+  EMBEDDING: [
+    {
+      purpose: 'EMBEDDING_INDEX',
+      required: 'settingsEmbeddingIndexGrantRequired', action: 'settingsEmbeddingIndexGrantAction',
+      testId: 'embedding-index-grant-required',
+    },
+    {
+      purpose: 'EMBEDDING_QUERY',
+      required: 'settingsEmbeddingQueryGrantRequired', action: 'settingsEmbeddingQueryGrantAction',
+      testId: 'embedding-query-grant-required',
+    },
+  ],
+  RERANKER: [{
+    purpose: 'RERANK',
+    required: 'settingsRerankerGrantRequired', action: 'settingsRerankerGrantAction',
+    testId: 'reranker-grant-required',
+  }],
+} as const satisfies Record<ModelRole, readonly {
+  purpose: GrantPurpose;
+  required: StringKey;
+  action: StringKey;
+  testId: string;
+}[]>;
+
 /**
  * Functional remote model role card: the shared surface with a 3px
  * sky semantic bar and a text+icon state badge. The user walks candidate →
@@ -63,6 +114,8 @@ export function ModelProfileCard({
 }) {
   const [editor, setEditor] = useState(() => modelProfileEditor(initialProfile, role));
   const [vectorStatus, setVectorStatus] = useState<VectorIndexStatusResponse | null>(null);
+  const [answerQualification, setAnswerQualification] =
+    useState<EvidenceAnswerQualificationStatusResponse | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -88,6 +141,23 @@ export function ModelProfileCard({
     }, 1_000);
     return () => window.clearTimeout(timer);
   }, [role, vectorStatus]);
+
+  useEffect(() => {
+    if (role !== 'LLM' || profile?.state !== 'active') {
+      setAnswerQualification(null);
+      return;
+    }
+    const controller = new AbortController();
+    setAnswerQualification(null);
+    void userControlClient.evidenceAnswerQualificationStatus(controller.signal)
+      .then((status) => {
+        if (!controller.signal.aborted) setAnswerQualification(status);
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted) setError(() => failure);
+      });
+    return () => controller.abort();
+  }, [profile?.generation, profile?.profileId, profile?.state, role]);
 
   const edit = <K extends keyof ModelProfileDraft>(key: K, value: ModelProfileDraft[K]) => {
     setEditor((current) => editModelProfileDraft(current, key, value));
@@ -176,11 +246,7 @@ export function ModelProfileCard({
       setNotice(t('settingsModelActivated', locale));
     });
 
-  const grantProcessing = (purpose:
-    | 'COGNITION_INTERPRETATION'
-    | 'EMBEDDING_INDEX'
-    | 'EMBEDDING_QUERY'
-    | 'RERANK') =>
+  const grantProcessing = (purpose: GrantPurpose) =>
     run(`grant-${purpose}`, async () => {
       if (profile === null) return;
       const common = {
@@ -189,11 +255,11 @@ export function ModelProfileCard({
         profileGeneration: profile.generation,
         destinationFingerprint: profile.destinationFingerprint,
       } as const;
-      const processingScope = purpose === 'COGNITION_INTERPRETATION'
-        ? { modelRole: 'LLM' as const, modelPurpose: purpose }
-        : purpose === 'RERANK'
-          ? { modelRole: 'RERANKER' as const, modelPurpose: purpose }
-          : { modelRole: 'EMBEDDING' as const, modelPurpose: purpose };
+      const processingScope = purpose === 'RERANK'
+        ? { modelRole: 'RERANKER' as const, modelPurpose: purpose }
+        : purpose === 'EMBEDDING_INDEX' || purpose === 'EMBEDDING_QUERY'
+          ? { modelRole: 'EMBEDDING' as const, modelPurpose: purpose }
+          : { modelRole: 'LLM' as const, modelPurpose: purpose };
       if (processingScope.modelRole !== role) throw new Error('model purpose does not belong to this role');
       await dataLifecycleClient.grantDataUse('MODEL_PROCESSING', {
         ...common,
@@ -206,6 +272,13 @@ export function ModelProfileCard({
       }
       setNotice(t('settingsModelGrantSaved', locale));
     });
+
+  const qualifyEvidenceAnswer = (
+    modelIdentityKind: 'IMMUTABLE_REVISION' | 'MUTABLE_ALIAS',
+  ) => run(`qualify-${modelIdentityKind}`, async () => {
+    setAnswerQualification(await userControlClient.qualifyEvidenceAnswer(modelIdentityKind));
+    setNotice(t('settingsEvidenceAnswerQualificationSaved', locale));
+  });
 
   const rebuildVectors = () =>
     run('rebuild', async () => {
@@ -226,15 +299,10 @@ export function ModelProfileCard({
     if (state === 'active') return '●';
     return '○';
   };
-  const interpretationGranted = profile?.remoteProcessingGrants?.includes('COGNITION_INTERPRETATION') ?? false;
-  const embeddingIndexGranted = profile?.remoteProcessingGrants?.includes('EMBEDDING_INDEX') ?? false;
-  const embeddingQueryGranted = profile?.remoteProcessingGrants?.includes('EMBEDDING_QUERY') ?? false;
-  const rerankGranted = profile?.remoteProcessingGrants?.includes('RERANK') ?? false;
-  const allPurposesGranted = role === 'LLM'
-    ? interpretationGranted
-    : role === 'EMBEDDING'
-      ? embeddingIndexGranted && embeddingQueryGranted
-      : rerankGranted;
+  const grantedPurposes = new Set(profile?.remoteProcessingGrants ?? []);
+  const requiredGrants = REMOTE_GRANTS[role];
+  const embeddingIndexGranted = grantedPurposes.has('EMBEDDING_INDEX');
+  const allPurposesGranted = requiredGrants.every(({ purpose }) => grantedPurposes.has(purpose));
   const copy = MODEL_ROLE_COPY[role];
 
   return (
@@ -418,48 +486,46 @@ export function ModelProfileCard({
                 {t('settingsModelRemoteGrantNotice', locale)}
               </p>
             ) : null}
-            {profile !== null &&
-            profile.state === 'active' &&
-            role === 'LLM' && !interpretationGranted ? (
-              <p className={styles.scopeHint} data-testid="model-remote-grant-required">
-                {t('settingsModelRemoteGrantRequired', locale)}{' '}
-                <button type="button" disabled={busy !== null} onClick={() => void grantProcessing('COGNITION_INTERPRETATION')}>
-                  {t('settingsModelGrantAction', locale)}
+            {profile !== null && profile.state === 'active'
+              ? requiredGrants
+                  .filter(({ purpose }) => !grantedPurposes.has(purpose))
+                  .map(({ purpose, required, action, testId }) => (
+                    <p className={styles.scopeHint} data-testid={testId} key={purpose}>
+                      {t(required, locale)}{' '}
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => void grantProcessing(purpose)}
+                      >
+                        {t(action, locale)}
+                      </button>
+                    </p>
+                  ))
+              : null}
+            {profile !== null && profile.state === 'active' && role === 'LLM' && answerQualification !== null ? (
+              <section className={styles.scopeHint} data-testid="evidence-answer-qualification">
+                <strong>{t('settingsEvidenceAnswerQualificationTitle', locale)}</strong>{' '}
+                {answerQualification.state === 'QUALIFIED'
+                  ? t('settingsEvidenceAnswerQualificationPassed', locale)
+                    .replace('{qualified}', String(answerQualification.qualifiedModes))
+                    .replace('{total}', String(answerQualification.executableModes))
+                  : t(
+                      answerQualification.state === 'EXPIRED'
+                        ? 'settingsEvidenceAnswerQualificationExpired'
+                        : 'settingsEvidenceAnswerQualificationUnqualified',
+                      locale,
+                    )}{' '}
+                {answerQualification.expiresAtMs === null
+                  ? null
+                  : `${t('settingsEvidenceAnswerQualificationExpires', locale)
+                      .replace('{time}', new Date(answerQualification.expiresAtMs).toLocaleString())} `}
+                <button type="button" disabled={busy !== null} onClick={() => void qualifyEvidenceAnswer('IMMUTABLE_REVISION')}>
+                  {t('settingsEvidenceAnswerQualificationImmutable', locale)}
+                </button>{' '}
+                <button type="button" disabled={busy !== null} onClick={() => void qualifyEvidenceAnswer('MUTABLE_ALIAS')}>
+                  {t('settingsEvidenceAnswerQualificationMutable', locale)}
                 </button>
-              </p>
-            ) : null}
-            {role === 'EMBEDDING' &&
-            profile !== null &&
-            profile.state === 'active' &&
-            !embeddingIndexGranted ? (
-              <p className={styles.scopeHint} data-testid="embedding-index-grant-required">
-                {t('settingsEmbeddingIndexGrantRequired', locale)}{' '}
-                <button type="button" disabled={busy !== null} onClick={() => void grantProcessing('EMBEDDING_INDEX')}>
-                  {t('settingsEmbeddingIndexGrantAction', locale)}
-                </button>
-              </p>
-            ) : null}
-            {role === 'RERANKER' &&
-            profile !== null &&
-            profile.state === 'active' &&
-            !rerankGranted ? (
-              <p className={styles.scopeHint} data-testid="reranker-grant-required">
-                {t('settingsRerankerGrantRequired', locale)}{' '}
-                <button type="button" disabled={busy !== null} onClick={() => void grantProcessing('RERANK')}>
-                  {t('settingsRerankerGrantAction', locale)}
-                </button>
-              </p>
-            ) : null}
-            {role === 'EMBEDDING' &&
-            profile !== null &&
-            profile.state === 'active' &&
-            !embeddingQueryGranted ? (
-              <p className={styles.scopeHint} data-testid="embedding-query-grant-required">
-                {t('settingsEmbeddingQueryGrantRequired', locale)}{' '}
-                <button type="button" disabled={busy !== null} onClick={() => void grantProcessing('EMBEDDING_QUERY')}>
-                  {t('settingsEmbeddingQueryGrantAction', locale)}
-                </button>
-              </p>
+              </section>
             ) : null}
             {role === 'EMBEDDING' &&
             profile !== null &&

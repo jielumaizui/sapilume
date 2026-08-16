@@ -1,12 +1,13 @@
-export const CURRENT_P2_SLICE = 'P2_04C_IMPLEMENTED';
-export const CURRENT_NEXT_SLICE = 'NEXT_SLICE_NOT_STARTED';
-export const CURRENT_SCHEMA_RANGE = 'SAPILUME_GLOBAL_V1_0001_TO_0025';
-export const CURRENT_CONNECTOR = 'CONNECTOR_V13';
-export const CURRENT_STANDING =
-  `${CURRENT_P2_SLICE} / ${CURRENT_NEXT_SLICE} / ${CURRENT_SCHEMA_RANGE} / ${CURRENT_CONNECTOR}`;
 export const SUPERSEDED_MARKER = 'CURRENT_STANDING_SUPERSEDES_THIS_POINT_IN_TIME_SECTION';
 
 const POINT_IN_TIME = /<!-- SAPILUME_POINT_IN_TIME_BEGIN -->[\s\S]*?<!-- SAPILUME_POINT_IN_TIME_END -->/gu;
+const MIGRATION = /^SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_(\d{4})_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY$/u;
+const CONNECTOR = /^CONNECTOR_V(\d+)$/u;
+
+export function canonicalStandingFromManifest(manifest) {
+  const migrationMax = manifest.migration?.match(MIGRATION)?.[1] ?? 'INVALID';
+  return `${manifest.current_slice} / ${manifest.next_slice} / SAPILUME_GLOBAL_V1_0001_TO_${migrationMax} / ${manifest.connector_contract}`;
+}
 
 function addError(errors, condition, message) {
   if (!condition) errors.push(message);
@@ -15,26 +16,43 @@ function addError(errors, condition, message) {
 export function validateP2Standing(snapshot) {
   const errors = [];
   const manifest = snapshot.manifest.status;
-  const expectedMigration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0025_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
+  const migrationMatch = manifest.migration?.match(MIGRATION);
+  const migrationMax = migrationMatch ? Number(migrationMatch[1]) : undefined;
+  const connectorMatch = manifest.connector_contract?.match(CONNECTOR);
+  const connectorVersion = connectorMatch ? Number(connectorMatch[1]) : undefined;
+  const canonicalStanding = canonicalStandingFromManifest(manifest);
 
-  addError(errors, manifest.current_slice === CURRENT_P2_SLICE, 'manifest current_slice is stale');
-  addError(errors, manifest.next_slice === CURRENT_NEXT_SLICE, 'manifest next_slice is stale');
-  addError(errors, manifest.migration === expectedMigration, 'manifest migration range is stale');
-  addError(errors, manifest.connector_contract === CURRENT_CONNECTOR, 'manifest connector contract is stale');
+  addError(errors, manifest.next_slice === 'NEXT_SLICE_NOT_STARTED', 'manifest next_slice is stale');
+  addError(errors, manifest.phase?.includes(manifest.current_slice), 'manifest phase does not project current_slice');
+  addError(
+    errors,
+    manifest.product_source?.includes(manifest.current_slice),
+    'manifest product_source does not project current_slice',
+  );
+  addError(errors, migrationMax !== undefined, 'manifest migration range is invalid');
+  addError(errors, connectorVersion !== undefined, 'manifest connector contract is invalid');
   addError(
     errors,
     snapshot.productHead.startsWith(manifest.current_product_head),
     'manifest current_product_head does not match the product repository',
   );
-  addError(
-    errors,
-    snapshot.migrationIds.join(',') === Array.from({ length: 25 }, (_, index) => index + 1).join(','),
-    'active migrations are not the consecutive 0001-0025 range',
-  );
-  addError(errors, snapshot.connectorVersion === 13, 'canonical connector contract is not v13');
+  if (migrationMax !== undefined) {
+    addError(
+      errors,
+      snapshot.migrationIds.join(',') === Array.from({ length: migrationMax }, (_, index) => index + 1).join(','),
+      `active migrations are not the consecutive 0001-${String(migrationMax).padStart(4, '0')} range`,
+    );
+  }
+  if (connectorVersion !== undefined) {
+    addError(
+      errors,
+      snapshot.connectorVersion === connectorVersion,
+      'canonical connector contract does not match the product repository',
+    );
+  }
 
   for (const [name, text] of Object.entries(snapshot.currentDocuments)) {
-    addError(errors, text.includes(CURRENT_STANDING), `${name} does not project the canonical standing`);
+    addError(errors, text.includes(canonicalStanding), `${name} does not project the canonical standing`);
     const currentText = text
       .replaceAll(POINT_IN_TIME, '')
       .split('\n')

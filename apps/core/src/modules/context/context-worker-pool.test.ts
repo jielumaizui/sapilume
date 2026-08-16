@@ -68,6 +68,7 @@ describe('Context worker pool', () => {
         eligibleCount: 1, lexicalCandidateCount: 1, lexicalState: 'USED',
         vectorCandidateCount: 0,
         vectorState: 'DISABLED_INDEX',
+        vectorReceipt: null,
         relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES',
       },
     });
@@ -88,6 +89,11 @@ describe('Context worker pool', () => {
     await expect(request(pool, mode)).rejects.toBeInstanceOf(ContextSelectionUnavailable);
     await new Promise((resolve) => setTimeout(resolve, 25));
     await expect(request(pool, 'ready')).resolves.toMatchObject({ cognitionWatermark: '7' });
+  });
+
+  it('rejects a child response that claims vector execution without its exact receipt', async () => {
+    await expect(request(createPool(), 'used-without-receipt'))
+      .rejects.toBeInstanceOf(ContextSelectionUnavailable);
   });
 
   it('stops replenishing after consecutive startup exits instead of entering a crash loop', async () => {

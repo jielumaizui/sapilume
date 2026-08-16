@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { RetrievalVectorReceiptSchema } from '../retrieval-vector-receipt.js';
+import { retrievalVectorReceiptMatchesState } from '../context-contract.js';
 
 export const CONTEXT_WORKER_IPC_MAX_BYTES = 128 * 1024;
 export const CONTEXT_WORKER_POOL_DEFAULT_SIZE = 1;
@@ -98,9 +100,12 @@ const RetrievalTraceSchema = z.object({
   lexicalState: z.enum(['USED', 'NOT_USED_EMPTY_QUERY']),
   vectorCandidateCount: z.number().int().nonnegative(),
   vectorState: VectorStateSchema,
+  vectorReceipt: RetrievalVectorReceiptSchema.nullable(),
   relationCandidateCount: z.number().int().nonnegative(),
   relationState: z.enum(['USED', 'NOT_USED_NO_SEEDS', 'NOT_USED_NO_MATCHES']),
-}).strict();
+}).strict().refine(retrievalVectorReceiptMatchesState, {
+  message: 'retrieval execution receipts must match their used states',
+});
 
 export const ContextWorkerResponseSchema = z.discriminatedUnion('outcome', [
   z.object({

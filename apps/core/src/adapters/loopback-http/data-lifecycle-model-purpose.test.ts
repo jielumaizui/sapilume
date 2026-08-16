@@ -6,6 +6,7 @@ describe('model processing role-purpose binding', () => {
     expect(modelPurposesForProfileRole('LLM')).toEqual([
       'COGNITION_INTERPRETATION',
       'COGNITION_CONSOLIDATION',
+      'EVIDENCE_ANSWER',
     ]);
     expect(modelPurposesForProfileRole('EMBEDDING')).toEqual(['EMBEDDING_INDEX', 'EMBEDDING_QUERY']);
     expect(modelPurposesForProfileRole('RERANKER')).toEqual(['RERANK']);

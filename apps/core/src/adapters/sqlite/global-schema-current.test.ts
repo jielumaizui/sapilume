@@ -27,7 +27,7 @@ const GLOBAL_MIGRATION_NAMES = [
   'human_readable_export_contract', 'role_aware_model_profile_contract', 'remote_model_data_use_contract', 'embedding_vector_generation',
   'hybrid_retrieval_trace', 'conversation_episode_contract', 'cognition_consolidation_operation', 'semantic_relation_multi_head_merge',
   'cognition_quality_moc', 'cognition_model_receipt_binding', 'retrieval_eligibility_snapshot', 'remote_reranker',
-  'context_exact_evidence_packaging',
+  'context_exact_evidence_packaging', 'evidence_answer_qualification',
 ] as const;
 
 describe('sapilume-global-v1 current schema', () => {
@@ -38,13 +38,13 @@ describe('sapilume-global-v1 current schema', () => {
     expect(basename(defaultMigrationsDir)).toBe('global-migrations');
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 25,
+      schema_version: 26,
     });
 
     const ledger = database.all<{
@@ -417,7 +417,7 @@ describe('sapilume-global-v1 current schema', () => {
          ('operation-b', 'received', 10, 10, 10)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
     expect(database.all(
       `SELECT command_id, target_cognition_id, final_result, final_detail_code,
               finalized_at_ms IS NOT NULL AS finalized
@@ -614,7 +614,7 @@ describe('sapilume-global-v1 current schema', () => {
          latency_ms, status, error_code, created_at_ms
        ) VALUES ('model-call-1', 'operation-1', 1, 1, 0, 10, 'SUCCEEDED', NULL, 1)`,
     );
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.all(
       `SELECT profile_id, model_role, state, generation,

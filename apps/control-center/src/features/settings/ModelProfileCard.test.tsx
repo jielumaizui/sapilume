@@ -51,7 +51,9 @@ const VERIFIED_PROFILE: ModelProfileView = {
 };
 const GRANTED_PROFILE: ModelProfileView = {
   ...ACTIVE_PROFILE,
-  remoteProcessingGrants: ['COGNITION_INTERPRETATION'],
+  remoteProcessingGrants: [
+    'COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION', 'EVIDENCE_ANSWER',
+  ],
 };
 const EMBEDDING_PROFILE: ModelProfileView = {
   ...ACTIVE_PROFILE,
@@ -112,6 +114,12 @@ async function click(element: HTMLButtonElement): Promise<void> {
   });
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => { resolve = complete; });
+  return { promise, resolve };
+}
+
 describe('ModelProfileCard', () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -121,6 +129,10 @@ describe('ModelProfileCard', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    vi.spyOn(userControlClient, 'evidenceAnswerQualificationStatus').mockResolvedValue({
+      state: 'UNQUALIFIED', qualifiedModes: 0, executableModes: 1,
+      modelIdentityKind: null, expiresAtMs: null,
+    });
   });
 
   afterEach(async () => {
@@ -180,7 +192,15 @@ describe('ModelProfileCard', () => {
       .mockResolvedValue(ACTIVE_PROFILE);
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
     const reload = vi.spyOn(userControlClient, 'modelProfile')
-      .mockResolvedValue(GRANTED_PROFILE);
+      .mockResolvedValueOnce({
+        ...ACTIVE_PROFILE,
+        remoteProcessingGrants: ['COGNITION_INTERPRETATION'],
+      })
+      .mockResolvedValueOnce({
+        ...ACTIVE_PROFILE,
+        remoteProcessingGrants: ['COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION'],
+      })
+      .mockResolvedValueOnce(GRANTED_PROFILE);
     await act(async () => root.render(
       <ModelProfileCard locale="en" role="LLM" initialProfile={CANDIDATE_PROFILE} />,
     ));
@@ -193,7 +213,7 @@ describe('ModelProfileCard', () => {
     expect(activate).toHaveBeenCalledWith('LLM', { profileId: 'llm-primary', expectedGeneration: 3 });
     expect(container.textContent).toContain('Profile activated.');
 
-    await click(button(container, 'Grant model processing'));
+    await click(button(container, 'Grant interpretation'));
     expect(grant).toHaveBeenCalledWith('MODEL_PROCESSING', {
       processingLocation: 'REMOTE',
       providerId: 'llm-primary',
@@ -202,8 +222,75 @@ describe('ModelProfileCard', () => {
       modelPurpose: 'COGNITION_INTERPRETATION',
       destinationFingerprint: `sha256:${'d'.repeat(64)}`,
     });
-    expect(reload).toHaveBeenCalledOnce();
+    await click(button(container, 'Grant consolidation'));
+    expect(grant).toHaveBeenNthCalledWith(2, 'MODEL_PROCESSING', expect.objectContaining({
+      modelRole: 'LLM', modelPurpose: 'COGNITION_CONSOLIDATION',
+    }));
+    await click(button(container, 'Grant evidence answers'));
+    expect(grant).toHaveBeenNthCalledWith(3, 'MODEL_PROCESSING', expect.objectContaining({
+      modelRole: 'LLM', modelPurpose: 'EVIDENCE_ANSWER',
+    }));
+    expect(reload).toHaveBeenCalledTimes(3);
     expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
+  });
+
+  it('keeps synthetic qualification separate from real-content permission', async () => {
+    const qualify = vi.spyOn(userControlClient, 'qualifyEvidenceAnswer')
+      .mockResolvedValueOnce({
+        state: 'QUALIFIED', qualifiedModes: 4, executableModes: 4,
+        modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: null,
+      })
+      .mockResolvedValueOnce({
+        state: 'QUALIFIED', qualifiedModes: 4, executableModes: 4,
+        modelIdentityKind: 'MUTABLE_ALIAS', expiresAtMs: Date.UTC(2026, 7, 17),
+      });
+    await act(async () => root.render(
+      <ModelProfileCard locale="en" role="LLM" initialProfile={GRANTED_PROFILE} />,
+    ));
+    await act(async () => Promise.resolve());
+
+    expect(container.querySelector('[data-testid="evidence-answer-qualification"]'))
+      .not.toBeNull();
+    await click(button(container, 'Qualify immutable revision'));
+    expect(qualify).toHaveBeenCalledWith('IMMUTABLE_REVISION');
+    expect(container.textContent).toContain('Qualified for 4/4 current retrieval combinations.');
+    await click(button(container, 'Qualify mutable alias (24h)'));
+    expect(qualify).toHaveBeenLastCalledWith('MUTABLE_ALIAS');
+    expect(container.textContent).toContain('Valid until');
+  });
+
+  it('does not let an obsolete qualification read overwrite the current profile snapshot', async () => {
+    const oldStatus = deferred<Awaited<ReturnType<
+      typeof userControlClient.evidenceAnswerQualificationStatus
+    >>>();
+    const currentStatus = deferred<Awaited<ReturnType<
+      typeof userControlClient.evidenceAnswerQualificationStatus
+    >>>();
+    vi.mocked(userControlClient.evidenceAnswerQualificationStatus)
+      .mockReturnValueOnce(oldStatus.promise)
+      .mockReturnValueOnce(currentStatus.promise);
+    await act(async () => root.render(
+      <ModelProfileCard locale="en" role="LLM" initialProfile={GRANTED_PROFILE} />,
+    ));
+    await act(async () => root.render(
+      <ModelProfileCard
+        locale="en"
+        role="LLM"
+        initialProfile={{ ...GRANTED_PROFILE, generation: GRANTED_PROFILE.generation + 1 }}
+      />,
+    ));
+    await act(async () => currentStatus.resolve({
+      state: 'QUALIFIED', qualifiedModes: 3, executableModes: 3,
+      modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: null,
+    }));
+    expect(container.textContent).toContain('Qualified for 3/3');
+
+    await act(async () => oldStatus.resolve({
+      state: 'EXPIRED', qualifiedModes: 3, executableModes: 3,
+      modelIdentityKind: 'MUTABLE_ALIAS', expiresAtMs: 1,
+    }));
+    expect(container.textContent).toContain('Qualified for 3/3');
+    expect(container.textContent).not.toContain('qualification expired');
   });
 
   it('keeps a failed command visible and permits clearing an existing credential', async () => {

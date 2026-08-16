@@ -50,6 +50,12 @@ describe('global Context repository', () => {
       INSERT INTO se_evidence_spans VALUES (
         'span-1', 'evidence-1', 0, 1, '${'a'.repeat(64)}', 1, 1, 1
       );
+      INSERT INTO se_evidence VALUES (
+        'evidence-2', 'source-revision-1', 'DOCUMENT', 1, NULL, 1
+      );
+      INSERT INTO se_evidence_spans VALUES (
+        'span-2', 'evidence-2', 0, 1, '${'a'.repeat(64)}', 1, 1, 1
+      );
       INSERT INTO cg_triggers (
         trigger_id, kind, observed_deletion_generation, processor_version, priority, created_at_ms
       ) VALUES ('trigger-1', 'EXPLICIT_COMMAND', 0, 'test', 1, 1);
@@ -113,6 +119,7 @@ describe('global Context repository', () => {
         lexicalState: 'USED',
         vectorCandidateCount: 0,
         vectorState: 'DISABLED_INDEX',
+        vectorReceipt: null,
         relationCandidateCount: 0,
         relationState: 'NOT_USED_NO_SEEDS',
         rerankCandidateCount: 2,
@@ -127,6 +134,7 @@ describe('global Context repository', () => {
           candidateDigest: 'c'.repeat(64),
         },
       },
+      evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' },
       rendererVersion: 'test-v1',
       items: [{
         cognitionId: 'cognition-1',
@@ -161,6 +169,35 @@ describe('global Context repository', () => {
       })),
     })).toThrow(ContextStateCorrupt);
     repository.persist(prepared);
+
+    database.exec(`
+      DROP TRIGGER ct_context_packs_evidence_answer_immutable;
+      UPDATE ct_context_packs SET
+        evidence_answer_state = 'ANSWER', evidence_answer_reason_code = NULL,
+        evidence_qualification_id = 'qualification-corrupt',
+        evidence_binding_digest = '${'b'.repeat(64)}', evidence_retrieval_mode = 'L1V0N0R1',
+        evidence_permission_id = 'permission-corrupt', evidence_permission_generation = 1
+      WHERE pack_id = 'pack-1';
+    `);
+    expect(() => repository.readExplanation('pack-1')).toThrow(ContextStateCorrupt);
+    database.exec(`
+      INSERT INTO ct_context_evidence_answer_claims VALUES ('pack-1', 1, 'Non-contiguous claim');
+      INSERT INTO ct_context_evidence_answer_citations VALUES ('pack-1', 1, 2, 'span-1');
+    `);
+    expect(() => repository.readExplanation('pack-1')).toThrow(ContextStateCorrupt);
+    expect(() => database.run(
+      `INSERT INTO ct_context_evidence_answer_citations VALUES ('pack-1', 1, 0, 'span-2')`,
+    )).toThrow(/not packaged in the same Context pack/u);
+    database.exec(`
+      DELETE FROM ct_context_evidence_answer_claims WHERE pack_id = 'pack-1';
+      UPDATE ct_context_packs SET
+        evidence_answer_state = 'EVIDENCE_LIST_ONLY',
+        evidence_answer_reason_code = 'QUALIFICATION_REQUIRED',
+        evidence_qualification_id = NULL, evidence_binding_digest = NULL,
+        evidence_retrieval_mode = NULL, evidence_permission_id = NULL,
+        evidence_permission_generation = NULL
+      WHERE pack_id = 'pack-1';
+    `);
 
     expect(repository.readFrozen({
       runId: 'run-1',
