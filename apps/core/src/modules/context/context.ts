@@ -46,6 +46,7 @@ export class Context implements ContextPort {
       evaluatedAtMs: asOfMs,
       limit: Math.max(this.dependencies.maxItems() * 4, 20),
       deadlineMs: request.deadlineMs,
+      signal: request.signal,
     });
     const candidateRefs = selection.candidateRefs;
     const ownerWatermark = selection.cognitionWatermark;
@@ -134,6 +135,7 @@ export class Context implements ContextPort {
       taskText: _taskText,
       currentCwd: _currentCwd,
       deadlineMs: _deadlineMs,
+      signal: _signal,
       ...identity
     } = request;
     const base: PreparedContextPack = {
@@ -159,6 +161,7 @@ export class Context implements ContextPort {
       retrievalTrace: selection.retrievalTrace,
       candidates: includedCandidates,
       deadlineMs: request.deadlineMs,
+      signal: request.signal,
       recheck: async () => this.dependencies.repository.transact(() =>
         this.evidenceStillCurrent(base.items) &&
         this.dependencies.repository.finalRecheck(base, this.dependencies.nowMs()) === 'OK'),
@@ -228,6 +231,7 @@ export class Context implements ContextPort {
 
   async qualifyEvidenceAnswer(input: {
     readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
+    readonly signal: AbortSignal;
   }): Promise<EvidenceQaQualificationStatus> {
     await this.dependencies.evidenceAnswer.qualify(input);
     return this.dependencies.evidenceAnswer.status();
@@ -366,7 +370,7 @@ function downgradeStaleAnswer(prepared: PreparedContextPack): PreparedContextPac
 }
 
 function contextRequestIdentity(
-  request: Omit<ContextRequest, 'taskText' | 'currentCwd' | 'deadlineMs'>,
+  request: Omit<ContextRequest, 'taskText' | 'currentCwd' | 'deadlineMs' | 'signal'>,
   cognitionWatermark: string,
 ): string {
   return [

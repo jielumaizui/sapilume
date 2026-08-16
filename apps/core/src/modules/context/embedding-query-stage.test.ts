@@ -15,6 +15,7 @@ import {
 } from '../user-control/user-control-contract.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import type { CognitionModelCallOptions } from '../cognition/cognition-model-port.js';
 import type { VectorQueryAdmission } from './cognition-vector-generation.js';
 import { EmbeddingQueryStage } from './embedding-query-stage.js';
 
@@ -24,7 +25,8 @@ describe('Embedding Query exact-purpose stage', () => {
   let dataLifecycle: DataLifecycle;
   let profile: CognitionModelProfile;
   let admission: VectorQueryAdmission;
-  const embed = vi.fn(async (_input: string, _options: unknown) => Float32Array.from([1, 0]));
+  const embed = vi.fn(async (_input: string, _options: CognitionModelCallOptions) =>
+    Float32Array.from([1, 0]));
 
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), 'sapilume-embedding-query-'));
@@ -94,6 +96,7 @@ describe('Embedding Query exact-purpose stage', () => {
 
   it('returns a generation-bound vector only while profile and QUERY grant remain exact', async () => {
     const grant = grantQuery();
+    const signal = new AbortController().signal;
     dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
       userId: 'user-1',
@@ -106,7 +109,7 @@ describe('Embedding Query exact-purpose stage', () => {
     });
     const prepared = await stage().prepare({
       queryText: 'real user query', deadlineMs: Date.now() + 1_000,
-      signal: new AbortController().signal,
+      signal,
     });
     expect(prepared).toMatchObject({
       state: 'USED',
@@ -118,11 +121,12 @@ describe('Embedding Query exact-purpose stage', () => {
     });
     expect(embed).toHaveBeenCalledTimes(1);
     expect(embed.mock.calls[0]?.[0]).toBe('real user query');
+    expect(embed.mock.calls[0]?.[1].signal).toBe(signal);
   });
 
   it('discards a remote result when the exact QUERY grant drifts in flight', async () => {
     const grant = grantQuery();
-    embed.mockImplementationOnce(async (_input: string, _options: unknown) => {
+    embed.mockImplementationOnce(async (_input: string, _options: CognitionModelCallOptions) => {
       dataLifecycle.revokeGrant(grant.permissionId);
       return Float32Array.from([1, 0]);
     });

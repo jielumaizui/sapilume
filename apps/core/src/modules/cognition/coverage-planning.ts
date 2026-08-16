@@ -9,13 +9,6 @@
  */
 
 /**
- * Fixed token approximation (no tokenizer dependency in F1): one token ≈
- * four UTF-8 bytes, the conservative English/code ratio; it only ever sizes
- * Sapilume's own window budget, never bills anyone.
- */
-export const DISTILLATION_APPROX_BYTES_PER_TOKEN = 4;
-
-/**
  * Hard bound on the spans one window request carries. Keeps the model request
  * bounded independently of the token estimate; chunking follows it exactly
  * like the token budget.
@@ -28,10 +21,6 @@ export const DISTILLATION_WINDOW_MAX_SPANS = 32;
  * one pass, never what gets covered.
  */
 export const STREAM_WINDOW_REVISION_READ_LIMIT = 64;
-
-export function estimateSpanTokens(quoteUtf8Bytes: number): number {
-  return Math.max(1, Math.ceil(quoteUtf8Bytes / DISTILLATION_APPROX_BYTES_PER_TOKEN));
-}
 
 /** One ordered content unit of a subject window (one span of one revision). */
 export interface CoverageUnitFacts {

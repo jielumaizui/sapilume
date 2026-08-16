@@ -361,6 +361,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     deletionGenerationObserved: 0,
     taskText: 'Review the deployment policy and canonical owner.',
     currentCwd: '/synthetic/performance',
+    signal: new AbortController().signal,
   }, () => 'ALLOWED');
 
   for (let index = 0; index < NORMAL_WARMUPS; index += 1) {

@@ -27,6 +27,7 @@ const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
 const EVIDENCE_TEXT = 'Architecture decisions stay canonical';
 const EVIDENCE_DIGEST = createHash('sha256').update(EVIDENCE_TEXT).digest('hex');
+const searchSignal = new AbortController().signal;
 
 afterEach(() => {
   while (databases.length > 0) databases.pop()?.close();
@@ -39,6 +40,7 @@ function setup(
     answer: async () => ({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' }),
     isCurrent: () => true,
   },
+  expectedSignal?: AbortSignal,
 ): {
   db: SqliteDatabase;
   discovery: GlobalDiscoveryReadModel;
@@ -158,7 +160,8 @@ function setup(
   garden.applyOperations(['operation-1'], 30);
   garden.applyCognitions(['cognition-1'], 30);
   const selector: GlobalRetrievalSelectorPort = {
-    search: async () => {
+    search: async (input) => {
+      if (expectedSignal !== undefined) expect(input.signal).toBe(expectedSignal);
       afterSelection?.(db);
       return {
       cognitionWatermark: '0',
@@ -206,7 +209,7 @@ function setup(
 
 describe('global discovery read model', () => {
   it('returns a contract-valid unavailable trace when the query has no searchable term', async () => {
-    await expect(setup().discovery.search('!!!', 8)).resolves.toEqual({
+    await expect(setup().discovery.search('!!!', 8, searchSignal)).resolves.toEqual({
       cognitions: [], sources: [], workshopArtifacts: [],
       cognitionRetrieval: { state: 'UNAVAILABLE', trace: null },
       evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUESTION_UNAVAILABLE' },
@@ -214,9 +217,11 @@ describe('global discovery read model', () => {
   });
 
   it('feeds exact packaged evidence to the shared answer stage and returns its cited answer', async () => {
+    const signal = new AbortController().signal;
     const discovery = setup(undefined, {
       answer: async (input) => {
         expect(input.question).toBe('architect');
+        expect(input.signal).toBe(signal);
         expect(input.candidates[0]?.evidenceContents).toEqual([{
           evidenceSpanId: 'span-1', quoteSha256: EVIDENCE_DIGEST, quote: EVIDENCE_TEXT,
         }]);
@@ -228,8 +233,8 @@ describe('global discovery read model', () => {
         };
       },
       isCurrent: () => true,
-    }).discovery;
-    await expect(discovery.search('architect', 8)).resolves.toMatchObject({
+    }, signal).discovery;
+    await expect(discovery.search('architect', 8, signal)).resolves.toMatchObject({
       evidenceAnswer: {
         kind: 'ANSWER', claims: [{ text: EVIDENCE_TEXT, evidenceSpanIds: ['span-1'] }],
       },
@@ -245,14 +250,14 @@ describe('global discovery read model', () => {
       }),
       isCurrent: () => false,
     }).discovery;
-    await expect(discovery.search('architect', 8)).resolves.toMatchObject({
+    await expect(discovery.search('architect', 8, searchSignal)).resolves.toMatchObject({
       evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' },
     });
   });
 
   it('delegates cognition selection and reads the real Source and Workshop indexes', async () => {
     const { discovery } = setup();
-    await expect(discovery.search('architect', 8)).resolves.toEqual({
+    await expect(discovery.search('architect', 8, searchSignal)).resolves.toEqual({
       cognitions: [{
         id: 'cognition-1', title: 'Architecture decisions stay canonical',
         detail: 'UserDirective', occurredAtMs: 22,
@@ -301,7 +306,7 @@ describe('global discovery read model', () => {
          WHERE cognitive_revision_id = 'revision-1'`,
       );
     });
-    const result = await discovery.search('architect', 8);
+    const result = await discovery.search('architect', 8, searchSignal);
     expect(result.cognitions).toEqual([]);
     expect(result.cognitionRetrieval).toEqual({ state: 'INDEX_STALE', trace: null });
     expect(result.sources).toHaveLength(1);
@@ -312,7 +317,7 @@ describe('global discovery read model', () => {
     const { discovery } = setup((db) => {
       db.run(`UPDATE cg_owner_state SET context_watermark = 1 WHERE owner_id = 1`);
     });
-    const result = await discovery.search('architect', 8);
+    const result = await discovery.search('architect', 8, searchSignal);
     expect(result.cognitions).toEqual([]);
     expect(result.cognitionRetrieval).toEqual({ state: 'INDEX_STALE', trace: null });
   });
@@ -324,7 +329,7 @@ describe('global discovery read model', () => {
          WHERE metadata_id = 1`,
       );
     });
-    const result = await discovery.search('architect', 8);
+    const result = await discovery.search('architect', 8, searchSignal);
     expect(result.cognitions).toEqual([]);
     expect(result.cognitionRetrieval).toEqual({ state: 'INDEX_STALE', trace: null });
   });
@@ -336,7 +341,7 @@ describe('global discovery read model', () => {
          WHERE content_id = 'content-1'`,
       );
     });
-    const result = await discovery.search('architect', 8);
+    const result = await discovery.search('architect', 8, searchSignal);
     expect(result.cognitions).toEqual([]);
     expect(result.cognitionRetrieval).toEqual({ state: 'INDEX_STALE', trace: null });
   });

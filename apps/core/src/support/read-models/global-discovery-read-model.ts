@@ -63,6 +63,7 @@ export interface GlobalRetrievalSelectorPort {
     readonly evaluatedAtMs: number;
     readonly limit: number;
     readonly deadlineMs: number;
+    readonly signal: AbortSignal;
   }): Promise<ContextCandidateSelection>;
 }
 
@@ -85,7 +86,7 @@ export class GlobalDiscoveryReadModel {
     private readonly deadlineNowMs: () => number = () => performance.now(),
   ) {}
 
-  async search(query: string, limit: number): Promise<GlobalSearchResults> {
+  async search(query: string, limit: number, signal: AbortSignal): Promise<GlobalSearchResults> {
     const match = ftsPrefixQuery(query);
     if (match === null || limit < 1) {
       return {
@@ -105,6 +106,7 @@ export class GlobalDiscoveryReadModel {
         evaluatedAtMs: this.nowMs(),
         limit,
         deadlineMs,
+        signal,
       });
       const current = this.readEligibleCognitions(selection);
       if (current === null) throw new ContextIndexStale();
@@ -113,6 +115,7 @@ export class GlobalDiscoveryReadModel {
         retrievalTrace: selection.retrievalTrace,
         candidates: current.candidates,
         deadlineMs,
+        signal,
         recheck: async () => this.selectionStillCurrent(selection, current.candidates),
       });
       if (!this.selectionStillCurrent(selection, current.candidates)) throw new ContextIndexStale();

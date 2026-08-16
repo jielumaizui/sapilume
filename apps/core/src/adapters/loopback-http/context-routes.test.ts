@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { request as requestHttp } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -60,7 +61,7 @@ const modelTransport: ModelTransport = async (_url, init) => {
   }), { status: 200, headers: { 'content-type': 'application/json' } });
 };
 
-async function fixture() {
+async function fixture(transport: ModelTransport = modelTransport) {
   const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-evidence-answer-http-'));
   tempDirectories.push(dataDir);
   const uiDir = join(dataDir, 'ui');
@@ -70,7 +71,7 @@ async function fixture() {
   const core = await startCore({
     dataDir, uiDir, platform, port: await freePort(), autoOpen: false,
     codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
-    modelTransport,
+    modelTransport: transport,
   });
   running.push(core);
   const profile = await core.stack.modelProfiles.saveModelProfile({
@@ -108,6 +109,42 @@ async function fixture() {
 }
 
 describe('Evidence Answer qualification routes', () => {
+  it('propagates a disconnected HTTP request into the active qualification model call', async () => {
+    let waitForAbort = false;
+    let started!: () => void;
+    const modelCallStarted = new Promise<void>((resolve) => { started = resolve; });
+    let activeSignal: AbortSignal | undefined;
+    const transport: ModelTransport = async (url, init) => {
+      if (!waitForAbort) return modelTransport(url, init);
+      activeSignal = init.signal;
+      started();
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => {
+          reject(new DOMException('aborted', 'AbortError'));
+        }, { once: true });
+      });
+    };
+    const { core, commandHeaders } = await fixture(transport);
+    waitForAbort = true;
+    const request = requestHttp({
+      host: '127.0.0.1', port: core.port,
+      path: '/api/v1/evidence-answer/qualification', method: 'POST',
+      headers: commandHeaders,
+    });
+    const requestClosed = new Promise<void>((resolve, reject) => {
+      request.once('error', (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ECONNRESET') reject(error);
+      });
+      request.once('close', resolve);
+    });
+    request.end(JSON.stringify({ modelIdentityKind: 'IMMUTABLE_REVISION' }));
+    await modelCallStarted;
+    request.destroy();
+
+    await vi.waitFor(() => expect(activeSignal?.aborted).toBe(true));
+    await requestClosed;
+  });
+
   it('keeps authentication, CSRF and synthetic qualification on the real composition path', async () => {
     const { core, readHeaders, commandHeaders } = await fixture();
     const unauthorized = await http({

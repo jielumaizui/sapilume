@@ -9,11 +9,11 @@ const encoder = new TextEncoder();
 
 type DiscoveryRouteContext = VerticalRouteContext<
   'cognitionLexicalIndex' | 'globalDiscoveryReadModel' | 'readModelStatus',
-  'requireWebSession'
+  'requireWebSession' | 'requestSignal'
 >;
 
 export function registerDiscoveryRoutes(context: DiscoveryRouteContext): void {
-  const { app, options, requireWebSession, sendError } = context;
+  const { app, options, requireWebSession, requestSignal, sendError } = context;
 
   app.get('/api/v1/search', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
@@ -23,7 +23,11 @@ export function registerDiscoveryRoutes(context: DiscoveryRouteContext): void {
       limit: z.coerce.number().int().min(1).max(20).default(8),
     }).strict().safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'SEARCH_QUERY_INVALID');
-    const results = await options.globalDiscoveryReadModel.search(parsed.data.q, parsed.data.limit);
+    const results = await options.globalDiscoveryReadModel.search(
+      parsed.data.q,
+      parsed.data.limit,
+      requestSignal(request),
+    );
     const { cognitionRetrieval, evidenceAnswer, ...groups } = results;
     return GlobalSearchResponseSchema.parse({
       query: parsed.data.q,

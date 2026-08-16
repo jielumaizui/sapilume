@@ -48,6 +48,7 @@ interface ConnectorRouteContext {
   readonly options: ConnectorRouteOptions;
   readonly checkConnectorBootstrap: (request: FastifyRequest, reply: FastifyReply) => boolean;
   readonly checkContractVersion: (request: FastifyRequest, reply: FastifyReply) => boolean;
+  readonly requestSignal: (request: FastifyRequest) => AbortSignal;
   readonly sendError: (
     reply: FastifyReply,
     statusCode: number,
@@ -61,6 +62,7 @@ export function registerConnectorRoutes({
   options,
   checkConnectorBootstrap,
   checkContractVersion,
+  requestSignal,
   sendError,
 }: ConnectorRouteContext): void {
   // Internal connector bootstrap routes: no user content, gated by the
@@ -232,7 +234,7 @@ export function registerConnectorRoutes({
     const token = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
     try {
       return ContextDeliveryResponseSchema.parse(
-        await options.agentGateway.handleContextDelivery(parsed.data, token),
+        await options.agentGateway.handleContextDelivery(parsed.data, token, requestSignal(request)),
       );
     } catch (error) {
       if (error instanceof AgentBindingInvalid) {

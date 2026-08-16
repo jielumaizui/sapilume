@@ -77,6 +77,7 @@ export class OpenAiCompatibleRerankerAdapter implements RerankerModelPort {
       this.config,
       { model: this.config.modelId, query: input.query, candidates: input.candidates },
       options,
+      null,
     ));
     if (!envelope.success) {
       throw new CognitionModelPermanentFailure(

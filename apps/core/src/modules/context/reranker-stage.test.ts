@@ -10,7 +10,10 @@ import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.j
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
-import { CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
+import {
+  CognitionModelTransientFailure,
+  type CognitionModelCallOptions,
+} from '../cognition/cognition-model-port.js';
 import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import {
@@ -54,7 +57,7 @@ describe('RerankerStage exact-purpose InputCut', () => {
   const recheckEligibility = vi.fn(async () => eligibilityCurrent);
   const rerank = vi.fn(async ({ candidates: inputs }: {
     candidates: readonly { alias: string; text: string }[];
-  }) =>
+  }, _options: CognitionModelCallOptions) =>
     inputs.map(({ alias }) => alias).reverse());
 
   beforeEach(() => {
@@ -120,10 +123,11 @@ describe('RerankerStage exact-purpose InputCut', () => {
     wallNowMs: () => 100,
   });
 
-  const rerankSelection = (overrides: { deadlineMs?: number } = {}) => stage().rerank({
+  const rerankSelection = (overrides: { deadlineMs?: number; signal?: AbortSignal } = {}) => stage().rerank({
     selection: selection(),
     queryText: 'which preference applies?',
     deadlineMs: overrides.deadlineMs ?? 1_000,
+    signal: overrides.signal ?? new AbortController().signal,
     recheckEligibility,
   });
 
@@ -152,7 +156,8 @@ describe('RerankerStage exact-purpose InputCut', () => {
 
   it('reorders only the exact local candidate cut under an exact RERANK grant', async () => {
     const grant = grantRerank();
-    const result = await rerankSelection();
+    const signal = new AbortController().signal;
+    const result = await rerankSelection({ signal });
 
     expect(result.candidateRefs.map(({ revisionId }) => revisionId))
       .toEqual(['revision-2', 'revision-1']);
@@ -171,6 +176,7 @@ describe('RerankerStage exact-purpose InputCut', () => {
     const wire = rerank.mock.calls[0]![0];
     expect(wire.candidates.map(({ text }) => text)).toEqual(['first', 'second']);
     expect(JSON.stringify(wire)).not.toMatch(/revision-|cognition-|source-|permission|deletion|provenance/iu);
+    expect(rerank.mock.calls[0]![1].signal).toBe(signal);
   });
 
   it('discards a remote order when its exact grant drifts in flight', async () => {

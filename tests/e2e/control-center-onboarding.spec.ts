@@ -3,6 +3,7 @@ import {
   createHttpServer,
   expect,
   expectGardenHealthy,
+  expectNoSeriousAccessibilityViolations,
   freePort,
   htmlLang,
   navigateTo,
@@ -383,6 +384,68 @@ test('global search explains a discarded stale Reranker result while preserving 
   await expect(page.getByRole('status').filter({
     hasText: 'Rerank eligibility changed; the remote result was discarded and the local order is preserved.',
   })).toBeVisible();
+  await context.close();
+});
+
+test('global search renders a cited Evidence Answer as an accessible real DOM surface', async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  await page.route((url) => url.pathname === '/api/v1/search', async (route) => {
+    const fetched = await routeFetchViaPage(page, route);
+    const body = fetched.body as {
+      groups: { cognitions: unknown[] };
+      cognitionRetrieval: { state: string; trace: unknown };
+      evidenceAnswer: unknown;
+    };
+    body.groups.cognitions = [{
+      id: 'cognition-evidence-answer', title: 'Grounded orchard fact', detail: 'WorldClaim',
+      occurredAtMs: 1,
+      evidenceSpans: [{
+        evidenceSpanId: 'span-evidence-answer', sourceRevisionId: 'source-revision-evidence-answer',
+        sourceId: 'source-evidence-answer', revisionSeq: 1, fragmentOrdinal: 0,
+        role: 'DOCUMENT', linkRole: 'BASIS', linkOrdinal: 0,
+        startUtf8Byte: 0, endUtf8Byte: 29, quoteSha256: 'a'.repeat(64),
+        lineStart: 1, lineEnd: 1,
+      }],
+    }];
+    body.cognitionRetrieval = {
+      state: 'CURRENT',
+      trace: {
+        evaluatedAtMs: 1, cognitionWatermark: '1', contextWatermark: 1,
+        eligibilityDigest: 'b'.repeat(64), deletionGeneration: 0, eligibleCount: 1,
+        rejectionCounts: {
+          DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0,
+          NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
+        },
+        lexicalCandidateCount: 1, lexicalState: 'USED',
+        vectorCandidateCount: 0, vectorState: 'DISABLED_INDEX', vectorReceipt: null,
+        relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES',
+        rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE', rerankReceipt: null,
+      },
+    };
+    body.evidenceAnswer = {
+      kind: 'ANSWER',
+      claims: [{ text: 'The orchard has three trees.', evidenceSpanIds: ['span-evidence-answer'] }],
+      qualificationId: 'qualification-evidence-answer', bindingDigest: 'c'.repeat(64),
+      retrievalMode: 'L1V0N0R0', permissionId: 'permission-evidence-answer',
+      permissionGeneration: 1,
+    };
+    await route.fulfill({
+      status: fetched.status,
+      contentType: 'application/json',
+      body: JSON.stringify(body),
+    });
+  }, { times: 1 });
+
+  await page.getByRole('searchbox', { name: 'Global search' }).fill('orchard');
+  await expect(page.getByText('The orchard has three trees.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open evidence 1', exact: true })).toBeVisible();
+  await expectNoSeriousAccessibilityViolations(page, 'Evidence Answer');
   await context.close();
 });
 

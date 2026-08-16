@@ -37,7 +37,7 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
   async select(
     input: Parameters<ContextCandidateSelectorPort['select']>[0],
   ): Promise<ContextCandidateSelection> {
-    const vector = await this.prepareVector(input.queryText, input.deadlineMs);
+    const vector = await this.prepareVector(input.queryText, input.deadlineMs, input.signal);
     const workerInput = {
       consumer: 'CONTEXT',
       userId: input.userId,
@@ -50,7 +50,12 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
       vectorState: vector.state,
       vectorQuery: vector.prepared,
     } satisfies RetrievalWorkerSelectionInput;
-    return this.rerank(workerInput, await this.dependencies.worker.select(workerInput), input.queryText);
+    return this.rerank(
+      workerInput,
+      await this.dependencies.worker.select(workerInput),
+      input.queryText,
+      input.signal,
+    );
   }
 
   async search(input: {
@@ -59,9 +64,10 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
     readonly evaluatedAtMs: number;
     readonly limit: number;
     readonly deadlineMs: number;
+    readonly signal: AbortSignal;
   }): Promise<ContextCandidateSelection> {
     const queryText = input.queryText.slice(0, MAX_QUERY_CHARS);
-    const vector = await this.prepareVector(queryText, input.deadlineMs);
+    const vector = await this.prepareVector(queryText, input.deadlineMs, input.signal);
     const workerInput = {
       consumer: 'GLOBAL_SEARCH',
       userId: input.userId,
@@ -72,14 +78,19 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
       vectorState: vector.state,
       vectorQuery: vector.prepared,
     } satisfies RetrievalWorkerSelectionInput;
-    return this.rerank(workerInput, await this.dependencies.worker.select(workerInput), queryText);
+    return this.rerank(
+      workerInput,
+      await this.dependencies.worker.select(workerInput),
+      queryText,
+      input.signal,
+    );
   }
 
   close(): Promise<void> {
     return this.dependencies.worker.close();
   }
 
-  private async prepareVector(queryText: string, deadlineMs: number) {
+  private async prepareVector(queryText: string, deadlineMs: number, signal: AbortSignal) {
     const remainingMs = deadlineMs - this.dependencies.deadlineNowMs();
     if (remainingMs <= QUERY_CHILD_RESERVE_MS) {
       return {
@@ -90,7 +101,7 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
     return this.dependencies.embeddingQuery.prepare({
       queryText,
       deadlineMs: this.dependencies.wallNowMs() + remainingMs - QUERY_CHILD_RESERVE_MS,
-      signal: new AbortController().signal,
+      signal,
     });
   }
 
@@ -98,11 +109,13 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
     workerInput: RetrievalWorkerSelectionInput,
     selection: Parameters<RerankerPort['rerank']>[0]['selection'],
     queryText: string,
+    signal: AbortSignal,
   ): ReturnType<RerankerPort['rerank']> {
     return this.dependencies.reranker.rerank({
       selection,
       queryText,
       deadlineMs: workerInput.deadlineMs,
+      signal,
       recheckEligibility: () => workerInput.consumer === 'CONTEXT'
         ? this.dependencies.worker.recheck({
           consumer: 'CONTEXT',

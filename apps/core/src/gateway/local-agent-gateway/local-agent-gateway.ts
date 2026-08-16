@@ -181,8 +181,9 @@ export class LocalAgentGateway {
   handleContextDelivery(
     request: ContextDeliveryRequest,
     presentedSecret: string | undefined,
+    signal: AbortSignal,
   ): Promise<ContextDeliveryResponse> {
-    return this.contextExchange.deliver(request, presentedSecret);
+    return this.contextExchange.deliver(request, presentedSecret, signal);
   }
 
   handleContextReplay(

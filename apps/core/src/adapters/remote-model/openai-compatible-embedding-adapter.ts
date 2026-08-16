@@ -75,6 +75,7 @@ export class OpenAiCompatibleEmbeddingAdapter implements EmbeddingModelPort {
         this.config,
         { model: this.config.modelId, input: [input], encoding_format: 'float' },
         options,
+        null,
       ),
     );
     if (!envelope.success) {

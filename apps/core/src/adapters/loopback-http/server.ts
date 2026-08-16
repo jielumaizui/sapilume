@@ -109,7 +109,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   const requestGate = options.requestGate ?? new RequestQuiescenceGate();
   const requestAbortControllers = new Map<
     string,
-    { controller: AbortController; onAborted: () => void }
+    { controller: AbortController; removeListeners: () => void }
   >();
   const uiRoot = resolve(options.uiDir);
   const canonicalHost = `${options.canonicalHostname}:${options.port}`.toLowerCase();
@@ -151,26 +151,35 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   const releaseRequestLease = (request: FastifyRequest): void => {
     const tracked = requestAbortControllers.get(request.id);
     if (tracked !== undefined) {
-      request.raw.off('aborted', tracked.onAborted);
+      tracked.removeListeners();
       requestAbortControllers.delete(request.id);
     }
     requestGate.leave(request.id);
   };
+  const requestSignal = (request: FastifyRequest): AbortSignal => {
+    const tracked = requestAbortControllers.get(request.id);
+    if (tracked === undefined) throw new Error('request cancellation scope is unavailable');
+    return tracked.controller.signal;
+  };
 
-  app.addHook('onRequest', async (request) => {
+  app.addHook('onRequest', async (request, reply) => {
     // Progress is in-memory composition state and must remain observable while
     // restore has quiesced every database-backed request.
     if (requestPath(request) === '/api/v1/backup/status') return;
     const controller = new AbortController();
-    const onAborted = (): void => {
-      // Abort only cancels a request that is still waiting to enter. Fastify
-      // lets an already-running handler finish after the client disconnects;
-      // releasing that lease here would let restore close its SQLite handle
-      // underneath the still-running handler.
-      controller.abort();
+    const onDisconnected = (): void => {
+      // Cancellation reaches both a request waiting at the gate and an active
+      // handler. The lease stays held until onSend so restore cannot close the
+      // SQLite handle while that handler unwinds.
+      if (!reply.raw.writableEnded) controller.abort();
     };
-    requestAbortControllers.set(request.id, { controller, onAborted });
-    request.raw.once('aborted', onAborted);
+    const removeListeners = (): void => {
+      request.raw.off('aborted', onDisconnected);
+      reply.raw.off('close', onDisconnected);
+    };
+    requestAbortControllers.set(request.id, { controller, removeListeners });
+    request.raw.once('aborted', onDisconnected);
+    reply.raw.once('close', onDisconnected);
     try {
       await requestGate.enter(request.id, controller.signal);
     } catch (error) {
@@ -299,6 +308,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     checkConnectorBootstrap,
     checkContractVersion,
     sendError,
+    requestSignal,
   });
 
 
@@ -309,6 +319,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     webSessionToken,
     sessionPayload,
     requireWebSession,
+    requestSignal,
     runRestoreExclusive: (requestId, operation) =>
       requestGate.runExclusive(requestId, operation),
     sendError,

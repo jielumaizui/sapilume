@@ -75,6 +75,7 @@ export class RerankerStage {
     readonly selection: PreRerankCandidateSelection;
     readonly queryText: string;
     readonly deadlineMs: number;
+    readonly signal: AbortSignal;
     readonly recheckEligibility: () => Promise<boolean>;
   }): Promise<ContextCandidateSelection> {
     if (input.selection.candidateRefs.length === 0) {
@@ -141,7 +142,7 @@ export class RerankerStage {
           text: candidate.statement,
         })),
       }, {
-        signal: new AbortController().signal,
+        signal: input.signal,
         deadlineMs: this.dependencies.wallNowMs() + Math.min(
           profile.limits.timeoutMs,
           remainingMs - FINAL_RECHECK_RESERVE_MS,

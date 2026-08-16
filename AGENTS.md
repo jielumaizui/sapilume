@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：P2-01、P2-02A—02D、P2-03A—03E 与 P2-04A—04D 已闭合；P2-04D 以 Context-owned 单一 Evidence Answer stage 交付 content-free qualification、exact remote grant、opaque packaged spans、逐 claim citation、abstain 与最终 owner/binding recheck，Search/Context/UI 共用同一合同且不复制 quote 或 canonical JSON，下一依赖切片 P2-04E 尚未开始。当前 standing：`P2_04D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0026 / CONNECTOR_V13`。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；实际 reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
+> 当前活动状态：P2-01、P2-02A—02D、P2-03A—03E 与 P2-04A—04E 已闭合；P2-04E 里程碑审核完成 request-scoped cancellation、统一序列化输入预算、自动派生性能/mutation 分母、Evidence Answer DOM/a11y 与本地性能验证，并删除失效 UI 分支和假绿测试。下一依赖切片 P2-05A 尚未开始。当前 standing：`P2_04E_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0026 / CONNECTOR_V13`。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；实际 reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
 
 ## 权威输入
 
@@ -17,7 +17,7 @@
 
 ## 当前实施边界
 
-- P2 产品实施已恢复并按 v4 计划推进：P2-01、P2-02A—02D、P2-03A—03E 与 P2-04A—04D 已闭合；下一依赖切片 P2-04E 尚未开始。每个问题先冻结完整分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
+- P2 产品实施已恢复并按 v4 计划推进：P2-01、P2-02A—02D、P2-03A—03E 与 P2-04A—04E 已闭合；下一依赖切片 P2-05A 尚未开始。每个问题先冻结完整分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
 - v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；首轮九 Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
 - 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。
 - 旧 P1-F0/F1 已完成记录只作能力与回归分母，见 `docs/f1-execution-record.md`；不是当前 schema 或治理入口。

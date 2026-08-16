@@ -185,8 +185,12 @@ describe('global AgentRuntime repository', () => {
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const deterministic = new DeterministicContextPort('context');
+    let preparedSignal: AbortSignal | undefined;
     const deadlineContext: ContextPort = {
-      prepare: (request) => deterministic.prepare(request),
+      prepare: (request) => {
+        preparedSignal = request.signal;
+        return deterministic.prepare(request);
+      },
       commit: () => { throw new ContextDeadlineExceeded(); },
       readFrozen: (input) => deterministic.readFrozen(input),
       explanationSummary: (input) => deterministic.explanationSummary(input),
@@ -202,6 +206,7 @@ describe('global AgentRuntime repository', () => {
       1_500,
     );
 
+    const signal = new AbortController().signal;
     const result = await runtime.beginTurnAndDeliverContext({
       turnId: 'timeout-turn',
       userId: 'user-1',
@@ -214,9 +219,11 @@ describe('global AgentRuntime repository', () => {
       deletionGenerationObserved: 0,
       taskText: 'deadline test',
       currentCwd: null,
+      signal,
     }, () => 'ALLOWED');
 
     expect(result).toMatchObject({ transient: true, outcome: 'TIMEOUT' });
+    expect(preparedSignal).toBe(signal);
     const unavailableContext: ContextPort = {
       ...deadlineContext,
       prepare: () => Promise.reject(new ContextSelectionUnavailable()),
@@ -238,6 +245,7 @@ describe('global AgentRuntime repository', () => {
       deletionGenerationObserved: 0,
       taskText: 'worker fault test',
       currentCwd: null,
+      signal: new AbortController().signal,
     }, () => 'ALLOWED');
     expect(unavailableResult).toMatchObject({
       delivery: { outcome: 'UNAVAILABLE', contextPackIdentity: null },
@@ -258,6 +266,7 @@ describe('global AgentRuntime repository', () => {
       deletionGenerationObserved: 0,
       taskText: 'no-pack deadline test',
       currentCwd: null,
+      signal: new AbortController().signal,
     }, () => 'ALLOWED');
     expect(noPackResult).toMatchObject({ transient: true, outcome: 'TIMEOUT' });
     for (const table of [
@@ -314,6 +323,7 @@ describe('global AgentRuntime repository', () => {
       deletionGenerationObserved: 0,
       taskText: 'same turn',
       currentCwd: null,
+      signal: new AbortController().signal,
     } as const;
 
     const first = runtime.beginTurnAndDeliverContext(input, () => 'ALLOWED');

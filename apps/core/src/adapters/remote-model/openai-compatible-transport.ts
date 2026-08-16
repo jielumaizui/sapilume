@@ -9,6 +9,7 @@ import {
   CognitionModelTransientFailure,
   type CognitionModelCallOptions,
 } from '../../modules/cognition/cognition-model-port.js';
+import { estimateModelInputTokens } from '../../support/model-token-estimate.js';
 
 /** The outbound seam; production uses global fetch, tests inject a bounded fake. */
 export type ModelTransport = (url: string, init: {
@@ -126,6 +127,7 @@ export async function postOpenAiCompatibleJson(
   config: OpenAiCompatibleTransportConfig,
   body: unknown,
   options: CognitionModelCallOptions,
+  inputBudgetTokens: number | null,
 ): Promise<unknown> {
   assertOpenAiCompatibleTransportConfig(config);
   if (options.signal.aborted) throw new CognitionModelCallAborted();
@@ -134,6 +136,16 @@ export async function postOpenAiCompatibleJson(
     throw new CognitionModelTransientFailure(
       'MODEL_REQUEST_TIMEOUT',
       'the model call deadline has passed',
+    );
+  }
+  const serializedBody = JSON.stringify(body);
+  if (
+    inputBudgetTokens !== null &&
+    estimateModelInputTokens(Buffer.byteLength(serializedBody, 'utf8')) > inputBudgetTokens
+  ) {
+    throw new CognitionModelPermanentFailure(
+      'MODEL_INPUT_TOO_LARGE',
+      'the serialized model request exceeded the configured input budget',
     );
   }
 
@@ -151,7 +163,7 @@ export async function postOpenAiCompatibleJson(
     const response = await transport(config.endpointUrl, {
       method: 'POST',
       headers,
-      body: JSON.stringify(body),
+      body: serializedBody,
       signal: controller.signal,
       redirect: 'manual',
     });

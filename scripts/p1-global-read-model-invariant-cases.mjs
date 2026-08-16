@@ -195,6 +195,33 @@ test('P1R-09 mutations fail for incomplete aggregate performance or a missing Ga
   missingQuality['package.json'] = JSON.stringify(missingQualityDefinition);
   assert.match(failures(missingQuality).join('\n'), /aggregate runner/);
 
+  const missingEvidenceAnswer = p1r09Fixture();
+  const missingEvidenceAnswerDefinition = JSON.parse(missingEvidenceAnswer['package.json']);
+  missingEvidenceAnswerDefinition.scripts['test:performance'] = missingEvidenceAnswerDefinition.scripts[
+    'test:performance'
+  ].replace(' && pnpm test:performance:p2-evidence-answer', '');
+  missingEvidenceAnswer['package.json'] = JSON.stringify(missingEvidenceAnswerDefinition);
+  assert.match(failures(missingEvidenceAnswer).join('\n'), /aggregate runner/);
+
+  const extended = p1r09Fixture();
+  const extendedDefinition = JSON.parse(extended['package.json']);
+  extendedDefinition.scripts['test:performance:p2-future'] = 'future';
+  extendedDefinition.scripts['test:performance'] += ' && pnpm test:performance:p2-future';
+  extended['package.json'] = JSON.stringify(extendedDefinition);
+  assert.deepEqual(failures(extended), []);
+
+  const omittedDefinedChild = p1r09Fixture();
+  const omittedDefinedChildDefinition = JSON.parse(omittedDefinedChild['package.json']);
+  omittedDefinedChildDefinition.scripts['test:performance:p2-future'] = 'future';
+  omittedDefinedChild['package.json'] = JSON.stringify(omittedDefinedChildDefinition);
+  assert.match(failures(omittedDefinedChild).join('\n'), /aggregate runner/);
+
+  const unknownChild = p1r09Fixture();
+  const unknownChildDefinition = JSON.parse(unknownChild['package.json']);
+  unknownChildDefinition.scripts['test:performance'] += ' && pnpm test:performance:p2-missing';
+  unknownChild['package.json'] = JSON.stringify(unknownChildDefinition);
+  assert.match(failures(unknownChild).join('\n'), /aggregate runner/);
+
   const oldDefault = p1r09Fixture();
   const oldDefinition = JSON.parse(oldDefault['package.json']);
   oldDefinition.scripts['test:performance'] = 'pnpm test:performance:p1-global:backup-large';

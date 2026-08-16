@@ -24,6 +24,39 @@ const preRerankSelection = (): PreRerankCandidateSelection => ({
 });
 
 describe('HybridRetrievalSelector shared Reranker composition', () => {
+  it('passes one caller cancellation identity through both remote child stages', async () => {
+    const signal = new AbortController().signal;
+    const prepare = vi.fn(async () => ({ state: 'DISABLED_INDEX' as const, prepared: null }));
+    const rerank = vi.fn(async ({ selection }: { selection: PreRerankCandidateSelection }) => ({
+      ...selection,
+      retrievalTrace: {
+        ...selection.retrievalTrace,
+        rerankCandidateCount: 0,
+        rerankState: 'DISABLED_PROFILE' as const,
+        rerankReceipt: null,
+      },
+    }));
+    const selector = new HybridRetrievalSelector({
+      worker: {
+        select: async () => preRerankSelection(),
+        recheck: async () => true,
+        close: async () => undefined,
+      },
+      embeddingQuery: { prepare },
+      reranker: { rerank },
+      deadlineNowMs: () => 0,
+      wallNowMs: () => 100,
+    });
+
+    await selector.search({
+      userId: 'user-1', queryText: 'search query', evaluatedAtMs: 10,
+      limit: 20, deadlineMs: 1_000, signal,
+    });
+
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ signal }));
+    expect(rerank).toHaveBeenCalledWith(expect.objectContaining({ signal }));
+  });
+
   it('routes both Context and global Search through the same post-worker Reranker stage', async () => {
     const workerSelect = vi.fn(async () => preRerankSelection());
     const workerRecheck = vi.fn(async () => true);
@@ -53,11 +86,11 @@ describe('HybridRetrievalSelector shared Reranker composition', () => {
     await selector.select({
       userId: 'user-1', agentRegistrationId: 'agent-1', contextPermissionGeneration: 1,
       queryText: 'context query', terms: ['context'], evaluatedAtMs: 10,
-      limit: 20, deadlineMs: 1_000,
+      limit: 20, deadlineMs: 1_000, signal: new AbortController().signal,
     });
     await selector.search({
       userId: 'user-1', queryText: 'search query', evaluatedAtMs: 10,
-      limit: 20, deadlineMs: 1_000,
+      limit: 20, deadlineMs: 1_000, signal: new AbortController().signal,
     });
 
     expect(workerSelect).toHaveBeenNthCalledWith(1, expect.objectContaining({ consumer: 'CONTEXT' }));

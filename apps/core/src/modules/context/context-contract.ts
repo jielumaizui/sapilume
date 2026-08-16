@@ -52,6 +52,8 @@ export interface ContextRequest {
   readonly taskText: string;
   /** Absolute monotonic deadline; transient and excluded from pack identity. */
   readonly deadlineMs: number;
+  /** Request-scoped cancellation identity; transient and never persisted. */
+  readonly signal: AbortSignal;
   readonly contextPermissionGeneration: number;
   readonly deletionGenerationObserved: number;
 }
@@ -216,6 +218,7 @@ export interface ContextCandidateSelectorPort {
     readonly evaluatedAtMs: number;
     readonly limit: number;
     readonly deadlineMs: number;
+    readonly signal: AbortSignal;
   }): Promise<ContextCandidateSelection>;
   close(): Promise<void>;
 }
@@ -278,7 +281,7 @@ export interface PreparedContextPack {
   /** Stable identity of this frozen request; deliberately excludes taskText. */
   readonly requestIdentity: string;
   readonly runId: string;
-  readonly request: Omit<ContextRequest, 'taskText' | 'currentCwd' | 'deadlineMs'>;
+  readonly request: Omit<ContextRequest, 'taskText' | 'currentCwd' | 'deadlineMs' | 'signal'>;
   /** One frozen domain-time coordinate used for every eligibility decision. */
   readonly evaluatedAtMs: number;
   /** Transient build deadline; repository adapters must never persist it. */
@@ -364,6 +367,7 @@ export interface ContextPort {
   latestPackForCognition(cognitionId: string): string | null;
   qualifyEvidenceAnswer(input: {
     readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
+    readonly signal: AbortSignal;
   }): Promise<EvidenceQaQualificationStatus>;
   evidenceAnswerQualificationStatus(): EvidenceQaQualificationStatus;
   close(): Promise<void>;
@@ -379,9 +383,13 @@ export interface ContextDependencies {
       readonly retrievalTrace: LiveRetrievalTrace;
       readonly candidates: readonly PackagedContextCandidate[];
       readonly deadlineMs: number;
+      readonly signal: AbortSignal;
       readonly recheck: () => Promise<boolean>;
     }): Promise<EvidenceAnswer>;
-    qualify(input: { readonly modelIdentityKind: EvidenceAnswerModelIdentityKind }): Promise<void>;
+    qualify(input: {
+      readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
+      readonly signal: AbortSignal;
+    }): Promise<void>;
     status(): EvidenceQaQualificationStatus;
     isCurrent(answer: EvidenceAnswer): boolean;
   };

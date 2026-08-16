@@ -11,10 +11,10 @@ import {
   CognitionModelTransientFailure,
 } from '../../modules/cognition/cognition-model-port.js';
 
-type ContextRouteContext = VerticalRouteContext<'context', 'requireWebSession'>;
+type ContextRouteContext = VerticalRouteContext<'context', 'requireWebSession' | 'requestSignal'>;
 
 export function registerContextRoutes(context: ContextRouteContext): void {
-  const { app, options, requireWebSession, sendError } = context;
+  const { app, options, requireWebSession, requestSignal, sendError } = context;
 
   app.get('/api/v1/context-packs/:packId/explanation', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
@@ -71,7 +71,10 @@ export function registerContextRoutes(context: ContextRouteContext): void {
     const parsed = EvidenceAnswerQualificationCommandSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'EVIDENCE_ANSWER_QUALIFICATION_COMMAND_INVALID');
     try {
-      const status = await options.context.qualifyEvidenceAnswer(parsed.data);
+      const status = await options.context.qualifyEvidenceAnswer({
+        ...parsed.data,
+        signal: requestSignal(request),
+      });
       return EvidenceAnswerQualificationStatusResponseSchema.parse(status);
     } catch (error) {
       if (error instanceof CognitionModelCallAborted) return sendError(reply, 409, error.code);

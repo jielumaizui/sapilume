@@ -53,6 +53,7 @@ export class ContextExchangeCoordinator {
   async deliver(
     request: ContextDeliveryRequest,
     presentedSecret: string | undefined,
+    signal: AbortSignal,
   ): Promise<ContextDeliveryResponse> {
     const connection = this.dependencies.userControl.getPrimaryAgentConnection('codex');
     if (connection === null) throw this.dependencies.notSynced();
@@ -93,6 +94,7 @@ export class ContextExchangeCoordinator {
         deletionGenerationObserved: facts.deletionGeneration,
         taskText: request.taskText,
         currentCwd: request.cwdHint,
+        signal,
       }, () => this.commitDisposition({
         agentRegistrationId: connection.agentRegistrationId,
         connectorInstallationId: request.codexInstallationId,

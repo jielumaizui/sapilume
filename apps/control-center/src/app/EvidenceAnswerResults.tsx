@@ -49,8 +49,8 @@ export function EvidenceAnswerResults({
           <strong>{claim.text}</strong>
           <span>
             {claim.evidenceSpanIds.map((evidenceSpanId, citationIndex) => {
-              const target = targets.get(evidenceSpanId);
-              return target === undefined ? null : (
+              const target = targets.get(evidenceSpanId)!;
+              return (
                 <button
                   type="button"
                   key={evidenceSpanId}

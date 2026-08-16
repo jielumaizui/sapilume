@@ -31,6 +31,7 @@ const request = (overrides: Partial<ContextRequest> = {}): ContextRequest => ({
   currentCwd: '/must/not/persist',
   taskText: 'blue deployment policy',
   deadlineMs: 100,
+  signal: new AbortController().signal,
   contextPermissionGeneration: 3,
   deletionGenerationObserved: 0,
   ...overrides,
@@ -152,10 +153,12 @@ function harness(
   let ownerWatermark = '7';
   let nowMs = 1_700_000_000_000;
   let monotonicNowMs = 0;
+  let selectorSignal: AbortSignal | undefined;
   const context = new Context({
     repository: new SqliteContextRepository(database),
     selector: {
-      select: async () => {
+      select: async (input) => {
+        selectorSignal = input.signal;
         if (appliedWatermark !== ownerWatermark) throw new ContextIndexStale();
         return {
           cognitionWatermark: appliedWatermark,
@@ -306,6 +309,7 @@ function harness(
     },
     setNow: (value: number) => { nowMs = value; },
     setDeadlineNow: (value: number) => { monotonicNowMs = value; },
+    selectorSignal: () => selectorSignal,
   };
 }
 
@@ -315,6 +319,30 @@ afterEach(() => {
 });
 
 describe('global Context owner', () => {
+  it('keeps one request cancellation identity through selection and Evidence Answer', async () => {
+    const signal = new AbortController().signal;
+    let answerSignal: AbortSignal | undefined;
+    const evidenceAnswer: ContextDependencies['evidenceAnswer'] = {
+      answer: async (input) => {
+        answerSignal = input.signal;
+        return { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' };
+      },
+      qualify: async () => undefined,
+      status: () => ({
+        state: 'UNQUALIFIED', qualifiedModes: 0, executableModes: 1,
+        modelIdentityKind: null, expiresAtMs: null,
+      }),
+      isCurrent: () => true,
+    };
+    const prepared = harness(evidenceAnswer);
+    prepared.setRevisions([revision('cancellation')]);
+
+    await prepared.context.prepare(request({ signal }));
+
+    expect(prepared.selectorSignal()).toBe(signal);
+    expect(answerSignal).toBe(signal);
+  });
+
   it('persists cited answers and downgrades a stale qualification before delivery', async () => {
     let current = true;
     const answer = {

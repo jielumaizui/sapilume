@@ -1,8 +1,11 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/connector-contract';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  CONNECTOR_CONTRACT_VERSION,
+  type ContextDeliveryRequest,
+} from '@sapilume/contracts/connector-contract';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
@@ -108,6 +111,34 @@ describe('compareVersions', () => {
     expect(compareVersions('0.142.1', '0.142.0')).toBeGreaterThan(0);
     expect(compareVersions('1.0.0', '0.999.99')).toBeGreaterThan(0);
     expect(compareVersions('0.9.0', '0.10.0')).toBeLessThan(0);
+  });
+});
+
+describe('LocalAgentGateway Context cancellation', () => {
+  it('delegates the exact caller signal to the Context exchange coordinator', async () => {
+    const request: ContextDeliveryRequest = {
+      agentType: 'codex',
+      codexInstallationId: 'installation-1',
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'turn-1',
+      taskText: 'Review the canonical owner',
+      cwdHint: null,
+    };
+    const signal = new AbortController().signal;
+    const deliver = vi.fn().mockResolvedValue({
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      outcome: 'TIMEOUT',
+      contextText: null,
+      contextPackIdentity: null,
+      runId: null,
+      explanationSummary: null,
+    });
+    const gateway = Object.create(LocalAgentGateway.prototype) as LocalAgentGateway;
+    Reflect.set(gateway, 'contextExchange', { deliver });
+
+    await gateway.handleContextDelivery(request, 'binding-secret', signal);
+
+    expect(deliver).toHaveBeenCalledWith(request, 'binding-secret', signal);
   });
 });
 

@@ -32,6 +32,12 @@ export default defineConfig({
           functions: 100,
           lines: 100,
         },
+        'src/app/EvidenceAnswerResults.tsx': {
+          statements: 100,
+          branches: 100,
+          functions: 100,
+          lines: 100,
+        },
         'src/features/cognition-hive/CognitionMocPanel.tsx': {
           statements: 80,
           branches: 55,

@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CognitionModelPermanentFailure } from '../cognition/cognition-model-port.js';
+import {
+  CognitionModelPermanentFailure,
+  type CognitionModelCallOptions,
+} from '../cognition/cognition-model-port.js';
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
 import type { CognitionModelProfile } from '../user-control/user-control-contract.js';
 import type { EvidenceAnswerModelPort } from './evidence-answer-model-port.js';
@@ -53,6 +56,7 @@ const candidates = [{
     evidenceSpanId: 'span-1', quoteSha256: 'c'.repeat(64), quote: 'The orchard has three trees.',
   }],
 }];
+const callSignal = new AbortController().signal;
 
 class MemoryQualificationRepository implements EvidenceQaQualificationRepository {
   receipts: EvidenceQaQualificationReceipt[] = [];
@@ -126,25 +130,55 @@ function stage(input: {
 }
 
 describe('EvidenceAnswerStage qualification and answer boundary', () => {
+  it('uses one caller cancellation identity for the full qualification matrix and live answer', async () => {
+    const signal = new AbortController().signal;
+    const answer = vi.fn(async (
+      request: Parameters<EvidenceAnswerModelPort['answer']>[0],
+      _options: CognitionModelCallOptions,
+    ) => ({
+      output: request.question.includes('not stated')
+        ? { kind: 'ABSTAIN' as const, reasonCode: 'INSUFFICIENT_EVIDENCE' as const }
+        : {
+            kind: 'ANSWER' as const,
+            claims: [{ text: request.evidence[0]!.quote, citations: [request.evidence[0]!.alias] }],
+          },
+      providerModel: profile.modelId,
+      providerFingerprint: 'artifact-a',
+    }));
+    const { value } = stage({ adapter: model(answer) });
+
+    await value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal });
+    await value.answer({
+      question: 'How many trees?', retrievalTrace: trace, candidates, deadlineMs: 5_000,
+      recheck: async () => true, signal,
+    });
+
+    expect(answer).toHaveBeenCalled();
+    for (const call of answer.mock.calls) expect(call[1]?.signal).toBe(signal);
+    const qualificationDeadlines = answer.mock.calls.slice(0, -1)
+      .map((call) => call[1]?.deadlineMs);
+    expect(new Set(qualificationDeadlines).size).toBe(1);
+  });
+
   it('is evidence-list-only before qualification and never calls the model', async () => {
     const answer = vi.fn();
     const { value } = stage({ adapter: model(answer) });
     await expect(value.answer({
       question: 'How many trees?', retrievalTrace: trace, candidates, deadlineMs: 5_000,
-      recheck: async () => true,
+      signal: callSignal, recheck: async () => true,
     })).resolves.toMatchObject({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' });
     expect(answer).not.toHaveBeenCalled();
   });
 
   it('qualifies every currently executable retrieval mode, then maps opaque citations locally', async () => {
     const { value, repository } = stage();
-    await value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION' });
+    await value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: callSignal });
     expect(repository.receipts.map(({ retrievalMode }) => retrievalMode)).toEqual([
       'L0V0N0R0', 'L1V0N0R0', 'L1V0N1R0',
     ]);
     const result = await value.answer({
       question: 'How many trees?', retrievalTrace: trace, candidates, deadlineMs: 5_000,
-      recheck: async () => true,
+      signal: callSignal, recheck: async () => true,
     });
     expect(result).toEqual(expect.objectContaining({
       kind: 'ANSWER',
@@ -168,19 +202,19 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
 
     await expect(stage({
       adapter: model(answer), profiles: () => [currentProfile],
-    }).value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION' }))
+    }).value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: callSignal }))
       .rejects.toMatchObject({ code: 'MODEL_PROFILE_SNAPSHOT_STALE' });
     expect(answer).toHaveBeenCalledOnce();
   });
 
   it('keeps qualification separate from the exact real-content DataUse grant', async () => {
     const repository = new MemoryQualificationRepository();
-    await stage({ repository }).value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION' });
+    await stage({ repository }).value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: callSignal });
     const answer = vi.fn();
     const { value } = stage({ repository, granted: false, adapter: model(answer) });
     await expect(value.answer({
       question: 'How many trees?', retrievalTrace: trace, candidates, deadlineMs: 5_000,
-      recheck: async () => true,
+      signal: callSignal, recheck: async () => true,
     })).resolves.toMatchObject({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'PERMISSION_REQUIRED' });
     expect(answer).not.toHaveBeenCalled();
   });
@@ -197,7 +231,7 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
       providerFingerprint: 'artifact-a',
     }));
     const { value } = stage({ adapter: model(answer) });
-    await value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION' });
+    await value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: callSignal });
     answer.mockClear();
     const recheck = vi.fn()
       .mockResolvedValueOnce(true)
@@ -205,7 +239,7 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
       .mockResolvedValueOnce(false);
     await expect(value.answer({
       question: 'How many trees?', retrievalTrace: trace, candidates, deadlineMs: 5_000,
-      recheck,
+      signal: callSignal, recheck,
     })).resolves.toMatchObject({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' });
     expect(answer).toHaveBeenCalledOnce();
     expect(recheck).toHaveBeenCalledTimes(3);
@@ -213,7 +247,7 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
 
   it('drops a late result after exact permission revocation', async () => {
     const repository = new MemoryQualificationRepository();
-    await stage({ repository }).value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION' });
+    await stage({ repository }).value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: callSignal });
     let granted = true;
     const adapter = model(async (request) => {
       granted = false;
@@ -228,7 +262,7 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
     });
     await expect(stage({ repository, granted: () => granted, adapter }).value.answer({
       question: 'How many trees?', retrievalTrace: trace, candidates, deadlineMs: 5_000,
-      recheck: async () => true,
+      signal: callSignal, recheck: async () => true,
     })).resolves.toMatchObject({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' });
   });
 
@@ -243,7 +277,7 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
       create: vi.fn(), delete: vi.fn(), read: vi.fn(async () => 'secret'),
     };
     await stage({ repository, activeProfile: securedProfile, credentials: availableCredentials })
-      .value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION' });
+      .value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: callSignal });
     let granted = true;
     const answer = vi.fn(async (request: Parameters<EvidenceAnswerModelPort['answer']>[0]) => ({
       output: {
@@ -266,7 +300,7 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
       granted: () => granted, adapter: model(answer),
     }).value.answer({
       question: 'How many trees?', retrievalTrace: trace, candidates, deadlineMs: 5_000,
-      recheck: async () => true,
+      signal: callSignal, recheck: async () => true,
     })).resolves.toMatchObject({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' });
     expect(answer).not.toHaveBeenCalled();
   });
@@ -288,7 +322,7 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
     await stage({
       repository, activeProfile: securedProfile, vectorBinding,
       credentials: { create: vi.fn(), delete: vi.fn(), read: vi.fn(async () => 'secret') },
-    }).value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION' });
+    }).value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: callSignal });
     const answer = vi.fn();
     const vectorTrace = {
       ...trace,
@@ -313,7 +347,7 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
       adapter: model(answer),
     }).value.answer({
       question: 'How many trees?', retrievalTrace: vectorTrace, candidates,
-      deadlineMs: 5_000, recheck: async () => true,
+      deadlineMs: 5_000, signal: callSignal, recheck: async () => true,
     })).resolves.toMatchObject({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' });
     expect(answer).not.toHaveBeenCalled();
   });
@@ -328,7 +362,7 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
     await stage({
       repository, activeProfile: securedProfile,
       credentials: { create: vi.fn(), delete: vi.fn(), read: vi.fn(async () => 'secret') },
-    }).value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION' });
+    }).value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: callSignal });
     const keychainFailure = new Error('keychain unavailable');
 
     await expect(stage({
@@ -336,13 +370,13 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
       credentials: { create: vi.fn(), delete: vi.fn(), read: vi.fn(async () => { throw keychainFailure; }) },
     }).value.answer({
       question: 'How many trees?', retrievalTrace: trace, candidates, deadlineMs: 5_000,
-      recheck: async () => true,
+      signal: callSignal, recheck: async () => true,
     })).resolves.toMatchObject({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'MODEL_FAILURE' });
   });
 
   it('rejects provider artifact drift from the qualification binding', async () => {
     const repository = new MemoryQualificationRepository();
-    await stage({ repository }).value.qualify({ modelIdentityKind: 'MUTABLE_ALIAS' });
+    await stage({ repository }).value.qualify({ modelIdentityKind: 'MUTABLE_ALIAS', signal: callSignal });
     const drifted = model(async (request) => ({
       output: {
         kind: 'ANSWER',
@@ -353,7 +387,7 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
     }));
     await expect(stage({ repository, adapter: drifted }).value.answer({
       question: 'How many trees?', retrievalTrace: trace, candidates, deadlineMs: 5_000,
-      recheck: async () => true,
+      signal: callSignal, recheck: async () => true,
     })).resolves.toMatchObject({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' });
   });
 
@@ -361,18 +395,18 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
     let now = 1_000;
     const repository = new MemoryQualificationRepository();
     const { value } = stage({ repository, nowMs: () => now });
-    await value.qualify({ modelIdentityKind: 'MUTABLE_ALIAS' });
+    await value.qualify({ modelIdentityKind: 'MUTABLE_ALIAS', signal: callSignal });
     expect(value.status().state).toBe('QUALIFIED');
     now += 24 * 60 * 60 * 1_000 + 1;
     await expect(value.answer({
       question: 'How many trees?', retrievalTrace: trace, candidates, deadlineMs: 5_000,
-      recheck: async () => true,
+      signal: callSignal, recheck: async () => true,
     })).resolves.toMatchObject({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_EXPIRED' });
   });
 
   it('degrades typed provider failures but never hides an unexpected owner defect', async () => {
     const repository = new MemoryQualificationRepository();
-    await stage({ repository }).value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION' });
+    await stage({ repository }).value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: callSignal });
     const providerFailure = stage({
       repository,
       adapter: model(async () => {
@@ -381,14 +415,14 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
     }).value;
     await expect(providerFailure.answer({
       question: 'How many trees?', retrievalTrace: trace, candidates, deadlineMs: 5_000,
-      recheck: async () => true,
+      signal: callSignal, recheck: async () => true,
     })).resolves.toMatchObject({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'MODEL_FAILURE' });
 
     const ownerDefect = new Error('owner recheck defect');
     const recheck = vi.fn().mockResolvedValueOnce(true).mockRejectedValueOnce(ownerDefect);
     await expect(stage({ repository }).value.answer({
       question: 'How many trees?', retrievalTrace: trace, candidates, deadlineMs: 5_000,
-      recheck,
+      signal: callSignal, recheck,
     })).rejects.toBe(ownerDefect);
   });
 });

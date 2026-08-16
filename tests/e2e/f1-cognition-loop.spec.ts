@@ -301,7 +301,7 @@ class ModelContractServer {
 async function activateSyntheticModel(
   page: Page,
   contract: ModelContractServer,
-  grantProcessing = true,
+  grantInterpretation = true,
 ): Promise<void> {
   await navigateTo(page, '/settings');
   const card = page.getByTestId('model-profile-llm');
@@ -315,9 +315,9 @@ async function activateSyntheticModel(
   await expect(card.getByText('Synthetic smoke passed; ready to activate.', { exact: true })).toBeVisible();
   await card.getByRole('button', { name: 'Activate', exact: true }).click();
   await expect(card.getByText('Profile activated.', { exact: true })).toBeVisible();
-  if (grantProcessing) {
-    await card.getByTestId('model-remote-grant-required').getByRole('button').click();
-    await expect(card.getByTestId('model-remote-granted')).toBeVisible();
+  if (grantInterpretation) {
+    await card.getByRole('button', { name: 'Grant interpretation', exact: true }).click();
+    await expect(card.getByRole('button', { name: 'Grant interpretation', exact: true })).toHaveCount(0);
   }
 }
 
@@ -638,7 +638,7 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
   await expect(page.getByRole('region', { name: 'Formation', exact: true })).toBeVisible();
   const cognitionResults = page.getByRole('region', { name: 'Cognition', exact: true });
   await expect(cognitionResults).toContainText('Synthetic E2E distill statement.');
-  await cognitionResults.getByRole('option').first().click();
+  await cognitionResults.getByRole('button', { name: /Synthetic E2E distill statement\./u }).click();
   await expect(page).toHaveURL(/\/hive\?[^#]*inspect=cognition/u);
   const inspector = page.getByRole('dialog', { name: 'Cognition Hive' });
   await expect(inspector.getByText('Synthetic E2E distill statement.', { exact: true })).toBeVisible();

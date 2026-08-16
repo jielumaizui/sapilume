@@ -15,6 +15,21 @@ function response(output: unknown, extra: Record<string, unknown> = {}) {
 }
 
 describe('OpenAiCompatibleEvidenceAnswerAdapter', () => {
+  it('rejects an over-budget serialized request before transport', async () => {
+    const [alias] = createOpaqueModelRequestAliases(1);
+    const transport = vi.fn(async () => response({ kind: 'ABSTAIN', reasonCode: 'INSUFFICIENT_EVIDENCE' }));
+    const adapter = new OpenAiCompatibleEvidenceAnswerAdapter({
+      endpointUrl, destination, modelId: 'answer-model-2026-08-01', credentialSecret: null,
+      inputBudgetTokens: 1, outputBudgetTokens: 1_000, transport,
+    });
+
+    await expect(adapter.answer({
+      question: 'Question', retrievalMode: 'L1V0N0R0', evidence: [{ alias: alias!, quote: 'Evidence' }],
+    }, { signal: new AbortController().signal, deadlineMs: Date.now() + 5_000 }))
+      .rejects.toMatchObject({ code: 'MODEL_INPUT_TOO_LARGE' });
+    expect(transport).not.toHaveBeenCalled();
+  });
+
   it('sends only opaque aliases and maps a structurally cited answer', async () => {
     const [alias] = createOpaqueModelRequestAliases(1);
     const transport = vi.fn(async (_url: string, init: { body: string }) => {

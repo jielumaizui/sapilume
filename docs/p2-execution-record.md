@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_04D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0026 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_04E_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0026 / CONNECTOR_V13`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -841,3 +841,32 @@ standing：`P2_04D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 全部证据使用临时 data-dir/SQLite、内存 credential broker、synthetic benchmark/input 与本地 mock transport；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，也未调用真实远程模型处理用户内容。
 - actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片 P2-04E 在本记录点尚未开始。
+
+## P2-04E：Evidence retrieval 里程碑审核与批量根修
+
+standing：`P2_04E_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0026 / CONNECTOR_V13`
+
+### 冻结分母与重构裁决
+
+- 审核先冻结 P2-04A—04D 的 owner→consumer→真实责任链→adverse/mutation→DOM/a11y→performance→P1 回归完整分母。确认七类产品/验证问题：取消身份未贯穿 HTTP 到全部 remote child stage；`inputBudgetTokens` 未形成 outbound hard gate；adverse 与 mutation 分母停在旧切片；Evidence Answer UI 存在 wire schema 不可能触发的死分支且缺每 owner coverage；grant E2E 断言未证明命令后状态；缺真实 Evidence Answer DOM/a11y 与本地 100-span 性能 workload。
+- 继续深挖后确认三个共同根因：请求取消没有单一 request identity；模型输入估算与远程序列化没有共同 owner；性能 aggregate 与 mutation runner 手工维护文件清单，形成验证分母第二 owner。裁决为原位重构这些 owner，不给各 stage 增加默认 signal、wrapper、fallback 或静态名单补丁。
+- 成本门在当前蓝图和生产合同中没有 usage/pricing consumer，明确记为不适用；不为“看起来完整”建立空字段或第二计费状态。输入预算是 provider-independent 的本地近似硬门，不冒充 provider billing token 数。
+
+### 根修、删除账与真实责任链
+
+- HTTP 为每个请求建立唯一 AbortSignal，并只在客户端断开或响应异常关闭时取消；同一个 signal identity 原样贯穿 connector route、LocalAgentGateway、ContextExchangeCoordinator、AgentRuntime、Context selector、Hybrid、Embedding、Reranker、EvidenceAnswerStage 与 GlobalDiscovery。持久化 `PreparedContextPack` 不保存运行时 signal；没有 child controller、默认 signal 或兼容 overload。
+- `support/model-token-estimate.ts` 成为唯一输入估算 owner；Cognition planning 与 remote transport 共用它。transport 先序列化一次，再对同一 UTF-8 body 执行预算硬门并发送该 body；LLM/Evidence Answer 传当前 profile budget，未定义该角色预算的 Embedding/Reranker 显式不适用。旧 Cognition 私有常量/算法已删除。
+- 性能 aggregate 从 package scripts 自动派生全部 `test:performance:p2-*` child，并拒绝缺失、重复或未知 child；mutation runner 自动发现目录内每个 `.mjs` 并要求统一 `mutations` export。两处手工清单第二 owner 已删除，新增 P2 child 或 mutation 文件无需修改另一份总表。
+- Evidence Answer UI 删除 wire schema 永远不可达的 invalid-citation 分支；每 owner coverage 为 100%。grant E2E 改为点击精确授权动作并证明该动作消失，未放宽 991 行 ratchet。新增真实 DOM Evidence Answer + axe 路径、100-span 本地 packaging/answer 性能，以及 route→gateway→coordinator→runtime→Context→remote stage→HTTP disconnect 的取消 identity 行为与 mutation 证据。
+
+### 完整验证（2026-08-16，本地隔离环境）
+
+- `pnpm typecheck`、四 package build 与 `git diff --check` 通过；`pnpm test` 为 Connector 73/73、Core 847/847、Control Center 134/134，共 1054/1054。initial graph 459,327 bytes raw / 142,704 bytes gzip，原 bundle 预算未提高。
+- `pnpm check:p1-global-invariants`：静态自测 22/22；P2 adverse 63 个 executable files，Core 434 + Web 37；132/132 mutations 在隔离 baseline 后逐项被真实测试杀死。最终静态树 377 production files / 1587 dependency edges / 129 workspace edges / 0 SCC / 0 Project / 0 GET write / 0 live legacy / 0 cognition inheritance / 0 >800-line file；migration `0001`—`0026` 连续。
+- `pnpm test:e2e`：Chromium 56/56（约 5.1m，单 worker，无 retry/skip），新增 Evidence Answer DOM/axe 与真实 grant 状态断言通过。`pnpm test:coverage` 通过，EvidenceAnswerResults 每 owner 100%。
+- `pnpm test:performance` 一次未中断完整通过既有 2/8 GiB backup、10 MiB/300k Source、10k cascade、Context deadline/recovery、250k projection、200k Hive、Chromium 4/4、P2 consolidation/hybrid/quality 全分母；新增 100-span Evidence Answer 本地 workload 15ms。未缩 corpus、提高阈值或 seed 最终 projection。
+
+### 未改变的外部边界
+
+- 全部证据使用临时 data-dir/SQLite、隔离 credential broker/CODEX_HOME、synthetic input、test TLS server 与本地 Chromium；未读取真实用户内容，未修改当前 Agent profile/hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，也未调用真实远程模型处理用户内容。
+- actual reset、macOS-real、Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍未执行并保持独立授权边界。下一依赖切片 P2-05A 在本记录点尚未开始。

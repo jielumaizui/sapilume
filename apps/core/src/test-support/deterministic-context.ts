@@ -18,6 +18,7 @@ export class DeterministicContextPort implements ContextPort {
       taskText: _taskText,
       currentCwd: _currentCwd,
       deadlineMs: _deadlineMs,
+      signal: _signal,
       ...identity
     } = request;
     return {

@@ -155,7 +155,10 @@ export class EvidenceAnswerStage {
       access.permissionGeneration === answer.permissionGeneration;
   }
 
-  async qualify(input: { readonly modelIdentityKind: EvidenceAnswerModelIdentityKind }): Promise<void> {
+  async qualify(input: {
+    readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
+    readonly signal: AbortSignal;
+  }): Promise<void> {
     const binding = this.bindingSnapshot();
     if (binding === null) throw new CognitionModelPermanentFailure('MODEL_PROFILE_SNAPSHOT_STALE', 'active LLM unavailable');
     const credential = await this.credential(binding.llm);
@@ -174,6 +177,7 @@ export class EvidenceAnswerStage {
     const adapter = this.adapter(binding.llm, credential.secret);
     const modes = this.executableModes(binding);
     const qualifiedAtMs = this.dependencies.nowMs();
+    const deadlineMs = Date.now() + binding.llm.limits.timeoutMs;
     const receipts: EvidenceQaQualificationReceipt[] = [];
     let expectedFingerprint: string | null | undefined;
     for (const mode of modes) {
@@ -191,8 +195,8 @@ export class EvidenceAnswerStage {
           retrievalMode: mode,
           evidence: [{ alias, quote: benchmark.quote }],
         }, {
-          signal: new AbortController().signal,
-          deadlineMs: Date.now() + binding.llm.limits.timeoutMs,
+          signal: input.signal,
+          deadlineMs,
         });
         if (result.providerModel !== binding.llm.modelId) {
           throw new CognitionModelPermanentFailure('MODEL_IDENTITY_DRIFT', 'provider model drifted during qualification');
@@ -243,6 +247,7 @@ export class EvidenceAnswerStage {
     readonly retrievalTrace: LiveRetrievalTrace;
     readonly candidates: readonly PackagedContextCandidate[];
     readonly deadlineMs: number;
+    readonly signal: AbortSignal;
     readonly recheck: () => Promise<boolean>;
   }): Promise<EvidenceAnswer> {
     if (input.question.trim().length === 0) return listOnly('QUESTION_UNAVAILABLE');
@@ -284,7 +289,7 @@ export class EvidenceAnswerStage {
         retrievalMode: mode,
         evidence: evidence.map((entry, index) => ({ alias: aliases[index]!, quote: entry.quote })),
       }, {
-        signal: new AbortController().signal,
+        signal: input.signal,
         deadlineMs: Date.now() + Math.min(
           binding.llm.limits.timeoutMs,
           input.deadlineMs - this.dependencies.deadlineNowMs() - FINAL_RECHECK_RESERVE_MS,

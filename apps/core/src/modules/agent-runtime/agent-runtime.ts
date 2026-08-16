@@ -113,6 +113,7 @@ export interface BeginTurnInput {
   readonly deletionGenerationObserved: number;
   readonly taskText: string;
   readonly currentCwd: string | null;
+  readonly signal: AbortSignal;
 }
 
 export interface TurnDelivery {
@@ -352,6 +353,7 @@ export class AgentRuntime {
       contextPermissionGeneration: input.contextPermissionGeneration,
       deletionGenerationObserved: input.deletionGenerationObserved,
       deadlineMs,
+      signal: input.signal,
     };
     try {
       const prepared = await this.context.prepare(request);

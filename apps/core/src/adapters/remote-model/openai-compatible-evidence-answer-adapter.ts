@@ -94,6 +94,7 @@ export class OpenAiCompatibleEvidenceAnswerAdapter implements EvidenceAnswerMode
         },
       },
       options,
+      this.config.inputBudgetTokens,
     ));
     if (!envelope.success) {
       throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'invalid evidence answer envelope');

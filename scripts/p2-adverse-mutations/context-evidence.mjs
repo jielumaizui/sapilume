@@ -1,4 +1,4 @@
-export const contextEvidenceMutations = [
+export const mutations = [
   {
     name: 'Context packaging exact SourceEvidence purpose',
     target: 'apps/core/src/modules/context/context-evidence-packager.ts',

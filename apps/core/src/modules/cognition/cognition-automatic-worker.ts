@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { estimateModelInputTokens } from '../../support/model-token-estimate.js';
 import type {
   ConversationStreamWindow,
   EvidenceSpanView,
@@ -14,7 +15,6 @@ import {
 import {
   DISTILLATION_WINDOW_MAX_SPANS,
   STREAM_WINDOW_REVISION_READ_LIMIT,
-  estimateSpanTokens,
   packOverlapUnits,
   planFileWindow,
   planStreamWindow,
@@ -534,7 +534,7 @@ export class CognitionAutomaticWorker {
       sourceId: revision.sourceId,
       sequence: revision.acceptanceSeq,
       role: revision.revisionKind === 'USER_PROMPT_SUBMITTED' ? 'USER' : 'AGENT_GENERATED',
-      estimatedTokens: estimateSpanTokens(Buffer.byteLength(canonical.quote, 'utf8')),
+      estimatedTokens: estimateModelInputTokens(Buffer.byteLength(canonical.quote, 'utf8')),
     };
   }
 
@@ -549,7 +549,7 @@ export class CognitionAutomaticWorker {
         sourceId: unit.sourceId,
         sequence: unit.sequence,
         role: unit.role,
-        estimatedTokens: estimateSpanTokens(Buffer.byteLength(span.quote, 'utf8')),
+        estimatedTokens: estimateModelInputTokens(Buffer.byteLength(span.quote, 'utf8')),
       }));
   }
 
@@ -565,7 +565,7 @@ export class CognitionAutomaticWorker {
       sourceId: file.sourceId,
       sequence: index + 1,
       role: 'DOCUMENT' as const,
-      estimatedTokens: estimateSpanTokens(Buffer.byteLength(span.quote, 'utf8')),
+      estimatedTokens: estimateModelInputTokens(Buffer.byteLength(span.quote, 'utf8')),
     }));
   }
 
@@ -606,7 +606,7 @@ export class CognitionAutomaticWorker {
           sourceId: canonical.sourceId,
           sequence: canonical.revisionSeq,
           role: canonical.role === 'USER' ? ('USER' as const) : ('AGENT_GENERATED' as const),
-          estimatedTokens: estimateSpanTokens(Buffer.byteLength(canonical.quote, 'utf8')),
+          estimatedTokens: estimateModelInputTokens(Buffer.byteLength(canonical.quote, 'utf8')),
         };
       });
     return packOverlapUnits(units, overlapTokens).map((unit) => this.refOfUnit(unit));

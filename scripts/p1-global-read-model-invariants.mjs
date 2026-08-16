@@ -1,3 +1,16 @@
+function completePerformanceChain(runner, scripts) {
+  const commands = runner.split(' && ').map((command) => command.trim()).filter(Boolean);
+  const names = commands.map((command) => /^pnpm (test:performance:[a-z0-9:-]+)$/u.exec(command)?.[1]);
+  const required = [
+    'test:performance:p1-global',
+    ...Object.keys(scripts).filter((name) => /^test:performance:p2-[a-z0-9:-]+$/u.test(name)),
+  ];
+  return names.every((name) => name !== undefined && typeof scripts[name] === 'string') &&
+    new Set(names).size === names.length &&
+    names.length === required.length &&
+    required.every((name) => names.includes(name));
+}
+
 export function analyzeReadModelContracts(files) {
   let definition = {};
   try {
@@ -240,8 +253,7 @@ export function analyzeReadModelContracts(files) {
     },
     p1r09Contract: {
       aggregateRunner:
-        defaultPerformanceRunner ===
-          'pnpm test:performance:p1-global && pnpm test:performance:p2-consolidation && pnpm test:performance:p2-hybrid && pnpm test:performance:p2-quality' &&
+        completePerformanceChain(defaultPerformanceRunner, definition.scripts ?? {}) &&
         aggregateRunner === [
           'pnpm test:performance:p1-global:backup-large',
           'pnpm test:performance:p1-global:source',

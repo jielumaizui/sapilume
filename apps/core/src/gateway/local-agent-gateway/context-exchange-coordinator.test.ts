@@ -4,6 +4,7 @@ import { ContextExchangeCoordinator } from './context-exchange-coordinator.js';
 
 describe('Context exchange transient outcomes', () => {
   it('returns TIMEOUT without a canonical Run identity', async () => {
+    const signal = new AbortController().signal;
     const beginTurnAndDeliverContext = vi.fn().mockResolvedValue({
       transient: true,
       outcome: 'TIMEOUT',
@@ -39,7 +40,7 @@ describe('Context exchange transient outcomes', () => {
       nativeTurnId: 'turn-1',
       taskText: 'Review the canonical owner',
       cwdHint: null,
-    }, 'binding-secret');
+    }, 'binding-secret', signal);
 
     expect(response).toEqual({
       contractVersion: CONNECTOR_CONTRACT_VERSION,
@@ -50,6 +51,9 @@ describe('Context exchange transient outcomes', () => {
       explanationSummary: null,
     });
     expect(beginTurnAndDeliverContext).toHaveBeenCalledOnce();
+    expect(beginTurnAndDeliverContext.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ signal }),
+    );
   });
 
   it('keeps permission revocation as REJECTED instead of session staleness', async () => {
@@ -124,7 +128,7 @@ describe('Context exchange transient outcomes', () => {
       nativeTurnId: 'turn-1',
       taskText: 'Use only still-authorized context',
       cwdHint: null,
-    }, 'binding-secret');
+    }, 'binding-secret', new AbortController().signal);
 
     expect(response.outcome).toBe('REJECTED');
     expect(response.runId).toBe('run-1');

@@ -368,6 +368,7 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
         },
       },
       options,
+      this.adapterConfig.inputBudgetTokens,
     );
     const parsedEnvelope = ChatCompletionEnvelopeSchema.safeParse(envelope);
     if (!parsedEnvelope.success) {

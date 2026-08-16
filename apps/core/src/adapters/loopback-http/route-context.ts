@@ -16,6 +16,7 @@ export interface ControlCenterRouteContext {
   webSessionToken(request: FastifyRequest): string | undefined;
   sessionPayload(session: { sessionId: string; csrfToken: string }): unknown;
   requireWebSession(request: FastifyRequest, reply: FastifyReply): boolean;
+  requestSignal(request: FastifyRequest): AbortSignal;
   runRestoreExclusive<T>(requestId: string, operation: () => Promise<T>): Promise<T>;
   sendError: SendError;
 }

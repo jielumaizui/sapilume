@@ -1,7 +1,21 @@
+import { readdirSync } from 'node:fs';
 import { runP2AdverseMutationGate } from './p2-adverse-mutation-runner.mjs';
-import { contextEvidenceMutations } from './p2-adverse-mutations/context-evidence.mjs';
 
-const mutations = [
+const mutationDirectory = new URL('./p2-adverse-mutations/', import.meta.url);
+const mutationGroups = await Promise.all(
+  readdirSync(mutationDirectory)
+    .filter((name) => name.endsWith('.mjs'))
+    .sort()
+    .map(async (name) => {
+      const loaded = await import(new URL(name, mutationDirectory));
+      if (!Array.isArray(loaded.mutations)) {
+        throw new Error(`${name}: mutation module must export an array named mutations`);
+      }
+      return loaded.mutations;
+    }),
+);
+
+const inlineMutations = [
   {
     name: 'directory post-read identity',
     target: 'apps/core/src/modules/source-evidence/source-directory-scan-fs.ts',
@@ -731,7 +745,6 @@ const mutations = [
     replacement: '      .sort((left, right) => left.localeCompare(right))',
     suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
   },
-  ...contextEvidenceMutations,
 ];
 
-runP2AdverseMutationGate(mutations);
+runP2AdverseMutationGate([...inlineMutations, ...mutationGroups.flat()]);

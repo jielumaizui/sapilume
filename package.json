@@ -13,7 +13,7 @@
     "test:coverage": "pnpm -r build && pnpm -r --if-present test:coverage",
     "test:macos-real": "node scripts/run-macos-real-tests.mjs",
     "test:e2e": "pnpm build && playwright test",
-    "test:performance": "pnpm test:performance:p1-global && pnpm test:performance:p2-consolidation && pnpm test:performance:p2-hybrid && pnpm test:performance:p2-quality",
+    "test:performance": "pnpm test:performance:p1-global && pnpm test:performance:p2-consolidation && pnpm test:performance:p2-hybrid && pnpm test:performance:p2-quality && pnpm test:performance:p2-evidence-answer",
     "test:performance:p1-global": "pnpm test:performance:p1-global:backup-large && pnpm test:performance:p1-global:source && pnpm test:performance:p1-global:context && pnpm test:performance:p1-global:projection && pnpm test:performance:p1-global:hive && pnpm test:performance:p1-global:web",
     "test:performance:p1-global:backup-large": "pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p1-global-backup-large.test.ts",
     "test:performance:p1-global:source": "pnpm --filter @sapilume/core build && SAPILUME_SOURCE_PERFORMANCE_CASE=source pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p1-global-source.test.ts && SAPILUME_SOURCE_PERFORMANCE_CASE=cascade pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p1-global-source.test.ts",
@@ -24,6 +24,7 @@
     "test:performance:p2-consolidation": "pnpm --filter @sapilume/core build && pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p2-cognition-consolidation.test.ts",
     "test:performance:p2-hybrid": "pnpm --filter @sapilume/core build && pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p2-hybrid-retrieval.test.ts",
     "test:performance:p2-quality": "pnpm --filter @sapilume/core build && pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p2-cognition-quality.test.ts",
+    "test:performance:p2-evidence-answer": "pnpm --filter @sapilume/core build && pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p2-evidence-answer.test.ts",
     "check:p2-standing": "node --test scripts/check-p2-standing-consistency.test.mjs && node scripts/check-p2-standing-consistency.mjs",
     "check:p1-global-invariants": "node --test scripts/check-p1-global-invariants.test.mjs && node scripts/check-p2-adverse-behavior.mjs && node scripts/check-p2-adverse-mutations.mjs && node scripts/check-p1-global-invariants.mjs",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.e2e.json"
