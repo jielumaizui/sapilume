@@ -1061,9 +1061,26 @@ standing：`P2_05G_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 - history 只读取 public sessions index 指向且位于同一 public sessions root 的 regular no-follow JSONL。相对路径先固定到该 root，escape、symlink、缺 marker、断 parent chain、超限或 opaque visible text 全部 fail closed；没有 second history source、private DB reader 或 compressed fallback。
 - installer 只在 Sapilume data-dir 的一个 linked public package 内写 `index.js`、`package.json`、`openclaw.plugin.json` 与 installation identity，并只经 `openclaw plugins install --link`、`config set`、`plugins enable/uninstall` 管理公开注册。所有四个本地文件必须完整且 exact；foreign/partial group 拒绝覆盖。若崩溃已删完整本地组但公开注册仍精确指向该 root，uninstall 只经官方 CLI 清掉该 registration；未保留 copied bridge、direct profile JSON write、compat、dual-read、wrapper 或孤岛路径。
 - `.github/workflows/p2-openclaw-windows.yml` 使用官方 pinned OpenClaw、隔离 state/config、Windows 2022 与 Windows 11 ARM matrix 跑 build/typecheck/Core 与 connector coverage；workflow 已写入但未在 remote CI 运行，Windows-real 不被本地 green 代签。
-- 本地隔离验证：`pnpm build`、`pnpm typecheck`、`pnpm test`、Core `test:coverage`、OpenClaw connector `test:coverage`、`git diff --check` 均通过。全仓测试中 Core 为 `991 passed / 9 skipped`、Control Center 为 `149 passed`；OpenClaw connector 为 `8/8`，statement/line `95.23%`、branch `75.96%`、function `100%`，高于既定 `70/75/80/70` 门。P1 global invariant 已以原分母通过：静态 `22/22`、行为 `83` 个可执行测试文件、隔离 mutation `157/157`，最终 checker 为 `PASS`；不降低 coverage、缩小 corpus、添加 retry/skip 或修改预算。
+- 本地隔离验证：`pnpm build`、`pnpm typecheck`、`pnpm test`、Core `test:coverage`、OpenClaw connector `test:coverage`、`git diff --check` 均通过。全仓测试中 Core 为 `991 passed / 9 skipped`、Control Center 为 `149 passed`；OpenClaw connector 为 `8/8`，statement/line `95.18%`、branch `76.47%`、function `100%`，高于既定 `70/75/80/70` 门。P1 global invariant 已以原分母通过：静态 `22/22`、行为 `83` 个可执行测试文件、隔离 mutation `157/157`，最终 checker 为 `PASS`；不降低 coverage、缩小 corpus、添加 retry/skip 或修改预算。
 
 ### 未执行边界
 
 - Gateway 验证只用精确临时 `HOME`、`OPENCLAW_STATE_DIR`、`OPENCLAW_CONFIG_PATH`、Sapilume data-dir、合成 local provider 和公开 JSONL；临时 public plugin 已由官方 CLI uninstall，临时目录已移入系统废纸篓。未读取或修改当前用户 OpenClaw 或其它 Agent 的 profile/session/plugin/hook/MCP、Keychain、LaunchAgent/Windows startup，也未处理真实用户内容或真实远程模型。
 - actual reset、macOS-real、Windows-real、真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 未执行，仍需精确对象和独立授权；下一依赖切片为 P2-05H Antigravity IDE。
+
+## P2-05H：Antigravity IDE normal runtime 阻塞再核验
+
+standing：`P2_05H_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
+
+### 冻结分母、根因裁决与未实现路径
+
+- 分母固定为 Antigravity IDE `2.1.1` 的正常 IDE surface、公开 `PreInvocation` hook、稳定 `conversationId`/`transcriptPath` history、用户可见回执、permission/delete/revoke/late-result、install/repair/uninstall/residue 与适用平台矩阵。Antigravity CLI、AGY、未来 2.0、managed/headless、UI automation、私有 history store、其他 Agent 与合成 identity 均不能代签。
+- 当前官方 hooks 文档仍声明 `PreInvocation` 在模型调用前运行，hook stdin 提供 `conversationId` 与 `transcriptPath`，stdout 可返回 `injectSteps`；安装的公开 app bundle 仍为 `com.google.antigravity-ide` `2.1.1`。这证明存在候选合同，不证明 normal IDE agent loop、hook 到达、history range/resume/delete 或用户回执已在隔离环境中成立。
+- 要完成这些 runtime 证明，必须启动正常 IDE surface 并发起真实 agent model invocation。官方公开面不提供可替代 normal IDE 的 isolated mock/provider 验收路径；此前证据已确认 GUI launch 的 HOME 隔离不可靠。当前授权又禁止触及用户 Antigravity/Gemini profile、真实登录、真实模型、UI automation 和真实内容，故不能把文档或 app bundle 静态面伪造成 adapter 实现。
+- `SupportedAgentCatalog` 已对精确 `2.1.1` IDE surface 显示 `UPSTREAM_SURFACE_BLOCKED / UPSTREAM_RUNTIME_BLOCKED`。不创建 adapter package、Core provider、history reader、hook installer、remote-CI workflow、wrapper 或第二 identity owner；现有 catalog 是唯一诚实生产表达，不需要用空壳代码掩盖这一阻塞。
+
+### 验证与外部边界
+
+- 只读核验了 app bundle 的 bundle identifier/version 与官方公开 hooks contract；未启动 IDE，未写 workspace/global `hooks.json`，未读取 Antigravity/Gemini 的 profile、session 或 transcript，也未运行真实模型。Core catalog 的已有测试继续作为状态展示回归分母；它们不冒充 runtime surface 证明。
+- 该 standing 是 version-bound runtime/authorization 裁决，不是 Antigravity IDE adapter 已实现。只有上游提供可隔离的 official normal-IDE test surface，或用户对精确隔离 user-data directory、登录/模型调用和验证范围另行授权后，才可重新执行 complete evidence gate。
+- 下一依赖切片为 P2-05I Qwen Code；actual reset、macOS/Windows-real、真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍需精确对象和独立授权。
