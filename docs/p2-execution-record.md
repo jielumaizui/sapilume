@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_05D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_05E_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -987,3 +987,20 @@ standing：`P2_05D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 验证只使用临时 data-dir/SQLite、isolated Hermes home/profile、in-memory credential broker、synthetic public export 与本地 Chromium；未读取真实用户内容，未修改当前用户 Hermes 或其它 Agent 的 profile、Hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，也未调用真实远程模型处理内容。
 - Windows x64/ARM64 的 pinned official Hermes CLI remote-CI workflow 已写入但未执行；Windows-real 仍 pending。actual reset、macOS-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 继续是独立授权边界；下一依赖切片 P2-05E（Kimi Code）尚未开始。
+
+## P2-05E：Kimi Code 原生 surface 阻塞裁决
+
+standing：`P2_05E_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
+
+### 冻结分母、根因裁决与未实现路径
+
+- 分母是 Kimi Code `0.36.0` 的正常 native TUI/CLI `UserPromptSubmit` hook、公开 `wire.jsonl` history 与 ACP/wire 辅助 surface；旧 `.kimi`、prompt-only history、私有 store、managed/headless、UI automation、其它 Agent 或 synthetic identity 都不进入生产路径。
+- 在临时 `HOME`、临时 `KIMI_CODE_HOME`、合成 prompt、回环伪 OpenAI endpoint 下，原生 hook payload 精确只有 `session_id`、`cwd`、`client_type`、`prompt`、`is_steer`；hook stdout 已被实际送入同轮模型请求 Context，故不得错误显示为 Context 注入不可用。
+- 同一原生 payload 没有 native turn/event identity。Core 的 Context 投递、duplicate/replay 与 late-result 防复活以 installation + native session + native turn identity 为合同；用 `session_id + prompt`、时间戳、下一条 wire ordinal 或任意 hash 代替都会在重复 prompt/并发/重放时制造第二 identity owner，违反 P2 合同。因此本切片不能创建 adapter、hook installer、history bridge 或兼容 wrapper 来伪造闭合。
+- 产品目录绑定实际验证版本 `0.36.0`，在 macOS 与 Windows 条目诚实显示 `UPSTREAM_SURFACE_BLOCKED` + `NATIVE_TURN_IDENTITY_UNAVAILABLE`；Windows 仍额外保留 `WINDOWS_REQUIRES_GIT_BASH` 与真实 Windows 验收 pending。旧的 `FULL_ADAPTER_PENDING` 不再掩盖已证明的根因。
+
+### 验证与外部边界
+
+- Catalog contract 及展示分别由 Core `agent-catalog.test.ts` 7/7、Control Center `agent-presentation.test.ts` 3/3 覆盖；隔离原生验证明确同时反证“没有 Context 注入”和“可凭 session id 交付”两种错误结论。没有放宽断言、增加 skip/retry 或缩小分母。
+- 只使用临时 HOME/data-dir、合成内容与 `127.0.0.1` 伪 endpoint；未读取或修改当前用户 Kimi 或其它 Agent 的配置、会话、hook/plugin/MCP、凭据、Keychain、LaunchAgent/Windows startup，也未调用真实远程模型。临时验证目录已移入系统废纸篓。
+- 该 standing 是上游公开 surface 的 version-bound 裁决，不是 Kimi adapter 已实现。若上游发布可在同轮 hook 前提供稳定 native turn identity 的公开 normal-TUI surface，必须重新执行 version-bound evidence gate；下一依赖切片为 P2-05F（Cline）。

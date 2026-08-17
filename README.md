@@ -1,6 +1,6 @@
 # Sapilume 代码仓库
 
-> 当前活动状态：P2-01、P2-02A—02D、P2-03A—03E、P2-04A—04E、P2-05A—05D 已闭合。P2-05D 以 Hermes 公开 native plugin hook、公开 session export、同轮 Context 与完整 lifecycle 接入既有 Connector v14：同 session 回调以带锁的有界 turn state 串行配对，结束时未配对 turn 显式记录 gap；安装 lifecycle 仅承认可精确再生成的外部对象，严格解析官方 CLI 的 enabled-plugin JSON。活动 schema 为 `sapilume-global-v1` migration `0001`—`0028`；当前 standing：`P2_05D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。P2 产品事实的唯一记录是 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner；真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。
+> 当前活动状态：P2-01、P2-02A—02D、P2-03A—03E、P2-04A—04E、P2-05A—05D 已闭合。P2-05E 对 Kimi Code `0.36.0` 的隔离 normal-native hook 实证表明：stdout 确实进入同轮 Context，但 payload 缺少 Core 合同所需的稳定 native turn identity；因此不创建 adapter、history bridge、compat 或伪 identity。活动 schema 为 `sapilume-global-v1` migration `0001`—`0028`；当前 standing：`P2_05E_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。P2 产品事实的唯一记录是 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner；下一依赖切片为 P2-05F Cline。真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。
 > P1 最终代码树门禁记录：Connector `73/73`、Core `516/516`、Control Center `83/83`（合计 `672/672`）、Chromium `43/43`、global invariant `19/19`、完整审计门 `22/22`；P2-01A 后实测数字见 `docs/p2-execution-record.md`。
 
 ## 普通使用说明

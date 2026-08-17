@@ -102,7 +102,7 @@ describe('open AgentTypeId and build-time catalog', () => {
       ['codex', 'Codex', [['tui', 'TUI', ['0.147.0']]]],
       ['openclaw', 'OpenClaw', [['im-gateway', 'IM_GATEWAY', ['2026.7.1-2']]]],
       ['hermes', 'Hermes', [['tui', 'TUI', ['0.20.0']]]],
-      ['kimi-code', 'Kimi Code', [['tui', 'TUI', ['0.35.0']]]],
+      ['kimi-code', 'Kimi Code', [['tui', 'TUI', ['0.36.0']]]],
       ['opencode', 'OpenCode', [['tui', 'TUI', ['1.18.18']]]],
       ['cline', 'Cline', [['tui', 'TUI', ['3.0.54']]]],
       ['antigravity-ide', 'Antigravity IDE', [['ide', 'IDE', ['2.1.1']]]],
@@ -133,7 +133,12 @@ describe('open AgentTypeId and build-time catalog', () => {
       entry.evidenceGrade === 'NATIVE_GATEWAY_CONTEXT_VERIFIED')).toBe(true);
     expect(evidence('hermes', 'WINDOWS').every((entry) =>
       entry.limitations.includes('WINDOWS_EARLY_BETA'))).toBe(true);
+    expect(evidence('kimi-code', 'MACOS').every((entry) =>
+      entry.evidenceGrade === 'UPSTREAM_SURFACE_BLOCKED' &&
+      entry.limitations.includes('NATIVE_TURN_IDENTITY_UNAVAILABLE'))).toBe(true);
     expect(evidence('kimi-code', 'WINDOWS').every((entry) =>
+      entry.evidenceGrade === 'UPSTREAM_SURFACE_BLOCKED' &&
+      entry.limitations.includes('NATIVE_TURN_IDENTITY_UNAVAILABLE') &&
       entry.limitations.includes('WINDOWS_REQUIRES_GIT_BASH'))).toBe(true);
     expect(evidence('opencode', 'WINDOWS', 'WSL').every((entry) =>
       entry.limitations.includes('WSL_OPTION_AVAILABLE'))).toBe(true);

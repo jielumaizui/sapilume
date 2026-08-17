@@ -178,11 +178,11 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     agentType: agentTypeId('kimi-code'),
     displayName: 'Kimi Code',
     surfaces: [surface('tui', 'TUI', [
-      ...exactEvidence('0.35.0', 'IMPLEMENTED_VERIFICATION_PENDING', MACOS, [
-        'FULL_ADAPTER_PENDING',
+      ...exactEvidence('0.36.0', 'UPSTREAM_SURFACE_BLOCKED', MACOS, [
+        'NATIVE_TURN_IDENTITY_UNAVAILABLE',
       ]),
-      ...exactEvidence('0.35.0', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', WINDOWS, [
-        'FULL_ADAPTER_PENDING',
+      ...exactEvidence('0.36.0', 'UPSTREAM_SURFACE_BLOCKED', WINDOWS, [
+        'NATIVE_TURN_IDENTITY_UNAVAILABLE',
         'WINDOWS_REQUIRES_GIT_BASH',
         'WINDOWS_REAL_VALIDATION_PENDING',
       ]),
