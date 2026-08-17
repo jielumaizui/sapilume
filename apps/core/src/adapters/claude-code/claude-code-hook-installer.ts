@@ -1,11 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import {
-  existsSync,
-  lstatSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
 import { join } from 'node:path';
 import {
   CLAUDE_CODE_HOOK_EVENTS,
@@ -20,8 +13,11 @@ import {
 } from './claude-code-installation-identity.js';
 import { FileClaudeCodeHookProbe } from './claude-code-hook-probe.js';
 import {
+  assertNonSymlinkDirectory,
   ensureNonSymlinkDirectory,
   readUtf8RegularFileNoFollow,
+  removeUtf8RegularFileIfExact,
+  replaceUtf8RegularFileNoFollow,
 } from '@sapilume/agent-connector-bridge/safe-files';
 
 const SETTINGS_FILENAME = 'settings.json';
@@ -34,24 +30,19 @@ export class ClaudeCodeHookInstallFailed extends Error {
   }
 }
 
-function assertRegularOrMissing(path: string): void {
+function readOptionalRegularFile(path: string, maxBytes: number): string | null {
   try {
-    const stat = lstatSync(path);
-    if (!stat.isFile() || stat.isSymbolicLink()) {
-      throw new ClaudeCodeHookInstallFailed(`owned path is not a regular file: ${path}`);
-    }
+    return readUtf8RegularFileNoFollow(path, maxBytes).content;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
 }
 
-function readSettings(path: string): Record<string, unknown> {
-  assertRegularOrMissing(path);
-  if (!existsSync(path)) return {};
+function parseSettings(content: string): Record<string, unknown> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readUtf8RegularFileNoFollow(path, 4 * 1024 * 1024).content);
+    parsed = JSON.parse(content);
   } catch (error) {
     throw new ClaudeCodeHookInstallFailed(
       `could not parse existing Claude Code settings: ${error instanceof Error ? error.message : String(error)}`,
@@ -63,16 +54,22 @@ function readSettings(path: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
+function readSettings(path: string): Record<string, unknown> {
+  const content = readOptionalRegularFile(path, 4 * 1024 * 1024);
+  return content === null ? {} : parseSettings(content);
+}
+
 function updatedSettings(
   current: Record<string, unknown>,
   expectation: ClaudeCodeHookExpectation,
   installing: boolean,
-): Record<string, unknown> {
+): { readonly settings: Record<string, unknown>; readonly changed: boolean } {
   const existingHooks = current['hooks'];
   if (existingHooks !== undefined && (typeof existingHooks !== 'object' || existingHooks === null || Array.isArray(existingHooks))) {
     throw new ClaudeCodeHookInstallFailed('existing Claude Code hooks must be an object');
   }
   const hooks: Record<string, unknown> = { ...(existingHooks as Record<string, unknown> | undefined) };
+  let changed = false;
   for (const event of CLAUDE_CODE_HOOK_EVENTS) {
     const entries = hooks[event];
     if (entries !== undefined && !Array.isArray(entries)) {
@@ -80,38 +77,40 @@ function updatedSettings(
     }
     const retained: unknown[] = (entries as unknown[] | undefined ?? []).flatMap((entry): unknown[] => {
       const repaired = withoutClaudeCodeSapilumeHookCommand(entry, expectation);
+      if (repaired !== entry) changed = true;
       return repaired === null ? [] : [repaired];
     });
-    if (installing) retained.push(claudeCodeExpectedHook(expectation, event));
+    if (installing) {
+      retained.push(claudeCodeExpectedHook(expectation, event));
+      changed = true;
+    }
     if (retained.length === 0) delete hooks[event];
     else hooks[event] = retained;
   }
   const next = { ...current };
   if (Object.keys(hooks).length === 0) delete next['hooks'];
   else next['hooks'] = hooks;
-  return next;
-}
-
-function atomicWrite(path: string, content: string): void {
-  const temporary = `${path}.sapilume-${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    renameSync(temporary, path);
-  } catch (error) {
-    try {
-      rmSync(temporary, { force: true });
-    } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], `could not write ${path} or remove its temporary file`);
-    }
-    throw error;
-  }
+  return { settings: next, changed };
 }
 
 function readOwnedInstallationId(path: string): string | null {
-  assertRegularOrMissing(path);
-  if (!existsSync(path)) return null;
-  const value = readUtf8RegularFileNoFollow(path, 4 * 1024).content.trim();
-  return CLAUDE_CODE_INSTALLATION_ID_PATTERN.test(value) ? value : null;
+  const content = readOptionalRegularFile(path, 4 * 1024);
+  if (content === null) return null;
+  const value = content.trim();
+  if (!CLAUDE_CODE_INSTALLATION_ID_PATTERN.test(value)) {
+    throw new ClaudeCodeHookInstallFailed('existing Claude Code installation identity is invalid');
+  }
+  return value;
+}
+
+function hasClaudeDirectory(path: string): boolean {
+  try {
+    assertNonSymlinkDirectory(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 /**
@@ -132,8 +131,9 @@ export class ClaudeCodeHookInstaller {
       const identityPath = join(this.claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME);
       const previousSettings = readSettings(settingsPath);
       const installationId = readOwnedInstallationId(identityPath) ?? randomUUID();
-      atomicWrite(settingsPath, `${JSON.stringify(updatedSettings(previousSettings, this.expectation, true), null, 2)}\n`);
-      atomicWrite(identityPath, `${installationId}\n`);
+      const nextSettings = updatedSettings(previousSettings, this.expectation, true);
+      replaceUtf8RegularFileNoFollow(settingsPath, `${JSON.stringify(nextSettings.settings, null, 2)}\n`);
+      replaceUtf8RegularFileNoFollow(identityPath, `${installationId}\n`);
       const observed = await new FileClaudeCodeHookProbe(this.claudeDir, this.expectation).probeClaudeCodeHooks();
       if (!observed.configured || observed.definitionDigest === null || observed.error !== null) {
         throw new ClaudeCodeHookInstallFailed(observed.error ?? 'the written Hook entries could not be verified');
@@ -147,14 +147,18 @@ export class ClaudeCodeHookInstaller {
 
   uninstall(): void {
     try {
-      ensureNonSymlinkDirectory(this.claudeDir);
+      if (!hasClaudeDirectory(this.claudeDir)) return;
       const settingsPath = join(this.claudeDir, SETTINGS_FILENAME);
       const identityPath = join(this.claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME);
-      if (existsSync(settingsPath)) {
-        atomicWrite(settingsPath, `${JSON.stringify(updatedSettings(readSettings(settingsPath), this.expectation, false), null, 2)}\n`);
+      const installationId = readOwnedInstallationId(identityPath);
+      const settings = readOptionalRegularFile(settingsPath, 4 * 1024 * 1024);
+      if (settings !== null) {
+        const nextSettings = updatedSettings(parseSettings(settings), this.expectation, false);
+        if (nextSettings.changed) {
+          replaceUtf8RegularFileNoFollow(settingsPath, `${JSON.stringify(nextSettings.settings, null, 2)}\n`);
+        }
       }
-      assertRegularOrMissing(identityPath);
-      if (existsSync(identityPath)) rmSync(identityPath);
+      if (installationId !== null) removeUtf8RegularFileIfExact(identityPath, `${installationId}\n`);
       const residual = this.residue();
       if (residual.length > 0) {
         throw new ClaudeCodeHookInstallFailed(`uninstall left Sapilume-owned residue: ${residual.join(', ')}`);
@@ -170,9 +174,10 @@ export class ClaudeCodeHookInstaller {
     const settingsPath = join(this.claudeDir, SETTINGS_FILENAME);
     const identityPath = join(this.claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME);
     try {
-      ensureNonSymlinkDirectory(this.claudeDir);
-      if (existsSync(settingsPath)) {
-        const settings = readSettings(settingsPath);
+      if (!hasClaudeDirectory(this.claudeDir)) return residual;
+      const content = readOptionalRegularFile(settingsPath, 4 * 1024 * 1024);
+      if (content !== null) {
+        const settings = parseSettings(content);
         const hooks = settings['hooks'];
         if (typeof hooks === 'object' && hooks !== null && !Array.isArray(hooks)) {
           for (const event of CLAUDE_CODE_HOOK_EVENTS) {
@@ -183,8 +188,7 @@ export class ClaudeCodeHookInstaller {
           }
         }
       }
-      assertRegularOrMissing(identityPath);
-      if (existsSync(identityPath)) residual.push(CLAUDE_CODE_INSTALLATION_ID_FILENAME);
+      if (readOptionalRegularFile(identityPath, 4 * 1024) !== null) residual.push(CLAUDE_CODE_INSTALLATION_ID_FILENAME);
       return residual;
     } catch (error) {
       if (error instanceof ClaudeCodeHookInstallFailed) throw error;

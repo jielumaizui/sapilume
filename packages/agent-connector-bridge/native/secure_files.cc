@@ -1,6 +1,7 @@
 #include <node_api.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
@@ -23,15 +24,16 @@
 namespace {
 
 constexpr size_t kMaximumPathBytes = 32 * 1024;
+constexpr size_t kMaximumContentBytes = 8 * 1024 * 1024;
 
 void throw_error(napi_env env, const char* code, const std::string& message) {
   napi_throw_error(env, code, message.c_str());
 }
 
-bool string_argument(napi_env env, napi_value value, std::string* output) {
+bool bounded_utf8_argument(napi_env env, napi_value value, size_t maximum, std::string* output) {
   size_t length = 0;
-  if (napi_get_value_string_utf8(env, value, nullptr, 0, &length) != napi_ok || length > kMaximumPathBytes) {
-    throw_error(env, "CONNECTOR_PATH_INVALID", "expected a bounded UTF-8 path");
+  if (napi_get_value_string_utf8(env, value, nullptr, 0, &length) != napi_ok || length > maximum) {
+    throw_error(env, "CONNECTOR_PATH_INVALID", "expected bounded UTF-8 input");
     return false;
   }
   std::vector<char> buffer(length + 1);
@@ -40,6 +42,14 @@ bool string_argument(napi_env env, napi_value value, std::string* output) {
   }
   output->assign(buffer.data(), length);
   return true;
+}
+
+bool string_argument(napi_env env, napi_value value, std::string* output) {
+  return bounded_utf8_argument(env, value, kMaximumPathBytes, output);
+}
+
+bool content_argument(napi_env env, napi_value value, std::string* output) {
+  return bounded_utf8_argument(env, value, kMaximumContentBytes, output);
 }
 
 bool uint_argument(napi_env env, napi_value value, uint32_t* output) {
@@ -85,6 +95,8 @@ bool path_segments(const std::string& path, std::vector<std::string>* output) {
 }
 
 #ifndef _WIN32
+
+std::atomic<uint64_t> temporary_file_nonce {0};
 
 class FileDescriptor {
  public:
@@ -314,6 +326,58 @@ napi_value append_bounded_file(napi_env env, napi_callback_info info) {
   napi_value result; napi_get_undefined(env, &result); return result;
 }
 
+void remove_temporary_file(int parent, const std::string& temporary) {
+  const int preserved = errno;
+  unlinkat(parent, temporary.c_str(), 0);
+  errno = preserved;
+}
+
+bool regular_or_missing_at(napi_env env, int parent, const std::string& leaf, const std::string& path) {
+  struct stat status {};
+  if (fstatat(parent, leaf.c_str(), &status, AT_SYMLINK_NOFOLLOW) == 0) {
+    if (!S_ISREG(status.st_mode)) {
+      throw_error(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", "CONNECTOR_PATH_NOT_REGULAR_FILE: " + path);
+      return false;
+    }
+    return true;
+  }
+  if (errno == ENOENT) return true;
+  throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
+  return false;
+}
+
+napi_value replace_file(napi_env env, napi_callback_info info) {
+  napi_value args[2]; size_t count = 2;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path; std::string content;
+  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content)) return nullptr;
+  FileDescriptor parent; std::string leaf;
+  if (!open_parent(env, path, &parent, &leaf)) return nullptr;
+  const std::string temporary = "." + leaf + ".sapilume-" + std::to_string(getpid()) + "-" +
+      std::to_string(temporary_file_nonce.fetch_add(1, std::memory_order_relaxed)) + ".tmp";
+  FileDescriptor file(openat(parent.get(), temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+  if (file.get() < 0) { throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path); return nullptr; }
+  if (!append_open_file(env, file.get(), path, content)) {
+    remove_temporary_file(parent.get(), temporary);
+    return nullptr;
+  }
+  if (fsync(file.get()) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+    remove_temporary_file(parent.get(), temporary);
+    return nullptr;
+  }
+  if (!regular_or_missing_at(env, parent.get(), leaf, path)) {
+    remove_temporary_file(parent.get(), temporary);
+    return nullptr;
+  }
+  if (renameat(parent.get(), temporary.c_str(), parent.get(), leaf.c_str()) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+    remove_temporary_file(parent.get(), temporary);
+    return nullptr;
+  }
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
 napi_value create_file_if_missing_or_exact(napi_env env, napi_callback_info info) {
   napi_value args[2]; size_t count = 2;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
@@ -361,6 +425,7 @@ napi_value remove_file_if_exact(napi_env env, napi_callback_info info) {
 #else
 
 constexpr ULONG kFileOpen = 0x00000001;
+constexpr ULONG kFileCreate = 0x00000002;
 constexpr ULONG kFileOpenIf = 0x00000003;
 constexpr ULONG_PTR kFileCreated = 0x00000002;
 constexpr ULONG kFileDirectoryFile = 0x00000001;
@@ -389,6 +454,8 @@ class WindowsHandle {
  private:
   HANDLE value_;
 };
+
+std::atomic<uint64_t> windows_temporary_file_nonce {0};
 
 void throw_windows_error(napi_env env, const char* code, const std::string& path, DWORD error) {
   if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
@@ -496,6 +563,41 @@ bool nt_open(napi_env env, NtCreateFileFunction create_file, HANDLE root, const 
   *output = WindowsHandle(handle);
   if (creation_information != nullptr) *creation_information = status_block.Information;
   return true;
+}
+
+bool windows_regular_or_missing_at(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path) {
+  const NtCreateFileFunction create_file = nt_create_file();
+  if (create_file == nullptr) {
+    throw_error(env, "CONNECTOR_PATH_PLATFORM_UNAVAILABLE", "NtCreateFile is unavailable");
+    return false;
+  }
+  if (leaf.size() * sizeof(wchar_t) > USHRT_MAX) {
+    throw_error(env, "CONNECTOR_PATH_INVALID", "path is too long");
+    return false;
+  }
+  UNICODE_STRING object_name {};
+  object_name.Buffer = const_cast<PWSTR>(leaf.data());
+  object_name.Length = static_cast<USHORT>(leaf.size() * sizeof(wchar_t));
+  object_name.MaximumLength = object_name.Length;
+  OBJECT_ATTRIBUTES attributes {};
+  attributes.Length = sizeof(attributes);
+  attributes.RootDirectory = parent;
+  attributes.ObjectName = &object_name;
+  attributes.Attributes = OBJ_CASE_INSENSITIVE;
+  IO_STATUS_BLOCK status_block {};
+  HANDLE handle = INVALID_HANDLE_VALUE;
+  const NTSTATUS status = create_file(
+      &handle, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &attributes, &status_block, nullptr, FILE_ATTRIBUTE_NORMAL,
+      FILE_SHARE_READ | FILE_SHARE_WRITE, kFileOpen,
+      kFileNonDirectoryFile | kFileOpenReparsePoint | kFileSynchronousIoNonAlert, nullptr, 0);
+  if (status < 0 || handle == INVALID_HANDLE_VALUE) {
+    const DWORD error = nt_status_to_windows_error(status);
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return true;
+    throw_windows_error(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path, error);
+    return false;
+  }
+  WindowsHandle file(handle);
+  return reparse_free(env, file.get(), path, "CONNECTOR_PATH_NOT_REGULAR_FILE");
 }
 
 bool open_windows_directory(napi_env env, const std::string& path, bool create, WindowsHandle* output) {
@@ -728,6 +830,45 @@ napi_value windows_append_bounded_file(napi_env env, napi_callback_info info) {
   napi_value result; napi_get_undefined(env, &result); return result;
 }
 
+napi_value windows_replace_file(napi_env env, napi_callback_info info) {
+  napi_value args[2]; size_t count = 2;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path; std::string content;
+  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content)) return nullptr;
+  WindowsHandle parent; std::wstring leaf;
+  if (!open_windows_parent(env, path, &parent, &leaf)) return nullptr;
+  const std::wstring temporary = L"." + leaf + L".sapilume-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+      std::to_wstring(windows_temporary_file_nonce.fetch_add(1, std::memory_order_relaxed)) + L".tmp";
+  WindowsHandle file;
+  if (!nt_open(env, nt_create_file(), parent.get(), temporary,
+               FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE | DELETE,
+               kFileCreate, kFileNonDirectoryFile, path, "CONNECTOR_PATH_WRITE_FAILED", &file) ||
+      !reparse_free(env, file.get(), path, "CONNECTOR_PATH_WRITE_FAILED")) return nullptr;
+  if (!write_windows_file(env, file.get(), path, content) || !FlushFileBuffers(file.get())) {
+    FILE_DISPOSITION_INFO discard { TRUE };
+    SetFileInformationByHandle(file.get(), FileDispositionInfo, &discard, sizeof(discard));
+    return nullptr;
+  }
+  if (!windows_regular_or_missing_at(env, parent.get(), leaf, path)) {
+    FILE_DISPOSITION_INFO discard { TRUE };
+    SetFileInformationByHandle(file.get(), FileDispositionInfo, &discard, sizeof(discard));
+    return nullptr;
+  }
+  std::vector<unsigned char> rename_bytes(sizeof(FILE_RENAME_INFO) + leaf.size() * sizeof(wchar_t));
+  auto* rename = reinterpret_cast<FILE_RENAME_INFO*>(rename_bytes.data());
+  rename->ReplaceIfExists = TRUE;
+  rename->RootDirectory = parent.get();
+  rename->FileNameLength = static_cast<DWORD>(leaf.size() * sizeof(wchar_t));
+  std::memcpy(rename->FileName, leaf.data(), rename->FileNameLength);
+  if (!SetFileInformationByHandle(file.get(), FileRenameInfo, rename, static_cast<DWORD>(rename_bytes.size()))) {
+    throw_windows_error(env, "CONNECTOR_PATH_WRITE_FAILED", path, GetLastError());
+    FILE_DISPOSITION_INFO discard { TRUE };
+    SetFileInformationByHandle(file.get(), FileDispositionInfo, &discard, sizeof(discard));
+    return nullptr;
+  }
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
 napi_value windows_create_file_if_missing_or_exact(napi_env env, napi_callback_info info) {
   napi_value args[2]; size_t count = 2;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
@@ -789,6 +930,7 @@ napi_value init(napi_env env, napi_value exports) {
     {"ensureDirectory", nullptr, ensure_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"readFile", nullptr, read_file, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"appendBoundedFile", nullptr, append_bounded_file, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"replaceFile", nullptr, replace_file, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"createFileIfMissingOrExact", nullptr, create_file_if_missing_or_exact, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"removeFileIfExact", nullptr, remove_file_if_exact, nullptr, nullptr, nullptr, napi_default, nullptr},
 #else
@@ -796,6 +938,7 @@ napi_value init(napi_env env, napi_value exports) {
     {"ensureDirectory", nullptr, windows_ensure_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"readFile", nullptr, windows_read_file, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"appendBoundedFile", nullptr, windows_append_bounded_file, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"replaceFile", nullptr, windows_replace_file, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"createFileIfMissingOrExact", nullptr, windows_create_file_if_missing_or_exact, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"removeFileIfExact", nullptr, windows_remove_file_if_exact, nullptr, nullptr, nullptr, napi_default, nullptr},
 #endif

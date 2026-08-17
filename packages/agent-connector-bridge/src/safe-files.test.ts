@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import {
   createUtf8RegularFileIfMissingOrExact,
   readUtf8RegularFileNoFollow,
   removeUtf8RegularFileIfExact,
+  replaceUtf8RegularFileNoFollow,
 } from './safe-files.js';
 
 const directories: string[] = [];
@@ -46,6 +47,50 @@ describe('connector no-follow file boundary', () => {
 
     expect(() => appendBoundedUtf8RegularFileNoFollow(linkedFile, 'Sapilume marker\n', 1024, 512)).toThrow(ConnectorPathRejected);
     expect(readFileSync(target, 'utf8')).toBe('user-owned\n');
+  });
+
+  it('atomically replaces only the anchored regular-file entry', () => {
+    const root = directory();
+    const target = join(root, 'user-owned.json');
+    const linkedFile = join(root, 'settings.json');
+    writeFileSync(target, 'user-owned\n');
+    symlinkSync(target, linkedFile);
+
+    expect(() => replaceUtf8RegularFileNoFollow(linkedFile, 'Sapilume\n')).toThrow(ConnectorPathRejected);
+    expect(readFileSync(target, 'utf8')).toBe('user-owned\n');
+
+    const outside = directory();
+    const redirectedDirectory = join(root, 'redirected');
+    symlinkSync(outside, redirectedDirectory);
+    expect(() => replaceUtf8RegularFileNoFollow(join(redirectedDirectory, 'settings.json'), 'Sapilume\n')).toThrow(ConnectorPathRejected);
+    expect(() => readFileSync(join(outside, 'settings.json'), 'utf8')).toThrow(/ENOENT/u);
+
+    const configured = join(root, 'configured.json');
+    replaceUtf8RegularFileNoFollow(configured, 'Sapilume\n');
+    expect(readFileSync(configured, 'utf8')).toBe('Sapilume\n');
+  });
+
+  it('replaces a hard-linked profile entry without changing the linked target', () => {
+    const root = directory();
+    const target = join(root, 'user-owned.json');
+    const profileEntry = join(root, 'settings.json');
+    writeFileSync(target, 'user-owned\n');
+    linkSync(target, profileEntry);
+
+    replaceUtf8RegularFileNoFollow(profileEntry, 'Sapilume\n');
+
+    expect(readFileSync(target, 'utf8')).toBe('user-owned\n');
+    expect(readFileSync(profileEntry, 'utf8')).toBe('Sapilume\n');
+  });
+
+  it('accepts a maximum-sized settings snapshot after serializer expansion', () => {
+    const root = directory();
+    const settings = join(root, 'settings.json');
+    const content = 'x'.repeat(4 * 1024 * 1024);
+
+    replaceUtf8RegularFileNoFollow(settings, content);
+
+    expect(readFileSync(settings, 'utf8')).toBe(content);
   });
 
   it('keeps a bounded diagnostics stream on its original regular file', () => {

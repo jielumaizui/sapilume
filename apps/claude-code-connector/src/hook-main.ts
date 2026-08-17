@@ -92,7 +92,7 @@ function recordGapMarker(environment: ClaudeCodeHookBridgeEnvironment, eventKind
 }
 
 function readClaudeCodeInstallationId(claudeDir: string): string {
-  // The Hook installer is its sole writer and creates the identity atomically.
+  // The Hook installer is its sole writer and uses a root-anchored no-follow descriptor.
   try {
     const path = join(claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME);
     assertNonSymlinkDirectory(claudeDir);

@@ -949,3 +949,18 @@ standing：`P2_05C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 全部验证仅使用临时 data-dir/SQLite、isolated profile/credential broker、synthetic public session/export 与本地 Chromium；未读取真实用户内容，未修改当前用户 OpenCode/Claude/Codex profile、Hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，也未调用真实远程模型处理内容。
 - Windows x64/ARM64 implementation 与 remote workflow 已随切片写入，但本地未执行远程 workflow，Windows-real 仍 pending。actual reset、macOS-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍是独立授权边界；下一依赖切片 P2-05D（Hermes）尚未开始。
+
+## 2026-08-17：P2 Connector 文件 owner 闭环更正
+
+standing 未变化：`P2_05C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`；这不是 Hermes 的预实现，P2-05D 仍未开始。
+
+### 冻结分母、根因与修复
+
+- 先冻结 Claude Hook 的 settings/installation identity、shared no-follow native boundary、POSIX/Windows 等价实现、install/repair/uninstall/residue、isolated mutation baseline 与既有全仓回归。审核发现当前未提交的 descriptor 写入方向正确，但原地 truncate 会在写入异常中留下半份配置，并会改写 POSIX hard-link 的另一目录项；隔离 mutation runner 又只复制 TypeScript 源码、未构建 native addon，导致 baseline 在模块加载阶段失败，不能被误记为已杀死变异。
+- 共享 bridge 现在以一个明确的 `replaceUtf8RegularFileNoFollow` owner 完成配置替换：从真实父目录 descriptor 创建同目录 temporary regular file、写入并 fsync 后原子替换目标 entry；它拒绝 symlink/reparse root 或 leaf，hard-link 时只替换 profile entry 而不触碰其另一目录项。写入界限为 8 MiB，使有效的 4 MiB settings 在 JSON 格式化后的扩张仍可安全写回；旧的原地 `writeFile` 路径没有保留。
+- Claude installer 因此不再有第二套文件写法：invalid installation identity 既不会覆盖也不会删除；无安装 profile 的 inspect/uninstall 不创建目录；未发现 owned hook/identity 时不重写 settings。`p2-adverse-mutation-runner` 在每个隔离 scratch 内先构建 shared native addon，再构建 Core，baseline 真正加载与生产相同的 descriptor owner。
+
+### 验证与外部边界
+
+- `pnpm build`、`pnpm typecheck`、`pnpm test` 与 `pnpm check:p1-global-invariants` 通过；全量单测为 bridge 12、Claude connector 19、Codex connector 64、OpenCode connector 14、Core 952、Control Center 148 passed（9 个既有平台限定 skips），后者保持完整 P2 adverse 分母并实际杀死 157/157 mutations。共享 bridge 的 symlink root/file、hard-link、4 MiB settings 写入与 Claude installer 的 foreign identity/absent-profile 路径均由隔离测试覆盖；没有缩分母、添加 skip/retry 或放宽断言。
+- 验证只使用临时 scratch、临时 profile/data-dir 与 synthetic 资料；未读取真实用户内容，未修改当前用户 Agent profile、Hook/plugin/MCP、Keychain、LaunchAgent 或 Windows startup。Windows source 已与 POSIX 保持同一 descriptor/atomic-replace 合同，但本地不是 Windows，Windows-real 仍 pending；actual reset、cutover、release 与 push 同样未执行。

@@ -147,4 +147,42 @@ describe('ClaudeCodeHookInstaller', () => {
     await expect(new ClaudeCodeHookInstaller(claudeDir, expectation).installOrRepair()).rejects.toBeInstanceOf(ClaudeCodeHookInstallFailed);
     expect(readFileSync(settingsPath, 'utf8')).toBe('{ not json');
   });
+
+  it('does not overwrite or delete an invalid installation identity', async () => {
+    const claudeDir = directory();
+    const identityPath = join(claudeDir, 'sapilume-installation-id');
+    const settingsPath = join(claudeDir, 'settings.json');
+    const command = `"${expectation.nodePath}" "${expectation.bridgeMainPath}" --hook`;
+    writeFileSync(identityPath, 'user-owned-identity\n');
+    writeFileSync(settingsPath, JSON.stringify({
+      hooks: { SessionStart: [{ hooks: [{ type: 'command', command, timeout: 10 }] }] },
+    }));
+    const installer = new ClaudeCodeHookInstaller(claudeDir, expectation);
+
+    await expect(installer.installOrRepair()).rejects.toBeInstanceOf(ClaudeCodeHookInstallFailed);
+    expect(readFileSync(identityPath, 'utf8')).toBe('user-owned-identity\n');
+    expect(() => installer.uninstall()).toThrow(ClaudeCodeHookInstallFailed);
+    expect(readFileSync(identityPath, 'utf8')).toBe('user-owned-identity\n');
+    expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toMatchObject({ hooks: { SessionStart: [{ hooks: [{ command }] }] } });
+  });
+
+  it('does not rewrite a profile that has neither an owned hook nor identity', () => {
+    const claudeDir = directory();
+    const settingsPath = join(claudeDir, 'settings.json');
+    const original = '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"user-hook"}]}]}}';
+    writeFileSync(settingsPath, original);
+
+    new ClaudeCodeHookInstaller(claudeDir, expectation).uninstall();
+    expect(readFileSync(settingsPath, 'utf8')).toBe(original);
+  });
+
+  it('does not create a Claude Code profile while inspecting or uninstalling an absent installation', () => {
+    const root = directory();
+    const claudeDir = join(root, 'absent-claude-profile');
+    const installer = new ClaudeCodeHookInstaller(claudeDir, expectation);
+
+    expect(installer.residue()).toEqual([]);
+    installer.uninstall();
+    expect(existsSync(claudeDir)).toBe(false);
+  });
 });

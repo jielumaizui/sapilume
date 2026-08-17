@@ -41,6 +41,7 @@ function materialize(destination) {
   for (const relative of [
     'node_modules',
     'packages/contracts/node_modules',
+    'packages/agent-connector-bridge/node_modules',
     'apps/core/node_modules',
     'apps/control-center/node_modules',
   ]) {
@@ -72,6 +73,19 @@ function runSuite(root, mutation) {
   );
 }
 
+function buildPackage(root, packageName) {
+  const build = spawnSync(PNPM, ['--filter', packageName, 'build'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0' },
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (build.error !== undefined) throw build.error;
+  if (build.status !== 0) {
+    throw new Error(`isolated ${packageName} build failed\n${build.stdout}\n${build.stderr}`);
+  }
+}
+
 function replaceExactly(source, search, replacement, name) {
   const first = source.indexOf(search);
   if (first < 0 || source.indexOf(search, first + search.length) >= 0) {
@@ -84,16 +98,8 @@ export function runP2AdverseMutationGate(mutations) {
   const scratch = mkdtempSync(join(tmpdir(), 'sapilume-p2-mutations-'));
   try {
     materialize(scratch);
-    const build = spawnSync(PNPM, ['--filter', '@sapilume/core', 'build'], {
-      cwd: scratch,
-      encoding: 'utf8',
-      env: { ...process.env, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0' },
-      maxBuffer: 16 * 1024 * 1024,
-    });
-    if (build.error !== undefined) throw build.error;
-    if (build.status !== 0) {
-      throw new Error(`isolated Core build failed\n${build.stdout}\n${build.stderr}`);
-    }
+    buildPackage(scratch, '@sapilume/agent-connector-bridge');
+    buildPackage(scratch, '@sapilume/core');
 
     for (const mutation of mutations) {
       const baseline = runSuite(scratch, mutation);

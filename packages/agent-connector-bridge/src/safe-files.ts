@@ -78,6 +78,15 @@ export function appendBoundedUtf8RegularFileNoFollow(
   }
 }
 
+/** Atomically replaces one regular file through a root-anchored no-follow parent descriptor. */
+export function replaceUtf8RegularFileNoFollow(path: string, content: string): void {
+  try {
+    secureNativeFiles.replaceFile(path, content);
+  } catch (error) {
+    translateNativePathError(error, path);
+  }
+}
+
 /** Creates a file only when absent; an existing file must match byte-for-byte. */
 export function createUtf8RegularFileIfMissingOrExact(path: string, content: string): boolean {
   try {
