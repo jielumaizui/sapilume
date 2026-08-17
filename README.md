@@ -1,6 +1,6 @@
 # Sapilume 代码仓库
 
-> 当前活动状态：P2-05J 首轮九 Agent 集成与全量审核已闭合。六个已证实的公开原生 adapter（Codex、Claude Code、OpenCode、Hermes、Cline、OpenClaw）以 registry 装配且由 Core 保持 session、permission、Context、delete 与 history 的唯一 owner；Kimi Code `0.36.0` 缺稳定 native turn identity、Antigravity IDE `2.1.1` 缺当前隔离/授权内可验证的 normal IDE runtime、Qwen Code `0.21.11` 的普通 native TUI 有 first-turn `UserPromptSubmit` fail-open 时序窗和不可靠 `SessionEnd`，三者仍是如实记录的上游限制，未创建 adapter。当前 standing：`P2_05J_MILESTONE_AUDIT_CLOSED_UPSTREAM_AGENT_SURFACE_LIMITS_RECORDED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。P2 产品事实的唯一记录是 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner；下一依赖切片为 P2-06A，其余 platform consumer 的 port 收敛。真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。
+> 当前活动状态：P2-05 当前 Agent catalog 清理已闭合。当前六个公开 native adapter（Codex、Claude Code、OpenCode、Hermes、Cline、OpenClaw）以 registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner。`AgentTypeId` 与 build-time registry 保持开放；未来 Agent 只能随真实 adapter、版本/平台证据、原始 history owner 与完整 contract tests 同一纵切新增。当前 standing：`P2_05_CURRENT_AGENT_CATALOG_CLEANUP_CLOSED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。P2 产品事实的唯一记录是 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner；下一依赖切片为 P2-06A，其余 platform consumer 的 port 收敛。真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。
 > P1 最终代码树门禁记录：Connector `73/73`、Core `516/516`、Control Center `83/83`（合计 `672/672`）、Chromium `43/43`、global invariant `19/19`、完整审计门 `22/22`；P2-01A 后实测数字见 `docs/p2-execution-record.md`。
 
 ## 普通使用说明
@@ -73,8 +73,8 @@ F1-09 边界：三认知空间已作为正式 Control Center 路由交付——m
 2. `/Users/zhuwei/Desktop/sapilume系统蓝图/AGENTS.md`
 3. `/Users/zhuwei/Desktop/sapilume系统蓝图/00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md`
 4. `/Users/zhuwei/Desktop/sapilume系统蓝图/CONTEXT.md`
-5. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P2详细设计/2026-08-14-Sapilume-P2首轮九Agent可信认知与本地可靠性详细设计-v4.md`
-6. `/Users/zhuwei/Desktop/sapilume系统蓝图/03-P2实施计划/2026-08-14-Sapilume-P2首轮九Agent可信认知与本地可靠性实施计划-v4.md`
+5. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P2详细设计/2026-08-17-Sapilume-P2可信认知与本地可靠性详细设计-v5.md`
+6. `/Users/zhuwei/Desktop/sapilume系统蓝图/03-P2实施计划/2026-08-17-Sapilume-P2可信认知与本地可靠性实施计划-v5.md`
 7. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-04-Sapilume完整系统设计-v1.md`
 8. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-04-Sapilume完整能力与阶段路线图-v1.md`
 9. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-05-Sapilume-Web统一设计系统与三认知空间详细设计-v1.md`

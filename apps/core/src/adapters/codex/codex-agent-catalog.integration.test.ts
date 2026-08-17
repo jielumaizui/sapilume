@@ -186,8 +186,8 @@ describe('LocalAgentGateway catalog sync', () => {
     });
   }
 
-  it('keeps all first-round products in the display catalog without registering missing providers', () => {
-    expect(SUPPORTED_AGENT_CATALOG.list()).toHaveLength(9);
+  it('keeps all current supported products in the display catalog without registering missing providers', () => {
+    expect(SUPPORTED_AGENT_CATALOG.list()).toHaveLength(6);
   });
 
   it('composes a future catalog provider through the real UserControl and directory path', async () => {
@@ -272,7 +272,7 @@ describe('LocalAgentGateway catalog sync', () => {
     await gateway.syncCatalog({ initialDeploymentSync: true });
 
     const agents = gateway.listAgents();
-    expect(agents).toHaveLength(9);
+    expect(agents).toHaveLength(6);
     expect(agents.find((agent) => agent.agentType === 'codex')).toMatchObject({
       agentType: 'codex',
       displayName: 'Codex',
@@ -398,7 +398,7 @@ describe('LocalAgentGateway catalog sync', () => {
     await gateway.syncCatalog({ initialDeploymentSync: true });
 
     const agents = gateway.listAgents();
-    expect(agents).toHaveLength(9);
+    expect(agents).toHaveLength(6);
     expect(codexProvider(gateway).observed).toMatchObject({
       state: 'CONNECTING',
       surfaces: expect.arrayContaining([

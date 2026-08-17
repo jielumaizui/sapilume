@@ -899,7 +899,7 @@ describe('core lifecycle', () => {
     running.push(core);
 
     const agents = await fetchAgents(dataDir, platform, port);
-    expect(agents).toHaveLength(9);
+    expect(agents).toHaveLength(6);
     expect(requireAgentProvider(agents, 'codex')).toMatchObject({
       preference: 'enabled',
       observed: { state: 'CONNECTING', reason: { code: 'CODEX_PLUGIN_NOT_INSTALLED' } },

@@ -50,7 +50,7 @@ test('rejects a document drifted back to migration 0011', () => {
 });
 
 test('rejects a stale current projection even when a later historical section contains the canonical standing', () => {
-  const snapshot = validSnapshot({ slice: 'P2_05I_UPSTREAM_SURFACE_BLOCKED', migrationMax: 28, connector: 14 });
+  const snapshot = validSnapshot({ slice: 'P2_05_CURRENT_AGENT_CATALOG_CLEANUP_CLOSED', migrationMax: 28, connector: 14 });
   const canonical = canonicalStandingFromManifest(snapshot.manifest.status);
   snapshot.currentDocuments.record = [
     '> 当前 standing：`P2_05F_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`',

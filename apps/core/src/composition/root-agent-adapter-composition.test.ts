@@ -143,7 +143,7 @@ async function bindScopedAgent(
 
 describe('root Agent adapter composition', () => {
   it('composes exactly the six providers with evidenced adapter contracts', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-nine-agent-catalog-root-'));
+    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-current-agent-catalog-root-'));
     dataDirs.push(dataDir);
     const core = await startCore({
       codexProbe: NOT_DETECTED_PROBE,
@@ -173,11 +173,8 @@ describe('root Agent adapter composition', () => {
       ['codex', true],
       ['openclaw', true],
       ['hermes', true],
-      ['kimi-code', false],
       ['opencode', true],
       ['cline', true],
-      ['antigravity-ide', false],
-      ['qwen-code', false],
     ]);
   });
 

@@ -14,12 +14,12 @@ const agentAdapterRoots = [
   'cline',
   'openclaw',
 ].map((name) => join(coreRoot, 'adapters', name));
-const AGENT_TYPE_LITERAL = '(?:codex|claude-code|opencode|hermes|cline|openclaw|kimi-code|antigravity-ide|qwen-code)';
+const AGENT_TYPE_LITERAL = '(?:codex|claude-code|opencode|hermes|cline|openclaw)';
 const AGENT_TYPE_SELECTION = new RegExp(
   `(?:agentType\\s*={2,3}|case)\\s*['\"]${AGENT_TYPE_LITERAL}['\"]`,
   'u',
 );
-const AGENT_PRODUCT_LANGUAGE = /\b(?:codex|claude(?:[ -]code)?|opencode|hermes|cline|openclaw|kimi(?:[ -]code)?|antigravity(?:[ -]ide)?|qwen(?:[ -]code)?)\b/iu;
+const AGENT_PRODUCT_LANGUAGE = /\b(?:codex|claude(?:[ -]code)?|opencode|hermes|cline|openclaw)\b/iu;
 
 function productionFiles(root: string): string[] {
   return readdirSync(root, { withFileTypes: true }).flatMap((entry) => {

@@ -116,13 +116,13 @@ describe('uninstall credential ownership', () => {
               ('binding-mismatched', 'hermes-mismatched', 'hermes-installation', ?,
                'sha256:mismatched', 'active', 1)`,
       account('codex'),
-      account('antigravity-ide'),
+      account('unrecognized-agent'),
     );
-    runtimeFiles.recordCredentialAccount(AGENT_BINDING_CREDENTIAL_SERVICE, account('qwen-code'));
+    runtimeFiles.recordCredentialAccount(AGENT_BINDING_CREDENTIAL_SERVICE, account('opencode'));
     database.close();
 
     const credentials = new InMemorySecureCredentialStore();
-    for (const agentType of ['codex', 'qwen-code', 'cline', 'antigravity-ide']) {
+    for (const agentType of ['codex', 'opencode', 'cline', 'unrecognized-agent']) {
       await credentials.create(
         AGENT_BINDING_CREDENTIAL_SERVICE,
         account(agentType),
@@ -138,7 +138,7 @@ describe('uninstall credential ownership', () => {
     )).resolves.toBeNull();
     await expect(credentials.read(
       AGENT_BINDING_CREDENTIAL_SERVICE,
-      account('qwen-code'),
+      account('opencode'),
     )).resolves.toBeNull();
     await expect(credentials.read(
       AGENT_BINDING_CREDENTIAL_SERVICE,
@@ -146,8 +146,8 @@ describe('uninstall credential ownership', () => {
     )).resolves.toBe('secret-cline');
     await expect(credentials.read(
       AGENT_BINDING_CREDENTIAL_SERVICE,
-      account('antigravity-ide'),
-    )).resolves.toBe('secret-antigravity-ide');
+      account('unrecognized-agent'),
+    )).resolves.toBe('secret-unrecognized-agent');
     expect(failures).toEqual([
       expect.objectContaining({
         step: 'installation-identity',

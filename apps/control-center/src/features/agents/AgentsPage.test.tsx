@@ -44,11 +44,8 @@ const names = [
   ['codex', 'Codex', 'TUI'],
   ['openclaw', 'OpenClaw', 'IM_GATEWAY'],
   ['hermes', 'Hermes', 'TUI'],
-  ['kimi-code', 'Kimi Code', 'TUI'],
   ['opencode', 'OpenCode', 'TUI'],
   ['cline', 'Cline', 'TUI'],
-  ['antigravity-ide', 'Antigravity IDE', 'IDE'],
-  ['qwen-code', 'Qwen Code', 'TUI'],
 ] as const;
 
 function commandResponse(session: ControlCenterSession): AgentsCommandResponse {
@@ -143,7 +140,7 @@ describe('AgentsPage single Agent directory', () => {
     });
   };
 
-  it('renders the exact nine-product directory and exposes controls only for a real provider', async () => {
+  it('renders the exact current product directory and exposes controls only for a real provider', async () => {
     await renderPage();
 
     for (const [, displayName] of names) {
@@ -157,12 +154,12 @@ describe('AgentsPage single Agent directory', () => {
     expect(container.textContent).toContain('Native surfacesTUI · tui');
     expect(container.textContent).toContain('Platform scopeMACOS ARM64');
     expect(container.textContent?.match(/Capability evidenceImplementation or verification pending/g))
-      .toHaveLength(9);
+      .toHaveLength(6);
     expect(container.textContent).not.toContain('IMPLEMENTED_VERIFICATION_PENDING');
     expect(container.textContent).toContain('New conversation capture Granted');
     expect(container.textContent).toContain('Context delivery Granted');
     expect(container.textContent).toContain('1 open gaps');
-    expect(container.textContent?.match(/Not connected in this build/g)).toHaveLength(8);
+    expect(container.textContent?.match(/Not connected in this build/g)).toHaveLength(5);
   });
 
   it('renders adverse provider truth and routes every command through the real provider identity', async () => {

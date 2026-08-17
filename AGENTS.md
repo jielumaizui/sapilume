@@ -1,14 +1,14 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：P2-05J 首轮九 Agent 集成与全量审核已闭合。六个已证实的公开原生 adapter（Codex、Claude Code、OpenCode、Hermes、Cline、OpenClaw）以 build-time registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner；Kimi Code `0.36.0` 缺原生 turn identity、Antigravity IDE `2.1.1` 缺当前隔离/授权内可验证的 normal IDE runtime、Qwen Code `0.21.11` 的普通 TUI 缺可靠 first-turn hook admission 与终止事实，三者均如实记录为上游限制且未创建 adapter。当前 standing：`P2_05J_MILESTONE_AUDIT_CLOSED_UPSTREAM_AGENT_SURFACE_LIMITS_RECORDED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`，下一依赖切片是 P2-06A，其余 platform consumer 的 port 收敛。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
+> 当前活动状态：P2-05 当前 Agent catalog 清理已闭合。当前六个公开 native adapter（Codex、Claude Code、OpenCode、Hermes、Cline、OpenClaw）以 build-time registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner；`AgentTypeId` 与 registry 保持开放，未来新增 Agent 必须同一纵切交付真实 adapter、原始 history owner、版本/平台证据和完整 contract tests。当前 standing：`P2_05_CURRENT_AGENT_CATALOG_CLEANUP_CLOSED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`，下一依赖切片是 P2-06A，其余 platform consumer 的 port 收敛。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
 
 ## 权威输入
 
 - 系统蓝图仓库：`/Users/zhuwei/Desktop/sapilume系统蓝图`
 - 当前架构：`/Users/zhuwei/Desktop/sapilume系统蓝图/00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md`
 - 当前领域语言：`/Users/zhuwei/Desktop/sapilume系统蓝图/CONTEXT.md`
-- 当前 P2 实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P2实施计划/2026-08-14-Sapilume-P2首轮九Agent可信认知与本地可靠性实施计划-v4.md`
-- 当前 P2 详细设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P2详细设计/2026-08-14-Sapilume-P2首轮九Agent可信认知与本地可靠性详细设计-v4.md`
+- 当前 P2 实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P2实施计划/2026-08-17-Sapilume-P2可信认知与本地可靠性实施计划-v5.md`
+- 当前 P2 详细设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P2详细设计/2026-08-17-Sapilume-P2可信认知与本地可靠性详细设计-v5.md`
 - P1 已完成计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-10-Sapilume-P1全局认知空间局部重构实施计划-v1.md`
 - P1 已完成设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-10-Sapilume-P1全局认知空间局部重构详细设计-v1.md`
 - 当前产品执行记录：`docs/p2-execution-record.md`
@@ -17,14 +17,14 @@
 
 ## 当前实施边界
 
-- P2 产品实施已恢复并按 v4 计划推进：P2-05J 已完成全量审计与根因修复。审计覆盖完整九 Agent catalog、六个已实现 adapter 的 composition、跨 Agent permission/revoke/delete isolation、20k × 9 history range 性能、adverse/mutation 与当前 standing 投影；Kimi Code、Antigravity IDE、Qwen Code 的各自 version-bound 上游限制继续保持为唯一诚实表达，不创建 adapter、history bridge、installer、compat 或 managed replacement。普通 Core 测试的所有 Agent probe 只从单一显式 absent test owner 取得，不得回落读取开发者 profile。P2-05F 与 P2-05G 的 native adapter 都保持单一路径，Windows remote CI 已写入但真实 Windows 验收仍 pending。下一依赖切片为 P2-06A，其余 platform consumer 的 port 收敛。每个问题先冻结完整分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
-- v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；首轮九 Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
+- P2 产品实施已恢复并按 v5 计划推进：当前 catalog 是六个已实现 adapter 的精确目录，未来新增仍通过开放 `AgentTypeId`、evidenced descriptor 与独立 adapter 纵切完成。普通 Core 测试的所有 Agent probe 只从单一显式 absent test owner 取得，不得回落读取开发者 profile。P2-05 的 native adapter 都保持单一路径，Windows remote CI 已写入但真实 Windows 验收仍 pending。下一依赖切片为 P2-06A，其余 platform consumer 的 port 收敛。每个问题先冻结完整分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
+- v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
 - 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。
 - 旧 P1-F0/F1 已完成记录只作能力与回归分母，见 `docs/f1-execution-record.md`；不是当前 schema 或治理入口。
 - 永不恢复 F0 migration `0012` 已删除的 `app_durable_jobs` 通用 job 第二状态机；CAPTURE/MODEL/MAINTENANCE 只是 owner-local work 的调度 lane。
 - 每个切片只实现第一个真实 consumer 所需能力；不先建七个空 package、空表、空页面、sealed enum 或未来模型接口。
 - 被替代的生产路径、第二 owner、兼容分支和临时 wrapper 必须在所属切片同一提交内删除；任一残留都使该切片保持未完成，不得积压到 P2-06。
-- 首轮 SupportedAgentCatalog 目标是 Claude Code、Codex、OpenClaw、Hermes、Kimi Code、OpenCode、Cline、Antigravity IDE、Qwen Code。Qwen Code 指阿里/QwenLM 官方产品；Gemini CLI、Kiro、Crush、Grok Build、Cursor、DeepSeek Harness 不进入首轮活动类型、设置、探测、adapter 或 fallback。Core 使用开放 text `AgentTypeId` + build-time adapter registry，不写九路 switch。每个 Agent 独立验证正常原生用户 surface、history fidelity、platform 与 repair：CLI/TUI、OpenClaw IM/Gateway、Antigravity IDE 分开签收，不能用 managed/headless/ACP、另一产品、万能 wrapper、私有聊天 DB、猜日志、UI automation、skill 或另一个 Agent fallback。
+- 当前 SupportedAgentCatalog 包含 Claude Code、Codex、OpenClaw、Hermes、OpenCode、Cline。Core 使用开放 text `AgentTypeId` + build-time adapter registry，不写固定 Agent switch；未来 Agent 只在其真实 native surface、history fidelity、platform 与 repair 已独立验证后同一纵切加入。不能用 managed/headless/ACP、另一产品、万能 wrapper、私有聊天 DB、猜日志、UI automation、skill 或另一个 Agent fallback。
 - 原始历史按 Agent、native session 和 range 分别解析并优先使用；只有确实找不到原始记录时才能提出压缩候选，必须先明确通知具体 Agent/范围和保真度并取得用户确认。
 - LLM/Embedding/Reranker 只走用户分别配置的远程服务；合成 smoke 后激活，真实内容需 exact remote DataUse grant。删除 Transformers.js、本地模型/cache/runtime；officeParser 与 sqlite-vec 是本地非模型组件。
 - 不下载或创建本地 Windows VM；必须写 Win10/11 × x64/ARM64 真实平台实现并接 remote CI，真实 Windows 验收独立 pending。P2 只用 test keys 验证包签名协议，不生成 production 私钥。

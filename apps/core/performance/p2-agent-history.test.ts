@@ -16,7 +16,7 @@ const AGENT_TYPES = SUPPORTED_AGENT_CATALOG.list().map(({ agentType }) => agentT
 const WARMUPS = 3;
 const SAMPLES = 30;
 const P95_BUDGET_MS = 100;
-const RSS_BUDGET_BYTES = 64 * 1024 * 1024;
+const HEAP_GROWTH_BUDGET_BYTES = 24 * 1024 * 1024;
 
 const directory = mkdtempSync(join(tmpdir(), 'sapilume-agent-history-performance-'));
 const database = openDatabase(join(directory, 'sapilume.db'), 5_000);
@@ -31,8 +31,8 @@ function percentile(samples: readonly number[], value: number): number {
   return sorted[Math.max(0, Math.ceil(sorted.length * value) - 1)]!;
 }
 
-it('looks up nine 500-range discovery pages without scanning any 20k-range history', () => {
-  expect(AGENT_TYPES).toHaveLength(9);
+it('looks up the current six 500-range discovery pages without scanning any 20k-range history', () => {
+  expect(AGENT_TYPES).toHaveLength(6);
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   database.transaction(() => {
@@ -84,6 +84,21 @@ it('looks up nine 500-range discovery pages without scanning any 20k-range histo
     { length: PAGE_SIZE },
     (_, index) => `turn:${RANGE_COUNT - PAGE_SIZE + index}`,
   );
+  const nativeKeyPlan = database.all<{ detail: string }>(
+    `EXPLAIN QUERY PLAN
+     SELECT history_range_id FROM se_conversation_history_ranges
+     WHERE history_stream_id = ? AND native_range_key IN (?)`,
+    'stream-0',
+    nativeRangeKeys[0]!,
+  ).map(({ detail }) => detail).join('\n');
+  const nextSequencePlan = database.all<{ detail: string }>(
+    `EXPLAIN QUERY PLAN
+     SELECT COALESCE(MAX(range_seq) + 1, 0) AS next_sequence
+     FROM se_conversation_history_ranges WHERE history_stream_id = ?`,
+    'stream-0',
+  ).map(({ detail }) => detail).join('\n');
+  expect(nativeKeyPlan).toContain('sqlite_autoindex_se_conversation_history_ranges_2');
+  expect(nextSequencePlan).toContain('sqlite_autoindex_se_conversation_history_ranges_3');
   const execute = () => AGENT_TYPES.map((_agentType, agentIndex) => {
     const historyStreamId = `stream-${agentIndex}`;
     return {
@@ -93,7 +108,7 @@ it('looks up nine 500-range discovery pages without scanning any 20k-range histo
   });
 
   for (let warmup = 0; warmup < WARMUPS; warmup += 1) execute();
-  const rssBefore = process.memoryUsage().rss;
+  const memoryBefore = process.memoryUsage();
   const samples: number[] = [];
   for (let sample = 0; sample < SAMPLES; sample += 1) {
     const started = performance.now();
@@ -107,5 +122,9 @@ it('looks up nine 500-range discovery pages without scanning any 20k-range histo
   }
 
   expect(percentile(samples, 0.95)).toBeLessThan(P95_BUDGET_MS);
-  expect(process.memoryUsage().rss - rssBefore).toBeLessThan(RSS_BUDGET_BYTES);
+  const memoryAfter = process.memoryUsage();
+  expect(
+    memoryAfter.heapUsed - memoryBefore.heapUsed,
+    `rss Δ=${memoryAfter.rss - memoryBefore.rss}, external Δ=${memoryAfter.external - memoryBefore.external}`,
+  ).toBeLessThan(HEAP_GROWTH_BUDGET_BYTES);
 });

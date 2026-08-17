@@ -1,18 +1,8 @@
 # Sapilume P2 执行记录
 
-> 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
+> 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（当前 P2 详细设计、实施计划与完整执行交接），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_05J_MILESTONE_AUDIT_CLOSED_UPSTREAM_AGENT_SURFACE_LIMITS_RECORDED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
-
-<!-- SAPILUME_POINT_IN_TIME_BEGIN -->
-## 2026-08-14：首轮 Agent 完成分母替换
-
-standing：`NINE_AGENT_FIRST_ROUND_TARGET_CONFIRMED / QWEN_CODE_OFFICIAL_SURFACE_ELIGIBLE / THREE_NEW_AGENT_NATIVE_SURFACE_EVIDENCE_PENDING / PRODUCT_ADAPTERS_NOT_IMPLEMENTED / P2_01C_WORKTREE_PAUSED`
-
-- 用户将首轮目标明确为 Claude Code、Codex、OpenClaw、Hermes、Kimi Code、OpenCode、Cline、Antigravity IDE、Qwen Code；Qwen Code 指阿里/QwenLM 官方产品。Gemini CLI 已由用户取消支持，Kiro 退出首轮，旧 P2-00B 证据只作历史。
-- Qwen Code 官方 hooks/Dual Output/history 文档已证明其具备进入独立 adapter 纵切的公开 surface；本机未安装 `qwen`，常规 TUI Context/用户回执/RunStop 仍待 P2-00D 隔离实证，因此未标 `FULL_VERIFIED`。
-- P2-01C 当前工作树含未提交 directory binding 实现，用户已暂停 Kimi 写入。本次只同步设计/执行分母，未修改、审核或接管 P2-01C 产品代码。
-<!-- SAPILUME_POINT_IN_TIME_END -->
+> 当前 standing：`P2_05_CURRENT_AGENT_CATALOG_CLEANUP_CLOSED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 ## P2-01A：DataUseScopeV2 + SourceRepresentation/parser registry + text/Markdown
 
@@ -398,7 +388,7 @@ EMBEDDING/RERANKER 的保存/合成 smoke/激活（随首个真实 consumer，02
 - 资源与写入边界：单次 reader wall-clock 5 秒，range page ≤500/1 MiB，event page ≤100/1 MiB；一次 operation 计划事件总量 ≤50,000、缓冲报告 ≤64 MiB。事件报告先全部分页校验，再进入唯一 ConnectorTurn/SourceEvidence 写路径；无限或后页损坏不会留下半段 SourceEvidence。撤权在分页与逐事件阶段都按 operation 自身 EXACT grant 重检。
 - 反证：覆盖 hung-before-first-page、operation deadline、infinite stream、range/event 超数、超长 key/detail/payload、超大 page、页内/跨页重复、fidelity/event 组合错误、cursor 不前进及 50,001 admission；invalid 首报告保持 range/cursor/Source revision 零写。真实 HTTP 聚焦 4/4 与 Chromium conversation-history 1/1 通过。
 - 本问题门禁：`pnpm build`、`pnpm typecheck` PASS；ConversationHistory/HTTP 聚焦 38/38 PASS。Core 全量 90/91 文件、661/662 测试通过，唯一失败为已冻结 ISSUE-009 的 `codex-plugin-installer.test.ts` scratch 删除竞态；invariant 自测 19/19 PASS，聚合门仍只因 ISSUE-012 的 >800 行分母为红；Control Center build 仍如实报告 ISSUE-013 的 510.58 kB 主 bundle warning。
-- standing：ISSUE-006 产品修复已闭合；生产 Agent reader 仍随各 P2-05 adapter 纵切实现，本项没有读取真实用户历史，也不代签九 Agent adapter conformance、Windows-real、cutover、release 或 push。SYSTEM_AUDIT 总体仍未闭合。
+- standing：ISSUE-006 产品修复已闭合；生产 Agent reader 仍随各 P2-05 adapter 纵切实现，本项没有读取真实用户历史，也不代签完整 Agent adapter conformance、Windows-real、cutover、release 或 push。SYSTEM_AUDIT 总体仍未闭合。
 
 #### ISSUE-008（P1）：P2 invariant 静态结构与可执行行为证明分离
 
@@ -883,7 +873,7 @@ standing：`P2_05A_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 ### 交付、删除账与真实责任链
 
-- UserControl 以开放 text `AgentTypeId`、build-time 九 Agent `SupportedAgentCatalog` 和 `AgentProviderRegistry` 分离产品证据与 adapter observation；registry 拒绝 catalog 未声明 surface、缺 capability evidence、重复 descriptor/evidence。共享 Core/UI 不含 Codex 行为分支，首轮排除项只出现在反例测试。
+- UserControl 以开放 text `AgentTypeId`、build-time `SupportedAgentCatalog` 和 `AgentProviderRegistry` 分离产品证据与 adapter observation；registry 拒绝 catalog 未声明 surface、缺 capability evidence、重复 descriptor/evidence。共享 Core/UI 不含 Codex 行为分支。
 - Codex 完整纵切使用 CLI/TUI 0.147.0 的正式 capability evidence；Desktop-only 明确 unsupported。原生 session 是 app-server `thread/list(useStateDbOnly:true)` 与官方 `sessions`/`archived_sessions` rollout 的去重并集，detail 优先官方 `thread/read`，只在该原始接口不可用时读取同一官方 rollout，不读取私有聊天数据库、不猜日志、不以另一个 Agent fallback。
 - rollout 读取拒绝 symlink、非 regular file、目录/entry/file identity drift、重复 session identity、无界 entry/bytes、非法 UTF-8/JSON/schema；app-server 使用 POSIX process group 与 Windows process tree 关闭，64 MiB byte-bounded LRU 替代 512 MiB snapshot 上限。Windows x64/ARM64 workflow 安装真实打包 Sapilume plugin/hook 到隔离 profile 并执行真实 lifecycle，不再以 marker 文件伪造通过。
 - `0027_conversation_history_discovery.sql` 为 history read 建独立 permission，stream/range 固化 reader/surface/version/capability、grant id/generation、content SHA-256/bytes、单调 observation generation 与查询索引。SourceEvidence 在任何写入前完成全操作 read、内容校验及授权 final recheck；同尺寸内容漂移、在途撤权或 generation 漂移均零部分写入。
@@ -986,24 +976,8 @@ standing：`P2_05D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 ### 未改变的外部边界
 
 - 验证只使用临时 data-dir/SQLite、isolated Hermes home/profile、in-memory credential broker、synthetic public export 与本地 Chromium；未读取真实用户内容，未修改当前用户 Hermes 或其它 Agent 的 profile、Hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，也未调用真实远程模型处理内容。
-- Windows x64/ARM64 的 pinned official Hermes CLI remote-CI workflow 已写入但未执行；Windows-real 仍 pending。actual reset、macOS-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 继续是独立授权边界；下一依赖切片 P2-05E（Kimi Code）尚未开始。
 
-## P2-05E：Kimi Code 原生 surface 阻塞裁决
-
-standing：`P2_05E_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
-
-### 冻结分母、根因裁决与未实现路径
-
-- 分母是 Kimi Code `0.36.0` 的正常 native TUI/CLI `UserPromptSubmit` hook、公开 `wire.jsonl` history 与 ACP/wire 辅助 surface；旧 `.kimi`、prompt-only history、私有 store、managed/headless、UI automation、其它 Agent 或 synthetic identity 都不进入生产路径。
-- 在临时 `HOME`、临时 `KIMI_CODE_HOME`、合成 prompt、回环伪 OpenAI endpoint 下，原生 hook payload 精确只有 `session_id`、`cwd`、`client_type`、`prompt`、`is_steer`；hook stdout 已被实际送入同轮模型请求 Context，故不得错误显示为 Context 注入不可用。
-- 同一原生 payload 没有 native turn/event identity。Core 的 Context 投递、duplicate/replay 与 late-result 防复活以 installation + native session + native turn identity 为合同；用 `session_id + prompt`、时间戳、下一条 wire ordinal 或任意 hash 代替都会在重复 prompt/并发/重放时制造第二 identity owner，违反 P2 合同。因此本切片不能创建 adapter、hook installer、history bridge 或兼容 wrapper 来伪造闭合。
-- 产品目录绑定实际验证版本 `0.36.0`，在 macOS 与 Windows 条目诚实显示 `UPSTREAM_SURFACE_BLOCKED` + `NATIVE_TURN_IDENTITY_UNAVAILABLE`；Windows 仍额外保留 `WINDOWS_REQUIRES_GIT_BASH` 与真实 Windows 验收 pending。旧的 `FULL_ADAPTER_PENDING` 不再掩盖已证明的根因。
-
-### 验证与外部边界
-
-- Catalog contract 及展示分别由 Core `agent-catalog.test.ts` 7/7、Control Center `agent-presentation.test.ts` 3/3 覆盖；隔离原生验证明确同时反证“没有 Context 注入”和“可凭 session id 交付”两种错误结论。没有放宽断言、增加 skip/retry 或缩小分母。
-- 只使用临时 HOME/data-dir、合成内容与 `127.0.0.1` 伪 endpoint；未读取或修改当前用户 Kimi 或其它 Agent 的配置、会话、hook/plugin/MCP、凭据、Keychain、LaunchAgent/Windows startup，也未调用真实远程模型。临时验证目录已移入系统废纸篓。
-- 该 standing 是上游公开 surface 的 version-bound 裁决，不是 Kimi adapter 已实现。若上游发布可在同轮 hook 前提供稳定 native turn identity 的公开 normal-TUI surface，必须重新执行 version-bound evidence gate；下一依赖切片为 P2-05F（Cline）。
+- Windows x64/ARM64 的 pinned official Hermes CLI remote-CI workflow 已写入但未执行；Windows-real 仍 pending。actual reset、macOS-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 继续是独立授权边界；下一依赖切片为 P2-05F（Cline）尚未开始。
 
 ## P2-05F（历史）：Cline darwin-arm64 runtime package 阻塞裁决
 
@@ -1066,63 +1040,19 @@ standing：`P2_05G_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 ### 未执行边界
 
 - Gateway 验证只用精确临时 `HOME`、`OPENCLAW_STATE_DIR`、`OPENCLAW_CONFIG_PATH`、Sapilume data-dir、合成 local provider 和公开 JSONL；临时 public plugin 已由官方 CLI uninstall，临时目录已移入系统废纸篓。未读取或修改当前用户 OpenClaw 或其它 Agent 的 profile/session/plugin/hook/MCP、Keychain、LaunchAgent/Windows startup，也未处理真实用户内容或真实远程模型。
-- actual reset、macOS-real、Windows-real、真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 未执行，仍需精确对象和独立授权；下一依赖切片为 P2-05H Antigravity IDE。
+- actual reset、macOS-real、Windows-real、真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 未执行，仍需精确对象和独立授权；下一依赖切片为 P2-06A，其余 platform consumer 的 port 收敛。
 
-## P2-05H：Antigravity IDE normal runtime 阻塞再核验
+## P2-05：当前 Agent catalog 清理
 
-standing：`P2_05H_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
+standing：`P2_05_CURRENT_AGENT_CATALOG_CLEANUP_CLOSED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
 
-### 冻结分母、根因裁决与未实现路径
+### 范围、唯一 owner 与删除账
 
-- 分母固定为 Antigravity IDE `2.1.1` 的正常 IDE surface、公开 `PreInvocation` hook、稳定 `conversationId`/`transcriptPath` history、用户可见回执、permission/delete/revoke/late-result、install/repair/uninstall/residue 与适用平台矩阵。Antigravity CLI、AGY、未来 2.0、managed/headless、UI automation、私有 history store、其他 Agent 与合成 identity 均不能代签。
-- 当前官方 hooks 文档仍声明 `PreInvocation` 在模型调用前运行，hook stdin 提供 `conversationId` 与 `transcriptPath`，stdout 可返回 `injectSteps`；安装的公开 app bundle 仍为 `com.google.antigravity-ide` `2.1.1`。这证明存在候选合同，不证明 normal IDE agent loop、hook 到达、history range/resume/delete 或用户回执已在隔离环境中成立。
-- 要完成这些 runtime 证明，必须启动正常 IDE surface 并发起真实 agent model invocation。官方公开面不提供可替代 normal IDE 的 isolated mock/provider 验收路径；此前证据已确认 GUI launch 的 HOME 隔离不可靠。当前授权又禁止触及用户 Antigravity/Gemini profile、真实登录、真实模型、UI automation 和真实内容，故不能把文档或 app bundle 静态面伪造成 adapter 实现。
-- `SupportedAgentCatalog` 已对精确 `2.1.1` IDE surface 显示 `UPSTREAM_SURFACE_BLOCKED / UPSTREAM_RUNTIME_BLOCKED`。不创建 adapter package、Core provider、history reader、hook installer、remote-CI workflow、wrapper 或第二 identity owner；现有 catalog 是唯一诚实生产表达，不需要用空壳代码掩盖这一阻塞。
+- 用户将三个当前无法接入的 Agent 从 Sapilume 的活动产品范围移除。`SupportedAgentCatalog`、`AgentProviderRegistry`、Control Center descriptor 目录与 composition 只保留六个已有真实 adapter；没有保留 blocked card、兼容分支、探测、history reader、installer、wrapper 或第二 owner。
+- 这不是封闭 Agent 类型：`AgentTypeId` 仍是开放 text，registry 仍要求 adapter 的 surface 与 contractVersion 由 catalog 的版本/平台证据精确覆盖。未来新增 Agent 必须同一纵切新增真实 adapter、evidenced descriptor、platform matrix 与 contract tests，不能只加字符串或 UI 卡片。
+- 同批删除旧 catalog descriptor、UI fixture、composition 分母、凭据清理 fixture、边界正则、三个专属 P2-05 回执、相关 P2-00 harness/evidence、旧设计/计划/standing 投影及其完整性清单条目；没有保留反例 ID 作为“防回归”测试数据。
 
-### 验证与外部边界
+### 验证与边界
 
-- 只读核验了 app bundle 的 bundle identifier/version 与官方公开 hooks contract；未启动 IDE，未写 workspace/global `hooks.json`，未读取 Antigravity/Gemini 的 profile、session 或 transcript，也未运行真实模型。Core catalog 的已有测试继续作为状态展示回归分母；它们不冒充 runtime surface 证明。
-- 该 standing 是 version-bound runtime/authorization 裁决，不是 Antigravity IDE adapter 已实现。只有上游提供可隔离的 official normal-IDE test surface，或用户对精确隔离 user-data directory、登录/模型调用和验证范围另行授权后，才可重新执行 complete evidence gate。
-- 下一依赖切片为 P2-05I Qwen Code；actual reset、macOS/Windows-real、真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍需精确对象和独立授权。
-
-## P2-05I：Qwen Code 普通 native TUI surface 阻塞再核验
-
-standing：`P2_05I_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
-
-### 冻结分母、根因裁决与未实现路径
-
-- 分母固定为阿里官方 Qwen Code `0.21.11` 的普通 native TUI、公开 `UserPromptSubmit`/`MessageDisplay`/`Stop`/`SessionEnd`/`SessionDelete`/`PreCompact`/`PostCompact` hook、公开 transcript/export 与原生的首次模型调用前 Context、精确 native session/turn、permission/revoke/delete/late-result、repair/uninstall/residue。`--json-file`/`--input-file` Dual Output、headless、ACP、private state、猜日志、UI automation、另一 Agent 或通用 wrapper 都不进入普通 TUI adapter 的生产路径。
-- 本机只读核对该 exact package 仍为 `0.21.11`，其 bundled 官方 hooks 合同确认 `UserPromptSubmit` 在支持的 model invocation 前触发、`MessageDisplay.is_final` 为消息终点、`SessionEnd`/`SessionDelete`/compact 为不同 lifecycle；Dual Output 的 `session_end` 是以额外 `--json-file` 或 `--json-fd` 启动参数启用的可选 sidecar 面。
-- P2-00E 对同一 exact 版本的隔离常规 TUI 合成实证已经排除两条错误补丁路径：hooks 为 session 级异步注册，未加屏障时 fresh 首轮 prompt 有 `2/3` 完全跳过 `UserPromptSubmit` 的 fail-open 时序窗；干净双击 Ctrl-C 退出 `3/3` 未发 `SessionEnd`。前者使 Sapilume 不能保证首次模型调用前 Context，后者使 Core 无法以一个公开普通-TUI 终止事实安全关闭 native session。`SessionDelete` 与 `PostCompact` 也仍未形成完整运行回执。
-- 不能拿带额外启动参数的 Dual Output `session_end` 去掩盖普通 TUI 的两个缺口：那会把需要代理启动的 managed/wrapper surface 冒充用户原生启动。也不能用 payload、时间、transcript ordinal/hash 或文件 mtime 合成 native turn/session identity 或终止时间，否则会产生第二 identity/lifecycle owner。故本切片不创建 adapter、history reader、settings hook installer、bridge、compat 分支或空 package。
-- 现有 SupportedAgentCatalog 的 `NATIVE_TUI_CONTEXT_VERIFIED` 与 `FULL_ADAPTER_PENDING`/`SESSION_LIFECYCLE_PARTIAL` 已准确表达这个 version-bound 状态；它不被改写为 `IMPLEMENTED`，也不新增第二状态 owner。
-
-### 验证与外部边界
-
-- Core catalog 合同 `agent-catalog.test.ts` 与 Control Center Agent presentation/page 回归继续覆盖 Qwen 的公开 surface、platform limitation 与未实现状态；它们只验证产品的诚实投影，不冒充 normal-TUI lifecycle 实证。没有放宽断言、增加 skip/retry 或缩小分母。
-- 本次仅只读本机 Qwen package/version 及 bundled 官方文档；未启动 Qwen、未读写当前用户 `~/.qwen` 设置、history、hook、credential 或任何 Agent profile，未处理真实用户内容或真实远程模型，也未执行 actual reset、macOS/Windows-real、cutover、release 或 push。
-- 该 standing 是 version-bound public-surface 裁决，不是 Qwen adapter 已实现。只有上游提供普通 TUI 的 synchronous first-turn hook readiness 和可靠终止事实，或用户明确更改 normal-surface 约束并授权精确启动/配置对象后，才可重新执行 complete evidence gate；下一依赖切片为 P2-05J 首轮九 Agent 集成与全量审核。
-
-## P2-05J：首轮九 Agent 集成与全量审核
-
-standing：`P2_05J_MILESTONE_AUDIT_CLOSED_UPSTREAM_AGENT_SURFACE_LIMITS_RECORDED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
-
-### 冻结分母与审计裁决
-
-- 分母固定为九个 catalog identity、六个已证实公开 native adapter（Codex、Claude Code、OpenCode、Hermes、Cline、OpenClaw）、三项 version-bound 上游限制（Kimi Code、Antigravity IDE、Qwen Code），以及 registry/composition、跨 Agent Context、permission/revoke/delete/late-result、history range、adverse/mutation、性能、standing 和测试隔离。受阻的三个 Agent 必须保持 catalog 的诚实状态；不能用空 package、managed surface、private DB、UI automation、另一 Agent 或 wrapper 补成第七条生产路径。
-- 完整审计先冻结了四项共同根因：standing checker 以历史段落 `includes` 冒充当前投影；catalog 与实际 provider 分母没有同一精确断言；九 Agent history 性能 fixture 逐行构造导致 setup 进入超时；普通 Core 测试只显式覆盖部分 probe，新增 adapter 可回落执行本机 binary 或读取默认 profile。没有降低 timeout、缩小语料、skip/retry 或以 test wrapper 遮蔽这些问题。
-- standing 校验改为只读取当前 standing/执行投影，并把架构基线、领域语言与完整交接加入当前投影分母；历史 P2-05F 文字不能再掩盖错误的当前状态。九项 catalog、六个实际 provider root 与三项无 adapter contract 分别在边界、catalog 和 production composition 测试中确立，且明确禁止被排除的 Agent 重返 registry、probe 或 fallback。
-- Core 普通测试及 source-performance child 全部改为同一个 `ISOLATED_AGENT_PROBES` owner：十二个 public probe 都显式返回“未检测到”。原先分散的 Cline/OpenClaw 临时注入已删除；只有需要真实 native 行为的测试才能局部覆盖准确的 probe。此修复隔离测试而非改变产品 probe：生产仍在用户明确 install/repair/uninstall 时按已注册 adapter 使用各自 native surface。
-- P2 history 性能 fixture 改用单条 recursive SQLite CTE 生成固定分母，而不是逐行 host 写入；测量仍是九项 Agent、每项 20,000 ranges、page 500。没有改变 corpus、查询路径、样本数或预算。
-
-### 组合、反假绿与性能证据
-
-- root composition 证明六个 provider 的精确 map；Claude/OpenCode 的 grant/revoke 与 Cline/OpenClaw 的 capture/history 边界不串线。跨 Agent 对抗用例证明：撤销 Context 只阻止后续 Context、删除后的迟到 assistant 被拒为 `STALE_AGENT_SESSION`、另一 Agent 仍按自己的 grant/session 运行。registry 删除 Cline 与删除后 stale-result guard 的 mutation 都由同一真实测试杀死。
-- `pnpm test` 通过：Core `174` 个 test files、`995` 个 tests 通过；`5` 个 files/`9` 个 tests 是既有、具名且与本切片无关的显式 skip。`pnpm test:performance:p2-agents` 通过，九 Agent 20k/500-range gate 最近独立复测约 `929 ms`。`pnpm typecheck` 通过。
-- `pnpm test:performance:p1-global:source` 在原固定语料与阈值下通过；该门的 isolated child bootstrap p95 由测试泄漏修复后的独立复测约 `445 ms`，没有改动生产启动路径或性能阈值。`pnpm check:p1-global-invariants` 的静态 `22/22`、P2 adverse `129` 个可执行测试文件、mutation `159/159` 都通过；`pnpm check:p2-standing` 通过当前一源 standing 校验。
-- 同切片归零：旧 standing `includes` 判定、每测试散落的 Cline/OpenClaw fallback probes、逐行性能 fixture 写入和其掩盖的本机 profile/binary 回落均已删除。没有留下第二 probe owner、兼容分支、临时 wrapper、死注释或孤岛测试。
-
-### 未提升的状态与下一步
-
-- 本切片闭合的是完整的集成/审计分母，不把 P2 总体或九项正常 native surface 误报为完成：Kimi Code `0.36.0`、Antigravity IDE `2.1.1`、Qwen Code `0.21.11` 的原有上游限制继续独立成立，只有其精确 normal surface 发生可验证变化后才能重开相应纵切。
-- actual reset、macOS/Windows-real、真实用户内容 Agent effect、真实远程模型内容、用户视觉签收、当前用户环境 cutover、release 与 push 均未执行。下一依赖切片为 P2-06A：从其余真实 macOS consumer 提取并收敛 platform ports，同时删除 direct bypass；P2-06 不接收任何 P2-05 adapter 的平台债。
+- 测试先以六项当前目录的红灯证明旧 catalog 仍存在，随后由 catalog/registry future-provider contract、root composition、directory、credential ownership 与 boundary tests 共同复验；完整 build/typecheck/test、standing、invariant/adverse/mutation 与差异清单在本切片提交前重跑。
+- 未读取真实用户内容或当前 Agent profile/hook/plugin/MCP，未触及 Keychain、LaunchAgent/Windows startup、actual reset、真实远程内容、macOS/Windows-real、cutover、release 或 push。下一依赖切片保持 P2-06A。

@@ -13,16 +13,13 @@ import {
   type AgentProvider,
 } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 
-const EXPECTED_AGENT_TYPES = [
+const CURRENT_SUPPORTED_AGENT_TYPES = [
   'claude-code',
   'codex',
   'openclaw',
   'hermes',
-  'kimi-code',
   'opencode',
   'cline',
-  'antigravity-ide',
-  'qwen-code',
 ] as const;
 
 function provider(
@@ -61,10 +58,10 @@ function provider(
 }
 
 describe('open AgentTypeId and build-time catalog', () => {
-  it('keeps the type vocabulary open while the supported catalog stays exactly allowlisted', () => {
+  it('keeps the type vocabulary open while the current supported catalog is exact', () => {
     expect(AgentTypeIdSchema.parse('future-agent')).toBe('future-agent');
     expect(SUPPORTED_AGENT_CATALOG.list().map((entry) => entry.agentType)).toEqual(
-      EXPECTED_AGENT_TYPES,
+      CURRENT_SUPPORTED_AGENT_TYPES,
     );
     expect(SUPPORTED_AGENT_CATALOG.descriptor(agentTypeId('future-agent'))).toBeNull();
   });
@@ -102,11 +99,8 @@ describe('open AgentTypeId and build-time catalog', () => {
       ['codex', 'Codex', [['tui', 'TUI', ['0.147.0']]]],
       ['openclaw', 'OpenClaw', [['im-gateway', 'IM_GATEWAY', ['2026.7.1-2']]]],
       ['hermes', 'Hermes', [['tui', 'TUI', ['0.20.0']]]],
-      ['kimi-code', 'Kimi Code', [['tui', 'TUI', ['0.36.0']]]],
       ['opencode', 'OpenCode', [['tui', 'TUI', ['1.18.18']]]],
       ['cline', 'Cline', [['tui', 'TUI', ['3.0.55']]]],
-      ['antigravity-ide', 'Antigravity IDE', [['ide', 'IDE', ['2.1.1']]]],
-      ['qwen-code', 'Qwen Code', [['tui', 'TUI', ['0.21.11']]]],
     ]);
   });
 
@@ -135,13 +129,6 @@ describe('open AgentTypeId and build-time catalog', () => {
       entry.contractVersion === String(AGENT_CONNECTOR_CONTRACT_VERSION))).toBe(true);
     expect(evidence('hermes', 'WINDOWS').every((entry) =>
       entry.limitations.includes('WINDOWS_EARLY_BETA'))).toBe(true);
-    expect(evidence('kimi-code', 'MACOS').every((entry) =>
-      entry.evidenceGrade === 'UPSTREAM_SURFACE_BLOCKED' &&
-      entry.limitations.includes('NATIVE_TURN_IDENTITY_UNAVAILABLE'))).toBe(true);
-    expect(evidence('kimi-code', 'WINDOWS').every((entry) =>
-      entry.evidenceGrade === 'UPSTREAM_SURFACE_BLOCKED' &&
-      entry.limitations.includes('NATIVE_TURN_IDENTITY_UNAVAILABLE') &&
-      entry.limitations.includes('WINDOWS_REQUIRES_GIT_BASH'))).toBe(true);
     expect(evidence('opencode', 'WINDOWS', 'WSL').every((entry) =>
       entry.limitations.includes('WSL_OPTION_AVAILABLE'))).toBe(true);
     expect(evidence('cline', 'MACOS').every((entry) =>
@@ -150,12 +137,6 @@ describe('open AgentTypeId and build-time catalog', () => {
     expect(evidence('cline', 'WINDOWS').every((entry) =>
       entry.evidenceGrade === 'IMPLEMENTED_VERIFICATION_PENDING' &&
       entry.limitations.includes('USER_NOTICE_MODEL_MEDIATED') &&
-      entry.limitations.includes('WINDOWS_REAL_VALIDATION_PENDING'))).toBe(true);
-    expect(evidence('antigravity-ide', 'WINDOWS').every((entry) =>
-      entry.evidenceGrade === 'UPSTREAM_SURFACE_BLOCKED' &&
-      entry.limitations.includes('UPSTREAM_RUNTIME_BLOCKED'))).toBe(true);
-    expect(evidence('qwen-code', 'WINDOWS').every((entry) =>
-      entry.limitations.includes('SESSION_LIFECYCLE_PARTIAL') &&
       entry.limitations.includes('WINDOWS_REAL_VALIDATION_PENDING'))).toBe(true);
   });
 
@@ -194,18 +175,6 @@ describe('open AgentTypeId and build-time catalog', () => {
     ]);
     expect(new AgentProviderRegistry([provider('future-agent')], futureCatalog).entries())
       .toHaveLength(1);
-  });
-
-  it('rejects providers for catalog entries without an evidenced adapter contract', () => {
-    expect(() => new AgentProviderRegistry([provider('kimi-code')])).toThrow(
-      'AGENT_PROVIDER_CONTRACT_NOT_EVIDENCED',
-    );
-    expect(() => new AgentProviderRegistry([provider('antigravity-ide', 'ide')])).toThrow(
-      'AGENT_PROVIDER_CONTRACT_NOT_EVIDENCED',
-    );
-    expect(() => new AgentProviderRegistry([provider('qwen-code')])).toThrow(
-      'AGENT_PROVIDER_CONTRACT_NOT_EVIDENCED',
-    );
   });
 
   it('rejects malformed and duplicate descriptors at the one catalog owner', () => {

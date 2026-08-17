@@ -177,20 +177,6 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     ])],
   },
   {
-    agentType: agentTypeId('kimi-code'),
-    displayName: 'Kimi Code',
-    surfaces: [surface('tui', 'TUI', [
-      ...exactEvidence('0.36.0', 'UPSTREAM_SURFACE_BLOCKED', MACOS, [
-        'NATIVE_TURN_IDENTITY_UNAVAILABLE',
-      ]),
-      ...exactEvidence('0.36.0', 'UPSTREAM_SURFACE_BLOCKED', WINDOWS, [
-        'NATIVE_TURN_IDENTITY_UNAVAILABLE',
-        'WINDOWS_REQUIRES_GIT_BASH',
-        'WINDOWS_REAL_VALIDATION_PENDING',
-      ]),
-    ])],
-  },
-  {
     agentType: OPENCODE_AGENT_TYPE,
     displayName: 'OpenCode',
     surfaces: [surface('tui', 'TUI', [
@@ -226,37 +212,6 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
         'USER_NOTICE_MODEL_MEDIATED',
         'WINDOWS_REAL_VALIDATION_PENDING',
       ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-    ])],
-  },
-  {
-    agentType: agentTypeId('antigravity-ide'),
-    displayName: 'Antigravity IDE',
-    surfaces: [surface('ide', 'IDE', [
-      ...exactEvidence('2.1.1', 'UPSTREAM_SURFACE_BLOCKED', [
-        ...MACOS,
-        ...WINDOWS,
-        ...LINUX,
-      ], [
-        'UPSTREAM_RUNTIME_BLOCKED',
-      ]),
-    ])],
-  },
-  {
-    agentType: agentTypeId('qwen-code'),
-    displayName: 'Qwen Code',
-    surfaces: [surface('tui', 'TUI', [
-      ...exactEvidence('0.21.11', 'NATIVE_TUI_CONTEXT_VERIFIED', [MACOS[0]!], [
-        'FULL_ADAPTER_PENDING',
-        'SESSION_LIFECYCLE_PARTIAL',
-      ]),
-      ...exactEvidence('0.21.11', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [
-        MACOS[1]!,
-        ...WINDOWS,
-      ], [
-        'FULL_ADAPTER_PENDING',
-        'SESSION_LIFECYCLE_PARTIAL',
-        'WINDOWS_REAL_VALIDATION_PENDING',
-      ]),
     ])],
   },
 ]);
