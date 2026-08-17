@@ -9,7 +9,7 @@ import { agentBindingCredentialAccount, bootstrapCredentialAccount } from '@sapi
 import { CodexPluginInstaller } from '../adapters/codex/codex-plugin-installer.js';
 import { ProcessCodexCliRunner } from '../adapters/codex/codex-cli-process.js';
 import { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';
-import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
+import { CODEX_AGENT_TYPE, HERMES_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
 import {
@@ -19,6 +19,7 @@ import {
   RuntimeFileCoreSupervision,
   SapilumeInstaller,
   type CoreSupervision,
+  type HermesPluginInstallPort,
   type InstallerPorts,
   type PluginInstallPort,
 } from './installer.js';
@@ -57,8 +58,10 @@ function makeLayout(homeDir: string): InstallLayout {
     codexHome: join(homeDir, '.codex'),
     claudeCodeHome: join(homeDir, '.claude'),
     openCodeConfigDir: join(homeDir, '.config', 'opencode'),
+    hermesHome: join(homeDir, '.hermes'),
     claudeCodeBridgeMainPath: bridgeMainPath,
     openCodeBridgePluginPath: bridgeMainPath,
+    hermesBridgeMainPath: bridgeMainPath,
     nodePath: process.execPath,
     coreMainPath,
     bridgeMainPath,
@@ -382,6 +385,38 @@ describe('SapilumeInstaller (fake ports)', () => {
     expect(failure).toBeInstanceOf(InstallerRuntimeInvalid);
     expect((failure as InstallerRuntimeInvalid).recoveryAction).toContain('sapilume repair');
     expect((failure as InstallerRuntimeInvalid).missing).toEqual([layout.coreMainPath]);
+  });
+
+  it('creates the Hermes native plugin from an empty profile after verifying the packaged bridge', async () => {
+    const homeDir = makeDir();
+    const layout = makeLayout(homeDir);
+    const entryPath = join(layout.hermesHome, 'plugins', 'sapilume', '__init__.py');
+    const calls: string[] = [];
+    const hermesPlugin: HermesPluginInstallPort = {
+      agentType: HERMES_AGENT_TYPE,
+      pluginDir: join(layout.hermesHome, 'plugins', 'sapilume'),
+      entryPath,
+      bridgeMainPath: layout.hermesBridgeMainPath,
+      installOrRepair: async () => {
+        calls.push('install');
+        mkdirSync(join(layout.hermesHome, 'plugins', 'sapilume'), { recursive: true });
+        writeFileSync(entryPath, '# Sapilume Hermes plugin');
+        return '8a5827d6-d759-43c5-93be-6e833ed0edbd';
+      },
+      uninstall: async () => { calls.push('uninstall'); },
+      residue: () => [],
+    };
+    expect(existsSync(entryPath)).toBe(false);
+
+    const installer = new SapilumeInstaller(layout, { ...makePorts(homeDir), hermesPlugin });
+    await installer.install();
+
+    expect(calls).toEqual(['install']);
+    expect(existsSync(entryPath)).toBe(true);
+    expect(ExternalChangeInventory.load(layout.dataDir).list().map(({ kind }) => kind)).toEqual(expect.arrayContaining([
+      'hermes-plugin',
+      'hermes-installation-identity',
+    ]));
   });
 
   it('a permission failure on the LaunchAgent step surfaces its recovery action', async () => {

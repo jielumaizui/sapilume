@@ -24,8 +24,10 @@ import { ProcessCodexCliRunner } from './adapters/codex/codex-cli-process.js';
 import { FileCodexPluginProbe } from './adapters/codex/codex-plugin-probe.js';
 import { ClaudeCodeHookInstaller } from './adapters/claude-code/claude-code-hook-installer.js';
 import { OpenCodePluginInstaller } from './adapters/opencode/opencode-plugin-installer.js';
+import { HermesPluginInstaller } from './adapters/hermes/hermes-plugin-installer.js';
+import { hermesInstallationIdForDataDir } from './adapters/hermes/hermes-plugin-definition.js';
 import { openCodeInstallationIdForDataDir, OPENCODE_PLUGIN_FILENAME } from './adapters/opencode/opencode-plugin-definition.js';
-import { CLAUDE_CODE_AGENT_TYPE, CODEX_AGENT_TYPE, OPENCODE_AGENT_TYPE } from './modules/user-control/agent-catalog.js';
+import { CLAUDE_CODE_AGENT_TYPE, CODEX_AGENT_TYPE, HERMES_AGENT_TYPE, OPENCODE_AGENT_TYPE } from './modules/user-control/agent-catalog.js';
 import { MacosCoreLauncher, ProcessLaunchctlRunner } from './platform/macos-launcher.js';
 import { config } from './config.js';
 import {
@@ -42,6 +44,7 @@ import {
 import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
 import { CLAUDE_CODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/claude-code-connector-extension-contract';
 import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
+import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
 import {
   CODEX_MARKETPLACE_NAME,
   CODEX_PLUGIN_ID,
@@ -310,6 +313,13 @@ function buildInstaller(
     installationIdPath: join(layout.openCodeConfigDir, 'plugins', OPENCODE_INSTALLATION_ID_FILENAME),
     installationId: openCodeInstallationIdForDataDir(layout.dataDir),
   });
+  const hermesPlugin = new HermesPluginInstaller(layout.hermesHome, {
+    nodePath: layout.nodePath,
+    bridgeMainPath: layout.hermesBridgeMainPath,
+    dataDir: layout.dataDir,
+    installationIdPath: join(layout.hermesHome, 'plugins', 'sapilume', HERMES_INSTALLATION_ID_FILENAME),
+    installationId: hermesInstallationIdForDataDir(layout.dataDir),
+  });
   return new SapilumeInstaller(layout, {
     launcher: new MacosCoreLauncher(
       { plistPath: layout.launcherPlistPath, label: layout.launcherLabel },
@@ -330,6 +340,15 @@ function buildInstaller(
       installOrRepair: () => openCodePlugin.installOrRepair(),
       uninstall: () => openCodePlugin.uninstall(),
       residue: () => openCodePlugin.residue(),
+    },
+    hermesPlugin: {
+      agentType: HERMES_AGENT_TYPE,
+      pluginDir: hermesPlugin.pluginDir(),
+      entryPath: hermesPlugin.entryPath(),
+      bridgeMainPath: layout.hermesBridgeMainPath,
+      installOrRepair: () => hermesPlugin.installOrRepair(),
+      uninstall: () => hermesPlugin.uninstall(),
+      residue: () => hermesPlugin.residue(),
     },
     pluginInstaller: new CodexPluginInstaller(
       {

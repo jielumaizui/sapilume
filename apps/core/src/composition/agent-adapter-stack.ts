@@ -16,15 +16,22 @@ import { FileOpenCodePluginProbe } from '../adapters/opencode/opencode-plugin-pr
 import { OpenCodeInstallationProbe as NativeOpenCodeInstallationProbe } from '../adapters/opencode/platform/opencode-probe.js';
 import { defaultOpenCodePluginDir } from '../adapters/opencode/opencode-paths.js';
 import { openCodeInstallationIdForDataDir } from '../adapters/opencode/opencode-plugin-definition.js';
+import { HermesAgentAdapter } from '../adapters/hermes/hermes-agent-adapter.js';
+import type { HermesInstallationProbe, HermesPluginProbe } from '../adapters/hermes/hermes-observation.js';
+import { FileHermesPluginProbe } from '../adapters/hermes/hermes-plugin-probe.js';
+import { HermesInstallationProbe as NativeHermesInstallationProbe } from '../adapters/hermes/platform/hermes-probe.js';
+import { defaultHermesPluginDir } from '../adapters/hermes/hermes-paths.js';
+import { hermesInstallationIdForDataDir } from '../adapters/hermes/hermes-plugin-definition.js';
+import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
 import { config } from '../config.js';
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
 import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
-import { CLAUDE_CODE_AGENT_TYPE, CODEX_AGENT_TYPE, OPENCODE_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
+import { CLAUDE_CODE_AGENT_TYPE, CODEX_AGENT_TYPE, HERMES_AGENT_TYPE, OPENCODE_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
-import { defaultClaudeCodeBridgeMainPath, defaultCodexBridgeMainPath, defaultOpenCodeBridgePluginPath } from './paths.js';
+import { defaultClaudeCodeBridgeMainPath, defaultCodexBridgeMainPath, defaultHermesBridgeMainPath, defaultOpenCodeBridgePluginPath } from './paths.js';
 import type { ConversationHistoryStack } from './source-conversation-history-stack.js';
 
 export interface AgentAdapterStackDeps {
@@ -43,6 +50,8 @@ export interface AgentAdapterStackDeps {
   readonly claudeCodeHookProbe?: ClaudeCodeHookProbe | undefined;
   readonly openCodeProbe?: OpenCodeInstallationProbe | undefined;
   readonly openCodePluginProbe?: OpenCodePluginProbe | undefined;
+  readonly hermesProbe?: HermesInstallationProbe | undefined;
+  readonly hermesPluginProbe?: HermesPluginProbe | undefined;
 }
 
 /**
@@ -54,6 +63,7 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
   readonly codexAdapter: CodexAgentAdapter;
   readonly claudeCodeAdapter: ClaudeCodeAgentAdapter;
   readonly openCodeAdapter: OpenCodeAgentAdapter;
+  readonly hermesAdapter: HermesAgentAdapter;
 } {
   const limits = {
     inboxMaxPendingEvents: config.inboxMaxPendingEvents.value,
@@ -124,5 +134,29 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
     limits,
     database: deps.database,
   });
-  return { codexAdapter, claudeCodeAdapter, openCodeAdapter };
+  const hermesPluginDir = defaultHermesPluginDir();
+  const hermesAdapter = new HermesAgentAdapter({
+    probes: {
+      installation: deps.hermesProbe ?? new NativeHermesInstallationProbe(config.codexProbeTimeoutMs.value),
+      plugin: deps.hermesPluginProbe ?? new FileHermesPluginProbe(hermesPluginDir, {
+        nodePath: process.execPath,
+        bridgeMainPath: defaultHermesBridgeMainPath,
+        dataDir: deps.requestedDataDir,
+        installationIdPath: join(hermesPluginDir, HERMES_INSTALLATION_ID_FILENAME),
+        installationId: hermesInstallationIdForDataDir(deps.requestedDataDir),
+      }),
+    },
+    userControl: deps.userControl,
+    sessions: deps.sessions,
+    credentials: deps.credentials,
+    bindingCredentialAccount: () =>
+      agentBindingCredentialAccount(deps.requestedDataDir, HERMES_AGENT_TYPE),
+    observeHistorySession: (observation) => deps.history.hermes.observeSession(observation),
+    sourceEvidence: deps.sourceEvidence,
+    agentRuntime: deps.agentRuntime,
+    dataLifecycle: deps.dataLifecycle,
+    limits,
+    database: deps.database,
+  });
+  return { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter };
 }

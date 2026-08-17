@@ -31,3 +31,10 @@ export const defaultOpenCodeBridgePluginPath = join(
   'dist',
   'plugin.js',
 );
+export const defaultHermesBridgeMainPath = join(
+  repoRootDir,
+  'apps',
+  'hermes-connector',
+  'dist',
+  'main.js',
+);

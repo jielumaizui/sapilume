@@ -2,11 +2,13 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
 import { defaultOpenCodeConfigDir } from '../adapters/opencode/opencode-paths.js';
+import { defaultHermesHome } from '../adapters/hermes/hermes-paths.js';
 import {
   codexPluginTemplatesDir,
   corePackageDir,
   defaultClaudeCodeBridgeMainPath,
   defaultCodexBridgeMainPath,
+  defaultHermesBridgeMainPath,
   defaultOpenCodeBridgePluginPath,
 } from './paths.js';
 
@@ -16,11 +18,13 @@ export interface InstallLayout {
   readonly codexHome: string;
   readonly claudeCodeHome: string;
   readonly openCodeConfigDir: string;
+  readonly hermesHome: string;
   readonly nodePath: string;
   readonly coreMainPath: string;
   readonly bridgeMainPath: string;
   readonly claudeCodeBridgeMainPath: string;
   readonly openCodeBridgePluginPath: string;
+  readonly hermesBridgeMainPath: string;
   readonly templatesDir: string;
   readonly launcherLabel: string;
   readonly launcherPlistPath: string;
@@ -62,17 +66,20 @@ export function resolveInstallLayout(
     defaultOpenCodeConfigDir(env),
     'OPENCODE_CONFIG_DIR',
   );
+  const hermesHome = absoluteLayoutPath(defaultHermesHome(env), 'HERMES_HOME');
   return {
     homeDir,
     dataDir,
     codexHome,
     claudeCodeHome,
     openCodeConfigDir,
+    hermesHome,
     nodePath: process.execPath,
     coreMainPath: join(corePackageDir, 'dist', 'main.js'),
     bridgeMainPath: defaultCodexBridgeMainPath,
     claudeCodeBridgeMainPath: defaultClaudeCodeBridgeMainPath,
     openCodeBridgePluginPath: defaultOpenCodeBridgePluginPath,
+    hermesBridgeMainPath: defaultHermesBridgeMainPath,
     templatesDir: codexPluginTemplatesDir,
     launcherLabel: CORE_LAUNCHER_LABEL,
     launcherPlistPath: join(homeDir, 'Library', 'LaunchAgents', `${CORE_LAUNCHER_LABEL}.plist`),

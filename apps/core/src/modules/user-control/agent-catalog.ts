@@ -112,6 +112,7 @@ function surface(
 
 export const CODEX_AGENT_TYPE = agentTypeId('codex');
 export const CLAUDE_CODE_AGENT_TYPE = agentTypeId('claude-code');
+export const HERMES_AGENT_TYPE = agentTypeId('hermes');
 export const OPENCODE_AGENT_TYPE = agentTypeId('opencode');
 
 export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
@@ -161,20 +162,16 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     ])],
   },
   {
-    agentType: agentTypeId('hermes'),
+    agentType: HERMES_AGENT_TYPE,
     displayName: 'Hermes',
     surfaces: [surface('tui', 'TUI', [
-      ...exactEvidence('0.20.0', 'NATIVE_TUI_CONTEXT_AND_HOST_NOTICE_VERIFIED', [MACOS[0]!], [
-        'FULL_ADAPTER_PENDING',
-      ]),
+      ...exactEvidence('0.20.0', 'NATIVE_TUI_CONTEXT_AND_HOST_NOTICE_VERIFIED', [MACOS[0]!], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
       ...exactEvidence('0.20.0', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [MACOS[1]!], [
-        'FULL_ADAPTER_PENDING',
-      ]),
+      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
       ...exactEvidence('0.20.0', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', WINDOWS, [
-        'FULL_ADAPTER_PENDING',
         'WINDOWS_EARLY_BETA',
         'WINDOWS_REAL_VALIDATION_PENDING',
-      ]),
+      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
     ])],
   },
   {

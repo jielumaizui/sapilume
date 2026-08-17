@@ -32,9 +32,15 @@ import {
   uninstallOpenCodePlugin,
   type OpenCodePluginInstallPort,
 } from './opencode-plugin-lifecycle.js';
+import {
+  installOrRepairHermesPlugin,
+  uninstallHermesPlugin,
+  type HermesPluginInstallPort,
+} from './hermes-plugin-lifecycle.js';
 
 export type { ClaudeCodeHookInstallPort } from './claude-code-hook-lifecycle.js';
 export type { OpenCodePluginInstallPort } from './opencode-plugin-lifecycle.js';
+export type { HermesPluginInstallPort } from './hermes-plugin-lifecycle.js';
 
 /**
  * Installer / repair / uninstall orchestration. Codex registration and the
@@ -215,6 +221,7 @@ export interface InstallerPorts {
   pluginInstaller: PluginInstallPort;
   claudeCodeHooks?: ClaudeCodeHookInstallPort | undefined;
   openCodePlugin?: OpenCodePluginInstallPort | undefined;
+  hermesPlugin?: HermesPluginInstallPort | undefined;
   supervision: CoreSupervision;
   /** Read-only probe used to keep the inventory crash-accurate. */
   probePlugin(): Promise<CodexPluginStatus>;
@@ -273,6 +280,9 @@ export class SapilumeInstaller {
     }
     if (this.ports.openCodePlugin !== undefined) {
       required.push({ path: this.ports.openCodePlugin.bridgePluginPath, kind: 'file' as const });
+    }
+    if (this.ports.hermesPlugin !== undefined) {
+      required.push({ path: this.ports.hermesPlugin.bridgeMainPath, kind: 'file' as const });
     }
     const missing = required.flatMap((entry) => {
       try {
@@ -367,6 +377,16 @@ export class SapilumeInstaller {
     );
   }
 
+  private installOrRepairHermesPlugin(inventory: ExternalChangeInventory): Promise<void> {
+    const plugin = this.ports.hermesPlugin;
+    if (plugin === undefined) return Promise.resolve();
+    return this.step(
+      'hermes-plugin',
+      'Resolve the reported Hermes plugin directory or CLI error, then re-run `sapilume repair`.',
+      () => installOrRepairHermesPlugin(plugin, inventory),
+    );
+  }
+
   async install(): Promise<void> {
     const lock = acquireInstallerOperationLock(this.layout.dataDir);
     try {
@@ -409,6 +429,7 @@ export class SapilumeInstaller {
     }
     await this.installOrRepairClaudeCodeHooks(inventory);
     await this.installOrRepairOpenCodePlugin(inventory);
+    await this.installOrRepairHermesPlugin(inventory);
 
     inventory.upsert(this.launchAgentEntry('LaunchAgent installation started; the object may already exist'));
     await this.step('core-launch-agent', 'Run `sapilume repair` to rewrite and reload the LaunchAgent.', async () => {
@@ -481,6 +502,7 @@ export class SapilumeInstaller {
     }
     await this.installOrRepairClaudeCodeHooks(inventory);
     await this.installOrRepairOpenCodePlugin(inventory);
+    await this.installOrRepairHermesPlugin(inventory);
     inventory.upsert(this.launchAgentEntry('LaunchAgent repair started; the object may already exist'));
     let launcherReinstalled = false;
     await this.step('core-launch-agent', 'Resolve the reported launchctl error, then re-run `sapilume repair`.', async () => {
@@ -656,6 +678,19 @@ export class SapilumeInstaller {
       }
     }
 
+    const hermesPlugin = this.ports.hermesPlugin;
+    if (hermesPlugin !== undefined) {
+      try {
+        await uninstallHermesPlugin(hermesPlugin, inventory);
+      } catch (error) {
+        failures.push({
+          step: 'hermes-plugin',
+          message: error instanceof Error ? error.message : String(error),
+          recoveryAction: 'disable Hermes plugin sapilume and remove only the Sapilume-owned plugin files, then re-run `sapilume uninstall`',
+        });
+      }
+    }
+
     // The backup key deliberately stays: archived backup restorability depends
     // on it. The credential component removes only installation-owned accounts.
     await deleteOwnedRuntimeCredentials(
@@ -665,6 +700,7 @@ export class SapilumeInstaller {
         this.ports.pluginInstaller.agentType,
         ...(claudeCodeHooks === undefined ? [] : [claudeCodeHooks.agentType]),
         ...(openCodePlugin === undefined ? [] : [openCodePlugin.agentType]),
+        ...(hermesPlugin === undefined ? [] : [hermesPlugin.agentType]),
       ],
       failures,
     );

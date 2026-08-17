@@ -11,6 +11,8 @@ export interface ExternalChangeEntry {
     | 'claude-code-installation-identity'
     | 'opencode-plugin'
     | 'opencode-installation-identity'
+    | 'hermes-plugin'
+    | 'hermes-installation-identity'
     | 'core-launch-agent';
   /** The precise external object: absolute path, plugin id or launchd label. */
   readonly objectRef: string;
@@ -34,6 +36,8 @@ const EXTERNAL_CHANGE_KINDS = new Set<ExternalChangeEntry['kind']>([
   'claude-code-installation-identity',
   'opencode-plugin',
   'opencode-installation-identity',
+  'hermes-plugin',
+  'hermes-installation-identity',
   'core-launch-agent',
 ]);
 

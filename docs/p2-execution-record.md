@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_05C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_05D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -948,11 +948,11 @@ standing：`P2_05C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 ### 未改变的外部边界
 
 - 全部验证仅使用临时 data-dir/SQLite、isolated profile/credential broker、synthetic public session/export 与本地 Chromium；未读取真实用户内容，未修改当前用户 OpenCode/Claude/Codex profile、Hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，也未调用真实远程模型处理内容。
-- Windows x64/ARM64 implementation 与 remote workflow 已随切片写入，但本地未执行远程 workflow，Windows-real 仍 pending。actual reset、macOS-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍是独立授权边界；下一依赖切片 P2-05D（Hermes）尚未开始。
+- Windows x64/ARM64 implementation 与 remote workflow 已随切片写入，但本地未执行远程 workflow，Windows-real 仍 pending。actual reset、macOS-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍是独立授权边界；当时下一依赖切片为 P2-05D（Hermes），其完成事实见后续 P2-05D receipt。
 
 ## 2026-08-17：P2 Connector 文件 owner 闭环更正
 
-standing 未变化：`P2_05C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`；这不是 Hermes 的预实现，P2-05D 仍未开始。
+该更正完成时 standing 未变化：`P2_05C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`；它不是 Hermes 的预实现，P2-05D 的完成事实见后续 receipt。
 
 ### 冻结分母、根因与修复
 
@@ -964,3 +964,26 @@ standing 未变化：`P2_05C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLO
 
 - `pnpm build`、`pnpm typecheck`、`pnpm test` 与 `pnpm check:p1-global-invariants` 通过；全量单测为 bridge 12、Claude connector 19、Codex connector 64、OpenCode connector 14、Core 952、Control Center 148 passed（9 个既有平台限定 skips），后者保持完整 P2 adverse 分母并实际杀死 157/157 mutations。共享 bridge 的 symlink root/file、hard-link、4 MiB settings 写入与 Claude installer 的 foreign identity/absent-profile 路径均由隔离测试覆盖；没有缩分母、添加 skip/retry 或放宽断言。
 - 验证只使用临时 scratch、临时 profile/data-dir 与 synthetic 资料；未读取真实用户内容，未修改当前用户 Agent profile、Hook/plugin/MCP、Keychain、LaunchAgent 或 Windows startup。Windows source 已与 POSIX 保持同一 descriptor/atomic-replace 合同，但本地不是 Windows，Windows-real 仍 pending；actual reset、cutover、release 与 push 同样未执行。
+
+## P2-05D：Hermes 公开 native plugin 完整纵切
+
+standing：`P2_05D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
+
+### 冻结分母、根因裁决与删除账
+
+- 开工前冻结 Hermes 公开 native plugin hook、`sessions export` 原始 history、同轮 Context、install/repair/uninstall/residue、identity、Core registry/descriptor、Windows x64/ARM64 remote-CI、撤权/DeleteGeneration、same-session 并发/容量、CLI schema 漂移与 P1/P2 全量回归分母。没有读取 private `state.db`、猜日志、UI automation、managed/headless/ACP 或其它 Agent fallback。
+- 插件只注册公开 `on_session_start`/`on_session_end`、`pre_llm_call`、`transform_llm_output`：Core 仍是 DataUse、SourceEvidence、Context、删除与 durable state 的唯一 owner。每个 native session 仅有一个有界、无持久化的 turn pairing state；同 session 的 user/Core 请求串行，assistant 回调只能消费同一 turn。容量驱逐、bridge 失败及 session end 遗留 turn 都记录 content-free gap，未保留旧 queue、第二 owner 或静默丢失路径。
+- history 只调用公开 `hermes sessions export - [--session-id ...]`，严格接受 public JSONL record 的 string session id、numeric message id 与 Unix-seconds timestamp，读取可见 `content`，忽略 `api_content` 与非 user/assistant role；没有 private database reader 或 second history owner。
+- plugin 目录由 Hermes adapter 单独拥有，安装前逐文件验证完整 source、绝对 packaged bridge path、data-dir scoped installation identity 与 no-follow regular-file 条件；修复拒绝 foreign/partial/reparse 对象，卸载先官方 disable 后只删除三个 exact owned files 并检查 residue。probe 严格解析官方 `hermes plugins list --enabled --user --json` 的完整对象 schema，schema 漂移 fail closed，不以 name/id fallback 伪报启用。
+- 审查发现并修复三项根因：首次安装错误地把尚未生成的 plugin entry 当成运行时必需文件；同 session 并发的普通 deque 可使较晚 assistant 与较早 turn 错配；新增 contract export 未进入 Vitest source alias，focused test 会读取 stale `dist`。现在 runtime verifier 检查 packaged bridge 而不是未生成 entry；plugin 改为 per-session lock/inflight state；Hermes connector 采用同一 source alias config，旧 dist 依赖不再存在。coverage 还暴露了 installation identity 的失败分支未被实际断言，已以 real isolated Core 补齐 invalid/non-regular identity 对抗路径而非调低阈值。
+
+### 验证（2026-08-17，本地隔离环境）
+
+- `pnpm build`、`pnpm typecheck`、`pnpm test`、`git diff --check` 全部 PASS；最终 workspace 单测为 bridge 12、Claude connector 19、Codex connector 64、Hermes connector 3、OpenCode connector 14、Core 973、Control Center 148 passed（9 个既有 platform-gated skips）。Hermes connector coverage 为 statement/line 85.71%、branch 76.78%、function 100%，高于既定 70/75/80/70 阈值。
+- isolated Core integration 证明同一 public turn identity 的 lifecycle、capture、Context revoke 和 deletion barrier；生成 Python hook harness 实际验证同 session delayed Context 的串行配对及 end-with-pending gap。严格 public export、CLI schema 漂移、foreign/symlink/partial plugin、payload UTF-8 上限与 no-profile inspect/uninstall 均有对抗测试。
+- `pnpm check:p1-global-invariants` 22/22、P2 adverse 83 executable files、P2 adverse mutation 157/157 killed；`pnpm test:performance:p2-agents` 保留 20,000 range / 500 range page 分母，实测 707 ms；`pnpm test:e2e` Chromium 58/58 PASS（5.8 分钟、单 worker、无 retry/skip）。
+
+### 未改变的外部边界
+
+- 验证只使用临时 data-dir/SQLite、isolated Hermes home/profile、in-memory credential broker、synthetic public export 与本地 Chromium；未读取真实用户内容，未修改当前用户 Hermes 或其它 Agent 的 profile、Hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，也未调用真实远程模型处理内容。
+- Windows x64/ARM64 的 pinned official Hermes CLI remote-CI workflow 已写入但未执行；Windows-real 仍 pending。actual reset、macOS-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 继续是独立授权边界；下一依赖切片 P2-05E（Kimi Code）尚未开始。

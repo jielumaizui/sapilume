@@ -20,6 +20,10 @@
       "types": "./src/opencode-connector-extension-contract.ts",
       "import": "./dist/opencode-connector-extension-contract.js"
     },
+    "./hermes-connector-extension-contract": {
+      "types": "./src/hermes-connector-extension-contract.ts",
+      "import": "./dist/hermes-connector-extension-contract.js"
+    },
     "./runtime-descriptor": {
       "types": "./src/runtime-descriptor.ts",
       "import": "./dist/runtime-descriptor.js"

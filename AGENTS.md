@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：P2-01、P2-02A—02D、P2-03A—03E、P2-04A—04E、P2-05A—05C 已闭合；P2-05C 以 OpenCode 公开 plugin callback、公共 session/export history、同轮 Context 和确定性外部对象 identity 完整接入 v14。Context 以 session turn state、epoch、串行队列和全局有界 admission 处理；共享 bridge 的 descriptor-anchored I/O 与 gap spill owner 消除路径重开、动态 claim 和第二 history owner。下一依赖切片是 P2-05D Hermes。当前 standing：`P2_05C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
+> 当前活动状态：P2-01、P2-02A—02D、P2-03A—03E、P2-04A—04E、P2-05A—05D 已闭合；P2-05D 以 Hermes 公开 native plugin hook、公共 session export、同轮 Context 和确定性外部对象 identity 完整接入 v14。每个 native session 的有界 turn state 串行配对回调，未配对结束显式产出 gap；严格官方 CLI schema、只读 public export 与可精确再生成的 plugin lifecycle 保持无第二 history/state owner。下一依赖切片是 P2-05E Kimi Code。当前 standing：`P2_05D_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
 
 ## 权威输入
 
@@ -17,7 +17,7 @@
 
 ## 当前实施边界
 
-- P2 产品实施已恢复并按 v4 计划推进：P2-01、P2-02A—02D、P2-03A—03E、P2-04A—04E、P2-05A—05C 已闭合；下一依赖切片 P2-05D 尚未开始。每个问题先冻结完整分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
+- P2 产品实施已恢复并按 v4 计划推进：P2-01、P2-02A—02D、P2-03A—03E、P2-04A—04E、P2-05A—05D 已闭合；下一依赖切片 P2-05E 尚未开始。每个问题先冻结完整分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
 - v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；首轮九 Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
 - 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。
 - 旧 P1-F0/F1 已完成记录只作能力与回归分母，见 `docs/f1-execution-record.md`；不是当前 schema 或治理入口。

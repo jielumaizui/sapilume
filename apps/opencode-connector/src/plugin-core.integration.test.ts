@@ -71,6 +71,16 @@ const OPENCODE_PLUGIN_CONFIGURED = {
     error: null,
   }),
 };
+const HERMES_NOT_DETECTED = {
+  probeHermes: () => Promise.resolve({
+    cli: { version: null, error: null }, installationId: null, installationIdError: null,
+  }),
+};
+const HERMES_PLUGIN_ABSENT = {
+  probeHermesPlugin: () => Promise.resolve({
+    configured: false, definitionDigest: null, damaged: false, error: null,
+  }),
+};
 
 describe('OpenCode plugin with the real isolated Core', () => {
   it('uses one public user-turn identity through capture, Context revocation, and the deletion barrier', async () => {
@@ -93,6 +103,8 @@ describe('OpenCode plugin with the real isolated Core', () => {
       claudeCodeHookProbe: CLAUDE_CODE_HOOK_ABSENT,
       openCodeProbe: OPENCODE_DETECTED,
       openCodePluginProbe: OPENCODE_PLUGIN_CONFIGURED,
+      hermesProbe: HERMES_NOT_DETECTED,
+      hermesPluginProbe: HERMES_PLUGIN_ABSENT,
     });
     running.push(core);
 

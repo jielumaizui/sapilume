@@ -1,0 +1,72 @@
+name: P2 Hermes Windows
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/p2-hermes-windows.yml'
+      - 'apps/hermes-connector/**'
+      - 'apps/core/src/adapters/hermes/**'
+      - 'apps/core/src/adapters/agent-connector/**'
+      - 'apps/core/src/adapters/loopback-http/agent-connector-routes*'
+      - 'apps/core/src/composition/agent-adapter-stack.ts'
+      - 'apps/core/src/composition/core-stack.ts'
+      - 'apps/core/src/composition/external-change-inventory.ts'
+      - 'apps/core/src/composition/hermes-plugin-lifecycle.ts'
+      - 'apps/core/src/composition/install-layout.ts'
+      - 'apps/core/src/composition/installer.ts'
+      - 'apps/core/src/composition/paths.ts'
+      - 'apps/core/src/composition/root.ts'
+      - 'apps/core/src/composition/source-conversation-history-stack.ts'
+      - 'apps/core/src/main.ts'
+      - 'apps/core/src/modules/user-control/agent-catalog.ts'
+      - 'packages/agent-connector-bridge/**'
+      - 'packages/contracts/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'vitest.workspace-source-aliases.ts'
+
+permissions:
+  contents: read
+
+jobs:
+  hermes-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - windows-2022
+          - windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      SAPILUME_ALLOW_WINDOWS_CI: '1'
+      HERMES_HOME: ${{ runner.temp }}/sapilume-hermes-home
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.30.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install the pinned official Hermes CLI without optional setup
+        shell: pwsh
+        run: |
+          $commit = 'f8f43c95237ca26f935be7b2d7ec41080837457d'
+          $installerUri = "https://raw.githubusercontent.com/NousResearch/hermes-agent/$commit/scripts/install.ps1"
+          $installer = Invoke-RestMethod -Uri $installerUri
+          & ([scriptblock]::Create($installer)) -Commit $commit -SkipSetup -NonInteractive -HermesHome $env:HERMES_HOME
+          $hermesScripts = Join-Path $env:HERMES_HOME 'hermes-agent\venv\Scripts'
+          $hermesExecutable = Join-Path $hermesScripts 'hermes.exe'
+          if (-not (Test-Path -LiteralPath $hermesExecutable -PathType Leaf)) {
+            throw "Pinned Hermes CLI was not installed at $hermesExecutable"
+          }
+          $hermesScripts | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          hermes --version
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm --filter @sapilume/hermes-connector test:coverage
+      - run: pnpm --filter @sapilume/core test:coverage

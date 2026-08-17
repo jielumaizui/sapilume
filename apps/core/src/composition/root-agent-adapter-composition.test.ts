@@ -48,6 +48,21 @@ const OPENCODE_PLUGIN_CONFIGURED_PROBE = {
     error: null,
   }),
 };
+const HERMES_DETECTED_PROBE = {
+  probeHermes: () => Promise.resolve({
+    cli: { version: '0.20.0', error: null },
+    installationId: '562c2dc7-d707-44f2-9d5c-2609508cd2f4',
+    installationIdError: null,
+  }),
+};
+const HERMES_PLUGIN_CONFIGURED_PROBE = {
+  probeHermesPlugin: () => Promise.resolve({
+    configured: true,
+    definitionDigest: 'sha256:hermes-plugin-definition',
+    damaged: false,
+    error: null,
+  }),
+};
 
 describe('root Agent adapter composition', () => {
   it('registers Claude Code with the shared binding and session port', async () => {
@@ -118,6 +133,42 @@ describe('root Agent adapter composition', () => {
       lifecycleSource: 'STARTUP',
     })).resolves.toMatchObject({ outcome: 'CONNECTED' });
     expect(requireAgentProvider(core.stack.agentGateway.listAgents(), 'opencode')).toMatchObject({
+      observed: { state: 'CONNECTED', reason: null },
+    });
+  });
+
+  it("registers Hermes' public native plugin surface with the shared binding and session owner", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-hermes-root-'));
+    dataDirs.push(dataDir);
+    const core = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      hermesProbe: HERMES_DETECTED_PROBE,
+      hermesPluginProbe: HERMES_PLUGIN_CONFIGURED_PROBE,
+      dataDir,
+      platform: new FakePlatformAdapter(dataDir),
+      port: await freePort(),
+      autoOpen: false,
+    });
+    running.push(core);
+
+    const initial = requireAgentProvider(core.stack.agentGateway.listAgents(), 'hermes');
+    expect(initial).toMatchObject({
+      preference: 'enabled',
+      observed: { state: 'CONNECTING', reason: { code: 'HERMES_REBIND_REQUIRED' } },
+    });
+    await core.stack.agentGateway.rebindAgent(initial.agentRegistrationId);
+    const connector = core.stack.agentGateway.connectorFor('hermes');
+    if (connector === null) throw new Error('Hermes connector was not registered');
+    await expect(connector.bootstrap({
+      agentType: 'hermes',
+      surfaceId: 'tui',
+      connectorInstallationId: '562c2dc7-d707-44f2-9d5c-2609508cd2f4',
+      capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'hermes', surfaceId: 'tui' }),
+      nativeSessionId: 'hermes-native-session-1',
+      lifecycleSource: 'STARTUP',
+    })).resolves.toMatchObject({ outcome: 'CONNECTED' });
+    expect(requireAgentProvider(core.stack.agentGateway.listAgents(), 'hermes')).toMatchObject({
       observed: { state: 'CONNECTED', reason: null },
     });
   });
