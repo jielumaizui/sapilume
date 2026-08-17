@@ -6,7 +6,6 @@ import { CLAUDE_CODE_AGENT_TYPE, CODEX_AGENT_TYPE } from '../modules/user-contro
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
 import {
-  ExternalChangeInventory,
   InstallerUninstallIncomplete,
   SapilumeInstaller,
   type ClaudeCodeHookInstallPort,
@@ -14,6 +13,7 @@ import {
   type InstallerPorts,
   type PluginInstallPort,
 } from './installer.js';
+import { ExternalChangeInventory } from './external-change-inventory.js';
 import type { InstallLayout } from './install-layout.js';
 import { codexPluginTemplatesDir } from './paths.js';
 
@@ -36,10 +36,12 @@ function makeLayout(): InstallLayout {
     dataDir: join(homeDir, 'Library', 'Application Support', 'Sapilume'),
     codexHome: join(homeDir, '.codex'),
     claudeCodeHome: join(homeDir, '.claude'),
+    openCodeConfigDir: join(homeDir, '.config', 'opencode'),
     nodePath: process.execPath,
     coreMainPath: join(runtimeDir, 'core-main.js'),
     bridgeMainPath,
     claudeCodeBridgeMainPath: bridgeMainPath,
+    openCodeBridgePluginPath: bridgeMainPath,
     templatesDir: codexPluginTemplatesDir,
     launcherLabel: 'com.sapilume.core',
     launcherPlistPath: join(homeDir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist'),

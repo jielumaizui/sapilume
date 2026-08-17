@@ -24,3 +24,10 @@ export const defaultClaudeCodeBridgeMainPath = join(
   'dist',
   'main.js',
 );
+export const defaultOpenCodeBridgePluginPath = join(
+  repoRootDir,
+  'apps',
+  'opencode-connector',
+  'dist',
+  'plugin.js',
+);

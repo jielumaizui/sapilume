@@ -1,3 +1,4 @@
+import { scheduler } from 'node:timers/promises';
 import {
   IngestFileCommandSchema,
   type FileImportReceipt,
@@ -18,6 +19,30 @@ import {
   sourceDigest,
   stableOriginKey,
 } from './source-evidence-values.js';
+
+const SPAN_PREPARATION_TIMER_TURN_BATCH_SIZE = 128;
+
+async function prepareSpans(canonical: Buffer) {
+  const boundaries = paragraphBoundaries(canonical);
+  const spans = [];
+  for (let index = 0; index < boundaries.length; index += 1) {
+    const boundary = boundaries[index]!;
+    spans.push({
+      startUtf8Byte: boundary.startByte,
+      endUtf8Byte: boundary.endByte,
+      quoteSha256: sourceDigest(canonical.subarray(boundary.startByte, boundary.endByte)),
+      lineStart: boundary.lineStart,
+      lineEnd: boundary.lineEnd,
+    });
+    if (
+      (index + 1) % SPAN_PREPARATION_TIMER_TURN_BATCH_SIZE === 0
+      && index + 1 < boundaries.length
+    ) {
+      await scheduler.wait(0);
+    }
+  }
+  return spans;
+}
 
 /** One transactional policy for FILE create, explicit update and durable replay. */
 export class SourceFileCommitService {
@@ -41,13 +66,7 @@ export class SourceFileCommitService {
       ? canonicalSha256
       : `sha256:${sourceDigest(input.originalBytes)}`;
     const { originalBytes: _originalBytes, ...command } = input;
-    const spans = paragraphBoundaries(canonical).map((boundary) => ({
-      startUtf8Byte: boundary.startByte,
-      endUtf8Byte: boundary.endByte,
-      quoteSha256: sourceDigest(canonical.subarray(boundary.startByte, boundary.endByte)),
-      lineStart: boundary.lineStart,
-      lineEnd: boundary.lineEnd,
-    }));
+    const spans = await prepareSpans(canonical);
     if (parsed.nativeLocators !== null && parsed.nativeLocators.length !== spans.length) {
       // The worker contract is one locator per canonical paragraph block.
       throw new SourceFileParserUnavailable();

@@ -2,6 +2,8 @@ import { createCodexHistoryIntegration } from '../adapters/codex/codex-history-i
 import type { CodexHistorySource } from '../adapters/codex/codex-conversation-history-reader.js';
 import { createClaudeCodeHistoryIntegration } from '../adapters/claude-code/claude-code-history-integration.js';
 import type { ClaudeCodeHistorySource } from '../adapters/claude-code/claude-code-conversation-history-reader.js';
+import { createOpenCodeHistoryIntegration } from '../adapters/opencode/opencode-history-integration.js';
+import type { OpenCodeHistorySource } from '../adapters/opencode/opencode-conversation-history-reader.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type {
@@ -35,10 +37,24 @@ export interface ConversationHistoryDiscovery {
   }): Promise<{ readonly discoveredSessionCount: number }>;
 }
 
+function registrationFor(userControl: UserControl, agentRegistrationId: string): {
+  readonly agentType: string;
+  readonly connectorInstallationId: string | null;
+} | null {
+  const connection = userControl.getAgentConnection(agentRegistrationId);
+  if (connection === null) return null;
+  return {
+    agentType: connection.agentType,
+    connectorInstallationId: userControl
+      .getActiveLocalAgentBinding(agentRegistrationId)?.agentInstallationId ?? null,
+  };
+}
+
 /** The registered native-history integrations and their single routing port. */
 export interface ConversationHistoryStack {
   readonly codex: AgentConversationHistoryIntegration;
   readonly claudeCode: AgentConversationHistoryIntegration;
+  readonly openCode: AgentConversationHistoryIntegration;
   readonly discovery: ConversationHistoryDiscovery;
 }
 
@@ -49,6 +65,7 @@ export function buildConversationHistoryStack(input: {
   readonly additionalReaders: readonly ConversationHistoryReader[];
   readonly codexHistorySource?: CodexHistorySource | undefined;
   readonly claudeCodeHistorySource?: ClaudeCodeHistorySource | undefined;
+  readonly openCodeHistorySource?: OpenCodeHistorySource | undefined;
   readonly drain: ConversationHistoryPorts['drain'];
   readonly retryPolicy: ConversationHistoryPorts['retryPolicy'];
   readonly claimLeaseMs: number;
@@ -59,36 +76,27 @@ export function buildConversationHistoryStack(input: {
     history: input.sourceEvidence.conversationHistory,
     userId: () => input.userControl.getState().userId,
     source: input.codexHistorySource,
-    registration: (agentRegistrationId) => {
-      const connection = input.userControl.getAgentConnection(agentRegistrationId);
-      if (connection === null) return null;
-      return {
-        agentType: connection.agentType,
-        connectorInstallationId: input.userControl
-          .getActiveLocalAgentBinding(agentRegistrationId)?.agentInstallationId ?? null,
-      };
-    },
+    registration: (agentRegistrationId) => registrationFor(input.userControl, agentRegistrationId),
   });
   const claudeCode = createClaudeCodeHistoryIntegration({
     history: input.sourceEvidence.conversationHistory,
     userId: () => input.userControl.getState().userId,
     source: input.claudeCodeHistorySource,
-    registration: (agentRegistrationId) => {
-      const connection = input.userControl.getAgentConnection(agentRegistrationId);
-      if (connection === null) return null;
-      return {
-        agentType: connection.agentType,
-        connectorInstallationId: input.userControl
-          .getActiveLocalAgentBinding(agentRegistrationId)?.agentInstallationId ?? null,
-      };
-    },
+    registration: (agentRegistrationId) => registrationFor(input.userControl, agentRegistrationId),
+  });
+  const openCode = createOpenCodeHistoryIntegration({
+    history: input.sourceEvidence.conversationHistory,
+    userId: () => input.userControl.getState().userId,
+    source: input.openCodeHistorySource,
+    registration: (agentRegistrationId) => registrationFor(input.userControl, agentRegistrationId),
   });
   const integrations = new Map<string, AgentConversationHistoryIntegration>([
     [codex.agentType, codex],
     [claudeCode.agentType, claudeCode],
+    [openCode.agentType, openCode],
   ]);
   const readers = new Map<string, ConversationHistoryReader>();
-  for (const reader of [codex.reader, claudeCode.reader, ...input.additionalReaders]) {
+  for (const reader of [codex.reader, claudeCode.reader, openCode.reader, ...input.additionalReaders]) {
     const key = `${reader.readerId}@${reader.readerVersion}`;
     if (readers.has(key)) throw new Error(`duplicate ConversationHistoryReader: ${key}`);
     readers.set(key, reader);
@@ -130,5 +138,5 @@ export function buildConversationHistoryStack(input: {
       return integration.discoverSessions(request);
     },
   };
-  return { codex, claudeCode, discovery };
+  return { codex, claudeCode, openCode, discovery };
 }

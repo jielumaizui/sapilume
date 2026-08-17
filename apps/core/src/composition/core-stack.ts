@@ -77,8 +77,10 @@ import { SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.j
 import { AgentProviderRegistry } from '../gateway/local-agent-gateway/agent-provider-registry.js';
 import type { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';
 import type { ClaudeCodeAgentAdapter } from '../adapters/claude-code/claude-code-agent-adapter.js';
+import type { OpenCodeAgentAdapter } from '../adapters/opencode/opencode-agent-adapter.js';
 import type { ClaudeCodeInstallationProbe } from '../adapters/claude-code/claude-code-observation.js';
 import type { ClaudeCodeHookProbe } from '../adapters/claude-code/claude-code-observation.js';
+import type { OpenCodeInstallationProbe, OpenCodePluginProbe } from '../adapters/opencode/opencode-observation.js';
 import { ActivityLog } from '../support/activity-log.js';
 import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
 import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
@@ -136,6 +138,7 @@ export interface CoreStack {
   agentGateway: LocalAgentGateway;
   codexAdapter: CodexAgentAdapter;
   claudeCodeAdapter: ClaudeCodeAgentAdapter;
+  openCodeAdapter: OpenCodeAgentAdapter;
   conversationHistoryDiscovery: ConversationHistoryDiscovery;
   agentRuntime: AgentRuntime;
   ownerWorkRegistry: OwnerWorkRegistry;
@@ -159,11 +162,14 @@ export interface CoreStackDeps {
   codexPluginProbe?: CodexPluginProbe | undefined;
   claudeCodeProbe?: ClaudeCodeInstallationProbe | undefined;
   claudeCodeHookProbe?: ClaudeCodeHookProbe | undefined;
+  openCodeProbe?: OpenCodeInstallationProbe | undefined;
+  openCodePluginProbe?: OpenCodePluginProbe | undefined;
   /** Additional isolated readers used by test compositions. */
   conversationHistoryReaders?: readonly ConversationHistoryReader[] | undefined;
   /** Isolated native-history source used only by test compositions. */
   codexHistorySource?: CodexHistorySource | undefined;
   claudeCodeHistorySource?: import('../adapters/claude-code/claude-code-conversation-history-reader.js').ClaudeCodeHistorySource | undefined;
+  openCodeHistorySource?: import('../adapters/opencode/opencode-conversation-history-reader.js').OpenCodeHistorySource | undefined;
   /**
    * P2-02A test seam: an injected model transport (loopback HTTPS harness).
    * Production never sets this; the adapter then uses global fetch.
@@ -467,6 +473,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     additionalReaders: deps.conversationHistoryReaders ?? [],
     codexHistorySource: deps.codexHistorySource,
     claudeCodeHistorySource: deps.claudeCodeHistorySource,
+    openCodeHistorySource: deps.openCodeHistorySource,
     drain: (input) => agentGateway.drainClaimedInboxEvent(input),
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
@@ -553,7 +560,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     () => configurationCatalog.effectiveContextHardTimeoutMs(),
   );
   const agentSessions = new InMemoryAgentSessionStore();
-  const { codexAdapter, claudeCodeAdapter } = buildAgentAdapterStack({
+  const { codexAdapter, claudeCodeAdapter, openCodeAdapter } = buildAgentAdapterStack({
     database,
     requestedDataDir: deps.requestedDataDir,
     credentials: deps.credentials,
@@ -567,10 +574,12 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     codexPluginProbe: deps.codexPluginProbe,
     claudeCodeProbe: deps.claudeCodeProbe,
     claudeCodeHookProbe: deps.claudeCodeHookProbe,
+    openCodeProbe: deps.openCodeProbe,
+    openCodePluginProbe: deps.openCodePluginProbe,
   });
   const agentGateway = new LocalAgentGateway({
     userControl,
-    providers: new AgentProviderRegistry([codexAdapter, claudeCodeAdapter], agentCatalog),
+    providers: new AgentProviderRegistry([codexAdapter, claudeCodeAdapter, openCodeAdapter], agentCatalog),
     sessions: agentSessions,
     sourceEvidence,
     dataLifecycle,
@@ -727,6 +736,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     agentGateway,
     codexAdapter,
     claudeCodeAdapter,
+    openCodeAdapter,
     conversationHistoryDiscovery: history.discovery,
     agentRuntime,
     cognition,

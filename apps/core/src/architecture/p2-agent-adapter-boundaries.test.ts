@@ -79,7 +79,7 @@ describe('shared local Agent gateway boundary', () => {
         return [];
       }
       const source = readFileSync(path, 'utf8');
-      return /(?:agentType\s*={2,3}|case)\s*['"](?:codex|claude-code)['"]/.test(source)
+      return /(?:agentType\s*={2,3}|case)\s*['"](?:codex|claude-code|opencode)['"]/.test(source)
         ? [relative(coreRoot, path)]
         : [];
     });
@@ -94,7 +94,7 @@ describe('shared local Agent gateway boundary', () => {
     ];
     const violations = sharedDomainFiles.flatMap((path) => {
       if (path.endsWith(join('user-control', 'agent-catalog.ts'))) return [];
-      return /\b(?:codex|claude(?:[ -]code)?)\b/iu.test(readFileSync(path, 'utf8'))
+      return /\b(?:codex|claude(?:[ -]code)?|opencode)\b/iu.test(readFileSync(path, 'utf8'))
         ? [relative(coreRoot, path)]
         : [];
     });

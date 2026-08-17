@@ -1,0 +1,167 @@
+import { join } from 'node:path';
+import {
+  createUtf8RegularFileIfMissingOrExact,
+  ensureNonSymlinkDirectory,
+  readUtf8RegularFileNoFollow,
+  removeUtf8RegularFileIfExact,
+} from '@sapilume/agent-connector-bridge/safe-files';
+import {
+  OPENCODE_INSTALLATION_ID_FILENAME,
+  OPENCODE_INSTALLATION_ID_PATTERN,
+} from '@sapilume/contracts/opencode-connector-extension-contract';
+import {
+  isSapilumeOpenCodePluginSource,
+  isOpenCodePluginExpectationAbsolute,
+  openCodePluginSource,
+  type OpenCodePluginExpectation,
+  OPENCODE_PLUGIN_FILENAME,
+} from './opencode-plugin-definition.js';
+import { FileOpenCodePluginProbe } from './opencode-plugin-probe.js';
+
+export class OpenCodePluginInstallFailed extends Error {
+  readonly code = 'OPENCODE_PLUGIN_INSTALL_FAILED';
+
+  constructor(detail: string) {
+    super(`Sapilume OpenCode plugin installation failed: ${detail}`);
+  }
+}
+
+function optionalRegularFile(path: string, maxBytes: number): string | null {
+  try {
+    return readUtf8RegularFileNoFollow(path, maxBytes).content;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+interface ExistingInstallationId {
+  readonly value: string;
+  readonly content: string;
+}
+
+function existingInstallationId(path: string): ExistingInstallationId | null {
+  const content = optionalRegularFile(path, 4 * 1024);
+  if (content === null) return null;
+  const value = content.trim();
+  if (!OPENCODE_INSTALLATION_ID_PATTERN.test(value)) {
+    throw new OpenCodePluginInstallFailed(`installation identity is not Sapilume-owned: ${path}`);
+  }
+  return { value, content };
+}
+
+/** Owns exactly the documented global OpenCode plugin entry and its stable identity. */
+export class OpenCodePluginInstaller {
+  constructor(
+    private readonly configDir: string,
+    private readonly expectation: OpenCodePluginExpectation,
+  ) {}
+
+  pluginDir(): string {
+    return join(this.configDir, 'plugins');
+  }
+
+  pluginPath(): string {
+    return join(this.pluginDir(), OPENCODE_PLUGIN_FILENAME);
+  }
+
+  installationIdPath(): string {
+    return join(this.pluginDir(), OPENCODE_INSTALLATION_ID_FILENAME);
+  }
+
+  private expectedDefinition(): OpenCodePluginExpectation {
+    return { ...this.expectation, installationIdPath: this.installationIdPath() };
+  }
+
+  async installOrRepair(): Promise<string> {
+    try {
+      const expected = this.expectedDefinition();
+      if (!isOpenCodePluginExpectationAbsolute(expected)) {
+        throw new OpenCodePluginInstallFailed('plugin expectation requires absolute runtime paths');
+      }
+      ensureNonSymlinkDirectory(this.configDir);
+      ensureNonSymlinkDirectory(this.pluginDir());
+      const pluginPath = this.pluginPath();
+      const identityPath = this.installationIdPath();
+      const source = openCodePluginSource(expected);
+      const existingPlugin = optionalRegularFile(pluginPath, 64 * 1024);
+      if (existingPlugin !== null && !isSapilumeOpenCodePluginSource(existingPlugin, expected)) {
+        throw new OpenCodePluginInstallFailed(`refusing to overwrite non-Sapilume plugin entry: ${pluginPath}`);
+      }
+      const existingIdentity = existingInstallationId(identityPath);
+      if (existingPlugin === null && existingIdentity !== null) {
+        throw new OpenCodePluginInstallFailed('installation identity exists without the exact Sapilume plugin entry');
+      }
+      if (existingIdentity !== null && existingIdentity.value !== expected.installationId) {
+        throw new OpenCodePluginInstallFailed(`installation identity differs from this Sapilume data directory: ${identityPath}`);
+      }
+      createUtf8RegularFileIfMissingOrExact(pluginPath, source);
+      const identity = expected.installationId;
+      createUtf8RegularFileIfMissingOrExact(identityPath, `${identity}\n`);
+      const observed = await new FileOpenCodePluginProbe(this.pluginDir(), {
+        ...expected,
+        installationIdPath: identityPath,
+      }).probeOpenCodePlugin();
+      if (!observed.configured || observed.definitionDigest === null || observed.error !== null) {
+        throw new OpenCodePluginInstallFailed(observed.error ?? 'the written plugin entry could not be verified');
+      }
+      return identity;
+    } catch (error) {
+      if (error instanceof OpenCodePluginInstallFailed) throw error;
+      throw new OpenCodePluginInstallFailed(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  uninstall(): void {
+    try {
+      const pluginPath = this.pluginPath();
+      const identityPath = this.installationIdPath();
+      // Validate both owned paths before changing either one. A foreign
+      // identity must leave the plugin entry untouched as well.
+      const identity = existingInstallationId(identityPath);
+      const source = optionalRegularFile(pluginPath, 64 * 1024);
+      if (source === null && identity === null) return;
+      if (source === null || identity === null) {
+        throw new OpenCodePluginInstallFailed('plugin entry and installation identity must both be present before uninstall');
+      }
+      if (identity.value !== this.expectedDefinition().installationId) {
+        throw new OpenCodePluginInstallFailed(`installation identity differs from this Sapilume data directory: ${identityPath}`);
+      }
+      if (!isSapilumeOpenCodePluginSource(source, this.expectedDefinition())) {
+        throw new OpenCodePluginInstallFailed(`plugin entry is not Sapilume-owned: ${pluginPath}`);
+      }
+      removeUtf8RegularFileIfExact(pluginPath, source);
+      removeUtf8RegularFileIfExact(identityPath, identity.content);
+      const residual = this.residue();
+      if (residual.length > 0) throw new OpenCodePluginInstallFailed(`uninstall left Sapilume-owned residue: ${residual.join(', ')}`);
+    } catch (error) {
+      if (error instanceof OpenCodePluginInstallFailed) throw error;
+      throw new OpenCodePluginInstallFailed(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  residue(): readonly string[] {
+    const residual: string[] = [];
+    try {
+      const pluginPath = this.pluginPath();
+      const identityPath = this.installationIdPath();
+      const identity = existingInstallationId(identityPath);
+      const source = optionalRegularFile(pluginPath, 64 * 1024);
+      if (source === null && identity === null) return residual;
+      if (source === null || identity === null) {
+        throw new OpenCodePluginInstallFailed('plugin entry and installation identity must both be present before checking residue');
+      }
+      if (identity.value !== this.expectedDefinition().installationId) {
+        throw new OpenCodePluginInstallFailed(`installation identity differs from this Sapilume data directory: ${identityPath}`);
+      }
+      if (!isSapilumeOpenCodePluginSource(source, this.expectedDefinition())) {
+        throw new OpenCodePluginInstallFailed(`plugin entry is not Sapilume-owned: ${pluginPath}`);
+      }
+      residual.push(OPENCODE_PLUGIN_FILENAME, OPENCODE_INSTALLATION_ID_FILENAME);
+      return residual;
+    } catch (error) {
+      if (error instanceof OpenCodePluginInstallFailed) throw error;
+      throw new OpenCodePluginInstallFailed(error instanceof Error ? error.message : String(error));
+    }
+  }
+}

@@ -22,6 +22,10 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
       'packages/contracts/src/claude-code-connector-extension-contract.ts',
     ],
     [
+      '@sapilume/contracts/opencode-connector-extension-contract',
+      'packages/contracts/src/opencode-connector-extension-contract.ts',
+    ],
+    [
       '@sapilume/agent-connector-bridge/core-client',
       'packages/agent-connector-bridge/src/core-client.ts',
     ],

@@ -1,5 +1,6 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import {
   PLATFORM_DIAGNOSTICS_FILENAME,
   RUNTIME_DESCRIPTOR_FILENAME,
@@ -89,52 +90,34 @@ export async function runDoctor(dataDir: string): Promise<DoctorReport> {
 
   const markers: Array<{ atMs: number; eventKind: string; errorCode: string }> = [];
   const gapErrors: string[] = [];
-  let diagnosticFiles: string[] = [];
+  const diagnosticsPath = join(dataDir, DIAGNOSTICS_FILE);
+  let diagnosticLines: string[] = [];
   try {
-    diagnosticFiles = readdirSync(dataDir)
-      .filter(
-        (name) =>
-          name === DIAGNOSTICS_FILE ||
-          name === `${DIAGNOSTICS_FILE}.projecting` ||
-          name === `${DIAGNOSTICS_FILE}.tmp` ||
-          name.startsWith(`${DIAGNOSTICS_FILE}.projecting-`) ||
-          name.startsWith(`${DIAGNOSTICS_FILE}.pending-`) ||
-          name.startsWith(`${DIAGNOSTICS_FILE}.tmp-`),
-      )
-      .map((name) => join(dataDir, name));
+    diagnosticLines = readUtf8RegularFileNoFollow(diagnosticsPath, 512 * 1024).content.split('\n');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      gapErrors.push(`gap inventory directory unreadable: ${errorMessage(error)}`);
+      gapErrors.push(`gap file unreadable (${diagnosticsPath}): ${errorMessage(error)}`);
     }
   }
-  for (const path of diagnosticFiles) {
-    let lines: string[];
+  for (const line of diagnosticLines) {
+    if (line.trim().length === 0) continue;
     try {
-      lines = readFileSync(path, 'utf8').split('\n');
-    } catch (error) {
-      gapErrors.push(`gap file unreadable (${path}): ${errorMessage(error)}`);
-      continue;
-    }
-    for (const line of lines) {
-      if (line.trim().length === 0) continue;
-      try {
-        const parsed = JSON.parse(line) as {
-          atMs?: number;
-          eventKind?: string;
-          errorCode?: string;
-        };
-        if (
-          typeof parsed.atMs === 'number' &&
-          typeof parsed.eventKind === 'string' &&
-          typeof parsed.errorCode === 'string'
-        ) {
-          markers.push({ atMs: parsed.atMs, eventKind: parsed.eventKind, errorCode: parsed.errorCode });
-        } else {
-          markers.push({ atMs: 0, eventKind: 'UNKNOWN', errorCode: 'GAP_MARKER_CORRUPT' });
-        }
-      } catch {
+      const parsed = JSON.parse(line) as {
+        atMs?: number;
+        eventKind?: string;
+        errorCode?: string;
+      };
+      if (
+        typeof parsed.atMs === 'number' &&
+        typeof parsed.eventKind === 'string' &&
+        typeof parsed.errorCode === 'string'
+      ) {
+        markers.push({ atMs: parsed.atMs, eventKind: parsed.eventKind, errorCode: parsed.errorCode });
+      } else {
         markers.push({ atMs: 0, eventKind: 'UNKNOWN', errorCode: 'GAP_MARKER_CORRUPT' });
       }
+    } catch {
+      markers.push({ atMs: 0, eventKind: 'UNKNOWN', errorCode: 'GAP_MARKER_CORRUPT' });
     }
   }
 

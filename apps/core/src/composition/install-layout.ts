@@ -1,11 +1,13 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
+import { defaultOpenCodeConfigDir } from '../adapters/opencode/opencode-paths.js';
 import {
   codexPluginTemplatesDir,
   corePackageDir,
   defaultClaudeCodeBridgeMainPath,
   defaultCodexBridgeMainPath,
+  defaultOpenCodeBridgePluginPath,
 } from './paths.js';
 
 export interface InstallLayout {
@@ -13,10 +15,12 @@ export interface InstallLayout {
   readonly dataDir: string;
   readonly codexHome: string;
   readonly claudeCodeHome: string;
+  readonly openCodeConfigDir: string;
   readonly nodePath: string;
   readonly coreMainPath: string;
   readonly bridgeMainPath: string;
   readonly claudeCodeBridgeMainPath: string;
+  readonly openCodeBridgePluginPath: string;
   readonly templatesDir: string;
   readonly launcherLabel: string;
   readonly launcherPlistPath: string;
@@ -54,15 +58,21 @@ export function resolveInstallLayout(
     env['CLAUDE_CONFIG_DIR'] ?? join(homeDir, '.claude'),
     'CLAUDE_CONFIG_DIR',
   );
+  const openCodeConfigDir = absoluteLayoutPath(
+    defaultOpenCodeConfigDir(env),
+    'OPENCODE_CONFIG_DIR',
+  );
   return {
     homeDir,
     dataDir,
     codexHome,
     claudeCodeHome,
+    openCodeConfigDir,
     nodePath: process.execPath,
     coreMainPath: join(corePackageDir, 'dist', 'main.js'),
     bridgeMainPath: defaultCodexBridgeMainPath,
     claudeCodeBridgeMainPath: defaultClaudeCodeBridgeMainPath,
+    openCodeBridgePluginPath: defaultOpenCodeBridgePluginPath,
     templatesDir: codexPluginTemplatesDir,
     launcherLabel: CORE_LAUNCHER_LABEL,
     launcherPlistPath: join(homeDir, 'Library', 'LaunchAgents', `${CORE_LAUNCHER_LABEL}.plist`),

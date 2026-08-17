@@ -112,6 +112,7 @@ function surface(
 
 export const CODEX_AGENT_TYPE = agentTypeId('codex');
 export const CLAUDE_CODE_AGENT_TYPE = agentTypeId('claude-code');
+export const OPENCODE_AGENT_TYPE = agentTypeId('opencode');
 
 export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
   {
@@ -191,26 +192,22 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     ])],
   },
   {
-    agentType: agentTypeId('opencode'),
+    agentType: OPENCODE_AGENT_TYPE,
     displayName: 'OpenCode',
     surfaces: [surface('tui', 'TUI', [
-      ...exactEvidence('1.18.18', 'NATIVE_TUI_CONTEXT_AND_HOST_NOTICE_VERIFIED', [MACOS[0]!], [
-        'FULL_ADAPTER_PENDING',
-      ]),
+      ...exactEvidence('1.18.18', 'NATIVE_TUI_CONTEXT_AND_HOST_NOTICE_VERIFIED', [MACOS[0]!], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
       ...exactEvidence('1.18.18', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [
         MACOS[1]!,
         ...LINUX,
       ], [
-        'FULL_ADAPTER_PENDING',
-      ]),
+      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
       ...exactEvidence('1.18.18', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [
         ...WINDOWS,
         ...WINDOWS_WSL,
       ], [
-        'FULL_ADAPTER_PENDING',
         'WSL_OPTION_AVAILABLE',
         'WINDOWS_REAL_VALIDATION_PENDING',
-      ]),
+      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
     ])],
   },
   {

@@ -34,6 +34,20 @@ const CLAUDE_CODE_HOOK_CONFIGURED_PROBE = {
     error: null,
   }),
 };
+const OPENCODE_DETECTED_PROBE = {
+  probeOpenCode: () => Promise.resolve({
+    cli: { version: '1.18.18', error: null },
+    installationId: '773aaac8-f51e-4c35-ae65-70bc7dfae95a',
+    installationIdError: null,
+  }),
+};
+const OPENCODE_PLUGIN_CONFIGURED_PROBE = {
+  probeOpenCodePlugin: () => Promise.resolve({
+    configured: true,
+    definitionDigest: 'sha256:opencode-plugin-definition',
+    error: null,
+  }),
+};
 
 describe('root Agent adapter composition', () => {
   it('registers Claude Code with the shared binding and session port', async () => {
@@ -68,6 +82,42 @@ describe('root Agent adapter composition', () => {
       lifecycleSource: 'STARTUP',
     })).resolves.toMatchObject({ outcome: 'CONNECTED' });
     expect(requireAgentProvider(core.stack.agentGateway.listAgents(), 'claude-code')).toMatchObject({
+      observed: { state: 'CONNECTED', reason: null },
+    });
+  });
+
+  it("registers OpenCode's public plugin surface with the same binding and session owner", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-opencode-root-'));
+    dataDirs.push(dataDir);
+    const core = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      openCodeProbe: OPENCODE_DETECTED_PROBE,
+      openCodePluginProbe: OPENCODE_PLUGIN_CONFIGURED_PROBE,
+      dataDir,
+      platform: new FakePlatformAdapter(dataDir),
+      port: await freePort(),
+      autoOpen: false,
+    });
+    running.push(core);
+
+    const initial = requireAgentProvider(core.stack.agentGateway.listAgents(), 'opencode');
+    expect(initial).toMatchObject({
+      preference: 'enabled',
+      observed: { state: 'CONNECTING', reason: { code: 'OPENCODE_REBIND_REQUIRED' } },
+    });
+    await core.stack.agentGateway.rebindAgent(initial.agentRegistrationId);
+    const connector = core.stack.agentGateway.connectorFor('opencode');
+    if (connector === null) throw new Error('OpenCode connector was not registered');
+    await expect(connector.bootstrap({
+      agentType: 'opencode',
+      surfaceId: 'tui',
+      connectorInstallationId: '773aaac8-f51e-4c35-ae65-70bc7dfae95a',
+      capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'opencode', surfaceId: 'tui' }),
+      nativeSessionId: 'opencode-native-session-1',
+      lifecycleSource: 'STARTUP',
+    })).resolves.toMatchObject({ outcome: 'CONNECTED' });
+    expect(requireAgentProvider(core.stack.agentGateway.listAgents(), 'opencode')).toMatchObject({
       observed: { state: 'CONNECTED', reason: null },
     });
   });

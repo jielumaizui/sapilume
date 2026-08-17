@@ -4,9 +4,11 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   ConnectorPathRejected,
-  appendUtf8RegularFileNoFollow,
+  appendBoundedUtf8RegularFileNoFollow,
   assertNonSymlinkDirectory,
+  createUtf8RegularFileIfMissingOrExact,
   readUtf8RegularFileNoFollow,
+  removeUtf8RegularFileIfExact,
 } from './safe-files.js';
 
 const directories: string[] = [];
@@ -35,14 +37,45 @@ describe('connector no-follow file boundary', () => {
     expect(() => assertNonSymlinkDirectory(linkedRoot)).toThrow(ConnectorPathRejected);
   });
 
-  it('never appends through a symlinked diagnostics target', () => {
+  it('never appends a bounded diagnostics stream through a symlinked target', () => {
     const root = directory();
     const target = join(root, 'target.jsonl');
     const linkedFile = join(root, 'platform-diagnostics.jsonl');
     writeFileSync(target, 'user-owned\n');
     symlinkSync(target, linkedFile);
 
-    expect(() => appendUtf8RegularFileNoFollow(linkedFile, 'Sapilume marker\n')).toThrow(ConnectorPathRejected);
+    expect(() => appendBoundedUtf8RegularFileNoFollow(linkedFile, 'Sapilume marker\n', 1024, 512)).toThrow(ConnectorPathRejected);
     expect(readFileSync(target, 'utf8')).toBe('user-owned\n');
+  });
+
+  it('keeps a bounded diagnostics stream on its original regular file', () => {
+    const root = directory();
+    const diagnostics = join(root, 'platform-diagnostics.jsonl');
+
+    appendBoundedUtf8RegularFileNoFollow(diagnostics, '1111\n', 16, 10);
+    appendBoundedUtf8RegularFileNoFollow(diagnostics, '2222\n', 16, 10);
+    appendBoundedUtf8RegularFileNoFollow(diagnostics, '3333\n', 16, 10);
+    appendBoundedUtf8RegularFileNoFollow(diagnostics, '4444\n', 16, 10);
+
+    const content = readFileSync(diagnostics, 'utf8');
+    expect(content.length).toBeLessThanOrEqual(16);
+    expect(content.split('\n').filter(Boolean)).toEqual(['4444']);
+  });
+
+  it('creates or removes only the exact owned bytes through the anchored parent', () => {
+    const root = directory();
+    const owned = join(root, 'sapilume.ts');
+    const foreign = join(root, 'foreign.ts');
+
+    expect(createUtf8RegularFileIfMissingOrExact(owned, 'owned\n')).toBe(true);
+    expect(createUtf8RegularFileIfMissingOrExact(owned, 'owned\n')).toBe(false);
+    writeFileSync(foreign, 'user-owned\n');
+
+    expect(() => createUtf8RegularFileIfMissingOrExact(foreign, 'owned\n')).toThrow(ConnectorPathRejected);
+    expect(() => removeUtf8RegularFileIfExact(foreign, 'owned\n')).toThrow(ConnectorPathRejected);
+    expect(readFileSync(foreign, 'utf8')).toBe('user-owned\n');
+
+    removeUtf8RegularFileIfExact(owned, 'owned\n');
+    expect(() => readFileSync(owned, 'utf8')).toThrow(/ENOENT/u);
   });
 });

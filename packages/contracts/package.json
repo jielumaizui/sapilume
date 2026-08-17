@@ -16,6 +16,10 @@
       "types": "./src/claude-code-connector-extension-contract.ts",
       "import": "./dist/claude-code-connector-extension-contract.js"
     },
+    "./opencode-connector-extension-contract": {
+      "types": "./src/opencode-connector-extension-contract.ts",
+      "import": "./dist/opencode-connector-extension-contract.js"
+    },
     "./runtime-descriptor": {
       "types": "./src/runtime-descriptor.ts",
       "import": "./dist/runtime-descriptor.js"

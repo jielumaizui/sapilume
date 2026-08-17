@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_05B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_05C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -925,3 +925,27 @@ standing：`P2_05B_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 - `pnpm build`、`pnpm typecheck`、`pnpm test` 通过；最终全量单测为 Core 153 files / 927 passed / 3 platform-gated skips，Control Center 37 files / 148 passed，未出现 unhandled rejection。`pnpm test:performance:p2-agents` 通过：20,000-range corpus 的单个 500-range discovery page 707ms，无缩小 corpus 或阈值放宽。
 - Claude/Codex 受影响 E2E 34/34 通过：真实 Chromium 覆盖 v14 双 bridge → Core → SQLite → Context 跨重启、grant/revoke、history fidelity、gap、A11y、多语言、150% zoom 与 descriptor scoped Agent action；最终全量 `pnpm test:e2e` Chromium 58/58 通过（约 5.4 分钟，单 worker、无 retry/skip）。
 - 全部验证使用临时 data-dir/SQLite、isolated profiles/credential broker、synthetic transcript/history 与本地 Chromium；未读真实用户内容、未修改当前用户 Claude/Codex profile、Hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，未执行 actual reset、macOS/Windows-real、cutover、release 或 push。下一依赖切片 P2-05C 尚未开始。
+
+## P2-05C：OpenCode 公共插件完整纵切
+
+standing：`P2_05C_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
+
+### 冻结分母、根因裁决与删除账
+
+- 开工前冻结 OpenCode 公开 plugin callback、原生 session/export history、同轮 Context、install/repair/uninstall/residue、identity、共享 gap diagnostics、Core registry/descriptor、Windows x64/ARM64 remote-CI、撤权/DeleteGeneration、并发/容量、history duplicate/replay/gap 与 P1/P2 全量回归分母。没有读取私有聊天数据库、猜日志、UI automation、managed/headless/ACP 或其它 Agent fallback。
+- 一次审查后按共同根因处理：Context pending state 原先只按 session string 保存，跨同 session 并发与未消费 Context 可错配到下一轮；installer 以注释/UUID 形状误判 owner 并在未安装时创建 profile；全局 session operation 在 admission 前无界；public export 可将两个 assistant branch 制造相同 native identity；诊断文件的目录锁、临时轮转、claim rename 与路径重开可绕过 no-follow 语义。
+- OpenCode plugin 现在以一个 session turn state、串行 queue、epoch 与全局有界 admission 处理 public `chat.message`/`system.transform`；每个 frozen Context 只能注入本轮，撤权、删除或 stale 结果只记录 content-free gap。旧 pending string、无 turn identity 注入、`sessionOperations` 的无界先入路径和使其假绿的串行测试均已删除。
+- installer/probe 仅接受完整生成的插件 source 与 data-dir scoped deterministic identity；repair/uninstall/residue 必须同时证明两者，foreign header、另一数据目录的有效 UUID、symlink/reparse entry、partial object 都 fail closed 且保留外部对象。只读检查与卸载在插件从未安装时不创建 OpenCode profile。
+- OpenCode history 只通过公开 `opencode session list --format json` 与 `opencode export <id>` 读取；shared normalized reader 令 sibling assistant branch 获得稳定且不碰撞的 native turn identity。没有第二 history owner 或 private-store reader。
+- `agent-connector-bridge` 成为唯一 descriptor-anchored file owner：POSIX 以 `openat`/`O_NOFOLLOW` 从根目录逐段持有真实 directory descriptor，Windows 以 root-relative `NtCreateFile` 和 reparse-point 拒绝实现同一合同。gap writer/projection/doctor 删除目录锁、临时文件、动态 claim 与动态目录枚举，改为锁定的有界主 stream、固定安全 spill slots 与 receipt 幂等；旧生产路径及其测试假设同切片删除。
+
+### 验证（2026-08-17，本地隔离环境）
+
+- `pnpm check:p1-global-invariants`（22/22）、`pnpm typecheck`、`pnpm test:coverage`、`git diff --check` 全部 PASS；coverage 运行包含 OpenCode plugin/Core integration、ownership、no-profile、session concurrency/capacity、history collision 与 descriptor-anchored no-follow 对抗路径。
+- `pnpm test:e2e`：Chromium 58/58 PASS（5.6 分钟）；`pnpm test:performance` 完整 PASS，保留 2/8 GiB SAPBK02、300k Source、200k Hive、250k projection、Chromium、P2 consolidation/hybrid/quality/Evidence Answer/Agent history 全分母与原阈值。关键实测：300k exact-quote p95 6.24s、200k Hive cold p95 4.94s、20k/500-range Agent history 702ms。
+- OpenCode plugin 14/14 targeted tests、shared bridge 9/9 tests、Core gap projection/doctor 14/14 tests以及所有受影响 package strict typecheck 均通过；没有降低 coverage threshold、缩 corpus、加 skip/retry 或修改预算。
+
+### 未改变的外部边界
+
+- 全部验证仅使用临时 data-dir/SQLite、isolated profile/credential broker、synthetic public session/export 与本地 Chromium；未读取真实用户内容，未修改当前用户 OpenCode/Claude/Codex profile、Hook/plugin/MCP、真实 Keychain/LaunchAgent/Windows startup，也未调用真实远程模型处理内容。
+- Windows x64/ARM64 implementation 与 remote workflow 已随切片写入，但本地未执行远程 workflow，Windows-real 仍 pending。actual reset、macOS-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、cutover、release 与 push 仍是独立授权边界；下一依赖切片 P2-05D（Hermes）尚未开始。

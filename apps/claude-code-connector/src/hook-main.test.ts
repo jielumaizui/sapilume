@@ -8,6 +8,7 @@ import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-conn
 import { CLAUDE_CODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/claude-code-connector-extension-contract';
 import {
   evaluateClaudeCodeUserPrompt,
+  handleClaudeCodeUserPrompt,
   reportClaudeCodeSessionEnd,
   reportClaudeCodeSessionStart,
   type ClaudeCodeHookBridgeEnvironment,
@@ -32,6 +33,10 @@ describe('Claude Code Hook bridge', () => {
   let calls: Call[];
   let preflightEligible: boolean;
   let contextEligible: boolean;
+  let bootstrapOutcome: 'CONNECTED' | 'AGENT_DISABLED';
+  let bindingKeychainAccount: string | null;
+  let contextFails: boolean;
+  let eventOutcome: 'ACCEPTED' | 'STALE_AGENT_SESSION';
   let port: number;
 
   beforeEach(async () => {
@@ -48,6 +53,10 @@ describe('Claude Code Hook bridge', () => {
     calls = [];
     preflightEligible = false;
     contextEligible = false;
+    bootstrapOutcome = 'CONNECTED';
+    bindingKeychainAccount = 'binding-account';
+    contextFails = false;
+    eventOutcome = 'ACCEPTED';
     server = createServer((request, response) => {
       if (request.url === '/health/live') {
         response.writeHead(200, { 'content-type': 'application/json' });
@@ -67,6 +76,11 @@ describe('Claude Code Hook bridge', () => {
         }
         if (!bootstrapPath && request.headers['x-sapilume-agent-binding'] !== BINDING_SECRET) {
           response.writeHead(401).end(JSON.stringify({ error: { code: 'AGENT_BINDING_INVALID' } }));
+          return;
+        }
+        if (path === '/internal/v2/connector/context' && contextFails) {
+          response.writeHead(503, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ error: { code: 'CONTEXT_UNAVAILABLE' } }));
           return;
         }
         response.writeHead(200, { 'content-type': 'application/json' });
@@ -97,7 +111,7 @@ describe('Claude Code Hook bridge', () => {
         if (path === '/internal/v2/connector/events') {
           response.end(JSON.stringify({
             contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-            outcome: 'ACCEPTED', inboxId: 'inbox-1', stopCycle: null,
+            outcome: eventOutcome, inboxId: eventOutcome === 'ACCEPTED' ? 'inbox-1' : null, stopCycle: null,
           }));
           return;
         }
@@ -107,7 +121,11 @@ describe('Claude Code Hook bridge', () => {
         }
         response.end(JSON.stringify({
           contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-          outcome: 'CONNECTED', reasonCode: null, bindingKeychainAccount: 'binding-account', sessionGeneration: 1, preference: 'enabled',
+          outcome: bootstrapOutcome,
+          reasonCode: bootstrapOutcome === 'CONNECTED' ? null : 'AGENT_DISABLED',
+          bindingKeychainAccount: bootstrapOutcome === 'CONNECTED' ? bindingKeychainAccount : null,
+          sessionGeneration: bootstrapOutcome === 'CONNECTED' ? 1 : null,
+          preference: bootstrapOutcome === 'CONNECTED' ? 'enabled' : 'disabled',
         }));
       });
     });
@@ -130,12 +148,15 @@ describe('Claude Code Hook bridge', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  function environment(): ClaudeCodeHookBridgeEnvironment {
+  function environment(
+    credentialReader: ClaudeCodeHookBridgeEnvironment['credentialReader'] = (service) =>
+      Promise.resolve(service.includes('agent-binding') ? BINDING_SECRET : BOOTSTRAP_CREDENTIAL),
+  ): ClaudeCodeHookBridgeEnvironment {
     return {
       dataDir,
       claudeDir,
       launchAgentPlistPath: join(root, 'absent.plist'),
-      credentialReader: (service) => Promise.resolve(service.includes('agent-binding') ? BINDING_SECRET : BOOTSTRAP_CREDENTIAL),
+      credentialReader,
       bridgeRequestId: 'bridge-request-1',
     };
   }
@@ -188,6 +209,41 @@ describe('Claude Code Hook bridge', () => {
     expect(JSON.stringify(calls[1]?.body)).not.toContain('private prompt');
   });
 
+  it('does not read prompt content when the Core reports the Agent disabled', async () => {
+    bootstrapOutcome = 'AGENT_DISABLED';
+    const event = userPrompt();
+    let reads = 0;
+
+    await expect(handleClaudeCodeUserPrompt({ ...event, readPrompt: () => { reads += 1; return 'must not read'; } }, environment())).resolves.toBeNull();
+
+    expect(reads).toBe(0);
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap']);
+  });
+
+  it('records a typed gap when a connected binding has no secure secret', async () => {
+    preflightEligible = true;
+    const credentialReader: ClaudeCodeHookBridgeEnvironment['credentialReader'] = (service) =>
+      Promise.resolve(service.includes('agent-binding') ? null : BOOTSTRAP_CREDENTIAL);
+
+    await expect(handleClaudeCodeUserPrompt(userPrompt(), environment(credentialReader))).rejects.toMatchObject({
+      code: 'AGENT_BINDING_SECRET_MISSING',
+    });
+
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap']);
+    expect(readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')).toContain('AGENT_BINDING_SECRET_MISSING');
+  });
+
+  it('records a typed gap when a connected binding has no secure account reference', async () => {
+    bindingKeychainAccount = null;
+
+    await expect(handleClaudeCodeUserPrompt(userPrompt(), environment())).rejects.toMatchObject({
+      code: 'AGENT_BINDING_SECRET_MISSING',
+    });
+
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap']);
+    expect(readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')).toContain('AGENT_BINDING_SECRET_MISSING');
+  });
+
   it('resolves the official transcript UUID only after eligibility, then delivers Context and captures the event', async () => {
     preflightEligible = true;
     contextEligible = true;
@@ -207,6 +263,31 @@ describe('Claude Code Hook bridge', () => {
     });
   });
 
+  it('records a Context failure but still captures the eligible prompt', async () => {
+    preflightEligible = true;
+    contextEligible = true;
+    contextFails = true;
+
+    await expect(evaluateClaudeCodeUserPrompt(userPrompt(), environment())).resolves.toMatchObject({ contextText: null });
+
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/context',
+      '/internal/v2/connector/events',
+    ]);
+    expect(readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')).not.toContain('private prompt');
+  });
+
+  it('records a rejected capture outcome instead of treating it as accepted', async () => {
+    preflightEligible = true;
+    eventOutcome = 'STALE_AGENT_SESSION';
+
+    await evaluateClaudeCodeUserPrompt(userPrompt(), environment());
+
+    expect(readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')).toContain('STALE_AGENT_SESSION');
+  });
+
   it('creates a content-free typed gap rather than sending Context or capture without a native transcript turn', async () => {
     preflightEligible = true;
     writeFileSync(transcriptPath, `${JSON.stringify({
@@ -223,6 +304,17 @@ describe('Claude Code Hook bridge', () => {
     expect(markers).toContain('CLAUDE_TRANSCRIPT_TURN_UNAVAILABLE');
     expect(markers).not.toContain('private prompt');
     expect(markers).not.toContain('session-1');
+  });
+
+  it('does not connect with an invalid installation identity and records that exact failure', async () => {
+    writeFileSync(join(claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME), 'not-a-uuid\n');
+
+    await expect(handleClaudeCodeUserPrompt(userPrompt(), environment())).rejects.toMatchObject({
+      code: 'CLAUDE_CODE_INSTALLATION_IDENTITY_INVALID',
+    });
+
+    expect(calls).toEqual([]);
+    expect(readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')).toContain('CLAUDE_CODE_INSTALLATION_IDENTITY_INVALID');
   });
 
   it('uses generic bootstrap and end routes for lifecycle without a second Claude protocol', async () => {

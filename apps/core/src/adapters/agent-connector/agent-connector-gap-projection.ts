@@ -1,16 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import {
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  renameSync,
-  rmdirSync,
-  rmSync,
-} from 'node:fs';
-import { basename, join } from 'node:path';
-import {
-  assertNonSymlinkDirectory,
   readUtf8RegularFileNoFollow,
+  removeUtf8RegularFileIfExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
 import { AgentConnectorGapMarkerSchema } from '@sapilume/contracts/agent-connector-contract';
 import { PLATFORM_DIAGNOSTICS_FILENAME } from '@sapilume/contracts/runtime-descriptor';
@@ -19,9 +11,7 @@ import type { ActivityLog } from '../../support/activity-log.js';
 import type { NeedsAttention } from '../../support/needs-attention.js';
 
 const GENERIC_GAP_MARKER_OBJECT_KEY = 'agent-connector';
-const LOCK_STALE_MS = 30_000;
-const LOCK_ATTEMPTS = 20;
-const LOCK_RETRY_MS = 5;
+const MAX_PENDING_MARKERS = 64;
 
 interface ProjectableMarker {
   readonly markerId: string;
@@ -29,31 +19,24 @@ interface ProjectableMarker {
   readonly errorCode: string;
 }
 
-function acquireDiagnosticsLock(file: string): (() => void) | null {
-  const lock = `${file}.lock`;
-  for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt += 1) {
-    try {
-      mkdirSync(lock);
-      return () => rmdirSync(lock);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return null;
-      try {
-        const metadata = lstatSync(lock);
-        if (metadata.isSymbolicLink() || !metadata.isDirectory()) {
-          throw new Error('diagnostics lock path must be a non-symbolic-link directory');
-        }
-        if (Date.now() - metadata.mtimeMs > LOCK_STALE_MS) {
-          rmdirSync(lock);
-          continue;
-        }
-      } catch (lockError) {
-        if ((lockError as NodeJS.ErrnoException).code === 'ENOENT') continue;
-        return null;
-      }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_RETRY_MS);
-    }
-  }
-  return null;
+interface DiagnosticFile {
+  readonly path: string;
+  readonly removable: boolean;
+}
+
+type InspectedDiagnostic =
+  | { readonly kind: 'missing'; readonly file: DiagnosticFile }
+  | { readonly kind: 'unreadable'; readonly file: DiagnosticFile }
+  | { readonly kind: 'readable'; readonly file: DiagnosticFile; readonly raw: string; readonly markers: readonly ProjectableMarker[] };
+
+function diagnosticFiles(file: string): readonly DiagnosticFile[] {
+  return [
+    { path: file, removable: false },
+    ...Array.from({ length: MAX_PENDING_MARKERS }, (_, slot) => ({
+      path: `${file}.pending-${slot.toString().padStart(2, '0')}`,
+      removable: true,
+    })),
+  ];
 }
 
 function reconcileProjectionReceipts(db: SqliteDatabase, retainedMarkerIds: ReadonlySet<string>): void {
@@ -66,27 +49,6 @@ function reconcileProjectionReceipts(db: SqliteDatabase, retainedMarkerIds: Read
       }
     }
   });
-}
-
-function claimCurrentFile(file: string): string | null {
-  const release = acquireDiagnosticsLock(file);
-  if (release === null) return null;
-  try {
-    try {
-      const stat = lstatSync(file);
-      if (stat.isSymbolicLink() || !stat.isFile()) return null;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      return null;
-    }
-    const claimed = `${file}.projecting-${randomUUID()}`;
-    renameSync(file, claimed);
-    return claimed;
-  } catch {
-    return null;
-  } finally {
-    release();
-  }
 }
 
 function corruptMarker(rawLine: string): ProjectableMarker {
@@ -105,61 +67,41 @@ function projectionFailureMarker(path: string): ProjectableMarker {
   };
 }
 
-function readProjectableMarkers(path: string): ProjectableMarker[] | null {
-  try {
-    return readUtf8RegularFileNoFollow(path, 512 * 1024)
-      .content
-      .split('\n')
-      .filter((line) => line.trim().length > 0)
-      .map((line) => {
-        try {
-          const parsed = AgentConnectorGapMarkerSchema.safeParse(JSON.parse(line));
-          return parsed.success
-            ? {
-                markerId: parsed.data.markerId,
-                agentType: parsed.data.agentType,
-                errorCode: parsed.data.errorCode,
-              }
-            : corruptMarker(line);
-        } catch {
-          return corruptMarker(line);
-        }
-      });
-  } catch {
-    return null;
-  }
+function parseProjectableMarkers(content: string): readonly ProjectableMarker[] {
+  return content
+    .split('\n')
+    .filter((line) => line.trim().length > 0)
+    .map((line) => {
+      try {
+        const parsed = AgentConnectorGapMarkerSchema.safeParse(JSON.parse(line));
+        return parsed.success
+          ? {
+              markerId: parsed.data.markerId,
+              agentType: parsed.data.agentType,
+              errorCode: parsed.data.errorCode,
+            }
+          : corruptMarker(line);
+      } catch {
+        return corruptMarker(line);
+      }
+    });
 }
 
-function existingClaims(dataDir: string, fileName: string): string[] {
+function inspectDiagnostic(file: DiagnosticFile): InspectedDiagnostic {
   try {
-    assertNonSymlinkDirectory(dataDir);
-    return readdirSync(dataDir)
-      .filter((name) =>
-        name === `${fileName}.projecting` ||
-        name === `${fileName}.tmp` ||
-        name.startsWith(`${fileName}.projecting-`) ||
-        name.startsWith(`${fileName}.pending-`) ||
-        name.startsWith(`${fileName}.tmp-`),
-      )
-      .map((name) => join(dataDir, name))
-      .filter((path) => {
-        try {
-          const stat = lstatSync(path);
-          // Symlinks are never claims. Other local entry types remain visible
-          // as an explicit unreadable marker, without ever being opened.
-          return !stat.isSymbolicLink();
-        } catch {
-          return false;
-        }
-      });
-  } catch {
-    return [];
+    const raw = readUtf8RegularFileNoFollow(file.path, 512 * 1024).content;
+    return { kind: 'readable', file, raw, markers: parseProjectableMarkers(raw) };
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { kind: 'missing', file }
+      : { kind: 'unreadable', file };
   }
 }
 
 /**
- * Claims bridge diagnostics, materializes every generic gap exactly once,
- * and removes a claim only after the corresponding SQLite transaction commits.
+ * Projects the bounded descriptor-anchored diagnostics stream exactly once.
+ * The writer alone rotates the base stream; fixed spill slots are deleted
+ * only after their receipts commit, so Core never needs a pathname claim.
  */
 export function materializeAgentConnectorGapMarkers(
   dataDir: string,
@@ -167,35 +109,15 @@ export function materializeAgentConnectorGapMarkers(
   needsAttention: NeedsAttention,
   activityLog: ActivityLog,
 ): number {
-  try {
-    assertNonSymlinkDirectory(dataDir);
-  } catch {
-    return 0;
-  }
   const file = join(dataDir, PLATFORM_DIAGNOSTICS_FILENAME);
-  const claims = existingClaims(dataDir, basename(file));
-  const baseWasPresent = (() => {
-    try {
-      const stat = lstatSync(file);
-      return stat.isFile() && !stat.isSymbolicLink();
-    } catch {
-      return false;
-    }
-  })();
-  const current = claimCurrentFile(file);
-  if (current !== null) claims.push(current);
-
-  const inspected = claims.map((path) => ({ path, markers: readProjectableMarkers(path) }));
+  const inspected = diagnosticFiles(file).map(inspectDiagnostic);
   const readable = inspected.filter(
-    (claim): claim is { path: string; markers: ProjectableMarker[] } => claim.markers !== null,
+    (value): value is Extract<InspectedDiagnostic, { kind: 'readable' }> => value.kind === 'readable',
   );
-  const projectionFailureClaims = inspected
-    .filter((claim) => claim.markers === null)
-    .map((claim) => ({ path: claim.path, marker: projectionFailureMarker(claim.path) }));
-  if (baseWasPresent && current === null) {
-    projectionFailureClaims.push({ path: file, marker: projectionFailureMarker(file) });
-  }
-  if (readable.length === 0 && projectionFailureClaims.length === 0) {
+  const failures = inspected.filter(
+    (value): value is Extract<InspectedDiagnostic, { kind: 'unreadable' }> => value.kind === 'unreadable',
+  );
+  if (readable.length === 0 && failures.length === 0) {
     reconcileProjectionReceipts(db, new Set());
     return 0;
   }
@@ -204,7 +126,7 @@ export function materializeAgentConnectorGapMarkers(
     const unseen: ProjectableMarker[] = [];
     for (const marker of [
       ...readable.flatMap((claim) => claim.markers),
-      ...projectionFailureClaims.map((claim) => claim.marker),
+      ...failures.map((claim) => projectionFailureMarker(claim.file.path)),
     ]) {
       const inserted = db.run(
         `INSERT OR IGNORE INTO app_gap_marker_projection_receipts
@@ -228,20 +150,16 @@ export function materializeAgentConnectorGapMarkers(
     return unseen.length;
   });
 
-  const retainedMarkerIds = new Set<string>();
-  for (const claim of readable) {
+  const retainedMarkerIds = new Set<string>([
+    ...readable.flatMap((claim) => claim.markers.map((marker) => marker.markerId)),
+    ...failures.map((claim) => projectionFailureMarker(claim.file.path).markerId),
+  ]);
+  for (const claim of readable.filter(({ file: candidate }) => candidate.removable)) {
     try {
-      rmSync(claim.path, { force: true });
+      removeUtf8RegularFileIfExact(claim.file.path, claim.raw);
+      for (const marker of claim.markers) retainedMarkerIds.delete(marker.markerId);
     } catch {
-      claim.markers.forEach((marker) => retainedMarkerIds.add(marker.markerId));
-    }
-  }
-  for (const failure of projectionFailureClaims) {
-    try {
-      const stat = lstatSync(failure.path);
-      if (stat.isFile() && !stat.isSymbolicLink()) retainedMarkerIds.add(failure.marker.markerId);
-    } catch {
-      // A vanished claim needs no retained receipt.
+      // The receipt stays until this exact spill is gone, preserving idempotency.
     }
   }
   reconcileProjectionReceipts(db, retainedMarkerIds);

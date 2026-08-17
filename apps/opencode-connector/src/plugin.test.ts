@@ -1,0 +1,462 @@
+import { createServer, type Server } from 'node:http';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  AGENT_CONNECTOR_CONTRACT_VERSION,
+  AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
+  AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH,
+} from '@sapilume/contracts/agent-connector-contract';
+import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
+import { createSapilumeOpenCodePlugin } from './plugin.js';
+
+const BOOTSTRAP_CREDENTIAL = 'bootstrap-credential-long-enough';
+const BINDING_SECRET = 'binding-secret-long-enough';
+const INSTALLATION_ID = '5bc8475a-22bf-4b1f-95b4-5729a0b66a1c';
+
+interface Call {
+  readonly path: string;
+  readonly body: unknown;
+  readonly headers: Record<string, string | string[] | undefined>;
+}
+
+describe('Sapilume OpenCode plugin bridge', () => {
+  let root: string;
+  let dataDir: string;
+  let pluginDir: string;
+  let server: Server;
+  let port: number;
+  let calls: Call[];
+  let captureEligible: boolean;
+  let contextEligible: boolean;
+  let toasts: unknown[];
+  let delayNextContextResponse: (() => Promise<void>) | null;
+  let bootstrapResponseGate: Promise<void> | null;
+
+  beforeEach(async () => {
+    root = mkdtempSync(join(tmpdir(), 'sapilume-opencode-plugin-'));
+    dataDir = join(root, 'data');
+    pluginDir = join(root, 'opencode', 'plugins');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(pluginDir, { recursive: true });
+    writeFileSync(join(pluginDir, OPENCODE_INSTALLATION_ID_FILENAME), `${INSTALLATION_ID}\n`);
+    calls = [];
+    toasts = [];
+    captureEligible = false;
+    contextEligible = false;
+    delayNextContextResponse = null;
+    bootstrapResponseGate = null;
+    server = createServer((request, response) => {
+      if (request.url === '/health/live') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' }));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', async () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as unknown;
+        calls.push({ path: request.url ?? '', body, headers: request.headers });
+        const bootstrapPath = request.url === '/internal/v2/connector/bootstrap' || request.url === '/internal/v2/connector/session-ended';
+        if (bootstrapPath && request.headers['x-sapilume-connector-bootstrap'] !== BOOTSTRAP_CREDENTIAL) {
+          response.writeHead(401).end(JSON.stringify({ error: { code: 'CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID' } }));
+          return;
+        }
+        if (bootstrapPath && bootstrapResponseGate !== null) await bootstrapResponseGate;
+        if (!bootstrapPath && request.headers['x-sapilume-agent-binding'] !== BINDING_SECRET) {
+          response.writeHead(401).end(JSON.stringify({ error: { code: 'AGENT_BINDING_INVALID' } }));
+          return;
+        }
+        response.writeHead(200, { 'content-type': 'application/json' });
+        if (request.url === '/internal/v2/connector/preflight') {
+          response.end(JSON.stringify({
+            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+            outcome: captureEligible || contextEligible ? 'ELIGIBLE' : 'DATA_USE_DENIED',
+            captureEligible,
+            contextEligible,
+            captureGeneration: captureEligible ? 1 : null,
+            contextGeneration: contextEligible ? 1 : null,
+            deletionGeneration: 0,
+            userAction: null,
+          }));
+          return;
+        }
+        if (request.url === '/internal/v2/connector/context') {
+          const delay = delayNextContextResponse;
+          delayNextContextResponse = null;
+          if (delay !== null) await delay();
+          response.end(JSON.stringify({
+            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+            outcome: 'PREPARED',
+            contextText: 'frozen OpenCode Context',
+            contextPackIdentity: 'pack-1',
+            runId: 'run-1',
+            explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: ['INCLUDED'] },
+          }));
+          return;
+        }
+        if (request.url === '/internal/v2/connector/events') {
+          response.end(JSON.stringify({
+            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+            outcome: 'ACCEPTED', inboxId: 'inbox-1', stopCycle: null,
+          }));
+          return;
+        }
+        if (request.url === '/internal/v2/connector/session-ended') {
+          response.end(JSON.stringify({ contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'ENDED' }));
+          return;
+        }
+        response.end(JSON.stringify({
+          contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+          outcome: 'CONNECTED', reasonCode: null, bindingKeychainAccount: 'binding-account', sessionGeneration: 1, preference: 'enabled',
+        }));
+      });
+    });
+    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    port = (server.address() as AddressInfo).port;
+    writeFileSync(join(dataDir, 'control-center.runtime.json'), JSON.stringify({
+      schemaVersion: 2,
+      runtimeId: 'runtime-1',
+      installationId: 'installation-1',
+      bootstrapCredentialAccount: 'bootstrap-account',
+      pid: process.pid,
+      port,
+      canonicalUrl: `http://sapilume-test.localhost:${port}/`,
+      startedAtMs: Date.now(),
+    }));
+  });
+
+  afterEach(async () => {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  async function hooks() {
+    return createSapilumeOpenCodePlugin({
+      bridgeEnvironment: {
+        dataDir,
+        installationIdPath: join(pluginDir, OPENCODE_INSTALLATION_ID_FILENAME),
+        launchAgentPlistPath: join(root, 'absent.plist'),
+        credentialReader: (service) => Promise.resolve(service.includes('agent-binding') ? BINDING_SECRET : BOOTSTRAP_CREDENTIAL),
+        bridgeRequestId: () => 'bridge-request-1',
+      },
+    })({
+      directory: '/workspace',
+      client: {
+        session: {
+          message: async () => ({
+            data: {
+              info: {
+                id: 'assistant-turn-1', sessionID: 'session-1', parentID: 'user-turn-1', role: 'assistant', time: { created: 1_000, completed: 2_000 },
+              },
+              parts: [{ type: 'text', text: 'visible assistant answer' }],
+            },
+          }),
+        },
+        tui: { showToast: async (toast) => { toasts.push(toast); } },
+      },
+    });
+  }
+
+  it('preflights user content before reading it, then places frozen Context in the same system transform and native TUI toast', async () => {
+    captureEligible = true;
+    contextEligible = true;
+    const plugin = await hooks();
+    let partReads = 0;
+    const output = {
+      message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user' as const, time: { created: 1_000 } },
+      get parts() {
+        partReads += 1;
+        return [{ type: 'text', text: 'private user prompt' }];
+      },
+    };
+
+    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, output);
+
+    expect(partReads).toBe(1);
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/context',
+      '/internal/v2/connector/events',
+    ]);
+    expect(JSON.stringify(calls[1]?.body)).not.toContain('private user prompt');
+    expect(calls[2]?.body).toMatchObject({ nativeTurnId: 'user-turn-1', taskText: 'private user prompt' });
+
+    const system = ['existing host system instruction'];
+    await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
+    expect(system).toEqual(['existing host system instruction', 'frozen OpenCode Context']);
+    expect(toasts).toEqual([{
+      body: { title: 'Sapilume', message: 'Sapilume Context 已添加到本轮对话。', variant: 'info', duration: 5_000 },
+    }]);
+  });
+
+  it('does not read denied user content or manufacture a Context transform', async () => {
+    const plugin = await hooks();
+    let partReads = 0;
+    const output = {
+      message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user' as const, time: { created: 1_000 } },
+      get parts() {
+        partReads += 1;
+        return [{ type: 'text', text: 'private user prompt' }];
+      },
+    };
+
+    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, output);
+    const system: string[] = [];
+    await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
+
+    expect(partReads).toBe(0);
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+    ]);
+    expect(system).toEqual([]);
+    expect(toasts).toEqual([]);
+  });
+
+  it('drops an unconsumed Context instead of delivering it to a later same-session turn', async () => {
+    captureEligible = true;
+    contextEligible = true;
+    const plugin = await hooks();
+    const user = (id: string) => ({
+      message: { id, sessionID: 'session-1', role: 'user' as const, time: { created: 1_000 } },
+      parts: [{ type: 'text', text: `private ${id}` }],
+    });
+
+    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, user('user-turn-1'));
+    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-2' }, user('user-turn-2'));
+    const system: string[] = [];
+    await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
+
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/context',
+      '/internal/v2/connector/events',
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/events',
+    ]);
+    expect(calls.at(-1)?.body).toMatchObject({ nativeTurnId: 'user-turn-2', payload: 'private user-turn-2' });
+    expect(system).toEqual([]);
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
+    expect(markers).toContain('OPENCODE_CONTEXT_TRANSFORM_UNCONSUMED');
+
+    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-3' }, user('user-turn-3'));
+    await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
+    expect(system).toEqual(['frozen OpenCode Context']);
+  });
+
+  it('serializes concurrent same-session user callbacks before deciding whether a Context transform is pending', async () => {
+    captureEligible = true;
+    contextEligible = true;
+    const plugin = await hooks();
+    let contextRequestStarted: () => void = () => undefined;
+    const contextRequest = new Promise<void>((resolve) => {
+      contextRequestStarted = resolve;
+    });
+    let releaseContextResponse: () => void = () => undefined;
+    const contextResponseReleased = new Promise<void>((resolve) => {
+      releaseContextResponse = resolve;
+    });
+    delayNextContextResponse = async () => {
+      contextRequestStarted();
+      await contextResponseReleased;
+    };
+    const user = (id: string) => ({
+      message: { id, sessionID: 'session-1', role: 'user' as const, time: { created: 1_000 } },
+      parts: [{ type: 'text', text: `private ${id}` }],
+    });
+
+    const first = plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, user('user-turn-1'));
+    await contextRequest;
+    const second = plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-2' }, user('user-turn-2'));
+    releaseContextResponse();
+    await Promise.all([first, second]);
+
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/context')).toHaveLength(1);
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/events')).toHaveLength(2);
+    const system: string[] = [];
+    await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
+    expect(system).toEqual([]);
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
+    expect(markers).toContain('OPENCODE_CONTEXT_TRANSFORM_UNCONSUMED');
+  });
+
+  it('uses the official public session message API only after assistant capture preflight', async () => {
+    captureEligible = true;
+    const plugin = await hooks();
+
+    await plugin.event({ event: {
+      type: 'message.updated',
+      properties: { info: {
+        id: 'assistant-turn-1', sessionID: 'session-1', parentID: 'user-turn-1', role: 'assistant', time: { created: 1_000, completed: 2_000 },
+      } },
+    } });
+
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/events',
+    ]);
+    expect(calls[1]?.body).toMatchObject({ eventKind: 'ASSISTANT_STOP_OBSERVED', nativeTurnId: 'user-turn-1' });
+    expect(calls[2]?.body).toMatchObject({ payload: 'visible assistant answer', finality: 'TERMINAL' });
+  });
+
+  it('does not read an assistant message whose public user-turn parent is absent', async () => {
+    const plugin = await hooks();
+
+    await plugin.event({ event: {
+      type: 'message.updated',
+      properties: { info: {
+        id: 'assistant-turn-1', sessionID: 'session-1', role: 'assistant', time: { created: 1_000, completed: 2_000 },
+      } },
+    } });
+
+    expect(calls).toEqual([]);
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
+    expect(markers).toContain('OPENCODE_ASSISTANT_PARENT_INVALID');
+    expect(markers).not.toContain('assistant-turn-1');
+  });
+
+  it('records a content-free gap when a capture-eligible user turn has no visible text', async () => {
+    captureEligible = true;
+    const plugin = await hooks();
+
+    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, {
+      message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
+      parts: [{ type: 'file' }],
+    });
+
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+    ]);
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
+    expect(markers).toContain('OPENCODE_USER_VISIBLE_TEXT_UNAVAILABLE');
+    expect(markers).not.toContain('session-1');
+  });
+
+  it('rejects an over-budget visible prompt without constructing a connector payload', async () => {
+    captureEligible = true;
+    const plugin = await hooks();
+    const oversizedText = 'x'.repeat(AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES + 1);
+
+    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, {
+      message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
+      parts: [{ type: 'text', text: oversizedText }],
+    });
+
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+    ]);
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
+    expect(markers).toContain('OPENCODE_USER_VISIBLE_TEXT_UNAVAILABLE');
+    expect(markers).not.toContain(oversizedText);
+  });
+
+  it('bounds the public message-part walk before inspecting content', async () => {
+    captureEligible = true;
+    const plugin = await hooks();
+    const parts = Array.from({ length: 4_097 }, () => ({ type: 'file' }));
+
+    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, {
+      message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
+      parts,
+    });
+
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+    ]);
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
+    expect(markers).toContain('OPENCODE_USER_VISIBLE_TEXT_UNAVAILABLE');
+  });
+
+  it('rejects oversized native metadata before prompt access', async () => {
+    const plugin = await hooks();
+    let partReads = 0;
+    const oversizedId = 'x'.repeat(AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH + 1);
+
+    await plugin['chat.message']({ sessionID: 'session-1', messageID: oversizedId }, {
+      message: { id: oversizedId, sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
+      get parts() {
+        partReads += 1;
+        return [{ type: 'text', text: 'private user prompt' }];
+      },
+    });
+
+    expect(calls).toEqual([]);
+    expect(partReads).toBe(0);
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
+    expect(markers).toContain('OPENCODE_USER_MESSAGE_INVALID');
+    expect(markers).not.toContain('private user prompt');
+  });
+
+  it('bounds live native-session tracking by closing the least-recent session before admitting another', async () => {
+    const plugin = await hooks();
+
+    for (let index = 0; index <= 128; index += 1) {
+      await plugin.event({ event: { type: 'session.created', properties: { info: { id: `session-${index}` } } } });
+    }
+
+    const ended = calls.filter((call) => call.path === '/internal/v2/connector/session-ended');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]?.body).toMatchObject({
+      nativeSessionId: 'session-0',
+      reason: 'opencode_session_capacity_evicted',
+    });
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
+    expect(markers).toContain('OPENCODE_SESSION_TRACKING_CAPACITY_REACHED');
+    expect(markers).not.toContain('session-0');
+  });
+
+  it('rejects concurrent session-operation flooding before it can exceed the bridge admission bound', async () => {
+    const plugin = await hooks();
+    let releaseBootstrapResponse: () => void = () => undefined;
+    bootstrapResponseGate = new Promise<void>((resolve) => {
+      releaseBootstrapResponse = resolve;
+    });
+
+    const operations = Array.from({ length: 129 }, (_, index) => plugin.event({ event: {
+      type: 'session.created', properties: { info: { id: `concurrent-session-${index}` } },
+    } }));
+    await vi.waitFor(() => expect(calls.filter((call) => call.path === '/internal/v2/connector/bootstrap')).toHaveLength(128));
+    releaseBootstrapResponse();
+    await Promise.all(operations);
+
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/bootstrap')).toHaveLength(128);
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
+    expect(markers).toContain('OPENCODE_SESSION_TRACKING_CAPACITY_REACHED');
+  });
+
+  it('uses generic bootstrap/end routes for native session lifecycle and rejects a mismatched user identity before content access', async () => {
+    const plugin = await hooks();
+    await plugin.event({ event: { type: 'session.created', properties: { info: { id: 'session-1' } } } });
+    await plugin.event({ event: { type: 'session.deleted', properties: { info: { id: 'session-1' } } } });
+
+    let partReads = 0;
+    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, {
+      message: { id: 'other-turn', sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
+      get parts() {
+        partReads += 1;
+        return [{ type: 'text', text: 'private user prompt' }];
+      },
+    });
+
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/session-ended',
+    ]);
+    expect(calls[0]?.body).toMatchObject({ agentType: 'opencode', nativeSessionId: 'session-1', lifecycleSource: 'STARTUP' });
+    expect(calls[1]?.body).toMatchObject({ agentType: 'opencode', nativeSessionId: 'session-1', reason: 'opencode_session_deleted' });
+    expect(partReads).toBe(0);
+    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
+    expect(markers).toContain('OPENCODE_USER_MESSAGE_INVALID');
+    expect(markers).not.toContain('private user prompt');
+  });
+});

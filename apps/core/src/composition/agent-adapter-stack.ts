@@ -1,4 +1,5 @@
 import { agentBindingCredentialAccount } from '@sapilume/contracts/credential-account';
+import { join } from 'node:path';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';
 import type { CodexInstallationProbe, CodexPluginProbe } from '../adapters/codex/codex-observation.js';
@@ -9,15 +10,21 @@ import { ClaudeCodeAgentAdapter } from '../adapters/claude-code/claude-code-agen
 import type { ClaudeCodeHookProbe, ClaudeCodeInstallationProbe } from '../adapters/claude-code/claude-code-observation.js';
 import { FileClaudeCodeHookProbe } from '../adapters/claude-code/claude-code-hook-probe.js';
 import { ClaudeCodeInstallationProbe as NativeClaudeCodeInstallationProbe } from '../adapters/claude-code/platform/claude-code-probe.js';
+import { OpenCodeAgentAdapter } from '../adapters/opencode/opencode-agent-adapter.js';
+import type { OpenCodeInstallationProbe, OpenCodePluginProbe } from '../adapters/opencode/opencode-observation.js';
+import { FileOpenCodePluginProbe } from '../adapters/opencode/opencode-plugin-probe.js';
+import { OpenCodeInstallationProbe as NativeOpenCodeInstallationProbe } from '../adapters/opencode/platform/opencode-probe.js';
+import { defaultOpenCodePluginDir } from '../adapters/opencode/opencode-paths.js';
+import { openCodeInstallationIdForDataDir } from '../adapters/opencode/opencode-plugin-definition.js';
 import { config } from '../config.js';
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
 import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
-import { CLAUDE_CODE_AGENT_TYPE, CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
+import { CLAUDE_CODE_AGENT_TYPE, CODEX_AGENT_TYPE, OPENCODE_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
-import { defaultClaudeCodeBridgeMainPath, defaultCodexBridgeMainPath } from './paths.js';
+import { defaultClaudeCodeBridgeMainPath, defaultCodexBridgeMainPath, defaultOpenCodeBridgePluginPath } from './paths.js';
 import type { ConversationHistoryStack } from './source-conversation-history-stack.js';
 
 export interface AgentAdapterStackDeps {
@@ -34,6 +41,8 @@ export interface AgentAdapterStackDeps {
   readonly codexPluginProbe?: CodexPluginProbe | undefined;
   readonly claudeCodeProbe?: ClaudeCodeInstallationProbe | undefined;
   readonly claudeCodeHookProbe?: ClaudeCodeHookProbe | undefined;
+  readonly openCodeProbe?: OpenCodeInstallationProbe | undefined;
+  readonly openCodePluginProbe?: OpenCodePluginProbe | undefined;
 }
 
 /**
@@ -44,6 +53,7 @@ export interface AgentAdapterStackDeps {
 export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
   readonly codexAdapter: CodexAgentAdapter;
   readonly claudeCodeAdapter: ClaudeCodeAgentAdapter;
+  readonly openCodeAdapter: OpenCodeAgentAdapter;
 } {
   const limits = {
     inboxMaxPendingEvents: config.inboxMaxPendingEvents.value,
@@ -93,5 +103,26 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
     limits,
     database: deps.database,
   });
-  return { codexAdapter, claudeCodeAdapter };
+  const openCodeAdapter = new OpenCodeAgentAdapter({
+    probes: {
+      installation: deps.openCodeProbe ?? new NativeOpenCodeInstallationProbe(config.codexProbeTimeoutMs.value),
+      plugin: deps.openCodePluginProbe ?? new FileOpenCodePluginProbe(undefined, {
+        bridgePluginPath: defaultOpenCodeBridgePluginPath,
+        installationIdPath: join(defaultOpenCodePluginDir(), '.sapilume-installation-id'),
+        installationId: openCodeInstallationIdForDataDir(deps.requestedDataDir),
+      }),
+    },
+    userControl: deps.userControl,
+    sessions: deps.sessions,
+    credentials: deps.credentials,
+    bindingCredentialAccount: () =>
+      agentBindingCredentialAccount(deps.requestedDataDir, OPENCODE_AGENT_TYPE),
+    observeHistorySession: (observation) => deps.history.openCode.observeSession(observation),
+    sourceEvidence: deps.sourceEvidence,
+    agentRuntime: deps.agentRuntime,
+    dataLifecycle: deps.dataLifecycle,
+    limits,
+    database: deps.database,
+  });
+  return { codexAdapter, claudeCodeAdapter, openCodeAdapter };
 }

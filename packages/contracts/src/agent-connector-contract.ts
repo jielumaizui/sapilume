@@ -12,12 +12,14 @@ export const AGENT_CONNECTOR_CONTRACT_VERSION = 14;
 export const AGENT_CONNECTOR_WIRE_MAX_BYTES = 8 * 1024 * 1024;
 /** Reserves envelope fields so an accepted Hook payload always fits the wire budget. */
 export const AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES = AGENT_CONNECTOR_WIRE_MAX_BYTES - (64 * 1024);
+/** Native session, turn, and installation identities are bounded metadata, never content. */
+export const AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH = 4_096;
 
 /** Shared secure-store namespaces; credentials never enter any wire payload. */
 export const CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE = 'com.sapilume.connector.bootstrap';
 export const AGENT_BINDING_CREDENTIAL_SERVICE = 'com.sapilume.agent-binding';
 
-const NonEmptyTextSchema = z.string().min(1).max(4_096);
+const NonEmptyTextSchema = z.string().min(1).max(AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH);
 const AgentTypeSchema = z.string().min(1).max(128).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u);
 const SurfaceIdSchema = z.string().min(1).max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u);
 

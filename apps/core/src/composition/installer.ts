@@ -1,6 +1,5 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { CORE_UNINSTALL_MARKER_FILENAME } from '@sapilume/contracts/runtime-descriptor';
 import { config } from '../config.js';
 import { verifyCoreLiveness } from '../support/core-liveness.js';
@@ -16,6 +15,11 @@ import type { CodexPluginStatus } from '../adapters/codex/codex-observation.js';
 import { marketplaceRenderArtifactPaths } from '../adapters/codex/codex-plugin-installer.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { acquireInstallerOperationLock } from './installer-operation-lock.js';
+import {
+  ExternalChangeInventory,
+  INVENTORY_FILENAME,
+  type ExternalChangeEntry,
+} from './external-change-inventory.js';
 import { deleteOwnedRuntimeCredentials } from './uninstall-credential-cleanup.js';
 import type { InstallLayout } from './install-layout.js';
 import {
@@ -23,8 +27,14 @@ import {
   uninstallClaudeCodeHooks,
   type ClaudeCodeHookInstallPort,
 } from './claude-code-hook-lifecycle.js';
+import {
+  installOrRepairOpenCodePlugin,
+  uninstallOpenCodePlugin,
+  type OpenCodePluginInstallPort,
+} from './opencode-plugin-lifecycle.js';
 
 export type { ClaudeCodeHookInstallPort } from './claude-code-hook-lifecycle.js';
+export type { OpenCodePluginInstallPort } from './opencode-plugin-lifecycle.js';
 
 /**
  * Installer / repair / uninstall orchestration. Codex registration and the
@@ -86,134 +96,6 @@ export class InstallerUninstallIncomplete extends Error {
         .join('; ')}`,
     );
     this.name = 'InstallerUninstallIncomplete';
-  }
-}
-
-export interface ExternalChangeEntry {
-  readonly kind: 'codex-marketplace' | 'codex-plugin' | 'claude-code-hooks' | 'claude-code-installation-identity' | 'core-launch-agent';
-  /** The precise external object: absolute path, plugin id or launchd label. */
-  readonly objectRef: string;
-  /** What Sapilume did to it. */
-  readonly action: string;
-  /** The exact recovery action (command or instruction) that reverts it. */
-  readonly revertAction: string;
-}
-
-interface InventoryFile {
-  version: 1;
-  updatedAtMs: number;
-  entries: ExternalChangeEntry[];
-}
-
-const INVENTORY_FILENAME = 'external-change-inventory.json';
-const EXTERNAL_CHANGE_KINDS = new Set<ExternalChangeEntry['kind']>([
-  'codex-marketplace',
-  'codex-plugin',
-  'claude-code-hooks',
-  'claude-code-installation-identity',
-  'core-launch-agent',
-]);
-
-function isExternalChangeEntry(value: unknown): value is ExternalChangeEntry {
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-  const entry = value as Record<string, unknown>;
-  return (
-    typeof entry['kind'] === 'string' &&
-    EXTERNAL_CHANGE_KINDS.has(entry['kind'] as ExternalChangeEntry['kind']) &&
-    typeof entry['objectRef'] === 'string' &&
-    entry['objectRef'].length > 0 &&
-    typeof entry['action'] === 'string' &&
-    entry['action'].length > 0 &&
-    typeof entry['revertAction'] === 'string' &&
-    entry['revertAction'].length > 0
-  );
-}
-
-/**
- * The durable record of non-secret registration/filesystem changes outside
- * the data directory, with per-object recovery actions. Keychain accounts
- * are tracked by ControlCenterRuntimeFiles instead. Rewritten atomically before
- * every mutation step so a crash mid-install still leaves an accurate record.
- * A corrupt inventory is preserved aside (never silently trusted, never
- * silently discarded) and rebuilt as steps re-record themselves.
- */
-export class ExternalChangeInventory {
-  private entries: ExternalChangeEntry[] = [];
-
-  private constructor(private readonly filePath: string) {}
-
-  static load(dataDir: string): ExternalChangeInventory {
-    const inventory = new ExternalChangeInventory(join(dataDir, INVENTORY_FILENAME));
-    let raw: string;
-    try {
-      raw = readFileSync(inventory.filePath, 'utf8');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        return inventory;
-      }
-      throw error;
-    }
-    try {
-      const parsed = JSON.parse(raw) as Partial<InventoryFile>;
-      if (
-        parsed.version === 1 &&
-        Array.isArray(parsed.entries) &&
-        parsed.entries.every(isExternalChangeEntry) &&
-        new Set(parsed.entries.map((entry) => entry.kind)).size === parsed.entries.length
-      ) {
-        inventory.entries = parsed.entries;
-      } else {
-        throw new Error('unsupported inventory shape');
-      }
-    } catch {
-      renameSync(
-        inventory.filePath,
-        `${inventory.filePath}.corrupt-${Date.now()}-${randomUUID()}`,
-      );
-    }
-    return inventory;
-  }
-
-  list(): ExternalChangeEntry[] {
-    return [...this.entries];
-  }
-
-  upsert(entry: ExternalChangeEntry): void {
-    const next = [...this.entries.filter((existing) => existing.kind !== entry.kind), entry];
-    this.persist(next);
-    this.entries = next;
-  }
-
-  remove(kind: ExternalChangeEntry['kind']): void {
-    const next = this.entries.filter((entry) => entry.kind !== kind);
-    this.persist(next);
-    this.entries = next;
-  }
-
-  /** Removes the inventory file itself (nothing external remains). */
-  clear(): void {
-    rmSync(this.filePath, { force: true });
-    this.entries = [];
-  }
-
-  private persist(entries: ExternalChangeEntry[]): void {
-    const temporary = `${this.filePath}.tmp-${randomUUID()}`;
-    const payload: InventoryFile = {
-      version: 1,
-      updatedAtMs: Date.now(),
-      entries,
-    };
-    mkdirSync(dirname(this.filePath), { recursive: true });
-    try {
-      writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
-      renameSync(temporary, this.filePath);
-    } catch (error) {
-      cleanupAndRethrow(error, 'external change inventory write failed and its temporary file remained', [
-        () => rmSync(temporary, { force: true }),
-      ]);
-    }
   }
 }
 
@@ -332,6 +214,7 @@ export interface InstallerPorts {
   launcher: CoreLauncher;
   pluginInstaller: PluginInstallPort;
   claudeCodeHooks?: ClaudeCodeHookInstallPort | undefined;
+  openCodePlugin?: OpenCodePluginInstallPort | undefined;
   supervision: CoreSupervision;
   /** Read-only probe used to keep the inventory crash-accurate. */
   probePlugin(): Promise<CodexPluginStatus>;
@@ -387,6 +270,9 @@ export class SapilumeInstaller {
     ];
     if (this.ports.claudeCodeHooks !== undefined) {
       required.push({ path: this.ports.claudeCodeHooks.bridgeMainPath, kind: 'file' as const });
+    }
+    if (this.ports.openCodePlugin !== undefined) {
+      required.push({ path: this.ports.openCodePlugin.bridgePluginPath, kind: 'file' as const });
     }
     const missing = required.flatMap((entry) => {
       try {
@@ -471,6 +357,16 @@ export class SapilumeInstaller {
     );
   }
 
+  private installOrRepairOpenCodePlugin(inventory: ExternalChangeInventory): Promise<void> {
+    const plugin = this.ports.openCodePlugin;
+    if (plugin === undefined) return Promise.resolve();
+    return this.step(
+      'opencode-plugin',
+      'Resolve the reported OpenCode plugin directory error, then re-run `sapilume repair`.',
+      () => installOrRepairOpenCodePlugin(plugin, inventory),
+    );
+  }
+
   async install(): Promise<void> {
     const lock = acquireInstallerOperationLock(this.layout.dataDir);
     try {
@@ -512,6 +408,7 @@ export class SapilumeInstaller {
       );
     }
     await this.installOrRepairClaudeCodeHooks(inventory);
+    await this.installOrRepairOpenCodePlugin(inventory);
 
     inventory.upsert(this.launchAgentEntry('LaunchAgent installation started; the object may already exist'));
     await this.step('core-launch-agent', 'Run `sapilume repair` to rewrite and reload the LaunchAgent.', async () => {
@@ -583,6 +480,7 @@ export class SapilumeInstaller {
       );
     }
     await this.installOrRepairClaudeCodeHooks(inventory);
+    await this.installOrRepairOpenCodePlugin(inventory);
     inventory.upsert(this.launchAgentEntry('LaunchAgent repair started; the object may already exist'));
     let launcherReinstalled = false;
     await this.step('core-launch-agent', 'Resolve the reported launchctl error, then re-run `sapilume repair`.', async () => {
@@ -745,6 +643,19 @@ export class SapilumeInstaller {
       }
     }
 
+    const openCodePlugin = this.ports.openCodePlugin;
+    if (openCodePlugin !== undefined) {
+      try {
+        uninstallOpenCodePlugin(openCodePlugin, inventory);
+      } catch (error) {
+        failures.push({
+          step: 'opencode-plugin',
+          message: error instanceof Error ? error.message : String(error),
+          recoveryAction: 'remove only the Sapilume-owned OpenCode global plugin entry and installation identity, then re-run `sapilume uninstall`',
+        });
+      }
+    }
+
     // The backup key deliberately stays: archived backup restorability depends
     // on it. The credential component removes only installation-owned accounts.
     await deleteOwnedRuntimeCredentials(
@@ -753,6 +664,7 @@ export class SapilumeInstaller {
       [
         this.ports.pluginInstaller.agentType,
         ...(claudeCodeHooks === undefined ? [] : [claudeCodeHooks.agentType]),
+        ...(openCodePlugin === undefined ? [] : [openCodePlugin.agentType]),
       ],
       failures,
     );

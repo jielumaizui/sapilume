@@ -23,7 +23,9 @@ import {
 import { ProcessCodexCliRunner } from './adapters/codex/codex-cli-process.js';
 import { FileCodexPluginProbe } from './adapters/codex/codex-plugin-probe.js';
 import { ClaudeCodeHookInstaller } from './adapters/claude-code/claude-code-hook-installer.js';
-import { CLAUDE_CODE_AGENT_TYPE, CODEX_AGENT_TYPE } from './modules/user-control/agent-catalog.js';
+import { OpenCodePluginInstaller } from './adapters/opencode/opencode-plugin-installer.js';
+import { openCodeInstallationIdForDataDir, OPENCODE_PLUGIN_FILENAME } from './adapters/opencode/opencode-plugin-definition.js';
+import { CLAUDE_CODE_AGENT_TYPE, CODEX_AGENT_TYPE, OPENCODE_AGENT_TYPE } from './modules/user-control/agent-catalog.js';
 import { MacosCoreLauncher, ProcessLaunchctlRunner } from './platform/macos-launcher.js';
 import { config } from './config.js';
 import {
@@ -39,6 +41,7 @@ import {
 } from '@sapilume/contracts/credential-account';
 import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
 import { CLAUDE_CODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/claude-code-connector-extension-contract';
+import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
 import {
   CODEX_MARKETPLACE_NAME,
   CODEX_PLUGIN_ID,
@@ -302,6 +305,11 @@ function buildInstaller(
     nodePath: layout.nodePath,
     bridgeMainPath: layout.claudeCodeBridgeMainPath,
   });
+  const openCodePlugin = new OpenCodePluginInstaller(layout.openCodeConfigDir, {
+    bridgePluginPath: layout.openCodeBridgePluginPath,
+    installationIdPath: join(layout.openCodeConfigDir, 'plugins', OPENCODE_INSTALLATION_ID_FILENAME),
+    installationId: openCodeInstallationIdForDataDir(layout.dataDir),
+  });
   return new SapilumeInstaller(layout, {
     launcher: new MacosCoreLauncher(
       { plistPath: layout.launcherPlistPath, label: layout.launcherLabel },
@@ -314,6 +322,14 @@ function buildInstaller(
       installOrRepair: () => claudeCodeHooks.installOrRepair(),
       uninstall: () => claudeCodeHooks.uninstall(),
       residue: () => claudeCodeHooks.residue(),
+    },
+    openCodePlugin: {
+      agentType: OPENCODE_AGENT_TYPE,
+      pluginDir: openCodePlugin.pluginDir(),
+      bridgePluginPath: layout.openCodeBridgePluginPath,
+      installOrRepair: () => openCodePlugin.installOrRepair(),
+      uninstall: () => openCodePlugin.uninstall(),
+      residue: () => openCodePlugin.residue(),
     },
     pluginInstaller: new CodexPluginInstaller(
       {
@@ -431,16 +447,16 @@ async function commandInstallLifecycle(
   if (command === 'install') {
     await executeInstallCommand(flags, platform);
     console.log(
-      'Sapilume installed: Codex plugin registered and the core LaunchAgent loaded. ' +
-        'Claude Code Hooks are installed, and the Control Center opens once automatically on the first core start; hook trust completes in Codex itself.',
+      'Sapilume installed: Codex plugin, Claude Code Hooks, and OpenCode plugin are configured; the core LaunchAgent is loaded. ' +
+        'The Control Center opens once automatically on the first core start; binding trust completes in each Agent itself.',
     );
   } else if (command === 'repair') {
     await executeRepairCommand(flags, platform);
-    console.log('Sapilume repair complete: Codex plugin, Claude Code Hooks, and LaunchAgent verified or restored.');
+    console.log('Sapilume repair complete: Codex plugin, Claude Code Hooks, OpenCode plugin, and LaunchAgent verified or restored.');
   } else {
     await executeUninstallCommand(flags, platform);
     console.log(
-      'Sapilume uninstalled: LaunchAgent, Codex plugin, and Sapilume-owned Claude Code Hooks removed. Your data directory was kept.',
+      'Sapilume uninstalled: LaunchAgent, Codex plugin, Sapilume-owned Claude Code Hooks, and Sapilume-owned OpenCode plugin removed. Your data directory was kept.',
     );
   }
 }
@@ -453,9 +469,10 @@ export function formatInstallLifecycleTargets(
   const bootstrapAccount = bootstrapCredentialAccount(layout.dataDir);
   const bindingAccount = agentBindingCredentialAccount(layout.dataDir, CODEX_AGENT_TYPE);
   const claudeBindingAccount = agentBindingCredentialAccount(layout.dataDir, CLAUDE_CODE_AGENT_TYPE);
+  const openCodeBindingAccount = agentBindingCredentialAccount(layout.dataDir, OPENCODE_AGENT_TYPE);
   const bootstrapAction = command === 'uninstall' ? 'delete' : 'core start creates or verifies';
   const bindingAction =
-    command === 'uninstall' ? 'delete' : 'verified Codex Hook binding may create or verify';
+    command === 'uninstall' ? 'delete' : 'created only when the corresponding Agent binding succeeds';
   return [
     `Planned ${command} targets (reported before mutation):`,
     `- Sapilume data directory: ${layout.dataDir} (preserved by uninstall)`,
@@ -469,13 +486,17 @@ export function formatInstallLifecycleTargets(
     `- Claude Code profile: ${layout.claudeCodeHome}`,
     `- Claude Code Hook entries: ${join(layout.claudeCodeHome, 'settings.json')} (SessionStart · UserPromptSubmit · SessionEnd only)`,
     `- Claude Code installation identity: ${join(layout.claudeCodeHome, CLAUDE_CODE_INSTALLATION_ID_FILENAME)}`,
+    `- OpenCode profile: ${layout.openCodeConfigDir}`,
+    `- OpenCode global plugin entry: ${join(layout.openCodeConfigDir, 'plugins', OPENCODE_PLUGIN_FILENAME)}`,
+    `- OpenCode installation identity: ${join(layout.openCodeConfigDir, 'plugins', OPENCODE_INSTALLATION_ID_FILENAME)}`,
     `- LaunchAgent: ${layout.launcherLabel} -> ${layout.launcherPlistPath}`,
     `- Keychain ${bootstrapAction}: ${CONTROL_CENTER_BOOTSTRAP_SERVICE} / ${bootstrapAccount}`,
     `- Keychain ${bootstrapAction}: ${CONNECTOR_BOOTSTRAP_SERVICE} / ${bootstrapAccount}`,
     `- Keychain ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${bindingAccount}`,
     `- Keychain ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${claudeBindingAccount}`,
+    `- Keychain ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${openCodeBindingAccount}`,
     `- Keychain preserved: ${BACKUP_KEY_SERVICE} / ${BACKUP_KEY_ACCOUNT} (keeps existing backups restorable)`,
-    `- Runtime references (read-only): node ${layout.nodePath} · core ${layout.coreMainPath} · Codex bridge ${layout.bridgeMainPath} · Claude bridge ${layout.claudeCodeBridgeMainPath} · templates ${layout.templatesDir}`,
+    `- Runtime references (read-only): node ${layout.nodePath} · core ${layout.coreMainPath} · Codex bridge ${layout.bridgeMainPath} · Claude bridge ${layout.claudeCodeBridgeMainPath} · OpenCode plugin ${layout.openCodeBridgePluginPath} · templates ${layout.templatesDir}`,
   ].join('\n');
 }
 

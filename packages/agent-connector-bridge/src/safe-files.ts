@@ -1,13 +1,4 @@
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  writeSync,
-} from 'node:fs';
+import { secureNativeFiles } from './secure-native-files.js';
 
 export class ConnectorPathRejected extends Error {
   constructor(readonly code: string, path: string) {
@@ -23,89 +14,84 @@ export interface RegularFileSnapshot {
   readonly mtimeMs: number;
 }
 
-function snapshot(path: string): RegularFileSnapshot {
-  const stat = lstatSync(path, { bigint: true });
-  if (stat.isSymbolicLink() || !stat.isFile()) {
-    throw new ConnectorPathRejected('CONNECTOR_PATH_NOT_REGULAR_FILE', path);
+function translateNativePathError(error: unknown, path: string): never {
+  const candidate = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+  const code = typeof candidate === 'string' ? candidate : 'CONNECTOR_PATH_OPERATION_FAILED';
+  if (code === 'ENOENT') {
+    const missing = new Error(`ENOENT: ${path}`) as NodeJS.ErrnoException;
+    missing.code = 'ENOENT';
+    throw missing;
   }
-  return { dev: stat.dev, ino: stat.ino, size: Number(stat.size), mtimeMs: Number(stat.mtimeMs) };
+  throw new ConnectorPathRejected(code, path);
 }
 
-function sameSnapshot(left: RegularFileSnapshot, right: RegularFileSnapshot): boolean {
-  return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeMs === right.mtimeMs;
-}
-
-function descriptorSnapshot(fd: number, path: string): RegularFileSnapshot {
-  const stat = fstatSync(fd, { bigint: true });
-  if (!stat.isFile()) throw new ConnectorPathRejected('CONNECTOR_PATH_NOT_REGULAR_FILE', path);
-  return { dev: stat.dev, ino: stat.ino, size: Number(stat.size), mtimeMs: Number(stat.mtimeMs) };
-}
-
-/** Reject a config/data root that is not a directly owned, real directory. */
+/** Rejects a directory that cannot be reached solely through real directory handles. */
 export function assertNonSymlinkDirectory(path: string): void {
-  const stat = lstatSync(path, { bigint: true });
-  if (stat.isSymbolicLink() || !stat.isDirectory()) {
-    throw new ConnectorPathRejected('CONNECTOR_PATH_NOT_DIRECTORY', path);
+  try {
+    secureNativeFiles.assertDirectory(path);
+  } catch (error) {
+    translateNativePathError(error, path);
   }
 }
 
-/** Create an adapter-owned root once, then prove that the resulting root is real. */
+/** Creates every missing component through an already-open real parent directory. */
 export function ensureNonSymlinkDirectory(path: string): void {
   try {
-    assertNonSymlinkDirectory(path);
+    secureNativeFiles.ensureDirectory(path);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    mkdirSync(path, { recursive: true, mode: 0o700 });
-    assertNonSymlinkDirectory(path);
+    translateNativePathError(error, path);
   }
 }
 
-/**
- * Reads through one no-follow descriptor and validates the same object before
- * and after the read. A path replacement therefore fails before any content
- * from the replacement is consumed.
- */
+/** Reads one regular file through a stable no-follow descriptor anchored at the filesystem root. */
 export function readUtf8RegularFileNoFollow(path: string, maxBytes: number): {
   readonly content: string;
   readonly identity: RegularFileSnapshot;
 } {
-  const before = snapshot(path);
-  if (before.size > maxBytes) throw new ConnectorPathRejected('CONNECTOR_PATH_TOO_LARGE', path);
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    const opened = descriptorSnapshot(fd, path);
-    if (!sameSnapshot(before, opened)) throw new ConnectorPathRejected('CONNECTOR_PATH_CHANGED', path);
-    const content = readFileSync(fd, 'utf8');
-    const after = descriptorSnapshot(fd, path);
-    if (!sameSnapshot(opened, after) || !sameSnapshot(before, after)) {
-      throw new ConnectorPathRejected('CONNECTOR_PATH_CHANGED', path);
-    }
-    return { content, identity: after };
-  } finally {
-    closeSync(fd);
+    const result = secureNativeFiles.readFile(path, maxBytes);
+    return {
+      content: result.content,
+      identity: {
+        dev: result.dev,
+        ino: result.ino,
+        size: result.size,
+        mtimeMs: result.mtimeMs,
+      },
+    };
+  } catch (error) {
+    translateNativePathError(error, path);
   }
 }
 
-/** Appends only to a real local file, never through a symlink. */
-export function appendUtf8RegularFileNoFollow(path: string, content: string): void {
-  let before: RegularFileSnapshot | null = null;
+/** Appends and trims one diagnostics stream while holding a real-file lock. */
+export function appendBoundedUtf8RegularFileNoFollow(
+  path: string,
+  content: string,
+  maxBytes: number,
+  retainedBytes: number,
+): void {
   try {
-    before = snapshot(path);
+    secureNativeFiles.appendBoundedFile(path, content, maxBytes, retainedBytes);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    translateNativePathError(error, path);
   }
-  const fd = openSync(
-    path,
-    constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW,
-    0o600,
-  );
+}
+
+/** Creates a file only when absent; an existing file must match byte-for-byte. */
+export function createUtf8RegularFileIfMissingOrExact(path: string, content: string): boolean {
   try {
-    const opened = descriptorSnapshot(fd, path);
-    if (before !== null && !sameSnapshot(before, opened)) {
-      throw new ConnectorPathRejected('CONNECTOR_PATH_CHANGED', path);
-    }
-    writeSync(fd, content, undefined, 'utf8');
-  } finally {
-    closeSync(fd);
+    return secureNativeFiles.createFileIfMissingOrExact(path, content);
+  } catch (error) {
+    translateNativePathError(error, path);
+  }
+}
+
+/** Deletes only a file that still contains the expected owned bytes. */
+export function removeUtf8RegularFileIfExact(path: string, content: string): void {
+  try {
+    secureNativeFiles.removeFileIfExact(path, content);
+  } catch (error) {
+    translateNativePathError(error, path);
   }
 }

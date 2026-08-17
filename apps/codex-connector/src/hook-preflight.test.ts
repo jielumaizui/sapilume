@@ -436,7 +436,7 @@ describe('GapMarker rotation', () => {
     }
   });
 
-  it('spills to a unique file instead of writing through another bridge lock', () => {
+  it('ignores the retired directory-lock artifact and keeps one canonical stream', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sapilume-gap-lock-'));
     try {
       mkdirSync(join(dir, 'platform-diagnostics.jsonl.lock'));
@@ -450,51 +450,17 @@ describe('GapMarker rotation', () => {
         }),
       ).toBe(true);
 
-      const pending = readdirSync(dir).filter((name) =>
-        name.startsWith('platform-diagnostics.jsonl.pending-'),
-      );
-      expect(pending).toHaveLength(1);
+      const pending = readdirSync(dir).filter((name) => name.startsWith('platform-diagnostics.jsonl.pending-'));
+      expect(pending).toHaveLength(0);
       expect(
-        JSON.parse(readFileSync(join(dir, pending[0] as string), 'utf8')),
+        JSON.parse(readFileSync(join(dir, 'platform-diagnostics.jsonl'), 'utf8')),
       ).toMatchObject({ markerId: expect.any(String), errorCode: 'CORE_UNREACHABLE' });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it('keeps lock-contention spill strictly bounded', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'sapilume-gap-lock-cap-'));
-    try {
-      mkdirSync(join(dir, 'platform-diagnostics.jsonl.lock'));
-      for (let slot = 0; slot < 64; slot += 1) {
-        writeFileSync(
-          join(
-            dir,
-            `platform-diagnostics.jsonl.pending-${slot.toString().padStart(2, '0')}`,
-          ),
-          '{}\n',
-        );
-      }
-
-      expect(
-        appendAgentConnectorGapMarker(dir, {
-          agentType: 'codex',
-          source: 'test-bridge',
-          eventKind: 'USER_PROMPT_SUBMITTED',
-          errorCode: 'CORE_UNREACHABLE',
-        }),
-      ).toBe(false);
-      expect(
-        readdirSync(dir).filter((name) =>
-          name.startsWith('platform-diagnostics.jsonl.pending-'),
-        ),
-      ).toHaveLength(64);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('does not treat an unexpected lock file as ordinary contention', () => {
+  it('does not route a marker through an unexpected retired lock artifact', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sapilume-gap-lock-type-'));
     try {
       writeFileSync(join(dir, 'platform-diagnostics.jsonl.lock'), 'not-a-lock-directory');
@@ -505,12 +471,13 @@ describe('GapMarker rotation', () => {
           eventKind: 'USER_PROMPT_SUBMITTED',
           errorCode: 'CORE_UNREACHABLE',
         }),
-      ).toBe(false);
+      ).toBe(true);
       expect(
         readdirSync(dir).some((name) =>
           name.startsWith('platform-diagnostics.jsonl.pending-'),
         ),
       ).toBe(false);
+      expect(readFileSync(join(dir, 'platform-diagnostics.jsonl'), 'utf8')).toContain('CORE_UNREACHABLE');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

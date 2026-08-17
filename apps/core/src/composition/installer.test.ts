@@ -13,7 +13,6 @@ import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
 import {
-  ExternalChangeInventory,
   InstallerRuntimeInvalid,
   InstallerStepFailed,
   InstallerUninstallIncomplete,
@@ -23,6 +22,7 @@ import {
   type InstallerPorts,
   type PluginInstallPort,
 } from './installer.js';
+import { ExternalChangeInventory } from './external-change-inventory.js';
 import { rotateCoreLogs } from './core-log-rotation.js';
 import {
   InstallLayoutInvalid,
@@ -34,11 +34,8 @@ import { InstallerOperationInProgress } from './installer-operation-lock.js';
 import { codexPluginTemplatesDir } from './paths.js';
 
 const tempDirs: string[] = [];
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop() as string, { recursive: true, force: true });
-  }
-});
+
+afterEach(() => { while (tempDirs.length > 0) rmSync(tempDirs.pop() as string, { recursive: true, force: true }); });
 
 function makeDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'sapilume-installer-'));
@@ -58,7 +55,10 @@ function makeLayout(homeDir: string): InstallLayout {
     homeDir,
     dataDir,
     codexHome: join(homeDir, '.codex'),
-    claudeCodeHome: join(homeDir, '.claude'), claudeCodeBridgeMainPath: bridgeMainPath,
+    claudeCodeHome: join(homeDir, '.claude'),
+    openCodeConfigDir: join(homeDir, '.config', 'opencode'),
+    claudeCodeBridgeMainPath: bridgeMainPath,
+    openCodeBridgePluginPath: bridgeMainPath,
     nodePath: process.execPath,
     coreMainPath,
     bridgeMainPath,

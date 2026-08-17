@@ -45,7 +45,7 @@ describe('materializeAgentConnectorGapMarkers', () => {
     writeFileSync(join(dir, 'platform-diagnostics.jsonl'), `${lines.join('\n')}\n`);
   }
 
-  it('opens agent-scoped issues and clears every committed claim', () => {
+  it('opens agent-scoped issues and keeps base-stream receipts until rotation', () => {
     writeMarkers([
       marker('codex', 'CORE_UNREACHABLE'),
       marker('codex', 'CORE_UNREACHABLE'),
@@ -59,7 +59,7 @@ describe('materializeAgentConnectorGapMarkers', () => {
     expect(issues.find(({ objectKey }) => objectKey === 'claude-code')?.detail).toContain('CAPTURE_BACKPRESSURE ×1');
     expect(materializeAgentConnectorGapMarkers(dir, db, needsAttention, activityLog)).toBe(0);
     expect(activityLog.recent(2)).toHaveLength(2);
-    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_gap_marker_projection_receipts')?.n).toBe(0);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_gap_marker_projection_receipts')?.n).toBe(3);
   });
 
   it('materializes a corrupt marker instead of silently deleting it', () => {
@@ -87,28 +87,23 @@ describe('materializeAgentConnectorGapMarkers', () => {
     expect(needsAttention.pageOpen({ limit: 50 }).issues[0]?.detail).toContain('CAPTURE_BACKPRESSURE');
   });
 
-  it('deduplicates a retained claim after database commit', () => {
+  it('deduplicates the retained base stream after database commit', () => {
     const raw = marker('codex', 'CORE_UNREACHABLE');
-    const markerId = JSON.parse(raw).markerId as string;
-    db.run(
-      `INSERT INTO app_gap_marker_projection_receipts (marker_id, projected_at_ms) VALUES (?, ?)`,
-      markerId,
-      1,
-    );
-    writeFileSync(join(dir, 'platform-diagnostics.jsonl.projecting-replay'), `${raw}\n`);
+    writeFileSync(join(dir, 'platform-diagnostics.jsonl'), `${raw}\n`);
 
+    expect(materializeAgentConnectorGapMarkers(dir, db, needsAttention, activityLog)).toBe(1);
     expect(materializeAgentConnectorGapMarkers(dir, db, needsAttention, activityLog)).toBe(0);
-    expect(activityLog.recent(10)).toHaveLength(0);
-    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_gap_marker_projection_receipts')?.n).toBe(0);
+    expect(activityLog.recent(10)).toHaveLength(1);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM app_gap_marker_projection_receipts')?.n).toBe(1);
   });
 
-  it('projects spill files and an unreadable claim without hiding either failure', () => {
+  it('projects a fixed spill slot and an unreadable slot without hiding either failure', () => {
     writeMarkers([marker('claude-code', 'CAPTURE_BACKPRESSURE')]);
     writeFileSync(
-      join(dir, 'platform-diagnostics.jsonl.pending-bridge-1'),
+      join(dir, 'platform-diagnostics.jsonl.pending-00'),
       `${marker('codex', 'CORE_UNREACHABLE')}\n`,
     );
-    mkdirSync(join(dir, 'platform-diagnostics.jsonl.projecting-unreadable'));
+    mkdirSync(join(dir, 'platform-diagnostics.jsonl.pending-01'));
 
     expect(materializeAgentConnectorGapMarkers(dir, db, needsAttention, activityLog)).toBe(3);
     const issues = needsAttention.pageOpen({ limit: 50 }).issues;
@@ -117,14 +112,15 @@ describe('materializeAgentConnectorGapMarkers', () => {
     expect(issues.find(({ objectKey }) => objectKey === 'agent-connector')?.detail).toContain('GAP_MARKER_UNREADABLE');
   });
 
-  it('does not read or project symlinked diagnostics or retained claims', () => {
+  it('does not read symlinked diagnostics and records their unreadable paths', () => {
     const target = join(dir, 'outside.jsonl');
     writeFileSync(target, `${marker('codex', 'CORE_UNREACHABLE')}\n`);
     symlinkSync(target, join(dir, 'platform-diagnostics.jsonl'));
-    symlinkSync(target, join(dir, 'platform-diagnostics.jsonl.pending-outside'));
+    symlinkSync(target, join(dir, 'platform-diagnostics.jsonl.pending-00'));
 
-    expect(materializeAgentConnectorGapMarkers(dir, db, needsAttention, activityLog)).toBe(0);
-    expect(needsAttention.pageOpen({ limit: 50 }).issues).toEqual([]);
+    expect(materializeAgentConnectorGapMarkers(dir, db, needsAttention, activityLog)).toBe(2);
+    expect(needsAttention.pageOpen({ limit: 50 }).issues).toHaveLength(1);
+    expect(needsAttention.pageOpen({ limit: 50 }).issues[0]?.detail).toContain('GAP_MARKER_UNREADABLE ×2');
     expect(readFileSync(target, 'utf8')).toContain('CORE_UNREACHABLE');
   });
 });
