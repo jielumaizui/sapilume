@@ -63,6 +63,22 @@ export const CLINE_PLUGIN_NOT_INSTALLED_PROBE = {
   }),
 };
 
+export const OPENCLAW_NOT_DETECTED_PROBE = {
+  probeOpenClaw: () => Promise.resolve({
+    cli: { version: null, error: null },
+    installationId: null,
+    installationIdError: null,
+  }),
+};
+
+export const OPENCLAW_PLUGIN_NOT_INSTALLED_PROBE = {
+  probeOpenClawPlugin: () => Promise.resolve({
+    configured: false,
+    definitionDigest: null,
+    error: null,
+  }),
+};
+
 export function requireAgentProvider(
   agents: readonly AgentListEntry[],
   agentType: string,

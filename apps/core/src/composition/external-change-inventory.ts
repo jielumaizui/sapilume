@@ -16,6 +16,9 @@ export interface ExternalChangeEntry {
     | 'cline-plugin'
     | 'cline-session-shutdown-hook'
     | 'cline-installation-identity'
+    | 'openclaw-plugin-root'
+    | 'openclaw-plugin-registration'
+    | 'openclaw-installation-identity'
     | 'core-launch-agent';
   /** The precise external object: absolute path, plugin id or launchd label. */
   readonly objectRef: string;
@@ -44,6 +47,9 @@ const EXTERNAL_CHANGE_KINDS = new Set<ExternalChangeEntry['kind']>([
   'cline-plugin',
   'cline-session-shutdown-hook',
   'cline-installation-identity',
+  'openclaw-plugin-root',
+  'openclaw-plugin-registration',
+  'openclaw-installation-identity',
   'core-launch-agent',
 ]);
 

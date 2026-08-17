@@ -45,3 +45,10 @@ export const defaultClineBridgePluginPath = join(
   'dist',
   'plugin.js',
 );
+export const defaultOpenClawBridgePluginPath = join(
+  repoRootDir,
+  'apps',
+  'openclaw-connector',
+  'dist',
+  'plugin.js',
+);

@@ -38,6 +38,8 @@ import {
   freePort,
   CLINE_NOT_DETECTED_PROBE,
   CLINE_PLUGIN_NOT_INSTALLED_PROBE,
+  OPENCLAW_NOT_DETECTED_PROBE,
+  OPENCLAW_PLUGIN_NOT_INSTALLED_PROBE,
   NOT_DETECTED_PROBE,
   PLUGIN_NOT_INSTALLED_PROBE,
   requireAgentProvider,
@@ -50,6 +52,8 @@ function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {
     ...options,
     clineProbe: options.clineProbe ?? CLINE_NOT_DETECTED_PROBE,
     clinePluginProbe: options.clinePluginProbe ?? CLINE_PLUGIN_NOT_INSTALLED_PROBE,
+    openClawProbe: options.openClawProbe ?? OPENCLAW_NOT_DETECTED_PROBE,
+    openClawPluginProbe: options.openClawPluginProbe ?? OPENCLAW_PLUGIN_NOT_INSTALLED_PROBE,
   });
 }
 

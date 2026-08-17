@@ -129,8 +129,10 @@ describe('open AgentTypeId and build-time catalog', () => {
     expect(catalog.get('codex')!.surfaces.flatMap(({ evidence: entries }) => entries)
       .every(({ contractVersion }) => contractVersion === String(AGENT_CONNECTOR_CONTRACT_VERSION)))
       .toBe(true);
-    expect(evidence('openclaw', 'MACOS').some((entry) =>
-      entry.evidenceGrade === 'NATIVE_GATEWAY_CONTEXT_VERIFIED')).toBe(true);
+    expect(evidence('openclaw', 'MACOS').every((entry) =>
+      entry.evidenceGrade === 'IMPLEMENTED_VERIFICATION_PENDING' &&
+      entry.limitations.includes('USER_NOTICE_MODEL_MEDIATED') &&
+      entry.contractVersion === String(AGENT_CONNECTOR_CONTRACT_VERSION))).toBe(true);
     expect(evidence('hermes', 'WINDOWS').every((entry) =>
       entry.limitations.includes('WINDOWS_EARLY_BETA'))).toBe(true);
     expect(evidence('kimi-code', 'MACOS').every((entry) =>

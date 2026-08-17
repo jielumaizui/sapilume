@@ -73,6 +73,16 @@ const CLINE_DETECTED_PROBE = {
 const CLINE_PLUGIN_CONFIGURED_PROBE = {
   probeClinePlugin: () => Promise.resolve({ configured: true, definitionDigest: 'sha256:cline-plugin-definition', error: null }),
 };
+const OPENCLAW_DETECTED_PROBE = {
+  probeOpenClaw: () => Promise.resolve({
+    cli: { version: '2026.7.1-2', error: null },
+    installationId: '9226117c-caa4-4ad5-997e-9d8ba8e5e1c8',
+    installationIdError: null,
+  }),
+};
+const OPENCLAW_PLUGIN_CONFIGURED_PROBE = {
+  probeOpenClawPlugin: () => Promise.resolve({ configured: true, definitionDigest: 'sha256:openclaw-plugin-definition', error: null }),
+};
 
 describe('root Agent adapter composition', () => {
   it('registers Claude Code with the shared binding and session port', async () => {
@@ -209,5 +219,32 @@ describe('root Agent adapter composition', () => {
       nativeSessionId: 'cline-native-session-1', lifecycleSource: 'STARTUP',
     })).resolves.toMatchObject({ outcome: 'CONNECTED' });
     expect(requireAgentProvider(core.stack.agentGateway.listAgents(), 'cline')).toMatchObject({ observed: { state: 'CONNECTED', reason: null } });
+  });
+
+  it("registers OpenClaw's public IM/Gateway plugin surface with the shared binding and session owner", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-openclaw-root-')); dataDirs.push(dataDir);
+    const core = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      openClawProbe: OPENCLAW_DETECTED_PROBE,
+      openClawPluginProbe: OPENCLAW_PLUGIN_CONFIGURED_PROBE,
+      dataDir,
+      platform: new FakePlatformAdapter(dataDir),
+      port: await freePort(),
+      autoOpen: false,
+    });
+    running.push(core);
+    const initial = requireAgentProvider(core.stack.agentGateway.listAgents(), 'openclaw');
+    expect(initial).toMatchObject({ preference: 'enabled', observed: { state: 'CONNECTING', reason: { code: 'OPENCLAW_REBIND_REQUIRED' } } });
+    await core.stack.agentGateway.rebindAgent(initial.agentRegistrationId);
+    const connector = core.stack.agentGateway.connectorFor('openclaw');
+    if (connector === null) throw new Error('OpenClaw connector was not registered');
+    await expect(connector.bootstrap({
+      agentType: 'openclaw', surfaceId: 'im-gateway',
+      connectorInstallationId: '9226117c-caa4-4ad5-997e-9d8ba8e5e1c8',
+      capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'openclaw', surfaceId: 'im-gateway' }),
+      nativeSessionId: 'agent:main:channel', lifecycleSource: 'STARTUP',
+    })).resolves.toMatchObject({ outcome: 'CONNECTED' });
+    expect(requireAgentProvider(core.stack.agentGateway.listAgents(), 'openclaw')).toMatchObject({ observed: { state: 'CONNECTED', reason: null } });
   });
 });

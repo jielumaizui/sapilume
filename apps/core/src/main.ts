@@ -28,8 +28,11 @@ import { HermesPluginInstaller } from './adapters/hermes/hermes-plugin-installer
 import { hermesInstallationIdForDataDir } from './adapters/hermes/hermes-plugin-definition.js';
 import { ClinePluginInstaller } from './adapters/cline/cline-plugin-installer.js';
 import { clineInstallationIdForDataDir } from './adapters/cline/cline-plugin-definition.js';
+import { OpenClawPluginInstaller } from './adapters/openclaw/openclaw-plugin-installer.js';
+import { openClawInstallationIdForDataDir } from './adapters/openclaw/openclaw-plugin-definition.js';
+import { defaultOpenClawPluginRoot } from './adapters/openclaw/openclaw-paths.js';
 import { openCodeInstallationIdForDataDir, OPENCODE_PLUGIN_FILENAME } from './adapters/opencode/opencode-plugin-definition.js';
-import { CLAUDE_CODE_AGENT_TYPE, CLINE_AGENT_TYPE, CODEX_AGENT_TYPE, HERMES_AGENT_TYPE, OPENCODE_AGENT_TYPE } from './modules/user-control/agent-catalog.js';
+import { CLAUDE_CODE_AGENT_TYPE, CLINE_AGENT_TYPE, CODEX_AGENT_TYPE, HERMES_AGENT_TYPE, OPENCODE_AGENT_TYPE, OPENCLAW_AGENT_TYPE } from './modules/user-control/agent-catalog.js';
 import { MacosCoreLauncher, ProcessLaunchctlRunner } from './platform/macos-launcher.js';
 import { config } from './config.js';
 import {
@@ -48,6 +51,7 @@ import { CLAUDE_CODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/claude
 import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
 import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
+import { OPENCLAW_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/openclaw-connector-extension-contract';
 import {
   CODEX_MARKETPLACE_NAME,
   CODEX_PLUGIN_ID,
@@ -329,6 +333,16 @@ function buildInstaller(
     installationIdPath: join(layout.clineHome, 'plugins', CLINE_INSTALLATION_ID_FILENAME),
     installationId: clineInstallationIdForDataDir(layout.dataDir),
   });
+  const openClawPluginRoot = defaultOpenClawPluginRoot(layout.dataDir);
+  const openClawPlugin = new OpenClawPluginInstaller({
+    bridgePluginPath: layout.openClawBridgePluginPath,
+    dataDir: layout.dataDir,
+    installationIdPath: join(openClawPluginRoot, OPENCLAW_INSTALLATION_ID_FILENAME),
+    installationId: openClawInstallationIdForDataDir(layout.dataDir),
+  }, {
+    environment: { ...process.env, OPENCLAW_STATE_DIR: layout.openClawStateDir, OPENCLAW_CONFIG_PATH: layout.openClawConfigPath },
+    timeoutMs: config.codexCliMutationTimeoutMs.value,
+  });
   return new SapilumeInstaller(layout, {
     launcher: new MacosCoreLauncher(
       { plistPath: layout.launcherPlistPath, label: layout.launcherLabel },
@@ -368,6 +382,14 @@ function buildInstaller(
       installOrRepair: () => clinePlugin.installOrRepair(),
       uninstall: () => clinePlugin.uninstall(),
       residue: () => clinePlugin.residue(),
+    },
+    openClawPlugin: {
+      agentType: OPENCLAW_AGENT_TYPE,
+      pluginRoot: openClawPlugin.pluginRoot(),
+      bridgePluginPath: layout.openClawBridgePluginPath,
+      installOrRepair: () => openClawPlugin.installOrRepair(),
+      uninstall: () => openClawPlugin.uninstall(),
+      residue: () => openClawPlugin.residue(),
     },
     pluginInstaller: new CodexPluginInstaller(
       {

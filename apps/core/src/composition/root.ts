@@ -40,6 +40,8 @@ import type { HermesInstallationProbe, HermesPluginProbe } from '../adapters/her
 import type { HermesHistorySource } from '../adapters/hermes/hermes-conversation-history-reader.js';
 import type { ClineHistorySource } from '../adapters/cline/cline-conversation-history-reader.js';
 import type { ClineInstallationProbe, ClinePluginProbe } from '../adapters/cline/cline-observation.js';
+import type { OpenClawInstallationProbe, OpenClawPluginProbe } from '../adapters/openclaw/openclaw-observation.js';
+import type { OpenClawHistorySource } from '../adapters/openclaw/openclaw-conversation-history-reader.js';
 import {
   buildCoreStack,
   type CoreStack,
@@ -88,6 +90,8 @@ export interface StartCoreOptions {
   hermesPluginProbe?: HermesPluginProbe | undefined;
   clineProbe?: ClineInstallationProbe | undefined;
   clinePluginProbe?: ClinePluginProbe | undefined;
+  openClawProbe?: OpenClawInstallationProbe | undefined;
+  openClawPluginProbe?: OpenClawPluginProbe | undefined;
   /** Composition-injected ConversationHistoryReader instances (default: none). */
   conversationHistoryReaders?: readonly ConversationHistoryReader[] | undefined;
   codexHistorySource?: CodexHistorySource | undefined;
@@ -95,6 +99,7 @@ export interface StartCoreOptions {
   openCodeHistorySource?: OpenCodeHistorySource | undefined;
   hermesHistorySource?: HermesHistorySource | undefined;
   clineHistorySource?: ClineHistorySource | undefined;
+  openClawHistorySource?: OpenClawHistorySource | undefined;
   /** P2-02A test seam: an injected model transport for the e2e harness. */
   modelTransport?: import('../adapters/cognition-model/openai-compatible-adapter.js').ModelTransport | undefined;
 }
@@ -190,12 +195,15 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         hermesPluginProbe: options.hermesPluginProbe,
         clineProbe: options.clineProbe,
         clinePluginProbe: options.clinePluginProbe,
+        openClawProbe: options.openClawProbe,
+        openClawPluginProbe: options.openClawPluginProbe,
         conversationHistoryReaders: options.conversationHistoryReaders,
         codexHistorySource: options.codexHistorySource,
         claudeCodeHistorySource: options.claudeCodeHistorySource,
         openCodeHistorySource: options.openCodeHistorySource,
         hermesHistorySource: options.hermesHistorySource,
         clineHistorySource: options.clineHistorySource,
+        openClawHistorySource: options.openClawHistorySource,
         modelTransport: options.modelTransport,
       });
 

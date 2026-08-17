@@ -8,6 +8,8 @@ import { createHermesHistoryIntegration } from '../adapters/hermes/hermes-histor
 import type { HermesHistorySource } from '../adapters/hermes/hermes-conversation-history-reader.js';
 import { createClineHistoryIntegration } from '../adapters/cline/cline-history-integration.js';
 import type { ClineHistorySource } from '../adapters/cline/cline-conversation-history-reader.js';
+import { createOpenClawHistoryIntegration } from '../adapters/openclaw/openclaw-history-integration.js';
+import type { OpenClawHistorySource } from '../adapters/openclaw/openclaw-conversation-history-reader.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type {
@@ -61,6 +63,7 @@ export interface ConversationHistoryStack {
   readonly openCode: AgentConversationHistoryIntegration;
   readonly hermes: AgentConversationHistoryIntegration;
   readonly cline: AgentConversationHistoryIntegration;
+  readonly openClaw: AgentConversationHistoryIntegration;
   readonly discovery: ConversationHistoryDiscovery;
 }
 
@@ -74,6 +77,7 @@ export function buildConversationHistoryStack(input: {
   readonly openCodeHistorySource?: OpenCodeHistorySource | undefined;
   readonly hermesHistorySource?: HermesHistorySource | undefined;
   readonly clineHistorySource?: ClineHistorySource | undefined;
+  readonly openClawHistorySource?: OpenClawHistorySource | undefined;
   readonly drain: ConversationHistoryPorts['drain'];
   readonly retryPolicy: ConversationHistoryPorts['retryPolicy'];
   readonly claimLeaseMs: number;
@@ -110,15 +114,22 @@ export function buildConversationHistoryStack(input: {
     source: input.clineHistorySource,
     registration: (agentRegistrationId) => registrationFor(input.userControl, agentRegistrationId),
   });
+  const openClaw = createOpenClawHistoryIntegration({
+    history: input.sourceEvidence.conversationHistory,
+    userId: () => input.userControl.getState().userId,
+    source: input.openClawHistorySource,
+    registration: (agentRegistrationId) => registrationFor(input.userControl, agentRegistrationId),
+  });
   const integrations = new Map<string, AgentConversationHistoryIntegration>([
     [codex.agentType, codex],
     [claudeCode.agentType, claudeCode],
     [openCode.agentType, openCode],
     [hermes.agentType, hermes],
     [cline.agentType, cline],
+    [openClaw.agentType, openClaw],
   ]);
   const readers = new Map<string, ConversationHistoryReader>();
-  for (const reader of [codex.reader, claudeCode.reader, openCode.reader, hermes.reader, cline.reader, ...input.additionalReaders]) {
+  for (const reader of [codex.reader, claudeCode.reader, openCode.reader, hermes.reader, cline.reader, openClaw.reader, ...input.additionalReaders]) {
     const key = `${reader.readerId}@${reader.readerVersion}`;
     if (readers.has(key)) throw new Error(`duplicate ConversationHistoryReader: ${key}`);
     readers.set(key, reader);
@@ -160,5 +171,5 @@ export function buildConversationHistoryStack(input: {
       return integration.discoverSessions(request);
     },
   };
-  return { codex, claudeCode, openCode, hermes, cline, discovery };
+  return { codex, claudeCode, openCode, hermes, cline, openClaw, discovery };
 }

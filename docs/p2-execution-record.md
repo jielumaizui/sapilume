@@ -1043,3 +1043,27 @@ standing：`P2_05F_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_000
 
 - 未读取或修改当前用户的 `~/.cline` profile/session/plugin/hook、Keychain、LaunchAgent/Windows startup 或真实内容；没有调用真实远程模型，也未做 actual reset、macOS/Windows-real、cutover、release 或 push。
 - 历史 `3.0.54` runtime 阻塞保留为时点证据，不再是当前 standing；P2-05G OpenClaw 是下一依赖切片。
+
+## P2-05G：OpenClaw 公开 IM/Gateway plugin 纵切
+
+standing：`P2_05G_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
+
+### 冻结分母、根因裁决与 owner
+
+- 分母固定为 OpenClaw `2026.7.1-2` 的正常 IM/Gateway surface、公开 plugin hook（`agent_turn_prepare`、`agent_end`、`session_end`）、public `sessions.json`/JSONL、binding/registration、Context、capture、history、revoke/delete late-result、install/repair/uninstall/residue 与 Windows x64/ARM64 remote CI。没有把 TUI、managed/headless、另一 Agent、UI automation、私有 chat database 或时间/文本/hash 猜测加入路径。
+- 隔离 Gateway 实证确认 public JSONL 的 `openclaw:bootstrap-context:full` marker 含 `runId`、`sessionId`，且 marker 的 `parentId → assistant → user` 链精确绑定同一个 native turn。Core 只接受这条 marker/parent lineage；marker、session、assistant 或 user 任一不精确时 history 为不可用，绝不以 transcript 顺序、相同正文或时间戳代签 identity。父链决定单 turn 内 user → assistant 的输出顺序；独立 turn 仅保留公开 JSONL 顺序，不声称存在未公开的跨 turn 排序 identity。
+- OpenClaw public outbound message hook 不提供可与 native run 绑定的 identity，因此没有把它写成 capture 或 delivery receipt 的第二路径。用户仍在原生 IM/Gateway 获得 OpenClaw 的正常回复；Sapilume 的 Context/notice capability 如实标为 `USER_NOTICE_MODEL_MEDIATED`，不伪报 direct host notice 或确定性 external delivery receipt。
+- 新增独立 `apps/openclaw-connector`，它只保留最多 128 个进程内 run coordination 项并串行 native hook；Core 仍是 UserControl、AgentRuntime、DataLifecycle、SourceEvidence、Context 与 SQLite 的唯一 owner。`agent_turn_prepare` 先对 exact `(sessionKey, runId)` preflight，获准后才读取 user-visible prompt；`agent_end` 只用 terminal public assistant message 并在 capture 前重检；`session_end` 只关闭同一 exact native session。权限撤销、删除或 native identity 冲突均不能让迟到 assistant/history 重建已删除内容。
+
+### 实现、清理与验证
+
+- OpenClaw adapter 以 build-time provider registry 装配，不新增 Core agent switch；catalog pin `2026.7.1-2` 的 `IM_GATEWAY` surface，macOS 标为 `IMPLEMENTED_VERIFICATION_PENDING`、Windows 标为 `UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED / WINDOWS_REAL_VALIDATION_PENDING`。测试环境默认注入 absent probes，避免测试读取开发者 OpenClaw profile；production 只在用户明确执行 install/repair/uninstall 时使用 layout 指定的 OpenClaw state/config。
+- history 只读取 public sessions index 指向且位于同一 public sessions root 的 regular no-follow JSONL。相对路径先固定到该 root，escape、symlink、缺 marker、断 parent chain、超限或 opaque visible text 全部 fail closed；没有 second history source、private DB reader 或 compressed fallback。
+- installer 只在 Sapilume data-dir 的一个 linked public package 内写 `index.js`、`package.json`、`openclaw.plugin.json` 与 installation identity，并只经 `openclaw plugins install --link`、`config set`、`plugins enable/uninstall` 管理公开注册。所有四个本地文件必须完整且 exact；foreign/partial group 拒绝覆盖。若崩溃已删完整本地组但公开注册仍精确指向该 root，uninstall 只经官方 CLI 清掉该 registration；未保留 copied bridge、direct profile JSON write、compat、dual-read、wrapper 或孤岛路径。
+- `.github/workflows/p2-openclaw-windows.yml` 使用官方 pinned OpenClaw、隔离 state/config、Windows 2022 与 Windows 11 ARM matrix 跑 build/typecheck/Core 与 connector coverage；workflow 已写入但未在 remote CI 运行，Windows-real 不被本地 green 代签。
+- 本地隔离验证：`pnpm build`、`pnpm typecheck`、`pnpm test`、Core `test:coverage`、OpenClaw connector `test:coverage`、`git diff --check` 均通过。全仓测试中 Core 为 `991 passed / 9 skipped`、Control Center 为 `149 passed`；OpenClaw connector 为 `8/8`，statement/line `95.23%`、branch `75.96%`、function `100%`，高于既定 `70/75/80/70` 门。P1 global invariant 已以原分母通过：静态 `22/22`、行为 `83` 个可执行测试文件、隔离 mutation `157/157`，最终 checker 为 `PASS`；不降低 coverage、缩小 corpus、添加 retry/skip 或修改预算。
+
+### 未执行边界
+
+- Gateway 验证只用精确临时 `HOME`、`OPENCLAW_STATE_DIR`、`OPENCLAW_CONFIG_PATH`、Sapilume data-dir、合成 local provider 和公开 JSONL；临时 public plugin 已由官方 CLI uninstall，临时目录已移入系统废纸篓。未读取或修改当前用户 OpenClaw 或其它 Agent 的 profile/session/plugin/hook/MCP、Keychain、LaunchAgent/Windows startup，也未处理真实用户内容或真实远程模型。
+- actual reset、macOS-real、Windows-real、真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 未执行，仍需精确对象和独立授权；下一依赖切片为 P2-05H Antigravity IDE。

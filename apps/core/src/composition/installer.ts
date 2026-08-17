@@ -42,11 +42,17 @@ import {
   uninstallClinePlugin,
   type ClinePluginInstallPort,
 } from './cline-plugin-lifecycle.js';
+import {
+  installOrRepairOpenClawPlugin,
+  uninstallOpenClawPlugin,
+  type OpenClawPluginInstallPort,
+} from './openclaw-plugin-lifecycle.js';
 
 export type { ClaudeCodeHookInstallPort } from './claude-code-hook-lifecycle.js';
 export type { OpenCodePluginInstallPort } from './opencode-plugin-lifecycle.js';
 export type { HermesPluginInstallPort } from './hermes-plugin-lifecycle.js';
 export type { ClinePluginInstallPort } from './cline-plugin-lifecycle.js';
+export type { OpenClawPluginInstallPort } from './openclaw-plugin-lifecycle.js';
 
 /**
  * Installer / repair / uninstall orchestration. Codex registration and the
@@ -229,6 +235,7 @@ export interface InstallerPorts {
   openCodePlugin?: OpenCodePluginInstallPort | undefined;
   hermesPlugin?: HermesPluginInstallPort | undefined;
   clinePlugin?: ClinePluginInstallPort | undefined;
+  openClawPlugin?: OpenClawPluginInstallPort | undefined;
   supervision: CoreSupervision;
   /** Read-only probe used to keep the inventory crash-accurate. */
   probePlugin(): Promise<CodexPluginStatus>;
@@ -293,6 +300,9 @@ export class SapilumeInstaller {
     }
     if (this.ports.clinePlugin !== undefined) {
       required.push({ path: this.ports.clinePlugin.bridgePluginPath, kind: 'file' as const });
+    }
+    if (this.ports.openClawPlugin !== undefined) {
+      required.push({ path: this.ports.openClawPlugin.bridgePluginPath, kind: 'file' as const });
     }
     const missing = required.flatMap((entry) => {
       try {
@@ -407,6 +417,11 @@ export class SapilumeInstaller {
     );
   }
 
+  private installOrRepairOpenClawPlugin(inventory: ExternalChangeInventory): Promise<void> {
+    const plugin = this.ports.openClawPlugin;
+    return plugin === undefined ? Promise.resolve() : this.step('openclaw-plugin', 'Resolve the reported OpenClaw plugin or CLI error, then re-run `sapilume repair`.', () => installOrRepairOpenClawPlugin(plugin, inventory));
+  }
+
   async install(): Promise<void> {
     const lock = acquireInstallerOperationLock(this.layout.dataDir);
     try {
@@ -451,6 +466,7 @@ export class SapilumeInstaller {
     await this.installOrRepairOpenCodePlugin(inventory);
     await this.installOrRepairHermesPlugin(inventory);
     await this.installOrRepairClinePlugin(inventory);
+    await this.installOrRepairOpenClawPlugin(inventory);
 
     inventory.upsert(this.launchAgentEntry('LaunchAgent installation started; the object may already exist'));
     await this.step('core-launch-agent', 'Run `sapilume repair` to rewrite and reload the LaunchAgent.', async () => {
@@ -525,6 +541,7 @@ export class SapilumeInstaller {
     await this.installOrRepairOpenCodePlugin(inventory);
     await this.installOrRepairHermesPlugin(inventory);
     await this.installOrRepairClinePlugin(inventory);
+    await this.installOrRepairOpenClawPlugin(inventory);
     inventory.upsert(this.launchAgentEntry('LaunchAgent repair started; the object may already exist'));
     let launcherReinstalled = false;
     await this.step('core-launch-agent', 'Resolve the reported launchctl error, then re-run `sapilume repair`.', async () => {
@@ -726,6 +743,10 @@ export class SapilumeInstaller {
       }
     }
 
+    const openClawPlugin = this.ports.openClawPlugin;
+    if (openClawPlugin !== undefined) try { await uninstallOpenClawPlugin(openClawPlugin, inventory); }
+    catch (error) { failures.push({ step: 'openclaw-plugin', message: error instanceof Error ? error.message : String(error), recoveryAction: 'uninstall only the Sapilume-owned linked OpenClaw plugin, then re-run `sapilume uninstall`' }); }
+
     // The backup key deliberately stays: archived backup restorability depends
     // on it. The credential component removes only installation-owned accounts.
     await deleteOwnedRuntimeCredentials(
@@ -737,6 +758,7 @@ export class SapilumeInstaller {
         ...(openCodePlugin === undefined ? [] : [openCodePlugin.agentType]),
         ...(hermesPlugin === undefined ? [] : [hermesPlugin.agentType]),
         ...(clinePlugin === undefined ? [] : [clinePlugin.agentType]),
+        ...(openClawPlugin === undefined ? [] : [openClawPlugin.agentType]),
       ],
       failures,
     );

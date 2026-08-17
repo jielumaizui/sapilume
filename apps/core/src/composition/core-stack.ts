@@ -4,10 +4,7 @@ import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { SqliteAgentRuntimeRepository } from '../adapters/sqlite/agent-runtime-repository.js';
 import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
-import {
-  SqliteInstallationRepository,
-  SqliteSettingsRepository,
-} from '../adapters/sqlite/installation-repository.js';
+import { SqliteInstallationRepository, SqliteSettingsRepository } from '../adapters/sqlite/installation-repository.js';
 import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
 import { SqliteCognitionQualityStore } from '../adapters/sqlite/cognition-quality-store.js';
 import { CognitionOrganizationStore } from '../adapters/sqlite/cognition-organization-store.js';
@@ -37,11 +34,7 @@ import { Context } from '../modules/context/context.js';
 import { ContextEvidencePackager } from '../modules/context/context-evidence-packager.js';
 import { EvidenceAnswerStage } from '../modules/context/evidence-answer-stage.js';
 import { ContextConfiguration } from '../modules/context/context-configuration.js';
-import {
-  CognitionVectorGeneration,
-  VectorGenerationStale,
-  VectorGenerationUnavailable,
-} from '../modules/context/cognition-vector-generation.js';
+import { CognitionVectorGeneration, VectorGenerationStale, VectorGenerationUnavailable } from '../modules/context/cognition-vector-generation.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { Cognition } from '../modules/cognition/cognition.js';
 import { CognitionQuality } from '../modules/cognition/cognition-quality.js';
@@ -80,11 +73,12 @@ import type { ClaudeCodeAgentAdapter } from '../adapters/claude-code/claude-code
 import type { OpenCodeAgentAdapter } from '../adapters/opencode/opencode-agent-adapter.js';
 import type { HermesAgentAdapter } from '../adapters/hermes/hermes-agent-adapter.js';
 import type { ClineAgentAdapter } from '../adapters/cline/cline-agent-adapter.js';
-import type { ClaudeCodeInstallationProbe } from '../adapters/claude-code/claude-code-observation.js';
-import type { ClaudeCodeHookProbe } from '../adapters/claude-code/claude-code-observation.js';
+import type { OpenClawAgentAdapter } from '../adapters/openclaw/openclaw-agent-adapter.js';
+import type { ClaudeCodeHookProbe, ClaudeCodeInstallationProbe } from '../adapters/claude-code/claude-code-observation.js';
 import type { OpenCodeInstallationProbe, OpenCodePluginProbe } from '../adapters/opencode/opencode-observation.js';
 import type { HermesInstallationProbe, HermesPluginProbe } from '../adapters/hermes/hermes-observation.js';
 import type { ClineInstallationProbe, ClinePluginProbe } from '../adapters/cline/cline-observation.js';
+import type { OpenClawInstallationProbe, OpenClawPluginProbe } from '../adapters/openclaw/openclaw-observation.js';
 import { ActivityLog } from '../support/activity-log.js';
 import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
 import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
@@ -145,6 +139,7 @@ export interface CoreStack {
   openCodeAdapter: OpenCodeAgentAdapter;
   hermesAdapter: HermesAgentAdapter;
   clineAdapter: ClineAgentAdapter;
+  openClawAdapter: OpenClawAgentAdapter;
   conversationHistoryDiscovery: ConversationHistoryDiscovery;
   agentRuntime: AgentRuntime;
   ownerWorkRegistry: OwnerWorkRegistry;
@@ -174,6 +169,8 @@ export interface CoreStackDeps {
   hermesPluginProbe?: HermesPluginProbe | undefined;
   clineProbe?: ClineInstallationProbe | undefined;
   clinePluginProbe?: ClinePluginProbe | undefined;
+  openClawProbe?: OpenClawInstallationProbe | undefined;
+  openClawPluginProbe?: OpenClawPluginProbe | undefined;
   /** Additional isolated readers used by test compositions. */
   conversationHistoryReaders?: readonly ConversationHistoryReader[] | undefined;
   /** Isolated native-history source used only by test compositions. */
@@ -182,6 +179,7 @@ export interface CoreStackDeps {
   openCodeHistorySource?: import('../adapters/opencode/opencode-conversation-history-reader.js').OpenCodeHistorySource | undefined;
   hermesHistorySource?: import('../adapters/hermes/hermes-conversation-history-reader.js').HermesHistorySource | undefined;
   clineHistorySource?: import('../adapters/cline/cline-conversation-history-reader.js').ClineHistorySource | undefined;
+  openClawHistorySource?: import('../adapters/openclaw/openclaw-conversation-history-reader.js').OpenClawHistorySource | undefined;
   /**
    * P2-02A test seam: an injected model transport (loopback HTTPS harness).
    * Production never sets this; the adapter then uses global fetch.
@@ -488,6 +486,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     openCodeHistorySource: deps.openCodeHistorySource,
     hermesHistorySource: deps.hermesHistorySource,
     clineHistorySource: deps.clineHistorySource,
+    openClawHistorySource: deps.openClawHistorySource,
     drain: (input) => agentGateway.drainClaimedInboxEvent(input),
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
@@ -574,7 +573,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     () => configurationCatalog.effectiveContextHardTimeoutMs(),
   );
   const agentSessions = new InMemoryAgentSessionStore();
-  const { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter } = buildAgentAdapterStack({
+  const { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter } = buildAgentAdapterStack({
     database,
     requestedDataDir: deps.requestedDataDir,
     credentials: deps.credentials,
@@ -594,10 +593,12 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     hermesPluginProbe: deps.hermesPluginProbe,
     clineProbe: deps.clineProbe,
     clinePluginProbe: deps.clinePluginProbe,
+    openClawProbe: deps.openClawProbe,
+    openClawPluginProbe: deps.openClawPluginProbe,
   });
   const agentGateway = new LocalAgentGateway({
     userControl,
-    providers: new AgentProviderRegistry([codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter], agentCatalog),
+    providers: new AgentProviderRegistry([codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter], agentCatalog),
     sessions: agentSessions,
     sourceEvidence,
     dataLifecycle,
@@ -757,6 +758,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     openCodeAdapter,
     hermesAdapter,
     clineAdapter,
+    openClawAdapter,
     conversationHistoryDiscovery: history.discovery,
     agentRuntime,
     cognition,

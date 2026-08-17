@@ -115,6 +115,7 @@ export const CLAUDE_CODE_AGENT_TYPE = agentTypeId('claude-code');
 export const HERMES_AGENT_TYPE = agentTypeId('hermes');
 export const OPENCODE_AGENT_TYPE = agentTypeId('opencode');
 export const CLINE_AGENT_TYPE = agentTypeId('cline');
+export const OPENCLAW_AGENT_TYPE = agentTypeId('openclaw');
 
 export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
   {
@@ -145,21 +146,21 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     ])],
   },
   {
-    agentType: agentTypeId('openclaw'),
+    agentType: OPENCLAW_AGENT_TYPE,
     displayName: 'OpenClaw',
     surfaces: [surface('im-gateway', 'IM_GATEWAY', [
-      ...exactEvidence('2026.7.1-2', 'NATIVE_GATEWAY_CONTEXT_VERIFIED', [MACOS[0]!], [
-        'FULL_ADAPTER_PENDING',
+      ...exactEvidence('2026.7.1-2', 'IMPLEMENTED_VERIFICATION_PENDING', [MACOS[0]!], [
         'USER_NOTICE_MODEL_MEDIATED',
-      ]),
-      ...exactEvidence('2026.7.1-2', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [
+      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+      ...exactEvidence('2026.7.1-2', 'IMPLEMENTED_VERIFICATION_PENDING', [
         MACOS[1]!,
-        ...WINDOWS,
       ], [
-        'FULL_ADAPTER_PENDING',
+        'USER_NOTICE_MODEL_MEDIATED',
+      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+      ...exactEvidence('2026.7.1-2', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', WINDOWS, [
         'USER_NOTICE_MODEL_MEDIATED',
         'WINDOWS_REAL_VALIDATION_PENDING',
-      ]),
+      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
     ])],
   },
   {

@@ -1,0 +1,123 @@
+import { createServer, type Server } from 'node:http';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
+import { OPENCLAW_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/openclaw-connector-extension-contract';
+import { createSapilumeOpenClawPlugin, defaultOpenClawPluginBridgeEnvironment, readOpenClawInstallationId } from './plugin.js';
+
+const INSTALLATION_ID = '550a3c7d-66c2-4f1f-8c4d-9ddb88bf4280';
+const BOOTSTRAP = 'bootstrap-credential-long-enough';
+const BINDING = 'binding-secret-long-enough';
+interface Call { readonly path: string; readonly body: unknown; }
+
+describe('Sapilume OpenClaw native plugin bridge', () => {
+  let root: string; let dataDir: string; let installationIdPath: string; let server: Server; let port: number; let calls: Call[]; let captureEligible: boolean; let contextEligible: boolean;
+  beforeEach(async () => {
+    root = mkdtempSync(join(tmpdir(), 'sapilume-openclaw-plugin-')); dataDir = join(root, 'data'); installationIdPath = join(root, 'plugin', OPENCLAW_INSTALLATION_ID_FILENAME);
+    mkdirSync(dataDir, { recursive: true }); mkdirSync(join(root, 'plugin'), { recursive: true }); writeFileSync(installationIdPath, `${INSTALLATION_ID}\n`);
+    calls = []; captureEligible = false; contextEligible = false;
+    server = createServer((request, response) => {
+      if (request.url === '/health/live') { response.writeHead(200).end(JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' })); return; }
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk)); request.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as unknown; calls.push({ path: request.url ?? '', body }); response.setHeader('content-type', 'application/json');
+        if (request.url === '/internal/v2/connector/bootstrap') { response.end(JSON.stringify({ contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'CONNECTED', reasonCode: null, bindingKeychainAccount: 'binding-account', sessionGeneration: 1, preference: 'enabled' })); return; }
+        if (request.url === '/internal/v2/connector/preflight') { response.end(JSON.stringify({ contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: captureEligible || contextEligible ? 'ELIGIBLE' : 'DATA_USE_DENIED', captureEligible, contextEligible, captureGeneration: captureEligible ? 1 : null, contextGeneration: contextEligible ? 1 : null, deletionGeneration: 0, userAction: null })); return; }
+        if (request.url === '/internal/v2/connector/context') { response.end(JSON.stringify({ contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'PREPARED', contextText: 'frozen OpenClaw Context', contextPackIdentity: 'pack-1', runId: 'context-run', explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: ['INCLUDED'] } })); return; }
+        if (request.url === '/internal/v2/connector/events') { response.end(JSON.stringify({ contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'ACCEPTED', inboxId: 'inbox-1', stopCycle: null })); return; }
+        if (request.url === '/internal/v2/connector/session-ended') { response.end(JSON.stringify({ contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'ENDED' })); return; }
+        response.writeHead(404).end();
+      });
+    });
+    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen)); port = (server.address() as AddressInfo).port;
+    writeFileSync(join(dataDir, 'control-center.runtime.json'), JSON.stringify({ schemaVersion: 2, runtimeId: 'runtime-1', installationId: 'installation-1', bootstrapCredentialAccount: 'bootstrap-account', pid: process.pid, port, canonicalUrl: `http://sapilume-test.localhost:${port}/`, startedAtMs: Date.now() }));
+  });
+  afterEach(async () => { await new Promise<void>((resolveClose) => server.close(() => resolveClose())); rmSync(root, { recursive: true, force: true }); });
+  function extension() { return createSapilumeOpenClawPlugin({ bridgeEnvironment: { dataDir, installationIdPath, credentialReader: (service) => Promise.resolve(service.includes('agent-binding') ? BINDING : BOOTSTRAP), bridgeRequestId: () => 'openclaw-bridge-request' } }); }
+  function api() {
+    const handlers: Record<string, ((event: never, context: never) => Promise<unknown>) | undefined> = {};
+    return { handlers, on(name: string, handler: (event: never, context: never) => Promise<unknown>) { handlers[name] = handler; } };
+  }
+
+  it('preflights before reading the native prompt, captures the terminal agent_end, and injects same-turn Context', async () => {
+    captureEligible = true; contextEligible = true; const host = api(); extension().register(host as never);
+    let promptReads = 0;
+    const prepared = await host.handlers['agent_turn_prepare']?.({ get prompt() { promptReads += 1; return 'private OpenClaw prompt'; }, sessionKey: 'agent:main:channel', runId: 'run-1' } as never, { sessionKey: 'agent:main:channel', runId: 'run-1' } as never);
+    expect(promptReads).toBe(1); expect(prepared).toEqual({ appendContext: 'frozen OpenClaw Context' });
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight', '/internal/v2/connector/context', '/internal/v2/connector/events']);
+    expect(JSON.stringify(calls[1]?.body)).not.toContain('private OpenClaw prompt');
+    await host.handlers['agent_end']?.({ sessionKey: 'agent:main:channel', runId: 'run-1', success: true, messages: [{ role: 'user', content: 'private OpenClaw prompt' }, { role: 'assistant', content: [{ type: 'text', text: 'native terminal answer' }] }] } as never, { sessionKey: 'agent:main:channel', runId: 'run-1' } as never);
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/events').map((call) => call.body)).toEqual(expect.arrayContaining([expect.objectContaining({ nativeTurnId: 'run-1', eventKind: 'ASSISTANT_STOP_OBSERVED', payload: 'native terminal answer', finality: 'TERMINAL' })]));
+  });
+
+  it('does not read a denied prompt, does not correlate a mismatched terminal event, and closes only an exact session', async () => {
+    const host = api(); extension().register(host as never); let reads = 0;
+    await host.handlers['agent_turn_prepare']?.({ get prompt() { reads += 1; return 'never read'; }, sessionKey: 'agent:main:channel', runId: 'run-1' } as never, { sessionKey: 'agent:main:channel', runId: 'run-1' } as never);
+    expect(reads).toBe(0);
+    captureEligible = true;
+    await host.handlers['agent_turn_prepare']?.({ prompt: 'permitted', sessionKey: 'agent:main:channel', runId: 'run-2' } as never, { sessionKey: 'agent:main:channel', runId: 'run-2' } as never);
+    await host.handlers['agent_end']?.({ sessionKey: 'agent:other:channel', runId: 'run-2', success: true, messages: [{ role: 'assistant', content: 'must not capture' }] } as never, { sessionKey: 'agent:other:channel', runId: 'run-2' } as never);
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/events')).toHaveLength(1);
+    await host.handlers['session_end']?.({ sessionKey: 'agent:main:channel', reason: 'native end' } as never, { sessionKey: 'agent:main:channel' } as never);
+    expect(calls.at(-1)?.path).toBe('/internal/v2/connector/session-ended');
+  });
+
+  it('rejects malformed installation identity without falling back to a profile path', () => {
+    writeFileSync(installationIdPath, 'not-a-sapilume-id\n');
+    expect(() => readOpenClawInstallationId(installationIdPath)).toThrow('OpenClaw plugin installation identity is invalid');
+  });
+
+  it('rechecks Context eligibility on a repeated public prepare hook and never captures an opaque terminal message', async () => {
+    captureEligible = true; contextEligible = true; const host = api(); extension().register(host as never);
+    const event = { prompt: [{ type: 'text', text: 'repeatable native prompt' }], sessionKey: 'agent:main:channel', runId: 'run-repeat' } as never;
+    const context = { sessionKey: 'agent:main:channel', runId: 'run-repeat' } as never;
+    await expect(host.handlers['agent_turn_prepare']?.(event, context)).resolves.toEqual({ appendContext: 'frozen OpenClaw Context' });
+    await expect(host.handlers['agent_turn_prepare']?.(event, context)).resolves.toEqual({ appendContext: 'frozen OpenClaw Context' });
+    contextEligible = false;
+    await expect(host.handlers['agent_turn_prepare']?.(event, context)).resolves.toBeUndefined();
+    await host.handlers['agent_end']?.({ sessionKey: 'agent:main:channel', runId: 'run-repeat', success: true, messages: [{ role: 'assistant', content: [{ type: 'tool' }] }] } as never, context);
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/events')).toHaveLength(1);
+  });
+
+  it('fails closed for conflicting hook identities, an opaque prompt, and unsuccessful terminal completion', async () => {
+    captureEligible = true; const host = api(); extension().register(host as never);
+    let reads = 0;
+    await host.handlers['agent_turn_prepare']?.({ get prompt() { reads += 1; return 'must not read'; }, sessionKey: 'agent:one:channel', runId: 'run-conflict' } as never, { sessionKey: 'agent:two:channel', runId: 'run-conflict' } as never);
+    expect(reads).toBe(0);
+    const context = { sessionKey: 'agent:main:channel', runId: 'run-opaque' } as never;
+    await host.handlers['agent_turn_prepare']?.({ prompt: [{ type: 'tool' }], sessionKey: 'agent:main:channel', runId: 'run-opaque' } as never, context);
+    await host.handlers['agent_turn_prepare']?.({ prompt: 'accepted', sessionKey: 'agent:main:channel', runId: 'run-unsuccessful' } as never, { sessionKey: 'agent:main:channel', runId: 'run-unsuccessful' } as never);
+    await host.handlers['agent_end']?.({ sessionKey: 'agent:main:channel', runId: 'run-unsuccessful', success: false, messages: [{ role: 'assistant', content: 'must not capture' }] } as never, { sessionKey: 'agent:main:channel', runId: 'run-unsuccessful' } as never);
+    await host.handlers['session_end']?.({ sessionKey: 'agent:one:channel' } as never, { sessionKey: 'agent:two:channel' } as never);
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/events')).toHaveLength(1);
+  });
+
+  it('records bridge failures as gaps without retaining content and derives its default identity from the canonical Sapilume data path', async () => {
+    const previousState = process.env['OPENCLAW_STATE_DIR']; const previousData = process.env['SAPILUME_DATA_DIR'];
+    process.env['OPENCLAW_STATE_DIR'] = join(root, 'state'); process.env['SAPILUME_DATA_DIR'] = dataDir;
+    expect(defaultOpenClawPluginBridgeEnvironment().installationIdPath).toBe(join(dataDir, 'agent-extensions', 'openclaw', OPENCLAW_INSTALLATION_ID_FILENAME));
+    if (previousState === undefined) delete process.env['OPENCLAW_STATE_DIR']; else process.env['OPENCLAW_STATE_DIR'] = previousState;
+    if (previousData === undefined) delete process.env['SAPILUME_DATA_DIR']; else process.env['SAPILUME_DATA_DIR'] = previousData;
+    captureEligible = true; const host = api(); extension().register(host as never); const context = { sessionKey: 'agent:main:channel', runId: 'run-failure' } as never;
+    await host.handlers['agent_turn_prepare']?.({ prompt: 'accepted before local identity failure', sessionKey: 'agent:main:channel', runId: 'run-failure' } as never, context);
+    writeFileSync(installationIdPath, 'invalid\n');
+    await host.handlers['agent_turn_prepare']?.({ prompt: 'must not be reread after local failure', sessionKey: 'agent:main:channel', runId: 'run-failure' } as never, context);
+    await host.handlers['agent_end']?.({ sessionKey: 'agent:main:channel', runId: 'run-failure', success: true, messages: [{ role: 'assistant', content: 'must not cross the bridge' }] } as never, context);
+    await host.handlers['session_end']?.({ sessionKey: 'agent:main:channel' } as never, { sessionKey: 'agent:main:channel' } as never);
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/events')).toHaveLength(2);
+  });
+
+  it('bounds process-local run coordination instead of retaining an unbounded second turn owner', async () => {
+    captureEligible = true; const host = api(); extension().register(host as never);
+    for (let index = 0; index < 128; index += 1) {
+      await host.handlers['agent_turn_prepare']?.({ prompt: `turn ${index}`, sessionKey: 'agent:main:channel', runId: `run-${index}` } as never, { sessionKey: 'agent:main:channel', runId: `run-${index}` } as never);
+    }
+    let reads = 0;
+    await host.handlers['agent_turn_prepare']?.({ get prompt() { reads += 1; return 'must not enter the map'; }, sessionKey: 'agent:main:channel', runId: 'run-overflow' } as never, { sessionKey: 'agent:main:channel', runId: 'run-overflow' } as never);
+    expect(reads).toBe(0);
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/events')).toHaveLength(128);
+  });
+});
