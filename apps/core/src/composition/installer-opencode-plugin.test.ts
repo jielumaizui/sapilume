@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CODEX_AGENT_TYPE, OPENCODE_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
-import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
+import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/platform-adapter.js';
 import {
   SapilumeInstaller,
   type CoreSupervision,
@@ -48,8 +48,8 @@ function makeLayout(): InstallLayout {
     clineBridgePluginPath: bridgeMainPath,
     openClawBridgePluginPath: bridgeMainPath,
     templatesDir: codexPluginTemplatesDir,
-    launcherLabel: 'com.sapilume.core',
-    launcherPlistPath: join(homeDir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist'),
+    coreServiceId: 'com.sapilume.core',
+    coreServiceDefinitionPath: join(homeDir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist'),
   };
 }
 
@@ -81,17 +81,18 @@ class FakeOpenCodePlugin implements OpenCodePluginInstallPort {
 function makePorts(layout: InstallLayout): InstallerPorts {
   let loaded = false;
   const launcher: CoreLauncher = {
-    plistPath: layout.launcherPlistPath,
-    label: layout.launcherLabel,
-    renderPlist: (descriptor: CoreLaunchDescriptor) => JSON.stringify(descriptor),
-    readInstalledPlist: () => (loaded ? '{}' : null),
+    definitionPath: layout.coreServiceDefinitionPath,
+    serviceId: layout.coreServiceId,
+    renderDefinition: (descriptor: CoreLaunchDescriptor) => JSON.stringify(descriptor),
+    readInstalledDefinition: () => (loaded ? '{}' : null),
     install: async () => { loaded = true; },
     kickstart: async () => {},
     unload: async () => { loaded = false; },
-    removePlist: () => { loaded = false; },
+    removeDefinition: () => { loaded = false; },
     uninstall: async () => { loaded = false; },
     isLoaded: async () => loaded,
     loadedPid: async () => (loaded ? 4242 : null),
+    uninstallRecoveryAction: () => 'remove test core service',
   };
   const pluginInstaller: PluginInstallPort = {
     agentType: CODEX_AGENT_TYPE,

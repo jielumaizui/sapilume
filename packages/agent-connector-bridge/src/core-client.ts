@@ -25,13 +25,17 @@ import {
   type AgentConnectorStatusResponse,
 } from '@sapilume/contracts/agent-connector-contract';
 import {
-  CORE_LAUNCH_AGENT_LABEL,
   CORE_UNINSTALL_MARKER_FILENAME,
   CoreLivenessPayloadSchema,
   RUNTIME_DESCRIPTOR_FILENAME,
   RuntimeDescriptorSchema,
   type RuntimeDescriptor,
 } from '@sapilume/contracts/runtime-descriptor';
+import {
+  defaultMacosCoreServiceLocation,
+  MacosCoreService,
+  ProcessLaunchctlRunner,
+} from './macos-core-service.js';
 import {
   assertNonSymlinkDirectory,
   readUtf8RegularFileNoFollow,
@@ -435,32 +439,14 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 }
 
-function defaultLaunchAgentPlistPath(): string {
-  return join(homedir(), 'Library', 'LaunchAgents', `${CORE_LAUNCH_AGENT_LABEL}.plist`);
-}
+const MACOS_CORE_SERVICE_WAKE_TIMEOUT_MS = 6_000;
 
-function runLaunchctl(args: string[]): Promise<void> {
-  return new Promise((resolveRun, rejectRun) => {
-    execFile('launchctl', args, (error) => error ? rejectRun(error) : resolveRun());
-  });
-}
-
-async function kickstartViaLaunchAgent(plistPath: string): Promise<boolean> {
-  if (!existsSync(plistPath)) return false;
-  const domain = `gui/${process.getuid?.() ?? 501}`;
-  try {
-    await runLaunchctl(['kickstart', '-k', `${domain}/${CORE_LAUNCH_AGENT_LABEL}`]);
-  } catch (kickstartError) {
-    try {
-      await runLaunchctl(['bootstrap', domain, plistPath]);
-    } catch (bootstrapError) {
-      throw new CoreClientError(
-        'CORE_LAUNCH_AGENT_START_FAILED',
-        `launchctl could neither kickstart nor bootstrap the managed core: ${String(kickstartError)}; ${String(bootstrapError)}`,
-      );
-    }
-  }
-  return true;
+function macosCoreService(definitionPath?: string): MacosCoreService {
+  const defaultLocation = defaultMacosCoreServiceLocation();
+  return new MacosCoreService(
+    definitionPath === undefined ? defaultLocation : { ...defaultLocation, definitionPath },
+    new ProcessLaunchctlRunner(MACOS_CORE_SERVICE_WAKE_TIMEOUT_MS),
+  );
 }
 
 /**
@@ -468,7 +454,7 @@ async function kickstartViaLaunchAgent(plistPath: string): Promise<boolean> {
  * supplies its own lifecycle controller instead of emulating launchd.
  */
 export async function withMacosCoreKickstart<T>(
-  options: { dataDir: string; launchAgentPlistPath?: string | undefined },
+  options: { dataDir: string; coreServiceDefinitionPath?: string | undefined },
   operation: () => Promise<T>,
 ): Promise<T> {
   try {
@@ -490,8 +476,16 @@ export async function withMacosCoreKickstart<T>(
   if (existsSync(join(options.dataDir, CORE_UNINSTALL_MARKER_FILENAME))) {
     throw new CoreClientError('CORE_UNINSTALL_IN_PROGRESS', 'Sapilume uninstall owns core shutdown');
   }
-  if (!(await kickstartViaLaunchAgent(options.launchAgentPlistPath ?? defaultLaunchAgentPlistPath()))) {
-    throw new CoreClientError('CORE_LAUNCH_AGENT_MISSING', 'Sapilume core auto-start requires its installed LaunchAgent');
+  try {
+    if (!(await macosCoreService(options.coreServiceDefinitionPath).activateExisting())) {
+      throw new CoreClientError('CORE_LAUNCH_AGENT_MISSING', 'Sapilume core auto-start requires its installed Core service');
+    }
+  } catch (error) {
+    if (error instanceof CoreClientError) throw error;
+    throw new CoreClientError(
+      'CORE_LAUNCH_AGENT_START_FAILED',
+      `the managed Core service could not start: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
   const deadline = Date.now() + KICKSTART_WAIT_TIMEOUT_MS;
   while (Date.now() < deadline) {
@@ -511,7 +505,7 @@ export async function withMacosCoreKickstart<T>(
  * reports the managed Core's actual reachability instead.
  */
 export function withDesktopCoreAvailability<T>(
-  options: { dataDir: string; launchAgentPlistPath?: string | undefined },
+  options: { dataDir: string; coreServiceDefinitionPath?: string | undefined },
   operation: () => Promise<T>,
 ): Promise<T> {
   return process.platform === 'darwin'

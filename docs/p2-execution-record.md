@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（当前 P2 详细设计、实施计划与完整执行交接），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_05_CURRENT_AGENT_CATALOG_CLEANUP_CLOSED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_06A_PLATFORM_OWNER_CONVERGENCE_CLOSED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 ## P2-01A：DataUseScopeV2 + SourceRepresentation/parser registry + text/Markdown
 
@@ -1056,3 +1056,24 @@ standing：`P2_05_CURRENT_AGENT_CATALOG_CLEANUP_CLOSED / NEXT_SLICE_NOT_STARTED 
 
 - 测试先以六项当前目录的红灯证明旧 catalog 仍存在，随后由 catalog/registry future-provider contract、root composition、directory、credential ownership 与 boundary tests 共同复验；完整 build/typecheck/test、standing、invariant/adverse/mutation 与差异清单在本切片提交前重跑。
 - 未读取真实用户内容或当前 Agent profile/hook/plugin/MCP，未触及 Keychain、LaunchAgent/Windows startup、actual reset、真实远程内容、macOS/Windows-real、cutover、release 或 push。下一依赖切片保持 P2-06A。
+
+## P2-06A：平台 owner 收敛
+
+standing：`P2_06A_PLATFORM_OWNER_CONVERGENCE_CLOSED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
+
+### 冻结分母、根因与唯一 owner
+
+- 分母固定为 Core CLI/root composition、install layout/installer、macOS platform、bridge Core wake-up、Codex/Claude Code/OpenCode 的 layout consumer 与所有公开 package export 的 focused-test source resolution。剩余范围也被显式枚举：Windows 整机 lifecycle、portable、upgrade、diagnostics、`InstallationLifecycleStore`、`PackageTrustPolicyV1` 与 `SecurityDescriptorPolicyV1` 均尚未实现，不能通过本次收敛代签。
+- 共同根因是同一 macOS Core service 被三个层级分别定义：Core 直接构造 `MacosPlatformAdapter`/launcher，bridge 直接计算 LaunchAgents plist 并运行 `launchctl`，三类 connector 又向 bridge 注入同一个路径。这个结构使默认位置、启动语义和 no-follow 文件边界可能漂移，也让通用 Core port 错把 macOS 当合同。
+- `packages/agent-connector-bridge/src/core-service.ts` 现在是唯一的通用 Core service contract；`macos-core-service.ts` 是唯一 macOS 原生 owner，负责 canonical location、root-anchored no-follow definition read/write/remove、exact-content delete 与 `launchctl` lifecycle。`MacosPlatformAdapter` 只在自己的 platform seam 中装配该 owner；`main.ts`/`root.ts` 只选择显式 platform capability，bridge 只请求已安装 service 的 wake-up，不能创建第二个 service。
+
+### 删除账、行为与验证
+
+- 同提交删除旧 `apps/core/src/platform/macos-launcher.ts`、Core 的直接 `MacosPlatformAdapter`/launcher/process-runner 构造、bridge 的默认 plist 路径/`launchctl` helper，以及 Codex/Claude Code/OpenCode 各自传递的 `launchAgentPlistPath`。没有保留双路径、fallback、wrapper 或旧 `CORE_LAUNCHER_LABEL` alias。
+- 新增 owner/consumer 测试先验证 symlinked service definition 被拒绝、非精确内容不能删除、bridge 只能 kickstart 已存在 definition 且 fallback bootstrap 仍走同一 owner；architecture gate 断言默认 macOS service location 与 `launchctl` 生产调用各只存在一个位置，Core composition 不可再直连 macOS implementation。新 public subpath 同步登记到唯一 Vitest source-alias registry，focused tests 不依赖 `dist`。
+- `pnpm build && pnpm test` 通过：Core `996 passed / 9 skipped`、Control Center `149 passed`；Control Center 启动 bundle `448,575` raw / `139,409` gzip bytes，仍通过预算门。严格 typecheck、P2-06A focused owner/consumer `58/58` 与静态 global invariant 已通过；完整 adverse/mutation 复跑见本切片最终门。
+
+### 未执行边界与下一切片
+
+- 没有读取或修改当前用户 Agent profile/hook/plugin/MCP、Keychain、LaunchAgent/Windows startup；没有运行 macOS-real、Windows-real、actual reset、真实远程内容、真实用户内容 Agent effect、portable restore、cutover、release 或 push。P2-06A 的合成文件路径全部为测试临时目录。
+- 下一依赖切片为 P2-06B：Windows 整机 Core lifecycle。它必须用独立 Win10/11 × x64/ARM64 native owner、完整 credential/startup/file security 和 remote CI 交付；macOS service、PowerShell wrapper 或 fail-open fallback 都不能充当实现。portable、upgrade、diagnostics 及其 trust/lifecycle owner 保持后续独立切片。

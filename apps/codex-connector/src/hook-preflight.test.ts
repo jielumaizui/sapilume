@@ -178,7 +178,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
       dataDir,
       codexHome,
       // Keep kickstart tests off the machine's real LaunchAgent.
-      launchAgentPlistPath: join(dir, 'no-such-agent.plist'),
+      coreServiceDefinitionPath: join(dir, 'no-such-agent.plist'),
       credentialReader: (service, _account) =>
         Promise.resolve(
           service.includes('agent-binding') ? BINDING_SECRET : BINDING_CREDENTIAL,

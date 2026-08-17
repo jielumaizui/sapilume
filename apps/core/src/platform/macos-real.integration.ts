@@ -9,10 +9,10 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  MacosCoreLauncher,
+  MacosCoreService,
   ProcessLaunchctlRunner,
-  type CoreLaunchDescriptor,
-} from './macos-launcher.js';
+} from '@sapilume/agent-connector-bridge/macos-core-service';
+import type { CoreLaunchDescriptor } from './platform-adapter.js';
 import {
   MacosSecureCredentialStore,
   ProcessSecurityCommandRunner,
@@ -119,11 +119,11 @@ describe.skipIf(process.platform !== 'darwin')(
 );
 
 describe.skipIf(process.platform !== 'darwin')(
-  'MacosCoreLauncher (explicit real launchd test label)',
+  'MacosCoreService (explicit real launchd test label)',
   () => {
     const runner = new ProcessLaunchctlRunner(10_000);
     const plistPath = join(tempRoot, 'Library', 'LaunchAgents', `${launcherLabel}.plist`);
-    const launcher = new MacosCoreLauncher({ plistPath, label: launcherLabel }, runner, uid);
+    const launcher = new MacosCoreService({ definitionPath: plistPath, serviceId: launcherLabel }, runner, uid);
     const stub = join(tempRoot, 'stub.js');
 
     function descriptor(): CoreLaunchDescriptor {
@@ -172,7 +172,7 @@ describe.skipIf(process.platform !== 'darwin')(
         return secondPid !== undefined && secondPid !== firstPid;
       }, 15_000);
 
-      await launcher.uninstall();
+      await launcher.uninstall(descriptor());
       await waitFor(() => launcher.isLoaded().then((loaded) => !loaded), 10_000);
       expect(readFileOrNull(plistPath)).toBeNull();
       await waitFor(() => {

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CLAUDE_CODE_AGENT_TYPE, CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
-import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
+import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/platform-adapter.js';
 import {
   InstallerUninstallIncomplete,
   SapilumeInstaller,
@@ -50,8 +50,8 @@ function makeLayout(): InstallLayout {
     clineBridgePluginPath: bridgeMainPath,
     openClawBridgePluginPath: bridgeMainPath,
     templatesDir: codexPluginTemplatesDir,
-    launcherLabel: 'com.sapilume.core',
-    launcherPlistPath: join(homeDir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist'),
+    coreServiceId: 'com.sapilume.core',
+    coreServiceDefinitionPath: join(homeDir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist'),
   };
 }
 
@@ -82,17 +82,18 @@ class FakeClaudeCodeHooks implements ClaudeCodeHookInstallPort {
 function makePorts(layout: InstallLayout): InstallerPorts {
   let installedPlist: string | null = null;
   const launcher: CoreLauncher = {
-    plistPath: layout.launcherPlistPath,
-    label: layout.launcherLabel,
-    renderPlist: (descriptor: CoreLaunchDescriptor) => JSON.stringify(descriptor),
-    readInstalledPlist: () => installedPlist,
+    definitionPath: layout.coreServiceDefinitionPath,
+    serviceId: layout.coreServiceId,
+    renderDefinition: (descriptor: CoreLaunchDescriptor) => JSON.stringify(descriptor),
+    readInstalledDefinition: () => installedPlist,
     install: async (descriptor) => { installedPlist = JSON.stringify(descriptor); },
     kickstart: async () => {},
     unload: async () => { installedPlist = null; },
-    removePlist: () => { installedPlist = null; },
+    removeDefinition: () => { installedPlist = null; },
     uninstall: async () => { installedPlist = null; },
     isLoaded: async () => installedPlist !== null,
     loadedPid: async () => installedPlist === null ? null : 4242,
+    uninstallRecoveryAction: () => 'remove test core service',
   };
   const pluginInstaller: PluginInstallPort = {
     agentType: CODEX_AGENT_TYPE,

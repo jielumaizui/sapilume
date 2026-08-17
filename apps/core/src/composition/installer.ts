@@ -4,9 +4,8 @@ import { CORE_UNINSTALL_MARKER_FILENAME } from '@sapilume/contracts/runtime-desc
 import { config } from '../config.js';
 import { verifyCoreLiveness } from '../support/core-liveness.js';
 import { cleanupAndRethrow } from '../support/resource-cleanup.js';
-import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import type { CoreLaunchDescriptor, CoreLauncher, SecureCredentialStore } from '../platform/platform-adapter.js';
 import type { AgentTypeId } from '../modules/user-control/user-control-contract.js';
-import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
 import {
   CODEX_MARKETPLACE_NAME,
   CODEX_PLUGIN_ID,
@@ -351,9 +350,9 @@ export class SapilumeInstaller {
   private launchAgentEntry(action: string): ExternalChangeEntry {
     return {
       kind: 'core-launch-agent',
-      objectRef: this.layout.launcherPlistPath,
+      objectRef: this.ports.launcher.definitionPath,
       action,
-      revertAction: `launchctl bootout gui/$UID/${this.layout.launcherLabel} && rm ${this.layout.launcherPlistPath}`,
+      revertAction: this.ports.launcher.uninstallRecoveryAction(),
     };
   }
 
@@ -473,7 +472,7 @@ export class SapilumeInstaller {
       await this.ports.launcher.install(this.launchDescriptor());
       inventory.upsert(
         this.launchAgentEntry(
-          `plist written and loaded via launchctl bootstrap (label ${this.layout.launcherLabel})`,
+          `managed core service definition installed (${this.ports.launcher.serviceId})`,
         ),
       );
     });
@@ -545,15 +544,15 @@ export class SapilumeInstaller {
     inventory.upsert(this.launchAgentEntry('LaunchAgent repair started; the object may already exist'));
     let launcherReinstalled = false;
     await this.step('core-launch-agent', 'Resolve the reported launchctl error, then re-run `sapilume repair`.', async () => {
-      const rendered = this.ports.launcher.renderPlist(this.launchDescriptor());
-      const installed = this.ports.launcher.readInstalledPlist();
+      const rendered = this.ports.launcher.renderDefinition(this.launchDescriptor());
+      const installed = this.ports.launcher.readInstalledDefinition();
       if (installed !== rendered || !(await this.ports.launcher.isLoaded())) {
         await this.ports.launcher.install(this.launchDescriptor());
         launcherReinstalled = true;
       }
       inventory.upsert(
         this.launchAgentEntry(
-          `plist verified or rewritten; service loaded via launchctl (label ${this.layout.launcherLabel})`,
+          `managed core service definition verified or rewritten (${this.ports.launcher.serviceId})`,
         ),
       );
     });
@@ -579,7 +578,7 @@ export class SapilumeInstaller {
         await this.assertLauncherOwnsCore();
         inventory.upsert(
           this.launchAgentEntry(
-            `plist verified or rewritten; repaired runtime activated and healthy under launchctl (label ${this.layout.launcherLabel})`,
+            `managed core service repaired runtime is healthy (${this.ports.launcher.serviceId})`,
           ),
         );
       },
@@ -626,7 +625,7 @@ export class SapilumeInstaller {
       failures.push({
         step: 'core-launch-agent',
         message: error instanceof Error ? error.message : String(error),
-        recoveryAction: `launchctl bootout gui/$UID/${this.layout.launcherLabel} && rm ${this.layout.launcherPlistPath}`,
+        recoveryAction: this.ports.launcher.uninstallRecoveryAction(),
       });
     }
     // Only when the LaunchAgent is actually gone do we wait for the process
@@ -644,11 +643,11 @@ export class SapilumeInstaller {
       if (!failures.some((failure) => failure.step === 'core-stop')) {
         try {
           if (await this.ports.launcher.isLoaded()) {
-            throw new Error(`launchd still reports ${this.layout.launcherLabel} as loaded`);
+            throw new Error(`managed core service ${this.ports.launcher.serviceId} is still loaded`);
           }
-          this.ports.launcher.removePlist();
-          if (this.ports.launcher.readInstalledPlist() !== null) {
-            throw new Error(`LaunchAgent plist still exists at ${this.layout.launcherPlistPath}`);
+          this.ports.launcher.removeDefinition(this.launchDescriptor());
+          if (this.ports.launcher.readInstalledDefinition() !== null) {
+            throw new Error(`managed core service definition still exists at ${this.ports.launcher.definitionPath}`);
           }
           // The inventory entry is removed only after all three facts hold:
           // launchd unloaded, exact pid exited, and plist absent.
@@ -657,7 +656,7 @@ export class SapilumeInstaller {
           failures.push({
             step: 'core-launch-agent',
             message: error instanceof Error ? error.message : String(error),
-            recoveryAction: `rm ${this.layout.launcherPlistPath}`,
+            recoveryAction: this.ports.launcher.uninstallRecoveryAction(),
           });
         }
       }

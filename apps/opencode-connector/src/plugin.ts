@@ -12,7 +12,6 @@ import {
   OPENCODE_INSTALLATION_ID_FILENAME,
   OPENCODE_INSTALLATION_ID_PATTERN,
 } from '@sapilume/contracts/opencode-connector-extension-contract';
-import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
 import {
   AgentConnectorCoreClient,
   CoreClientError,
@@ -45,7 +44,7 @@ const MAX_VISIBLE_MESSAGE_PARTS = 4_096;
 export interface OpenCodePluginBridgeEnvironment {
   readonly dataDir: string;
   readonly installationIdPath: string;
-  readonly launchAgentPlistPath?: string | undefined;
+  readonly coreServiceDefinitionPath?: string | undefined;
   readonly credentialReader?: CredentialReader | undefined;
   readonly bridgeRequestId: () => string;
 }
@@ -119,14 +118,10 @@ function defaultOpenCodeConfigDir(): string {
 }
 
 export function defaultOpenCodePluginBridgeEnvironment(): OpenCodePluginBridgeEnvironment {
-  const home = homedir();
   const configDir = defaultOpenCodeConfigDir();
   return {
     dataDir: process.env['SAPILUME_DATA_DIR'] ?? defaultConnectorDataDir(),
     installationIdPath: join(configDir, 'plugins', OPENCODE_INSTALLATION_ID_FILENAME),
-    ...(process.platform === 'darwin'
-      ? { launchAgentPlistPath: join(home, 'Library', 'LaunchAgents', `${CORE_LAUNCH_AGENT_LABEL}.plist`) }
-      : {}),
     bridgeRequestId: randomUUID,
   };
 }
@@ -161,7 +156,7 @@ async function withAvailableCore<T>(
 ): Promise<T> {
   return withDesktopCoreAvailability({
     dataDir: environment.dataDir,
-    launchAgentPlistPath: environment.launchAgentPlistPath,
+    coreServiceDefinitionPath: environment.coreServiceDefinitionPath,
   }, operation);
 }
 

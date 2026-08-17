@@ -155,7 +155,7 @@ describe('Claude Code Hook bridge', () => {
     return {
       dataDir,
       claudeDir,
-      launchAgentPlistPath: join(root, 'absent.plist'),
+      coreServiceDefinitionPath: join(root, 'absent.plist'),
       credentialReader,
       bridgeRequestId: 'bridge-request-1',
     };

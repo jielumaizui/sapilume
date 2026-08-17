@@ -8,6 +8,14 @@
       "types": "./src/core-client.ts",
       "import": "./dist/core-client.js"
     },
+    "./core-service": {
+      "types": "./src/core-service.ts",
+      "import": "./dist/core-service.js"
+    },
+    "./macos-core-service": {
+      "types": "./src/macos-core-service.ts",
+      "import": "./dist/macos-core-service.js"
+    },
     "./gap-diagnostics": {
       "types": "./src/gap-diagnostics.ts",
       "import": "./dist/gap-diagnostics.js"

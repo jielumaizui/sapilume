@@ -11,7 +11,6 @@ import {
   CLAUDE_CODE_INSTALLATION_ID_FILENAME,
   CLAUDE_CODE_INSTALLATION_ID_PATTERN,
 } from '@sapilume/contracts/claude-code-connector-extension-contract';
-import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
 import {
   AgentConnectorCoreClient,
   CoreClientError,
@@ -63,19 +62,15 @@ function readStdinBounded(maxBytes: number): Promise<string> {
 export interface ClaudeCodeHookBridgeEnvironment {
   readonly dataDir: string;
   readonly claudeDir: string;
-  readonly launchAgentPlistPath?: string | undefined;
+  readonly coreServiceDefinitionPath?: string | undefined;
   readonly credentialReader?: CredentialReader | undefined;
   readonly bridgeRequestId: string;
 }
 
 export function defaultClaudeCodeHookBridgeEnvironment(): ClaudeCodeHookBridgeEnvironment {
-  const home = homedir();
   return {
     dataDir: process.env['SAPILUME_DATA_DIR'] ?? defaultConnectorDataDir(),
-    claudeDir: process.env['CLAUDE_CONFIG_DIR'] ?? join(home, '.claude'),
-    ...(process.platform === 'darwin'
-      ? { launchAgentPlistPath: join(home, 'Library', 'LaunchAgents', `${CORE_LAUNCH_AGENT_LABEL}.plist`) }
-      : {}),
+    claudeDir: process.env['CLAUDE_CONFIG_DIR'] ?? join(homedir(), '.claude'),
     bridgeRequestId: randomUUID(),
   };
 }
@@ -122,7 +117,7 @@ async function withAvailableCore<T>(
 ): Promise<T> {
   return withDesktopCoreAvailability({
     dataDir: environment.dataDir,
-    launchAgentPlistPath: environment.launchAgentPlistPath,
+    coreServiceDefinitionPath: environment.coreServiceDefinitionPath,
   }, operation);
 }
 

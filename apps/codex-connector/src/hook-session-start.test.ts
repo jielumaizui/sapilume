@@ -155,7 +155,7 @@ describe('hook bridge SessionStart handshake', () => {
       dataDir,
       codexHome,
       // Keep kickstart tests off the machine's real LaunchAgent.
-      launchAgentPlistPath: join(dir, 'no-such-agent.plist'),
+      coreServiceDefinitionPath: join(dir, 'no-such-agent.plist'),
       credentialReader: () => Promise.resolve(TEST_CREDENTIAL),
       hostProcessIdentityReader: () => ({
         pid: 300,
@@ -384,7 +384,7 @@ server.listen(${port}, '127.0.0.1', () => {
     try {
       await reportSessionStart(sessionStartEvent(), {
         ...environment(),
-        launchAgentPlistPath: plistPath,
+        coreServiceDefinitionPath: plistPath,
       });
     } finally {
       process.env['PATH'] = originalPath;
@@ -420,7 +420,7 @@ server.listen(${port}, '127.0.0.1', () => {
     await expect(
       reportSessionStart(sessionStartEvent(), {
         ...environment(),
-        launchAgentPlistPath: plistPath,
+        coreServiceDefinitionPath: plistPath,
       }),
     ).rejects.toMatchObject({ code: 'CORE_UNINSTALL_IN_PROGRESS' });
   });
@@ -446,7 +446,7 @@ server.listen(${port}, '127.0.0.1', () => {
       await expect(
         reportSessionStart(sessionStartEvent(), {
           ...environment(),
-          launchAgentPlistPath: plistPath,
+          coreServiceDefinitionPath: plistPath,
         }),
       ).rejects.toMatchObject({ code: 'CORE_LAUNCH_AGENT_START_FAILED' });
     } finally {

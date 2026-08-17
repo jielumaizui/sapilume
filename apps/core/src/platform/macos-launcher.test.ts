@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   LaunchctlFailed,
-  MacosCoreLauncher,
-  type CoreLaunchDescriptor,
+  MacosCoreService,
   type LaunchctlRunner,
-} from './macos-launcher.js';
+} from '@sapilume/agent-connector-bridge/macos-core-service';
+import type { CoreLaunchDescriptor } from './platform-adapter.js';
 
 const tempDirs: string[] = [];
 
@@ -58,15 +58,15 @@ class FakeRunner implements LaunchctlRunner {
   }
 }
 
-describe('MacosCoreLauncher plist rendering', () => {
+describe('MacosCoreService plist rendering', () => {
   it('renders label, absolute program arguments, environment and log paths', () => {
     const dir = makeDir();
     const runner = new FakeRunner();
-    const launcher = new MacosCoreLauncher(
-      { plistPath: join(dir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist'), label: 'com.sapilume.core' },
+    const launcher = new MacosCoreService(
+      { definitionPath: join(dir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist'), serviceId: 'com.sapilume.core' },
       runner,
     );
-    const plist = launcher.renderPlist(makeDescriptor(dir, '/opt/sapilume/core/dist/main.js'));
+    const plist = launcher.renderDefinition(makeDescriptor(dir, '/opt/sapilume/core/dist/main.js'));
     expect(plist).toContain('<string>com.sapilume.core</string>');
     expect(plist).toContain(`<string>${process.execPath}</string>`);
     expect(plist).toContain('<string>/opt/sapilume/core/dist/main.js</string>');
@@ -79,11 +79,11 @@ describe('MacosCoreLauncher plist rendering', () => {
 
   it('escapes XML-sensitive characters in paths', () => {
     const dir = makeDir();
-    const launcher = new MacosCoreLauncher(
-      { plistPath: join(dir, 'x.plist'), label: 'com.sapilume.core' },
+    const launcher = new MacosCoreService(
+      { definitionPath: join(dir, 'x.plist'), serviceId: 'com.sapilume.core' },
       new FakeRunner(),
     );
-    const plist = launcher.renderPlist({
+    const plist = launcher.renderDefinition({
       programArguments: ['/odd & <path>/node'],
       environment: { ODD: 'a<b"&c' },
       stdoutPath: '/tmp/out',
@@ -95,11 +95,11 @@ describe('MacosCoreLauncher plist rendering', () => {
 
   it('renders a valid plist with an empty environment (the production shape)', () => {
     const dir = makeDir();
-    const launcher = new MacosCoreLauncher(
-      { plistPath: join(dir, 'x.plist'), label: 'com.sapilume.core' },
+    const launcher = new MacosCoreService(
+      { definitionPath: join(dir, 'x.plist'), serviceId: 'com.sapilume.core' },
       new FakeRunner(),
     );
-    const plist = launcher.renderPlist({
+    const plist = launcher.renderDefinition({
       programArguments: [process.execPath, '/core/main.js', 'serve'],
       environment: {},
       stdoutPath: '/tmp/out',
@@ -111,13 +111,13 @@ describe('MacosCoreLauncher plist rendering', () => {
   });
 });
 
-describe('MacosCoreLauncher operations (fake launchctl)', () => {
+describe('MacosCoreService operations (fake launchctl)', () => {
   it('install writes the plist, replaces a prior load and bootstraps', async () => {
     const dir = makeDir();
     const plistPath = join(dir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist');
     const runner = new FakeRunner();
     runner.loaded = true; // a previous install is already loaded
-    const launcher = new MacosCoreLauncher({ plistPath, label: 'com.sapilume.core' }, runner);
+    const launcher = new MacosCoreService({ definitionPath: plistPath, serviceId: 'com.sapilume.core' }, runner);
     await launcher.install(makeDescriptor(dir, '/core/main.js'));
     expect(readFileSync(plistPath, 'utf8')).toContain('com.sapilume.core');
     const operations = runner.calls.map((args) => args[0]);
@@ -128,16 +128,17 @@ describe('MacosCoreLauncher operations (fake launchctl)', () => {
     const dir = makeDir();
     const plistPath = join(dir, 'com.sapilume.core.plist');
     const runner = new FakeRunner();
-    const launcher = new MacosCoreLauncher({ plistPath, label: 'com.sapilume.core' }, runner);
-    await launcher.install(makeDescriptor(dir, '/core/main.js'));
-    await launcher.uninstall();
+    const launcher = new MacosCoreService({ definitionPath: plistPath, serviceId: 'com.sapilume.core' }, runner);
+    const launchDescriptor = makeDescriptor(dir, '/core/main.js');
+    await launcher.install(launchDescriptor);
+    await launcher.uninstall(launchDescriptor);
     expect(runner.calls.map((args) => args[0])).toContain('bootout');
     expect(readFileSyncOrNull(plistPath)).toBeNull();
 
     // Second uninstall: nothing loaded, no plist — a no-op, not an error.
     runner.calls = [];
     runner.loaded = false;
-    await launcher.uninstall();
+    await launcher.uninstall(launchDescriptor);
     expect(runner.calls.map((args) => args[0])).toEqual(['print']);
   });
 
@@ -145,8 +146,8 @@ describe('MacosCoreLauncher operations (fake launchctl)', () => {
     const dir = makeDir();
     const runner = new FakeRunner();
     runner.failOn = 'print';
-    const launcher = new MacosCoreLauncher(
-      { plistPath: join(dir, 'x.plist'), label: 'com.sapilume.core' },
+    const launcher = new MacosCoreService(
+      { definitionPath: join(dir, 'x.plist'), serviceId: 'com.sapilume.core' },
       runner,
     );
     await expect(launcher.isLoaded()).rejects.toThrow(LaunchctlFailed);
@@ -156,8 +157,8 @@ describe('MacosCoreLauncher operations (fake launchctl)', () => {
     const dir = makeDir();
     const runner = new FakeRunner();
     runner.printOutput = 'gui/501/com.sapilume.core = {\n\tpid = 4242\n}';
-    const launcher = new MacosCoreLauncher(
-      { plistPath: join(dir, 'x.plist'), label: 'com.sapilume.core' },
+    const launcher = new MacosCoreService(
+      { definitionPath: join(dir, 'x.plist'), serviceId: 'com.sapilume.core' },
       runner,
     );
     runner.loaded = true;
@@ -169,7 +170,7 @@ describe('MacosCoreLauncher operations (fake launchctl)', () => {
   it('writes the plist with owner-only permissions', async () => {
     const dir = makeDir();
     const plistPath = join(dir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist');
-    const launcher = new MacosCoreLauncher({ plistPath, label: 'com.sapilume.core' }, new FakeRunner());
+    const launcher = new MacosCoreService({ definitionPath: plistPath, serviceId: 'com.sapilume.core' }, new FakeRunner());
     await launcher.install(makeDescriptor(dir, '/core/main.js'));
     expect(statSync(plistPath).mode & 0o777).toBe(0o600);
   });

@@ -9,7 +9,6 @@ import {
   type AgentConnectorPreflightResponse,
 } from '@sapilume/contracts/agent-connector-contract';
 import { type CodexHostProcessIdentity } from '@sapilume/contracts/codex-connector-extension-contract';
-import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
 import {
   CodexPayloadInvalid,
   deferCodexHookContent,
@@ -87,8 +86,8 @@ function readStdinBounded(maxBytes: number): Promise<string> {
 export interface HookBridgeEnvironment {
   readonly dataDir: string;
   readonly codexHome: string;
-  /** The installed LaunchAgent plist used for kickstart; absent paths disable auto-start. */
-  readonly launchAgentPlistPath?: string | undefined;
+  /** Test-only override of the Core-service definition; absent paths disable auto-start. */
+  readonly coreServiceDefinitionPath?: string | undefined;
   readonly credentialReader?: CredentialReader;
   /** Content-free exact identity of the Codex process that owns this Hook. */
   readonly hostProcessIdentityReader: () => CodexHostProcessIdentity | null;
@@ -100,12 +99,6 @@ export function defaultHookBridgeEnvironment(): HookBridgeEnvironment {
   return {
     dataDir: process.env['SAPILUME_DATA_DIR'] ?? defaultConnectorDataDir(),
     codexHome: process.env['CODEX_HOME'] ?? join(homedir(), '.codex'),
-    launchAgentPlistPath: join(
-      homedir(),
-      'Library',
-      'LaunchAgents',
-      `${CORE_LAUNCH_AGENT_LABEL}.plist`,
-    ),
     hostProcessIdentityReader: readCodexHostProcessIdentity,
     bridgeRequestId: randomUUID(),
   };
@@ -157,7 +150,7 @@ export async function reportSessionStart(
   return withDesktopCoreAvailability(
     {
       dataDir: environment.dataDir,
-      launchAgentPlistPath: environment.launchAgentPlistPath,
+      coreServiceDefinitionPath: environment.coreServiceDefinitionPath,
     },
     async () => {
       const client = await AgentConnectorCoreClient.connect({
@@ -216,7 +209,7 @@ export async function reportSessionEnd(
   await withDesktopCoreAvailability(
     {
       dataDir: environment.dataDir,
-      launchAgentPlistPath: environment.launchAgentPlistPath,
+      coreServiceDefinitionPath: environment.coreServiceDefinitionPath,
     },
     async () => {
       const client = await AgentConnectorCoreClient.connect({
@@ -249,7 +242,7 @@ async function reportSessionEndWatch(
   await withDesktopCoreAvailability(
     {
       dataDir: environment.dataDir,
-      launchAgentPlistPath: environment.launchAgentPlistPath,
+      coreServiceDefinitionPath: environment.coreServiceDefinitionPath,
     },
     async () => {
       const client = await CodexExtensionClient.connect({
@@ -347,7 +340,7 @@ export async function evaluateUserPrompt(
   return withDesktopCoreAvailability(
     {
       dataDir: environment.dataDir,
-      launchAgentPlistPath: environment.launchAgentPlistPath,
+      coreServiceDefinitionPath: environment.coreServiceDefinitionPath,
     },
     async () => {
       const client = await AgentConnectorCoreClient.connect({

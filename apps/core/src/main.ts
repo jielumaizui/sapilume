@@ -16,7 +16,7 @@ import {
   SapilumeInstaller,
   RuntimeFileCoreSupervision,
 } from './composition/installer.js';
-import { resolveInstallLayout, type InstallLayout } from './composition/install-layout.js';
+import { type InstallLayout } from './composition/install-layout.js';
 import {
   CodexPluginInstaller,
 } from './adapters/codex/codex-plugin-installer.js';
@@ -33,15 +33,18 @@ import { openClawInstallationIdForDataDir } from './adapters/openclaw/openclaw-p
 import { defaultOpenClawPluginRoot } from './adapters/openclaw/openclaw-paths.js';
 import { openCodeInstallationIdForDataDir, OPENCODE_PLUGIN_FILENAME } from './adapters/opencode/opencode-plugin-definition.js';
 import { CLAUDE_CODE_AGENT_TYPE, CLINE_AGENT_TYPE, CODEX_AGENT_TYPE, HERMES_AGENT_TYPE, OPENCODE_AGENT_TYPE, OPENCLAW_AGENT_TYPE } from './modules/user-control/agent-catalog.js';
-import { MacosCoreLauncher, ProcessLaunchctlRunner } from './platform/macos-launcher.js';
 import { config } from './config.js';
 import {
   startCore,
   type RunningCore,
   type StartCoreOptions,
 } from './composition/root.js';
-import { MacosPlatformAdapter } from './platform/macos-platform.js';
-import type { PlatformAdapter } from './platform/platform-adapter.js';
+import { createDefaultPlatformAdapter } from './platform/default-platform.js';
+import {
+  isInstallLifecyclePlatformAdapter,
+  type InstallLifecyclePlatformAdapter,
+  type PlatformAdapter,
+} from './platform/platform-adapter.js';
 import {
   agentBindingCredentialAccount,
   bootstrapCredentialAccount,
@@ -190,9 +193,9 @@ function usage(): string {
     '  sapilume open   [--data-dir DIR]',
     '  sapilume doctor [--data-dir DIR]',
     '  sapilume restore --backup FILE [--data-dir DIR]',
-    '  sapilume install [--data-dir DIR]    (macOS)',
-    '  sapilume repair [--data-dir DIR]     (macOS)',
-    '  sapilume uninstall [--data-dir DIR]  (macOS)',
+    '  sapilume install [--data-dir DIR]    (supported host platform)',
+    '  sapilume repair [--data-dir DIR]     (supported host platform)',
+    '  sapilume uninstall [--data-dir DIR]  (supported host platform)',
     '  sapilume dev reset-test-data --data-dir DIR --plan',
     '  sapilume dev reset-test-data --data-dir DIR --execute --plan-digest SHA256',
   ].join('\n');
@@ -206,7 +209,7 @@ export function executeServeCommand(
 }
 
 async function commandServe(flags: CliFlags): Promise<void> {
-  const core = await executeServeCommand(flags, new MacosPlatformAdapter());
+  const core = await executeServeCommand(flags, createDefaultPlatformAdapter());
   console.log(`Sapilume Control Center: ${core.url}`);
   const shutdown = createCoreShutdownHandler(core);
   process.on('SIGINT', shutdown);
@@ -254,13 +257,13 @@ export function executeOpenCommand(
 
 async function commandOpen(flags: CliFlags): Promise<void> {
   try {
-    const opened = await executeOpenCommand(flags, new MacosPlatformAdapter());
+    const opened = await executeOpenCommand(flags, createDefaultPlatformAdapter());
     console.log(`Opened ${opened.canonicalUrl}`);
   } catch (error) {
     // Opening needs a running core; when it fails, give the offline
     // diagnostics immediately instead of a bare error line.
     console.error(error instanceof Error ? error.message : String(error));
-    console.log(await executeDoctorCommand(flags, new MacosPlatformAdapter()));
+    console.log(await executeDoctorCommand(flags, createDefaultPlatformAdapter()));
     process.exit(1);
   }
 }
@@ -274,7 +277,7 @@ export async function executeDoctorCommand(
 }
 
 async function commandDoctor(flags: CliFlags): Promise<void> {
-  console.log(await executeDoctorCommand(flags, new MacosPlatformAdapter()));
+  console.log(await executeDoctorCommand(flags, createDefaultPlatformAdapter()));
 }
 
 export function executeRestoreCommand(
@@ -292,24 +295,25 @@ export function executeRestoreCommand(
 }
 
 /**
- * Core lifecycle ownership is currently a macOS LaunchAgent. Reject before
- * resolving the layout or constructing any installer so unsupported hosts
- * cannot mutate an Agent configuration and then fail at launchctl.
+ * Reject before resolving any layout or constructing an installer so an
+ * unsupported host cannot mutate an Agent configuration and then fail in a
+ * platform-specific startup command.
  */
-export function assertInstallLifecyclePlatformSupported(
-  runtimePlatform: NodeJS.Platform = process.platform,
-): void {
-  if (runtimePlatform !== 'darwin') {
+export function requireInstallLifecyclePlatform(
+  platform: PlatformAdapter,
+): InstallLifecyclePlatformAdapter {
+  if (!isInstallLifecyclePlatformAdapter(platform)) {
     throw new Error(
-      'SAPILUME_INSTALL_LIFECYCLE_UNSUPPORTED_PLATFORM: install, repair, and uninstall require macOS; no Agent configuration was changed.',
+      `SAPILUME_INSTALL_LIFECYCLE_UNSUPPORTED_PLATFORM: install, repair, and uninstall are unavailable on ${platform.kind}; no Agent configuration was changed.`,
     );
   }
+  return platform;
 }
 
 /** Builds the production installer for the resolved layout. */
 function buildInstaller(
   layout: InstallLayout,
-  platform: PlatformAdapter,
+  platform: InstallLifecyclePlatformAdapter,
 ): SapilumeInstaller {
   const claudeCodeHooks = new ClaudeCodeHookInstaller(layout.claudeCodeHome, {
     nodePath: layout.nodePath,
@@ -344,10 +348,7 @@ function buildInstaller(
     timeoutMs: config.codexCliMutationTimeoutMs.value,
   });
   return new SapilumeInstaller(layout, {
-    launcher: new MacosCoreLauncher(
-      { plistPath: layout.launcherPlistPath, label: layout.launcherLabel },
-      new ProcessLaunchctlRunner(config.launchctlTimeoutMs.value),
-    ),
+    launcher: platform.createCoreLauncher(layout),
     claudeCodeHooks: {
       agentType: CLAUDE_CODE_AGENT_TYPE,
       claudeDir: layout.claudeCodeHome,
@@ -413,26 +414,26 @@ export function executeInstallCommand(
   flags: CliFlags,
   platform: PlatformAdapter,
 ): Promise<void> {
-  assertInstallLifecyclePlatformSupported();
-  return buildInstaller(resolveInstallLayout(process.env, flags.dataDir), platform).install();
+  const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
+  return buildInstaller(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).install();
 }
 
 export function executeRepairCommand(flags: CliFlags, platform: PlatformAdapter): Promise<void> {
-  assertInstallLifecyclePlatformSupported();
-  return buildInstaller(resolveInstallLayout(process.env, flags.dataDir), platform).repair();
+  const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
+  return buildInstaller(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).repair();
 }
 
 export function executeUninstallCommand(
   flags: CliFlags,
   platform: PlatformAdapter,
 ): Promise<void> {
-  assertInstallLifecyclePlatformSupported();
-  return buildInstaller(resolveInstallLayout(process.env, flags.dataDir), platform).uninstall();
+  const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
+  return buildInstaller(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).uninstall();
 }
 
 async function commandRestore(flags: CliFlags): Promise<void> {
   try {
-    const result = await executeRestoreCommand(flags, new MacosPlatformAdapter());
+    const result = await executeRestoreCommand(flags, createDefaultPlatformAdapter());
     const when = new Date(result.backup.createdAtMs).toISOString();
     const inventory = result.backup.inventory;
     console.log(
@@ -479,7 +480,7 @@ function commandResetTestData(flags: CliFlags): void {
   if (dataDir === undefined || flags.resetMode === undefined) {
     throw new Error('reset-test-data flags were not validated');
   }
-  const platform = new MacosPlatformAdapter();
+  const platform = createDefaultPlatformAdapter();
   if (flags.resetMode === 'plan') {
     console.log(JSON.stringify(planTestDataReset({
       dataDir,
@@ -500,9 +501,8 @@ async function commandInstallLifecycle(
   command: 'install' | 'repair' | 'uninstall',
   flags: CliFlags,
 ): Promise<void> {
-  assertInstallLifecyclePlatformSupported();
-  const platform = new MacosPlatformAdapter();
-  const layout = resolveInstallLayout(process.env, flags.dataDir);
+  const platform = requireInstallLifecyclePlatform(createDefaultPlatformAdapter());
+  const layout = platform.resolveInstallLayout(process.env, flags.dataDir);
   console.log(formatInstallLifecycleTargets(command, layout));
   if (command === 'install') {
     await executeInstallCommand(flags, platform);
@@ -549,7 +549,7 @@ export function formatInstallLifecycleTargets(
     `- OpenCode profile: ${layout.openCodeConfigDir}`,
     `- OpenCode global plugin entry: ${join(layout.openCodeConfigDir, 'plugins', OPENCODE_PLUGIN_FILENAME)}`,
     `- OpenCode installation identity: ${join(layout.openCodeConfigDir, 'plugins', OPENCODE_INSTALLATION_ID_FILENAME)}`,
-    `- LaunchAgent: ${layout.launcherLabel} -> ${layout.launcherPlistPath}`,
+    `- Core service: ${layout.coreServiceId} -> ${layout.coreServiceDefinitionPath}`,
     `- Keychain ${bootstrapAction}: ${CONTROL_CENTER_BOOTSTRAP_SERVICE} / ${bootstrapAccount}`,
     `- Keychain ${bootstrapAction}: ${CONNECTOR_BOOTSTRAP_SERVICE} / ${bootstrapAccount}`,
     `- Keychain ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${bindingAccount}`,

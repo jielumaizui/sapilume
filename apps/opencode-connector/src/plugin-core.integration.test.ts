@@ -127,7 +127,7 @@ describe('OpenCode plugin with the real isolated Core', () => {
       bridgeEnvironment: {
         dataDir,
         installationIdPath,
-        launchAgentPlistPath: join(root, 'absent.plist'),
+        coreServiceDefinitionPath: join(root, 'absent.plist'),
         credentialReader: (service, account) => credentials.read(service, account),
         bridgeRequestId: () => 'opencode-core-bridge-request',
       },

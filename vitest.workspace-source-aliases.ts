@@ -42,6 +42,14 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
       'packages/agent-connector-bridge/src/core-client.ts',
     ],
     [
+      '@sapilume/agent-connector-bridge/core-service',
+      'packages/agent-connector-bridge/src/core-service.ts',
+    ],
+    [
+      '@sapilume/agent-connector-bridge/macos-core-service',
+      'packages/agent-connector-bridge/src/macos-core-service.ts',
+    ],
+    [
       '@sapilume/agent-connector-bridge/gap-diagnostics',
       'packages/agent-connector-bridge/src/gap-diagnostics.ts',
     ],

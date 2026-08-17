@@ -11,7 +11,7 @@ import { ProcessCodexCliRunner } from '../adapters/codex/codex-cli-process.js';
 import { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';
 import { CODEX_AGENT_TYPE, HERMES_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
-import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/macos-launcher.js';
+import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/platform-adapter.js';
 import {
   InstallerRuntimeInvalid,
   InstallerStepFailed,
@@ -71,14 +71,14 @@ function makeLayout(homeDir: string): InstallLayout {
     coreMainPath,
     bridgeMainPath,
     templatesDir: codexPluginTemplatesDir,
-    launcherLabel: 'com.sapilume.core',
-    launcherPlistPath: join(homeDir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist'),
+    coreServiceId: 'com.sapilume.core',
+    coreServiceDefinitionPath: join(homeDir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist'),
   };
 }
 
 class FakeLauncher implements CoreLauncher {
-  readonly plistPath: string;
-  readonly label = 'com.sapilume.core';
+  readonly definitionPath: string;
+  readonly serviceId = 'com.sapilume.core';
   calls: string[] = [];
   pid: number | null = null;
   private installed: string | null = null;
@@ -87,14 +87,14 @@ class FakeLauncher implements CoreLauncher {
   failOnUninstall: Error | null = null;
 
   constructor(homeDir: string) {
-    this.plistPath = join(homeDir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist');
+    this.definitionPath = join(homeDir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist');
   }
 
-  renderPlist(descriptor: CoreLaunchDescriptor): string {
+  renderDefinition(descriptor: CoreLaunchDescriptor): string {
     return JSON.stringify(descriptor);
   }
 
-  readInstalledPlist(): string | null {
+  readInstalledDefinition(): string | null {
     return this.installed;
   }
 
@@ -103,7 +103,7 @@ class FakeLauncher implements CoreLauncher {
     if (this.failOnInstall !== null) {
       return Promise.reject(this.failOnInstall);
     }
-    this.installed = this.renderPlist(descriptor);
+    this.installed = this.renderDefinition(descriptor);
     this.loaded = true;
     this.pid = 4242;
     return Promise.resolve();
@@ -124,8 +124,8 @@ class FakeLauncher implements CoreLauncher {
     return Promise.resolve();
   }
 
-  removePlist(): void {
-    this.calls.push('removePlist');
+  removeDefinition(): void {
+    this.calls.push('removeDefinition');
     this.installed = null;
   }
 
@@ -146,6 +146,10 @@ class FakeLauncher implements CoreLauncher {
 
   loadedPid(): Promise<number | null> {
     return Promise.resolve(this.pid);
+  }
+
+  uninstallRecoveryAction(): string {
+    return `launchctl bootout gui/$UID/${this.serviceId} && rm ${this.definitionPath}`;
   }
 
   /** Test escape hatch: simulate external drift of the installed plist. */
@@ -262,7 +266,7 @@ describe('SapilumeInstaller (fake ports)', () => {
     const ports = makePorts(homeDir);
     await new SapilumeInstaller(layout, ports).install();
 
-    const descriptor = JSON.parse(ports.launcher.readInstalledPlist() as string) as CoreLaunchDescriptor;
+    const descriptor = JSON.parse(ports.launcher.readInstalledDefinition() as string) as CoreLaunchDescriptor;
     expect(descriptor.programArguments).toEqual([
       process.execPath,
       layout.coreMainPath,
@@ -287,7 +291,7 @@ describe('SapilumeInstaller (fake ports)', () => {
       entries.find((entry) => entry.kind === 'codex-marketplace')?.revertAction,
     ).toContain('codex plugin marketplace remove sapilume-local');
     expect(entries.find((entry) => entry.kind === 'core-launch-agent')?.objectRef).toBe(
-      layout.launcherPlistPath,
+      layout.coreServiceDefinitionPath,
     );
     expect(
       entries.find((entry) => entry.kind === 'core-launch-agent')?.revertAction,
@@ -342,7 +346,7 @@ describe('SapilumeInstaller (fake ports)', () => {
 
     await installer.repair();
     expect(ports.launcher.calls).toContain('install');
-    expect(ports.launcher.readInstalledPlist()).toBe(ports.launcher.renderPlist(installer.launchDescriptor()));
+    expect(ports.launcher.readInstalledDefinition()).toBe(ports.launcher.renderDefinition(installer.launchDescriptor()));
     expect(ports.pluginInstaller.calls.filter((call) => call.startsWith('install')).length).toBe(2);
   });
 
@@ -500,7 +504,7 @@ describe('SapilumeInstaller (fake ports)', () => {
     expect(() =>
       inventory.upsert({
         kind: 'core-launch-agent',
-        objectRef: layout.launcherPlistPath,
+        objectRef: layout.coreServiceDefinitionPath,
         action: 'installed',
         revertAction: 'remove launch agent',
       }),
@@ -538,7 +542,7 @@ describe('SapilumeInstaller (fake ports)', () => {
 
     await installer.uninstall();
     expect(ports.launcher.calls).toContain('unload');
-    expect(ports.launcher.calls).toContain('removePlist');
+    expect(ports.launcher.calls).toContain('removeDefinition');
     expect(ports.pluginInstaller.calls.some((call) => call.startsWith('uninstall:'))).toBe(true);
     expect(ports.supervision.downWaits).toBe(1);
     expect(ports.supervision.downPids).toEqual([4242]);
@@ -722,7 +726,7 @@ describe('SapilumeInstaller (fake ports)', () => {
     expect(
       ExternalChangeInventory.load(layout.dataDir).list().map((entry) => entry.kind),
     ).toContain('core-launch-agent');
-    expect(ports.launcher.readInstalledPlist()).not.toBeNull();
+    expect(ports.launcher.readInstalledDefinition()).not.toBeNull();
     expect(existsSync(join(layout.dataDir, 'uninstall.in-progress'))).toBe(true);
 
     ports.supervision.failOnDown = null;
@@ -740,7 +744,7 @@ describe('resolveInstallLayout', () => {
     });
     expect(layout.dataDir).toBe('/tmp/data-z');
     expect(layout.codexHome).toBe('/tmp/codex-y');
-    expect(layout.launcherPlistPath).toBe(
+    expect(layout.coreServiceDefinitionPath).toBe(
       '/tmp/home-x/Library/LaunchAgents/com.sapilume.core.plist',
     );
 

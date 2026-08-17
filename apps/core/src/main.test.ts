@@ -4,14 +4,18 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  assertInstallLifecyclePlatformSupported,
   createCoreShutdownHandler,
+  executeInstallCommand,
   formatInstallLifecycleTargets,
   isInvokedAsScript,
   parseCliArguments,
+  requireInstallLifecyclePlatform,
   toStartCoreOptions,
 } from './main.js';
 import { resolveInstallLayout } from './composition/install-layout.js';
+import { createDefaultPlatformAdapter, PlatformCapabilityUnavailable } from './platform/default-platform.js';
+import { MacosPlatformAdapter } from './platform/macos-platform.js';
+import { FakePlatformAdapter, InMemorySecureCredentialStore } from './platform/platform-adapter.js';
 
 describe('cli arguments', () => {
   it('rejects --data-dir without a value', () => {
@@ -94,13 +98,24 @@ describe('cli arguments', () => {
 });
 
 describe('install lifecycle target report', () => {
-  it('rejects unsupported platforms before any installer can mutate an Agent configuration', () => {
-    expect(() => assertInstallLifecyclePlatformSupported('darwin')).not.toThrow();
-    for (const platform of ['win32', 'linux'] as const) {
-      expect(() => assertInstallLifecyclePlatformSupported(platform)).toThrow(
+  it('selects the single native lifecycle owner and rejects every other host before mutation', async () => {
+    const macos = new MacosPlatformAdapter(new InMemorySecureCredentialStore());
+    expect(requireInstallLifecyclePlatform(macos)).toBe(macos);
+
+    for (const runtime of ['win32', 'linux'] as const) {
+      const platform = createDefaultPlatformAdapter(runtime);
+      expect(() => requireInstallLifecyclePlatform(platform)).toThrow(
         'SAPILUME_INSTALL_LIFECYCLE_UNSUPPORTED_PLATFORM',
       );
+      await expect(platform.credentials.read('service', 'account')).rejects.toBeInstanceOf(
+        PlatformCapabilityUnavailable,
+      );
     }
+
+    expect(() => executeInstallCommand(
+      { noOpen: false },
+      new FakePlatformAdapter('/tmp/sapilume-test-platform'),
+    )).toThrow('SAPILUME_INSTALL_LIFECYCLE_UNSUPPORTED_PLATFORM');
   });
 
   it('names every external mutation and preservation boundary before F0-12 actions', () => {

@@ -138,7 +138,7 @@ describe('Sapilume OpenCode plugin bridge', () => {
       bridgeEnvironment: {
         dataDir,
         installationIdPath: join(pluginDir, OPENCODE_INSTALLATION_ID_FILENAME),
-        launchAgentPlistPath: join(root, 'absent.plist'),
+        coreServiceDefinitionPath: join(root, 'absent.plist'),
         credentialReader: (service) => Promise.resolve(service.includes('agent-binding') ? BINDING_SECRET : BOOTSTRAP_CREDENTIAL),
         bridgeRequestId: () => 'bridge-request-1',
       },

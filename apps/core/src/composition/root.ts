@@ -13,7 +13,7 @@ import type {
   CodexInstallationProbe,
   CodexPluginProbe,
 } from '../adapters/codex/codex-observation.js';
-import { MacosPlatformAdapter } from '../platform/macos-platform.js';
+import { createDefaultPlatformAdapter } from '../platform/default-platform.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
 import { materializeAgentConnectorGapMarkers } from '../adapters/agent-connector/agent-connector-gap-projection.js';
 import { cleanupAndRethrow } from '../support/resource-cleanup.js';
@@ -120,7 +120,7 @@ export interface RunningCore {
  * and a conflict is an error, never a silent port switch.
  */
 export async function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {
-  const platform = options.platform ?? new MacosPlatformAdapter();
+  const platform = options.platform ?? createDefaultPlatformAdapter();
   const requestedDataDir =
     options.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? platform.defaultDataDir();
   const instanceLock = acquireCoreInstanceLock(requestedDataDir);

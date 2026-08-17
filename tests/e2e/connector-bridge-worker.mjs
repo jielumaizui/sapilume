@@ -24,7 +24,7 @@ if (mode === 'hook') {
   await runHookMain({
     dataDir,
     codexHome,
-    launchAgentPlistPath: undefined,
+    coreServiceDefinitionPath: undefined,
     credentialReader,
     bridgeRequestId,
   });

@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
+import { defaultMacosCoreServiceLocation } from '@sapilume/agent-connector-bridge/macos-core-service';
 import { defaultOpenCodeConfigDir } from '../adapters/opencode/opencode-paths.js';
 import { defaultHermesHome } from '../adapters/hermes/hermes-paths.js';
 import { defaultClineHome } from '../adapters/cline/cline-paths.js';
@@ -35,11 +35,9 @@ export interface InstallLayout {
   readonly clineBridgePluginPath: string;
   readonly openClawBridgePluginPath: string;
   readonly templatesDir: string;
-  readonly launcherLabel: string;
-  readonly launcherPlistPath: string;
+  readonly coreServiceId: string;
+  readonly coreServiceDefinitionPath: string;
 }
-
-export const CORE_LAUNCHER_LABEL = CORE_LAUNCH_AGENT_LABEL;
 
 export class InstallLayoutInvalid extends Error {
   readonly code = 'INSTALL_LAYOUT_INVALID';
@@ -79,6 +77,7 @@ export function resolveInstallLayout(
   const clineHome = absoluteLayoutPath(defaultClineHome(env), 'CLINE_HOME');
   const openClawStateDir = absoluteLayoutPath(defaultOpenClawStateDir(env), 'OPENCLAW_STATE_DIR');
   const openClawConfigPath = absoluteLayoutPath(defaultOpenClawConfigPath(env), 'OPENCLAW_CONFIG_PATH');
+  const coreService = defaultMacosCoreServiceLocation(homeDir);
   return {
     homeDir,
     dataDir,
@@ -98,7 +97,7 @@ export function resolveInstallLayout(
     clineBridgePluginPath: defaultClineBridgePluginPath,
     openClawBridgePluginPath: defaultOpenClawBridgePluginPath,
     templatesDir: codexPluginTemplatesDir,
-    launcherLabel: CORE_LAUNCHER_LABEL,
-    launcherPlistPath: join(homeDir, 'Library', 'LaunchAgents', `${CORE_LAUNCHER_LABEL}.plist`),
+    coreServiceId: coreService.serviceId,
+    coreServiceDefinitionPath: coreService.definitionPath,
   };
 }

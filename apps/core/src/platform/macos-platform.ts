@@ -5,9 +5,16 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
   SecureCredentialAlreadyExists,
-  type PlatformAdapter,
+  type CoreLauncher,
+  type InstallLifecyclePlatformAdapter,
   type SecureCredentialStore,
 } from './platform-adapter.js';
+import {
+  MacosCoreService,
+  ProcessLaunchctlRunner,
+} from '@sapilume/agent-connector-bridge/macos-core-service';
+import { config } from '../config.js';
+import { resolveInstallLayout, type InstallLayout } from '../composition/install-layout.js';
 
 const execFileAsync = promisify(execFile);
 const SECURITY_EXPECT_PATH = '/usr/bin/expect';
@@ -257,12 +264,11 @@ export class MacosSecureCredentialStore implements SecureCredentialStore {
 }
 
 /**
- * macOS reference Platform Adapter. Browser handoff may include the core's
- * short-lived, one-time bootstrap fragment; long-lived credentials and
- * cookies never cross this seam. Startup items are intentionally not
- * registered here; that is the F0-11 launcher adapter.
+ * macOS owns its data root, Keychain access, browser opening and Core-service
+ * lifecycle. Browser handoff may include a short-lived bootstrap fragment;
+ * long-lived credentials and cookies never cross this seam.
  */
-export class MacosPlatformAdapter implements PlatformAdapter {
+export class MacosPlatformAdapter implements InstallLifecyclePlatformAdapter {
   readonly kind = 'macos';
   readonly credentials: SecureCredentialStore;
 
@@ -276,5 +282,19 @@ export class MacosPlatformAdapter implements PlatformAdapter {
 
   async openBrowser(url: string): Promise<void> {
     await execFileAsync('open', [url]);
+  }
+
+  resolveInstallLayout(
+    env: NodeJS.ProcessEnv = process.env,
+    dataDirOverride?: string,
+  ): InstallLayout {
+    return resolveInstallLayout(env, dataDirOverride);
+  }
+
+  createCoreLauncher(layout: InstallLayout): CoreLauncher {
+    return new MacosCoreService(
+      { definitionPath: layout.coreServiceDefinitionPath, serviceId: layout.coreServiceId },
+      new ProcessLaunchctlRunner(config.launchctlTimeoutMs.value),
+    );
   }
 }

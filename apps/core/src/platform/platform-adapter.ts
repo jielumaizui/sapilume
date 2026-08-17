@@ -1,3 +1,9 @@
+import type { InstallLayout } from '../composition/install-layout.js';
+import type {
+  CoreServiceController,
+  CoreServiceDescriptor,
+} from '@sapilume/agent-connector-bridge/core-service';
+
 export interface SecureCredentialStore {
   read(service: string, account: string): Promise<string | null>;
   create(service: string, account: string, secret: string): Promise<void>;
@@ -51,6 +57,33 @@ export interface PlatformAdapter {
   readonly credentials: SecureCredentialStore;
   defaultDataDir(): string;
   openBrowser(url: string): Promise<void>;
+}
+
+export type CoreLaunchDescriptor = CoreServiceDescriptor;
+export type CoreLauncher = CoreServiceController;
+
+/**
+ * A host platform permitted to own installation lifecycle effects. It is
+ * deliberately narrower than PlatformAdapter so isolated Core tests cannot
+ * create a current-user startup object by accident.
+ */
+export interface InstallLifecyclePlatformAdapter extends PlatformAdapter {
+  resolveInstallLayout(
+    env?: NodeJS.ProcessEnv,
+    dataDirOverride?: string,
+  ): InstallLayout;
+  createCoreLauncher(layout: InstallLayout): CoreLauncher;
+}
+
+export function isInstallLifecyclePlatformAdapter(
+  platform: PlatformAdapter,
+): platform is InstallLifecyclePlatformAdapter {
+  return (
+    'resolveInstallLayout' in platform &&
+    typeof platform.resolveInstallLayout === 'function' &&
+    'createCoreLauncher' in platform &&
+    typeof platform.createCoreLauncher === 'function'
+  );
 }
 
 /** Test/development adapter: no OS side effects, records opened URLs. */
