@@ -1,6 +1,7 @@
 import { openControlCenter } from '../dist/composition/control-center-launcher.js';
 import { startCore } from '../dist/composition/root.js';
 import { FakePlatformAdapter } from '../dist/platform/platform-adapter.js';
+import { ISOLATED_AGENT_PROBES } from '../src/test-support/isolated-agent-probes.mjs';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 
 const dataDir = process.env.SAPILUME_PERFORMANCE_DATA_DIR;
@@ -10,37 +11,11 @@ if (!dataDir || !Number.isInteger(port) || port < 1) {
 }
 
 const platform = new FakePlatformAdapter(dataDir);
-const emptyProbes = {
-  codexProbe: {
-    probeCodex: () => Promise.resolve({
-      cli: { version: null, error: null },
-      desktop: { version: null, error: null },
-      ideExtensionDetected: false,
-      ideExtensionError: null,
-      codexInstallationId: null,
-      codexInstallationIdError: null,
-    }),
-  },
-  codexPluginProbe: {
-    probeCodexPlugin: () => Promise.resolve({
-      marketplaceRegistered: false,
-      marketplaceSource: null,
-      pluginRegistered: false,
-      cachePresent: false,
-      pluginInstalled: false,
-      pluginEnabled: false,
-      installedVersion: null,
-      mcpServerConfigured: false,
-      definitionDigest: null,
-      error: null,
-    }),
-  },
-};
 
 const eventLoopLag = monitorEventLoopDelay({ resolution: 10 });
 eventLoopLag.enable();
 await new Promise((resolve) => setImmediate(resolve));
-const core = await startCore({ dataDir, port, platform, autoOpen: false, ...emptyProbes });
+const core = await startCore({ dataDir, port, platform, autoOpen: false, ...ISOLATED_AGENT_PROBES });
 const opened = await openControlCenter({ dataDir }, platform);
 process.send?.({
   kind: 'ready',

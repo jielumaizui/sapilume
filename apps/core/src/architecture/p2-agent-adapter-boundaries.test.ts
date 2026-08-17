@@ -6,6 +6,20 @@ import { describe, expect, it } from 'vitest';
 const coreRoot = fileURLToPath(new URL('../', import.meta.url));
 const gatewayRoot = join(coreRoot, 'gateway', 'local-agent-gateway');
 const loopbackRoot = join(coreRoot, 'adapters', 'loopback-http');
+const agentAdapterRoots = [
+  'codex',
+  'claude-code',
+  'opencode',
+  'hermes',
+  'cline',
+  'openclaw',
+].map((name) => join(coreRoot, 'adapters', name));
+const AGENT_TYPE_LITERAL = '(?:codex|claude-code|opencode|hermes|cline|openclaw|kimi-code|antigravity-ide|qwen-code)';
+const AGENT_TYPE_SELECTION = new RegExp(
+  `(?:agentType\\s*={2,3}|case)\\s*['\"]${AGENT_TYPE_LITERAL}['\"]`,
+  'u',
+);
+const AGENT_PRODUCT_LANGUAGE = /\b(?:codex|claude(?:[ -]code)?|opencode|hermes|cline|openclaw|kimi(?:[ -]code)?|antigravity(?:[ -]ide)?|qwen(?:[ -]code)?)\b/iu;
 
 function productionFiles(root: string): string[] {
   return readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
@@ -69,17 +83,13 @@ describe('shared local Agent gateway boundary', () => {
     );
   });
 
-  it('has no shared Core branch that selects behavior from a Codex literal', () => {
-    const adapterRoots = [
-      join(coreRoot, 'adapters', 'codex'),
-      join(coreRoot, 'adapters', 'claude-code'),
-    ];
+  it('has no shared Core branch that selects behavior from a first-round Agent literal', () => {
     const violations = productionFiles(coreRoot).flatMap((path) => {
-      if (adapterRoots.some((root) => path.startsWith(root)) || path.endsWith(join('user-control', 'agent-catalog.ts'))) {
+      if (agentAdapterRoots.some((root) => path.startsWith(root)) || path.endsWith(join('user-control', 'agent-catalog.ts'))) {
         return [];
       }
       const source = readFileSync(path, 'utf8');
-      return /(?:agentType\s*={2,3}|case)\s*['"](?:codex|claude-code|opencode)['"]/.test(source)
+      return AGENT_TYPE_SELECTION.test(source)
         ? [relative(coreRoot, path)]
         : [];
     });
@@ -94,7 +104,7 @@ describe('shared local Agent gateway boundary', () => {
     ];
     const violations = sharedDomainFiles.flatMap((path) => {
       if (path.endsWith(join('user-control', 'agent-catalog.ts'))) return [];
-      return /\b(?:codex|claude(?:[ -]code)?|opencode)\b/iu.test(readFileSync(path, 'utf8'))
+      return AGENT_PRODUCT_LANGUAGE.test(readFileSync(path, 'utf8'))
         ? [relative(coreRoot, path)]
         : [];
     });

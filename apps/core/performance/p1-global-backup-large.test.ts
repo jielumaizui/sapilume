@@ -27,6 +27,7 @@ import {
 import { MAX_BACKUP_DATABASE_BYTES } from '../src/composition/backup-archive.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
 import { startCore } from '../src/composition/root.js';
+import { ISOLATED_AGENT_PROBES } from '../src/test-support/isolated-agent-probes.mjs';
 
 const GIB = 1024 ** 3;
 const TWO_GIB_TARGET = 2 * GIB - 16 * 1024 * 1024;
@@ -253,6 +254,7 @@ it('meets the SAPBK02 2 GiB regression gate and then the 8 GiB max-only cap smok
         stagingPath = null;
         tracker.update({ phase: 'PUBLISH', processedBytes: 1, totalBytes: 1 });
         const core = await startCore({
+          ...ISOLATED_AGENT_PROBES,
           dataDir,
           platform,
           port: controlCenterPort,

@@ -37,9 +37,12 @@ const snapshot = {
     productExecutionRecord: readProduct('docs/p2-execution-record.md'),
     blueprintReadme: readBlueprint('README.md'),
     blueprintAgents: readBlueprint('AGENTS.md'),
-    currentArchitecture: readBlueprint('00-入口与当前架构/2026-08-10-Sapilume-P1重构重启与旧GCS-01退役裁决-v1.md'),
+    currentArchitectureBaseline: readBlueprint('00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md'),
+    currentArchitectureDecision: readBlueprint('00-入口与当前架构/2026-08-10-Sapilume-P1重构重启与旧GCS-01退役裁决-v1.md'),
+    domainLanguage: readBlueprint('CONTEXT.md'),
     currentDesign: readBlueprint('02-P2详细设计/2026-08-14-Sapilume-P2首轮九Agent可信认知与本地可靠性详细设计-v4.md'),
     currentPlan: readBlueprint('03-P2实施计划/2026-08-14-Sapilume-P2首轮九Agent可信认知与本地可靠性实施计划-v4.md'),
+    p2ExecutionHandoff: readBlueprint('03-P2实施计划/2026-08-14-Sapilume-P2完整执行交接-v2.md'),
   },
   historicalDocuments: {
     fullDesign: readBlueprint('01-完整系统设计/2026-08-04-Sapilume完整系统设计-v1.md'),

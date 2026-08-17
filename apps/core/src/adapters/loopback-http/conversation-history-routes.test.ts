@@ -13,9 +13,8 @@ import {
 import {
   freePort,
   loopbackHttp as http,
-  NOT_DETECTED_PROBE,
-  PLUGIN_NOT_INSTALLED_PROBE,
 } from '../../test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { CodexHistorySource } from '../codex/codex-conversation-history-reader.js';
@@ -105,8 +104,7 @@ async function fixture(reader: RouteTestHistoryReader, codexHistorySource?: Code
     platform,
     port: await freePort(),
     autoOpen: false,
-    codexProbe: NOT_DETECTED_PROBE,
-    codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+    ...ISOLATED_AGENT_PROBES,
     conversationHistoryReaders: [reader],
     codexHistorySource,
   });

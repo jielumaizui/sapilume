@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_05F_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_05J_MILESTONE_AUDIT_CLOSED_UPSTREAM_AGENT_SURFACE_LIMITS_RECORDED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -1102,3 +1102,27 @@ standing：`P2_05I_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_
 - Core catalog 合同 `agent-catalog.test.ts` 与 Control Center Agent presentation/page 回归继续覆盖 Qwen 的公开 surface、platform limitation 与未实现状态；它们只验证产品的诚实投影，不冒充 normal-TUI lifecycle 实证。没有放宽断言、增加 skip/retry 或缩小分母。
 - 本次仅只读本机 Qwen package/version 及 bundled 官方文档；未启动 Qwen、未读写当前用户 `~/.qwen` 设置、history、hook、credential 或任何 Agent profile，未处理真实用户内容或真实远程模型，也未执行 actual reset、macOS/Windows-real、cutover、release 或 push。
 - 该 standing 是 version-bound public-surface 裁决，不是 Qwen adapter 已实现。只有上游提供普通 TUI 的 synchronous first-turn hook readiness 和可靠终止事实，或用户明确更改 normal-surface 约束并授权精确启动/配置对象后，才可重新执行 complete evidence gate；下一依赖切片为 P2-05J 首轮九 Agent 集成与全量审核。
+
+## P2-05J：首轮九 Agent 集成与全量审核
+
+standing：`P2_05J_MILESTONE_AUDIT_CLOSED_UPSTREAM_AGENT_SURFACE_LIMITS_RECORDED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
+
+### 冻结分母与审计裁决
+
+- 分母固定为九个 catalog identity、六个已证实公开 native adapter（Codex、Claude Code、OpenCode、Hermes、Cline、OpenClaw）、三项 version-bound 上游限制（Kimi Code、Antigravity IDE、Qwen Code），以及 registry/composition、跨 Agent Context、permission/revoke/delete/late-result、history range、adverse/mutation、性能、standing 和测试隔离。受阻的三个 Agent 必须保持 catalog 的诚实状态；不能用空 package、managed surface、private DB、UI automation、另一 Agent 或 wrapper 补成第七条生产路径。
+- 完整审计先冻结了四项共同根因：standing checker 以历史段落 `includes` 冒充当前投影；catalog 与实际 provider 分母没有同一精确断言；九 Agent history 性能 fixture 逐行构造导致 setup 进入超时；普通 Core 测试只显式覆盖部分 probe，新增 adapter 可回落执行本机 binary 或读取默认 profile。没有降低 timeout、缩小语料、skip/retry 或以 test wrapper 遮蔽这些问题。
+- standing 校验改为只读取当前 standing/执行投影，并把架构基线、领域语言与完整交接加入当前投影分母；历史 P2-05F 文字不能再掩盖错误的当前状态。九项 catalog、六个实际 provider root 与三项无 adapter contract 分别在边界、catalog 和 production composition 测试中确立，且明确禁止被排除的 Agent 重返 registry、probe 或 fallback。
+- Core 普通测试及 source-performance child 全部改为同一个 `ISOLATED_AGENT_PROBES` owner：十二个 public probe 都显式返回“未检测到”。原先分散的 Cline/OpenClaw 临时注入已删除；只有需要真实 native 行为的测试才能局部覆盖准确的 probe。此修复隔离测试而非改变产品 probe：生产仍在用户明确 install/repair/uninstall 时按已注册 adapter 使用各自 native surface。
+- P2 history 性能 fixture 改用单条 recursive SQLite CTE 生成固定分母，而不是逐行 host 写入；测量仍是九项 Agent、每项 20,000 ranges、page 500。没有改变 corpus、查询路径、样本数或预算。
+
+### 组合、反假绿与性能证据
+
+- root composition 证明六个 provider 的精确 map；Claude/OpenCode 的 grant/revoke 与 Cline/OpenClaw 的 capture/history 边界不串线。跨 Agent 对抗用例证明：撤销 Context 只阻止后续 Context、删除后的迟到 assistant 被拒为 `STALE_AGENT_SESSION`、另一 Agent 仍按自己的 grant/session 运行。registry 删除 Cline 与删除后 stale-result guard 的 mutation 都由同一真实测试杀死。
+- `pnpm test` 通过：Core `174` 个 test files、`995` 个 tests 通过；`5` 个 files/`9` 个 tests 是既有、具名且与本切片无关的显式 skip。`pnpm test:performance:p2-agents` 通过，九 Agent 20k/500-range gate 最近独立复测约 `929 ms`。`pnpm typecheck` 通过。
+- `pnpm test:performance:p1-global:source` 在原固定语料与阈值下通过；该门的 isolated child bootstrap p95 由测试泄漏修复后的独立复测约 `445 ms`，没有改动生产启动路径或性能阈值。`pnpm check:p1-global-invariants` 的静态 `22/22`、P2 adverse `129` 个可执行测试文件、mutation `159/159` 都通过；`pnpm check:p2-standing` 通过当前一源 standing 校验。
+- 同切片归零：旧 standing `includes` 判定、每测试散落的 Cline/OpenClaw fallback probes、逐行性能 fixture 写入和其掩盖的本机 profile/binary 回落均已删除。没有留下第二 probe owner、兼容分支、临时 wrapper、死注释或孤岛测试。
+
+### 未提升的状态与下一步
+
+- 本切片闭合的是完整的集成/审计分母，不把 P2 总体或九项正常 native surface 误报为完成：Kimi Code `0.36.0`、Antigravity IDE `2.1.1`、Qwen Code `0.21.11` 的原有上游限制继续独立成立，只有其精确 normal surface 发生可验证变化后才能重开相应纵切。
+- actual reset、macOS/Windows-real、真实用户内容 Agent effect、真实远程模型内容、用户视觉签收、当前用户环境 cutover、release 与 push 均未执行。下一依赖切片为 P2-06A：从其余真实 macOS consumer 提取并收敛 platform ports，同时删除 direct bypass；P2-06 不接收任何 P2-05 adapter 的平台债。

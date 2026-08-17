@@ -11,10 +11,9 @@ import { NeedsAttention } from '../../support/needs-attention.js';
 import {
   freePort,
   loopbackHttp as http,
-  NOT_DETECTED_PROBE,
-  PLUGIN_NOT_INSTALLED_PROBE,
   type TestHttpResult,
 } from '../../test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 import { buildControlCenterServer, NonLoopbackBindRejected } from './server.js';
 import type { ControlCenterServerOptions } from './server-dependencies.js';
 
@@ -89,8 +88,7 @@ describe('Control Center loopback HTTP boundary', () => {
       platform: fixture.platform,
       port: await freePort(),
       autoOpen: false,
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      ...ISOLATED_AGENT_PROBES,
     });
     runningCores.push(core);
 
@@ -116,8 +114,7 @@ describe('Control Center loopback HTTP boundary', () => {
       platform: fixture.platform,
       port: await freePort(),
       autoOpen: false,
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      ...ISOLATED_AGENT_PROBES,
     });
     runningCores.push(core);
     const canonical = new URL(core.url);
@@ -174,8 +171,7 @@ describe('Control Center loopback HTTP boundary', () => {
       platform: fixture.platform,
       port: await freePort(),
       autoOpen: false,
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      ...ISOLATED_AGENT_PROBES,
     });
     runningCores.push(core);
     const canonical = new URL(core.url);
@@ -389,8 +385,7 @@ describe('Control Center loopback HTTP boundary', () => {
       platform: fixture.platform,
       port: await freePort(),
       autoOpen: false,
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      ...ISOLATED_AGENT_PROBES,
     });
     runningCores.push(core);
     const canonical = new URL(core.url);

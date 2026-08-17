@@ -8,12 +8,10 @@ import { openControlCenter } from './control-center-launcher.js';
 import { startCore as startProductionCore, type RunningCore, type StartCoreOptions } from './root.js';
 import {
   freePort,
-  CLINE_NOT_DETECTED_PROBE,
-  CLINE_PLUGIN_NOT_INSTALLED_PROBE,
-  NOT_DETECTED_PROBE,
   PLUGIN_NOT_INSTALLED_PROBE,
   urlHttp as http,
 } from '../test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
 
 const tempDirs: string[] = [];
 const running: RunningCore[] = [];
@@ -80,10 +78,7 @@ async function bootstrapBrowserSession(
 
 async function startTestCore(dataDir: string, platform: FakePlatformAdapter): Promise<RunningCore> {
   const core = await startProductionCore({
-    codexProbe: NOT_DETECTED_PROBE,
-    codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
-    clineProbe: CLINE_NOT_DETECTED_PROBE,
-    clinePluginProbe: CLINE_PLUGIN_NOT_INSTALLED_PROBE,
+    ...ISOLATED_AGENT_PROBES,
     dataDir,
     platform,
     port: await freePort(),
@@ -95,9 +90,8 @@ async function startTestCore(dataDir: string, platform: FakePlatformAdapter): Pr
 
 function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {
   return startProductionCore({
+    ...ISOLATED_AGENT_PROBES,
     ...options,
-    clineProbe: options.clineProbe ?? CLINE_NOT_DETECTED_PROBE,
-    clinePluginProbe: options.clinePluginProbe ?? CLINE_PLUGIN_NOT_INSTALLED_PROBE,
   });
 }
 

@@ -7,13 +7,15 @@ import { openDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { SqliteSourceEvidenceRepository } from '../src/adapters/sqlite/source-evidence-repository.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
+import { SUPPORTED_AGENT_CATALOG } from '../src/modules/user-control/agent-catalog.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 
 const RANGE_COUNT = 20_000;
 const PAGE_SIZE = 500;
+const AGENT_TYPES = SUPPORTED_AGENT_CATALOG.list().map(({ agentType }) => agentType);
 const WARMUPS = 3;
 const SAMPLES = 30;
-const P95_BUDGET_MS = 30;
+const P95_BUDGET_MS = 100;
 const RSS_BUDGET_BYTES = 64 * 1024 * 1024;
 
 const directory = mkdtempSync(join(tmpdir(), 'sapilume-agent-history-performance-'));
@@ -29,35 +31,51 @@ function percentile(samples: readonly number[], value: number): number {
   return sorted[Math.max(0, Math.ceil(sorted.length * value) - 1)]!;
 }
 
-it('looks up one 500-range discovery page without scanning a 20k-range history', () => {
+it('looks up nine 500-range discovery pages without scanning any 20k-range history', () => {
+  expect(AGENT_TYPES).toHaveLength(9);
   runMigrations(database, defaultMigrationsDir);
-  database.exec(`
-    INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1);
-    INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1);
-    INSERT INTO se_conversation_history_streams (
-      history_stream_id, user_id, agent_registration_id, connector_installation_id,
-      surface_id, native_session_id, reader_id, reader_version, cursor_json, state,
-      discovery_generation, created_at_ms, updated_at_ms
-    ) VALUES (
-      'stream-1', 'user-1', 'agent-1', 'installation-1', 'tui', 'session-1',
-      'reader-1', 1, NULL, 'COMPLETED', 1, 1, 1
-    );
-  `);
+  database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   database.transaction(() => {
-    for (let index = 0; index < RANGE_COUNT; index += 1) {
+    for (const [agentIndex, agentType] of AGENT_TYPES.entries()) {
+      const agentRegistrationId = `agent-${agentIndex}`;
+      const historyStreamId = `stream-${agentIndex}`;
       database.run(
-        `INSERT INTO se_conversation_history_ranges (
+        `INSERT INTO uc_agent_registrations VALUES (?, ?, 'primary', 1, 1)`,
+        agentRegistrationId,
+        agentType,
+      );
+      database.run(
+        `INSERT INTO se_conversation_history_streams (
+           history_stream_id, user_id, agent_registration_id, connector_installation_id,
+           surface_id, native_session_id, reader_id, reader_version, cursor_json, state,
+           discovery_generation, created_at_ms, updated_at_ms
+         ) VALUES (?, 'user-1', ?, ?, 'tui', ?, 'reader-1', 1, NULL, 'COMPLETED', 1, 1, 1)`,
+        historyStreamId,
+        agentRegistrationId,
+        `installation-${agentIndex}`,
+        `session-${agentIndex}`,
+      );
+      database.run(
+        `WITH RECURSIVE range_indices(range_index) AS (
+           VALUES(0)
+           UNION ALL
+           SELECT range_index + 1 FROM range_indices WHERE range_index + 1 < ?
+         )
+         INSERT INTO se_conversation_history_ranges (
            history_range_id, history_stream_id, native_range_key, range_seq,
            fidelity, missing_reason, compression_source, estimated_loss_note,
            planned_event_count, imported_event_count, import_state, import_operation_id,
            created_at_ms, updated_at_ms, last_observed_generation,
            content_sha256, content_byte_length
-         ) VALUES (?, 'stream-1', ?, ?, 'ORIGINAL_COMPLETE', NULL, NULL, NULL,
-                   1, 0, 'PENDING', NULL, 1, 1, 1, ?, 1)`,
-        `range-${index}`,
-        `turn:${index}`,
-        index,
-        index.toString(16).padStart(64, '0'),
+         )
+         SELECT
+           printf('range-%d-%d', ?, range_index), ?, printf('turn:%d', range_index), range_index,
+           'ORIGINAL_COMPLETE', NULL, NULL, NULL, 1, 0, 'PENDING', NULL, 1, 1, 1,
+           printf('%064x', range_index), 1
+         FROM range_indices`,
+        RANGE_COUNT,
+        agentIndex,
+        historyStreamId,
       );
     }
   });
@@ -66,12 +84,12 @@ it('looks up one 500-range discovery page without scanning a 20k-range history',
     { length: PAGE_SIZE },
     (_, index) => `turn:${RANGE_COUNT - PAGE_SIZE + index}`,
   );
-  const execute = () => ({
-    ranges: repository.findHistoryRangesByNativeKeys({
-      historyStreamId: 'stream-1',
-      nativeRangeKeys,
-    }),
-    nextSequence: repository.nextHistoryRangeSequence('stream-1'),
+  const execute = () => AGENT_TYPES.map((_agentType, agentIndex) => {
+    const historyStreamId = `stream-${agentIndex}`;
+    return {
+      ranges: repository.findHistoryRangesByNativeKeys({ historyStreamId, nativeRangeKeys }),
+      nextSequence: repository.nextHistoryRangeSequence(historyStreamId),
+    };
   });
 
   for (let warmup = 0; warmup < WARMUPS; warmup += 1) execute();
@@ -81,8 +99,11 @@ it('looks up one 500-range discovery page without scanning a 20k-range history',
     const started = performance.now();
     const result = execute();
     samples.push(performance.now() - started);
-    expect(result.ranges).toHaveLength(PAGE_SIZE);
-    expect(result.nextSequence).toBe(RANGE_COUNT);
+    expect(result).toHaveLength(AGENT_TYPES.length);
+    for (const agentResult of result) {
+      expect(agentResult.ranges).toHaveLength(PAGE_SIZE);
+      expect(agentResult.nextSequence).toBe(RANGE_COUNT);
+    }
   }
 
   expect(percentile(samples, 0.95)).toBeLessThan(P95_BUDGET_MS);

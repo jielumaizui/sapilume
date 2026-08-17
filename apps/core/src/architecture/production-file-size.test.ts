@@ -26,7 +26,7 @@ const VALIDATION_RATCHETS = new Map<string, { lines: number; reason: string }>([
     reason: 'one directory reconciliation owner matrix covers ScanCut, identity drift and terminal outcomes',
   }],
   ['apps/core/src/composition/root.test.ts', {
-    lines: 976,
+    lines: 970,
     reason: 'one root composition lifecycle matrix proves startup, shutdown, restore and credential ownership',
   }],
   ['apps/core/performance/p1-global-source.test.ts', {

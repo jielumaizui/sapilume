@@ -8,9 +8,8 @@ import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
 import {
   freePort,
   loopbackHttp as http,
-  NOT_DETECTED_PROBE,
-  PLUGIN_NOT_INSTALLED_PROBE,
 } from '../../test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 
 const tempDirectories: string[] = [];
 const runningCores: RunningCore[] = [];
@@ -33,8 +32,7 @@ async function fixture() {
     platform,
     port: await freePort(),
     autoOpen: false,
-    codexProbe: NOT_DETECTED_PROBE,
-    codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+    ...ISOLATED_AGENT_PROBES,
   });
   runningCores.push(core);
   const canonical = new URL(core.url);

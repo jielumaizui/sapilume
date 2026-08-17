@@ -42,6 +42,20 @@ export const mutations = [
     suite: 'src/adapters/codex/codex-agent-catalog.integration.test.ts',
   },
   {
+    name: 'Root composition retains every evidenced Agent adapter',
+    target: 'apps/core/src/composition/core-stack.ts',
+    search: '[codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter]',
+    replacement: '[codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, openClawAdapter]',
+    suite: 'src/composition/root-agent-adapter-composition.test.ts',
+  },
+  {
+    name: 'Cross-Agent source deletion rejects a late terminal result',
+    target: 'apps/core/src/adapters/agent-connector/agent-connector-ingress.ts',
+    search: 'if (userEvent === null || facts.deletionGeneration > userEvent.deletionGenerationObserved) {',
+    replacement: 'if (userEvent === null || false) {',
+    suite: 'src/composition/root-agent-adapter-composition.test.ts',
+  },
+  {
     name: 'UserControl rejects registration outside the active catalog',
     target: 'apps/core/src/modules/user-control/user-control.ts',
     search: '    if (this.agentCatalog.descriptor(agentType) === null) {',

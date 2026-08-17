@@ -10,9 +10,8 @@ import type { ModelTransport } from '../remote-model/openai-compatible-transport
 import {
   freePort,
   loopbackHttp as http,
-  NOT_DETECTED_PROBE,
-  PLUGIN_NOT_INSTALLED_PROBE,
 } from '../../test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 
 const running: RunningCore[] = [];
 const tempDirectories: string[] = [];
@@ -70,7 +69,7 @@ async function fixture(transport: ModelTransport = modelTransport) {
   const platform = new FakePlatformAdapter(dataDir);
   const core = await startCore({
     dataDir, uiDir, platform, port: await freePort(), autoOpen: false,
-    codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+    ...ISOLATED_AGENT_PROBES,
     modelTransport: transport,
   });
   running.push(core);

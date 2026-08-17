@@ -3,6 +3,7 @@ export const SUPERSEDED_MARKER = 'CURRENT_STANDING_SUPERSEDES_THIS_POINT_IN_TIME
 const POINT_IN_TIME = /<!-- SAPILUME_POINT_IN_TIME_BEGIN -->[\s\S]*?<!-- SAPILUME_POINT_IN_TIME_END -->/gu;
 const MIGRATION = /^SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_(\d{4})_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY$/u;
 const CONNECTOR = /^CONNECTOR_V(\d+)$/u;
+const CURRENT_STANDING_PROJECTION = /当前(?:\s+standing|执行投影)[：:]\s*`([^`\r\n]+)`/u;
 
 export function canonicalStandingFromManifest(manifest) {
   const migrationMax = manifest.migration?.match(MIGRATION)?.[1] ?? 'INVALID';
@@ -11,6 +12,10 @@ export function canonicalStandingFromManifest(manifest) {
 
 function addError(errors, condition, message) {
   if (!condition) errors.push(message);
+}
+
+function projectsCurrentStanding(text, canonicalStanding) {
+  return text.match(CURRENT_STANDING_PROJECTION)?.[1] === canonicalStanding;
 }
 
 export function validateP2Standing(snapshot) {
@@ -66,7 +71,11 @@ export function validateP2Standing(snapshot) {
   );
 
   for (const [name, text] of Object.entries(snapshot.currentDocuments)) {
-    addError(errors, text.includes(canonicalStanding), `${name} does not project the canonical standing`);
+    addError(
+      errors,
+      projectsCurrentStanding(text, canonicalStanding),
+      `${name} does not project the canonical standing from its current projection`,
+    );
     const currentText = text
       .replaceAll(POINT_IN_TIME, '')
       .split('\n')

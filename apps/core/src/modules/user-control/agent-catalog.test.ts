@@ -196,6 +196,18 @@ describe('open AgentTypeId and build-time catalog', () => {
       .toHaveLength(1);
   });
 
+  it('rejects providers for catalog entries without an evidenced adapter contract', () => {
+    expect(() => new AgentProviderRegistry([provider('kimi-code')])).toThrow(
+      'AGENT_PROVIDER_CONTRACT_NOT_EVIDENCED',
+    );
+    expect(() => new AgentProviderRegistry([provider('antigravity-ide', 'ide')])).toThrow(
+      'AGENT_PROVIDER_CONTRACT_NOT_EVIDENCED',
+    );
+    expect(() => new AgentProviderRegistry([provider('qwen-code')])).toThrow(
+      'AGENT_PROVIDER_CONTRACT_NOT_EVIDENCED',
+    );
+  });
+
   it('rejects malformed and duplicate descriptors at the one catalog owner', () => {
     expect(() => createSupportedAgentCatalog([
       ...SUPPORTED_AGENT_CATALOG.list(),

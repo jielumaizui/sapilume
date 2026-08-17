@@ -18,7 +18,21 @@ function testFilesUnder(workspace, root) {
   return visit(resolve(workspaceRoot, root)).sort();
 }
 
-const codexAdapterTests = testFilesUnder('apps/core', 'src/adapters/codex');
+const firstPartyAgentAdapters = [
+  { adapterRoot: 'codex', connectorWorkspace: '@sapilume/codex-connector', connectorRoot: 'apps/codex-connector' },
+  { adapterRoot: 'claude-code', connectorWorkspace: '@sapilume/claude-code-connector', connectorRoot: 'apps/claude-code-connector' },
+  { adapterRoot: 'opencode', connectorWorkspace: '@sapilume/opencode-connector', connectorRoot: 'apps/opencode-connector' },
+  { adapterRoot: 'hermes', connectorWorkspace: '@sapilume/hermes-connector', connectorRoot: 'apps/hermes-connector' },
+  { adapterRoot: 'cline', connectorWorkspace: '@sapilume/cline-connector', connectorRoot: 'apps/cline-connector' },
+  { adapterRoot: 'openclaw', connectorWorkspace: '@sapilume/openclaw-connector', connectorRoot: 'apps/openclaw-connector' },
+];
+const agentAdapterTests = firstPartyAgentAdapters.flatMap(({ adapterRoot }) =>
+  testFilesUnder('apps/core', `src/adapters/${adapterRoot}`),
+);
+const agentConnectorSuites = firstPartyAgentAdapters.map(({ connectorWorkspace, connectorRoot }) => [
+  connectorWorkspace,
+  testFilesUnder(connectorRoot, 'src'),
+]);
 const agentUiTests = testFilesUnder('apps/control-center', 'src/features/agents');
 const suites = [
   ['@sapilume/core', [
@@ -76,7 +90,8 @@ const suites = [
     'src/modules/cognition/cognition-model-permission.test.ts',
     'src/modules/user-control/agent-catalog.test.ts',
     'src/architecture/p2-agent-adapter-boundaries.test.ts',
-    ...codexAdapterTests,
+    'src/composition/root-agent-adapter-composition.test.ts',
+    ...agentAdapterTests,
   ]],
   ['@sapilume/control-center', [
     'src/features/conversation-history/conversation-history-model.test.ts',
@@ -91,6 +106,7 @@ const suites = [
     'src/features/cognition-hive/ContextEvidenceLinks.test.tsx',
     ...agentUiTests,
   ]],
+  ...agentConnectorSuites,
 ];
 
 for (const [workspace, paths] of suites) {

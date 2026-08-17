@@ -18,7 +18,7 @@ function validSnapshot({ slice = 'P2_04D_IMPLEMENTED', migrationMax = 26, connec
     connector_contract: `CONNECTOR_V${connector}`,
     current_product_head: 'abc1234',
   };
-  const projected = `standing: ${canonicalStandingFromManifest(status)}`;
+  const projected = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
   return {
     manifest: { status },
     productHead: 'abc123456789',
@@ -46,7 +46,20 @@ test('accepts one canonical standing projected by current documents', () => {
 test('rejects a document drifted back to migration 0011', () => {
   const snapshot = validSnapshot();
   snapshot.currentDocuments.readme = snapshot.currentDocuments.readme.replace('0026', '0011');
-  assert.match(validateP2Standing(snapshot).join('\n'), /does not project the canonical standing/u);
+  assert.match(validateP2Standing(snapshot).join('\n'), /does not project the canonical standing from its current projection/u);
+});
+
+test('rejects a stale current projection even when a later historical section contains the canonical standing', () => {
+  const snapshot = validSnapshot({ slice: 'P2_05I_UPSTREAM_SURFACE_BLOCKED', migrationMax: 28, connector: 14 });
+  const canonical = canonicalStandingFromManifest(snapshot.manifest.status);
+  snapshot.currentDocuments.record = [
+    '> 当前 standing：`P2_05F_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`',
+    `standing：\`${canonical}\``,
+  ].join('\n');
+  assert.match(
+    validateP2Standing(snapshot).join('\n'),
+    /record does not project the canonical standing from its current projection/u,
+  );
 });
 
 test('rejects a manifest that silently starts or invents the next slice', () => {

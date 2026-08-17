@@ -36,24 +36,18 @@ import {
 } from './control-center-port-selection.js';
 import {
   freePort,
-  CLINE_NOT_DETECTED_PROBE,
-  CLINE_PLUGIN_NOT_INSTALLED_PROBE,
-  OPENCLAW_NOT_DETECTED_PROBE,
-  OPENCLAW_PLUGIN_NOT_INSTALLED_PROBE,
   NOT_DETECTED_PROBE,
   PLUGIN_NOT_INSTALLED_PROBE,
   requireAgentProvider,
   urlHttp as http,
 } from '../test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
 import type { AgentListEntry } from '../gateway/local-agent-gateway/agent-connection-contract.js';
 
 function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {
   return startProductionCore({
+    ...ISOLATED_AGENT_PROBES,
     ...options,
-    clineProbe: options.clineProbe ?? CLINE_NOT_DETECTED_PROBE,
-    clinePluginProbe: options.clinePluginProbe ?? CLINE_PLUGIN_NOT_INSTALLED_PROBE,
-    openClawProbe: options.openClawProbe ?? OPENCLAW_NOT_DETECTED_PROBE,
-    openClawPluginProbe: options.openClawPluginProbe ?? OPENCLAW_PLUGIN_NOT_INSTALLED_PROBE,
   });
 }
 
