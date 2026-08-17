@@ -142,9 +142,12 @@ describe('open AgentTypeId and build-time catalog', () => {
       entry.limitations.includes('WINDOWS_REQUIRES_GIT_BASH'))).toBe(true);
     expect(evidence('opencode', 'WINDOWS', 'WSL').every((entry) =>
       entry.limitations.includes('WSL_OPTION_AVAILABLE'))).toBe(true);
+    expect(evidence('cline', 'MACOS').some((entry) =>
+      entry.platform.arch === 'ARM64' &&
+      entry.limitations.includes('NATIVE_RUNTIME_PACKAGE_UNAVAILABLE'))).toBe(true);
     expect(evidence('cline', 'WINDOWS').every((entry) =>
-      entry.evidenceGrade === 'UNSUPPORTED_PLATFORM_UPSTREAM' &&
-      entry.limitations.includes('WINDOWS_CLI_UNSUPPORTED_UPSTREAM'))).toBe(true);
+      entry.evidenceGrade === 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED' &&
+      entry.limitations.includes('WINDOWS_REAL_VALIDATION_PENDING'))).toBe(true);
     expect(evidence('antigravity-ide', 'WINDOWS').every((entry) =>
       entry.evidenceGrade === 'UPSTREAM_SURFACE_BLOCKED' &&
       entry.limitations.includes('UPSTREAM_RUNTIME_BLOCKED'))).toBe(true);

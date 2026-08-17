@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_05E_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_05F_UPSTREAM_DARWIN_RUNTIME_UNAVAILABLE / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -1004,3 +1004,20 @@ standing：`P2_05E_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_
 - Catalog contract 及展示分别由 Core `agent-catalog.test.ts` 7/7、Control Center `agent-presentation.test.ts` 3/3 覆盖；隔离原生验证明确同时反证“没有 Context 注入”和“可凭 session id 交付”两种错误结论。没有放宽断言、增加 skip/retry 或缩小分母。
 - 只使用临时 HOME/data-dir、合成内容与 `127.0.0.1` 伪 endpoint；未读取或修改当前用户 Kimi 或其它 Agent 的配置、会话、hook/plugin/MCP、凭据、Keychain、LaunchAgent/Windows startup，也未调用真实远程模型。临时验证目录已移入系统废纸篓。
 - 该 standing 是上游公开 surface 的 version-bound 裁决，不是 Kimi adapter 已实现。若上游发布可在同轮 hook 前提供稳定 native turn identity 的公开 normal-TUI surface，必须重新执行 version-bound evidence gate；下一依赖切片为 P2-05F（Cline）。
+
+## P2-05F：Cline darwin-arm64 runtime package 阻塞裁决
+
+standing：`P2_05F_UPSTREAM_DARWIN_RUNTIME_UNAVAILABLE / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
+
+### 冻结分母、根因裁决与未实现路径
+
+- 历史 P2-00 证据仍精确绑定 Cline CLI `3.0.54`：官方 `cline --tui` 的 native plugin `beforeModel` 已证明同轮 Context 到达 provider，合成原始 messages 保留 user/assistant 原文，用户提示只能如实标为 `MODEL_MEDIATED`。这不是当前 adapter 已实现的证据。
+- 本轮先直接观察到此前本机 `cline --version` 为 `3.0.54`，随后全局 wrapper 与 npm/pnpm 登记均不再存在；不读取 `~/.cline` 的配置、会话、plugin、hook 或用户内容来寻找第二路径。
+- 为排除 PATH 假象，仅在 `/tmp` 建立隔离 HOME、Cline config/data/hooks 与 npm cache，读取官方 registry 的 `cline@3.0.54` 版本及 integrity 后安装主包。wrapper 明确报告缺少 `@cline/cli-darwin-arm64`；registry 对该 exact `3.0.54` companion 返回 404。Windows x64/ARM64 与 Linux arm64 同版 companions 则仍可查询到，故 catalog 删除“Windows 上游不支持”的错误断言，保留真实 Windows 验收 pending。
+- 不能用另一版本、手写 wrapper、历史 session/message、IDE extension、ACP 或 UI automation 代签该 exact darwin native TUI；因此不创建 Cline adapter、history reader、plugin installer、bridge、compat 分支或第二 identity owner。若官方重新提供 exact darwin-arm64 runtime package，须重新跑隔离 version-bound native evidence gate 后才可开工。
+
+### 代码与验证
+
+- `SupportedAgentCatalog` 将 Cline macOS ARM64 的当前运行时包缺口显式展示为 `NATIVE_RUNTIME_PACKAGE_UNAVAILABLE`，同时保留历史 surface evidence；Windows 改为 `UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED / WINDOWS_REAL_VALIDATION_PENDING`，不再宣称上游不支持。
+- Core catalog 与 Control Center presentation 的针对性测试覆盖该状态和用户可见文案；没有放宽断言、增加 skip/retry 或缩小 adapter 完成分母。
+- 所有下载仅在上述临时目录；该 434MB P2 测试目录已移入系统废纸篓。未读取/修改当前用户任何 Agent profile、credential、Keychain、LaunchAgent/Windows startup，未调用真实远程模型，未执行 actual reset、cutover、release 或 push。下一依赖切片为 P2-05G（OpenClaw）。

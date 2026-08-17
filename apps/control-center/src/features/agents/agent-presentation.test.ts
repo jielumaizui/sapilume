@@ -6,7 +6,7 @@ import {
   type DataUseScope,
 } from '@sapilume/core/data-lifecycle-contract';
 import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
-import { providerAgentFixture } from '../../test-support/agent-fixture';
+import { catalogAgentFixture, providerAgentFixture } from '../../test-support/agent-fixture';
 import {
   agentEvidenceSummaries,
   agentGapCount,
@@ -73,5 +73,24 @@ describe('Agent directory presentation from canonical owners', () => {
       summary?.platforms,
       ...(summary?.limitations ?? []),
     ].join(' ')).not.toContain('IMPLEMENTED_VERIFICATION_PENDING');
+  });
+
+  it('renders the Cline runtime-package limit instead of an invented platform claim', () => {
+    const agent = catalogAgentFixture({
+      id: 'cline',
+      displayName: 'Cline',
+      evidence: [{
+        productVersionRange: { minimumInclusive: '3.0.54', maximumInclusive: '3.0.54' },
+        platform: { os: 'MACOS', arch: 'ARM64', environment: 'NATIVE' },
+        contractVersion: null,
+        evidenceGrade: 'NATIVE_TUI_CONTEXT_AND_BEHAVIOR_VERIFIED',
+        limitations: ['FULL_ADAPTER_PENDING', 'NATIVE_RUNTIME_PACKAGE_UNAVAILABLE'],
+      }],
+    });
+
+    expect(agentEvidenceSummaries(agent, 'en')[0]?.limitations).toEqual([
+      'Full adapter pending',
+      'Native runtime package is currently unavailable',
+    ]);
   });
 });

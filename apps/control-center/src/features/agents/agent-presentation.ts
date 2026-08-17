@@ -53,6 +53,7 @@ const LIMITATION_TEXT: Record<AgentEvidenceLimitation, LocalizedText> = {
   WINDOWS_REQUIRES_GIT_BASH: { zh: 'Windows 需要 Git Bash', en: 'Windows requires Git Bash' },
   WINDOWS_CLI_UNSUPPORTED_UPSTREAM: { zh: '上游 CLI 不支持 Windows', en: 'Upstream CLI does not support Windows' },
   UPSTREAM_RUNTIME_BLOCKED: { zh: '上游运行时限制阻断实证', en: 'Upstream runtime blocks verification' },
+  NATIVE_RUNTIME_PACKAGE_UNAVAILABLE: { zh: '原生运行时包当前不可获得', en: 'Native runtime package is currently unavailable' },
   NATIVE_TURN_IDENTITY_UNAVAILABLE: { zh: '原生界面没有可验证的 turn 身份', en: 'Native surface has no verifiable turn identity' },
   WSL_OPTION_AVAILABLE: { zh: 'Windows 可使用 WSL 路径', en: 'WSL path is available on Windows' },
   SESSION_LIFECYCLE_PARTIAL: { zh: '部分 session 生命周期仍待闭合', en: 'Some session lifecycle evidence is pending' },

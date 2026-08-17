@@ -13,6 +13,7 @@ interface CatalogAgentFixtureInput {
   readonly displayName: string;
   readonly kind?: 'TUI' | 'IM_GATEWAY' | 'IDE';
   readonly surfaceId?: string;
+  readonly evidence?: AgentListEntry['surfaces'][number]['evidence'];
 }
 
 export function catalogAgentFixture(input: CatalogAgentFixtureInput): AgentListEntry {
@@ -23,7 +24,7 @@ export function catalogAgentFixture(input: CatalogAgentFixtureInput): AgentListE
     surfaces: [{
       surfaceId,
       kind: input.kind ?? 'TUI',
-      evidence: [{
+      evidence: input.evidence ?? [{
         productVersionRange: { minimumInclusive: '1.0.0', maximumInclusive: '1.0.0' },
         platform: { os: 'MACOS', arch: 'ARM64', environment: 'NATIVE' },
         contractVersion: null,

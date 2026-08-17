@@ -214,6 +214,7 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
       ...exactEvidence('3.0.54', 'NATIVE_TUI_CONTEXT_AND_BEHAVIOR_VERIFIED', [MACOS[0]!], [
         'FULL_ADAPTER_PENDING',
         'USER_NOTICE_MODEL_MEDIATED',
+        'NATIVE_RUNTIME_PACKAGE_UNAVAILABLE',
       ]),
       ...exactEvidence('3.0.54', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [
         MACOS[1]!,
@@ -222,9 +223,9 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
         'FULL_ADAPTER_PENDING',
         'USER_NOTICE_MODEL_MEDIATED',
       ]),
-      ...exactEvidence('3.0.54', 'UNSUPPORTED_PLATFORM_UPSTREAM', WINDOWS, [
+      ...exactEvidence('3.0.54', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', WINDOWS, [
         'FULL_ADAPTER_PENDING',
-        'WINDOWS_CLI_UNSUPPORTED_UPSTREAM',
+        'WINDOWS_REAL_VALIDATION_PENDING',
       ]),
     ])],
   },
