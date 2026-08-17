@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：P2-01、P2-02A—02D、P2-03A—03E、P2-04A—04E、P2-05A—05G 已闭合；P2-05E 的 Kimi Code `0.36.0` 原生 identity 缺失、P2-05H 的 Antigravity IDE `2.1.1` normal IDE runtime 缺失当前隔离/授权内的可验证路径，均如实记录为上游阻断且未创建 adapter。P2-05F 的 Cline `3.0.55` 与 P2-05G 的 OpenClaw `2026.7.1-2` 分别以公开 native surface 完成独立纵切；OpenClaw 只使用 IM/Gateway public plugin、public session JSONL 与 exact marker/parent lineage，Context 用户提示如实保留 `MODEL_MEDIATED`。当前 standing：`P2_05H_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`，下一依赖切片是 P2-05I Qwen Code。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
+> 当前活动状态：P2-01、P2-02A—02D、P2-03A—03E、P2-04A—04E、P2-05A—05G 已闭合；P2-05E 的 Kimi Code `0.36.0` 原生 identity 缺失、P2-05H 的 Antigravity IDE `2.1.1` normal IDE runtime 缺失当前隔离/授权内的可验证路径、P2-05I 的 Qwen Code `0.21.11` 普通 native TUI 同时缺少可靠 first-turn hook admission 与终止事实，均如实记录为上游阻断且未创建 adapter。Qwen 可选 Dual Output 依赖额外启动参数，不能充当普通 TUI 的 managed/wrapper 替身。P2-05F 的 Cline `3.0.55` 与 P2-05G 的 OpenClaw `2026.7.1-2` 分别以公开 native surface 完成独立纵切；OpenClaw 只使用 IM/Gateway public plugin、public session JSONL 与 exact marker/parent lineage，Context 用户提示如实保留 `MODEL_MEDIATED`。当前 standing：`P2_05I_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`，下一依赖切片是 P2-05J 首轮九 Agent 集成与全量审核。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
 
 ## 权威输入
 
@@ -17,7 +17,7 @@
 
 ## 当前实施边界
 
-- P2 产品实施已恢复并按 v4 计划推进：P2-01、P2-02A—02D、P2-03A—03E、P2-04A—04E、P2-05A—05G 已闭合；P2-05E 仍按 Kimi Code `0.36.0` native turn identity 缺失记录为 `UPSTREAM_SURFACE_BLOCKED`；P2-05H 经 Antigravity IDE `2.1.1` 公开 hook/runtime 再核验，缺少当前隔离/授权内可验证的 normal IDE agent loop，保持 `UPSTREAM_SURFACE_BLOCKED`，不创建 adapter、history bridge、installer 或 compat。P2-05F 与 P2-05G 的 native adapter 都保持单一路径，Windows remote CI 已写入但真实 Windows 验收仍 pending。下一依赖切片为 P2-05I Qwen Code。每个问题先冻结完整分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
+- P2 产品实施已恢复并按 v4 计划推进：P2-01、P2-02A—02D、P2-03A—03E、P2-04A—04E、P2-05A—05G 已闭合；P2-05E 按 Kimi Code `0.36.0` native turn identity 缺失、P2-05H 按 Antigravity IDE `2.1.1` normal IDE runtime 缺失当前隔离/授权内验证路径、P2-05I 按 Qwen Code `0.21.11` 普通 TUI 的 first-turn hook admission 与 SessionEnd 终止事实均不可靠记录为 `UPSTREAM_SURFACE_BLOCKED`，三者都不创建 adapter、history bridge、installer 或 compat。Qwen 的可选 Dual Output 只能在增加启动参数后才有 clean end signal，不得代签普通 TUI。P2-05F 与 P2-05G 的 native adapter 都保持单一路径，Windows remote CI 已写入但真实 Windows 验收仍 pending。下一依赖切片为 P2-05J 首轮九 Agent 集成与全量审核。每个问题先冻结完整分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
 - v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；首轮九 Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
 - 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。
 - 旧 P1-F0/F1 已完成记录只作能力与回归分母，见 `docs/f1-execution-record.md`；不是当前 schema 或治理入口。

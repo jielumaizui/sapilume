@@ -1084,3 +1084,21 @@ standing：`P2_05H_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_
 - 只读核验了 app bundle 的 bundle identifier/version 与官方公开 hooks contract；未启动 IDE，未写 workspace/global `hooks.json`，未读取 Antigravity/Gemini 的 profile、session 或 transcript，也未运行真实模型。Core catalog 的已有测试继续作为状态展示回归分母；它们不冒充 runtime surface 证明。
 - 该 standing 是 version-bound runtime/authorization 裁决，不是 Antigravity IDE adapter 已实现。只有上游提供可隔离的 official normal-IDE test surface，或用户对精确隔离 user-data directory、登录/模型调用和验证范围另行授权后，才可重新执行 complete evidence gate。
 - 下一依赖切片为 P2-05I Qwen Code；actual reset、macOS/Windows-real、真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍需精确对象和独立授权。
+
+## P2-05I：Qwen Code 普通 native TUI surface 阻塞再核验
+
+standing：`P2_05I_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
+
+### 冻结分母、根因裁决与未实现路径
+
+- 分母固定为阿里官方 Qwen Code `0.21.11` 的普通 native TUI、公开 `UserPromptSubmit`/`MessageDisplay`/`Stop`/`SessionEnd`/`SessionDelete`/`PreCompact`/`PostCompact` hook、公开 transcript/export 与原生的首次模型调用前 Context、精确 native session/turn、permission/revoke/delete/late-result、repair/uninstall/residue。`--json-file`/`--input-file` Dual Output、headless、ACP、private state、猜日志、UI automation、另一 Agent 或通用 wrapper 都不进入普通 TUI adapter 的生产路径。
+- 本机只读核对该 exact package 仍为 `0.21.11`，其 bundled 官方 hooks 合同确认 `UserPromptSubmit` 在支持的 model invocation 前触发、`MessageDisplay.is_final` 为消息终点、`SessionEnd`/`SessionDelete`/compact 为不同 lifecycle；Dual Output 的 `session_end` 是以额外 `--json-file` 或 `--json-fd` 启动参数启用的可选 sidecar 面。
+- P2-00E 对同一 exact 版本的隔离常规 TUI 合成实证已经排除两条错误补丁路径：hooks 为 session 级异步注册，未加屏障时 fresh 首轮 prompt 有 `2/3` 完全跳过 `UserPromptSubmit` 的 fail-open 时序窗；干净双击 Ctrl-C 退出 `3/3` 未发 `SessionEnd`。前者使 Sapilume 不能保证首次模型调用前 Context，后者使 Core 无法以一个公开普通-TUI 终止事实安全关闭 native session。`SessionDelete` 与 `PostCompact` 也仍未形成完整运行回执。
+- 不能拿带额外启动参数的 Dual Output `session_end` 去掩盖普通 TUI 的两个缺口：那会把需要代理启动的 managed/wrapper surface 冒充用户原生启动。也不能用 payload、时间、transcript ordinal/hash 或文件 mtime 合成 native turn/session identity 或终止时间，否则会产生第二 identity/lifecycle owner。故本切片不创建 adapter、history reader、settings hook installer、bridge、compat 分支或空 package。
+- 现有 SupportedAgentCatalog 的 `NATIVE_TUI_CONTEXT_VERIFIED` 与 `FULL_ADAPTER_PENDING`/`SESSION_LIFECYCLE_PARTIAL` 已准确表达这个 version-bound 状态；它不被改写为 `IMPLEMENTED`，也不新增第二状态 owner。
+
+### 验证与外部边界
+
+- Core catalog 合同 `agent-catalog.test.ts` 与 Control Center Agent presentation/page 回归继续覆盖 Qwen 的公开 surface、platform limitation 与未实现状态；它们只验证产品的诚实投影，不冒充 normal-TUI lifecycle 实证。没有放宽断言、增加 skip/retry 或缩小分母。
+- 本次仅只读本机 Qwen package/version 及 bundled 官方文档；未启动 Qwen、未读写当前用户 `~/.qwen` 设置、history、hook、credential 或任何 Agent profile，未处理真实用户内容或真实远程模型，也未执行 actual reset、macOS/Windows-real、cutover、release 或 push。
+- 该 standing 是 version-bound public-surface 裁决，不是 Qwen adapter 已实现。只有上游提供普通 TUI 的 synchronous first-turn hook readiness 和可靠终止事实，或用户明确更改 normal-surface 约束并授权精确启动/配置对象后，才可重新执行 complete evidence gate；下一依赖切片为 P2-05J 首轮九 Agent 集成与全量审核。
