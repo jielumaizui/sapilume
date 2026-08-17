@@ -5,9 +5,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { openControlCenter } from './control-center-launcher.js';
-import { startCore, type RunningCore } from './root.js';
+import { startCore as startProductionCore, type RunningCore, type StartCoreOptions } from './root.js';
 import {
   freePort,
+  CLINE_NOT_DETECTED_PROBE,
+  CLINE_PLUGIN_NOT_INSTALLED_PROBE,
   NOT_DETECTED_PROBE,
   PLUGIN_NOT_INSTALLED_PROBE,
   urlHttp as http,
@@ -77,9 +79,11 @@ async function bootstrapBrowserSession(
 }
 
 async function startTestCore(dataDir: string, platform: FakePlatformAdapter): Promise<RunningCore> {
-  const core = await startCore({
+  const core = await startProductionCore({
     codexProbe: NOT_DETECTED_PROBE,
     codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+    clineProbe: CLINE_NOT_DETECTED_PROBE,
+    clinePluginProbe: CLINE_PLUGIN_NOT_INSTALLED_PROBE,
     dataDir,
     platform,
     port: await freePort(),
@@ -87,6 +91,14 @@ async function startTestCore(dataDir: string, platform: FakePlatformAdapter): Pr
   });
   running.push(core);
   return core;
+}
+
+function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {
+  return startProductionCore({
+    ...options,
+    clineProbe: options.clineProbe ?? CLINE_NOT_DETECTED_PROBE,
+    clinePluginProbe: options.clinePluginProbe ?? CLINE_PLUGIN_NOT_INSTALLED_PROBE,
+  });
 }
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {

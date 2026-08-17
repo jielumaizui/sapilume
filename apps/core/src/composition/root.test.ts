@@ -29,19 +29,29 @@ import {
 import { openControlCenter } from './control-center-launcher.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { defaultMigrationsDir } from './paths.js';
-import { startCore, type RunningCore } from './root.js';
+import { startCore as startProductionCore, type RunningCore, type StartCoreOptions } from './root.js';
 import {
   ControlCenterPortConflict,
   ControlCenterPortInvalid,
 } from './control-center-port-selection.js';
 import {
   freePort,
+  CLINE_NOT_DETECTED_PROBE,
+  CLINE_PLUGIN_NOT_INSTALLED_PROBE,
   NOT_DETECTED_PROBE,
   PLUGIN_NOT_INSTALLED_PROBE,
   requireAgentProvider,
   urlHttp as http,
 } from '../test-support/core-start-fixture.js';
 import type { AgentListEntry } from '../gateway/local-agent-gateway/agent-connection-contract.js';
+
+function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {
+  return startProductionCore({
+    ...options,
+    clineProbe: options.clineProbe ?? CLINE_NOT_DETECTED_PROBE,
+    clinePluginProbe: options.clinePluginProbe ?? CLINE_PLUGIN_NOT_INSTALLED_PROBE,
+  });
+}
 
 const tempDirs: string[] = [];
 const running: RunningCore[] = [];

@@ -26,8 +26,10 @@ import { ClaudeCodeHookInstaller } from './adapters/claude-code/claude-code-hook
 import { OpenCodePluginInstaller } from './adapters/opencode/opencode-plugin-installer.js';
 import { HermesPluginInstaller } from './adapters/hermes/hermes-plugin-installer.js';
 import { hermesInstallationIdForDataDir } from './adapters/hermes/hermes-plugin-definition.js';
+import { ClinePluginInstaller } from './adapters/cline/cline-plugin-installer.js';
+import { clineInstallationIdForDataDir } from './adapters/cline/cline-plugin-definition.js';
 import { openCodeInstallationIdForDataDir, OPENCODE_PLUGIN_FILENAME } from './adapters/opencode/opencode-plugin-definition.js';
-import { CLAUDE_CODE_AGENT_TYPE, CODEX_AGENT_TYPE, HERMES_AGENT_TYPE, OPENCODE_AGENT_TYPE } from './modules/user-control/agent-catalog.js';
+import { CLAUDE_CODE_AGENT_TYPE, CLINE_AGENT_TYPE, CODEX_AGENT_TYPE, HERMES_AGENT_TYPE, OPENCODE_AGENT_TYPE } from './modules/user-control/agent-catalog.js';
 import { MacosCoreLauncher, ProcessLaunchctlRunner } from './platform/macos-launcher.js';
 import { config } from './config.js';
 import {
@@ -45,6 +47,7 @@ import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-conn
 import { CLAUDE_CODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/claude-code-connector-extension-contract';
 import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
+import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
 import {
   CODEX_MARKETPLACE_NAME,
   CODEX_PLUGIN_ID,
@@ -320,6 +323,12 @@ function buildInstaller(
     installationIdPath: join(layout.hermesHome, 'plugins', 'sapilume', HERMES_INSTALLATION_ID_FILENAME),
     installationId: hermesInstallationIdForDataDir(layout.dataDir),
   });
+  const clinePlugin = new ClinePluginInstaller(join(layout.clineHome, 'plugins'), {
+    bridgePluginPath: layout.clineBridgePluginPath,
+    dataDir: layout.dataDir,
+    installationIdPath: join(layout.clineHome, 'plugins', CLINE_INSTALLATION_ID_FILENAME),
+    installationId: clineInstallationIdForDataDir(layout.dataDir),
+  });
   return new SapilumeInstaller(layout, {
     launcher: new MacosCoreLauncher(
       { plistPath: layout.launcherPlistPath, label: layout.launcherLabel },
@@ -349,6 +358,16 @@ function buildInstaller(
       installOrRepair: () => hermesPlugin.installOrRepair(),
       uninstall: () => hermesPlugin.uninstall(),
       residue: () => hermesPlugin.residue(),
+    },
+    clinePlugin: {
+      agentType: CLINE_AGENT_TYPE,
+      pluginDir: join(layout.clineHome, 'plugins'),
+      pluginPath: clinePlugin.pluginPath(),
+      sessionShutdownHookPath: clinePlugin.sessionShutdownHookPath(),
+      bridgePluginPath: layout.clineBridgePluginPath,
+      installOrRepair: () => clinePlugin.installOrRepair(),
+      uninstall: () => clinePlugin.uninstall(),
+      residue: () => clinePlugin.residue(),
     },
     pluginInstaller: new CodexPluginInstaller(
       {

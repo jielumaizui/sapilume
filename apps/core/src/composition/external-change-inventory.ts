@@ -13,6 +13,9 @@ export interface ExternalChangeEntry {
     | 'opencode-installation-identity'
     | 'hermes-plugin'
     | 'hermes-installation-identity'
+    | 'cline-plugin'
+    | 'cline-session-shutdown-hook'
+    | 'cline-installation-identity'
     | 'core-launch-agent';
   /** The precise external object: absolute path, plugin id or launchd label. */
   readonly objectRef: string;
@@ -38,6 +41,9 @@ const EXTERNAL_CHANGE_KINDS = new Set<ExternalChangeEntry['kind']>([
   'opencode-installation-identity',
   'hermes-plugin',
   'hermes-installation-identity',
+  'cline-plugin',
+  'cline-session-shutdown-hook',
+  'cline-installation-identity',
   'core-launch-agent',
 ]);
 

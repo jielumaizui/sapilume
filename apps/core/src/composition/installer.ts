@@ -37,10 +37,16 @@ import {
   uninstallHermesPlugin,
   type HermesPluginInstallPort,
 } from './hermes-plugin-lifecycle.js';
+import {
+  installOrRepairClinePlugin,
+  uninstallClinePlugin,
+  type ClinePluginInstallPort,
+} from './cline-plugin-lifecycle.js';
 
 export type { ClaudeCodeHookInstallPort } from './claude-code-hook-lifecycle.js';
 export type { OpenCodePluginInstallPort } from './opencode-plugin-lifecycle.js';
 export type { HermesPluginInstallPort } from './hermes-plugin-lifecycle.js';
+export type { ClinePluginInstallPort } from './cline-plugin-lifecycle.js';
 
 /**
  * Installer / repair / uninstall orchestration. Codex registration and the
@@ -222,6 +228,7 @@ export interface InstallerPorts {
   claudeCodeHooks?: ClaudeCodeHookInstallPort | undefined;
   openCodePlugin?: OpenCodePluginInstallPort | undefined;
   hermesPlugin?: HermesPluginInstallPort | undefined;
+  clinePlugin?: ClinePluginInstallPort | undefined;
   supervision: CoreSupervision;
   /** Read-only probe used to keep the inventory crash-accurate. */
   probePlugin(): Promise<CodexPluginStatus>;
@@ -283,6 +290,9 @@ export class SapilumeInstaller {
     }
     if (this.ports.hermesPlugin !== undefined) {
       required.push({ path: this.ports.hermesPlugin.bridgeMainPath, kind: 'file' as const });
+    }
+    if (this.ports.clinePlugin !== undefined) {
+      required.push({ path: this.ports.clinePlugin.bridgePluginPath, kind: 'file' as const });
     }
     const missing = required.flatMap((entry) => {
       try {
@@ -387,6 +397,16 @@ export class SapilumeInstaller {
     );
   }
 
+  private installOrRepairClinePlugin(inventory: ExternalChangeInventory): Promise<void> {
+    const plugin = this.ports.clinePlugin;
+    if (plugin === undefined) return Promise.resolve();
+    return this.step(
+      'cline-plugin',
+      'Resolve the reported Cline plugin or SessionShutdown hook directory error, then re-run `sapilume repair`.',
+      () => installOrRepairClinePlugin(plugin, inventory),
+    );
+  }
+
   async install(): Promise<void> {
     const lock = acquireInstallerOperationLock(this.layout.dataDir);
     try {
@@ -430,6 +450,7 @@ export class SapilumeInstaller {
     await this.installOrRepairClaudeCodeHooks(inventory);
     await this.installOrRepairOpenCodePlugin(inventory);
     await this.installOrRepairHermesPlugin(inventory);
+    await this.installOrRepairClinePlugin(inventory);
 
     inventory.upsert(this.launchAgentEntry('LaunchAgent installation started; the object may already exist'));
     await this.step('core-launch-agent', 'Run `sapilume repair` to rewrite and reload the LaunchAgent.', async () => {
@@ -503,6 +524,7 @@ export class SapilumeInstaller {
     await this.installOrRepairClaudeCodeHooks(inventory);
     await this.installOrRepairOpenCodePlugin(inventory);
     await this.installOrRepairHermesPlugin(inventory);
+    await this.installOrRepairClinePlugin(inventory);
     inventory.upsert(this.launchAgentEntry('LaunchAgent repair started; the object may already exist'));
     let launcherReinstalled = false;
     await this.step('core-launch-agent', 'Resolve the reported launchctl error, then re-run `sapilume repair`.', async () => {
@@ -691,6 +713,19 @@ export class SapilumeInstaller {
       }
     }
 
+    const clinePlugin = this.ports.clinePlugin;
+    if (clinePlugin !== undefined) {
+      try {
+        uninstallClinePlugin(clinePlugin, inventory);
+      } catch (error) {
+        failures.push({
+          step: 'cline-plugin',
+          message: error instanceof Error ? error.message : String(error),
+          recoveryAction: 'remove only the Sapilume-owned Cline plugin, SessionShutdown hook and installation identity, then re-run `sapilume uninstall`',
+        });
+      }
+    }
+
     // The backup key deliberately stays: archived backup restorability depends
     // on it. The credential component removes only installation-owned accounts.
     await deleteOwnedRuntimeCredentials(
@@ -701,6 +736,7 @@ export class SapilumeInstaller {
         ...(claudeCodeHooks === undefined ? [] : [claudeCodeHooks.agentType]),
         ...(openCodePlugin === undefined ? [] : [openCodePlugin.agentType]),
         ...(hermesPlugin === undefined ? [] : [hermesPlugin.agentType]),
+        ...(clinePlugin === undefined ? [] : [clinePlugin.agentType]),
       ],
       failures,
     );

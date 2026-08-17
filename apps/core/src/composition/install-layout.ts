@@ -3,11 +3,13 @@ import { join, resolve } from 'node:path';
 import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
 import { defaultOpenCodeConfigDir } from '../adapters/opencode/opencode-paths.js';
 import { defaultHermesHome } from '../adapters/hermes/hermes-paths.js';
+import { defaultClineHome } from '../adapters/cline/cline-paths.js';
 import {
   codexPluginTemplatesDir,
   corePackageDir,
   defaultClaudeCodeBridgeMainPath,
   defaultCodexBridgeMainPath,
+  defaultClineBridgePluginPath,
   defaultHermesBridgeMainPath,
   defaultOpenCodeBridgePluginPath,
 } from './paths.js';
@@ -19,12 +21,14 @@ export interface InstallLayout {
   readonly claudeCodeHome: string;
   readonly openCodeConfigDir: string;
   readonly hermesHome: string;
+  readonly clineHome: string;
   readonly nodePath: string;
   readonly coreMainPath: string;
   readonly bridgeMainPath: string;
   readonly claudeCodeBridgeMainPath: string;
   readonly openCodeBridgePluginPath: string;
   readonly hermesBridgeMainPath: string;
+  readonly clineBridgePluginPath: string;
   readonly templatesDir: string;
   readonly launcherLabel: string;
   readonly launcherPlistPath: string;
@@ -67,6 +71,7 @@ export function resolveInstallLayout(
     'OPENCODE_CONFIG_DIR',
   );
   const hermesHome = absoluteLayoutPath(defaultHermesHome(env), 'HERMES_HOME');
+  const clineHome = absoluteLayoutPath(defaultClineHome(env), 'CLINE_HOME');
   return {
     homeDir,
     dataDir,
@@ -74,12 +79,14 @@ export function resolveInstallLayout(
     claudeCodeHome,
     openCodeConfigDir,
     hermesHome,
+    clineHome,
     nodePath: process.execPath,
     coreMainPath: join(corePackageDir, 'dist', 'main.js'),
     bridgeMainPath: defaultCodexBridgeMainPath,
     claudeCodeBridgeMainPath: defaultClaudeCodeBridgeMainPath,
     openCodeBridgePluginPath: defaultOpenCodeBridgePluginPath,
     hermesBridgeMainPath: defaultHermesBridgeMainPath,
+    clineBridgePluginPath: defaultClineBridgePluginPath,
     templatesDir: codexPluginTemplatesDir,
     launcherLabel: CORE_LAUNCHER_LABEL,
     launcherPlistPath: join(homeDir, 'Library', 'LaunchAgents', `${CORE_LAUNCHER_LABEL}.plist`),

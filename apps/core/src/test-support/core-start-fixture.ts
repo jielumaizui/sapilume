@@ -47,6 +47,22 @@ export const PLUGIN_NOT_INSTALLED_PROBE = {
   }),
 };
 
+export const CLINE_NOT_DETECTED_PROBE = {
+  probeCline: () => Promise.resolve({
+    cli: { version: null, error: null },
+    installationId: null,
+    installationIdError: null,
+  }),
+};
+
+export const CLINE_PLUGIN_NOT_INSTALLED_PROBE = {
+  probeClinePlugin: () => Promise.resolve({
+    configured: false,
+    definitionDigest: null,
+    error: null,
+  }),
+};
+
 export function requireAgentProvider(
   agents: readonly AgentListEntry[],
   agentType: string,

@@ -23,15 +23,22 @@ import { HermesInstallationProbe as NativeHermesInstallationProbe } from '../ada
 import { defaultHermesPluginDir } from '../adapters/hermes/hermes-paths.js';
 import { hermesInstallationIdForDataDir } from '../adapters/hermes/hermes-plugin-definition.js';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
+import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
+import { ClineAgentAdapter } from '../adapters/cline/cline-agent-adapter.js';
+import type { ClineInstallationProbe, ClinePluginProbe } from '../adapters/cline/cline-observation.js';
+import { FileClinePluginProbe } from '../adapters/cline/cline-plugin-probe.js';
+import { ClineInstallationProbe as NativeClineInstallationProbe } from '../adapters/cline/platform/cline-probe.js';
+import { defaultClinePluginDir } from '../adapters/cline/cline-paths.js';
+import { clineInstallationIdForDataDir } from '../adapters/cline/cline-plugin-definition.js';
 import { config } from '../config.js';
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
 import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
-import { CLAUDE_CODE_AGENT_TYPE, CODEX_AGENT_TYPE, HERMES_AGENT_TYPE, OPENCODE_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
+import { CLAUDE_CODE_AGENT_TYPE, CLINE_AGENT_TYPE, CODEX_AGENT_TYPE, HERMES_AGENT_TYPE, OPENCODE_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
-import { defaultClaudeCodeBridgeMainPath, defaultCodexBridgeMainPath, defaultHermesBridgeMainPath, defaultOpenCodeBridgePluginPath } from './paths.js';
+import { defaultClaudeCodeBridgeMainPath, defaultClineBridgePluginPath, defaultCodexBridgeMainPath, defaultHermesBridgeMainPath, defaultOpenCodeBridgePluginPath } from './paths.js';
 import type { ConversationHistoryStack } from './source-conversation-history-stack.js';
 
 export interface AgentAdapterStackDeps {
@@ -52,6 +59,8 @@ export interface AgentAdapterStackDeps {
   readonly openCodePluginProbe?: OpenCodePluginProbe | undefined;
   readonly hermesProbe?: HermesInstallationProbe | undefined;
   readonly hermesPluginProbe?: HermesPluginProbe | undefined;
+  readonly clineProbe?: ClineInstallationProbe | undefined;
+  readonly clinePluginProbe?: ClinePluginProbe | undefined;
 }
 
 /**
@@ -64,6 +73,7 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
   readonly claudeCodeAdapter: ClaudeCodeAgentAdapter;
   readonly openCodeAdapter: OpenCodeAgentAdapter;
   readonly hermesAdapter: HermesAgentAdapter;
+  readonly clineAdapter: ClineAgentAdapter;
 } {
   const limits = {
     inboxMaxPendingEvents: config.inboxMaxPendingEvents.value,
@@ -158,5 +168,27 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
     limits,
     database: deps.database,
   });
-  return { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter };
+  const clinePluginDir = defaultClinePluginDir();
+  const clineAdapter = new ClineAgentAdapter({
+    probes: {
+      installation: deps.clineProbe ?? new NativeClineInstallationProbe(config.codexProbeTimeoutMs.value),
+      plugin: deps.clinePluginProbe ?? new FileClinePluginProbe(clinePluginDir, {
+        bridgePluginPath: defaultClineBridgePluginPath,
+        dataDir: deps.requestedDataDir,
+        installationIdPath: join(clinePluginDir, CLINE_INSTALLATION_ID_FILENAME),
+        installationId: clineInstallationIdForDataDir(deps.requestedDataDir),
+      }),
+    },
+    userControl: deps.userControl,
+    sessions: deps.sessions,
+    credentials: deps.credentials,
+    bindingCredentialAccount: () => agentBindingCredentialAccount(deps.requestedDataDir, CLINE_AGENT_TYPE),
+    observeHistorySession: (observation) => deps.history.cline.observeSession(observation),
+    sourceEvidence: deps.sourceEvidence,
+    agentRuntime: deps.agentRuntime,
+    dataLifecycle: deps.dataLifecycle,
+    limits,
+    database: deps.database,
+  });
+  return { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter };
 }

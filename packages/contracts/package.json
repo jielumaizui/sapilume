@@ -24,6 +24,10 @@
       "types": "./src/hermes-connector-extension-contract.ts",
       "import": "./dist/hermes-connector-extension-contract.js"
     },
+    "./cline-connector-extension-contract": {
+      "types": "./src/cline-connector-extension-contract.ts",
+      "import": "./dist/cline-connector-extension-contract.js"
+    },
     "./runtime-descriptor": {
       "types": "./src/runtime-descriptor.ts",
       "import": "./dist/runtime-descriptor.js"

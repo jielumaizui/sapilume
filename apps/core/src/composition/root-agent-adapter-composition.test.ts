@@ -63,6 +63,16 @@ const HERMES_PLUGIN_CONFIGURED_PROBE = {
     error: null,
   }),
 };
+const CLINE_DETECTED_PROBE = {
+  probeCline: () => Promise.resolve({
+    cli: { version: '3.0.55', error: null },
+    installationId: 'ec8a5711-873e-4fd5-9bd1-41a21c31e123',
+    installationIdError: null,
+  }),
+};
+const CLINE_PLUGIN_CONFIGURED_PROBE = {
+  probeClinePlugin: () => Promise.resolve({ configured: true, definitionDigest: 'sha256:cline-plugin-definition', error: null }),
+};
 
 describe('root Agent adapter composition', () => {
   it('registers Claude Code with the shared binding and session port', async () => {
@@ -171,5 +181,33 @@ describe('root Agent adapter composition', () => {
     expect(requireAgentProvider(core.stack.agentGateway.listAgents(), 'hermes')).toMatchObject({
       observed: { state: 'CONNECTED', reason: null },
     });
+  });
+
+  it("registers Cline's public plugin/session surface with the shared binding and session owner", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-cline-root-'));
+    dataDirs.push(dataDir);
+    const core = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      clineProbe: CLINE_DETECTED_PROBE,
+      clinePluginProbe: CLINE_PLUGIN_CONFIGURED_PROBE,
+      dataDir,
+      platform: new FakePlatformAdapter(dataDir),
+      port: await freePort(),
+      autoOpen: false,
+    });
+    running.push(core);
+    const initial = requireAgentProvider(core.stack.agentGateway.listAgents(), 'cline');
+    expect(initial).toMatchObject({ preference: 'enabled', observed: { state: 'CONNECTING', reason: { code: 'CLINE_REBIND_REQUIRED' } } });
+    await core.stack.agentGateway.rebindAgent(initial.agentRegistrationId);
+    const connector = core.stack.agentGateway.connectorFor('cline');
+    if (connector === null) throw new Error('Cline connector was not registered');
+    await expect(connector.bootstrap({
+      agentType: 'cline', surfaceId: 'tui',
+      connectorInstallationId: 'ec8a5711-873e-4fd5-9bd1-41a21c31e123',
+      capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'cline', surfaceId: 'tui' }),
+      nativeSessionId: 'cline-native-session-1', lifecycleSource: 'STARTUP',
+    })).resolves.toMatchObject({ outcome: 'CONNECTED' });
+    expect(requireAgentProvider(core.stack.agentGateway.listAgents(), 'cline')).toMatchObject({ observed: { state: 'CONNECTED', reason: null } });
   });
 });

@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（02-P2详细设计 v4 / 03-P2实施计划 v4 / 完整执行交接 v2），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_05F_UPSTREAM_DARWIN_RUNTIME_UNAVAILABLE / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_05F_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
 <!-- SAPILUME_POINT_IN_TIME_BEGIN -->
 ## 2026-08-14：首轮 Agent 完成分母替换
@@ -1005,7 +1005,7 @@ standing：`P2_05E_UPSTREAM_SURFACE_BLOCKED / NEXT_SLICE_NOT_STARTED / SAPILUME_
 - 只使用临时 HOME/data-dir、合成内容与 `127.0.0.1` 伪 endpoint；未读取或修改当前用户 Kimi 或其它 Agent 的配置、会话、hook/plugin/MCP、凭据、Keychain、LaunchAgent/Windows startup，也未调用真实远程模型。临时验证目录已移入系统废纸篓。
 - 该 standing 是上游公开 surface 的 version-bound 裁决，不是 Kimi adapter 已实现。若上游发布可在同轮 hook 前提供稳定 native turn identity 的公开 normal-TUI surface，必须重新执行 version-bound evidence gate；下一依赖切片为 P2-05F（Cline）。
 
-## P2-05F：Cline darwin-arm64 runtime package 阻塞裁决
+## P2-05F（历史）：Cline darwin-arm64 runtime package 阻塞裁决
 
 standing：`P2_05F_UPSTREAM_DARWIN_RUNTIME_UNAVAILABLE / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
 
@@ -1021,3 +1021,25 @@ standing：`P2_05F_UPSTREAM_DARWIN_RUNTIME_UNAVAILABLE / NEXT_SLICE_NOT_STARTED 
 - `SupportedAgentCatalog` 将 Cline macOS ARM64 的当前运行时包缺口显式展示为 `NATIVE_RUNTIME_PACKAGE_UNAVAILABLE`，同时保留历史 surface evidence；Windows 改为 `UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED / WINDOWS_REAL_VALIDATION_PENDING`，不再宣称上游不支持。
 - Core catalog 与 Control Center presentation 的针对性测试覆盖该状态和用户可见文案；没有放宽断言、增加 skip/retry 或缩小 adapter 完成分母。
 - 所有下载仅在上述临时目录；该 434MB P2 测试目录已移入系统废纸篓。未读取/修改当前用户任何 Agent profile、credential、Keychain、LaunchAgent/Windows startup，未调用真实远程模型，未执行 actual reset、cutover、release 或 push。下一依赖切片为 P2-05G（OpenClaw）。
+
+## P2-05F：Cline 3.0.55 公开原生插件纵切
+
+standing：`P2_05F_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`
+
+### 冻结分母与 owner
+
+- 分母固定为 Cline CLI `3.0.55` 的公开 `AgentRuntime` plugin（`setup`、`beforeModel`、`afterModel`）、public SessionShutdown hook、public session manifest 与其精确 `messages_path`；不读取 Cline private SQLite、IDE extension、ACP、UI automation、另一 Agent 或压缩 history。
+- Cline bridge 仅保存有界、进程内的当前 turn 协调；UserControl 仍拥有 catalog/registration/binding，AgentRuntime 拥有 session/run，DataLifecycle 拥有 grant/delete barrier，SourceEvidence 拥有 captured source/history，Core 是唯一 SQLite owner。没有第二 transcript、identity 或 permission owner。
+- `beforeModel` 先 bootstrap/preflight，获准后才访问用户可见文本；每次 provider continuation 都重新询问 Context owner。`afterModel(stop)` 以 Cline 原生 user message ID 捕获 terminal assistant；SessionShutdown 只以 public root session ID 结束同一 Core-native session。Context 只进入 provider request，不写回 Cline canonical transcript；用户提示能力如实为 `MODEL_MEDIATED`。
+
+### 实现、清理与验证
+
+- 新增独立 `apps/cline-connector`、Core Cline adapter、公开 manifest/messages history reader、Cline plugin installer/probe/lifecycle 与完整 external-change inventory。安装/repair/uninstall 只处理同一个精确三对象集合：`sapilume.js`、`SessionShutdown.js`、installation identity；post-write proof 失败会回滚本次新写入的整个集合，partial/foreign set fail closed。
+- SessionShutdown stdin 有 64 KiB 有界读取，超限不解析、不发送 Core 请求；history manifest/messages path 均 no-follow、session-root bound、字节/数量有界，private `sessions.db` 永不打开。
+- `SupportedAgentCatalog` 精确 pin `3.0.55`，且所有 OS surface 诚实为 `IMPLEMENTED_VERIFICATION_PENDING`，Windows 附带 `WINDOWS_REAL_VALIDATION_PENDING`。新增 Windows x64/ARM64 remote-CI workflow；它尚未执行，不能代替真实 Windows 验收。
+- `pnpm test` 已在完整九 workspace 通过（`1,251 passed / 10 skipped`）；Cline connector 覆盖门为 statements/lines `99.36%`、branches `78.00%`、functions `100%`，高于既有 `70/75/80/70` 阈值。完整 typecheck、build 与 P1 invariant 均已通过；standing gate 在蓝图 manifest 同步实际产品提交后运行。隔离的正常 `cline` 3.0.55 合成 provider 验证已确认 public native plugin 的同轮 provider Context 进入与 canonical user/assistant transcript 不被该 Context 污染；它不是用户当前 TUI 的视觉签收。
+
+### 未执行边界
+
+- 未读取或修改当前用户的 `~/.cline` profile/session/plugin/hook、Keychain、LaunchAgent/Windows startup 或真实内容；没有调用真实远程模型，也未做 actual reset、macOS/Windows-real、cutover、release 或 push。
+- 历史 `3.0.54` runtime 阻塞保留为时点证据，不再是当前 standing；P2-05G OpenClaw 是下一依赖切片。

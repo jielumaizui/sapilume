@@ -104,7 +104,7 @@ describe('open AgentTypeId and build-time catalog', () => {
       ['hermes', 'Hermes', [['tui', 'TUI', ['0.20.0']]]],
       ['kimi-code', 'Kimi Code', [['tui', 'TUI', ['0.36.0']]]],
       ['opencode', 'OpenCode', [['tui', 'TUI', ['1.18.18']]]],
-      ['cline', 'Cline', [['tui', 'TUI', ['3.0.54']]]],
+      ['cline', 'Cline', [['tui', 'TUI', ['3.0.55']]]],
       ['antigravity-ide', 'Antigravity IDE', [['ide', 'IDE', ['2.1.1']]]],
       ['qwen-code', 'Qwen Code', [['tui', 'TUI', ['0.21.11']]]],
     ]);
@@ -142,11 +142,12 @@ describe('open AgentTypeId and build-time catalog', () => {
       entry.limitations.includes('WINDOWS_REQUIRES_GIT_BASH'))).toBe(true);
     expect(evidence('opencode', 'WINDOWS', 'WSL').every((entry) =>
       entry.limitations.includes('WSL_OPTION_AVAILABLE'))).toBe(true);
-    expect(evidence('cline', 'MACOS').some((entry) =>
-      entry.platform.arch === 'ARM64' &&
-      entry.limitations.includes('NATIVE_RUNTIME_PACKAGE_UNAVAILABLE'))).toBe(true);
+    expect(evidence('cline', 'MACOS').every((entry) =>
+      entry.evidenceGrade === 'IMPLEMENTED_VERIFICATION_PENDING' &&
+      entry.limitations.includes('USER_NOTICE_MODEL_MEDIATED'))).toBe(true);
     expect(evidence('cline', 'WINDOWS').every((entry) =>
-      entry.evidenceGrade === 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED' &&
+      entry.evidenceGrade === 'IMPLEMENTED_VERIFICATION_PENDING' &&
+      entry.limitations.includes('USER_NOTICE_MODEL_MEDIATED') &&
       entry.limitations.includes('WINDOWS_REAL_VALIDATION_PENDING'))).toBe(true);
     expect(evidence('antigravity-ide', 'WINDOWS').every((entry) =>
       entry.evidenceGrade === 'UPSTREAM_SURFACE_BLOCKED' &&

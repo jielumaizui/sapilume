@@ -26,7 +26,7 @@ const VALIDATION_RATCHETS = new Map<string, { lines: number; reason: string }>([
     reason: 'one directory reconciliation owner matrix covers ScanCut, identity drift and terminal outcomes',
   }],
   ['apps/core/src/composition/root.test.ts', {
-    lines: 962,
+    lines: 972,
     reason: 'one root composition lifecycle matrix proves startup, shutdown, restore and credential ownership',
   }],
   ['apps/core/performance/p1-global-source.test.ts', {
@@ -42,7 +42,7 @@ const VALIDATION_RATCHETS = new Map<string, { lines: number; reason: string }>([
     reason: 'one export state machine matrix shares staging, cancellation, publication and recovery fixtures',
   }],
   ['apps/core/src/composition/installer.test.ts', {
-    lines: 938,
+    lines: 940,
     reason: 'one installer transaction matrix shares the external-change inventory and rollback fixture owner',
   }],
   ['apps/core/src/adapters/cognition-model/openai-compatible-adapter.test.ts', {

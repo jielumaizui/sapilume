@@ -38,6 +38,8 @@ import type { OpenCodeHistorySource } from '../adapters/opencode/opencode-conver
 import type { OpenCodeInstallationProbe, OpenCodePluginProbe } from '../adapters/opencode/opencode-observation.js';
 import type { HermesInstallationProbe, HermesPluginProbe } from '../adapters/hermes/hermes-observation.js';
 import type { HermesHistorySource } from '../adapters/hermes/hermes-conversation-history-reader.js';
+import type { ClineHistorySource } from '../adapters/cline/cline-conversation-history-reader.js';
+import type { ClineInstallationProbe, ClinePluginProbe } from '../adapters/cline/cline-observation.js';
 import {
   buildCoreStack,
   type CoreStack,
@@ -84,12 +86,15 @@ export interface StartCoreOptions {
   openCodePluginProbe?: OpenCodePluginProbe | undefined;
   hermesProbe?: HermesInstallationProbe | undefined;
   hermesPluginProbe?: HermesPluginProbe | undefined;
+  clineProbe?: ClineInstallationProbe | undefined;
+  clinePluginProbe?: ClinePluginProbe | undefined;
   /** Composition-injected ConversationHistoryReader instances (default: none). */
   conversationHistoryReaders?: readonly ConversationHistoryReader[] | undefined;
   codexHistorySource?: CodexHistorySource | undefined;
   claudeCodeHistorySource?: ClaudeCodeHistorySource | undefined;
   openCodeHistorySource?: OpenCodeHistorySource | undefined;
   hermesHistorySource?: HermesHistorySource | undefined;
+  clineHistorySource?: ClineHistorySource | undefined;
   /** P2-02A test seam: an injected model transport for the e2e harness. */
   modelTransport?: import('../adapters/cognition-model/openai-compatible-adapter.js').ModelTransport | undefined;
 }
@@ -183,11 +188,14 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         openCodePluginProbe: options.openCodePluginProbe,
         hermesProbe: options.hermesProbe,
         hermesPluginProbe: options.hermesPluginProbe,
+        clineProbe: options.clineProbe,
+        clinePluginProbe: options.clinePluginProbe,
         conversationHistoryReaders: options.conversationHistoryReaders,
         codexHistorySource: options.codexHistorySource,
         claudeCodeHistorySource: options.claudeCodeHistorySource,
         openCodeHistorySource: options.openCodeHistorySource,
         hermesHistorySource: options.hermesHistorySource,
+        clineHistorySource: options.clineHistorySource,
         modelTransport: options.modelTransport,
       });
 

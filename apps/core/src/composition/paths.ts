@@ -38,3 +38,10 @@ export const defaultHermesBridgeMainPath = join(
   'dist',
   'main.js',
 );
+export const defaultClineBridgePluginPath = join(
+  repoRootDir,
+  'apps',
+  'cline-connector',
+  'dist',
+  'plugin.js',
+);

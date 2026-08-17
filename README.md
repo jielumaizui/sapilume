@@ -1,6 +1,6 @@
 # Sapilume 代码仓库
 
-> 当前活动状态：P2-01、P2-02A—02D、P2-03A—03E、P2-04A—04E、P2-05A—05D 已闭合。P2-05E 的 Kimi Code `0.36.0` 缺少稳定 native turn identity，已如实阻断；P2-05F 的 Cline `3.0.54` 保留历史 native-TUI Context/行为证据，但公开 darwin-arm64 runtime companion 当前不可获得，故不创建无法实证的 adapter、history bridge、installer 或 compat。活动 schema 为 `sapilume-global-v1` migration `0001`—`0028`；当前 standing：`P2_05F_UPSTREAM_DARWIN_RUNTIME_UNAVAILABLE / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。P2 产品事实的唯一记录是 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner；下一依赖切片为 P2-05G OpenClaw。真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。
+> 当前活动状态：P2-01、P2-02A—02D、P2-03A—03E、P2-04A—04E、P2-05A—05F 已闭合。P2-05E 的 Kimi Code `0.36.0` 缺少稳定 native turn identity，仍如实阻断；P2-05F 的 Cline `3.0.55` 以公开 native plugin、public session manifest/messages 和 SessionShutdown hook 交付完整 adapter，Context 提示如实标为 `MODEL_MEDIATED`，不读取 private DB 或保留 compat。活动 schema 为 `sapilume-global-v1` migration `0001`—`0028`；当前 standing：`P2_05F_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。P2 产品事实的唯一记录是 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner；下一依赖切片为 P2-05G OpenClaw。真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover、release、push 均未执行，仍需各自独立授权。
 > P1 最终代码树门禁记录：Connector `73/73`、Core `516/516`、Control Center `83/83`（合计 `672/672`）、Chromium `43/43`、global invariant `19/19`、完整审计门 `22/22`；P2-01A 后实测数字见 `docs/p2-execution-record.md`。
 
 ## 普通使用说明
