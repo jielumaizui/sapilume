@@ -11,6 +11,9 @@
       "msvs_settings": {
         "VCCLCompilerTool": {
           "AdditionalOptions": ["/std:c++20"]
+        },
+        "VCLinkerTool": {
+          "AdditionalDependencies": ["advapi32.lib", "ole32.lib", "oleaut32.lib", "secur32.lib", "taskschd.lib"]
         }
       }
     }

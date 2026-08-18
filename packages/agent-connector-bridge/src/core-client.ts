@@ -37,6 +37,11 @@ import {
   ProcessLaunchctlRunner,
 } from './macos-core-service.js';
 import {
+  defaultWindowsCoreServiceLocation,
+  WindowsCoreService,
+} from './windows-core-service.js';
+import { WindowsCredentialManager } from './windows-desktop.js';
+import {
   assertNonSymlinkDirectory,
   readUtf8RegularFileNoFollow,
 } from './safe-files.js';
@@ -50,10 +55,6 @@ export class CoreClientError extends Error {
 
 /** The bridge's secure-store seam; concrete platform adapters provide it. */
 export type CredentialReader = (service: string, account: string) => Promise<string | null>;
-
-export interface WindowsCredentialCommandRunner {
-  run(targetName: string): Promise<{ readonly stdout: string; readonly errorCode: number | null }>;
-}
 
 const STATUS_REQUEST_TIMEOUT_MS = 2_000;
 const MAX_CORE_RESPONSE_BYTES = 256 * 1024;
@@ -130,85 +131,14 @@ export function readMacosKeychainCredential(service: string, account: string): P
   });
 }
 
-/** A deterministic Generic Credential target shared by Windows bridge adapters. */
-export function windowsCredentialTargetName(service: string, account: string): string {
-  return `Sapilume/${encodeURIComponent(service)}/${encodeURIComponent(account)}`;
-}
-
-const WINDOWS_CREDENTIAL_READ_SCRIPT = String.raw`
-$target = $args[0]
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class SapilumeCredentialBridge {
-  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-  public struct CREDENTIAL {
-    public UInt32 Flags; public UInt32 Type; public IntPtr TargetName; public IntPtr Comment;
-    public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
-    public UInt32 CredentialBlobSize; public IntPtr CredentialBlob; public UInt32 Persist;
-    public UInt32 AttributeCount; public IntPtr Attributes; public IntPtr TargetAlias; public IntPtr UserName;
-  }
-  [DllImport("Advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-  public static extern bool CredRead(string target, UInt32 type, UInt32 flags, out IntPtr credential);
-  [DllImport("Advapi32.dll", SetLastError = true)] public static extern void CredFree(IntPtr buffer);
-}
-'@
-$credentialPointer = [IntPtr]::Zero
-if (-not [SapilumeCredentialBridge]::CredRead($target, 1, 0, [ref]$credentialPointer)) {
-  $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-  if ($code -eq 1168) { [Console]::Out.Write('MISSING'); exit 0 }
-  [Console]::Error.Write("CredRead failed: $code")
-  exit 1
-}
-try {
-  $credential = [Runtime.InteropServices.Marshal]::PtrToStructure($credentialPointer, [type][SapilumeCredentialBridge+CREDENTIAL])
-  if ($credential.CredentialBlobSize -eq 0 -or $credential.CredentialBlob -eq [IntPtr]::Zero) {
-    [Console]::Error.Write('Credential blob is empty')
-    exit 1
-  }
-  $bytes = New-Object byte[] $credential.CredentialBlobSize
-  [Runtime.InteropServices.Marshal]::Copy($credential.CredentialBlob, $bytes, 0, $bytes.Length)
-  [Console]::Out.Write([Convert]::ToBase64String($bytes))
-} finally {
-  [SapilumeCredentialBridge]::CredFree($credentialPointer)
-}`;
-
-const defaultWindowsCredentialRunner: WindowsCredentialCommandRunner = {
-  run(targetName) {
-    return new Promise((resolveRun, rejectRun) => {
-      execFile(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_CREDENTIAL_READ_SCRIPT, targetName],
-        { timeout: 5_000, windowsHide: true, maxBuffer: 64 * 1024 },
-        (error, stdout) => {
-          if (error) {
-            rejectRun(error);
-            return;
-          }
-          resolveRun({ stdout, errorCode: null });
-        },
-      );
-    });
-  },
-};
-
-/** Reads a Generic Credential through CredRead; secrets never enter argv or diagnostics. */
+/** Reads through the shared native Credential Manager owner, never a shell wrapper. */
 export async function readWindowsCredentialManagerCredential(
   service: string,
   account: string,
-  runner: WindowsCredentialCommandRunner = defaultWindowsCredentialRunner,
+  credentials: Pick<WindowsCredentialManager, 'read'> = new WindowsCredentialManager(),
 ): Promise<string | null> {
   try {
-    const output = (await runner.run(windowsCredentialTargetName(service, account))).stdout.trim();
-    if (output === 'MISSING') return null;
-    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(output)) {
-      throw new CoreClientError('CONNECTOR_BOOTSTRAP_CREDENTIAL_UNREADABLE', 'Credential Manager returned malformed data');
-    }
-    const credential = Buffer.from(output, 'base64').toString('utf8');
-    if (credential.length === 0 || !Buffer.from(credential, 'utf8').equals(Buffer.from(output, 'base64'))) {
-      throw new CoreClientError('CONNECTOR_BOOTSTRAP_CREDENTIAL_UNREADABLE', 'Credential Manager returned non-UTF-8 data');
-    }
-    return credential;
+    return credentials.read(service, account);
   } catch (error) {
     if (error instanceof CoreClientError) throw error;
     throw new CoreClientError(
@@ -449,13 +379,25 @@ function macosCoreService(definitionPath?: string): MacosCoreService {
   );
 }
 
-/**
- * A macOS bridge may restart the already-managed Core exactly once. Windows
- * supplies its own lifecycle controller instead of emulating launchd.
- */
-export async function withMacosCoreKickstart<T>(
+function windowsCoreService(definitionPath?: string): WindowsCoreService {
+  const defaultLocation = defaultWindowsCoreServiceLocation();
+  return new WindowsCoreService(
+    definitionPath === undefined ? defaultLocation : { ...defaultLocation, definitionRef: definitionPath },
+  );
+}
+
+interface ExistingCoreServiceActivator {
+  activateExisting(): Promise<boolean>;
+}
+
+async function withExistingCoreActivation<T>(
   options: { dataDir: string; coreServiceDefinitionPath?: string | undefined },
   operation: () => Promise<T>,
+  service: ExistingCoreServiceActivator,
+  unavailableCode: string,
+  unavailableMessage: string,
+  startFailureCode: string,
+  serviceDescription: string,
 ): Promise<T> {
   try {
     return await operation();
@@ -477,14 +419,14 @@ export async function withMacosCoreKickstart<T>(
     throw new CoreClientError('CORE_UNINSTALL_IN_PROGRESS', 'Sapilume uninstall owns core shutdown');
   }
   try {
-    if (!(await macosCoreService(options.coreServiceDefinitionPath).activateExisting())) {
-      throw new CoreClientError('CORE_LAUNCH_AGENT_MISSING', 'Sapilume core auto-start requires its installed Core service');
+    if (!(await service.activateExisting())) {
+      throw new CoreClientError(unavailableCode, unavailableMessage);
     }
   } catch (error) {
     if (error instanceof CoreClientError) throw error;
     throw new CoreClientError(
-      'CORE_LAUNCH_AGENT_START_FAILED',
-      `the managed Core service could not start: ${error instanceof Error ? error.message : String(error)}`,
+      startFailureCode,
+      `the managed Core ${serviceDescription} could not start: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
   const deadline = Date.now() + KICKSTART_WAIT_TIMEOUT_MS;
@@ -496,13 +438,48 @@ export async function withMacosCoreKickstart<T>(
       if (!(error instanceof CoreClientError)) throw error;
     }
   }
-  throw new CoreClientError('CORE_UNREACHABLE', 'Sapilume core did not come up after one bounded kickstart');
+  throw new CoreClientError('CORE_UNREACHABLE', 'Sapilume core did not come up after one bounded service activation');
 }
 
 /**
- * Desktop bridges share one lifecycle decision: macOS may kickstart the
- * already-managed LaunchAgent once; Windows never impersonates launchd and
- * reports the managed Core's actual reachability instead.
+ * A macOS bridge may restart the already-managed Core exactly once. Windows
+ * supplies its own lifecycle controller instead of emulating launchd.
+ */
+export async function withMacosCoreKickstart<T>(
+  options: { dataDir: string; coreServiceDefinitionPath?: string | undefined },
+  operation: () => Promise<T>,
+): Promise<T> {
+  return withExistingCoreActivation(
+    options,
+    operation,
+    macosCoreService(options.coreServiceDefinitionPath),
+    'CORE_LAUNCH_AGENT_MISSING',
+    'Sapilume core auto-start requires its installed Core service',
+    'CORE_LAUNCH_AGENT_START_FAILED',
+    'LaunchAgent',
+  );
+}
+
+/** Windows activates only the already-registered per-user Task Scheduler task. */
+export function withWindowsCoreStart<T>(
+  options: { dataDir: string; coreServiceDefinitionPath?: string | undefined },
+  operation: () => Promise<T>,
+  service: ExistingCoreServiceActivator = windowsCoreService(options.coreServiceDefinitionPath),
+): Promise<T> {
+  return withExistingCoreActivation(
+    options,
+    operation,
+    service,
+    'CORE_WINDOWS_TASK_MISSING',
+    'Sapilume core auto-start requires its installed Windows Core task',
+    'CORE_WINDOWS_TASK_START_FAILED',
+    'Task Scheduler task',
+  );
+}
+
+/**
+ * Desktop bridges activate only their host's already-managed Core service
+ * once; they never create a service or route one host through another's API.
  */
 export function withDesktopCoreAvailability<T>(
   options: { dataDir: string; coreServiceDefinitionPath?: string | undefined },
@@ -510,5 +487,7 @@ export function withDesktopCoreAvailability<T>(
 ): Promise<T> {
   return process.platform === 'darwin'
     ? withMacosCoreKickstart(options, operation)
-    : operation();
+    : process.platform === 'win32'
+      ? withWindowsCoreStart(options, operation)
+      : operation();
 }

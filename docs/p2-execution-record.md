@@ -4,6 +4,29 @@
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
 > 当前 standing：`P2_06A_PLATFORM_OWNER_CONVERGENCE_CLOSED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
 
+## P2-06B：Windows Core lifecycle
+
+standing：`IMPLEMENTED_LOCAL_GATES_PASSED / WINDOWS_X64_ARM64_REMOTE_CI_PENDING / NOT_CLOSED`。当前 committed standing 保持 P2-06A，直到两套真实 Windows runner 都通过并形成对应提交；未执行 push、当前用户 Windows、Credential Manager、Task Scheduler 或 Agent profile 操作。
+
+### 分母与交付
+
+- `WindowsPlatformAdapter` 接管 Windows layout、Credential Manager label、浏览器打开与 Core service composition；Windows 不再回退为 unsupported host。
+- `windows-desktop` 是唯一 Node-API Windows boundary：Generic Credential 的 deterministic target、同一 Sapilume 进程族互斥下的 create-only/read/delete 与写后回读，以及 Task Scheduler COM 的 query/create/CAS-replace/run/stop/exact remove；bridge 的 PowerShell `CredRead` 和 Windows availability no-op 同切片删除。Windows `CredWriteW` 本身是 overwrite API，因此不把这里的应用级互斥冒充为对任意外部进程的 OS 级 compare-and-swap。
+- `WindowsCoreService` 只管理 `\Sapilume.Core` 的 current-user、interactive-token、LUA task：action、arguments、working directory、metadata fingerprint、principal、task settings 与唯一 logon trigger 都须精确相符。task 与 trigger 的 `ExecutionTimeLimit` 均固定 `PT0S`，并显式固定 battery、idle、network、wake、hidden、hard-terminate、start-when-available、demand-start 与 `TASK_INSTANCES_IGNORE_NEW`；同名外来 task fail-closed，owned drift 只经旧 descriptor 对比后的 CAS replace 修复。
+- Core runtime descriptor 新增可选 `parentPid`。Windows 以 Node Core 的 parent PID 对齐 Task Scheduler engine PID；installer 只等待已归属 Core PID，绝不把 engine PID 当成 Core PID。`unload(descriptor)` 同步收紧 macOS/Windows，缺少 exact definition 时零 native mutation。
+- `kickstart`/repair 的激活语义是 stop → 等待旧 task engine 退出 → run，避免 `TASK_INSTANCES_IGNORE_NEW` 把 Run 静默忽略。uninstall 使用 live runtime（包含 live-but-unhealthy）做归属与退出屏障；只要存在未归属或 definition 不精确的 live Core 就 fail-closed，不以“不健康”掩盖仍存活的进程。
+- Windows recovery 只报告 Task Scheduler 的 Last Run Result / History；当前 task 没有 stdout/stderr 重定向，因此删除了不存在的 Windows Core 日志路径声明。完整诊断留给独立后续切片。
+
+### 本地门禁（最终工作树）
+
+- `pnpm build`、`pnpm typecheck`：PASS；`pnpm test`：1299 passed / 12 skipped（Windows-only native integration 按 host 跳过，Core 1003/9、bridge 31/2，其余 workspace 全绿）。
+- `pnpm check:p1-global-invariants`：PASS（静态 22/22、P2 adverse behavior 129 executable files、159/159 mutations killed、最终 `largeFiles: []`）。
+- Windows composition/ownership、credential/task contract、installer runtime attribution、live-unhealthy uninstall、macOS exact-unload 与 file-size ratchet 的聚焦回归：70/70 PASS；门禁 worker 上限修复的 POSIX probe 回归 15/15 PASS；`git diff --check`：PASS。
+
+### 未闭合证据
+
+`.github/workflows/p2-core-lifecycle-windows.yml` 已准备 x64 `windows-2022` 与 ARM64 `windows-11-arm` 两个隔离 runner。该 workflow 必须实际编译 Windows Node-API 分支，并对 runner-temporary credential/task 做创建、foreign/adverse、runtime attribution、exact uninstall/residue 验证；在获得单独 push 授权并取得两个成功 run 前，本切片不得标记 closed，也不得修改 P2 standing 或 manifest。
+
 ## P2-01A：DataUseScopeV2 + SourceRepresentation/parser registry + text/Markdown
 
 standing：`DESIGN_BOUNDARY_CONFIRMED / PRODUCT_CODE_COMPLETE / ISOLATED_AUTOMATION_VERIFIED`（切片审核见下；P2-01 里程碑审核属 P2-01F）

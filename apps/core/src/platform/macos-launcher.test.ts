@@ -135,11 +135,11 @@ describe('MacosCoreService operations (fake launchctl)', () => {
     expect(runner.calls.map((args) => args[0])).toContain('bootout');
     expect(readFileSyncOrNull(plistPath)).toBeNull();
 
-    // Second uninstall: nothing loaded, no plist — a no-op, not an error.
+    // Without an exact plist there is no proven owned service to boot out.
     runner.calls = [];
     runner.loaded = false;
     await launcher.uninstall(launchDescriptor);
-    expect(runner.calls.map((args) => args[0])).toEqual(['print']);
+    expect(runner.calls).toEqual([]);
   });
 
   it('maps a non-"not found" print failure to a typed launchctl error', async () => {

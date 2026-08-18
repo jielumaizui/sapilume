@@ -270,6 +270,7 @@ export class MacosSecureCredentialStore implements SecureCredentialStore {
  */
 export class MacosPlatformAdapter implements InstallLifecyclePlatformAdapter {
   readonly kind = 'macos';
+  readonly credentialStoreLabel = 'Keychain';
   readonly credentials: SecureCredentialStore;
 
   constructor(credentials: SecureCredentialStore = new MacosSecureCredentialStore()) {

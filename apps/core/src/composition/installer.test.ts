@@ -1,6 +1,4 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,11 +10,11 @@ import { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';
 import { CODEX_AGENT_TYPE, HERMES_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import type { CoreLaunchDescriptor, CoreLauncher } from '../platform/platform-adapter.js';
+import type { ControlCenterRuntimeDescriptor } from './control-center-runtime.js';
 import {
   InstallerRuntimeInvalid,
   InstallerStepFailed,
   InstallerUninstallIncomplete,
-  RuntimeFileCoreSupervision,
   SapilumeInstaller,
   type CoreSupervision,
   type HermesPluginInstallPort,
@@ -77,10 +75,13 @@ function makeLayout(homeDir: string): InstallLayout {
 }
 
 class FakeLauncher implements CoreLauncher {
+  readonly serviceKind = 'macos-launch-agent' as const;
   readonly definitionPath: string;
   readonly serviceId = 'com.sapilume.core';
   calls: string[] = [];
   pid: number | null = null;
+  /** The Core child can differ from the native service's supervisory pid. */
+  ownedRuntimePid: number | null = null;
   private installed: string | null = null;
   private loaded = false;
   failOnInstall: Error | null = null;
@@ -114,7 +115,7 @@ class FakeLauncher implements CoreLauncher {
     return Promise.resolve();
   }
 
-  unload(): Promise<void> {
+  unload(_descriptor: CoreLaunchDescriptor): Promise<void> {
     this.calls.push('unload');
     if (this.failOnUninstall !== null) {
       return Promise.reject(this.failOnUninstall);
@@ -146,6 +147,10 @@ class FakeLauncher implements CoreLauncher {
 
   loadedPid(): Promise<number | null> {
     return Promise.resolve(this.pid);
+  }
+
+  ownsRuntime(runtime: { readonly pid: number }): Promise<boolean> {
+    return Promise.resolve(runtime.pid === (this.ownedRuntimePid ?? this.pid));
   }
 
   uninstallRecoveryAction(): string {
@@ -182,11 +187,32 @@ class FakeSupervision implements CoreSupervision {
     if (this.failOnDown !== null) {
       return Promise.reject(this.failOnDown);
     }
+    this.healthy = false;
+    this.healthyPid = null;
     return Promise.resolve();
   }
 
   healthyCorePid(): Promise<number | null> {
     return Promise.resolve(this.healthy ? this.healthyPid : null);
+  }
+
+  liveRuntime(): Promise<ControlCenterRuntimeDescriptor | null> {
+    return this.healthyRuntime();
+  }
+
+  healthyRuntime(): Promise<ControlCenterRuntimeDescriptor | null> {
+    if (!this.healthy || this.healthyPid === null) return Promise.resolve(null);
+    return Promise.resolve({
+      schemaVersion: 2,
+      runtimeId: 'test-runtime',
+      installationId: 'test-installation',
+      bootstrapCredentialAccount: 'test-bootstrap-account',
+      pid: this.healthyPid,
+      parentPid: process.ppid,
+      port: 23117,
+      canonicalUrl: 'http://sapilume-test.localhost:23117/',
+      startedAtMs: 1,
+    });
   }
 }
 
@@ -224,6 +250,7 @@ function makePorts(homeDir: string): InstallerPorts & {
     pluginInstaller: new FakePluginInstaller(),
     supervision: new FakeSupervision(),
     credentials: new InMemorySecureCredentialStore(),
+    credentialStoreLabel: 'test credential store',
     probePlugin: () =>
       Promise.resolve({
         marketplaceRegistered: false,
@@ -550,10 +577,26 @@ describe('SapilumeInstaller (fake ports)', () => {
     expect(readFileSync(join(layout.dataDir, 'sapilume.db'), 'utf8')).toBe('user-data');
   });
 
+  it('waits for the attributed Core child rather than a Windows task engine pid', async () => {
+    const homeDir = makeDir();
+    const layout = makeLayout(homeDir);
+    const ports = makePorts(homeDir);
+    ports.launcher.pid = 4242;
+    ports.launcher.ownedRuntimePid = 9876;
+    ports.supervision.healthyPid = 9876;
+    const installer = new SapilumeInstaller(layout, ports);
+
+    await installer.install();
+    await installer.uninstall();
+
+    expect(ports.supervision.downPids).toEqual([9876]);
+  });
+
   it('removes every deterministic credential after the whole data directory was deleted', async () => {
     const homeDir = makeDir();
     const layout = makeLayout(homeDir);
     const ports = makePorts(homeDir);
+    ports.supervision.healthy = false;
     const scopedAccount = bootstrapCredentialAccount(layout.dataDir);
     const bindingAccount = agentBindingCredentialAccount(layout.dataDir, 'codex');
     await ports.credentials.create(
@@ -592,6 +635,7 @@ describe('SapilumeInstaller (fake ports)', () => {
     const homeDir = makeDir();
     const layout = makeLayout(homeDir);
     const ports = makePorts(homeDir);
+    ports.supervision.healthy = false;
     const runtimeFiles = new ControlCenterRuntimeFiles(layout.dataDir);
     runtimeFiles.ensureInstallationIdentity('installation-deterministic');
     const scopedAccount = bootstrapCredentialAccount(layout.dataDir);
@@ -619,6 +663,7 @@ describe('SapilumeInstaller (fake ports)', () => {
     const homeDir = makeDir();
     const layout = makeLayout(homeDir);
     const ports = makePorts(homeDir);
+    ports.supervision.healthy = false;
     const runtimeFiles = new ControlCenterRuntimeFiles(layout.dataDir);
     runtimeFiles.ensureInstallationIdentity('installation-corrupt-db');
     const scopedAccount = bootstrapCredentialAccount(layout.dataDir);
@@ -649,6 +694,7 @@ describe('SapilumeInstaller (fake ports)', () => {
     const homeDir = makeDir();
     const layout = makeLayout(homeDir);
     const ports = makePorts(homeDir);
+    ports.supervision.healthy = false;
     const runtimeFiles = new ControlCenterRuntimeFiles(layout.dataDir);
     runtimeFiles.ensureInstallationIdentity('installation-unrecognized-account');
     runtimeFiles.recordCredentialAccount(AGENT_BINDING_CREDENTIAL_SERVICE, 'binding-old-shape');
@@ -670,6 +716,7 @@ describe('SapilumeInstaller (fake ports)', () => {
     const homeDir = makeDir();
     const layout = makeLayout(homeDir);
     const ports = makePorts(homeDir);
+    ports.supervision.healthy = false;
     mkdirSync(layout.dataDir, { recursive: true });
     writeFileSync(join(layout.dataDir, 'sapilume.db'), 'not a sqlite database');
 
@@ -679,7 +726,7 @@ describe('SapilumeInstaller (fake ports)', () => {
 
     expect(failure).toBeInstanceOf(InstallerUninstallIncomplete);
     expect((failure as InstallerUninstallIncomplete).failures).toEqual(
-      expect.arrayContaining([expect.objectContaining({ step: 'keychain-credentials' })]),
+      expect.arrayContaining([expect.objectContaining({ step: 'platform-credentials' })]),
     );
     expect(existsSync(join(layout.dataDir, 'uninstall.in-progress'))).toBe(true);
   });
@@ -730,6 +777,7 @@ describe('SapilumeInstaller (fake ports)', () => {
     expect(existsSync(join(layout.dataDir, 'uninstall.in-progress'))).toBe(true);
 
     ports.supervision.failOnDown = null;
+    ports.supervision.healthy = false;
     await installer.uninstall();
     expect(existsSync(join(layout.dataDir, 'uninstall.in-progress'))).toBe(false);
   });
@@ -769,81 +817,6 @@ describe('resolveInstallLayout', () => {
     expect(() => resolveInstallLayout({ HOME: '/tmp/home', CODEX_HOME: '' })).toThrow(
       InstallLayoutInvalid,
     );
-  });
-});
-
-describe('RuntimeFileCoreSupervision', () => {
-  it('does not mistake an arbitrary local HTTP 200 for the managed core', async () => {
-    const dir = makeDir();
-    let payload: unknown = { status: 'ok', service: 'unrelated' };
-    const server = createServer((_request, response) => {
-      response.setHeader('content-type', 'application/json');
-      response.end(JSON.stringify(payload));
-    });
-    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
-    try {
-      const port = (server.address() as AddressInfo).port;
-      new ControlCenterRuntimeFiles(dir).publish({
-        runtimeId: 'runtime-reused-port',
-        installationId: 'installation-reused-port',
-        bootstrapCredentialAccount: 'bootstrap-account-reused-port',
-        pid: process.pid,
-        port,
-        canonicalUrl: `http://sapilume-installation-reused-port-${port}.localhost:${port}/`,
-        startedAtMs: Date.now(),
-      });
-      const supervision = new RuntimeFileCoreSupervision(dir);
-
-      await expect(supervision.healthyCorePid()).resolves.toBeNull();
-      payload = { status: 'ok', runtimeId: 'unrelated-runtime' };
-      await expect(supervision.healthyCorePid()).resolves.toBeNull();
-      payload = { status: 'ok', runtimeId: 'runtime-reused-port' };
-      await expect(supervision.healthyCorePid()).resolves.toBe(process.pid);
-    } finally {
-      await new Promise<void>((resolveClose, rejectClose) =>
-        server.close((error) => (error ? rejectClose(error) : resolveClose())),
-      );
-    }
-  });
-
-  it('treats a descriptor with a dead pid as down and clears the stale file', async () => {
-    const dir = makeDir();
-    const files = new ControlCenterRuntimeFiles(dir);
-    // A pid that cannot exist: way beyond any live process.
-    files.publish({
-      runtimeId: 'runtime-dead',
-      installationId: 'installation-dead',
-      bootstrapCredentialAccount: 'bootstrap-account-dead',
-      pid: 16_777_200,
-      port: 1,
-      canonicalUrl: 'http://sapilume-installation-dead-1.localhost:1/',
-      startedAtMs: Date.now(),
-    });
-    const supervision = new RuntimeFileCoreSupervision(dir);
-    await supervision.waitUntilDown(null);
-    expect(files.read()).toBeNull();
-  });
-
-  it('does not call a live but unhealthy pid down', async () => {
-    const dir = makeDir();
-    const files = new ControlCenterRuntimeFiles(dir);
-    // The current test process is alive but answers no Sapilume health probe.
-    files.publish({
-      runtimeId: 'runtime-hung',
-      installationId: 'installation-hung',
-      bootstrapCredentialAccount: 'bootstrap-account-hung',
-      pid: process.pid,
-      port: 1,
-      canonicalUrl: 'http://sapilume-installation-hung-1.localhost:1/',
-      startedAtMs: Date.now(),
-    });
-    const supervision = new RuntimeFileCoreSupervision(dir, {
-      startTimeoutMs: 50,
-      stopTimeoutMs: 50,
-      pollIntervalMs: 5,
-    });
-    await expect(supervision.waitUntilDown(process.pid)).rejects.toThrow(/did not stop/);
-    expect(files.read()).not.toBeNull();
   });
 });
 

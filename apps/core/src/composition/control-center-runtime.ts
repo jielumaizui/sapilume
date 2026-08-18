@@ -56,7 +56,7 @@ export type ControlCenterRuntimeDescriptor = RuntimeDescriptor;
 /**
  * Platform-level control files used by `sapilume open`. They contain no user
  * content or credentials and let the launcher find the running core and its
- * non-secret Keychain account without opening SQLite.
+ * non-secret platform credential account without opening SQLite.
  */
 export class ControlCenterRuntimeFiles {
   private readonly runtimeFile: string;
@@ -68,7 +68,7 @@ export class ControlCenterRuntimeFiles {
   }
 
   /**
-   * Stable, non-secret Keychain account identity. It survives a stopped core
+   * Stable, non-secret platform credential account identity. It survives a stopped core
    * and a damaged database so uninstall never has to guess which credentials
    * belong to this data directory.
    */

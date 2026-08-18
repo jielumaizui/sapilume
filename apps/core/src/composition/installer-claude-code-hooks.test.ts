@@ -82,6 +82,7 @@ class FakeClaudeCodeHooks implements ClaudeCodeHookInstallPort {
 function makePorts(layout: InstallLayout): InstallerPorts {
   let installedPlist: string | null = null;
   const launcher: CoreLauncher = {
+    serviceKind: 'macos-launch-agent',
     definitionPath: layout.coreServiceDefinitionPath,
     serviceId: layout.coreServiceId,
     renderDefinition: (descriptor: CoreLaunchDescriptor) => JSON.stringify(descriptor),
@@ -93,6 +94,7 @@ function makePorts(layout: InstallLayout): InstallerPorts {
     uninstall: async () => { installedPlist = null; },
     isLoaded: async () => installedPlist !== null,
     loadedPid: async () => installedPlist === null ? null : 4242,
+    ownsRuntime: async (runtime) => runtime.pid === 4242,
     uninstallRecoveryAction: () => 'remove test core service',
   };
   const pluginInstaller: PluginInstallPort = {
@@ -103,6 +105,26 @@ function makePorts(layout: InstallLayout): InstallerPorts {
   const supervision: CoreSupervision = {
     waitUntilHealthy: async () => {},
     waitUntilDown: async () => {},
+    liveRuntime: async () => ({
+      schemaVersion: 2,
+      runtimeId: 'test-runtime',
+      installationId: 'test-installation',
+      bootstrapCredentialAccount: 'test-bootstrap-account',
+      pid: 4242,
+      port: 23117,
+      canonicalUrl: 'http://sapilume-test.localhost:23117/',
+      startedAtMs: 1,
+    }),
+    healthyRuntime: async () => ({
+      schemaVersion: 2,
+      runtimeId: 'test-runtime',
+      installationId: 'test-installation',
+      bootstrapCredentialAccount: 'test-bootstrap-account',
+      pid: 4242,
+      port: 23117,
+      canonicalUrl: 'http://sapilume-test.localhost:23117/',
+      startedAtMs: 1,
+    }),
     healthyCorePid: async () => 4242,
   };
   return {
@@ -110,6 +132,7 @@ function makePorts(layout: InstallLayout): InstallerPorts {
     pluginInstaller,
     supervision,
     credentials: new InMemorySecureCredentialStore(),
+    credentialStoreLabel: 'test credential store',
     probePlugin: async () => ({
       marketplaceRegistered: false,
       marketplaceSource: null,

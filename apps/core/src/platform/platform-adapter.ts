@@ -54,6 +54,8 @@ export class InMemorySecureCredentialStore implements SecureCredentialStore {
  */
 export interface PlatformAdapter {
   readonly kind: string;
+  /** User-facing name of the one native credential owner on this platform. */
+  readonly credentialStoreLabel: string;
   readonly credentials: SecureCredentialStore;
   defaultDataDir(): string;
   openBrowser(url: string): Promise<void>;
@@ -89,6 +91,7 @@ export function isInstallLifecyclePlatformAdapter(
 /** Test/development adapter: no OS side effects, records opened URLs. */
 export class FakePlatformAdapter implements PlatformAdapter {
   readonly kind = 'fake';
+  readonly credentialStoreLabel = 'test credential store';
   readonly openedUrls: string[] = [];
   readonly credentials: SecureCredentialStore;
 

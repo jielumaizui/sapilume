@@ -78,6 +78,7 @@ function xmlEscape(value: string): string {
  * and Core installation cannot reach a different current-user object.
  */
 export class MacosCoreService implements ExistingCoreServiceActivator {
+  readonly serviceKind = 'macos-launch-agent' as const;
   readonly definitionPath: string;
   readonly serviceId: string;
   private readonly domainTarget: string;
@@ -162,7 +163,12 @@ ${environment}
     await this.runner.run(['kickstart', '-k', this.serviceTarget]);
   }
 
-  async unload(): Promise<void> {
+  async unload(descriptor: CoreServiceDescriptor): Promise<void> {
+    const installed = this.readInstalledDefinition();
+    if (installed === null) return;
+    if (installed !== this.renderDefinition(descriptor)) {
+      throw new Error('MACOS_CORE_SERVICE_FOREIGN_DEFINITION');
+    }
     if (await this.isLoaded()) await this.runner.run(['bootout', this.serviceTarget]);
   }
 
@@ -176,7 +182,7 @@ ${environment}
   }
 
   async uninstall(descriptor: CoreServiceDescriptor): Promise<void> {
-    await this.unload();
+    await this.unload(descriptor);
     this.removeDefinition(descriptor);
   }
 
@@ -199,6 +205,10 @@ ${environment}
       if (error instanceof LaunchctlFailed && /could not find|not found|no such process/i.test(error.detail)) return null;
       throw error;
     }
+  }
+
+  async ownsRuntime(runtime: { readonly pid: number }): Promise<boolean> {
+    return (await this.loadedPid()) === runtime.pid;
   }
 
   uninstallRecoveryAction(): string {

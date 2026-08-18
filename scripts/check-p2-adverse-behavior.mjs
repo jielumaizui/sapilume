@@ -5,6 +5,10 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+// This gate intentionally launches real child processes in several suites. A
+// bounded worker pool keeps those process-level timeout contracts meaningful
+// instead of letting host CPU oversubscription manufacture probe failures.
+const maxWorkers = '4';
 
 function testFilesUnder(workspace, root) {
   const workspaceRoot = resolve(repoRoot, workspace);
@@ -112,7 +116,7 @@ const suites = [
 for (const [workspace, paths] of suites) {
   const result = spawnSync(
     pnpm,
-    ['--filter', workspace, 'exec', 'vitest', 'run', ...paths],
+    ['--filter', workspace, 'exec', 'vitest', 'run', '--maxWorkers', maxWorkers, ...paths],
     { cwd: repoRoot, env: { ...process.env, CI: '1' }, stdio: 'inherit' },
   );
   if (result.error !== undefined) throw result.error;

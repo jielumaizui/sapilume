@@ -16,6 +16,14 @@
       "types": "./src/macos-core-service.ts",
       "import": "./dist/macos-core-service.js"
     },
+    "./windows-desktop": {
+      "types": "./src/windows-desktop.ts",
+      "import": "./dist/windows-desktop.js"
+    },
+    "./windows-core-service": {
+      "types": "./src/windows-core-service.ts",
+      "import": "./dist/windows-core-service.js"
+    },
     "./gap-diagnostics": {
       "types": "./src/gap-diagnostics.ts",
       "import": "./dist/gap-diagnostics.js"

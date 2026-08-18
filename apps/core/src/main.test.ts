@@ -15,6 +15,7 @@ import {
 import { resolveInstallLayout } from './composition/install-layout.js';
 import { createDefaultPlatformAdapter, PlatformCapabilityUnavailable } from './platform/default-platform.js';
 import { MacosPlatformAdapter } from './platform/macos-platform.js';
+import { WindowsPlatformAdapter } from './platform/windows-platform.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from './platform/platform-adapter.js';
 
 describe('cli arguments', () => {
@@ -102,7 +103,11 @@ describe('install lifecycle target report', () => {
     const macos = new MacosPlatformAdapter(new InMemorySecureCredentialStore());
     expect(requireInstallLifecyclePlatform(macos)).toBe(macos);
 
-    for (const runtime of ['win32', 'linux'] as const) {
+    const windows = createDefaultPlatformAdapter('win32');
+    expect(windows).toBeInstanceOf(WindowsPlatformAdapter);
+    expect(requireInstallLifecyclePlatform(windows)).toBe(windows);
+
+    for (const runtime of ['linux'] as const) {
       const platform = createDefaultPlatformAdapter(runtime);
       expect(() => requireInstallLifecyclePlatform(platform)).toThrow(
         'SAPILUME_INSTALL_LIFECYCLE_UNSUPPORTED_PLATFORM',
@@ -123,7 +128,7 @@ describe('install lifecycle target report', () => {
       { HOME: '/tmp/sapilume-report-home', CODEX_HOME: '/tmp/sapilume-report-codex' },
       '/tmp/sapilume-report-data',
     );
-    const report = formatInstallLifecycleTargets('uninstall', layout);
+    const report = formatInstallLifecycleTargets('uninstall', layout, new MacosPlatformAdapter());
 
     expect(report).toContain('reported before mutation');
     expect(report).toContain('/tmp/sapilume-report-data (preserved by uninstall)');
@@ -135,6 +140,22 @@ describe('install lifecycle target report', () => {
     expect(report).toContain('Keychain delete: com.sapilume.connector.bootstrap');
     expect(report).toContain('Keychain delete: com.sapilume.agent-binding');
     expect(report).toContain('Keychain preserved: com.sapilume.backup / local-backup-key');
+  });
+
+  it('reports Windows Task Scheduler and Credential Manager before lifecycle mutation', () => {
+    const platform = new WindowsPlatformAdapter('win32');
+    const layout = platform.resolveInstallLayout({
+      USERPROFILE: 'C:\\Users\\Ada',
+      LOCALAPPDATA: 'C:\\Users\\Ada\\AppData\\Local',
+    });
+    const report = formatInstallLifecycleTargets('install', layout, platform);
+
+    expect(report).toContain('Native Core service: Sapilume.Core -> \\Sapilume.Core');
+    expect(report).toContain('Task Scheduler diagnostics: \\Sapilume.Core');
+    expect(report).toContain('does not redirect stdout/stderr to files');
+    expect(report).not.toContain('Core service logs:');
+    expect(report).toContain('Credential Manager core start creates or verifies');
+    expect(report).not.toContain('Keychain');
   });
 });
 

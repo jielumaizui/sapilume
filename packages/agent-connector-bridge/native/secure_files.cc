@@ -19,6 +19,8 @@
 #else
 #include <windows.h>
 #include <winternl.h>
+#include <secext.h>
+#include <taskschd.h>
 #endif
 
 namespace {
@@ -46,6 +48,11 @@ bool bounded_utf8_argument(napi_env env, napi_value value, size_t maximum, std::
 
 bool string_argument(napi_env env, napi_value value, std::string* output) {
   return bounded_utf8_argument(env, value, kMaximumPathBytes, output);
+}
+
+napi_value windows_desktop_unavailable(napi_env env, napi_callback_info) {
+  throw_error(env, "WINDOWS_DESKTOP_UNAVAILABLE", "Windows desktop lifecycle is unavailable on this host");
+  return nullptr;
 }
 
 bool content_argument(napi_env env, napi_value value, std::string* output) {
@@ -438,6 +445,8 @@ using NtCreateFileFunction = NTSTATUS(NTAPI *)(
     ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
 using RtlNtStatusToDosErrorFunction = ULONG(WINAPI *)(NTSTATUS);
 
+void throw_windows_error(napi_env env, const char* code, const std::string& path, DWORD error);
+
 class WindowsHandle {
  public:
   explicit WindowsHandle(HANDLE value = INVALID_HANDLE_VALUE) : value_(value) {}
@@ -453,6 +462,34 @@ class WindowsHandle {
   HANDLE release() { const HANDLE value = value_; value_ = INVALID_HANDLE_VALUE; return value; }
  private:
   HANDLE value_;
+};
+
+class WindowsMutexLock {
+ public:
+  WindowsMutexLock() = default;
+  ~WindowsMutexLock() {
+    if (acquired_) ReleaseMutex(handle_);
+    if (handle_ != nullptr) CloseHandle(handle_);
+  }
+  WindowsMutexLock(const WindowsMutexLock&) = delete;
+  WindowsMutexLock& operator=(const WindowsMutexLock&) = delete;
+  bool acquire(napi_env env, const wchar_t* name, const char* code, const char* scope) {
+    handle_ = CreateMutexW(nullptr, FALSE, name);
+    if (handle_ == nullptr) {
+      throw_windows_error(env, code, scope, GetLastError());
+      return false;
+    }
+    const DWORD result = WaitForSingleObject(handle_, 10'000);
+    if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED) {
+      throw_windows_error(env, code, scope, result == WAIT_FAILED ? GetLastError() : ERROR_TIMEOUT);
+      return false;
+    }
+    acquired_ = true;
+    return true;
+  }
+ private:
+  HANDLE handle_ = nullptr;
+  bool acquired_ = false;
 };
 
 std::atomic<uint64_t> windows_temporary_file_nonce {0};
@@ -921,6 +958,719 @@ napi_value windows_remove_file_if_exact(napi_env env, napi_callback_info info) {
   napi_value result; napi_get_undefined(env, &result); return result;
 }
 
+class ComApartment {
+ public:
+  ComApartment() : result_(CoInitializeEx(nullptr, COINIT_MULTITHREADED)) {}
+  ~ComApartment() { if (SUCCEEDED(result_)) CoUninitialize(); }
+  HRESULT result() const { return result_; }
+ private:
+  HRESULT result_;
+};
+
+template <typename T>
+class ComPointer {
+ public:
+  ComPointer() = default;
+  ~ComPointer() { if (value_ != nullptr) value_->Release(); }
+  ComPointer(const ComPointer&) = delete;
+  ComPointer& operator=(const ComPointer&) = delete;
+  T** out() { return &value_; }
+  T* get() const { return value_; }
+ private:
+  T* value_ = nullptr;
+};
+
+class Bstr {
+ public:
+  explicit Bstr(const std::wstring& value) : value_(SysAllocStringLen(value.data(), static_cast<UINT>(value.size()))) {}
+  ~Bstr() { if (value_ != nullptr) SysFreeString(value_); }
+  BSTR get() const { return value_; }
+ private:
+  BSTR value_;
+};
+
+bool wide_to_utf8(napi_env env, const std::wstring& input, std::string* output) {
+  if (input.empty()) { output->clear(); return true; }
+  const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, input.data(), static_cast<int>(input.size()), nullptr, 0, nullptr, nullptr);
+  if (size <= 0) { throw_error(env, "WINDOWS_CORE_SERVICE_INVALID", "Task Scheduler returned invalid Unicode"); return false; }
+  output->resize(static_cast<size_t>(size));
+  if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, input.data(), static_cast<int>(input.size()), output->data(), size, nullptr, nullptr) != size) {
+    throw_error(env, "WINDOWS_CORE_SERVICE_INVALID", "Task Scheduler returned invalid Unicode");
+    return false;
+  }
+  return true;
+}
+
+bool task_error(napi_env env, const char* code, const std::string& definition_ref, HRESULT result) {
+  throw_error(env, code, std::string(code) + ": " + definition_ref + " (HRESULT " + std::to_string(static_cast<unsigned long>(result)) + ")");
+  return false;
+}
+
+bool connected_task_root(napi_env env, const std::string& definition_ref, ComPointer<ITaskService>* service, ComPointer<ITaskFolder>* root) {
+  const HRESULT created = CoCreateInstance(CLSID_TaskScheduler, nullptr, CLSCTX_INPROC_SERVER, IID_ITaskService, reinterpret_cast<void**>(service->out()));
+  if (FAILED(created)) return task_error(env, "WINDOWS_CORE_SERVICE_UNAVAILABLE", definition_ref, created);
+  VARIANT empty; VariantInit(&empty);
+  const HRESULT connected = service->get()->Connect(empty, empty, empty, empty);
+  if (FAILED(connected)) return task_error(env, "WINDOWS_CORE_SERVICE_UNAVAILABLE", definition_ref, connected);
+  const Bstr root_name(L"\\");
+  const HRESULT opened = service->get()->GetFolder(root_name.get(), root->out());
+  if (FAILED(opened)) return task_error(env, "WINDOWS_CORE_SERVICE_UNAVAILABLE", definition_ref, opened);
+  return true;
+}
+
+bool task_leaf(napi_env env, const std::string& definition_ref, std::wstring* output);
+
+bool task_by_ref(napi_env env, ITaskFolder* root, const std::string& definition_ref, ComPointer<IRegisteredTask>* output, bool* exists) {
+  std::wstring name;
+  if (!task_leaf(env, definition_ref, &name)) return false;
+  const Bstr task_name(name);
+  const HRESULT result = root->GetTask(task_name.get(), output->out());
+  if (result == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) { *exists = false; return true; }
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  *exists = true;
+  return true;
+}
+
+struct WindowsTaskDescription {
+  std::string program;
+  std::string arguments;
+  std::string working_directory;
+  std::string metadata;
+  std::string execution_time_limit;
+  std::wstring user_identity;
+  DWORD pid = 0;
+  TASK_INSTANCES_POLICY multiple_instances = TASK_INSTANCES_PARALLEL;
+  bool principal_current_user = false;
+  bool interactive_token_logon = false;
+  bool least_privilege_run_level = false;
+  bool task_enabled = false;
+  bool allow_demand_start = false;
+  bool start_when_available = false;
+  bool disallow_start_if_on_batteries = true;
+  bool stop_if_going_on_batteries = true;
+  bool run_only_if_idle = false;
+  bool run_only_if_network_available = false;
+  bool wake_to_run = false;
+  bool allow_hard_terminate = false;
+  bool task_hidden = false;
+  bool single_current_user_logon_trigger = false;
+  bool zero_delay_logon_trigger = false;
+  bool unbounded_logon_trigger = false;
+  bool no_logon_trigger_start_boundary = false;
+  bool no_logon_trigger_end_boundary = false;
+  bool no_logon_trigger_repetition = false;
+};
+
+bool task_leaf(napi_env env, const std::string& definition_ref, std::wstring* output) {
+  std::wstring reference;
+  if (!utf8_to_wide(env, definition_ref, &reference)) return false;
+  if (reference.size() < 2 || reference.front() != L'\\' || reference.find(L'\\', 1) != std::wstring::npos) {
+    throw_error(env, "WINDOWS_CORE_SERVICE_INVALID", "Windows Core task reference must be one root-level task");
+    return false;
+  }
+  *output = reference.substr(1);
+  return true;
+}
+
+bool current_user_identity(napi_env env, std::wstring* output) {
+  ULONG length = 0;
+  if (GetUserNameExW(NameSamCompatible, nullptr, &length) || GetLastError() != ERROR_MORE_DATA || length == 0) {
+    throw_windows_error(env, "WINDOWS_CORE_SERVICE_IDENTITY_FAILED", "current user", GetLastError());
+    return false;
+  }
+  std::vector<wchar_t> buffer(length);
+  if (!GetUserNameExW(NameSamCompatible, buffer.data(), &length)) {
+    throw_windows_error(env, "WINDOWS_CORE_SERVICE_IDENTITY_FAILED", "current user", GetLastError());
+    return false;
+  }
+  output->assign(buffer.data());
+  return true;
+}
+
+bool matches_current_user_identity(napi_env env, const std::wstring& identity, bool* matches) {
+  std::wstring expected;
+  if (!current_user_identity(env, &expected)) return false;
+  *matches = CompareStringOrdinal(identity.data(), static_cast<int>(identity.size()),
+      expected.data(), static_cast<int>(expected.size()), TRUE) == CSTR_EQUAL;
+  return true;
+}
+
+bool is_current_user_task(napi_env env, const WindowsTaskDescription& task, const std::string& definition_ref) {
+  if (!task.principal_current_user) {
+    throw_error(env, "WINDOWS_CORE_SERVICE_FOREIGN_DEFINITION", "refusing to manage a task owned by another Windows user: " + definition_ref);
+    return false;
+  }
+  return true;
+}
+
+bool bstr_to_utf8(napi_env env, BSTR value, std::string* output) {
+  return wide_to_utf8(env, value == nullptr ? std::wstring() : std::wstring(value, SysStringLen(value)), output);
+}
+
+bool describe_task(napi_env env, const std::string& definition_ref, IRegisteredTask* task, WindowsTaskDescription* output) {
+  ComPointer<ITaskDefinition> definition;
+  HRESULT result = task->get_Definition(definition.out());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  ComPointer<IPrincipal> principal;
+  result = definition.get()->get_Principal(principal.out());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  BSTR user_identity = nullptr;
+  result = principal.get()->get_UserId(&user_identity);
+  const bool identity_ok = SUCCEEDED(result) && user_identity != nullptr && SysStringLen(user_identity) > 0;
+  if (identity_ok) output->user_identity.assign(user_identity, SysStringLen(user_identity));
+  if (user_identity != nullptr) SysFreeString(user_identity);
+  if (!identity_ok) {
+    throw_error(env, "WINDOWS_CORE_SERVICE_FOREIGN_DEFINITION", "Task does not name a per-user Sapilume principal");
+    return false;
+  }
+  if (!matches_current_user_identity(env, output->user_identity, &output->principal_current_user)) return false;
+  TASK_LOGON_TYPE logon_type = TASK_LOGON_NONE;
+  result = principal.get()->get_LogonType(&logon_type);
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  output->interactive_token_logon = logon_type == TASK_LOGON_INTERACTIVE_TOKEN;
+  TASK_RUNLEVEL_TYPE run_level = TASK_RUNLEVEL_LUA;
+  result = principal.get()->get_RunLevel(&run_level);
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  output->least_privilege_run_level = run_level == TASK_RUNLEVEL_LUA;
+  ComPointer<IRegistrationInfo> registration;
+  result = definition.get()->get_RegistrationInfo(registration.out());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  BSTR metadata = nullptr;
+  result = registration.get()->get_Data(&metadata);
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  const bool metadata_ok = bstr_to_utf8(env, metadata, &output->metadata);
+  if (metadata != nullptr) SysFreeString(metadata);
+  if (!metadata_ok) return false;
+  ComPointer<ITaskSettings> settings;
+  result = definition.get()->get_Settings(settings.out());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  BSTR execution_time_limit = nullptr;
+  result = settings.get()->get_ExecutionTimeLimit(&execution_time_limit);
+  const bool execution_time_limit_ok = SUCCEEDED(result) && bstr_to_utf8(env, execution_time_limit, &output->execution_time_limit);
+  if (execution_time_limit != nullptr) SysFreeString(execution_time_limit);
+  if (!execution_time_limit_ok) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  result = settings.get()->get_MultipleInstances(&output->multiple_instances);
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  VARIANT_BOOL boolean_value = VARIANT_FALSE;
+  result = settings.get()->get_Enabled(&boolean_value);
+  if (SUCCEEDED(result)) output->task_enabled = boolean_value == VARIANT_TRUE;
+  if (SUCCEEDED(result)) result = settings.get()->get_AllowDemandStart(&boolean_value);
+  if (SUCCEEDED(result)) output->allow_demand_start = boolean_value == VARIANT_TRUE;
+  if (SUCCEEDED(result)) result = settings.get()->get_StartWhenAvailable(&boolean_value);
+  if (SUCCEEDED(result)) output->start_when_available = boolean_value == VARIANT_TRUE;
+  if (SUCCEEDED(result)) result = settings.get()->get_DisallowStartIfOnBatteries(&boolean_value);
+  if (SUCCEEDED(result)) output->disallow_start_if_on_batteries = boolean_value == VARIANT_TRUE;
+  if (SUCCEEDED(result)) result = settings.get()->get_StopIfGoingOnBatteries(&boolean_value);
+  if (SUCCEEDED(result)) output->stop_if_going_on_batteries = boolean_value == VARIANT_TRUE;
+  if (SUCCEEDED(result)) result = settings.get()->get_RunOnlyIfIdle(&boolean_value);
+  if (SUCCEEDED(result)) output->run_only_if_idle = boolean_value == VARIANT_TRUE;
+  if (SUCCEEDED(result)) result = settings.get()->get_RunOnlyIfNetworkAvailable(&boolean_value);
+  if (SUCCEEDED(result)) output->run_only_if_network_available = boolean_value == VARIANT_TRUE;
+  if (SUCCEEDED(result)) result = settings.get()->get_WakeToRun(&boolean_value);
+  if (SUCCEEDED(result)) output->wake_to_run = boolean_value == VARIANT_TRUE;
+  if (SUCCEEDED(result)) result = settings.get()->get_AllowHardTerminate(&boolean_value);
+  if (SUCCEEDED(result)) output->allow_hard_terminate = boolean_value == VARIANT_TRUE;
+  if (SUCCEEDED(result)) result = settings.get()->get_Hidden(&boolean_value);
+  if (SUCCEEDED(result)) output->task_hidden = boolean_value == VARIANT_TRUE;
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  ComPointer<ITriggerCollection> triggers;
+  result = definition.get()->get_Triggers(triggers.out());
+  LONG trigger_count = 0;
+  if (SUCCEEDED(result)) result = triggers.get()->get_Count(&trigger_count);
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  if (trigger_count == 1) {
+    VARIANT trigger_index; VariantInit(&trigger_index); trigger_index.vt = VT_I4; trigger_index.lVal = 1;
+    ComPointer<ITrigger> trigger;
+    result = triggers.get()->get_Item(trigger_index, trigger.out());
+    ComPointer<ILogonTrigger> logon_trigger;
+    if (SUCCEEDED(result)) result = trigger.get()->QueryInterface(IID_ILogonTrigger, reinterpret_cast<void**>(logon_trigger.out()));
+    if (SUCCEEDED(result)) {
+      BSTR trigger_user = nullptr;
+      result = logon_trigger.get()->get_UserId(&trigger_user);
+      std::wstring trigger_identity;
+      const bool trigger_identity_present = SUCCEEDED(result) && trigger_user != nullptr && SysStringLen(trigger_user) > 0;
+      if (trigger_identity_present) trigger_identity.assign(trigger_user, SysStringLen(trigger_user));
+      if (trigger_user != nullptr) SysFreeString(trigger_user);
+      bool trigger_current_user = false;
+      if (trigger_identity_present && !matches_current_user_identity(env, trigger_identity, &trigger_current_user)) return false;
+      VARIANT_BOOL trigger_enabled = VARIANT_FALSE;
+      if (SUCCEEDED(result)) result = trigger.get()->get_Enabled(&trigger_enabled);
+      if (SUCCEEDED(result)) output->single_current_user_logon_trigger = trigger_identity_present &&
+          trigger_current_user && trigger_enabled == VARIANT_TRUE;
+      BSTR trigger_delay = nullptr;
+      if (SUCCEEDED(result)) result = logon_trigger.get()->get_Delay(&trigger_delay);
+      std::string trigger_delay_text;
+      const bool trigger_delay_ok = SUCCEEDED(result) && bstr_to_utf8(env, trigger_delay, &trigger_delay_text);
+      if (trigger_delay != nullptr) SysFreeString(trigger_delay);
+      if (!trigger_delay_ok) return false;
+      output->zero_delay_logon_trigger = trigger_delay_text.empty() || trigger_delay_text == "PT0S";
+      BSTR trigger_limit = nullptr;
+      result = trigger.get()->get_ExecutionTimeLimit(&trigger_limit);
+      std::string trigger_limit_text;
+      const bool trigger_limit_ok = SUCCEEDED(result) && bstr_to_utf8(env, trigger_limit, &trigger_limit_text);
+      if (trigger_limit != nullptr) SysFreeString(trigger_limit);
+      if (!trigger_limit_ok) return false;
+      output->unbounded_logon_trigger = trigger_limit_text == "PT0S";
+      BSTR start_boundary = nullptr; BSTR end_boundary = nullptr;
+      result = trigger.get()->get_StartBoundary(&start_boundary);
+      std::string start_boundary_text;
+      const bool start_boundary_ok = SUCCEEDED(result) && bstr_to_utf8(env, start_boundary, &start_boundary_text);
+      if (start_boundary != nullptr) SysFreeString(start_boundary);
+      if (!start_boundary_ok) return false;
+      output->no_logon_trigger_start_boundary = start_boundary_text.empty();
+      result = trigger.get()->get_EndBoundary(&end_boundary);
+      std::string end_boundary_text;
+      const bool end_boundary_ok = SUCCEEDED(result) && bstr_to_utf8(env, end_boundary, &end_boundary_text);
+      if (end_boundary != nullptr) SysFreeString(end_boundary);
+      if (!end_boundary_ok) return false;
+      output->no_logon_trigger_end_boundary = end_boundary_text.empty();
+      ComPointer<IRepetitionPattern> repetition;
+      result = trigger.get()->get_Repetition(repetition.out());
+      if (SUCCEEDED(result) && repetition.get() != nullptr) {
+        BSTR interval = nullptr; BSTR duration = nullptr; VARIANT_BOOL stop_at_duration_end = VARIANT_FALSE;
+        result = repetition.get()->get_Interval(&interval);
+        std::string interval_text;
+        const bool interval_ok = SUCCEEDED(result) && bstr_to_utf8(env, interval, &interval_text);
+        if (interval != nullptr) SysFreeString(interval);
+        if (!interval_ok) return false;
+        result = repetition.get()->get_Duration(&duration);
+        std::string duration_text;
+        const bool duration_ok = SUCCEEDED(result) && bstr_to_utf8(env, duration, &duration_text);
+        if (duration != nullptr) SysFreeString(duration);
+        if (!duration_ok) return false;
+        result = repetition.get()->get_StopAtDurationEnd(&stop_at_duration_end);
+        if (SUCCEEDED(result)) output->no_logon_trigger_repetition = interval_text.empty() &&
+            duration_text.empty() && stop_at_duration_end == VARIANT_FALSE;
+      } else if (SUCCEEDED(result)) {
+        output->no_logon_trigger_repetition = true;
+      }
+    }
+    if (FAILED(result) && result != E_NOINTERFACE) {
+      return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+    }
+  }
+  ComPointer<IActionCollection> actions;
+  result = definition.get()->get_Actions(actions.out());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  LONG count = 0;
+  result = actions.get()->get_Count(&count);
+  if (FAILED(result) || count != 1) {
+    throw_error(env, "WINDOWS_CORE_SERVICE_FOREIGN_DEFINITION", "Task does not have exactly one Sapilume action");
+    return false;
+  }
+  VARIANT index; VariantInit(&index); index.vt = VT_I4; index.lVal = 1;
+  ComPointer<IAction> action;
+  result = actions.get()->get_Item(index, action.out());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  ComPointer<IExecAction> executable;
+  result = action.get()->QueryInterface(IID_IExecAction, reinterpret_cast<void**>(executable.out()));
+  if (FAILED(result)) {
+    throw_error(env, "WINDOWS_CORE_SERVICE_FOREIGN_DEFINITION", "Task action is not an executable action");
+    return false;
+  }
+  BSTR program = nullptr; BSTR arguments = nullptr; BSTR directory = nullptr;
+  result = executable.get()->get_Path(&program);
+  if (SUCCEEDED(result)) result = executable.get()->get_Arguments(&arguments);
+  if (SUCCEEDED(result)) result = executable.get()->get_WorkingDirectory(&directory);
+  const bool values_ok = SUCCEEDED(result) && bstr_to_utf8(env, program, &output->program) &&
+      bstr_to_utf8(env, arguments, &output->arguments) && bstr_to_utf8(env, directory, &output->working_directory);
+  if (program != nullptr) SysFreeString(program);
+  if (arguments != nullptr) SysFreeString(arguments);
+  if (directory != nullptr) SysFreeString(directory);
+  if (!values_ok) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  TASK_STATE state = TASK_STATE_UNKNOWN;
+  result = task->get_State(&state);
+  if (FAILED(result) || state != TASK_STATE_RUNNING) return true;
+  ComPointer<IRunningTaskCollection> running;
+  result = task->GetInstances(0, running.out());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  LONG running_count = 0;
+  result = running.get()->get_Count(&running_count);
+  if (FAILED(result) || running_count == 0) return true;
+  VARIANT running_index; VariantInit(&running_index); running_index.vt = VT_I4; running_index.lVal = 1;
+  ComPointer<IRunningTask> instance;
+  result = running.get()->get_Item(running_index, instance.out());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  result = instance.get()->get_EnginePID(&output->pid);
+  return SUCCEEDED(result) || task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+}
+
+bool exact_task(const WindowsTaskDescription& actual, const std::string& program, const std::string& arguments,
+                const std::string& working_directory, const std::string& metadata) {
+  return actual.program == program && actual.arguments == arguments && actual.working_directory == working_directory &&
+      actual.metadata == metadata && actual.execution_time_limit == "PT0S" &&
+      actual.multiple_instances == TASK_INSTANCES_IGNORE_NEW && actual.principal_current_user &&
+      actual.interactive_token_logon && actual.least_privilege_run_level && actual.task_enabled &&
+      actual.allow_demand_start && actual.start_when_available && !actual.disallow_start_if_on_batteries &&
+      !actual.stop_if_going_on_batteries && !actual.run_only_if_idle &&
+      !actual.run_only_if_network_available && !actual.wake_to_run && actual.allow_hard_terminate &&
+      !actual.task_hidden && actual.single_current_user_logon_trigger &&
+      actual.zero_delay_logon_trigger && actual.unbounded_logon_trigger &&
+      actual.no_logon_trigger_start_boundary && actual.no_logon_trigger_end_boundary &&
+      actual.no_logon_trigger_repetition;
+}
+
+bool native_task_arguments(napi_env env, napi_callback_info info, size_t expected, std::vector<std::string>* values) {
+  napi_value args[9]; size_t count = expected;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  if (count != expected) { throw_error(env, "WINDOWS_CORE_SERVICE_INVALID", "invalid Windows Core service arguments"); return false; }
+  values->clear(); values->reserve(expected);
+  for (size_t index = 0; index < expected; ++index) {
+    std::string value;
+    if (!string_argument(env, args[index], &value)) return false;
+    values->push_back(std::move(value));
+  }
+  return true;
+}
+
+bool credential_target(napi_env env, const std::string& value, std::wstring* output) {
+  if (value.empty() || value.find('\0') != std::string::npos) {
+    throw_error(env, "WINDOWS_CREDENTIAL_INVALID", "credential target must be a non-empty deterministic name");
+    return false;
+  }
+  if (!utf8_to_wide(env, value, output)) return false;
+  if (output->size() > CRED_MAX_GENERIC_TARGET_NAME_LENGTH) {
+    throw_error(env, "WINDOWS_CREDENTIAL_INVALID", "credential target exceeds Credential Manager's Generic Credential limit");
+    return false;
+  }
+  return true;
+}
+
+constexpr wchar_t kCredentialMutationMutex[] = L"Local\\Sapilume.CredentialManager.Mutation";
+constexpr wchar_t kCoreTaskMutationMutex[] = L"Local\\Sapilume.CoreTask.Mutation";
+
+napi_value windows_read_credential(napi_env env, napi_callback_info info) {
+  std::vector<std::string> values;
+  if (!native_task_arguments(env, info, 1, &values)) return nullptr;
+  std::wstring target;
+  if (!credential_target(env, values[0], &target)) return nullptr;
+  PCREDENTIALW credential = nullptr;
+  if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &credential)) {
+    if (GetLastError() == ERROR_NOT_FOUND) { napi_value result; napi_get_null(env, &result); return result; }
+    throw_windows_error(env, "WINDOWS_CREDENTIAL_READ_FAILED", values[0], GetLastError()); return nullptr;
+  }
+  if (credential->CredentialBlob == nullptr || credential->CredentialBlobSize == 0) {
+    CredFree(credential);
+    throw_error(env, "WINDOWS_CREDENTIAL_INVALID", "credential secret must not be empty");
+    return nullptr;
+  }
+  std::string secret(reinterpret_cast<const char*>(credential->CredentialBlob), credential->CredentialBlobSize);
+  CredFree(credential);
+  std::wstring verified;
+  if (!utf8_to_wide(env, secret, &verified)) return nullptr;
+  napi_value result; napi_create_string_utf8(env, secret.data(), secret.size(), &result); return result;
+}
+
+napi_value windows_create_credential(napi_env env, napi_callback_info info) {
+  std::vector<std::string> values;
+  if (!native_task_arguments(env, info, 2, &values)) return nullptr;
+  if (values[1].empty()) {
+    throw_error(env, "WINDOWS_CREDENTIAL_INVALID", "credential secret must not be empty"); return nullptr;
+  }
+  if (values[1].size() > CRED_MAX_CREDENTIAL_BLOB_SIZE) {
+    throw_error(env, "WINDOWS_CREDENTIAL_INVALID", "credential secret exceeds Credential Manager's Generic Credential limit"); return nullptr;
+  }
+  std::wstring target;
+  if (!credential_target(env, values[0], &target)) return nullptr;
+  WindowsMutexLock lock;
+  if (!lock.acquire(env, kCredentialMutationMutex, "WINDOWS_CREDENTIAL_LOCK_FAILED", "credential mutation lock")) return nullptr;
+  PCREDENTIALW existing = nullptr;
+  if (CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &existing)) {
+    CredFree(existing);
+    throw_error(env, "SECURE_CREDENTIAL_ALREADY_EXISTS", "SECURE_CREDENTIAL_ALREADY_EXISTS"); return nullptr;
+  }
+  const DWORD read_error = GetLastError();
+  if (read_error != ERROR_NOT_FOUND) { throw_windows_error(env, "WINDOWS_CREDENTIAL_READ_FAILED", values[0], read_error); return nullptr; }
+  CREDENTIALW credential {};
+  credential.Type = CRED_TYPE_GENERIC;
+  credential.TargetName = const_cast<LPWSTR>(target.c_str());
+  credential.CredentialBlobSize = static_cast<DWORD>(values[1].size());
+  credential.CredentialBlob = reinterpret_cast<LPBYTE>(values[1].data());
+  credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
+  if (!CredWriteW(&credential, 0)) { throw_windows_error(env, "WINDOWS_CREDENTIAL_CREATE_FAILED", values[0], GetLastError()); return nullptr; }
+  PCREDENTIALW round_trip = nullptr;
+  if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &round_trip)) {
+    const DWORD read_back_error = GetLastError();
+    CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0);
+    throw_windows_error(env, "SECURE_CREDENTIAL_VERIFICATION_FAILED", values[0], read_back_error);
+    return nullptr;
+  }
+  const bool same = round_trip->CredentialBlobSize == values[1].size() &&
+      round_trip->CredentialBlob != nullptr &&
+      std::memcmp(round_trip->CredentialBlob, values[1].data(), values[1].size()) == 0;
+  CredFree(round_trip);
+  if (!same) {
+    CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0);
+    throw_error(env, "SECURE_CREDENTIAL_VERIFICATION_FAILED", "credential round-trip verification failed after create");
+    return nullptr;
+  }
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+napi_value windows_delete_credential(napi_env env, napi_callback_info info) {
+  std::vector<std::string> values;
+  if (!native_task_arguments(env, info, 1, &values)) return nullptr;
+  std::wstring target;
+  if (!credential_target(env, values[0], &target)) return nullptr;
+  WindowsMutexLock lock;
+  if (!lock.acquire(env, kCredentialMutationMutex, "WINDOWS_CREDENTIAL_LOCK_FAILED", "credential mutation lock")) return nullptr;
+  if (!CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0) && GetLastError() != ERROR_NOT_FOUND) {
+    throw_windows_error(env, "WINDOWS_CREDENTIAL_DELETE_FAILED", values[0], GetLastError()); return nullptr;
+  }
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+napi_value windows_describe_core_task(napi_env env, napi_callback_info info) {
+  std::vector<std::string> values;
+  if (!native_task_arguments(env, info, 1, &values)) return nullptr;
+  ComApartment apartment;
+  if (FAILED(apartment.result()) && apartment.result() != RPC_E_CHANGED_MODE) {
+    return task_error(env, "WINDOWS_CORE_SERVICE_UNAVAILABLE", values[0], apartment.result()), nullptr;
+  }
+  ComPointer<ITaskService> service; ComPointer<ITaskFolder> root;
+  if (!connected_task_root(env, values[0], &service, &root)) return nullptr;
+  ComPointer<IRegisteredTask> task; bool exists = false;
+  if (!task_by_ref(env, root.get(), values[0], &task, &exists)) return nullptr;
+  if (!exists) { napi_value result; napi_get_null(env, &result); return result; }
+  WindowsTaskDescription description;
+  if (!describe_task(env, values[0], task.get(), &description)) return nullptr;
+  napi_value result; napi_create_object(env, &result); napi_value value;
+  napi_create_string_utf8(env, description.program.data(), description.program.size(), &value); napi_set_named_property(env, result, "program", value);
+  napi_create_string_utf8(env, description.arguments.data(), description.arguments.size(), &value); napi_set_named_property(env, result, "arguments", value);
+  napi_create_string_utf8(env, description.working_directory.data(), description.working_directory.size(), &value); napi_set_named_property(env, result, "workingDirectory", value);
+  napi_create_string_utf8(env, description.metadata.data(), description.metadata.size(), &value); napi_set_named_property(env, result, "metadata", value);
+  napi_create_string_utf8(env, description.execution_time_limit.data(), description.execution_time_limit.size(), &value); napi_set_named_property(env, result, "executionTimeLimit", value);
+  napi_create_int32(env, static_cast<int32_t>(description.multiple_instances), &value); napi_set_named_property(env, result, "multipleInstances", value);
+  napi_get_boolean(env, description.principal_current_user, &value); napi_set_named_property(env, result, "principalCurrentUser", value);
+  napi_get_boolean(env, description.interactive_token_logon, &value); napi_set_named_property(env, result, "interactiveTokenLogon", value);
+  napi_get_boolean(env, description.least_privilege_run_level, &value); napi_set_named_property(env, result, "leastPrivilegeRunLevel", value);
+  napi_get_boolean(env, description.task_enabled, &value); napi_set_named_property(env, result, "taskEnabled", value);
+  napi_get_boolean(env, description.allow_demand_start, &value); napi_set_named_property(env, result, "allowDemandStart", value);
+  napi_get_boolean(env, description.start_when_available, &value); napi_set_named_property(env, result, "startWhenAvailable", value);
+  napi_get_boolean(env, description.disallow_start_if_on_batteries, &value); napi_set_named_property(env, result, "disallowStartIfOnBatteries", value);
+  napi_get_boolean(env, description.stop_if_going_on_batteries, &value); napi_set_named_property(env, result, "stopIfGoingOnBatteries", value);
+  napi_get_boolean(env, description.run_only_if_idle, &value); napi_set_named_property(env, result, "runOnlyIfIdle", value);
+  napi_get_boolean(env, description.run_only_if_network_available, &value); napi_set_named_property(env, result, "runOnlyIfNetworkAvailable", value);
+  napi_get_boolean(env, description.wake_to_run, &value); napi_set_named_property(env, result, "wakeToRun", value);
+  napi_get_boolean(env, description.allow_hard_terminate, &value); napi_set_named_property(env, result, "allowHardTerminate", value);
+  napi_get_boolean(env, description.task_hidden, &value); napi_set_named_property(env, result, "taskHidden", value);
+  napi_get_boolean(env, description.single_current_user_logon_trigger, &value); napi_set_named_property(env, result, "singleCurrentUserLogonTrigger", value);
+  napi_get_boolean(env, description.zero_delay_logon_trigger, &value); napi_set_named_property(env, result, "zeroDelayLogonTrigger", value);
+  napi_get_boolean(env, description.unbounded_logon_trigger, &value); napi_set_named_property(env, result, "unboundedLogonTrigger", value);
+  napi_get_boolean(env, description.no_logon_trigger_start_boundary, &value); napi_set_named_property(env, result, "noLogonTriggerStartBoundary", value);
+  napi_get_boolean(env, description.no_logon_trigger_end_boundary, &value); napi_set_named_property(env, result, "noLogonTriggerEndBoundary", value);
+  napi_get_boolean(env, description.no_logon_trigger_repetition, &value); napi_set_named_property(env, result, "noLogonTriggerRepetition", value);
+  if (description.pid == 0) napi_get_null(env, &value); else napi_create_uint32(env, description.pid, &value);
+  napi_set_named_property(env, result, "pid", value);
+  return result;
+}
+
+bool populate_task_definition(napi_env env, const std::vector<std::string>& values, ITaskService* service, const std::string& ref) {
+  ComPointer<ITaskDefinition> definition;
+  HRESULT result = service->NewTask(0, definition.out());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_INSTALL_FAILED", ref, result);
+  ComPointer<IRegistrationInfo> registration;
+  result = definition.get()->get_RegistrationInfo(registration.out());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_INSTALL_FAILED", ref, result);
+  std::wstring metadata;
+  if (!utf8_to_wide(env, values[4], &metadata)) return false;
+  const Bstr metadata_bstr(metadata);
+  result = registration.get()->put_Data(metadata_bstr.get());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_INSTALL_FAILED", ref, result);
+  std::wstring user_identity;
+  if (!current_user_identity(env, &user_identity)) return false;
+  const Bstr user_identity_bstr(user_identity);
+  ComPointer<IPrincipal> principal;
+  result = definition.get()->get_Principal(principal.out());
+  if (SUCCEEDED(result)) result = principal.get()->put_UserId(user_identity_bstr.get());
+  if (SUCCEEDED(result)) result = principal.get()->put_LogonType(TASK_LOGON_INTERACTIVE_TOKEN);
+  if (SUCCEEDED(result)) result = principal.get()->put_RunLevel(TASK_RUNLEVEL_LUA);
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_INSTALL_FAILED", ref, result);
+  ComPointer<ITaskSettings> settings;
+  result = definition.get()->get_Settings(settings.out());
+  if (SUCCEEDED(result)) result = settings.get()->put_Enabled(VARIANT_TRUE);
+  if (SUCCEEDED(result)) result = settings.get()->put_AllowDemandStart(VARIANT_TRUE);
+  if (SUCCEEDED(result)) result = settings.get()->put_StartWhenAvailable(VARIANT_TRUE);
+  if (SUCCEEDED(result)) result = settings.get()->put_DisallowStartIfOnBatteries(VARIANT_FALSE);
+  if (SUCCEEDED(result)) result = settings.get()->put_StopIfGoingOnBatteries(VARIANT_FALSE);
+  if (SUCCEEDED(result)) result = settings.get()->put_RunOnlyIfIdle(VARIANT_FALSE);
+  if (SUCCEEDED(result)) result = settings.get()->put_RunOnlyIfNetworkAvailable(VARIANT_FALSE);
+  if (SUCCEEDED(result)) result = settings.get()->put_WakeToRun(VARIANT_FALSE);
+  if (SUCCEEDED(result)) result = settings.get()->put_AllowHardTerminate(VARIANT_TRUE);
+  if (SUCCEEDED(result)) result = settings.get()->put_Hidden(VARIANT_FALSE);
+  if (SUCCEEDED(result)) result = settings.get()->put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW);
+  const Bstr execution_time_limit(L"PT0S");
+  if (SUCCEEDED(result)) result = settings.get()->put_ExecutionTimeLimit(execution_time_limit.get());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_INSTALL_FAILED", ref, result);
+  ComPointer<ITriggerCollection> triggers;
+  result = definition.get()->get_Triggers(triggers.out());
+  ComPointer<ITrigger> trigger;
+  if (SUCCEEDED(result)) result = triggers.get()->Create(TASK_TRIGGER_LOGON, trigger.out());
+  ComPointer<ILogonTrigger> logon_trigger;
+  if (SUCCEEDED(result)) result = trigger.get()->QueryInterface(IID_ILogonTrigger, reinterpret_cast<void**>(logon_trigger.out()));
+  if (SUCCEEDED(result)) result = logon_trigger.get()->put_UserId(user_identity_bstr.get());
+  if (SUCCEEDED(result)) result = trigger.get()->put_Enabled(VARIANT_TRUE);
+  const Bstr trigger_time_limit(L"PT0S");
+  if (SUCCEEDED(result)) result = trigger.get()->put_ExecutionTimeLimit(trigger_time_limit.get());
+  const Bstr trigger_delay(L"PT0S");
+  if (SUCCEEDED(result)) result = logon_trigger.get()->put_Delay(trigger_delay.get());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_INSTALL_FAILED", ref, result);
+  ComPointer<IActionCollection> actions;
+  result = definition.get()->get_Actions(actions.out());
+  ComPointer<IAction> action;
+  if (SUCCEEDED(result)) result = actions.get()->Create(TASK_ACTION_EXEC, action.out());
+  ComPointer<IExecAction> executable;
+  if (SUCCEEDED(result)) result = action.get()->QueryInterface(IID_IExecAction, reinterpret_cast<void**>(executable.out()));
+  std::wstring program; std::wstring arguments; std::wstring working_directory;
+  if (SUCCEEDED(result) && (!utf8_to_wide(env, values[1], &program) || !utf8_to_wide(env, values[2], &arguments) || !utf8_to_wide(env, values[3], &working_directory))) return false;
+  const Bstr program_bstr(program); const Bstr arguments_bstr(arguments); const Bstr directory_bstr(working_directory);
+  if (SUCCEEDED(result)) result = executable.get()->put_Path(program_bstr.get());
+  if (SUCCEEDED(result)) result = executable.get()->put_Arguments(arguments_bstr.get());
+  if (SUCCEEDED(result)) result = executable.get()->put_WorkingDirectory(directory_bstr.get());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_INSTALL_FAILED", ref, result);
+  ComPointer<ITaskFolder> root;
+  const Bstr root_name(L"\\");
+  result = service->GetFolder(root_name.get(), root.out());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_INSTALL_FAILED", ref, result);
+  std::wstring task_name;
+  if (!task_leaf(env, values[0], &task_name)) return false;
+  const Bstr task_bstr(task_name);
+  VARIANT user; VariantInit(&user); user.vt = VT_BSTR; user.bstrVal = user_identity_bstr.get();
+  VARIANT empty; VariantInit(&empty);
+  ComPointer<IRegisteredTask> registered;
+  const LONG creation_flags = values.size() == 5 ? TASK_CREATE : TASK_CREATE_OR_UPDATE;
+  result = root.get()->RegisterTaskDefinition(task_bstr.get(), definition.get(), creation_flags,
+      user, empty, TASK_LOGON_INTERACTIVE_TOKEN, empty, registered.out());
+  return SUCCEEDED(result) || task_error(env, "WINDOWS_CORE_SERVICE_INSTALL_FAILED", ref, result);
+}
+
+napi_value windows_install_core_task(napi_env env, napi_callback_info info) {
+  std::vector<std::string> values;
+  if (!native_task_arguments(env, info, 5, &values)) return nullptr;
+  ComApartment apartment;
+  if (FAILED(apartment.result()) && apartment.result() != RPC_E_CHANGED_MODE) {
+    return task_error(env, "WINDOWS_CORE_SERVICE_UNAVAILABLE", values[0], apartment.result()), nullptr;
+  }
+  ComPointer<ITaskService> service; ComPointer<ITaskFolder> root;
+  if (!connected_task_root(env, values[0], &service, &root)) return nullptr;
+  WindowsMutexLock lock;
+  if (!lock.acquire(env, kCoreTaskMutationMutex, "WINDOWS_CORE_SERVICE_LOCK_FAILED", "Core task mutation lock")) return nullptr;
+  ComPointer<IRegisteredTask> existing; bool exists = false;
+  if (!task_by_ref(env, root.get(), values[0], &existing, &exists)) return nullptr;
+  if (exists) {
+    throw_error(env, "WINDOWS_CORE_SERVICE_ALREADY_EXISTS", "refusing to overwrite an existing same-name task");
+    return nullptr;
+  }
+  if (!populate_task_definition(env, values, service.get(), values[0])) return nullptr;
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+napi_value windows_replace_core_task_if_exact(napi_env env, napi_callback_info info) {
+  std::vector<std::string> values;
+  if (!native_task_arguments(env, info, 9, &values)) return nullptr;
+  ComApartment apartment;
+  if (FAILED(apartment.result()) && apartment.result() != RPC_E_CHANGED_MODE) {
+    return task_error(env, "WINDOWS_CORE_SERVICE_UNAVAILABLE", values[0], apartment.result()), nullptr;
+  }
+  ComPointer<ITaskService> service; ComPointer<ITaskFolder> root;
+  if (!connected_task_root(env, values[0], &service, &root)) return nullptr;
+  WindowsMutexLock lock;
+  if (!lock.acquire(env, kCoreTaskMutationMutex, "WINDOWS_CORE_SERVICE_LOCK_FAILED", "Core task mutation lock")) return nullptr;
+  ComPointer<IRegisteredTask> existing; bool exists = false;
+  if (!task_by_ref(env, root.get(), values[0], &existing, &exists)) return nullptr;
+  if (!exists) {
+    throw_error(env, "WINDOWS_CORE_SERVICE_CHANGED_DURING_REPAIR", "Core task disappeared during repair");
+    return nullptr;
+  }
+  WindowsTaskDescription actual;
+  if (!describe_task(env, values[0], existing.get(), &actual) || !is_current_user_task(env, actual, values[0])) return nullptr;
+  if (actual.program != values[1] || actual.arguments != values[2] ||
+      actual.working_directory != values[3] || actual.metadata != values[4]) {
+    throw_error(env, "WINDOWS_CORE_SERVICE_CHANGED_DURING_REPAIR", "Core task changed during compare-and-replace repair");
+    return nullptr;
+  }
+  std::vector<std::string> replacement { values[0], values[5], values[6], values[7], values[8], "replace" };
+  if (!populate_task_definition(env, replacement, service.get(), values[0])) return nullptr;
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+napi_value windows_run_core_task(napi_env env, napi_callback_info info) {
+  std::vector<std::string> values;
+  if (!native_task_arguments(env, info, 5, &values)) return nullptr;
+  ComApartment apartment;
+  if (FAILED(apartment.result()) && apartment.result() != RPC_E_CHANGED_MODE) {
+    return task_error(env, "WINDOWS_CORE_SERVICE_UNAVAILABLE", values[0], apartment.result()), nullptr;
+  }
+  ComPointer<ITaskService> service; ComPointer<ITaskFolder> root;
+  if (!connected_task_root(env, values[0], &service, &root)) return nullptr;
+  WindowsMutexLock lock;
+  if (!lock.acquire(env, kCoreTaskMutationMutex, "WINDOWS_CORE_SERVICE_LOCK_FAILED", "Core task mutation lock")) return nullptr;
+  ComPointer<IRegisteredTask> task; bool exists = false;
+  if (!task_by_ref(env, root.get(), values[0], &task, &exists)) return nullptr;
+  if (!exists) { throw_error(env, "WINDOWS_CORE_SERVICE_MISSING", "Sapilume Core task is not registered"); return nullptr; }
+  WindowsTaskDescription actual;
+  if (!describe_task(env, values[0], task.get(), &actual) || !is_current_user_task(env, actual, values[0])) return nullptr;
+  if (!exact_task(actual, values[1], values[2], values[3], values[4])) {
+    throw_error(env, "WINDOWS_CORE_SERVICE_FOREIGN_DEFINITION", "refusing to start a changed or foreign task"); return nullptr;
+  }
+  VARIANT empty; VariantInit(&empty); ComPointer<IRunningTask> running;
+  const HRESULT result = task.get()->Run(empty, running.out());
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_START_FAILED", values[0], result), nullptr;
+  napi_value value; napi_get_undefined(env, &value); return value;
+}
+
+napi_value windows_stop_core_task(napi_env env, napi_callback_info info) {
+  std::vector<std::string> values;
+  if (!native_task_arguments(env, info, 5, &values)) return nullptr;
+  ComApartment apartment;
+  if (FAILED(apartment.result()) && apartment.result() != RPC_E_CHANGED_MODE) {
+    return task_error(env, "WINDOWS_CORE_SERVICE_UNAVAILABLE", values[0], apartment.result()), nullptr;
+  }
+  ComPointer<ITaskService> service; ComPointer<ITaskFolder> root;
+  if (!connected_task_root(env, values[0], &service, &root)) return nullptr;
+  WindowsMutexLock lock;
+  if (!lock.acquire(env, kCoreTaskMutationMutex, "WINDOWS_CORE_SERVICE_LOCK_FAILED", "Core task mutation lock")) return nullptr;
+  ComPointer<IRegisteredTask> task; bool exists = false;
+  if (!task_by_ref(env, root.get(), values[0], &task, &exists)) return nullptr;
+  if (!exists) { napi_value value; napi_get_undefined(env, &value); return value; }
+  WindowsTaskDescription actual;
+  if (!describe_task(env, values[0], task.get(), &actual) || !is_current_user_task(env, actual, values[0])) return nullptr;
+  if (!exact_task(actual, values[1], values[2], values[3], values[4])) {
+    throw_error(env, "WINDOWS_CORE_SERVICE_FOREIGN_DEFINITION", "refusing to stop a changed or foreign task"); return nullptr;
+  }
+  const HRESULT result = task.get()->Stop(0);
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_STOP_FAILED", values[0], result), nullptr;
+  napi_value value; napi_get_undefined(env, &value); return value;
+}
+
+napi_value windows_remove_core_task_if_exact(napi_env env, napi_callback_info info) {
+  std::vector<std::string> values;
+  if (!native_task_arguments(env, info, 5, &values)) return nullptr;
+  ComApartment apartment;
+  if (FAILED(apartment.result()) && apartment.result() != RPC_E_CHANGED_MODE) {
+    return task_error(env, "WINDOWS_CORE_SERVICE_UNAVAILABLE", values[0], apartment.result()), nullptr;
+  }
+  ComPointer<ITaskService> service; ComPointer<ITaskFolder> root;
+  if (!connected_task_root(env, values[0], &service, &root)) return nullptr;
+  WindowsMutexLock lock;
+  if (!lock.acquire(env, kCoreTaskMutationMutex, "WINDOWS_CORE_SERVICE_LOCK_FAILED", "Core task mutation lock")) return nullptr;
+  ComPointer<IRegisteredTask> task; bool exists = false;
+  if (!task_by_ref(env, root.get(), values[0], &task, &exists)) return nullptr;
+  if (!exists) { napi_value value; napi_get_undefined(env, &value); return value; }
+  WindowsTaskDescription actual;
+  if (!describe_task(env, values[0], task.get(), &actual)) return nullptr;
+  if (!is_current_user_task(env, actual, values[0])) return nullptr;
+  if (!exact_task(actual, values[1], values[2], values[3], values[4])) {
+    throw_error(env, "WINDOWS_CORE_SERVICE_FOREIGN_DEFINITION", "refusing to remove a changed or foreign task"); return nullptr;
+  }
+  std::wstring task_name;
+  if (!task_leaf(env, values[0], &task_name)) return nullptr;
+  const Bstr task_bstr(task_name);
+  const HRESULT result = root.get()->DeleteTask(task_bstr.get(), 0);
+  if (FAILED(result)) return task_error(env, "WINDOWS_CORE_SERVICE_DELETE_FAILED", values[0], result), nullptr;
+  napi_value value; napi_get_undefined(env, &value); return value;
+}
+
 #endif
 
 napi_value init(napi_env env, napi_value exports) {
@@ -942,6 +1692,69 @@ napi_value init(napi_env env, napi_value exports) {
     {"createFileIfMissingOrExact", nullptr, windows_create_file_if_missing_or_exact, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"removeFileIfExact", nullptr, windows_remove_file_if_exact, nullptr, nullptr, nullptr, napi_default, nullptr},
 #endif
+    {"readWindowsCredential", nullptr,
+#ifndef _WIN32
+      windows_desktop_unavailable,
+#else
+      windows_read_credential,
+#endif
+      nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"createWindowsCredential", nullptr,
+#ifndef _WIN32
+      windows_desktop_unavailable,
+#else
+      windows_create_credential,
+#endif
+      nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"deleteWindowsCredential", nullptr,
+#ifndef _WIN32
+      windows_desktop_unavailable,
+#else
+      windows_delete_credential,
+#endif
+      nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"describeWindowsCoreTask", nullptr,
+#ifndef _WIN32
+      windows_desktop_unavailable,
+#else
+      windows_describe_core_task,
+#endif
+      nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"installWindowsCoreTask", nullptr,
+#ifndef _WIN32
+      windows_desktop_unavailable,
+#else
+      windows_install_core_task,
+#endif
+      nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"replaceWindowsCoreTaskIfExact", nullptr,
+#ifndef _WIN32
+      windows_desktop_unavailable,
+#else
+      windows_replace_core_task_if_exact,
+#endif
+      nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"runWindowsCoreTask", nullptr,
+#ifndef _WIN32
+      windows_desktop_unavailable,
+#else
+      windows_run_core_task,
+#endif
+      nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"stopWindowsCoreTask", nullptr,
+#ifndef _WIN32
+      windows_desktop_unavailable,
+#else
+      windows_stop_core_task,
+#endif
+      nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"removeWindowsCoreTaskIfExact", nullptr,
+#ifndef _WIN32
+      windows_desktop_unavailable,
+#else
+      windows_remove_core_task_if_exact,
+#endif
+      nullptr, nullptr, nullptr, napi_default, nullptr},
   };
   napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties);
   return exports;

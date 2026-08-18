@@ -29,6 +29,7 @@ interface CredentialCleanupFailure {
 export async function deleteOwnedRuntimeCredentials(
   layout: InstallLayout,
   credentials: SecureCredentialStore,
+  credentialStoreLabel: string,
   installedAgentTypes: readonly AgentTypeId[],
   failures: CredentialCleanupFailure[],
 ): Promise<void> {
@@ -122,7 +123,7 @@ export async function deleteOwnedRuntimeCredentials(
       databaseUnreadable = true;
       if (retainedInstallationId === null) {
         failures.push({
-          step: 'keychain-credentials',
+          step: 'platform-credentials',
           message: `database is unreadable and no retained installation identity is available: ${error instanceof Error ? error.message : String(error)}`,
           recoveryAction: 'restore installation.identity.json or the database, then re-run uninstall',
         });
@@ -202,9 +203,9 @@ export async function deleteOwnedRuntimeCredentials(
       runtimeFiles.forgetCredentialAccount(service, account);
     } catch (error) {
       failures.push({
-        step: 'keychain-credentials',
+        step: 'platform-credentials',
         message: error instanceof Error ? error.message : String(error),
-        recoveryAction: `security delete-generic-password -s ${service} -a ${account}`,
+        recoveryAction: `resolve the exact ${credentialStoreLabel} entry ${service} / ${account}, then re-run uninstall`,
       });
     }
   }

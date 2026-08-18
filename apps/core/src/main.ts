@@ -407,6 +407,7 @@ function buildInstaller(
         bridgeMainPath: layout.bridgeMainPath,
       }).probeCodexPlugin(),
     credentials: platform.credentials,
+    credentialStoreLabel: platform.credentialStoreLabel,
   });
 }
 
@@ -503,20 +504,20 @@ async function commandInstallLifecycle(
 ): Promise<void> {
   const platform = requireInstallLifecyclePlatform(createDefaultPlatformAdapter());
   const layout = platform.resolveInstallLayout(process.env, flags.dataDir);
-  console.log(formatInstallLifecycleTargets(command, layout));
+  console.log(formatInstallLifecycleTargets(command, layout, platform));
   if (command === 'install') {
     await executeInstallCommand(flags, platform);
     console.log(
-      'Sapilume installed: Codex plugin, Claude Code Hooks, and OpenCode plugin are configured; the core LaunchAgent is loaded. ' +
+      'Sapilume installed: Codex plugin, Claude Code Hooks, and OpenCode plugin are configured; the native Core service is loaded. ' +
         'The Control Center opens once automatically on the first core start; binding trust completes in each Agent itself.',
     );
   } else if (command === 'repair') {
     await executeRepairCommand(flags, platform);
-    console.log('Sapilume repair complete: Codex plugin, Claude Code Hooks, OpenCode plugin, and LaunchAgent verified or restored.');
+    console.log('Sapilume repair complete: Codex plugin, Claude Code Hooks, OpenCode plugin, and the native Core service verified or restored.');
   } else {
     await executeUninstallCommand(flags, platform);
     console.log(
-      'Sapilume uninstalled: LaunchAgent, Codex plugin, Sapilume-owned Claude Code Hooks, and Sapilume-owned OpenCode plugin removed. Your data directory was kept.',
+      'Sapilume uninstalled: native Core service, Codex plugin, Sapilume-owned Claude Code Hooks, and Sapilume-owned OpenCode plugin removed. Your data directory was kept.',
     );
   }
 }
@@ -525,6 +526,7 @@ async function commandInstallLifecycle(
 export function formatInstallLifecycleTargets(
   command: 'install' | 'repair' | 'uninstall',
   layout: InstallLayout,
+  platform: InstallLifecyclePlatformAdapter,
 ): string {
   const bootstrapAccount = bootstrapCredentialAccount(layout.dataDir);
   const bindingAccount = agentBindingCredentialAccount(layout.dataDir, CODEX_AGENT_TYPE);
@@ -533,13 +535,16 @@ export function formatInstallLifecycleTargets(
   const bootstrapAction = command === 'uninstall' ? 'delete' : 'core start creates or verifies';
   const bindingAction =
     command === 'uninstall' ? 'delete' : 'created only when the corresponding Agent binding succeeds';
+  const coreDiagnostics = platform.kind === 'windows'
+    ? `- Task Scheduler diagnostics: ${layout.coreServiceDefinitionPath} (Last Run Result and History; P2-06B does not redirect stdout/stderr to files)`
+    : `- Core service logs: ${join(layout.dataDir, 'logs', 'core.stdout.log')} · ${join(layout.dataDir, 'logs', 'core.stderr.log')}`;
   return [
     `Planned ${command} targets (reported before mutation):`,
     `- Sapilume data directory: ${layout.dataDir} (preserved by uninstall)`,
     `- SQLite user data: ${join(layout.dataDir, 'sapilume.db')} (preserved by uninstall)`,
     `- Sapilume control files: ${join(layout.dataDir, 'installation.identity.json')} · ${join(layout.dataDir, 'external-change-inventory.json')} · ${join(layout.dataDir, 'control-center.runtime.json')}`,
     `- Temporary uninstall owner marker: ${join(layout.dataDir, 'uninstall.in-progress')}`,
-    `- LaunchAgent logs: ${join(layout.dataDir, 'logs', 'core.stdout.log')} · ${join(layout.dataDir, 'logs', 'core.stderr.log')}`,
+    coreDiagnostics,
     `- Codex profile: ${layout.codexHome}`,
     `- Codex marketplace: ${CODEX_MARKETPLACE_NAME} -> ${join(layout.dataDir, 'codex-marketplace')}`,
     `- Codex plugin: ${CODEX_PLUGIN_ID}`,
@@ -549,13 +554,13 @@ export function formatInstallLifecycleTargets(
     `- OpenCode profile: ${layout.openCodeConfigDir}`,
     `- OpenCode global plugin entry: ${join(layout.openCodeConfigDir, 'plugins', OPENCODE_PLUGIN_FILENAME)}`,
     `- OpenCode installation identity: ${join(layout.openCodeConfigDir, 'plugins', OPENCODE_INSTALLATION_ID_FILENAME)}`,
-    `- Core service: ${layout.coreServiceId} -> ${layout.coreServiceDefinitionPath}`,
-    `- Keychain ${bootstrapAction}: ${CONTROL_CENTER_BOOTSTRAP_SERVICE} / ${bootstrapAccount}`,
-    `- Keychain ${bootstrapAction}: ${CONNECTOR_BOOTSTRAP_SERVICE} / ${bootstrapAccount}`,
-    `- Keychain ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${bindingAccount}`,
-    `- Keychain ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${claudeBindingAccount}`,
-    `- Keychain ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${openCodeBindingAccount}`,
-    `- Keychain preserved: ${BACKUP_KEY_SERVICE} / ${BACKUP_KEY_ACCOUNT} (keeps existing backups restorable)`,
+    `- Native Core service: ${layout.coreServiceId} -> ${layout.coreServiceDefinitionPath}`,
+    `- ${platform.credentialStoreLabel} ${bootstrapAction}: ${CONTROL_CENTER_BOOTSTRAP_SERVICE} / ${bootstrapAccount}`,
+    `- ${platform.credentialStoreLabel} ${bootstrapAction}: ${CONNECTOR_BOOTSTRAP_SERVICE} / ${bootstrapAccount}`,
+    `- ${platform.credentialStoreLabel} ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${bindingAccount}`,
+    `- ${platform.credentialStoreLabel} ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${claudeBindingAccount}`,
+    `- ${platform.credentialStoreLabel} ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${openCodeBindingAccount}`,
+    `- ${platform.credentialStoreLabel} preserved: ${BACKUP_KEY_SERVICE} / ${BACKUP_KEY_ACCOUNT} (keeps existing backups restorable)`,
     `- Runtime references (read-only): node ${layout.nodePath} · core ${layout.coreMainPath} · Codex bridge ${layout.bridgeMainPath} · Claude bridge ${layout.claudeCodeBridgeMainPath} · OpenCode plugin ${layout.openCodeBridgePluginPath} · templates ${layout.templatesDir}`,
   ].join('\n');
 }

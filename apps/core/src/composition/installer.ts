@@ -12,8 +12,12 @@ import {
 } from '../adapters/codex/codex-plugin-identity.js';
 import type { CodexPluginStatus } from '../adapters/codex/codex-observation.js';
 import { marketplaceRenderArtifactPaths } from '../adapters/codex/codex-plugin-installer.js';
-import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
+import {
+  ControlCenterRuntimeFiles,
+  type ControlCenterRuntimeDescriptor,
+} from './control-center-runtime.js';
 import { acquireInstallerOperationLock } from './installer-operation-lock.js';
+import { coreServiceStep, coreStartRecoveryAction, stopOwnedCoreService } from './core-service-uninstall.js';
 import {
   ExternalChangeInventory,
   INVENTORY_FILENAME,
@@ -55,8 +59,8 @@ export type { OpenClawPluginInstallPort } from './openclaw-plugin-lifecycle.js';
 
 /**
  * Installer / repair / uninstall orchestration. Codex registration and the
- * current-user LaunchAgent are recorded in the external change inventory;
- * Keychain ownership is recorded separately in installation.identity.json.
+ * current-user Core service are recorded in the external change inventory;
+ * Platform credential ownership is recorded separately in installation.identity.json.
  * Every step has a repair/uninstall dual.
  * The data directory's user content (SourceEvidence and backups) is
  * never removed by uninstall.
@@ -119,8 +123,12 @@ export class InstallerUninstallIncomplete extends Error {
 /** How the installer observes the core it just started. */
 export interface CoreSupervision {
   waitUntilHealthy(): Promise<void>;
-  /** Waits for the exact managed pid; null means no managed pid was observed. */
+  /** Waits for the exact attributed Core pid; null means no process was attributed. */
   waitUntilDown(expectedPid: number | null): Promise<void>;
+  /** A descriptor whose exact pid is still alive, even when liveness is unhealthy. */
+  liveRuntime(): Promise<ControlCenterRuntimeDescriptor | null>;
+  /** The exact healthy runtime descriptor, including native service attribution facts. */
+  healthyRuntime(): Promise<ControlCenterRuntimeDescriptor | null>;
   /** The pid of the healthy core answering on the runtime descriptor. */
   healthyCorePid(): Promise<number | null>;
 }
@@ -160,6 +168,10 @@ export class RuntimeFileCoreSupervision implements CoreSupervision {
   ) {}
 
   async healthyCorePid(): Promise<number | null> {
+    return (await this.healthyRuntime())?.pid ?? null;
+  }
+
+  async liveRuntime(): Promise<ControlCenterRuntimeDescriptor | null> {
     const runtime = new ControlCenterRuntimeFiles(this.dataDir).read();
     if (runtime === null) {
       return null;
@@ -172,6 +184,12 @@ export class RuntimeFileCoreSupervision implements CoreSupervision {
         return null;
       }
     }
+    return runtime;
+  }
+
+  async healthyRuntime(): Promise<ControlCenterRuntimeDescriptor | null> {
+    const runtime = await this.liveRuntime();
+    if (runtime === null) return null;
     try {
       await verifyCoreLiveness({
         port: runtime.port,
@@ -181,7 +199,7 @@ export class RuntimeFileCoreSupervision implements CoreSupervision {
     } catch {
       return null;
     }
-    return runtime.pid;
+    return runtime;
   }
 
   async waitUntilHealthy(): Promise<void> {
@@ -198,21 +216,18 @@ export class RuntimeFileCoreSupervision implements CoreSupervision {
   }
 
   async waitUntilDown(expectedPid: number | null): Promise<void> {
+    if (expectedPid === null) return;
     const down = await waitFor(async () => {
       const runtime = new ControlCenterRuntimeFiles(this.dataDir).read();
-      const pid = expectedPid ?? runtime?.pid ?? null;
-      if (pid === null) {
-        return true;
-      }
       // Only ESRCH proves process exit. A failed health request can mean a
       // hung or shutting-down process and must never be promoted to "down".
       try {
-        process.kill(pid, 0);
+        process.kill(expectedPid, 0);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
           return false;
         }
-        if (runtime?.pid === pid) {
+        if (runtime?.pid === expectedPid) {
           new ControlCenterRuntimeFiles(this.dataDir).clear(runtime.runtimeId);
         }
         return true;
@@ -238,8 +253,10 @@ export interface InstallerPorts {
   supervision: CoreSupervision;
   /** Read-only probe used to keep the inventory crash-accurate. */
   probePlugin(): Promise<CodexPluginStatus>;
-  /** Keychain boundary: uninstall removes this installation's credentials. */
+  /** Platform credential boundary: uninstall removes this installation's credentials. */
   credentials: SecureCredentialStore;
+  /** User-facing native credential owner name for exact cleanup guidance. */
+  credentialStoreLabel: string;
 }
 
 /** The plugin install/repair/remove seam (CodexPluginInstaller satisfies it). */
@@ -347,9 +364,11 @@ export class SapilumeInstaller {
     }
   }
 
-  private launchAgentEntry(action: string): ExternalChangeEntry {
+  private coreServiceEntry(action: string): ExternalChangeEntry {
     return {
-      kind: 'core-launch-agent',
+      kind: this.ports.launcher.serviceKind === 'windows-task'
+        ? 'core-windows-task'
+        : 'core-launch-agent',
       objectRef: this.ports.launcher.definitionPath,
       action,
       revertAction: this.ports.launcher.uninstallRecoveryAction(),
@@ -467,11 +486,11 @@ export class SapilumeInstaller {
     await this.installOrRepairClinePlugin(inventory);
     await this.installOrRepairOpenClawPlugin(inventory);
 
-    inventory.upsert(this.launchAgentEntry('LaunchAgent installation started; the object may already exist'));
-    await this.step('core-launch-agent', 'Run `sapilume repair` to rewrite and reload the LaunchAgent.', async () => {
+    inventory.upsert(this.coreServiceEntry('Core service installation started; the object may already exist'));
+    await this.step(coreServiceStep(this.ports.launcher), 'Resolve the native Core service error, then re-run `sapilume repair`.', async () => {
       await this.ports.launcher.install(this.launchDescriptor());
       inventory.upsert(
-        this.launchAgentEntry(
+        this.coreServiceEntry(
           `managed core service definition installed (${this.ports.launcher.serviceId})`,
         ),
       );
@@ -479,7 +498,7 @@ export class SapilumeInstaller {
 
     await this.step(
       'core-start',
-      `Check ${join(this.layout.dataDir, 'logs')} and run \`sapilume doctor\`. If a manually started core is running, stop it first.`,
+      coreStartRecoveryAction(this.ports.launcher, this.layout.dataDir, 'if a manually started Core is running, stop it first.'),
       async () => {
         await this.ports.supervision.waitUntilHealthy();
         await this.assertLauncherOwnsCore();
@@ -487,13 +506,12 @@ export class SapilumeInstaller {
     );
   }
 
-  /** The healthy core must be the launchd one, or the LaunchAgent crash-loops on the instance lock. */
+  /** The healthy Core must be attributable to this native service, never just any listener. */
   private async assertLauncherOwnsCore(): Promise<void> {
-    const healthyPid = await this.ports.supervision.healthyCorePid();
-    const launcherPid = await this.ports.launcher.loadedPid();
-    if (healthyPid === null || launcherPid === null || healthyPid !== launcherPid) {
+    const runtime = await this.ports.supervision.healthyRuntime();
+    if (runtime === null || !(await this.ports.launcher.ownsRuntime(runtime))) {
       throw new Error(
-        `the healthy core (pid ${healthyPid ?? 'unknown'}) is not the LaunchAgent's process (pid ${launcherPid ?? 'none'})`,
+        `the healthy Core (pid ${runtime?.pid ?? 'unknown'}) is not attributable to managed service ${this.ports.launcher.serviceId}`,
       );
     }
   }
@@ -541,9 +559,9 @@ export class SapilumeInstaller {
     await this.installOrRepairHermesPlugin(inventory);
     await this.installOrRepairClinePlugin(inventory);
     await this.installOrRepairOpenClawPlugin(inventory);
-    inventory.upsert(this.launchAgentEntry('LaunchAgent repair started; the object may already exist'));
+    inventory.upsert(this.coreServiceEntry('Core service repair started; the object may already exist'));
     let launcherReinstalled = false;
-    await this.step('core-launch-agent', 'Resolve the reported launchctl error, then re-run `sapilume repair`.', async () => {
+    await this.step(coreServiceStep(this.ports.launcher), 'Resolve the reported native Core service error, then re-run `sapilume repair`.', async () => {
       const rendered = this.ports.launcher.renderDefinition(this.launchDescriptor());
       const installed = this.ports.launcher.readInstalledDefinition();
       if (installed !== rendered || !(await this.ports.launcher.isLoaded())) {
@@ -551,7 +569,7 @@ export class SapilumeInstaller {
         launcherReinstalled = true;
       }
       inventory.upsert(
-        this.launchAgentEntry(
+        this.coreServiceEntry(
           `managed core service definition verified or rewritten (${this.ports.launcher.serviceId})`,
         ),
       );
@@ -559,10 +577,10 @@ export class SapilumeInstaller {
     if (!launcherReinstalled) {
       await this.step(
         'core-restart',
-        `If another core owns ${this.layout.dataDir}, stop it first; otherwise check ${join(this.layout.dataDir, 'logs')} and re-run \`sapilume repair\`.`,
+        coreStartRecoveryAction(this.ports.launcher, this.layout.dataDir, `if another Core owns ${this.layout.dataDir}, stop it first before re-running \`sapilume repair\`.`),
         async () => {
           // Never use kickstart to hide a manually served core. When a
-          // healthy runtime exists it must already belong to this LaunchAgent.
+          // healthy runtime exists it must already belong to this native service.
           if ((await this.ports.supervision.healthyCorePid()) !== null) {
             await this.assertLauncherOwnsCore();
           }
@@ -572,12 +590,12 @@ export class SapilumeInstaller {
     }
     await this.step(
       'core-start',
-      `Check ${join(this.layout.dataDir, 'logs')} and run \`sapilume doctor\`. If a core is running outside the LaunchAgent, stop it first.`,
+      coreStartRecoveryAction(this.ports.launcher, this.layout.dataDir, 'if a Core is running outside the native service, stop it first.'),
       async () => {
         await this.ports.supervision.waitUntilHealthy();
         await this.assertLauncherOwnsCore();
         inventory.upsert(
-          this.launchAgentEntry(
+          this.coreServiceEntry(
             `managed core service repaired runtime is healthy (${this.ports.launcher.serviceId})`,
           ),
         );
@@ -613,34 +631,15 @@ export class SapilumeInstaller {
     }
     const inventory = ExternalChangeInventory.load(this.layout.dataDir);
     const failures: UninstallFailure[] = [];
-    let managedPid: number | null = null;
-
-    try {
-      // Unload first and keep the plist until the process is down. The bridge
-      // never spawns an unmanaged core, and the uninstall marker also forbids
-      // a LaunchAgent kickstart during this shutdown window.
-      managedPid = await this.ports.launcher.loadedPid();
-      await this.ports.launcher.unload();
-    } catch (error) {
-      failures.push({
-        step: 'core-launch-agent',
-        message: error instanceof Error ? error.message : String(error),
-        recoveryAction: this.ports.launcher.uninstallRecoveryAction(),
-      });
-    }
-    // Only when the LaunchAgent is actually gone do we wait for the process
-    // to die; a lingering core is its own failure with its own recovery.
-    if (!failures.some((failure) => failure.step === 'core-launch-agent')) {
-      try {
-        await this.ports.supervision.waitUntilDown(managedPid);
-      } catch (error) {
-        failures.push({
-          step: 'core-stop',
-          message: error instanceof Error ? error.message : String(error),
-          recoveryAction: `stop the running core process, then re-run \`sapilume uninstall\``,
-        });
-      }
-      if (!failures.some((failure) => failure.step === 'core-stop')) {
+    const coreStopFailure = await stopOwnedCoreService(
+      this.ports.launcher,
+      this.ports.supervision,
+      this.launchDescriptor(),
+      coreServiceStep(this.ports.launcher),
+    );
+    if (coreStopFailure !== null) {
+      failures.push(coreStopFailure);
+    } else {
         try {
           if (await this.ports.launcher.isLoaded()) {
             throw new Error(`managed core service ${this.ports.launcher.serviceId} is still loaded`);
@@ -649,17 +648,16 @@ export class SapilumeInstaller {
           if (this.ports.launcher.readInstalledDefinition() !== null) {
             throw new Error(`managed core service definition still exists at ${this.ports.launcher.definitionPath}`);
           }
-          // The inventory entry is removed only after all three facts hold:
-          // launchd unloaded, exact pid exited, and plist absent.
-          inventory.remove('core-launch-agent');
+          // The inventory entry is removed only after service stop, exact pid
+          // exit, and exact definition removal have all succeeded.
+          inventory.remove(coreServiceStep(this.ports.launcher));
         } catch (error) {
           failures.push({
-            step: 'core-launch-agent',
+            step: coreServiceStep(this.ports.launcher),
             message: error instanceof Error ? error.message : String(error),
             recoveryAction: this.ports.launcher.uninstallRecoveryAction(),
           });
         }
-      }
     }
 
     let pluginRemoved = false;
@@ -751,6 +749,7 @@ export class SapilumeInstaller {
     await deleteOwnedRuntimeCredentials(
       this.layout,
       this.ports.credentials,
+      this.ports.credentialStoreLabel,
       [
         this.ports.pluginInstaller.agentType,
         ...(claudeCodeHooks === undefined ? [] : [claudeCodeHooks.agentType]),

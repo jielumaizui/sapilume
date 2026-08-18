@@ -5,6 +5,7 @@ import {
   type SecureCredentialStore,
 } from './platform-adapter.js';
 import { MacosPlatformAdapter } from './macos-platform.js';
+import { WindowsPlatformAdapter } from './windows-platform.js';
 
 export class PlatformCapabilityUnavailable extends Error {
   readonly code = 'PLATFORM_CAPABILITY_UNAVAILABLE';
@@ -35,12 +36,10 @@ class UnavailableCredentialStore implements SecureCredentialStore {
   }
 }
 
-/**
- * Honest non-macOS host boundary. It never substitutes macOS commands,
- * credential storage, or startup mechanics for another operating system.
- */
+/** Fail-closed boundary for hosts without a dedicated native platform owner. */
 export class UnsupportedHostPlatformAdapter implements PlatformAdapter {
   readonly kind = 'unsupported-host';
+  readonly credentialStoreLabel = 'unavailable secure credential store';
   readonly credentials: SecureCredentialStore;
 
   constructor(readonly platform: NodeJS.Platform) {
@@ -60,7 +59,7 @@ export class UnsupportedHostPlatformAdapter implements PlatformAdapter {
 export function createDefaultPlatformAdapter(
   platform: NodeJS.Platform = process.platform,
 ): PlatformAdapter {
-  return platform === 'darwin'
-    ? new MacosPlatformAdapter()
-    : new UnsupportedHostPlatformAdapter(platform);
+  if (platform === 'darwin') return new MacosPlatformAdapter();
+  if (platform === 'win32') return new WindowsPlatformAdapter(platform);
+  return new UnsupportedHostPlatformAdapter(platform);
 }

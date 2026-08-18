@@ -381,6 +381,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
           installationId,
           bootstrapCredentialAccount: scopedBootstrapAccount,
           pid: process.pid,
+          parentPid: process.ppid,
           port,
           canonicalUrl: url,
           startedAtMs: Date.now(),

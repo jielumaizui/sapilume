@@ -6,9 +6,9 @@ export interface CredentialAccountRegistry {
 }
 
 /**
- * Keeps non-secret Keychain account references durable beside the data
- * directory. A credential is never reported as created unless both Keychain
- * and the registry commit; on registry failure the new Keychain item is
+ * Keeps non-secret platform credential account references durable beside the data
+ * directory. A credential is never reported as created unless both native store
+ * and the registry commit; on registry failure the new credential item is
  * removed again.
  */
 export class RegisteredSecureCredentialStore implements SecureCredentialStore {

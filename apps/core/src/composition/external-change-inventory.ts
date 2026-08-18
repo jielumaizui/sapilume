@@ -19,8 +19,9 @@ export interface ExternalChangeEntry {
     | 'openclaw-plugin-root'
     | 'openclaw-plugin-registration'
     | 'openclaw-installation-identity'
-    | 'core-launch-agent';
-  /** The precise external object: absolute path, plugin id or launchd label. */
+    | 'core-launch-agent'
+    | 'core-windows-task';
+  /** The precise external object: absolute path, plugin id, launchd label, or Task Scheduler ref. */
   readonly objectRef: string;
   /** What Sapilume did to it. */
   readonly action: string;
@@ -51,6 +52,7 @@ const EXTERNAL_CHANGE_KINDS = new Set<ExternalChangeEntry['kind']>([
   'openclaw-plugin-registration',
   'openclaw-installation-identity',
   'core-launch-agent',
+  'core-windows-task',
 ]);
 
 function isExternalChangeEntry(value: unknown): value is ExternalChangeEntry {
@@ -72,7 +74,7 @@ function isExternalChangeEntry(value: unknown): value is ExternalChangeEntry {
 
 /**
  * The durable record of non-secret registration/filesystem changes outside
- * the data directory, with per-object recovery actions. Keychain accounts
+ * the data directory, with per-object recovery actions. Platform credential accounts
  * are tracked by ControlCenterRuntimeFiles instead. Rewritten atomically before
  * every mutation step so a crash mid-install still leaves an accurate record.
  * A corrupt inventory is preserved aside (never silently trusted, never

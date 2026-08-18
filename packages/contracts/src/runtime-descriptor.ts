@@ -16,6 +16,8 @@ export const RuntimeDescriptorSchema = z
     /** Non-secret Keychain account name for both bootstrap services. */
     bootstrapCredentialAccount: z.string().min(1),
     pid: z.number().int().positive(),
+    /** Parent process captured at Core start; used only for native service attribution. */
+    parentPid: z.number().int().positive().optional(),
     port: z.number().int().min(1).max(65535),
     canonicalUrl: z.url(),
     startedAtMs: z.number().int().nonnegative(),

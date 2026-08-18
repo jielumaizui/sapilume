@@ -268,7 +268,7 @@ export async function openControlCenter(
     throw new ControlCenterRuntimeMissing();
   }
   // A stale descriptor may point at an unrelated process after port reuse.
-  // Prove the exact runtime before any bearer credential leaves Keychain.
+  // Prove the exact runtime before any bearer credential leaves its native store.
   await verifyRuntimeIdentity(runtime);
   const bootstrapCredential = await platform.credentials.read(
     CONTROL_CENTER_BOOTSTRAP_SERVICE,

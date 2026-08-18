@@ -8,7 +8,8 @@ function productionFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) return productionFiles(path);
-    return entry.name.endsWith('.ts') && !/\.(?:test|integration)\.ts$/u.test(entry.name) ? [path] : [];
+    return (entry.name.endsWith('.ts') || entry.name.endsWith('.cc')) &&
+      !/\.(?:test|integration)\.ts$/u.test(entry.name) ? [path] : [];
   });
 }
 
@@ -49,5 +50,54 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(root).not.toContain('MacosPlatformAdapter');
     expect(client).toContain("from './macos-core-service.js';");
     expect(client).not.toMatch(/runLaunchctl|kickstartViaLaunchAgent|defaultLaunchAgentPlistPath/u);
+  });
+
+  it('keeps Windows credentials and Task Scheduler inside the shared native owner', () => {
+    const bridgeClient = readFileSync(
+      join(repositoryRoot, 'packages/agent-connector-bridge/src/core-client.ts'),
+      'utf8',
+    );
+    const windowsPlatform = readFileSync(
+      join(repositoryRoot, 'apps/core/src/platform/windows-platform.ts'),
+      'utf8',
+    );
+    const windowsService = readFileSync(
+      join(repositoryRoot, 'packages/agent-connector-bridge/src/windows-core-service.ts'),
+      'utf8',
+    );
+    const installer = readFileSync(
+      join(repositoryRoot, 'apps/core/src/composition/installer.ts'),
+      'utf8',
+    );
+    const windowsNative = readFileSync(
+      join(repositoryRoot, 'packages/agent-connector-bridge/native/secure_files.cc'),
+      'utf8',
+    );
+    const windowsNativeOwners = platformSources
+      .filter((path) => /Cred(Read|Write|Delete)W|ITaskService|taskschd\.h/u.test(readFileSync(path, 'utf8')))
+      .map((path) => relative(repositoryRoot, path));
+
+    expect(bridgeClient).not.toContain('powershell.exe');
+    expect(bridgeClient).not.toContain('WINDOWS_CREDENTIAL_READ_SCRIPT');
+    expect(windowsPlatform).not.toMatch(/powershell|schtasks|cmd\.exe/iu);
+    expect(windowsService).not.toContain('schtasks');
+    expect(windowsService).toContain("createHash('sha256')");
+    expect(windowsNativeOwners).toEqual([
+      'packages/agent-connector-bridge/native/secure_files.cc',
+    ]);
+    expect(bridgeClient).toContain('withWindowsCoreStart');
+    expect(bridgeClient).not.toMatch(/process\.platform === 'win32'\s*\?\s*operation\(\)/u);
+    expect(windowsService).toContain('runtime.parentPid === taskEnginePid');
+    expect(installer).toContain('this.ports.launcher.ownsRuntime(runtime)');
+    expect(windowsService).toContain('replaceWindowsCoreTaskIfExact');
+    expect(windowsService).toContain('await this.restartTask(task)');
+    expect(windowsNative).toContain('TASK_CREATE : TASK_CREATE_OR_UPDATE');
+    expect(windowsNative).toContain('Sapilume.CoreTask.Mutation');
+    expect(windowsNative).toContain('Sapilume.CredentialManager.Mutation');
+    expect(windowsNative).toContain('put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW)');
+    expect(windowsNative).toContain('put_ExecutionTimeLimit(execution_time_limit.get())');
+    expect(windowsNative).toContain('trigger.get()->put_ExecutionTimeLimit(trigger_time_limit.get())');
+    expect(windowsNative).toContain('put_DisallowStartIfOnBatteries(VARIANT_FALSE)');
+    expect(windowsNative).toContain('put_StopIfGoingOnBatteries(VARIANT_FALSE)');
   });
 });

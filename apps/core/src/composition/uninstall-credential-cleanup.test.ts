@@ -84,7 +84,7 @@ describe('uninstall credential ownership', () => {
     database.close();
 
     const failures: Array<{ step: string; message: string; recoveryAction: string }> = [];
-    await deleteOwnedRuntimeCredentials(layout, credentials, [CODEX_AGENT_TYPE], failures);
+    await deleteOwnedRuntimeCredentials(layout, credentials, 'test credential store', [CODEX_AGENT_TYPE], failures);
 
     expect(failures).toEqual([]);
     for (const [role, profileId, versionId] of rows) {
@@ -130,7 +130,7 @@ describe('uninstall credential ownership', () => {
       );
     }
     const failures: Array<{ step: string; message: string; recoveryAction: string }> = [];
-    await deleteOwnedRuntimeCredentials(layout, credentials, [CODEX_AGENT_TYPE], failures);
+    await deleteOwnedRuntimeCredentials(layout, credentials, 'test credential store', [CODEX_AGENT_TYPE], failures);
 
     await expect(credentials.read(
       AGENT_BINDING_CREDENTIAL_SERVICE,

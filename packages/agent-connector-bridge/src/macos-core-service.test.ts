@@ -77,6 +77,21 @@ describe('MacosCoreService ownership boundary', () => {
     expect(readFileSync(definitionPath, 'utf8')).toBe('user-owned\n');
   });
 
+  it('does not unload a same-label definition that differs from this installation', async () => {
+    const root = directory();
+    const definitionPath = join(root, 'Library', 'LaunchAgents', 'com.sapilume.core.plist');
+    requireDirectory(join(root, 'Library', 'LaunchAgents'));
+    writeFileSync(definitionPath, 'user-owned\n');
+    const runner = new FakeRunner();
+    const service = new MacosCoreService(
+      { definitionPath, serviceId: 'com.sapilume.core' },
+      runner,
+    );
+
+    await expect(service.unload(descriptor(root))).rejects.toThrow('MACOS_CORE_SERVICE_FOREIGN_DEFINITION');
+    expect(runner.calls).toEqual([]);
+  });
+
   it('only activates an existing definition and falls back from kickstart to bootstrap', async () => {
     const root = directory();
     const definitionPath = join(root, 'Library', 'LaunchAgents', 'com.sapilume.core.plist');

@@ -42,8 +42,8 @@ const VALIDATION_RATCHETS = new Map<string, { lines: number; reason: string }>([
     reason: 'one export state machine matrix shares staging, cancellation, publication and recovery fixtures',
   }],
   ['apps/core/src/composition/installer.test.ts', {
-    lines: 947,
-    reason: 'one installer transaction matrix shares service-port, external-change inventory and rollback fixture ownership',
+    lines: 920,
+    reason: 'one installer transaction matrix shares service-port, runtime attribution, external-change inventory and rollback fixture ownership',
   }],
   ['apps/core/src/adapters/cognition-model/openai-compatible-adapter.test.ts', {
     lines: 901,
