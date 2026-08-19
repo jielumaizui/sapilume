@@ -1,6 +1,7 @@
 .DS_Store
 node_modules/
 .pnpm-store/
+.sapilume-toolchains/
 dist/
 coverage/
 playwright-report/

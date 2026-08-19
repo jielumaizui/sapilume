@@ -9,6 +9,7 @@ export interface ProcessMessage {
   url?: string;
   cognitionCount?: number;
   sourceId?: string | null;
+  contentBytes?: number;
   error?: { code?: string; message: string };
 }
 

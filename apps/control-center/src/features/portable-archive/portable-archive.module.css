@@ -1,0 +1,89 @@
+.form {
+  display: grid;
+  gap: 14px;
+  margin-top: 22px;
+  border-top: 1px solid var(--line);
+  padding-top: 22px;
+}
+
+.form label {
+  display: grid;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.hint,
+.summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.preview,
+.progress,
+.result,
+.reconciliation {
+  display: grid;
+  gap: 12px;
+  margin-top: 22px;
+}
+
+.preview ul {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.preview label {
+  display: grid;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.progress progress {
+  width: min(100%, 512px);
+}
+
+.result {
+  border-radius: 16px;
+  padding: 14px 16px;
+}
+
+.resultSuccess {
+  background: var(--healthy-bg);
+  color: var(--healthy-ink);
+}
+
+.resultAttention,
+.reconciliation {
+  border: 1px solid color-mix(in srgb, var(--danger) 36%, transparent);
+  border-radius: 16px;
+  padding: 14px 16px;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+.result p {
+  margin: 0;
+}
+
+.result ul,
+.preview ul {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.receiptFacts {
+  display: grid;
+  gap: 8px;
+  color: inherit;
+}
+
+.cleanupRepair {
+  font-weight: 650;
+}

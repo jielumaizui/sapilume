@@ -4,6 +4,11 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PosixCodexProbe } from './posix-codex-probe.js';
 
+// The mutation gate repeatedly launches this real child-process fixture under
+// sustained CPU pressure. Keep the production timeout untouched while giving
+// the fixture enough scheduling headroom to test behavior rather than load.
+const PROCESS_FIXTURE_TIMEOUT_MS = 10_000;
+
 describe('POSIX Codex probe', () => {
   let dir: string;
   let binDir: string;
@@ -61,7 +66,7 @@ describe('POSIX Codex probe', () => {
     platform?: 'darwin' | 'linux';
   } = {}): PosixCodexProbe {
     const homeDir = options.homeDir ?? join(dir, 'no-home');
-    return new PosixCodexProbe(3000, {
+    return new PosixCodexProbe(PROCESS_FIXTURE_TIMEOUT_MS, {
       platform: options.platform ?? 'darwin',
       homeDir,
       applicationsDir: options.applicationsDir ?? join(dir, 'no-apps'),

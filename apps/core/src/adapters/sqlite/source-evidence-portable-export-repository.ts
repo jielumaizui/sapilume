@@ -1,0 +1,375 @@
+import {
+  type PortableContentMetaRecord,
+  type PortableEvidenceRecord,
+  type PortableEvidenceSpanRecord,
+  type PortableSourceFolderRecord,
+  type PortableSourceOrganizationRecord,
+  type PortableSourceOriginFact,
+  type PortableSourceRecord,
+  type PortableSourceRepresentationRecord,
+  type PortableSourceRevisionRecord,
+  type SourceEvidencePortableExportReadPort,
+} from '../../modules/source-evidence/portable-export-contract.js';
+import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
+import {
+  evidenceFromRow,
+  requireRevisionRow,
+  sourceFolderFromRow,
+  sourceFromRow,
+  sourceOrganizationFromRow,
+  type EvidenceRow,
+  type RevisionRow,
+  type SourceFolderRow,
+  type SourceOrganizationRow,
+  type SourceRow,
+  type SpanRow,
+} from './source-evidence-row-codec.js';
+import type { SqliteDatabase } from './database.js';
+
+const MAX_RECORD_TEXT_BYTES = 16 * 1024 * 1024;
+const CONTENT_CHUNK_BYTES = 1024 * 1024;
+
+function validNonnegative(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function validPositive(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 1;
+}
+
+function boundedText(value: string, maximum = MAX_RECORD_TEXT_BYTES): boolean {
+  const bytes = Buffer.byteLength(value, 'utf8');
+  return bytes >= 1 && bytes <= maximum;
+}
+
+function validSha256(value: string): boolean {
+  return /^[a-f0-9]{64}$/u.test(value);
+}
+
+interface OriginFactRow extends SourceRow {
+  live_revision_count: number;
+  history_backfill_revision_count: number;
+  evidence_count: number;
+  matching_origin_agent_evidence_count: number;
+  non_null_evidence_agent_count: number;
+  matching_history_stream_count: number;
+  matching_history_surface: string | null;
+  matching_history_reader_version: number | null;
+}
+
+/** SQLite snapshot reader for SourceEvidence's portable-safe canonical facts. */
+export class SqliteSourceEvidencePortableExportRepository implements SourceEvidencePortableExportReadPort {
+  constructor(private readonly db: SqliteDatabase) {}
+
+  *originFacts(): Iterable<PortableSourceOriginFact> {
+    for (const row of this.db.iterate<OriginFactRow>(`
+      WITH revision_counts AS (
+        SELECT source_id,
+          SUM(CASE WHEN origin = 'LIVE' THEN 1 ELSE 0 END) AS live_revision_count,
+          SUM(CASE WHEN origin = 'HISTORY_BACKFILL' THEN 1 ELSE 0 END) AS history_backfill_revision_count
+        FROM se_source_revisions
+        GROUP BY source_id
+      ), evidence_counts AS (
+        SELECT source.source_id,
+          COUNT(evidence.evidence_id) AS evidence_count,
+          SUM(CASE WHEN evidence.agent_registration_id = source.origin_agent_id THEN 1 ELSE 0 END)
+            AS matching_origin_agent_evidence_count,
+          SUM(CASE WHEN evidence.agent_registration_id IS NOT NULL THEN 1 ELSE 0 END) AS non_null_evidence_agent_count
+        FROM se_sources AS source
+        LEFT JOIN se_source_revisions AS revision ON revision.source_id = source.source_id
+        LEFT JOIN se_evidence AS evidence ON evidence.source_revision_id = revision.source_revision_id
+        GROUP BY source.source_id
+      ), history_counts AS (
+        SELECT stream.user_id, stream.agent_registration_id, stream.connector_installation_id, stream.native_session_id,
+          COUNT(*) AS matching_history_stream_count,
+          MIN(stream.history_stream_id COLLATE BINARY) AS first_history_stream_id
+        FROM se_conversation_history_streams AS stream
+        GROUP BY stream.user_id, stream.agent_registration_id, stream.connector_installation_id, stream.native_session_id
+      )
+      SELECT source.*,
+        COALESCE(revision_counts.live_revision_count, 0) AS live_revision_count,
+        COALESCE(revision_counts.history_backfill_revision_count, 0) AS history_backfill_revision_count,
+        COALESCE(evidence_counts.evidence_count, 0) AS evidence_count,
+        COALESCE(evidence_counts.matching_origin_agent_evidence_count, 0) AS matching_origin_agent_evidence_count,
+        COALESCE(evidence_counts.non_null_evidence_agent_count, 0) AS non_null_evidence_agent_count,
+        COALESCE(history_counts.matching_history_stream_count, 0) AS matching_history_stream_count,
+        first_stream.surface_id AS matching_history_surface,
+        first_stream.reader_version AS matching_history_reader_version
+      FROM se_sources AS source
+      LEFT JOIN revision_counts ON revision_counts.source_id = source.source_id
+      LEFT JOIN evidence_counts ON evidence_counts.source_id = source.source_id
+      LEFT JOIN history_counts ON history_counts.user_id = source.user_id
+        AND history_counts.agent_registration_id = source.origin_agent_id
+        AND history_counts.connector_installation_id = source.connector_installation_id
+        AND history_counts.native_session_id = source.native_session_id
+      LEFT JOIN se_conversation_history_streams AS first_stream
+        ON first_stream.history_stream_id = history_counts.first_history_stream_id
+      ORDER BY source.source_id COLLATE BINARY
+    `)) {
+      const source = sourceFromRow(row);
+      if (
+        source === null || source.stableOriginKey.length === 0 || source.stableOriginKey.length > 16 * 1024
+        || !validNonnegative(row.live_revision_count) || !validNonnegative(row.history_backfill_revision_count)
+        || !validNonnegative(row.evidence_count) || !validNonnegative(row.matching_origin_agent_evidence_count)
+        || !validNonnegative(row.non_null_evidence_agent_count)
+        || !validNonnegative(row.matching_history_stream_count)
+        || (row.matching_history_surface !== null && !boundedText(row.matching_history_surface, 200))
+        || (row.matching_history_reader_version !== null && !validPositive(row.matching_history_reader_version))
+      ) throw new SourceEvidenceStateCorrupt();
+      yield {
+        sourceId: source.sourceId,
+        userId: source.userId,
+        sourceKind: source.sourceKind,
+        sourceGeneration: source.sourceGeneration,
+        stableOriginKey: Buffer.from(source.stableOriginKey),
+        originAgentRegistrationId: source.originAgentId,
+        connectorInstallationId: source.connectorInstallationId,
+        nativeSessionId: source.nativeSessionId,
+        liveRevisionCount: row.live_revision_count,
+        historyBackfillRevisionCount: row.history_backfill_revision_count,
+        evidenceCount: row.evidence_count,
+        matchingOriginAgentEvidenceCount: row.matching_origin_agent_evidence_count,
+        nonNullEvidenceAgentCount: row.non_null_evidence_agent_count,
+        matchingHistoryStreamCount: row.matching_history_stream_count,
+        matchingHistorySurface: row.matching_history_surface,
+        matchingHistoryReaderVersion: row.matching_history_reader_version,
+      };
+    }
+  }
+
+  *sources(): Iterable<PortableSourceRecord> {
+    for (const row of this.db.iterate<SourceRow>(`
+      SELECT source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
+             connector_installation_id, native_session_id, source_generation, lifecycle_state, created_at_ms
+      FROM se_sources ORDER BY source_id COLLATE BINARY
+    `)) {
+      const source = sourceFromRow(row);
+      if (source === null) throw new SourceEvidenceStateCorrupt();
+      yield {
+        sourceId: source.sourceId,
+        userId: source.userId,
+        sourceKind: source.sourceKind,
+        sourceGeneration: source.sourceGeneration,
+        lifecycleState: source.lifecycleState,
+        createdAtMs: source.createdAtMs,
+      };
+    }
+  }
+
+  *revisions(): Iterable<PortableSourceRevisionRecord> {
+    for (const row of this.db.iterate<RevisionRow>(`
+      SELECT source_revision_id, source_id, parent_source_revision_id, revision_seq,
+             revision_kind, completeness, origin, content_id, cwd_hint, native_turn_id,
+             permission_generation_observed, deletion_generation_observed,
+             occurred_at_ms, captured_at_ms, committed_at_ms
+      FROM se_source_revisions ORDER BY source_revision_id COLLATE BINARY
+    `)) {
+      const revision = requireRevisionRow(row);
+      yield {
+        sourceRevisionId: revision.sourceRevisionId,
+        sourceId: revision.sourceId,
+        parentSourceRevisionId: revision.parentSourceRevisionId,
+        revisionSeq: revision.revisionSeq,
+        revisionKind: revision.revisionKind,
+        completeness: revision.completeness,
+        origin: revision.origin,
+        contentId: revision.contentId,
+        deletionGenerationObserved: revision.deletionGenerationObserved,
+        occurredAtMs: revision.occurredAtMs,
+        capturedAtMs: revision.capturedAtMs,
+        committedAtMs: revision.committedAtMs,
+      };
+    }
+  }
+
+  *representations(): Iterable<PortableSourceRepresentationRecord> {
+    for (const row of this.db.iterate<{
+      representation_id: string;
+      source_revision_id: string;
+      parser_id: string;
+      parser_version: number;
+      input_byte_length: number;
+      input_sha256: string;
+      output_content_object_id: string;
+      output_sha256: string;
+      warnings_json: string;
+      created_at_ms: number;
+    }>(`
+      SELECT representation_id, source_revision_id, parser_id, parser_version,
+             input_byte_length, input_sha256, output_content_object_id, output_sha256,
+             warnings_json, created_at_ms
+      FROM se_source_representations ORDER BY representation_id COLLATE BINARY
+    `)) {
+      if (
+        !boundedText(row.representation_id, 512) || !boundedText(row.source_revision_id, 512)
+        || !boundedText(row.parser_id, 512) || !validPositive(row.parser_version)
+        || !validNonnegative(row.input_byte_length) || !validSha256(row.input_sha256)
+        || !boundedText(row.output_content_object_id, 512) || !validSha256(row.output_sha256)
+        || !boundedText(row.warnings_json) || !validNonnegative(row.created_at_ms)
+      ) throw new SourceEvidenceStateCorrupt();
+      yield {
+        representationId: row.representation_id,
+        sourceRevisionId: row.source_revision_id,
+        parserId: row.parser_id,
+        parserVersion: row.parser_version,
+        inputByteLength: row.input_byte_length,
+        inputSha256: row.input_sha256,
+        outputContentId: row.output_content_object_id,
+        outputSha256: row.output_sha256,
+        warningsJsonUtf8: row.warnings_json,
+        createdAtMs: row.created_at_ms,
+      };
+    }
+  }
+
+  *evidence(): Iterable<PortableEvidenceRecord> {
+    for (const row of this.db.iterate<EvidenceRow & { source_id: string }>(`
+      SELECT evidence.evidence_id, evidence.source_revision_id, revision.source_id,
+             evidence.role, evidence.fragment_ordinal, evidence.agent_registration_id, evidence.created_at_ms
+      FROM se_evidence AS evidence
+      JOIN se_source_revisions AS revision ON revision.source_revision_id = evidence.source_revision_id
+      ORDER BY evidence.evidence_id COLLATE BINARY
+    `)) {
+      const evidence = evidenceFromRow(row);
+      if (evidence === null || !boundedText(row.source_id, 512)) throw new SourceEvidenceStateCorrupt();
+      yield {
+        evidenceId: evidence.evidenceId,
+        sourceRevisionId: evidence.sourceRevisionId,
+        sourceId: row.source_id,
+        role: evidence.role,
+        fragmentOrdinal: evidence.fragmentOrdinal,
+        createdAtMs: evidence.createdAtMs,
+      };
+    }
+  }
+
+  *evidenceSpans(): Iterable<PortableEvidenceSpanRecord> {
+    for (const row of this.db.iterate<SpanRow>(`
+      SELECT evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte,
+             quote_sha256, line_start, line_end, created_at_ms
+      FROM se_evidence_spans ORDER BY evidence_span_id COLLATE BINARY
+    `)) {
+      if (
+        !boundedText(row.evidence_span_id, 512) || !boundedText(row.evidence_id, 512)
+        || !validNonnegative(row.start_utf8_byte) || !validPositive(row.end_utf8_byte)
+        || row.end_utf8_byte <= row.start_utf8_byte || !validSha256(row.quote_sha256)
+        || (row.line_start !== null && !validPositive(row.line_start))
+        || (row.line_end !== null && !validPositive(row.line_end))
+        || (row.line_start !== null && row.line_end !== null && row.line_end < row.line_start)
+        || !validNonnegative(row.created_at_ms)
+      ) throw new SourceEvidenceStateCorrupt();
+      yield {
+        evidenceSpanId: row.evidence_span_id,
+        evidenceId: row.evidence_id,
+        startUtf8Byte: row.start_utf8_byte,
+        endUtf8Byte: row.end_utf8_byte,
+        quoteSha256: row.quote_sha256,
+        lineStart: row.line_start,
+        lineEnd: row.line_end,
+        createdAtMs: row.created_at_ms,
+      };
+    }
+  }
+
+  *contentMetadata(): Iterable<PortableContentMetaRecord> {
+    for (const row of this.db.iterate<{
+      content_id: string;
+      sha256: string;
+      byte_length: number;
+      created_at_ms: number;
+      removed_at_ms: number | null;
+      has_payload: number;
+    }>(`
+      SELECT content_id, sha256, byte_length, created_at_ms, removed_at_ms,
+             CASE WHEN payload IS NULL THEN 0 ELSE 1 END AS has_payload
+      FROM se_content_objects ORDER BY content_id COLLATE BINARY
+    `)) {
+      const hasPayload = row.has_payload === 1;
+      if (
+        !boundedText(row.content_id, 512) || !validSha256(row.sha256) || !validNonnegative(row.byte_length)
+        || !validNonnegative(row.created_at_ms) || (row.removed_at_ms !== null && !validNonnegative(row.removed_at_ms))
+        || (row.has_payload !== 0 && row.has_payload !== 1) || hasPayload !== (row.removed_at_ms === null)
+      ) throw new SourceEvidenceStateCorrupt();
+      yield {
+        contentId: row.content_id,
+        sha256: row.sha256,
+        byteLength: row.byte_length,
+        createdAtMs: row.created_at_ms,
+        removedAtMs: row.removed_at_ms,
+        hasPayload,
+      };
+    }
+  }
+
+  contentPayloadChunks(contentId: string, expectedByteLength: number): Iterable<Buffer> | null {
+    if (!boundedText(contentId, 512) || !validNonnegative(expectedByteLength)) throw new SourceEvidenceStateCorrupt();
+    const row = this.db.get<{
+      content_id: string; byte_length: number; payload_length: number | null;
+    }>(`
+      SELECT content_id, byte_length, length(payload) AS payload_length
+      FROM se_content_objects WHERE content_id = ? AND payload IS NOT NULL
+    `, contentId);
+    if (row === undefined) return null;
+    if (
+      !boundedText(row.content_id, 512) || row.content_id !== contentId || !validNonnegative(row.byte_length)
+      || row.byte_length !== expectedByteLength || row.payload_length === null || !validNonnegative(row.payload_length)
+      || row.payload_length !== row.byte_length
+    ) throw new SourceEvidenceStateCorrupt();
+    return this.contentChunks(contentId, expectedByteLength);
+  }
+
+  private *contentChunks(contentId: string, byteLength: number): Iterable<Buffer> {
+    if (byteLength === 0) {
+      yield Buffer.alloc(0);
+      return;
+    }
+    let offset = 0;
+    while (offset < byteLength) {
+      const length = Math.min(CONTENT_CHUNK_BYTES, byteLength - offset);
+      const row = this.db.get<{ chunk: Buffer }>(
+        'SELECT substr(payload, ?, ?) AS chunk FROM se_content_objects WHERE content_id = ? AND payload IS NOT NULL',
+        offset + 1,
+        length,
+        contentId,
+      );
+      if (row === undefined || !Buffer.isBuffer(row.chunk) || row.chunk.length !== length) throw new SourceEvidenceStateCorrupt();
+      yield Buffer.from(row.chunk);
+      offset += length;
+    }
+  }
+
+  *folders(): Iterable<PortableSourceFolderRecord> {
+    for (const row of this.db.iterate<SourceFolderRow>(`
+      SELECT folder_id, parent_folder_id, display_name, folder_revision, created_at_ms, updated_at_ms
+      FROM se_source_folders ORDER BY folder_id COLLATE BINARY
+    `)) {
+      const folder = sourceFolderFromRow(row);
+      if (folder === null) throw new SourceEvidenceStateCorrupt();
+      yield {
+        folderId: folder.folderId,
+        parentFolderId: folder.parentFolderId,
+        displayName: folder.displayName,
+        folderRevision: folder.folderRevision,
+        createdAtMs: folder.createdAtMs,
+        updatedAtMs: folder.updatedAtMs,
+      };
+    }
+  }
+
+  *organizations(): Iterable<PortableSourceOrganizationRecord> {
+    for (const row of this.db.iterate<SourceOrganizationRow>(`
+      SELECT source_id, display_name, folder_id, observed_path_hint, organization_revision, updated_at_ms
+      FROM se_source_organizations ORDER BY source_id COLLATE BINARY
+    `)) {
+      const organization = sourceOrganizationFromRow(row);
+      if (organization === null) throw new SourceEvidenceStateCorrupt();
+      yield {
+        sourceId: organization.sourceId,
+        displayName: organization.displayName,
+        folderId: organization.folderId,
+        organizationRevision: organization.organizationRevision,
+        updatedAtMs: organization.updatedAtMs,
+      };
+    }
+  }
+}

@@ -31,6 +31,10 @@
     "./safe-files": {
       "types": "./src/safe-files.ts",
       "import": "./dist/safe-files.js"
+    },
+    "./secure-native-files": {
+      "types": "./src/secure-native-files.ts",
+      "import": "./dist/secure-native-files.js"
     }
   },
   "scripts": {

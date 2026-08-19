@@ -1,0 +1,322 @@
+import { createHmac } from 'node:crypto';
+
+import type { PortableCognitionOriginFact } from '../modules/cognition/portable-export-contract.js';
+import type { PortableDeletionGeneration, PortableDeletionTombstone } from '../modules/data-lifecycle/portable-export-contract.js';
+import type { PortableSourceOriginFact } from '../modules/source-evidence/portable-export-contract.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
+
+const MAX_ORIGIN_FACTS = 65_536;
+const MAX_ORIGIN_FACT_BYTES = 64 * 1024 * 1024;
+const MAX_ORIGIN_PREIMAGE_BYTES = 16 * 1024;
+const ORIGIN_DOMAIN = Buffer.from('sapilume-origin-alias/v1\0', 'ascii');
+const OWNER_ORDINAL = { 'user-control': 0, 'data-lifecycle': 1, 'source-evidence': 2, cognition: 3 } as const;
+
+export class PortableExportOriginError extends Error {
+  constructor(readonly code: 'ORIGIN_FACT_LIMIT' | 'ORIGIN_INPUT_MISMATCH' | 'NONPORTABLE_DELETION_TARGET') {
+    super(code);
+    this.name = 'PortableExportOriginError';
+  }
+}
+
+export interface PortableOriginDescriptor {
+  readonly originAlias: string;
+  readonly originClass: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'COGNITION_DERIVATION';
+  readonly sourceKind: 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | null;
+  readonly agentType: string | null;
+  readonly surface: string | null;
+  readonly readerVersion: number | null;
+  readonly captureOrigin: 'LIVE' | 'HISTORY_BACKFILL' | 'MIXED' | null;
+  readonly fidelity: 'LIVE_CAPTURE' | 'UNMAPPED_CURRENT_SCHEMA' | 'CANONICAL';
+}
+
+/** Raw provenance can cross Module boundaries only in this bounded coordinator input. */
+export type PortableExportOriginFact =
+  | { readonly ownerId: 'user-control'; readonly key: string; readonly kind: 'AGENT_REGISTRATION'; readonly agentRegistrationId: string; readonly agentType: string }
+  | { readonly ownerId: 'data-lifecycle'; readonly key: string; readonly kind: 'DELETION_GENERATION'; readonly generation: PortableDeletionGeneration }
+  | { readonly ownerId: 'data-lifecycle'; readonly key: string; readonly kind: 'DELETION_TOMBSTONE'; readonly tombstone: PortableDeletionTombstone }
+  | { readonly ownerId: 'source-evidence'; readonly key: string; readonly kind: 'SOURCE'; readonly source: PortableSourceOriginFact }
+  | { readonly ownerId: 'cognition'; readonly key: string; readonly kind: 'COGNITION'; readonly cognition: PortableCognitionOriginFact };
+
+export interface PortableExportOrigins {
+  sourceAlias(sourceId: string): string;
+  cognitionAlias(kind: 'REVISION' | 'RELATION' | 'TOPIC', primaryId: string): string | null;
+  descriptors(): Iterable<PortableOriginDescriptor>;
+}
+
+function fail(code: PortableExportOriginError['code']): never {
+  throw new PortableExportOriginError(code);
+}
+
+function validText(value: string, maximum = 4 * 1024): boolean {
+  const bytes = Buffer.byteLength(value, 'utf8');
+  return bytes >= 1 && bytes <= maximum;
+}
+
+function validNonnegative(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function lengthPrefixed(parts: readonly Buffer[]): Buffer {
+  let length = ORIGIN_DOMAIN.length;
+  for (const part of parts) {
+    if (part.length > 0xffffffff) fail('ORIGIN_INPUT_MISMATCH');
+    length += 4 + part.length;
+    if (!Number.isSafeInteger(length) || length > MAX_ORIGIN_PREIMAGE_BYTES) fail('ORIGIN_INPUT_MISMATCH');
+  }
+  const bytes = Buffer.allocUnsafe(length);
+  let offset = 0;
+  ORIGIN_DOMAIN.copy(bytes, offset);
+  offset += ORIGIN_DOMAIN.length;
+  for (const part of parts) {
+    bytes.writeUInt32BE(part.length, offset);
+    offset += 4;
+    part.copy(bytes, offset);
+    offset += part.length;
+  }
+  return bytes;
+}
+
+function scj1(value: unknown): Buffer {
+  try {
+    return Buffer.from(canonicalJsonScj1(value), 'utf8');
+  } catch {
+    return fail('ORIGIN_INPUT_MISMATCH');
+  }
+}
+
+function descriptorWithoutAlias(descriptor: Omit<PortableOriginDescriptor, 'originAlias'>): Record<string, unknown> {
+  return {
+    agentType: descriptor.agentType,
+    captureOrigin: descriptor.captureOrigin,
+    fidelity: descriptor.fidelity,
+    originClass: descriptor.originClass,
+    readerVersion: descriptor.readerVersion,
+    sourceKind: descriptor.sourceKind,
+    surface: descriptor.surface,
+  };
+}
+
+function aliasFor(key: Buffer, preimage: Buffer): string {
+  if (!Buffer.isBuffer(key) || key.length !== 32) fail('ORIGIN_INPUT_MISMATCH');
+  try {
+    return createHmac('sha256', key).update(preimage).digest('base64url');
+  } finally {
+    preimage.fill(0);
+  }
+}
+
+function measuredScj1(value: unknown): number {
+  const bytes = scj1(value);
+  try {
+    return bytes.length + 4;
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+function factForMeasurement(fact: PortableExportOriginFact): Record<string, unknown> {
+  switch (fact.kind) {
+    case 'AGENT_REGISTRATION': return { agentRegistrationId: fact.agentRegistrationId, agentType: fact.agentType };
+    case 'DELETION_GENERATION': return { ...fact.generation };
+    case 'DELETION_TOMBSTONE': return { ...fact.tombstone };
+    case 'SOURCE': return { ...fact.source, stableOriginKey: fact.source.stableOriginKey.toString('base64url') };
+    case 'COGNITION': return { ...fact.cognition };
+  }
+}
+
+function assertOrdered(previous: PortableExportOriginFact | null, current: PortableExportOriginFact): void {
+  if (!validText(current.key)) fail('ORIGIN_INPUT_MISMATCH');
+  if (previous === null) return;
+  const ownerDelta = OWNER_ORDINAL[current.ownerId] - OWNER_ORDINAL[previous.ownerId];
+  if (ownerDelta < 0 || (ownerDelta === 0 && Buffer.compare(Buffer.from(current.key), Buffer.from(previous.key)) <= 0)) {
+    fail('ORIGIN_INPUT_MISMATCH');
+  }
+}
+
+/**
+ * Joins only bounded facts already collected by the four owner codecs. This
+ * coordinator holds no Module read port, so it cannot become a fifth owner.
+ */
+export function freezePortableExportOrigins(input: {
+  readonly originAliasKey: Buffer;
+  readonly facts: Iterable<PortableExportOriginFact>;
+}): PortableExportOrigins {
+  if (!Buffer.isBuffer(input.originAliasKey) || input.originAliasKey.length !== 32) fail('ORIGIN_INPUT_MISMATCH');
+  let factCount = 0;
+  let factBytes = 0;
+  let descriptorCount = 0;
+  let descriptorBytes = 0;
+  let previous: PortableExportOriginFact | null = null;
+  const accountFact = (fact: PortableExportOriginFact): void => {
+    const bytes = measuredScj1({ fact: factForMeasurement(fact), key: fact.key, ownerId: fact.ownerId, schema: 'PORTABLE_ORIGIN_FACT_V1' });
+    if (factCount + 1 > MAX_ORIGIN_FACTS || factBytes + bytes > MAX_ORIGIN_FACT_BYTES) fail('ORIGIN_FACT_LIMIT');
+    factCount += 1;
+    factBytes += bytes;
+  };
+
+  const agentTypes = new Map<string, string>();
+  const dataGenerations: PortableDeletionGeneration[] = [];
+  const dataTombstones: PortableDeletionTombstone[] = [];
+  const sourceFacts: PortableSourceOriginFact[] = [];
+  const cognitionFacts: PortableCognitionOriginFact[] = [];
+  for (const fact of input.facts) {
+    assertOrdered(previous, fact);
+    accountFact(fact);
+    previous = fact;
+    switch (fact.kind) {
+      case 'AGENT_REGISTRATION':
+        if (fact.ownerId !== 'user-control' || !validText(fact.agentRegistrationId) || !validText(fact.agentType, 128)
+          || agentTypes.has(fact.agentRegistrationId)) fail('ORIGIN_INPUT_MISMATCH');
+        agentTypes.set(fact.agentRegistrationId, fact.agentType);
+        break;
+      case 'DELETION_GENERATION':
+        if (fact.ownerId !== 'data-lifecycle') fail('ORIGIN_INPUT_MISMATCH');
+        dataGenerations.push(fact.generation);
+        break;
+      case 'DELETION_TOMBSTONE':
+        if (fact.ownerId !== 'data-lifecycle') fail('ORIGIN_INPUT_MISMATCH');
+        dataTombstones.push(fact.tombstone);
+        break;
+      case 'SOURCE':
+        if (fact.ownerId !== 'source-evidence') fail('ORIGIN_INPUT_MISMATCH');
+        sourceFacts.push(fact.source);
+        break;
+      case 'COGNITION':
+        if (fact.ownerId !== 'cognition') fail('ORIGIN_INPUT_MISMATCH');
+        cognitionFacts.push(fact.cognition);
+        break;
+    }
+  }
+
+  const sourceAliases = new Map<string, string>();
+  const sourceGenerations = new Map<string, number>();
+  const descriptorsByAlias = new Map<string, PortableOriginDescriptor>();
+  const addAlias = (
+    lookup: Map<string, string>, lookupKey: string,
+    descriptor: Omit<PortableOriginDescriptor, 'originAlias'>, preimage: Buffer,
+  ): void => {
+    if (lookup.has(lookupKey)) fail('ORIGIN_INPUT_MISMATCH');
+    const originAlias = aliasFor(input.originAliasKey, preimage);
+    const publicDescriptor = Object.freeze({ originAlias, ...descriptor });
+    const existing = descriptorsByAlias.get(originAlias);
+    if (existing !== undefined) {
+      if (canonicalJsonScj1(existing) !== canonicalJsonScj1(publicDescriptor)) fail('ORIGIN_INPUT_MISMATCH');
+    } else {
+      const bytes = measuredScj1(publicDescriptor) + Buffer.byteLength(originAlias, 'utf8') + 4;
+      if (descriptorCount + 1 > MAX_ORIGIN_FACTS || descriptorBytes + bytes > MAX_ORIGIN_FACT_BYTES) fail('ORIGIN_FACT_LIMIT');
+      descriptorCount += 1;
+      descriptorBytes += bytes;
+      descriptorsByAlias.set(originAlias, publicDescriptor);
+    }
+    lookup.set(lookupKey, originAlias);
+  };
+
+  for (const fact of sourceFacts) {
+    if (
+      !validText(fact.sourceId) || !validText(fact.userId) || fact.stableOriginKey.length === 0
+      || fact.stableOriginKey.length > MAX_ORIGIN_PREIMAGE_BYTES
+      || !validNonnegative(fact.sourceGeneration) || fact.sourceGeneration < 1
+      || !validNonnegative(fact.liveRevisionCount) || !validNonnegative(fact.historyBackfillRevisionCount)
+      || !validNonnegative(fact.evidenceCount) || !validNonnegative(fact.matchingOriginAgentEvidenceCount)
+      || !validNonnegative(fact.nonNullEvidenceAgentCount) || !validNonnegative(fact.matchingHistoryStreamCount)
+      || sourceGenerations.has(fact.sourceId)
+    ) fail('ORIGIN_INPUT_MISMATCH');
+    sourceGenerations.set(fact.sourceId, fact.sourceGeneration);
+    if (fact.sourceKind === 'AGENT_CONVERSATION') {
+      if (
+        fact.originAgentRegistrationId === null || fact.connectorInstallationId === null || fact.nativeSessionId === null
+        || !validText(fact.originAgentRegistrationId) || !validText(fact.connectorInstallationId)
+        || !validText(fact.nativeSessionId) || fact.liveRevisionCount + fact.historyBackfillRevisionCount === 0
+        || fact.evidenceCount !== fact.matchingOriginAgentEvidenceCount || fact.evidenceCount !== fact.nonNullEvidenceAgentCount
+      ) fail('ORIGIN_INPUT_MISMATCH');
+      const agentType = agentTypes.get(fact.originAgentRegistrationId);
+      if (agentType === undefined) fail('ORIGIN_INPUT_MISMATCH');
+      const hasHistory = fact.historyBackfillRevisionCount > 0;
+      if (
+        (!hasHistory && (fact.matchingHistoryStreamCount !== 0 || fact.matchingHistorySurface !== null || fact.matchingHistoryReaderVersion !== null))
+        || (hasHistory && (fact.matchingHistoryStreamCount !== 1 || fact.matchingHistorySurface === null
+          || fact.matchingHistoryReaderVersion === null || !validText(fact.matchingHistorySurface, 200)
+          || !validNonnegative(fact.matchingHistoryReaderVersion) || fact.matchingHistoryReaderVersion < 1))
+      ) fail('ORIGIN_INPUT_MISMATCH');
+      const descriptor: Omit<PortableOriginDescriptor, 'originAlias'> = {
+        originClass: 'AGENT' as const, sourceKind: 'AGENT_CONVERSATION' as const, agentType,
+        surface: hasHistory ? fact.matchingHistorySurface : null,
+        readerVersion: hasHistory ? fact.matchingHistoryReaderVersion : null,
+        captureOrigin: hasHistory ? (fact.liveRevisionCount > 0 ? 'MIXED' : 'HISTORY_BACKFILL') : 'LIVE',
+        fidelity: hasHistory ? 'UNMAPPED_CURRENT_SCHEMA' as const : 'LIVE_CAPTURE' as const,
+      };
+      addAlias(sourceAliases, fact.sourceId, descriptor, lengthPrefixed([
+        Buffer.from('AGENT', 'ascii'), Buffer.from(fact.stableOriginKey), scj1(descriptorWithoutAlias(descriptor)),
+      ]));
+      continue;
+    }
+    if (
+      fact.originAgentRegistrationId !== null || fact.connectorInstallationId !== null || fact.nativeSessionId !== null
+      || fact.nonNullEvidenceAgentCount !== 0 || fact.matchingOriginAgentEvidenceCount !== 0
+      || fact.matchingHistoryStreamCount !== 0 || fact.matchingHistorySurface !== null || fact.matchingHistoryReaderVersion !== null
+    ) fail('ORIGIN_INPUT_MISMATCH');
+    const originClass = fact.sourceKind === 'FILE' ? 'FILE' as const : fact.sourceKind === 'VERIFIED_OBSERVATION'
+      ? 'VERIFIED_OBSERVATION' as const : fact.sourceKind === 'USER_COMMAND' ? 'USER_COMMAND' as const : null;
+    if (originClass === null) fail('ORIGIN_INPUT_MISMATCH');
+    const descriptor = {
+      originClass, sourceKind: fact.sourceKind, agentType: null, surface: null, readerVersion: null,
+      captureOrigin: null, fidelity: 'CANONICAL' as const,
+    };
+    addAlias(sourceAliases, fact.sourceId, descriptor, lengthPrefixed([
+      Buffer.from(originClass, 'ascii'), Buffer.from(fact.stableOriginKey),
+    ]));
+  }
+
+  const cognitionAliases = new Map<string, string>();
+  for (const fact of cognitionFacts) {
+    if (!validText(fact.primaryId) || !validText(fact.operationId)
+      || (fact.admissionDecisionId !== null && !validText(fact.admissionDecisionId))
+      || ((fact.originKind === 'REVISION' || fact.originKind === 'TOPIC') !== (fact.admissionDecisionId === null))) fail('ORIGIN_INPUT_MISMATCH');
+    const key = `${fact.originKind}\0${fact.primaryId}`;
+    const descriptor = {
+      originClass: 'COGNITION_DERIVATION' as const, sourceKind: null, agentType: null, surface: null,
+      readerVersion: null, captureOrigin: null, fidelity: 'CANONICAL' as const,
+    };
+    addAlias(cognitionAliases, key, descriptor, lengthPrefixed([
+      Buffer.from('COGNITION_DERIVATION', 'ascii'), Buffer.from(fact.originKind, 'ascii'),
+      Buffer.from(fact.primaryId, 'utf8'), scj1({ admissionDecisionId: fact.admissionDecisionId, operationId: fact.operationId }),
+    ]));
+  }
+
+  for (const generation of dataGenerations) {
+    if (!validText(generation.targetKey) || !validNonnegative(generation.generation) || !validNonnegative(generation.updatedAtMs)) {
+      fail('NONPORTABLE_DELETION_TARGET');
+    }
+    if (generation.targetType === 'source') {
+      if (!sourceAliases.has(generation.targetKey)) fail('NONPORTABLE_DELETION_TARGET');
+    } else if (generation.targetType !== 'USER') {
+      fail('NONPORTABLE_DELETION_TARGET');
+    }
+  }
+  for (const tombstone of dataTombstones) {
+    if (
+      tombstone.targetType !== 'source' || tombstone.targetKey !== tombstone.sourceId
+      || sourceGenerations.get(tombstone.sourceId) !== tombstone.sourceGeneration
+      || !validNonnegative(tombstone.generation) || !validNonnegative(tombstone.createdAtMs)
+    ) fail('NONPORTABLE_DELETION_TARGET');
+  }
+
+  const frozenDescriptors = [...descriptorsByAlias.values()]
+    .sort((left, right) => Buffer.compare(Buffer.from(left.originAlias), Buffer.from(right.originAlias)))
+    .map((descriptor) => Object.freeze({ ...descriptor }));
+  const sourceAliasById = new Map(sourceAliases);
+  const cognitionAliasByKey = new Map(cognitionAliases);
+  return Object.freeze({
+    sourceAlias(sourceId: string): string {
+      const alias = sourceAliasById.get(sourceId);
+      if (alias === undefined) fail('ORIGIN_INPUT_MISMATCH');
+      return alias;
+    },
+    cognitionAlias(kind: 'REVISION' | 'RELATION' | 'TOPIC', primaryId: string): string | null {
+      return cognitionAliasByKey.get(`${kind}\0${primaryId}`) ?? null;
+    },
+    *descriptors(): Iterable<PortableOriginDescriptor> {
+      yield* frozenDescriptors;
+    },
+  });
+}

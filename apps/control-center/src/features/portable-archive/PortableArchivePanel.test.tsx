@@ -1,0 +1,389 @@
+// @vitest-environment happy-dom
+
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  PortableArchivePreview,
+  PortableArchiveStatus,
+} from '@sapilume/core/control-center/portable-archive-contract';
+import { PortableArchivePanel } from './PortableArchivePanel';
+import { ApiCommandError, ApiRequestTimeout } from '../../api/transport';
+
+const mocks = vi.hoisted(() => ({
+  preview: vi.fn(),
+  start: vi.fn(),
+  status: vi.fn(),
+  cancel: vi.fn(),
+}));
+
+vi.mock('../../api/portable-archive-client', () => ({
+  portableArchiveClient: mocks,
+}));
+
+const operationId = '123e4567-e89b-42d3-a456-426614174000';
+
+const preview: PortableArchivePreview = {
+  operationId,
+  format: 'SAPPA01',
+  formatVersion: 1,
+  cutCreatedAtMs: 1_750_000_000_000,
+  cutDigest: 'a'.repeat(64),
+  expiresAtMs: 1_750_000_600_000,
+  totalItems: 7,
+  totalBytes: 4_096,
+  contentFileCount: 2,
+  owners: [
+    { ownerId: 'user-control', recordCount: 1, contentRefCount: 0, logicalBytes: 512 },
+    { ownerId: 'data-lifecycle', recordCount: 2, contentRefCount: 0, logicalBytes: 512 },
+    { ownerId: 'source-evidence', recordCount: 3, contentRefCount: 2, logicalBytes: 2_048 },
+    { ownerId: 'cognition', recordCount: 1, contentRefCount: 0, logicalBytes: 1_024 },
+  ],
+  exclusions: {
+    agentNativeState: 'EXCLUDED', credentials: 'EXCLUDED', derivedState: 'REBUILD',
+    deviceLocalState: 'EXCLUDED', localModelArtifacts: 'ABSENT_BY_DESIGN',
+  },
+  limits: { logicalItemMax: 500_000, archiveMaxBytes: 128 * 1024 * 1024 * 1024 },
+};
+
+function status(state: PortableArchiveStatus['state']): PortableArchiveStatus {
+  return {
+    operationId,
+    state,
+    completedItems: 2,
+    totalItems: 7,
+    completedBytes: 1_024,
+    totalBytes: 4_096,
+    cleanupState: 'PENDING',
+    failureCode: null,
+    createdAtMs: preview.cutCreatedAtMs,
+    expiresAtMs: preview.expiresAtMs,
+    updatedAtMs: preview.cutCreatedAtMs,
+    completedAtMs: null,
+    archive: null,
+  };
+}
+
+function input(container: HTMLElement, type: string): HTMLInputElement {
+  const element = container.querySelector<HTMLInputElement>(`input[type="${type}"]`);
+  if (element === null) throw new Error(`Missing ${type} input`);
+  return element;
+}
+
+function setInputValue(element: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  setter?.call(element, value);
+  element.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function buttonWithText(container: HTMLElement, text: string): HTMLButtonElement {
+  const button = [...container.querySelectorAll('button')]
+    .find((candidate) => candidate.textContent === text);
+  if (button === undefined) throw new Error(`Missing ${text} button`);
+  return button;
+}
+
+describe('PortableArchivePanel', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.clearAllMocks();
+    mocks.preview.mockResolvedValue({ preview });
+    mocks.start.mockResolvedValue({ status: status('COMPLETED') });
+    mocks.status.mockImplementation(() => new Promise(() => {}));
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('requires an exact Core preview before collecting a passphrase and sends it once to start', async () => {
+    await act(async () => root.render(<PortableArchivePanel locale="en" />));
+    expect(container.querySelector('input[type="password"]')).toBeNull();
+
+    await act(async () => {
+      setInputValue(input(container, 'text'), '/safe/archive.sappa');
+      container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+      await Promise.resolve();
+    });
+
+    expect(mocks.preview).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="portable-archive-preview"]')?.textContent)
+      .toContain('source-evidence: 3 records');
+    expect(container.textContent).toContain('2 content files');
+    expect(container.textContent).toContain('source-evidence: 3 records · 2048 bytes');
+    expect(container.textContent).toContain('Native Agent state: excluded');
+    expect(container.textContent).toContain('Local model artifacts: absent by design');
+    expect(container.textContent).toContain('Safety limits: 500,000 items and a 128 GiB file.');
+    expect(container.querySelector('time')?.dateTime).toBe(new Date(preview.expiresAtMs).toISOString());
+
+    await act(async () => {
+      setInputValue(input(container, 'password'), 'a safe passphrase');
+      container.querySelector<HTMLFormElement>('[data-testid="portable-archive-preview"]')?.requestSubmit();
+      await Promise.resolve();
+    });
+
+    expect(mocks.start).toHaveBeenCalledWith({
+      operationId,
+      passphrase: 'a safe passphrase',
+      destinationPath: '/safe/archive.sappa',
+    });
+    expect(container.querySelector('input[type="password"]')).toBeNull();
+  });
+
+  it('offers cancellation only during encryption, not while verification is authoritative', async () => {
+    mocks.start.mockResolvedValue({ status: status('ENCRYPTING') });
+    await act(async () => root.render(<PortableArchivePanel locale="en" />));
+    await act(async () => {
+      setInputValue(input(container, 'text'), '/safe/archive.sappa');
+      container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      setInputValue(input(container, 'password'), 'a safe passphrase');
+      container.querySelector<HTMLFormElement>('[data-testid="portable-archive-preview"]')?.requestSubmit();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Cancel archive');
+
+    await act(async () => root.unmount());
+    container.remove();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    mocks.start.mockResolvedValue({ status: status('VERIFYING') });
+
+    await act(async () => root.render(<PortableArchivePanel locale="en" />));
+    await act(async () => {
+      setInputValue(input(container, 'text'), '/safe/archive.sappa');
+      container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      setInputValue(input(container, 'password'), 'a safe passphrase');
+      container.querySelector<HTMLFormElement>('[data-testid="portable-archive-preview"]')?.requestSubmit();
+      await Promise.resolve();
+    });
+    expect(container.textContent).not.toContain('Cancel archive');
+  });
+
+  it('cancels a durable preview before collecting a passphrase', async () => {
+    mocks.cancel.mockResolvedValue({
+      status: {
+        ...status('CANCELLED'), cleanupState: 'RELEASED', completedAtMs: preview.cutCreatedAtMs + 1,
+      },
+    });
+    await act(async () => root.render(<PortableArchivePanel locale="en" />));
+    await act(async () => {
+      setInputValue(input(container, 'text'), '/safe/archive.sappa');
+      container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('input[type="password"]')).not.toBeNull();
+    await act(async () => {
+      buttonWithText(container, 'Cancel archive').click();
+      await Promise.resolve();
+    });
+
+    expect(mocks.cancel).toHaveBeenCalledWith(operationId);
+    expect(container.textContent).toContain('The archive was cancelled; no file was published.');
+    expect(container.querySelector('input[type="password"]')).toBeNull();
+  });
+
+  it('reconciles a stale encryption cancellation against the Core-authoritative terminal state', async () => {
+    mocks.start.mockResolvedValue({ status: status('ENCRYPTING') });
+    mocks.status.mockImplementationOnce(() => new Promise(() => {}));
+    mocks.status.mockResolvedValue({
+      status: {
+        ...status('COMPLETED'),
+        cleanupState: 'RELEASED',
+        completedAtMs: preview.cutCreatedAtMs + 1,
+        archive: { sha256: 'd'.repeat(64), bytes: 4_096 },
+      },
+    });
+    mocks.cancel.mockRejectedValue(new ApiCommandError('PORTABLE_ARCHIVE_NOT_CANCELLABLE', 409, undefined));
+    await act(async () => root.render(<PortableArchivePanel locale="en" />));
+    await act(async () => {
+      setInputValue(input(container, 'text'), '/safe/archive.sappa');
+      container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      setInputValue(input(container, 'password'), 'a safe passphrase');
+      container.querySelector<HTMLFormElement>('[data-testid="portable-archive-preview"]')?.requestSubmit();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      buttonWithText(container, 'Cancel archive').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mocks.cancel).toHaveBeenCalledWith(operationId);
+    expect(mocks.status).toHaveBeenCalledWith(operationId);
+    expect(container.textContent).toContain('The archive was verified and published.');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('stops polling and reports a published archive that needs cleanup repair in both locales', async () => {
+    mocks.start.mockResolvedValue({
+      status: { ...status('CLEANUP_PENDING'), cleanupState: 'CLEANUP_PENDING', archive: { sha256: 'b'.repeat(64), bytes: 4_096 } },
+    });
+    await act(async () => root.render(<PortableArchivePanel locale="zh" />));
+    await act(async () => {
+      setInputValue(input(container, 'text'), '/safe/archive.sappa');
+      container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      setInputValue(input(container, 'password'), 'a safe passphrase');
+      container.querySelector<HTMLFormElement>('[data-testid="portable-archive-preview"]')?.requestSubmit();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="portable-archive-progress"]')).toBeNull();
+    expect(container.querySelector('[data-testid="portable-archive-result"]')?.className).toContain('resultAttention');
+    expect(container.textContent).toContain('归档已发布，但本地清理需要修复；系统会在下次启动时安全重试。');
+    expect(container.textContent).toContain('b'.repeat(64));
+    expect(mocks.status).not.toHaveBeenCalled();
+  });
+
+  it('reconciles a timed-out start against the same durable operation and renders the full final receipt', async () => {
+    mocks.start.mockRejectedValue(new ApiRequestTimeout(
+      `/api/v1/portable-archives/${operationId}/start`,
+      true,
+    ));
+    mocks.status.mockResolvedValue({
+      status: {
+        ...status('COMPLETED'),
+        cleanupState: 'RELEASED',
+        completedAtMs: preview.cutCreatedAtMs + 1,
+        archive: { sha256: 'c'.repeat(64), bytes: 4_096 },
+      },
+    });
+    await act(async () => root.render(<PortableArchivePanel locale="en" />));
+    await act(async () => {
+      setInputValue(input(container, 'text'), '/safe/archive.sappa');
+      container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      setInputValue(input(container, 'password'), 'a safe passphrase');
+      container.querySelector<HTMLFormElement>('[data-testid="portable-archive-preview"]')?.requestSubmit();
+      await Promise.resolve();
+    });
+
+    expect(mocks.status).toHaveBeenCalledWith(operationId);
+    const receipt = container.querySelector('[data-testid="portable-archive-receipt-facts"]');
+    expect(receipt?.textContent).toContain('SAPPA01 v1');
+    expect(receipt?.textContent).toContain(preview.cutDigest);
+    expect(receipt?.textContent).toContain('source-evidence: 3 records');
+    expect(receipt?.textContent).toContain('Local model artifacts: absent by design');
+    expect(receipt?.querySelector('time')?.dateTime).toBe(new Date(preview.cutCreatedAtMs + 1).toISOString());
+    expect(container.textContent).toContain('c'.repeat(64));
+  });
+
+  it('reconciles a transient active-status read instead of abandoning the durable operation', async () => {
+    mocks.start.mockResolvedValue({ status: status('ENCRYPTING') });
+    mocks.status
+      .mockRejectedValueOnce(new Error('transient status failure'))
+      .mockResolvedValueOnce({
+        status: {
+          ...status('COMPLETED'), cleanupState: 'RELEASED', completedAtMs: preview.cutCreatedAtMs + 1,
+          archive: { sha256: 'd'.repeat(64), bytes: 4_096 },
+        },
+      });
+    await act(async () => root.render(<PortableArchivePanel locale="en" />));
+    await act(async () => {
+      setInputValue(input(container, 'text'), '/safe/archive.sappa');
+      container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      setInputValue(input(container, 'password'), 'a safe passphrase');
+      container.querySelector<HTMLFormElement>('[data-testid="portable-archive-preview"]')?.requestSubmit();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(mocks.status).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[data-testid="portable-archive-reconciliation"]')).toBeNull();
+    expect(container.textContent).toContain('The archive was verified and published.');
+    expect(container.textContent).toContain('d'.repeat(64));
+  });
+
+  it('uses bounded reconciliation and blocks a duplicate create while the outcome remains unknown', async () => {
+    mocks.start.mockRejectedValue(new ApiRequestTimeout(
+      `/api/v1/portable-archives/${operationId}/start`,
+      true,
+    ));
+    mocks.status.mockRejectedValue(new Error('transient status failure'));
+    await act(async () => root.render(<PortableArchivePanel locale="en" />));
+    await act(async () => {
+      setInputValue(input(container, 'text'), '/safe/archive.sappa');
+      container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      setInputValue(input(container, 'password'), 'a safe passphrase');
+      container.querySelector<HTMLFormElement>('[data-testid="portable-archive-preview"]')?.requestSubmit();
+      await Promise.resolve();
+    });
+
+    expect(mocks.status).toHaveBeenCalledTimes(3);
+    expect(container.querySelector('[data-testid="portable-archive-preview"]')).toBeNull();
+    expect(container.querySelector('[data-testid="portable-archive-reconciliation"]')?.textContent)
+      .toContain('Check this archive operation before creating again.');
+
+    mocks.status.mockResolvedValue({ status: { ...status('CANCELLED'), cleanupState: 'RELEASED', completedAtMs: preview.cutCreatedAtMs + 1 } });
+    await act(async () => {
+      buttonWithText(container, 'Check archive status').click();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('The archive was cancelled; no file was published.');
+  });
+
+  it('labels the live progress value and keeps a failed cleanup outcome distinct from successful publication', async () => {
+    mocks.start.mockResolvedValue({ status: status('ENCRYPTING') });
+    await act(async () => root.render(<PortableArchivePanel locale="en" />));
+    await act(async () => {
+      setInputValue(input(container, 'text'), '/safe/archive.sappa');
+      container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      setInputValue(input(container, 'password'), 'a safe passphrase');
+      container.querySelector<HTMLFormElement>('[data-testid="portable-archive-preview"]')?.requestSubmit();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('progress')?.getAttribute('aria-labelledby')).toBe('portable-archive-progress-label');
+
+    await act(async () => root.unmount());
+    container.remove();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    mocks.start.mockResolvedValue({
+      status: { ...status('FAILED'), cleanupState: 'CLEANUP_PENDING', failureCode: 'PORTABLE_CUT_FAILED', completedAtMs: preview.cutCreatedAtMs + 1 },
+    });
+    await act(async () => root.render(<PortableArchivePanel locale="en" />));
+    await act(async () => {
+      setInputValue(input(container, 'text'), '/safe/archive.sappa');
+      container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      setInputValue(input(container, 'password'), 'a safe passphrase');
+      container.querySelector<HTMLFormElement>('[data-testid="portable-archive-preview"]')?.requestSubmit();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="portable-archive-result"]')?.className).toContain('resultAttention');
+    expect(container.textContent).toContain('The archive did not complete; cleanup follows its durable operation state.');
+    expect(container.textContent).toContain('Local cleanup needs repair and will be retried safely at startup.');
+  });
+});

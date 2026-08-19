@@ -332,6 +332,30 @@ async function seedExportFixture(core, input) {
   return { cognitionCount: count, sourceId };
 }
 
+async function seedPortableArchiveFixture(core) {
+  const stack = core.stack;
+  // Keep ENCRYPTING observable while the browser verifies the live region.
+  // This is a real SourceEvidence-owned content object in the temporary Core,
+  // not a production delay or a mocked archive writer.
+  stack.sourceEvidence.configureFileMaxSizeMiB(64, 0);
+  const originalBytes = Buffer.alloc(64 * 1024 * 1024, 0x61);
+  const prepared = await stack.sourceEvidence.prepareFileIngestion({
+    importRequestId: 'e2e-portable-archive-content',
+    fileOriginId: 'e2e-portable-archive-origin',
+    userId: stack.userControl.getState().userId,
+    mode: 'IMPORT_ONLY',
+    displayName: 'portable-archive-content.md',
+    fileName: 'portable-archive-content.md',
+    declaredMimeType: 'text/markdown',
+    permissionGeneration: 0,
+    originalBytes,
+    target: null,
+    receivedAtMs: 5,
+  });
+  const committed = stack.sourceEvidence.commitPreparedFile(prepared);
+  return { sourceId: committed.sourceId, contentBytes: originalBytes.byteLength };
+}
+
 async function runCore(platform) {
   const rawPort = process.argv[5];
   const flags = {
@@ -404,6 +428,16 @@ async function runCore(platform) {
       // P2-01E: seeding calls owner seams on the composition's own stack.
       seedExportFixture(core, message)
         .then((seeded) => send({ type: 'export-seeded', ...seeded }))
+        .catch((error) => send({
+          type: 'fatal',
+          error: {
+            code: error?.code,
+            message: error instanceof Error ? error.message : String(error),
+          },
+        }));
+    } else if (message?.type === 'seed-portable-archive') {
+      seedPortableArchiveFixture(core)
+        .then((seeded) => send({ type: 'portable-archive-seeded', ...seeded }))
         .catch((error) => send({
           type: 'fatal',
           error: {

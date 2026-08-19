@@ -6,6 +6,7 @@
 import { DIRECTORY_SYNC_STRINGS } from './directory-sync';
 import { CONVERSATION_HISTORY_STRINGS } from './conversation-history';
 import { EXPORT_STRINGS } from './exports';
+import { PORTABLE_ARCHIVE_STRINGS } from './portable-archive';
 import { NEEDS_ATTENTION_STRINGS } from './needs-attention';
 import { COGNITION_MOC_STRINGS } from './cognition-moc';
 import { COGNITION_QUALITY_STRINGS } from './cognition-quality';
@@ -16,6 +17,7 @@ export const STRINGS = {
   ...DIRECTORY_SYNC_STRINGS,
   ...CONVERSATION_HISTORY_STRINGS,
   ...EXPORT_STRINGS,
+  ...PORTABLE_ARCHIVE_STRINGS,
   ...NEEDS_ATTENTION_STRINGS,
   ...COGNITION_MOC_STRINGS,
   ...COGNITION_QUALITY_STRINGS,

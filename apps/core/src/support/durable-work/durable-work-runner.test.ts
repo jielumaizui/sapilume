@@ -6,6 +6,7 @@ import type {
 } from './owner-work-contract.js';
 import { OwnerWorkRegistry } from './owner-work-registry.js';
 import { DurableWorkRunner } from './durable-work-runner.js';
+import { ApplicationAdmissionGate } from '../request-quiescence.js';
 
 const lanes = {
   CAPTURE: { claimLimit: 100, concurrency: 1 },
@@ -49,10 +50,16 @@ function participant(input: {
 function runner(
   participants: readonly OwnerWorkParticipant[],
   onUnexpectedFailure: (lane: OwnerWorkLane, errorCode: string) => void = () => undefined,
+  admissionGate = new ApplicationAdmissionGate(),
 ): DurableWorkRunner {
   const registry = new OwnerWorkRegistry();
   participants.forEach((entry) => registry.register(entry));
-  return new DurableWorkRunner({ registry, lanes, onUnexpectedFailure });
+  return new DurableWorkRunner({
+    registry,
+    admissionGate,
+    lanes,
+    onUnexpectedFailure,
+  });
 }
 
 afterEach(() => vi.useRealTimers());
@@ -69,10 +76,86 @@ describe('DurableWorkRunner scheduling only', () => {
     expect(trace).toEqual(['capture']);
   });
 
+  it('holds every claim behind the same mutation-exclusive admission owner', async () => {
+    const admissionGate = new ApplicationAdmissionGate();
+    await admissionGate.enter('portable-cut', 'MUTATION');
+    let releaseCut!: () => void;
+    const cutReleased = new Promise<void>((resolve) => { releaseCut = resolve; });
+    const cut = admissionGate.runExclusive('portable-cut', 'MUTATION', () => cutReleased);
+    const trace: string[] = [];
+    const due = runner([
+      participant({
+        id: 'capture',
+        lane: 'CAPTURE',
+        execute: async () => { trace.push('executed'); },
+      }),
+    ], () => undefined, admissionGate).runDueNow();
+
+    await Promise.resolve();
+    expect(trace).toEqual([]);
+    releaseCut();
+    await cut;
+    await due;
+    expect(trace).toEqual(['executed']);
+    admissionGate.leave('portable-cut');
+  });
+
+  it('runs explicitly inherited owner claims inside the gate-issued exclusive admission', async () => {
+    const admissionGate = new ApplicationAdmissionGate();
+    await admissionGate.enter('restore', 'MUTATION');
+    const trace: string[] = [];
+    const work = runner([
+      participant({
+        id: 'capture',
+        lane: 'CAPTURE',
+        execute: async () => { trace.push('executed'); },
+      }),
+    ], () => undefined, admissionGate);
+
+    await admissionGate.runExclusive('restore', 'ALL', async (admission) => {
+      expect(await work.runDueNow({ inheritedExclusive: admission })).toBe(1);
+    });
+
+    expect(trace).toEqual(['executed']);
+    admissionGate.leave('restore');
+  });
+
+  it('suspends new claims and drains an active lane before a portable cut', async () => {
+    let releaseClaim!: () => void;
+    let claimStarted!: () => void;
+    const started = new Promise<void>((resolve) => { claimStarted = resolve; });
+    const work = runner([participant({
+      id: 'maintenance',
+      lane: 'MAINTENANCE',
+      work: ['one', 'two'],
+      execute: async (held) => {
+        if (held.workId !== 'one') return;
+        claimStarted();
+        await new Promise<void>((resolve) => { releaseClaim = resolve; });
+      },
+    })]);
+
+    const firstPass = work.runDueNow({ lanes: ['MAINTENANCE'] });
+    await started;
+    let exclusiveEntered = false;
+    const suspended = work.withClaimsSuspended(async () => {
+      exclusiveEntered = true;
+      expect(await work.runDueNow({ lanes: ['MAINTENANCE'] })).toBe(0);
+    });
+    await Promise.resolve();
+    expect(exclusiveEntered).toBe(false);
+    releaseClaim();
+    await suspended;
+    expect(await firstPass).toBe(1);
+    expect(exclusiveEntered).toBe(true);
+    expect(await work.runDueNow({ lanes: ['MAINTENANCE'] })).toBe(1);
+  });
+
   it('keeps MODEL concurrency fixed at one', () => {
     const registry = new OwnerWorkRegistry();
     expect(() => new DurableWorkRunner({
       registry,
+      admissionGate: new ApplicationAdmissionGate(),
       lanes: { ...lanes, MODEL: { claimLimit: 2, concurrency: 2 } },
       onUnexpectedFailure: () => undefined,
     })).toThrow('MODEL lane concurrency is fixed at 1');
@@ -182,6 +265,7 @@ describe('DurableWorkRunner scheduling only', () => {
     registry.register(backlog);
     const work = new DurableWorkRunner({
       registry,
+      admissionGate: new ApplicationAdmissionGate(),
       lanes,
       onUnexpectedFailure: () => undefined,
     });

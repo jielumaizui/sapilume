@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { config } from '../../config.js';
 import { PosixProcessStartMarkerProbe } from './platform/posix-process-identity.js';
 import { WindowsProcessStartMarkerProbe } from './platform/windows-process-identity.js';
-import type { RequestQuiescenceGate } from '../../support/request-quiescence.js';
+import type { ApplicationAdmissionGate } from '../../support/request-quiescence.js';
 import { SessionEndWatcher } from './codex-session-end-watcher.js';
 import type { CoreStack } from '../../composition/core-stack.js';
 import { supportErrorCode } from '../../support/error-code.js';
@@ -11,7 +11,7 @@ import { CODEX_SESSION_END_GAP_OBJECT_KEY } from './codex-support-identity.js';
 /** Observes host-process exit and commits it through the current post-restore stack. */
 export function buildSessionEndWatcher(
   currentStack: () => CoreStack,
-  requestGate: RequestQuiescenceGate,
+  admissionGate: ApplicationAdmissionGate,
 ): SessionEndWatcher {
   const reportedErrors = new Set<string>();
   const processProbe = process.platform === 'win32'
@@ -23,18 +23,18 @@ export function buildSessionEndWatcher(
     config.codexHostProcessMaxWatches.value,
     async (request) => {
       const leaseId = `session-end-watch:${randomUUID()}`;
-      await requestGate.enter(leaseId);
+      await admissionGate.enter(leaseId, 'MUTATION');
       try {
         currentStack().codexAdapter.handleExtensionSessionEnded(request);
       } finally {
-        requestGate.leave(leaseId);
+        admissionGate.leave(leaseId);
       }
     },
     async (error) => {
       const errorCode = supportErrorCode(error);
       if (reportedErrors.has(errorCode)) return;
       const leaseId = `session-end-watch-error:${randomUUID()}`;
-      await requestGate.enter(leaseId);
+      await admissionGate.enter(leaseId, 'MUTATION');
       try {
         const stack = currentStack();
         const detail = `Codex host-exit observation failed (${errorCode})`;
@@ -48,13 +48,13 @@ export function buildSessionEndWatcher(
           `[sapilume] session-end watcher failure could not be persisted (${supportErrorCode(reportingError)})\n`,
         );
       } finally {
-        requestGate.leave(leaseId);
+        admissionGate.leave(leaseId);
       }
     },
     async () => {
       if (reportedErrors.size === 0) return;
       const leaseId = `session-end-watch-recovery:${randomUUID()}`;
-      await requestGate.enter(leaseId);
+      await admissionGate.enter(leaseId, 'MUTATION');
       try {
         const stack = currentStack();
         stack.db.transaction(() => {
@@ -68,7 +68,7 @@ export function buildSessionEndWatcher(
         });
         reportedErrors.clear();
       } finally {
-        requestGate.leave(leaseId);
+        admissionGate.leave(leaseId);
       }
     },
   );

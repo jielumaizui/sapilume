@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import type { CognitionPortableExportReadPort } from '../modules/cognition/portable-export-contract.js';
+import type { DataLifecyclePortableExportReadPort } from '../modules/data-lifecycle/portable-export-contract.js';
+import type { SourceEvidencePortableExportReadPort } from '../modules/source-evidence/portable-export-contract.js';
+import type { UserControlPortableExportReadPort } from '../modules/user-control/portable-export-contract.js';
+import { freezePortableExportOrigins, PortableExportOriginError } from './portable-export-origins.js';
+import { collectPortableExportOriginFacts } from './portable-owner-registry.js';
+import { createPortableExportCodecs } from './portable-owner-records.js';
+
+const userControl: UserControlPortableExportReadPort = {
+  user: () => ({ userId: 'user-1', locale: 'en', onboardingStep: 'done', createdAtMs: 1, updatedAtMs: 1 }),
+  modelProfileCandidates: function* () {},
+  agentRegistrationFacts: function* () { yield { agentRegistrationId: 'agent-1', agentType: 'codex' }; },
+};
+
+const dataLifecycle: DataLifecyclePortableExportReadPort = {
+  restoreEpoch: () => ({ restoreEpoch: 0 }),
+  deletionGenerations: function* () { yield { targetType: 'source', targetKey: 'source-1', generation: 2, updatedAtMs: 3 }; },
+  deletionTombstones: function* () {
+    yield {
+      tombstoneId: 'tombstone-1', targetType: 'source', targetKey: 'source-1', generation: 2,
+      sourceGeneration: 4, sourceId: 'source-1', createdAtMs: 5,
+    };
+  },
+};
+
+function sourceEvidence(overrides: Partial<ReturnType<SourceEvidencePortableExportReadPort['originFacts']> extends Iterable<infer T> ? T : never> = {}): SourceEvidencePortableExportReadPort {
+  return {
+    originFacts: function* () {
+      yield {
+        sourceId: 'source-1', userId: 'user-1', sourceKind: 'AGENT_CONVERSATION', sourceGeneration: 4,
+        stableOriginKey: Buffer.from('native-stable-origin'), originAgentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1', nativeSessionId: 'session-1',
+        liveRevisionCount: 1, historyBackfillRevisionCount: 0, evidenceCount: 1,
+        matchingOriginAgentEvidenceCount: 1, nonNullEvidenceAgentCount: 1,
+        matchingHistoryStreamCount: 0, matchingHistorySurface: null, matchingHistoryReaderVersion: null,
+        ...overrides,
+      };
+    },
+    sources: function* () {}, revisions: function* () {}, representations: function* () {}, evidence: function* () {},
+    evidenceSpans: function* () {}, contentMetadata: function* () {}, contentPayloadChunks: () => null,
+    folders: function* () {}, organizations: function* () {},
+  };
+}
+
+const cognition: CognitionPortableExportReadPort = {
+  originFacts: function* () {
+    yield { originKind: 'REVISION', primaryId: 'revision-1', operationId: 'operation-1', admissionDecisionId: null };
+  },
+  cognitions: function* () {}, revisions: function* () {}, revisionParents: function* () {},
+  revisionEvidence: function* () {}, relations: function* () {}, topics: function* () {},
+  topicMemberships: function* () {}, collections: function* () {}, collectionItems: function* () {}, collectionEdges: function* () {},
+};
+
+describe('portable export origin coordinator', () => {
+  it('freezes unlinkable aliases and public descriptors before record emission', () => {
+    const origins = freezePortableExportOrigins({
+      originAliasKey: Buffer.alloc(32, 0x5a),
+      facts: collectPortableExportOriginFacts(createPortableExportCodecs({
+        userControl, dataLifecycle, sourceEvidence: sourceEvidence(), cognition,
+      })),
+    });
+    const sourceAlias = origins.sourceAlias('source-1');
+    expect(sourceAlias).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    expect(sourceAlias).not.toContain('source-1');
+    expect(origins.cognitionAlias('REVISION', 'revision-1')).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    expect([...origins.descriptors()]).toEqual(expect.arrayContaining([
+      expect.objectContaining({ originAlias: sourceAlias, originClass: 'AGENT', sourceKind: 'AGENT_CONVERSATION', agentType: 'codex', fidelity: 'LIVE_CAPTURE' }),
+      expect.objectContaining({ originClass: 'COGNITION_DERIVATION', sourceKind: null, fidelity: 'CANONICAL' }),
+    ]));
+    expect(JSON.stringify([...origins.descriptors()])).not.toContain('native-stable-origin');
+    expect(JSON.stringify([...origins.descriptors()])).not.toContain('installation-1');
+  });
+
+  it('rejects raw provenance mismatches before a writer can emit public bytes', () => {
+    expect(() => freezePortableExportOrigins({
+      originAliasKey: Buffer.alloc(32),
+      facts: collectPortableExportOriginFacts(createPortableExportCodecs({
+        userControl, dataLifecycle, sourceEvidence: sourceEvidence({ connectorInstallationId: null }), cognition,
+      })),
+    })).toThrow(PortableExportOriginError);
+  });
+});

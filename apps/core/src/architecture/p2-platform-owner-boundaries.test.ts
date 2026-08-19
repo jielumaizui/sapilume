@@ -100,4 +100,38 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(windowsNative).toContain('put_DisallowStartIfOnBatteries(VARIANT_FALSE)');
     expect(windowsNative).toContain('put_StopIfGoingOnBatteries(VARIANT_FALSE)');
   });
+
+  it('keeps the exact Windows owner-only DACL inside the shared native owner', () => {
+    const filesystemDiscipline = readFileSync(
+      join(repositoryRoot, 'apps/core/src/composition/fs-target-discipline.ts'),
+      'utf8',
+    );
+    const bridgeSafeFiles = readFileSync(
+      join(repositoryRoot, 'packages/agent-connector-bridge/src/safe-files.ts'),
+      'utf8',
+    );
+    const windowsNative = readFileSync(
+      join(repositoryRoot, 'packages/agent-connector-bridge/native/secure_files.cc'),
+      'utf8',
+    );
+    const daclOwners = platformSources
+      .filter((path) => /(?:Get|Set)SecurityInfo\(|AddAccessAllowedAceEx\(/u.test(readFileSync(path, 'utf8')))
+      .map((path) => relative(repositoryRoot, path));
+
+    expect(daclOwners).toEqual(['packages/agent-connector-bridge/native/secure_files.cc']);
+    expect(bridgeSafeFiles).toContain('sealWindowsOwnerOnlyPath');
+    expect(bridgeSafeFiles).toContain('assertWindowsOwnerOnlyPath');
+    expect(filesystemDiscipline).toContain("from '@sapilume/agent-connector-bridge/secure-native-files'");
+    expect(filesystemDiscipline).toContain('ensureOwnerOnlyScratchDirectory');
+    expect(filesystemDiscipline).toContain('createOwnerOnlyScratchDirectory');
+    expect(filesystemDiscipline).toContain('createOwnerOnlyScratchRegularFile');
+    expect(filesystemDiscipline).toContain('stabilizeOwnerOnlyScratchRegularFile');
+    expect(filesystemDiscipline).toContain('describeOwnerOnlyScratchDirectory');
+    expect(filesystemDiscipline).toContain('ownerOnlyScratchDirectoryEntries');
+    expect(filesystemDiscipline).toContain('removeOwnerOnlyScratchDirectory');
+    expect(filesystemDiscipline).not.toContain("from '@sapilume/agent-connector-bridge/safe-files'");
+    expect(windowsNative).toContain('verify_windows_scratch_directory_dacl');
+    expect(windowsNative).toContain('verify_windows_inherited_scratch_file_dacl');
+    expect(windowsNative).toContain('seal_windows_scratch_directory_dacl');
+  });
 });

@@ -1,7 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
   existsSync,
-  linkSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -9,7 +8,6 @@ import {
   renameSync,
   rmSync,
   statSync,
-  unlinkSync,
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -33,11 +31,11 @@ import { config } from '../config.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import {
   createManagedDestination,
-  directoryIdentity,
   ensureFreeSpace,
   fsyncDirectory,
-  sameDirectory,
-  type DirectoryIdentity,
+  publishRegularFileNoFollow,
+  regularFileIdentity,
+  unlinkRegularFileNoFollow,
   type TargetDestination,
 } from './fs-target-discipline.js';
 import {
@@ -138,21 +136,8 @@ const MANAGED_BACKUP_NAME = /^sapilume-backup-.*\.sapbk$/;
 
 const backupInvalid = (detail: string): BackupPathInvalid => new BackupPathInvalid(detail);
 
-const backupDirectoryIdentity = (path: string): DirectoryIdentity =>
-  directoryIdentity(path, backupInvalid);
-
 const ensureBackupFreeSpace = (path: string, requiredBytes: number): void =>
   ensureFreeSpace(path, requiredBytes, (detail) => new BackupResourceLimitExceeded(detail));
-
-function sameRegularFile(leftPath: string, rightPath: string): boolean {
-  try {
-    const left = lstatSync(leftPath, { bigint: true });
-    const right = lstatSync(rightPath, { bigint: true });
-    return left.isFile() && right.isFile() && left.dev === right.dev && left.ino === right.ino;
-  } catch {
-    return false;
-  }
-}
 
 function defaultBackupPath(dataDir: string): string {
   const backups = join(dataDir, 'backups');
@@ -245,7 +230,6 @@ export async function createBackup(
   ensureBackupFreeSpace(destination.parent.path, required);
   const snapshotPath = join(deps.dataDir, `.sapilume-snapshot-${randomUUID()}.db`);
   const archiveTemporary = join(destination.parent.path, `.sapilume-backup-${randomUUID()}.tmp`);
-  let destinationLinked = false;
   let published = false;
   try {
     const pageSize = liveDb.pragmaValue<number>('page_size');
@@ -281,36 +265,28 @@ export async function createBackup(
       onProgress: (processedBytes, totalBytes) =>
         onProgress?.({ phase: 'ENCRYPT', processedBytes, totalBytes }),
     });
-    if (!sameDirectory(destination.parent, backupDirectoryIdentity(dirname(destination.path)))) {
-      throw new BackupPathInvalid('destination parent changed during backup');
-    }
-    linkSync(archiveTemporary, destination.path);
-    destinationLinked = true;
-    if (
-      !sameDirectory(destination.parent, backupDirectoryIdentity(dirname(destination.path))) ||
-      !sameRegularFile(archiveTemporary, destination.path)
-    ) {
-      throw new BackupPathInvalid('destination identity changed during publication');
-    }
-    onProgress?.({ phase: 'PUBLISH', processedBytes: 0, totalBytes: statSync(archiveTemporary).size });
-    fsyncDirectory(destination.parent.path);
-    if (
-      !sameDirectory(destination.parent, backupDirectoryIdentity(dirname(destination.path))) ||
-      !sameRegularFile(archiveTemporary, destination.path)
-    ) {
-      throw new BackupPathInvalid('destination identity changed before durable publication');
-    }
+    const staged = regularFileIdentity(archiveTemporary, backupInvalid, {
+      ownerOnly: true,
+      requireSingleLink: true,
+    });
+    const publishedFile = publishRegularFileNoFollow({
+      stagingPath: archiveTemporary,
+      stagingIdentity: staged,
+      destination,
+      invalid: backupInvalid,
+    });
     published = true;
-    unlinkSync(archiveTemporary);
+    onProgress?.({ phase: 'PUBLISH', processedBytes: 0, totalBytes: publishedFile.size });
+    unlinkRegularFileNoFollow(archiveTemporary, staged, backupInvalid);
     fsyncDirectory(destination.parent.path);
     if (destination.managed) pruneManagedBackups(deps.dataDir);
-    return { path: destination.path, createdAtMs, sizeBytes: statSync(destination.path).size };
+    return { path: destination.path, createdAtMs, sizeBytes: publishedFile.size };
   } finally {
     removeDatabaseFileSet(snapshotPath);
-    if (!published && destinationLinked && sameRegularFile(archiveTemporary, destination.path)) {
-      rmSync(destination.path, { force: true });
+    if (!published && existsSync(archiveTemporary)) {
+      const temporary = regularFileIdentity(archiveTemporary, backupInvalid, { ownerOnly: true });
+      unlinkRegularFileNoFollow(archiveTemporary, temporary, backupInvalid);
     }
-    rmSync(archiveTemporary, { force: true });
   }
 }
 

@@ -240,6 +240,15 @@ export async function openReadyControlCenter(page: Page, locale: 'en' | 'zh' = '
   await expect(readyHeading).toBeVisible();
 }
 
+/** Seeds one real, temporary SourceEvidence payload for portable-archive E2E. */
+export async function seedPortableArchiveContent(): Promise<ProcessMessage> {
+  const child = coreProcess;
+  if (child === null) throw new Error('Core is not running');
+  const seeded = waitForProcessMessage(child, 'portable-archive-seeded');
+  child.send?.({ type: 'seed-portable-archive' });
+  return seeded;
+}
+
 export async function expectGardenHealthy(page: Page): Promise<void> {
   await expect(
     page.getByRole('region', { name: 'System health: Healthy', exact: true }),

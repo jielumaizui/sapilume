@@ -1,0 +1,141 @@
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+function fail(message) {
+  throw new Error(`LOCKED_PNPM_FAILED: ${message}`);
+}
+
+function shellQuote(value) {
+  return `'${value.replaceAll("'", "'\"'\"'")}'`;
+}
+
+function regularFile(path) {
+  const metadata = lstatSync(path, { bigint: true });
+  if (!metadata.isFile() || metadata.isSymbolicLink()) fail('published build helper is not a regular file');
+}
+
+function parseArguments(argv) {
+  const args = [...argv];
+  let nodeArchive = null;
+  if (args[0] === '--node-archive') {
+    nodeArchive = args[1] ?? null;
+    args.splice(0, 2);
+    if (args[0] === '--') args.shift();
+  }
+  if (nodeArchive === null && process.argv.slice(2)[0] === '--node-archive') {
+    fail('requires an explicit verified Node runtime archive after --node-archive');
+  }
+  if (args.length === 0) fail('requires pnpm arguments');
+  return { nodeArchive, pnpmArgs: args };
+}
+
+function prepareHeaders(nodeExecutable, archive, destination) {
+  if (archive === null) return join(dirname(destination), 'headers-required-for-native-build');
+  const result = spawnSync(nodeExecutable, [
+    join(REPO_ROOT, 'scripts', 'prepare-node-build-headers.mjs'),
+    '--archive', archive,
+    '--destination', destination,
+  ], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024,
+  });
+  if (result.error !== undefined || result.status !== 0) {
+    fail(`verified Node headers could not be prepared: ${result.error?.message ?? result.stderr.trim()}`);
+  }
+  return destination;
+}
+
+/**
+ * Native lifecycle commands must never reach pnpm with a synthetic nodedir.
+ * node-gyp cleans its output before discovering missing headers, so allowing
+ * that path turns a deliberately failed gate into a destructive test.
+ */
+function mayBuildNativeAddons(pnpmArgs) {
+  let command = null;
+  for (let index = 0; index < pnpmArgs.length; index += 1) {
+    const argument = pnpmArgs[index];
+    if (argument === '--') break;
+    if (argument === '--filter' || argument === '--dir' || argument === '--config') {
+      index += 1;
+      continue;
+    }
+    if (argument.startsWith('-')) continue;
+    command = argument;
+    break;
+  }
+  return command !== null && /^(?:install|build|rebuild|test|test:[a-z0-9:-]+|run|run-script)$/u.test(command);
+}
+
+function main() {
+  const { nodeArchive, pnpmArgs } = parseArguments(process.argv.slice(2));
+  const { nodeExecutable, toolchainRoot } = requirePublishedNodeRuntime();
+  const pnpmEntrypoint = join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs');
+  const nodeGypEntrypoint = join(toolchainRoot, 'pnpm', 'dist', 'node_modules', 'node-gyp', 'bin', 'node-gyp.js');
+  regularFile(pnpmEntrypoint);
+  regularFile(nodeGypEntrypoint);
+  if (nodeArchive === null && mayBuildNativeAddons(pnpmArgs)) {
+    fail('a verified Node runtime archive is required before a command that may build native addons');
+  }
+  const buildRoot = mkdtempSync(join(tmpdir(), 'sapilume-locked-node-gyp-'));
+  const shimDirectory = join(buildRoot, 'bin');
+  mkdirSync(shimDirectory, { mode: 0o700 });
+  const nodeGypShim = join(shimDirectory, 'node-gyp');
+  try {
+    writeFileSync(
+      nodeGypShim,
+      `#!/bin/sh\nexec ${shellQuote(nodeExecutable)} ${shellQuote(nodeGypEntrypoint)} "$@"\n`,
+      { encoding: 'utf8', mode: 0o700, flag: 'wx' },
+    );
+    chmodSync(nodeGypShim, 0o700);
+    const headersRoot = prepareHeaders(nodeExecutable, nodeArchive, join(buildRoot, 'node-headers'));
+    const result = spawnSync(nodeExecutable, [pnpmEntrypoint, ...pnpmArgs], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        PATH: `${shimDirectory}:${dirname(nodeExecutable)}:${process.env.PATH ?? ''}`,
+        npm_config_node_gyp: nodeGypShim,
+        npm_config_nodedir: headersRoot,
+        npm_config_devdir: join(buildRoot, 'node-gyp-devdir'),
+        npm_config_build_from_source: 'true',
+        npm_config_offline: 'true',
+        npm_config_prefer_offline: 'true',
+        npm_config_update_notifier: 'false',
+        npm_config_audit: 'false',
+        npm_config_fund: 'false',
+        // node-gyp imports Python modules from the immutable published pnpm
+        // tree.  Python bytecode would otherwise mutate that verified tree
+        // and make the next receipt check fail before the gate can run.
+        PYTHONDONTWRITEBYTECODE: '1',
+        PNPM_HOME: '',
+        COREPACK_HOME: '',
+      },
+      stdio: 'inherit',
+    });
+    if (result.error !== undefined) fail(result.error.message);
+    if (result.status !== 0) process.exitCode = result.status ?? 1;
+  } finally {
+    rmSync(buildRoot, { recursive: true, force: true });
+  }
+}
+
+try {
+  main();
+} catch (error) {
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  process.exitCode = 1;
+}

@@ -3,11 +3,109 @@ export const SUPERSEDED_MARKER = 'CURRENT_STANDING_SUPERSEDES_THIS_POINT_IN_TIME
 const POINT_IN_TIME = /<!-- SAPILUME_POINT_IN_TIME_BEGIN -->[\s\S]*?<!-- SAPILUME_POINT_IN_TIME_END -->/gu;
 const MIGRATION = /^SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_(\d{4})_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY$/u;
 const CONNECTOR = /^CONNECTOR_V(\d+)$/u;
-const CURRENT_STANDING_PROJECTION = /当前(?:\s+standing|执行投影)[：:]\s*`([^`\r\n]+)`/u;
+const CURRENT_STANDING_PROJECTION = /当前(?:产品)?(?:\s+standing|执行投影)[：:]\s*`([^`\r\n]+)`/u;
+
+const LOCAL_VERIFIED = 'LOCAL_VERIFIED';
+const NOT_STARTED = 'NOT_STARTED';
+const IN_PROGRESS = 'IN_PROGRESS';
+const RELIABILITY_SLICE_ORDER = ['C', 'E', 'D', 'F', 'G', 'H', 'I'];
+const RELIABILITY_MILESTONES = [
+  {
+    slice: 'C', localStatus: IN_PROGRESS,
+    currentSlice: 'P2_06C_PORTABLE_ARCHIVE_EXPORT_IN_PROGRESS',
+    nextSlice: 'P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED', migrationMaximums: [28, 29],
+  },
+  {
+    slice: 'C', localStatus: LOCAL_VERIFIED,
+    currentSlice: 'P2_06C_PORTABLE_ARCHIVE_EXPORT_LOCAL_VERIFIED',
+    nextSlice: 'P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED', migrationMaximums: [29],
+  },
+  {
+    slice: 'E', localStatus: IN_PROGRESS,
+    currentSlice: 'P2_06E_INSTALLATION_LIFECYCLE_IN_PROGRESS',
+    nextSlice: 'P2_06D_PORTABLE_RESTORE_NOT_STARTED', migrationMaximums: [29, 30],
+  },
+  {
+    slice: 'E', localStatus: LOCAL_VERIFIED,
+    currentSlice: 'P2_06E_INSTALLATION_LIFECYCLE_LOCAL_VERIFIED',
+    nextSlice: 'P2_06D_PORTABLE_RESTORE_NOT_STARTED', migrationMaximums: [30],
+  },
+  {
+    slice: 'D', localStatus: IN_PROGRESS,
+    currentSlice: 'P2_06D_PORTABLE_RESTORE_IN_PROGRESS',
+    nextSlice: 'P2_06F_TRUSTED_PACKAGE_UPGRADE_NOT_STARTED', migrationMaximums: [30, 31],
+  },
+  {
+    slice: 'D', localStatus: LOCAL_VERIFIED,
+    currentSlice: 'P2_06D_PORTABLE_RESTORE_LOCAL_VERIFIED',
+    nextSlice: 'P2_06F_TRUSTED_PACKAGE_UPGRADE_NOT_STARTED', migrationMaximums: [31],
+  },
+  {
+    slice: 'F', localStatus: IN_PROGRESS,
+    currentSlice: 'P2_06F_TRUSTED_PACKAGE_UPGRADE_IN_PROGRESS',
+    nextSlice: 'P2_06G_DIAGNOSTICS_NOT_STARTED', migrationMaximums: [31],
+  },
+  {
+    slice: 'F', localStatus: LOCAL_VERIFIED,
+    currentSlice: 'P2_06F_TRUSTED_PACKAGE_UPGRADE_LOCAL_VERIFIED',
+    nextSlice: 'P2_06G_DIAGNOSTICS_NOT_STARTED', migrationMaximums: [31],
+  },
+  {
+    slice: 'G', localStatus: IN_PROGRESS,
+    currentSlice: 'P2_06G_DIAGNOSTICS_IN_PROGRESS',
+    nextSlice: 'P2_06H_LOCAL_FULL_AUDIT_NOT_STARTED', migrationMaximums: [31],
+  },
+  {
+    slice: 'G', localStatus: LOCAL_VERIFIED,
+    currentSlice: 'P2_06G_DIAGNOSTICS_LOCAL_VERIFIED',
+    nextSlice: 'P2_06H_LOCAL_FULL_AUDIT_NOT_STARTED', migrationMaximums: [31],
+  },
+  {
+    slice: 'H', localStatus: IN_PROGRESS,
+    currentSlice: 'P2_06H_LOCAL_FULL_AUDIT_IN_PROGRESS',
+    nextSlice: 'P2_06I_WINDOWS_VALIDATION_NOT_STARTED', migrationMaximums: [31],
+  },
+  {
+    slice: 'H', localStatus: LOCAL_VERIFIED,
+    currentSlice: 'P2_06H_LOCAL_FULL_AUDIT_LOCAL_VERIFIED',
+    nextSlice: 'P2_06I_WINDOWS_VALIDATION_NOT_STARTED', migrationMaximums: [31],
+  },
+  {
+    slice: 'I', localStatus: IN_PROGRESS,
+    currentSlice: 'P2_06I_WINDOWS_VALIDATION_IN_PROGRESS',
+    nextSlice: 'NEXT_SLICE_NOT_STARTED', migrationMaximums: [31],
+  },
+];
+
+function reliabilitySummary(reliability) {
+  const slices = reliability?.local_slice_status;
+  if (
+    slices?.A !== 'CLOSED' ||
+    slices.B !== LOCAL_VERIFIED ||
+    Object.keys(slices).sort().join(',') !== 'A,B,C,D,E,F,G,H,I' ||
+    !RELIABILITY_SLICE_ORDER.every((slice) => [NOT_STARTED, IN_PROGRESS, LOCAL_VERIFIED].includes(slices[slice]))
+  ) {
+    return null;
+  }
+  return RELIABILITY_MILESTONES.find((milestone) => {
+    const activeIndex = RELIABILITY_SLICE_ORDER.indexOf(milestone.slice);
+    return RELIABILITY_SLICE_ORDER.every((slice, index) => {
+      const expected = index < activeIndex
+        ? LOCAL_VERIFIED
+        : index === activeIndex
+          ? milestone.localStatus
+          : NOT_STARTED;
+      return slices[slice] === expected;
+    });
+  }) ?? null;
+}
 
 export function canonicalStandingFromManifest(manifest) {
   const migrationMax = manifest.migration?.match(MIGRATION)?.[1] ?? 'INVALID';
-  return `${manifest.current_slice} / ${manifest.next_slice} / SAPILUME_GLOBAL_V1_0001_TO_${migrationMax} / ${manifest.connector_contract}`;
+  const reliability = reliabilitySummary(manifest.p2_06_reliability);
+  const currentSlice = reliability?.currentSlice ?? manifest.current_slice;
+  const nextSlice = reliability?.nextSlice ?? manifest.next_slice;
+  return `${currentSlice} / ${nextSlice} / SAPILUME_GLOBAL_V1_0001_TO_${migrationMax} / ${manifest.connector_contract}`;
 }
 
 function addError(errors, condition, message) {
@@ -25,13 +123,38 @@ export function validateP2Standing(snapshot) {
   const migrationMax = migrationMatch ? Number(migrationMatch[1]) : undefined;
   const connectorMatch = manifest.connector_contract?.match(CONNECTOR);
   const connectorVersion = connectorMatch ? Number(connectorMatch[1]) : undefined;
+  const reliability = manifest.p2_06_reliability === undefined
+    ? undefined
+    : reliabilitySummary(manifest.p2_06_reliability);
   const canonicalStanding = canonicalStandingFromManifest(manifest);
 
-  addError(errors, manifest.next_slice === 'NEXT_SLICE_NOT_STARTED', 'manifest next_slice is stale');
-  addError(errors, manifest.phase?.includes(manifest.current_slice), 'manifest phase does not project current_slice');
+  if (manifest.p2_06_reliability === undefined) {
+    addError(errors, manifest.next_slice === 'NEXT_SLICE_NOT_STARTED', 'manifest next_slice is stale');
+  } else {
+    addError(errors, reliability !== null, 'manifest reliability matrix is invalid');
+    if (reliability !== null) {
+      addError(
+        errors,
+        manifest.current_slice === reliability.currentSlice,
+        'manifest current_slice does not project the reliability matrix',
+      );
+      addError(
+        errors,
+        manifest.next_slice === reliability.nextSlice,
+        'manifest next_slice does not project the reliability matrix',
+      );
+      addError(
+        errors,
+        reliability.migrationMaximums.includes(migrationMax),
+        'active migrations do not match the reliability matrix milestone',
+      );
+    }
+  }
+  const projectedCurrentSlice = reliability?.currentSlice ?? manifest.current_slice;
+  addError(errors, manifest.phase?.includes(projectedCurrentSlice), 'manifest phase does not project current_slice');
   addError(
     errors,
-    manifest.product_source?.includes(manifest.current_slice),
+    manifest.product_source?.includes(projectedCurrentSlice),
     'manifest product_source does not project current_slice',
   );
   addError(errors, migrationMax !== undefined, 'manifest migration range is invalid');

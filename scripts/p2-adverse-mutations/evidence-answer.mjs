@@ -112,7 +112,7 @@ export const mutations = [
   },
   {
     name: 'HTTP cancellation observes disconnect after the request body completes',
-    target: 'apps/core/src/adapters/loopback-http/server.ts',
+    target: 'apps/core/src/adapters/loopback-http/application-admission.ts',
     search: "    reply.raw.once('close', onDisconnected);",
     replacement: '    void onDisconnected;',
     suite: 'src/adapters/loopback-http/context-routes.test.ts',

@@ -2,7 +2,42 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（当前 P2 详细设计、实施计划与完整执行交接），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_06A_PLATFORM_OWNER_CONVERGENCE_CLOSED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`。该投影由 `pnpm check:p2-standing` 与蓝图 manifest、实际产品 HEAD、migration 文件和 Connector 常量交叉校验。
+> 当前 standing：`P2_06C_PORTABLE_ARCHIVE_EXPORT_LOCAL_VERIFIED / P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0029 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
+
+## P2-06C：Portable archive export
+
+standing：`LOCAL_VERIFIED`。用户于 2026-08-18 明确授权按 C → E → D → F → G → H → I 实施；本切片完成 portable archive export、独立 reopen verification、取消/过期/崩溃恢复、publish-intent/cleanup、Control Center 和 migration `0029`。只实现 C 的 export consumer，没有 restore 生产入口或占位路径。P2-06B 的 Windows remote/real evidence 仍独立 pending，统一由 I 汇总。
+
+### 交付与 owner 收敛
+
+- `DataLifecycle` 是 durable portable operation、cut、pin、expiry 与 cleanup 的唯一业务 owner；四个 Module 只通过各自 export port 提供 owner facts/records，build-time registry 不持状态、不跨 Module 任意查表。
+- `ApplicationAdmissionGate` 是 listener 开放后 READ/MUTATION 与 transient mutation-exclusive 的唯一 admission owner。HTTP mutation、CAPTURE/MODEL/MAINTENANCE claim 和 SessionEnd observation 都进入同一 denominator；cut 只在七类既有 writer 排空后提交 O(1) identity/digest/count CAS，snapshot 与 O(n) pin 不占停写窗口。
+- SAPPA01 v1 使用 SCJ1、逐帧 AEAD、冻结 scrypt/HKDF 合同、≤1 MiB frame 与独立 reader；原始 installation/registration/native session/path/stable origin 只在内存 alias 阶段出现，归档、日志和 receipt 均不保存这些身份。writer/reader 每帧显式让出 application event loop，使真实 HTTP cancel 可达且不引入队列或第二调度 owner。
+- scratch leaf 与外部目标 leaf 均在首次写入前由 native no-follow owner 持久绑定；发布使用共享 `publishRegularFileNoFollow`，不存在目录型 export publisher、覆盖分支或路径猜测。startup recovery、maintenance expiry、`CLEANUP_PENDING` 和 SAPBK02 replacement 都只消费同一 durable operation/scratch truth。
+- UI 展示完整 preview facts、进度、取消、终态与无障碍状态；真实浏览器用例分别证明成功路径和 ENCRYPTING 中即时取消后零 publication。
+
+### 完整发现批次与共同根因修复
+
+审核先冻结全部语义、安全、性能、UI、测试与工具链分母，再按共同根因一次修复：writer admission 过晚、scratch/target durable bind 过晚、detached export 未纳入 shutdown drain、maintenance 未执行 expiry、SAPBK02 replacement 未结算外部 portable resource、operation 时间可能回退、reader recovery 的外部 scratch 不可恢复、格式循环阻塞事件循环、pin/recovery 查询计划退化、public UI terminal/reconciliation 事实不完整、mutation 指向非 canonical owner、source alias 缺项、性能 runner 漏注入 clock、测试所谓 cancel 实际等待成功，以及 POSIX process fixture 在完整 mutation 负载下的测试预算过窄。修复均落在 canonical owner 或诚实测试本身；没有降低断言、扩大产品超时/性能阈值、增加 fallback/wrapper/allowlist。
+
+### 同切片删除与归零
+
+- async codec handoff/queue、restore throw/no-op placeholder、portable process-local truth、第二 publisher、兼容读写、跨 Module 任意 SQL：生产搜索与结构门归零。
+- 被替代的 READ-only quiescence 语义已原位收敛为 application admission；旧名只保留文件路径以避免无价值移动，不存在第二实现或转发 wrapper。
+- 旧 Node/native prebuild 回落与漂移 PATH runtime 被删除；正式 C gate 只接受发布的 Node 24.19.0 / pnpm 10.30.3 receipt 和显式校验过的 Node archive headers。
+- `.github/workflows` 在 C 中零改动；Windows x64/ARM64 remote 与真实 Windows 证据留给 I，不以本地测试冒充。
+
+### 最终门禁（同一工作树）
+
+- `pnpm test:p2-portable`（锁定 runtime）：Core 31 files / 152 tests、Control Center targeted 9 tests、Chromium 5/5、portable mutations 6/6、toolchain inverse 16/16，PASS。
+- `pnpm test`：Core 197 files / 1086 tests（9 个显式 real/Windows skip），Control Center 38 files / 158 tests，六个 connector 与 bridge 全绿。
+- `pnpm check:p1-global-invariants`：静态 22/22、P2 adverse behavior 129 executable files、165/165 mutations killed；`sccs=[]`、`largeFiles=[]`、`focusedRuntimeDependencies=[]`。
+- `pnpm typecheck`、`pnpm check:p2-standing`、`git diff --check`：PASS。
+- 第二次锁定性能复跑：scrypt p95 `183.132333 ms`、peak RSS `187269120` bytes；1 GiB/8 GiB stream peak RSS `54312960`/`61292544` bytes；1000 canonical items cut p95/p99 `63.645125`/`64.988667 ms`，accepted-write drain p95/p99 `0.003542`/`0.013375 ms`，完整 writer→独立 reader round-trip `1174.466791 ms`，peak RSS `482803712` bytes（阈值 `536870912`），全部 PASS。阈值未调整。
+
+未读取真实用户内容，未触碰当前 Agent profile/hook/plugin/MCP、LaunchAgent/Keychain/Windows startup，未执行 actual reset、macOS-real、Windows-real、cutover、release 或 push。
+
+原生addon构建暴露的根因已在canonical toolchain contract原位修复：绝不发布headers；只接受显式、按同一artifact合同验证的Node runtime archive，安全抽取私有的build-only `include/node/**`并把它传给锁定node-gyp；缺archive或任何cache/联网回落均fail closed。这些临时headers和archive不进入runtime root、receipt或inventory。
 
 ## P2-06B：Windows Core lifecycle
 

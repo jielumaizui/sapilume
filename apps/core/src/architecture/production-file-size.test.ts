@@ -38,8 +38,8 @@ const VALIDATION_RATCHETS = new Map<string, { lines: number; reason: string }>([
     reason: 'one browser cognition loop proves import, model, workshop, MOC, context and deletion as one journey',
   }],
   ['apps/core/src/composition/export-composer.test.ts', {
-    lines: 983,
-    reason: 'one export state machine matrix shares staging, cancellation, publication and recovery fixtures',
+    lines: 995,
+    reason: 'one export state machine matrix shares staging, cancellation, native file ownership, publication and recovery fixtures',
   }],
   ['apps/core/src/composition/installer.test.ts', {
     lines: 920,

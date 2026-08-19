@@ -41,8 +41,10 @@ const snapshot = {
     currentArchitectureDecision: readBlueprint('00-入口与当前架构/2026-08-10-Sapilume-P1重构重启与旧GCS-01退役裁决-v1.md'),
     domainLanguage: readBlueprint('CONTEXT.md'),
     currentDesign: readBlueprint('02-P2详细设计/2026-08-17-Sapilume-P2可信认知与本地可靠性详细设计-v5.md'),
+    fullV1ReliabilityDesign: readBlueprint('02-P2详细设计/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性详细设计-v1.md'),
     currentPlan: readBlueprint('03-P2实施计划/2026-08-17-Sapilume-P2可信认知与本地可靠性实施计划-v5.md'),
     p2ExecutionHandoff: readBlueprint('03-P2实施计划/2026-08-17-Sapilume-P2完整执行交接-v3.md'),
+    fullV1ReliabilityPlan: readBlueprint('03-P2实施计划/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性实施计划-v1.md'),
   },
   historicalDocuments: {
     fullDesign: readBlueprint('01-完整系统设计/2026-08-04-Sapilume完整系统设计-v1.md'),

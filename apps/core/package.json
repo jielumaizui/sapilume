@@ -66,6 +66,10 @@
     "./control-center/exports-contract": {
       "types": "./src/adapters/loopback-http/contracts/exports.ts",
       "import": "./dist/adapters/loopback-http/contracts/exports.js"
+    },
+    "./control-center/portable-archive-contract": {
+      "types": "./src/adapters/loopback-http/contracts/portable-archive.ts",
+      "import": "./dist/adapters/loopback-http/contracts/portable-archive.js"
     }
   },
   "scripts": {
@@ -78,7 +82,7 @@
     "@fastify/multipart": "^9.4.0",
     "@sapilume/agent-connector-bridge": "workspace:*",
     "@sapilume/contracts": "workspace:*",
-    "better-sqlite3": "^12.4.1",
+    "better-sqlite3": "13.0.3",
     "fast-xml-parser": "5.10.1",
     "fastify": "^5.6.2",
     "jszip": "3.10.1",

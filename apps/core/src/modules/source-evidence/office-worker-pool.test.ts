@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OfficeParseWorkerPool } from './office-worker-pool.js';
+import { officeWorkerLaunch } from './office-worker-sandbox.js';
 import {
   SourceFileImportInvalid,
   SourceFileImportUnsupported,
@@ -87,8 +88,11 @@ describe('Office parse worker pool', () => {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 
     expect(failure).toBeInstanceOf(SourceFileImportInvalid);
-    expect((failure as Error).message).toContain(
-      'tcp=denied;udp=denied;dns=denied;read=denied;write=denied;symlink=denied',
+    const launch = officeWorkerLaunch(workerEntryPath, tempDir, 128);
+    expect(launch.execArgv.join('\u0000')).not.toContain('--allow-net');
+    if (process.platform === 'darwin') expect(launch.execArgv.join('\u0000')).toContain('(deny network*)');
+    expect((failure as Error).message).toMatch(
+      /tcp=denied;udp=denied;dns=(?:denied|error:ENOTFOUND);read=denied;write=denied;symlink=denied/u,
     );
     expect(connections).toBe(0);
     expect(existsSync(outsideWrite)).toBe(false);

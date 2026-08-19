@@ -5,6 +5,10 @@ import {
   type OwnerWorkParticipant,
 } from './owner-work-contract.js';
 import type { OwnerWorkRegistry } from './owner-work-registry.js';
+import type {
+  ApplicationAdmissionGate,
+  ApplicationExclusiveAdmission,
+} from '../request-quiescence.js';
 
 export interface OwnerWorkLaneConfig {
   /** Max claims per participant per pass; MAINTENANCE claims them one at a time. */
@@ -15,6 +19,8 @@ export interface OwnerWorkLaneConfig {
 export interface RunDueNowOptions {
   /** Restricts a foreground pass without changing the independently polled lanes. */
   readonly lanes?: readonly OwnerWorkLane[];
+  /** Gate-issued capability for owner work that belongs to a live exclusive operation. */
+  readonly inheritedExclusive?: ApplicationExclusiveAdmission;
 }
 
 export class OwnerWorkClaimInvalid extends Error {
@@ -41,10 +47,14 @@ export class DurableWorkRunner {
   private readonly laneFailureActive = new Set<OwnerWorkLane>();
   /** Ticks already admitted by a timer; shutdown waits for this exact set. */
   private readonly activeTicks = new Set<Promise<void>>();
+  /** Foreground passes are also writer admission and must drain before a cut. */
+  private readonly activeForegroundPasses = new Set<Promise<number>>();
+  private claimAdmissionSuspended = false;
 
   constructor(
     private readonly dependencies: {
       registry: OwnerWorkRegistry;
+      admissionGate: ApplicationAdmissionGate;
       lanes: Readonly<Record<OwnerWorkLane, OwnerWorkLaneConfig>>;
       onUnexpectedFailure: (lane: OwnerWorkLane, errorCode: string) => void;
     },
@@ -73,10 +83,47 @@ export class DurableWorkRunner {
 
   /** Runs one foreground pass. Returns the number of claims attempted. */
   async runDueNow(options: RunDueNowOptions = {}): Promise<number> {
+    if (this.claimAdmissionSuspended) return 0;
+    const pass = this.runDueNowInternal(options);
+    this.activeForegroundPasses.add(pass);
+    try {
+      return await pass;
+    } finally {
+      this.activeForegroundPasses.delete(pass);
+    }
+  }
+
+  /**
+   * Stops new durable-work claims and drains all claims that were already
+   * admitted. Portable cuts use this before their short mutation-exclusive
+   * section; the runner remains the sole scheduler and claim owner.
+   */
+  async withClaimsSuspended<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.claimAdmissionSuspended) {
+      throw new Error('durable work claim admission is already suspended');
+    }
+    this.claimAdmissionSuspended = true;
+    try {
+      await Promise.all([...this.activeTicks, ...this.activeForegroundPasses]);
+      return await operation();
+    } finally {
+      this.claimAdmissionSuspended = false;
+      for (const [lane, controller] of this.controllers) {
+        this.startTick(lane, controller);
+      }
+    }
+  }
+
+  private async runDueNowInternal(options: RunDueNowOptions): Promise<number> {
     let attempted = 0;
     const lanes = options.lanes ?? OWNER_WORK_LANES;
     for (const lane of lanes) {
-      attempted += await this.runLanePass(lane, new AbortController().signal);
+      if (this.claimAdmissionSuspended) break;
+      attempted += await this.runLanePass(
+        lane,
+        new AbortController().signal,
+        options.inheritedExclusive,
+      );
     }
     return attempted;
   }
@@ -122,7 +169,11 @@ export class DurableWorkRunner {
   }
 
   private startTick(lane: OwnerWorkLane, controller: AbortController): void {
-    if (controller.signal.aborted || this.controllers.get(lane) !== controller) {
+    if (
+      this.claimAdmissionSuspended ||
+      controller.signal.aborted ||
+      this.controllers.get(lane) !== controller
+    ) {
       return;
     }
     const tick = this.tick(lane, controller.signal);
@@ -139,7 +190,7 @@ export class DurableWorkRunner {
     }
     this.laneBusy.add(lane);
     try {
-      while (!signal.aborted) {
+      while (!signal.aborted && !this.claimAdmissionSuspended) {
         const passAttempted = await this.runLanePass(lane, signal);
         this.laneFailureActive.delete(lane);
         if (passAttempted === 0 || signal.aborted) break;
@@ -161,22 +212,33 @@ export class DurableWorkRunner {
     }
   }
 
-  private async runLanePass(lane: OwnerWorkLane, signal: AbortSignal): Promise<number> {
+  private async runLanePass(
+    lane: OwnerWorkLane,
+    signal: AbortSignal,
+    inheritedExclusive?: ApplicationExclusiveAdmission,
+  ): Promise<number> {
+    if (this.claimAdmissionSuspended) return 0;
     const config = this.dependencies.lanes[lane];
     let attempted = 0;
     let structuralFailure: unknown = null;
     for (const participant of this.dependencies.registry.participantsForLane(lane)) {
-      if (signal.aborted) {
+      if (signal.aborted || this.claimAdmissionSuspended) {
         break;
       }
       try {
         attempted += lane === 'MAINTENANCE'
-          ? await this.runMaintenanceQuantum(participant, signal, config.claimLimit)
+          ? await this.runMaintenanceQuantum(
+              participant,
+              signal,
+              config.claimLimit,
+              inheritedExclusive,
+            )
           : await this.executeClaims(
               participant,
               this.claimDue(participant, Date.now(), config.claimLimit),
               signal,
               config.concurrency,
+              inheritedExclusive,
             );
       } catch (error) {
         // A structurally broken participant is contained to its own claim
@@ -202,9 +264,10 @@ export class DurableWorkRunner {
     participant: OwnerWorkParticipant,
     signal: AbortSignal,
     quantum: number,
+    inheritedExclusive?: ApplicationExclusiveAdmission,
   ): Promise<number> {
     let attempted = 0;
-    while (attempted < quantum && !signal.aborted) {
+    while (attempted < quantum && !signal.aborted && !this.claimAdmissionSuspended) {
       const claims = this.claimDue(participant, Date.now(), 1);
       if (claims.length > 1) {
         throw new Error('MAINTENANCE_PARTICIPANT_PRECLAIMED_WORK');
@@ -213,7 +276,7 @@ export class DurableWorkRunner {
       // Claim and apply are separate owner transactions. Yield exactly at
       // their boundary so HTTP remains responsive without switching owners.
       await new Promise<void>((resolveYield) => setImmediate(resolveYield));
-      attempted += await this.executeClaims(participant, claims, signal, 1);
+      attempted += await this.executeClaims(participant, claims, signal, 1, inheritedExclusive);
       if (attempted < quantum && !signal.aborted) {
         await new Promise<void>((resolveYield) => setImmediate(resolveYield));
       }
@@ -226,6 +289,7 @@ export class DurableWorkRunner {
     claims: readonly OwnerWorkClaim[],
     signal: AbortSignal,
     concurrency: number,
+    inheritedExclusive?: ApplicationExclusiveAdmission,
   ): Promise<number> {
     let attempted = 0;
     let index = 0;
@@ -236,7 +300,16 @@ export class DurableWorkRunner {
           const claim = claims[index] as OwnerWorkClaim;
           index += 1;
           attempted += 1;
+          const leaseId = `durable-work:${participant.participantId}:${claim.claimToken}`;
+          let admitted = false;
           try {
+            await this.dependencies.admissionGate.enter(
+              leaseId,
+              'MUTATION',
+              signal,
+              inheritedExclusive,
+            );
+            admitted = true;
             await participant.executeClaim(claim, signal);
             // Owner maintenance is synchronous SQLite work today. Yielding
             // between claims preserves its owner-local state machine while
@@ -253,6 +326,8 @@ export class DurableWorkRunner {
             } catch (failureError) {
               this.reportFailure(participant.lane, this.errorCode(failureError));
             }
+          } finally {
+            if (admitted) this.dependencies.admissionGate.leave(leaseId);
           }
         }
       },

@@ -16,7 +16,10 @@ import type { GlobalDiscoveryReadModel } from '../../support/read-models/global-
 import type { CognitionLexicalIndex } from '../../support/lexical-index/cognition-lexical-index.js';
 import type { ContextPort } from '../../modules/context/context-contract.js';
 import type { CognitionVectorGeneration } from '../../modules/context/cognition-vector-generation.js';
-import type { RequestQuiescenceGate } from '../../support/request-quiescence.js';
+import type {
+  ApplicationAdmissionGate,
+  ApplicationExclusiveAdmission,
+} from '../../support/request-quiescence.js';
 import type { SessionEndWatcher } from '../codex/codex-session-end-watcher.js';
 import type { LocalAgentGateway } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
 import type { CodexAgentAdapter } from '../codex/codex-agent-adapter.js';
@@ -34,6 +37,7 @@ import type { ConfigurationCatalog } from '../../application/configuration-catal
 import type { ModelProfileService } from '../../application/model-profiles.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { HumanReadableExportCoordinator } from '../../composition/export-composer.js';
+import type { PortableArchiveExportCoordinator } from '../../composition/portable-archive-export.js';
 
 /** Backup/restore use cases wired by the one composition root. */
 export interface BackupRestoreRoutes {
@@ -41,7 +45,9 @@ export interface BackupRestoreRoutes {
   create(input: { destinationPath?: string | undefined }): Promise<BackupCreateResponse>;
   restore(
     input: { path: string },
-    runExclusive: <T>(operation: () => Promise<T>) => Promise<T>,
+    runExclusive: <T>(
+      operation: (admission: ApplicationExclusiveAdmission) => Promise<T>,
+    ) => Promise<T>,
   ): Promise<{
     restored: true;
     backup: BackupRestorePreview;
@@ -76,6 +82,7 @@ export interface ControlCenterServerOptions {
   sourceDeletionCommands: SourceDeletionCommandCoordinator;
   sourceDirectorySync: SourceDirectorySyncService;
   humanReadableExport: HumanReadableExportCoordinator;
+  portableArchive: PortableArchiveExportCoordinator;
   sourceEvidence: SourceEvidence;
   cognition: Cognition;
   cognitionQuality: CognitionQuality;
@@ -101,5 +108,6 @@ export interface ControlCenterServerOptions {
   commandRouter: ApplicationCommandRouter;
   sessionEndWatcher: Pick<SessionEndWatcher, 'register' | 'cancel'>;
   transaction<T>(operation: () => T): T;
-  requestGate?: RequestQuiescenceGate | undefined;
+  /** The composition root's one application-wide writer admission owner. */
+  admissionGate: ApplicationAdmissionGate;
 }

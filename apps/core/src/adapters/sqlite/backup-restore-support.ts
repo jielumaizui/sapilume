@@ -6,6 +6,7 @@ import {
   GLOBAL_SCHEMA_PAYLOAD_KIND,
 } from './migrations.js';
 import type { SqliteDatabase, SqliteValue } from './database.js';
+import { discardRestoredPortableArchiveOperations } from './portable-archive-operation-repository.js';
 
 interface SchemaMetadata {
   schema_family: string;
@@ -336,6 +337,9 @@ function reconcileCredentialCleanups(
 }
 
 function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): void {
+  // SAPBK02 carries SQLite owner truth, not the external plaintext scratch
+  // files bound to portable operations. Such rows cannot survive a restore.
+  discardRestoredPortableArchiveOperations(db);
   db.run(`UPDATE se_connector_inbox SET status='discarded', payload=NULL, processed_at_ms=?,
     claim_token=NULL, claimed_at_ms=NULL, lease_until_ms=NULL, last_error_code='DISCARDED_BY_RESTORE'
     WHERE status IN ('accepted','running','retry_wait')`, now);

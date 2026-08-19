@@ -196,6 +196,18 @@ describe('online backup/restore through the loopback API', () => {
     expect(await sourceStatus(session, beforeBackup)).toBe(200);
     expect(await sourceStatus(session, afterBackup)).toBe(200);
 
+    const portablePreview = await http(
+      'POST',
+      `${session.base}/api/v1/portable-archives/preview`,
+      session.headers,
+      '{}',
+    );
+    expect(portablePreview.status).toBe(200);
+    const portableOperationId = (JSON.parse(portablePreview.body) as { preview: { operationId: string } })
+      .preview.operationId;
+    const portableScratch = join(dataDir, '.sapilume-portable-scratch', portableOperationId);
+    expect(existsSync(portableScratch)).toBe(true);
+
     const restored = await http(
       'POST',
       `${session.base}/api/v1/backup/restore`,
@@ -209,6 +221,7 @@ describe('online backup/restore through the loopback API', () => {
       session: { sessionToken: string; csrfToken: string };
     };
     expect(restoreBody.backup.inventory.sources).toBe(1);
+    expect(existsSync(portableScratch)).toBe(false);
 
     // Archive session credentials never become current authority. Publication
     // invalidates the old session and returns a fresh explicit bearer/CSRF pair.

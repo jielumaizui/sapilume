@@ -15,6 +15,46 @@ interface SecureNativeFiles {
   replaceFile(path: string, content: string): void;
   createFileIfMissingOrExact(path: string, content: string): boolean;
   removeFileIfExact(path: string, content: string): void;
+  describeDirectory(path: string, ownerOnly: boolean): NativeDirectoryIdentity;
+  describePublishDirectory(path: string): NativeDirectoryIdentity;
+  ensureOwnerOnlyDirectory(path: string): NativeDirectoryIdentity;
+  createOwnerOnlyDirectory(parentPath: string, dev: bigint, ino: bigint, leafName: string): NativeDirectoryIdentity;
+  ensureOwnerOnlyScratchDirectory(path: string): NativeDirectoryIdentity;
+  createOwnerOnlyScratchDirectory(parentPath: string, dev: bigint, ino: bigint, leafName: string): NativeDirectoryIdentity;
+  describeOwnerOnlyScratchDirectory(path: string): NativeDirectoryIdentity;
+  describeOwnerOnlyRegularFile(path: string, requireSingleLink: boolean): NativeRegularFileIdentity;
+  createOwnerOnlyRegularFile(parentPath: string, dev: bigint, ino: bigint, leafName: string): number;
+  createOwnerOnlyScratchRegularFile(parentPath: string, dev: bigint, ino: bigint, leafName: string): number;
+  stabilizeOwnerOnlyScratchRegularFile(path: string, requireSingleLink: boolean): NativeRegularFileIdentity;
+  openOwnerOnlyRegularFile(
+    path: string,
+    dev: bigint,
+    ino: bigint,
+    size: number,
+    mtimeNs: bigint,
+    requireSingleLink: boolean,
+  ): number;
+  removeOwnerOnlyRegularFile(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint): void;
+  ownerOnlyLeafIsAbsent(path: string, dev: bigint, ino: bigint): boolean;
+  publishOwnerOnlyRegularFile(
+    stagingPath: string,
+    destinationPath: string,
+    dev: bigint,
+    ino: bigint,
+    size: number,
+    mtimeNs: bigint,
+    parentDev: bigint,
+    parentIno: bigint,
+  ): NativeRegularFileIdentity;
+  availableBytes(path: string): bigint;
+  ownerOnlyDirectoryEntries(path: string, maxEntries: number): readonly string[];
+  ownerOnlyScratchDirectoryEntries(path: string, maxEntries: number): readonly string[];
+  syncDirectory(path: string): void;
+  syncRegularFile(path: string): void;
+  removeOwnerOnlyDirectory(path: string, dev: bigint, ino: bigint, parentDev: bigint, parentIno: bigint): void;
+  removeOwnerOnlyScratchDirectory(path: string, dev: bigint, ino: bigint, parentDev: bigint, parentIno: bigint): void;
+  sealWindowsOwnerOnlyPath(path: string, directory: boolean): void;
+  assertWindowsOwnerOnlyPath(path: string, directory: boolean): void;
   readWindowsCredential(targetName: string): string | null;
   createWindowsCredential(targetName: string, secret: string): void;
   deleteWindowsCredential(targetName: string): void;
@@ -58,6 +98,17 @@ interface SecureNativeFiles {
     workingDirectory: string,
     metadata: string,
   ): void;
+}
+
+export interface NativeDirectoryIdentity {
+  readonly path: string;
+  readonly dev: bigint;
+  readonly ino: bigint;
+}
+
+export interface NativeRegularFileIdentity extends NativeDirectoryIdentity {
+  readonly size: number;
+  readonly mtimeNs: bigint;
 }
 
 export interface WindowsCoreTaskRecord {

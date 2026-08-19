@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：P2-06A 平台 owner 收敛已闭合。当前六个公开 native adapter（Codex、Claude Code、OpenCode、Hermes、Cline、OpenClaw）以 build-time registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner；通用 install lifecycle port 不泄漏 macOS 实现，macOS Core service 的定义、文件边界与 `launchctl` 只在一个原生 owner；`AgentTypeId` 与 registry 保持开放，未来新增 Agent 必须同一纵切交付真实 adapter、原始 history owner、版本/平台证据和完整 contract tests。当前 standing：`P2_06A_PLATFORM_OWNER_CONVERGENCE_CLOSED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`，下一依赖切片是 P2-06B：Windows 整机 Core lifecycle；不得用 macOS 命令、wrapper 或 fallback 假装已实现。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
+> 当前活动状态：P2-06C portable archive export 已完成本地实现与完整门禁。当前 standing：`P2_06C_PORTABLE_ARCHIVE_EXPORT_LOCAL_VERIFIED / P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0029 / CONNECTOR_V14`；实施顺序固定为 C → E → D → F → G → H → I。P2-06B 的 Windows x64/ARM64 remote 与真实 Windows 证据仍 pending，统一留到 I，不阻塞 C—H 本地切片。当前六个公开 native adapter（Codex、Claude Code、OpenCode、Hermes、Cline、OpenClaw）以 build-time registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner；通用 install lifecycle port 不泄漏 macOS 实现，macOS Core service 的定义、文件边界与 `launchctl` 只在一个原生 owner；`AgentTypeId` 与 registry 保持开放，未来新增 Agent 必须同一纵切交付真实 adapter、原始 history owner、版本/平台证据和完整 contract tests。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
 
 ## 权威输入
 
@@ -17,7 +17,7 @@
 
 ## 当前实施边界
 
-- P2 产品实施已恢复并按 v5 计划推进：当前 catalog 是六个已实现 adapter 的精确目录，未来新增仍通过开放 `AgentTypeId`、evidenced descriptor 与独立 adapter 纵切完成。普通 Core 测试的所有 Agent probe 只从单一显式 absent test owner 取得，不得回落读取开发者 profile。P2-05 的 native adapter 都保持单一路径，P2-06A 已把 macOS Core service 与 bridge wake-up 收敛为一个原生 owner；Windows remote CI 已写入但真实 Windows 验收仍 pending。下一依赖切片为 P2-06B 的整体 Windows Core lifecycle。每个问题先冻结完整分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
+- P2 产品实施按固定 C → E → D → F → G → H → I 推进：当前 C 负责 portable archive export 与其 admission/cut/pin/SCJ1/toolchain 分母；普通 Core 测试的所有 Agent probe 只从单一显式 absent test owner 取得，不得回落读取开发者 profile。P2-05 native adapter 都保持单一路径，P2-06A 已把 macOS Core service 与 bridge wake-up 收敛为一个原生 owner；P2-06B Windows remote CI 已写入但真实 Windows 验收仍 pending，并由 I 汇总。每个问题先冻结完整分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
 - v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
 - 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。
 - 旧 P1-F0/F1 已完成记录只作能力与回归分母，见 `docs/f1-execution-record.md`；不是当前 schema 或治理入口。

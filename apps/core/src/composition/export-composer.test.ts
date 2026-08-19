@@ -81,12 +81,6 @@ vi.mock('node:fs', async (importOriginal) => {
       }
       return result;
     }) as typeof original.readFileSync,
-    statfsSync: ((...args: Parameters<typeof original.statfsSync>) => {
-      const result = (original.statfsSync as (...inner: unknown[]) => { bavail: number; bsize: number })(
-        ...(args as unknown[]),
-      );
-      return fsFaults.lowDisk ? { ...result, bavail: 1, bsize: 1 } : result;
-    }) as typeof original.statfsSync,
     writeFileSync: ((...args: Parameters<typeof original.writeFileSync>) => {
       const target = typeof args[0] === 'string' ? args[0] : '';
       if (fsFaults.enospcOnStagingWrite && target.includes('.sapilume-export-')) {
@@ -106,13 +100,31 @@ vi.mock('node:fs', async (importOriginal) => {
       }
       return original.renameSync(...args);
     }) as typeof original.renameSync,
-    fsyncSync: ((...args: Parameters<typeof original.fsyncSync>) => {
-      if (fsFaults.publishFsyncFailure && fsFaults.publishRenameSeen && !fsFaults.publishFsyncThrown) {
-        fsFaults.publishFsyncThrown = true;
-        throw new Error('synthetic publish fsync failure');
-      }
-      return original.fsyncSync(...args);
-    }) as typeof original.fsyncSync,
+  };
+});
+
+// Filesystem truth moved to the native owner.  These faults therefore target
+// that one owner directly instead of reviving the replaced Node fs path.
+vi.mock('@sapilume/agent-connector-bridge/secure-native-files', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@sapilume/agent-connector-bridge/secure-native-files')>();
+  const native = Object.create(original.secureNativeFiles) as typeof original.secureNativeFiles;
+  Object.defineProperties(native, {
+    availableBytes: {
+      value: (path: string): bigint => fsFaults.lowDisk ? 0n : original.secureNativeFiles.availableBytes(path),
+    },
+    syncDirectory: {
+      value: (path: string): void => {
+        if (fsFaults.publishFsyncFailure && fsFaults.publishRenameSeen && !fsFaults.publishFsyncThrown) {
+          fsFaults.publishFsyncThrown = true;
+          throw new Error('synthetic publish fsync failure');
+        }
+        original.secureNativeFiles.syncDirectory(path);
+      },
+    },
+  });
+  return {
+    ...original,
+    secureNativeFiles: native,
   };
 });
 

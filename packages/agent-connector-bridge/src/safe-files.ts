@@ -104,3 +104,21 @@ export function removeUtf8RegularFileIfExact(path: string, content: string): voi
     translateNativePathError(error, path);
   }
 }
+
+/** Applies the fixed protected DACL only after native code proves current-user ownership. */
+export function sealWindowsOwnerOnlyPath(path: string, directory: boolean): void {
+  try {
+    secureNativeFiles.sealWindowsOwnerOnlyPath(path, directory);
+  } catch (error) {
+    translateNativePathError(error, path);
+  }
+}
+
+/** Verifies the exact protected DACL without weakening or repairing an existing path. */
+export function assertWindowsOwnerOnlyPath(path: string, directory: boolean): void {
+  try {
+    secureNativeFiles.assertWindowsOwnerOnlyPath(path, directory);
+  } catch (error) {
+    translateNativePathError(error, path);
+  }
+}

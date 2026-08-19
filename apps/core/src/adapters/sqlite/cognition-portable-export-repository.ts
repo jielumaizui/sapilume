@@ -1,0 +1,330 @@
+import {
+  type CognitionPortableExportReadPort,
+  type PortableCognitionCollectionEdgeRecord,
+  type PortableCognitionCollectionItemRecord,
+  type PortableCognitionCollectionRecord,
+  type PortableCognitionOriginFact,
+  type PortableCognitionRecord,
+  type PortableCognitionRelationRecord,
+  type PortableCognitionRevisionEvidenceRecord,
+  type PortableCognitionRevisionParentRecord,
+  type PortableCognitionRevisionRecord,
+  type PortableCognitionTopicMembershipRecord,
+  type PortableCognitionTopicRecord,
+} from '../../modules/cognition/portable-export-contract.js';
+import { CognitionAssertionSchema, CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
+import {
+  AllowedInfluenceSchema,
+  ApplicabilityProfileSchema,
+  CognitionRelationTypeSchema,
+  CognitionTypeSchema,
+} from '../../modules/cognition/cognition-domain-contract.js';
+import { temporalValidityFromRow } from './cognition-temporal-columns.js';
+import type { SqliteDatabase } from './database.js';
+
+const MAX_RECORD_TEXT_BYTES = 16 * 1024 * 1024;
+
+function validNonnegative(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function validPositive(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 1;
+}
+
+function boundedText(value: string, maximum = MAX_RECORD_TEXT_BYTES): boolean {
+  const bytes = Buffer.byteLength(value, 'utf8');
+  return bytes >= 1 && bytes <= maximum;
+}
+
+function rawJsonMatches(value: string, schema: { safeParse(input: unknown): { success: boolean } }): boolean {
+  try {
+    return schema.safeParse(JSON.parse(value)).success;
+  } catch {
+    return false;
+  }
+}
+
+function safeUncertainty(value: number): boolean {
+  return Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+function validCognitionLifecycle(value: string): value is PortableCognitionRecord['lifecycleState'] {
+  return value === 'ACTIVE' || value === 'WITHDRAWN';
+}
+
+/** SQLite snapshot reader for the exact canonical Cognition export domain. */
+export class SqliteCognitionPortableExportRepository implements CognitionPortableExportReadPort {
+  constructor(private readonly db: SqliteDatabase) {}
+
+  *originFacts(): Iterable<PortableCognitionOriginFact> {
+    for (const row of this.db.iterate<{ relation_id: string; operation_id: string; admission_decision_id: string }>(`
+      SELECT relation_id, created_by_operation_id AS operation_id, admission_decision_id
+      FROM cg_relations ORDER BY relation_id COLLATE BINARY
+    `)) {
+      if (
+        !boundedText(row.relation_id, 4096) || !boundedText(row.operation_id, 4096)
+        || !boundedText(row.admission_decision_id, 4096)
+      ) throw new CognitionStateCorrupt();
+      yield {
+        originKind: 'RELATION', primaryId: row.relation_id, operationId: row.operation_id,
+        admissionDecisionId: row.admission_decision_id,
+      };
+    }
+    for (const row of this.db.iterate<{ revision_id: string; operation_id: string }>(`
+      SELECT cognitive_revision_id AS revision_id, created_by_operation_id AS operation_id
+      FROM cg_revisions ORDER BY cognitive_revision_id COLLATE BINARY
+    `)) {
+      if (!boundedText(row.revision_id, 4096) || !boundedText(row.operation_id, 4096)) throw new CognitionStateCorrupt();
+      yield { originKind: 'REVISION', primaryId: row.revision_id, operationId: row.operation_id, admissionDecisionId: null };
+    }
+    for (const row of this.db.iterate<{ topic_id: string; operation_id: string }>(`
+      SELECT topic_id, suggested_by_operation_id AS operation_id
+      FROM cg_topics WHERE suggested_by_operation_id IS NOT NULL
+      ORDER BY topic_id COLLATE BINARY
+    `)) {
+      if (!boundedText(row.topic_id, 4096) || !boundedText(row.operation_id, 4096)) throw new CognitionStateCorrupt();
+      yield { originKind: 'TOPIC', primaryId: row.topic_id, operationId: row.operation_id, admissionDecisionId: null };
+    }
+  }
+
+  *cognitions(): Iterable<PortableCognitionRecord> {
+    for (const row of this.db.iterate<{
+      cognition_id: string;
+      current_revision_id: string | null;
+      lifecycle_state: string;
+      created_at_ms: number;
+      current_statement_utf8_bytes: number | null;
+    }>(`
+      SELECT cognition_id, current_revision_id, lifecycle_state, created_at_ms, current_statement_utf8_bytes
+      FROM cg_cognitions ORDER BY cognition_id COLLATE BINARY
+    `)) {
+      if (
+        !boundedText(row.cognition_id, 4096) || (row.current_revision_id !== null && !boundedText(row.current_revision_id, 4096))
+        || !validCognitionLifecycle(row.lifecycle_state) || !validNonnegative(row.created_at_ms)
+        || (row.current_statement_utf8_bytes !== null && !validPositive(row.current_statement_utf8_bytes))
+        || ((row.current_revision_id === null) !== (row.current_statement_utf8_bytes === null))
+      ) throw new CognitionStateCorrupt();
+      yield {
+        cognitionId: row.cognition_id,
+        currentRevisionId: row.current_revision_id,
+        lifecycleState: row.lifecycle_state,
+        createdAtMs: row.created_at_ms,
+        currentStatementUtf8Bytes: row.current_statement_utf8_bytes,
+      };
+    }
+  }
+
+  *revisions(): Iterable<PortableCognitionRevisionRecord> {
+    for (const row of this.db.iterate<{
+      cognitive_revision_id: string;
+      cognition_id: string;
+      revision_no: number;
+      statement: string;
+      cognition_type: string;
+      applicability_json: string;
+      allowed_influence_json: string;
+      temporal_validity: string;
+      effective_from_ms: number | null;
+      expires_at_ms: number | null;
+      uncertainty: number;
+      assertion_status: string;
+      lifecycle_state: string;
+      created_at_ms: number;
+    }>(`
+      SELECT cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
+             applicability_json, allowed_influence_json, temporal_validity, effective_from_ms,
+             expires_at_ms, uncertainty, assertion_status, lifecycle_state, created_at_ms
+      FROM cg_revisions ORDER BY cognitive_revision_id COLLATE BINARY
+    `)) {
+      if (
+        !boundedText(row.cognitive_revision_id, 4096) || !boundedText(row.cognition_id, 4096)
+        || !validPositive(row.revision_no) || !boundedText(row.statement)
+        || !CognitionTypeSchema.safeParse(row.cognition_type).success
+        || !boundedText(row.applicability_json) || !rawJsonMatches(row.applicability_json, ApplicabilityProfileSchema)
+        || !boundedText(row.allowed_influence_json)
+        || !rawJsonMatches(row.allowed_influence_json, { safeParse: (value) => {
+          const parsed = Array.isArray(value) && value.length > 0
+            && value.every((entry) => AllowedInfluenceSchema.safeParse(entry).success);
+          return { success: parsed };
+        } })
+        || !safeUncertainty(row.uncertainty) || !CognitionAssertionSchema.safeParse(row.assertion_status).success
+        || (row.lifecycle_state !== 'ACTIVE' && row.lifecycle_state !== 'RETRACTED')
+        || !validNonnegative(row.created_at_ms)
+      ) throw new CognitionStateCorrupt();
+      temporalValidityFromRow(row.temporal_validity, row.effective_from_ms, row.expires_at_ms);
+      yield {
+        revisionId: row.cognitive_revision_id,
+        cognitionId: row.cognition_id,
+        revisionNo: row.revision_no,
+        statement: row.statement,
+        cognitionType: row.cognition_type,
+        applicabilityJsonUtf8: row.applicability_json,
+        allowedInfluenceJsonUtf8: row.allowed_influence_json,
+        temporalValidity: row.temporal_validity,
+        effectiveFromMs: row.effective_from_ms,
+        expiresAtMs: row.expires_at_ms,
+        uncertainty: row.uncertainty,
+        assertionStatus: row.assertion_status,
+        lifecycleState: row.lifecycle_state,
+        createdAtMs: row.created_at_ms,
+      };
+    }
+  }
+
+  *revisionParents(): Iterable<PortableCognitionRevisionParentRecord> {
+    for (const row of this.db.iterate<{
+      cognitive_revision_id: string; parent_revision_id: string; relation: string; created_at_ms: number;
+    }>(`
+      SELECT cognitive_revision_id, parent_revision_id, relation, created_at_ms
+      FROM cg_revision_parents
+      ORDER BY cognitive_revision_id COLLATE BINARY, parent_revision_id COLLATE BINARY, relation COLLATE BINARY
+    `)) {
+      if (
+        !boundedText(row.cognitive_revision_id, 4096) || !boundedText(row.parent_revision_id, 4096)
+        || (row.relation !== 'REVISES' && row.relation !== 'MERGES' && row.relation !== 'RETRACTS')
+        || !validNonnegative(row.created_at_ms)
+      ) throw new CognitionStateCorrupt();
+      yield {
+        revisionId: row.cognitive_revision_id, parentRevisionId: row.parent_revision_id,
+        relation: row.relation, createdAtMs: row.created_at_ms,
+      };
+    }
+  }
+
+  *revisionEvidence(): Iterable<PortableCognitionRevisionEvidenceRecord> {
+    for (const row of this.db.iterate<{
+      cognitive_revision_id: string; evidence_span_id: string; source_revision_id: string; link_role: string; ordinal: number;
+    }>(`
+      SELECT cognitive_revision_id, evidence_span_id, source_revision_id, link_role, ordinal
+      FROM cg_revision_evidence
+      ORDER BY cognitive_revision_id COLLATE BINARY, evidence_span_id COLLATE BINARY, link_role COLLATE BINARY
+    `)) {
+      if (
+        !boundedText(row.cognitive_revision_id, 4096) || !boundedText(row.evidence_span_id, 4096)
+        || !boundedText(row.source_revision_id, 4096)
+        || (row.link_role !== 'BASIS' && row.link_role !== 'COMMENT' && row.link_role !== 'CONTEXT' && row.link_role !== 'RELATION')
+        || !validNonnegative(row.ordinal)
+      ) throw new CognitionStateCorrupt();
+      yield {
+        revisionId: row.cognitive_revision_id, evidenceSpanId: row.evidence_span_id,
+        sourceRevisionId: row.source_revision_id, linkRole: row.link_role, ordinal: row.ordinal,
+      };
+    }
+  }
+
+  *relations(): Iterable<PortableCognitionRelationRecord> {
+    for (const row of this.db.iterate<{
+      relation_id: string; from_revision_id: string; to_revision_id: string; relation_type: string;
+      explanation: string | null; lifecycle_state: string; created_at_ms: number;
+    }>(`
+      SELECT relation_id, from_revision_id, to_revision_id, relation_type, explanation, lifecycle_state, created_at_ms
+      FROM cg_relations ORDER BY relation_id COLLATE BINARY
+    `)) {
+      if (
+        !boundedText(row.relation_id, 4096) || !boundedText(row.from_revision_id, 4096)
+        || !boundedText(row.to_revision_id, 4096) || !CognitionRelationTypeSchema.safeParse(row.relation_type).success
+        || (row.explanation !== null && !boundedText(row.explanation))
+        || (row.lifecycle_state !== 'ACTIVE' && row.lifecycle_state !== 'HISTORICAL') || !validNonnegative(row.created_at_ms)
+      ) throw new CognitionStateCorrupt();
+      yield {
+        relationId: row.relation_id, fromRevisionId: row.from_revision_id, toRevisionId: row.to_revision_id,
+        relationType: row.relation_type, explanation: row.explanation,
+        lifecycleState: row.lifecycle_state, createdAtMs: row.created_at_ms,
+      };
+    }
+  }
+
+  *topics(): Iterable<PortableCognitionTopicRecord> {
+    for (const row of this.db.iterate<{
+      topic_id: string; display_name: string; state: string; authorized_by_user_id: string | null;
+      requires_origin_alias: number;
+      created_at_ms: number; updated_at_ms: number;
+    }>(`
+      SELECT topic_id, display_name, state, authorized_by_user_id,
+             CASE WHEN suggested_by_operation_id IS NULL THEN 0 ELSE 1 END AS requires_origin_alias,
+             created_at_ms, updated_at_ms
+      FROM cg_topics ORDER BY topic_id COLLATE BINARY
+    `)) {
+      if (
+        !boundedText(row.topic_id, 4096) || !boundedText(row.display_name, 512)
+        || (row.state !== 'SUGGESTED' && row.state !== 'CONFIRMED' && row.state !== 'CORRECTED')
+        || (row.authorized_by_user_id !== null && !boundedText(row.authorized_by_user_id, 4096))
+        || (row.requires_origin_alias !== 0 && row.requires_origin_alias !== 1)
+        || !validNonnegative(row.created_at_ms) || !validNonnegative(row.updated_at_ms)
+      ) throw new CognitionStateCorrupt();
+      yield {
+        topicId: row.topic_id, displayName: row.display_name, state: row.state,
+        requiresOriginAlias: row.requires_origin_alias === 1,
+        authorizedByUserId: row.authorized_by_user_id, createdAtMs: row.created_at_ms, updatedAtMs: row.updated_at_ms,
+      };
+    }
+  }
+
+  *topicMemberships(): Iterable<PortableCognitionTopicMembershipRecord> {
+    for (const row of this.db.iterate<{
+      membership_seq: number; topic_id: string; cognition_id: string; created_at_ms: number;
+    }>(`
+      SELECT membership_seq, topic_id, cognition_id, created_at_ms
+      FROM cg_topic_memberships ORDER BY membership_seq
+    `)) {
+      if (
+        !validPositive(row.membership_seq) || !boundedText(row.topic_id, 4096)
+        || !boundedText(row.cognition_id, 4096) || !validNonnegative(row.created_at_ms)
+      ) throw new CognitionStateCorrupt();
+      yield { membershipSeq: row.membership_seq, topicId: row.topic_id, cognitionId: row.cognition_id, createdAtMs: row.created_at_ms };
+    }
+  }
+
+  *collections(): Iterable<PortableCognitionCollectionRecord> {
+    for (const row of this.db.iterate<{
+      collection_id: string; display_name: string; authorized_by_user_id: string; created_at_ms: number; updated_at_ms: number;
+    }>(`
+      SELECT collection_id, display_name, authorized_by_user_id, created_at_ms, updated_at_ms
+      FROM cg_collections ORDER BY collection_id COLLATE BINARY
+    `)) {
+      if (
+        !boundedText(row.collection_id, 4096) || !boundedText(row.display_name, 512)
+        || !boundedText(row.authorized_by_user_id, 4096) || !validNonnegative(row.created_at_ms)
+        || !validNonnegative(row.updated_at_ms)
+      ) throw new CognitionStateCorrupt();
+      yield {
+        collectionId: row.collection_id, displayName: row.display_name, authorizedByUserId: row.authorized_by_user_id,
+        createdAtMs: row.created_at_ms, updatedAtMs: row.updated_at_ms,
+      };
+    }
+  }
+
+  *collectionItems(): Iterable<PortableCognitionCollectionItemRecord> {
+    for (const row of this.db.iterate<{
+      item_seq: number; collection_id: string; cognition_id: string; created_at_ms: number;
+    }>(`
+      SELECT item_seq, collection_id, cognition_id, created_at_ms FROM cg_collection_items ORDER BY item_seq
+    `)) {
+      if (
+        !validPositive(row.item_seq) || !boundedText(row.collection_id, 4096)
+        || !boundedText(row.cognition_id, 4096) || !validNonnegative(row.created_at_ms)
+      ) throw new CognitionStateCorrupt();
+      yield { itemSeq: row.item_seq, collectionId: row.collection_id, cognitionId: row.cognition_id, createdAtMs: row.created_at_ms };
+    }
+  }
+
+  *collectionEdges(): Iterable<PortableCognitionCollectionEdgeRecord> {
+    for (const row of this.db.iterate<{
+      parent_collection_id: string; child_collection_id: string; created_at_ms: number;
+    }>(`
+      SELECT parent_collection_id, child_collection_id, created_at_ms
+      FROM cg_collection_edges
+      ORDER BY parent_collection_id COLLATE BINARY, child_collection_id COLLATE BINARY
+    `)) {
+      if (
+        !boundedText(row.parent_collection_id, 4096) || !boundedText(row.child_collection_id, 4096)
+        || row.parent_collection_id === row.child_collection_id || !validNonnegative(row.created_at_ms)
+      ) throw new CognitionStateCorrupt();
+      yield {
+        parentCollectionId: row.parent_collection_id, childCollectionId: row.child_collection_id,
+        createdAtMs: row.created_at_ms,
+      };
+    }
+  }
+}

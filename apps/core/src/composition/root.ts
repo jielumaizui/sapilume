@@ -47,7 +47,7 @@ import {
   type CoreStack,
 } from './core-stack.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
-import { RequestQuiescenceGate } from '../support/request-quiescence.js';
+import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import {
   CONTROL_CENTER_BOOTSTRAP_SERVICE,
   CONNECTOR_BOOTSTRAP_SERVICE,
@@ -69,6 +69,7 @@ import {
   ControlCenterPortConflict,
   controlCenterCandidatePorts,
 } from './control-center-port-selection.js';
+import { enforceOwnerOnlyUmask } from './fs-target-discipline.js';
 
 const AUTO_OPEN_SETTING_KEY = 'control_center.auto_opened_at_ms';
 const AGENT_CATALOG_SYNC_SETTING_KEY = 'agent_catalog.initial_sync_completed_at_ms';
@@ -120,6 +121,7 @@ export interface RunningCore {
  * and a conflict is an error, never a silent port switch.
  */
 export async function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {
+  enforceOwnerOnlyUmask();
   const platform = options.platform ?? createDefaultPlatformAdapter();
   const requestedDataDir =
     options.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? platform.defaultDataDir();
@@ -178,9 +180,11 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     // live HTTP handlers to a fresh stack (see restoreBackup below). The one
     // rebuild function lives in core-stack.ts and is shared with staging
     // reconciliation; activation stays here.
+    const admissionGate = new ApplicationAdmissionGate();
     const buildStack = (database: SqliteDatabase): CoreStack =>
       buildCoreStack({
         database,
+        admissionGate,
         databasePath: dbPath,
         installationId,
         requestedDataDir,
@@ -209,6 +213,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
 
     const live: { stack: CoreStack } = { stack: buildStack(db) };
     builtStack = live.stack;
+    await live.stack.portableArchive.recover(Date.now());
     // beginCoreEpoch closes every open AgentSession generation left by a
     // previous core instance; the next handshake opens a fresh generation.
     live.stack.agentGateway.beginCoreEpoch();
@@ -321,8 +326,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     for (const port of candidatePorts) {
       const runtimeId = randomUUID();
       const canonicalHostname = `sapilume-${installationId}-${port}.localhost`;
-      const requestGate = new RequestQuiescenceGate();
-      const sessionEndWatcher = buildSessionEndWatcher(() => live.stack, requestGate);
+      const sessionEndWatcher = buildSessionEndWatcher(() => live.stack, admissionGate);
       const serverOptions: ControlCenterServerOptions = {
         host: '127.0.0.1',
         port,
@@ -336,7 +340,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         backupRestore,
         sessionEndWatcher,
         transaction: <T>(operation: () => T): T => live.stack.db.transaction(operation),
-        requestGate,
+        admissionGate,
       };
       liveServerOptions.current = serverOptions;
       const app = buildControlCenterServer(serverOptions);
@@ -411,7 +415,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         // MAINTENANCE catch-up monopolize this process before it has bound a
         // healthy Control Center, making the core appear offline. Work still
         // begins on the first normal poll; no owner state is skipped.
-        live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value);
+        live.stack.startBackgroundWork(config.durableWorkPollIntervalMs.value);
 
         let fullyClosed = false;
         let closePromise: Promise<void> | null = null;
@@ -452,7 +456,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
           }
           if (!durableWorkStopped) {
             try {
-              await live.stack.durableWorkRunner.stop();
+              await live.stack.stopBackgroundWork();
               durableWorkStopped = true;
             } catch (error) {
               cleanupFailures.push(error);
@@ -463,7 +467,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
               databaseClosed = true;
             } else {
               try {
-                await live.stack.closeDatabaseReaders();
+                await live.stack.closeForDatabaseReplacement();
                 live.stack.db.close();
                 databaseClosed = true;
               } catch (error) {
@@ -556,7 +560,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     }
     if (db.isOpen) {
       try {
-        await builtStack?.closeDatabaseReaders();
+        await builtStack?.closeForDatabaseReplacement();
         db.close();
       } catch (cleanupError) {
         cleanupErrors.push(cleanupError);

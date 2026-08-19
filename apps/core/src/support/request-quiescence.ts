@@ -1,71 +1,115 @@
 /**
- * Request lease gate used by online restore. Ordinary requests hold a lease;
- * restore blocks new leases and waits until its own request is the only one
- * left before any database handle is closed or swapped.
+ * The single in-process admission owner for every online Core writer.
+ * READ leases remain available during a short portable cut; an ALL lease is
+ * reserved for a database-handle switch such as online SAPBK02 restore.
  */
-export class RequestQuiescenceGate {
-  private readonly active = new Set<string>();
+export type ApplicationAdmission = 'READ' | 'MUTATION';
+export type ApplicationAdmissionScope = ApplicationAdmission | 'ALL';
+
+/**
+ * An opaque, gate-issued capability for owner work that must complete inside
+ * the exclusive operation which issued it. Object identity makes a copied
+ * owner id insufficient to impersonate the exclusive request.
+ */
+export interface ApplicationExclusiveAdmission {
+  readonly ownerId: string;
+  readonly scope: ApplicationAdmissionScope;
+}
+
+export class ApplicationAdmissionGate {
+  private readonly active = new Map<string, {
+    admission: ApplicationAdmission;
+    inheritedExclusive: ApplicationExclusiveAdmission | undefined;
+  }>();
   private readonly pending = new Set<string>();
-  private exclusiveOwner: string | null = null;
+  private exclusive: {
+    ownerId: string;
+    scope: ApplicationAdmissionScope;
+    admission: ApplicationExclusiveAdmission;
+  } | null = null;
   private openWaiters: Array<() => void> = [];
   private drainWaiters: Array<() => void> = [];
 
-  async enter(requestId: string, signal?: AbortSignal): Promise<void> {
-    if (this.active.has(requestId) || this.pending.has(requestId)) {
-      throw new Error('request lease already exists');
+  async enter(
+    leaseId: string,
+    admission: ApplicationAdmission,
+    signal?: AbortSignal,
+    inheritedExclusive?: ApplicationExclusiveAdmission,
+  ): Promise<void> {
+    if (this.active.has(leaseId) || this.pending.has(leaseId)) {
+      throw new Error('application admission lease already exists');
     }
-    if (signal?.aborted) {
-      throw new RequestLeaseCancelled();
-    }
-    this.pending.add(requestId);
+    if (signal?.aborted) throw new ApplicationAdmissionCancelled();
+    this.pending.add(leaseId);
     try {
-      while (this.exclusiveOwner !== null) {
+      if (inheritedExclusive !== undefined && this.exclusive?.admission !== inheritedExclusive) {
+        throw new Error('exclusive application admission is not active for this inherited lease');
+      }
+      while (
+        this.exclusive !== null &&
+        this.exclusive.admission !== inheritedExclusive &&
+        this.blocks(this.exclusive.scope, admission)
+      ) {
         await this.waitUntilOpen(signal);
       }
-      if (signal?.aborted) {
-        throw new RequestLeaseCancelled();
-      }
-      this.active.add(requestId);
+      if (signal?.aborted) throw new ApplicationAdmissionCancelled();
+      this.active.set(leaseId, { admission, inheritedExclusive });
     } finally {
-      this.pending.delete(requestId);
+      this.pending.delete(leaseId);
     }
   }
 
-  leave(requestId: string): void {
-    if (!this.active.delete(requestId)) {
-      return;
-    }
+  leave(leaseId: string): void {
+    if (!this.active.delete(leaseId)) return;
     const waiters = this.drainWaiters.splice(0);
     waiters.forEach((resolve) => resolve());
   }
 
-  async runExclusive<T>(requestId: string, operation: () => Promise<T>): Promise<T> {
-    if (!this.active.has(requestId)) {
-      throw new Error('exclusive request does not hold a lease');
+  async runExclusive<T>(
+    leaseId: string,
+    scope: ApplicationAdmissionScope,
+    operation: (admission: ApplicationExclusiveAdmission) => Promise<T>,
+  ): Promise<T> {
+    if (this.active.get(leaseId)?.admission !== 'MUTATION') {
+      throw new Error('exclusive application admission requires a mutation lease');
     }
-    if (this.exclusiveOwner !== null) {
-      throw new Error('an exclusive request is already active');
+    if (this.exclusive !== null) {
+      throw new Error('an exclusive application admission is already active');
     }
-    this.exclusiveOwner = requestId;
+    const admission: ApplicationExclusiveAdmission = Object.freeze({ ownerId: leaseId, scope });
+    this.exclusive = { ownerId: leaseId, scope, admission };
     try {
-      while (this.active.size !== 1 || !this.active.has(requestId)) {
+      while (this.hasBlockingLease(leaseId, scope)) {
         await new Promise<void>((resolve) => this.drainWaiters.push(resolve));
       }
-      return await operation();
+      if (this.active.get(leaseId)?.admission !== 'MUTATION') {
+        throw new Error('exclusive application admission lost its mutation lease while draining');
+      }
+      return await operation(admission);
     } finally {
-      this.exclusiveOwner = null;
+      this.exclusive = null;
       const waiters = this.openWaiters.splice(0);
       waiters.forEach((resolve) => resolve());
     }
+  }
+
+  private blocks(scope: ApplicationAdmissionScope, admission: ApplicationAdmission): boolean {
+    return scope === 'ALL' || admission === 'MUTATION';
+  }
+
+  private hasBlockingLease(ownerId: string, scope: ApplicationAdmissionScope): boolean {
+    for (const [leaseId, active] of this.active) {
+      if (leaseId === ownerId || active.inheritedExclusive === this.exclusive?.admission) continue;
+      if (this.blocks(scope, active.admission)) return true;
+    }
+    return false;
   }
 
   private waitUntilOpen(signal: AbortSignal | undefined): Promise<void> {
     return new Promise<void>((resolveWait, rejectWait) => {
       let settled = false;
       const settle = (operation: () => void): void => {
-        if (settled) {
-          return;
-        }
+        if (settled) return;
         settled = true;
         signal?.removeEventListener('abort', onAbort);
         operation();
@@ -73,25 +117,21 @@ export class RequestQuiescenceGate {
       const waiter = (): void => settle(resolveWait);
       const onAbort = (): void => {
         const index = this.openWaiters.indexOf(waiter);
-        if (index >= 0) {
-          this.openWaiters.splice(index, 1);
-        }
-        settle(() => rejectWait(new RequestLeaseCancelled()));
+        if (index >= 0) this.openWaiters.splice(index, 1);
+        settle(() => rejectWait(new ApplicationAdmissionCancelled()));
       };
       this.openWaiters.push(waiter);
       signal?.addEventListener('abort', onAbort, { once: true });
-      if (signal?.aborted) {
-        onAbort();
-      }
+      if (signal?.aborted) onAbort();
     });
   }
 }
 
-export class RequestLeaseCancelled extends Error {
-  readonly code = 'REQUEST_LEASE_CANCELLED';
+export class ApplicationAdmissionCancelled extends Error {
+  readonly code = 'APPLICATION_ADMISSION_CANCELLED';
 
   constructor() {
-    super('request ended before it could acquire a restore lease');
-    this.name = 'RequestLeaseCancelled';
+    super('request ended before it could acquire an application admission lease');
+    this.name = 'ApplicationAdmissionCancelled';
   }
 }

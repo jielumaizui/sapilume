@@ -16,6 +16,7 @@ type StackBoundServerOptions = Pick<ControlCenterServerOptions,
   | 'sourceDeletionCommands'
   | 'sourceDirectorySync'
   | 'humanReadableExport'
+  | 'portableArchive'
   | 'sourceEvidence'
   | 'cognition'
   | 'cognitionQuality'
@@ -52,6 +53,7 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     sourceDeletionCommands: stack.sourceDeletionCommands,
     sourceDirectorySync: stack.sourceDirectorySync,
     humanReadableExport: stack.humanReadableExport,
+    portableArchive: stack.portableArchive,
     sourceEvidence: stack.sourceEvidence,
     cognition: stack.cognition,
     cognitionQuality: stack.cognitionQuality,

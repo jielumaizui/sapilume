@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+
+import { withForeignNode } from './node-toolchain-test-helper.mjs';
+
+const repoRoot = resolve(import.meta.dirname, '..');
+const runner = join(repoRoot, 'scripts/run-locked-pnpm.mjs');
+
+test('refuses a foreign Node executable before it can invoke pnpm or node-gyp', () => {
+  const result = withForeignNode((foreignNode) => spawnSync(
+    foreignNode,
+    [runner, '--version'],
+    { cwd: repoRoot, encoding: 'utf8' },
+  ));
+
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stderr}${result.stdout}`, /must be executed by the published Node runtime/u);
+});
+
+test('rejects a native build before pnpm can clean an existing addon when no verified Node runtime archive was supplied', () => {
+  const result = spawnSync(
+    process.execPath,
+    [runner, '--filter', '@sapilume/agent-connector-bridge', 'run', 'build'],
+    { cwd: repoRoot, encoding: 'utf8' },
+  );
+
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stderr}${result.stdout}`, /verified Node runtime archive is required/u);
+  assert.doesNotMatch(`${result.stderr}${result.stdout}`, /gyp http /u);
+});
+
+test('treats package-script dispatch as native-build capable until a verified runtime archive is supplied', () => {
+  const result = spawnSync(
+    process.execPath,
+    [runner, '--filter', '@sapilume/core', 'run', 'typecheck'],
+    { cwd: repoRoot, encoding: 'utf8' },
+  );
+
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stderr}${result.stdout}`, /verified Node runtime archive is required/u);
+  assert.doesNotMatch(`${result.stderr}${result.stdout}`, /gyp http /u);
+});
+
+test('forces every locked pnpm child to build native addons from the verified source headers', () => {
+  const result = spawnSync(
+    process.execPath,
+    [runner, 'exec', 'node', '-p', 'process.env.npm_config_build_from_source'],
+    { cwd: repoRoot, encoding: 'utf8' },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'true');
+});
+
+test('prevents node-gyp Python imports from mutating the published pnpm inventory', () => {
+  const result = spawnSync(
+    process.execPath,
+    [runner, 'exec', 'node', '-p', 'process.env.PYTHONDONTWRITEBYTECODE'],
+    { cwd: repoRoot, encoding: 'utf8' },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), '1');
+});

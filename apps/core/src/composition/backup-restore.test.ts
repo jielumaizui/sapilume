@@ -217,6 +217,10 @@ describe('global backup restore reconciliation', () => {
     archive.db.run(`INSERT INTO uc_credential_cleanup_operations
       (cleanup_id,service,account,owner_kind,owner_id,status,due_at_ms,created_at_ms)
       VALUES ('archive-cleanup','test.model','archive-old','MODEL_PROFILE','profile-archive','PENDING',1,1)`);
+    archive.db.run(`INSERT INTO dl_portable_archive_operations
+      (operation_id,user_id,state,format_version,completed_items,total_items,completed_bytes,total_bytes,
+       cleanup_state,created_at_ms,expires_at_ms,updated_at_ms)
+      VALUES ('restored-portable-cut','user-1','REQUESTED',1,0,0,0,0,'PENDING',1,1000,1)`);
     archive.db.run(`INSERT INTO app_cognition_vector_generations
       (generation_id,profile_id,profile_generation,destination_fingerprint,
        capability_fingerprint,model_id,dimension,normalization,permission_id,
@@ -271,6 +275,7 @@ describe('global backup restore reconciliation', () => {
     });
     expect(staged.stagingDb.get('SELECT payload FROM se_content_objects')).toEqual({ payload: null });
     expect(staged.stagingDb.get('SELECT state FROM cg_operations')).toEqual({ state: 'discarded_by_restore' });
+    expect(staged.stagingDb.get('SELECT 1 FROM dl_portable_archive_operations')).toBeUndefined();
     expect(staged.stagingDb.get(
       `SELECT cut_id AS cutId, operation_id AS operationId FROM cg_consolidation_cuts`,
     )).toEqual({ cutId: 'restore-cut', operationId: 'operation-1' });

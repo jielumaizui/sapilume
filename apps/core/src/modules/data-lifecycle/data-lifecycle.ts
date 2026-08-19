@@ -17,6 +17,7 @@ import type {
   OwnerWorkFailure,
   OwnerWorkParticipant,
 } from '../../support/durable-work/owner-work-contract.js';
+import type { PortableArchiveOperationStore } from './portable-archive-operation-contract.js';
 
 export type { DataEligibilityRequest, DataUseGrant, DataUseKind, DataUseScope } from './data-lifecycle-contract.js';
 
@@ -307,8 +308,19 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
   private claimLeaseMs = 0;
   private onTerminalFailure: ((failure: DeletionTerminalFailure) => void) | null = null;
   private onFailureStateChange: (() => void) | null = null;
+  private portableArchiveOperationStore: PortableArchiveOperationStore | null = null;
 
   constructor(private readonly repository: DataLifecycleRepository) {}
+
+  attachPortableArchiveOperationStore(store: PortableArchiveOperationStore): void {
+    if (this.portableArchiveOperationStore !== null) throw new Error('portable archive operation store is already attached');
+    this.portableArchiveOperationStore = store;
+  }
+
+  portableArchiveOperations(): PortableArchiveOperationStore {
+    if (this.portableArchiveOperationStore === null) throw new DataLifecycleStateCorrupt();
+    return this.portableArchiveOperationStore;
+  }
 
   attachSourceDeletion(input: {
     participants: readonly SourceDeletionParticipant[];

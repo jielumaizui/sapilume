@@ -142,3 +142,39 @@ export function openReadonlyDatabase(filePath: string, busyTimeoutMs: number): S
     throw error;
   }
 }
+
+/**
+ * Opens an already-reserved owner-only scratch file for a transient operation
+ * index. It intentionally has no migrations, vector extension, WAL sidecars
+ * or product-schema ownership; callers must close it before scratch cleanup.
+ */
+export function openTransientScratchDatabase(input: {
+  readonly filePath: string;
+  readonly busyTimeoutMs: number;
+  readonly maximumBytes: number;
+}): SqliteDatabase {
+  if (
+    !Number.isSafeInteger(input.busyTimeoutMs) || input.busyTimeoutMs < 0
+    || !Number.isSafeInteger(input.maximumBytes) || input.maximumBytes < 4 * 1024
+    || input.maximumBytes % (4 * 1024) !== 0
+  ) throw new Error('SQLITE_TRANSIENT_SCRATCH_LIMIT_INVALID');
+  const driver = new Database(input.filePath, { fileMustExist: true });
+  try {
+    if (driver.pragma('page_count', { simple: true }) !== 0) {
+      throw new Error('SQLITE_TRANSIENT_SCRATCH_NOT_EMPTY');
+    }
+    driver.pragma('foreign_keys = ON');
+    driver.pragma(`busy_timeout = ${input.busyTimeoutMs}`);
+    driver.pragma('journal_mode = MEMORY');
+    driver.pragma('temp_store = MEMORY');
+    driver.pragma('cache_size = -8192');
+    // The caller reserves an empty operation file. Fix the page geometry and
+    // hard cap before it can receive any derived relationship data.
+    driver.pragma('page_size = 4096');
+    driver.pragma(`max_page_count = ${input.maximumBytes / (4 * 1024)}`);
+    return new SqliteDatabase(driver);
+  } catch (error) {
+    driver.close();
+    throw error;
+  }
+}

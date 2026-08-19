@@ -65,6 +65,10 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
       '@sapilume/agent-connector-bridge/safe-files',
       'packages/agent-connector-bridge/src/safe-files.ts',
     ],
+    [
+      '@sapilume/agent-connector-bridge/secure-native-files',
+      'packages/agent-connector-bridge/src/secure-native-files.ts',
+    ],
     ['@sapilume/contracts/runtime-descriptor', 'packages/contracts/src/runtime-descriptor.ts'],
     ['@sapilume/contracts/credential-account', 'packages/contracts/src/credential-account.ts'],
     [
@@ -127,6 +131,10 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
     [
       '@sapilume/core/control-center/exports-contract',
       'apps/core/src/adapters/loopback-http/contracts/exports.ts',
+    ],
+    [
+      '@sapilume/core/control-center/portable-archive-contract',
+      'apps/core/src/adapters/loopback-http/contracts/portable-archive.ts',
     ],
   ];
   return aliases.map(([find, path]) => ({ find, replacement: source(path) }));

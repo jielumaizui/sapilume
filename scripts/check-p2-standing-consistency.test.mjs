@@ -39,8 +39,80 @@ function validSnapshot({ slice = 'P2_04D_IMPLEMENTED', migrationMax = 26, connec
   };
 }
 
+function reliabilityStatus({
+  currentSlice = 'P2_06C_PORTABLE_ARCHIVE_EXPORT_IN_PROGRESS',
+  nextSlice = 'P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED',
+} = {}) {
+  return {
+    phase: `${currentSlice}_PROJECTED`,
+    product_source: `${currentSlice}_PROJECTED`,
+    current_slice: currentSlice,
+    next_slice: nextSlice,
+    migration: 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0028_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY',
+    connector_contract: 'CONNECTOR_V14',
+    current_product_head: 'abc1234',
+    p2_06_reliability: {
+      testedProductCommit: null,
+      closureProductCommit: null,
+      local_slice_status: {
+        A: 'CLOSED',
+        B: 'LOCAL_VERIFIED',
+        C: 'IN_PROGRESS',
+        D: 'NOT_STARTED',
+        E: 'NOT_STARTED',
+        F: 'NOT_STARTED',
+        G: 'NOT_STARTED',
+        H: 'NOT_STARTED',
+        I: 'NOT_STARTED',
+      },
+    },
+  };
+}
+
+function reliabilitySnapshot(status = reliabilityStatus()) {
+  const projected = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
+  return {
+    manifest: { status },
+    productHead: 'abc123456789',
+    migrationIds: Array.from({ length: 28 }, (_, index) => index + 1),
+    connectorVersion: 14,
+    connectorRuntime: {
+      sharedContract: 'AGENT_CONNECTOR_CONTRACT_VERSION',
+      genericRoutes: "'/internal/v2/connector/events'",
+      codexHook: "@sapilume/agent-connector-bridge/core-client client.event(",
+      claudeCodeHook: "@sapilume/agent-connector-bridge/core-client client.event(",
+    },
+    currentDocuments: { current: projected },
+    historicalDocuments: { oldDesign: SUPERSEDED_MARKER },
+  };
+}
+
 test('accepts one canonical standing projected by current documents', () => {
   assert.deepEqual(validateP2Standing(validSnapshot()), []);
+});
+
+test('derives the C-in-progress summary from the reliability matrix and rejects a hand-edited summary', () => {
+  const status = reliabilityStatus({
+    currentSlice: 'P2_06C_PORTABLE_ARCHIVE_EXPORT_LOCAL_VERIFIED',
+  });
+  const snapshot = reliabilitySnapshot(status);
+
+  assert.equal(
+    canonicalStandingFromManifest(status),
+    'P2_06C_PORTABLE_ARCHIVE_EXPORT_IN_PROGRESS / P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14',
+  );
+  assert.match(
+    validateP2Standing(snapshot).join('\n'),
+    /manifest current_slice does not project the reliability matrix/u,
+  );
+});
+
+test('accepts the product-qualified current projection used by the C—I design documents', () => {
+  const status = reliabilityStatus();
+  const snapshot = reliabilitySnapshot(status);
+  snapshot.currentDocuments.current = `> 当前产品执行投影：\`${canonicalStandingFromManifest(status)}\``;
+
+  assert.deepEqual(validateP2Standing(snapshot), []);
 });
 
 test('rejects a document drifted back to migration 0011', () => {

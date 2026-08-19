@@ -18,11 +18,12 @@ import { registerSourcesRoutes } from './sources-routes.js';
 import { registerDirectoryBindingRoutes } from './directory-bindings-routes.js';
 import { registerConversationHistoryRoutes } from './conversation-history-routes.js';
 import { registerExportRoutes } from './export-routes.js';
+import { registerPortableArchiveRoutes } from './portable-archive-routes.js';
 import { registerSystemRoutes } from './system-routes.js';
 import { registerUserControlRoutes } from './user-control-routes.js';
 import { registerWorkshopRoutes } from './workshop-routes.js';
+import { installApplicationAdmissionTransport } from './application-admission.js';
 import { dataUseOverviews } from './browser-view-mappers.js';
-import { RequestQuiescenceGate } from '../../support/request-quiescence.js';
 import { config } from '../../config.js';
 import { FILE_MAX_SIZE_MIB_MAX } from '../../modules/source-evidence/source-evidence-contract.js';
 import type { ControlCenterServerOptions } from './server-dependencies.js';
@@ -106,11 +107,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       parts: config.importMultipartMaxParts.value,
     },
   });
-  const requestGate = options.requestGate ?? new RequestQuiescenceGate();
-  const requestAbortControllers = new Map<
-    string,
-    { controller: AbortController; removeListeners: () => void }
-  >();
+  const admissionGate = options.admissionGate;
   const uiRoot = resolve(options.uiDir);
   const canonicalHost = `${options.canonicalHostname}:${options.port}`.toLowerCase();
   const canonicalOrigin = `http://${canonicalHost}`;
@@ -148,64 +145,23 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     done();
   });
 
-  const releaseRequestLease = (request: FastifyRequest): void => {
-    const tracked = requestAbortControllers.get(request.id);
-    if (tracked !== undefined) {
-      tracked.removeListeners();
-      requestAbortControllers.delete(request.id);
-    }
-    requestGate.leave(request.id);
-  };
-  const requestSignal = (request: FastifyRequest): AbortSignal => {
-    const tracked = requestAbortControllers.get(request.id);
-    if (tracked === undefined) throw new Error('request cancellation scope is unavailable');
-    return tracked.controller.signal;
-  };
-
-  app.addHook('onRequest', async (request, reply) => {
+  const admissionTransport = installApplicationAdmissionTransport({
+    app,
+    admissionGate,
     // Progress is in-memory composition state and must remain observable while
     // restore has quiesced every database-backed request.
-    if (requestPath(request) === '/api/v1/backup/status') return;
-    const controller = new AbortController();
-    const onDisconnected = (): void => {
-      // Cancellation reaches both a request waiting at the gate and an active
-      // handler. The lease stays held until onSend so restore cannot close the
-      // SQLite handle while that handler unwinds.
-      if (!reply.raw.writableEnded) controller.abort();
-    };
-    const removeListeners = (): void => {
-      request.raw.off('aborted', onDisconnected);
-      reply.raw.off('close', onDisconnected);
-    };
-    requestAbortControllers.set(request.id, { controller, removeListeners });
-    request.raw.once('aborted', onDisconnected);
-    reply.raw.once('close', onDisconnected);
-    try {
-      await requestGate.enter(request.id, controller.signal);
-    } catch (error) {
-      releaseRequestLease(request);
-      throw error;
-    }
+    bypass: (request) => requestPath(request) === '/api/v1/backup/status',
   });
-  // Fastify still runs onSend when an aborted async handler eventually
-  // resolves, while onResponse is intentionally skipped. This is therefore
-  // the earliest lifecycle point at which the handler's database work is
-  // known to be complete on both connected and disconnected requests.
-  app.addHook('onSend', async (request, reply, payload) => {
+  const requestSignal = admissionTransport.requestSignal;
+
+  app.addHook('onSend', async (_request, reply, payload) => {
     reply.headers({
       'content-security-policy': CONTROL_CENTER_CONTENT_SECURITY_POLICY,
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
       'x-frame-options': 'DENY',
     });
-    releaseRequestLease(request);
     return payload;
-  });
-  app.addHook('onResponse', async (request) => {
-    releaseRequestLease(request);
-  });
-  app.addHook('onError', async (request) => {
-    releaseRequestLease(request);
   });
 
   // Write guard: valid web session + per-session CSRF token + Origin check.
@@ -304,8 +260,10 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     sessionPayload,
     requireWebSession,
     requestSignal,
+    runMutationExclusive: (requestId, operation) =>
+      admissionGate.runExclusive(requestId, 'MUTATION', operation),
     runRestoreExclusive: (requestId, operation) =>
-      requestGate.runExclusive(requestId, operation),
+      admissionGate.runExclusive(requestId, 'ALL', operation),
     sendError,
   };
 
@@ -317,6 +275,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   registerDirectoryBindingRoutes(controlCenterRoutes);
   registerConversationHistoryRoutes(controlCenterRoutes);
   registerExportRoutes(controlCenterRoutes);
+  registerPortableArchiveRoutes(controlCenterRoutes);
   registerWorkshopRoutes(controlCenterRoutes);
   registerHiveRoutes(controlCenterRoutes);
   registerContextRoutes(controlCenterRoutes);

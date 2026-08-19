@@ -22,6 +22,7 @@ import { BackupProgressTracker } from './backup-progress.js';
 import type { CoreStack } from './core-stack.js';
 import { recordActivityWithAttention } from './core-stack.js';
 import type { WebSessionBootstrap } from './web-session-bootstrap.js';
+import type { ApplicationExclusiveAdmission } from '../support/request-quiescence.js';
 
 interface LiveCoreStack {
   stack: CoreStack;
@@ -47,9 +48,11 @@ export function createOnlineBackupRestore(input: {
 
   const restorePrepared = async (
     restoreInput: { path: string },
-    runExclusive: <T>(operation: () => Promise<T>) => Promise<T>,
-  ): Promise<{ restored: true; backup: BackupRestorePreview }> => runExclusive(async () => {
-    await input.live.stack.durableWorkRunner.stop();
+    runExclusive: <T>(
+      operation: (admission: ApplicationExclusiveAdmission) => Promise<T>,
+    ) => Promise<T>,
+  ): Promise<{ restored: true; backup: BackupRestorePreview }> => runExclusive(async (admission) => {
+    await input.live.stack.stopBackgroundWork();
     let staged: Awaited<ReturnType<typeof stageRestoredDatabase>>;
     try {
       staged = await stageRestoredDatabase(
@@ -58,7 +61,7 @@ export function createOnlineBackupRestore(input: {
         (next) => progress.update(next),
       );
     } catch (error) {
-      input.live.stack.durableWorkRunner.start(input.durableWorkPollIntervalMs);
+      input.live.stack.startBackgroundWork(input.durableWorkPollIntervalMs);
       throw error;
     }
 
@@ -80,7 +83,8 @@ export function createOnlineBackupRestore(input: {
         assertCurrentRestoreFence(previousDb, reconciliation.snapshot);
       }
       await sealStagedDatabase(staged);
-      await input.live.stack.closeDatabaseReaders();
+      await input.live.stack.portableArchive.prepareForDatabaseReplacement(Date.now());
+      await input.live.stack.closeForDatabaseReplacement();
       liveStackRetired = true;
       checkpointTruncate(previousDb);
       previousDb.close();
@@ -104,7 +108,7 @@ export function createOnlineBackupRestore(input: {
                 }
               },
             });
-            await nextStack.durableWorkRunner.runDueNow();
+            await nextStack.durableWorkRunner.runDueNow({ inheritedExclusive: admission });
             const issue = restorableDatabaseLogicalIssue(opened, input.installationId);
             if (issue !== null) throw new Error(`RESTORED_DATABASE_STATE_CORRUPT: ${issue}`);
             nextStack.activityLog.record(
@@ -117,7 +121,7 @@ export function createOnlineBackupRestore(input: {
             );
             adopted.stack = nextStack;
           } catch (error) {
-            await candidate?.closeDatabaseReaders();
+            await candidate?.closeForDatabaseReplacement();
             if (opened.isOpen) {
               try {
                 opened.close();
@@ -145,7 +149,7 @@ export function createOnlineBackupRestore(input: {
         ? error
         : new AggregateError([error, ...cleanupFailures], 'restore failed and staging cleanup was incomplete');
       if (!liveStackRetired) {
-        input.live.stack.durableWorkRunner.start(input.durableWorkPollIntervalMs);
+        input.live.stack.startBackgroundWork(input.durableWorkPollIntervalMs);
         throw restoreError;
       }
       if (previousDb.isOpen) {
@@ -165,7 +169,7 @@ export function createOnlineBackupRestore(input: {
           fallbackStack = recoveredStack;
           recoveredStack.agentGateway.beginCoreEpoch();
           await recoveredStack.agentGateway.syncCatalog({ initialDeploymentSync: false });
-          await recoveredStack.durableWorkRunner.runDueNow();
+          await recoveredStack.durableWorkRunner.runDueNow({ inheritedExclusive: admission });
           supportReportingFailure = recordActivityWithAttention(
             {
               transact: <T>(operation: () => T): T => recoveredStack.db.transaction(operation),
@@ -179,9 +183,9 @@ export function createOnlineBackupRestore(input: {
           ).reportingFailure;
           input.live.stack = recoveredStack;
           input.rewireServerStack(recoveredStack);
-          recoveredStack.durableWorkRunner.start(input.durableWorkPollIntervalMs);
+          recoveredStack.startBackgroundWork(input.durableWorkPollIntervalMs);
         } catch (rollbackBootError) {
-          await fallbackStack?.closeDatabaseReaders();
+          await fallbackStack?.closeForDatabaseReplacement();
           if (fallback.isOpen) {
             try { fallback.close(); } catch (closeError) {
               throw new AggregateError(
@@ -215,7 +219,7 @@ export function createOnlineBackupRestore(input: {
     input.live.stack = next;
     input.rewireServerStack(next);
     input.sessionBootstrap.invalidateTickets();
-    next.durableWorkRunner.start(input.durableWorkPollIntervalMs);
+    next.startBackgroundWork(input.durableWorkPollIntervalMs);
     return { restored: true as const, backup: staged.preview };
   });
 

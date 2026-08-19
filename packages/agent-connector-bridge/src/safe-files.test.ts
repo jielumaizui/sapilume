@@ -1,4 +1,5 @@
-import { linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -10,7 +11,10 @@ import {
   readUtf8RegularFileNoFollow,
   removeUtf8RegularFileIfExact,
   replaceUtf8RegularFileNoFollow,
+  assertWindowsOwnerOnlyPath,
+  sealWindowsOwnerOnlyPath,
 } from './safe-files.js';
+import { secureNativeFiles } from './secure-native-files.js';
 
 const directories: string[] = [];
 
@@ -25,6 +29,14 @@ afterEach(() => {
 });
 
 describe('connector no-follow file boundary', () => {
+  it('rejects non-canonical portable leaves at the native mutation boundary', () => {
+    const root = directory();
+    const parent = secureNativeFiles.describePublishDirectory(root);
+    for (const leafName of ['CON.sappa', 'portable:alternate.sappa', 'portable.sappa.', 'portable.sappa ']) {
+      expect(() => secureNativeFiles.createOwnerOnlyRegularFile(root, parent.dev, parent.ino, leafName)).toThrow();
+    }
+  });
+
   it('rejects a symlinked root and file instead of reading a different owner', () => {
     const root = directory();
     const target = join(root, 'target.txt');
@@ -122,5 +134,27 @@ describe('connector no-follow file boundary', () => {
 
     removeUtf8RegularFileIfExact(owned, 'owned\n');
     expect(() => readFileSync(owned, 'utf8')).toThrow(/ENOENT/u);
+  });
+});
+
+describe.skipIf(process.platform !== 'win32' || process.env['SAPILUME_ALLOW_WINDOWS_CI'] !== '1')('Windows owner-only DACL', () => {
+  it('seals and then exactly re-verifies one directory and file through the native owner', () => {
+    const root = directory();
+    const child = join(root, 'private');
+    const file = join(child, 'archive.sappa');
+    mkdirSync(child);
+    writeFileSync(file, 'archive');
+
+    expect(() => assertWindowsOwnerOnlyPath(child, true)).toThrow(ConnectorPathRejected);
+    expect(() => assertWindowsOwnerOnlyPath(file, false)).toThrow(ConnectorPathRejected);
+    sealWindowsOwnerOnlyPath(child, true);
+    sealWindowsOwnerOnlyPath(file, false);
+    expect(() => assertWindowsOwnerOnlyPath(child, true)).not.toThrow();
+    expect(() => assertWindowsOwnerOnlyPath(file, false)).not.toThrow();
+
+    execFileSync('icacls', [file, '/grant', '*S-1-1-0:(R)'], { stdio: 'ignore' });
+    expect(() => assertWindowsOwnerOnlyPath(file, false)).toThrow(ConnectorPathRejected);
+    sealWindowsOwnerOnlyPath(file, false);
+    expect(() => assertWindowsOwnerOnlyPath(file, false)).not.toThrow();
   });
 });

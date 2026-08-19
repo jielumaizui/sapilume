@@ -20,13 +20,9 @@ import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repos
 import { config } from '../config.js';
 import { LocalAgentGateway } from '../gateway/local-agent-gateway/local-agent-gateway.js';
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
-import type { CodexInstallationProbe, CodexPluginProbe } from '../adapters/codex/codex-observation.js';
-import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
-import type { CodexHistorySource } from '../adapters/codex/codex-conversation-history-reader.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
 import { readDirectoryFileAtCut } from '../modules/source-evidence/source-directory-scan-fs.js';
 import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
-import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
@@ -48,10 +44,7 @@ import { DistillationConfiguration } from '../modules/cognition/distillation-con
 import { SqliteCognitionLexicalStore } from '../support/lexical-index/cognition-lexical-store.js';
 import { CognitionLexicalIndex } from '../support/lexical-index/cognition-lexical-index.js';
 import { detectExplicitCognitionIntent } from '../application/explicit-intent.js';
-import {
-  OpenAiCompatibleCognitionModelAdapter,
-  type ModelTransport,
-} from '../adapters/cognition-model/openai-compatible-adapter.js';
+import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
 import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
 import { OpenAiCompatibleRerankerAdapter } from '../adapters/remote-model/openai-compatible-reranker-adapter.js';
 import { OpenAiCompatibleEvidenceAnswerAdapter } from '../adapters/remote-model/openai-compatible-evidence-answer-adapter.js';
@@ -74,11 +67,6 @@ import type { OpenCodeAgentAdapter } from '../adapters/opencode/opencode-agent-a
 import type { HermesAgentAdapter } from '../adapters/hermes/hermes-agent-adapter.js';
 import type { ClineAgentAdapter } from '../adapters/cline/cline-agent-adapter.js';
 import type { OpenClawAgentAdapter } from '../adapters/openclaw/openclaw-agent-adapter.js';
-import type { ClaudeCodeHookProbe, ClaudeCodeInstallationProbe } from '../adapters/claude-code/claude-code-observation.js';
-import type { OpenCodeInstallationProbe, OpenCodePluginProbe } from '../adapters/opencode/opencode-observation.js';
-import type { HermesInstallationProbe, HermesPluginProbe } from '../adapters/hermes/hermes-observation.js';
-import type { ClineInstallationProbe, ClinePluginProbe } from '../adapters/cline/cline-observation.js';
-import type { OpenClawInstallationProbe, OpenClawPluginProbe } from '../adapters/openclaw/openclaw-observation.js';
 import { ActivityLog } from '../support/activity-log.js';
 import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
 import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
@@ -100,9 +88,12 @@ import { buildReadModelStack } from './read-model-stack.js';
 import { buildFailureProjection } from './failure-projection.js';
 import { buildConversationHistoryStack, type ConversationHistoryDiscovery } from './source-conversation-history-stack.js';
 import { buildAgentAdapterStack } from './agent-adapter-stack.js';
+import { createCoreStackLifecycle, type CoreStackLifecycle } from './core-stack-lifecycle.js';
+import type { CoreStackDeps } from './core-stack-contract.js';
+import { createPortableArchive } from './portable-archive-stack.js';
 
 /** Every database-bound object, rebuilt atomically when a restore swaps the file. */
-export interface CoreStack {
+export interface CoreStack extends CoreStackLifecycle {
   db: SqliteDatabase;
   installations: SqliteInstallationRepository;
   settings: SqliteSettingsRepository;
@@ -114,6 +105,7 @@ export interface CoreStack {
   sourceDeletionCommands: SourceDeletionCommandCoordinator;
   sourceDirectorySync: SourceDirectorySyncService;
   humanReadableExport: HumanReadableExportCoordinator;
+  portableArchive: ReturnType<typeof createPortableArchive>;
   configurationCatalog: ConfigurationCatalog;
   modelProfiles: ModelProfileService;
   cognition: Cognition;
@@ -149,42 +141,6 @@ export interface CoreStack {
   diagnosticsReadModel: DiagnosticsReadModel;
   /** Rebuilds Needs Attention from authoritative owner failures at boot/rebind. */
   synchronizeFailureProjection(): void;
-  /** Stops readonly Context children before the owning SQLite file closes or swaps. */
-  closeDatabaseReaders(): Promise<void>;
-}
-
-export interface CoreStackDeps {
-  database: SqliteDatabase;
-  installationId: string;
-  requestedDataDir: string;
-  databasePath: string;
-  credentials: SecureCredentialStore;
-  codexProbe?: CodexInstallationProbe | undefined;
-  codexPluginProbe?: CodexPluginProbe | undefined;
-  claudeCodeProbe?: ClaudeCodeInstallationProbe | undefined;
-  claudeCodeHookProbe?: ClaudeCodeHookProbe | undefined;
-  openCodeProbe?: OpenCodeInstallationProbe | undefined;
-  openCodePluginProbe?: OpenCodePluginProbe | undefined;
-  hermesProbe?: HermesInstallationProbe | undefined;
-  hermesPluginProbe?: HermesPluginProbe | undefined;
-  clineProbe?: ClineInstallationProbe | undefined;
-  clinePluginProbe?: ClinePluginProbe | undefined;
-  openClawProbe?: OpenClawInstallationProbe | undefined;
-  openClawPluginProbe?: OpenClawPluginProbe | undefined;
-  /** Additional isolated readers used by test compositions. */
-  conversationHistoryReaders?: readonly ConversationHistoryReader[] | undefined;
-  /** Isolated native-history source used only by test compositions. */
-  codexHistorySource?: CodexHistorySource | undefined;
-  claudeCodeHistorySource?: import('../adapters/claude-code/claude-code-conversation-history-reader.js').ClaudeCodeHistorySource | undefined;
-  openCodeHistorySource?: import('../adapters/opencode/opencode-conversation-history-reader.js').OpenCodeHistorySource | undefined;
-  hermesHistorySource?: import('../adapters/hermes/hermes-conversation-history-reader.js').HermesHistorySource | undefined;
-  clineHistorySource?: import('../adapters/cline/cline-conversation-history-reader.js').ClineHistorySource | undefined;
-  openClawHistorySource?: import('../adapters/openclaw/openclaw-conversation-history-reader.js').OpenClawHistorySource | undefined;
-  /**
-   * P2-02A test seam: an injected model transport (loopback HTTPS harness).
-   * Production never sets this; the adapter then uses global fetch.
-   */
-  modelTransport?: ModelTransport | undefined;
 }
 
 export { recordActivityWithAttention } from '../support/activity-log-support.js';
@@ -708,6 +664,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   ownerWorkRegistry.register(modelCredentialCleanup);
   const durableWorkRunner = new DurableWorkRunner({
     registry: ownerWorkRegistry,
+    admissionGate: deps.admissionGate,
     lanes: {
       CAPTURE: { claimLimit: 100, concurrency: 1 },
       // Cognition model concurrency is a real configured value; the runner
@@ -737,7 +694,12 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       );
     },
   });
+  const portableArchive = createPortableArchive({
+    database, dataLifecycle, admissionGate: deps.admissionGate, durableWorkRunner,
+    dataDir: deps.requestedDataDir, sqliteBusyTimeoutMs: config.sqliteBusyTimeoutMs.value,
+  });
   const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModels.status);
+  const lifecycle = createCoreStackLifecycle({ durableWorkRunner, portableArchive, context, officeParsePool });
   const stack: CoreStack = {
     db: database,
     installations,
@@ -750,6 +712,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceDeletionCommands,
     sourceDirectorySync,
     humanReadableExport,
+    portableArchive,
     configurationCatalog,
     modelProfiles,
     agentGateway,
@@ -783,7 +746,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     needsAttention,
     diagnosticsReadModel,
     synchronizeFailureProjection: failureProjection.synchronize,
-    closeDatabaseReaders: () => Promise.all([context.close(), officeParsePool.close()]).then(() => undefined),
+    ...lifecycle,
   };
   try {
     retrieval.worker.start();

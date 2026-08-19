@@ -1,0 +1,201 @@
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  closeSync,
+  constants,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  realpathSync,
+} from 'node:fs';
+import { createServer } from 'node:http';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  NODE_VERSION,
+  PNPM_ARTIFACT,
+  PNPM_VERSION,
+  nodeArtifactFor,
+  pnpmInventoryBytes,
+  runtimeInventoryBytes,
+  runtimeNodeRelativePath,
+  toolchainInventoryBytes,
+} from './node-toolchain-contract.mjs';
+import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+function fail(message) {
+  throw new Error(`NODE_TOOLCHAIN_CHECK_FAILED: ${message}`);
+}
+
+function sha256Bytes(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function sha256File(path) {
+  const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const hash = createHash('sha256');
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  try {
+    for (;;) {
+      const bytes = readSync(descriptor, buffer);
+      if (bytes === 0) return hash.digest('hex');
+      hash.update(buffer.subarray(0, bytes));
+    }
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function fileDescriptor(root, path, modeClass) {
+  const absolute = join(root, path);
+  const entry = lstatSync(absolute, { bigint: true });
+  if (!entry.isFile() || entry.isSymbolicLink() || entry.size > BigInt(Number.MAX_SAFE_INTEGER)) {
+    fail('toolchain inventory contains a non-regular or oversized file');
+  }
+  const expectedMode = modeClass === 'EXECUTABLE_0755' ? 0o755 : 0o644;
+  if (Number(entry.mode & 0o777n) !== expectedMode) fail('toolchain file mode does not match its inventory class');
+  return { path, bytes: Number(entry.size), modeClass, sha256: sha256File(absolute) };
+}
+
+function listedRegularFiles(root, relativePath = '') {
+  const absolute = relativePath === '' ? root : join(root, relativePath);
+  const entries = readdirSync(absolute, { encoding: 'utf8' }).sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
+  const result = [];
+  for (const entryName of entries) {
+    const childRelative = relativePath === '' ? entryName : `${relativePath}/${entryName}`;
+    const child = join(root, childRelative);
+    const metadata = lstatSync(child, { bigint: true });
+    if (metadata.isSymbolicLink()) fail('toolchain inventory contains a link or reparse point');
+    if (metadata.isDirectory()) {
+      result.push(...listedRegularFiles(root, childRelative));
+    } else if (metadata.isFile()) {
+      result.push(childRelative);
+    } else {
+      fail('toolchain inventory contains an unsupported entry type');
+    }
+  }
+  return result;
+}
+
+function receiptBytes(receipt) {
+  const token = `{"arch":${JSON.stringify(receipt.toolchainRootToken.arch)},"canonicalPathSha256":${JSON.stringify(receipt.toolchainRootToken.canonicalPathSha256)},"platform":${JSON.stringify(receipt.toolchainRootToken.platform)},"schema":"TOOLCHAIN_ROOT_TOKEN_V1"}`;
+  return Buffer.from(
+    `{"arch":${JSON.stringify(receipt.arch)},"nodeArtifactName":${JSON.stringify(receipt.nodeArtifactName)},"nodeArtifactSha256":${JSON.stringify(receipt.nodeArtifactSha256)},"nodeExecutableRelative":${JSON.stringify(receipt.nodeExecutableRelative)},"nodeExecutableSha256":${JSON.stringify(receipt.nodeExecutableSha256)},"nodeVersion":${JSON.stringify(receipt.nodeVersion)},"platform":${JSON.stringify(receipt.platform)},"pnpmArtifactBytes":${receipt.pnpmArtifactBytes},"pnpmArtifactIntegrity":${JSON.stringify(receipt.pnpmArtifactIntegrity)},"pnpmArtifactName":${JSON.stringify(receipt.pnpmArtifactName)},"pnpmArtifactSha256":${JSON.stringify(receipt.pnpmArtifactSha256)},"pnpmEntrypointRelative":${JSON.stringify(receipt.pnpmEntrypointRelative)},"pnpmEntrypointSha256":${JSON.stringify(receipt.pnpmEntrypointSha256)},"pnpmInventoryDigest":${JSON.stringify(receipt.pnpmInventoryDigest)},"pnpmVersion":${JSON.stringify(receipt.pnpmVersion)},"runtimeInventoryDigest":${JSON.stringify(receipt.runtimeInventoryDigest)},"schema":"NODE_TOOLCHAIN_RECEIPT_V1","toolchainInventoryDigest":${JSON.stringify(receipt.toolchainInventoryDigest)},"toolchainRootToken":${token}}`,
+    'utf8',
+  );
+}
+
+async function runPnpmVersion(nodeExecutable, pnpmEntrypoint) {
+  let networkHits = 0;
+  const sentinel = createServer(() => { networkHits += 1; });
+  await new Promise((resolveListen, rejectListen) => {
+    sentinel.once('error', rejectListen);
+    sentinel.listen(0, '127.0.0.1', resolveListen);
+  });
+  const address = sentinel.address();
+  if (address === null || typeof address === 'string') fail('network sentinel could not bind a loopback port');
+  const proxy = `http://127.0.0.1:${address.port}`;
+  try {
+    const result = await new Promise((resolveResult, rejectResult) => {
+      const child = spawn(nodeExecutable, [pnpmEntrypoint, '--version'], {
+        cwd: REPO_ROOT,
+        env: {
+          PATH: process.env.PATH ?? '',
+          HOME: process.env.HOME ?? '',
+          HTTP_PROXY: proxy,
+          HTTPS_PROXY: proxy,
+          ALL_PROXY: proxy,
+          NO_PROXY: '',
+          npm_config_cache: join(dirname(nodeExecutable), '.network-forbidden-cache'),
+          npm_config_registry: proxy,
+          PNPM_HOME: '',
+          COREPACK_HOME: '',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (chunk) => { stdout += String(chunk); });
+      child.stderr.on('data', (chunk) => { stderr += String(chunk); });
+      child.once('error', rejectResult);
+      child.once('close', (code) => resolveResult({ code, stdout, stderr }));
+    });
+    if (result.code !== 0 || result.stdout !== `${PNPM_VERSION}\n`) {
+      fail(`published pnpm did not report its exact version: ${result.stderr.trim()}`);
+    }
+    await new Promise((resolveTurn) => setImmediate(resolveTurn));
+    if (networkHits !== 0) fail('published pnpm attempted network access during the version self-check');
+  } finally {
+    await new Promise((resolveClose) => sentinel.close(resolveClose));
+  }
+}
+
+async function main() {
+  const artifact = nodeArtifactFor(process.platform, process.arch);
+  const { nodeExecutable, toolchainRoot } = requirePublishedNodeRuntime();
+  if (readFileSync(join(REPO_ROOT, '.node-version'), 'utf8') !== `${NODE_VERSION}\n`) {
+    fail('.node-version is not the exact approved runtime version');
+  }
+  if (process.version !== `v${NODE_VERSION}`) fail('published Node runtime version drifted');
+  const rootRelative = relative(REPO_ROOT, toolchainRoot);
+  if (rootRelative.startsWith('..')) fail('published Node runtime escaped the repository-local toolchain root');
+  const nodeExecutableRelative = runtimeNodeRelativePath(process.platform);
+  const runtimeFiles = [fileDescriptor(toolchainRoot, nodeExecutableRelative, 'EXECUTABLE_0755')];
+  const discoveredPnpmFiles = listedRegularFiles(join(toolchainRoot, 'pnpm'))
+    .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
+  if (discoveredPnpmFiles.length !== 1087 || !discoveredPnpmFiles.includes('bin/pnpm.cjs') || !discoveredPnpmFiles.includes('dist/pnpm.cjs')) {
+    fail('published pnpm inventory does not match the approved bounded file set');
+  }
+  const pnpmFiles = discoveredPnpmFiles.map((path) => fileDescriptor(toolchainRoot, `pnpm/${path}`, 'REGULAR_0644'));
+  const expectedInventory = toolchainInventoryBytes({ platform: process.platform, arch: process.arch, runtimeFiles, pnpmFiles });
+  const storedInventory = readFileSync(join(toolchainRoot, 'inventory.scj1'));
+  if (!storedInventory.equals(expectedInventory)) fail('published toolchain inventory does not match a nofollow rebuild');
+  if (pnpmFiles.find((file) => file.path === 'pnpm/bin/pnpm.cjs')?.sha256 !== PNPM_ARTIFACT.entrypointSha256) {
+    fail('published pnpm entrypoint hash drifted');
+  }
+  const rootFiles = listedRegularFiles(toolchainRoot).sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
+  const expectedFiles = ['inventory.scj1', ...runtimeFiles.map((file) => file.path), ...pnpmFiles.map((file) => file.path)]
+    .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
+  if (rootFiles.join('\n') !== expectedFiles.join('\n')) fail('published toolchain contains extra or missing files');
+  const runtimeInventoryDigest = sha256Bytes(runtimeInventoryBytes(runtimeFiles));
+  const pnpmInventoryDigest = sha256Bytes(pnpmInventoryBytes(pnpmFiles));
+  const toolchainInventoryDigest = sha256Bytes(expectedInventory);
+  await runPnpmVersion(nodeExecutable, join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs'));
+  const receipt = {
+    schema: 'NODE_TOOLCHAIN_RECEIPT_V1',
+    nodeVersion: NODE_VERSION,
+    pnpmVersion: PNPM_VERSION,
+    platform: process.platform,
+    arch: process.arch,
+    nodeArtifactName: artifact.name,
+    nodeArtifactSha256: artifact.sha256,
+    pnpmArtifactName: PNPM_ARTIFACT.name,
+    pnpmArtifactBytes: PNPM_ARTIFACT.bytes,
+    pnpmArtifactSha256: PNPM_ARTIFACT.sha256,
+    pnpmArtifactIntegrity: PNPM_ARTIFACT.integrity,
+    toolchainRootToken: {
+      schema: 'TOOLCHAIN_ROOT_TOKEN_V1',
+      platform: process.platform,
+      arch: process.arch,
+      canonicalPathSha256: sha256Bytes(Buffer.from(toolchainRoot, 'utf8')),
+    },
+    runtimeInventoryDigest,
+    pnpmInventoryDigest,
+    toolchainInventoryDigest,
+    nodeExecutableRelative,
+    nodeExecutableSha256: runtimeFiles[0].sha256,
+    pnpmEntrypointRelative: 'pnpm/bin/pnpm.cjs',
+    pnpmEntrypointSha256: PNPM_ARTIFACT.entrypointSha256,
+  };
+  process.stdout.write(`${receiptBytes(receipt).toString('utf8')}\n`);
+}
+
+main().catch((error) => {
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  process.exitCode = 1;
+});
